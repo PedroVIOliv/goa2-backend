@@ -2,15 +2,30 @@
 
 use super::prelude::*;
 
-fn adjacent_target(key: Key) -> Frame {
-    SelectStep::unit(key, vec![Filter::within(1), Filter::enemy()]).into()
+fn adjacent_target(prompt: &'static str, key: Key) -> Frame {
+    SelectStep::unit(prompt, key, vec![Filter::within(1), Filter::enemy()]).into()
 }
+
+/// Os rótulos de "Choose push distance" (`number_labels`).
+const PUSH_LABELS: [(i64, &str); 4] = [
+    (0, "Don't Push"),
+    (1, "Push 1"),
+    (2, "Push 2"),
+    (3, "Push 3"),
+];
 
 /// Dangerous Current, Raging Stream, Violent Torrent: até 1 herói inimigo nas `length` casas em
 /// linha reta atrás do alvo descarta ou é derrotado; depois o ataque.
-fn backstab(victim_key: Key, backstab_key: Key, length: i32, damage: i32) -> [Frame; 3] {
+fn backstab(
+    prompt: &'static str,
+    victim_key: Key,
+    backstab_key: Key,
+    length: i32,
+    damage: i32,
+) -> [Frame; 3] {
     [
         optional(SelectStep::unit(
+            prompt,
             backstab_key,
             vec![
                 Filter::UnitType(UnitKind::Hero),
@@ -33,18 +48,18 @@ fn backstab(victim_key: Key, backstab_key: Key, length: i32, damage: i32) -> [Fr
     ]
 }
 
-fn swap_select(key: Key, range: i32, extra: Option<Filter>) -> SelectStep {
+fn swap_select(prompt: &'static str, key: Key, range: i32, extra: Option<Filter>) -> SelectStep {
     let mut filters = vec![
         Filter::UnitType(UnitKind::Minion),
         Filter::enemy(),
         Filter::within(range),
     ];
     filters.extend(extra);
-    SelectStep::unit(key, filters)
+    SelectStep::unit(prompt, key, filters)
 }
 
 /// Rogue Wave e Tidal Blast: ataque no alcance; depois pode empurrar um inimigo adjacente.
-fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: i64) -> Vec<Frame> {
+fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: usize) -> Vec<Frame> {
     vec![
         AttackSequence {
             is_ranged,
@@ -52,12 +67,17 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: i64) -> Vec<
         }
         .into(),
         optional(SelectStep::unit(
+            "Select an adjacent enemy to push (optional)",
             Key::PushTargetId,
             vec![Filter::within(1), Filter::enemy()],
         )),
         active_if(
             Key::PushTargetId,
-            SelectStep::number(Key::PushDistance, (0..=push).collect()),
+            SelectStep::number(
+                "Choose push distance",
+                Key::PushDistance,
+                &PUSH_LABELS[..=push],
+            ),
         ),
         active_if(
             Key::PushTargetId,
@@ -87,7 +107,7 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
         });
     }
     vec![
-        SelectStep::hex(Key::TargetHex, filters).into(),
+        SelectStep::hex("Select destination for Teleport", Key::TargetHex, filters).into(),
         Step::PlaceUnit {
             unit: UnitRef::Id(me),
             destination_key: Key::TargetHex,
@@ -152,6 +172,9 @@ fn duelist(play: &Play, duration: DurationType) -> Vec<Frame> {
     ]
 }
 
+const SWAP: &str = "Select an enemy minion to swap with.";
+const BEHIND: &str = "Select enemy hero behind target to discard/defeat (optional)";
+
 /// As cartas de Arien.
 #[derive(Debug)]
 pub struct Arien;
@@ -180,8 +203,9 @@ impl HeroEffects for Arien {
             "slippery_ground" => movement_zone(play, Shape::Adjacent, 0, stats),
             "deluge" => movement_zone(play, Shape::Radius, radius, stats),
             "noble_blade" => vec![
-                adjacent_target(Key::VictimId),
+                adjacent_target("Select target for Noble Blade attack", Key::VictimId),
                 optional(SelectStep::unit(
+                    "Select adjacent unit to move 1 space (Optional)",
                     Key::NudgeUnitId,
                     vec![
                         Filter::AdjacencyToContext {
@@ -198,6 +222,7 @@ impl HeroEffects for Arien {
                 active_if(
                     Key::NudgeUnitId,
                     SelectStep::hex(
+                        "Select destination for move",
                         Key::NudgeDest,
                         vec![
                             Filter::Range(RangeFilter {
@@ -225,7 +250,7 @@ impl HeroEffects for Arien {
                 .into(),
             ],
             "arcane_whirlpool" => vec![
-                swap_select(Key::SwapTargetId, stats.range, None).into(),
+                swap_select(SWAP, Key::SwapTargetId, stats.range, None).into(),
                 Step::SwapUnits {
                     unit_a: me,
                     unit_b_key: Key::SwapTargetId,
@@ -233,7 +258,7 @@ impl HeroEffects for Arien {
                 .into(),
             ],
             "ebb_and_flow" => vec![
-                swap_select(Key::SwapTarget1, stats.range, None).into(),
+                swap_select(SWAP, Key::SwapTarget1, stats.range, None).into(),
                 Step::CheckAdjacency {
                     unit_a: me,
                     unit_b_key: Key::SwapTarget1,
@@ -249,6 +274,7 @@ impl HeroEffects for Arien {
                     Key::CanRepeat,
                     Step::MayRepeatOnce(Box::new(MayRepeat::once(vec![
                         optional(swap_select(
+                            "Select an enemy minion to swap with (Repeat)",
                             Key::SwapTarget2,
                             stats.range,
                             Some(Filter::ExcludeIdentity {
@@ -267,22 +293,55 @@ impl HeroEffects for Arien {
                 ),
             ],
             "dangerous_current" => {
-                let mut steps = vec![adjacent_target(Key::VictimId)];
-                steps.extend(backstab(Key::VictimId, Key::BackstabVictimId, 2, damage));
+                let mut steps = vec![adjacent_target(
+                    "Select target for Dangerous Current attack",
+                    Key::VictimId,
+                )];
+                steps.extend(backstab(
+                    BEHIND,
+                    Key::VictimId,
+                    Key::BackstabVictimId,
+                    2,
+                    damage,
+                ));
                 steps
             }
             "raging_stream" => {
-                let mut steps = vec![adjacent_target(Key::VictimId)];
-                steps.extend(backstab(Key::VictimId, Key::BackstabVictimId, 3, damage));
+                let mut steps = vec![adjacent_target(
+                    "Select target for Raging Stream attack",
+                    Key::VictimId,
+                )];
+                steps.extend(backstab(
+                    BEHIND,
+                    Key::VictimId,
+                    Key::BackstabVictimId,
+                    3,
+                    damage,
+                ));
                 steps
             }
             "violent_torrent" => {
-                let mut steps = vec![adjacent_target(Key::VictimId1)];
-                steps.extend(backstab(Key::VictimId1, Key::BackstabVictimId1, 5, damage));
-                let [behind, discard, _] =
-                    backstab(Key::VictimId2, Key::BackstabVictimId2, 5, damage);
+                let mut steps = vec![adjacent_target(
+                    "Select target for Violent Torrent attack",
+                    Key::VictimId1,
+                )];
+                steps.extend(backstab(
+                    BEHIND,
+                    Key::VictimId1,
+                    Key::BackstabVictimId1,
+                    5,
+                    damage,
+                ));
+                let [behind, discard, _] = backstab(
+                    "Select enemy hero behind second target to discard/defeat (optional)",
+                    Key::VictimId2,
+                    Key::BackstabVictimId2,
+                    5,
+                    damage,
+                );
                 let repeat = vec![
                     optional(SelectStep::unit(
+                        "Select second target for Violent Torrent (optional)",
                         Key::VictimId2,
                         vec![
                             Filter::within(1),

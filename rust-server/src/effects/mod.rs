@@ -39,6 +39,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::filters::{Filter, RangeFilter, UnitKind};
     pub(crate) use crate::state::EntityId;
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
+    pub(crate) use crate::wire::{Prompt, V};
 }
 
 /// Os heróis portados: o módulo do Python (`goa2/scripts/<módulo>.py`), o arquivo Rust que o

@@ -1,39 +1,47 @@
-//! Conferência de regras pelas partidas gravadas do Python (`tools/conferencia/trace_games.py`).
+//! Conferência de regras e do contrato pelas partidas gravadas do Python
+//! (`tools/conferencia/trace_games.py`).
 //!
-//! Cada partida é refeita decisão a decisão, com as mesmas escolhas. Diferença no resumo do
-//! estado ou nas opções oferecidas é falha. Trecho ainda não portado encerra aquela partida
-//! sem falhar e entra no relatório: é a fronteira da construção.
+//! Cada partida é refeita decisão a decisão, com as mesmas escolhas. Em cada decisão compara:
+//! - as regras: o resumo do estado e o que foi oferecido (tipo, quem responde, pode pular e o
+//!   conjunto das opções). Diferença é falha;
+//! - o contrato: os eventos emitidos desde a decisão anterior (completos e na ordem) e o pedido
+//!   inteiro como o frontend o recebe (texto, campos e as opções na ordem do Python). Diferença
+//!   é falha quando todos os heróis da partida estão prontos (`effects::hero_is_ready`); senão
+//!   entra no relatório.
+//!
+//! Trecho ainda não portado encerra aquela partida sem falhar e entra no relatório: é a
+//! fronteira da construção.
 //!
 //! Além do replay desde o começo, cada ponto de retomada gravado (começo de turno, fim do
 //! turno 4) é carregado (`goa2::snapshot`) e refeito até o ponto seguinte: assim um efeito
 //! não portado na rodada 1 não esconde o resto da partida.
+//!
+//! As partidas são lidas uma por vez: só uma fica na memória.
 
 use goa2::board::Board;
 use goa2::data::HeroDef;
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{Game, GameType, Phase, State, create_game, digest};
+use goa2::wire::{Events, event_json, request_json, selection_json};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Once;
 
-fn traces() -> Vec<(String, Value)> {
+/// As partidas gravadas, uma por vez: (arquivo, partida).
+fn traces() -> impl Iterator<Item = (String, Value)> {
     let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces")
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
     paths.sort();
-    let mut out = Vec::new();
-    for path in paths {
+    paths.into_iter().flat_map(|path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let file = std::fs::File::open(&path).unwrap();
-        for line in BufReader::new(flate2::read::GzDecoder::new(file)).lines() {
-            out.push((
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                serde_json::from_str(&line.unwrap()).unwrap(),
-            ));
-        }
-    }
-    out
+        BufReader::new(flate2::read::GzDecoder::new(file))
+            .lines()
+            .map(move |line| (name.clone(), serde_json::from_str(&line.unwrap()).unwrap()))
+    })
 }
 
 fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
@@ -61,18 +69,6 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
         head["seed"].as_u64().unwrap() as u128,
     )
     .unwrap()
-}
-
-/// `selection_value` do Python para uma opção do Rust.
-fn sel_json(game: &Game, st: &State, s: &Sel) -> Value {
-    match s {
-        Sel::Action(a) => json!(a.name()),
-        Sel::Entity(e) => json!(game.entity_py_id(&st.entities[*e as usize])),
-        Sel::Card(c) => json!(game.cards[*c as usize].id),
-        Sel::Hex(h) => json!({"q": h.q, "r": h.r, "s": h.s()}),
-        Sel::Int(n) => json!(n),
-        Sel::Choice(c) => json!(c.as_str()),
-    }
 }
 
 fn canon(v: &Value) -> String {
@@ -129,13 +125,99 @@ fn quiet_not_ported() {
     });
 }
 
+/// A conferência do contrato (eventos e pedidos) de uma partida.
+struct Contract {
+    /// Todos os heróis da partida estão prontos: diferença é falha.
+    strict: bool,
+    /// Comparações que bateram e que não bateram.
+    same: usize,
+    different: usize,
+    /// A primeira diferença, para o relatório.
+    first: Option<String>,
+}
+
+impl Contract {
+    fn differs(&mut self, what: String) -> Result<(), String> {
+        if self.strict {
+            return Err(what);
+        }
+        self.different += 1;
+        self.first.get_or_insert(what);
+        Ok(())
+    }
+
+    /// Os eventos emitidos desde a comparação anterior contra os gravados. `whole` falso: o
+    /// replay começou num ponto de retomada, e os eventos de antes dele ficaram de fora; o que
+    /// o Rust emitiu tem de ser o fim da lista gravada.
+    fn events(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        want: &Value,
+        whole: bool,
+    ) -> Result<(), String> {
+        let got: Vec<Value> = st
+            .take_events()
+            .iter()
+            .map(|e| event_json(game, st, e))
+            .collect();
+        // Partida gravada antes de os eventos entrarem no gravador.
+        let Some(want) = want.as_array() else {
+            return Ok(());
+        };
+        if got == *want || (!whole && want.ends_with(&got)) {
+            self.same += 1;
+            return Ok(());
+        }
+        self.differs(format!(
+            "eventos diferentes\n  rust:   {}\n  python: {}",
+            json!(got),
+            json!(want)
+        ))
+    }
+
+    /// O pedido como o frontend o recebe contra o `to_dict()` gravado.
+    fn request(&mut self, game: &Game, st: &State, want: &Value) -> Result<(), String> {
+        if want.is_null() {
+            return Ok(());
+        }
+        let got = request_json(game, st, st.request.as_ref().unwrap());
+        if got == *want {
+            self.same += 1;
+            return Ok(());
+        }
+        self.differs(format!(
+            "pedido (JSON) diferente\n  rust:   {got}\n  python: {want}"
+        ))
+    }
+
+    fn summary(&self) -> String {
+        match &self.first {
+            None => format!("contrato igual em {} comparações", self.same),
+            Some(first) => format!(
+                "contrato: {} iguais, {} diferentes; a primeira: {}",
+                self.same,
+                self.different,
+                first
+                    .replace('\n', " ")
+                    .chars()
+                    .take(400)
+                    .collect::<String>()
+            ),
+        }
+    }
+}
+
 /// Refaz decisões gravadas; devolve quantas concordaram e onde parou. `first` é o número
-/// da primeira delas na partida (para as mensagens).
+/// da primeira delas na partida (para as mensagens). `whole`: o replay vem desde o começo da
+/// partida (os eventos da primeira decisão estão inteiros).
 fn replay(
     game: &Game,
     st: &mut State,
     decisions: &[Value],
     first: usize,
+    contract: &mut Contract,
+    mut whole: bool,
 ) -> Result<(usize, String), String> {
     for (i, d) in decisions.iter().enumerate() {
         // A decisão concordou (resumo e ofertas) e foi respondida; um "não portado" depois
@@ -150,6 +232,8 @@ fn replay(
                     d["state"]
                 ));
             }
+            contract.events(game, st, &d["events"], whole)?;
+            whole = true;
             if d["kind"] == "planning" {
                 if st.phase != Phase::Planning {
                     return Err(format!("python planeja, rust está em {:?}", st.phase));
@@ -230,6 +314,7 @@ fn replay(
                         d["player"], d["options"]
                     ));
                 }
+                contract.request(game, st, &d["request"])?;
                 let cid = d["answer"]["card_id"]
                     .as_str()
                     .ok_or("upgrade sem resposta")?;
@@ -243,10 +328,11 @@ fn replay(
                 process_stack(game, st);
                 return Ok(());
             }
+            // As regras: o conjunto das opções (em ordem canônica, como o gravador as escreve).
             let mut options: Vec<(String, Sel)> = req
                 .options
                 .iter()
-                .map(|o| (canon(&sel_json(game, st, o)), *o))
+                .map(|o| (canon(&selection_json(game, st, o)), *o))
                 .collect();
             options.sort_by(|a, b| a.0.cmp(&b.0));
             let want: Vec<String> = d["options"].as_array().unwrap().iter().map(canon).collect();
@@ -267,6 +353,8 @@ fn replay(
                     "pedido diferente\n  rust:   {got_req:?}\n  python: {want_req:?}"
                 ));
             }
+            // O contrato: o pedido inteiro, com o texto e as opções na ordem do Python.
+            contract.request(game, st, &d["request"])?;
             let answer = canon(&d["answer"]);
             let sel = match options.iter().find(|o| o.0 == answer) {
                 Some(o) => o.1,
@@ -320,15 +408,37 @@ fn point_name(p: &Value) -> String {
     }
 }
 
+/// Roda até o fim da partida (ou até o ponto seguinte), tratando o "não portado".
+fn finish(game: &Game, st: &mut State) -> Result<Option<String>, String> {
+    match catch_unwind(AssertUnwindSafe(|| {
+        if st.phase == Phase::GameOver {
+            Ok(())
+        } else {
+            advance(game, st)
+        }
+    })) {
+        Ok(r) => r.map(|()| None),
+        Err(panic) => {
+            let msg = panic_message(panic);
+            if msg.starts_with("não portado") {
+                Ok(Some(msg))
+            } else {
+                Err(format!("pânico: {msg}"))
+            }
+        }
+    }
+}
+
 /// Refaz um trecho: do ponto `p` até o próximo ponto (ou até o fim da partida). Ao chegar a
 /// um começo de turno, onde o Rust para sozinho, confere o estado inteiro contra a foto; ao
-/// chegar ao fim da partida, o vencedor e o resumo final.
+/// chegar ao fim da partida, o vencedor, o resumo final e os eventos do fim.
 fn segment(
     game: &Game,
     p: &Value,
     next: Option<&Value>,
     decisions: &[Value],
     end_of_game: &Value,
+    contract: &mut Contract,
 ) -> Result<String, String> {
     let mut st = match goa2::snapshot::load(game, p) {
         Ok(st) => st,
@@ -341,6 +451,7 @@ fn segment(
             p["digest"]
         ));
     }
+    st.events = Events::on();
     let start = p["decision"].as_u64().unwrap() as usize;
     let end = next.map_or(decisions.len(), |n| {
         n["decision"].as_u64().unwrap() as usize
@@ -356,7 +467,14 @@ fn segment(
         }
         return Err(format!("start_end_phase: pânico: {msg}"));
     }
-    let (n, stop) = replay(game, &mut st, &decisions[start..end], start)?;
+    let (n, stop) = replay(
+        game,
+        &mut st,
+        &decisions[start..end],
+        start,
+        contract,
+        false,
+    )?;
     // Um "não portado" ao processar a resposta da última decisão do trecho também encerra o
     // trecho: o passo que entrou em pânico já saiu da pilha e o estado não vale mais.
     if n < end - start || stop.starts_with("não portado") {
@@ -365,23 +483,12 @@ fn segment(
     if next.is_some_and(|x| x["point"] == "end_phase") {
         return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
     }
-    match catch_unwind(AssertUnwindSafe(|| {
-        if st.phase == Phase::GameOver {
-            Ok(())
-        } else {
-            advance(game, &mut st)
-        }
-    })) {
-        Ok(r) => r.map_err(|e| format!("a caminho do ponto seguinte: {e}"))?,
-        Err(panic) => {
-            let msg = panic_message(panic);
-            if msg.starts_with("não portado") {
-                return Ok(format!(
-                    "{n} de {n} decisões; {msg} (antes do ponto seguinte)"
-                ));
-            }
-            return Err(format!("a caminho do ponto seguinte: pânico: {msg}"));
-        }
+    if let Some(msg) =
+        finish(game, &mut st).map_err(|e| format!("a caminho do ponto seguinte: {e}"))?
+    {
+        return Ok(format!(
+            "{n} de {n} decisões; {msg} (antes do ponto seguinte)"
+        ));
     }
     let Some(next) = next else {
         let winner = st.winner.map(|t| t.name());
@@ -397,11 +504,16 @@ fn segment(
                 end_of_game["final"]
             ));
         }
+        contract
+            .events(game, &mut st, &end_of_game["events"], n > 0)
+            .map_err(|e| format!("no fim da partida: {e}"))?;
         return Ok(format!(
             "{n} de {n} decisões; fim da partida igual (vencedor {})",
             end_of_game["winner"]
         ));
     };
+    // Os eventos ficam fora da comparação: a foto não os tem.
+    st.events = Events::default();
     match goa2::snapshot::load(game, next) {
         Ok(want) => same_state(&st, &want).map_err(|e| format!("no ponto seguinte: {e}"))?,
         Err(_) if digest(game, &st) != next["digest"] => {
@@ -415,52 +527,82 @@ fn segment(
 }
 
 #[test]
-fn initial_state_matches_the_reference() {
-    let heroes = goa2::data::heroes().unwrap();
-    let all = traces();
-    assert!(!all.is_empty());
-    for (file, g) in &all {
-        let (game, st) = new_game(&heroes, &g["game"]);
-        assert_eq!(
-            digest(&game, &st),
-            g["game"]["initial"],
-            "{file} semente {}",
-            g["game"]["seed"]
-        );
-        // A foto do começo da partida carrega no mesmo estado que `create_game`.
-        let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
-        if let Err(e) = same_state(&loaded, &st) {
-            panic!("{file} semente {}: foto inicial: {e}", g["game"]["seed"]);
-        }
-    }
-}
-
-#[test]
 fn games_follow_the_reference() {
     quiet_not_ported();
     let heroes = goa2::data::heroes().unwrap();
+    let ready = |name: &Value| {
+        let def = heroes.iter().find(|h| h.name == name.as_str().unwrap());
+        def.is_some_and(|h| goa2::effects::hero_is_ready(h).unwrap())
+    };
     let mut report = Vec::new();
     let mut failures = Vec::new();
+    let (mut games, mut compared) = (0, 0);
     for (file, g) in traces() {
+        games += 1;
+        let head = &g["game"];
+        let seed = &head["seed"];
+        let (game, mut st) = new_game(&heroes, head);
+        // A criação: o resumo, e a foto do começo carrega no mesmo estado que `create_game`.
+        if digest(&game, &st) != head["initial"] {
+            failures.push(format!(
+                "{file} semente {seed}: criação com resumo diferente"
+            ));
+            continue;
+        }
+        let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
+        if let Err(e) = same_state(&loaded, &st) {
+            failures.push(format!("{file} semente {seed}: foto inicial: {e}"));
+            continue;
+        }
         let decisions = g["decisions"].as_array().unwrap();
         if decisions.is_empty() {
             continue;
         }
-        let (game, mut st) = new_game(&heroes, &g["game"]);
-        let seed = &g["game"]["seed"];
-        match replay(&game, &mut st, decisions, 0) {
-            Ok((n, stop)) => report.push(format!(
-                "{file} semente {seed}: {n} de {} decisões; {stop}",
-                decisions.len()
-            )),
+        let players = head["red"].as_array().unwrap().iter();
+        let mut contract = Contract {
+            strict: players.chain(head["blue"].as_array().unwrap()).all(ready),
+            same: 0,
+            different: 0,
+            first: None,
+        };
+        st.events = Events::on();
+        match replay(&game, &mut st, decisions, 0, &mut contract, true) {
+            Ok((n, stop)) => {
+                let mut line = format!(
+                    "{file} semente {seed}: {n} de {} decisões; {stop}",
+                    decisions.len()
+                );
+                // A partida inteira: os eventos de depois da última decisão.
+                if stop == "fim da partida" {
+                    let end = finish(&game, &mut st).and_then(|stopped| match stopped {
+                        Some(msg) => Ok(format!("; {msg}")),
+                        None => contract
+                            .events(&game, &mut st, &g["end"]["events"], true)
+                            .map(|()| String::new()),
+                    });
+                    match end {
+                        Ok(more) => line += &more,
+                        Err(e) => failures.push(format!("{file} semente {seed}: no fim: {e}")),
+                    }
+                }
+                report.push(format!("{line}; {}", contract.summary()));
+            }
             Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
         }
+        compared += contract.same;
         // Trecho a trecho, a partir de cada ponto de retomada.
         let points = g["points"].as_array().unwrap();
         let (mut reached, mut skipped) = (0, 0);
         for (i, p) in points.iter().enumerate() {
             let name = format!("{file} semente {seed} trecho {i}, {}", point_name(p));
-            match segment(&game, p, points.get(i + 1), decisions, &g["end"]) {
+            match segment(
+                &game,
+                p,
+                points.get(i + 1),
+                decisions,
+                &g["end"],
+                &mut contract,
+            ) {
                 Ok(line) => {
                     reached += (line.contains("chegou ao ponto seguinte")
                         || line.contains("fim da partida igual"))
@@ -473,6 +615,10 @@ fn games_follow_the_reference() {
         }
         report.push(format!("{file} semente {seed}: {} trechos, {reached} chegaram ao ponto seguinte (ou ao fim igual), {skipped} pulados", points.len()));
     }
+    report.push(format!(
+        "{games} partidas; contrato (eventos e pedidos) igual em {compared} comparações do replay desde o começo"
+    ));
     println!("{}", report.join("\n"));
+    assert!(games > 0);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

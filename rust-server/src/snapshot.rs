@@ -75,6 +75,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         .map(|h| Entity {
             kind: EntityKind::Hero(h as u8),
             num: 0,
+            rank: 0,
         })
         .collect();
     let mut others: Vec<(u16, EntityKind)> = Vec::new();
@@ -103,7 +104,11 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         }
     }
     others.sort_by_key(|o| o.0);
-    entities.extend(others.iter().map(|&(num, kind)| Entity { kind, num }));
+    entities.extend(
+        others
+            .iter()
+            .map(|&(num, kind)| Entity { kind, num, rank: 0 }),
+    );
     let ids: HashMap<String, EntityId> = entities
         .iter()
         .enumerate()
@@ -292,14 +297,19 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
         entities: Vec::new(),
         pending_upgrades: Vec::new(),
+        events: Default::default(),
     };
-    let pos = positions(&snap["loc"]);
+    // Na ordem do dicionário `entity_locations` do Python (`State::board_order`).
+    let placed: Vec<(EntityId, crate::board::TileId)> = snap["loc"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(id, h)| (entity(&Value::String(id.clone())), tile(h)))
+        .collect();
     st.entities = entities;
     st.pos = vec![None; st.entities.len()];
-    for (e, p) in pos.iter().enumerate() {
-        if let Some(t) = p {
-            st.place(e as EntityId, *t);
-        }
+    for (e, t) in placed {
+        st.place(e, t);
     }
     Ok(st)
 }
