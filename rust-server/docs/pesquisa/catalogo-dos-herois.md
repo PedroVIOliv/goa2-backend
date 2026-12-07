@@ -1,5 +1,7 @@
 # Catálogo dos heróis a portar
 
+**Versão 2 · 07/12/2026** · a Cordelia (beta, `is_playtest=True`) sai do plano até ser lançada oficialmente (decisão do Jonathan): o lote 2 fica Sabina e Wasp. As tabelas abaixo ainda a contam.
+
 **Versão 1 · 07/12/2026** · primeira versão: varredura por AST dos 34 arquivos `*_effects.py` da referência (`dc95744`), peças novas por herói, peças compartilhadas, mecânicas especiais e proposta de lotes. Gerado com `tools/conferencia/catalogar_herois.py`.
 
 ## Resumo
