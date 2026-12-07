@@ -18,3 +18,4 @@ pub mod rules;
 pub mod snapshot;
 pub mod state;
 pub mod steps;
+pub mod wire;

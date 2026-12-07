@@ -6,12 +6,14 @@ use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::effects;
 use crate::engine::{
-    Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+    Base, CardRef, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
+    UnitRef,
 };
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityId, Game, State};
+use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `TargetType` da referência.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -37,15 +39,15 @@ pub enum CardContainer {
 #[derive(Clone, Debug)]
 pub struct SelectStep {
     pub target: TargetType,
+    pub prompt: Prompt,
     pub output_key: Key,
     pub filters: Vec<Filter>,
     pub auto_select_if_one: bool,
     pub skip_self_filter: bool,
     pub skip_immunity_filter: bool,
-    pub number_options: Vec<i64>,
-    /// `number_labels` não vazio: o texto não é conferido, só se há rótulo (o rótulo liga o
-    /// ensaio de cada número).
-    pub number_labels: bool,
+    /// `number_options`, cada número com o seu `number_labels` (`""`: sem rótulo). Com rótulos,
+    /// cada número é ensaiado antes de ser oferecido.
+    pub number_options: Vec<(i64, &'static str)>,
     pub card_container: CardContainer,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
     pub context_hero: Option<HeroRef>,
@@ -54,44 +56,57 @@ pub struct SelectStep {
 }
 
 impl SelectStep {
-    pub fn new(target: TargetType, output_key: Key, filters: Vec<Filter>) -> SelectStep {
+    /// Na ordem do Python: `target_type`, `prompt`, `output_key`, `filters`.
+    pub fn new(
+        target: TargetType,
+        prompt: impl Into<Prompt>,
+        output_key: Key,
+        filters: Vec<Filter>,
+    ) -> SelectStep {
         SelectStep {
             target,
+            prompt: prompt.into(),
             output_key,
             filters,
             auto_select_if_one: false,
             skip_self_filter: false,
             skip_immunity_filter: false,
             number_options: Vec::new(),
-            number_labels: false,
             card_container: CardContainer::Hand,
             context_hero: None,
             override_player: None,
         }
     }
 
-    pub fn hex(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep::new(TargetType::Hex, output_key, filters)
+    pub fn hex(prompt: impl Into<Prompt>, output_key: Key, filters: Vec<Filter>) -> SelectStep {
+        SelectStep::new(TargetType::Hex, prompt, output_key, filters)
     }
 
-    pub fn unit(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep::new(TargetType::Unit, output_key, filters)
+    pub fn unit(prompt: impl Into<Prompt>, output_key: Key, filters: Vec<Filter>) -> SelectStep {
+        SelectStep::new(TargetType::Unit, prompt, output_key, filters)
     }
 
-    /// Número com rótulos (`number_options` + `number_labels`).
-    pub fn number(output_key: Key, options: Vec<i64>) -> SelectStep {
+    /// Número com rótulos: `number_options` e `number_labels` num par (número, texto) por opção.
+    pub fn number(
+        prompt: impl Into<Prompt>,
+        output_key: Key,
+        labelled: &[(i64, &'static str)],
+    ) -> SelectStep {
         SelectStep {
-            number_options: options,
-            number_labels: true,
-            ..SelectStep::new(TargetType::Number, output_key, Vec::new())
+            number_options: labelled.to_vec(),
+            ..SelectStep::new(TargetType::Number, prompt, output_key, Vec::new())
         }
     }
 
     /// Carta, sem filtros de propriedade de carta.
-    pub fn card(output_key: Key, card_container: CardContainer) -> SelectStep {
+    pub fn card(
+        prompt: impl Into<Prompt>,
+        output_key: Key,
+        card_container: CardContainer,
+    ) -> SelectStep {
         SelectStep {
             card_container,
-            ..SelectStep::new(TargetType::Card, output_key, Vec::new())
+            ..SelectStep::new(TargetType::Card, prompt, output_key, Vec::new())
         }
     }
 
@@ -141,13 +156,21 @@ impl SelectStep {
             _ => true,
         };
         let candidates: Vec<Cand> = match self.target {
-            TargetType::Hex => (0..game.board.tiles.len() as u16).map(Cand::Tile).collect(),
-            TargetType::Unit | TargetType::UnitOrToken => (0..st.entities.len() as EntityId)
-                .filter(|e| st.pos[*e as usize].is_some())
+            // Na ordem do Python: `board.tiles` e `entity_locations` são dicionários.
+            TargetType::Hex => game
+                .board
+                .py_order
+                .iter()
+                .copied()
+                .map(Cand::Tile)
+                .collect(),
+            TargetType::Unit | TargetType::UnitOrToken => st
+                .board_order()
+                .into_iter()
                 .filter(|e| on_board_kind(*e, self.target == TargetType::UnitOrToken))
                 .map(Cand::Entity)
                 .collect(),
-            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(*n)).collect(),
+            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
             TargetType::Card => {
                 let hero = self
                     .context_hero
@@ -250,11 +273,9 @@ impl SelectStep {
             }
         }
         let mut offered = valid.clone();
-        if self.target == TargetType::Number
-            && self.number_labels
-            && valid.len() > 1
-            && st.probe_depth <= 2
-        {
+        let labelled = self.target == TargetType::Number
+            && self.number_options.iter().any(|n| !n.1.is_empty());
+        if labelled && valid.len() > 1 && st.probe_depth <= 2 {
             // "Escolha um": modo que pararia por falta de alvo antes de qualquer coisa não é
             // oferecido; dentro de um ensaio basta saber se algum modo faz algo.
             let frame = Frame {
@@ -298,9 +319,21 @@ impl SelectStep {
             TargetType::Number => ReqKind::SelectNumber,
             TargetType::Unit => ReqKind::SelectUnit,
         };
-        let mut req = Request::new(kind, Player::Hero(actor), options);
-        req.can_skip = !mandatory;
-        StepResult::ask(req)
+        // `number_labels.get(n, str(n))`.
+        let label = |c: &Cand| {
+            let Cand::Num(n) = *c else { unreachable!() };
+            match self.number_options.iter().find(|l| l.0 == n) {
+                Some(l) if !l.1.is_empty() => OptionInfo::new(l.1),
+                _ => OptionInfo::new(Prompt::with("{}", &[V::Int(n as i32)])),
+            }
+        };
+        let req = Request::new(kind, Player::Hero(actor), self.prompt, options)
+            .skippable(!mandatory)
+            .live(st, |r| match labelled {
+                true => r.info(offered.iter().map(label)),
+                false => r,
+            });
+        st.ask(req)
     }
 }
 
@@ -361,7 +394,11 @@ fn move_sequence(
     StepResult::then(vec![
         Frame {
             base,
-            step: Step::Select(Box::new(SelectStep::hex(destination_key, filters))),
+            step: Step::Select(Box::new(SelectStep::hex(
+                Prompt::with("Select Movement Destination (Range {})", &[V::Int(range)]),
+                destination_key,
+                filters,
+            ))),
         },
         mv,
     ])
@@ -445,6 +482,7 @@ pub enum Step {
     },
     TriggerGameOver {
         winner: crate::board::Team,
+        condition: crate::combat::Victory,
     },
     // steps/reactions.py
     ReactionWindow {
@@ -548,13 +586,7 @@ pub enum Step {
         amount: u8,
     },
     // steps/effects.py
-    /// `hero`: o `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
-    OfferPassive {
-        card: CardId,
-        trigger: Trigger,
-        is_optional: bool,
-        hero: Option<u8>,
-    },
+    OfferPassive(crate::card_steps::OfferPassive),
     MarkPassiveUsed {
         card: CardId,
     },
@@ -673,13 +705,19 @@ impl Step {
                 crate::combat::defeat_unit(*victim, *killer, game, st)
             }
             Step::RemoveUnit { unit } => {
-                if st.pos[*unit as usize].is_none() {
-                    return StepResult::done();
-                }
-                st.remove(*unit);
-                StepResult::event()
+                // O evento sai mesmo que a unidade já esteja fora do tabuleiro (sem casa).
+                let (unit, from) = (*unit, st.pos[*unit as usize]);
+                st.remove(unit);
+                st.emit(|| {
+                    GameEvent::new(EventType::UnitRemoved)
+                        .target(unit)
+                        .from(from.map(|t| game.board.tile(t).hex))
+                });
+                StepResult::done()
             }
-            Step::TriggerGameOver { winner } => crate::combat::trigger_game_over(*winner, st),
+            Step::TriggerGameOver { winner, condition } => {
+                crate::combat::trigger_game_over(*winner, *condition, st)
+            }
             Step::ReactionWindow { target_key } => {
                 crate::combat::reaction_window(*target_key, base, game, st)
             }
@@ -707,9 +745,10 @@ impl Step {
                 if base.pending.take() == Some(Sel::Choice(Choice::Confirm)) {
                     return StepResult::done();
                 }
-                StepResult::ask(Request::new(
+                st.ask(Request::new(
                     ReqKind::ChooseAction,
                     Player::Hero(*hero),
+                    "Confirm your action.",
                     vec![Sel::Choice(Choice::Confirm)],
                 ))
             }
@@ -724,8 +763,19 @@ impl Step {
             }
             Step::CheckLanePush => crate::end_phase::check_lane_push(game, st),
             Step::FlipTieBreakerCoin => {
-                st.tie_breaker = st.tie_breaker.other();
-                StepResult::event()
+                let team = st.tie_breaker.other();
+                st.tie_breaker = team;
+                // `coin_face`: a moeda a favor do azul mostra a face azul; do vermelho, a laranja.
+                let face = match team {
+                    crate::board::Team::Blue => "BLUE",
+                    crate::board::Team::Red => "ORANGE",
+                };
+                st.emit(|| {
+                    GameEvent::new(EventType::TieBreakerFlipped)
+                        .meta("tie_breaker_team", team)
+                        .meta("coin_face", face)
+                });
+                StepResult::done()
             }
             Step::LogMessage => StepResult::done(),
             Step::SetContextFlag { key, value } => {
@@ -777,6 +827,7 @@ impl Step {
                     return StepResult::then(vec![unit_step]);
                 }
                 let select = SelectStep::hex(
+                    "Select Fast Travel Destination",
                     Key::TargetHex,
                     vec![Filter::FastTravelDestination {
                         unit: Some(actor),
@@ -812,8 +863,16 @@ impl Step {
                 if !bound.check(game, st, Cand::Tile(t)) {
                     return StepResult::abort_if(!base.optional);
                 }
-                st.place(*unit, t);
-                StepResult::event()
+                let (unit, from) = (*unit, st.pos[*unit as usize]);
+                st.place(unit, t);
+                // O frontend anima a viagem rápida pelo UNIT_PLACED.
+                st.emit(|| {
+                    GameEvent::new(EventType::UnitPlaced)
+                        .actor(unit)
+                        .from(from.map(|f| game.board.tile(f).hex))
+                        .to(dest)
+                });
+                StepResult::done()
             }
             Step::Clear { hero } => crate::card_steps::clear(*hero, game, st),
             Step::RecordHex {
@@ -874,20 +933,7 @@ impl Step {
             Step::GainCoins { hero_key, amount } => {
                 crate::card_steps::gain_coins(*hero_key, *amount, st)
             }
-            Step::OfferPassive {
-                card,
-                trigger,
-                is_optional,
-                hero,
-            } => crate::card_steps::offer_passive(
-                *card,
-                *trigger,
-                *is_optional,
-                *hero,
-                base,
-                game,
-                st,
-            ),
+            Step::OfferPassive(offer) => offer.resolve(base, game, st),
             Step::MarkPassiveUsed { card } => {
                 if let Some(c) = st
                     .actor_hero()
@@ -1017,11 +1063,14 @@ fn resolve_tie_breaker(tied: &[u8], base: &mut Base, game: &Game, st: &mut State
                 .iter()
                 .map(|h| Sel::Entity(st.hero_entity(*h)))
                 .collect();
-            return StepResult::ask(Request::new(
-                ReqKind::ChooseActor,
-                Player::Team(target),
-                options,
-            ));
+            let prompt = Prompt::with(
+                "Team {}, choose who acts first between {}.",
+                &[V::Team(target), V::Offered],
+            );
+            return st.ask(
+                Request::new(ReqKind::ChooseActor, Player::Team(target), prompt, options)
+                    .live(st, |r| r.context("team", target)),
+            );
         }
     } else {
         winner = Some(candidates[0]);
@@ -1039,8 +1088,36 @@ pub fn hero_turn_steps(st: &State, hero: u8) -> Vec<Frame> {
     turn_steps(st, hero, false)
 }
 
-/// Opção do menu de ação: (ação, valor).
-fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Action, i32)> {
+/// Uma opção do menu de ação.
+#[derive(Copy, Clone)]
+struct MenuOption {
+    action: Action,
+    value: i32,
+    primary: bool,
+    /// A carta não traz valor e a ação não tem um calculado: o texto mostra "-".
+    no_value: bool,
+}
+
+impl MenuOption {
+    /// O que o Python manda junto: o texto "Primary: ATTACK (4)" e os metadados `type` e `value`.
+    fn info(self) -> OptionInfo {
+        let text = match (self.primary, self.no_value) {
+            (true, false) => "Primary: {} ({})",
+            (true, true) => "Primary: {} (-)",
+            (false, false) => "Secondary: {} ({})",
+            (false, true) => "Secondary: {} (-)",
+        };
+        OptionInfo::new(Prompt::with(
+            text,
+            &[V::Action(self.action), V::Int(self.value)],
+        ))
+        .meta("type", self.action)
+        .meta("value", self.value)
+    }
+}
+
+/// As opções do menu de ação, na ordem do Python: a primária e as secundárias na ordem da carta.
+fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<MenuOption> {
     let unit = st.hero_entity(hero);
     let available = |a: Action| -> bool {
         if !rules::can_perform_action(game, st, unit, a, Some(card)) {
@@ -1048,7 +1125,8 @@ fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Actio
         }
         a != Action::FastTravel || rules::fast_travel_has_safe_zone(game, st, hero)
     };
-    let value = |a: Action, base: Option<i8>| -> i32 {
+    // `compute_option`.
+    let option = |a: Action, base: Option<i8>, primary: bool| {
         let stat = match a {
             Action::Movement => Some(Stat::Movement),
             Action::Attack => Some(Stat::Attack),
@@ -1056,9 +1134,15 @@ fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Actio
             _ => None,
         };
         let b = base.unwrap_or(0) as i32;
-        match stat {
+        let value = match stat {
             Some(s) => rules::computed_stat(game, st, unit, s, b),
             None => b,
+        };
+        MenuOption {
+            action: a,
+            value,
+            primary,
+            no_value: base.is_none() && stat.is_none(),
         }
     };
     let mut options = Vec::new();
@@ -1066,20 +1150,25 @@ fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Actio
     match primary {
         Some(a) if a != Action::Defense && a != Action::DefenseSkill => {
             if available(a) {
-                options.push((a, value(a, rules::current_primary_value(game, st, card))));
+                options.push(option(
+                    a,
+                    rules::current_primary_value(game, st, card),
+                    true,
+                ));
             }
         }
         Some(Action::DefenseSkill) if available(Action::Skill) => {
-            options.push((
+            options.push(option(
                 Action::Skill,
-                value(Action::Skill, rules::current_primary_value(game, st, card)),
+                rules::current_primary_value(game, st, card),
+                true,
             ));
         }
         _ => {}
     }
     for &(a, v) in rules::current_secondary(game, st, card) {
         if a != Action::Defense && available(a) {
-            options.push((a, value(a, Some(v))));
+            options.push(option(a, Some(v), false));
         }
     }
     options
@@ -1102,13 +1191,17 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
             base: base.clone(),
             step: Step::ResolveCard { hero },
         };
-        options.retain(|(a, _)| {
-            !matches!(a, Action::Attack | Action::Skill)
-                || crate::probe::choice_does_something(game, st, &frame, Sel::Action(*a))
+        options.retain(|o| {
+            !matches!(o.action, Action::Attack | Action::Skill)
+                || crate::probe::choice_does_something(game, st, &frame, Sel::Action(o.action))
         });
     }
     if let Some(Sel::Action(choice)) = base.pending
-        && let Some(&(act, val)) = options.iter().find(|(a, _)| *a == choice)
+        && let Some(&MenuOption {
+            action: act,
+            value: val,
+            ..
+        }) = options.iter().find(|o| o.action == choice)
     {
         let primary = rules::current_primary(game, st, card);
         let is_primary =
@@ -1160,11 +1253,14 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
         };
         return StepResult::then(card_action_lifecycle(game, st, action, action_steps));
     }
-    StepResult::ask(Request::new(
+    let req = Request::new(
         ReqKind::ChooseAction,
         Player::Hero(hero),
-        options.iter().map(|(a, _)| Sel::Action(*a)).collect(),
-    ))
+        Prompt::with("Choose action for card {}", &[V::CardName(card)]),
+        options.iter().map(|o| Sel::Action(o.action)).collect(),
+    )
+    .live(st, |r| r.info(options.iter().map(|o| o.info())));
+    st.ask(req)
 }
 
 /// A ação de carta em resolução: quem, com que carta, que ação, o valor dela e se é a primária.
@@ -1326,18 +1422,16 @@ fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     st.ctx.clear();
     st.current_actor = None;
     st.resolution_owner = None;
-    StepResult {
-        new_steps: vec![
-            Step::ReturnMinionToZone {
-                processed: Vec::new(),
-            }
-            .into(),
-            Step::CheckLanePush.into(),
-            Step::FindNextActor.into(),
-        ],
-        event: true,
-        ..Default::default()
-    }
+    let actor = st.hero_entity(hero);
+    st.emit(|| GameEvent::new(EventType::TurnEnded).actor(actor));
+    StepResult::then(vec![
+        Step::ReturnMinionToZone {
+            processed: Vec::new(),
+        }
+        .into(),
+        Step::CheckLanePush.into(),
+        Step::FindNextActor.into(),
+    ])
 }
 
 /// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
@@ -1371,7 +1465,7 @@ fn check_passive_abilities(
         let Some(info) = game.effect(c) else {
             continue;
         };
-        for config in &info.passives {
+        for (i, config) in info.passives.iter().enumerate() {
             if config.trigger != trigger {
                 continue;
             }
@@ -1387,12 +1481,13 @@ fn check_passive_abilities(
                 );
             }
             offers.push(
-                Step::OfferPassive {
+                Step::OfferPassive(crate::card_steps::OfferPassive {
                     card: c,
                     trigger,
                     is_optional: config.is_optional,
+                    config: i as u8,
                     hero,
-                }
+                })
                 .into(),
             );
         }
@@ -1417,5 +1512,12 @@ fn retrieve_card(card_key: Key, st: &mut State) -> StepResult {
     }
     st.return_card_to_hand(h, card);
     crate::active::expire_by_card(st, card);
-    StepResult::event()
+    let actor = st.hero_entity(h);
+    st.emit(|| {
+        GameEvent::new(EventType::CardRetrieved)
+            .actor(actor)
+            .meta("card_id", V::Card(card))
+            .meta("card_name", V::CardName(card))
+    });
+    StepResult::done()
 }

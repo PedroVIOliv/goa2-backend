@@ -13,6 +13,7 @@ use crate::not_ported;
 use crate::rules;
 use crate::state::{EntityId, EntityKind, Game, State, TokenType};
 use crate::steps::{CardContainer, SelectStep, Step};
+use crate::wire::{EventType, GameEvent, Prompt, V};
 
 fn mines_on_board(st: &State) -> bool {
     st.entities.iter().zip(&st.pos).any(|(e, p)| {
@@ -121,7 +122,15 @@ impl MoveUnit {
             not_ported!("MoveUnitStep com minas no tabuleiro");
         }
         st.place(unit, end);
-        StepResult::event()
+        let (from, range) = (game.board.tile(start).hex, self.range);
+        st.emit(|| {
+            GameEvent::new(EventType::UnitMoved)
+                .actor(unit)
+                .from(from)
+                .to(dest)
+                .meta("range", range)
+        });
+        StepResult::done()
     }
 }
 
@@ -171,21 +180,27 @@ pub fn push_unit(
         not_ported!("PushUnitStep com topologia");
     }
     let mut end = target_loc;
+    // `was_stopped_by_obstacle`: parou na borda do tabuleiro ou num obstáculo.
+    let (mut pushed, mut collision) = (0, false);
     for _ in 0..distance {
-        let Some(next) = game.board.tile_at(hex(end).neighbor(dir)) else {
+        let next = game.board.tile_at(hex(end).neighbor(dir));
+        let free = next.filter(|n| {
+            !rules::is_obstacle_for_actor(game, st, *n, st.current_actor.or(Some(target)))
+        });
+        let Some(next) = free else {
+            collision = true;
             break;
         };
-        if rules::is_obstacle_for_actor(game, st, next, st.current_actor.or(Some(target))) {
-            break;
-        }
         end = next;
+        pushed += 1;
     }
     if end != target_loc {
         st.place(target, end);
     }
     st.ctx.set(Key::PushVictimId, Val::Entity(target));
+    let is_token = matches!(st.entities[target as usize].kind, EntityKind::Token(_));
     let mut steps = Vec::new();
-    if !matches!(st.entities[target as usize].kind, EntityKind::Token(_)) {
+    if !is_token {
         steps.push(
             Step::CheckPassiveAbilities {
                 trigger: Trigger::AfterPush,
@@ -194,11 +209,21 @@ pub fn push_unit(
             .into(),
         );
     }
-    StepResult {
-        new_steps: steps,
-        event: true,
-        ..Default::default()
-    }
+    let actor = st.current_actor;
+    st.emit(|| {
+        GameEvent::new(if is_token {
+            EventType::TokenPushed
+        } else {
+            EventType::UnitPushed
+        })
+        .actor(actor)
+        .target(target)
+        .from(hex(target_loc))
+        .to(hex(end))
+        .meta("distance", pushed)
+        .meta("collision", collision)
+    });
+    StepResult::then(steps)
 }
 
 /// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
@@ -225,7 +250,14 @@ pub fn swap_units(
     st.remove(b);
     st.place(unit_a, loc_b);
     st.place(b, loc_a);
-    StepResult::event()
+    st.emit(|| {
+        GameEvent::new(EventType::UnitsSwapped)
+            .actor(unit_a)
+            .target(b)
+            .from(game.board.tile(loc_a).hex)
+            .to(game.board.tile(loc_b).hex)
+    });
+    StepResult::done()
 }
 
 /// `CheckAdjacencyStep` (`steps/utility.py`) com a primeira unidade fixa.
@@ -251,8 +283,8 @@ pub fn check_adjacency(
     StepResult::done()
 }
 
-fn card_select(output_key: Key) -> SelectStep {
-    SelectStep::card(output_key, CardContainer::Hand)
+fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
+    SelectStep::card(prompt, output_key, CardContainer::Hand)
 }
 
 /// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic` nem `immunity_source_id`.
@@ -266,10 +298,11 @@ pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
     if active::has_type(st, EffectType::DiscardShield) {
         not_ported!("ForceDiscardStep com cartas-escudo (DISCARD_SHIELD)");
     }
+    let prompt = Prompt::with("{}, select a card to discard.", &[V::Hero(victim)]);
     let select = SelectStep {
         context_hero: Some(HeroRef::Id(victim)),
         override_player: Some(HeroRef::Id(victim)),
-        ..card_select(Key::CardToDiscard)
+        ..card_select(prompt, Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
@@ -301,10 +334,14 @@ pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
             .into(),
         ]);
     }
+    let prompt = Prompt::with(
+        "{}, select a card to discard (or be Defeated).",
+        &[V::Unit(victim_e)],
+    );
     let select = SelectStep {
         context_hero: Some(HeroRef::Key(victim_key)),
         override_player: Some(HeroRef::Key(victim_key)),
-        ..card_select(Key::CardToDiscard)
+        ..card_select(prompt, Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
@@ -355,13 +392,23 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     };
     let gold = &mut st.heroes[h as usize].gold;
     *gold = gold.saturating_add(amount);
-    StepResult::event()
+    let actor = st.hero_entity(h);
+    st.emit(|| {
+        GameEvent::new(EventType::GoldGained)
+            .actor(actor)
+            .meta("amount", amount as i32)
+            .meta("reason", "effect")
+    });
+    StepResult::done()
 }
 
 /// `MayRepeatNTimesStep`/`MayRepeatOnceStep` (`steps/utility.py`), perguntando sempre (`ask`).
 #[derive(Clone, Debug)]
 pub struct MayRepeat {
     pub steps_template: Vec<Frame>,
+    /// O `prompt` do Python já com o fim que o passo acrescenta (" ({feitas}/{máximo} done)"):
+    /// um `{}` para cada número.
+    pub prompt: &'static str,
     pub max_repeats: u8,
     pub repeats_done: u8,
     pub lane_push_checked: bool,
@@ -371,6 +418,7 @@ impl MayRepeat {
     pub fn once(steps_template: Vec<Frame>) -> MayRepeat {
         MayRepeat {
             steps_template,
+            prompt: "Repeat action? ({}/{} done)",
             max_repeats: 1,
             repeats_done: 0,
             lane_push_checked: false,
@@ -428,9 +476,16 @@ impl MayRepeat {
         let Some(h) = st.hero_of(actor) else {
             not_ported!("MayRepeatOnceStep de quem não é herói")
         };
-        StepResult::ask(Request::new(
+        st.ask(Request::new(
             ReqKind::SelectOption,
             Player::Hero(h),
+            Prompt::with(
+                self.prompt,
+                &[
+                    V::Int(self.repeats_done as i32),
+                    V::Int(self.max_repeats as i32),
+                ],
+            ),
             vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
         ))
     }
@@ -512,49 +567,74 @@ pub fn passive_card(
 }
 
 /// `OfferPassiveStep` (`steps/effects.py`), sem passiva concedida por efeito ativo.
-pub fn offer_passive(
-    card: crate::state::CardId,
-    trigger: Trigger,
-    is_optional: bool,
-    hero: Option<u8>,
-    base: &mut Base,
-    game: &Game,
-    st: &mut State,
-) -> StepResult {
-    let Some(h) = hero.or_else(|| st.actor_hero()) else {
-        return StepResult::done();
-    };
-    let Some(c) = passive_card(game, st, h, card) else {
-        return StepResult::done();
-    };
-    // `current_effect_id`: carta virada não tem efeito.
-    if st.cards[c as usize].facedown || game.effect(c).is_none() {
-        return StepResult::done();
-    }
-    let execute = |st: &State| {
-        let steps = crate::effects::get_passive_steps(game, st, h, c, trigger);
-        if steps.is_empty() {
+#[derive(Copy, Clone, Debug)]
+pub struct OfferPassive {
+    pub card: crate::state::CardId,
+    pub trigger: Trigger,
+    pub is_optional: bool,
+    /// Qual `PassiveConfig` do efeito da carta (o índice em `EffectInfo::passives`): é dele
+    /// que sai o texto do pedido. O texto pronto aqui faria todo `Step` crescer.
+    pub config: u8,
+    /// O `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
+    pub hero: Option<u8>,
+}
+
+impl OfferPassive {
+    pub fn resolve(&self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let OfferPassive {
+            card,
+            trigger,
+            is_optional,
+            config,
+            hero,
+        } = *self;
+        let Some(h) = hero.or_else(|| st.actor_hero()) else {
             return StepResult::done();
-        }
-        let mut steps = steps;
-        steps.push(Step::MarkPassiveUsed { card }.into());
-        StepResult::then(steps)
-    };
-    if !is_optional {
-        return execute(st);
-    }
-    if let Some(sel) = base.pending.take() {
-        return if sel == Sel::Choice(Choice::Yes) {
-            execute(st)
-        } else {
-            StepResult::done()
         };
+        let Some(c) = passive_card(game, st, h, card) else {
+            return StepResult::done();
+        };
+        // `current_effect_id`: carta virada não tem efeito.
+        let Some(info) = game.effect(c).filter(|_| !st.cards[c as usize].facedown) else {
+            return StepResult::done();
+        };
+        let execute = |st: &State| {
+            let steps = crate::effects::get_passive_steps(game, st, h, c, trigger);
+            if steps.is_empty() {
+                return StepResult::done();
+            }
+            let mut steps = steps;
+            steps.push(Step::MarkPassiveUsed { card }.into());
+            StepResult::then(steps)
+        };
+        if !is_optional {
+            return execute(st);
+        }
+        if let Some(sel) = base.pending.take() {
+            return if sel == Sel::Choice(Choice::Yes) {
+                execute(st)
+            } else {
+                StepResult::done()
+            };
+        }
+        // `config.prompt or f"Use {card.name} passive ability?"`.
+        let prompt = match info.passives.get(config as usize) {
+            Some(config) if !config.prompt.is_empty() => Prompt::new(&config.prompt),
+            _ => Prompt::with("Use {} passive ability?", &[V::CardName(c)]),
+        };
+        st.ask(
+            Request::new(
+                ReqKind::ConfirmPassive,
+                Player::Hero(h),
+                prompt,
+                vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
+            )
+            .live(st, |r| {
+                r.context("card_id", V::Card(card))
+                    .context("card_name", V::CardName(c))
+            }),
+        )
     }
-    StepResult::ask(Request::new(
-        ReqKind::ConfirmPassive,
-        Player::Hero(h),
-        vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
-    ))
 }
 
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e

@@ -10,6 +10,7 @@ use crate::data::Action;
 use crate::error::InputError;
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::Step;
+use crate::wire::{Meta, Prompt, V};
 
 /// Trecho da referência que o Rust ainda não tem: um marcador de desenvolvimento, como o
 /// `todo!()`. A conferência para aqui, com o nome, em vez de seguir com um palpite. Um herói só
@@ -41,6 +42,16 @@ impl Choice {
             Choice::Skip => "SKIP",
             Choice::Pass => "PASS",
             Choice::Respawn => "RESPAWN",
+        }
+    }
+
+    /// O texto que o Python mostra na opção quando o passo não diz outro (`InputOption.text`).
+    pub fn text(self) -> &'static str {
+        match self {
+            Choice::Confirm => "Confirm",
+            Choice::Yes => "Yes",
+            Choice::No => "No",
+            c => c.as_str(),
         }
     }
 }
@@ -125,22 +136,97 @@ pub enum Player {
     Simultaneous,
 }
 
+/// O texto e os números de uma opção (`InputOption.text` e `.metadata`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct OptionInfo {
+    pub text: Prompt,
+    /// Até dois pares (chave do Python, valor), na ordem do Python.
+    pub metadata: [Option<(&'static str, V)>; 2],
+}
+
+impl OptionInfo {
+    pub fn new(text: impl Into<Prompt>) -> OptionInfo {
+        OptionInfo {
+            text: text.into(),
+            metadata: [None; 2],
+        }
+    }
+
+    /// Uma chave de `metadata` (no máximo duas).
+    pub fn meta(mut self, key: &'static str, value: impl Into<V>) -> OptionInfo {
+        let free = self.metadata.iter_mut().find(|m| m.is_none());
+        *free.expect("OptionInfo com mais de dois metadados") = Some((key, value.into()));
+        self
+    }
+}
+
+/// `InputRequest` (`domain/input.py`). `wire::request_json` dá o JSON que o frontend recebe.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub kind: ReqKind,
     pub player: Player,
+    /// O texto do pedido. O frontend reconhece alguns pedidos por ele.
+    pub prompt: Prompt,
+    /// As opções, na ordem do Python (o bot desempata pela primeira).
     pub options: Vec<Sel>,
     pub can_skip: bool,
+    /// O texto e os números de cada opção, na ordem de `options`. Vazio quando o texto de cada
+    /// opção é o padrão (o id; "Yes", "No" e "Confirm" nas respostas fixas) e com a partida fora
+    /// do ar (`Request::live`).
+    pub option_info: Vec<OptionInfo>,
+    /// `context`: as chaves a mais que o Python manda no pedido (valor do ataque, defesa
+    /// necessária...), com o nome do Python. Vazio com a partida fora do ar.
+    pub context: Vec<(&'static str, Meta)>,
 }
 
 impl Request {
-    pub fn new(kind: ReqKind, player: Player, options: Vec<Sel>) -> Request {
+    /// Na ordem do Python: `request_type`, `player_id`, `prompt`, `options`.
+    pub fn new(
+        kind: ReqKind,
+        player: Player,
+        prompt: impl Into<Prompt>,
+        options: Vec<Sel>,
+    ) -> Request {
         Request {
             kind,
             player,
+            prompt: prompt.into(),
             options,
             can_skip: false,
+            option_info: Vec::new(),
+            context: Vec::new(),
         }
+    }
+
+    /// `can_skip=True`.
+    pub fn skippable(mut self, can_skip: bool) -> Request {
+        self.can_skip = can_skip;
+        self
+    }
+
+    /// O que só quem mostra o pedido usa (`info` e `context`): `fill` só roda com a partida ao
+    /// vivo (`State::live`), e o treino e a busca não pagam por isso.
+    #[inline]
+    pub fn live(self, st: &State, fill: impl FnOnce(Request) -> Request) -> Request {
+        /// Fora de linha e fria, como `State::collect`.
+        #[cold]
+        #[inline(never)]
+        fn filled(r: Request, fill: impl FnOnce(Request) -> Request) -> Request {
+            fill(r)
+        }
+        if st.live() { filled(self, fill) } else { self }
+    }
+
+    /// O texto e os números de cada opção, na ordem de `options`. Dentro de `live`.
+    pub fn info(mut self, info: impl IntoIterator<Item = OptionInfo>) -> Request {
+        self.option_info = info.into_iter().collect();
+        self
+    }
+
+    /// Uma chave de `context`. Dentro de `live`.
+    pub fn context(mut self, key: &'static str, value: impl Into<Meta>) -> Request {
+        self.context.push((key, value.into()));
+        self
     }
 
     /// A resposta está entre as opções oferecidas (ou é "SKIP" num pedido que deixa pular).
@@ -253,11 +339,10 @@ impl<T: Into<Step>> From<T> for Frame {
 #[derive(Debug, Default)]
 pub struct StepResult {
     pub unfinished: bool,
-    pub request: Option<Request>,
+    /// O passo pediu uma decisão: o pedido está em `State::request` (`State::ask`).
+    pub asked: bool,
     pub new_steps: Vec<Frame>,
     pub abort: bool,
-    /// Houve evento público (o ensaio para no primeiro).
-    pub event: bool,
 }
 
 impl StepResult {
@@ -267,19 +352,6 @@ impl StepResult {
     pub fn then(new_steps: Vec<Frame>) -> StepResult {
         StepResult {
             new_steps,
-            ..Default::default()
-        }
-    }
-    pub fn ask(request: Request) -> StepResult {
-        StepResult {
-            request: Some(request),
-            ..Default::default()
-        }
-    }
-    /// Terminou e houve evento público.
-    pub fn event() -> StepResult {
-        StepResult {
-            event: true,
             ..Default::default()
         }
     }
@@ -293,6 +365,20 @@ impl StepResult {
     pub fn abort() -> StepResult {
         StepResult {
             abort: true,
+            ..Default::default()
+        }
+    }
+}
+
+impl State {
+    /// Pede uma decisão (o `requires_input=True, input_request=...` do Python): o pedido fica
+    /// em aberto no estado e o passo volta para a pilha. O pedido vai direto para o estado, e
+    /// não dentro do `StepResult`, porque todo passo devolve um `StepResult` e quase nenhum pede
+    /// decisão: com o pedido dentro, o resultado teria 160 bytes em vez de 32.
+    pub fn ask(&mut self, request: Request) -> StepResult {
+        self.request = Some(request);
+        StepResult {
+            asked: true,
             ..Default::default()
         }
     }
@@ -353,14 +439,15 @@ pub fn process_stack(game: &Game, st: &mut State) {
             clear_after_abort(st);
             continue;
         }
-        if let Some(mut request) = result.request {
-            if let Some(controller) = action_controller(st, request.player) {
-                request.player = controller;
+        if result.asked {
+            let mut player = st.request.as_ref().expect("pediu sem pedido").player;
+            if let Some(controller) = action_controller(st, player) {
+                player = controller;
+                st.request.as_mut().expect("pediu sem pedido").player = controller;
             }
             let confirm_only = matches!(frame.step, Step::ConfirmResolution { .. });
             st.stack.push(frame);
-            manage_rollback(st, &request, confirm_only);
-            st.request = Some(request);
+            manage_rollback(st, player, confirm_only);
             return;
         }
         if result.unfinished {
@@ -394,7 +481,7 @@ fn clear_after_abort(st: &mut State) {
 /// outro jogador no turno de alguém é fronteira (`rollback_reanchor_pending`), e então o
 /// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
 /// só confirmar) desfaz a marca. As fotos para desfazer não importam ao motor.
-fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
+fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
     let Some(actor) = st.current_actor else {
         return;
     };
@@ -402,7 +489,7 @@ fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
         return;
     }
     let owner = st.resolution_owner.map_or(actor, |h| st.hero_entity(h));
-    if !matches!(request.player, Player::Hero(h) if st.hero_entity(h) == owner) {
+    if !matches!(player, Player::Hero(h) if st.hero_entity(h) == owner) {
         st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
     } else if !confirm_only {
         st.ctx.remove(Key::RollbackReanchorPending);
