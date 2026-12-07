@@ -14,3 +14,6 @@ flate2 = "1"
 
 [profile.release]
 debug = 1
+# One unit: with the default 16, where the compiler splits the crate decides what gets inlined,
+# and an unrelated change moved the speed ruler by 5%. One unit is faster and steadier.
+codegen-units = 1
