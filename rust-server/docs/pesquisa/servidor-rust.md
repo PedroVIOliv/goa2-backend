@@ -107,7 +107,7 @@ Formatos, campos e textos: contrato 2 e 3. Aqui, só a ligação. "Sessão" é a
 
 | Rota | Fatia | Quem atende |
 |---|---|---|
-| `GET /heroes/metadata` | F1 | `data::heroes()` filtrado por `effects::hero_is_ready`; `difficulty_stars` falta no `HeroDef` (seção 4.4) |
+| `GET /heroes/metadata`, `GET /heroes` | F1 | `data::heroes()` filtrado por `effects::hero_is_ready`; `difficulty_stars` falta no `HeroDef` (seção 4.4). **Herói beta não entra** (decisão do Jonathan, 07/12: `is_playtest` do Python, hoje só a Cordelia, só é portado quando sair oficialmente): a resposta é a mesma com ou sem `?include_playtest=true` |
 | `GET /drafts/maps` | F1 | os 6 nomes de `Board::builtin`, em ordem alfabética |
 | `POST /games` | F1 | `state::create_game(Board::builtin(map)?, data::heroes(), red, blue, game_type, seed)`; semente de 128 bits do sistema; `st.events = Events::on()`; 201 com os tokens |
 | `GET /games/{id}/spectator-token` | F1 | registro |
@@ -116,7 +116,7 @@ Formatos, campos e textos: contrato 2 e 3. Aqui, só a ligação. "Sessão" é a
 | `GET /drafts/modes`, `POST /drafts`, `/join`, `/team`, `/captain`, `/start`, `/action`, `/claim`, `PATCH /settings`... | F10 | `draft.rs` no servidor; o `claim` que completa cria a partida pelo caminho do `POST /games` |
 | `POST /games/{id}/bug-reports` e as de administração de relatórios | F12 | disco, com teto de tamanho e de quantidade |
 | `POST /games/{id}/share`, `GET /shared/{token}` e `/state`, `/replays/*`, `/shares/*` | F12 | `replay::rebuild` + visão com tudo revelado (`reveal_all`) |
-| As da 2.2 do contrato (`GET /heroes`, `GET /games/{id}`, jogadas por REST) | F12, só as que alguém usar | sessão |
+| As da 2.2 do contrato (`GET /games/{id}`, jogadas por REST) | F12, só as que alguém usar | sessão |
 
 Erros: 404 `{"detail":"Not Found"}`, 405 com `allow`, 401 e 404 de partida com o texto do Python (medidos). O 422 de validação tem corpo `{"detail":[{"type","loc","msg","input"}]}` gerado pelo Pydantic: o Rust devolve o mesmo status e o mesmo formato, mas o texto de `msg` não será igual letra a letra. O frontend não o mostra: `detail` que não é texto vira uma frase genérica (contrato 2).
 
@@ -146,3 +146,116 @@ Detalhes que a sonda mostrou e o contrato não traz:
 - `STATE_UPDATE` tem as chaves nesta ordem: `type, view, input_request?, awaiting_input, winner?, hero_names?, events?, client_action_id?`; `events` some quando a lista é vazia. `ACTION_RESULT` sempre traz `events`, `input_request` (pode ser `null`) e `winner` (pode ser `null`).
 - Erro **devolvido** pelo tratador (por exemplo "Decision already timed out") ainda manda `STATE_UPDATE` a todos; erro **levantado** (vez errada, fase errada, carta fora da mão) manda `ERROR` só ao autor.
 - O JSON do fio é compacto e com acentos crus (`json.dumps(separators=(",", ":"), ensure_ascii=False)`, `starlette/websockets.py:174`), o que o `serde_json::to_string` também faz.
+
+## 4. Visão por jogador
+
+A visão ainda não existe no Rust. Ela vai para o motor (`src/view.rs`), porque é regra conferível e o bot a usa (contrato 9). Formato de cada campo: contrato 4.
+
+### 4.1 Como montar
+
+`view::build(game, st, viewer)` com `enum Viewer { Hero(u8), Spectator, All }` (`All` é o `reveal_all` do visualizador de administrador; nunca sai do jogo ao vivo). São 23 chaves, na ordem de `py:domain/views.py:88-130`. Medido numa `STATE_UPDATE` de jogador (1v1, forgotten_island, mediana de 89.557 bytes):
+
+| Pedaço | Bytes | Igual para todos? | Como o Rust monta |
+|---|---|---|---|
+| `board.tiles` (572 casas) e `board.zones` | 72.428 | sim | **molde por mapa**, feito uma vez: o JSON pronto de cada casa com um furo no `occupant_id`. Por envio, só os furos são preenchidos |
+| `board.entity_locations` | 472 | sim | uma vez por envio, na ordem do dicionário do Python (`Entity::rank`) |
+| `teams` | 13.751 | não | cada herói em **duas** versões: a do dono (mão, baralho e cartas viradas inteiras) e a pública (`{count}`, só cartas à mostra). Confirmado em `py:domain/views.py`: a visibilidade só depende de "é o meu herói?" e da face da carta |
+| `unresolved_cards`, `tokens`, `starting_position` | pequenos | não | por destinatário |
+| o resto (fase, rodada, efeitos, marcadores, peças, `card_guess`, `card_reveal`, `time_control`, `clock`) | ~3.000 | sim | uma vez por envio |
+
+A mensagem de cada destinatário é a concatenação dos pedaços; a do espectador é uma só para todos (`Bytes` compartilhado, como no Python). Entre duas visões seguidas do mesmo jogador (244 pares medidos) o tabuleiro só mudou em 13,5% das vezes: guardar o último tabuleiro montado é um ganho barato a mais.
+
+**Em duas etapas, com medição entre elas.** F1 monta tudo direto com `json!` (certo antes de rápido; a F2 confere). A F3 troca pelos pedaços e mede antes e depois. Custo que sobra, medido no PC com zlib: comprimir uma mensagem de 89 KB leva 1,16 ms no nível 6 (9,6 KB) e 0,29 ms no nível 1 (12,0 KB). A compressão roda na tarefa de escrita de cada conexão, fora da tarefa da partida. No Pi: **não medido** (fatia F9, que escolhe o nível).
+
+### 4.2 O que esconder
+
+Três filtros, todos em `src/visibility.rs`, espelhos de `py:server/visibility.py`, sobre uma função só: `card_visible_to(st, carta, viewer)`.
+
+1. **Visão:** carta virada de outro herói não aparece; mão e baralho dos outros viram `{count}`; ficha virada vira `token_type: "mine"`, `name: "Mine"` para quem não é o dono.
+2. **Pedido:** só quem pode responder o recebe (o herói, o time em `team:X`, ou cada um em `simultaneous`); no `UPGRADE_PHASE`, `players` é cortado para a entrada do próprio jogador. `awaiting_input` é público.
+3. **Eventos:** o filtro do Python anda pela árvore do evento **já em JSON** e apaga (`null`) todo texto igual ao id de uma carta escondida do destinatário; em chaves com `card` ou `spell`, também nomes de carta, e compacta listas. O Rust faz igual, sobre a saída de `wire::event_json`, e não sobre o evento tipado: há textos que não são carta e batem com id de carta (`source: "alternative_timelines"` e `source: "ready_for_war"` são ids de ultimates), e o Python os apaga também. `GUESSED_CARD_REVEALED` e `CARD_REVEALED` passam inteiros. A visibilidade é a do estado **depois** do comando.
+
+O `label` do histórico de overrides passa pelo mesmo filtro. **Teste de vazamento** (F2, não depende do Python): nas partidas aleatórias, nenhuma mensagem para X contém, em nenhum texto, o id ou o nome de uma carta escondida de X.
+
+### 4.3 Como conferir byte a byte
+
+Pega carona nas partidas gravadas, que já comparam eventos e pedidos a cada decisão (`docs/construcao.md`, "Como conferimos"). A visão tem ~90 KB por jogador por decisão, então não dá para gravá-la inteira (uma partida daria ~750 MB):
+
+- `tools/conferencia/trace_games.py --views` grava, a cada decisão, **dois números**: `"vh": [cru, canônico]`. É o CRC-32 dos bytes que cada destinatário receberia (cada herói na ordem da mesa, depois o espectador): `view`, `input_request` filtrado, `awaiting_input` e os eventos filtrados, com `now_ms` fixo. "Cru" é o JSON como vai no fio; "canônico" é o mesmo com as chaves ordenadas. `zlib.crc32` no Python e `flate2::Crc` no Rust (já é dependência de teste): nenhuma biblioteca nova. Custa ~20 bytes por decisão.
+- A cada 200 decisões vai também a visão inteira de cada destinatário, para o `cargo test` mostrar a diferença campo a campo sem precisar do Python.
+- `tools/conferencia/dump_view.py --trace X --game N --decision D` (novo) refaz a partida no Python até a decisão D e imprime as visões, para qualquer outro ponto.
+- **Regra do teste:** o canônico diferente falha (é o que o frontend lê). O cru diferente com o canônico igual é só ordem de chaves: sai no relatório e passa a falhar quando Arien × Brogan bater inteiro.
+- As gravadas são 1v1. Entram 2 partidas 2v2 (Arien e Rowenna × Brogan e Misa), para o `{count}` de aliado, o pedido de time e o `CHOOSE_ACTOR`.
+
+Onde o byte pode sair diferente: ordem das chaves (o `serde_json` já está com `preserve_order`: sai como escrita), número não inteiro (na sessão medida, **nenhum** na visão, nos eventos ou nos pedidos; só o `x` do `POINTER`, que é repasse) e o relógio (instante fixo no teste). O resto das armadilhas está no contrato 11.2.
+
+### 4.4 O que o motor ainda precisa ganhar
+
+O motor já entrega eventos, pedidos, erros como `Result` e os dados embutidos. Falta, conferido por busca no código:
+
+| O quê | Fatia |
+|---|---|
+| `view.rs` e `visibility.rs` inteiros (4.1 e 4.2) | F1, F2 |
+| Carta na visão: a versão completa e a mascarada (`current_*`), com `effective_initiative`, `is_active`, `spell_rank`; `wire::card_json` hoje devolve `is_active_base`, `enraged_active_override` e `metadata` com valor padrão | F1 |
+| `difficulty_stars` e `title` no `HeroDef` (existem em `data/heroes.json`) | F1 |
+| `Sel` a partir do JSON da `selection` (hoje só em `examples/regua.rs` e nos testes) | F1 |
+| `session.rs`: tipo do resultado (`INPUT_NEEDED`...), vencedor, `request_id` e `can_rollback` na ordem das chaves do Python, foto e `rollback()` | F1 (resultado), F4 (desfazer) |
+| Congelar o desfazer por fora (lance automático) | F4 |
+| `replay.rs`: aplicar um registro do log | F5 |
+| `uncommit_card`, `finish_planning`, posições iniciais, trapaças (`cheats_enabled`, moedas) | F11 |
+| As 19 operações de override e o resumo delas | F7 |
+| `upgrade_reveal_snapshot` (itens na visão durante o upgrade) | F1 |
+
+Fora do desenho por enquanto: `controlled_hero_id` (Hanu, não portado) e tudo o que é só da Cordelia (`card_reveal` vai sempre `null`).
+
+## 5. O que é só do jogo ao vivo
+
+Cada função é uma opção da partida (`GameOptions`, escolhida na criação) e mora **fora do `State`**: o treino chama `submit_input` direto, nunca cria uma sessão, e por isso não paga nem um byte. O motor só tem a chave que já existe (`st.events`).
+
+| Função | Ligada guarda | Desligada |
+|---|---|---|
+| Eventos | a lista até o `take_events` de cada comando | `st.emit` não monta nada (já é assim) |
+| Desfazer | 1 cópia do `State` (~5 KB) + o `request_id` da âncora | nenhuma cópia; `ROLLBACK` responde `"No rollback snapshot available"`; `can_rollback` nunca aparece |
+| Log de decisões | 1 linha por decisão no arquivo (~100 bytes) e um registro compacto na memória | nada; sem ele não há rewind, histórico, compartilhamento nem volta depois de reinício |
+| Rewind | nada (refaz do log) | recusado com `no_replay`, como no Python |
+| Relógio | o estado do relógio e um prazo na tarefa da partida | `clock: null`; nenhum temporizador |
+| Log de texto | arquivo com teto | nada |
+
+### 5.1 Desfazer
+
+`Session` guarda `undo: Option<(State, RequestId, dono)>`. A foto é `st.clone()` quando chega o primeiro pedido acionável do dono do turno (a âncora, contrato 7.1). O motor já trata as marcas de fronteira e de congelamento (`manage_rollback`, `Key::RollbackFrozen`); a sessão só tira e devolve a foto. Depois do `ROLLBACK`, o pedido volta com o id original da âncora (medido), por isso o id fica junto da foto.
+
+**Cuidado conhecido:** o pedido `"Confirm your action."` é do motor e fica mesmo com o desfazer desligado. O bot responde a ele e as partidas gravadas o comparam.
+
+### 5.2 Log de decisões, guardar e reiniciar
+
+O log tem o formato do Python: cabeçalho `setup` com a semente de 128 bits e uma linha por registro (`commit`, `input`, `rollback`, `timer_timeout`, `ov_rewind`...), em `replays/<id>.jsonl`. Manter o formato permite conferir nos dois sentidos (seção 7).
+
+**O log é o save.** O Python regrava o estado inteiro a cada lance (medido: 210.736 bytes, 81 vezes numa sessão de 81 lances). O log da mesma sessão tem 7.916 bytes. No Rust, refazer uma partida de 2.800 decisões custa na casa de 10 ms (3,2 µs por decisão na régua). Então:
+- por lance, o servidor acrescenta uma linha ao log (sem `fsync`, como o Python);
+- ao lado, `games/<id>.meta.json` com tokens, nomes e opções, escrito na criação e na primeira entrada;
+- no reinício, lê os meta; cada partida é refeita do log no primeiro acesso. O mesmo caminho serve à partida que saiu da memória pelo teto (2.4).
+
+Não há serialização do `State` no jogo ao vivo. **O porém:** refazer depende de as regras não terem mudado desde que a partida foi jogada. Uma versão nova do servidor com regra corrigida pode não conseguir refazer uma partida em andamento (ticket `.scratch/motor-rust/issues/09`, aberto). O Python sofre menos disso, porque guarda o estado; é a decisão 1.
+
+### 5.3 Rewind por voto
+
+A votação (uma proposta por vez, mais da metade dos conectados, 120 s) é do servidor. Aprovado: refaz do log até `to` dentro da própria tarefa, troca a sessão, acrescenta `ov_rewind` (o log nunca é cortado) e manda `STATE_UPDATE` sem eventos. Refazer precisa reproduzir os `rollback` (o desfazer fica ligado durante o refazer) e os lances automáticos (que congelam o desfazer).
+
+### 5.4 Relógio
+
+A conta (débito, banco, prazo, suspensão por inatividade) é `clock.rs` no motor, pura, com o instante vindo de fora, e conferida contra o Python por fixtures próprias. O estado do relógio fica na partida do servidor, não no `State`. A tarefa da partida tem um só prazo no `select!`. Prazo vencido: escolha automática na ordem do Python (HOLD, SKIP, PASS, senão sorteio com o aleatório do sistema), gravada como `timer_timeout`, com os eventos de relógio na frente dos outros. Depois de reinício, o tempo parado não é cobrado.
+
+## 6. Bots no jogo ao vivo enquanto o bot Rust não existe
+
+Hoje só a `ludoroo-ai` tem bots ao vivo: `POST /games` com `bots: {herói: {kind: "random" | "heuristic" | "ismcts"}}`. O frontend `master` não manda esse campo. No Python o bot roda dentro do servidor, sobre uma cópia do estado do Python (`py:server/bots.py`).
+
+Proposta em três passos:
+
+1. **O encaixe (fatia F13).** Uma tarefa por partida com bots, com as mesmas regras do Python: recebe da tarefa da partida uma cópia do `State` quando a decisão é de um bot; calcula fora dela (`spawn_blocking`, com um teto de buscas simultâneas no processo); devolve um comando comum com o `request_id` que respondeu. Se a partida andou nesse meio tempo, o id não bate e o comando é descartado, pela mesma checagem dos humanos. Espera 0,5 s entre jogadas com humano na mesa, responde "pronto" sozinho, congela o desfazer e grava `"automatic": true` no log.
+2. **`random` já, nativo.** É uma linha (sortear entre as opções oferecidas). Serve para uma pessoa testar a partida sozinha e para exercitar o servidor inteiro com partidas completas.
+3. **`heuristic` e `ismcts` esperam o bot Rust** (`bot-no-rust.md`, plano em fatias). Até lá o servidor Rust responde 400 a esses tipos, e quem quer jogar contra o bot de hoje usa o servidor Python que já roda para o treino.
+
+Alternativa que **não** recomendo: um processo Python ao lado, que acompanha a partida pelo log de decisões (o formato é o mesmo), refaz o estado no motor Python, roda o agente atual e responde pelo WebSocket. Funciona no PC, mas traz de volta a ponte que o ticket 13 fechou, cada processo de busca do Python ocupa 400 a 580 MB (não cabe no Pi) e qualquer diferença de regra entre os dois motores dessincroniza o bot. Fica como decisão 6.
+
+**Informação oculta:** a tarefa entrega ao bot o `State` inteiro, como o Python faz. Olhar só o que o herói vê é contrato do bot (ele usa a visão por jogador), não do servidor.
