@@ -386,7 +386,7 @@ fn split(stats: CardStats, repeat_adjacent_only: bool) -> Vec<Frame> {
         active_if(
             Key::SplitQualifies,
             MayRepeat {
-                prompt: "Repeat the attack on a different unit?",
+                prompt: "Repeat the attack on a different unit? ({}/{} done)",
                 ..MayRepeat::once(vec![
                     SelectStep::unit(
                         "Repeat on a different unit",
