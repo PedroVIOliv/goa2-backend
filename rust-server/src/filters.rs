@@ -46,6 +46,30 @@ pub enum Filter {
     ExcludeIdentity { exclude_self: bool, exclude_keys: Vec<Key> },
     /// `ImmunityFilter` (`filters_units.py`).
     Immunity,
+    /// `OrFilter` (`filters_composite.py`).
+    Or(Vec<Filter>),
+    /// `InStraightLineFilter` (`filters_geometry.py`).
+    InStraightLine { origin: Option<EntityId> },
+    /// `StraightLinePathFilter` (`filters_geometry.py`).
+    StraightLinePath { origin: Option<EntityId> },
+    /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
+    /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
+    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter`.
+    ChargeAnchor,
+    /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
+    PlayedCard { action: crate::data::Action },
+    /// `LineBehindTargetFilter` (`filters_geometry.py`).
+    LineBehindTarget { target_key: Key, length: i32 },
+    /// `AdjacencyToContextFilter` (`filters_units.py`).
+    AdjacencyToContext { target_key: Key },
+    /// `HasEmptyNeighborFilter` (`filters_hex.py`).
+    HasEmptyNeighbor,
+    /// `CanBeMovedByActorFilter` (`filters_units.py`).
+    CanBeMovedByActor,
+    /// `SpawnPointFilter` (`filters_hex.py`), sem `minion_only`.
+    SpawnPoint { has_spawn_point: bool },
+    /// `AdjacentSpawnPointFilter` (`filters_hex.py`), sem `battle_zone_only` e `minion_only`.
+    AdjacentSpawnPoint { is_empty: bool, must_not_have: bool },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -71,6 +95,9 @@ pub enum Bound {
     Range(Option<(TileId, i32, Option<i32>)>),
     Reach(Vec<bool>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
+    Or(Vec<Bound>),
+    /// Filtro sem preparo: o `bind` padrão do Python (`apply` por candidato).
+    Apply(Filter),
 }
 
 fn is_illusion(st: &State, e: EntityId) -> bool {
@@ -151,6 +178,8 @@ impl Filter {
                 Bound::Exclude(*exclude_self, exclude_keys.iter().filter_map(|k| st.ctx.some(k).cloned()).collect())
             }
             Filter::Immunity => Bound::Immunity,
+            Filter::Or(fs) => Bound::Or(fs.iter().map(|f| f.bind(game, st)).collect()),
+            f => Bound::Apply(f.clone()),
         }
     }
 }
@@ -241,6 +270,117 @@ impl Bound {
                 }
                 st.occupant[t as usize].is_none()
             }
+            Bound::Or(bs) => bs.iter().any(|b| b.check(game, st, c)),
+            Bound::Apply(f) => apply(f, game, st, c),
         }
+    }
+}
+
+/// Topologia (`engine/topology.py`): sem efeitos ativos, tudo está conectado.
+fn topology_guard(st: &State, what: &str) {
+    if !st.active_effects.is_empty() {
+        not_ported!("topologia com efeitos ativos ({what})");
+    }
+}
+
+/// A casa do candidato: a própria casa ou onde a unidade está.
+fn cand_tile(st: &State, c: Cand) -> Option<TileId> {
+    match c {
+        Cand::Tile(t) => Some(t),
+        Cand::Entity(e) => st.pos[e as usize],
+        _ => None,
+    }
+}
+
+/// `FilterCondition.apply` dos filtros sem preparo.
+fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
+    let hex = |t: TileId| game.board.tile(t).hex;
+    match f {
+        Filter::InStraightLine { origin } => {
+            let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else { return false };
+            let Some(t) = cand_tile(st, c) else { return false };
+            if !hex(o).is_straight_line(hex(t)) {
+                return false;
+            }
+            topology_guard(st, "InStraightLineFilter");
+            true
+        }
+        Filter::StraightLinePath { origin } => {
+            let Cand::Tile(t) = c else { return false };
+            let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else { return false };
+            if !hex(o).is_straight_line(hex(t)) {
+                return false;
+            }
+            let path = hex(o).line_to(hex(t));
+            path[..path.len().saturating_sub(1)].iter().all(|h| match game.board.tile_at(*h) {
+                None => false,
+                Some(p) => !rules::is_obstacle_for_actor(game, st, p, *origin) || rules::is_passable_token(st, p),
+            })
+        }
+        Filter::ChargeAnchor => {
+            let Some(o) = cand_tile(st, c) else { return false };
+            let team = Filter::Team { relation: crate::combat::Relation::Enemy }.bind(game, st);
+            let immunity = Filter::Immunity.bind(game, st);
+            (0..st.entities.len() as EntityId).any(|e| {
+                if matches!(st.entities[e as usize].kind, crate::state::EntityKind::Token(_)) {
+                    return false;
+                }
+                let Some(p) = st.pos[e as usize] else { return false };
+                if hex(o).distance(hex(p)) > 1 {
+                    return false;
+                }
+                topology_guard(st, "charge_anchor_filter");
+                team.check(game, st, Cand::Entity(e)) && immunity.check(game, st, Cand::Entity(e))
+            })
+        }
+        Filter::PlayedCard { action } => {
+            let Cand::Entity(e) = c else { return false };
+            let Some(h) = st.hero_of(e) else { return false };
+            let hero = &st.heroes[h as usize];
+            let slot = hero.played.get(st.turn as usize - 1).copied().flatten();
+            slot.into_iter().chain(hero.current).any(|card| rules::current_primary(game, st, card) == Some(*action))
+        }
+        Filter::LineBehindTarget { target_key, length } => {
+            let Some(target) = ctx_entity(st, target_key).and_then(|e| st.pos[e as usize]) else { return false };
+            let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else { return false };
+            let Some(t) = cand_tile(st, c) else { return false };
+            let Some(dir) = hex(o).direction_to(hex(target)) else { return false };
+            if t == target || hex(target).direction_to(hex(t)) != Some(dir) {
+                return false;
+            }
+            topology_guard(st, "LineBehindTargetFilter");
+            hex(target).distance(hex(t)) as i32 <= *length
+        }
+        Filter::AdjacencyToContext { target_key } => {
+            let Some(target) = ctx_entity(st, target_key).and_then(|e| st.pos[e as usize]) else { return false };
+            let Some(t) = cand_tile(st, c) else { return false };
+            if hex(t).distance(hex(target)) != 1 {
+                return false;
+            }
+            topology_guard(st, "AdjacencyToContextFilter");
+            true
+        }
+        Filter::HasEmptyNeighbor => {
+            let Some(t) = cand_tile(st, c) else { return false };
+            topology_guard(st, "HasEmptyNeighborFilter");
+            game.board.neighbors[t as usize].iter().flatten().any(|n| !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
+        }
+        Filter::CanBeMovedByActor => {
+            let Cand::Entity(e) = c else { return false };
+            st.current_actor.is_none() || rules::can_be_displaced(st, e, "MOVE")
+        }
+        Filter::SpawnPoint { has_spawn_point } => match c {
+            Cand::Tile(t) => game.board.tile(t).spawn.is_some() == *has_spawn_point,
+            _ => false,
+        },
+        Filter::AdjacentSpawnPoint { is_empty, must_not_have } => {
+            let Some(t) = cand_tile(st, c) else { return false };
+            topology_guard(st, "AdjacentSpawnPointFilter");
+            let has_adj = game.board.neighbors[t as usize].iter().flatten().any(|n| {
+                game.board.tile(*n).spawn.is_some() && (!*is_empty || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
+            });
+            if *must_not_have { !has_adj } else { has_adj }
+        }
+        _ => unreachable!("filtro com preparo próprio"),
     }
 }

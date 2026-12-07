@@ -247,3 +247,12 @@ pub fn validate_movement_path(
     }
     false
 }
+
+/// `can_be_moved`/`can_be_pushed`/`can_be_swapped`/`can_be_placed` (`validation_displacement.py`)
+/// sem a casa de destino: só `PLACEMENT_PREVENTION` impede (`kind` é o `DisplacementType`).
+pub fn can_be_displaced(st: &State, _unit: EntityId, kind: &str) -> bool {
+    if !st.active_effects.is_empty() {
+        not_ported!("deslocamento ({kind}) com efeitos ativos (PLACEMENT_PREVENTION)");
+    }
+    true
+}

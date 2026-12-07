@@ -19,8 +19,15 @@ pub enum TargetType {
     Number,
 }
 
-/// `SelectStep` (`steps/selection.py`). Os campos de carta e de número entram quando um efeito
-/// portado precisar deles.
+/// `CardContainerType` da referência (só os usados por efeitos portados).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardContainer {
+    Hand,
+    Discard,
+}
+
+/// `SelectStep` (`steps/selection.py`). Os filtros de propriedade de carta entram quando um
+/// efeito portado precisar deles.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
     pub target: TargetType,
@@ -29,15 +36,51 @@ pub struct SelectStep {
     pub auto_select_if_one: bool,
     pub skip_self_filter: bool,
     pub skip_immunity_filter: bool,
+    pub number_options: Vec<i64>,
+    /// `number_labels` não vazio: o texto não é conferido, só se há rótulo (o rótulo liga o
+    /// ensaio de cada número).
+    pub number_labels: bool,
+    pub card_container: CardContainer,
+    pub context_hero: Option<u8>,
+    pub context_hero_key: Option<Key>,
+    pub override_player: Option<u8>,
+    pub override_player_key: Option<Key>,
 }
 
 impl SelectStep {
+    pub fn new(target: TargetType, output_key: Key, filters: Vec<Filter>) -> SelectStep {
+        SelectStep {
+            target,
+            output_key,
+            filters,
+            auto_select_if_one: false,
+            skip_self_filter: false,
+            skip_immunity_filter: false,
+            number_options: Vec::new(),
+            number_labels: false,
+            card_container: CardContainer::Hand,
+            context_hero: None,
+            context_hero_key: None,
+            override_player: None,
+            override_player_key: None,
+        }
+    }
+
     pub fn hex(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+        SelectStep::new(TargetType::Hex, output_key, filters)
     }
 
     pub fn unit(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep { target: TargetType::Unit, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+        SelectStep::new(TargetType::Unit, output_key, filters)
+    }
+
+    /// Número com rótulos (`number_options` + `number_labels`).
+    pub fn number(output_key: Key, options: Vec<i64>) -> SelectStep {
+        SelectStep { number_options: options, number_labels: true, ..SelectStep::new(TargetType::Number, output_key, Vec::new()) }
+    }
+
+    pub fn card(output_key: Key, container: CardContainer) -> SelectStep {
+        SelectStep { card_container: container, ..SelectStep::new(TargetType::Card, output_key, Vec::new()) }
     }
 
     /// `_get_effective_filters`: seleção de unidade exclui quem age e os imunes.
@@ -55,29 +98,56 @@ impl SelectStep {
     }
 
     fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-        let Some(actor) = st.actor_hero() else { not_ported!("SelectStep sem herói agindo") };
+        // Quem responde: quem age, ou o `override_player_id(_key)`.
+        let mut actor_e = st.current_actor;
+        if let Some(h) = self.override_player {
+            actor_e = Some(st.hero_entity(h));
+        } else if let Some(e) = self.override_player_key.and_then(|k| st.ctx.entity(k)) {
+            actor_e = Some(e);
+        }
+        let Some(actor) = actor_e.and_then(|e| st.hero_of(e)) else { not_ported!("SelectStep sem herói agindo") };
+        let on_board_kind = |e: EntityId, tokens: bool| match st.entities[e as usize].kind {
+            crate::state::EntityKind::Token(crate::state::TokenType::Illusion) if !tokens => {
+                not_ported!("SelectStep de unidade com ilusão")
+            }
+            crate::state::EntityKind::Token(_) => tokens,
+            _ => true,
+        };
         let candidates: Vec<Cand> = match self.target {
             TargetType::Hex => (0..game.board.tiles.len() as u16).map(Cand::Tile).collect(),
-            TargetType::Unit => (0..st.entities.len() as EntityId)
+            TargetType::Unit | TargetType::UnitOrToken => (0..st.entities.len() as EntityId)
                 .filter(|e| st.pos[*e as usize].is_some())
-                .filter(|e| match st.entities[*e as usize].kind {
-                    crate::state::EntityKind::Token(crate::state::TokenType::Illusion) => not_ported!("SelectStep de unidade com ilusão"),
-                    crate::state::EntityKind::Token(_) => false,
-                    _ => true,
-                })
+                .filter(|e| on_board_kind(*e, self.target == TargetType::UnitOrToken))
                 .map(Cand::Entity)
                 .collect(),
-            t => not_ported!("SelectStep de alvo {t:?}"),
+            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(*n)).collect(),
+            TargetType::Card => {
+                let hero = self.context_hero.or_else(|| self.context_hero_key.and_then(|k| st.ctx.entity(k)).and_then(|e| st.hero_of(e))).unwrap_or(actor);
+                let h = &st.heroes[hero as usize];
+                match self.card_container {
+                    CardContainer::Hand => h.hand.iter().map(|c| Cand::Card(*c)).collect(),
+                    // Carta virada no descarte perdeu a identidade e não é oferecida.
+                    CardContainer::Discard => h
+                        .discard
+                        .iter()
+                        .filter(|c| {
+                            let ci = st.cards[**c as usize];
+                            !(ci.facedown && matches!(ci.state, CardState::Discard | CardState::Resolved))
+                        })
+                        .map(|c| Cand::Card(*c))
+                        .collect(),
+                }
+            }
         };
         let filters = self.effective_filters();
         let bound: Vec<(bool, crate::filters::Bound)> = filters.iter().map(|f| (f.is_range(), f.bind(game, st))).collect();
-        let actor_e = st.current_actor;
         let valid: Vec<Cand> = candidates
             .into_iter()
             .filter(|c| bound.iter().filter(|b| b.0).all(|b| b.1.check(game, st, *c)))
             .filter(|c| match c {
-                // `can_be_targeted`: os dois no tabuleiro (bloqueio de visão vem de efeito ativo).
-                Cand::Entity(e) => {
+                // `can_be_targeted`, só para unidades: os dois no tabuleiro (bloqueio de visão vem
+                // de efeito ativo).
+                Cand::Entity(e) if !matches!(st.entities[*e as usize].kind, crate::state::EntityKind::Token(_)) => {
                     if !st.active_effects.is_empty() {
                         not_ported!("can_be_targeted com efeitos ativos");
                     }
@@ -98,7 +168,8 @@ impl SelectStep {
         let value = |c: Cand| match c {
             Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
             Cand::Entity(e) => Val::Entity(e),
-            _ => unreachable!(),
+            Cand::Card(c) => Val::Card(c),
+            Cand::Num(n) => Val::Int(n),
         };
         if self.auto_select_if_one && valid.len() == 1 && mandatory {
             st.ctx.set(self.output_key, value(valid[0]));
@@ -114,6 +185,8 @@ impl SelectStep {
             let chosen = match sel {
                 Sel::Hex(h) => game.board.tile_at(h).map(Cand::Tile),
                 Sel::Entity(e) => Some(Cand::Entity(e)),
+                Sel::Card(c) => Some(Cand::Card(c)),
+                Sel::Int(n) => Some(Cand::Num(n)),
                 _ => None,
             };
             if let Some(c) = chosen.filter(|c| valid.contains(c)) {
@@ -122,18 +195,42 @@ impl SelectStep {
                 return StepResult::done();
             }
         }
-        let options = valid
+        let mut offered = valid.clone();
+        if self.target == TargetType::Number && self.number_labels && valid.len() > 1 && st.probe_depth <= 2 {
+            // "Escolha um": modo que pararia por falta de alvo antes de qualquer coisa não é
+            // oferecido; dentro de um ensaio basta saber se algum modo faz algo.
+            let frame = Frame { base: base.clone(), step: Step::Select(Box::new(self.clone())) };
+            let does = |c: &Cand| {
+                let Cand::Num(n) = c else { unreachable!() };
+                crate::probe::choice_does_something_from(game, st, &frame, Sel::Int(*n), Some(0))
+            };
+            let useful: Vec<Cand> = if st.probe_depth > 0 {
+                valid.iter().find(|c| does(c)).into_iter().copied().collect()
+            } else {
+                valid.iter().filter(|c| does(c)).copied().collect()
+            };
+            if useful.is_empty() && st.probe_depth > 0 {
+                return StepResult::abort();
+            }
+            if !useful.is_empty() {
+                offered = useful;
+            }
+        }
+        let options = offered
             .iter()
             .map(|c| match c {
                 Cand::Tile(t) => Sel::Hex(game.board.tile(*t).hex),
                 Cand::Entity(e) => Sel::Entity(*e),
-                _ => unreachable!(),
+                Cand::Card(c) => Sel::Card(*c),
+                Cand::Num(n) => Sel::Int(*n),
             })
             .collect();
         let kind = match self.target {
             TargetType::Hex => ReqKind::SelectHex,
             TargetType::UnitOrToken => ReqKind::SelectUnitOrToken,
-            _ => ReqKind::SelectUnit,
+            TargetType::Card => ReqKind::SelectCard,
+            TargetType::Number => ReqKind::SelectNumber,
+            TargetType::Unit => ReqKind::SelectUnit,
         };
         let mut req = Request::new(kind, Player::Hero(actor), options);
         req.can_skip = !mandatory;
@@ -237,6 +334,26 @@ pub enum Step {
     FastTravelUnit { unit: EntityId, destination_key: Key },
     /// As ações de limpar (`_clear_steps`).
     Clear { hero: u8 },
+    // Passos dos efeitos de carta (`card_steps.rs`).
+    // steps/utility.py
+    RecordHex { unit_key: Key, output_key: Key },
+    CheckAdjacency { unit_a: EntityId, unit_b_key: Key, output_key: Key },
+    CheckContextCondition { input_key: Key, operator: &'static str, threshold: i64, output_key: Key },
+    CheckHeroDefeatedThisRound { output_key: Key },
+    MayRepeatOnce(Box<crate::card_steps::MayRepeat>),
+    // steps/movement.py
+    MoveUnitFull(Box<crate::card_steps::MoveUnitStep>),
+    PushUnit { target_key: Key, distance_key: Option<Key>, distance: i32 },
+    PlaceUnit { unit: EntityId, destination_key: Key },
+    SwapUnits { unit_a: EntityId, unit_b_key: Key },
+    // steps/cards.py
+    /// `DiscardCardStep` com `card_key` (e `hero_id` ou `hero_key`).
+    DiscardCardKey { card_key: Key, hero: Option<u8>, hero_key: Option<Key> },
+    ForceDiscard { victim_key: Key },
+    ForceDiscardOrDefeat { victim_key: Key },
+    /// `CountCardsStep` do descarte (o único `card_container` usado).
+    CountCards { hero: u8, output_key: Key },
+    GainCoins { hero_key: Key, amount: u8 },
 }
 
 impl Step {
@@ -381,7 +498,35 @@ impl Step {
                 st.place(*unit, t);
                 StepResult { event: true, ..Default::default() }
             }
-            Step::Clear { .. } => not_ported!("_clear_steps"),
+            Step::Clear { hero } => crate::card_steps::clear(*hero, game, st),
+            Step::RecordHex { unit_key, output_key } => crate::card_steps::record_hex(unit_key, output_key, game, st),
+            Step::CheckAdjacency { unit_a, unit_b_key, output_key } => {
+                crate::card_steps::check_adjacency(*unit_a, unit_b_key, output_key, game, st)
+            }
+            Step::CheckContextCondition { input_key, operator, threshold, output_key } => {
+                crate::card_steps::check_context_condition(input_key, operator, *threshold, output_key, st)
+            }
+            Step::CheckHeroDefeatedThisRound { output_key } => {
+                let v = if st.heroes_defeated_this_round.is_empty() { Val::None } else { Val::Bool(true) };
+                st.ctx.set(output_key, v);
+                StepResult::done()
+            }
+            Step::MayRepeatOnce(m) => m.resolve(base, game, st),
+            Step::MoveUnitFull(m) => m.resolve(base, game, st),
+            Step::PushUnit { target_key, distance_key, distance } => {
+                crate::card_steps::push_unit(target_key, *distance_key, *distance, base.optional, game, st)
+            }
+            Step::PlaceUnit { unit, destination_key } => crate::card_steps::place_unit(*unit, destination_key, base.optional, game, st),
+            Step::SwapUnits { unit_a, unit_b_key } => crate::card_steps::swap_units(*unit_a, unit_b_key, base.optional, st),
+            Step::DiscardCardKey { card_key, hero, hero_key } => crate::card_steps::discard_card_key(card_key, *hero, *hero_key, st),
+            Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(victim_key, st),
+            Step::ForceDiscardOrDefeat { victim_key } => crate::card_steps::force_discard_or_defeat(victim_key, st),
+            Step::CountCards { hero, output_key } => {
+                let n = st.heroes[*hero as usize].discard.len();
+                st.ctx.set(output_key, Val::Int(n as i64));
+                StepResult::done()
+            }
+            Step::GainCoins { hero_key, amount } => crate::card_steps::gain_coins(hero_key, *amount, st),
         }
     }
 }
