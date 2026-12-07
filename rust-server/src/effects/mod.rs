@@ -36,7 +36,7 @@ pub(crate) mod prelude {
     pub(crate) use super::{CardStats, HeroEffects, Play, active_if, optional, skip_if};
     pub(crate) use crate::active::{
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
-        EffectType, Shape, create_effect_step,
+        EffectType, EnumSet, Shape, create_effect_step,
     };
     pub(crate) use crate::board::MinionType;
     pub(crate) use crate::combat::{AttackSequence, Relation};

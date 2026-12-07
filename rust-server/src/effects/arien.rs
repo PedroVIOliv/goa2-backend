@@ -134,7 +134,7 @@ fn movement_zone(play: &Play, shape: Shape, range: i32, stats: CardStats) -> Vec
     let effect = ActiveEffect {
         max_value: Some(1),
         limit_actions_only: true,
-        restrictions: vec![Action::FastTravel],
+        restrictions: [Action::FastTravel].into(),
         ..ActiveEffect::new(EffectType::MovementZone, scope, DurationType::ThisTurn)
     };
     vec![
@@ -193,8 +193,8 @@ impl HeroEffects for Arien {
                     affects: AffectsFilter::EnemyHeroes,
                 };
                 let effect = ActiveEffect {
-                    restrictions: vec![Action::Skill],
-                    except_card_colors: vec![Color::Gold],
+                    restrictions: [Action::Skill].into(),
+                    except_card_colors: [Color::Gold].into(),
                     ..ActiveEffect::new(EffectType::TargetPrevention, scope, DurationType::ThisTurn)
                 };
                 vec![create_effect_step(card, effect)]

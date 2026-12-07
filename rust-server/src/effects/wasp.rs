@@ -246,7 +246,7 @@ impl HeroEffects for Wasp {
                     affects: AffectsFilter::EnemyUnits,
                 };
                 let effect = ActiveEffect {
-                    displacement_blocks: vec![DisplacementType::Place, DisplacementType::Swap],
+                    displacement_blocks: [DisplacementType::Place, DisplacementType::Swap].into(),
                     blocks_enemy_actors: true,
                     blocks_friendly_actors: false,
                     blocks_self: false,

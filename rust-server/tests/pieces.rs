@@ -879,7 +879,7 @@ fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     let statues = ActiveEffect {
         source: me,
         is_active: true,
-        restrictions: vec![Action::Movement, Action::FastTravel],
+        restrictions: [Action::Movement, Action::FastTravel].into(),
         ..ActiveEffect::new(
             EffectType::Petrify,
             EffectScope {
