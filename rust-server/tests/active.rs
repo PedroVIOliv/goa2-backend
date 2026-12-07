@@ -19,23 +19,49 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .find(|g| g["game"]["seed"] == 2)
         .unwrap();
-    let p = g["points"].as_array().unwrap().iter().find(|p| p["effects"][0]["source_card_id"] == "brogan_shield").unwrap();
+    let p = g["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["effects"][0]["source_card_id"] == "brogan_shield")
+        .unwrap();
     let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
     let board = Board::load(Path::new("data/maps/forgotten_island.json")).unwrap();
-    let (game, _) = create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 2).unwrap();
+    let (game, _) =
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 2).unwrap();
     let mut st = goa2::snapshot::load(&game, p).unwrap();
-    assert_eq!(st.active_effects[0].effect_type, EffectType::MinionProtection);
+    assert_eq!(
+        st.active_effects[0].effect_type,
+        EffectType::MinionProtection
+    );
 
     let (arien, brogan) = (0u8, 1u8);
     let arien_e = st.hero_entity(arien);
     // Um lacaio corpo a corpo (2 moedas) de Brogan ao lado dele, e só o Bulwark (prata) na mão.
     let minion = *st.minions[game.heroes[brogan as usize].team.index()]
         .iter()
-        .find(|m| matches!(st.entities[**m as usize].kind, EntityKind::Minion { kind: MinionType::Melee, .. }))
+        .find(|m| {
+            matches!(
+                st.entities[**m as usize].kind,
+                EntityKind::Minion {
+                    kind: MinionType::Melee,
+                    ..
+                }
+            )
+        })
         .unwrap();
-    let spot = game.board.neighbors[st.hero_pos(brogan).unwrap() as usize].iter().flatten().copied().find(|t| st.occupant[*t as usize].is_none() && !game.board.tile(*t).terrain).unwrap();
+    let spot = game.board.neighbors[st.hero_pos(brogan).unwrap() as usize]
+        .iter()
+        .flatten()
+        .copied()
+        .find(|t| st.occupant[*t as usize].is_none() && !game.board.tile(*t).terrain)
+        .unwrap();
     st.place(minion, spot);
-    let bulwark = game.heroes[brogan as usize].deck.clone().find(|c| game.cards[*c as usize].effect_id == "bulwark").unwrap();
+    let bulwark = game.heroes[brogan as usize]
+        .deck
+        .clone()
+        .find(|c| game.cards[*c as usize].effect_id == "bulwark")
+        .unwrap();
     for c in std::mem::take(&mut st.heroes[brogan as usize].hand) {
         st.cards[c as usize].state = CardState::Discard;
         st.heroes[brogan as usize].discard.push(c);
@@ -44,10 +70,24 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     st.heroes[brogan as usize].hand = vec![bulwark];
     st.cards[bulwark as usize].state = CardState::Hand;
     st.current_actor = Some(arien_e);
-    st.stack.push(Step::DefeatUnit { victim: minion, killer: Some(arien_e) }.into());
+    st.stack.push(
+        Step::DefeatUnit {
+            victim: minion,
+            killer: Some(arien_e),
+        }
+        .into(),
+    );
     process_stack(&game, &mut st);
     let req = st.request.clone().unwrap();
-    assert_eq!((req.kind, req.player, req.options.clone(), req.can_skip), (ReqKind::SelectCard, Player::Hero(brogan), vec![Sel::Card(bulwark)], true));
+    assert_eq!(
+        (req.kind, req.player, req.options.clone(), req.can_skip),
+        (
+            ReqKind::SelectCard,
+            Player::Hero(brogan),
+            vec![Sel::Card(bulwark)],
+            true
+        )
+    );
     let gold = st.heroes[arien as usize].gold;
 
     // Recusou: o lacaio sai; Arien ganha as moedas de qualquer jeito.

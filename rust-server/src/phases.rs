@@ -16,7 +16,11 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) {
         not_ported!("segunda carta no planejamento (ultimate do Emmitt)");
     }
     let h = &mut st.heroes[hero as usize];
-    let i = h.hand.iter().position(|c| *c == card).expect("carta fora da mão");
+    let i = h
+        .hand
+        .iter()
+        .position(|c| *c == card)
+        .expect("carta fora da mão");
     h.hand.remove(i);
     h.current = Some(card);
     let ci = &mut st.cards[card as usize];
@@ -30,7 +34,10 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) {
 /// `pass_turn`: só com a mão vazia.
 pub fn pass_turn(game: &Game, st: &mut State, hero: u8) {
     assert_eq!(st.phase, Phase::Planning);
-    assert!(st.heroes[hero as usize].hand.is_empty(), "passar com cartas na mão");
+    assert!(
+        st.heroes[hero as usize].hand.is_empty(),
+        "passar com cartas na mão"
+    );
     st.pending_inputs.push((hero, None));
     check_phase_transition(game, st);
 }
@@ -42,10 +49,11 @@ fn check_phase_transition(game: &Game, st: &mut State) {
     if st.heroes.iter().any(|h| h.level >= 8) {
         // `planning_open_for_second_card` depende de a ultimate jogar duas cartas.
         for (i, _) in st.heroes.iter().enumerate().filter(|(_, h)| h.level >= 8) {
-            if let Some(u) = game.heroes[i].ultimate {
-                if crate::effects::info(&game.cards[u as usize].effect_id).is_some_and(|e| e.plays_two_cards) {
-                    not_ported!("ultimate que joga duas cartas");
-                }
+            if let Some(u) = game.heroes[i].ultimate
+                && crate::effects::info(&game.cards[u as usize].effect_id)
+                    .is_some_and(|e| e.plays_two_cards)
+            {
+                not_ported!("ultimate que joga duas cartas");
             }
         }
     }
@@ -105,15 +113,22 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
         .filter_map(|&h| {
             let card = st.heroes[h as usize].current?;
             let base = rules::base_stat(game, st, card, Stat::Initiative);
-            Some((h, rules::computed_stat(game, st, st.hero_entity(h), Stat::Initiative, base)))
+            Some((
+                h,
+                rules::computed_stat(game, st, st.hero_entity(h), Stat::Initiative, base),
+            ))
         })
         .collect();
     if candidates.is_empty() {
         return;
     }
-    candidates.sort_by(|a, b| b.1.cmp(&a.1));
+    candidates.sort_by_key(|c| std::cmp::Reverse(c.1));
     let highest = candidates[0].1;
-    let tied: Vec<u8> = candidates.iter().filter(|c| c.1 == highest).map(|c| c.0).collect();
+    let tied: Vec<u8> = candidates
+        .iter()
+        .filter(|c| c.1 == highest)
+        .map(|c| c.0)
+        .collect();
     if tied.len() == 1 {
         let h = tied[0];
         st.current_actor = Some(st.hero_entity(h));

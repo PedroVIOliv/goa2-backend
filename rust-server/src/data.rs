@@ -133,8 +133,11 @@ fn ordered_actions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(Action
     let m = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
     m.into_iter()
         .map(|(k, v)| {
-            let a: Action = serde_json::from_value(serde_json::Value::String(k)).map_err(serde::de::Error::custom)?;
-            let n = v.as_i64().ok_or_else(|| serde::de::Error::custom("valor de ação"))?;
+            let a: Action = serde_json::from_value(serde_json::Value::String(k))
+                .map_err(serde::de::Error::custom)?;
+            let n = v
+                .as_i64()
+                .ok_or_else(|| serde::de::Error::custom("valor de ação"))?;
             Ok((a, n as i8))
         })
         .collect()

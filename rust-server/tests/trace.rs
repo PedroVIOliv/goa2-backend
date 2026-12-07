@@ -19,23 +19,43 @@ use std::path::Path;
 use std::sync::Once;
 
 fn traces() -> Vec<(String, Value)> {
-    let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces").unwrap().map(|e| e.unwrap().path()).collect();
+    let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces")
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     paths.sort();
     let mut out = Vec::new();
     for path in paths {
         let file = std::fs::File::open(&path).unwrap();
         for line in BufReader::new(flate2::read::GzDecoder::new(file)).lines() {
-            out.push((path.file_name().unwrap().to_string_lossy().into_owned(), serde_json::from_str(&line.unwrap()).unwrap()));
+            out.push((
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                serde_json::from_str(&line.unwrap()).unwrap(),
+            ));
         }
     }
     out
 }
 
 fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
-    let names = |k: &str| -> Vec<String> { head[k].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect() };
+    let names = |k: &str| -> Vec<String> {
+        head[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().into())
+            .collect()
+    };
     let (red, blue) = (names("red"), names("blue"));
-    let board = Board::load(&Path::new("data/maps").join(format!("{}.json", head["map"].as_str().unwrap()))).unwrap();
-    let game_type = if head["game_type"] == "QUICK" { GameType::Quick } else { GameType::Long };
+    let board = Board::load(
+        &Path::new("data/maps").join(format!("{}.json", head["map"].as_str().unwrap())),
+    )
+    .unwrap();
+    let game_type = if head["game_type"] == "QUICK" {
+        GameType::Quick
+    } else {
+        GameType::Long
+    };
     create_game(
         board,
         heroes,
@@ -65,7 +85,10 @@ fn canon(v: &Value) -> String {
         Value::Object(m) => {
             let mut keys: Vec<_> = m.keys().collect();
             keys.sort();
-            let parts: Vec<String> = keys.iter().map(|k| format!("{}:{}", Value::String((*k).clone()), canon(&m[*k]))).collect();
+            let parts: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{}:{}", Value::String((*k).clone()), canon(&m[*k])))
+                .collect();
             format!("{{{}}}", parts.join(","))
         }
         Value::Array(a) => format!("[{}]", a.iter().map(canon).collect::<Vec<_>>().join(",")),
@@ -85,7 +108,11 @@ fn advance(game: &Game, st: &mut State) -> Result<(), String> {
 }
 
 fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
-    panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
 }
 
 /// O pânico de "não portado" é o fim esperado de um trecho: não suja a saída.
@@ -94,7 +121,11 @@ fn quiet_not_ported() {
     ONCE.call_once(|| {
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let msg = info.payload().downcast_ref::<String>().map(String::as_str).unwrap_or("");
+            let msg = info
+                .payload()
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .unwrap_or("");
             if !msg.starts_with("não portado") {
                 default(info);
             }
@@ -104,7 +135,12 @@ fn quiet_not_ported() {
 
 /// Refaz decisões gravadas; devolve quantas concordaram e onde parou. `first` é o número
 /// da primeira delas na partida (para as mensagens).
-fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Result<(usize, String), String> {
+fn replay(
+    game: &Game,
+    st: &mut State,
+    decisions: &[Value],
+    first: usize,
+) -> Result<(usize, String), String> {
     for (i, d) in decisions.iter().enumerate() {
         // A decisão concordou (resumo e ofertas) e foi respondida; um "não portado" depois
         // disso ainda a conta.
@@ -113,7 +149,10 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Res
             advance(game, st)?;
             let got = digest(game, st);
             if got != d["state"] {
-                return Err(format!("resumo diferente\n  rust:   {got}\n  python: {}", d["state"]));
+                return Err(format!(
+                    "resumo diferente\n  rust:   {got}\n  python: {}",
+                    d["state"]
+                ));
             }
             if d["kind"] == "planning" {
                 if st.phase != Phase::Planning {
@@ -121,7 +160,11 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Res
                 }
                 let hid = d["hero"].as_str().unwrap();
                 let h = game.heroes.iter().position(|g| g.id == hid).unwrap() as u8;
-                let mut hand: Vec<String> = st.heroes[h as usize].hand.iter().map(|c| game.cards[*c as usize].id.clone()).collect();
+                let mut hand: Vec<String> = st.heroes[h as usize]
+                    .hand
+                    .iter()
+                    .map(|c| game.cards[*c as usize].id.clone())
+                    .collect();
                 hand.sort();
                 if json!(hand) != d["options"] {
                     return Err(format!("mão diferente: {hand:?} × {}", d["options"]));
@@ -131,7 +174,12 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Res
                 match d["answer"].as_str() {
                     None => goa2::phases::pass_turn(game, st, h),
                     Some(cid) => {
-                        let c = st.heroes[h as usize].hand.iter().copied().find(|c| game.cards[*c as usize].id == cid).unwrap();
+                        let c = st.heroes[h as usize]
+                            .hand
+                            .iter()
+                            .copied()
+                            .find(|c| game.cards[*c as usize].id == cid)
+                            .unwrap();
                         goa2::phases::commit_card(game, st, h, c);
                     }
                 }
@@ -151,7 +199,8 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Res
             if req.kind == ReqKind::UpgradePhase {
                 // O gravador escreve [[herói, pares ordenados]]; o Rust oferece as cartas dos
                 // pares em sequência, par a par.
-                let mut by_hero: std::collections::BTreeMap<String, Vec<Vec<String>>> = Default::default();
+                let mut by_hero: std::collections::BTreeMap<String, Vec<Vec<String>>> =
+                    Default::default();
                 for pair in req.options.chunks(2) {
                     let ids = |s: &Sel| match s {
                         Sel::Card(c) => (*c, game.cards[*c as usize].id.clone()),
@@ -161,26 +210,67 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Res
                     let mut ids = vec![id0, ids(&pair[1]).1];
                     ids.sort();
                     let h = goa2::end_phase::card_owner(game, c0).unwrap();
-                    by_hero.entry(game.heroes[h as usize].id.clone()).or_default().push(ids);
+                    by_hero
+                        .entry(game.heroes[h as usize].id.clone())
+                        .or_default()
+                        .push(ids);
                 }
-                let got: Value = by_hero.into_iter().map(|(h, mut pairs)| { pairs.sort(); json!([h, pairs]) }).collect();
-                if (req.kind.name(), player.as_str(), &got) != (d["type"].as_str().unwrap(), d["player"].as_str().unwrap(), &d["options"]) {
-                    return Err(format!("pedido de upgrade diferente\n  rust:   {player} {got}\n  python: {} {}", d["player"], d["options"]));
+                let got: Value = by_hero
+                    .into_iter()
+                    .map(|(h, mut pairs)| {
+                        pairs.sort();
+                        json!([h, pairs])
+                    })
+                    .collect();
+                if (req.kind.name(), player.as_str(), &got)
+                    != (
+                        d["type"].as_str().unwrap(),
+                        d["player"].as_str().unwrap(),
+                        &d["options"],
+                    )
+                {
+                    return Err(format!(
+                        "pedido de upgrade diferente\n  rust:   {player} {got}\n  python: {} {}",
+                        d["player"], d["options"]
+                    ));
                 }
-                let cid = d["answer"]["card_id"].as_str().ok_or("upgrade sem resposta")?;
-                let sel = req.options.iter().find(|o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == cid)).unwrap().clone();
+                let cid = d["answer"]["card_id"]
+                    .as_str()
+                    .ok_or("upgrade sem resposta")?;
+                let sel = req
+                    .options
+                    .iter()
+                    .find(|o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == cid))
+                    .unwrap()
+                    .clone();
                 agreed = true;
                 submit_input(st, sel);
                 process_stack(game, st);
                 return Ok(());
             }
-            let mut options: Vec<(String, Sel)> = req.options.iter().map(|o| (canon(&sel_json(game, st, o)), o.clone())).collect();
+            let mut options: Vec<(String, Sel)> = req
+                .options
+                .iter()
+                .map(|o| (canon(&sel_json(game, st, o)), o.clone()))
+                .collect();
             options.sort_by(|a, b| a.0.cmp(&b.0));
             let want: Vec<String> = d["options"].as_array().unwrap().iter().map(canon).collect();
-            let got_req = (req.kind.name(), player.as_str(), req.can_skip, options.iter().map(|o| o.0.clone()).collect::<Vec<_>>());
-            let want_req = (d["type"].as_str().unwrap(), d["player"].as_str().unwrap(), d["can_skip"].as_bool().unwrap(), want);
+            let got_req = (
+                req.kind.name(),
+                player.as_str(),
+                req.can_skip,
+                options.iter().map(|o| o.0.clone()).collect::<Vec<_>>(),
+            );
+            let want_req = (
+                d["type"].as_str().unwrap(),
+                d["player"].as_str().unwrap(),
+                d["can_skip"].as_bool().unwrap(),
+                want,
+            );
             if got_req != want_req {
-                return Err(format!("pedido diferente\n  rust:   {got_req:?}\n  python: {want_req:?}"));
+                return Err(format!(
+                    "pedido diferente\n  rust:   {got_req:?}\n  python: {want_req:?}"
+                ));
             }
             let answer = canon(&d["answer"]);
             let sel = match options.iter().find(|o| o.0 == answer) {
@@ -215,9 +305,17 @@ fn same_state(got: &State, want: &State) -> Result<(), String> {
         return Ok(());
     }
     let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    let i = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let i = a
+        .iter()
+        .zip(&b)
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len().min(b.len()));
     let context = |v: &[&str]| v[i.saturating_sub(8)..(i + 3).min(v.len())].join("\n");
-    Err(format!("estado diferente na linha {i}\n--- rust:\n{}\n--- foto:\n{}", context(&a), context(&b)))
+    Err(format!(
+        "estado diferente na linha {i}\n--- rust:\n{}\n--- foto:\n{}",
+        context(&a),
+        context(&b)
+    ))
 }
 
 fn point_name(p: &Value) -> String {
@@ -230,24 +328,38 @@ fn point_name(p: &Value) -> String {
 /// Refaz um trecho: do ponto `p` até o próximo ponto (ou até o fim da partida). Ao chegar a
 /// um começo de turno, onde o Rust para sozinho, confere o estado inteiro contra a foto; ao
 /// chegar ao fim da partida, o vencedor e o resumo final.
-fn segment(game: &Game, p: &Value, next: Option<&Value>, decisions: &[Value], end_of_game: &Value) -> Result<String, String> {
+fn segment(
+    game: &Game,
+    p: &Value,
+    next: Option<&Value>,
+    decisions: &[Value],
+    end_of_game: &Value,
+) -> Result<String, String> {
     let mut st = match goa2::snapshot::load(game, p) {
         Ok(st) => st,
         Err(why) => return Ok(format!("pulado: {why}")),
     };
     if digest(game, &st) != p["digest"] {
-        return Err(format!("foto carregada com resumo diferente\n  rust:   {}\n  python: {}", digest(game, &st), p["digest"]));
+        return Err(format!(
+            "foto carregada com resumo diferente\n  rust:   {}\n  python: {}",
+            digest(game, &st),
+            p["digest"]
+        ));
     }
     let start = p["decision"].as_u64().unwrap() as usize;
-    let end = next.map_or(decisions.len(), |n| n["decision"].as_u64().unwrap() as usize);
-    if p["point"] == "end_phase" {
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| goa2::phases::start_end_phase(game, &mut st))) {
-            let msg = panic_message(panic);
-            if msg.starts_with("não portado") {
-                return Ok(format!("0 de {} decisões; {msg}", end - start));
-            }
-            return Err(format!("start_end_phase: pânico: {msg}"));
+    let end = next.map_or(decisions.len(), |n| {
+        n["decision"].as_u64().unwrap() as usize
+    });
+    if p["point"] == "end_phase"
+        && let Err(panic) = catch_unwind(AssertUnwindSafe(|| {
+            goa2::phases::start_end_phase(game, &mut st)
+        }))
+    {
+        let msg = panic_message(panic);
+        if msg.starts_with("não portado") {
+            return Ok(format!("0 de {} decisões; {msg}", end - start));
         }
+        return Err(format!("start_end_phase: pânico: {msg}"));
     }
     let (n, stop) = replay(game, &mut st, &decisions[start..end], start)?;
     if n < end - start {
@@ -256,19 +368,30 @@ fn segment(game: &Game, p: &Value, next: Option<&Value>, decisions: &[Value], en
     if next.is_some_and(|x| x["point"] == "end_phase") {
         return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
     }
-    match catch_unwind(AssertUnwindSafe(|| if st.phase == Phase::GameOver { Ok(()) } else { advance(game, &mut st) })) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        if st.phase == Phase::GameOver {
+            Ok(())
+        } else {
+            advance(game, &mut st)
+        }
+    })) {
         Ok(r) => r.map_err(|e| format!("a caminho do ponto seguinte: {e}"))?,
         Err(panic) => {
             let msg = panic_message(panic);
             if msg.starts_with("não portado") {
-                return Ok(format!("{n} de {n} decisões; {msg} (antes do ponto seguinte)"));
+                return Ok(format!(
+                    "{n} de {n} decisões; {msg} (antes do ponto seguinte)"
+                ));
             }
             return Err(format!("a caminho do ponto seguinte: pânico: {msg}"));
         }
     }
     let Some(next) = next else {
         let winner = st.winner.map(|t| t.name());
-        if st.phase != Phase::GameOver || json!(winner) != end_of_game["winner"] || digest(game, &st) != end_of_game["final"] {
+        if st.phase != Phase::GameOver
+            || json!(winner) != end_of_game["winner"]
+            || digest(game, &st) != end_of_game["final"]
+        {
             return Err(format!(
                 "fim da partida diferente\n  rust:   {:?} {winner:?} {}\n  python: {} {}",
                 st.phase,
@@ -277,14 +400,21 @@ fn segment(game: &Game, p: &Value, next: Option<&Value>, decisions: &[Value], en
                 end_of_game["final"]
             ));
         }
-        return Ok(format!("{n} de {n} decisões; fim da partida igual (vencedor {})", end_of_game["winner"]));
+        return Ok(format!(
+            "{n} de {n} decisões; fim da partida igual (vencedor {})",
+            end_of_game["winner"]
+        ));
     };
     match goa2::snapshot::load(game, next) {
         Ok(want) => same_state(&st, &want).map_err(|e| format!("no ponto seguinte: {e}"))?,
-        Err(_) if digest(game, &st) != next["digest"] => return Err("no ponto seguinte: resumo diferente".into()),
+        Err(_) if digest(game, &st) != next["digest"] => {
+            return Err("no ponto seguinte: resumo diferente".into());
+        }
         Err(_) => {}
     }
-    Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte, estado igual"))
+    Ok(format!(
+        "{n} de {n} decisões; chegou ao ponto seguinte, estado igual"
+    ))
 }
 
 #[test]
@@ -294,7 +424,12 @@ fn initial_state_matches_the_reference() {
     assert!(!all.is_empty());
     for (file, g) in &all {
         let (game, st) = new_game(&heroes, &g["game"]);
-        assert_eq!(digest(&game, &st), g["game"]["initial"], "{file} semente {}", g["game"]["seed"]);
+        assert_eq!(
+            digest(&game, &st),
+            g["game"]["initial"],
+            "{file} semente {}",
+            g["game"]["seed"]
+        );
         // A foto do começo da partida carrega no mesmo estado que `create_game`.
         let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
         if let Err(e) = same_state(&loaded, &st) {
@@ -317,7 +452,10 @@ fn games_follow_the_reference() {
         let (game, mut st) = new_game(&heroes, &g["game"]);
         let seed = &g["game"]["seed"];
         match replay(&game, &mut st, decisions, 0) {
-            Ok((n, stop)) => report.push(format!("{file} semente {seed}: {n} de {} decisões; {stop}", decisions.len())),
+            Ok((n, stop)) => report.push(format!(
+                "{file} semente {seed}: {n} de {} decisões; {stop}",
+                decisions.len()
+            )),
             Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
         }
         // Trecho a trecho, a partir de cada ponto de retomada.
@@ -327,7 +465,9 @@ fn games_follow_the_reference() {
             let name = format!("{file} semente {seed} trecho {i}, {}", point_name(p));
             match segment(&game, p, points.get(i + 1), decisions, &g["end"]) {
                 Ok(line) => {
-                    reached += (line.contains("chegou ao ponto seguinte") || line.contains("fim da partida igual")) as usize;
+                    reached += (line.contains("chegou ao ponto seguinte")
+                        || line.contains("fim da partida igual"))
+                        as usize;
                     skipped += line.starts_with("pulado") as usize;
                     report.push(format!("  {name}: {line}"));
                 }

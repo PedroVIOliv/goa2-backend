@@ -145,12 +145,19 @@ impl Board {
     }
 
     pub fn zone_index(&self, id: &str) -> Option<ZoneId> {
-        self.zones.iter().position(|z| z.id == id).map(|i| i as ZoneId)
+        self.zones
+            .iter()
+            .position(|z| z.id == id)
+            .map(|i| i as ZoneId)
     }
 
     pub fn load(path: &std::path::Path) -> Result<Board, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let map_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let map_id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
         Board::from_json(&text, map_id)
     }
 
@@ -225,8 +232,12 @@ fn parse_spawn(tag: &str, hex: Hex) -> Result<Option<SpawnPoint>, String> {
 }
 
 fn build(file: MapFile, map_id: String) -> Result<Board, String> {
-    let zone_ix: HashMap<&str, ZoneId> =
-        file.zone_definitions.iter().enumerate().map(|(i, z)| (z.id.as_str(), i as ZoneId)).collect();
+    let zone_ix: HashMap<&str, ZoneId> = file
+        .zone_definitions
+        .iter()
+        .enumerate()
+        .map(|(i, z)| (z.id.as_str(), i as ZoneId))
+        .collect();
     if zone_ix.len() != file.zone_definitions.len() {
         return Err("zona repetida em zone_definitions".into());
     }
@@ -240,10 +251,10 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
             return Err(format!("casa ({}, {}, {}) não soma 0", d.q, d.r, d.s));
         }
         let h = Hex::new(d.q, d.r);
-        if let Some(z) = d.zone_id.as_deref().and_then(|z| zone_ix.get(z)) {
-            if !zone_hexes[*z as usize].contains(&h) {
-                zone_hexes[*z as usize].push(h);
-            }
+        if let Some(z) = d.zone_id.as_deref().and_then(|z| zone_ix.get(z))
+            && !zone_hexes[*z as usize].contains(&h)
+        {
+            zone_hexes[*z as usize].push(h);
         }
         if d.tags.iter().any(|t| t == "Terrain") {
             obstacles.push(h);
@@ -274,7 +285,8 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     }
     let (q0, r0) = (qmin - 2, rmin - 2);
     let (width, height) = ((qmax - qmin + 5) as u8, (rmax - rmin + 5) as u8);
-    let inside = |h: Hex| h.q >= q0 && h.r >= r0 && h.q < q0 + width as i8 && h.r < r0 + height as i8;
+    let inside =
+        |h: Hex| h.q >= q0 && h.r >= r0 && h.q < q0 + width as i8 && h.r < r0 + height as i8;
     if let Some(h) = obstacles.iter().find(|h| !inside(**h)) {
         return Err(format!("terreno {h} fora do mapa"));
     }
@@ -290,36 +302,59 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     let mut tiles = Vec::with_capacity(all.len());
     for (id, h) in all.iter().enumerate() {
         grid[(h.q - q0) as usize * height as usize + (h.r - r0) as usize] = id as TileId;
-        tiles.push(Tile { hex: *h, zone: zone_of.get(h).copied(), terrain: terrain(h), spawn: None });
+        tiles.push(Tile {
+            hex: *h,
+            zone: zone_of.get(h).copied(),
+            terrain: terrain(h),
+            spawn: None,
+        });
     }
-    let tile_at = |h: Hex| inside(h).then(|| grid[(h.q - q0) as usize * height as usize + (h.r - r0) as usize]);
+    let tile_at = |h: Hex| {
+        inside(h).then(|| grid[(h.q - q0) as usize * height as usize + (h.r - r0) as usize])
+    };
 
     for (i, sp) in spawn_points.iter().enumerate() {
         if let Some(t) = tile_at(sp.hex) {
             tiles[t as usize].spawn = Some(i as u8);
         }
     }
-    let neighbors: Vec<[Option<TileId>; 6]> =
-        tiles.iter().map(|t| std::array::from_fn(|d| tile_at(t.hex.neighbor(d)))).collect();
+    let neighbors: Vec<[Option<TileId>; 6]> = tiles
+        .iter()
+        .map(|t| std::array::from_fn(|d| tile_at(t.hex.neighbor(d))))
+        .collect();
 
     let mut zones: Vec<Zone> = file
         .zone_definitions
         .iter()
         .zip(&zone_hexes)
         .map(|(z, hexes)| {
-            let inserted: Vec<(i64, Hex)> = hexes.iter().map(|h| (crate::py::hex_hash(h.q, h.r, h.s()), *h)).collect();
-            let py_order = crate::py::set_order(&inserted).into_iter().map(|h| tile_at(h).unwrap()).collect();
-            Zone { id: z.id.clone(), label: z.label.clone(), tiles: Vec::new(), neighbors: Vec::new(), spawn_points: Vec::new(), py_order }
+            let inserted: Vec<(i64, Hex)> = hexes
+                .iter()
+                .map(|h| (crate::py::hex_hash(h.q, h.r, h.s()), *h))
+                .collect();
+            let py_order = crate::py::set_order(&inserted)
+                .into_iter()
+                .map(|h| tile_at(h).unwrap())
+                .collect();
+            Zone {
+                id: z.id.clone(),
+                label: z.label.clone(),
+                tiles: Vec::new(),
+                neighbors: Vec::new(),
+                spawn_points: Vec::new(),
+                py_order,
+            }
         })
         .collect();
     for (id, t) in tiles.iter().enumerate() {
         let Some(z) = t.zone else { continue };
         zones[z as usize].tiles.push(id as TileId);
         for n in neighbors[id].iter().flatten() {
-            if let Some(nz) = tiles[*n as usize].zone {
-                if nz != z && !zones[z as usize].neighbors.contains(&nz) {
-                    zones[z as usize].neighbors.push(nz);
-                }
+            if let Some(nz) = tiles[*n as usize].zone
+                && nz != z
+                && !zones[z as usize].neighbors.contains(&nz)
+            {
+                zones[z as usize].neighbors.push(nz);
             }
         }
     }
@@ -341,10 +376,19 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
     let resolve = |labels: &[String]| -> Vec<ZoneId> {
-        labels.iter().filter_map(|l| label_to_zone.get(l.as_str()).copied()).collect()
+        labels
+            .iter()
+            .filter_map(|l| label_to_zone.get(l.as_str()).copied())
+            .collect()
     };
     let labels_of = |v: &serde_json::Value| -> Vec<String> {
-        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     let mut lanes = Vec::new();
     match file.lanes.as_ref().filter(|m| !m.is_empty()) {
@@ -352,30 +396,60 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
             for (id, v) in m {
                 let zs = resolve(&labels_of(v));
                 if zs.len() >= 3 {
-                    lanes.push(Lane { id: id.clone(), zones: zs });
+                    lanes.push(Lane {
+                        id: id.clone(),
+                        zones: zs,
+                    });
                 }
             }
         }
         None => {
-            let default = ["RedBase", "RedBeach", "Mid", "BlueBeach", "BlueBase"].map(String::from).to_vec();
-            let labels = file.lane.clone().filter(|l| !l.is_empty()).unwrap_or(default);
+            let default = ["RedBase", "RedBeach", "Mid", "BlueBeach", "BlueBase"]
+                .map(String::from)
+                .to_vec();
+            let labels = file
+                .lane
+                .clone()
+                .filter(|l| !l.is_empty())
+                .unwrap_or(default);
             let zs = resolve(&labels);
             if zs.len() >= 3 {
-                lanes.push(Lane { id: "lane_1".into(), zones: zs });
+                lanes.push(Lane {
+                    id: "lane_1".into(),
+                    zones: zs,
+                });
             }
         }
     }
 
     let mut starting_battle_zones = Vec::new();
     for (lane_id, v) in file.battle_zones.iter().flatten() {
-        let Some(li) = lanes.iter().position(|l| &l.id == lane_id) else { continue };
-        let Some(z) = v.as_str().and_then(|l| label_to_zone.get(l).copied()) else { continue };
+        let Some(li) = lanes.iter().position(|l| &l.id == lane_id) else {
+            continue;
+        };
+        let Some(z) = v.as_str().and_then(|l| label_to_zone.get(l).copied()) else {
+            continue;
+        };
         if lanes[li].zones.contains(&z) {
             starting_battle_zones.push((li, z));
         }
     }
 
-    Ok(Board { map_id, tiles, playable, neighbors, zones, spawn_points, lanes, starting_battle_zones, q0, r0, width, height, grid })
+    Ok(Board {
+        map_id,
+        tiles,
+        playable,
+        neighbors,
+        zones,
+        spawn_points,
+        lanes,
+        starting_battle_zones,
+        q0,
+        r0,
+        width,
+        height,
+        grid,
+    })
 }
 
 /// Linha reta (`domain/hex.py`).
@@ -401,7 +475,9 @@ impl Hex {
         if !self.is_straight_line(o) {
             return None;
         }
-        let Some(d) = self.direction_to(o) else { return Some(Vec::new()) };
+        let Some(d) = self.direction_to(o) else {
+            return Some(Vec::new());
+        };
         let mut h = self;
         Some(
             (0..self.distance(o))
