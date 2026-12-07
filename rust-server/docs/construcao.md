@@ -29,6 +29,14 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 - **Números das fichas:** as 35 fichas ganham número antes dos lacaios, na ordem do `TokenType`. As 4 minas recebem números juntas, com os tipos embaralhados por `random.Random("goa2:mine-supply:<semente>")`.
 - **Nascimento por casa:** `Board.get_spawn_point` devolve o **primeiro** nascimento da lista naquela casa, e a casa guarda o **último**.
 
+## Régua de velocidade
+
+Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, partida longa, forgotten_island, sementes 1-20:
+
+| Data | Motor | Partidas/s | Rodadas/s | Decisões/s | Observação |
+|---|---|---|---|---|---|
+| 07/12/2026 | Python (`ludoroo-ai` `dc95744`, 3.14) | 0,788 | 39,8 | 1.125 | cpu 5; a gêmea (13) tinha ~9% de uso do RustRover |
+
 ## Próximo
 
 1. Fluxo do turno: planejamento, revelação, resolução, escolha da ação (`CHOOSE_ACTION`), fim do turno e da rodada. A conferência passa a andar decisão a decisão nas partidas Arien × Brogan.
