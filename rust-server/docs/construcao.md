@@ -36,13 +36,11 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 | Fim da rodada: batalha de lacaios com escolha do time, empurrão de onda (uma faixa) com deslocamento dos que não nascem, cartas voltando, subir de nível, moeda de consolo, upgrades | `src/end_phase.rs` | 129 trechos "fim do turno 4 → turno seguinte" com o `State` inteiro igual, 2 deles até o fim da partida |
 | Renascimento (`RespawnHeroStep`) | `src/end_phase.rs` | ofertas de `CHOOSE_RESPAWN` e `CHOOSE_RESPAWN_HEX` (1 caso) |
 
-Escrito e compilando, mas a conferência ainda não chega lá:
-- combate (`src/combat.rs`): sequência de ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo;
-- seleção de unidade com os filtros de time, tipo, identidade e imunidade;
-- efeitos ativos (`src/active.rs`): modelo, `CreateEffectStep`, uma instância por carta, ativação no fim do turno da carta, expiração de turno (`end_turn`) e de rodada (`expire_effects`, `cleanup_stale_effects`, `expire_by_card`, para o fim da rodada chamar), e as consultas que só dependem do efeito (proibição de ação, teto de movimento, deslocamento, imunidade a ataque, IMMUNITY_ENEMY_ACTIONS, AREA_STAT_MODIFIER, DOUBLE_ITEMS, proteção de lacaio). As cartas de Brogan e Arien que criam efeitos já rodam no menu e nos trechos; a proteção de lacaio tem um teste próprio (`tests/active.rs`). As fotos do fim do turno 4 carregam os efeitos.
-- volta do lacaio à zona de batalha (`ReturnMinionToZoneStep`, com `MoveUnit`/`PlaceUnit`): só acontece depois de um empurrão de carta.
+Também conferidos pelas partidas gravadas: combate (ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo), efeitos ativos (`src/active.rs`), as 36 cartas de Arien e Brogan (`src/effects/`, passos novos em `src/card_steps.rs`), a passiva da Living Tsunami e a volta do lacaio à zona.
 
-**Até onde a conferência chega (07/12):** 2, 5 e 2 decisões nas 3 partidas Arien × Brogan desde o começo (na contagem antiga, 1, 4 e 1). Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade. Trecho a trecho: 730 trechos (começo de cada turno e fim do turno 4), 48 pulados por efeito ativo; todos os de fim do turno 4 que carregam chegam ao turno seguinte com o estado igual (129); os de turno param nos efeitos de carta.
+**Até onde a conferência chega (07/12):** Arien × Brogan está completo. As 18 partidas gravadas batem inteiras, decisão a decisão, até o fim: 13 longas (sementes 1-13) e 5 rápidas com os lados trocados. São 4.236 trechos, todos chegam ao ponto seguinte com o estado igual, nenhum pulado, e nenhum "não portado" é atingido.
+
+Ainda não exercitados em partida (só no ensaio): a escolha atrás do alvo no `dangerous_current`, o ganho de moedas de `war_drummer`/`master_skald` (precisa de aliado; no 1v1 não há) e o `rogue_wave`.
 
 ## Como o código segue o Python
 
@@ -75,11 +73,8 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 ## Próximo
 
-1. ~~Efeitos ativos~~ (feito; falta só o que cartas de outros heróis pedirem).
-2. **Efeitos das mãos iniciais**, na ordem em que a conferência os pede:
-   - Brogan: `onslaught`, `shield`, `bulwark`, `brutal_jab`, `mad_dash`;
-   - Arien: `noble_blade`, `spell_break`, `dangerous_current`, `liquid_leap`, `aspiring_duelist`.
-   
-   Eles puxam passos novos: `RecordHexStep`, `PushUnitStep`, `RetrieveCardStep`, seleção de carta e de número (o número com rótulo também ensaia). E filtros novos: `OrFilter`, `InStraightLineFilter`, `StraightLinePathFilter`, `charge_anchor_filter` (diferença de regra da versão 12).
-3. Os outros 24 efeitos de Arien e Brogan. Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`) e o que depende de efeito ativo, ficha ou marcador (parado em "não portado").
-4. Régua de velocidade do Rust contra o Python, no mesmo núcleo.
+1. **Passada de padrões Rust** (regra fundamental, `CLAUDE.md`): contexto com chaves tipadas, `cargo fmt` e `cargo clippy` sem avisos em tudo, `Result` na entrada de jogador, dados embutidos no binário, fundir `MoveUnit` e `MoveUnitFull`. A conferência tem de continuar inteira, e a régua mede antes e depois.
+2. **Régua de velocidade do Rust** contra o Python, no mesmo núcleo.
+3. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`, em pesquisa). Rewind liga/desliga por partida.
+4. **Os outros 33 heróis**, em paralelo, já no formato da passada de padrões. Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`); de fichas, minas e marcadores, o que os heróis novos pedirem.
+5. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
