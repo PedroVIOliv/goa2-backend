@@ -156,6 +156,18 @@ pub fn build_steps(id: &str, game: &Game, st: &State, hero: u8, card: CardId, st
     Some(steps)
 }
 
+pub fn build_passive_steps(id: &str, _game: &Game, _st: &State, hero: u8, _card: CardId, trigger: &str) -> Option<Vec<Frame>> {
+    let steps = match id {
+        // Living Tsunami: "Uma vez por turno, antes de uma ação de ataque, você pode mover 1 casa."
+        "living_tsunami" if trigger != "before_attack" => Vec::new(),
+        "living_tsunami" => {
+            vec![optional(Step::MoveSequence { unit: hero, range: 1, range_stat: false, destination_key: "target_hex" })]
+        }
+        _ => return None,
+    };
+    Some(steps)
+}
+
 pub fn build_defense_steps(id: &str, _game: &Game, _st: &State, _hero: u8, _card: CardId) -> Option<Vec<Frame>> {
     let steps = match id {
         "aspiring_duelist" => vec![Step::SetContextFlag { key: "ignore_minion_defense", value: Val::Bool(true) }.into()],

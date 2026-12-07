@@ -321,6 +321,47 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     out
 }
 
+/// A carta da passiva: jogada pelo herói ou a ultimate dele (`OfferPassiveStep`,
+/// `MarkPassiveUsedStep`).
+pub fn passive_card(game: &Game, st: &State, h: u8, card: crate::state::CardId) -> Option<crate::state::CardId> {
+    let played = st.heroes[h as usize].played.iter().flatten().copied().find(|c| *c == card);
+    played.or_else(|| game.heroes[h as usize].ultimate.filter(|u| *u == card))
+}
+
+/// `OfferPassiveStep` (`steps/effects.py`), sem passiva concedida por efeito ativo.
+pub fn offer_passive(
+    card: crate::state::CardId,
+    trigger: &'static str,
+    is_optional: bool,
+    hero: Option<u8>,
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = hero.or_else(|| st.actor_hero()) else { return StepResult::done() };
+    let Some(c) = passive_card(game, st, h, card) else { return StepResult::done() };
+    // `current_effect_id`: carta virada não tem efeito.
+    if st.cards[c as usize].facedown || crate::effects::info(&game.cards[c as usize].effect_id).is_none() {
+        return StepResult::done();
+    }
+    let execute = |st: &State| {
+        let steps = crate::effects::get_passive_steps(game, st, h, c, trigger);
+        if steps.is_empty() {
+            return StepResult::done();
+        }
+        let mut steps = steps;
+        steps.push(Step::MarkPassiveUsed { card }.into());
+        StepResult::then(steps)
+    };
+    if !is_optional {
+        return execute(st);
+    }
+    if let Some(sel) = base.pending.take() {
+        return if sel == Sel::Tag("YES") { execute(st) } else { StepResult::done() };
+    }
+    StepResult::ask(Request::new(ReqKind::ConfirmPassive, Player::Hero(h), vec![Sel::Tag("YES"), Sel::Tag("NO")]))
+}
+
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
 /// `ForEachStep` de `RemoveTokenStep`. Só o caso sem ficha ao lado está portado.
 pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {

@@ -354,6 +354,10 @@ pub enum Step {
     /// `CountCardsStep` do descarte (o único `card_container` usado).
     CountCards { hero: u8, output_key: Key },
     GainCoins { hero_key: Key, amount: u8 },
+    // steps/effects.py
+    /// `hero`: o `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
+    OfferPassive { card: CardId, trigger: &'static str, is_optional: bool, hero: Option<u8> },
+    MarkPassiveUsed { card: CardId },
 }
 
 impl Step {
@@ -458,7 +462,7 @@ impl Step {
                 st.ctx.set(key, value.clone());
                 StepResult::done()
             }
-            Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(trigger, *hero, game, st),
+            Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(*trigger, *hero, game, st),
             Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
             Step::ResolvePreActionMovement { .. } => {
                 if !st.active_effects.is_empty() {
@@ -527,6 +531,15 @@ impl Step {
                 StepResult::done()
             }
             Step::GainCoins { hero_key, amount } => crate::card_steps::gain_coins(hero_key, *amount, st),
+            Step::OfferPassive { card, trigger, is_optional, hero } => {
+                crate::card_steps::offer_passive(*card, trigger, *is_optional, *hero, base, game, st)
+            }
+            Step::MarkPassiveUsed { card } => {
+                if let Some(c) = st.actor_hero().and_then(|h| crate::card_steps::passive_card(game, st, h, *card)) {
+                    st.cards[c as usize].passive_uses_this_turn += 1;
+                }
+                StepResult::done()
+            }
         }
     }
 }
@@ -796,9 +809,9 @@ pub fn action_checks_after(
             steps.push(flag("basic_action_effect_id", Val::Card(card)));
         }
         steps.push(flag("basic_action_card_id", Val::Card(card)));
-        if has_move_sequence {
-            not_ported!("basic_action_move_restrictions com MoveSequenceStep forçado");
-        }
+        // `move_restrictions` só lista `force_straight_line`/`force_full_distance` verdadeiros de
+        // um `MoveSequenceStep`; o `Step::MoveSequence` ainda não tem esses campos, então fica vazio.
+        let _ = has_move_sequence;
         steps.push(flag("basic_action_move_restrictions", Val::List(Vec::new())));
         steps.push(passive("after_basic_action"));
     }
@@ -846,7 +859,7 @@ fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
 }
 
 /// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
-fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mut State) -> StepResult {
+fn check_passive_abilities(trigger: &'static str, hero: Option<u8>, game: &Game, st: &mut State) -> StepResult {
     let Some(h) = hero.or_else(|| st.actor_hero()) else { return StepResult::done() };
     let mut cards: Vec<CardId> = st.heroes[h as usize]
         .played
@@ -861,6 +874,7 @@ fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mu
     if !st.active_effects.is_empty() {
         not_ported!("CheckPassiveAbilitiesStep: passivas concedidas por efeito ativo");
     }
+    let mut offers: Vec<Frame> = Vec::new();
     for c in cards {
         if st.cards[c as usize].facedown {
             continue;
@@ -873,8 +887,11 @@ fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mu
             if config.uses_per_turn > 0 && st.cards[c as usize].passive_uses_this_turn as i8 >= config.uses_per_turn {
                 continue;
             }
-            not_ported!("OfferPassiveStep ({}, gatilho {trigger})", game.cards[c as usize].effect_id);
+            if info.overrides("should_offer_passive") {
+                not_ported!("should_offer_passive ({})", game.cards[c as usize].effect_id);
+            }
+            offers.push(Step::OfferPassive { card: c, trigger, is_optional: config.is_optional, hero }.into());
         }
     }
-    StepResult::done()
+    StepResult::then(offers)
 }

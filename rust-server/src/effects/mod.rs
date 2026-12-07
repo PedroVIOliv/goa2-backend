@@ -122,6 +122,13 @@ pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec
         .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
 }
 
+/// `CardEffect.get_passive_steps`.
+pub fn get_passive_steps(game: &Game, st: &State, hero: u8, card: CardId, trigger: &str) -> Vec<Frame> {
+    let id = game.cards[card as usize].effect_id.as_str();
+    None.or_else(|| arien::build_passive_steps(id, game, st, hero, card, trigger))
+        .unwrap_or_else(|| not_ported!("efeito {id}: get_passive_steps"))
+}
+
 // Atalhos para escrever as listas de passos dos efeitos na forma do Python.
 
 /// `is_mandatory=False`.
