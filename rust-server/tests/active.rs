@@ -4,7 +4,7 @@
 use goa2::active::EffectType;
 use goa2::board::{Board, MinionType};
 use goa2::data::CardState;
-use goa2::engine::{Player, ReqKind, Sel, process_stack, submit_input};
+use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{EntityKind, GameType, State, create_game};
 use goa2::steps::Step;
 use serde_json::Value;
@@ -91,7 +91,7 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
 
     // Recusou: o lacaio sai; Arien ganha as moedas de qualquer jeito.
     let mut skip: State = st.clone();
-    submit_input(&mut skip, Sel::Tag("SKIP")).unwrap();
+    submit_input(&mut skip, Sel::Choice(Choice::Skip)).unwrap();
     process_stack(&game, &mut skip);
     assert_eq!(skip.pos[minion as usize], None);
     assert_eq!(skip.heroes[arien as usize].gold, gold + 2);

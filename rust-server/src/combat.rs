@@ -9,7 +9,7 @@ use crate::board::{MinionType, Team};
 use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Stat, Trigger};
 use crate::effects;
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::Filter;
 use crate::not_ported;
 use crate::rules;
@@ -328,9 +328,9 @@ pub fn reaction_window(
     } else {
         Stat::Defense
     };
-    if let Some(sel) = base.pending.clone() {
+    if let Some(sel) = base.pending {
         match sel {
-            Sel::Tag("PASS") => {
+            Sel::Choice(Choice::Pass) => {
                 no_defense(st, target);
                 return StepResult::done();
             }
@@ -373,7 +373,7 @@ pub fn reaction_window(
     st.ctx
         .set(Key::MinionDefenseModifier, Val::Int(modifier as i64));
     let mut options: Vec<Sel> = valid.iter().map(|c| Sel::Card(*c)).collect();
-    options.push(Sel::Tag("PASS"));
+    options.push(Sel::Choice(Choice::Pass));
     StepResult::ask(Request::new(
         ReqKind::SelectCardOrPass,
         Player::Hero(h),

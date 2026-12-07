@@ -18,16 +18,40 @@ macro_rules! not_ported {
     ($($arg:tt)*) => { panic!("não portado: {}", format!($($arg)*)) };
 }
 
+/// As respostas de texto fixo do Python.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Confirm,
+    Yes,
+    No,
+    Skip,
+    Pass,
+    Respawn,
+}
+
+impl Choice {
+    /// O texto que o Python (e o frontend) usa.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Choice::Confirm => "CONFIRM",
+            Choice::Yes => "YES",
+            Choice::No => "NO",
+            Choice::Skip => "SKIP",
+            Choice::Pass => "PASS",
+            Choice::Respawn => "RESPAWN",
+        }
+    }
+}
+
 /// Uma resposta (ou opção) de jogador: o `selection_value` do Python, com tipo.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Sel {
     Action(Action),
     Entity(EntityId),
     Card(CardId),
     Hex(Hex),
     Int(i64),
-    /// Opções de texto fixo: "CONFIRM", "YES", "SKIP"...
-    Tag(&'static str),
+    Choice(Choice),
 }
 
 /// `InputRequestType` da referência.
@@ -67,7 +91,7 @@ impl ReqKind {
             ),
             Sel::Card(_) => matches!(self, SelectCard | SelectCardOrPass | UpgradePhase),
             Sel::Int(_) => self == SelectNumber,
-            Sel::Tag(_) => !matches!(self, ChooseActor | UpgradePhase),
+            Sel::Choice(_) => !matches!(self, ChooseActor | UpgradePhase),
         }
     }
 
@@ -119,7 +143,7 @@ impl Request {
 
     /// A resposta está entre as opções oferecidas (ou é "SKIP" num pedido que deixa pular).
     pub fn offers(&self, answer: &Sel) -> bool {
-        self.options.contains(answer) || (self.can_skip && *answer == Sel::Tag("SKIP"))
+        self.options.contains(answer) || (self.can_skip && *answer == Sel::Choice(Choice::Skip))
     }
 }
 

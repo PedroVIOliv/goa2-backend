@@ -13,7 +13,7 @@ use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::card_steps::MoveUnit;
 use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
@@ -424,7 +424,7 @@ pub fn resolve_displacement(
         r
     };
     if active.len() > 1 {
-        if let Some(sel) = base.pending.clone() {
+        if let Some(sel) = base.pending {
             let chosen = match sel {
                 Sel::Hex(h) => active.iter().position(|(_, o)| *o == h),
                 Sel::Entity(e) => active.iter().position(|(u, _)| *u == e),
@@ -829,7 +829,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     if st.has_board_presence(hero) {
         return StepResult::done();
     }
-    if base.pending == Some(Sel::Tag("PASS")) {
+    if base.pending == Some(Sel::Choice(Choice::Pass)) {
         st.ctx.set(Key::SkippedRespawn, Val::Bool(true));
         return StepResult::done();
     }
@@ -882,11 +882,11 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             st.place(entity, t);
             StepResult::done()
         }
-        Some(Sel::Tag("RESPAWN")) => hex_request(valid),
+        Some(Sel::Choice(Choice::Respawn)) => hex_request(valid),
         _ => StepResult::ask(Request::new(
             ReqKind::ChooseRespawn,
             Player::Hero(hero),
-            vec![Sel::Tag("RESPAWN"), Sel::Tag("PASS")],
+            vec![Sel::Choice(Choice::Respawn), Sel::Choice(Choice::Pass)],
         )),
     }
 }

@@ -5,7 +5,7 @@ use crate::card_steps::MoveUnit;
 use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::effects;
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -95,31 +95,32 @@ impl SelectStep {
         }
     }
 
-    /// `_get_effective_filters`: seleção de unidade exclui quem age e os imunes.
-    fn effective_filters(&self) -> Vec<Filter> {
-        let mut f = self.filters.clone();
+    /// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
+    /// (exclui quem age e os imunes), se a carta já não os trouxe.
+    fn implied_filters(&self) -> Vec<Filter> {
+        let mut extra = Vec::new();
         if matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
-            if !self.skip_self_filter
-                && !f.iter().any(|x| {
-                    matches!(
-                        x,
-                        Filter::ExcludeIdentity {
-                            exclude_self: true,
-                            ..
-                        }
-                    )
-                })
-            {
-                f.push(Filter::ExcludeIdentity {
+            let has = |pred: fn(&Filter) -> bool| self.filters.iter().any(pred);
+            let excludes_self = |f: &Filter| {
+                matches!(
+                    f,
+                    Filter::ExcludeIdentity {
+                        exclude_self: true,
+                        ..
+                    }
+                )
+            };
+            if !self.skip_self_filter && !has(excludes_self) {
+                extra.push(Filter::ExcludeIdentity {
                     exclude_self: true,
                     exclude_keys: Vec::new(),
                 });
             }
-            if !self.skip_immunity_filter && !f.iter().any(|x| matches!(x, Filter::Immunity)) {
-                f.push(Filter::Immunity);
+            if !self.skip_immunity_filter && !has(|f| matches!(f, Filter::Immunity)) {
+                extra.push(Filter::Immunity);
             }
         }
-        f
+        extra
     }
 
     fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
@@ -159,13 +160,14 @@ impl SelectStep {
                     .unwrap_or(actor);
                 let h = &st.heroes[hero as usize];
                 let list = match self.card_container {
-                    CardContainer::Hand => h.hand.clone(),
-                    CardContainer::Discard => h.discard.clone(),
+                    CardContainer::Hand => &h.hand,
+                    CardContainer::Discard => &h.discard,
                     c => not_ported!("SelectStep de carta em {c:?}"),
                 };
                 // Virada para baixo no descarte, a carta perdeu a identidade (sem `include_facedown`).
                 let in_discard = self.card_container == CardContainer::Discard;
-                list.into_iter()
+                list.iter()
+                    .copied()
                     .filter(|c| {
                         let ci = st.cards[*c as usize];
                         !(in_discard
@@ -176,9 +178,11 @@ impl SelectStep {
                     .collect()
             }
         };
-        let filters = self.effective_filters();
-        let bound: Vec<(bool, crate::filters::Bound)> = filters
+        let implied = self.implied_filters();
+        let bound: Vec<(bool, crate::filters::Bound)> = self
+            .filters
             .iter()
+            .chain(&implied)
             .map(|f| (f.is_range(), f.bind(game, st)))
             .collect();
         let valid: Vec<Cand> = candidates
@@ -231,8 +235,8 @@ impl SelectStep {
             base.pending = None;
             return StepResult::done();
         }
-        if let Some(sel) = base.pending.clone() {
-            if sel == Sel::Tag("SKIP") && !mandatory {
+        if let Some(sel) = base.pending {
+            if sel == Sel::Choice(Choice::Skip) && !mandatory {
                 st.ctx.remove(self.output_key);
                 base.pending = None;
                 return StepResult::done();
@@ -719,13 +723,13 @@ impl Step {
                 {
                     return StepResult::done();
                 }
-                if base.pending.take() == Some(Sel::Tag("CONFIRM")) {
+                if base.pending.take() == Some(Sel::Choice(Choice::Confirm)) {
                     return StepResult::done();
                 }
                 StepResult::ask(Request::new(
                     ReqKind::ChooseAction,
                     Player::Hero(*hero),
-                    vec![Sel::Tag("CONFIRM")],
+                    vec![Sel::Choice(Choice::Confirm)],
                 ))
             }
             Step::FinalizeHeroTurn { hero } => finalize_hero_turn(*hero, game, st),
@@ -1097,7 +1101,7 @@ fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Actio
         }
         _ => {}
     }
-    for (a, v) in rules::current_secondary(game, st, card) {
+    for &(a, v) in rules::current_secondary(game, st, card) {
         if a != Action::Defense && available(a) {
             options.push((a, value(a, Some(v))));
         }
@@ -1127,7 +1131,7 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
                 || crate::probe::choice_does_something(game, st, &frame, Sel::Action(*a))
         });
     }
-    if let Some(Sel::Action(choice)) = base.pending.clone()
+    if let Some(Sel::Action(choice)) = base.pending
         && let Some(&(act, val)) = options.iter().find(|(a, _)| *a == choice)
     {
         let primary = rules::current_primary(game, st, card);

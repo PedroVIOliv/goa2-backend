@@ -10,7 +10,7 @@
 
 use goa2::board::Board;
 use goa2::data::HeroDef;
-use goa2::engine::{Player, ReqKind, Sel, process_stack, submit_input};
+use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{Game, GameType, Phase, State, create_game, digest};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -71,7 +71,7 @@ fn sel_json(game: &Game, st: &State, s: &Sel) -> Value {
         Sel::Card(c) => json!(game.cards[*c as usize].id),
         Sel::Hex(h) => json!({"q": h.q, "r": h.r, "s": h.s()}),
         Sel::Int(n) => json!(n),
-        Sel::Tag(t) => json!(t),
+        Sel::Choice(c) => json!(c.as_str()),
     }
 }
 
@@ -233,12 +233,11 @@ fn replay(
                 let cid = d["answer"]["card_id"]
                     .as_str()
                     .ok_or("upgrade sem resposta")?;
-                let sel = req
+                let sel = *req
                     .options
                     .iter()
                     .find(|o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == cid))
-                    .unwrap()
-                    .clone();
+                    .unwrap();
                 agreed = true;
                 submit_input(st, sel).map_err(|e| e.to_string())?;
                 process_stack(game, st);
@@ -247,7 +246,7 @@ fn replay(
             let mut options: Vec<(String, Sel)> = req
                 .options
                 .iter()
-                .map(|o| (canon(&sel_json(game, st, o)), o.clone()))
+                .map(|o| (canon(&sel_json(game, st, o)), *o))
                 .collect();
             options.sort_by(|a, b| a.0.cmp(&b.0));
             let want: Vec<String> = d["options"].as_array().unwrap().iter().map(canon).collect();
@@ -270,8 +269,8 @@ fn replay(
             }
             let answer = canon(&d["answer"]);
             let sel = match options.iter().find(|o| o.0 == answer) {
-                Some(o) => o.1.clone(),
-                None if d["answer"] == "SKIP" && req.can_skip => Sel::Tag("SKIP"),
+                Some(o) => o.1,
+                None if d["answer"] == "SKIP" && req.can_skip => Sel::Choice(Choice::Skip),
                 None => return Err(format!("resposta {answer} fora das opções")),
             };
             agreed = true;

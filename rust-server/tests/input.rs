@@ -2,7 +2,7 @@
 //! resposta do tipo certo fora das opções continua aceita (ticket 10).
 
 use goa2::board::Board;
-use goa2::engine::{ReqKind, Sel, process_stack, submit_input};
+use goa2::engine::{Choice, ReqKind, Sel, process_stack, submit_input};
 use goa2::error::InputError;
 use goa2::phases::{commit_card, pass_turn};
 use goa2::state::{GameType, Phase, create_game};
@@ -57,7 +57,7 @@ fn bad_input_is_an_error_and_changes_nothing() {
     let before = format!("{st:?}");
     for answer in [Sel::Card(card), Sel::Entity(0), Sel::Int(1)] {
         assert_eq!(
-            submit_input(&mut st, answer.clone()),
+            submit_input(&mut st, answer),
             Err(InputError::WrongKind {
                 request: ReqKind::ChooseAction,
                 answer
@@ -67,8 +67,8 @@ fn bad_input_is_an_error_and_changes_nothing() {
     assert_eq!(format!("{st:?}"), before);
 
     // Do tipo certo, fora das opções: aceita, e o passo pede de novo.
-    assert!(!request.offers(&Sel::Tag("YES")));
-    submit_input(&mut st, Sel::Tag("YES")).unwrap();
+    assert!(!request.offers(&Sel::Choice(Choice::Yes)));
+    submit_input(&mut st, Sel::Choice(Choice::Yes)).unwrap();
     process_stack(&game, &mut st);
     assert_eq!(st.request.unwrap().kind, ReqKind::ChooseAction);
 }
