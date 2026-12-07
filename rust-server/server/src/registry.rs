@@ -86,6 +86,14 @@ pub enum CreateError {
     Invalid(String),
     /// Teto de partidas na memória (503).
     Full,
+    /// Falha do servidor, como não ter aleatório do sistema (500).
+    Internal(String),
+}
+
+impl CreateError {
+    fn internal(e: impl std::fmt::Display) -> CreateError {
+        CreateError::Internal(e.to_string())
+    }
 }
 
 #[derive(Clone)]
@@ -104,7 +112,8 @@ struct Inner {
 pub struct Registry {
     pub config: Config,
     heroes: Vec<HeroDef>,
-    /// Nomes dos heróis prontos, na ordem do arquivo de dados.
+    /// Nomes dos heróis prontos, na ordem do arquivo de dados. Só os da tabela de dificuldade, que
+    /// são os heróis de verdade: `Knight` e `Rogue` (peças de teste dos dados) não são oferecidos.
     ready: Vec<String>,
     boards: Vec<(String, Board)>,
     inner: Mutex<Inner>,
@@ -121,6 +130,7 @@ impl Registry {
         let heroes = heroes().map_err(text_pt)?;
         let ready = heroes
             .iter()
+            .filter(|h| HERO_STARS.iter().any(|(name, _)| *name == h.name))
             .filter(|h| hero_is_ready(h).unwrap_or(false))
             .map(|h| h.name.clone())
             .collect();
@@ -251,7 +261,10 @@ impl Registry {
             }
         }
 
-        let seed = self.config.test_seed.unwrap_or_else(ids::uuid4);
+        let seed = match self.config.test_seed {
+            Some(seed) => seed,
+            None => ids::uuid4().map_err(CreateError::internal)?,
+        };
         let red: Vec<&str> = new.red.iter().map(String::as_str).collect();
         let blue: Vec<&str> = new.blue.iter().map(String::as_str).collect();
         let (game, mut st) = create_game(board, &self.heroes, &red, &blue, new.game_type, seed)
@@ -271,12 +284,12 @@ impl Registry {
             }
         }
 
-        let player_tokens: Vec<(String, String)> = game
-            .heroes
-            .iter()
-            .map(|h| (h.id.clone(), ids::hex(ids::uuid4())))
-            .collect();
-        let spectator_token = ids::hex(ids::uuid4());
+        let mut player_tokens = Vec::with_capacity(game.heroes.len());
+        for h in &game.heroes {
+            let token = ids::uuid4().map_err(CreateError::internal)?;
+            player_tokens.push((h.id.clone(), ids::hex(token)));
+        }
+        let spectator_token = ids::hex(ids::uuid4().map_err(CreateError::internal)?);
 
         let (tx, rx) = mpsc::channel(self.config.command_queue);
         let mut inner = self.lock();
@@ -291,7 +304,7 @@ impl Registry {
         // teste (a mesma em toda partida) sai sorteado.
         let mut game_id = ids::hex(seed)[..12].to_string();
         while self.config.test_seed.is_some() && inner.games.contains_key(&game_id) {
-            game_id = ids::hex(ids::uuid4())[..12].to_string();
+            game_id = ids::hex(ids::uuid4().map_err(CreateError::internal)?)[..12].to_string();
         }
         if inner.games.contains_key(&game_id) {
             return Err(CreateError::Invalid("game id already in use".into()));
@@ -335,5 +348,107 @@ impl Registry {
             player_tokens,
             spectator_token,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_game(red: &str, blue: &str) -> NewGame {
+        NewGame {
+            map_name: "forgotten_island".into(),
+            red: vec![red.into()],
+            blue: vec![blue.into()],
+            game_type: GameType::Long,
+            player_names: vec![("Arien".into(), "  Maria da Silva Sauro Pereira  ".into())],
+        }
+    }
+
+    #[test]
+    fn star_table_names_match_the_hero_data() {
+        let all = heroes().expect("dados embutidos");
+        for (name, stars) in HERO_STARS {
+            assert!(
+                all.iter().any(|h| h.name == name),
+                "{name} não está nos dados"
+            );
+            assert!((1..=4).contains(&stars));
+        }
+        let outside: Vec<&str> = all
+            .iter()
+            .map(|h| h.name.as_str())
+            .filter(|n| !HERO_STARS.iter().any(|(s, _)| s == n))
+            .collect();
+        assert_eq!(
+            outside,
+            ["Knight", "Rogue"],
+            "herói novo precisa de linha na tabela"
+        );
+    }
+
+    #[test]
+    fn metadata_lists_only_ready_heroes_in_table_order() {
+        let reg = Registry::new(Config::default()).expect("registro");
+        let meta = reg.hero_metadata();
+        assert_eq!(meta.len(), reg.hero_names().len());
+        let order: Vec<usize> = meta
+            .iter()
+            .map(|(n, _)| HERO_STARS.iter().position(|(s, _)| s == n).unwrap())
+            .collect();
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "fora da ordem da tabela: {meta:?}"
+        );
+        assert!(meta.iter().all(|(n, _)| *n != "Cordelia"));
+    }
+
+    #[test]
+    fn maps_are_sorted_and_single_lane_only() {
+        let reg = Registry::new(Config::default()).expect("registro");
+        let maps = reg.map_names();
+        assert!(maps.windows(2).all(|w| w[0] < w[1]));
+        assert!(maps.contains(&"forgotten_island"));
+        assert!(
+            !maps.contains(&"across_the_river"),
+            "mapa de várias faixas ainda não joga"
+        );
+    }
+
+    #[tokio::test]
+    async fn creation_validates_and_respects_the_game_ceiling() {
+        let config = Config {
+            max_games: Some(1),
+            test_seed: Some(7),
+            ..Config::default()
+        };
+        let reg = Registry::new(config).expect("registro");
+        let bad_map = NewGame {
+            map_name: "nao_existe".into(),
+            ..new_game("Arien", "Brogan")
+        };
+        assert_eq!(
+            reg.create(bad_map).err(),
+            Some(CreateError::UnknownMap("nao_existe".into()))
+        );
+        assert!(matches!(
+            reg.create(new_game("Arien", "Arien")),
+            Err(CreateError::Invalid(m)) if m.contains("ID Collision")
+        ));
+        // Herói que existe no Python mas ainda não no Rust.
+        assert!(matches!(
+            reg.create(new_game("Arien", "Emmitt")),
+            Err(CreateError::Invalid(m)) if m.contains("not playable")
+        ));
+        let created = reg.create(new_game("Arien", "Brogan")).expect("cria");
+        assert_eq!(created.player_tokens.len(), 2);
+        assert_eq!(
+            reg.resolve_token(&created.spectator_token),
+            Some((created.game_id.clone(), Seat::Spectator))
+        );
+        assert_eq!(
+            reg.create(new_game("Arien", "Brogan")).err(),
+            Some(CreateError::Full)
+        );
     }
 }
