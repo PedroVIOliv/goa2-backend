@@ -9,7 +9,26 @@ Cada partida leva também os pontos de retomada (`points`): fotos completas do e
 momentos de pilha vazia (o começo de cada turno e o fim do turno 4), para o Rust conferir
 cada trecho da partida sozinho (`snapshot` abaixo, `src/snapshot.rs` no Rust).
 
-Uso (da raiz deste repo, com o Python da referência):
+O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) também é gravado:
+
+- `events` (em toda decisão, e em `end`): os `GameEvent` que o motor emitiu desde a decisão
+  anterior ter sido aplicada até esta ser pedida, completos e na ordem em que saíram. Entram
+  os de passos que abortaram e os que saem junto com o pedido. `end.events` são os que
+  vieram depois da última decisão (o fim da partida). Origem: `process_stack`
+  (`goa2/engine/handler.py`) junta `StepResult.events` de cada passo, inclusive dos
+  abortados; `GameSession._build_result` (`goa2/engine/session.py`) os põe em
+  `SessionResult.events`; o servidor (`goa2/server/ws.py`, `routes_games.py`) os manda com
+  `ev.model_dump()`. O gravador espia `_build_result` (ver `main`), então o que fica aqui é
+  o `SessionResult.events` de cada comando, antes de `events_for_viewer` (o filtro de
+  informação oculta por jogador). Formato: `model_dump(mode="json")`, o mesmo do fio.
+- `request` (nas decisões `input`): `InputRequest.to_dict()`, o que o servidor manda ao
+  jogador (`input_request_for_viewer`, antes de limitar o `UPGRADE_PHASE` ao jogador), com o
+  `prompt`. Sem `request_id`: é do harness (`harness-request-N`), não da regra. `can_rollback`
+  nunca aparece: o harness cria a sessão sem fotos de desfazer (`create_rollback_snapshots=
+  False`), e o servidor ao vivo liga a marca nos pedidos do dono do turno. As `options`
+  canônicas ao lado continuam como sempre foram.
+
+Uso (da raiz deste repo, com o Python da referência; `regravar_fixtures.py` roda todos):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/trace_games.py \
       --red Arien --blue Brogan --seeds 1-3 --out tests/fixtures/traces/arien-brogan.jsonl
@@ -33,7 +52,9 @@ from automata.harness.game_runner import continue_game
 from automata.agents.contracts import PlanningDecision
 from automata.runtime.effects import register_all_effects
 from goa2.domain.input import selection_value
+from goa2.engine.session import GameSession
 from goa2.engine.setup import GameSetup
+from pydantic_core import to_jsonable_python
 
 REF_MAPS = "src/goa2/data/maps"
 
@@ -75,6 +96,13 @@ def digest(state):
 
 def hex_list(h):
     return [h.q, h.r]
+
+
+def wire_request(request):
+    """O pedido como o servidor o manda (`to_dict()`), menos o `request_id` do harness."""
+    wire = request.to_dict()
+    wire.pop("request_id", None)
+    return to_jsonable_python(wire)
 
 
 # Campos de `ActiveEffect` que o Rust representa (`src/active.rs`); os de EFFECT_UNMODELED
@@ -182,10 +210,16 @@ def snapshot(state, point, decision):
 class TraceAgent:
     """Escolhe ao acaso entre as opções em ordem canônica e grava tudo."""
 
-    def __init__(self, seed, log, points):
+    def __init__(self, seed, log, points, events):
         self.rng = random.Random(seed)
         self.log = log
         self.points = points
+        self.events = events
+
+    def take_events(self):
+        """Eventos emitidos desde a decisão anterior (o gancho de `main` os junta aqui)."""
+        taken, self.events[:] = list(self.events), []
+        return taken
 
     def choose_planning(self, state, hero):
         # Ponto de retomada: a primeira decisão de planejamento de cada turno (quem ficou sem
@@ -196,7 +230,7 @@ class TraceAgent:
             self.points.append(snapshot(state, point, len(self.log)))
         hand = sorted(hero.hand, key=lambda c: str(c.id))
         rec = {"kind": "planning", "hero": str(hero.id), "options": [card_id(c) for c in hand],
-               "state": digest(state)}
+               "state": digest(state), "events": self.take_events()}
         if not hand:
             rec["answer"] = None
             self.log.append(rec)
@@ -208,7 +242,8 @@ class TraceAgent:
 
     def choose_input(self, state, request, **_):
         rec = {"kind": "input", "type": request.request_type.value, "player": request.player_id,
-               "can_skip": request.can_skip, "state": digest(state)}
+               "can_skip": request.can_skip, "state": digest(state),
+               "events": self.take_events(), "request": wire_request(request)}
         if request.request_type.value == "UPGRADE_PHASE":
             players = request.context.get("players", {})
             cands = sorted((hid, info) for hid, info in players.items()
@@ -273,14 +308,27 @@ def main():
 
     phases.start_end_phase = start_end_phase
 
+    # Eventos: espia o `SessionResult.events` de cada comando da sessão (ver o topo do arquivo).
+    # Só lê o resultado e o devolve igual; o motor e as decisões não mudam.
+    original_build_result = GameSession._build_result
+
+    def build_result(self, *args, **kwargs):
+        result = original_build_result(self, *args, **kwargs)
+        if self.state is live.get("state"):
+            live["events"].extend(ev.model_dump(mode="json") for ev in result.events)
+        return result
+
+    GameSession._build_result = build_result
+
     with open(a.out, "w") as f:
         for seed in seeds(a.seeds):
             state = GameSetup.create_game(map_path=f"{ref}/{REF_MAPS}/{a.map}.json", red_heroes=red,
                                           blue_heroes=blue, game_type=a.game_type, seed=seed)
             log = []
             points = [snapshot(state, "round_start", 0)]
-            live.update(state=state, log=log, points=points)
-            agent = TraceAgent(seed, log, points)
+            events = []
+            live.update(state=state, log=log, points=points, events=events)
+            agent = TraceAgent(seed, log, points, events)
             agents = {str(h.id): agent for t in state.teams.values() for h in t.heroes}
             head = {"map": a.map, "red": red, "blue": blue, "game_type": a.game_type, "seed": seed,
                     "rules_version": state.rules_version, "initial": digest(state)}
@@ -289,7 +337,8 @@ def main():
             secs = time.perf_counter() - t0
             f.write(json.dumps({"game": head, "decisions": log, "points": points,
                                 "end": {"winner": result.winner, "reason": result.reason,
-                                        "rounds": result.rounds, "final": digest(state)},
+                                        "rounds": result.rounds, "final": digest(state),
+                                        "events": agent.take_events()},
                                 "seconds": round(secs, 3)}, separators=(",", ":")) + "\n")
             print(f"seed {seed}: {result.reason} {result.winner} r{result.rounds} "
                   f"{len(log)} decisões {secs:.2f}s")
