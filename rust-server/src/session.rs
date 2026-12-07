@@ -1,0 +1,513 @@
+//! A sessão do jogo ao vivo: uma jogada de jogador (carta, passe, resposta), o resultado dela e
+//! os textos de erro que o frontend mostra.
+//!
+//! Referência: `goa2/engine/session.py` (`GameSession`, `SessionResult`) e os tratadores de
+//! `goa2/server/ws.py` (`_handle_commit_card`, `_handle_pass_turn`, `_handle_submit_input`) com as
+//! validações de `goa2/server/errors.py`. Sem rede e sem relógio: o servidor só entrega a jogada.
+//!
+//! O treino não usa a sessão: chama `phases` e `engine` direto, e por isso não paga nada por ela.
+//! Fora do `State` fica o que só o jogo ao vivo precisa (`last_phase`, o id do pedido em aberto).
+//!
+//! Ainda sem desfazer (F4): `can_rollback` nunca aparece no pedido.
+
+use crate::data::Action;
+use crate::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
+use crate::error::InputError;
+use crate::phases;
+use crate::state::{CardId, Game, Phase, State};
+
+use crate::wire::{event_json, player_id, request_json, selection_json};
+use serde_json::{Map, Value};
+use std::fmt;
+
+/// `SessionResultType`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ResultType {
+    InputNeeded,
+    ActionComplete,
+    PhaseChanged,
+    GameOver,
+}
+
+impl ResultType {
+    pub fn name(self) -> &'static str {
+        match self {
+            ResultType::InputNeeded => "INPUT_NEEDED",
+            ResultType::ActionComplete => "ACTION_COMPLETE",
+            ResultType::PhaseChanged => "PHASE_CHANGED",
+            ResultType::GameOver => "GAME_OVER",
+        }
+    }
+}
+
+/// `SessionResult`, já como vai no fio e antes do filtro por jogador.
+#[derive(Clone, Debug)]
+pub struct SessionResult {
+    pub result_type: ResultType,
+    pub phase: Phase,
+    /// "RED" ou "BLUE", só com a partida acabada.
+    pub winner: Option<&'static str>,
+    /// `GameEvent.model_dump()` de cada evento, na ordem.
+    pub events: Vec<Value>,
+    /// `InputRequest.to_dict()` do pedido em aberto, com o `request_id` na frente.
+    pub input_request: Option<Value>,
+}
+
+/// Por que um comando foi recusado. `Display` dá o texto do `ERROR` (o do Python onde a regra é
+/// a mesma). O estado não muda.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandError {
+    /// `InvalidPhaseError`.
+    WrongPhase {
+        expected: &'static str,
+        actual: Phase,
+    },
+    /// `CardNotInHandError`.
+    CardNotInHand { card_id: String, hero_id: String },
+    /// `NotYourTurnError`.
+    NotYourTurn { actual: String, expected: String },
+    /// `phases.commit_card`: o herói já jogou a carta do turno.
+    AlreadyCommitted { hero_id: String },
+    /// `phases.pass_turn`: o herói já fechou o planejamento.
+    AlreadyPassed { hero_id: String },
+    /// `phases.pass_turn` com cartas na mão.
+    CannotPass { hero_id: String, cards: usize },
+    /// `GameSession.advance` no planejamento.
+    AdvanceInPlanning,
+    /// `handler.submit_input` sem passo esperando.
+    NoPendingStep,
+    /// `handler.submit_input`: o passo do topo não emitiu pedido.
+    NoIssuedRequest,
+    /// `handler.submit_input`: o `request_id` não é o do pedido em aberto.
+    RequestIdMismatch { got: String, expected: String },
+    /// A resposta não é nada que o motor saiba ler: o Python (que aceita qualquer JSON e deixa o
+    /// passo pedir de novo) não tem este erro.
+    InvalidSelection,
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CommandError::WrongPhase { expected, actual } => {
+                write!(
+                    f,
+                    "Expected phase {expected}, but game is in {}",
+                    actual.name()
+                )
+            }
+            CommandError::CardNotInHand { card_id, hero_id } => {
+                write!(f, "Card '{card_id}' not in {hero_id}'s hand")
+            }
+            CommandError::NotYourTurn { actual, expected } => {
+                write!(f, "Input expected from '{expected}', not '{actual}'")
+            }
+            CommandError::AlreadyCommitted { hero_id } => {
+                write!(f, "{hero_id} has already committed a card this turn")
+            }
+            CommandError::AlreadyPassed { hero_id } => {
+                write!(f, "{hero_id} has already completed planning this turn")
+            }
+            CommandError::CannotPass { hero_id, cards } => {
+                write!(f, "{hero_id} cannot pass while holding {cards} card(s)")
+            }
+            CommandError::AdvanceInPlanning => write!(
+                f,
+                "Cannot advance() during PLANNING. Use commit_card() or pass_turn()."
+            ),
+            CommandError::NoPendingStep => write!(f, "No pending step to receive input"),
+            CommandError::NoIssuedRequest => {
+                write!(f, "The pending step has not issued an input request")
+            }
+            CommandError::RequestIdMismatch { got, expected } => write!(
+                f,
+                "Input response request_id {} does not match pending request {}",
+                py_repr(got),
+                py_repr(expected)
+            ),
+            CommandError::InvalidSelection => write!(f, "Invalid selection"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// `repr()` de um texto do Python (aspas simples, ou duplas se o texto tem só aspas simples).
+pub fn py_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// `GameSession`: o que o jogo ao vivo guarda ao lado do `State`.
+#[derive(Clone, Debug)]
+pub struct Session {
+    /// `_last_phase`: só o `PHASE_CHANGED` e o planejamento o atualizam, como no Python.
+    last_phase: Phase,
+    seed: u128,
+    /// Pedidos já emitidos: gera o `request_id` seguinte.
+    issued: u64,
+    /// O `request_id` do pedido em aberto (`pending_request_id` do passo do topo).
+    request_id: Option<u128>,
+}
+
+fn splitmix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// O id como o `uuid4().hex` do Python: 32 dígitos hexadecimais, com os bits de versão e variante.
+fn id_hex(id: u128) -> String {
+    format!("{id:032x}")
+}
+
+impl Session {
+    pub fn new(game: &Game, st: &State) -> Session {
+        Session {
+            last_phase: st.phase,
+            seed: game.seed,
+            issued: 0,
+            request_id: None,
+        }
+    }
+
+    /// O próximo `request_id`. Sai da semente da partida e de um contador: igual para a mesma
+    /// partida e único nela. O servidor não depende de o id ser imprevisível (ele só confere o eco).
+    fn next_request_id(&mut self) -> u128 {
+        self.issued += 1;
+        let a = (self.seed as u64) ^ self.issued.wrapping_mul(0xd1b5_4a32_d192_ed03);
+        let b = ((self.seed >> 64) as u64) ^ self.issued.wrapping_mul(0x8cb9_2ba7_2f3d_8dd7);
+        let id = (u128::from(splitmix(a)) << 64) | u128::from(splitmix(b ^ 0x5851_f42d_4c95_7f2d));
+        (id & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
+    }
+
+    /// O `request_id` do pedido em aberto.
+    pub fn request_id(&self) -> Option<String> {
+        self.request_id.map(id_hex)
+    }
+
+    /// `InputRequest.to_dict()` do pedido em aberto, sem filtro por jogador: o `request_id` na
+    /// frente e o resto como `wire::request_json`. `None` sem pedido.
+    pub fn input_request(&self, game: &Game, st: &State) -> Option<Value> {
+        let request = st.request.as_ref()?;
+        let id = self.request_id?;
+        let Value::Object(body) = request_json(game, st, request) else {
+            return None;
+        };
+        let mut out = Map::with_capacity(body.len() + 1);
+        out.insert("request_id".into(), Value::String(id_hex(id)));
+        out.extend(body);
+        Some(Value::Object(out))
+    }
+
+    /// `state.winner` / `individual_winner_id` / vidas zeradas (`_determine_winner`), só com a
+    /// partida acabada: é o que o `SessionResult` e o `STATE_UPDATE` mostram.
+    pub fn winner(&self, st: &State) -> Option<&'static str> {
+        if st.phase != Phase::GameOver {
+            return None;
+        }
+        if let Some(team) = st.winner {
+            return Some(team.name());
+        }
+        match st.lives {
+            [0, _] => Some("BLUE"),
+            [_, 0] => Some("RED"),
+            _ => None,
+        }
+    }
+
+    /// `_build_result`.
+    fn build_result(&mut self, game: &Game, st: &mut State) -> SessionResult {
+        let events: Vec<Value> = st
+            .take_events()
+            .iter()
+            .map(|e| event_json(game, st, e))
+            .collect();
+        self.request_id = st.request.as_ref().map(|_| self.next_request_id());
+        let (result_type, input_request) = if st.phase == Phase::GameOver {
+            (ResultType::GameOver, None)
+        } else if st.request.is_some() {
+            (ResultType::InputNeeded, self.input_request(game, st))
+        } else if st.phase != self.last_phase {
+            self.last_phase = st.phase;
+            (ResultType::PhaseChanged, None)
+        } else {
+            (ResultType::ActionComplete, None)
+        };
+        SessionResult {
+            result_type,
+            phase: st.phase,
+            winner: self.winner(st),
+            events,
+            input_request,
+        }
+    }
+
+    /// `_check_after_planning`: só roda a pilha se a fase mudou.
+    fn after_planning(&mut self, game: &Game, st: &mut State) -> SessionResult {
+        if st.phase == self.last_phase {
+            drop(st.take_events());
+            return SessionResult {
+                result_type: ResultType::ActionComplete,
+                phase: st.phase,
+                winner: None,
+                events: Vec::new(),
+                input_request: None,
+            };
+        }
+        process_stack(game, st);
+        let result = self.build_result(game, st);
+        self.last_phase = st.phase;
+        result
+    }
+
+    fn require_planning(st: &State) -> Result<(), CommandError> {
+        if st.phase == Phase::Planning {
+            return Ok(());
+        }
+        Err(CommandError::WrongPhase {
+            expected: "PLANNING",
+            actual: st.phase,
+        })
+    }
+
+    /// `COMMIT_CARD`: fase, carta na mão, depois o motor. `card_id` é o texto que o cliente mandou.
+    pub fn commit_card(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        card_id: &str,
+    ) -> Result<SessionResult, CommandError> {
+        Self::require_planning(st)?;
+        let hero_id = game.heroes[hero as usize].id.clone();
+        let card = st.heroes[hero as usize]
+            .hand
+            .iter()
+            .copied()
+            .find(|c| game.cards[*c as usize].id == card_id);
+        let Some(card) = card else {
+            return Err(CommandError::CardNotInHand {
+                card_id: card_id.to_string(),
+                hero_id,
+            });
+        };
+        self.commit(game, st, hero, card)
+    }
+
+    fn commit(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        card: CardId,
+    ) -> Result<SessionResult, CommandError> {
+        phases::commit_card(game, st, hero, card).map_err(|e| match e {
+            InputError::AlreadyCommitted(h) => CommandError::AlreadyCommitted {
+                hero_id: game.heroes[h as usize].id.clone(),
+            },
+            // Fase e carta já foram conferidas acima; o resto não é entrada de jogador.
+            _ => CommandError::InvalidSelection,
+        })?;
+        Ok(self.after_planning(game, st))
+    }
+
+    /// `PASS_TURN`.
+    pub fn pass_turn(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+    ) -> Result<SessionResult, CommandError> {
+        Self::require_planning(st)?;
+        phases::pass_turn(game, st, hero).map_err(|e| {
+            let hero_id = game.heroes[hero as usize].id.clone();
+            match e {
+                InputError::AlreadyCommitted(_) => CommandError::AlreadyPassed { hero_id },
+                InputError::HandNotEmpty { .. } => CommandError::CannotPass {
+                    hero_id,
+                    cards: st.heroes[hero as usize].hand.len(),
+                },
+                _ => CommandError::InvalidSelection,
+            }
+        })?;
+        Ok(self.after_planning(game, st))
+    }
+
+    /// `validate_input_turn`, `validate_tie_breaker_scope` e `validate_simultaneous_input_scope`:
+    /// quem pode responder ao pedido em aberto. Sem pedido, não confere nada.
+    fn check_turn(
+        &self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        selection: &Value,
+    ) -> Result<(), CommandError> {
+        let Some(request) = &st.request else {
+            return Ok(());
+        };
+        let hero_id = &game.heroes[hero as usize].id;
+        let not_your_turn = |expected: String| CommandError::NotYourTurn {
+            actual: hero_id.clone(),
+            expected,
+        };
+        let player = player_id(game, request.player);
+        let allowed = match request.player {
+            Player::Simultaneous => true,
+            Player::Hero(h) => h == hero,
+            Player::Team(t) => game.heroes[hero as usize].team == t,
+        };
+        if !allowed {
+            return Err(not_your_turn(player));
+        }
+        if request.kind == ReqKind::ChooseActor {
+            let tied = request
+                .options
+                .iter()
+                .any(|o| matches!(o, Sel::Entity(e) if st.hero_of(*e) == Some(hero)));
+            if !tied {
+                return Err(not_your_turn(player));
+            }
+        }
+        if request.player == Player::Simultaneous
+            && let Some(target) = selection.get("hero_id").filter(|t| !t.is_null())
+            && target.as_str() != Some(hero_id.as_str())
+        {
+            return Err(not_your_turn(py_str(target)));
+        }
+        Ok(())
+    }
+
+    /// `SUBMIT_INPUT`: vez, fase, `request_id`, resposta; depois roda a pilha.
+    pub fn submit(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        request_id: &str,
+        selection: &Value,
+    ) -> Result<SessionResult, CommandError> {
+        self.check_turn(game, st, hero, selection)?;
+        if st.phase == Phase::Planning {
+            return Err(CommandError::AdvanceInPlanning);
+        }
+        if st.stack.is_empty() {
+            return Err(CommandError::NoPendingStep);
+        }
+        let Some(expected) = self.request_id.filter(|_| st.request.is_some()) else {
+            return Err(CommandError::NoIssuedRequest);
+        };
+        if request_id != id_hex(expected) {
+            return Err(CommandError::RequestIdMismatch {
+                got: request_id.to_string(),
+                expected: id_hex(expected),
+            });
+        }
+        let answer =
+            selection_from_json(game, st, hero, selection).ok_or(CommandError::InvalidSelection)?;
+        submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;
+        process_stack(game, st);
+        Ok(self.build_result(game, st))
+    }
+}
+
+/// `str()` de um valor JSON, como o Python o escreveria numa mensagem.
+pub fn py_str(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        other => other.to_string(),
+    }
+}
+
+fn choice_from(text: &str) -> Option<Choice> {
+    [
+        Choice::Confirm,
+        Choice::Yes,
+        Choice::No,
+        Choice::Skip,
+        Choice::Pass,
+        Choice::Respawn,
+        Choice::Done,
+    ]
+    .into_iter()
+    .find(|c| c.as_str() == text)
+}
+
+/// A `selection` do JSON como `Sel`, para o pedido em aberto. Primeiro entre as opções oferecidas
+/// (`wire::selection_json` de cada uma, o mesmo que o pedido mandou); depois, uma coisa que existe
+/// mas não foi oferecida: o motor decide o que fazer (em geral o passo pergunta de novo, como o
+/// Python). `None` se não é nada que o motor conheça.
+///
+/// No `UPGRADE_PHASE` a resposta é `{"hero_id", "card_id"}` e só vale a carta do próprio herói.
+pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value) -> Option<Sel> {
+    let request = st.request.as_ref()?;
+    if request.kind == ReqKind::UpgradePhase {
+        let card_id = selection.get("card_id")?.as_str()?;
+        return request.options.iter().copied().find(
+            |o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == card_id && game.card_owner(*c) == Some(hero)),
+        );
+    }
+    if let Some(offered) = request
+        .options
+        .iter()
+        .copied()
+        .find(|o| selection_json(game, st, o) == *selection)
+    {
+        return Some(offered);
+    }
+    match selection {
+        Value::String(text) => {
+            if let Some(c) = choice_from(text) {
+                return Some(Sel::Choice(c));
+            }
+            if let Ok(a) = serde_json::from_value::<Action>(selection.clone()) {
+                return Some(Sel::Action(a));
+            }
+            if let Some(e) = st
+                .entities
+                .iter()
+                .position(|e| game.entity_py_id(e) == *text)
+            {
+                return Some(Sel::Entity(e as u16));
+            }
+            game.cards
+                .iter()
+                .position(|c| c.id == *text)
+                .map(|c| Sel::Card(c as CardId))
+        }
+        Value::Number(n) => n.as_i64().map(Sel::Int),
+        Value::Object(o) => {
+            let coord = |k: &str| o.get(k)?.as_i64().and_then(|v| i8::try_from(v).ok());
+            let (q, r) = (coord("q")?, coord("r")?);
+            let hex = crate::board::Hex::new(q, r);
+            (coord("s")? == hex.s()).then_some(Sel::Hex(hex))
+        }
+        _ => None,
+    }
+}

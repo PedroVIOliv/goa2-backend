@@ -1,0 +1,13 @@
+[package]
+name = "goa2-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Servidor REST e WebSocket do Guards of Atlantis II sobre o motor goa2"
+
+[dependencies]
+goa2 = { path = ".." }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }

@@ -422,7 +422,8 @@ fn option_text(game: &Game, st: &State, r: &Request, i: usize) -> String {
     }
 }
 
-fn player_id(game: &Game, p: Player) -> String {
+/// `InputRequest.player_id`: o id do herói, `team:COR` ou `simultaneous`.
+pub fn player_id(game: &Game, p: Player) -> String {
     match p {
         Player::Hero(h) => game.heroes[h as usize].id.clone(),
         Player::Team(t) => format!("team:{}", t.name()),
