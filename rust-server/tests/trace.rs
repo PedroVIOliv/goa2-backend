@@ -29,10 +29,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Once;
 
 /// As partidas gravadas, uma por vez: (arquivo, partida). Com `TRACE=rowenna` no ambiente, só
-/// os arquivos com esse texto no nome: é o ciclo de quem porta um herói.
+/// os arquivos com esse texto no nome: é o ciclo de quem porta um herói. `TRACE_DIR=pasta` lê
+/// outra pasta (as candidatas de `gravar_cobertura.py --salvar-todas`), para caçar divergência.
 fn traces() -> impl Iterator<Item = (String, Value)> {
     let only = std::env::var("TRACE").unwrap_or_default();
-    let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces")
+    let dir = std::env::var("TRACE_DIR").unwrap_or_else(|_| "tests/fixtures/traces".into());
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.file_name().unwrap().to_string_lossy().contains(&only))

@@ -103,39 +103,52 @@ def load_candidates(path, hero, group):
     return found
 
 
-def choose(cands, hero, max_games, max_bytes):
-    """Guloso: a candidata com mais itens novos (empate: a menor), até o teto de partidas e bytes."""
-    items, universe = [], set()
+def fill(chosen, cands, max_games, max_bytes):
+    """Acrescenta, uma a uma, a candidata com mais itens novos (empate: a menor)."""
+    chosen = list(chosen)
+    covered = set().union(*(c["hits"] for c in chosen)) if chosen else set()
+    size = sum(len(c["gz"]) for c in chosen)
+    while len(chosen) < max_games:
+        best = max((c for c in cands if c not in chosen and size + len(c["gz"]) <= max_bytes),
+                   key=lambda c: (len(c["hits"] - covered), -len(c["gz"])), default=None)
+        if best is None or not best["hits"] - covered:
+            break
+        covered |= best["hits"]
+        size += len(best["gz"])
+        chosen.append(best)
+    return chosen
+
+
+def score(chosen):
+    """Mais itens cobertos; com o mesmo tanto, menos bytes."""
+    covered = set().union(*(c["hits"] for c in chosen)) if chosen else set()
+    return len(covered), -sum(len(c["gz"]) for c in chosen)
+
+
+def choose(cands, hero, max_games, max_bytes, rounds=400):
+    """Guloso, melhorado por busca local: tira 1 a 3 partidas e preenche de novo, `rounds` vezes.
+
+    Com 6 vagas, o guloso sozinho costuma deixar 1 ou 2 itens que uma troca pegaria. A sorte é
+    fixa (`Random(0)`): a mesma entrada dá a mesma escolha.
+    """
+    universe = set()
     for c in cands:
         possible, hits, _ = cobertura.game_hits(c["coverage"], hero)
         universe |= possible
         c["hits"] = {i for i, n in hits.items() if n > 0}
     for c in cands:
         c["hits"] &= universe
-    covered, chosen, size = set(), [], 0
-    while len(chosen) < max_games:
-        best = max((c for c in cands if c not in chosen and size + len(c["gz"]) <= max_bytes),
-                   key=lambda c: (len(c["hits"] - covered), -len(c["gz"])), default=None)
-        if best is None or not best["hits"] - covered:
+    chosen = fill([], cands, max_games, max_bytes)
+    rng = random.Random(0)
+    for _ in range(rounds):
+        if len(chosen) < 2:
             break
-        best["gain"] = len(best["hits"] - covered)
-        covered |= best["hits"]
-        chosen.append(best)
-        size += len(best["gz"])
-    # Troca: a partida que menos acrescenta dá lugar a outra que acrescente mais (com 6 vagas,
-    # o guloso sozinho deixa itens que uma troca pegaria).
-    improved = True
-    while improved:
-        improved = False
-        for mine in list(chosen):
-            rest = [c for c in chosen if c is not mine]
-            rest_hits = set().union(*(c["hits"] for c in rest)) if rest else set()
-            room = max_bytes - sum(len(c["gz"]) for c in rest)
-            best = max((c for c in cands if c not in chosen and len(c["gz"]) <= room),
-                       key=lambda c: (len(c["hits"] - rest_hits), -len(c["gz"])), default=None)
-            if best and len(best["hits"] - rest_hits) > len(mine["hits"] - rest_hits):
-                chosen[chosen.index(mine)] = best
-                improved = True
+        keep = rng.sample(chosen, len(chosen) - rng.randint(1, min(3, len(chosen))))
+        # Preenche de novo sem as que acabaram de sair: senão devolveria o mesmo conjunto.
+        pool = [c for c in cands if c not in chosen or c in keep]
+        trial = fill(keep, pool, max_games, max_bytes)
+        if score(trial) > score(chosen):
+            chosen = trial
     covered = set().union(*(c["hits"] for c in chosen)) if chosen else set()
     seen = set()
     chosen.sort(key=lambda c: (-len(c["hits"]), c["name"]))
@@ -150,11 +163,11 @@ def main():
     ap.add_argument("hero")
     ap.add_argument("--companions", help="heróis das outras vagas, separados por vírgula "
                     "(o padrão: os prontos em src/effects/mod.rs)")
-    ap.add_argument("--formats", type=int, default=36, help="quantas mesas (36)")
+    ap.add_argument("--formats", type=int, default=48, help="quantas mesas (48)")
     ap.add_argument("--layouts", default="1v1,2v1,1v2,2v2",
                     help="tamanhos de time sorteados, por exemplo 2v1,2v2 (o padrão: todos)")
     ap.add_argument("--seeds-per", type=int, default=3, help="sementes por mesa e jogador (3)")
-    ap.add_argument("--seed-base", type=int, default=101)
+    ap.add_argument("--seed-base", type=int, default=301)
     ap.add_argument("--map", default="forgotten_island")
     ap.add_argument("--max-games", type=int, default=6)
     ap.add_argument("--max-bytes", type=int, default=1_000_000)
@@ -162,6 +175,9 @@ def main():
     ap.add_argument("--ref", default=REF)
     ap.add_argument("--out-dir", type=Path, default=REPO / "tests/fixtures/traces")
     ap.add_argument("--dry-run", action="store_true", help="escolhe e mostra, sem gravar")
+    ap.add_argument("--salvar-todas", type=Path, metavar="DIR",
+                    help="grava todas as candidatas em DIR/<herói>-todas.jsonl.gz, para caçar "
+                         "divergência: `TRACE_DIR=DIR cargo test --release --test trace`")
     a = ap.parse_args()
 
     hero = cobertura.Hero(a.hero)
@@ -194,6 +210,13 @@ def main():
     print(f"\n{len(cands)} candidatas em {time.perf_counter() - t0:.0f}s")
 
     cands.sort(key=lambda c: c["name"])  # a escolha não depende da ordem de chegada
+    if a.salvar_todas:
+        a.salvar_todas.mkdir(parents=True, exist_ok=True)
+        target = a.salvar_todas / f"{hero.name.lower()}-todas.jsonl.gz"
+        with open(target, "wb") as raw, gzip.GzipFile("", "wb", 6, raw, mtime=0) as gz:
+            for c in cands:
+                gz.write(gzip.decompress(c["gz"]))
+        print(f"todas as candidatas: {target} ({target.stat().st_size} bytes)")
     chosen, universe, covered = choose(cands, hero, a.max_games, a.max_bytes)
     total = len(universe)
     print(f"escolhidas {len(chosen)} (cobrem {len(covered)} de {total} itens):")
