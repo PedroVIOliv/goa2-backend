@@ -28,11 +28,14 @@ use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Once;
 
-/// As partidas gravadas, uma por vez: (arquivo, partida).
+/// As partidas gravadas, uma por vez: (arquivo, partida). Com `TRACE=rowenna` no ambiente, só
+/// os arquivos com esse texto no nome: é o ciclo de quem porta um herói.
 fn traces() -> impl Iterator<Item = (String, Value)> {
+    let only = std::env::var("TRACE").unwrap_or_default();
     let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces")
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().contains(&only))
         .collect();
     paths.sort();
     paths.into_iter().flat_map(|path| {
