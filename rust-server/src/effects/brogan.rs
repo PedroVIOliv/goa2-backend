@@ -82,6 +82,7 @@ fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
                 target_key: Key::PushTargetId,
                 distance_key: Some(Key::PushDistance),
                 distance: 1,
+                collision_key: None,
             },
         ),
     ]

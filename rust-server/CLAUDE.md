@@ -5,7 +5,7 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 ## Regras fundamentais (Jonathan, 07/12/2026)
 
 **Prioridades, nesta ordem:**
-1. **Paridade:** o backend Rust substitui o backend Python 100%: regras, API, eventos, visões por jogador e bots.
+1. **Paridade:** o backend Rust substitui o backend Python 100%: regras, API, eventos, visões por jogador e bots. Exceção: herói beta (`is_playtest=True` no Python; hoje só a Cordelia) não é portado até sair oficialmente.
 2. **Performance em todas as etapas:** toda mudança é medida antes e depois.
 3. **Estabilidade:** o jogo não pode quebrar.
 

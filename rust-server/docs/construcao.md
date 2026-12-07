@@ -170,12 +170,12 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 |---|---|---|
 | `CountStep(target_type=UNIT, filters=[...], output_key=k)` | `CountStep::units(vec![...], Key::K).into()` | partida (Rowenna) |
 | `CollectUnitsStep(filters=[...], output_key=k)` | `CountStep::collect(vec![...], Key::K).into()` | teste |
-| `ForEachStep(list_key=l, item_key=i, steps_template=[...])` | `ForEach::new(Key::L, Key::I, vec![...]).into()` | teste |
-| `MultiSelectStep(target_type=UNIT, prompt="X", output_key=k, max_selections=n, filters=[...])` | `MultiSelect::units("X ({}/{})", Key::K, n, vec![...]).into()` (o texto já com o fim que o passo acrescenta) | teste |
-| `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times` e `ask` sem teste |
+| `ForEachStep(list_key=l, item_key=i, steps_template=[...])` | `ForEach::new(Key::L, Key::I, vec![...]).into()` | teste; por partida só a lista vazia (Wasp, Kinetic Repulse sem inimigo ao lado), com itens só nas aleatórias |
+| `MultiSelectStep(target_type=UNIT, prompt="X", output_key=k, max_selections=n, filters=[...])` | `MultiSelect::units("X ({}/{})", Key::K, n, vec![...]).into()` (o texto já com o fim que o passo acrescenta) | teste; por partida só sem candidatos (Wasp, Kinetic Repulse), o pedido só nas aleatórias |
+| `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times`: por partida os pedidos "(0/2 done)" e "(1/2 done)" (Wasp, Center of Mass; Sabina, Path to Victory), com a repetição tomada; `ask` sem teste |
 | `CheckUnitTypeStep(unit_key=k, expected_type="HERO", output_key=o)` | `Step::CheckUnitType { unit: UnitRef::Key(Key::K), expected: UnitKind::Hero, output_key: Key::O }` | partida (Rowenna) |
 | `CheckDistanceStep` | `Step::CheckDistance { unit_a, unit_b, operator, threshold, output_key }` | partida (Misa, 2 vezes) e teste |
-| `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste (o `CheckUnitFilters` sem teste) |
+| `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste; o `CheckUnitFilters` por partida (Brynn, 4 vezes) |
 | `RecordHexStep(unit_id=...)`, `SwapUnitsStep(unit_a_key=...)` | `Step::RecordHex { unit: UnitRef::Id(e), .. }`, `Step::SwapUnits { unit_a: UnitRef::Key(k), .. }` | partida (Misa) |
 | `CheckContextConditionStep(operator=...)` | os seis operadores em `Comparison` | `Eq` e `Ge` por partida |
 | `CountCardsStep(card_container=c)` de quem age ou de outro herói | `Step::CountCards { hero: UnitRef::Actor, card_container: CardContainer::C, output_key }` | partida (descarte) |
@@ -186,10 +186,10 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 | `RangeFilter(origin_hex_key=k)` | `RangeFilter { origin_hex_key: Some(Key::K), .. }` | partida (Misa, pelo `CountMatch`); com casa do contexto, sem teste |
 | `CardsInContainerFilter(container=c, min_cards=a, max_cards=b)` | `Filter::cards_in(CardContainer::C, a, b)` | partida (Rowenna, no ensaio do menu) |
 | `AdjacencyFilter(target_tags=["ENEMY", "HERO"])` | `Filter::Adjacency(&[Tag::Enemy, Tag::Hero])` | partida (Rowenna, no ensaio do menu) |
-| `RelativeDistanceFilter`, `StraightLinePathFilter(pass_through_obstacles=True)` | `Filter::RelativeDistance`, `Filter::StraightLinePath { pass_through: true, .. }` | partida (Misa) |
+| `RelativeDistanceFilter`, `StraightLinePathFilter(pass_through_obstacles=True)` | `Filter::RelativeDistance`, `Filter::StraightLinePath { pass_through: true, .. }` | partida (Misa, `>`; Wasp, `==` na órbita) |
 | `BetweenHexesFilter` | `Filter::BetweenHexes { from_hex_key, to_hex_key }` | partida (Misa), só o caso sem ninguém no caminho; com alguém, só nas aleatórias |
-| `HasUnresolvedCardFilter`, `NotInStraightLineFilter` | as variantes de `Filter` com o mesmo nome | sem teste |
-| `build_on_block_steps`, `should_offer_passive`, `get_action_prevention_reason` | `on_block_steps`, `should_offer_passive`, `prevents_action` no trait `HeroEffects`; `defense_steps` e `on_block_steps` recebem `stats` | sem teste (nenhum herói portado os usa) |
+| `HasUnresolvedCardFilter`, `NotInStraightLineFilter` | as variantes de `Filter` com o mesmo nome | `NotInStraightLine`: partida (Wasp, Mass Telekinesis); `HasUnresolvedCard`: sem teste |
+| `build_on_block_steps`, `should_offer_passive`, `get_action_prevention_reason` | `on_block_steps`, `should_offer_passive`, `prevents_action` no trait `HeroEffects`; `defense_steps` e `on_block_steps` recebem `stats` | `defense_steps` e `on_block_steps` (Wasp): teste (`projectile_cards_block_only_ranged_attacks`) e aleatórias, nenhuma gravada defendeu com essas cartas; `should_offer_passive` e `prevents_action`: sem herói portado que os use |
 | `get_stat_auras`, `get_movement_aura` | nada a escrever: saem inteiros de `data/effects.json` (`EffectInfo::stat_auras`, `moves_through_obstacles`) | teste (as 3 ultimates que têm aura) |
 | `get_passive_configs` (duas passivas numa carta) | já vinha dos dados (`EffectInfo::passives`) | sem herói que use |
 
@@ -360,7 +360,7 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 
 1. ~~Regravar as partidas dos outros heróis~~ (feito em 07/12): os 30 `<herói>-brogan` (2 sementes cada) e o da Razzle em `traces-pendentes/` estão em `tools/conferencia/regravar_fixtures.py` e regravados com eventos e pedidos; as decisões, os pontos de retomada e os estados ficaram idênticos aos das antigas.
 2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
-3. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
+3. **Os outros 30 heróis do pool** (28 depois da Rowenna e da Misa). A Cordelia, que é beta (`is_playtest=True` no Python), fica de fora até sair oficialmente (decisão do Jonathan, 07/12/2026): o lote 2 passa a ser Sabina e Wasp. Pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
    - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta, **feita em 07/12** (ver "O que a etapa 1 da fundação entregou"), com a Rowenna e a Misa portadas como prova; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
    - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
    - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.

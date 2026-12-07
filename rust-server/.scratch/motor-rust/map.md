@@ -59,3 +59,4 @@ O **backend Rust** (motor de regras, servidor da API e parte quente do bot) **su
 - Treinar a rede em Rust: o treino fica em PyTorch.
 - Trocar o motor do servidor ao vivo: decisão do Pedro.
 - Frontend.
+- Heróis beta (`is_playtest=True` no Python; hoje só a Cordelia): só quando saírem oficialmente (decisão do Jonathan, 07/12/2026).

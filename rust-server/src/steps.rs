@@ -81,7 +81,8 @@ pub enum Step {
         by_actor: bool,
     },
     RemoveUnit {
-        unit: EntityId,
+        /// `unit_id`/`unit_key`: sem unidade na chave, nada acontece.
+        unit: UnitRef,
     },
     TriggerGameOver {
         winner: crate::board::Team,
@@ -213,6 +214,8 @@ pub enum Step {
         target_key: Key,
         distance_key: Option<Key>,
         distance: i32,
+        /// `collision_output_key`: grava aqui se o empurrão parou num obstáculo ou na borda.
+        collision_key: Option<Key>,
     },
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
@@ -397,8 +400,11 @@ impl Step {
                 by_actor,
             } => utility::check_target_defeated(*target_key, *output_key, *by_actor, st),
             Step::RemoveUnit { unit } => {
+                let Some(unit) = unit.given(st) else {
+                    return StepResult::done();
+                };
                 // O evento sai mesmo que a unidade já esteja fora do tabuleiro (sem casa).
-                let (unit, from) = (*unit, st.pos[*unit as usize]);
+                let from = st.pos[unit as usize];
                 st.remove(unit);
                 st.emit(|| {
                     GameEvent::new(EventType::UnitRemoved)
@@ -645,10 +651,12 @@ impl Step {
                 target_key,
                 distance_key,
                 distance,
+                collision_key,
             } => crate::steps::movement::push_unit(
                 *target_key,
                 *distance_key,
                 *distance,
+                *collision_key,
                 base.optional,
                 game,
                 st,

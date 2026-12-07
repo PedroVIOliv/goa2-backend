@@ -1,0 +1,25 @@
+# Defeitos do servidor Python a corrigir
+
+> Versão 1 · 07/12/2026 · primeira versão: link inválido e relógio depois do rewind, achados no desenho do servidor Rust.
+
+Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/servidor-rust.md`). O Jonathan corrige no Python (decisão de 07/12/2026); o Rust já nasce com o comportamento certo. Lidos na `ludoroo-ai` (`f6e69c6`, `src/goa2` igual ao `dc95744`); falta conferir se a `main` do Python original tem o mesmo código.
+
+## 1. Link de partida inválido: o frontend tenta reconectar sem parar
+
+**O que acontece.** Com token inválido, de outra partida, ou partida que não existe, o servidor chama `websocket.close(code=4001|4003|4004)` **antes** de `websocket.accept()` (`src/goa2/server/ws.py:904-922`). No Starlette, fechar antes de aceitar recusa o handshake com **HTTP 403 sem corpo**: o código 4001/4003/4004 nunca chega ao navegador (medido com a sonda `tools/servidor/gravar_sessao.py`). O mesmo vale para o WebSocket do draft (`src/goa2/server/draft_ws.py:81-144`).
+
+**Efeito no frontend.** O frontend trata 4001-4004 como finais: mostra "link inválido" e para (`goa2-frontend` `src/api/socket.ts:3-6`, `src/hooks/useGameSocket.ts:569-572`). Como recebe uma falha de conexão comum (código 1006), ele entra no laço de reconexão. **Não confirmado num navegador:** a conclusão vem do código do frontend e da resposta medida do servidor.
+
+**Correção provável.** `await websocket.accept()` antes de `close(code=...)` nos três casos, no jogo e no draft. Teste: conectar com token inválido e conferir que o cliente recebe o fechamento com 4001.
+
+**No Rust:** aceita e fecha com o código certo (decisão 3 do desenho do servidor).
+
+## 2. Partida com relógio fica sem relógio depois do rewind por voto
+
+**O que acontece.** O rewind refaz a partida do log (`rebuild_session_for_rewind`, chamado em `src/goa2/server/ws.py:764-771`). Quem monta a sessão nova, `build_session_from_setup`, zera o relógio de propósito (`src/goa2/server/replay.py:443-448`). O comentário diz que é para o replay não exibir um relógio inventado. Só que o rewind ao vivo usa a mesma função, e nada no caminho do rewind devolve o relógio. Resultado: a partida segue **sem controle de tempo** depois do rewind. Os testes comparam o estado sem o `clock` (`tests/server/test_override_replay.py:91-92`), por isso não pegam.
+
+**Lido no código, não reproduzido.** Para reproduzir: criar partida com `time_control`, jogar alguns lances, aprovar um rewind e olhar `clock` no `STATE_UPDATE` seguinte (deve vir `null`).
+
+**Correção provável.** No caminho do rewind, depois de refazer, recriar o relógio a partir do `time_control` da partida, com o tempo que cada jogador tinha no ponto de volta, ou ao menos com o tempo que tinha antes do rewind. Escolher qual é regra de produto.
+
+**No Rust:** o relógio continua depois do rewind (decisão 4 do desenho do servidor).
