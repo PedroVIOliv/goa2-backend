@@ -323,6 +323,7 @@ impl HeroEffects for Sabina {
                         target_key: Key::VictimId,
                         distance_key: None,
                         distance: 1,
+                        collision_key: None,
                     }),
                 ),
             ],

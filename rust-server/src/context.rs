@@ -252,6 +252,26 @@ keys! {
     TargetPlayedAttack = "target_played_attack",
     AtkBonus = "atk_bonus",
     SupportVictim = "support_victim",
+    // Wasp
+    ShockVictim = "shock_victim",
+    ElectrocuteVictim = "electrocute_victim",
+    ElectroblastVictim = "electroblast_victim",
+    TelekinesisTarget = "telekinesis_target",
+    TelekinesisDest = "telekinesis_dest",
+    ThunderTarget1 = "thunder_target_1",
+    ThunderTarget2 = "thunder_target_2",
+    CanRepeatThunder = "can_repeat_thunder",
+    ReflectVictim = "reflect_victim",
+    DeflectVictim = "deflect_victim",
+    LiftTarget = "lift_target",
+    LiftDest = "lift_dest",
+    PushTargets = "push_targets",
+    CurrentPushTarget = "current_push_target",
+    PushCollision = "push_collision",
+    IsHero = "is_hero",
+    ShouldDiscard = "should_discard",
+    HvMinion = "hv_minion",
+    HvHero = "hv_hero",
 }
 
 impl std::fmt::Display for Key {
