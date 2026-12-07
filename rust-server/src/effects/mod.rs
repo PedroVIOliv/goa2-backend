@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 mod arien;
 mod brogan;
+mod misa;
 mod rowenna;
 
 /// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
@@ -51,6 +52,7 @@ pub(crate) mod prelude {
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
+    ("misa_effects", &misa::Misa, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
 ];
 

@@ -3,7 +3,7 @@
 use crate::active::{self, DisplacementType};
 use crate::context::{Key, Val};
 use crate::data::{Stat, Trigger};
-use crate::engine::{Base, Frame, StepResult, UnitRef};
+use crate::engine::{Base, Frame, HeroRef, StepResult, UnitRef};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -189,7 +189,10 @@ impl MoveUnit {
         if valid && self.force_straight_line {
             valid = [
                 Filter::InStraightLine { origin: Some(unit) },
-                Filter::StraightLinePath { origin: Some(unit) },
+                Filter::StraightLinePath {
+                    origin: Some(unit),
+                    pass_through: self.pass_through,
+                },
             ]
             .iter()
             .all(|f| f.bind(game, st).check(game, st, Cand::Tile(end)));
@@ -305,15 +308,71 @@ pub fn push_unit(
     StepResult::then(steps)
 }
 
-/// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
+/// `ResolvePreActionMovementStep` (`steps/movement.py`): com um PRE_ACTION_MOVEMENT ativo do
+/// herói (Focus, Discipline, Mastery da Misa), ele pode mover antes da ação.
+pub fn resolve_pre_action_movement(hero: HeroRef, st: &mut State) -> StepResult {
+    let Some(unit) = hero.resolve(st).map(|h| st.hero_entity(h)) else {
+        return StepResult::done();
+    };
+    let effect = st.active_effects.iter().find(|e| {
+        e.effect_type == active::EffectType::PreActionMovement
+            && e.source == unit
+            && e.is_active
+            && active::is_effect_active(e, st)
+    });
+    let Some(effect) = effect else {
+        return StepResult::done();
+    };
+    // `effect.max_value or 1`.
+    let range = effect.max_value.filter(|m| *m != 0).unwrap_or(1);
+    let prompt = if range > 1 {
+        "Pre-action movement (up to {} spaces)"
+    } else {
+        "Pre-action movement (up to {} space)"
+    };
+    let select = SelectStep::hex(
+        Prompt::with(prompt, &[V::Int(range)]),
+        Key::PreActionMoveHex,
+        vec![
+            Filter::Obstacle {
+                is_obstacle: false,
+                exclude: Some(unit),
+                exclude_key: None,
+            },
+            Filter::MovementPath {
+                range,
+                unit: UnitRef::Id(unit),
+                pass_through: false,
+            },
+        ],
+    );
+    let optional = |step: Step| Frame {
+        base: Base {
+            optional: true,
+            ..Default::default()
+        },
+        step,
+    };
+    StepResult::then(vec![
+        optional(select.into()),
+        optional(Step::MoveUnit(MoveUnit {
+            unit: UnitRef::Id(unit),
+            destination_key: Key::PreActionMoveHex,
+            range,
+            ..Default::default()
+        })),
+    ])
+}
+
+/// `SwapUnitsStep` (`steps/movement.py`): a segunda unidade vem sempre do contexto.
 pub fn swap_units(
-    unit_a: EntityId,
+    unit_a: UnitRef,
     unit_b_key: Key,
     optional: bool,
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let Some(b) = st.ctx.entity(unit_b_key) else {
+    let (Some(unit_a), Some(b)) = (unit_a.given(st), st.ctx.entity(unit_b_key)) else {
         return StepResult::done();
     };
     let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else {
