@@ -1,0 +1,371 @@
+//! O tabuleiro: fixo depois da criação da partida.
+//!
+//! Referência: `goa2/engine/map_loader.py`, `goa2/domain/board.py`, `goa2/domain/hex.py`.
+//! As casas viram números (`TileId`): as jogáveis primeiro, depois as de terreno, cada grupo
+//! em ordem de (q, r). Assim um conjunto de casas jogáveis cabe em poucos `u64`.
+
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fmt;
+
+/// Coordenadas cúbicas; `s = -q - r`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Hex {
+    pub q: i8,
+    pub r: i8,
+}
+
+/// Sentido horário a partir de NE, igual ao `HexDirection` da referência.
+pub const DIRECTIONS: [(i8, i8); 6] = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)];
+
+impl Hex {
+    pub const fn new(q: i8, r: i8) -> Hex {
+        Hex { q, r }
+    }
+
+    pub const fn s(self) -> i8 {
+        -self.q - self.r
+    }
+
+    pub fn distance(self, o: Hex) -> u8 {
+        let dq = (self.q - o.q).unsigned_abs();
+        let dr = (self.r - o.r).unsigned_abs();
+        let ds = (self.s() - o.s()).unsigned_abs();
+        dq.max(dr).max(ds)
+    }
+
+    pub fn neighbor(self, dir: usize) -> Hex {
+        let (dq, dr) = DIRECTIONS[dir % 6];
+        Hex::new(self.q + dq, self.r + dr)
+    }
+}
+
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {}, {})", self.q, self.r, self.s())
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Team {
+    Red,
+    Blue,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MinionType {
+    Melee,
+    Ranged,
+    Heavy,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SpawnKind {
+    Hero,
+    Minion(MinionType),
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct SpawnPoint {
+    pub hex: Hex,
+    pub team: Team,
+    pub kind: SpawnKind,
+}
+
+pub type TileId = u16;
+pub type ZoneId = u8;
+
+#[derive(Clone, Debug)]
+pub struct Tile {
+    pub hex: Hex,
+    pub zone: Option<ZoneId>,
+    pub terrain: bool,
+    /// Índice em `Board::spawn_points`.
+    pub spawn: Option<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Zone {
+    pub id: String,
+    pub label: Option<String>,
+    pub tiles: Vec<TileId>,
+    /// Em ordem de zona. A referência guarda na ordem em que encontrou; ninguém depende dela.
+    pub neighbors: Vec<ZoneId>,
+    /// Índices em `Board::spawn_points`, na ordem do arquivo.
+    pub spawn_points: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Lane {
+    pub id: String,
+    /// Do trono vermelho ao azul.
+    pub zones: Vec<ZoneId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub map_id: String,
+    pub tiles: Vec<Tile>,
+    /// Casas jogáveis (sem terreno): os ids `0..playable`.
+    pub playable: u16,
+    pub neighbors: Vec<[Option<TileId>; 6]>,
+    pub zones: Vec<Zone>,
+    pub spawn_points: Vec<SpawnPoint>,
+    pub lanes: Vec<Lane>,
+    /// Zona de batalha inicial por faixa (índice em `lanes`), quando o mapa diz.
+    pub starting_battle_zones: Vec<(usize, ZoneId)>,
+    // A referência cobre com casas um paralelogramo (as do mapa mais 2 de margem);
+    // a busca por coordenada é conta, não dicionário.
+    q0: i8,
+    r0: i8,
+    width: u8,
+    height: u8,
+    grid: Vec<TileId>,
+}
+
+impl Board {
+    pub fn tile_at(&self, h: Hex) -> Option<TileId> {
+        let (dq, dr) = (h.q as i16 - self.q0 as i16, h.r as i16 - self.r0 as i16);
+        if dq < 0 || dr < 0 || dq >= self.width as i16 || dr >= self.height as i16 {
+            return None;
+        }
+        Some(self.grid[dq as usize * self.height as usize + dr as usize])
+    }
+
+    /// `Board.is_on_map` da referência: as casas de margem contam.
+    pub fn is_on_map(&self, h: Hex) -> bool {
+        self.tile_at(h).is_some()
+    }
+
+    pub fn tile(&self, id: TileId) -> &Tile {
+        &self.tiles[id as usize]
+    }
+
+    pub fn zone_index(&self, id: &str) -> Option<ZoneId> {
+        self.zones.iter().position(|z| z.id == id).map(|i| i as ZoneId)
+    }
+
+    pub fn load(path: &std::path::Path) -> Result<Board, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let map_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        Board::from_json(&text, map_id)
+    }
+
+    pub fn from_json(text: &str, map_id: String) -> Result<Board, String> {
+        let file: MapFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        build(file, map_id)
+    }
+}
+
+#[derive(Deserialize)]
+struct MapFile {
+    #[serde(default)]
+    zone_definitions: Vec<ZoneDef>,
+    #[serde(default)]
+    hex_map: Vec<HexDef>,
+    #[serde(default)]
+    lanes: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    lane: Option<Vec<String>>,
+    #[serde(default)]
+    battle_zones: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+struct ZoneDef {
+    id: String,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HexDef {
+    q: i8,
+    r: i8,
+    s: i8,
+    #[serde(default)]
+    zone_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Lê uma marca de nascimento como a referência: "Spawn" no nome, time e tipo por substring.
+fn parse_spawn(tag: &str, hex: Hex) -> Result<Option<SpawnPoint>, String> {
+    if !tag.contains("Spawn") {
+        return Ok(None);
+    }
+    let lower = tag.to_lowercase();
+    let mut team = None;
+    if lower.contains("red") {
+        team = Some(Team::Red);
+    }
+    if lower.contains("blue") {
+        team = Some(Team::Blue);
+    }
+    let Some(team) = team else { return Ok(None) };
+    let kind = if lower.contains("hero") {
+        SpawnKind::Hero
+    } else {
+        let mut m = None;
+        if lower.contains("heavy") {
+            m = Some(MinionType::Heavy);
+        }
+        if lower.contains("melee") {
+            m = Some(MinionType::Melee);
+        }
+        if lower.contains("ranged") {
+            m = Some(MinionType::Ranged);
+        }
+        SpawnKind::Minion(m.ok_or_else(|| format!("marca {tag} sem tipo de lacaio"))?)
+    };
+    Ok(Some(SpawnPoint { hex, team, kind }))
+}
+
+fn build(file: MapFile, map_id: String) -> Result<Board, String> {
+    let zone_ix: HashMap<&str, ZoneId> =
+        file.zone_definitions.iter().enumerate().map(|(i, z)| (z.id.as_str(), i as ZoneId)).collect();
+    if zone_ix.len() != file.zone_definitions.len() {
+        return Err("zona repetida em zone_definitions".into());
+    }
+
+    // Casas de cada zona (a referência usa conjuntos: repetição não conta duas vezes).
+    let mut zone_hexes: Vec<Vec<Hex>> = vec![Vec::new(); file.zone_definitions.len()];
+    let mut obstacles = Vec::new();
+    let mut spawn_points = Vec::new();
+    for d in &file.hex_map {
+        if d.q as i16 + d.r as i16 + d.s as i16 != 0 {
+            return Err(format!("casa ({}, {}, {}) não soma 0", d.q, d.r, d.s));
+        }
+        let h = Hex::new(d.q, d.r);
+        if let Some(z) = d.zone_id.as_deref().and_then(|z| zone_ix.get(z)) {
+            if !zone_hexes[*z as usize].contains(&h) {
+                zone_hexes[*z as usize].push(h);
+            }
+        }
+        if d.tags.iter().any(|t| t == "Terrain") {
+            obstacles.push(h);
+        }
+        for tag in &d.tags {
+            if let Some(sp) = parse_spawn(tag, h)? {
+                spawn_points.push(sp);
+            }
+        }
+    }
+
+    // Casa → zona, na ordem das zonas (a última vence, como `populate_tiles_from_zones`).
+    let mut zone_of: HashMap<Hex, ZoneId> = HashMap::new();
+    for (z, hexes) in zone_hexes.iter().enumerate() {
+        for h in hexes {
+            zone_of.insert(*h, z as ZoneId);
+        }
+    }
+    if zone_of.is_empty() {
+        return Err("mapa sem casas".into());
+    }
+
+    // Paralelogramo coberto: as casas do mapa mais 2 de margem em q e em r. Fora do mapa,
+    // tudo é terreno: margem e buracos dão no mesmo.
+    let (mut qmin, mut qmax, mut rmin, mut rmax) = (i8::MAX, i8::MIN, i8::MAX, i8::MIN);
+    for h in zone_of.keys() {
+        (qmin, qmax, rmin, rmax) = (qmin.min(h.q), qmax.max(h.q), rmin.min(h.r), rmax.max(h.r));
+    }
+    let (q0, r0) = (qmin - 2, rmin - 2);
+    let (width, height) = ((qmax - qmin + 5) as u8, (rmax - rmin + 5) as u8);
+    let inside = |h: Hex| h.q >= q0 && h.r >= r0 && h.q < q0 + width as i8 && h.r < r0 + height as i8;
+    if let Some(h) = obstacles.iter().find(|h| !inside(**h)) {
+        return Err(format!("terreno {h} fora do mapa"));
+    }
+
+    let mut all: Vec<Hex> = (0..width as i8)
+        .flat_map(|dq| (0..height as i8).map(move |dr| Hex::new(q0 + dq, r0 + dr)))
+        .collect();
+    let terrain = |h: &Hex| !zone_of.contains_key(h) || obstacles.contains(h);
+    all.sort_by_key(|h| (terrain(h), *h));
+    let playable = all.iter().filter(|h| !terrain(h)).count() as u16;
+
+    let mut grid = vec![0 as TileId; all.len()];
+    let mut tiles = Vec::with_capacity(all.len());
+    for (id, h) in all.iter().enumerate() {
+        grid[(h.q - q0) as usize * height as usize + (h.r - r0) as usize] = id as TileId;
+        tiles.push(Tile { hex: *h, zone: zone_of.get(h).copied(), terrain: terrain(h), spawn: None });
+    }
+    let tile_at = |h: Hex| inside(h).then(|| grid[(h.q - q0) as usize * height as usize + (h.r - r0) as usize]);
+
+    for (i, sp) in spawn_points.iter().enumerate() {
+        if let Some(t) = tile_at(sp.hex) {
+            tiles[t as usize].spawn = Some(i as u8);
+        }
+    }
+    let neighbors: Vec<[Option<TileId>; 6]> =
+        tiles.iter().map(|t| std::array::from_fn(|d| tile_at(t.hex.neighbor(d)))).collect();
+
+    let mut zones: Vec<Zone> = file
+        .zone_definitions
+        .iter()
+        .map(|z| Zone { id: z.id.clone(), label: z.label.clone(), tiles: Vec::new(), neighbors: Vec::new(), spawn_points: Vec::new() })
+        .collect();
+    for (id, t) in tiles.iter().enumerate() {
+        let Some(z) = t.zone else { continue };
+        zones[z as usize].tiles.push(id as TileId);
+        for n in neighbors[id].iter().flatten() {
+            if let Some(nz) = tiles[*n as usize].zone {
+                if nz != z && !zones[z as usize].neighbors.contains(&nz) {
+                    zones[z as usize].neighbors.push(nz);
+                }
+            }
+        }
+    }
+    for z in &mut zones {
+        z.neighbors.sort();
+    }
+    // Cada nascimento vai para a primeira zona (na ordem do arquivo) que contém a casa.
+    for (i, sp) in spawn_points.iter().enumerate() {
+        if let Some(z) = zone_hexes.iter().position(|hs| hs.contains(&sp.hex)) {
+            zones[z].spawn_points.push(i as u8);
+        }
+    }
+
+    // Faixas: "lanes" (rótulos) ou o "lane" antigo ou o padrão; rótulo desconhecido é pulado.
+    let mut label_to_zone: HashMap<&str, ZoneId> = HashMap::new();
+    for (i, z) in file.zone_definitions.iter().enumerate() {
+        if let Some(l) = z.label.as_deref().filter(|l| !l.is_empty()) {
+            label_to_zone.insert(l, i as ZoneId);
+        }
+    }
+    let resolve = |labels: &[String]| -> Vec<ZoneId> {
+        labels.iter().filter_map(|l| label_to_zone.get(l.as_str()).copied()).collect()
+    };
+    let labels_of = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    let mut lanes = Vec::new();
+    match file.lanes.as_ref().filter(|m| !m.is_empty()) {
+        Some(m) => {
+            for (id, v) in m {
+                let zs = resolve(&labels_of(v));
+                if zs.len() >= 3 {
+                    lanes.push(Lane { id: id.clone(), zones: zs });
+                }
+            }
+        }
+        None => {
+            let default = ["RedBase", "RedBeach", "Mid", "BlueBeach", "BlueBase"].map(String::from).to_vec();
+            let labels = file.lane.clone().filter(|l| !l.is_empty()).unwrap_or(default);
+            let zs = resolve(&labels);
+            if zs.len() >= 3 {
+                lanes.push(Lane { id: "lane_1".into(), zones: zs });
+            }
+        }
+    }
+
+    let mut starting_battle_zones = Vec::new();
+    for (lane_id, v) in file.battle_zones.iter().flatten() {
+        let Some(li) = lanes.iter().position(|l| &l.id == lane_id) else { continue };
+        let Some(z) = v.as_str().and_then(|l| label_to_zone.get(l).copied()) else { continue };
+        if lanes[li].zones.contains(&z) {
+            starting_battle_zones.push((li, z));
+        }
+    }
+
+    Ok(Board { map_id, tiles, playable, neighbors, zones, spawn_points, lanes, starting_battle_zones, q0, r0, width, height, grid })
+}
