@@ -13,9 +13,10 @@ executou, por efeito de carta) e mostra, por carta do herói:
 
 "Nunca rodou" é o que a conferência do Rust não viu: ela só confere o que está nas partidas
 gravadas. `só no ensaio` quer dizer que rodou apenas na prova do menu de ações (`probe`), que o
-Rust repete mas só compara pelo resultado. A ultimate liga por nível (8): o item `ult ativa`
-conta as vezes que um gancho de carta do herói rodou com o herói no nível 8 ou mais (as
-ultimates sem gancho, como a `fabled_lance`, só mudam o que as outras cartas fazem).
+Rust repete mas só compara pelo resultado. A ultimate liga por nível (8) e nunca é jogada: o item
+`ult ativa` conta as vezes que um gancho de carta do herói rodou com o herói no nível 8 ou mais
+(a ultimate só muda o que as outras cartas fazem; o `build_steps` dela, quando existe, não entra
+na conta).
 
 O universo de cada efeito é o que as partidas lidas constroem (mais os ganchos que o efeito
 sobrescreve, de `data/effects.json`): um passo que nenhuma partida chegou a construir não
@@ -46,6 +47,7 @@ TRACES = REPO / "tests/fixtures/traces"
 HOOKS = ("build_steps", "build_defense_steps", "build_on_block_steps", "get_passive_steps",
          "should_offer_passive", "get_action_prevention_reason", "get_stat_auras",
          "get_movement_aura", "get_steps")
+STEP_HOOKS = ("build_steps", "build_defense_steps", "build_on_block_steps", "get_steps")
 ULT = ("*", "ult", "ativa")
 KINDS = ("gancho", "passo", "filtro", "ult")  # a ordem em que o relatório os mostra
 
@@ -68,12 +70,17 @@ class Hero:
                                              card["primary_action"])
         for card in data.get("spells") or []:
             self.cards["spell:" + card["effect_id"]] = (card["name"], "magia", "", "")
+        self.ultimate = data["ultimate_card"]["effect_id"] if data["ultimate_card"] else None
         self.overrides = {}  # id do efeito -> ganchos que ele sobrescreve e que são medidos
         for table, prefix in ((effects["effects"], ""), (effects["spells"], "spell:")):
             for effect_id, info in table.items():
                 if info["module"] == module:
                     key = prefix + effect_id
                     self.overrides[key] = [h for h in info["overrides"] if h in HOOKS]
+                    if key == self.ultimate:
+                        # A ultimate é passiva: o motor nunca a joga, então os ganchos de passos
+                        # dela não rodam; o que ela faz mora nas outras cartas (item `ult ativa`).
+                        self.overrides[key] = [h for h in self.overrides[key] if h not in STEP_HOOKS]
                     self.cards.setdefault(key, (f"({effect_id}, sem carta)", "", "", ""))
         self.ids = [i for i in self.cards if i in self.overrides]
 
@@ -90,11 +97,12 @@ def ready_heroes():
 def games_of(hero, paths=None, only_ready=True):
     """(arquivo, partida) de cada partida gravada em que o herói joga; uma na memória por vez.
 
-    Sem `paths`, só as partidas em que todos os heróis estão prontos (`only_ready`): são as que o
-    Rust refaz inteiras; nas outras ele para no primeiro efeito não portado.
+    Só as partidas em que todos os heróis estão prontos (`only_ready`; o herói pedido conta, mesmo
+    ainda não pronto): são as que o Rust refaz inteiras; nas outras ele para no primeiro efeito
+    não portado.
     """
     paths = paths or sorted(p for p in TRACES.glob("*.jsonl.gz") if p.name != "setups.jsonl.gz")
-    ready = set(ready_heroes()) if only_ready else None
+    ready = {*ready_heroes(), hero.name} if only_ready else None  # o herói de agora pode não estar pronto
     name = f'"{hero.name}"'
     for path in paths:
         with (gzip.open if str(path).endswith(".gz") else open)(path, "rt") as f:
