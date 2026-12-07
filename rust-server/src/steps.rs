@@ -118,7 +118,7 @@ pub enum Step {
     },
     SetActor {
         actor: UnitRef,
-        save_key: Key,
+        save_key: Option<Key>,
     },
     // steps/effects.py
     CheckPassiveAbilities {

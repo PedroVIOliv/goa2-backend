@@ -446,6 +446,24 @@ pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> 
         .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
 }
 
+/// Os `finishing_steps` do DELAYED_TRIGGER que a carta cria; `None` se o herói não tem a carta
+/// portada ou ela não cria um (a foto do ponto de retomada não traz os passos).
+pub fn finishing_steps_of(game: &Game, st: &State, hero: u8, card: CardId) -> Option<Vec<Frame>> {
+    let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
+    hero_effects(game, card)?
+        .steps(id, &play, stats)?
+        .into_iter()
+        .find_map(|f| match f.step {
+            crate::steps::Step::CreateEffect(c)
+                if c.effect.effect_type == crate::active::EffectType::DelayedTrigger =>
+            {
+                Some(c.effect.finishing_steps)
+            }
+            _ => None,
+        })
+}
+
 /// `CardEffect.get_defense_steps`. Os valores são os de quem defende (`_defense_stats_unit_id`:
 /// a peça atingida, que para herói de uma peça é ele mesmo).
 pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {

@@ -582,7 +582,7 @@ pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
         frames.push(
             crate::steps::Step::SetActor {
                 actor: crate::engine::UnitRef::Id(source),
-                save_key: Key::SavedActorId,
+                save_key: None,
             }
             .into(),
         );

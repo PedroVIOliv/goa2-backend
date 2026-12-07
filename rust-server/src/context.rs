@@ -63,8 +63,6 @@ keys! {
     PreDefenseActor = "_pre_defense_actor",
     PreOnblockActor = "_pre_onblock_actor",
     Discard = "_discard",
-    /// `save_key` padrão do `SetActorStep` (passos de encerramento).
-    SavedActorId = "saved_actor_id",
 
     // A ação em curso (`steps/cards.py`, `steps/utility.py`).
     CurrentActionType = "current_action_type",

@@ -2,8 +2,9 @@
 //! (`tools/conferencia/trace_games.py: snapshot`). Com eles cada trecho de uma partida gravada
 //! é conferido sozinho, sem precisar que tudo antes dele já esteja portado.
 
-use crate::active::{ActiveEffect, EffectScope};
+use crate::active::{ActiveEffect, EffectScope, EffectType};
 use crate::board::{Hex, MinionType, Team};
+use crate::context::{Key, Val};
 use crate::data::{CardState, Stat};
 use crate::state::{
     CardId, CardInst, Entity, EntityId, EntityKind, Game, HeroState, Phase, State, TOKEN_SUPPLY,
@@ -59,12 +60,26 @@ fn num(id: &str) -> u16 {
 /// O estado no ponto gravado. `Err` diz o que a foto tem e o `State` não representa
 /// (efeito ativo, marcador...): o ponto é pulado, nunca adivinhado. Foto malformada é pânico.
 pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
-    let unsupported: Vec<&str> = snap["unsupported"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
+    // O gravador marca o que o Rust já sabe carregar: só o contexto de `saved_actor_id` (o
+    // `save_key` padrão do `SetActorStep`, que ninguém lê e o Rust não guarda) e de
+    // `rollback_reanchor_pending` (que só recebe `True`), e os passos de encerramento
+    // (refeitos pela carta, abaixo).
+    let (mut reanchor, mut finishing) = (false, false);
+    let mut unsupported: Vec<&str> = Vec::new();
+    for u in snap["unsupported"].as_array().unwrap() {
+        let u = u.as_str().unwrap();
+        if let Some(keys) = u.strip_prefix("contexto: ")
+            && keys
+                .split(',')
+                .all(|k| matches!(k, "saved_actor_id" | "rollback_reanchor_pending"))
+        {
+            reanchor = keys.split(',').any(|k| k == "rollback_reanchor_pending");
+        } else if u == "efeito ativo delayed_trigger: finishing_steps" {
+            finishing = true;
+        } else {
+            unsupported.push(u);
+        }
+    }
     if !unsupported.is_empty() {
         return Err(unsupported.join("; "));
     }
@@ -314,7 +329,63 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     for (e, t) in placed {
         st.place(e, t);
     }
+    if reanchor {
+        st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
+    }
+    load_tokens(snap, &mut st, &entity, &hero)?;
+    if finishing {
+        rebuild_finishing_steps(game, &mut st)?;
+    }
     Ok(st)
+}
+
+/// `token_state`: por ficha, `[dono, imune, virada, atravessável]` (`owner_id`,
+/// `is_immune_to_enemy_actions`, `is_facedown`, `is_passable`). Sem ele, a foto com ficha no
+/// tabuleiro é pulada; ficha virada ou atravessável (mina) o `State` não representa.
+fn load_tokens(
+    snap: &Value,
+    st: &mut State,
+    entity: &dyn Fn(&Value) -> EntityId,
+    hero: &dyn Fn(&Value) -> u8,
+) -> Result<(), String> {
+    let Some(tokens) = snap.get("token_state").and_then(Value::as_object) else {
+        let on_board = (0..st.entities.len())
+            .any(|e| st.pos[e].is_some() && matches!(st.entities[e].kind, EntityKind::Token(_)));
+        return if on_board {
+            Err("ficha no tabuleiro sem estado na foto".into())
+        } else {
+            Ok(())
+        };
+    };
+    for (id, v) in tokens {
+        if v[2].as_bool().unwrap() || v[3].as_bool().unwrap() {
+            return Err(format!("ficha {id} virada ou atravessável"));
+        }
+        let e = &mut st.entities[entity(&Value::String(id.clone())) as usize];
+        e.owner = v[0].as_str().map(|_| hero(&v[0]));
+        e.immune = v[1].as_bool().unwrap();
+    }
+    Ok(())
+}
+
+/// A foto não traz os `finishing_steps` (são passos do Python): o gatilho do fim do turno ou da
+/// rodada os refaz pela carta que o criou, como na criação.
+// ponytail: os valores da carta são os de agora, não os da criação; nenhum herói portado monta
+// passos de encerramento com eles. Se um montar, a foto precisa trazer os passos.
+fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
+    for i in 0..st.active_effects.len() {
+        let e = &st.active_effects[i];
+        if e.effect_type != EffectType::DelayedTrigger {
+            continue;
+        }
+        let steps = e
+            .source_card
+            .and_then(|c| Some((game.card_owner(c)?, c)))
+            .and_then(|(h, c)| crate::effects::finishing_steps_of(game, st, h, c))
+            .ok_or("efeito ativo delayed_trigger: finishing_steps")?;
+        st.active_effects[i].finishing_steps = steps;
+    }
+    Ok(())
 }
 
 fn de<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> T {
