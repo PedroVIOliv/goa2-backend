@@ -293,11 +293,11 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 
 ## Próximo
 
-1. **Regravar as partidas dos outros heróis** com eventos e pedidos: acrescentar os `<herói>-brogan` (2 sementes cada, como estão) a `tools/conferencia/regravar_fixtures.py`, no ponto `# ACRESCENTAR AQUI`, e regravar. A da Razzle continua em `traces-pendentes/`. Sem isso, o contrato desses heróis não tem com o que comparar. (O contrato dentro do motor, para Arien × Brogan, está feito: ver "Como emitir um evento" e "Como escrever um pedido".)
+1. ~~Regravar as partidas dos outros heróis~~ (feito em 07/12): os 30 `<herói>-brogan` (2 sementes cada) e o da Razzle em `traces-pendentes/` estão em `tools/conferencia/regravar_fixtures.py` e regravados com eventos e pedidos; as decisões, os pontos de retomada e os estados ficaram idênticos aos das antigas.
 2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
 3. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
    - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
    - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
    - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
-   - pendência: essas partidas ainda não têm eventos nem textos de pedido (item 1).
+   - essas partidas já trazem eventos e textos de pedido: o contrato de cada herói é conferido junto com as regras.
 4. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
