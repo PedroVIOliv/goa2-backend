@@ -221,6 +221,7 @@ pub fn push_unit(
     target_key: Key,
     distance_key: Option<Key>,
     distance: i32,
+    collision_key: Option<Key>,
     optional: bool,
     game: &Game,
     st: &mut State,
@@ -278,6 +279,9 @@ pub fn push_unit(
     }
     if end != target_loc {
         st.place(target, end);
+    }
+    if let Some(k) = collision_key {
+        st.ctx.set(k, Val::Bool(collision));
     }
     st.ctx.set(Key::PushVictimId, Val::Entity(target));
     let is_token = matches!(st.entities[target as usize].kind, EntityKind::Token(_));
