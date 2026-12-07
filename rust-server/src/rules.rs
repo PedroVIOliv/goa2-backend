@@ -107,12 +107,9 @@ pub fn can_perform_action(game: &Game, st: &State, _actor: EntityId, _action: Ac
     true
 }
 
-/// `get_safe_zones_for_fast_travel` não vazio: zona de partida e alguma vizinha (ou ela
-/// mesma) sem inimigos. Fichas não são inimigas.
-pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
-    let team = game.heroes[h as usize].team;
-    let Some(t) = st.hero_pos(h) else { return false };
-    let Some(zone) = game.board.tile(t).zone else { return false };
+/// `get_safe_zones_for_fast_travel`: a zona de partida e as vizinhas sem inimigos (fichas não
+/// são inimigas); nenhuma se a de partida tiver inimigo.
+pub fn safe_zones_for_fast_travel(game: &Game, st: &State, team: crate::board::Team, zone: u8) -> Vec<u8> {
     let has_enemy = |z: u8| {
         st.pos.iter().zip(&st.entities).any(|(p, e)| {
             let enemy = match e.kind {
@@ -124,7 +121,129 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
         })
     };
     if has_enemy(zone) {
+        return Vec::new();
+    }
+    std::iter::once(zone).chain(game.board.zones[zone as usize].neighbors.iter().copied()).filter(|z| !has_enemy(*z)).collect()
+}
+
+/// `_fast_travel_has_safe_zone` (`steps/cards.py`).
+pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
+    let Some(t) = st.hero_pos(h) else { return false };
+    let Some(zone) = game.board.tile(t).zone else { return false };
+    !safe_zones_for_fast_travel(game, st, game.heroes[h as usize].team, zone).is_empty()
+}
+
+/// `ValidationService.can_fast_travel` sem efeitos ativos.
+pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
+    can_perform_action(game, st, unit, Action::FastTravel)
+}
+
+/// `can_be_moved` e `can_move`: só efeitos ativos impedem.
+pub fn can_be_moved_and_move(game: &Game, st: &State, unit: EntityId, is_movement_action: bool) -> bool {
+    if !st.active_effects.is_empty() {
+        not_ported!("can_be_moved/can_move com efeitos ativos");
+    }
+    if is_movement_action && !can_perform_action(game, st, unit, Action::Movement) {
         return false;
     }
-    std::iter::once(zone).chain(game.board.zones[zone as usize].neighbors.iter().copied()).any(|z| !has_enemy(z))
+    st.pos[unit as usize].is_some()
+}
+
+/// `is_obstacle_for_actor`: terreno ou casa ocupada (barreiras vêm de efeitos ativos).
+pub fn is_obstacle_for_actor(game: &Game, st: &State, t: crate::board::TileId, _actor: Option<EntityId>) -> bool {
+    if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
+        return true;
+    }
+    if !st.active_effects.is_empty() {
+        not_ported!("is_obstacle_for_actor com efeitos de barreira");
+    }
+    false
+}
+
+/// `is_passable_token`: uma mina deixa passar (sem pousar).
+pub fn is_passable_token(st: &State, t: crate::board::TileId) -> bool {
+    match st.occupant[t as usize].map(|e| st.entities[e as usize].kind) {
+        Some(EntityKind::Token(crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud)) => true,
+        _ => false,
+    }
+}
+
+/// `find_reachable_hexes` (BFS; casas de obstáculo atravessáveis só por mina).
+pub fn find_reachable(
+    game: &Game,
+    st: &State,
+    start: crate::board::TileId,
+    max_steps: i32,
+    pass_through: bool,
+    _moved: Option<EntityId>,
+) -> Vec<crate::board::TileId> {
+    let actor = st.current_actor.map(|h| st.hero_entity(h));
+    let mut reachable = vec![start];
+    if max_steps <= 0 {
+        return reachable;
+    }
+    let n = game.board.tiles.len();
+    let mut visited = vec![false; n];
+    visited[start as usize] = true;
+    let mut queue = std::collections::VecDeque::from([(start, 0)]);
+    while let Some((cur, dist)) = queue.pop_front() {
+        if dist >= max_steps {
+            continue;
+        }
+        for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
+            if visited[nb as usize] {
+                continue;
+            }
+            let obstacle = !pass_through && is_obstacle_for_actor(game, st, nb, actor);
+            if obstacle {
+                // `get_traversable_neighbors` já descarta obstáculo que não é mina.
+                visited[nb as usize] = true;
+                if is_passable_token(st, nb) {
+                    queue.push_back((nb, dist + 1));
+                }
+                continue;
+            }
+            reachable.push(nb);
+            visited[nb as usize] = true;
+            queue.push_back((nb, dist + 1));
+        }
+    }
+    reachable
+}
+
+/// `validate_movement_path`: existe caminho de até `max_steps` passos até `end`.
+pub fn validate_movement_path(
+    game: &Game,
+    st: &State,
+    start: crate::board::TileId,
+    end: crate::board::TileId,
+    max_steps: i32,
+    pass_through: bool,
+) -> bool {
+    let actor = st.current_actor.map(|h| st.hero_entity(h));
+    if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
+        return false;
+    }
+    let mut visited = vec![false; game.board.tiles.len()];
+    visited[start as usize] = true;
+    let mut queue = std::collections::VecDeque::from([(start, 0)]);
+    while let Some((cur, dist)) = queue.pop_front() {
+        if cur == end {
+            return true;
+        }
+        if dist >= max_steps {
+            continue;
+        }
+        for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
+            if visited[nb as usize] {
+                continue;
+            }
+            if !pass_through && nb != end && is_obstacle_for_actor(game, st, nb, actor) && !is_passable_token(st, nb) {
+                continue;
+            }
+            visited[nb as usize] = true;
+            queue.push_back((nb, dist + 1));
+        }
+    }
+    false
 }

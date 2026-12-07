@@ -4,6 +4,7 @@ pub mod board;
 pub mod data;
 pub mod effects;
 pub mod engine;
+pub mod filters;
 pub mod phases;
 pub mod probe;
 pub mod py;

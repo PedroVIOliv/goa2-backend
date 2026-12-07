@@ -3,10 +3,138 @@
 
 use crate::data::{Action, CardState, Color, Stat};
 use crate::effects;
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
-use crate::state::{CardId, Game, State};
+use crate::state::{CardId, EntityId, Game, State};
+
+/// `TargetType` da referência.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TargetType {
+    Unit,
+    UnitOrToken,
+    Hex,
+    Card,
+    Number,
+}
+
+/// `SelectStep` (`steps/selection.py`). Os campos de carta e de número entram quando um efeito
+/// portado precisar deles.
+#[derive(Clone, Debug)]
+pub struct SelectStep {
+    pub target: TargetType,
+    pub output_key: Key,
+    pub filters: Vec<Filter>,
+    pub auto_select_if_one: bool,
+}
+
+impl SelectStep {
+    pub fn hex(output_key: Key, filters: Vec<Filter>) -> SelectStep {
+        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false }
+    }
+
+    fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let Some(actor) = st.current_actor else { not_ported!("SelectStep sem herói agindo") };
+        if self.target != TargetType::Hex {
+            not_ported!("SelectStep de alvo {:?}", self.target);
+        }
+        let bound: Vec<(bool, crate::filters::Bound)> = self.filters.iter().map(|f| (f.is_range(), f.bind(game, st))).collect();
+        let valid: Vec<Cand> = (0..game.board.tiles.len() as u16)
+            .map(Cand::Tile)
+            .filter(|c| bound.iter().filter(|b| b.0).all(|b| b.1.check(game, st, *c)))
+            .filter(|c| bound.iter().filter(|b| !b.0).all(|b| b.1.check(game, st, *c)))
+            .collect();
+        let mandatory = !base.optional;
+        if valid.is_empty() {
+            if mandatory {
+                return StepResult::abort();
+            }
+            st.ctx.remove(self.output_key);
+            return StepResult::done();
+        }
+        let value = |c: Cand| match c {
+            Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
+            _ => unreachable!(),
+        };
+        if self.auto_select_if_one && valid.len() == 1 && mandatory {
+            st.ctx.set(self.output_key, value(valid[0]));
+            base.pending = None;
+            return StepResult::done();
+        }
+        if let Some(sel) = base.pending.clone() {
+            if sel == Sel::Tag("SKIP") && !mandatory {
+                st.ctx.remove(self.output_key);
+                base.pending = None;
+                return StepResult::done();
+            }
+            if let Sel::Hex(h) = sel {
+                if let Some(t) = game.board.tile_at(h).filter(|t| valid.contains(&Cand::Tile(*t))) {
+                    st.ctx.set(self.output_key, value(Cand::Tile(t)));
+                    base.pending = None;
+                    return StepResult::done();
+                }
+            }
+        }
+        let options = valid
+            .iter()
+            .map(|c| match c {
+                Cand::Tile(t) => Sel::Hex(game.board.tile(*t).hex),
+                _ => unreachable!(),
+            })
+            .collect();
+        let mut req = Request::new(ReqKind::SelectHex, Player::Hero(actor), options);
+        req.can_skip = !mandatory;
+        StepResult::ask(req)
+    }
+}
+
+/// `MoveSequenceStep` (`steps/movement.py`).
+fn move_sequence(unit: u8, range: i32, range_stat: bool, destination_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
+    let actor = st.hero_entity(unit);
+    let range = if range_stat { rules::computed_stat(game, st, actor, Stat::Movement, range) } else { range };
+    if !st.active_effects.is_empty() {
+        not_ported!("MoveSequenceStep com efeitos ativos (MOVEMENT_ZONE, MOVEMENT_AURA_ZONE)");
+    }
+    for c in rules::active_aura_cards(game, st, unit) {
+        if effects::info(&game.cards[c as usize].effect_id).is_some_and(|e| e.movement_aura.is_some()) {
+            not_ported!("aura de movimento ({})", game.cards[c as usize].effect_id);
+        }
+    }
+    let base = Base { optional, ..Default::default() };
+    let mv = Frame {
+        base: base.clone(),
+        step: Step::MoveUnit { unit: actor, destination_key, range, is_movement_action: true, pass_through: false },
+    };
+    if st.ctx.get(destination_key).is_some_and(Val::truthy) {
+        return StepResult::then(vec![mv]);
+    }
+    let filters = vec![
+        Filter::Obstacle { is_obstacle: false, exclude: Some(actor), exclude_key: None },
+        Filter::MovementPath { range, unit: Some(actor), unit_key: None, pass_through: false },
+    ];
+    StepResult::then(vec![Frame { base, step: Step::Select(Box::new(SelectStep::hex(destination_key, filters))) }, mv])
+}
+
+/// `MoveUnitStep` (`steps/movement.py`), sem minas nem linha reta forçada.
+#[allow(clippy::too_many_arguments)]
+fn move_unit(unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool, optional: bool, game: &Game, st: &mut State) -> StepResult {
+    let Some(Val::Hex(dest)) = st.ctx.get(destination_key).cloned() else { return StepResult::done() };
+    let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
+    let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
+    if !rules::can_be_moved_and_move(game, st, unit, is_movement_action) {
+        return StepResult { abort: !optional, ..Default::default() };
+    }
+    let valid = if start == end { range >= 0 } else { rules::validate_movement_path(game, st, start, end, range, pass_through) };
+    if !valid {
+        return StepResult::done();
+    }
+    if st.entities.iter().zip(&st.pos).any(|(e, p)| p.is_some() && matches!(e.kind, crate::state::EntityKind::Token(crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud))) {
+        not_ported!("MoveUnitStep com minas no tabuleiro");
+    }
+    st.place(unit, end);
+    StepResult { event: true, ..Default::default() }
+}
 
 #[derive(Clone, Debug)]
 pub enum Step {
@@ -33,10 +161,15 @@ pub enum Step {
     CheckPassiveAbilities { trigger: &'static str, hero: Option<u8> },
     // steps/pieces.py
     ChooseActingPiece { hero: u8 },
+    // steps/selection.py
+    Select(Box<SelectStep>),
     // steps/movement.py
     ResolvePreActionMovement { hero: u8 },
-    MoveSequence { unit: u8, range: i32 },
+    /// `range_stat`: soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
+    MoveSequence { unit: u8, range: i32, range_stat: bool, destination_key: Key },
+    MoveUnit { unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool },
     FastTravelSequence { unit: u8, card: CardId },
+    FastTravelUnit { unit: EntityId, destination_key: Key },
     // steps/combat.py
     AttackSequence { damage: i32, range: i32 },
     /// As ações de limpar (`_clear_steps`).
@@ -125,8 +258,38 @@ impl Step {
                 }
                 StepResult::done()
             }
-            Step::MoveSequence { .. } => not_ported!("MoveSequenceStep"),
-            Step::FastTravelSequence { .. } => not_ported!("FastTravelSequenceStep"),
+            Step::Select(s) => s.resolve(base, game, st),
+            Step::MoveSequence { unit, range, range_stat, destination_key } => {
+                move_sequence(*unit, *range, *range_stat, destination_key, base.optional, game, st)
+            }
+            Step::MoveUnit { unit, destination_key, range, is_movement_action, pass_through } => {
+                move_unit(*unit, destination_key, *range, *is_movement_action, *pass_through, base.optional, game, st)
+            }
+            Step::FastTravelSequence { unit, .. } => {
+                let actor = st.hero_entity(*unit);
+                if !rules::can_fast_travel(game, st, actor) {
+                    return StepResult::done();
+                }
+                let unit_step = Frame {
+                    base: Base { optional: true, ..Default::default() },
+                    step: Step::FastTravelUnit { unit: actor, destination_key: "target_hex" },
+                };
+                if st.ctx.get("target_hex").is_some_and(Val::truthy) {
+                    return StepResult::then(vec![unit_step]);
+                }
+                let select = SelectStep::hex("target_hex", vec![Filter::FastTravelDestination { unit: Some(actor), require_zone_change: false }]);
+                StepResult::then(vec![Frame { base: Base { optional: true, ..Default::default() }, step: Step::Select(Box::new(select)) }, unit_step])
+            }
+            Step::FastTravelUnit { unit, destination_key } => {
+                let Some(Val::Hex(dest)) = st.ctx.get(destination_key).cloned() else { return StepResult::done() };
+                let Some(t) = game.board.tile_at(dest) else { return StepResult::done() };
+                let bound = Filter::FastTravelDestination { unit: Some(*unit), require_zone_change: false }.bind(game, st);
+                if !bound.check(game, st, Cand::Tile(t)) {
+                    return StepResult { abort: !base.optional, ..Default::default() };
+                }
+                st.place(*unit, t);
+                StepResult { event: true, ..Default::default() }
+            }
             Step::AttackSequence { .. } => not_ported!("AttackSequenceStep"),
             Step::Clear { .. } => not_ported!("_clear_steps"),
         }
@@ -282,7 +445,10 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
                 vec![Step::ResolveCardText { card, hero }.into()]
             } else {
                 match act {
-                    Action::Movement => vec![Step::MoveSequence { unit: hero, range: secondary(act).unwrap_or(val) }.into()],
+                    Action::Movement => vec![
+                        Step::MoveSequence { unit: hero, range: secondary(act).unwrap_or(val), range_stat: true, destination_key: "target_hex" }
+                            .into(),
+                    ],
                     Action::FastTravel => vec![Step::FastTravelSequence { unit: hero, card }.into()],
                     Action::Attack => {
                         let mut range = rules::base_stat(game, st, card, Stat::Range);
