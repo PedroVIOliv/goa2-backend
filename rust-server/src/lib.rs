@@ -1,5 +1,6 @@
 //! Motor de regras do Guards of Atlantis II.
 
+pub mod active;
 pub mod board;
 pub mod card_steps;
 pub mod combat;
