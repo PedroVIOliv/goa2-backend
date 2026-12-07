@@ -103,5 +103,9 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
    - o texto de cada pedido (o frontend reconhece pedidos pelo texto: "direction", "line of spaces") e o formato `to_dict` de cada tipo de pedido;
    - conferência de eventos e pedidos nas partidas gravadas.
 3. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida.
-4. **Os outros 33 heróis**, em paralelo, já no formato da passada de padrões. Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`); de fichas, minas e marcadores, o que os heróis novos pedirem.
+4. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md`:
+   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
+   - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
+   - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
+   - pendências: essas partidas ainda não têm eventos nem textos de pedido (regravar com `regravar_fixtures.py`), e o teste lê todas as partidas de uma vez (15 s e muita memória; passar a ler uma por vez).
 5. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
