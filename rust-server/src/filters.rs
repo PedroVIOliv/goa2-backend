@@ -314,10 +314,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         Filter::StraightLinePath { origin } => {
             let Cand::Tile(t) = c else { return false };
             let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else { return false };
-            if !hex(o).is_straight_line(hex(t)) {
-                return false;
-            }
-            let path = hex(o).line_to(hex(t));
+            let Some(path) = hex(o).line_to(hex(t)) else { return false };
             path[..path.len().saturating_sub(1)].iter().all(|h| match game.board.tile_at(*h) {
                 None => false,
                 Some(p) => !rules::is_obstacle_for_actor(game, st, p, *origin) || rules::is_passable_token(st, p),

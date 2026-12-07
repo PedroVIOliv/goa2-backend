@@ -395,16 +395,21 @@ impl Hex {
         DIRECTIONS.iter().position(|d| *d == unit)
     }
 
-    /// `line_to`: as casas depois de `self` até `o`, inclusive. Só para casas em linha reta.
-    pub fn line_to(self, o: Hex) -> Vec<Hex> {
-        assert!(self.is_straight_line(o), "line_to fora de linha reta");
-        let Some(d) = self.direction_to(o) else { return Vec::new() };
+    /// `line_to`: as casas depois de `self` até `o`, inclusive; `None` fora de linha reta (o
+    /// `ValueError` do Python).
+    pub fn line_to(self, o: Hex) -> Option<Vec<Hex>> {
+        if !self.is_straight_line(o) {
+            return None;
+        }
+        let Some(d) = self.direction_to(o) else { return Some(Vec::new()) };
         let mut h = self;
-        (0..self.distance(o))
-            .map(|_| {
-                h = h.neighbor(d);
-                h
-            })
-            .collect()
+        Some(
+            (0..self.distance(o))
+                .map(|_| {
+                    h = h.neighbor(d);
+                    h
+                })
+                .collect(),
+        )
     }
 }

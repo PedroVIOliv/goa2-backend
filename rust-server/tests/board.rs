@@ -129,6 +129,7 @@ fn straight_lines() {
     assert_eq!(o.direction_to(Hex::new(0, 2)), Some(5));
     assert_eq!(o.direction_to(Hex::new(1, 1)), None);
     assert_eq!(o.direction_to(o), None);
-    assert_eq!(o.line_to(Hex::new(-2, 2)), vec![Hex::new(-1, 1), Hex::new(-2, 2)]);
-    assert!(o.line_to(o).is_empty());
+    assert_eq!(o.line_to(Hex::new(-2, 2)), Some(vec![Hex::new(-1, 1), Hex::new(-2, 2)]));
+    assert_eq!(o.line_to(o), Some(Vec::new()));
+    assert_eq!(o.line_to(Hex::new(1, 1)), None);
 }

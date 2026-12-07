@@ -12,15 +12,27 @@ use crate::state::{EntityId, EntityKind, Game, State, TokenType};
 use crate::steps::{CardContainer, SelectStep, Step};
 
 fn moved() -> StepResult {
-    StepResult { event: true, ..Default::default() }
+    StepResult {
+        event: true,
+        ..Default::default()
+    }
 }
 
 fn abort_if(mandatory: bool) -> StepResult {
-    StepResult { abort: mandatory, ..Default::default() }
+    StepResult {
+        abort: mandatory,
+        ..Default::default()
+    }
 }
 
 fn mines_on_board(st: &State) -> bool {
-    st.entities.iter().zip(&st.pos).any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(TokenType::MineBlast | TokenType::MineDud)))
+    st.entities.iter().zip(&st.pos).any(|(e, p)| {
+        p.is_some()
+            && matches!(
+                e.kind,
+                EntityKind::Token(TokenType::MineBlast | TokenType::MineDud)
+            )
+    })
 }
 
 /// A casa de destino guardada no contexto (o Python guarda `Hex` ou o dicionário dele).
@@ -34,12 +46,15 @@ fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
 
 /// Quem desloca: `current_actor_id`; sem ele o Python passa "system", que não é entidade.
 fn displacing_actor(st: &State) -> EntityId {
-    st.current_actor.unwrap_or_else(|| not_ported!("deslocamento sem quem age (\"system\")"))
+    st.current_actor
+        .unwrap_or_else(|| not_ported!("deslocamento sem quem age (\"system\")"))
 }
 
 /// `RecordHexStep` (`steps/utility.py`).
 pub fn record_hex(unit_key: Key, output_key: Key, game: &Game, st: &mut State) -> StepResult {
-    let Some(t) = st.ctx.entity(unit_key).and_then(|u| st.pos[u as usize]) else { return StepResult::done() };
+    let Some(t) = st.ctx.entity(unit_key).and_then(|u| st.pos[u as usize]) else {
+        return StepResult::done();
+    };
     st.ctx.set(output_key, Val::Hex(game.board.tile(t).hex));
     StepResult::done()
 }
@@ -58,24 +73,46 @@ pub struct MoveUnitStep {
 
 impl MoveUnitStep {
     pub fn resolve(&self, base: &Base, game: &Game, st: &mut State) -> StepResult {
-        let Some(unit) = self.unit.or_else(|| self.unit_key.and_then(|k| st.ctx.entity(k))).or(st.current_actor) else {
+        let Some(unit) = self
+            .unit
+            .or_else(|| self.unit_key.and_then(|k| st.ctx.entity(k)))
+            .or(st.current_actor)
+        else {
             return StepResult::done();
         };
-        let Some(dest) = self.target_hex_arg.or_else(|| ctx_hex(st, self.destination_key)) else { return StepResult::done() };
-        let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
-        let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
+        let Some(dest) = self
+            .target_hex_arg
+            .or_else(|| ctx_hex(st, self.destination_key))
+        else {
+            return StepResult::done();
+        };
+        let Some(start) = st.pos[unit as usize] else {
+            return StepResult::done();
+        };
+        let Some(end) = game.board.tile_at(dest) else {
+            not_ported!("MoveUnitStep para fora do tabuleiro")
+        };
         // `can_be_moved` e `can_move` (não é ação de movimento). A distância de MOVEMENT_ZONE é a
         // da topologia; sem topologia, a geométrica (com topologia o caminho já para).
         let actor = st.current_actor.unwrap_or(unit);
         let distance = game.board.tile(start).hex.distance(dest) as i32;
-        if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move) || !rules::can_move(game, st, unit, distance, false) {
+        if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move)
+            || !rules::can_move(game, st, unit, distance, false)
+        {
             return abort_if(!base.optional);
         }
-        let mut valid = if start == end { self.range >= 0 } else { rules::validate_movement_path(game, st, start, end, self.range, false) };
+        let mut valid = if start == end {
+            self.range >= 0
+        } else {
+            rules::validate_movement_path(game, st, start, end, self.range, false)
+        };
         if valid && self.force_straight_line {
-            valid = [Filter::InStraightLine { origin: Some(unit) }, Filter::StraightLinePath { origin: Some(unit) }]
-                .iter()
-                .all(|f| f.bind(game, st).check(game, st, Cand::Tile(end)));
+            valid = [
+                Filter::InStraightLine { origin: Some(unit) },
+                Filter::StraightLinePath { origin: Some(unit) },
+            ]
+            .iter()
+            .all(|f| f.bind(game, st).check(game, st, Cand::Tile(end)));
         }
         if !valid {
             return StepResult::done();
@@ -89,23 +126,44 @@ impl MoveUnitStep {
 }
 
 /// `PushUnitStep` (`steps/movement.py`), com origem em quem age e sem `ignore_obstacles`.
-pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, optional: bool, game: &Game, st: &mut State) -> StepResult {
-    let Some(target) = st.ctx.entity(target_key) else { return StepResult::done() };
+pub fn push_unit(
+    target_key: Key,
+    distance_key: Option<Key>,
+    distance: i32,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(target) = st.ctx.entity(target_key) else {
+        return StepResult::done();
+    };
     let distance = match distance_key.and_then(|k| st.ctx.some(k)) {
         Some(Val::Int(n)) => *n as i32,
         Some(v) => not_ported!("distância de empurrão {v:?}"),
         None => distance,
     };
-    let Some(target_loc) = st.pos[target as usize] else { return StepResult::done() };
-    let Some(src) = st.current_actor.and_then(|a| st.pos[a as usize]) else { return StepResult::done() };
+    let Some(target_loc) = st.pos[target as usize] else {
+        return StepResult::done();
+    };
+    let Some(src) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+        return StepResult::done();
+    };
     if src == target_loc {
         return StepResult::done();
     }
-    if !rules::can_be_displaced(game, st, target, displacing_actor(st), DisplacementType::Push) {
+    if !rules::can_be_displaced(
+        game,
+        st,
+        target,
+        displacing_actor(st),
+        DisplacementType::Push,
+    ) {
         return abort_if(!optional);
     }
     let hex = |t: crate::board::TileId| game.board.tile(t).hex;
-    let Some(dir) = hex(src).direction_to(hex(target_loc)) else { return StepResult::done() };
+    let Some(dir) = hex(src).direction_to(hex(target_loc)) else {
+        return StepResult::done();
+    };
     if mines_on_board(st) {
         not_ported!("PushUnitStep com minas no tabuleiro");
     }
@@ -114,7 +172,9 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
     }
     let mut end = target_loc;
     for _ in 0..distance {
-        let Some(next) = game.board.tile_at(hex(end).neighbor(dir)) else { break };
+        let Some(next) = game.board.tile_at(hex(end).neighbor(dir)) else {
+            break;
+        };
         if rules::is_obstacle_for_actor(game, st, next, st.current_actor.or(Some(target))) {
             break;
         }
@@ -126,17 +186,39 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
     st.ctx.set("push_victim_id", Val::Entity(target));
     let mut steps = Vec::new();
     if !matches!(st.entities[target as usize].kind, EntityKind::Token(_)) {
-        steps.push(Step::CheckPassiveAbilities { trigger: "after_push", hero: None }.into());
+        steps.push(
+            Step::CheckPassiveAbilities {
+                trigger: "after_push",
+                hero: None,
+            }
+            .into(),
+        );
     }
-    StepResult { new_steps: steps, event: true, ..Default::default() }
+    StepResult {
+        new_steps: steps,
+        event: true,
+        ..Default::default()
+    }
 }
 
 /// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
-pub fn swap_units(unit_a: EntityId, unit_b_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
-    let Some(b) = st.ctx.entity(unit_b_key) else { return StepResult::done() };
-    let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else { return StepResult::done() };
+pub fn swap_units(
+    unit_a: EntityId,
+    unit_b_key: Key,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(b) = st.ctx.entity(unit_b_key) else {
+        return StepResult::done();
+    };
+    let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else {
+        return StepResult::done();
+    };
     let actor = displacing_actor(st);
-    if !rules::can_be_displaced(game, st, unit_a, actor, DisplacementType::Swap) || !rules::can_be_displaced(game, st, b, actor, DisplacementType::Swap) {
+    if !rules::can_be_displaced(game, st, unit_a, actor, DisplacementType::Swap)
+        || !rules::can_be_displaced(game, st, b, actor, DisplacementType::Swap)
+    {
         return abort_if(!optional);
     }
     st.remove(unit_a);
@@ -147,8 +229,17 @@ pub fn swap_units(unit_a: EntityId, unit_b_key: Key, optional: bool, game: &Game
 }
 
 /// `CheckAdjacencyStep` (`steps/utility.py`) com a primeira unidade fixa.
-pub fn check_adjacency(unit_a: EntityId, unit_b_key: Key, output_key: Key, game: &Game, st: &mut State) -> StepResult {
-    let locs = st.ctx.entity(unit_b_key).and_then(|b| Some((st.pos[unit_a as usize]?, st.pos[b as usize]?)));
+pub fn check_adjacency(
+    unit_a: EntityId,
+    unit_b_key: Key,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let locs = st
+        .ctx
+        .entity(unit_b_key)
+        .and_then(|b| Some((st.pos[unit_a as usize]?, st.pos[b as usize]?)));
     let adjacent = locs.is_some_and(|(a, b)| {
         let d = game.board.tile(a).hex.distance(game.board.tile(b).hex);
         if d == 1 && active::topology_active(st) {
@@ -166,41 +257,84 @@ fn card_select(output_key: Key) -> SelectStep {
 
 /// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic` nem `immunity_source_id`.
 pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
-    let Some(victim) = st.ctx.entity(victim_key).and_then(|e| st.hero_of(e)) else { return StepResult::done() };
+    let Some(victim) = st.ctx.entity(victim_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
     if st.heroes[victim as usize].hand.is_empty() {
         return StepResult::done();
     }
     if active::has_type(st, EffectType::DiscardShield) {
         not_ported!("ForceDiscardStep com cartas-escudo (DISCARD_SHIELD)");
     }
-    let select = SelectStep { context_hero: Some(victim), override_player: Some(victim), ..card_select("card_to_discard") };
+    let select = SelectStep {
+        context_hero: Some(victim),
+        override_player: Some(victim),
+        ..card_select("card_to_discard")
+    };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
-        Step::DiscardCardKey { card_key: "card_to_discard", hero: Some(victim), hero_key: None }.into(),
+        Step::DiscardCardKey {
+            card_key: "card_to_discard",
+            hero: Some(victim),
+            hero_key: None,
+        }
+        .into(),
     ])
 }
 
 /// `ForceDiscardOrDefeatStep` (`steps/cards.py`) sem `killer_id` nem `immunity_source_id`.
 pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
-    let Some(victim_e) = st.ctx.entity(victim_key) else { return StepResult::done() };
-    let Some(victim) = st.hero_of(victim_e) else { return StepResult::done() };
+    let Some(victim_e) = st.ctx.entity(victim_key) else {
+        return StepResult::done();
+    };
+    let Some(victim) = st.hero_of(victim_e) else {
+        return StepResult::done();
+    };
     if st.pos[victim_e as usize].is_none() {
         return StepResult::done();
     }
     if st.heroes[victim as usize].hand.is_empty() {
-        return StepResult::then(vec![Step::DefeatUnit { victim: victim_e, killer: st.current_actor }.into()]);
+        return StepResult::then(vec![
+            Step::DefeatUnit {
+                victim: victim_e,
+                killer: st.current_actor,
+            }
+            .into(),
+        ]);
     }
-    let select = SelectStep { context_hero_key: Some(victim_key), override_player_key: Some(victim_key), ..card_select("card_to_discard") };
+    let select = SelectStep {
+        context_hero_key: Some(victim_key),
+        override_player_key: Some(victim_key),
+        ..card_select("card_to_discard")
+    };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
-        Step::DiscardCardKey { card_key: "card_to_discard", hero: None, hero_key: Some(victim_key) }.into(),
+        Step::DiscardCardKey {
+            card_key: "card_to_discard",
+            hero: None,
+            hero_key: Some(victim_key),
+        }
+        .into(),
     ])
 }
 
 /// `DiscardCardStep` (`steps/cards.py`) com a carta e o herói vindos do contexto.
-pub fn discard_card_key(card_key: Key, hero: Option<u8>, hero_key: Option<Key>, st: &mut State) -> StepResult {
-    let Some(h) = hero.or_else(|| hero_key.and_then(|k| st.ctx.entity(k)).and_then(|e| st.hero_of(e))) else { return StepResult::done() };
-    let Some(Val::Card(c)) = st.ctx.some(card_key).cloned() else { return StepResult::done() };
+pub fn discard_card_key(
+    card_key: Key,
+    hero: Option<u8>,
+    hero_key: Option<Key>,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = hero.or_else(|| {
+        hero_key
+            .and_then(|k| st.ctx.entity(k))
+            .and_then(|e| st.hero_of(e))
+    }) else {
+        return StepResult::done();
+    };
+    let Some(Val::Card(c)) = st.ctx.some(card_key).cloned() else {
+        return StepResult::done();
+    };
     crate::combat::discard_card(c, h, st)
 }
 
@@ -214,7 +348,13 @@ pub enum Comparison {
 }
 
 /// `CheckContextConditionStep` (`steps/utility.py`): guarda `True` ou `None`.
-pub fn check_context_condition(input_key: Key, operator: Comparison, threshold: i64, output_key: Key, st: &mut State) -> StepResult {
+pub fn check_context_condition(
+    input_key: Key,
+    operator: Comparison,
+    threshold: i64,
+    output_key: Key,
+    st: &mut State,
+) -> StepResult {
     // Número do Python (`bool` também é `int`); o resto conta como 0.
     let value = match st.ctx.get(input_key) {
         Some(Val::Int(n)) => *n,
@@ -225,13 +365,16 @@ pub fn check_context_condition(input_key: Key, operator: Comparison, threshold: 
         Comparison::Eq => value == threshold,
         Comparison::Ge => value >= threshold,
     };
-    st.ctx.set(output_key, if result { Val::Bool(true) } else { Val::None });
+    st.ctx
+        .set(output_key, if result { Val::Bool(true) } else { Val::None });
     StepResult::done()
 }
 
 /// `GainCoinsStep` (`steps/cards.py`) com valor fixo.
 pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
-    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else { return StepResult::done() };
+    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
     let gold = &mut st.heroes[h as usize].gold;
     *gold = gold.saturating_add(amount);
     moved()
@@ -248,17 +391,28 @@ pub struct MayRepeat {
 
 impl MayRepeat {
     pub fn once(steps_template: Vec<Frame>) -> MayRepeat {
-        MayRepeat { steps_template, max_repeats: 1, repeats_done: 0, lane_push_checked: false }
+        MayRepeat {
+            steps_template,
+            max_repeats: 1,
+            repeats_done: 0,
+            lane_push_checked: false,
+        }
     }
 
     pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
         if self.repeats_done >= self.max_repeats {
             return StepResult::done();
         }
-        let Some(actor) = st.current_actor else { return StepResult::done() };
+        let Some(actor) = st.current_actor else {
+            return StepResult::done();
+        };
         if !st.battle_zones.is_empty() && !self.lane_push_checked {
             self.lane_push_checked = true;
-            return StepResult { unfinished: true, new_steps: vec![Step::CheckLanePush.into()], ..Default::default() };
+            return StepResult {
+                unfinished: true,
+                new_steps: vec![Step::CheckLanePush.into()],
+                ..Default::default()
+            };
         }
         // `can_repeat_action`.
         if st.ctx.truthy("repeated_action") {
@@ -275,17 +429,32 @@ impl MayRepeat {
             let new_steps = as_separate_action(game, st, self.steps_template.clone());
             if self.repeats_done < self.max_repeats {
                 self.lane_push_checked = false;
-                return StepResult { unfinished: true, new_steps, ..Default::default() };
+                return StepResult {
+                    unfinished: true,
+                    new_steps,
+                    ..Default::default()
+                };
             }
             return StepResult::then(new_steps);
         }
         // Repetição cuja primeira escolha não tem o que escolher não é oferecida.
-        let frame = Frame { base: base.clone(), step: Step::MayRepeatOnce(Box::new(self.clone())) };
-        if st.probe_depth <= 1 && !crate::probe::choice_does_something(game, st, &frame, Sel::Tag("YES")) {
+        let frame = Frame {
+            base: base.clone(),
+            step: Step::MayRepeatOnce(Box::new(self.clone())),
+        };
+        if st.probe_depth <= 1
+            && !crate::probe::choice_does_something(game, st, &frame, Sel::Tag("YES"))
+        {
             return StepResult::done();
         }
-        let Some(h) = st.hero_of(actor) else { not_ported!("MayRepeatOnceStep de quem não é herói") };
-        StepResult::ask(Request::new(ReqKind::SelectOption, Player::Hero(h), vec![Sel::Tag("YES"), Sel::Tag("NO")]))
+        let Some(h) = st.hero_of(actor) else {
+            not_ported!("MayRepeatOnceStep de quem não é herói")
+        };
+        StepResult::ask(Request::new(
+            ReqKind::SelectOption,
+            Player::Hero(h),
+            vec![Sel::Tag("YES"), Sel::Tag("NO")],
+        ))
     }
 }
 
@@ -301,7 +470,11 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     let card = match (hero, st.ctx.some("current_card_id")) {
         (Some(h), Some(Val::Card(c))) => {
             let hs = &st.heroes[h as usize];
-            hs.current.into_iter().chain(hs.played.iter().flatten().copied()).chain(hs.discard.iter().copied()).find(|x| x == c)
+            hs.current
+                .into_iter()
+                .chain(hs.played.iter().flatten().copied())
+                .chain(hs.discard.iter().copied())
+                .find(|x| x == c)
         }
         _ => None,
     };
@@ -310,20 +483,58 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         return out;
     };
     let primary = rules::current_primary(game, st, card);
-    let is_primary = primary == Some(act) || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
-    let val = if is_primary { crate::effects::compute_card_stats(game, st, st.hero_entity(h), card).primary_value } else { 0 };
-    let has_move_sequence = steps.iter().any(|f| matches!(f.step, Step::MoveSequence { .. }));
+    let is_primary =
+        primary == Some(act) || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
+    let val = if is_primary {
+        crate::effects::compute_card_stats(game, st, st.hero_entity(h), card).primary_value
+    } else {
+        0
+    };
+    let has_move_sequence = steps
+        .iter()
+        .any(|f| matches!(f.step, Step::MoveSequence { .. }));
     out.extend(steps);
-    out.push(Step::SetContextFlag { key: "repeated_action", value: Val::Bool(true) }.into());
-    out.extend(crate::steps::action_checks_after(game, st, h, card, act, val, is_primary, has_move_sequence));
-    out.push(Step::SetContextFlag { key: "repeated_action", value: Val::None }.into());
+    out.push(
+        Step::SetContextFlag {
+            key: "repeated_action",
+            value: Val::Bool(true),
+        }
+        .into(),
+    );
+    out.extend(crate::steps::action_checks_after(
+        game,
+        st,
+        h,
+        card,
+        act,
+        val,
+        is_primary,
+        has_move_sequence,
+    ));
+    out.push(
+        Step::SetContextFlag {
+            key: "repeated_action",
+            value: Val::None,
+        }
+        .into(),
+    );
     out
 }
 
 /// A carta da passiva: jogada pelo herói ou a ultimate dele (`OfferPassiveStep`,
 /// `MarkPassiveUsedStep`).
-pub fn passive_card(game: &Game, st: &State, h: u8, card: crate::state::CardId) -> Option<crate::state::CardId> {
-    let played = st.heroes[h as usize].played.iter().flatten().copied().find(|c| *c == card);
+pub fn passive_card(
+    game: &Game,
+    st: &State,
+    h: u8,
+    card: crate::state::CardId,
+) -> Option<crate::state::CardId> {
+    let played = st.heroes[h as usize]
+        .played
+        .iter()
+        .flatten()
+        .copied()
+        .find(|c| *c == card);
     played.or_else(|| game.heroes[h as usize].ultimate.filter(|u| *u == card))
 }
 
@@ -337,10 +548,16 @@ pub fn offer_passive(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let Some(h) = hero.or_else(|| st.actor_hero()) else { return StepResult::done() };
-    let Some(c) = passive_card(game, st, h, card) else { return StepResult::done() };
+    let Some(h) = hero.or_else(|| st.actor_hero()) else {
+        return StepResult::done();
+    };
+    let Some(c) = passive_card(game, st, h, card) else {
+        return StepResult::done();
+    };
     // `current_effect_id`: carta virada não tem efeito.
-    if st.cards[c as usize].facedown || crate::effects::info(&game.cards[c as usize].effect_id).is_none() {
+    if st.cards[c as usize].facedown
+        || crate::effects::info(&game.cards[c as usize].effect_id).is_none()
+    {
         return StepResult::done();
     }
     let execute = |st: &State| {
@@ -356,9 +573,17 @@ pub fn offer_passive(
         return execute(st);
     }
     if let Some(sel) = base.pending.take() {
-        return if sel == Sel::Tag("YES") { execute(st) } else { StepResult::done() };
+        return if sel == Sel::Tag("YES") {
+            execute(st)
+        } else {
+            StepResult::done()
+        };
     }
-    StepResult::ask(Request::new(ReqKind::ConfirmPassive, Player::Hero(h), vec![Sel::Tag("YES"), Sel::Tag("NO")]))
+    StepResult::ask(Request::new(
+        ReqKind::ConfirmPassive,
+        Player::Hero(h),
+        vec![Sel::Tag("YES"), Sel::Tag("NO")],
+    ))
 }
 
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
@@ -367,9 +592,12 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if !st.has_board_presence(hero) {
         return StepResult::done();
     }
-    let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else { not_ported!("limpar sem quem age no tabuleiro") };
+    let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+        not_ported!("limpar sem quem age no tabuleiro")
+    };
     let near_token = st.entities.iter().zip(&st.pos).any(|(e, p)| {
-        matches!(e.kind, EntityKind::Token(_)) && p.is_some_and(|p| game.board.tile(p).hex.distance(game.board.tile(o).hex) <= 1)
+        matches!(e.kind, EntityKind::Token(_))
+            && p.is_some_and(|p| game.board.tile(p).hex.distance(game.board.tile(o).hex) <= 1)
     });
     if near_token {
         not_ported!("limpar com ficha ao lado (MultiSelectStep, RemoveTokenStep)");
