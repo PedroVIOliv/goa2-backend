@@ -70,6 +70,30 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 | Data | Motor | Partidas/s | Rodadas/s | Decisões/s | Observação |
 |---|---|---|---|---|---|
 | 07/12/2026 | Python (`ludoroo-ai` `dc95744`, 3.14) | 0,788 | 39,8 | 1.125 | cpu 5; a gêmea (13) tinha ~9% de uso do RustRover |
+| 07/12/2026 | Rust (`worktree-esqueleto` `8c529a5`, release) | 145,0 | 7.323 | 207.138 | ~184× o Python; cpu 5 a 98% para a régua, a gêmea (13) a 31% (outras sessões); 30 s, 218 passadas. Conferência do coordenador logo depois, com mais carga: 112,5 partidas/s |
+
+Lances idênticos: as respostas do `RandomAgent(seed)` da régua do Python são gravadas por `tools/regua/record_answers.py` (`tests/fixtures/regua/arien-brogan.jsonl.gz`), e o Rust as refaz. A preparação, fora do tempo medido, confere a cada decisão o tipo do pedido, o número de opções e se a resposta está entre elas. No fim confere vencedor, rodada e resumo final. As 20 batem.
+
+Rodar (da raiz do repo):
+```
+PATH=$HOME/.cargo/bin:$PATH taskset -c 4-7,12-15 nice -n 19 cargo build --release --example regua
+/usr/bin/time -v taskset -c 5 target/release/examples/regua --secs 30
+taskset -c 5 target/release/examples/regua --diag
+```
+
+Diagnósticos do Rust (07/12, `--diag`, média por ponto de decisão):
+- copiar o estado: 1,07 µs;
+- listar as opções: 3,66 µs;
+- aplicar uma decisão até a próxima: 4,43 µs, com 37 alocações e 8,6 KB.
+
+Memória de pico: 6 MB. O `State` tem 488 bytes no lugar, mais 4,4 KB em média no heap, em 34 blocos.
+
+Gargalos anotados (sem otimizar ainda):
+- listar as opções toma ~59% do tempo;
+- o ensaio clona o estado inteiro para cada opção ensaiada, e cada decisão aloca quase o mesmo que uma cópia do `State`;
+- não há perfil, porque o `perf` precisa de sudo neste PC.
+
+O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a régua imprime também a taxa por tempo de cpu e a fatia de cpu que teve.
 
 ## Próximo
 
