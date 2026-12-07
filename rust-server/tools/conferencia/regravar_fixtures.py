@@ -8,7 +8,7 @@ do Python da referência, que o script chama sozinho (com `PYTHONHASHSEED=0`):
   python3 tools/conferencia/regravar_fixtures.py --only arien-brogan --out-dir /tmp/novas
 
 `--only` (repetível) regrava só essas; `--out-dir` escreve em outro lugar (para conferir
-antes de trocar as fixtures do repo). `--ref` aponta outra cópia da referência.
+antes de trocar as fixtures do repo; as `PENDENTES` vão para `<out-dir>/../traces-pendentes`). `--ref` aponta outra cópia da referência.
 """
 
 import argparse
@@ -22,6 +22,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
+
+
+# Fixtures que ficam em `tests/fixtures/traces-pendentes/` (ao lado de `--out-dir`), fora da
+# conferência, até o herói ter como ser jogado.
+PENDENTES = {"razzle-brogan"}
 
 
 def setup(map_name, red, blue, game_type="LONG"):
@@ -45,15 +50,48 @@ FIXTURES = {
         setup("narrow_passages", "Bain,Whisper", "Min,Misa", "QUICK"),
         setup("vexing_cliffs_v2", "Snorri", "Ursafar", "QUICK"),
     ],
+    # Os outros heróis contra o Brogan (forgotten_island, LONG), 2 sementes cada.
+    "bain-brogan": [["--red", "Bain", "--blue", "Brogan", "--seeds", "1-2"]],
+    "brynn-brogan": [["--red", "Brynn", "--blue", "Brogan", "--seeds", "1-2"]],
+    "cordelia-brogan": [["--red", "Cordelia", "--blue", "Brogan", "--seeds", "1-2"]],
+    "cutter-brogan": [["--red", "Cutter", "--blue", "Brogan", "--seeds", "1-2"]],
+    "dodger-brogan": [["--red", "Dodger", "--blue", "Brogan", "--seeds", "1-2"]],
+    "emmitt-brogan": [["--red", "Emmitt", "--blue", "Brogan", "--seeds", "1-2"]],
+    "garrus-brogan": [["--red", "Garrus", "--blue", "Brogan", "--seeds", "1-2"]],
+    "gydion-brogan": [["--red", "Gydion", "--blue", "Brogan", "--seeds", "1-2"]],
+    "hanu-brogan": [["--red", "Hanu", "--blue", "Brogan", "--seeds", "1-2"]],
+    "ignatia-brogan": [["--red", "Ignatia", "--blue", "Brogan", "--seeds", "1-2"]],
+    "min-brogan": [["--red", "Min", "--blue", "Brogan", "--seeds", "1-2"]],
+    "misa-brogan": [["--red", "Misa", "--blue", "Brogan", "--seeds", "1-2"]],
+    "mortimer-brogan": [["--red", "Mortimer", "--blue", "Brogan", "--seeds", "1-2"]],
+    "mrak-brogan": [["--red", "Mrak", "--blue", "Brogan", "--seeds", "1-2"]],
+    "nebkher-brogan": [["--red", "NebKher", "--blue", "Brogan", "--seeds", "1-2"]],
+    "rowenna-brogan": [["--red", "Rowenna", "--blue", "Brogan", "--seeds", "1-2"]],
+    "sabina-brogan": [["--red", "Sabina", "--blue", "Brogan", "--seeds", "1-2"]],
+    "silverarrow-brogan": [["--red", "Silverarrow", "--blue", "Brogan", "--seeds", "1-2"]],
+    "snorri-brogan": [["--red", "Snorri", "--blue", "Brogan", "--seeds", "1-2"]],
+    "swift-brogan": [["--red", "Swift", "--blue", "Brogan", "--seeds", "1-2"]],
+    "takahide-brogan": [["--red", "Takahide", "--blue", "Brogan", "--seeds", "1-2"]],
+    "tali-brogan": [["--red", "Tali", "--blue", "Brogan", "--seeds", "1-2"]],
+    "tigerclaw-brogan": [["--red", "Tigerclaw", "--blue", "Brogan", "--seeds", "1-2"]],
+    "trinkets-brogan": [["--red", "Trinkets", "--blue", "Brogan", "--seeds", "1-2"]],
+    "ursafar-brogan": [["--red", "Ursafar", "--blue", "Brogan", "--seeds", "1-2"]],
+    "wasp-brogan": [["--red", "Wasp", "--blue", "Brogan", "--seeds", "1-2"]],
+    "whisper-brogan": [["--red", "Whisper", "--blue", "Brogan", "--seeds", "1-2"]],
+    "widget-brogan": [["--red", "Widget", "--blue", "Brogan", "--seeds", "1-2"]],
+    "wuk-brogan": [["--red", "Wuk", "--blue", "Brogan", "--seeds", "1-2"]],
+    "xargatha-brogan": [["--red", "Xargatha", "--blue", "Brogan", "--seeds", "1-2"]],
+    "razzle-brogan": [["--red", "Razzle", "--blue", "Brogan", "--seeds", "1-2"]],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
-    # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-3"]],
+    # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }
 
 
 def regravar(name, runs, ref, out_dir):
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{ref}/src"}
     script = REPO / "tools/conferencia/trace_games.py"
-    final = out_dir / f"{name}.jsonl.gz"
+    final = (out_dir.parent / "traces-pendentes" if name in PENDENTES else out_dir) / f"{name}.jsonl.gz"
+    final.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         parts = []
         for i, args in enumerate(runs):
