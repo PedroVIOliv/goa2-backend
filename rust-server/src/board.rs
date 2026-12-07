@@ -93,6 +93,9 @@ pub struct Zone {
     pub neighbors: Vec<ZoneId>,
     /// Índices em `Board::spawn_points`, na ordem do arquivo.
     pub spawn_points: Vec<u8>,
+    /// As casas na ordem em que o Python percorre o conjunto `Zone.hexes` (os lacaios
+    /// iniciais são numerados nela).
+    pub py_order: Vec<TileId>,
 }
 
 #[derive(Clone, Debug)]
@@ -302,7 +305,12 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     let mut zones: Vec<Zone> = file
         .zone_definitions
         .iter()
-        .map(|z| Zone { id: z.id.clone(), label: z.label.clone(), tiles: Vec::new(), neighbors: Vec::new(), spawn_points: Vec::new() })
+        .zip(&zone_hexes)
+        .map(|(z, hexes)| {
+            let inserted: Vec<(i64, Hex)> = hexes.iter().map(|h| (crate::py::hex_hash(h.q, h.r, h.s()), *h)).collect();
+            let py_order = crate::py::set_order(&inserted).into_iter().map(|h| tile_at(h).unwrap()).collect();
+            Zone { id: z.id.clone(), label: z.label.clone(), tiles: Vec::new(), neighbors: Vec::new(), spawn_points: Vec::new(), py_order }
+        })
         .collect();
     for (id, t) in tiles.iter().enumerate() {
         let Some(z) = t.zone else { continue };

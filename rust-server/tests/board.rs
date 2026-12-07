@@ -77,6 +77,9 @@ fn boards_match_the_reference() {
             let got: BTreeSet<Hex> = z.tiles.iter().map(|t| b.tile(*t).hex).collect();
             let want: BTreeSet<Hex> = fz["hexes"].as_array().unwrap().iter().map(hex).collect();
             assert_eq!(got, want, "{name}: casas de {}", z.id);
+            let got: Vec<Hex> = z.py_order.iter().map(|t| b.tile(*t).hex).collect();
+            let want: Vec<Hex> = fz["hexes_order"].as_array().unwrap().iter().map(hex).collect();
+            assert_eq!(got, want, "{name}: ordem do conjunto de {}", z.id);
             let got: Vec<String> = {
                 let mut v: Vec<String> = z.neighbors.iter().map(|n| b.zones[*n as usize].id.clone()).collect();
                 v.sort();
