@@ -5,7 +5,7 @@
 use goa2::active::{
     ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
 };
-use goa2::board::{Board, MinionType};
+use goa2::board::{Board, MinionType, SpawnKind};
 use goa2::combat::is_immune_to_actor;
 use goa2::context::{Key, Val};
 use goa2::data::{Action, Stat};
@@ -939,4 +939,55 @@ fn count_adjacent_enemies_scales_and_never_goes_negative() {
         "2 inimigos, menos o alvo, vezes 2"
     );
     assert_eq!(count(&mut st, 1, 0), Some(Val::Int(2)));
+}
+
+/// `minion_only` e `battle_zone_only` dos filtros de ponto de nascimento (Whisper, Dodger): o
+/// ponto de herói não conta como de lacaio, e fora da zona de batalha o vizinho não conta.
+#[test]
+fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
+    let (g, st) = game(&["Xargatha"], &["Brogan"]);
+    let check = |f: Filter, t: u16| f.bind(&g, &st).check(&g, &st, Cand::Tile(t));
+    let kind = |t: u16| {
+        g.board
+            .tile(t)
+            .spawn
+            .map(|i| g.board.spawn_points[i as usize].kind)
+    };
+    let tiles = 0..g.board.tiles.len() as u16;
+    let hero_spawn = tiles
+        .clone()
+        .find(|t| kind(*t) == Some(SpawnKind::Hero))
+        .unwrap();
+    let on = |minion_only| Filter::SpawnPoint {
+        has_spawn_point: true,
+        minion_only,
+    };
+    assert!(check(on(false), hero_spawn));
+    assert!(!check(on(true), hero_spawn));
+    let next_to = |minion_only, battle_zone_only| Filter::AdjacentSpawnPoint {
+        is_empty: false,
+        must_not_have: false,
+        battle_zone_only,
+        minion_only,
+    };
+    // Uma casa ao lado de ponto de lacaio fora da zona de batalha, e de nenhum outro.
+    let zone_of = |t: u16| g.board.tile(t).zone;
+    let outside = tiles
+        .clone()
+        .find(|t| {
+            let spawns: Vec<u16> = g.board.neighbors[*t as usize]
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|n| kind(*n).is_some())
+                .collect();
+            !spawns.is_empty()
+                && spawns.iter().all(|n| {
+                    matches!(kind(*n), Some(SpawnKind::Minion(_)))
+                        && zone_of(*n).is_some_and(|z| !st.battle_zones.contains(&z))
+                })
+        })
+        .unwrap();
+    assert!(check(next_to(true, false), outside));
+    assert!(!check(next_to(true, true), outside));
 }

@@ -100,12 +100,15 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
         Filter::empty(),
         Filter::SpawnPoint {
             has_spawn_point: false,
+            minion_only: false,
         },
     ];
     if strict {
         filters.push(Filter::AdjacentSpawnPoint {
             is_empty: true,
             must_not_have: true,
+            battle_zone_only: false,
+            minion_only: false,
         });
     }
     vec![
