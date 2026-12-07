@@ -4,11 +4,12 @@ O jogador é o mesmo `RandomAgent(seed)` de `python_random_games.py`: este scrip
 embrulha e anota cada resposta, sem tocar no sorteio. Por isso a partida gravada da
 semente N é a mesma partida que a régua do Python mede. A prova: depois de gravar, o script
 roda o próprio `python_random_games.main()` e compara, semente a semente, rodadas, passos do
-driver, vencedor e posições finais com os da gravação.
+driver, vencedor e o resumo final do estado com os da gravação.
 
 Cada linha do arquivo é uma partida:
-  {"seed", "rounds", "steps", "winner", "reason", "decisions": [...]}
-com uma entrada por decisão, na ordem:
+  {"seed", "rounds", "steps", "winner", "reason", "final", "decisions": [...]}
+onde `final` é o resumo do estado no fim (o `digest` de `tools/conferencia/trace_games.py`)
+e `decisions` tem uma entrada por decisão, na ordem:
   ["P", herói, carta ou null, tamanho da mão]   planejamento
   [tipo do pedido, número de opções, resposta]  pedido (a resposta é o `selection_value`)
 
@@ -23,17 +24,20 @@ Uso (da raiz deste repo, nas cpus livres):
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from automata.agents.random_agent import RandomAgent
 from automata.harness.game_runner import continue_game
 from automata.runtime.effects import register_all_effects
 from goa2.engine.setup import GameSetup
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "conferencia"))
+from trace_games import digest  # noqa: E402
+
 
 def fingerprint(state, r):
     """O que a comparação com a régua confere em cada partida."""
-    loc = sorted((str(e), h.q, h.r) for e, h in state.entity_locations.items())
-    return [r.rounds, r.steps, r.winner, loc]
+    return [r.rounds, r.steps, r.winner, digest(state)]
 
 
 class RecordingAgent:
@@ -84,7 +88,7 @@ def main():
             f.write(json.dumps({"seed": seed, "map": a.map, "red": a.red.split(","),
                                 "blue": a.blue.split(","), "game_type": a.game_type,
                                 "rounds": r.rounds, "steps": r.steps, "winner": r.winner,
-                                "reason": r.reason, "decisions": log},
+                                "reason": r.reason, "final": digest(state), "decisions": log},
                                separators=(",", ":")) + "\n")
             recorded.append(fingerprint(state, r))
             rounds += r.rounds
@@ -111,7 +115,7 @@ def main():
     if diff or len(recorded) != len(seen):
         sys.exit(f"partidas diferentes das da régua: sementes {diff}")
     print(f"as {len(seen)} partidas gravadas são as da régua (rodadas, passos, vencedor e "
-          "posições finais iguais)")
+          "resumo final iguais)")
 
 
 if __name__ == "__main__":

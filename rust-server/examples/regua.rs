@@ -3,8 +3,9 @@
 //! O Rust não sorteia: refaz as respostas gravadas por `tools/regua/record_answers.py`, que são
 //! as mesmas partidas que `tools/regua/python_random_games.py` mede. Fora do tempo medido, cada
 //! partida é preparada uma vez: as respostas viram `Sel` do Rust, conferindo o tipo do pedido e
-//! o número de opções; a partida para no primeiro "não portado". Na medição, o motor só aplica
-//! as respostas preparadas, sem conferir nada.
+//! o número de opções e, no fim, o vencedor, a rodada e o resumo final do estado; a partida para
+//! no primeiro "não portado". Na medição, o motor só aplica as respostas preparadas, sem
+//! conferir nada. Partidas/s e rodadas/s só saem com as partidas todas completas.
 //!
 //! Uso (da raiz do repo; medição oficial em um núcleo, com a gêmea vazia):
 //!   cargo build --release --example regua
@@ -16,12 +17,15 @@
 use goa2::board::Board;
 use goa2::data::load_heroes;
 use goa2::engine::{ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{CardId, Game, GameType, Phase, State, create_game};
+use goa2::state::{CardId, Game, GameType, Phase, State, create_game, digest};
 use serde_json::{Value, json};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::{Duration, Instant};
 
 const DEFAULT_FILE: &str = "tests/fixtures/regua/arien-brogan.jsonl.gz";
@@ -258,17 +262,19 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
         }
         if stop.is_empty() {
             let winner = st.winner.map(|t| t.name());
+            let fin = digest(&game, &st);
             if st.phase != Phase::GameOver
                 || json!(winner) != rec["winner"]
                 || u64::from(st.round) != py_rounds
+                || fin != *field(rec, "final")?
             {
                 return Err(format!(
-                    "semente {seed}: fim diferente: rust {:?} {winner:?} rodada {}, python {} rodada {py_rounds}",
-                    st.phase, st.round, rec["winner"]
+                    "semente {seed}: fim diferente\n  rust:   {:?} {winner:?} {fin}\n  python: {} {}",
+                    st.phase, rec["winner"], rec["final"]
                 ));
             }
             complete = true;
-            stop = "fim da partida igual".into();
+            stop = "fim da partida igual (vencedor, rodada e resumo final)".into();
         }
     }
     Ok(Prepared {
@@ -355,64 +361,69 @@ fn summary(name: &str, v: &[Duration]) {
     );
 }
 
-/// Bytes no heap das listas do estado (aproximado: não desce nos passos da pilha nem nos efeitos).
-fn heap_bytes(st: &State) -> usize {
-    use std::mem::size_of_val;
-    let v = |n: usize, one: usize| n * one;
-    v(st.waves.capacity(), 1)
-        + v(
-            st.battle_zones.capacity(),
-            size_of_val(&st.battle_zones.first()),
-        )
-        + v(st.entities.capacity(), size_of::<goa2::state::Entity>())
-        + v(
-            st.pos.capacity() + st.occupant.capacity() + st.last_turn_positions.capacity(),
-            size_of::<Option<u16>>(),
-        )
-        + st.heroes
-            .iter()
-            .map(|h| {
-                2 * (h.hand.capacity() + h.discard.capacity() + 2 * h.played.capacity())
-                    + 2 * h.items.capacity()
-            })
-            .sum::<usize>()
-        + v(st.heroes.capacity(), size_of::<goa2::state::HeroState>())
-        + v(st.cards.capacity(), size_of::<goa2::state::CardInst>())
-        + 2 * (st.minions[0].capacity() + st.minions[1].capacity())
-        + st.token_pool
-            .iter()
-            .map(|t| 2 * t.capacity() + size_of::<Vec<u16>>())
-            .sum::<usize>()
-        + v(st.stack.capacity(), size_of::<goa2::engine::Frame>())
-        + v(
-            st.active_effects.capacity(),
-            size_of::<goa2::state::ActiveEffect>(),
-        )
+/// Conta bytes e blocos pedidos ao alocador, só enquanto `COUNTING` está ligado (no `--diag`):
+/// fora dele, o custo é uma leitura de flag por alocação.
+struct CountingAlloc;
+
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
+static ALLOC_BLOCKS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if COUNTING.load(Relaxed) {
+            ALLOC_BYTES.fetch_add(layout.size(), Relaxed);
+            ALLOC_BLOCKS.fetch_add(1, Relaxed);
+        }
+        // SAFETY: repassa ao alocador do sistema o mesmo pedido, com o mesmo contrato.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` veio de `System.alloc` com este `layout`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc = CountingAlloc;
+
+/// Bytes e blocos que uma cópia do estado pede ao alocador: o heap do `State`.
+fn heap_of(st: &State) -> (usize, usize) {
+    ALLOC_BYTES.store(0, Relaxed);
+    ALLOC_BLOCKS.store(0, Relaxed);
+    COUNTING.store(true, Relaxed);
+    let copy = st.clone();
+    COUNTING.store(false, Relaxed);
+    drop(copy);
+    (ALLOC_BYTES.load(Relaxed), ALLOC_BLOCKS.load(Relaxed))
 }
 
 /// Custo de copiar o estado, de listar as opções e de aplicar uma decisão, em cada ponto de
 /// decisão de cada partida.
 fn diagnose(games: &[Prepared]) -> Result<(), String> {
     let (mut copy, mut list, mut apply_t) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut heap_max, mut mismatched) = (0, 0);
+    let (mut heap, mut blocks, mut heap_max, mut mismatched) = (0, 0, 0, 0);
     for p in games {
         let mut st = p.start.clone();
         for a in &p.answers {
             advance(&p.game, &mut st)?;
-            heap_max = heap_max.max(heap_bytes(&st));
+            let (bytes, n) = heap_of(&st);
+            (heap, blocks, heap_max) = (heap + bytes, blocks + n, heap_max.max(bytes));
             let t0 = Instant::now();
             drop(black_box(st.clone()));
             copy.push(t0.elapsed());
             if let (Some(req), Answer::Input(_)) = (&st.request, a) {
-                // O passo do topo gera o pedido de novo, numa cópia (como o Python, que roda o
-                // passo do começo a cada resposta).
+                // Sem o pedido, o passo do topo roda de novo e o gera outra vez, numa cópia
+                // (como o Python, que roda o passo do começo a cada resposta).
                 let mut trial = st.clone();
-                let mut frame = trial.stack.pop().ok_or("pedido sem passo na pilha")?;
+                trial.request = None;
                 let t0 = Instant::now();
-                let r = frame.step.resolve(&mut frame.base, &p.game, &mut trial);
+                process_stack(&p.game, &mut trial);
                 list.push(t0.elapsed());
                 mismatched += usize::from(
-                    r.request
+                    trial
+                        .request
+                        .as_ref()
                         .is_none_or(|r| r.options.len() != req.options.len()),
                 );
             }
@@ -422,9 +433,12 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
             apply_t.push(t0.elapsed());
         }
     }
+    let points = copy.len().max(1);
     println!(
-        "State: {} bytes no lugar, até {heap_max} bytes no heap (aproximado)",
-        size_of::<State>()
+        "State: {} bytes no lugar; no heap, média {} bytes em {} blocos, máximo {heap_max} bytes",
+        size_of::<State>(),
+        heap / points,
+        blocks / points
     );
     summary("copiar o estado (clonar e soltar)", &copy);
     summary("listar as opções (gerar o pedido de novo)", &list);
@@ -438,22 +452,19 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
     Ok(())
 }
 
-fn read_records(path: &Path) -> Result<Vec<Value>, String> {
+/// As partidas gravadas, uma a uma: só uma fica em JSON na memória por vez.
+fn read_records(path: &Path) -> Result<impl Iterator<Item = Result<Value, String>>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "gz") {
         Box::new(BufReader::new(flate2::read::GzDecoder::new(file)))
     } else {
         Box::new(BufReader::new(file))
     };
-    reader
-        .lines()
-        .enumerate()
-        .map(|(i, line)| {
-            let line = line.map_err(|e| format!("{}: linha {}: {e}", path.display(), i + 1))?;
-            serde_json::from_str(&line)
-                .map_err(|e| format!("{}: linha {}: {e}", path.display(), i + 1))
-        })
-        .collect()
+    let name = path.display().to_string();
+    Ok(reader.lines().enumerate().map(move |(i, line)| {
+        let line = line.map_err(|e| format!("{name}: linha {}: {e}", i + 1))?;
+        serde_json::from_str(&line).map_err(|e| format!("{name}: linha {}: {e}", i + 1))
+    }))
 }
 
 /// O pânico de "não portado" é o fim esperado da preparação: não suja a saída.
@@ -491,7 +502,7 @@ fn main_inner() -> Result<(), String> {
     let heroes = load_heroes(Path::new("data/heroes.json"))?;
     let mut games = Vec::new();
     for rec in read_records(Path::new(&file))? {
-        games.push(prepare(&heroes, &rec)?);
+        games.push(prepare(&heroes, &rec?)?);
     }
     let (covered, total): (usize, usize) = games
         .iter()
