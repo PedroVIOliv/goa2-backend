@@ -2,7 +2,11 @@
 //! confere o que o código faz contra a leitura do Python, não contra o Python rodando: a
 //! conferência de verdade vem com as partidas dos heróis que usam cada peça.
 
+use goa2::active::{
+    ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
+};
 use goa2::board::Board;
+use goa2::combat::is_immune_to_actor;
 use goa2::context::{Key, Val};
 use goa2::data::Stat;
 use goa2::engine::{Choice, ReqKind, Sel, UnitRef, process_stack, submit_input};
@@ -71,6 +75,52 @@ fn auras_come_from_the_exported_table() {
     assert_eq!(attack(&st), 6);
     st.heroes[0].current = hand.iter().copied().find(|c| !basic(c) && attacks(c));
     assert_eq!(attack(&st), 4, "carta de ataque que não é básica");
+}
+
+/// F10: as consultas de efeito ativo que as partidas gravadas não exercitam de modo visível.
+/// (As da Misa criam o AREA_STAT_MODIFIER, mas ela não é atacada no mesmo turno: a conferência
+/// passa mesmo com a consulta ignorando o valor.)
+#[test]
+fn active_effect_queries_without_a_game() {
+    let (g, mut st) = game(&["Misa"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let effect = |effect_type: EffectType, stat_type: Option<Stat>| {
+        let scope = EffectScope {
+            shape: Shape::Point,
+            range: 0,
+            origin: Some(me),
+            affects: AffectsFilter::SelfOnly,
+        };
+        ActiveEffect {
+            source: me,
+            stat_type,
+            stat_value: 3,
+            is_active: true,
+            ..ActiveEffect::new(effect_type, scope, DurationType::ThisTurn)
+        }
+    };
+    // AREA_STAT_MODIFIER (a defesa do Matter of Honor): +3 só para a Misa, só neste turno.
+    let defense = |st: &State, unit| goa2::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
+    let boost = effect(EffectType::AreaStatModifier, Some(Stat::Defense));
+    create_effect(&g, &mut st, boost);
+    assert_eq!(defense(&st, me), 6);
+    assert_eq!(defense(&st, brogan), 3);
+    st.turn += 1;
+    assert_eq!(defense(&st, me), 3, "o efeito é deste turno");
+    st.turn -= 1;
+
+    // DOUBLE_ITEMS: o bônus de item de quem criou o efeito vale em dobro.
+    let attack = |st: &State| goa2::rules::computed_stat(&g, st, me, Stat::Attack, 2);
+    st.heroes[0].items.push((Stat::Attack, 1));
+    assert_eq!(attack(&st), 3);
+    create_effect(&g, &mut st, effect(EffectType::DoubleItems, None));
+    assert_eq!(attack(&st), 4);
+
+    // IMMUNITY_ENEMY_ACTIONS: imune às ações de inimigos, não às próprias.
+    assert!(!is_immune_to_actor(&g, &st, me, Some(brogan)));
+    create_effect(&g, &mut st, effect(EffectType::ImmunityEnemyActions, None));
+    assert!(is_immune_to_actor(&g, &st, me, Some(brogan)));
+    assert!(!is_immune_to_actor(&g, &st, me, Some(me)));
 }
 
 /// `CountMatchFilter` com os sub-filtros do `charge_anchor_filter` do Python dá, em toda casa,
