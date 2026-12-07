@@ -3,7 +3,7 @@
 
 use crate::active::{self, EffectType};
 use crate::context::{Key, Val};
-use crate::engine::{CardRef, HeroRef, StepResult};
+use crate::engine::{CardRef, HeroRef, StepResult, UnitRef};
 use crate::not_ported;
 use crate::state::{EntityKind, Game, State};
 use crate::steps::{CardContainer, SelectStep, Step};
@@ -11,6 +11,27 @@ use crate::wire::{EventType, GameEvent, Prompt, V};
 
 fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
     SelectStep::card(prompt, output_key, CardContainer::Hand)
+}
+
+/// `CountCardsStep` (`steps/cards.py`): quantas cartas o herói tem no lugar pedido. Quem não é
+/// herói conta 0.
+pub fn count_cards(
+    hero: UnitRef,
+    card_container: CardContainer,
+    output_key: Key,
+    st: &mut State,
+) -> StepResult {
+    let count = hero.resolve(st).and_then(|e| st.hero_of(e)).map_or(0, |h| {
+        let hero = &st.heroes[h as usize];
+        match card_container {
+            CardContainer::Hand => hero.hand.len(),
+            CardContainer::Discard => hero.discard.len(),
+            CardContainer::Played => hero.played.iter().flatten().count(),
+            CardContainer::Deck => not_ported!("CountCardsStep do baralho"),
+        }
+    });
+    st.ctx.set(output_key, Val::Int(count as i64));
+    StepResult::done()
 }
 
 /// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic` nem `immunity_source_id`.
@@ -52,13 +73,7 @@ pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
         return StepResult::done();
     }
     if st.heroes[victim as usize].hand.is_empty() {
-        return StepResult::then(vec![
-            Step::DefeatUnit {
-                victim: victim_e,
-                killer: st.current_actor,
-            }
-            .into(),
-        ]);
+        return StepResult::then(vec![Step::defeat(victim_e, st.current_actor).into()]);
     }
     let prompt = Prompt::with(
         "{}, select a card to discard (or be Defeated).",

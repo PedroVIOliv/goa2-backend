@@ -11,9 +11,10 @@ use crate::state::{CardId, EntityId};
 /// Monta o enum `Key` e o nome que cada chave tem no Python.
 macro_rules! keys {
     ($($(#[$doc:meta])* $name:ident = $py:literal,)*) => {
-        /// Uma chave do contexto de execução.
+        /// Uma chave do contexto de execução. Sem `repr` fixo: cabe num byte até 256 chaves e o
+        /// compilador passa a dois quando os heróis trouxerem mais (o par `(Key, Val)` do `Ctx`
+        /// tem o mesmo tamanho nos dois casos).
         #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-        #[repr(u8)]
         pub enum Key {
             $($(#[$doc])* $name,)*
         }
@@ -90,6 +91,10 @@ keys! {
     RollbackFrozen = "rollback_frozen",
     RollbackReanchorPending = "rollback_reanchor_pending",
 
+    /// `CountMatchFilter.ORIGIN_HEX_KEY`: a casa do candidato, para os sub-filtros medirem a
+    /// partir dela. No Rust a chave nunca entra no contexto: só marca o `RangeFilter`.
+    CmfOriginHex = "_cmf_origin_hex",
+
     // Chaves escolhidas pelas cartas (`src/effects/`), por herói.
     // Arien
     VictimId1 = "victim_id_1",
@@ -125,6 +130,47 @@ keys! {
     CoinTarget = "coin_target",
     HeroDied = "hero_died",
     RetrievedCard = "retrieved_card",
+    // Rowenna
+    RetrieveAlly = "retrieve_ally",
+    AllyRetrievedCard = "ally_retrieved_card",
+    SwapTarget = "swap_target",
+    DefeatTarget = "defeat_target",
+    ActorDiscardCount = "actor_discard_count",
+    ActorDiscardEmpty = "actor_discard_empty",
+    DiscardVictim = "discard_victim",
+    AdjEnemyHeroCount = "adj_enemy_hero_count",
+    HasAdjEnemyHero = "has_adj_enemy_hero",
+    MeleeChoice = "melee_choice",
+    ChosePlaceFriendly = "chose_place_friendly",
+    TargetEnemyHero = "target_enemy_hero",
+    PlaceMinion1 = "place_minion_1",
+    PlaceDest1 = "place_dest_1",
+    ChosePlaceEnemy = "chose_place_enemy",
+    PlaceMinion2 = "place_minion_2",
+    PlaceDest2 = "place_dest_2",
+    MeleeChoiceA = "melee_choice_a",
+    ChoseFriendlyA = "chose_friendly_a",
+    TargetHeroA = "target_hero_a",
+    PlaceMinA = "place_min_a",
+    PlaceDestA = "place_dest_a",
+    ChoseEnemyA = "chose_enemy_a",
+    PlaceEminA = "place_emin_a",
+    PlaceEdestA = "place_edest_a",
+    MeleeChoiceB = "melee_choice_b",
+    ChoseFriendlyB = "chose_friendly_b",
+    TargetHeroB = "target_hero_b",
+    PlaceMinB = "place_min_b",
+    PlaceDestB = "place_dest_b",
+    ChoseEnemyB = "chose_enemy_b",
+    PlaceEminB = "place_emin_b",
+    PlaceEdestB = "place_edest_b",
+    TargetIsHero = "target_is_hero",
+    TargetRetrievedCard = "target_retrieved_card",
+    ActorRetrievedCard = "actor_retrieved_card",
+    TargetHero = "target_hero",
+    GauntletDest = "gauntlet_dest",
+    EnemyMoveDest = "enemy_move_dest",
+    RowennaId = "rowenna_id",
 }
 
 impl std::fmt::Display for Key {

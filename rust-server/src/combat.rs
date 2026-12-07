@@ -535,13 +535,7 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     let defeat = |st: &mut State, defense: Option<i32>, modifier: i32| {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(false));
         event(st, "DEFEATED", defense, modifier);
-        StepResult::then(vec![
-            Step::DefeatUnit {
-                victim: target,
-                killer,
-            }
-            .into(),
-        ])
+        StepResult::then(vec![Step::defeat(target, killer).into()])
     };
     if st.ctx.truthy(Key::DefenseInvalid) {
         return defeat(st, None, 0);
@@ -578,10 +572,12 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     defeat(st, Some(defense as i32), modifier)
 }
 
-/// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro.
+/// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro. `assist_multiplier` multiplica as
+/// moedas de assistência dos aliados de quem derrotou.
 pub fn defeat_unit(
     victim: EntityId,
     killer: Option<EntityId>,
+    assist_multiplier: u8,
     game: &Game,
     st: &mut State,
 ) -> StepResult {
@@ -638,7 +634,7 @@ pub fn defeat_unit(
                 for ally in 0..st.heroes.len() as u8 {
                     if game.heroes[ally as usize].team == kt && Some(st.hero_entity(ally)) != killer
                     {
-                        gold_gained(st, ally, assist_gold, "assist");
+                        gold_gained(st, ally, assist_gold * assist_multiplier, "assist");
                     }
                 }
             }

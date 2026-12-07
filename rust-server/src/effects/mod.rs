@@ -35,10 +35,11 @@ pub(crate) mod prelude {
     pub(crate) use crate::context::{Key, Val};
     pub(crate) use crate::data::{Action, Color, Trigger};
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
-    pub(crate) use crate::filters::{Filter, RangeFilter, UnitKind};
+    pub(crate) use crate::filters::{Filter, RangeFilter, Tag, UnitKind};
     pub(crate) use crate::state::EntityId;
     pub(crate) use crate::steps::movement::MoveUnit;
-    pub(crate) use crate::steps::utility::{Comparison, MayRepeat};
+    pub(crate) use crate::steps::selection::MultiSelect;
+    pub(crate) use crate::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
     pub(crate) use crate::wire::{Prompt, V};
 }
