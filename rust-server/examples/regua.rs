@@ -9,7 +9,10 @@
 //!
 //! Uso (da raiz do repo; medição oficial em um núcleo, com a gêmea vazia):
 //!   cargo build --release --example regua
-//!   taskset -c 5 target/release/examples/regua [--secs 5] [--diag] [arquivo]
+//!   taskset -c 5 target/release/examples/regua [--secs 5] [--events] [--diag] [arquivo]
+//!
+//! `--events` mede com a coleta de eventos ligada, como no jogo ao vivo: os eventos são montados
+//! e levados a cada decisão. Sem ela, a coleta fica desligada, como no treino.
 //!
 //! `--diag` mede, em vez da régua, o custo de copiar o estado, de listar as opções e de aplicar
 //! uma decisão, em cada ponto de decisão das partidas.
@@ -17,6 +20,7 @@
 use goa2::board::Board;
 use goa2::engine::{Choice, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{CardId, Game, GameType, Phase, State, create_game, digest};
+use goa2::wire::{Events, selection_json};
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -72,18 +76,6 @@ fn names(v: &Value, k: &str) -> Result<Vec<String>, String> {
                 .ok_or_else(|| format!("`{k}` com item que não é texto"))
         })
         .collect()
-}
-
-/// `selection_value` do Python para uma opção do Rust.
-fn sel_json(game: &Game, st: &State, s: &Sel) -> Value {
-    match s {
-        Sel::Action(a) => json!(a.name()),
-        Sel::Entity(e) => json!(game.entity_py_id(&st.entities[*e as usize])),
-        Sel::Card(c) => json!(game.cards[*c as usize].id),
-        Sel::Hex(h) => json!({"q": h.q, "r": h.r, "s": h.s()}),
-        Sel::Int(n) => json!(n),
-        Sel::Choice(c) => json!(c.as_str()),
-    }
 }
 
 /// Roda a pilha até a próxima decisão (pedido em aberto ou planejamento) ou o fim.
@@ -183,7 +175,7 @@ fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
     if let Some(o) = req
         .options
         .iter()
-        .find(|o| sel_json(game, st, o) == *answer)
+        .find(|o| selection_json(game, st, o) == *answer)
     {
         return Ok(Answer::Input(*o));
     }
@@ -282,14 +274,17 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
     })
 }
 
-/// O caminho medido: só o motor, aplicando as respostas preparadas.
+/// O caminho medido: só o motor, aplicando as respostas preparadas. Com a coleta ligada, os
+/// eventos são levados a cada decisão, como o servidor faz a cada comando.
 fn run(p: &Prepared, st: &mut State) -> Result<(), String> {
     for a in &p.answers {
         advance(&p.game, st)?;
+        black_box(st.take_events());
         apply(&p.game, st, a)?;
     }
     if p.complete {
         advance(&p.game, st)?;
+        black_box(st.take_events());
     }
     Ok(())
 }
@@ -323,13 +318,16 @@ fn rates(name: &str, games: &[Prepared], per_pass: Duration) {
     println!("{line}");
 }
 
-fn measure(games: &[Prepared], secs: f64) -> Result<(), String> {
+fn measure(games: &[Prepared], secs: f64, events: bool) -> Result<(), String> {
     let mut passes: Vec<Duration> = Vec::new();
     let (wall, cpu) = (Instant::now(), cpu_time());
     while passes.iter().sum::<Duration>().as_secs_f64() < secs {
         let mut pass = Duration::ZERO;
         for p in games {
             let mut st = p.start.clone();
+            if events {
+                st.events = Events::on();
+            }
             let t0 = Instant::now();
             run(p, &mut st)?;
             pass += t0.elapsed();
@@ -341,7 +339,11 @@ fn measure(games: &[Prepared], secs: f64) -> Result<(), String> {
     let n = passes.len() as u32;
     let total: Duration = passes.iter().sum();
     passes.sort();
-    println!("{n} passadas, {:.2} s medidos", total.as_secs_f64());
+    println!(
+        "{n} passadas, {:.2} s medidos, coleta de eventos {}",
+        total.as_secs_f64(),
+        if events { "ligada" } else { "desligada" }
+    );
     rates("relógio, todas as passadas", games, total / n);
     rates("relógio, passada mediana", games, passes[passes.len() / 2]);
     rates("relógio, melhor passada", games, passes[0]);
@@ -517,9 +519,11 @@ fn quiet_not_ported() {
 fn main_inner() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut secs, mut diag, mut file) = (5.0, false, DEFAULT_FILE.to_string());
+    let mut events = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--diag" => diag = true,
+            "--events" => events = true,
             "--secs" => {
                 secs = args
                     .next()
@@ -559,7 +563,7 @@ fn main_inner() -> Result<(), String> {
     if diag {
         diagnose(&games)
     } else {
-        measure(&games, secs)
+        measure(&games, secs, events)
     }
 }
 

@@ -10,13 +10,15 @@ use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Stat, Trigger};
 use crate::effects;
 use crate::engine::{
-    Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+    Base, CardRef, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
+    UnitRef,
 };
 use crate::filters::Filter;
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::{SelectStep, Step};
+use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `AttackSequenceStep`: escolhe o alvo, abre a reação e resolve o combate.
 #[derive(Clone, Debug)]
@@ -100,7 +102,7 @@ impl AttackSequence {
                 },
             ];
             filters.extend(self.target_filters.iter().cloned());
-            let select = SelectStep::unit(key, filters);
+            let select = SelectStep::unit("Select Attack Target", key, filters);
             steps.push(Frame {
                 base: Base {
                     optional: base.optional,
@@ -374,13 +376,47 @@ pub fn reaction_window(
     let modifier = minion_defense_modifier(game, st, target);
     st.ctx
         .set(Key::MinionDefenseModifier, Val::Int(modifier as i64));
+    let attack_value = st
+        .ctx
+        .some(Key::AttackDamage)
+        .and_then(Val::int)
+        .map(|a| a as i32);
+    let defense_needed = attack_value.map(|a| a - modifier);
+    let prompt = match (attack_value, defense_needed) {
+        (Some(attack), Some(needed)) => Prompt::with(
+            "Player {}, select a Defense card. Attack: {}, Defense needed: {} (minion mod: {})",
+            &[
+                V::Hero(h),
+                V::Int(attack),
+                V::Int(needed),
+                V::Signed(modifier),
+            ],
+        ),
+        _ => Prompt::with("Player {}, select a Defense card.", &[V::Hero(h)]),
+    };
+    // Cada carta com a defesa que ela dá (com e sem os bônus), e PASS no fim.
+    let label = if block_stat == Stat::Initiative {
+        "{} (Init: {})"
+    } else {
+        "{} (Def: {})"
+    };
     let mut options: Vec<Sel> = valid.iter().map(|c| Sel::Card(*c)).collect();
     options.push(Sel::Choice(Choice::Pass));
-    StepResult::ask(Request::new(
-        ReqKind::SelectCardOrPass,
-        Player::Hero(h),
-        options,
-    ))
+    let card_info = |&c: &CardId| {
+        let base_def = rules::base_stat(game, st, c, block_stat);
+        let total = rules::computed_stat(game, st, target, block_stat, base_def);
+        OptionInfo::new(Prompt::with(label, &[V::CardName(c), V::Int(total)]))
+            .meta("defense_value", total)
+            .meta("base_defense", base_def)
+    };
+    let req =
+        Request::new(ReqKind::SelectCardOrPass, Player::Hero(h), prompt, options).live(st, |r| {
+            r.info(valid.iter().map(card_info).chain([OptionInfo::new("PASS")]))
+                .context("attack_value", attack_value)
+                .context("minion_modifier", modifier)
+                .context("defense_needed", defense_needed)
+        });
+    st.ask(req)
 }
 
 /// `SetActorStep`: guarda quem agia em `save_key` e passa a vez a `actor` (sem ele, nada muda).
@@ -484,26 +520,36 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     }
     st.ctx.set(Key::LastCombatTarget, Val::Entity(target));
     let killer = st.current_actor;
-    let defeat = |st: &mut State| {
+    // `_combat_event`: sem carta de defesa, a defesa sai `None` e o modificador 0.
+    let event = |st: &mut State, outcome: &'static str, defense: Option<i32>, modifier: i32| {
+        st.emit(|| {
+            GameEvent::new(EventType::CombatResolved)
+                .actor(killer)
+                .target(target)
+                .meta("attack_value", damage)
+                .meta("defense_value", defense)
+                .meta("modifier_value", modifier)
+                .meta("outcome", outcome)
+        });
+    };
+    let defeat = |st: &mut State, defense: Option<i32>, modifier: i32| {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(false));
-        StepResult {
-            new_steps: vec![
-                Step::DefeatUnit {
-                    victim: target,
-                    killer,
-                }
-                .into(),
-            ],
-            event: true,
-            ..Default::default()
-        }
+        event(st, "DEFEATED", defense, modifier);
+        StepResult::then(vec![
+            Step::DefeatUnit {
+                victim: target,
+                killer,
+            }
+            .into(),
+        ])
     };
     if st.ctx.truthy(Key::DefenseInvalid) {
-        return defeat(st);
+        return defeat(st, None, 0);
     }
     if st.ctx.truthy(Key::AutoBlock) {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(true));
-        return StepResult::event();
+        event(st, "BLOCKED", None, 0);
+        return StepResult::done();
     }
     let modifier = if st.ctx.truthy(Key::IgnoreMinionDefense) {
         0
@@ -514,7 +560,7 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
         }
     };
     let Some(defense) = st.ctx.some(Key::DefenseValue).and_then(Val::int) else {
-        return defeat(st);
+        return defeat(st, None, 0);
     };
     let bonus = if st.ctx.truthy(Key::DefenseUsesInitiative) {
         0
@@ -526,9 +572,10 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     };
     if defense + bonus + modifier as i64 >= damage as i64 {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(true));
-        return StepResult::event();
+        event(st, "BLOCKED", Some(defense as i32), modifier);
+        return StepResult::done();
     }
-    defeat(st)
+    defeat(st, Some(defense as i32), modifier)
 }
 
 /// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro.
@@ -552,9 +599,24 @@ pub fn defeat_unit(
         ]);
     }
     record_defeat(st, victim, killer);
+    st.emit(|| {
+        GameEvent::new(EventType::UnitDefeated)
+            .actor(killer)
+            .target(victim)
+    });
     crate::active::expire_by_source(game, st, victim);
     let remove = vec![Step::RemoveUnit { unit: victim }.into()];
     let killer_hero = killer.and_then(|k| st.hero_of(k));
+    let gold_gained = |st: &mut State, hero: u8, amount: u8, reason: &'static str| {
+        st.heroes[hero as usize].gold += amount;
+        let actor = st.hero_entity(hero);
+        st.emit(|| {
+            GameEvent::new(EventType::GoldGained)
+                .actor(actor)
+                .meta("amount", amount as i32)
+                .meta("reason", reason)
+        });
+    };
     match st.entities[victim as usize].kind {
         EntityKind::Hero(h) => {
             crate::phases::resolve_current_card(st, h);
@@ -570,34 +632,41 @@ pub fn defeat_unit(
                 _ => (level, 1, 1),
             };
             if let Some(k) = killer_hero {
-                st.heroes[k as usize].gold += kill_gold;
+                gold_gained(st, k, kill_gold, "kill");
             }
             if let Some(kt) = killer.and_then(|k| st.team_of(game, k)) {
                 for ally in 0..st.heroes.len() as u8 {
                     if game.heroes[ally as usize].team == kt && Some(st.hero_entity(ally)) != killer
                     {
-                        st.heroes[ally as usize].gold += assist_gold;
+                        gold_gained(st, ally, assist_gold, "assist");
                     }
                 }
             }
             let team = game.heroes[h as usize].team;
-            let lives = &mut st.lives[team.index()];
-            *lives = lives.saturating_sub(penalty);
-            if *lives == 0 {
-                let winner = team.other();
+            let remaining = st.lives[team.index()].saturating_sub(penalty);
+            st.lives[team.index()] = remaining;
+            st.emit(|| {
+                GameEvent::new(EventType::LifeCounterChanged)
+                    .meta("team", team)
+                    .meta("change", -(penalty as i32))
+                    .meta("remaining", remaining as i32)
+            });
+            if remaining == 0 {
                 let mut steps = remove;
-                steps.push(Step::TriggerGameOver { winner }.into());
-                return StepResult {
-                    new_steps: steps,
-                    event: true,
-                    ..Default::default()
-                };
+                steps.push(
+                    Step::TriggerGameOver {
+                        winner: team.other(),
+                        condition: Victory::Annihilation,
+                    }
+                    .into(),
+                );
+                return StepResult::then(steps);
             }
         }
         EntityKind::Minion { kind, .. } => {
             st.ctx.set(Key::LastDefeatedMinionId, Val::Entity(victim));
             if let Some(k) = killer_hero {
-                st.heroes[k as usize].gold += minion_value(kind);
+                gold_gained(st, k, minion_value(kind), "minion_kill");
             }
             if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
                 not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
@@ -605,19 +674,42 @@ pub fn defeat_unit(
         }
         EntityKind::Token(_) => panic!("derrota de ficha"),
     }
-    StepResult {
-        new_steps: remove,
-        event: true,
-        ..Default::default()
+    StepResult::then(remove)
+}
+
+/// A `condition` do `TriggerGameOverStep`: como a partida acabou.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Victory {
+    /// Um time ficou sem vidas.
+    Annihilation,
+    /// A onda chegou ao trono.
+    LanePush,
+    /// A última onda foi empurrada.
+    LastPush,
+}
+
+impl Victory {
+    pub fn name(self) -> &'static str {
+        match self {
+            Victory::Annihilation => "ANNIHILATION",
+            Victory::LanePush => "LANE_PUSH",
+            Victory::LastPush => "LAST_PUSH",
+        }
     }
 }
 
-/// `TriggerGameOverStep`.
-pub fn trigger_game_over(winner: Team, st: &mut State) -> StepResult {
+/// `TriggerGameOverStep` (vitória de um time).
+pub fn trigger_game_over(winner: Team, condition: Victory, st: &mut State) -> StepResult {
     st.winner = Some(winner);
     st.phase = Phase::GameOver;
     st.stack.clear();
-    StepResult::event()
+    st.emit(|| {
+        GameEvent::new(EventType::GameOver)
+            .meta("winner", winner)
+            .meta("winner_type", "TEAM")
+            .meta("condition", condition.name())
+    });
+    StepResult::done()
 }
 
 /// `DiscardCardStep` (da mão; da mesa se não estiver na mão).
@@ -696,11 +788,23 @@ fn has_minion_protection(game: &Game, st: &State, minion: EntityId) -> bool {
 fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     st.ctx.set(Key::LastDefeatedMinionId, Val::Entity(minion));
     record_defeat(st, minion, killer);
+    st.emit(|| {
+        GameEvent::new(EventType::UnitDefeated)
+            .actor(killer)
+            .target(minion)
+    });
     let EntityKind::Minion { kind, .. } = st.entities[minion as usize].kind else {
         unreachable!()
     };
     if let Some(k) = killer.and_then(|k| st.hero_of(k)) {
-        st.heroes[k as usize].gold += minion_value(kind);
+        let reward = minion_value(kind);
+        st.heroes[k as usize].gold += reward;
+        st.emit(|| {
+            GameEvent::new(EventType::GoldGained)
+                .actor(killer)
+                .meta("amount", reward as i32)
+                .meta("reason", "minion_kill")
+        });
     }
 }
 
@@ -735,11 +839,7 @@ pub fn check_minion_protection(
         if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
             not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
         }
-        return StepResult {
-            new_steps: vec![Step::RemoveUnit { unit: minion }.into()],
-            event: true,
-            ..Default::default()
-        };
+        return StepResult::then(vec![Step::RemoveUnit { unit: minion }.into()]);
     };
     let Some(protector) = st.hero_of(protection.source) else {
         return try_next(protection.id);
@@ -758,28 +858,36 @@ pub fn check_minion_protection(
         return try_next(protection.id);
     }
     let Some(sel) = base.pending.take() else {
-        let mut req = Request::new(
+        // O texto de cada opção é o nome da carta.
+        let name = |c: &CardId| OptionInfo::new(Prompt::with("{}", &[V::CardName(*c)]));
+        let req = Request::new(
             ReqKind::SelectCard,
             Player::Hero(protector),
+            Prompt::with("Discard a card to protect {}?", &[V::Unit(minion)]),
             qualifying.iter().map(|c| Sel::Card(*c)).collect(),
-        );
-        req.can_skip = true;
-        return StepResult::ask(req);
+        )
+        .skippable(true)
+        .live(st, |r| r.info(qualifying.iter().map(name)));
+        return st.ask(req);
     };
     match sel {
         Sel::Card(c) if qualifying.contains(&c) => {
             minion_defeat(st, minion, killer);
-            StepResult {
-                new_steps: vec![
-                    Step::DiscardCard {
-                        card: CardRef::Id(c),
-                        hero: HeroRef::Id(protector),
-                    }
-                    .into(),
-                ],
-                event: true,
-                ..Default::default()
-            }
+            let source = protection.source;
+            st.emit(|| {
+                GameEvent::new(EventType::MinionProtected)
+                    .actor(source)
+                    .target(minion)
+                    .meta("discarded_card_id", V::Card(c))
+                    .meta("effect_id", V::Effect(protection.id))
+            });
+            StepResult::then(vec![
+                Step::DiscardCard {
+                    card: CardRef::Id(c),
+                    hero: HeroRef::Id(protector),
+                }
+                .into(),
+            ])
         }
         _ => try_next(protection.id),
     }

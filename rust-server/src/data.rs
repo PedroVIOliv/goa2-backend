@@ -3,9 +3,11 @@
 //! partida.
 
 use crate::error::DataError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Tier {
     I,
@@ -15,7 +17,7 @@ pub enum Tier {
     Untiered,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Color {
     Gold,
@@ -100,7 +102,7 @@ pub enum Trigger {
     AfterLaugh,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CardState {
     Hand,
@@ -170,6 +172,51 @@ fn ordered_actions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(Action
 #[derive(Deserialize)]
 struct HeroesFile {
     heroes: Vec<HeroDef>,
+}
+
+/// O que só o frontend usa de uma carta: o texto impresso e a imagem.
+#[derive(Debug, Default, Deserialize)]
+pub struct CardPrint {
+    #[serde(default)]
+    pub effect_text: Option<String>,
+    #[serde(default)]
+    pub image_id: Option<String>,
+}
+
+/// O texto e a imagem de uma carta dos heróis embutidos, pelo id dela. Ficam fora do `CardDef`
+/// e só são lidos na primeira consulta: dentro dele, espalhavam pela memória o que o motor lê
+/// o tempo todo (de 1,5% a 4% na régua de 07/12), e o treino nunca os usa.
+// ponytail: só as cartas de `data/heroes.json`; heróis vindos de outro arquivo
+// (`heroes_from_json`) saem sem texto. Se isso for preciso, a tabela passa a vir junto deles.
+pub fn card_print(id: &str) -> Option<&'static CardPrint> {
+    #[derive(Deserialize)]
+    struct Card {
+        id: String,
+        #[serde(flatten)]
+        print: CardPrint,
+    }
+    #[derive(Deserialize)]
+    struct Hero {
+        deck: Vec<Card>,
+        #[serde(default)]
+        spells: Vec<Card>,
+        ultimate_card: Option<Card>,
+    }
+    #[derive(Deserialize)]
+    struct File {
+        heroes: Vec<Hero>,
+    }
+    static TABLE: OnceLock<HashMap<String, CardPrint>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        // Um JSON inválido já é erro em `heroes()`; aqui a tabela só fica vazia.
+        let file: Option<File> = serde_json::from_str(include_str!("../data/heroes.json")).ok();
+        let heroes = file.into_iter().flat_map(|f| f.heroes);
+        heroes
+            .flat_map(|h| h.deck.into_iter().chain(h.spells).chain(h.ultimate_card))
+            .map(|c| (c.id, c.print))
+            .collect()
+    });
+    table.get(id)
 }
 
 /// Os heróis embutidos no binário (`data/heroes.json`).

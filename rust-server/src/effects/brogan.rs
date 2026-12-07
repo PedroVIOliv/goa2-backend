@@ -44,9 +44,11 @@ fn bulwark_effect(play: &Play, range: i32, affects: AffectsFilter) -> Frame {
 
 /// Brutal Jab, Mighty Punch, Savage Kick: "Move até N. Empurre uma unidade inimiga ou ficha
 /// adjacente até M casas."
-fn move_then_push(me: EntityId, move_range: i32, push: i64) -> Vec<Frame> {
+fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
+    const PUSH_LABELS: [(i64, &str); 3] = [(0, "Don't Push"), (1, "Push 1"), (2, "Push 2")];
     vec![
         optional(SelectStep::hex(
+            MOVE_TO,
             Key::SelectedHex,
             vec![Filter::within(move_range), Filter::empty()],
         )),
@@ -58,6 +60,7 @@ fn move_then_push(me: EntityId, move_range: i32, push: i64) -> Vec<Frame> {
         }),
         SelectStep::new(
             TargetType::UnitOrToken,
+            "Select adjacent enemy unit or token to push",
             Key::PushTargetId,
             vec![
                 Filter::within(1),
@@ -67,7 +70,11 @@ fn move_then_push(me: EntityId, move_range: i32, push: i64) -> Vec<Frame> {
         .into(),
         active_if(
             Key::PushTargetId,
-            SelectStep::number(Key::PushDistance, (0..=push).collect()),
+            SelectStep::number(
+                "Choose push distance",
+                Key::PushDistance,
+                &PUSH_LABELS[..=push],
+            ),
         ),
         active_if(
             Key::PushTargetId,
@@ -85,6 +92,7 @@ fn move_then_push(me: EntityId, move_range: i32, push: i64) -> Vec<Frame> {
 fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
     vec![
         SelectStep::hex(
+            MOVE_TO,
             key,
             vec![
                 Filter::range(Some(2), Some(max)),
@@ -110,6 +118,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
 /// Shield Bash e Counterattack: herói inimigo adjacente que jogou carta de ataque neste turno.
 fn attacker_select(key: Key) -> Frame {
     optional(SelectStep::unit(
+        "Select adjacent enemy hero who played an attack card this turn",
         key,
         vec![
             Filter::UnitType(UnitKind::Hero),
@@ -133,14 +142,30 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
 }
 
 /// Throwing Axe e Throwing Spear: o modo (1 adjacente, 2 à distância) e o ramo corpo a corpo.
-fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
+/// `ranged` é o rótulo do modo 2 e `discard` o texto do descarte, que mudam de uma para a outra.
+fn throwing_mode(
+    hero: u8,
+    melee_key: Key,
+    damage: i32,
+    ranged: &'static str,
+    discard: &'static str,
+) -> Vec<Frame> {
     vec![
-        SelectStep::number(Key::AttackChoice, vec![1, 2]).into(),
+        SelectStep::number(
+            "Choose attack mode",
+            Key::AttackChoice,
+            &[(1, "Attack Adjacent"), (2, ranged)],
+        )
+        .into(),
         condition(Key::AttackChoice, Comparison::Eq, 1, Key::ChoseMelee),
         condition(Key::AttackChoice, Comparison::Eq, 2, Key::ChoseRanged),
         active_if(
             Key::ChoseMelee,
-            SelectStep::unit(melee_key, vec![Filter::within(1), Filter::enemy()]),
+            SelectStep::unit(
+                "Select adjacent unit to attack",
+                melee_key,
+                vec![Filter::within(1), Filter::enemy()],
+            ),
         ),
         active_if(
             Key::ChoseMelee,
@@ -152,7 +177,11 @@ fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
         ),
         active_if(
             Key::ChoseRanged,
-            optional(SelectStep::card(Key::DiscardForRange, CardContainer::Hand)),
+            optional(SelectStep::card(
+                discard,
+                Key::DiscardForRange,
+                CardContainer::Hand,
+            )),
         ),
         active_if(
             Key::DiscardForRange,
@@ -168,6 +197,7 @@ fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
 fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
     vec![
         SelectStep::unit(
+            "Select friendly hero in range to gain coins",
             Key::CoinTarget,
             vec![
                 Filter::UnitType(UnitKind::Hero),
@@ -197,6 +227,8 @@ fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
     ]
 }
 
+const MOVE_TO: &str = "Select a space to move to";
+
 /// As cartas de Brogan.
 #[derive(Debug)]
 pub struct Brogan;
@@ -212,7 +244,12 @@ impl HeroEffects for Brogan {
             "mighty_punch" => move_then_push(me, 1, 2),
             "savage_kick" => move_then_push(me, 2, 2),
             "onslaught" => vec![
-                SelectStep::unit(Key::VictimId, vec![Filter::within(1), Filter::enemy()]).into(),
+                SelectStep::unit(
+                    "Select adjacent unit to attack",
+                    Key::VictimId,
+                    vec![Filter::within(1), Filter::enemy()],
+                )
+                .into(),
                 Step::RecordHex {
                     unit_key: Key::VictimId,
                     output_key: Key::VictimHex,
@@ -248,7 +285,13 @@ impl HeroEffects for Brogan {
             "bullrush" => charge(me, Key::RushDestination, 3, damage),
             "furious_charge" => charge(me, Key::ChargeDestination, 4, damage),
             "throwing_axe" => {
-                let mut steps = throwing_mode(hero, Key::MeeleeVictimId, damage);
+                let mut steps = throwing_mode(
+                    hero,
+                    Key::MeeleeVictimId,
+                    damage,
+                    "Discard to Attack in Range",
+                    "You may discard a card (for ranged attack)",
+                );
                 steps.push(active_if(
                     Key::DiscardForRange,
                     AttackSequence {
@@ -259,7 +302,13 @@ impl HeroEffects for Brogan {
                 steps
             }
             "throwing_spear" => {
-                let mut steps = throwing_mode(hero, Key::MeleeVictimId, damage);
+                let mut steps = throwing_mode(
+                    hero,
+                    Key::MeleeVictimId,
+                    damage,
+                    "May Discard for Ranged Attack",
+                    "You may discard a card",
+                );
                 steps.push(active_if(
                     Key::ChoseRanged,
                     Step::CountCards {
@@ -294,7 +343,11 @@ impl HeroEffects for Brogan {
             "war_drummer" => coins(stats.range, 3, 1),
             "master_skald" => coins(stats.range, 4, 2),
             "bulwark" => vec![
-                optional(SelectStep::card(Key::RetrievedCard, CardContainer::Discard)),
+                optional(SelectStep::card(
+                    "Select a discarded card to retrieve (optional)",
+                    Key::RetrievedCard,
+                    CardContainer::Discard,
+                )),
                 active_if(
                     Key::RetrievedCard,
                     Step::RetrieveCard {
