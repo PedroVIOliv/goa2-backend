@@ -267,7 +267,9 @@ pub fn process_stack(game: &Game, st: &mut State) {
             if let Some(controller) = action_controller(st, request.player) {
                 request.player = controller;
             }
+            let confirm_only = matches!(frame.step, Step::ConfirmResolution { .. });
             st.stack.push(frame);
+            manage_rollback(st, &request, confirm_only);
             st.request = Some(request);
             return;
         }
@@ -296,6 +298,23 @@ fn clear_after_abort(st: &mut State) {
         not_ported!("abortar com pilha de contextos de ação");
     }
     st.ctx.remove("repeated_action");
+}
+
+/// A parte de `GameSession._manage_rollback` (`engine/session.py`) que muda o jogo: um pedido a
+/// outro jogador no turno de alguém é fronteira (`rollback_reanchor_pending`), e então o
+/// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
+/// só confirmar) desfaz a marca. As fotos para desfazer não importam ao motor.
+fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
+    let Some(actor) = st.current_actor else { return };
+    if st.ctx.truthy("rollback_frozen") {
+        return;
+    }
+    let owner = st.resolution_owner.map_or(actor, |h| st.hero_entity(h));
+    if !matches!(request.player, Player::Hero(h) if st.hero_entity(h) == owner) {
+        st.ctx.set("rollback_reanchor_pending", Val::Bool(true));
+    } else if !confirm_only {
+        st.ctx.remove("rollback_reanchor_pending");
+    }
 }
 
 /// `_action_controller` (The Ultimate Trick, Hanu): só muda quem responde.
