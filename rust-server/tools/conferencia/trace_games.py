@@ -77,6 +77,25 @@ def hex_list(h):
     return [h.q, h.r]
 
 
+# Campos de `ActiveEffect` que o Rust representa (`src/active.rs`); os de EFFECT_UNMODELED
+# com valor diferente do padrão fazem o ponto ser pulado.
+EFFECT_FIELDS = {
+    "id", "source_id", "source_card_id", "effect_type", "scope", "restrictions",
+    "displacement_blocks", "except_card_colors", "except_attacker_ids", "basic_attacks_only",
+    "non_basic_attacks_only", "stat_type", "stat_value", "apply_stat_value_only_if_result_at_least",
+    "max_value", "limit_actions_only", "duration", "created_at_turn", "created_at_round",
+    "is_active", "blocks_enemy_actors", "blocks_friendly_actors", "blocks_self",
+    "origin_action_type", "origin_attack_is_basic", "allowed_discard_colors",
+    "protected_minion_types",
+}
+EFFECT_UNMODELED = (
+    "token_id", "subject_id", "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
+    "split_axis", "split_value", "isolated_hex", "named_color", "barrier_radius",
+    "barrier_origin_id", "sacrifice_origin_token", "discard_or_defeat", "finishing_steps",
+    "grants_pass_through_obstacles", "controlled_card_id",
+)
+
+
 def snapshot(state, point, decision):
     """Foto completa do estado num ponto de pilha vazia: o Rust retoma a partida dali.
 
@@ -88,7 +107,16 @@ def snapshot(state, point, decision):
         unsupported.append("pilha de passos não vazia")
     if state.execution_context:
         unsupported.append("contexto: " + ",".join(sorted(state.execution_context)))
-    unsupported += [f"efeito ativo {e.effect_type.value}" for e in state.active_effects]
+    effects = []
+    for e in state.active_effects:
+        extra = [n for n in EFFECT_UNMODELED if getattr(e, n)]
+        if e.scope.origin_hex is not None or e.scope.direction is not None:
+            extra.append("scope")
+        if e.source_id == "system":
+            extra.append("source_id system")
+        if extra:
+            unsupported.append(f"efeito ativo {e.effect_type.value}: {','.join(extra)}")
+        effects.append(e.model_dump(mode="json", include=EFFECT_FIELDS))
     unsupported += [f"marcador {m.type.value}" for m in state.markers.values() if m.is_placed]
     for name in ("pending_second_cards", "planning_done", "pending_upgrades", "acting_piece_id"):
         if getattr(state, name):
@@ -115,8 +143,9 @@ def snapshot(state, point, decision):
             }
             all_cards = [*h.deck, *([h.ultimate_card] if h.ultimate_card else []), *h.spells]
             for c in all_cards:
-                if c.initiative_override is not None or c.is_active_base or c.enraged_active_override \
-                        or c.metadata:
+                # `is_active_base` (carta "virada" por ter efeito) não é representado: só a
+                # seleção de carta do Ursafar o lê.
+                if c.initiative_override is not None or c.enraged_active_override or c.metadata:
                     unsupported.append(f"carta {c.id}: estado de efeito")
                 cards[str(c.id)] = [c.state.value, c.is_facedown, c.played_this_round,
                                     c.passive_uses_this_turn]
@@ -146,6 +175,7 @@ def snapshot(state, point, decision):
         "resolution_owner": state.resolution_owner_id and str(state.resolution_owner_id),
         "defeated_this_round": [str(h) for h in state.heroes_defeated_this_round],
         "winner": state.winner and state.winner.value,
+        "effects": effects,
     }
 
 

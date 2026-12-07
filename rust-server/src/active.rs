@@ -15,9 +15,11 @@ use crate::data::{Action, CardState, Color, Stat};
 use crate::engine::{Frame, Key, StepResult, Val};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, State};
+use serde::Deserialize;
 
 /// `DurationType`.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DurationType {
     ThisTurn,
     NextTurn,
@@ -26,7 +28,8 @@ pub enum DurationType {
 }
 
 /// `EffectType`, na ordem do Python.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EffectType {
     PlacementPrevention,
     MovementZone,
@@ -60,8 +63,10 @@ pub enum EffectType {
 }
 
 /// `AffectsFilter` (`SELF` vira `SelfOnly`).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AffectsFilter {
+    #[serde(rename = "self")]
     SelfOnly,
     FriendlyUnits,
     FriendlyHeroes,
@@ -74,7 +79,8 @@ pub enum AffectsFilter {
 }
 
 /// `Shape`.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Shape {
     Point,
     Radius,
@@ -85,7 +91,8 @@ pub enum Shape {
 }
 
 /// `DisplacementType` (`domain/models/enums.py`).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DisplacementType {
     Move,
     Push,

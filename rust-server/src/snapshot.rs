@@ -2,6 +2,7 @@
 //! (`tools/conferencia/trace_games.py: snapshot`). Com eles cada trecho de uma partida gravada
 //! é conferido sozinho, sem precisar que tudo antes dele já esteja portado.
 
+use crate::active::{ActiveEffect, EffectScope};
 use crate::board::{Hex, MinionType, Team};
 use crate::data::{CardState, Stat};
 use crate::state::{CardId, CardInst, Entity, EntityId, EntityKind, Game, HeroState, Phase, State, TOKEN_SUPPLY};
@@ -151,7 +152,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         unresolved: snap["unresolved"].as_array().unwrap().iter().map(hero).collect(),
         current_actor: snap["current_actor"].as_str().map(|_| entity(&snap["current_actor"])),
         resolution_owner: snap["resolution_owner"].as_str().map(|_| hero(&snap["resolution_owner"])),
-        active_effects: Vec::new(),
+        active_effects: snap["effects"].as_array().unwrap().iter().map(|v| active_effect(v, &entity, &card)).collect(),
         probe_depth: 0,
         heroes_defeated_this_round: snap["defeated_this_round"].as_array().unwrap().iter().map(hero).collect(),
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
@@ -166,4 +167,43 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         }
     }
     Ok(st)
+}
+
+fn de<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> T {
+    serde_json::from_value(v[k].clone()).unwrap_or_else(|e| panic!("efeito ativo, {k}: {e}"))
+}
+
+/// Um efeito ativo da foto (os campos de `EFFECT_FIELDS` em `trace_games.py`).
+fn active_effect(v: &Value, entity: &dyn Fn(&Value) -> EntityId, card: &dyn Fn(&Value) -> CardId) -> ActiveEffect {
+    let opt = |v: &Value, f: &dyn Fn(&Value) -> u16| if v.is_null() { None } else { Some(f(v)) };
+    let s = &v["scope"];
+    ActiveEffect {
+        id: num(v["id"].as_str().unwrap()),
+        source: entity(&v["source_id"]),
+        source_card: opt(&v["source_card_id"], card),
+        effect_type: de(v, "effect_type"),
+        scope: EffectScope { shape: de(s, "shape"), range: de(s, "range"), origin: opt(&s["origin_id"], entity), affects: de(s, "affects") },
+        restrictions: de(v, "restrictions"),
+        displacement_blocks: de(v, "displacement_blocks"),
+        except_card_colors: de(v, "except_card_colors"),
+        except_attackers: v["except_attacker_ids"].as_array().unwrap().iter().map(entity).collect(),
+        basic_attacks_only: de(v, "basic_attacks_only"),
+        non_basic_attacks_only: de(v, "non_basic_attacks_only"),
+        stat_type: de(v, "stat_type"),
+        stat_value: de(v, "stat_value"),
+        apply_stat_value_only_if_result_at_least: de(v, "apply_stat_value_only_if_result_at_least"),
+        max_value: de(v, "max_value"),
+        limit_actions_only: de(v, "limit_actions_only"),
+        duration: de(v, "duration"),
+        created_at_turn: de(v, "created_at_turn"),
+        created_at_round: de(v, "created_at_round"),
+        is_active: de(v, "is_active"),
+        blocks_enemy_actors: de(v, "blocks_enemy_actors"),
+        blocks_friendly_actors: de(v, "blocks_friendly_actors"),
+        blocks_self: de(v, "blocks_self"),
+        origin_action_type: de(v, "origin_action_type"),
+        origin_attack_is_basic: de(v, "origin_attack_is_basic"),
+        allowed_discard_colors: de(v, "allowed_discard_colors"),
+        protected_minion_types: v["protected_minion_types"].as_array().unwrap().iter().map(minion_type).collect(),
+    }
 }
