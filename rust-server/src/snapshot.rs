@@ -358,10 +358,11 @@ fn load_tokens(
         };
     };
     for (id, v) in tokens {
-        if v[2].as_bool().unwrap() || v[3].as_bool().unwrap() {
+        let e = entity(&Value::String(id.clone())) as usize;
+        if st.pos[e].is_some() && (v[2].as_bool().unwrap() || v[3].as_bool().unwrap()) {
             return Err(format!("ficha {id} virada ou atravessável"));
         }
-        let e = &mut st.entities[entity(&Value::String(id.clone())) as usize];
+        let e = &mut st.entities[e];
         e.owner = v[0].as_str().map(|_| hero(&v[0]));
         e.immune = v[1].as_bool().unwrap();
     }
