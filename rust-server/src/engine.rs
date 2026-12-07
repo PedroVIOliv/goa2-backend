@@ -11,8 +11,10 @@ use crate::error::InputError;
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::Step;
 
-/// Trecho da referência que o Rust ainda não tem. A conferência para aqui, com o nome,
-/// em vez de seguir com um palpite.
+/// Trecho da referência que o Rust ainda não tem: um marcador de desenvolvimento, como o
+/// `todo!()`. A conferência para aqui, com o nome, em vez de seguir com um palpite. Um herói só
+/// é oferecido para jogar com a conferência completa (`effects::hero_is_ready`), então nenhum
+/// caminho de herói disponível chega aqui (`docs/construcao.md`).
 #[macro_export]
 macro_rules! not_ported {
     ($($arg:tt)*) => { panic!("não portado: {}", format!($($arg)*)) };
