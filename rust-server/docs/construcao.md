@@ -21,13 +21,37 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 | Tabuleiro: casas numeradas, vizinhas, zonas, nascimentos, faixas | `src/board.rs` | os 6 mapas, casa a casa |
 | Ordem de `set` do CPython e `random.Random` (moeda, minas) | `src/py.rs` | valores do CPython 3.14 |
 | Dados dos heróis | `src/data.rs` | lidos do JSON exportado |
+| O que cada efeito implementa (ganchos, passivas, auras) | `src/effects.rs`, `data/effects.json` | exportado do Python |
 | Estado e criação da partida | `src/state.rs` | 23 criações: 1v1 a 5v5, 5 mapas, 2 faixas |
+| Pilha de passos, contexto, pedidos, aborto | `src/engine.rs` | partidas gravadas |
+| Planejamento, revelação, iniciativa, desempate, fim do turno | `src/phases.rs`, `src/steps.rs` | partidas gravadas |
+| Menu de ação (`ResolveCardStep`) com o ensaio | `src/steps.rs`, `src/probe.rs` | partidas gravadas |
+| Movimento e viagem rápida: casas alcançáveis, filtros de casa, seleção de casa | `src/rules.rs`, `src/filters.rs`, `src/steps.rs` | partidas gravadas |
+
+Escrito e compilando, mas a conferência ainda não chega lá:
+- combate (`src/combat.rs`): sequência de ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo;
+- seleção de unidade com os filtros de time, tipo, identidade e imunidade.
+
+**Até onde a conferência chega (07/12):** 1, 4 e 1 decisão nas 3 partidas Arien × Brogan. Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade.
+
+## Como o código segue o Python
+
+- Cada passo é uma variante de `steps::Step` com o nome da classe do Python sem o `Step`. O comentário aponta o arquivo da referência.
+- Os campos de `GameStep` ficam em `engine::Base`: `pending` (`pending_input`), `optional` (`not is_mandatory`), `active_if` e `skip_if`.
+- Cada filtro é uma variante de `filters::Filter`. `bind` prepara uma vez por seleção, `Bound::check` responde por candidato.
+- O contexto é `engine::Ctx`, com chaves `&'static str` iguais às do Python e valores `engine::Val`. `Val::None` é a chave presente com `None`.
+- O ensaio roda numa cópia do estado com `probe_depth + 1` (no Python a profundidade fica fora do estado).
+- Evento público vira `StepResult::event = true`: o ensaio para no primeiro, então todo passo que emite `GameEvent` no Python tem de marcar.
+- Todo trecho que percorre `active_effects` para com "não portado" enquanto o modelo de efeito ativo não existir.
 
 ## Armadilhas já encontradas
 
 - **Números dos lacaios:** o Python os cria percorrendo o conjunto `Zone.hexes`, e a ordem de um `set` vem do hash e da tabela interna do CPython. `py::set_order` imita essa ordem exatamente.
 - **Números das fichas:** as 35 fichas ganham número antes dos lacaios, na ordem do `TokenType`. As 4 minas recebem números juntas, com os tipos embaralhados por `random.Random("goa2:mine-supply:<semente>")`.
 - **Nascimento por casa:** `Board.get_spawn_point` devolve o **primeiro** nascimento da lista naquela casa, e a casa guarda o **último**.
+- **Quem age** (`current_actor_id`) pode ser um lacaio: a defesa põe o defensor como ator (`SetActorStep`).
+- **Desempate de iniciativa:** a moeda só vira **depois** do turno do vencedor de um empate entre times. A ordem de `unresolved_hero_ids` é a ordem dos compromissos no planejamento, e a ordenação por iniciativa é estável.
+- **`ConfirmResolutionStep`** pede um `CHOOSE_ACTION` com a opção única `CONFIRM` ao fim de cada turno. É mais da metade das decisões gravadas.
 
 ## Régua de velocidade
 
@@ -39,15 +63,11 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 ## Próximo
 
-1. Fluxo do turno: planejamento, revelação, resolução, escolha da ação (`CHOOSE_ACTION`), fim do turno e da rodada. A conferência passa a andar decisão a decisão nas partidas Arien × Brogan e diz até onde o Rust concorda; o que ainda não foi portado para com "não portado: X", nunca com um palpite.
-   - **O primeiro `CHOOSE_ACTION` já puxa um núcleo inteiro** (`ResolveCardStep`, `steps/cards.py:725`):
-     - `validator.can_perform_action`;
-     - viagem rápida com zona segura;
-     - valores calculados (`stats.py:get_computed_stat`: itens, `AREA_STAT_MODIFIER`, `BASIC_ACTION_STAT_BONUS`, auras das cartas, marcadores);
-     - o ensaio (`probe.choice_does_something`) das opções de ataque e habilidade, que roda os efeitos das cartas numa cópia.
-     
-     Ou seja: efeitos ativos, a API de efeito de carta, filtros e o passo `Select` entram juntos.
-   - **Desempate de iniciativa** (`ResolveTieBreakerStep`, `steps/selection.py`): a moeda só vira **depois** do turno do vencedor de um empate entre times. A ordem de `unresolved_hero_ids` é a ordem dos compromissos no planejamento, e a ordenação por iniciativa é estável.
-2. Pilha de passos e os passos da ação básica: mover, atacar, defender, segurar, viagem rápida, limpar.
-3. Os 34 efeitos de Arien e Brogan.
-4. Régua de velocidade: partidas aleatórias por segundo contra o Python, no mesmo núcleo.
+1. **Efeitos ativos** (`domain/models/effect.py`, `engine/effect_manager.py`, `_is_effect_active` e escopo em `stats.py`, ajudantes do `validation*.py`), com `CreateEffectStep`. Os efeitos iniciais de Brogan já criam efeitos (`shield`: `MINION_PROTECTION`; `bulwark`: `PLACEMENT_PREVENTION`). Com o modelo pronto, os "não portado" de efeito ativo viram código.
+2. **Efeitos das mãos iniciais**, na ordem em que a conferência os pede:
+   - Brogan: `onslaught`, `shield`, `bulwark`, `brutal_jab`, `mad_dash`;
+   - Arien: `noble_blade`, `spell_break`, `dangerous_current`, `liquid_leap`, `aspiring_duelist`.
+   
+   Eles puxam passos novos: `RecordHexStep`, `PushUnitStep`, `RetrieveCardStep`, seleção de carta e de número (o número com rótulo também ensaia). E filtros novos: `OrFilter`, `InStraightLineFilter`, `StraightLinePathFilter`, `charge_anchor_filter` (diferença de regra da versão 12).
+3. Os outros 24 efeitos de Arien e Brogan; fim da rodada (`EndPhaseStep`: batalha de lacaios, empurrão de onda, subir de nível, upgrades); renascimento.
+4. Régua de velocidade do Rust contra o Python, no mesmo núcleo.
