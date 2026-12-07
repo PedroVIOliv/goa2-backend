@@ -74,11 +74,9 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
                 count[game.heroes[h as usize].team.index()] += 1;
             }
         }
-        if active::has_type(st, EffectType::MinionBattleExclusion) {
-            not_ported!(
-                "MinionBattleStep: exclusão da batalha por efeito ativo (MINION_BATTLE_EXCLUSION)"
-            );
-        }
+        let excluded = battle_exclusion_reductions(game, st, zone);
+        count[0] -= excluded[0];
+        count[1] -= excluded[1];
         let diff = (count[0] - count[1]).unsigned_abs();
         if diff == 0 {
             continue;
@@ -98,6 +96,51 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
         );
     }
     StepResult::then(steps)
+}
+
+/// `_battle_exclusion_reductions`: quantos lacaios de cada time não contam na batalha, por
+/// MINION_BATTLE_EXCLUSION (Claim e Assert Dominance do Wuk). Por herói de origem: até a soma
+/// dos tetos dos efeitos dele, entre os lacaios inimigos ao lado dele dentro da zona (imunes
+/// também); o mesmo lacaio não sai duas vezes.
+fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2] {
+    let mut reductions = [0; 2];
+    // Os tetos somados por origem, na ordem em que os efeitos aparecem.
+    let mut caps: Vec<(EntityId, i32)> = Vec::new();
+    for e in &st.active_effects {
+        if e.effect_type != EffectType::MinionBattleExclusion || !e.is_active {
+            continue;
+        }
+        let cap = e.max_value.unwrap_or(0);
+        match caps.iter_mut().find(|c| c.0 == e.source) {
+            Some(c) => c.1 += cap,
+            None => caps.push((e.source, cap)),
+        }
+    }
+    if caps.is_empty() {
+        return reductions;
+    }
+    if active::topology_active(st) {
+        not_ported!("MINION_BATTLE_EXCLUSION com topologia");
+    }
+    let mut excluded: Vec<EntityId> = Vec::new();
+    for (origin, cap) in caps {
+        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.pos[origin as usize]) else {
+            continue;
+        };
+        let enemy = team.other();
+        let adjacent: Vec<EntityId> = game.board.neighbors[loc as usize]
+            .iter()
+            .flatten()
+            .filter(|n| game.board.tile(**n).zone == Some(zone))
+            .filter_map(|n| st.occupant[*n as usize])
+            .filter(|o| is_minion(st, *o).is_some_and(|(t, _)| t == enemy))
+            .filter(|o| !excluded.contains(o))
+            .collect();
+        let take = (cap.max(0) as usize).min(adjacent.len());
+        excluded.extend(&adjacent[..take]);
+        reductions[enemy.index()] += take as i32;
+    }
+    reductions
 }
 
 /// `ChooseMinionRemovalStep`: o time perdedor escolhe que lacaio sai; pesado só quando não

@@ -85,7 +85,7 @@ fn only_checked_heroes_are_ready() {
     assert_eq!(
         ready,
         [
-            "Arien", "Brogan", "Brynn", "Misa", "Rowenna", "Sabina", "Wasp"
+            "Arien", "Brogan", "Brynn", "Misa", "Rowenna", "Sabina", "Wasp", "Wuk"
         ]
     );
 }
