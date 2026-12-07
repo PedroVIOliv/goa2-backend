@@ -95,10 +95,18 @@ pub enum Filter {
     HasEmptyNeighbor,
     /// `CanBeMovedByActorFilter` (`filters_units.py`).
     CanBeMovedByActor,
-    /// `SpawnPointFilter` (`filters_hex.py`), sem `minion_only`.
-    SpawnPoint { has_spawn_point: bool },
-    /// `AdjacentSpawnPointFilter` (`filters_hex.py`), sem `battle_zone_only` e `minion_only`.
-    AdjacentSpawnPoint { is_empty: bool, must_not_have: bool },
+    /// `SpawnPointFilter` (`filters_hex.py`).
+    SpawnPoint {
+        has_spawn_point: bool,
+        minion_only: bool,
+    },
+    /// `AdjacentSpawnPointFilter` (`filters_hex.py`).
+    AdjacentSpawnPoint {
+        is_empty: bool,
+        must_not_have: bool,
+        battle_zone_only: bool,
+        minion_only: bool,
+    },
     /// `AndFilter` (`filters_composite.py`).
     And(Vec<Filter>),
     /// `CountMatchFilter` (`filters_composite.py`): quantas unidades passam nos `sub_filters`
@@ -663,20 +671,35 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 rules::can_be_displaced(game, st, e, a, crate::active::DisplacementType::Move)
             })
         }
-        Filter::SpawnPoint { has_spawn_point } => match c {
-            Cand::Tile(t) => game.board.tile(t).spawn.is_some() == *has_spawn_point,
+        Filter::SpawnPoint {
+            has_spawn_point,
+            minion_only,
+        } => match c {
+            Cand::Tile(t) => spawn_counts(game, t, *minion_only) == *has_spawn_point,
             _ => false,
         },
         Filter::AdjacentSpawnPoint {
             is_empty,
             must_not_have,
+            battle_zone_only,
+            minion_only,
         } => {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
             topology_guard(st, "AdjacentSpawnPointFilter");
             let has_adj = game.board.neighbors[t as usize].iter().flatten().any(|n| {
-                game.board.tile(*n).spawn.is_some()
+                // "a Zona de Batalha" vale como "uma" em mapa de várias faixas.
+                let in_battle = || {
+                    actor_has_tide_of_darkness(game, st)
+                        || game
+                            .board
+                            .tile(*n)
+                            .zone
+                            .is_some_and(|z| st.battle_zones.contains(&z))
+                };
+                spawn_counts(game, *n, *minion_only)
+                    && (!*battle_zone_only || in_battle())
                     && (!*is_empty || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
             });
             if *must_not_have { !has_adj } else { has_adj }
@@ -920,6 +943,17 @@ pub fn has_tide_of_darkness(game: &Game, st: &State, hero: u8) -> bool {
         && game.heroes[hero as usize]
             .ultimate
             .is_some_and(|u| game.cards[u as usize].effect_id == "tide_of_darkness")
+}
+
+/// A casa tem ponto de nascimento (só de lacaio, com `minion_only`).
+fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
+    game.board.tile(t).spawn.is_some_and(|i| {
+        !minion_only
+            || matches!(
+                game.board.spawn_points[i as usize].kind,
+                crate::board::SpawnKind::Minion(_)
+            )
+    })
 }
 
 /// `_actor_has_tide_of_darkness`: a forma dos filtros, sobre quem age.
