@@ -35,8 +35,8 @@ pub(crate) mod prelude {
     pub(crate) use crate::combat::{AttackSequence, Relation};
     pub(crate) use crate::context::{Key, Val};
     pub(crate) use crate::data::{Action, Color, Trigger};
-    pub(crate) use crate::engine::{Frame, UnitRef};
-    pub(crate) use crate::filters::{Filter, UnitKind};
+    pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
+    pub(crate) use crate::filters::{Filter, RangeFilter, UnitKind};
     pub(crate) use crate::state::EntityId;
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
 }

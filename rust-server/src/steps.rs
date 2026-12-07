@@ -5,7 +5,9 @@ use crate::card_steps::MoveUnit;
 use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::effects;
-use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{
+    Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -45,10 +47,10 @@ pub struct SelectStep {
     /// ensaio de cada número).
     pub number_labels: bool,
     pub card_container: CardContainer,
-    pub context_hero: Option<u8>,
-    pub context_hero_key: Option<Key>,
-    pub override_player: Option<u8>,
-    pub override_player_key: Option<Key>,
+    /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
+    pub context_hero: Option<HeroRef>,
+    /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
+    pub override_player: Option<HeroRef>,
 }
 
 impl SelectStep {
@@ -64,9 +66,7 @@ impl SelectStep {
             number_labels: false,
             card_container: CardContainer::Hand,
             context_hero: None,
-            context_hero_key: None,
             override_player: None,
-            override_player_key: None,
         }
     }
 
@@ -125,12 +125,11 @@ impl SelectStep {
 
     fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
         // Quem responde: quem age, ou o `override_player_id(_key)`.
-        let mut actor_e = st.current_actor;
-        if let Some(h) = self.override_player {
-            actor_e = Some(st.hero_entity(h));
-        } else if let Some(e) = self.override_player_key.and_then(|k| st.ctx.entity(k)) {
-            actor_e = Some(e);
-        }
+        let actor_e = match self.override_player {
+            Some(HeroRef::Id(h)) => Some(st.hero_entity(h)),
+            Some(HeroRef::Key(k)) => st.ctx.entity(k).or(st.current_actor),
+            None => st.current_actor,
+        };
         let Some(actor) = actor_e.and_then(|e| st.hero_of(e)) else {
             not_ported!("SelectStep sem herói agindo")
         };
@@ -152,11 +151,7 @@ impl SelectStep {
             TargetType::Card => {
                 let hero = self
                     .context_hero
-                    .or_else(|| {
-                        self.context_hero_key
-                            .and_then(|k| st.ctx.entity(k))
-                            .and_then(|e| st.hero_of(e))
-                    })
+                    .and_then(|h| h.resolve(st))
                     .unwrap_or(actor);
                 let h = &st.heroes[hero as usize];
                 let list = match self.card_container {
@@ -411,13 +406,13 @@ pub enum Step {
         hero: u8,
     },
     ResolvePreActionDiscard {
-        hero: Option<u8>,
-        hero_key: Option<Key>,
+        hero: HeroRef,
         abort_on_defeat: bool,
     },
+    /// `DiscardCardStep`: a carta e o herói fixos ou vindos do contexto.
     DiscardCard {
-        card: CardId,
-        hero: u8,
+        card: CardRef,
+        hero: HeroRef,
     },
     // steps/reactions.py
     ConfirmResolution {
@@ -467,8 +462,7 @@ pub enum Step {
         value: Val,
     },
     SetActor {
-        actor_key: Option<Key>,
-        actor: Option<EntityId>,
+        actor: UnitRef,
         save_key: Key,
     },
     // steps/effects.py
@@ -484,8 +478,7 @@ pub enum Step {
     Select(Box<SelectStep>),
     // steps/movement.py
     ResolvePreActionMovement {
-        hero: Option<u8>,
-        hero_key: Option<Key>,
+        hero: HeroRef,
     },
     /// `range_stat`: soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
     MoveSequence {
@@ -539,12 +532,6 @@ pub enum Step {
         unit_b_key: Key,
     },
     // steps/cards.py
-    /// `DiscardCardStep` com `card_key` (e `hero_id` ou `hero_key`).
-    DiscardCardKey {
-        card_key: Key,
-        hero: Option<u8>,
-        hero_key: Option<Key>,
-    },
     ForceDiscard {
         victim_key: Key,
     },
@@ -661,14 +648,9 @@ impl Step {
             Step::ResolveCardText { card, hero } => resolve_card_text(*card, *hero, game, st),
             Step::ResolvePreActionDiscard {
                 hero,
-                hero_key,
                 abort_on_defeat,
             } => {
-                let Some(h) = hero.or_else(|| {
-                    hero_key
-                        .and_then(|k| st.ctx.entity(k))
-                        .and_then(|e| st.hero_of(e))
-                }) else {
+                let Some(h) = hero.resolve(st) else {
                     return StepResult::done();
                 };
                 if !st.has_board_presence(h) {
@@ -679,7 +661,10 @@ impl Step {
                 }
                 StepResult::done()
             }
-            Step::DiscardCard { card, hero } => crate::combat::discard_card(*card, *hero, st),
+            Step::DiscardCard { card, hero } => match (card.resolve(st), hero.resolve(st)) {
+                (Some(c), Some(h)) => crate::combat::discard_card(c, h, st),
+                _ => StepResult::done(),
+            },
             Step::AttackSequence(a) => a.resolve(base, game, st),
             Step::ResolveCombat { damage, target_key } => {
                 crate::combat::resolve_combat(*damage, *target_key, game, st)
@@ -709,11 +694,7 @@ impl Step {
                 }
                 StepResult::done()
             }
-            Step::SetActor {
-                actor_key,
-                actor,
-                save_key,
-            } => crate::combat::set_actor(*actor_key, *actor, *save_key, st),
+            Step::SetActor { actor, save_key } => crate::combat::set_actor(*actor, *save_key, st),
             Step::ConfirmResolution { hero } => {
                 if st.ctx.get(Key::RollbackFrozen).is_some_and(Val::truthy)
                     || st
@@ -881,11 +862,6 @@ impl Step {
             Step::SwapUnits { unit_a, unit_b_key } => {
                 crate::card_steps::swap_units(*unit_a, *unit_b_key, base.optional, game, st)
             }
-            Step::DiscardCardKey {
-                card_key,
-                hero,
-                hero_key,
-            } => crate::card_steps::discard_card_key(*card_key, *hero, *hero_key, st),
             Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(*victim_key, st),
             Step::ForceDiscardOrDefeat { victim_key } => {
                 crate::card_steps::force_discard_or_defeat(*victim_key, st)
@@ -1214,15 +1190,13 @@ pub fn card_action_lifecycle(
     if action.is_primary {
         steps.push(
             Step::ResolvePreActionMovement {
-                hero: Some(hero),
-                hero_key: None,
+                hero: HeroRef::Id(hero),
             }
             .into(),
         );
         steps.push(
             Step::ResolvePreActionDiscard {
-                hero: Some(hero),
-                hero_key: None,
+                hero: HeroRef::Id(hero),
                 abort_on_defeat: true,
             }
             .into(),

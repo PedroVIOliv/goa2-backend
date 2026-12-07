@@ -200,16 +200,11 @@ impl HeroEffects for Arien {
                     SelectStep::hex(
                         Key::NudgeDest,
                         vec![
-                            Filter::Range {
+                            Filter::Range(RangeFilter {
                                 max: Some(1),
-                                min: None,
-                                origin: None,
-                                origin_key: Some(Key::NudgeUnitId),
-                                origin_hex_key: None,
-                                max_key: None,
-                                min_key: None,
-                                geometric: false,
-                            },
+                                origin: UnitRef::Key(Key::NudgeUnitId),
+                                ..Default::default()
+                            }),
                             Filter::empty(),
                         ],
                     ),

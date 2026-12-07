@@ -169,6 +169,43 @@ impl UnitRef {
     }
 }
 
+/// De que herói um passo fala: o par `hero_id`/`hero_key` do Python.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HeroRef {
+    /// `hero_id`: o índice em `Game::heroes`.
+    Id(u8),
+    /// `hero_key`: o herói guardado no contexto (nada, se a unidade não for herói).
+    Key(Key),
+}
+
+impl HeroRef {
+    pub fn resolve(self, st: &State) -> Option<u8> {
+        match self {
+            HeroRef::Id(h) => Some(h),
+            HeroRef::Key(k) => st.ctx.entity(k).and_then(|e| st.hero_of(e)),
+        }
+    }
+}
+
+/// De que carta um passo fala: o par `card_id`/`card_key` do Python.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardRef {
+    Id(CardId),
+    Key(Key),
+}
+
+impl CardRef {
+    pub fn resolve(self, st: &State) -> Option<CardId> {
+        match self {
+            CardRef::Id(c) => Some(c),
+            CardRef::Key(k) => match st.ctx.some(k) {
+                Some(Val::Card(c)) => Some(*c),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// Os campos de `GameStep` que todo passo tem.
 #[derive(Clone, Debug, Default)]
 pub struct Base {
