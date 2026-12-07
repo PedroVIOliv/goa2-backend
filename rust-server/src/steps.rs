@@ -56,6 +56,10 @@ pub enum Step {
         hero: u8,
     },
     FindNextActor,
+    /// `AdvanceTurnStep`: o fim do turno adiado pelos passos de encerramento.
+    AdvanceTurn {
+        expire: Vec<u16>,
+    },
     // steps/combat.py
     RespawnHero {
         hero: u8,
@@ -97,7 +101,15 @@ pub enum Step {
     ResolveOnBlockEffect,
     // steps/phases.py (2)
     RestoreActionType,
+    // steps/effects.py
+    /// `FinishedExpiringEffectStep`: marca o fim dos passos de encerramento de um efeito.
+    FinishedExpiringEffect,
     // steps/utility.py
+    CountAdjacentEnemies {
+        output_key: Key,
+        multiplier: i32,
+        subtract: i32,
+    },
     FlipTieBreakerCoin,
     LogMessage,
     SetContextFlag {
@@ -371,7 +383,9 @@ impl Step {
     pub fn is_abort_boundary(&self) -> bool {
         matches!(
             self,
-            Step::ConfirmResolution { .. } | Step::FinalizeHeroTurn { .. }
+            Step::ConfirmResolution { .. }
+                | Step::FinalizeHeroTurn { .. }
+                | Step::FinishedExpiringEffect
         )
     }
 
@@ -474,6 +488,11 @@ impl Step {
                 ))
             }
             Step::FinalizeHeroTurn { hero } => finalize_hero_turn(*hero, game, st),
+            Step::AdvanceTurn { expire } => {
+                crate::phases::advance_turn(game, st, expire);
+                StepResult::done()
+            }
+            Step::FinishedExpiringEffect => StepResult::done(),
             Step::FindNextActor => {
                 crate::phases::resolve_next_action(game, st);
                 StepResult::done()
@@ -613,6 +632,11 @@ impl Step {
             }
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
             Step::Count(c) => c.count(game, st),
+            Step::CountAdjacentEnemies {
+                output_key,
+                multiplier,
+                subtract,
+            } => utility::count_adjacent_enemies(*output_key, *multiplier, *subtract, game, st),
             Step::CollectUnits(c) => c.collect_units(game, st),
             Step::ForEach(f) => f.resolve(st),
             Step::CheckUnitType {

@@ -22,13 +22,13 @@ use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
-    // Nenhum efeito portado tem passos de encerramento (`finishing_steps`).
-    active::expire_effects(st, DurationType::ThisRound);
-    StepResult::then(vec![
+    let mut steps = active::finishing_frames(active::expire_effects(st, DurationType::ThisRound));
+    steps.extend([
         Step::MinionBattle.into(),
         Step::CheckLanePush.into(),
         Step::EndPhaseCleanup.into(),
-    ])
+    ]);
+    StepResult::then(steps)
 }
 
 fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
@@ -692,6 +692,7 @@ fn retrieve_cards(st: &mut State, h: u8) {
 /// `EndPhaseCleanupStep`: cartas voltam, fichas saem, sobe de nível; com upgrades a fazer,
 /// abre a fase de upgrade, senão começa a rodada seguinte.
 pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
+    // O que nasceu na batalha acaba sem os passos de encerramento (como no Python).
     active::expire_effects(st, DurationType::ThisRound);
     // Marcadores: nenhum herói portado coloca marcador ainda.
     active::cleanup_stale_effects(st);
