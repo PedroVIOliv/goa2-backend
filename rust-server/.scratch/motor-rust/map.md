@@ -4,7 +4,7 @@ Label: wayfinder:map
 
 ## Destination
 
-Uma **especificação fechada** do motor Rust (motor de regras mais a parte quente do bot) capaz de **substituir o motor de referência em todos os usos**: jogo ao vivo, bots e geração de partidas. Ele precisa ter todas as funções do motor de referência, exceto as que o Rust tornar desnecessárias, cada exceção justificada. A especificação vem com a decisão **vai/não vai**, tomada pelo ganho medido numa prova de conceito. Ao fim do mapa, escrever o motor é execução pura.
+O **motor Rust** (motor de regras mais a parte quente do bot) **substituindo o motor de referência em todos os usos**: jogo ao vivo, bots e geração de partidas. Ele precisa ter todas as funções do motor de referência, exceto as que o Rust tornar desnecessárias, cada exceção justificada. O vai foi decidido em 07/12 sem prova de conceito; o mapa leva a construção junto com as decisões.
 
 ## Notes
 
@@ -20,6 +20,7 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 - **Máquinas:**
   - No PC de trabalho, a geração do bot ocupa as cpus 0-3,8-11. Builds e benchmarks do Rust rodam nas cpus 4-7,12-15, com `taskset -c 4-7,12-15 nice -n 19`.
   - O Mac (M3 Pro, ARM) pode ser usado à vontade, mas hoje está gerando partidas.
+- **Execução dentro do mapa (07/12):** o motor é construído em etapas, começando pelo esqueleto (tabuleiro, estado, pilha de passos, fluxo do turno) com 2 heróis. Cada etapa é conferida contra o Python e medida pela régua de velocidade (ver o critério do vai/não vai). Os tickets de decisão são resolvidos quando a construção chega neles.
 - **Método:** medir sempre antes e depois. Número estranho = olhar lance por lance antes de seguir.
 - **Skills:**
   - `/grilling` e `/domain-modeling`, com o glossário em `CONTEXT.md`;
@@ -36,10 +37,11 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 - [Diferenças de regra entre o Python original e a referência](issues/02-diferencas-de-regra.md): 3 de regra (empate, investidas na versão 12, risada do NebKher), 7 de menu (o ensaio corta opções que não fariam nada) e 2 de formato; documentadas em `docs/diferencas-de-regra.md`
 - [Inventário das funções do motor de referência](issues/01-inventario-do-motor-de-referencia.md): o motor é um interpretador de pilha de passos (137 tipos, cerca de 100 usados pelos efeitos); 580 efeitos, 82% receita fixa; sorteio só na criação da partida; o ensaio e os eventos fazem parte da regra; o bot usa o interior do motor e o servidor, uma API estreita; detalhes em `docs/pesquisa/inventario-do-motor.md`
 - [Bibliotecas Rust para as peças do motor e do bot](issues/03-bibliotecas-rust.md): `ort` ou `tract` para a rede (a prova de conceito decide), bits à mão em `[u64; 4]`, `tinyvec`, threads da biblioteca padrão, `rand_pcg`, `criterion`, `ndarray-npy`; estado no padrão copiar e jogar; a rede atual não exporta para ONNX sem um ajuste
+- [Critério do vai/não vai](issues/04-criterio-vai-nao-vai.md): vai sem prova de conceito (decisão do Jonathan); fica a régua de velocidade: partidas aleatórias por segundo num núcleo, lances idênticos, contra o Python de hoje no mesmo PC
 
 ## Not yet specified
 
-- Desenho interno definitivo do estado e da pilha de passos: sai da prova de conceito.
+- Desenho interno definitivo do estado e da pilha de passos: sai da construção do esqueleto.
 - Interface entre o motor e o bot: copiar o estado, listar e aplicar lances, sortear as cartas escondidas, threads, lotes para a rede.
 - Como acompanhar as mudanças do motor de referência e do Python original durante o porte (revisão congelada mais lotes de atualização? acompanhamento contínuo?).
 - Ordem de porte dos 38 heróis e 580 efeitos, e o critério de "herói pronto".
@@ -50,7 +52,7 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 
 ## Out of scope
 
+- [Prova de conceito](issues/06-prova-de-conceito.md): fechada sem fazer; o vai foi decidido sem ela e a fatia virou o esqueleto do motor de verdade.
 - Treinar a rede em Rust: o treino fica em PyTorch.
-- Portar as 580 cartas e escrever o motor completo: é execução, fica para o próximo mapa.
 - Trocar o motor do servidor ao vivo: decisão do Pedro.
 - Frontend.
