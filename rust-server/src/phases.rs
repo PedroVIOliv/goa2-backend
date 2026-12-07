@@ -149,7 +149,12 @@ pub fn end_turn(game: &Game, st: &mut State) {
             check_phase_transition(game, st);
         }
     } else {
-        st.phase = Phase::Cleanup;
-        not_ported!("EndPhaseStep (fim da rodada)");
+        start_end_phase(game, st);
     }
+}
+
+/// `start_end_phase`.
+pub fn start_end_phase(_game: &Game, st: &mut State) {
+    st.phase = Phase::Cleanup;
+    not_ported!("EndPhaseStep (fim da rodada)");
 }
