@@ -98,7 +98,10 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 ## Próximo
 
 1. **Passada de padrões Rust** (regra fundamental, `CLAUDE.md`): contexto com chaves tipadas, `cargo fmt` e `cargo clippy` sem avisos em tudo, `Result` na entrada de jogador, dados embutidos no binário, fundir `MoveUnit` e `MoveUnitFull`. A conferência tem de continuar inteira, e a régua mede antes e depois.
-2. **Régua de velocidade do Rust** contra o Python, no mesmo núcleo.
-3. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`, em pesquisa). Rewind liga/desliga por partida.
+2. **O contrato com o frontend dentro do motor** (`docs/pesquisa/contrato-frontend.md`), antes dos heróis novos, para eles já nascerem certos:
+   - os eventos de verdade (`GameEvent`: 38 tipos, 70 pontos de emissão), completos e na ordem, inclusive os de passos que abortaram; hoje o Rust só marca "houve evento";
+   - o texto de cada pedido (o frontend reconhece pedidos pelo texto: "direction", "line of spaces") e o formato `to_dict` de cada tipo de pedido;
+   - conferência de eventos e pedidos nas partidas gravadas.
+3. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida.
 4. **Os outros 33 heróis**, em paralelo, já no formato da passada de padrões. Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`); de fichas, minas e marcadores, o que os heróis novos pedirem.
 5. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
