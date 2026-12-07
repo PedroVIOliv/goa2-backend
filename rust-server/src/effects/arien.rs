@@ -86,6 +86,7 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: usize) -> Ve
                 distance_key: Some(Key::PushDistance),
                 distance: 1,
                 collision_key: None,
+                source_key: None,
             }),
         ),
     ]
@@ -135,13 +136,7 @@ fn movement_zone(play: &Play, shape: Shape, range: i32, stats: CardStats) -> Vec
     };
     vec![
         create_effect_step(play.card, effect),
-        Step::MoveSequence {
-            unit: play.hero,
-            range: stats.primary_value,
-            range_stat: false,
-            destination_key: Key::TargetHex,
-        }
-        .into(),
+        MoveSequence::new(play.hero, stats.primary_value, Key::TargetHex).into(),
     ]
 }
 
@@ -388,12 +383,7 @@ impl HeroEffects for Arien {
             // Living Tsunami: "Uma vez por turno, antes de uma ação de ataque, você pode mover 1 casa."
             "living_tsunami" if trigger != Trigger::BeforeAttack => Vec::new(),
             "living_tsunami" => {
-                vec![optional(Step::MoveSequence {
-                    unit: play.hero,
-                    range: 1,
-                    range_stat: false,
-                    destination_key: Key::TargetHex,
-                })]
+                vec![optional(MoveSequence::new(play.hero, 1, Key::TargetHex))]
             }
             _ => return None,
         };

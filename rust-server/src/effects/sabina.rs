@@ -149,12 +149,7 @@ fn retrieve_then_move(hero: u8, radius: Option<i32>, distance: i32) -> Vec<Frame
         ),
         active_if(
             Key::RetrievedCard,
-            optional(Step::MoveSequence {
-                unit: hero,
-                range: distance,
-                range_stat: false,
-                destination_key: Key::TargetHex,
-            }),
+            optional(MoveSequence::new(hero, distance, Key::TargetHex)),
         ),
     ]
 }
@@ -324,6 +319,7 @@ impl HeroEffects for Sabina {
                         distance_key: None,
                         distance: 1,
                         collision_key: None,
+                        source_key: None,
                     }),
                 ),
             ],

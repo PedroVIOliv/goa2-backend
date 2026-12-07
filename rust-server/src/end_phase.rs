@@ -333,8 +333,12 @@ fn respawn_minions_at_spawn_points(
                     st.place(c, tile);
                 }
             }
+            // Ficha no nascimento sai para o lacaio nascer (sem evento, como no Python).
             Some(o) if matches!(st.entities[o as usize].kind, EntityKind::Token(_)) => {
-                not_ported!("nascimento de lacaio sobre ficha (_remove_token_from_board)");
+                if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
+                    crate::steps::markers::remove_token_from_board(st, o);
+                    st.place(c, tile);
+                }
             }
             Some(_) => blocked.push((sp.team, kind, sp.hex)),
         }
@@ -651,15 +655,7 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     for h in 0..st.heroes.len() as u8 {
         retrieve_cards(st, h);
     }
-    // `_clear_tokens`: só as fichas no tabuleiro mudam algo.
-    if st
-        .entities
-        .iter()
-        .zip(&st.pos)
-        .any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(_)))
-    {
-        not_ported!("EndPhaseCleanupStep: fichas no tabuleiro (_clear_tokens)");
-    }
+    clear_tokens(game, st);
     level_up(game, st);
     if !st.pending_upgrades.is_empty() {
         return StepResult::then(vec![Step::ResolveUpgrades.into()]);
@@ -669,6 +665,28 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     st.last_turn_positions = st.pos.clone();
     st.phase = Phase::Planning;
     StepResult::done()
+}
+
+/// `_clear_tokens`: as fichas que não persistem saem do tabuleiro, na ordem do `token_pool`.
+fn clear_tokens(game: &Game, st: &mut State) {
+    for ti in 0..st.token_pool.len() {
+        if crate::state::TOKEN_SUPPLY[ti].0.persists_end_of_round() {
+            continue;
+        }
+        for i in 0..st.token_pool[ti].len() {
+            let token = st.token_pool[ti][i];
+            let Some((from, removed)) = crate::steps::markers::remove_token_from_board(st, token)
+            else {
+                continue;
+            };
+            st.emit(|| {
+                GameEvent::new(EventType::TokenRemoved)
+                    .target(token)
+                    .from(game.board.tile(from).hex)
+                    .meta("effects_removed", removed)
+            });
+        }
+    }
 }
 
 /// `_level_up`: o ouro compra níveis (obrigatório); quem não sobe ganha 1 moeda.
@@ -930,8 +948,16 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                 return hex_request(st, valid);
             }
             let t = game.board.tile_at(h).unwrap();
-            if token_on(game, st, t).is_some() {
-                not_ported!("renascer sobre ficha (_remove_token_from_board)");
+            if let Some(token) = token_on(game, st, t)
+                && let Some((from, _)) = crate::steps::markers::remove_token_from_board(st, token)
+            {
+                st.emit(|| {
+                    GameEvent::new(EventType::TokenRemoved)
+                        .actor(entity)
+                        .target(token)
+                        .from(game.board.tile(from).hex)
+                        .meta("reason", "respawn")
+                });
             }
             st.place(entity, t);
             StepResult::done()

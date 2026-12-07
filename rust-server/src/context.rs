@@ -272,6 +272,9 @@ keys! {
     ShouldDiscard = "should_discard",
     HvMinion = "hv_minion",
     HvHero = "hv_hero",
+    // Fichas (`steps/markers.py`)
+    OverflowTokenToRemove = "overflow_token_to_remove",
+    TargetId = "target_id",
 }
 
 impl std::fmt::Display for Key {

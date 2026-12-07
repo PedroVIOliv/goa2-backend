@@ -36,13 +36,15 @@ pub(crate) mod prelude {
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
         EffectType, Shape, create_effect_step,
     };
+    pub(crate) use crate::board::MinionType;
     pub(crate) use crate::combat::{AttackSequence, Relation};
     pub(crate) use crate::context::{Key, Val};
     pub(crate) use crate::data::{Action, Color, Trigger};
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
     pub(crate) use crate::filters::{Filter, RangeFilter, Tag, UnitKind};
-    pub(crate) use crate::state::EntityId;
-    pub(crate) use crate::steps::movement::MoveUnit;
+    pub(crate) use crate::state::{EntityId, TokenType};
+    pub(crate) use crate::steps::markers::{MoveToken, PlaceToken};
+    pub(crate) use crate::steps::movement::{MoveSequence, MoveUnit};
     pub(crate) use crate::steps::selection::MultiSelect;
     pub(crate) use crate::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
