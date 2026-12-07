@@ -374,7 +374,7 @@ impl State {
     /// Pede uma decisão (o `requires_input=True, input_request=...` do Python): o pedido fica
     /// em aberto no estado e o passo volta para a pilha. O pedido vai direto para o estado, e
     /// não dentro do `StepResult`, porque todo passo devolve um `StepResult` e quase nenhum pede
-    /// decisão (medido na régua de 07/12: o pedido no resultado custava ~5%).
+    /// decisão: com o pedido dentro, o resultado teria 160 bytes em vez de 32.
     pub fn ask(&mut self, request: Request) -> StepResult {
         self.request = Some(request);
         StepResult {
