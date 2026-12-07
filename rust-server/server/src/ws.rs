@@ -116,7 +116,12 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
                         continue;
                     }
                     Some(Ok(Message::Ping(_))) => continue,
-                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Close(_))) => {
+                        // O tungstenite só manda a resposta ao `Close` do cliente na próxima leitura.
+                        let _ = timeout(CLOSE_WAIT, socket.recv()).await;
+                        break;
+                    }
+                    None => break,
                     Some(Err(e)) => {
                         // Quadro acima do teto (`Capacity`) fecha com 1009; o resto é conexão caída.
                         if e.to_string().contains("too long") || e.to_string().contains("Space limit") {

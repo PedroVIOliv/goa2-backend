@@ -1,0 +1,245 @@
+//! Um comando que entra em pânico não derruba a partida, nem as outras.
+//!
+//! O pânico de teste é real e vem do motor: com o herói em nível 8 e a ultimate do Emmitt (joga
+//! duas cartas, ainda não portada), fechar o planejamento cai num `not_ported!`. O Emmitt não é
+//! herói pronto, então a partida é montada direto com o motor, sem passar pelo `POST /games`.
+
+use goa2::board::Board;
+use goa2::data::heroes;
+use goa2::state::{GameType, create_game};
+use goa2::wire::Events;
+use goa2_server::live::{self, Cmd, Live, Out, Seat};
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+/// Uma partida Emmitt (nível 8) x Brogan, com duas conexões já dentro.
+fn emmitt_game(
+    id: &str,
+    emmitt_level: u8,
+) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
+    let heroes = heroes().expect("dados embutidos");
+    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (game, mut st) =
+        create_game(board, &heroes, &["Emmitt"], &["Brogan"], GameType::Quick, 7).expect("partida");
+    st.events = Events::on();
+    st.heroes[0].level = emmitt_level;
+    let ids = [game.heroes[0].id.clone(), game.heroes[1].id.clone()];
+    let mut live = Live::new(id.into(), game, st, Map::new(), None);
+    let (tx0, rx0) = mpsc::channel(32);
+    let (tx1, rx1) = mpsc::channel(32);
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(0),
+        conn: 1,
+        tx: tx0,
+    });
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(1),
+        conn: 2,
+        tx: tx1,
+    });
+    (live, rx0, rx1, ids)
+}
+
+fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Ok(item) = rx.try_recv() {
+        if let Out::Text(text) = item {
+            out.push(serde_json::from_str(&text).expect("JSON do servidor"));
+        }
+    }
+    out
+}
+
+fn text(value: Value) -> String {
+    serde_json::to_string(&value).unwrap()
+}
+
+/// O id da primeira carta da mão do herói, lido da `STATE_UPDATE` que a conexão recebeu.
+fn first_card(updates: &[Value], hero_id: &str) -> String {
+    let view = &updates[0]["view"];
+    for team in view["teams"].as_object().unwrap().values() {
+        for hero in team["heroes"].as_array().unwrap() {
+            if hero["id"] == hero_id {
+                return hero["hand"][0]["id"].as_str().unwrap().to_string();
+            }
+        }
+    }
+    panic!("herói {hero_id} fora da visão");
+}
+
+fn commit(card: &str) -> String {
+    text(json!({"type": "COMMIT_CARD", "card_id": card, "client_action_id": "c1"}))
+}
+
+#[test]
+fn release_profile_keeps_unwinding() {
+    // `panic = "abort"` no perfil release tornaria o `catch_unwind` inútil.
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
+        .expect("Cargo.toml da raiz");
+    let abort = manifest
+        .lines()
+        .map(str::trim)
+        .any(|l| !l.starts_with('#') && l.replace(' ', "").starts_with("panic=\"abort\""));
+    assert!(!abort, "o perfil release não pode usar panic = \"abort\"");
+}
+
+#[test]
+fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
+    let (mut live, mut rx0, mut rx1, ids) = emmitt_game("a", 8);
+    let first0 = drain(&mut rx0);
+    let first1 = drain(&mut rx1);
+    let card0 = first_card(&first0, &ids[0]);
+    let card1 = first_card(&first1, &ids[1]);
+
+    // O primeiro comando é comum e passa.
+    live.handle(Cmd::Text {
+        conn: 1,
+        text: commit(&card0),
+    });
+    let kinds: Vec<String> = drain(&mut rx0)
+        .iter()
+        .map(|m| m["type"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(kinds, ["ACTION_RESULT", "STATE_UPDATE"]);
+    assert_eq!(
+        drain(&mut rx1).len(),
+        1,
+        "o outro jogador recebe só a STATE_UPDATE"
+    );
+
+    // O segundo fecha o planejamento: pânico dentro do motor.
+    let (phase, pending, hand, current) = (
+        live.st.phase,
+        live.st.pending_inputs.len(),
+        live.st.heroes[1].hand.len(),
+        live.st.heroes[1].current,
+    );
+    live.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&card1),
+    });
+    let author = drain(&mut rx1);
+    assert_eq!(author.len(), 1, "o autor recebe só o ERROR: {author:?}");
+    assert_eq!(author[0]["type"], "ERROR");
+    assert!(
+        author[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Internal error")
+    );
+    assert!(
+        drain(&mut rx0).is_empty(),
+        "o outro jogador não fica sabendo"
+    );
+    assert_eq!(
+        (
+            live.st.phase,
+            live.st.pending_inputs.len(),
+            live.st.heroes[1].hand.len(),
+            live.st.heroes[1].current
+        ),
+        (phase, pending, hand, current),
+        "o estado voltou ao de antes do comando"
+    );
+
+    // A partida segue: o mesmo estado responde e o jogador pode tentar de novo.
+    live.handle(Cmd::Text {
+        conn: 2,
+        text: text(json!({"type": "GET_VIEW"})),
+    });
+    let view = drain(&mut rx1);
+    assert_eq!(view[0]["type"], "STATE_UPDATE");
+    live.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&card1),
+    });
+    assert_eq!(drain(&mut rx1)[0]["type"], "ERROR");
+    assert_eq!(live.connections(), 2);
+}
+
+#[test]
+fn other_games_do_not_notice() {
+    let (mut broken, mut b0, mut b1, bids) = emmitt_game("quebrada", 8);
+    let (mut healthy, mut h0, mut h1, hids) = emmitt_game("sadia", 1);
+    let broken_cards = [
+        first_card(&drain(&mut b0), &bids[0]),
+        first_card(&drain(&mut b1), &bids[1]),
+    ];
+    let healthy_cards = [
+        first_card(&drain(&mut h0), &hids[0]),
+        first_card(&drain(&mut h1), &hids[1]),
+    ];
+
+    // Na partida quebrada o segundo comando fecha o planejamento e entra em pânico.
+    broken.handle(Cmd::Text {
+        conn: 1,
+        text: commit(&broken_cards[0]),
+    });
+    broken.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&broken_cards[1]),
+    });
+    assert_eq!(drain(&mut b1).last().unwrap()["type"], "ERROR");
+
+    // A partida saudável (Emmitt em nível 1) fecha o planejamento sem problema.
+    healthy.handle(Cmd::Text {
+        conn: 1,
+        text: commit(&healthy_cards[0]),
+    });
+    healthy.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&healthy_cards[1]),
+    });
+    let seen = drain(&mut h1);
+    assert!(
+        seen.iter().all(|m| m["type"] != "ERROR"),
+        "a outra partida viu o erro: {seen:?}"
+    );
+    assert!(seen.iter().any(|m| m["type"] == "ACTION_RESULT"));
+}
+
+#[tokio::test]
+async fn game_task_survives_a_panicking_command() {
+    let (live, mut rx0, mut rx1, ids) = emmitt_game("tarefa", 8);
+    let card0 = first_card(&drain(&mut rx0), &ids[0]);
+    let card1 = first_card(&drain(&mut rx1), &ids[1]);
+    let (cmd_tx, cmd_rx) = mpsc::channel(8);
+    let task = tokio::spawn(live::run(live, cmd_rx));
+
+    cmd_tx
+        .send(Cmd::Text {
+            conn: 1,
+            text: commit(&card0),
+        })
+        .await
+        .unwrap();
+    cmd_tx
+        .send(Cmd::Text {
+            conn: 2,
+            text: commit(&card1),
+        })
+        .await
+        .unwrap();
+    // Depois do pânico a tarefa ainda atende.
+    cmd_tx
+        .send(Cmd::Text {
+            conn: 2,
+            text: text(json!({"type": "GET_VIEW"})),
+        })
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        match rx1.recv().await {
+            Some(Out::Text(t)) => got.push(serde_json::from_str::<Value>(&t).unwrap()),
+            other => panic!("fila fechada antes da hora: {other:?}"),
+        }
+    }
+    assert_eq!(got[0]["type"], "STATE_UPDATE");
+    assert_eq!(got[1]["type"], "ERROR");
+    assert_eq!(got[2]["type"], "STATE_UPDATE");
+    assert!(!task.is_finished(), "a tarefa da partida caiu");
+    drop(cmd_tx);
+    task.await
+        .expect("a tarefa termina limpa quando todos saem");
+}

@@ -520,7 +520,7 @@ impl Live {
             Ok(target) => {
                 let msg = json!({
                     "type": "PING",
-                    "ping_id": new_ping_id(),
+                    "ping_id": crate::ids::ping_id(),
                     "hero_id": self.game.heroes[h as usize].id,
                     "target": target,
                 });
@@ -672,10 +672,6 @@ struct Shared {
     request: Option<Value>,
     awaiting: Vec<String>,
     winner: Option<&'static str>,
-}
-
-fn new_ping_id() -> String {
-    crate::ids::hex(crate::ids::uuid4())
 }
 
 /// A tarefa da partida: um comando por vez, até todos os remetentes sumirem.

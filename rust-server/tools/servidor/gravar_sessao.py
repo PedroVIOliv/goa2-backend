@@ -119,7 +119,7 @@ async def main():
     ]:
         status, headers, text = http(method, path, body)
         keep = {k: v for k, v in headers.items() if k.lower() in ("content-type", "allow", "retry-after", "server")}
-        print(method, path, "->", status, keep, text[:300])
+        print(method, path, "->", status, keep, text[:4000])
 
     status, headers, text = http(
         "POST",
@@ -148,8 +148,15 @@ async def main():
     ]:
         print(label, "->", repr(raw_handshake(path)[:200]))
         try:
-            async with connect(WS + path):
-                print("  conectou?!")
+            async with connect(WS + path) as ws:
+                # O Rust aceita o handshake e fecha com 4001, 4003 ou 4004 (decisão 3, 07/12/2026).
+                print("  conectou; esperando o servidor fechar")
+                try:
+                    await asyncio.wait_for(ws.recv(), 2)
+                    print("  recebeu mensagem?!")
+                except ConnectionClosed as e:
+                    close = e.rcvd
+                    print("  fechado com código", close.code if close else None, repr(close.reason) if close else None)
         except InvalidStatus as e:
             print("  cliente websockets: HTTP", e.response.status_code)
         except Exception as e:  # noqa: BLE001
