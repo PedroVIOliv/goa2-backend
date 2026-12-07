@@ -1,6 +1,7 @@
 //! Dados dos heróis, lidos de `data/heroes.json` (exportado do Python por
 //! `tools/conferencia/export_heroes.py`). Nada aqui muda durante a partida.
 
+use crate::error::DataError;
 use serde::Deserialize;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -148,8 +149,20 @@ struct HeroesFile {
     heroes: Vec<HeroDef>,
 }
 
-pub fn load_heroes(path: &std::path::Path) -> Result<Vec<HeroDef>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let f: HeroesFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+/// Os heróis de um arquivo no formato de `data/heroes.json`.
+pub fn load_heroes(path: &std::path::Path) -> Result<Vec<HeroDef>, DataError> {
+    let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    heroes_from_json(&text, &path.display().to_string())
+}
+
+/// `name` diz de onde o texto veio, para a mensagem de erro.
+pub fn heroes_from_json(text: &str, name: &str) -> Result<Vec<HeroDef>, DataError> {
+    let f: HeroesFile = serde_json::from_str(text).map_err(|source| DataError::Json {
+        name: name.to_string(),
+        source,
+    })?;
     Ok(f.heroes)
 }

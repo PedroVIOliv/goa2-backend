@@ -98,25 +98,17 @@ fn advance(game: &Game, st: &mut State) -> Result<(), String> {
     Ok(())
 }
 
-fn apply(game: &Game, st: &mut State, a: &Answer) {
-    match a {
-        Answer::Input(sel) => {
-            submit_input(st, sel.clone());
-            process_stack(game, st);
-        }
-        Answer::Commit(h, c) => {
-            goa2::phases::commit_card(game, st, *h, *c);
-            if st.phase != Phase::Planning {
-                process_stack(game, st);
-            }
-        }
-        Answer::Pass(h) => {
-            goa2::phases::pass_turn(game, st, *h);
-            if st.phase != Phase::Planning {
-                process_stack(game, st);
-            }
-        }
+fn apply(game: &Game, st: &mut State, a: &Answer) -> Result<(), String> {
+    let planning = match a {
+        Answer::Input(sel) => submit_input(st, sel.clone()).map(|()| false),
+        Answer::Commit(h, c) => goa2::phases::commit_card(game, st, *h, *c).map(|()| true),
+        Answer::Pass(h) => goa2::phases::pass_turn(game, st, *h).map(|()| true),
     }
+    .map_err(|e| e.to_string())?;
+    if !planning || st.phase != Phase::Planning {
+        process_stack(game, st);
+    }
+    Ok(())
 }
 
 /// Converte a resposta gravada `d` para o Rust, no ponto de decisão atual, conferindo o tipo do
@@ -214,7 +206,8 @@ fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
 /// com o Python é erro: a régua não mede outra partida.
 fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, String> {
     let seed = field(rec, "seed")?.as_u64().ok_or("semente não é número")?;
-    let board = Board::load(&Path::new("data/maps").join(format!("{}.json", text(rec, "map")?)))?;
+    let board = Board::load(&Path::new("data/maps").join(format!("{}.json", text(rec, "map")?)))
+        .map_err(|e| e.to_string())?;
     let game_type = if text(rec, "game_type")? == "QUICK" {
         GameType::Quick
     } else {
@@ -223,7 +216,8 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
     let (red, blue) = (names(rec, "red")?, names(rec, "blue")?);
     let red: Vec<&str> = red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = blue.iter().map(String::as_str).collect();
-    let (game, start) = create_game(board, heroes, &red, &blue, game_type, seed as u128)?;
+    let (game, start) = create_game(board, heroes, &red, &blue, game_type, seed as u128)
+        .map_err(|e| e.to_string())?;
     let decisions = field(rec, "decisions")?
         .as_array()
         .ok_or("`decisions` não é lista")?;
@@ -238,7 +232,7 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
         let step = catch_unwind(AssertUnwindSafe(|| -> Result<Answer, String> {
             advance(&game, &mut st)?;
             let a = resolve(&game, &st, d)?;
-            apply(&game, &mut st, &a);
+            apply(&game, &mut st, &a)?;
             Ok(a)
         }));
         match step {
@@ -294,7 +288,7 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
 fn run(p: &Prepared, st: &mut State) -> Result<(), String> {
     for a in &p.answers {
         advance(&p.game, st)?;
-        apply(&p.game, st, a);
+        apply(&p.game, st, a)?;
     }
     if p.complete {
         advance(&p.game, st)?;
@@ -439,7 +433,7 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
             // Alocações de uma decisão, numa cópia (contar não entra no tempo de aplicar).
             let mut trial = st.clone();
             let (r, bytes, n) = counted(|| {
-                apply(&p.game, &mut trial, a);
+                apply(&p.game, &mut trial, a)?;
                 advance(&p.game, &mut trial)
             });
             r?;
@@ -463,7 +457,7 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
                 );
             }
             let t0 = Instant::now();
-            apply(&p.game, &mut st, a);
+            apply(&p.game, &mut st, a)?;
             advance(&p.game, &mut st)?;
             apply_t.push(t0.elapsed());
         }
@@ -539,7 +533,7 @@ fn main_inner() -> Result<(), String> {
         }
     }
     quiet_not_ported();
-    let heroes = load_heroes(Path::new("data/heroes.json"))?;
+    let heroes = load_heroes(Path::new("data/heroes.json")).map_err(|e| e.to_string())?;
     let mut games = Vec::new();
     for rec in read_records(Path::new(&file))? {
         games.push(prepare(&heroes, &rec?)?);

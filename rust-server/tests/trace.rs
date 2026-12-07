@@ -172,7 +172,7 @@ fn replay(
                 agreed = true;
                 let before = st.phase;
                 match d["answer"].as_str() {
-                    None => goa2::phases::pass_turn(game, st, h),
+                    None => goa2::phases::pass_turn(game, st, h).map_err(|e| e.to_string())?,
                     Some(cid) => {
                         let c = st.heroes[h as usize]
                             .hand
@@ -180,7 +180,7 @@ fn replay(
                             .copied()
                             .find(|c| game.cards[*c as usize].id == cid)
                             .unwrap();
-                        goa2::phases::commit_card(game, st, h, c);
+                        goa2::phases::commit_card(game, st, h, c).map_err(|e| e.to_string())?;
                     }
                 }
                 if st.phase != before {
@@ -244,7 +244,7 @@ fn replay(
                     .unwrap()
                     .clone();
                 agreed = true;
-                submit_input(st, sel);
+                submit_input(st, sel).map_err(|e| e.to_string())?;
                 process_stack(game, st);
                 return Ok(());
             }
@@ -279,7 +279,7 @@ fn replay(
                 None => return Err(format!("resposta {answer} fora das opções")),
             };
             agreed = true;
-            submit_input(st, sel);
+            submit_input(st, sel).map_err(|e| e.to_string())?;
             process_stack(game, st);
             Ok(())
         }));
