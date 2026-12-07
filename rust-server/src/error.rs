@@ -7,7 +7,6 @@
 use crate::engine::{ReqKind, Sel};
 use crate::state::{CardId, EntityId, Phase};
 use std::fmt;
-use std::path::PathBuf;
 
 /// Entrada de jogador que o motor não consegue interpretar. O estado não muda.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,10 +74,6 @@ impl std::error::Error for InputError {}
 /// Dado de fora (mapa, heróis, tabela de efeitos) que não pôde ser lido.
 #[derive(Debug)]
 pub enum DataError {
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
     /// `name` diz que arquivo ou dado embutido é.
     Json {
         name: String,
@@ -93,7 +88,6 @@ pub enum DataError {
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DataError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             DataError::Json { name, source } => write!(f, "{name}: JSON inválido: {source}"),
             DataError::Map { map, problem } => write!(f, "mapa {map}: {problem}"),
             DataError::UnknownMap(map) => write!(f, "mapa {map}: não existe"),
@@ -104,7 +98,6 @@ impl fmt::Display for DataError {
 impl std::error::Error for DataError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            DataError::Io { source, .. } => Some(source),
             DataError::Json { source, .. } => Some(source),
             _ => None,
         }

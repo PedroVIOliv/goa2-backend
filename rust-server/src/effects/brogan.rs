@@ -1,6 +1,8 @@
 //! Efeitos de Brogan. Referência: `goa2/scripts/brogan_effects.py`.
 
-use super::{CardStats, active_if, attack, move_unit, optional, select, skip_if};
+use super::{
+    CardStats, HeroEffects, Play, active_if, attack, move_unit, optional, select, skip_if,
+};
 use crate::active::{
     ActiveEffect, AffectsFilter, DisplacementType, DurationType, EffectScope, EffectType, Shape,
     create_effect_step,
@@ -11,7 +13,7 @@ use crate::context::Key;
 use crate::data::{Action, Color};
 use crate::engine::Frame;
 use crate::filters::{Filter, UnitKind};
-use crate::state::{CardId, EntityId, Game, State};
+use crate::state::EntityId;
 use crate::steps::{CardContainer, SelectStep, Step, TargetType};
 
 fn enemy() -> Filter {
@@ -29,11 +31,11 @@ fn empty() -> Filter {
 }
 
 /// `ShieldEffect`/`FortifyEffect`: MINION_PROTECTION nesta rodada para os lacaios aliados no raio.
-fn minion_protection(st: &State, hero: u8, card: CardId, range: i32, colors: Vec<Color>) -> Frame {
+fn minion_protection(play: &Play, range: i32, colors: Vec<Color>) -> Frame {
     let scope = EffectScope {
         shape: Shape::Radius,
         range,
-        origin: Some(st.hero_entity(hero)),
+        origin: Some(play.me),
         affects: AffectsFilter::FriendlyUnits,
     };
     let effect = ActiveEffect {
@@ -41,15 +43,15 @@ fn minion_protection(st: &State, hero: u8, card: CardId, range: i32, colors: Vec
         is_active: true,
         ..ActiveEffect::new(EffectType::MinionProtection, scope, DurationType::ThisRound)
     };
-    create_effect_step(card, effect)
+    create_effect_step(play.card, effect)
 }
 
 /// `BulwarkEffect`: PLACEMENT_PREVENTION contra heróis inimigos, com este `affects`.
-fn bulwark_effect(st: &State, hero: u8, card: CardId, range: i32, affects: AffectsFilter) -> Frame {
+fn bulwark_effect(play: &Play, range: i32, affects: AffectsFilter) -> Frame {
     let scope = EffectScope {
         shape: Shape::Radius,
         range,
-        origin: Some(st.hero_entity(hero)),
+        origin: Some(play.me),
         affects,
     };
     let effect = ActiveEffect {
@@ -65,7 +67,7 @@ fn bulwark_effect(st: &State, hero: u8, card: CardId, range: i32, affects: Affec
             DurationType::ThisTurn,
         )
     };
-    create_effect_step(card, effect)
+    create_effect_step(play.card, effect)
 }
 
 /// Brutal Jab, Mighty Punch, Savage Kick: "Move até N. Empurre uma unidade inimiga ou ficha
@@ -216,125 +218,108 @@ fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
     ]
 }
 
-pub fn build_steps(
-    id: &str,
-    _game: &Game,
-    st: &State,
-    hero: u8,
-    card: CardId,
-    stats: CardStats,
-) -> Option<Vec<Frame>> {
-    let me = st.hero_entity(hero);
-    let damage = stats.primary_value;
-    // `stats.radius or N` do Python: zero também cai no padrão.
-    let radius_or = |n: i32| stats.radius.filter(|r| *r != 0).unwrap_or(n);
-    let steps = match id {
-        "brutal_jab" => move_then_push(me, 1, 1),
-        "mighty_punch" => move_then_push(me, 1, 2),
-        "savage_kick" => move_then_push(me, 2, 2),
-        "onslaught" => vec![
-            select(SelectStep::unit(
-                Key::VictimId,
-                vec![Filter::range(None, Some(1)), enemy()],
-            )),
-            Step::RecordHex {
-                unit_key: Key::VictimId,
-                output_key: Key::VictimHex,
-            }
-            .into(),
-            attack(damage, 1, Some(Key::VictimId), false),
-            optional(move_unit(Some(me), None, Key::VictimHex, 1, false)),
-        ],
-        "shield_bash" => vec![
-            attacker_select(Key::BashVictim),
-            Step::ForceDiscard {
-                victim_key: Key::BashVictim,
-            }
-            .into(),
-        ],
-        "counterattack" => vec![
-            attacker_select(Key::CounterVictim),
-            Step::ForceDiscardOrDefeat {
-                victim_key: Key::CounterVictim,
-            }
-            .into(),
-        ],
-        "mad_dash" => charge(me, Key::DashDestination, 2, damage),
-        "bullrush" => charge(me, Key::RushDestination, 3, damage),
-        "furious_charge" => charge(me, Key::ChargeDestination, 4, damage),
-        "throwing_axe" => {
-            let mut steps = throwing_mode(hero, Key::MeeleeVictimId, damage);
-            steps.push(active_if(
-                Key::DiscardForRange,
-                attack(damage, stats.range, None, true),
-            ));
-            steps
-        }
-        "throwing_spear" => {
-            let mut steps = throwing_mode(hero, Key::MeleeVictimId, damage);
-            steps.push(active_if(
-                Key::ChoseRanged,
-                Step::CountCards {
-                    hero,
-                    output_key: Key::DiscardCount,
-                },
-            ));
-            steps.push(condition(
-                Key::DiscardCount,
-                Comparison::Ge,
-                1,
-                Key::HasDiscard,
-            ));
-            steps.push(active_if(
-                Key::HasDiscard,
-                attack(damage, stats.range, None, true),
-            ));
-            steps
-        }
-        // `BolsterEffect` herda de `ShieldEffect`.
-        "shield" | "bolster" => vec![minion_protection(
-            st,
-            hero,
-            card,
-            radius_or(1),
-            vec![Color::Silver],
-        )],
-        "fortify" => vec![minion_protection(
-            st,
-            hero,
-            card,
-            radius_or(2),
-            vec![Color::Gold, Color::Silver],
-        )],
-        "war_drummer" => coins(stats.range, 3, 1),
-        "master_skald" => coins(stats.range, 4, 2),
-        "bulwark" => vec![
-            optional(select(SelectStep::card(
-                Key::RetrievedCard,
-                CardContainer::Discard,
-            ))),
-            active_if(
-                Key::RetrievedCard,
-                Step::RetrieveCard {
-                    card_key: Key::RetrievedCard,
-                },
-            ),
-            bulwark_effect(st, hero, card, radius_or(0), AffectsFilter::FriendlyUnits),
-            bulwark_effect(st, hero, card, radius_or(0), AffectsFilter::SelfOnly),
-        ],
-        // A ultimate age na batalha de lacaios (`_one_man_army_bonus`); não tem passos.
-        "one_man_army" => Vec::new(),
-        _ => return None,
-    };
-    Some(steps)
-}
+/// As cartas de Brogan.
+#[derive(Debug)]
+pub struct Brogan;
 
-pub fn build_defense_steps(
-    _id: &str,
-    _game: &Game,
-    _st: &State,
-    _hero: u8,
-    _card: CardId,
-) -> Option<Vec<Frame>> {
-    None
+impl HeroEffects for Brogan {
+    fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
+        let Play { hero, me, .. } = *play;
+        let damage = stats.primary_value;
+        // `stats.radius or N` do Python: zero também cai no padrão.
+        let radius_or = |n: i32| stats.radius.filter(|r| *r != 0).unwrap_or(n);
+        let steps = match id {
+            "brutal_jab" => move_then_push(me, 1, 1),
+            "mighty_punch" => move_then_push(me, 1, 2),
+            "savage_kick" => move_then_push(me, 2, 2),
+            "onslaught" => vec![
+                select(SelectStep::unit(
+                    Key::VictimId,
+                    vec![Filter::range(None, Some(1)), enemy()],
+                )),
+                Step::RecordHex {
+                    unit_key: Key::VictimId,
+                    output_key: Key::VictimHex,
+                }
+                .into(),
+                attack(damage, 1, Some(Key::VictimId), false),
+                optional(move_unit(Some(me), None, Key::VictimHex, 1, false)),
+            ],
+            "shield_bash" => vec![
+                attacker_select(Key::BashVictim),
+                Step::ForceDiscard {
+                    victim_key: Key::BashVictim,
+                }
+                .into(),
+            ],
+            "counterattack" => vec![
+                attacker_select(Key::CounterVictim),
+                Step::ForceDiscardOrDefeat {
+                    victim_key: Key::CounterVictim,
+                }
+                .into(),
+            ],
+            "mad_dash" => charge(me, Key::DashDestination, 2, damage),
+            "bullrush" => charge(me, Key::RushDestination, 3, damage),
+            "furious_charge" => charge(me, Key::ChargeDestination, 4, damage),
+            "throwing_axe" => {
+                let mut steps = throwing_mode(hero, Key::MeeleeVictimId, damage);
+                steps.push(active_if(
+                    Key::DiscardForRange,
+                    attack(damage, stats.range, None, true),
+                ));
+                steps
+            }
+            "throwing_spear" => {
+                let mut steps = throwing_mode(hero, Key::MeleeVictimId, damage);
+                steps.push(active_if(
+                    Key::ChoseRanged,
+                    Step::CountCards {
+                        hero,
+                        output_key: Key::DiscardCount,
+                    },
+                ));
+                steps.push(condition(
+                    Key::DiscardCount,
+                    Comparison::Ge,
+                    1,
+                    Key::HasDiscard,
+                ));
+                steps.push(active_if(
+                    Key::HasDiscard,
+                    attack(damage, stats.range, None, true),
+                ));
+                steps
+            }
+            // `BolsterEffect` herda de `ShieldEffect`.
+            "shield" | "bolster" => {
+                vec![minion_protection(play, radius_or(1), vec![Color::Silver])]
+            }
+            "fortify" => vec![minion_protection(
+                play,
+                radius_or(2),
+                vec![Color::Gold, Color::Silver],
+            )],
+            "war_drummer" => coins(stats.range, 3, 1),
+            "master_skald" => coins(stats.range, 4, 2),
+            "bulwark" => vec![
+                optional(select(SelectStep::card(
+                    Key::RetrievedCard,
+                    CardContainer::Discard,
+                ))),
+                active_if(
+                    Key::RetrievedCard,
+                    Step::RetrieveCard {
+                        card_key: Key::RetrievedCard,
+                    },
+                ),
+                bulwark_effect(play, radius_or(0), AffectsFilter::FriendlyUnits),
+                bulwark_effect(play, radius_or(0), AffectsFilter::SelfOnly),
+            ],
+            // A ultimate age na batalha de lacaios (`_one_man_army_bonus`); não tem passos.
+            "one_man_army" => Vec::new(),
+            _ => return None,
+        };
+        Some(steps)
+    }
 }

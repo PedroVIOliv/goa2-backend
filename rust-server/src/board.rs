@@ -152,16 +152,16 @@ impl Board {
             .map(|i| i as ZoneId)
     }
 
-    /// Um mapa de um arquivo no formato de `data/maps/` (o nome do arquivo é o `map_id`).
-    pub fn load(path: &std::path::Path) -> Result<Board, DataError> {
-        let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let map_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        Board::from_json(&text, map_id)
+    /// Um dos mapas embutidos no binário (`BUILTIN_MAPS`), pelo nome.
+    pub fn builtin(map_id: &str) -> Result<Board, DataError> {
+        let (_, text) = BUILTIN_MAPS
+            .iter()
+            .find(|(id, _)| *id == map_id)
+            .ok_or_else(|| DataError::UnknownMap(map_id.to_string()))?;
+        Board::from_json(text, map_id)
     }
 
+    /// Um mapa no formato de `data/maps/`.
     pub fn from_json(text: &str, map_id: &str) -> Result<Board, DataError> {
         let file: MapFile = serde_json::from_str(text).map_err(|source| DataError::Json {
             name: format!("mapa {map_id}"),
@@ -173,6 +173,34 @@ impl Board {
         })
     }
 }
+
+/// Os mapas de `data/maps/`, embutidos no binário: (nome, JSON).
+pub const BUILTIN_MAPS: [(&str, &str); 6] = [
+    (
+        "across_the_river",
+        include_str!("../data/maps/across_the_river.json"),
+    ),
+    (
+        "forgotten_island",
+        include_str!("../data/maps/forgotten_island.json"),
+    ),
+    (
+        "magma_and_ice",
+        include_str!("../data/maps/magma_and_ice.json"),
+    ),
+    (
+        "narrow_passages",
+        include_str!("../data/maps/narrow_passages.json"),
+    ),
+    (
+        "vexing_cliffs",
+        include_str!("../data/maps/vexing_cliffs.json"),
+    ),
+    (
+        "vexing_cliffs_v2",
+        include_str!("../data/maps/vexing_cliffs_v2.json"),
+    ),
+];
 
 #[derive(Deserialize)]
 struct MapFile {

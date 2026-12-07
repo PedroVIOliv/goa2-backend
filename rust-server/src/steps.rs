@@ -2,7 +2,7 @@
 //! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
 
 use crate::context::{Key, Val};
-use crate::data::{Action, CardState, Color, Stat};
+use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::effects;
 use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::{Cand, Filter};
@@ -322,9 +322,7 @@ fn move_sequence(
     };
     let range = effective_range(game, st, actor, action_range);
     for c in rules::active_aura_cards(game, st, unit) {
-        if effects::info(&game.cards[c as usize].effect_id)
-            .is_some_and(|e| e.movement_aura.is_some())
-        {
+        if game.effect(c).is_some_and(|e| e.movement_aura) {
             not_ported!("aura de movimento ({})", game.cards[c as usize].effect_id);
         }
     }
@@ -540,7 +538,7 @@ pub enum Step {
     },
     // steps/effects.py
     CheckPassiveAbilities {
-        trigger: &'static str,
+        trigger: Trigger,
         hero: Option<u8>,
     },
     // steps/pieces.py
@@ -640,7 +638,7 @@ pub enum Step {
     /// `hero`: o `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
     OfferPassive {
         card: CardId,
-        trigger: &'static str,
+        trigger: Trigger,
         is_optional: bool,
         hero: Option<u8>,
     },
@@ -811,7 +809,7 @@ impl Step {
                 StepResult::done()
             }
             Step::CheckPassiveAbilities { trigger, hero } => {
-                check_passive_abilities(trigger, *hero, game, st)
+                check_passive_abilities(*trigger, *hero, game, st)
             }
             Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
             Step::ResolvePreActionMovement { .. } => {
@@ -988,7 +986,7 @@ impl Step {
                 hero,
             } => crate::card_steps::offer_passive(
                 *card,
-                trigger,
+                *trigger,
                 *is_optional,
                 *hero,
                 base,
@@ -1322,11 +1320,11 @@ pub fn card_action_lifecycle(
     }
     steps.extend(action_steps);
     steps.extend(action_checks_after(game, st, action));
-    steps.push(passive("after_resolve_card"));
+    steps.push(passive(Trigger::AfterResolveCard));
     steps
 }
 
-fn passive(trigger: &'static str) -> Frame {
+fn passive(trigger: Trigger) -> Frame {
     Step::CheckPassiveAbilities {
         trigger,
         hero: None,
@@ -1340,11 +1338,11 @@ fn flag(key: Key, value: Val) -> Frame {
 
 /// `action_checks_before`.
 pub fn action_checks_before(act: Option<Action>) -> Vec<Frame> {
-    let mut steps = vec![passive("before_action")];
+    let mut steps = vec![passive(Trigger::BeforeAction)];
     match act {
-        Some(Action::Attack) => steps.push(passive("before_attack")),
-        Some(Action::Movement) => steps.push(passive("before_movement")),
-        Some(Action::Skill) => steps.push(passive("before_skill")),
+        Some(Action::Attack) => steps.push(passive(Trigger::BeforeAttack)),
+        Some(Action::Movement) => steps.push(passive(Trigger::BeforeMovement)),
+        Some(Action::Skill) => steps.push(passive(Trigger::BeforeSkill)),
         _ => {}
     }
     steps
@@ -1366,8 +1364,8 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
         steps.push(flag(Key::AttackCardId, Val::Card(card)));
     }
     match act {
-        Action::Attack => steps.push(passive("after_attack")),
-        Action::Movement => steps.push(passive("after_movement")),
+        Action::Attack => steps.push(passive(Trigger::AfterAttack)),
+        Action::Movement => steps.push(passive(Trigger::AfterMovement)),
         _ => {}
     }
     let color = if faceup {
@@ -1376,7 +1374,7 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
         None
     };
     if act == Action::Skill && matches!(color, Some(Color::Gold | Color::Silver)) {
-        steps.push(passive("after_basic_skill"));
+        steps.push(passive(Trigger::AfterBasicSkill));
     }
     if rules::is_basic(game, card)
         && matches!(act, Action::Attack | Action::Movement | Action::Skill)
@@ -1401,10 +1399,10 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
             Key::BasicActionMoveRestrictions,
             Val::List(Vec::new()),
         ));
-        steps.push(passive("after_basic_action"));
+        steps.push(passive(Trigger::AfterBasicAction));
     }
     if is_primary {
-        steps.push(passive("after_primary_action"));
+        steps.push(passive(Trigger::AfterPrimaryAction));
     }
     steps
 }
@@ -1418,11 +1416,13 @@ fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> St
     if st.cards[card as usize].facedown {
         return StepResult::done();
     }
-    let effect_id = &game.cards[card as usize].effect_id;
-    if effects::info(effect_id).is_some() {
+    if game.effect(card).is_some() {
         return StepResult::then(effects::get_steps(game, st, hero, card));
     }
-    not_ported!("ResolveCardTextStep sem efeito registrado ({effect_id})")
+    not_ported!(
+        "ResolveCardTextStep sem efeito registrado ({})",
+        game.cards[card as usize].effect_id
+    )
 }
 
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
@@ -1458,7 +1458,7 @@ fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
 
 /// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
 fn check_passive_abilities(
-    trigger: &'static str,
+    trigger: Trigger,
     hero: Option<u8>,
     game: &Game,
     st: &mut State,
@@ -1484,10 +1484,10 @@ fn check_passive_abilities(
         if st.cards[c as usize].facedown {
             continue;
         }
-        let Some(info) = effects::info(&game.cards[c as usize].effect_id) else {
+        let Some(info) = game.effect(c) else {
             continue;
         };
-        for config in &info.passive_configs {
+        for config in &info.passives {
             if config.trigger != trigger {
                 continue;
             }
@@ -1496,7 +1496,7 @@ fn check_passive_abilities(
             {
                 continue;
             }
-            if info.overrides("should_offer_passive") {
+            if info.should_offer_passive {
                 not_ported!(
                     "should_offer_passive ({})",
                     game.cards[c as usize].effect_id

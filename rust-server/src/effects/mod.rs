@@ -1,15 +1,20 @@
-//! Registro dos efeitos de carta.
+//! Os efeitos de carta.
 //!
 //! Referência: `goa2/engine/effects.py` (`CardEffect`, `CardEffectRegistry`) e
-//! `goa2/scripts/*_effects.py`. O que cada efeito implementa vem de `data/effects.json`
-//! (`tools/conferencia/export_effects.py`): gancho não implementado no Python dá o padrão
-//! no Rust; gancho implementado e ainda não portado para com "não portado".
+//! `goa2/scripts/*_effects.py`. Cada herói tem um arquivo aqui, com os mesmos ids de efeito do
+//! Python, e entra na lista `HEROES`.
+//!
+//! O que cada efeito implementa (ganchos, passivas, auras) vem de `data/effects.json`
+//! (`tools/conferencia/export_effects.py`), embutido no binário: gancho que o Python não
+//! implementa dá o padrão no Rust; gancho implementado e ainda não portado para com "não
+//! portado".
 
 use crate::context::Key;
-use crate::data::{Action, Stat};
+use crate::data::{Action, HeroDef, Stat, Trigger};
 use crate::engine::Frame;
+use crate::error::DataError;
 use crate::not_ported;
-use crate::state::{CardId, Game, State};
+use crate::state::{CardId, EntityId, Game, State};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -17,69 +22,170 @@ use std::sync::OnceLock;
 mod arien;
 mod brogan;
 
+/// Os heróis portados: o módulo do Python (`goa2/scripts/<módulo>.py`), o arquivo Rust que o
+/// traduz e se a conferência dele está completa. Só com a conferência completa o herói pode ser
+/// oferecido para jogar (`hero_is_ready`).
+static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
+    ("arien_effects", &arien::Arien, true),
+    ("brogan_effects", &brogan::Brogan, true),
+];
+
+/// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
+#[derive(Copy, Clone)]
+pub struct Play<'a> {
+    pub game: &'a Game,
+    pub st: &'a State,
+    /// Quem joga a carta: o índice em `Game::heroes` e a entidade no tabuleiro.
+    pub hero: u8,
+    pub me: EntityId,
+    pub card: CardId,
+}
+
+/// As cartas de um herói: os ganchos de `CardEffect` que os efeitos dele sobrescrevem. Cada
+/// função recebe o id do efeito e devolve `None` se o herói não tem (ou ainda não portou) o
+/// efeito.
+pub trait HeroEffects: std::fmt::Debug + Sync {
+    /// `build_steps`: os passos da ação primária.
+    fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>>;
+
+    /// `build_defense_steps`: os passos da carta usada como defesa primária.
+    fn defense_steps(&self, _id: &str, _play: &Play) -> Option<Vec<Frame>> {
+        None
+    }
+
+    /// `get_passive_steps`: os passos da passiva, no gatilho dado.
+    fn passive_steps(&self, _id: &str, _play: &Play, _trigger: Trigger) -> Option<Vec<Frame>> {
+        None
+    }
+}
+
+/// `PassiveConfig` (`engine/effects.py`).
 #[derive(Clone, Debug, Deserialize)]
 pub struct PassiveConfig {
-    pub trigger: String,
+    pub trigger: Trigger,
     pub uses_per_turn: i8,
     pub is_optional: bool,
     pub prompt: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+/// O que a tabela exportada do Python diz de um efeito.
+#[derive(Debug, Deserialize)]
+#[serde(from = "RawEffect")]
 pub struct EffectInfo {
-    pub class: String,
-    pub module: String,
-    pub overrides: Vec<String>,
+    /// O efeito sobrescreve `build_defense_steps` (senão a defesa primária roda `build_steps`).
+    pub defense_steps: bool,
+    /// Sobrescreve `build_on_block_steps`.
+    pub on_block_steps: bool,
+    /// Sobrescreve `get_action_prevention_reason` (só a ultimate da Cordelia).
+    pub prevents_action: bool,
+    /// Sobrescreve `should_offer_passive`.
+    pub should_offer_passive: bool,
+    /// Tem `on_ultimate_unlocked` (fora da interface de `CardEffect`).
+    pub on_ultimate_unlocked: bool,
     pub plays_two_cards: bool,
-    pub passive_configs: Vec<PassiveConfig>,
-    pub stat_auras: Vec<serde_json::Value>,
-    pub movement_aura: Option<serde_json::Value>,
-    /// Métodos fora da interface de `CardEffect` (ex.: `on_ultimate_unlocked`).
-    #[serde(default)]
-    pub other_methods: Vec<String>,
+    pub passives: Vec<PassiveConfig>,
+    /// Os valores que `get_stat_auras` muda.
+    pub stat_auras: Vec<Stat>,
+    /// Tem `get_movement_aura`.
+    pub movement_aura: bool,
+    /// As cartas do herói dono do efeito, se ele já tem arquivo no Rust.
+    hero: Option<&'static dyn HeroEffects>,
+    /// A conferência do herói está completa.
+    ready: bool,
 }
 
-impl EffectInfo {
-    pub fn overrides(&self, hook: &str) -> bool {
-        self.overrides.iter().any(|h| h == hook)
+/// Um efeito como está em `data/effects.json`.
+#[derive(Deserialize)]
+struct RawEffect {
+    module: String,
+    overrides: Vec<String>,
+    #[serde(default)]
+    other_methods: Vec<String>,
+    plays_two_cards: bool,
+    passive_configs: Vec<PassiveConfig>,
+    stat_auras: Vec<RawStatAura>,
+    movement_aura: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct RawStatAura {
+    stat_type: Stat,
+}
+
+impl From<RawEffect> for EffectInfo {
+    fn from(raw: RawEffect) -> EffectInfo {
+        let overrides = |hook: &str| raw.overrides.iter().any(|h| h == hook);
+        let ported = HEROES.iter().find(|(module, ..)| *module == raw.module);
+        EffectInfo {
+            defense_steps: overrides("build_defense_steps"),
+            on_block_steps: overrides("build_on_block_steps"),
+            prevents_action: overrides("get_action_prevention_reason"),
+            should_offer_passive: overrides("should_offer_passive"),
+            on_ultimate_unlocked: raw
+                .other_methods
+                .iter()
+                .any(|m| m == "on_ultimate_unlocked"),
+            plays_two_cards: raw.plays_two_cards,
+            stat_auras: raw.stat_auras.iter().map(|a| a.stat_type).collect(),
+            movement_aura: raw.movement_aura.is_some(),
+            hero: ported.map(|(_, hero, _)| *hero),
+            ready: ported.is_some_and(|(.., ready)| *ready),
+            passives: raw.passive_configs,
+        }
     }
 }
 
 #[derive(Deserialize)]
 struct EffectsFile {
     effects: HashMap<String, EffectInfo>,
-    spells: HashMap<String, EffectInfo>,
 }
 
-fn table() -> &'static EffectsFile {
-    static T: OnceLock<EffectsFile> = OnceLock::new();
-    T.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/effects.json");
-        serde_json::from_str(&std::fs::read_to_string(path).expect("data/effects.json"))
-            .expect("effects.json")
-    })
+/// A tabela de efeitos, lida uma vez do JSON embutido.
+fn table() -> Result<&'static EffectsFile, DataError> {
+    static TABLE: OnceLock<EffectsFile> = OnceLock::new();
+    if let Some(table) = TABLE.get() {
+        return Ok(table);
+    }
+    let parsed =
+        serde_json::from_str(include_str!("../../data/effects.json")).map_err(|source| {
+            DataError::Json {
+                name: "data/effects.json (embutido)".into(),
+                source,
+            }
+        })?;
+    Ok(TABLE.get_or_init(|| parsed))
 }
 
-/// `CardEffectRegistry.get`: `None` se o id não tem efeito registrado.
-pub fn info(effect_id: &str) -> Option<&'static EffectInfo> {
-    table().effects.get(effect_id)
+/// `CardEffectRegistry.get`: `None` se o id não tem efeito registrado. A partida guarda a
+/// resposta por carta (`Game::effect`), então o jogo não procura por texto.
+pub fn info(effect_id: &str) -> Result<Option<&'static EffectInfo>, DataError> {
+    Ok(table()?.effects.get(effect_id))
 }
 
-pub fn spell_info(effect_id: &str) -> Option<&'static EffectInfo> {
-    table().spells.get(effect_id)
+/// O herói pode ser oferecido para jogar: todas as cartas dele têm efeito num arquivo Rust com
+/// a conferência completa. Nenhum caminho de um herói assim chega a um `not_ported!`.
+pub fn hero_is_ready(hero: &HeroDef) -> Result<bool, DataError> {
+    let table = table()?;
+    let mut cards = hero
+        .deck
+        .iter()
+        .chain(&hero.ultimate_card)
+        .chain(&hero.spells);
+    Ok(cards.all(|c| table.effects.get(&c.effect_id).is_some_and(|e| e.ready)))
 }
 
 /// `get_stat_auras` do efeito, para um valor. Só 3 efeitos têm aura; nenhuma foi portada.
-pub fn stat_auras(effect_id: &str, stat: Stat) -> i32 {
-    match info(effect_id) {
-        Some(e) if !e.stat_auras.is_empty() => {
-            if e.stat_auras.iter().any(|a| a["stat_type"] == stat.name()) {
-                not_ported!("aura de valor do efeito {effect_id}");
-            }
-            0
-        }
-        _ => 0,
+pub fn stat_auras(game: &Game, card: CardId, stat: Stat) -> i32 {
+    if game
+        .effect(card)
+        .is_some_and(|e| e.stat_auras.contains(&stat))
+    {
+        not_ported!(
+            "aura de valor do efeito {}",
+            game.cards[card as usize].effect_id
+        );
     }
+    0
 }
 
 /// `CardStats` (`engine/stats.py`): os valores da ação primária com os bônus aplicados.
@@ -118,21 +224,35 @@ pub fn compute_card_stats(
     }
 }
 
-/// `CardEffect.get_steps`: os passos da ação primária da carta. Cada herói tem seu arquivo,
-/// com os mesmos ids do Python; `None` quer dizer "este arquivo não tem o efeito".
+fn play<'a>(game: &'a Game, st: &'a State, hero: u8, card: CardId) -> (&'a str, Play<'a>) {
+    let play = Play {
+        game,
+        st,
+        hero,
+        me: st.hero_entity(hero),
+        card,
+    };
+    (game.cards[card as usize].effect_id.as_str(), play)
+}
+
+fn hero_effects(game: &Game, card: CardId) -> Option<&'static dyn HeroEffects> {
+    game.effect(card).and_then(|e| e.hero)
+}
+
+/// `CardEffect.get_steps`: os passos da ação primária da carta.
 pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
-    let id = game.cards[card as usize].effect_id.as_str();
-    let stats = compute_card_stats(game, st, st.hero_entity(hero), card);
-    None.or_else(|| brogan::build_steps(id, game, st, hero, card, stats))
-        .or_else(|| arien::build_steps(id, game, st, hero, card, stats))
+    let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
+    hero_effects(game, card)
+        .and_then(|h| h.steps(id, &play, stats))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
 }
 
 /// `CardEffect.get_defense_steps`.
 pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
-    let id = game.cards[card as usize].effect_id.as_str();
-    None.or_else(|| brogan::build_defense_steps(id, game, st, hero, card))
-        .or_else(|| arien::build_defense_steps(id, game, st, hero, card))
+    let (id, play) = play(game, st, hero, card);
+    hero_effects(game, card)
+        .and_then(|h| h.defense_steps(id, &play))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
 }
 
@@ -142,10 +262,11 @@ pub fn get_passive_steps(
     st: &State,
     hero: u8,
     card: CardId,
-    trigger: &str,
+    trigger: Trigger,
 ) -> Vec<Frame> {
-    let id = game.cards[card as usize].effect_id.as_str();
-    None.or_else(|| arien::build_passive_steps(id, game, st, hero, card, trigger))
+    let (id, play) = play(game, st, hero, card);
+    hero_effects(game, card)
+        .and_then(|h| h.passive_steps(id, &play, trigger))
         .unwrap_or_else(|| not_ported!("efeito {id}: get_passive_steps"))
 }
 
@@ -209,9 +330,12 @@ pub(crate) fn move_unit(
 }
 
 /// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
-pub fn prevents_action(effect_id: &str) -> bool {
-    if info(effect_id).is_some_and(|e| e.overrides("get_action_prevention_reason")) {
-        not_ported!("proibição de ação do efeito {effect_id}");
+pub fn prevents_action(game: &Game, card: CardId) -> bool {
+    if game.effect(card).is_some_and(|e| e.prevents_action) {
+        not_ported!(
+            "proibição de ação do efeito {}",
+            game.cards[card as usize].effect_id
+        );
     }
     false
 }

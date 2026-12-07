@@ -146,7 +146,7 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         }
         // 3. Auras de carta.
         for c in active_aura_cards(game, st, h) {
-            total += effects::stat_auras(&game.cards[c as usize].effect_id, stat);
+            total += effects::stat_auras(game, c, stat);
         }
         // 4. Marcadores: nenhum herói portado coloca marcador ainda.
     }
@@ -205,7 +205,7 @@ pub fn can_perform_action(
     }
     for h in 0..st.heroes.len() as u8 {
         for c in active_aura_cards(game, st, h) {
-            if effects::prevents_action(&game.cards[c as usize].effect_id) {
+            if effects::prevents_action(game, c) {
                 return false;
             }
         }

@@ -13,10 +13,9 @@ use crate::steps::{Step, hero_turn_steps};
 /// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
 fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
     st.heroes[hero as usize].level >= 8
-        && game.heroes[hero as usize].ultimate.is_some_and(|u| {
-            crate::effects::info(&game.cards[u as usize].effect_id)
-                .is_some_and(|e| e.plays_two_cards)
-        })
+        && game.heroes[hero as usize]
+            .ultimate
+            .is_some_and(|u| game.effect(u).is_some_and(|e| e.plays_two_cards))
 }
 
 /// O que `commit_card` e `pass_turn` conferem antes de mexer no estado.
