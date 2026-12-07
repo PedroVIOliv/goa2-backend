@@ -1,7 +1,9 @@
 //! Proteção de lacaio (Shield de Brogan), que as partidas gravadas ainda não alcançam: parte
 //! de uma foto do Python com o efeito ativo e derrota um lacaio aliado no raio.
 
-use goa2::active::EffectType;
+use goa2::active::{
+    ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
+};
 use goa2::board::{Board, MinionType};
 use goa2::data::CardState;
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
@@ -102,4 +104,38 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     assert_eq!(st.pos[minion as usize], Some(spot));
     assert_eq!(st.heroes[arien as usize].gold, gold + 2);
     assert!(st.heroes[brogan as usize].discard.contains(&bulwark));
+}
+
+/// Tipo de efeito ativo que nenhuma consulta do Rust lê para na criação ("não portado"), em vez
+/// de ser criado e ignorado; os outros são criados.
+#[test]
+fn effect_type_without_a_query_stops_at_creation() {
+    let heroes = goa2::data::heroes().unwrap();
+    let board = Board::builtin("forgotten_island").unwrap();
+    let (game, st) =
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 1).unwrap();
+    let create = |effect_type: EffectType| {
+        let scope = EffectScope {
+            shape: Shape::Global,
+            range: 0,
+            origin: None,
+            affects: AffectsFilter::AllUnits,
+        };
+        let effect = ActiveEffect::new(effect_type, scope, DurationType::ThisTurn);
+        let mut st = st.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            create_effect(&game, &mut st, effect)
+        }))
+    };
+    for effect_type in [
+        EffectType::Petrify,
+        EffectType::DelayedTrigger,
+        EffectType::IllusionMinionEquivalence,
+        EffectType::Enraged,
+        EffectType::Equilibrium,
+    ] {
+        assert!(effect_type.has_no_query());
+        assert!(create(effect_type).is_err(), "{effect_type:?} foi criado");
+    }
+    assert!(create(EffectType::AreaStatModifier).unwrap().is_some());
 }
