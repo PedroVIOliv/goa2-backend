@@ -29,15 +29,30 @@ pub struct SelectStep {
     pub auto_select_if_one: bool,
     pub skip_self_filter: bool,
     pub skip_immunity_filter: bool,
+    pub card_container: CardContainer,
+}
+
+/// `CardContainerType` (`domain/models/enums.py`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardContainer {
+    Hand,
+    Played,
+    Discard,
+    Deck,
 }
 
 impl SelectStep {
     pub fn hex(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false, card_container: CardContainer::Hand }
     }
 
     pub fn unit(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep { target: TargetType::Unit, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+        SelectStep { target: TargetType::Unit, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false, card_container: CardContainer::Hand }
+    }
+
+    /// Carta do herói que age, sem filtros de carta (o mínimo do Bulwark).
+    pub fn card(output_key: Key, card_container: CardContainer) -> SelectStep {
+        SelectStep { target: TargetType::Card, output_key, filters: Vec::new(), auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false, card_container }
     }
 
     /// `_get_effective_filters`: seleção de unidade exclui quem age e os imunes.
@@ -67,6 +82,23 @@ impl SelectStep {
                 })
                 .map(Cand::Entity)
                 .collect(),
+            TargetType::Card => {
+                let hero = &st.heroes[actor as usize];
+                let list = match self.card_container {
+                    CardContainer::Hand => hero.hand.clone(),
+                    CardContainer::Discard => hero.discard.clone(),
+                    c => not_ported!("SelectStep de carta em {c:?}"),
+                };
+                // Virada para baixo no descarte, a carta perdeu a identidade (sem `include_facedown`).
+                let in_discard = self.card_container == CardContainer::Discard;
+                list.into_iter()
+                    .filter(|c| {
+                        let ci = st.cards[*c as usize];
+                        !(in_discard && ci.facedown && matches!(ci.state, CardState::Discard | CardState::Resolved))
+                    })
+                    .map(Cand::Card)
+                    .collect()
+            }
             t => not_ported!("SelectStep de alvo {t:?}"),
         };
         let filters = self.effective_filters();
@@ -76,10 +108,10 @@ impl SelectStep {
             .into_iter()
             .filter(|c| bound.iter().filter(|b| b.0).all(|b| b.1.check(game, st, *c)))
             .filter(|c| match c {
-                // `can_be_targeted`: os dois no tabuleiro (bloqueio de visão vem de efeito ativo).
+                // `can_be_targeted`: os dois no tabuleiro e nada bloqueando a visão.
                 Cand::Entity(e) => {
-                    if !st.active_effects.is_empty() {
-                        not_ported!("can_be_targeted com efeitos ativos");
+                    if crate::active::has_type(st, crate::active::EffectType::LosBlocker) {
+                        not_ported!("can_be_targeted com LOS_BLOCKER");
                     }
                     actor_e.is_some_and(|a| st.pos[a as usize].is_some()) && st.pos[*e as usize].is_some()
                 }
@@ -98,6 +130,7 @@ impl SelectStep {
         let value = |c: Cand| match c {
             Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
             Cand::Entity(e) => Val::Entity(e),
+            Cand::Card(c) => Val::Card(c),
             _ => unreachable!(),
         };
         if self.auto_select_if_one && valid.len() == 1 && mandatory {
@@ -114,6 +147,7 @@ impl SelectStep {
             let chosen = match sel {
                 Sel::Hex(h) => game.board.tile_at(h).map(Cand::Tile),
                 Sel::Entity(e) => Some(Cand::Entity(e)),
+                Sel::Card(c) => Some(Cand::Card(c)),
                 _ => None,
             };
             if let Some(c) = chosen.filter(|c| valid.contains(c)) {
@@ -127,12 +161,14 @@ impl SelectStep {
             .map(|c| match c {
                 Cand::Tile(t) => Sel::Hex(game.board.tile(*t).hex),
                 Cand::Entity(e) => Sel::Entity(*e),
+                Cand::Card(c) => Sel::Card(*c),
                 _ => unreachable!(),
             })
             .collect();
         let kind = match self.target {
             TargetType::Hex => ReqKind::SelectHex,
             TargetType::UnitOrToken => ReqKind::SelectUnitOrToken,
+            TargetType::Card => ReqKind::SelectCard,
             _ => ReqKind::SelectUnit,
         };
         let mut req = Request::new(kind, Player::Hero(actor), options);
@@ -144,14 +180,15 @@ impl SelectStep {
 /// `MoveSequenceStep` (`steps/movement.py`).
 fn move_sequence(unit: u8, range: i32, range_stat: bool, destination_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
     let actor = st.hero_entity(unit);
-    let range = if range_stat { rules::computed_stat(game, st, actor, Stat::Movement, range) } else { range };
-    if !st.active_effects.is_empty() {
-        not_ported!("MoveSequenceStep com efeitos ativos (MOVEMENT_ZONE, MOVEMENT_AURA_ZONE)");
-    }
+    let action_range = if range_stat { rules::computed_stat(game, st, actor, Stat::Movement, range) } else { range };
+    let range = effective_range(game, st, actor, action_range);
     for c in rules::active_aura_cards(game, st, unit) {
         if effects::info(&game.cards[c as usize].effect_id).is_some_and(|e| e.movement_aura.is_some()) {
             not_ported!("aura de movimento ({})", game.cards[c as usize].effect_id);
         }
+    }
+    if crate::active::has_type(st, crate::active::EffectType::MovementAuraZone) {
+        not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
     }
     let base = Base { optional, ..Default::default() };
     let mv = Frame {
@@ -168,13 +205,37 @@ fn move_sequence(unit: u8, range: i32, range_stat: bool, destination_key: Key, o
     StepResult::then(vec![Frame { base, step: Step::Select(Box::new(SelectStep::hex(destination_key, filters))) }, mv])
 }
 
+/// `MoveSequenceStep._get_effective_range`: o teto de MOVEMENT_ZONE (é sempre ação de movimento).
+fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
+    let Some(loc) = st.pos[unit as usize] else { return range };
+    let mut max_range = range;
+    for e in &st.active_effects {
+        if e.effect_type != crate::active::EffectType::MovementZone || !crate::active::is_effect_active(e, st) {
+            continue;
+        }
+        if !crate::active::is_in_scope(game, st, e, unit, loc) || crate::active::unit_ignores_effect_due_to_immunity(game, st, e, unit) {
+            continue;
+        }
+        if let Some(m) = e.max_value {
+            max_range = max_range.min(m);
+        }
+    }
+    max_range
+}
+
 /// `MoveUnitStep` (`steps/movement.py`), sem minas nem linha reta forçada.
 #[allow(clippy::too_many_arguments)]
 fn move_unit(unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool, optional: bool, game: &Game, st: &mut State) -> StepResult {
     let Some(Val::Hex(dest)) = st.ctx.get(destination_key).cloned() else { return StepResult::done() };
     let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
     let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
-    if !rules::can_be_moved_and_move(game, st, unit, is_movement_action) {
+    let actor = st.current_actor.unwrap_or(unit);
+    if !rules::can_be_displaced(game, st, unit, actor, crate::active::DisplacementType::Move) {
+        return StepResult { abort: !optional, ..Default::default() };
+    }
+    // A distância de MOVEMENT_ZONE é a da topologia (sem topologia, a geométrica).
+    let distance = game.board.tile(start).hex.distance(dest) as i32;
+    if !rules::can_move(game, st, unit, distance, is_movement_action) {
         return StepResult { abort: !optional, ..Default::default() };
     }
     let valid = if start == end { range >= 0 } else { rules::validate_movement_path(game, st, start, end, range, pass_through) };
@@ -237,6 +298,12 @@ pub enum Step {
     FastTravelUnit { unit: EntityId, destination_key: Key },
     /// As ações de limpar (`_clear_steps`).
     Clear { hero: u8 },
+    // steps/effects.py
+    CreateEffect(Box<crate::active::CreateEffectStep>),
+    // steps/combat.py
+    CheckMinionProtection { minion: EntityId, killer: Option<EntityId>, tried: Vec<u16> },
+    // steps/cards.py: só `card_key`, do herói que age (o mínimo do Bulwark).
+    RetrieveCard { card_key: Key },
 }
 
 impl Step {
@@ -261,8 +328,8 @@ impl Step {
                 if !st.has_board_presence(h) {
                     return StepResult { abort: *abort_on_defeat, ..Default::default() };
                 }
-                if !st.active_effects.is_empty() {
-                    not_ported!("ResolvePreActionDiscardStep com efeitos ativos");
+                if crate::active::has_type(st, crate::active::EffectType::PreActionDiscard) {
+                    not_ported!("ResolvePreActionDiscardStep com PRE_ACTION_DISCARD");
                 }
                 StepResult::done()
             }
@@ -344,8 +411,8 @@ impl Step {
             Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(trigger, *hero, game, st),
             Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
             Step::ResolvePreActionMovement { .. } => {
-                if !st.active_effects.is_empty() {
-                    not_ported!("ResolvePreActionMovementStep com efeitos ativos");
+                if crate::active::has_type(st, crate::active::EffectType::PreActionMovement) {
+                    not_ported!("ResolvePreActionMovementStep com PRE_ACTION_MOVEMENT");
                 }
                 StepResult::done()
             }
@@ -382,6 +449,11 @@ impl Step {
                 StepResult { event: true, ..Default::default() }
             }
             Step::Clear { .. } => not_ported!("_clear_steps"),
+            Step::CreateEffect(s) => s.resolve(game, st),
+            Step::CheckMinionProtection { minion, killer, tried } => {
+                crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st)
+            }
+            Step::RetrieveCard { card_key } => retrieve_card(card_key, st),
         }
     }
 }
@@ -470,7 +542,7 @@ pub fn hero_turn_steps(st: &State, hero: u8) -> Vec<Frame> {
 fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Action, i32)> {
     let unit = st.hero_entity(hero);
     let available = |a: Action| -> bool {
-        if !rules::can_perform_action(game, st, unit, a) {
+        if !rules::can_perform_action(game, st, unit, a, Some(card)) {
             return false;
         }
         a != Action::FastTravel || rules::fast_travel_has_safe_zone(game, st, hero)
@@ -679,11 +751,12 @@ fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> St
 
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
 fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
-    let _ = game;
+    let card = st.heroes[hero as usize].current;
     crate::phases::resolve_current_card(st, hero);
-    if !st.active_effects.is_empty() {
-        not_ported!("FinalizeHeroTurnStep com efeitos ativos (ativar efeitos da carta, zerar usos)");
+    if let Some(c) = card {
+        crate::active::activate_effects_by_card(st, c);
     }
+    // `effect.passive_uses_this_turn`: só efeito com passiva concedida usa; nenhum portado.
     let h = &st.heroes[hero as usize];
     let mut reset: Vec<CardId> = h.played.iter().flatten().copied().collect();
     reset.extend(game.heroes[hero as usize].ultimate);
@@ -713,9 +786,7 @@ fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mu
     if st.heroes[h as usize].level >= 8 {
         cards.extend(game.heroes[h as usize].ultimate);
     }
-    if !st.active_effects.is_empty() {
-        not_ported!("CheckPassiveAbilitiesStep: passivas concedidas por efeito ativo");
-    }
+    // 3. Passiva concedida por efeito ativo (`granted_passive_effect_id`): nenhum efeito portado concede.
     for c in cards {
         if st.cards[c as usize].facedown {
             continue;
@@ -732,4 +803,27 @@ fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mu
         }
     }
     StepResult::done()
+}
+
+/// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão.
+fn retrieve_card(card_key: Key, st: &mut State) -> StepResult {
+    let Some(h) = st.actor_hero() else { return StepResult::done() };
+    let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else { return StepResult::done() };
+    let hero = &mut st.heroes[h as usize];
+    if !hero.played.contains(&Some(card)) && !hero.discard.contains(&card) && hero.current != Some(card) {
+        return StepResult::done();
+    }
+    // `Hero.return_card_to_hand`
+    hero.hand.push(card);
+    if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
+        *slot = None;
+    }
+    hero.discard.retain(|c| *c != card);
+    if hero.current == Some(card) {
+        hero.current = None;
+    }
+    st.cards[card as usize].state = CardState::Hand;
+    st.cards[card as usize].facedown = false;
+    crate::active::expire_by_card(st, card);
+    StepResult { event: true, ..Default::default() }
 }
