@@ -572,6 +572,13 @@ fn games_follow_the_reference() {
         st.events = Events::on();
         match replay(&game, &mut st, decisions, 0, &mut contract, true) {
             Ok((n, stop)) => {
+                // Herói pronto não chega a um `not_ported!`: parar antes do fim é falha.
+                if contract.strict && stop != "fim da partida" {
+                    failures.push(format!(
+                        "{file} semente {seed}: partida de heróis prontos parou em {n} de {} decisões: {stop}",
+                        decisions.len()
+                    ));
+                }
                 let mut line = format!(
                     "{file} semente {seed}: {n} de {} decisões; {stop}",
                     decisions.len()
@@ -608,6 +615,11 @@ fn games_follow_the_reference() {
                 &mut contract,
             ) {
                 Ok(line) => {
+                    if contract.strict && line.contains("não portado") {
+                        failures.push(format!(
+                            "{name}: heróis prontos chegaram a um não portado: {line}"
+                        ));
+                    }
                     reached += (line.contains("chegou ao ponto seguinte")
                         || line.contains("fim da partida igual"))
                         as usize;
