@@ -125,6 +125,60 @@ pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec
         .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
 }
 
+/// `CardEffect.get_passive_steps`.
+pub fn get_passive_steps(game: &Game, st: &State, hero: u8, card: CardId, trigger: &str) -> Vec<Frame> {
+    let id = game.cards[card as usize].effect_id.as_str();
+    None.or_else(|| arien::build_passive_steps(id, game, st, hero, card, trigger))
+        .unwrap_or_else(|| not_ported!("efeito {id}: get_passive_steps"))
+}
+
+// Atalhos para escrever as listas de passos dos efeitos na forma do Python.
+
+/// `is_mandatory=False`.
+pub(crate) fn optional(f: impl Into<Frame>) -> Frame {
+    let mut f = f.into();
+    f.base.optional = true;
+    f
+}
+
+/// `active_if_key=...`.
+pub(crate) fn active_if(key: crate::engine::Key, f: impl Into<Frame>) -> Frame {
+    let mut f = f.into();
+    f.base.active_if = Some(key);
+    f
+}
+
+/// `skip_if_key=...`.
+pub(crate) fn skip_if(key: crate::engine::Key, f: impl Into<Frame>) -> Frame {
+    let mut f = f.into();
+    f.base.skip_if = Some(key);
+    f
+}
+
+pub(crate) fn select(s: crate::steps::SelectStep) -> Frame {
+    crate::steps::Step::Select(Box::new(s)).into()
+}
+
+/// `AttackSequenceStep(damage, range_val, target_id_key, is_ranged)`.
+pub(crate) fn attack(damage: i32, range: i32, target_id_key: Option<crate::engine::Key>, is_ranged: bool) -> Frame {
+    let mut a = crate::combat::AttackSequence::new(damage, range);
+    a.target_id_key = target_id_key;
+    a.is_ranged = is_ranged;
+    crate::steps::Step::AttackSequence(Box::new(a)).into()
+}
+
+/// `MoveUnitStep`.
+pub(crate) fn move_unit(
+    unit: Option<crate::state::EntityId>,
+    unit_key: Option<crate::engine::Key>,
+    destination_key: crate::engine::Key,
+    range: i32,
+    force_straight_line: bool,
+) -> Frame {
+    let m = crate::card_steps::MoveUnitStep { unit, unit_key, destination_key, target_hex_arg: None, range, force_straight_line };
+    crate::steps::Step::MoveUnitFull(Box::new(m)).into()
+}
+
 /// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
 pub fn prevents_action(effect_id: &str) -> bool {
     if info(effect_id).is_some_and(|e| e.overrides("get_action_prevention_reason")) {

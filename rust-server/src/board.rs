@@ -377,3 +377,39 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
 
     Ok(Board { map_id, tiles, playable, neighbors, zones, spawn_points, lanes, starting_battle_zones, q0, r0, width, height, grid })
 }
+
+/// Linha reta (`domain/hex.py`).
+impl Hex {
+    /// `is_straight_line`: alguma coordenada cúbica igual.
+    pub fn is_straight_line(self, o: Hex) -> bool {
+        self.q == o.q || self.r == o.r || self.s() == o.s()
+    }
+
+    /// `direction_to`: a direção de `self` até `o`, se estiverem em linha reta.
+    pub fn direction_to(self, o: Hex) -> Option<usize> {
+        if self == o || !self.is_straight_line(o) {
+            return None;
+        }
+        let n = self.distance(o) as i8;
+        let unit = ((o.q - self.q) / n, (o.r - self.r) / n);
+        DIRECTIONS.iter().position(|d| *d == unit)
+    }
+
+    /// `line_to`: as casas depois de `self` até `o`, inclusive; `None` fora de linha reta (o
+    /// `ValueError` do Python).
+    pub fn line_to(self, o: Hex) -> Option<Vec<Hex>> {
+        if !self.is_straight_line(o) {
+            return None;
+        }
+        let Some(d) = self.direction_to(o) else { return Some(Vec::new()) };
+        let mut h = self;
+        Some(
+            (0..self.distance(o))
+                .map(|_| {
+                    h = h.neighbor(d);
+                    h
+                })
+                .collect(),
+        )
+    }
+}
