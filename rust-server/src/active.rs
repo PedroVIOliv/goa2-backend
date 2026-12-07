@@ -16,6 +16,7 @@ use crate::data::{Action, CardState, Color, Stat};
 use crate::engine::{Frame, StepResult};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::wire::{EventType, GameEvent};
 use serde::Deserialize;
 
 /// `DurationType`.
@@ -26,6 +27,18 @@ pub enum DurationType {
     NextTurn,
     ThisRound,
     Passive,
+}
+
+impl DurationType {
+    /// O valor do enum no Python.
+    pub fn name(self) -> &'static str {
+        match self {
+            DurationType::ThisTurn => "THIS_TURN",
+            DurationType::NextTurn => "NEXT_TURN",
+            DurationType::ThisRound => "THIS_ROUND",
+            DurationType::Passive => "PASSIVE",
+        }
+    }
 }
 
 /// `EffectType`, na ordem do Python.
@@ -61,6 +74,43 @@ pub enum EffectType {
     DiscardShield,
     ControlNextAction,
     Equilibrium,
+}
+
+impl EffectType {
+    /// O valor do enum no Python.
+    pub fn name(self) -> &'static str {
+        match self {
+            EffectType::PlacementPrevention => "placement_prevention",
+            EffectType::MovementZone => "movement_zone",
+            EffectType::TargetPrevention => "target_prevention",
+            EffectType::LosBlocker => "los_blocker",
+            EffectType::AreaStatModifier => "area_stat_modifier",
+            EffectType::BasicActionStatBonus => "basic_action_stat_bonus",
+            EffectType::AttackImmunity => "attack_immunity",
+            EffectType::TopologySplit => "topology_split",
+            EffectType::TopologyIsolation => "topology_isolation",
+            EffectType::StaticBarrier => "static_barrier",
+            EffectType::EmptyHexObstacle => "empty_hex_obstacle",
+            EffectType::Petrify => "petrify",
+            EffectType::DelayedTrigger => "delayed_trigger",
+            EffectType::IllusionMinionEquivalence => "illusion_minion_equivalence",
+            EffectType::AfterCardsPlayedTrigger => "after_cards_played_trigger",
+            EffectType::MinionDefeatBounty => "minion_defeat_bounty",
+            EffectType::MinionProtection => "minion_protection",
+            EffectType::MinionBattleExclusion => "minion_battle_exclusion",
+            EffectType::RepeatPrevention => "repeat_prevention",
+            EffectType::ReversedInitiative => "reversed_initiative",
+            EffectType::ImmunityEnemyActions => "immunity_enemy_actions",
+            EffectType::Enraged => "enraged",
+            EffectType::DoubleItems => "double_items",
+            EffectType::PreActionMovement => "pre_action_movement",
+            EffectType::MovementAuraZone => "movement_aura_zone",
+            EffectType::PreActionDiscard => "pre_action_discard",
+            EffectType::DiscardShield => "discard_shield",
+            EffectType::ControlNextAction => "control_next_action",
+            EffectType::Equilibrium => "equilibrium",
+        }
+    }
 }
 
 /// `AffectsFilter` (`SELF` vira `SelfOnly`).
@@ -529,9 +579,15 @@ impl CreateEffectStep {
         {
             e.except_attackers.push(a);
         }
-        match create_effect(game, st, e) {
-            None => StepResult::done(),
-            Some(_) => StepResult::event(),
+        let (effect_type, duration) = (e.effect_type, e.duration);
+        if create_effect(game, st, e).is_some() {
+            st.emit(|| {
+                GameEvent::new(EventType::EffectCreated)
+                    .actor(source)
+                    .meta("effect_type", effect_type.name())
+                    .meta("duration", duration.name())
+            });
         }
+        StepResult::done()
     }
 }

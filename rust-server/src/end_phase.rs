@@ -11,12 +11,14 @@
 use crate::active::{self, DurationType, EffectType};
 use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::card_steps::MoveUnit;
+use crate::combat::Victory;
 use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
+use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
@@ -36,11 +38,12 @@ fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
     }
 }
 
-/// As unidades nas casas da zona (`state.unit_locations` filtrado pela zona).
+/// As unidades nas casas da zona (`state.unit_locations` filtrado pela zona), na ordem do
+/// dicionário do Python.
 fn units_in_zone(game: &Game, st: &State, zone: ZoneId) -> Vec<EntityId> {
-    (0..st.entities.len() as EntityId)
-        .filter(|e| st.pos[*e as usize].is_some_and(|t| game.board.tile(t).zone == Some(zone)))
-        .collect()
+    let mut units = st.board_order();
+    units.retain(|e| st.pos[*e as usize].is_some_and(|t| game.board.tile(t).zone == Some(zone)));
+    units
 }
 
 /// `MinionBattleStep`: em cada faixa, o time com menos lacaios na zona de batalha perde a
@@ -164,9 +167,13 @@ pub fn choose_minion_removal(
             .into(),
         ]);
     }
-    StepResult::ask(Request::new(
+    st.ask(Request::new(
         ReqKind::SelectUnit,
         Player::Team(losing_team),
+        Prompt::with(
+            "Team {}, choose a minion to remove ({} remaining).",
+            &[V::Team(losing_team), V::Int(remaining as i32)],
+        ),
         valid.into_iter().map(Sel::Entity).collect(),
     ))
 }
@@ -240,18 +247,26 @@ pub fn lane_push(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let winner = losing_team.other();
+    let game_over = |condition: Victory| {
+        StepResult::then(vec![
+            Step::TriggerGameOver {
+                winner: losing_team.other(),
+                condition,
+            }
+            .into(),
+        ])
+    };
     if !skip_wave_counter {
         let remaining = st.waves[lane as usize] as i32 - 1;
         st.waves[lane as usize] = remaining.max(0) as u8;
         if remaining <= 0 {
-            return StepResult::then(vec![Step::TriggerGameOver { winner }.into()]);
+            return game_over(Victory::LastPush);
         }
     }
     let next = match target_zone {
         Some(z) => z,
         None => match push_target_zone(game, st, losing_team, lane) {
-            (_, true) => return StepResult::then(vec![Step::TriggerGameOver { winner }.into()]),
+            (_, true) => return game_over(Victory::LanePush),
             (None, false) => return StepResult::done(),
             (Some(z), false) => z,
         },
@@ -449,15 +464,23 @@ pub fn resolve_displacement(
         origins.sort();
         origins.dedup();
         if origins.len() == active.len() {
-            return StepResult::ask(Request::new(
+            return st.ask(Request::new(
                 ReqKind::SelectHex,
                 Player::Team(team),
+                Prompt::with(
+                    "Team {}, choose which blocked spawn point to resolve first.",
+                    &[V::Team(team)],
+                ),
                 active.iter().map(|(_, o)| Sel::Hex(*o)).collect(),
             ));
         }
-        return StepResult::ask(Request::new(
+        return st.ask(Request::new(
             ReqKind::SelectUnit,
             Player::Team(team),
+            Prompt::with(
+                "Team {}, choose which displaced unit to place first.",
+                &[V::Team(team)],
+            ),
             active.iter().map(|(u, _)| Sel::Entity(*u)).collect(),
         ));
     }
@@ -508,11 +531,18 @@ pub fn resolve_displacement(
         ]);
     }
     let team = st.team_of(game, uid).unwrap_or(Team::Red);
-    StepResult::ask(Request::new(
-        ReqKind::SelectHex,
-        Player::Team(team),
-        candidates.into_iter().map(Sel::Hex).collect(),
-    ))
+    st.ask(
+        Request::new(
+            ReqKind::SelectHex,
+            Player::Team(team),
+            Prompt::with(
+                "Team {}, choose displacement for {}.",
+                &[V::Team(team), V::UnitName(uid)],
+            ),
+            candidates.into_iter().map(Sel::Hex).collect(),
+        )
+        .live(st, |r| r.context("context_unit_id", V::Unit(uid))),
+    )
 }
 
 /// `PlaceUnitStep`: põe a unidade direto na casa (sem caminho).
@@ -561,8 +591,22 @@ pub fn place_unit(
     if !allowed {
         return StepResult::abort_if(!base.optional);
     }
+    let from = st.pos[target as usize].map(|t| game.board.tile(t).hex);
     st.place(target, tile.unwrap());
-    StepResult::event()
+    // Ficha colocada sai como TOKEN_MOVED, para o frontend animar certo.
+    let is_token = matches!(st.entities[target as usize].kind, EntityKind::Token(_));
+    let actor = st.current_actor;
+    st.emit(|| {
+        let event = if is_token {
+            GameEvent::new(EventType::TokenMoved)
+                .actor(actor)
+                .target(target)
+        } else {
+            GameEvent::new(EventType::UnitPlaced).actor(target)
+        };
+        event.from(from).to(dest)
+    });
+    StepResult::done()
 }
 
 /// `Hero.retrieve_cards`: jogadas, descartadas e a do turno voltam para a mão.
@@ -797,9 +841,10 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
     if options.is_empty() {
         not_ported!("UPGRADE_PHASE sem opções (todo herói pendente só com nível III)");
     }
-    StepResult::ask(Request::new(
+    st.ask(Request::new(
         ReqKind::UpgradePhase,
         Player::Simultaneous,
+        "Mandatory Upgrade Phase",
         options,
     ))
 }
@@ -863,17 +908,18 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     if valid.is_empty() {
         return StepResult::done();
     }
-    let hex_request = |valid: Vec<Hex>| {
-        StepResult::ask(Request::new(
+    let hex_request = |st: &mut State, valid: Vec<Hex>| {
+        st.ask(Request::new(
             ReqKind::ChooseRespawnHex,
             Player::Hero(hero),
+            Prompt::with("Select spawn location for {}", &[V::Hero(hero)]),
             valid.into_iter().map(Sel::Hex).collect(),
         ))
     };
     match base.pending {
         Some(Sel::Hex(h)) => {
             if !valid.contains(&h) {
-                return hex_request(valid);
+                return hex_request(st, valid);
             }
             let t = game.board.tile_at(h).unwrap();
             if token_on(game, st, t).is_some() {
@@ -882,12 +928,22 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             st.place(entity, t);
             StepResult::done()
         }
-        Some(Sel::Choice(Choice::Respawn)) => hex_request(valid),
-        _ => StepResult::ask(Request::new(
-            ReqKind::ChooseRespawn,
-            Player::Hero(hero),
-            vec![Sel::Choice(Choice::Respawn), Sel::Choice(Choice::Pass)],
-        )),
+        Some(Sel::Choice(Choice::Respawn)) => hex_request(st, valid),
+        _ => st.ask(
+            Request::new(
+                ReqKind::ChooseRespawn,
+                Player::Hero(hero),
+                Prompt::with(
+                    "Hero {} is defeated. Respawn at an empty spawn point?",
+                    &[V::Hero(hero)],
+                ),
+                vec![Sel::Choice(Choice::Respawn), Sel::Choice(Choice::Pass)],
+            )
+            .live(st, |r| {
+                let valid: Vec<V> = valid.into_iter().map(V::Hex).collect();
+                r.context("valid_hexes", valid)
+            }),
+        ),
     }
 }
 
@@ -1001,9 +1057,13 @@ pub fn return_minion_to_zone(
         steps.extend(continuation);
         return StepResult::then(steps);
     }
-    StepResult::ask(Request::new(
+    st.ask(Request::new(
         ReqKind::SelectHex,
         Player::Team(team),
+        Prompt::with(
+            "Team {}, choose destination for {} to return to Battle Zone.",
+            &[V::Team(team), V::Unit(minion)],
+        ),
         candidates.into_iter().map(Sel::Hex).collect(),
     ))
 }

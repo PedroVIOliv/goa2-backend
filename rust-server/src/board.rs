@@ -60,6 +60,16 @@ pub enum MinionType {
     Heavy,
 }
 
+impl MinionType {
+    pub fn name(self) -> &'static str {
+        match self {
+            MinionType::Melee => "MELEE",
+            MinionType::Ranged => "RANGED",
+            MinionType::Heavy => "HEAVY",
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SpawnKind {
     Hero,
@@ -110,6 +120,12 @@ pub struct Lane {
 pub struct Board {
     pub map_id: String,
     pub tiles: Vec<Tile>,
+    /// Todas as casas na ordem do dicionário `Board.tiles` do Python: as de cada zona, na ordem
+    /// das zonas e do conjunto `Zone.hexes`, e depois o terreno de fora das zonas. É a ordem em
+    /// que as casas são oferecidas numa escolha. O terreno de fora das zonas (margem e buracos)
+    /// sai de uma união de conjuntos no Python; aqui fica em ordem de id, e nenhuma escolha
+    /// portada o oferece.
+    pub py_order: Vec<TileId>,
     /// Casas jogáveis (sem terreno): os ids `0..playable`.
     pub playable: u16,
     pub neighbors: Vec<[Option<TileId>; 6]>,
@@ -501,9 +517,19 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
+    let mut listed = vec![false; tiles.len()];
+    let mut py_order = Vec::with_capacity(tiles.len());
+    let zone_tiles = zones.iter().flat_map(|z| z.py_order.iter().copied());
+    for t in zone_tiles.chain(0..tiles.len() as TileId) {
+        if !std::mem::replace(&mut listed[t as usize], true) {
+            py_order.push(t);
+        }
+    }
+
     Ok(Board {
         map_id,
         tiles,
+        py_order,
         playable,
         neighbors,
         zones,

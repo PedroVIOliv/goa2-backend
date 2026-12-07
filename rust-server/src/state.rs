@@ -9,6 +9,7 @@ use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
 use crate::effects::EffectInfo;
 use crate::error::SetupError;
 use crate::py::PyRandom;
+use crate::wire::{Events, GameEvent};
 use serde_json::{Value, json};
 use std::ops::Range;
 
@@ -120,6 +121,10 @@ pub struct Entity {
     pub kind: EntityKind,
     /// O N do id `prefixo_N` do Python (0 nos heróis).
     pub num: u16,
+    /// No tabuleiro: a posição entre as chaves de `entity_locations` do Python (de 0 até o
+    /// número de entidades no tabuleiro, sem buracos). Quem entra vai para o fim, quem só muda
+    /// de casa fica onde está. Fora do tabuleiro: 0. Ver `State::board_order`.
+    pub rank: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +217,9 @@ pub struct State {
     pub winner: Option<Team>,
     /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
     pub pending_upgrades: Vec<(u8, u8)>,
+    /// Quem coleta os eventos (`GameEvent`). No Python eles ficam fora do estado; aqui a
+    /// partida os guarda até alguém os levar (`take_events`). Desligado por padrão.
+    pub events: Events,
 }
 
 impl Game {
@@ -267,7 +275,7 @@ impl State {
                 self.next_entity_id - 1
             }
         };
-        self.entities.push(Entity { kind, num });
+        self.entities.push(Entity { kind, num, rank: 0 });
         self.pos.push(None);
         self.last_turn_positions.push(None);
         (self.entities.len() - 1) as EntityId
@@ -325,11 +333,32 @@ impl State {
 
     /// `remove_entity`: sai do tabuleiro (continua registrada).
     pub fn remove(&mut self, e: EntityId) {
-        if let Some(t) = self.pos[e as usize].take()
-            && self.occupant[t as usize] == Some(e)
-        {
+        let Some(t) = self.pos[e as usize].take() else {
+            return;
+        };
+        if self.occupant[t as usize] == Some(e) {
             self.occupant[t as usize] = None;
         }
+        // Como o `del` num dicionário: quem vinha depois sobe uma posição.
+        let rank = std::mem::take(&mut self.entities[e as usize].rank);
+        for (other, pos) in self.entities.iter_mut().zip(&self.pos) {
+            if pos.is_some() && other.rank > rank {
+                other.rank -= 1;
+            }
+        }
+    }
+
+    /// As entidades no tabuleiro, na ordem das chaves de `entity_locations` do Python. É a ordem
+    /// em que as unidades são oferecidas numa escolha. A ordem fica em `Entity::rank`, e não
+    /// numa lista, para o estado não ter mais um bloco a copiar a cada ensaio.
+    pub fn board_order(&self) -> Vec<EntityId> {
+        let mut order = vec![0; self.pos.iter().flatten().count()];
+        for (e, pos) in self.pos.iter().enumerate() {
+            if pos.is_some() {
+                order[self.entities[e].rank as usize] = e as EntityId;
+            }
+        }
+        order
     }
 
     pub fn place(&mut self, e: EntityId, t: TileId) {
@@ -337,11 +366,48 @@ impl State {
             self.occupant[t as usize].is_none_or(|o| o == e),
             "casa ocupada"
         );
-        if let Some(old) = self.pos[e as usize] {
-            self.occupant[old as usize] = None;
+        match self.pos[e as usize] {
+            Some(old) => self.occupant[old as usize] = None,
+            None => self.entities[e as usize].rank = self.pos.iter().flatten().count() as u16,
         }
         self.pos[e as usize] = Some(t);
         self.occupant[t as usize] = Some(e);
+    }
+
+    /// Emite um evento (o `events=[GameEvent(...)]` de um `StepResult` do Python). O evento só
+    /// é montado se alguém coleta; o ensaio só fica sabendo que saiu um.
+    #[inline]
+    pub fn emit(&mut self, event: impl FnOnce() -> GameEvent) {
+        self.events.seen = true;
+        if self.live() {
+            self.collect(event);
+        }
+    }
+
+    /// Fora de linha e fria: a montagem do evento não engorda o passo que o emite.
+    #[cold]
+    #[inline(never)]
+    fn collect(&mut self, event: impl FnOnce() -> GameEvent) {
+        if let Some(list) = &mut self.events.list {
+            list.push(event());
+        }
+    }
+
+    /// A partida está no ar: alguém coleta os eventos e mostra os pedidos. É a chave
+    /// liga/desliga do que só o jogo ao vivo precisa; ligue com `st.events = Events::on()`.
+    #[inline]
+    pub fn live(&self) -> bool {
+        self.events.list.is_some()
+    }
+
+    /// Os eventos emitidos desde a última vez, na ordem (o `SessionResult.events` de um comando).
+    /// Vazio se ninguém coleta.
+    pub fn take_events(&mut self) -> Vec<GameEvent> {
+        self.events
+            .list
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 }
 
@@ -407,6 +473,7 @@ pub fn create_game(
         heroes_defeated_this_round: Vec::new(),
         winner: None,
         pending_upgrades: Vec::new(),
+        events: Events::default(),
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.

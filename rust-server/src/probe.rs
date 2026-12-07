@@ -6,6 +6,7 @@
 
 use crate::engine::{Frame, Sel, StepResult};
 use crate::state::{Game, State};
+use crate::wire::Events;
 
 const STEP_BUDGET: usize = 500;
 
@@ -25,18 +26,20 @@ pub fn choice_does_something_from(
 ) -> bool {
     let mut trial_state = st.clone();
     trial_state.probe_depth += 1;
+    // Na cópia ninguém coleta eventos: basta saber se saiu algum.
+    trial_state.events = Events::default();
     let mut trial = frame.clone();
     trial.base.pending = Some(selection);
     let base = floor.unwrap_or(trial_state.stack.len());
     let mut result = trial.step.resolve(&mut trial.base, game, &mut trial_state);
-    if result.unfinished && result.request.is_none() && !result.abort {
+    if result.unfinished && !result.asked && !result.abort {
         trial_state.stack.push(trial);
     }
     for _ in 0..STEP_BUDGET {
         if result.abort {
             return false;
         }
-        if result.request.is_some() {
+        if result.asked {
             return true;
         }
         let new_steps = std::mem::take(&mut result.new_steps);
@@ -49,10 +52,11 @@ pub fn choice_does_something_from(
             result = StepResult::done();
             continue;
         }
+        trial_state.events.seen = false;
         result = current
             .step
             .resolve(&mut current.base, game, &mut trial_state);
-        if result.event {
+        if trial_state.events.seen {
             return true;
         }
         if result.unfinished {

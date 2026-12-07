@@ -11,12 +11,18 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
   - `py_values.py`: valores internos do CPython que o Rust imita;
   - `export_heroes.py`: dados dos heróis (`data/heroes.json`);
   - `trace_games.py`: partidas gravadas; `regravar_fixtures.py` regrava todas as fixtures (a lista delas está no script; heróis novos entram lá).
-- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. Desde 07/12 cada decisão guarda também os `events` (os `GameEvent` emitidos desde a decisão anterior, completos e na ordem, antes do filtro por jogador) e, nas `input`, o `request` (o `to_dict()` que o frontend recebe, com o `prompt`); o teste Rust ainda não os compara. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
+- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
+- **O contrato com o frontend** (desde 07/12): cada decisão gravada guarda também os `events` (os `GameEvent` emitidos desde a decisão anterior, completos e na ordem, antes do filtro por jogador) e, nas `input`, o `request` (o `to_dict()` que o frontend recebe). O fim da partida guarda os `end.events`. O teste compara, a cada decisão:
+  - os eventos: a lista inteira, na ordem, campo a campo (`wire::event_json`);
+  - o pedido: o JSON inteiro (`wire::request_json`), com o texto, os campos do tipo, os números de contexto e as opções **na ordem crua do Python**. As chaves do JSON podem vir em outra ordem; as listas, não.
+
+  Para herói pronto (`effects::hero_is_ready`), qualquer diferença falha o teste. Para os outros, sai no relatório ("contrato igual em N comparações; M diferentes, a primeira: ...") sem falhar. Partida gravada sem `events` nem `request` (as dos heróis ainda não regravados) não tem o que comparar. Num trecho que começa de uma foto, a primeira comparação de eventos só exige o fim da lista: o Python gravou ali também o que veio antes da foto.
 - **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
   - **começo de turno**: a primeira decisão de planejamento de cada turno (`round_start` no turno 1, `turn_start` nos outros; na rodada 1, a criação). Quem está sem carta já pode ter passado;
   - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
 
   Cada ponto é refeito sozinho até o ponto seguinte (um trecho). Ao chegar a um começo de turno, o estado inteiro do Rust é comparado com a foto (o `Debug` do `State`). O que o `State` ainda não representa (efeito ativo, marcador, contexto não vazio, ficha no tabuleiro...) vai na lista `unsupported` da foto, e o ponto é pulado com aviso. A foto da criação carregada tem de dar o mesmo `State` de `create_game` (23 criações e as partidas).
+- O teste lê uma partida por vez: 7 s e 130 MB de pico (eram 15 s e ~2 GB com todas na memória).
 - `cargo test --release` roda tudo, sempre nas cpus livres: `taskset -c 4-7,12-15 nice -n 19`. Antes de cada commit também: `cargo fmt` e `cargo clippy --all-targets -- -D warnings` sem avisos (exceção a um lint só com `#[allow]` local e o porquê num comentário).
 
 ## Feito e conferido
@@ -36,10 +42,13 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 | Pontos de retomada: `State` a partir da foto do Python | `src/snapshot.rs` | foto da criação = `create_game`; resumo de cada foto |
 | Fim da rodada: batalha de lacaios com escolha do time, empurrão de onda (uma faixa) com deslocamento dos que não nascem, cartas voltando, subir de nível, moeda de consolo, upgrades | `src/end_phase.rs` | 129 trechos "fim do turno 4 → turno seguinte" com o `State` inteiro igual, 2 deles até o fim da partida |
 | Renascimento (`RespawnHeroStep`) | `src/end_phase.rs` | ofertas de `CHOOSE_RESPAWN` e `CHOOSE_RESPAWN_HEX` (1 caso) |
+| Contrato com o frontend: eventos como dado, pedido completo (texto, campos do tipo, contexto) e opções na ordem do Python | `src/wire.rs` e os passos | eventos e pedidos das partidas gravadas, a cada decisão |
 
 Também conferidos pelas partidas gravadas: combate (ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo), efeitos ativos (`src/active.rs`), as 36 cartas de Arien e Brogan (`src/effects/`, passos novos em `src/card_steps.rs`), a passiva da Living Tsunami e a volta do lacaio à zona.
 
-**Até onde a conferência chega (07/12):** Arien × Brogan está completo. As 18 partidas gravadas batem inteiras, decisão a decisão, até o fim: 13 longas (sementes 1-13) e 5 rápidas com os lados trocados. São 4.236 trechos, todos chegam ao ponto seguinte com o estado igual, nenhum pulado, e nenhum "não portado" é atingido.
+**Até onde a conferência chega (07/12):** Arien × Brogan está completo. As 18 partidas gravadas batem inteiras, decisão a decisão, até o fim: 13 longas (sementes 1-13) e 5 rápidas com os lados trocados. São 4.236 trechos, todos chegam ao ponto seguinte com o estado igual, nenhum pulado, e nenhum "não portado" é atingido. O contrato também: 41.202 comparações iguais no replay desde o começo (os eventos nos 24.000 pontos, 18 deles o fim da partida, e 17.202 pedidos), e de novo em cada trecho.
+
+Do contrato, as partidas gravadas ainda não exercitam: o pedido de desempate entre heróis do mesmo time (`CHOOSE_ACTOR`, só existe com 2 ou mais por time), o descarte forçado (`ForceDiscard`, `ForceDiscardOrDefeat`), a proteção de lacaio (pedido e `MINION_PROTECTED`), os eventos de ficha (`TOKEN_MOVED`, `TOKEN_PUSHED`), as moedas por efeito e por assistência e o menu com valor "-".
 
 Ainda não exercitados em partida (só no ensaio): a escolha atrás do alvo no `dangerous_current`, o ganho de moedas de `war_drummer`/`master_skald` (precisa de aliado; no 1v1 não há) e o `rogue_wave`.
 
@@ -61,6 +70,7 @@ O Python é o juiz das regras; a forma é Rust (regra fundamental do `CLAUDE.md`
 | `src/effects/mod.rs` | A tabela de efeitos, o trait `HeroEffects`, a lista `HEROES`, o prelúdio e os atalhos das cartas |
 | `src/effects/<herói>.rs` | As cartas de um herói |
 | `src/data.rs`, `src/board.rs` | Heróis e mapas, embutidos no binário |
+| `src/wire.rs` | O que o frontend recebe: os eventos (`GameEvent`, `EventType`, `Events`), o texto dos pedidos (`Prompt`, `V`) e os JSON iguais aos do Python (`event_json`, `request_json`, `card_json`) |
 | `src/error.rs` | `InputError`, `DataError`, `SetupError` |
 | `src/snapshot.rs`, `src/py.rs` | Ferramentas da conferência (fotos do Python) e as imitações do CPython |
 
@@ -89,7 +99,9 @@ O Python é o juiz das regras; a forma é Rust (regra fundamental do `CLAUDE.md`
 
 | Python | Rust |
 |---|---|
-| `SelectStep(target_type=UNIT, output_key="victim_id", filters=[...])` | `SelectStep::unit(Key::VictimId, vec![...])` (também `::hex`, `::card`, `::number`, `::new`) |
+| `SelectStep(target_type=UNIT, prompt="Select adjacent unit to attack", output_key="victim_id", filters=[...])` | `SelectStep::unit("Select adjacent unit to attack", Key::VictimId, vec![...])` (também `::hex`, `::card`, `::new`). O texto é copiado letra a letra |
+| `SelectStep(target_type=NUMBER, prompt="Choose attack mode", number_options=[1, 2], number_labels={1: "Attack Adjacent", 2: "..."})` | `SelectStep::number("Choose attack mode", Key::AttackChoice, &[(1, "Attack Adjacent"), (2, "...")])` |
+| `MayRepeatOnceStep(steps_template=[...], prompt="...")` | `MayRepeat { prompt: "...", ..MayRepeat::once(passos) }` (sem `prompt`, o padrão do Python) |
 | `RangeFilter(max_range=1)`, `TeamFilter(relation="ENEMY")`, `ObstacleFilter(is_obstacle=False)` | `Filter::within(1)`, `Filter::enemy()`, `Filter::empty()` |
 | `is_mandatory=False` | `optional(passo)` |
 | `active_if_key="x"`, `skip_if_key="x"` | `active_if(Key::X, passo)`, `skip_if(Key::X, passo)` |
@@ -106,7 +118,12 @@ Exemplo (Onslaught, do Brogan):
 
 ```rust
 "onslaught" => vec![
-    SelectStep::unit(Key::VictimId, vec![Filter::within(1), Filter::enemy()]).into(),
+    SelectStep::unit(
+        "Select adjacent unit to attack",
+        Key::VictimId,
+        vec![Filter::within(1), Filter::enemy()],
+    )
+    .into(),
     Step::RecordHex { unit_key: Key::VictimId, output_key: Key::VictimHex }.into(),
     AttackSequence { target_id_key: Some(Key::VictimId), ..AttackSequence::new(damage, 1) }.into(),
     optional(MoveUnit {
@@ -129,10 +146,52 @@ Para conferir o herói: grave partidas dele (`tools/conferencia/trace_games.py`)
 - A função do passo recebe os campos, `base`, `game` e `st`, e devolve um `StepResult`:
   - `StepResult::done()`: terminou;
   - `StepResult::then(passos)`: terminou e empilha estes (o primeiro roda primeiro);
-  - `StepResult::ask(Request::new(tipo, quem, opções))`: pede uma decisão. A resposta chega em `base.pending` e o passo roda de novo do começo;
-  - `StepResult::abort()` e `StepResult::abort_if(obrigatório)`: aborta a ação;
-  - `StepResult::event()`: terminou e houve evento público. O ensaio para no primeiro evento, então todo passo que emite `GameEvent` no Python tem de marcar.
+  - `st.ask(Request::new(tipo, quem, texto, opções))`: pede uma decisão (ver "Como escrever um pedido"). A resposta chega em `base.pending` e o passo roda de novo do começo;
+  - `StepResult::abort()` e `StepResult::abort_if(obrigatório)`: aborta a ação.
+- Todo `GameEvent` que o passo emite no Python é um `st.emit(..)` no mesmo ponto (ver "Como emitir um evento").
 - Uma linha no despacho (`Step::resolve`).
+
+### Como emitir um evento
+
+Onde o Python devolve `events=[GameEvent(...)]`, o Rust chama `st.emit` com os mesmos campos, na mesma ordem:
+
+| Python | Rust |
+|---|---|
+| `GameEvent(event_type=GameEventType.UNIT_MOVED, actor_id=unit, from_hex=a, to_hex=b, metadata={"range": r})` | `st.emit(\|\| GameEvent::new(EventType::UnitMoved).actor(unit).from(a).to(b).meta("range", r))` |
+| `metadata={"reason": "kill"}` | `.meta("reason", "kill")` (texto fixo) |
+| `metadata={"card_id": card.id, "card_name": card.name}` | `.meta("card_id", V::Card(c)).meta("card_name", V::CardName(c))` |
+
+- O evento é escrito dentro de um fecho (`|| ...`): com a partida fora do ar (treino, busca, ensaio) ele nem é montado. Por isso, o que o evento precisa do estado de **antes** (de onde a unidade saiu) é guardado numa variável antes de mexer no estado, e o fecho só copia valores.
+- `actor`, `target`, `from` e `to` aceitam o valor ou um `Option`. As casas são `Hex`.
+- Os valores de `metadata` são números, `bool`, `Option<i32>` (vira `null`), `Team`, `Action`, texto fixo ou um `wire::V` (`V::Unit`, `V::Card`, `V::CardName`, `V::Hex`, `V::Effect`...). Os ids só viram texto na borda (`wire::event_json`). Dicionário dentro de `metadata` (o `rune_slots`) ainda não existe em `wire::Meta`: quem precisar acrescenta.
+- A ordem importa: dois eventos do mesmo passo saem na ordem do Python, e o evento de um passo que depois aborta também sai (o `process_stack` do Python guarda os eventos antes de olhar o aborto).
+- O ensaio só quer saber se saiu algum evento: `st.emit` marca isso sozinho. Não existe mais `StepResult::event()`.
+- Tipo de evento novo: os 38 do Python já estão em `wire::EventType`.
+
+### Como escrever um pedido
+
+`Request::new(tipo, quem, texto, opções)` segue a ordem do `create_input_request` do Python.
+
+- **Texto fixo:** a `&'static str`, copiada letra a letra do Python. O frontend reconhece alguns pedidos pelo texto.
+- **f-string:** `Prompt::with("Team {}, choose a minion to remove ({} remaining).", &[V::Team(time), V::Int(n)])`. Cada `{}` é um `{...}` do Python, na ordem (no máximo 4). O valor diz como o Python o escreveria: `V::Hero(h)` é o id do herói, `V::Unit(e)` o id da entidade, `V::UnitName(e)` o nome, `V::CardName(c)` o nome da carta, `V::Team`, `V::Action`, `V::Int`, `V::Signed` (com sinal, o `{:+d}`) e `V::Offered` (a lista das opções do pedido). O texto só é montado na borda (`Prompt::render`); o motor não aloca nada por ele.
+- **`can_skip=True`:** `.skippable(true)`.
+- **O que só quem mostra o pedido usa** vai dentro de `.live(st, |r| ...)`, que só roda com a partida no ar:
+  - o texto e os números de cada opção (`InputOption.text` e `.metadata`): `r.info(opções.iter().map(|o| OptionInfo::new(texto).meta("type", ..).meta("value", ..)))`, na ordem das opções. Sem isso o texto da opção é o padrão (o id; "Yes", "No", "Confirm");
+  - as chaves a mais do pedido (o `**context` do Python): `r.context("attack_value", valor)`, com o nome do Python.
+- **Os campos de cada tipo** (`valid_options`, `candidates`, `valid_hexes`, `options`, `player_ids`, `players`) saem de `wire::request_json`, que copia o `InputRequest.to_dict()`. Tipo de pedido novo: um caso lá.
+- **A ordem das opções é a do Python.** O frontend mostra nessa ordem e o bot desempata pela primeira. De onde ela vem:
+  - casas: a ordem do dicionário `Board.tiles`, que é `Board::py_order` (as casas de cada zona na ordem do conjunto `Zone.hexes` do CPython, zona a zona). O `SelectStep` de casa já usa. O terreno de fora das zonas sai de uma união de conjuntos no Python e aqui fica em ordem de id: nenhuma escolha portada o oferece;
+  - unidades e fichas: a ordem das chaves de `entity_locations`, que é `st.board_order()` (quem entra no tabuleiro vai para o fim, quem só muda de casa fica onde está; a posição fica em `Entity::rank`). O `SelectStep` de unidade e `end_phase::units_in_zone` já usam;
+  - cartas, números e ações: a ordem em que o Python monta a lista. Onde o Python percorre um `set` de outra coisa, use `src/py.rs`; se não der, pare e relate em vez de inventar uma ordem.
+
+### Ligado e desligado
+
+O que só o jogo ao vivo precisa é ligado por partida e, desligado, não custa nada (regra do `CLAUDE.md`):
+
+- `st.events = Events::on()` liga a coleta; o servidor leva os eventos a cada comando com `st.take_events()`. O padrão é desligado.
+- `st.live()` diz se está ligado. Desligado, `st.emit` não monta o evento e `Request::live` não monta os textos das opções nem o contexto.
+- A ordem das opções e o texto do pedido (que não aloca) são iguais ligado ou desligado.
+- O texto impresso e a imagem das cartas ficam fora do `CardDef`, numa tabela lida na primeira consulta (`data::card_print`).
 
 ### Como escrever um filtro
 
@@ -182,6 +241,14 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 | 07/12/2026 | Rust (`padroes-rust` `b486ffa`, release), depois da passada de padrões | 204,3 | 10.317 | 291.836 | antes e depois medidos alternados na mesma hora, 30 s cada, cpu 5 a 100%: base (`2e922b0`) 154,0 e 151,4 partidas/s; depois 204,3 e 184,8 (+22% a +33%). Em 16 rodadas de 3 s com a ordem sorteada, a passada mediana foi de 211,8 para 277,5 mil decisões/s (+31%) e a melhor de 240,7 para 310,4 mil |
 
+| 07/12/2026 | Rust (`contrato-no-motor`, release, 1 unidade de compilação), com eventos e pedidos completos | 232,7 | 11.751 | 332.413 | coleta de eventos **desligada** (o treino). Medidos alternados, 3 rodadas de 10 s, cpu 5 a 100%, passada mediana em mil decisões/s: antes como estava (`96a7f20`, 16 unidades) 319,0 / 319,5 / 322,3; antes com 1 unidade 328,4 / 331,8 / 327,9; depois desligada 332,0 / 332,4 / 333,8; depois **ligada** (`--events`) 327,0 / 327,0 / 324,7 (~2% abaixo da desligada) |
+
+O contrato (eventos, textos, ordem das opções) não custa nada com a coleta desligada: +1% sobre a base com a mesma compilação, dentro do ruído. O que foi preciso para isso:
+- **uma unidade de compilação** (`codegen-units = 1` no `Cargo.toml`). Com as 16 do padrão, a primeira versão do contrato media 5% abaixo da base, e nenhum corte no código novo mexia nesse número: as funções de `rules.rs`, que não tinham mudado, estavam compiladas de outro jeito (outro tamanho, outras funções embutidas). Com uma unidade a base ganha de 3% a 5% e essa diferença some;
+- **o texto impresso das cartas fora do `CardDef`** (`data::card_print`): dentro dele, a régua caía de 1,5% a 2,5% (medido com uma unidade). A causa provável, não conferida, é a memória: os textos ficam entre os blocos que o motor lê o tempo todo;
+- **a ordem do tabuleiro num número por entidade** (`Entity::rank`), e não numa lista no estado, que era um bloco a mais a copiar em cada ensaio (cerca de 2%, medido ainda com 16 unidades);
+- sem medição própria, por forma: o pedido vai direto para o estado (`st.ask`), e não dentro do `StepResult` que todo passo devolve; os textos das opções e o contexto do pedido só são montados com a partida no ar (`Request::live`).
+
 A passada de padrões não tinha a velocidade como alvo. O ganho veio de quatro trocas de forma:
 - chave do contexto de um byte no lugar de texto (cerca de +4% sozinha; o contexto como array indexado pela chave foi medido e ficou ~4% atrás do vetor pequeno);
 - o efeito de cada carta resolvido na criação da partida, em vez de uma busca por texto num dicionário a cada consulta;
@@ -194,8 +261,11 @@ Rodar (da raiz do repo):
 ```
 PATH=$HOME/.cargo/bin:$PATH taskset -c 4-7,12-15 nice -n 19 cargo build --release --example regua
 /usr/bin/time -v taskset -c 5 target/release/examples/regua --secs 30
+taskset -c 5 target/release/examples/regua --secs 30 --events
 taskset -c 5 target/release/examples/regua --diag
 ```
+
+`--events` mede com a coleta de eventos ligada e os eventos levados a cada decisão, como no jogo ao vivo. Sem ela, a coleta fica desligada, como no treino.
 
 Diagnósticos do Rust (07/12, `--diag`, média por ponto de decisão; antes e depois da passada de padrões, medidos em sequência):
 
@@ -209,6 +279,8 @@ Diagnósticos do Rust (07/12, `--diag`, média por ponto de decisão; antes e de
 
 Memória de pico: 6 MB. O `State` tem 488 bytes no lugar, em 34 blocos no heap.
 
+Com o contrato (`contrato-no-motor`, coleta desligada, contra a base com a mesma compilação): o `State` tem 616 bytes no lugar (o pedido em aberto guarda o texto) nos mesmos 34 blocos, 4,3 KB no heap; copiar o estado 1,03 µs (era 0,99), listar as opções 2,62 µs (2,58), aplicar uma decisão 3,23 µs (3,19), 36 blocos e 6,5 KB por decisão (iguais).
+
 Gargalos anotados (sem otimizar ainda):
 - listar as opções toma ~59% do tempo;
 - o ensaio clona o estado inteiro para cada opção ensaiada, e cada decisão aloca quase o mesmo que uma cópia do `State`;
@@ -221,14 +293,11 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 
 ## Próximo
 
-1. **O contrato com o frontend dentro do motor** (`docs/pesquisa/contrato-frontend.md`), antes dos heróis novos, para eles já nascerem certos:
-   - os eventos de verdade (`GameEvent`: 38 tipos, 70 pontos de emissão), completos e na ordem, inclusive os de passos que abortaram; hoje o Rust só marca "houve evento";
-   - o texto de cada pedido (o frontend reconhece pedidos pelo texto: "direction", "line of spaces") e o formato `to_dict` de cada tipo de pedido;
-   - conferência de eventos e pedidos nas partidas gravadas.
+1. **Regravar as partidas dos outros heróis** com eventos e pedidos: acrescentar os `<herói>-brogan` (2 sementes cada, como estão) a `tools/conferencia/regravar_fixtures.py`, no ponto `# ACRESCENTAR AQUI`, e regravar. A da Razzle continua em `traces-pendentes/`. Sem isso, o contrato desses heróis não tem com o que comparar. (O contrato dentro do motor, para Arien × Brogan, está feito: ver "Como emitir um evento" e "Como escrever um pedido".)
 2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
 3. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
    - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
    - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
    - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
-   - pendências: essas partidas ainda não têm eventos nem textos de pedido (regravar com `regravar_fixtures.py`), e o teste lê todas as partidas de uma vez (15 s e muita memória; passar a ler uma por vez).
+   - pendência: essas partidas ainda não têm eventos nem textos de pedido (item 1).
 4. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
