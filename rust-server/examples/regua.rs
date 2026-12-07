@@ -412,15 +412,14 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static ALLOCATOR: CountingAlloc = CountingAlloc;
 
-/// Bytes e blocos que uma cópia do estado pede ao alocador: o heap do `State`.
-fn heap_of(st: &State) -> (usize, usize) {
+/// Roda `f` contando bytes e blocos pedidos ao alocador.
+fn counted<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     ALLOC_BYTES.store(0, Relaxed);
     ALLOC_BLOCKS.store(0, Relaxed);
     COUNTING.store(true, Relaxed);
-    let copy = st.clone();
+    let out = f();
     COUNTING.store(false, Relaxed);
-    drop(copy);
-    (ALLOC_BYTES.load(Relaxed), ALLOC_BLOCKS.load(Relaxed))
+    (out, ALLOC_BYTES.load(Relaxed), ALLOC_BLOCKS.load(Relaxed))
 }
 
 /// Custo de copiar o estado, de listar as opções e de aplicar uma decisão, em cada ponto de
@@ -428,12 +427,23 @@ fn heap_of(st: &State) -> (usize, usize) {
 fn diagnose(games: &[Prepared]) -> Result<(), String> {
     let (mut copy, mut list, mut apply_t) = (Vec::new(), Vec::new(), Vec::new());
     let (mut heap, mut blocks, mut heap_max, mut mismatched) = (0, 0, 0, 0);
+    let (mut apply_bytes, mut apply_blocks) = (0, 0);
     for p in games {
         let mut st = p.start.clone();
         for a in &p.answers {
             advance(&p.game, &mut st)?;
-            let (bytes, n) = heap_of(&st);
+            // O heap do `State` é o que uma cópia pede ao alocador.
+            let (twin, bytes, n) = counted(|| st.clone());
             (heap, blocks, heap_max) = (heap + bytes, blocks + n, heap_max.max(bytes));
+            drop(twin);
+            // Alocações de uma decisão, numa cópia (contar não entra no tempo de aplicar).
+            let mut trial = st.clone();
+            let (r, bytes, n) = counted(|| {
+                apply(&p.game, &mut trial, a);
+                advance(&p.game, &mut trial)
+            });
+            r?;
+            (apply_bytes, apply_blocks) = (apply_bytes + bytes, apply_blocks + n);
             let t0 = Instant::now();
             drop(black_box(st.clone()));
             copy.push(t0.elapsed());
@@ -470,6 +480,11 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
     summary(
         "aplicar uma decisão (até a próxima decisão, listagem dela incluída)",
         &apply_t,
+    );
+    println!(
+        "alocações ao aplicar uma decisão: média {} blocos, {} bytes",
+        apply_blocks / points,
+        apply_bytes / points
     );
     if mismatched > 0 {
         println!("aviso: {mismatched} pedidos gerados de novo com outro número de opções");
