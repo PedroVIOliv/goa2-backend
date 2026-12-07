@@ -11,7 +11,12 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
   - `py_values.py`: valores internos do CPython que o Rust imita;
   - `export_heroes.py`: dados dos heróis (`data/heroes.json`);
   - `trace_games.py`: partidas gravadas.
-- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos.
+- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
+- **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
+  - **começo de rodada**: a primeira decisão de planejamento da rodada (na rodada 1, a criação);
+  - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
+
+  Cada ponto é refeito sozinho até o ponto seguinte (um trecho). Ao chegar a um começo de rodada, o estado inteiro do Rust é comparado com a foto (o `Debug` do `State`). O que o `State` ainda não representa (efeito ativo, marcador, contexto não vazio, ficha no tabuleiro...) vai na lista `unsupported` da foto, e o ponto é pulado com aviso. A foto da criação carregada tem de dar o mesmo `State` de `create_game` (23 criações e as partidas).
 - `cargo test --release` roda tudo, sempre nas cpus livres: `taskset -c 4-7,12-15 nice -n 19`.
 
 ## Feito e conferido
@@ -27,12 +32,13 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 | Planejamento, revelação, iniciativa, desempate, fim do turno | `src/phases.rs`, `src/steps.rs` | partidas gravadas |
 | Menu de ação (`ResolveCardStep`) com o ensaio | `src/steps.rs`, `src/probe.rs` | partidas gravadas |
 | Movimento e viagem rápida: casas alcançáveis, filtros de casa, seleção de casa | `src/rules.rs`, `src/filters.rs`, `src/steps.rs` | partidas gravadas |
+| Pontos de retomada: `State` a partir da foto do Python | `src/snapshot.rs` | foto da criação = `create_game`; resumo de cada foto |
 
 Escrito e compilando, mas a conferência ainda não chega lá:
 - combate (`src/combat.rs`): sequência de ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo;
 - seleção de unidade com os filtros de time, tipo, identidade e imunidade.
 
-**Até onde a conferência chega (07/12):** 1, 4 e 1 decisão nas 3 partidas Arien × Brogan. Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade.
+**Até onde a conferência chega (07/12):** 2, 5 e 2 decisões nas 3 partidas Arien × Brogan desde o começo (na contagem antiga, 1, 4 e 1). Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade. Trecho a trecho: 292 trechos, 17 pulados por efeito ativo; os de rodada param nos efeitos de carta, os de fim do turno 4 no `EndPhaseStep`.
 
 ## Como o código segue o Python
 
