@@ -28,6 +28,16 @@ O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) t
   False`), e o servidor ao vivo liga a marca nos pedidos do dono do turno. As `options`
   canônicas ao lado continuam como sempre foram.
 
+Cada partida leva ainda `coverage`: o que o Python executou nela (ganchos e passos de cada
+efeito de carta, classes de passo e de filtro; ver `medir_cobertura.py`), para
+`cobertura.py` e `gravar_cobertura.py`. O Rust não lê esse campo. `--no-coverage` o desliga.
+
+`--agent primary` joga com a variante que prefere a ação principal da carta (90% das vezes) e
+quase nunca pula o que pode ser pulado. `--agent close` faz o mesmo e, ao escolher uma casa, vai
+(80% das vezes) para a mais perto de um herói inimigo; `--agent group`, para a mais perto de um
+aliado (sem aliado, de um inimigo). Juntar os heróis é o que faz rodar os efeitos que dependem de
+herói ao lado ou no raio. O padrão (`random`) é o `RandomAgent` de sempre.
+
 Uso (da raiz deste repo, com o Python da referência; `regravar_fixtures.py` roda todos):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/trace_games.py \
@@ -48,6 +58,7 @@ import json
 import random
 import time
 
+import medir_cobertura  # ao lado deste arquivo
 from automata.harness.game_runner import continue_game
 from automata.agents.contracts import PlanningDecision
 from automata.runtime.effects import register_all_effects
@@ -207,10 +218,31 @@ def snapshot(state, point, decision):
     }
 
 
-class TraceAgent:
-    """Escolhe ao acaso entre as opções em ordem canônica e grava tudo."""
+# Variante `primary`: chance de escolher a ação principal no menu da carta e de pular o que
+# pode ser pulado (o `random` pula 10%).
+PRIMARY_BIAS = 0.9
+PRIMARY_SKIP = 0.03
+CLOSE_BIAS = 0.8
 
-    def __init__(self, seed, log, points, events):
+
+def hex_distance(option, hex_):
+    """Distância em casas entre uma opção (`{"q", "r", "s"}`) e uma casa do estado (`Hex`)."""
+    dq, dr = option["q"] - hex_.q, option["r"] - hex_.r
+    return (abs(dq) + abs(dr) + abs(dq + dr)) // 2
+
+
+class TraceAgent:
+    """Escolhe ao acaso entre as opções em ordem canônica e grava tudo.
+
+    Com `primary`, prefere a ação principal da carta (`CHOOSE_ACTION`, opção "Primary: ...").
+    Com `approach` ("enemy" ou "ally"), além disso, escolhe a casa mais perto de um herói
+    inimigo ou aliado.
+    """
+
+    def __init__(self, seed, log, points, events, primary=False, approach=None):
+        self.primary = primary or approach is not None
+        self.approach = approach
+        self.skip_chance = PRIMARY_SKIP if self.primary else 0.1
         self.rng = random.Random(seed)
         self.log = log
         self.points = points
@@ -240,6 +272,21 @@ class TraceAgent:
         self.log.append(rec)
         return PlanningDecision.commit(card)
 
+    def closest_hex(self, state, me, options, fallback):
+        """Com chance `CLOSE_BIAS`, uma das casas mais perto do herói de que se aproxima."""
+        spots = {str(e): h for e, h in state.entity_locations.items()}
+        mine = next((color for color, t in state.teams.items()
+                     if any(str(h.id) == me for h in t.heroes)), None)
+        heroes = [(color == mine, spots[str(h.id)]) for color, t in state.teams.items()
+                  for h in t.heroes if str(h.id) != me and str(h.id) in spots]
+        others = [spot for ally, spot in heroes if ally == (self.approach == "ally")]
+        others = others or [spot for _, spot in heroes]
+        if not others or self.rng.random() >= CLOSE_BIAS:
+            return fallback
+        near = {canon(o): min(hex_distance(o, h) for h in others) for o in options}
+        best = min(near.values())
+        return self.rng.choice([o for o in options if near[canon(o)] == best])
+
     def choose_input(self, state, request, **_):
         rec = {"kind": "input", "type": request.request_type.value, "player": request.player_id,
                "can_skip": request.can_skip, "state": digest(state),
@@ -262,8 +309,15 @@ class TraceAgent:
         else:
             options = sorted((selection_value(o) for o in request.options), key=canon)
             rec["options"] = options
-            if options and not (request.can_skip and self.rng.random() < 0.1):
+            principal = [selection_value(o) for o in request.options
+                         if o.text.startswith("Primary")]
+            if (self.primary and request.request_type.value == "CHOOSE_ACTION" and principal
+                    and self.rng.random() < PRIMARY_BIAS):
+                answer = principal[0]
+            elif options and not (request.can_skip and self.rng.random() < self.skip_chance):
                 answer = self.rng.choice(options)
+                if self.approach and request.request_type.value == "SELECT_HEX":
+                    answer = self.closest_hex(state, request.player_id, options, answer)
             elif request.can_skip:
                 answer = "SKIP"
             else:
@@ -286,6 +340,9 @@ def main():
     ap.add_argument("--game-type", default="LONG")
     ap.add_argument("--seeds", default="1-10")
     ap.add_argument("--max-rounds", type=int, default=None)
+    ap.add_argument("--agent", choices=("random", "primary", "close", "group"),
+                    default="random")
+    ap.add_argument("--no-coverage", action="store_true")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -293,6 +350,7 @@ def main():
     import goa2.engine.phases as phases
     ref = goa2.__file__.rsplit("/src/", 1)[0]
     register_all_effects()
+    cov = None if a.no_coverage else medir_cobertura.install()
     red, blue = a.red.split(","), a.blue.split(",")
 
     # Ponto de retomada no fim do turno 4: `start_end_phase` roda com a pilha vazia (o
@@ -328,18 +386,31 @@ def main():
             points = [snapshot(state, "round_start", 0)]
             events = []
             live.update(state=state, log=log, points=points, events=events)
-            agent = TraceAgent(seed, log, points, events)
+            agent = TraceAgent(seed, log, points, events, primary=a.agent == "primary",
+                               approach={"close": "enemy", "group": "ally"}.get(a.agent))
+            if cov:
+                cov.start(state)
             agents = {str(h.id): agent for t in state.teams.values() for h in t.heroes}
             head = {"map": a.map, "red": red, "blue": blue, "game_type": a.game_type, "seed": seed,
                     "rules_version": state.rules_version, "initial": digest(state)}
+            if a.agent != "random":
+                head["agent"] = a.agent
             t0 = time.perf_counter()
             result = continue_game(state, agents, max_rounds=a.max_rounds)
             secs = time.perf_counter() - t0
-            f.write(json.dumps({"game": head, "decisions": log, "points": points,
-                                "end": {"winner": result.winner, "reason": result.reason,
-                                        "rounds": result.rounds, "final": digest(state),
-                                        "events": agent.take_events()},
-                                "seconds": round(secs, 3)}, separators=(",", ":")) + "\n")
+            record = {"game": head, "decisions": log, "points": points,
+                      "end": {"winner": result.winner, "reason": result.reason,
+                              "rounds": result.rounds, "final": digest(state),
+                              "events": agent.take_events()},
+                      "seconds": round(secs, 3)}
+            if cov:
+                record["coverage"] = {
+                    **cov.export(),
+                    "levels": {str(h.id): h.level for t in state.teams.values()
+                               for h in t.heroes},
+                }
+                cov.start(None)
+            f.write(json.dumps(record, separators=(",", ":")) + "\n")
             print(f"seed {seed}: {result.reason} {result.winner} r{result.rounds} "
                   f"{len(log)} decisões {secs:.2f}s")
 
