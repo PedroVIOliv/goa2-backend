@@ -299,6 +299,7 @@ fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
                 target_key: Key::VictimId,
                 distance_key: None,
                 distance: 1,
+                collision_key: None,
             }],
         );
         st.request.map(|r| (r.kind, r.player))
@@ -378,4 +379,185 @@ fn adjacent_to_obstacles_and_over_the_top() {
     assert_eq!(passes(&st, minion), obstacles(&st, minion_tile) >= 3);
     st.heroes[0].level = 7;
     assert!(!passes(&st, brogan), "abaixo do nível 8 não vale");
+}
+
+/// Wasp, Static Barrier (`STATIC_BARRIER`): herói inimigo fora do raio vê as casas de dentro
+/// como obstáculo; herói inimigo dentro do raio vê as de fora. Aliado, lacaio e efeito de outro
+/// turno não sofrem.
+#[test]
+fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
+    let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let minion = (0..st.entities.len() as EntityId)
+        .find(|e| st.hero_of(*e).is_none() && st.team_of(&g, *e) == st.team_of(&g, brogan))
+        .unwrap();
+    let hex = |t: u16| g.board.tile(t).hex;
+    let origin = st.pos[me as usize].unwrap();
+    // Uma casa livre a `d` casas da Wasp.
+    let free_at = |st: &State, d: u8| {
+        (0..g.board.tiles.len() as u16)
+            .find(|t| {
+                st.occupant[*t as usize].is_none()
+                    && !g.board.tile(*t).terrain
+                    && hex(*t).distance(hex(origin)) == d
+            })
+            .unwrap()
+    };
+    let (near, far) = (free_at(&st, 1), free_at(&st, 5));
+    let scope = EffectScope {
+        shape: Shape::Global,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::EnemyHeroes,
+    };
+    let barrier = ActiveEffect {
+        source: me,
+        is_active: true,
+        barrier_radius: 2,
+        barrier_origin: Some(me),
+        ..ActiveEffect::new(EffectType::StaticBarrier, scope, DurationType::ThisTurn)
+    };
+    let obstacle =
+        |st: &State, tile, actor| goa2::rules::is_obstacle_for_actor(&g, st, tile, actor);
+    // Sem o efeito, nenhuma casa vazia é obstáculo.
+    st.place(brogan, far);
+    assert!(!obstacle(&st, near, Some(brogan)));
+    create_effect(&g, &mut st, barrier);
+    // Brogan fora do raio: o de dentro é obstáculo, o de fora não.
+    assert!(obstacle(&st, near, Some(brogan)));
+    assert!(!obstacle(&st, free_at(&st, 4), Some(brogan)));
+    // Sem ator, vale quem age (a Wasp, aliada do efeito).
+    assert!(!obstacle(&st, near, None));
+    // A Wasp e o lacaio não sofrem.
+    assert!(!obstacle(&st, free_at(&st, 3), Some(me)));
+    assert!(!obstacle(&st, near, Some(minion)));
+    // Brogan dentro do raio: o de fora é obstáculo, o de dentro não.
+    let inside = free_at(&st, 2);
+    st.place(brogan, inside);
+    assert!(obstacle(&st, free_at(&st, 4), Some(brogan)));
+    assert!(!obstacle(&st, near, Some(brogan)));
+    // O efeito é deste turno.
+    st.turn += 1;
+    assert!(!obstacle(&st, free_at(&st, 4), Some(brogan)));
+}
+
+/// Wasp, Magnetic Dagger: depois do ataque, unidades inimigas no raio não podem ser trocadas nem
+/// colocadas por elas mesmas nem por heróis inimigos (mover e empurrar seguem livres), neste turno.
+#[test]
+fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
+    use goa2::active::DisplacementType::{Move, Place, Push, Swap};
+    let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    put_next_to(&g, &mut st, brogan, me);
+    let card = g.heroes[0]
+        .deck
+        .clone()
+        .find(|c| g.cards[*c as usize].effect_id == "magnetic_dagger")
+        .unwrap();
+    let radius = goa2::effects::compute_card_stats(&g, &st, me, card)
+        .radius
+        .unwrap();
+    // O último passo da carta é a criação do efeito (o ataque, antes dele, pede alvo).
+    let steps = goa2::effects::get_steps(&g, &st, 0, card);
+    st.stack.push(steps.into_iter().last().unwrap());
+    process_stack(&g, &mut st);
+    let can = |st: &State, actor, kind| goa2::rules::can_be_displaced(&g, st, brogan, actor, kind);
+    assert!(!can(&st, brogan, Place) && !can(&st, brogan, Swap));
+    assert!(can(&st, brogan, Move) && can(&st, brogan, Push));
+    assert!(can(&st, me, Place), "quem criou o efeito não é bloqueado");
+    // Fora do raio, vale tudo.
+    let hex = |t: u16| g.board.tile(t).hex;
+    let outside = (0..g.board.tiles.len() as u16)
+        .find(|t| {
+            st.occupant[*t as usize].is_none()
+                && !g.board.tile(*t).terrain
+                && i32::from(hex(*t).distance(hex(st.pos[me as usize].unwrap()))) > radius
+        })
+        .unwrap();
+    st.place(brogan, outside);
+    assert!(can(&st, brogan, Place) && can(&st, brogan, Swap));
+}
+
+/// Wasp, Stop/Reflect/Deflect Projectiles (`build_defense_steps`, `build_on_block_steps`): contra
+/// ataque à distância o bloqueio é automático e, no Reflect, o atacante descarta uma carta (no
+/// Deflect, o atacante não é alvo); contra ataque corpo a corpo a defesa é inválida e nada
+/// acontece depois.
+#[test]
+fn projectile_cards_block_only_ranged_attacks() {
+    // Brogan ataca a Wasp, ao lado dele, e ela defende com a carta; devolve o que o motor pede depois.
+    let defend = |effect: &str, ranged: bool| {
+        let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        put_next_to(&g, &mut st, brogan, me);
+        let card = g.heroes[0]
+            .deck
+            .clone()
+            .find(|c| g.cards[*c as usize].effect_id == effect)
+            .unwrap();
+        st.heroes[0].hand = vec![card];
+        st.cards[card as usize].facedown = false;
+        st.current_actor = Some(brogan);
+        st.ctx.set(Key::VictimId, Val::Entity(me));
+        run(
+            &g,
+            &mut st,
+            vec![Step::AttackSequence(Box::new(
+                goa2::combat::AttackSequence {
+                    is_ranged: ranged,
+                    target_id_key: Some(Key::VictimId),
+                    ..goa2::combat::AttackSequence::new(1, 3)
+                },
+            ))],
+        );
+        let req = st.request.clone().unwrap();
+        assert_eq!(req.kind, ReqKind::SelectCardOrPass);
+        submit_input(&mut st, Sel::Card(card)).unwrap();
+        process_stack(&g, &mut st);
+        let blocked = st.ctx.get(Key::BlockSucceeded).cloned();
+        (st.request.clone(), blocked, brogan)
+    };
+    let me = goa2::engine::Player::Hero(0);
+    // Reflect contra ataque à distância: bloqueia e a Wasp escolhe quem descarta (opcional).
+    let (req, blocked, brogan) = defend("reflect_projectiles", true);
+    assert_eq!(blocked, Some(Val::Bool(true)));
+    let req = req.expect("o Reflect pede o herói que descarta");
+    assert_eq!((req.kind, req.player), (ReqKind::SelectUnit, me));
+    assert_eq!(req.options, vec![Sel::Entity(brogan)]);
+    assert!(req.can_skip);
+    // Corpo a corpo: a defesa é inválida, o bloqueio falha e não há "se bloquear".
+    let (req, blocked, _) = defend("reflect_projectiles", false);
+    assert_eq!(blocked, Some(Val::Bool(false)));
+    assert!(req.is_none_or(|r| r.kind != ReqKind::SelectUnit));
+    // Deflect: o atacante é o único herói inimigo, então não há a quem pedir.
+    let (req, blocked, _) = defend("deflect_projectiles", true);
+    assert_eq!(blocked, Some(Val::Bool(true)));
+    assert!(req.is_none());
+    // Stop Projectiles bloqueia e só.
+    let (req, blocked, _) = defend("stop_projectiles", true);
+    assert_eq!(blocked, Some(Val::Bool(true)));
+    assert!(req.is_none());
+}
+
+/// `PushUnitStep.collision_output_key`: guarda se o empurrão parou na borda ou num obstáculo.
+#[test]
+fn push_reports_whether_it_collided() {
+    let push = |distance: i32| {
+        let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        put_next_to(&g, &mut st, brogan, me);
+        st.ctx.set(Key::VictimId, Val::Entity(brogan));
+        run(
+            &g,
+            &mut st,
+            vec![Step::PushUnit {
+                target_key: Key::VictimId,
+                distance_key: None,
+                distance,
+                collision_key: Some(Key::PushCollision),
+            }],
+        );
+        st.ctx.get(Key::PushCollision).cloned()
+    };
+    assert_eq!(push(0), Some(Val::Bool(false)), "sem andar, sem colisão");
+    assert_eq!(push(60), Some(Val::Bool(true)), "o mapa acaba antes");
 }

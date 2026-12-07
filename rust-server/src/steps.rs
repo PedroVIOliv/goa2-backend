@@ -214,6 +214,8 @@ pub enum Step {
         target_key: Key,
         distance_key: Option<Key>,
         distance: i32,
+        /// `collision_output_key`: grava aqui se o empurrão parou num obstáculo ou na borda.
+        collision_key: Option<Key>,
     },
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
@@ -649,10 +651,12 @@ impl Step {
                 target_key,
                 distance_key,
                 distance,
+                collision_key,
             } => crate::steps::movement::push_unit(
                 *target_key,
                 *distance_key,
                 *distance,
+                *collision_key,
                 base.optional,
                 game,
                 st,
