@@ -257,7 +257,7 @@ fn move_sequence(unit: u8, range: i32, range_stat: bool, destination_key: Key, o
     let base = Base { optional, ..Default::default() };
     let mv = Frame {
         base: base.clone(),
-        step: Step::MoveUnit { unit: actor, destination_key, range, is_movement_action: true, pass_through: false },
+        step: Step::MoveUnit { unit: actor, destination_key, range, is_movement_action: true, pass_through: false, target_hex: None },
     };
     if st.ctx.get(destination_key).is_some_and(Val::truthy) {
         return StepResult::then(vec![mv]);
@@ -289,8 +289,22 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
 
 /// `MoveUnitStep` (`steps/movement.py`), sem minas nem linha reta forçada.
 #[allow(clippy::too_many_arguments)]
-fn move_unit(unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool, optional: bool, game: &Game, st: &mut State) -> StepResult {
-    let Some(Val::Hex(dest)) = st.ctx.get(destination_key).cloned() else { return StepResult::done() };
+fn move_unit(
+    unit: EntityId,
+    destination_key: Key,
+    range: i32,
+    is_movement_action: bool,
+    pass_through: bool,
+    target_hex: Option<crate::board::Hex>,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let from_ctx = || match st.ctx.get(destination_key) {
+        Some(Val::Hex(h)) => Some(*h),
+        _ => None,
+    };
+    let Some(dest) = target_hex.or_else(from_ctx) else { return StepResult::done() };
     let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
     let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
     let actor = st.current_actor.unwrap_or(unit);
@@ -329,7 +343,7 @@ pub enum Step {
     FindNextActor,
     // steps/combat.py
     RespawnHero { hero: u8 },
-    ReturnMinionToZone,
+    ReturnMinionToZone { processed: Vec<EntityId> },
     CheckLanePush,
     AttackSequence(Box<crate::combat::AttackSequence>),
     ResolveCombat { damage: i32, target_key: Key },
@@ -357,7 +371,8 @@ pub enum Step {
     ResolvePreActionMovement { hero: Option<u8>, hero_key: Option<Key> },
     /// `range_stat`: soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
     MoveSequence { unit: u8, range: i32, range_stat: bool, destination_key: Key },
-    MoveUnit { unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool },
+    /// `target_hex`: o `target_hex_arg` do Python (tem precedência sobre `destination_key`).
+    MoveUnit { unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool, target_hex: Option<crate::board::Hex> },
     FastTravelSequence { unit: u8, card: CardId },
     FastTravelUnit { unit: EntityId, destination_key: Key },
     /// As ações de limpar (`_clear_steps`).
@@ -372,7 +387,6 @@ pub enum Step {
     // steps/movement.py
     MoveUnitFull(Box<crate::card_steps::MoveUnitStep>),
     PushUnit { target_key: Key, distance_key: Option<Key>, distance: i32 },
-    PlaceUnit { unit: EntityId, destination_key: Key, target_hex_arg: Option<crate::board::Hex> },
     SwapUnits { unit_a: EntityId, unit_b_key: Key },
     // steps/cards.py
     /// `DiscardCardStep` com `card_key` (e `hero_id` ou `hero_key`).
@@ -386,15 +400,23 @@ pub enum Step {
     /// `hero`: o `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
     OfferPassive { card: CardId, trigger: &'static str, is_optional: bool, hero: Option<u8> },
     MarkPassiveUsed { card: CardId },
-    // steps/combat.py
-    /// `ReturnMinionToZoneStep(processed_minion_ids=...)`: a continuação depois do primeiro.
-    ReturnMinionToZoneNext { processed: Vec<EntityId> },
     // steps/effects.py
     CreateEffect(Box<crate::active::CreateEffectStep>),
     // steps/combat.py
     CheckMinionProtection { minion: EntityId, killer: Option<EntityId>, tried: Vec<u16> },
     // steps/cards.py: só `card_key`, do herói que age (o mínimo do Bulwark).
     RetrieveCard { card_key: Key },
+    // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
+    // steps/cards.py, steps/movement.py
+    EndPhase,
+    MinionBattle,
+    ChooseMinionRemoval { losing_team: crate::board::Team, remaining_to_remove: u8, zone: crate::board::ZoneId },
+    LanePush { lane: u8, losing_team: crate::board::Team, target_zone: Option<crate::board::ZoneId>, skip_wave_counter: bool },
+    EndPhaseCleanup,
+    ResolveUpgrades,
+    RoundReset,
+    ResolveDisplacement { displacements: Vec<(EntityId, crate::board::Hex)> },
+    PlaceUnit { unit: Option<EntityId>, unit_key: Option<Key>, destination_key: Key, target_hex: Option<crate::board::Hex> },
 }
 
 impl Step {
@@ -465,16 +487,9 @@ impl Step {
                 crate::phases::resolve_next_action(game, st);
                 StepResult::done()
             }
-            Step::RespawnHero { .. } => not_ported!("RespawnHeroStep"),
-            Step::ReturnMinionToZone => crate::combat::return_minion_to_zone(&[], base, game, st),
-            Step::CheckLanePush => {
-                for lane in 0..st.battle_zones.len() {
-                    if lane_push_loser(game, st, st.battle_zones[lane]).is_some() {
-                        not_ported!("LanePushStep");
-                    }
-                }
-                StepResult::done()
-            }
+            Step::RespawnHero { hero } => crate::end_phase::respawn_hero(*hero, base, game, st),
+            Step::ReturnMinionToZone { processed } => crate::end_phase::return_minion_to_zone(processed, base, game, st),
+            Step::CheckLanePush => crate::end_phase::check_lane_push(game, st),
             Step::FlipTieBreakerCoin => {
                 st.tie_breaker = match st.tie_breaker {
                     crate::board::Team::Red => crate::board::Team::Blue,
@@ -499,8 +514,8 @@ impl Step {
             Step::MoveSequence { unit, range, range_stat, destination_key } => {
                 move_sequence(*unit, *range, *range_stat, destination_key, base.optional, game, st)
             }
-            Step::MoveUnit { unit, destination_key, range, is_movement_action, pass_through } => {
-                move_unit(*unit, destination_key, *range, *is_movement_action, *pass_through, base.optional, game, st)
+            Step::MoveUnit { unit, destination_key, range, is_movement_action, pass_through, target_hex } => {
+                move_unit(*unit, destination_key, *range, *is_movement_action, *pass_through, *target_hex, base.optional, game, st)
             }
             Step::FastTravelSequence { unit, .. } => {
                 let actor = st.hero_entity(*unit);
@@ -545,9 +560,6 @@ impl Step {
             Step::PushUnit { target_key, distance_key, distance } => {
                 crate::card_steps::push_unit(target_key, *distance_key, *distance, base.optional, game, st)
             }
-            Step::PlaceUnit { unit, destination_key, target_hex_arg } => {
-                crate::card_steps::place_unit(*unit, destination_key, *target_hex_arg, base.optional, game, st)
-            }
             Step::SwapUnits { unit_a, unit_b_key } => crate::card_steps::swap_units(*unit_a, unit_b_key, base.optional, game, st),
             Step::DiscardCardKey { card_key, hero, hero_key } => crate::card_steps::discard_card_key(card_key, *hero, *hero_key, st),
             Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(victim_key, st),
@@ -567,12 +579,26 @@ impl Step {
                 }
                 StepResult::done()
             }
-            Step::ReturnMinionToZoneNext { processed } => crate::combat::return_minion_to_zone(&processed.clone(), base, game, st),
             Step::CreateEffect(s) => s.resolve(game, st),
             Step::CheckMinionProtection { minion, killer, tried } => {
                 crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st)
             }
             Step::RetrieveCard { card_key } => retrieve_card(card_key, st),
+            Step::EndPhase => crate::end_phase::end_phase(st),
+            Step::MinionBattle => crate::end_phase::minion_battle(game, st),
+            Step::ChooseMinionRemoval { losing_team, remaining_to_remove, zone } => {
+                crate::end_phase::choose_minion_removal(*losing_team, *remaining_to_remove, *zone, base, game, st)
+            }
+            Step::LanePush { lane, losing_team, target_zone, skip_wave_counter } => {
+                crate::end_phase::lane_push(*lane, *losing_team, *target_zone, *skip_wave_counter, game, st)
+            }
+            Step::EndPhaseCleanup => crate::end_phase::end_phase_cleanup(game, st),
+            Step::ResolveUpgrades => crate::end_phase::resolve_upgrades(base, game, st),
+            Step::RoundReset => crate::end_phase::round_reset(st),
+            Step::ResolveDisplacement { displacements } => crate::end_phase::resolve_displacement(displacements, base, game, st),
+            Step::PlaceUnit { unit, unit_key, destination_key, target_hex } => {
+                crate::end_phase::place_unit(*unit, *unit_key, destination_key, *target_hex, base, game, st)
+            }
         }
     }
 }
@@ -886,7 +912,7 @@ fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     st.current_actor = None;
     st.resolution_owner = None;
     StepResult {
-        new_steps: vec![Step::ReturnMinionToZone.into(), Step::CheckLanePush.into(), Step::FindNextActor.into()],
+        new_steps: vec![Step::ReturnMinionToZone { processed: Vec::new() }.into(), Step::CheckLanePush.into(), Step::FindNextActor.into()],
         event: true,
         ..Default::default()
     }

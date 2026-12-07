@@ -131,32 +131,6 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
     StepResult { new_steps: steps, event: true, ..Default::default() }
 }
 
-/// `PlaceUnitStep` (`steps/movement.py`) com unidade fixa.
-pub fn place_unit(
-    unit: EntityId,
-    destination_key: Key,
-    target_hex_arg: Option<crate::board::Hex>,
-    optional: bool,
-    game: &Game,
-    st: &mut State,
-) -> StepResult {
-    let Some(dest) = target_hex_arg.or_else(|| ctx_hex(st, destination_key)) else { return StepResult::done() };
-    let tile = game.board.tile_at(dest);
-    if let Some(t) = tile {
-        if st.occupant[t as usize].is_some_and(|o| o != unit) {
-            return StepResult::done();
-        }
-    }
-    // `can_be_placed`: a casa existe e está vazia; fora isso, só efeitos impedem.
-    let Some(t) = tile.filter(|t| st.occupant[*t as usize].is_none()) else { return abort_if(!optional) };
-    let actor = st.current_actor.unwrap_or(unit);
-    if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Place) {
-        return abort_if(!optional);
-    }
-    st.place(unit, t);
-    moved()
-}
-
 /// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
 pub fn swap_units(unit_a: EntityId, unit_b_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
     let Some(b) = st.ctx.entity(unit_b_key) else { return StepResult::done() };

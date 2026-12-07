@@ -15,3 +15,4 @@ pub mod rules;
 pub mod state;
 pub mod steps;
 pub mod snapshot;
+pub mod end_phase;

@@ -5,7 +5,7 @@
 //! (imunidade, `attack_is_basic`).
 
 use crate::active::EffectType;
-use crate::board::{MinionType, Team, TileId};
+use crate::board::{MinionType, Team};
 use crate::data::{Action, CardState, Stat};
 use crate::effects;
 use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
@@ -463,110 +463,6 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
     st.ctx.set("discarded_card_id", Val::Card(card));
     st.ctx.set("discarded_card_owner_id", Val::Entity(st.hero_entity(h)));
     StepResult::then(vec![Step::CheckPassiveAbilities { trigger: "after_card_discard", hero: Some(h) }.into()])
-}
-
-/// `find_nearest_empty_hexes` (`engine/map_logic.py`): as casas vazias da zona mais perto de
-/// `start` (busca em largura), passando só por casas livres (`respect_obstacles`) ou por todas.
-fn nearest_empty_in_zone(game: &Game, st: &State, start: TileId, zone: u8, respect_obstacles: bool, actor: EntityId) -> Vec<TileId> {
-    // `destination_allowed`: andar (`can_be_moved`, `can_move`) ou ser colocado (`can_be_placed`).
-    if crate::active::topology_active(st) || crate::active::has_type(st, EffectType::PlacementPrevention) || crate::active::has_type(st, EffectType::MovementZone) {
-        not_ported!("ReturnMinionToZoneStep com efeitos de deslocamento ou topologia");
-    }
-    let zone_tiles = &game.board.zones[zone as usize].py_order;
-    let mut visited = vec![false; game.board.tiles.len()];
-    visited[start as usize] = true;
-    let mut queue = std::collections::VecDeque::from([(start, 0)]);
-    let (mut found, mut candidates) = (None, Vec::new());
-    while let Some((cur, d)) = queue.pop_front() {
-        if found.is_some_and(|f| d > f) {
-            break;
-        }
-        // `destination_allowed` (andar ou ser colocado): sem efeitos, sempre.
-        if d > 0 && zone_tiles.contains(&cur) && !game.board.tile(cur).terrain && st.occupant[cur as usize].is_none() {
-            candidates.push(cur);
-            found = Some(d);
-        }
-        if found.is_none() {
-            for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
-                if respect_obstacles && rules::is_obstacle_for_actor(game, st, nb, Some(actor)) && !rules::is_passable_token(st, nb) {
-                    continue;
-                }
-                if !visited[nb as usize] {
-                    visited[nb as usize] = true;
-                    queue.push_back((nb, d + 1));
-                }
-            }
-        }
-    }
-    candidates
-}
-
-/// `ReturnMinionToZoneStep` (`steps/combat.py`): um lacaio fora da zona de batalha da faixa volta
-/// para a casa vazia mais perto dentro dela; com mais de uma, o time dele escolhe.
-pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-    let mut outside: Vec<(EntityId, Team)> = Vec::new();
-    for m in st.minions.iter().flatten().copied() {
-        let EntityKind::Minion { team, lane, .. } = st.entities[m as usize].kind else { unreachable!() };
-        let zone = &game.board.zones[st.battle_zones[lane as usize] as usize];
-        if !processed.contains(&m) && st.pos[m as usize].is_some_and(|p| !zone.py_order.contains(&p)) {
-            outside.push((m, team));
-        }
-    }
-    if outside.is_empty() {
-        return StepResult::done();
-    }
-    let favored = st.tie_breaker;
-    outside.sort_by_key(|(m, t)| (*t != favored, game.entity_py_id(&st.entities[*m as usize])));
-    let (m, team) = outside[0];
-    let mut continuation: Vec<Frame> = Vec::new();
-    if outside.len() > 1 {
-        let mut next = processed.to_vec();
-        next.push(m);
-        continuation.push(Step::ReturnMinionToZoneNext { processed: next }.into());
-    }
-    let Some(loc) = st.pos[m as usize] else { return StepResult::then(continuation) };
-    let EntityKind::Minion { lane, .. } = st.entities[m as usize].kind else { unreachable!() };
-    let zone = st.battle_zones[lane as usize];
-    let mut candidates = nearest_empty_in_zone(game, st, loc, zone, true, m);
-    let fallback = candidates.is_empty();
-    if fallback {
-        candidates = nearest_empty_in_zone(game, st, loc, zone, false, m);
-    }
-    if candidates.is_empty() {
-        return StepResult::then(continuation);
-    }
-    // `_return_step`: colocar (sem caminho) ou andar com o menor alcance que chega lá.
-    let return_step = |st: &State, target: TileId| -> Frame {
-        let hex = game.board.tile(target).hex;
-        let step = if fallback {
-            Step::PlaceUnit { unit: m, destination_key: "target_hex", target_hex_arg: Some(hex) }
-        } else {
-            // ponytail: um BFS por alcance, como o Python; trocar pela distância do BFS se pesar.
-            let n = game.board.tiles.len() as i32;
-            let range = (1..=n).find(|d| rules::validate_movement_path(game, st, loc, target, *d, false)).unwrap_or(n);
-            let mv = crate::card_steps::MoveUnitStep {
-                unit: Some(m),
-                unit_key: None,
-                destination_key: "target_hex",
-                target_hex_arg: Some(hex),
-                range,
-                force_straight_line: false,
-            };
-            Step::MoveUnitFull(Box::new(mv))
-        };
-        Frame { base: Base { optional: true, ..Default::default() }, step }
-    };
-    let chosen = match base.pending.take() {
-        Some(Sel::Hex(h)) => game.board.tile_at(h).filter(|t| candidates.contains(t)),
-        _ => None,
-    };
-    if let Some(t) = chosen.or_else(|| (candidates.len() == 1).then(|| candidates[0])) {
-        let mut steps = vec![return_step(st, t)];
-        steps.extend(continuation);
-        return StepResult::then(steps);
-    }
-    let options = candidates.iter().map(|t| Sel::Hex(game.board.tile(*t).hex)).collect();
-    StepResult::ask(Request::new(ReqKind::SelectHex, Player::Team(team), options))
 }
 
 /// `record_defeat`: cada derrota de verdade do turno, em ordem, como [vítima, quem derrotou].
