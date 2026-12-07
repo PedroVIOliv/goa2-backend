@@ -184,8 +184,8 @@ pub struct CardPrint {
 }
 
 /// O texto e a imagem de uma carta dos heróis embutidos, pelo id dela. Ficam fora do `CardDef`
-/// e só são lidos na primeira consulta: dentro dele, espalhavam pela memória o que o motor lê
-/// o tempo todo (de 1,5% a 4% na régua de 07/12), e o treino nunca os usa.
+/// e só são lidos na primeira consulta: o treino nunca os usa, e dentro do `CardDef` a régua
+/// de 07/12 caía de 1,5% a 2,5%.
 // ponytail: só as cartas de `data/heroes.json`; heróis vindos de outro arquivo
 // (`heroes_from_json`) saem sem texto. Se isso for preciso, a tabela passa a vir junto deles.
 pub fn card_print(id: &str) -> Option<&'static CardPrint> {
