@@ -82,5 +82,5 @@ fn only_checked_heroes_are_ready() {
         .filter(|h| goa2::effects::hero_is_ready(h).unwrap())
         .map(|h| h.name.as_str())
         .collect();
-    assert_eq!(ready, ["Arien", "Brogan"]);
+    assert_eq!(ready, ["Arien", "Brogan", "Rowenna"]);
 }
