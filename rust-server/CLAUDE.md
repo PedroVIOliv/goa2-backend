@@ -26,6 +26,7 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 - **Padrões Rust:** `cargo fmt` e `cargo clippy` sem avisos. Tipos em vez de texto: enum em vez de string, ids numéricos. Erro de entrada vira `Result`, não `panic`. Sem `unwrap` em dado que vem de fora.
 - **Estabilidade:** nenhum `panic` alcançável no jogo ao vivo. `not_ported!` marca só o que falta portar; quando um herói estiver completo, nenhum caminho dele chega lá. O servidor isola cada partida: erro numa partida não derruba as outras.
 - **Memória:** tudo limitado e previsível. Sem crescimento sem teto (históricos, caches, árvores de busca). O alvo menor tem 1 GB para o sistema inteiro.
+- **Rewind e outras funções só do frontend:** o frontend usa rewind (voltar a partida), o treino não. Tudo o que só o jogo ao vivo precisa (histórico para rewind e o que mais aparecer) é uma opção liga/desliga por partida, e desligado não custa nada: nem memória, nem tempo.
 - **Performance:** a régua de velocidade fica em `docs/construcao.md`. Mudança no caminho quente vem com o número antes e depois.
 
 ## Como trabalhar
