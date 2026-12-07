@@ -300,6 +300,7 @@ fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
                 distance_key: None,
                 distance: 1,
                 collision_key: None,
+                source_key: None,
             }],
         );
         st.request.map(|r| (r.kind, r.player))
@@ -554,10 +555,133 @@ fn push_reports_whether_it_collided() {
                 distance_key: None,
                 distance,
                 collision_key: Some(Key::PushCollision),
+                source_key: None,
             }],
         );
         st.ctx.get(Key::PushCollision).cloned()
     };
     assert_eq!(push(0), Some(Val::Bool(false)), "sem andar, sem colisão");
     assert_eq!(push(60), Some(Val::Bool(true)), "o mapa acaba antes");
+}
+
+/// `n` casas vazias perto da unidade, na ordem do tabuleiro.
+fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::board::Hex> {
+    let origin = g.board.tile(st.pos[near as usize].unwrap()).hex;
+    let free: Vec<_> = (g.board.py_order.iter().copied())
+        .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .map(|t| g.board.tile(t).hex)
+        .filter(|h| origin.distance(*h) <= 3)
+        .take(n)
+        .collect();
+    assert_eq!(free.len(), n);
+    free
+}
+
+/// F3, fichas: colocar (dono, saída, estoque esgotado), o filtro por tipo, mover, tirar e a
+/// limpeza do fim da rodada.
+#[test]
+fn tokens_place_overflow_move_remove_and_clear() {
+    use goa2::state::TokenType;
+    use goa2::steps::markers::{MoveToken, PlaceToken};
+    let (g, mut st) = game(&["Wuk"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let hexes = empty_hexes(&g, &st, me, 6);
+    let tile = |h| g.board.tile_at(h).unwrap();
+    let place = |st: &mut State, token_type, h| {
+        st.ctx.set(Key::TargetHex, Val::Hex(h));
+        let step = PlaceToken {
+            output_key: Some(Key::TargetId),
+            ..PlaceToken::new(token_type, Key::TargetHex)
+        };
+        run(&g, st, vec![step.into()]);
+    };
+    let trees = st.token_pool[TokenType::Tree as usize].clone();
+    assert_eq!(trees.len(), 3);
+    for (i, h) in hexes[..3].iter().enumerate() {
+        place(&mut st, TokenType::Tree, *h);
+        // As fichas saem do estoque na ordem de criação.
+        assert_eq!(st.pos[trees[i] as usize], Some(tile(*h)));
+        assert_eq!(st.entities[trees[i] as usize].owner, Some(0));
+        assert_eq!(st.ctx.get(Key::TargetId), Some(&Val::Entity(trees[i])));
+    }
+    // Casa ocupada: nada acontece.
+    place(&mut st, TokenType::Tree, hexes[0]);
+    assert!(st.request.is_none());
+
+    // Estoque esgotado: o dono escolhe qual sai, e é ela que vai para a casa nova.
+    place(&mut st, TokenType::Tree, hexes[3]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.kind, ReqKind::SelectUnitOrToken);
+    assert!(!request.can_skip);
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        "Select a tree token to remove from the board."
+    );
+    assert_eq!(request.options.len(), 3);
+    submit_input(&mut st, Sel::Entity(trees[1])).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none());
+    assert_eq!(st.pos[trees[1] as usize], Some(tile(hexes[3])));
+    assert_eq!(st.occupant[tile(hexes[1]) as usize], None);
+
+    // O filtro por tipo.
+    let passes = |f: Filter, e: EntityId| f.bind(&g, &st).check(&g, &st, Cand::Entity(e));
+    assert!(passes(Filter::TokenType(Some(TokenType::Tree)), trees[0]));
+    assert!(passes(Filter::TokenType(None), trees[0]));
+    assert!(!passes(
+        Filter::TokenType(Some(TokenType::Zombie)),
+        trees[0]
+    ));
+    assert!(!passes(Filter::TokenType(None), me));
+
+    // Mover: até 1 casa, para casa vazia; destino ocupado ou longe demais não move.
+    let from = st.pos[trees[0] as usize].unwrap();
+    let step_to = g.board.neighbors[from as usize]
+        .iter()
+        .flatten()
+        .copied()
+        .find(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .unwrap();
+    let move_to = |st: &mut State, h, range| {
+        st.ctx.set(Key::TargetId, Val::Entity(trees[0]));
+        st.ctx.set(Key::TargetHex, Val::Hex(h));
+        let step = MoveToken::new(Key::TargetId, Key::TargetHex, range);
+        run(&g, st, vec![step.into()]);
+    };
+    move_to(&mut st, g.board.tile(step_to).hex, 1);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to));
+    move_to(&mut st, hexes[3], 9);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "casa ocupada");
+    move_to(&mut st, g.board.tile(step_to).hex, 0);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "a mesma casa");
+
+    // Tirar leva os efeitos presos à ficha.
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(trees[0]),
+        affects: AffectsFilter::SelfOnly,
+    };
+    let bound = ActiveEffect {
+        source: me,
+        is_active: true,
+        ..ActiveEffect::new(EffectType::AreaStatModifier, scope, DurationType::Passive)
+    };
+    create_effect(&g, &mut st, bound);
+    assert_eq!(st.active_effects.len(), 1);
+    let remove = Step::RemoveToken {
+        token: UnitRef::Id(trees[0]),
+    };
+    run(&g, &mut st, vec![remove]);
+    assert_eq!(st.pos[trees[0] as usize], None);
+    assert!(st.active_effects.is_empty());
+
+    // Fim da rodada: a Magma sai, a Tree fica.
+    place(&mut st, TokenType::Magma, hexes[4]);
+    let magma = st.ctx.entity(Key::TargetId).unwrap();
+    assert!(st.pos[magma as usize].is_some());
+    run(&g, &mut st, vec![Step::EndPhaseCleanup]);
+    assert_eq!(st.pos[magma as usize], None);
+    assert!(st.pos[trees[1] as usize].is_some());
+    assert!(st.pos[trees[2] as usize].is_some());
 }
