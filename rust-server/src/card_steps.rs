@@ -2,6 +2,7 @@
 //! `*Step` do Python, com os mesmos campos e chaves de contexto; o comentário aponta o arquivo
 //! da referência.
 
+use crate::active::{self, DisplacementType, EffectType};
 use crate::data::Action;
 use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
 use crate::filters::{Cand, Filter};
@@ -26,9 +27,14 @@ fn mines_on_board(st: &State) -> bool {
 fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
     match st.ctx.get(k) {
         Some(Val::Hex(h)) => Some(*h),
-        Some(v) if v.truthy() => panic!("chave {k} com {v:?} no lugar de casa"),
+        Some(v) if v.truthy() => not_ported!("chave {k} com {v:?} no lugar de casa"),
         _ => None,
     }
+}
+
+/// Quem desloca: `current_actor_id`; sem ele o Python passa "system", que não é entidade.
+fn displacing_actor(st: &State) -> EntityId {
+    st.current_actor.unwrap_or_else(|| not_ported!("deslocamento sem quem age (\"system\")"))
 }
 
 /// `RecordHexStep` (`steps/utility.py`).
@@ -58,8 +64,11 @@ impl MoveUnitStep {
         let Some(dest) = self.target_hex_arg.or_else(|| ctx_hex(st, self.destination_key)) else { return StepResult::done() };
         let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
         let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
-        // `can_be_moved` e `can_move` (não é ação de movimento).
-        if !rules::can_be_displaced(st, unit, "MOVE") || !rules::can_be_moved_and_move(game, st, unit, false) {
+        // `can_be_moved` e `can_move` (não é ação de movimento). A distância de MOVEMENT_ZONE é a
+        // da topologia; sem topologia, a geométrica (com topologia o caminho já para).
+        let actor = st.current_actor.unwrap_or(unit);
+        let distance = game.board.tile(start).hex.distance(dest) as i32;
+        if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move) || !rules::can_move(game, st, unit, distance, false) {
             return abort_if(!base.optional);
         }
         let mut valid = if start == end { self.range >= 0 } else { rules::validate_movement_path(game, st, start, end, self.range, false) };
@@ -83,7 +92,8 @@ impl MoveUnitStep {
 pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, optional: bool, game: &Game, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.entity(target_key) else { return StepResult::done() };
     let distance = match distance_key.and_then(|k| st.ctx.some(k)) {
-        Some(v) => v.int().unwrap() as i32,
+        Some(Val::Int(n)) => *n as i32,
+        Some(v) => not_ported!("distância de empurrão {v:?}"),
         None => distance,
     };
     let Some(target_loc) = st.pos[target as usize] else { return StepResult::done() };
@@ -91,7 +101,7 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
     if src == target_loc {
         return StepResult::done();
     }
-    if !rules::can_be_displaced(st, target, "PUSH") {
+    if !rules::can_be_displaced(game, st, target, displacing_actor(st), DisplacementType::Push) {
         return abort_if(!optional);
     }
     let hex = |t: crate::board::TileId| game.board.tile(t).hex;
@@ -99,19 +109,18 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
     if mines_on_board(st) {
         not_ported!("PushUnitStep com minas no tabuleiro");
     }
-    let mut path = vec![target_loc];
+    if active::topology_active(st) {
+        not_ported!("PushUnitStep com topologia");
+    }
+    let mut end = target_loc;
     for _ in 0..distance {
-        let Some(next) = game.board.tile_at(hex(*path.last().unwrap()).neighbor(dir)) else { break };
-        if !st.active_effects.is_empty() {
-            not_ported!("PushUnitStep com topologia (efeitos ativos)");
-        }
+        let Some(next) = game.board.tile_at(hex(end).neighbor(dir)) else { break };
         if rules::is_obstacle_for_actor(game, st, next, st.current_actor.or(Some(target))) {
             break;
         }
-        path.push(next);
+        end = next;
     }
-    let end = *path.last().unwrap();
-    if path.len() > 1 {
+    if end != target_loc {
         st.place(target, end);
     }
     st.ctx.set("push_victim_id", Val::Entity(target));
@@ -140,7 +149,8 @@ pub fn place_unit(
     }
     // `can_be_placed`: a casa existe e está vazia; fora isso, só efeitos impedem.
     let Some(t) = tile.filter(|t| st.occupant[*t as usize].is_none()) else { return abort_if(!optional) };
-    if st.pos[unit as usize].is_some() && !rules::can_be_displaced(st, unit, "PLACE") {
+    let actor = st.current_actor.unwrap_or(unit);
+    if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Place) {
         return abort_if(!optional);
     }
     st.place(unit, t);
@@ -148,10 +158,11 @@ pub fn place_unit(
 }
 
 /// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
-pub fn swap_units(unit_a: EntityId, unit_b_key: Key, optional: bool, st: &mut State) -> StepResult {
+pub fn swap_units(unit_a: EntityId, unit_b_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
     let Some(b) = st.ctx.entity(unit_b_key) else { return StepResult::done() };
     let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else { return StepResult::done() };
-    if !rules::can_be_displaced(st, unit_a, "SWAP") || !rules::can_be_displaced(st, b, "SWAP") {
+    let actor = displacing_actor(st);
+    if !rules::can_be_displaced(game, st, unit_a, actor, DisplacementType::Swap) || !rules::can_be_displaced(game, st, b, actor, DisplacementType::Swap) {
         return abort_if(!optional);
     }
     st.remove(unit_a);
@@ -166,8 +177,8 @@ pub fn check_adjacency(unit_a: EntityId, unit_b_key: Key, output_key: Key, game:
     let locs = st.ctx.entity(unit_b_key).and_then(|b| Some((st.pos[unit_a as usize]?, st.pos[b as usize]?)));
     let adjacent = locs.is_some_and(|(a, b)| {
         let d = game.board.tile(a).hex.distance(game.board.tile(b).hex);
-        if d == 1 && !st.active_effects.is_empty() {
-            not_ported!("CheckAdjacencyStep com topologia (efeitos ativos)");
+        if d == 1 && active::topology_active(st) {
+            not_ported!("CheckAdjacencyStep com topologia");
         }
         d == 1
     });
@@ -185,8 +196,8 @@ pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
     if st.heroes[victim as usize].hand.is_empty() {
         return StepResult::done();
     }
-    if !st.active_effects.is_empty() {
-        not_ported!("ForceDiscardStep com efeitos ativos (cartas-escudo, DISCARD_SHIELD)");
+    if active::has_type(st, EffectType::DiscardShield) {
+        not_ported!("ForceDiscardStep com cartas-escudo (DISCARD_SHIELD)");
     }
     let select = SelectStep { context_hero: Some(victim), override_player: Some(victim), ..card_select("card_to_discard") };
     StepResult::then(vec![
@@ -219,21 +230,26 @@ pub fn discard_card_key(card_key: Key, hero: Option<u8>, hero_key: Option<Key>, 
     crate::combat::discard_card(c, h, st)
 }
 
+/// O `operator` do `CheckContextConditionStep` (só os usados por efeitos portados).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// `"=="`
+    Eq,
+    /// `">="`
+    Ge,
+}
+
 /// `CheckContextConditionStep` (`steps/utility.py`): guarda `True` ou `None`.
-pub fn check_context_condition(input_key: Key, operator: &str, threshold: i64, output_key: Key, st: &mut State) -> StepResult {
+pub fn check_context_condition(input_key: Key, operator: Comparison, threshold: i64, output_key: Key, st: &mut State) -> StepResult {
+    // Número do Python (`bool` também é `int`); o resto conta como 0.
     let value = match st.ctx.get(input_key) {
         Some(Val::Int(n)) => *n,
         Some(Val::Bool(b)) => *b as i64,
         _ => 0,
     };
     let result = match operator {
-        ">=" => value >= threshold,
-        ">" => value > threshold,
-        "==" => value == threshold,
-        "<=" => value <= threshold,
-        "<" => value < threshold,
-        "!=" => value != threshold,
-        _ => false,
+        Comparison::Eq => value == threshold,
+        Comparison::Ge => value >= threshold,
     };
     st.ctx.set(output_key, if result { Val::Bool(true) } else { Val::None });
     StepResult::done()
@@ -242,7 +258,8 @@ pub fn check_context_condition(input_key: Key, operator: &str, threshold: i64, o
 /// `GainCoinsStep` (`steps/cards.py`) com valor fixo.
 pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else { return StepResult::done() };
-    st.heroes[h as usize].gold += amount;
+    let gold = &mut st.heroes[h as usize].gold;
+    *gold = gold.saturating_add(amount);
     moved()
 }
 
@@ -273,8 +290,8 @@ impl MayRepeat {
         if st.ctx.truthy("repeated_action") {
             return StepResult::done();
         }
-        if !st.active_effects.is_empty() {
-            not_ported!("can_repeat_action com efeitos ativos (REPEAT_PREVENTION)");
+        if active::has_type(st, EffectType::RepeatPrevention) {
+            not_ported!("can_repeat_action com REPEAT_PREVENTION");
         }
         if let Some(sel) = base.pending.take() {
             if sel != Sel::Tag("YES") {

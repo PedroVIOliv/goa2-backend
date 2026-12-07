@@ -84,7 +84,7 @@ fn start_revelation_phase(game: &Game, st: &mut State) {
 
 fn start_resolution_phase(game: &Game, st: &mut State) {
     st.phase = Phase::Resolution;
-    if !st.active_effects.is_empty() {
+    if crate::active::has_type(st, crate::active::EffectType::AfterCardsPlayedTrigger) {
         not_ported!("gatilhos AFTER_CARDS_PLAYED na resolução");
     }
     resolve_next_action(game, st);
@@ -96,7 +96,7 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
         end_turn(game, st);
         return;
     }
-    if !st.active_effects.is_empty() {
+    if crate::active::has_type(st, crate::active::EffectType::ReversedInitiative) {
         not_ported!("iniciativa invertida (REVERSED_INITIATIVE)");
     }
     let mut candidates: Vec<(u8, i32)> = st
@@ -126,11 +126,11 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     st.stack.push(Step::ResolveTieBreaker { tied }.into());
 }
 
-/// `end_turn`.
+/// `end_turn`. Os efeitos de turno acabam aqui; nenhum efeito portado tem finishing_steps,
+/// então o avanço é sempre imediato (sem AdvanceTurnStep).
 pub fn end_turn(game: &Game, st: &mut State) {
-    if !st.active_effects.is_empty() {
-        not_ported!("fim do turno com efeitos ativos");
-    }
+    let lingering = crate::active::collect_turn_expiry(st);
+    crate::active::remove_effects(st, &lingering);
     if st.turn < 4 {
         st.turn += 1;
         st.last_turn_positions = st.pos.clone();

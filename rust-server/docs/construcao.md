@@ -36,7 +36,8 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 
 Escrito e compilando, mas a conferência ainda não chega lá:
 - combate (`src/combat.rs`): sequência de ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo;
-- seleção de unidade com os filtros de time, tipo, identidade e imunidade.
+- seleção de unidade com os filtros de time, tipo, identidade e imunidade;
+- efeitos ativos (`src/active.rs`): modelo, `CreateEffectStep`, uma instância por carta, ativação no fim do turno da carta, expiração de turno (`end_turn`) e de rodada (`expire_effects`, `cleanup_stale_effects`, `expire_by_card`, para o fim da rodada chamar), e as consultas que só dependem do efeito (proibição de ação, teto de movimento, deslocamento, imunidade a ataque, IMMUNITY_ENEMY_ACTIONS, AREA_STAT_MODIFIER, DOUBLE_ITEMS, proteção de lacaio). As cartas de Brogan e Arien que criam efeitos já rodam no menu e nos trechos; a proteção de lacaio tem um teste próprio (`tests/active.rs`). As fotos do fim do turno 4 carregam os efeitos.
 
 **Até onde a conferência chega (07/12):** 2, 5 e 2 decisões nas 3 partidas Arien × Brogan desde o começo (na contagem antiga, 1, 4 e 1). Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade. Trecho a trecho: 292 trechos, 17 pulados por efeito ativo; os de rodada param nos efeitos de carta, os de fim do turno 4 no `EndPhaseStep`.
 
@@ -48,7 +49,7 @@ Escrito e compilando, mas a conferência ainda não chega lá:
 - O contexto é `engine::Ctx`, com chaves `&'static str` iguais às do Python e valores `engine::Val`. `Val::None` é a chave presente com `None`.
 - O ensaio roda numa cópia do estado com `probe_depth + 1` (no Python a profundidade fica fora do estado).
 - Evento público vira `StepResult::event = true`: o ensaio para no primeiro, então todo passo que emite `GameEvent` no Python tem de marcar.
-- Todo trecho que percorre `active_effects` para com "não portado" enquanto o modelo de efeito ativo não existir.
+- Tipo de efeito que nenhuma carta portada cria (topologia, barreira, LOS_BLOCKER, PRE_ACTION_*, CONTROL_NEXT_ACTION...) para com "não portado" onde é consultado (`active::has_type`), em vez de ganhar campos que ninguém preenche.
 
 ## Armadilhas já encontradas
 
@@ -57,6 +58,8 @@ Escrito e compilando, mas a conferência ainda não chega lá:
 - **Nascimento por casa:** `Board.get_spawn_point` devolve o **primeiro** nascimento da lista naquela casa, e a casa guarda o **último**.
 - **Quem age** (`current_actor_id`) pode ser um lacaio: a defesa põe o defensor como ator (`SetActorStep`).
 - **Desempate de iniciativa:** a moeda só vira **depois** do turno do vencedor de um empate entre times. A ordem de `unresolved_hero_ids` é a ordem dos compromissos no planejamento, e a ordenação por iniciativa é estável.
+- **Dois `_matches_affects_filter`:** o de `stats.py` (proteção de lacaio, AREA_STAT_MODIFIER) conta quem criou em FRIENDLY_UNITS; o de `validation_effects.py` (proibição, movimento, deslocamento) não, e sem time só ALL_UNITS passa. Por isso o Bulwark cria duas linhas (FRIENDLY_UNITS e SELF). `active.rs` tem os dois.
+- **Efeito gasta número de entidade:** o id `eff_e_N` sai de `next_entity_id`.
 - **`ConfirmResolutionStep`** pede um `CHOOSE_ACTION` com a opção única `CONFIRM` ao fim de cada turno. É mais da metade das decisões gravadas.
 
 ## Régua de velocidade
@@ -69,7 +72,7 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 ## Próximo
 
-1. **Efeitos ativos** (`domain/models/effect.py`, `engine/effect_manager.py`, `_is_effect_active` e escopo em `stats.py`, ajudantes do `validation*.py`), com `CreateEffectStep`. Os efeitos iniciais de Brogan já criam efeitos (`shield`: `MINION_PROTECTION`; `bulwark`: `PLACEMENT_PREVENTION`). Com o modelo pronto, os "não portado" de efeito ativo viram código.
+1. ~~Efeitos ativos~~ (feito; falta só o que cartas de outros heróis pedirem).
 2. **Efeitos das mãos iniciais**, na ordem em que a conferência os pede:
    - Brogan: `onslaught`, `shield`, `bulwark`, `brutal_jab`, `mad_dash`;
    - Arien: `noble_blade`, `spell_break`, `dangerous_current`, `liquid_leap`, `aspiring_duelist`.

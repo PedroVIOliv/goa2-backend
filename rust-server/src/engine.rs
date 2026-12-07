@@ -319,8 +319,8 @@ fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
 
 /// `_action_controller` (The Ultimate Trick, Hanu): só muda quem responde.
 fn action_controller(st: &State, _player: Player) -> Option<Player> {
-    if !st.active_effects.is_empty() {
-        not_ported!("controle de ação por efeito ativo");
+    if crate::active::has_type(st, crate::active::EffectType::ControlNextAction) {
+        not_ported!("controle de ação (CONTROL_NEXT_ACTION)");
     }
     None
 }

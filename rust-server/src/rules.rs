@@ -4,8 +4,10 @@
 //! (pode fazer a ação?), `goa2/engine/rules.py` (zonas seguras da viagem rápida),
 //! `goa2/domain/models/card.py` (valores da carta).
 
-use crate::data::{Action, CardState, Stat, Tier};
+use crate::active::{self, DisplacementType, EffectType};
+use crate::data::{Action, CardState, Color, Stat, Tier};
 use crate::effects;
+use crate::engine::Val;
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, State};
 
@@ -74,28 +76,80 @@ pub fn active_aura_cards(game: &Game, st: &State, h: u8) -> Vec<CardId> {
 
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
-    let EntityKind::Hero(h) = st.entities[unit as usize].kind else {
-        if !st.active_effects.is_empty() {
-            not_ported!("valor calculado de lacaio com efeitos ativos");
-        }
-        return base;
+    let hero = match st.entities[unit as usize].kind {
+        EntityKind::Hero(h) => Some(h),
+        EntityKind::Minion { .. } => None,
+        EntityKind::Token(_) => return base,
     };
-    let hero = &st.heroes[h as usize];
-    let mut total = base + hero.items.iter().filter(|(s, _)| *s == stat).map(|(_, v)| *v as i32).sum::<i32>();
-    if !st.active_effects.is_empty() {
-        not_ported!("valor calculado com efeitos ativos (DOUBLE_ITEMS, AREA_STAT_MODIFIER, BASIC_ACTION_STAT_BONUS)");
+    let mut total = base;
+    // 1. Itens (DOUBLE_ITEMS dobra).
+    if let Some(h) = hero {
+        let mut item_bonus = st.heroes[h as usize].items.iter().filter(|(s, _)| *s == stat).map(|(_, v)| *v as i32).sum::<i32>();
+        if item_bonus > 0
+            && st.active_effects.iter().any(|e| e.effect_type == EffectType::DoubleItems && e.source == unit && active::is_effect_active(e, st))
+        {
+            item_bonus *= 2;
+        }
+        total += item_bonus;
     }
-    for c in active_aura_cards(game, st, h) {
-        total += effects::stat_auras(&game.cards[c as usize].effect_id, stat);
+    // 2. AREA_STAT_MODIFIER.
+    let mut conditional: Vec<(i32, i32)> = Vec::new();
+    for e in &st.active_effects {
+        if e.effect_type != EffectType::AreaStatModifier || e.stat_type != Some(stat) || !active::is_effect_active(e, st) {
+            continue;
+        }
+        if active::unit_ignores_effect_due_to_immunity(game, st, e, unit) || !active::is_unit_in_effect_scope(game, st, e, unit) {
+            continue;
+        }
+        match e.apply_stat_value_only_if_result_at_least {
+            None => total += e.stat_value,
+            Some(min) => conditional.push((e.stat_value, min)),
+        }
     }
-    // Marcadores: nenhum herói portado coloca marcador ainda.
+    if let Some(h) = hero {
+        // 2b. Precisa da carta da ação (`performing_card`), que só entra com quem cria o efeito.
+        if active::has_type(st, EffectType::BasicActionStatBonus) {
+            not_ported!("BASIC_ACTION_STAT_BONUS (performing_card)");
+        }
+        // 3. Auras de carta.
+        for c in active_aura_cards(game, st, h) {
+            total += effects::stat_auras(&game.cards[c as usize].effect_id, stat);
+        }
+        // 4. Marcadores: nenhum herói portado coloca marcador ainda.
+    }
+    for (value, min) in conditional {
+        if total + value >= min {
+            total += value;
+        }
+    }
     total
 }
 
-/// `ValidationService.can_perform_action` sem efeitos ativos: só as auras de carta proíbem.
-pub fn can_perform_action(game: &Game, st: &State, _actor: EntityId, _action: Action) -> bool {
-    if !st.active_effects.is_empty() {
-        not_ported!("can_perform_action com efeitos ativos");
+/// `ValidationService.can_perform_action` (`validation_actions.py`). `card` é o
+/// `context["card"]`, de onde sai a cor das exceções ("exceto em cartas de ouro").
+pub fn can_perform_action(game: &Game, st: &State, actor: EntityId, action: Action, card: Option<CardId>) -> bool {
+    // A ação que substitui outra também é proibida pelo que proíbe a outra.
+    let required: &[Action] = match action {
+        Action::FastTravel => &[Action::Movement, Action::FastTravel],
+        Action::Clear => &[Action::Attack, Action::Clear],
+        _ => std::slice::from_ref(&action),
+    };
+    let color = card.and_then(|c| if st.cards[c as usize].facedown { None } else { game.cards[c as usize].color });
+    let matches_exception = |colors: &[Color]| color.is_some_and(|c| colors.contains(&c));
+    // Fora do tabuleiro (e sem peças), nada proíbe.
+    let Some(loc) = st.pos[actor as usize] else { return true };
+    for &req in required {
+        for e in &st.active_effects {
+            if !active::is_effect_active(e, st) || !e.restrictions.contains(&req) || matches_exception(&e.except_card_colors) {
+                continue;
+            }
+            if !active::is_in_scope(game, st, e, actor, loc) || active::unit_ignores_effect_due_to_immunity(game, st, e, actor) {
+                continue;
+            }
+            if active::actor_blocked_by_effect(game, st, e, Some(actor)) {
+                return false;
+            }
+        }
     }
     for h in 0..st.heroes.len() as u8 {
         for c in active_aura_cards(game, st, h) {
@@ -133,28 +187,65 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     !safe_zones_for_fast_travel(game, st, game.heroes[h as usize].team, zone).is_empty()
 }
 
-/// `ValidationService.can_fast_travel` sem efeitos ativos.
+/// `ValidationService.can_fast_travel`. Os chamadores portados não carimbam `source_card_id`,
+/// então a carta é a do contexto (`current_card_id`).
 pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
-    can_perform_action(game, st, unit, Action::FastTravel)
+    let card = match st.ctx.some("current_card_id") {
+        Some(Val::Card(c)) => Some(*c),
+        _ => None,
+    };
+    can_perform_action(game, st, unit, Action::FastTravel, card)
 }
 
-/// `can_be_moved` e `can_move`: só efeitos ativos impedem.
-pub fn can_be_moved_and_move(game: &Game, st: &State, unit: EntityId, is_movement_action: bool) -> bool {
-    if !st.active_effects.is_empty() {
-        not_ported!("can_be_moved/can_move com efeitos ativos");
-    }
-    if is_movement_action && !can_perform_action(game, st, unit, Action::Movement) {
+/// `ValidationService.can_move` (`validation_movement.py`): proibição da ação de movimento e
+/// teto de MOVEMENT_ZONE.
+pub fn can_move(game: &Game, st: &State, unit: EntityId, distance: i32, is_movement_action: bool) -> bool {
+    // O contexto de execução não tem "card".
+    if is_movement_action && !can_perform_action(game, st, unit, Action::Movement, None) {
         return false;
     }
-    st.pos[unit as usize].is_some()
+    let Some(loc) = st.pos[unit as usize] else { return false };
+    let mut max_allowed = i32::MAX;
+    for e in &st.active_effects {
+        if e.effect_type != EffectType::MovementZone || !active::is_effect_active(e, st) {
+            continue;
+        }
+        if !active::is_in_scope(game, st, e, unit, loc) || active::unit_ignores_effect_due_to_immunity(game, st, e, unit) {
+            continue;
+        }
+        if e.limit_actions_only && !is_movement_action {
+            continue;
+        }
+        if let Some(m) = e.max_value.filter(|m| *m < max_allowed) {
+            max_allowed = m;
+        }
+    }
+    distance <= max_allowed
 }
 
-/// `is_obstacle_for_actor`: terreno ou casa ocupada (barreiras vêm de efeitos ativos).
+/// `can_be_moved`/`can_be_pushed`/`can_be_swapped` e o fim de `can_be_placed`
+/// (`validation_displacement.py`, `_check_displacement_prevention`): PLACEMENT_PREVENTION
+/// impede `actor` de deslocar `unit`. A casa de destino de `can_be_placed` (existe e está
+/// vazia) fica com quem chama.
+pub fn can_be_displaced(game: &Game, st: &State, unit: EntityId, actor: EntityId, kind: DisplacementType) -> bool {
+    let Some(loc) = st.pos[unit as usize] else { return true };
+    !st.active_effects.iter().any(|e| {
+        e.effect_type == EffectType::PlacementPrevention
+            && active::is_effect_active(e, st)
+            && active::is_in_scope(game, st, e, unit, loc)
+            && !active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+            && e.displacement_blocks.contains(&kind)
+            && active::actor_blocked_by_effect(game, st, e, Some(actor))
+    })
+}
+
+/// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
+/// STATIC_BARRIER ou EMPTY_HEX_OBSTACLE.
 pub fn is_obstacle_for_actor(game: &Game, st: &State, t: crate::board::TileId, _actor: Option<EntityId>) -> bool {
     if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
         return true;
     }
-    if !st.active_effects.is_empty() {
+    if active::has_type(st, EffectType::StaticBarrier) || active::has_type(st, EffectType::EmptyHexObstacle) {
         not_ported!("is_obstacle_for_actor com efeitos de barreira");
     }
     false
@@ -178,6 +269,9 @@ pub fn find_reachable(
     _moved: Option<EntityId>,
 ) -> Vec<crate::board::TileId> {
     let actor = st.current_actor;
+    if active::topology_active(st) {
+        not_ported!("find_reachable_hexes com topologia");
+    }
     let mut reachable = vec![start];
     if max_steps <= 0 {
         return reachable;
@@ -221,6 +315,9 @@ pub fn validate_movement_path(
     pass_through: bool,
 ) -> bool {
     let actor = st.current_actor;
+    if active::topology_active(st) {
+        not_ported!("validate_movement_path com topologia");
+    }
     if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
         return false;
     }
@@ -246,13 +343,4 @@ pub fn validate_movement_path(
         }
     }
     false
-}
-
-/// `can_be_moved`/`can_be_pushed`/`can_be_swapped`/`can_be_placed` (`validation_displacement.py`)
-/// sem a casa de destino: só `PLACEMENT_PREVENTION` impede (`kind` é o `DisplacementType`).
-pub fn can_be_displaced(st: &State, _unit: EntityId, kind: &str) -> bool {
-    if !st.active_effects.is_empty() {
-        not_ported!("deslocamento ({kind}) com efeitos ativos (PLACEMENT_PREVENTION)");
-    }
-    true
 }

@@ -1,0 +1,483 @@
+//! Efeitos ativos: o modelo, a criação, a expiração e as consultas que só dependem dos
+//! campos do efeito.
+//!
+//! Referência: `goa2/domain/models/effect.py`, `goa2/engine/effect_manager.py`,
+//! `goa2/engine/steps/effects.py` (`CreateEffectStep`), `goa2/engine/stats.py`
+//! (`_is_effect_active`, escopo), `goa2/engine/validation_effects.py`, `goa2/engine/rules.py`
+//! (imunidade) e `goa2/engine/topology.py` (`hex_in_scope`).
+//!
+//! Campos do Python que nenhum efeito portado usa ainda (finishing_steps, token_id,
+//! subject_id, origin_hex, direction, barreira, topologia, passiva concedida...) entram com
+//! quem precisar. Os tipos que dependem deles param com "não portado" onde são consultados.
+
+use crate::board::{MinionType, TileId};
+use crate::data::{Action, CardState, Color, Stat};
+use crate::engine::{Frame, Key, StepResult, Val};
+use crate::not_ported;
+use crate::state::{CardId, EntityId, EntityKind, Game, State};
+use serde::Deserialize;
+
+/// `DurationType`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DurationType {
+    ThisTurn,
+    NextTurn,
+    ThisRound,
+    Passive,
+}
+
+/// `EffectType`, na ordem do Python.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectType {
+    PlacementPrevention,
+    MovementZone,
+    TargetPrevention,
+    LosBlocker,
+    AreaStatModifier,
+    BasicActionStatBonus,
+    AttackImmunity,
+    TopologySplit,
+    TopologyIsolation,
+    StaticBarrier,
+    EmptyHexObstacle,
+    Petrify,
+    DelayedTrigger,
+    IllusionMinionEquivalence,
+    AfterCardsPlayedTrigger,
+    MinionDefeatBounty,
+    MinionProtection,
+    MinionBattleExclusion,
+    RepeatPrevention,
+    ReversedInitiative,
+    ImmunityEnemyActions,
+    Enraged,
+    DoubleItems,
+    PreActionMovement,
+    MovementAuraZone,
+    PreActionDiscard,
+    DiscardShield,
+    ControlNextAction,
+    Equilibrium,
+}
+
+/// `AffectsFilter` (`SELF` vira `SelfOnly`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AffectsFilter {
+    #[serde(rename = "self")]
+    SelfOnly,
+    FriendlyUnits,
+    FriendlyHeroes,
+    SelfAndFriendlyHeroes,
+    EnemyUnits,
+    EnemyHeroes,
+    AllUnits,
+    AllHeroes,
+    AllMinions,
+}
+
+/// `Shape`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Point,
+    Radius,
+    Adjacent,
+    Line,
+    Zone,
+    Global,
+}
+
+/// `DisplacementType` (`domain/models/enums.py`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DisplacementType {
+    Move,
+    Push,
+    Swap,
+    Place,
+}
+
+/// `EffectScope` (sem `origin_hex` e `direction`).
+#[derive(Clone, Debug)]
+pub struct EffectScope {
+    pub shape: Shape,
+    pub range: i32,
+    /// `origin_id`; `None` mede a partir de quem criou.
+    pub origin: Option<EntityId>,
+    pub affects: AffectsFilter,
+}
+
+/// `ActiveEffect`. O `id` é o N de `eff_e_N` (sai de `next_entity_id`, como no Python).
+#[derive(Clone, Debug)]
+pub struct ActiveEffect {
+    pub id: u16,
+    /// `source_id`: quem agia ao criar (o Python usa "system" sem ator; não portado).
+    pub source: EntityId,
+    pub source_card: Option<CardId>,
+    pub effect_type: EffectType,
+    pub scope: EffectScope,
+    pub restrictions: Vec<Action>,
+    pub displacement_blocks: Vec<DisplacementType>,
+    pub except_card_colors: Vec<Color>,
+    pub except_attackers: Vec<EntityId>,
+    pub basic_attacks_only: bool,
+    pub non_basic_attacks_only: bool,
+    pub stat_type: Option<Stat>,
+    pub stat_value: i32,
+    pub apply_stat_value_only_if_result_at_least: Option<i32>,
+    pub max_value: Option<i32>,
+    pub limit_actions_only: bool,
+    pub duration: DurationType,
+    pub created_at_turn: u8,
+    pub created_at_round: u16,
+    pub is_active: bool,
+    pub blocks_enemy_actors: bool,
+    pub blocks_friendly_actors: bool,
+    pub blocks_self: bool,
+    pub origin_action_type: Option<Action>,
+    pub origin_attack_is_basic: Option<bool>,
+    pub allowed_discard_colors: Vec<Color>,
+    pub protected_minion_types: Vec<MinionType>,
+}
+
+impl ActiveEffect {
+    /// Os padrões do Python. `id`, `source` e `created_at_*` são preenchidos na criação.
+    pub fn new(effect_type: EffectType, scope: EffectScope, duration: DurationType) -> ActiveEffect {
+        ActiveEffect {
+            id: 0,
+            source: 0,
+            source_card: None,
+            effect_type,
+            scope,
+            restrictions: Vec::new(),
+            displacement_blocks: Vec::new(),
+            except_card_colors: Vec::new(),
+            except_attackers: Vec::new(),
+            basic_attacks_only: false,
+            non_basic_attacks_only: false,
+            stat_type: None,
+            stat_value: 0,
+            apply_stat_value_only_if_result_at_least: None,
+            max_value: None,
+            limit_actions_only: false,
+            duration,
+            created_at_turn: 0,
+            created_at_round: 0,
+            is_active: false,
+            blocks_enemy_actors: true,
+            blocks_friendly_actors: false,
+            blocks_self: false,
+            origin_action_type: None,
+            origin_attack_is_basic: None,
+            allowed_discard_colors: Vec::new(),
+            protected_minion_types: Vec::new(),
+        }
+    }
+
+    /// `protected_unit_id`: `subject_id` só existe no Hanu; sem ele é quem criou.
+    pub fn protected_unit(&self) -> EntityId {
+        self.source
+    }
+}
+
+pub fn has_type(st: &State, t: EffectType) -> bool {
+    st.active_effects.iter().any(|e| e.effect_type == t)
+}
+
+/// Há restrição de topologia (Nebkher)? Sem ela, toda casa está conectada a toda casa.
+pub fn topology_active(st: &State) -> bool {
+    st.active_effects.iter().any(|e| matches!(e.effect_type, EffectType::TopologySplit | EffectType::TopologyIsolation))
+}
+
+/// `_is_effect_active` (`stats.py`; o de `validation_effects.py` é igual).
+pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
+    if e.duration == DurationType::Passive {
+        return true;
+    }
+    if e.source_card.is_some() && !e.is_active {
+        return false;
+    }
+    match e.duration {
+        DurationType::ThisTurn => st.turn == e.created_at_turn && st.round == e.created_at_round,
+        DurationType::NextTurn => st.round == e.created_at_round && st.turn == e.created_at_turn + 1,
+        DurationType::ThisRound => st.round == e.created_at_round,
+        DurationType::Passive => true,
+    }
+}
+
+/// `_get_origin_hex`.
+fn origin_tile(st: &State, e: &ActiveEffect) -> Option<TileId> {
+    st.pos[e.scope.origin.unwrap_or(e.source) as usize]
+}
+
+/// `_hex_in_scope` com `TopologyService.hex_in_scope`.
+fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId) -> bool {
+    let origin = origin_tile(st, e);
+    if origin.is_none() && e.scope.shape != Shape::Global {
+        return false;
+    }
+    if topology_active(st) {
+        not_ported!("escopo de efeito com topologia (TOPOLOGY_SPLIT/ISOLATION)");
+    }
+    let dist = |o: TileId| game.board.tile(o).hex.distance(game.board.tile(target).hex) as i32;
+    match e.scope.shape {
+        Shape::Global => true,
+        Shape::Point => origin == Some(target),
+        Shape::Adjacent => dist(origin.unwrap()) == 1,
+        Shape::Radius => dist(origin.unwrap()) <= e.scope.range,
+        Shape::Line => not_ported!("escopo em linha (Shape.LINE)"),
+        Shape::Zone => {
+            let z = game.board.tile(origin.unwrap()).zone;
+            z.is_some() && z == game.board.tile(target).zone
+        }
+    }
+}
+
+fn is_hero(st: &State, e: EntityId) -> bool {
+    matches!(st.entities[e as usize].kind, EntityKind::Hero(_))
+}
+
+fn is_minion(st: &State, e: EntityId) -> bool {
+    matches!(st.entities[e as usize].kind, EntityKind::Minion { .. })
+}
+
+/// `stats._matches_affects_filter`. Times ausentes (fichas) comparam como `None` do Python.
+fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: EntityId) -> bool {
+    let affects = e.scope.affects;
+    if affects == AffectsFilter::AllUnits {
+        return true;
+    }
+    let (source_team, target_team) = (st.team_of(game, e.source), st.team_of(game, target));
+    let hero = is_hero(st, target);
+    let is_self = target == e.source;
+    match affects {
+        AffectsFilter::SelfOnly => is_self,
+        AffectsFilter::FriendlyUnits => source_team == target_team,
+        AffectsFilter::FriendlyHeroes => source_team == target_team && hero && !is_self,
+        AffectsFilter::SelfAndFriendlyHeroes => source_team == target_team && hero,
+        AffectsFilter::EnemyUnits => source_team != target_team,
+        AffectsFilter::EnemyHeroes => source_team != target_team && hero,
+        AffectsFilter::AllHeroes => hero,
+        AffectsFilter::AllMinions => is_minion(st, target),
+        AffectsFilter::AllUnits => true,
+    }
+}
+
+/// `EffectValidationMixin._matches_affects_filter`: diferente do de `stats.py`, FRIENDLY_UNITS
+/// não inclui quem criou e, sem time de um dos dois, só ALL_UNITS passa.
+fn validator_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: EntityId) -> bool {
+    let affects = e.scope.affects;
+    if affects == AffectsFilter::AllUnits {
+        return true;
+    }
+    let (Some(source_team), Some(target_team)) = (st.team_of(game, e.source), st.team_of(game, target)) else {
+        return false;
+    };
+    let same = source_team == target_team;
+    let is_self = target == e.source;
+    let hero = is_hero(st, target);
+    match affects {
+        AffectsFilter::SelfOnly => is_self,
+        AffectsFilter::EnemyUnits => !same,
+        AffectsFilter::FriendlyUnits => same && !is_self,
+        AffectsFilter::EnemyHeroes => !same && hero,
+        AffectsFilter::FriendlyHeroes => same && !is_self && hero,
+        AffectsFilter::SelfAndFriendlyHeroes => same && hero,
+        AffectsFilter::AllHeroes => hero,
+        AffectsFilter::AllMinions => is_minion(st, target),
+        AffectsFilter::AllUnits => true,
+    }
+}
+
+/// `stats.is_unit_in_effect_scope`.
+pub fn is_unit_in_effect_scope(game: &Game, st: &State, e: &ActiveEffect, unit: EntityId) -> bool {
+    let Some(t) = st.pos[unit as usize] else { return false };
+    stats_matches_affects(game, st, e, unit) && hex_in_scope(game, st, e, t)
+}
+
+/// `EffectValidationMixin._is_in_scope`.
+pub fn is_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: EntityId, target_tile: TileId) -> bool {
+    validator_matches_affects(game, st, e, target) && hex_in_scope(game, st, e, target_tile)
+}
+
+/// `rules.unit_ignores_effect_due_to_immunity`: um imune não sofre a ação de outro. Nenhuma
+/// ficha portada tem dono, então o controlador de cada peça é ela mesma.
+pub fn unit_ignores_effect_due_to_immunity(game: &Game, st: &State, e: &ActiveEffect, unit: EntityId) -> bool {
+    if matches!(st.entities[unit as usize].kind, EntityKind::Token(_)) || e.source == unit {
+        return false;
+    }
+    if let Some(basic) = e.origin_attack_is_basic {
+        if is_immune_to_attack(st, unit, Some(e.source), basic) {
+            return true;
+        }
+    }
+    crate::combat::is_immune_to_actor(game, st, unit, Some(e.source))
+}
+
+/// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?
+pub fn is_immune_to_attack(st: &State, target: EntityId, attacker: Option<EntityId>, is_basic: bool) -> bool {
+    st.active_effects.iter().any(|e| {
+        e.effect_type == EffectType::AttackImmunity
+            && e.is_active
+            && is_effect_active(e, st)
+            && e.source == target
+            && !(e.basic_attacks_only && !is_basic)
+            && !(e.non_basic_attacks_only && is_basic)
+            && !attacker.is_some_and(|a| e.except_attackers.contains(&a))
+    })
+}
+
+/// `_actor_blocked_by_effect`.
+pub fn actor_blocked_by_effect(game: &Game, st: &State, e: &ActiveEffect, actor: Option<EntityId>) -> bool {
+    let Some(actor) = actor else { return false };
+    let (Some(actor_team), Some(source_team)) = (st.team_of(game, actor), st.team_of(game, e.source)) else {
+        return false;
+    };
+    let enemy = actor_team != source_team;
+    let is_self = actor == e.source;
+    if e.blocks_self && is_self {
+        return true;
+    }
+    if e.blocks_enemy_actors && enemy {
+        return true;
+    }
+    e.blocks_friendly_actors && !enemy && !is_self
+}
+
+// ---------------------------------------------------------------------------------------
+// EffectManager
+// ---------------------------------------------------------------------------------------
+
+/// `EffectManager.create_effect`. Devolve `None` se a carta já tem esta instância (regra de
+/// uma instância por carta: repetir não duplica nem renova).
+pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option<u16> {
+    // `resolve_board_actor` só muda a origem de herói de várias peças; STATIC_BARRIER não é criado.
+    if let Some(card) = e.source_card {
+        // `_find_existing_instance`: mesma carta, mesmo tipo, mesmo `affects`, ativo ou não.
+        if st.active_effects.iter().any(|x| x.source_card == Some(card) && x.effect_type == e.effect_type && x.scope.affects == e.scope.affects) {
+            return None;
+        }
+        // Dormente só enquanto a carta espera resolver (FinalizeHeroTurnStep ativa).
+        if st.cards[card as usize].state != CardState::Unresolved {
+            e.is_active = true;
+        }
+    }
+    if e.origin_action_type == Some(Action::Attack) {
+        e.origin_attack_is_basic = Some(crate::combat::attack_is_basic(game, st, st.current_actor));
+    }
+    e.id = st.next_entity_id;
+    st.next_entity_id += 1;
+    e.created_at_turn = st.turn;
+    e.created_at_round = st.round;
+    let id = e.id;
+    st.active_effects.push(e);
+    // `card.is_active = True`: não modelado (só a seleção de carta do Ursafar lê).
+    Some(id)
+}
+
+/// `EffectManager.expire_by_card`: a carta saiu de jogo (fim prematuro, sem finishing_steps).
+pub fn expire_by_card(st: &mut State, card: CardId) {
+    st.active_effects.retain(|e| e.source_card != Some(card));
+}
+
+/// `EffectManager.collect_turn_expiry`: os efeitos que acabam com este turno. Nenhum efeito
+/// portado tem finishing_steps nem é preso a ficha.
+pub fn collect_turn_expiry(st: &State) -> Vec<u16> {
+    st.active_effects
+        .iter()
+        .filter(|e| match e.duration {
+            DurationType::ThisTurn => true,
+            DurationType::NextTurn => st.round != e.created_at_round || st.turn >= e.created_at_turn + 1,
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// `EffectManager.remove_effects`.
+pub fn remove_effects(st: &mut State, ids: &[u16]) {
+    st.active_effects.retain(|e| !ids.contains(&e.id));
+}
+
+/// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND).
+pub fn expire_effects(st: &mut State, duration: DurationType) {
+    st.active_effects.retain(|e| e.duration != duration);
+}
+
+/// O herói dono da carta (`get_card_owner`).
+fn card_owner(game: &Game, card: CardId) -> Option<u8> {
+    game.heroes.iter().position(|h| h.deck.contains(&card) || h.ultimate == Some(card) || h.spells.contains(&card)).map(|h| h as u8)
+}
+
+/// `EffectManager.expire_by_source`: derrotado, os efeitos dele acabam. Efeito de carta segue
+/// o dono da carta; sem carta, quem criou.
+pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
+    let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| card_owner(game, c)) {
+        Some(owner) => st.hero_entity(owner) == source,
+        None => e.source == source,
+    };
+    let mut keep = st.active_effects.iter().map(|e| !expiring(e)).collect::<Vec<_>>().into_iter();
+    st.active_effects.retain(|_| keep.next().unwrap());
+}
+
+/// `EffectManager.activate_effects_by_card`.
+pub fn activate_effects_by_card(st: &mut State, card: CardId) {
+    for e in st.active_effects.iter_mut().filter(|e| e.source_card == Some(card)) {
+        e.is_active = true;
+    }
+}
+
+/// `EffectManager.cleanup_stale_effects` (fim da rodada).
+pub fn cleanup_stale_effects(st: &mut State) {
+    st.active_effects.retain(|e| e.source_card.is_none() || e.duration == DurationType::Passive || e.is_active);
+}
+
+// ---------------------------------------------------------------------------------------
+// CreateEffectStep
+// ---------------------------------------------------------------------------------------
+
+/// `CreateEffectStep` (`steps/effects.py`). Os campos do passo têm os nomes dos do efeito,
+/// então o passo guarda o efeito como modelo; `source_card` já vem da carta que montou os
+/// passos (`bind_effect_cards`).
+#[derive(Clone, Debug)]
+pub struct CreateEffectStep {
+    pub effect: ActiveEffect,
+    /// `except_attacker_key`: chave do contexto com o atacante que fica de fora.
+    pub except_attacker_key: Option<Key>,
+}
+
+/// O passo de uma carta (`get_steps`/`get_defense_steps` carimbam a carta).
+pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
+    effect.source_card = Some(card);
+    crate::steps::Step::CreateEffect(Box::new(CreateEffectStep { effect, except_attacker_key: None })).into()
+}
+
+impl CreateEffectStep {
+    pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
+        let Some(source) = st.current_actor else { not_ported!("CreateEffectStep sem ator (source_id \"system\")") };
+        let mut e = self.effect.clone();
+        e.source = source;
+        if e.source_card.is_none() {
+            if let Some(Val::Card(c)) = st.ctx.some("current_card_id") {
+                e.source_card = Some(*c);
+            }
+        }
+        if e.origin_action_type.is_none() {
+            if let Some(Val::Action(a)) = st.ctx.some("current_action_type") {
+                e.origin_action_type = Some(*a);
+            }
+        }
+        if let Some(a) = self.except_attacker_key.and_then(|k| st.ctx.entity(k)) {
+            if !e.except_attackers.contains(&a) {
+                e.except_attackers.push(a);
+            }
+        }
+        match create_effect(game, st, e) {
+            None => StepResult::done(),
+            Some(_) => StepResult { event: true, ..Default::default() },
+        }
+    }
+}
