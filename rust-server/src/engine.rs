@@ -7,6 +7,7 @@
 use crate::board::{Hex, Team};
 use crate::context::{Ctx, Key, Val};
 use crate::data::Action;
+use crate::error::InputError;
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::Step;
 
@@ -48,6 +49,28 @@ pub enum ReqKind {
 }
 
 impl ReqKind {
+    /// Os tipos de resposta que algum passo lê neste pedido. Resposta de outro tipo o motor não
+    /// tem como interpretar. A lista é a união do que os passos do Python leem: a casa responde
+    /// direto ao `CHOOSE_RESPAWN`, o deslocamento aceita lacaio ou casa, "SKIP" e "PASS" valem
+    /// onde há o que pular.
+    pub fn reads(self, answer: &Sel) -> bool {
+        use ReqKind::*;
+        match answer {
+            Sel::Action(_) => self == ChooseAction,
+            Sel::Entity(_) => matches!(
+                self,
+                ChooseActor | SelectUnit | SelectUnitOrToken | SelectHex
+            ),
+            Sel::Hex(_) => matches!(
+                self,
+                SelectHex | SelectUnit | ChooseRespawn | ChooseRespawnHex
+            ),
+            Sel::Card(_) => matches!(self, SelectCard | SelectCardOrPass | UpgradePhase),
+            Sel::Int(_) => self == SelectNumber,
+            Sel::Tag(_) => !matches!(self, ChooseActor | UpgradePhase),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             ReqKind::ChooseAction => "CHOOSE_ACTION",
@@ -92,6 +115,11 @@ impl Request {
             options,
             can_skip: false,
         }
+    }
+
+    /// A resposta está entre as opções oferecidas (ou é "SKIP" num pedido que deixa pular).
+    pub fn offers(&self, answer: &Sel) -> bool {
+        self.options.contains(answer) || (self.can_skip && *answer == Sel::Tag("SKIP"))
     }
 }
 
@@ -175,14 +203,37 @@ pub fn push_steps(st: &mut State, steps: Vec<Frame>) {
     st.stack.extend(steps.into_iter().rev());
 }
 
-/// `submit_input`: grava a resposta no passo do topo.
-pub fn submit_input(st: &mut State, answer: Sel) {
-    let top = st
-        .stack
-        .last_mut()
-        .expect("nenhum passo esperando resposta");
+/// Recusar a resposta do tipo certo que não estava entre as opções oferecidas. Desligado: o
+/// servidor Python aceita e cada passo decide o que faz com ela (em geral pede de novo), e o
+/// Rust segue igual até a decisão do ticket `.scratch/motor-rust/issues/10-respostas-fora-da-oferta.md`.
+pub const REJECT_ANSWERS_OUTSIDE_THE_OFFER: bool = false;
+
+/// `submit_input`: grava a resposta no passo do topo. `Err` só para o que o motor não consegue
+/// interpretar (sem pedido em aberto, tipo de resposta que o pedido não lê, id que não existe);
+/// o estado não muda.
+pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
+    let (Some(request), Some(top)) = (&st.request, st.stack.last_mut()) else {
+        return Err(InputError::NoPendingRequest);
+    };
+    if !request.kind.reads(&answer) {
+        return Err(InputError::WrongKind {
+            request: request.kind,
+            answer,
+        });
+    }
+    match answer {
+        Sel::Entity(e) if e as usize >= st.entities.len() => {
+            return Err(InputError::UnknownEntity(e));
+        }
+        Sel::Card(c) if c as usize >= st.cards.len() => return Err(InputError::UnknownCard(c)),
+        _ => {}
+    }
+    if REJECT_ANSWERS_OUTSIDE_THE_OFFER && !request.offers(&answer) {
+        return Err(InputError::NotOffered(answer));
+    }
     top.base.pending = Some(answer);
     st.request = None;
+    Ok(())
 }
 
 /// `process_stack`: roda a pilha até pedir decisão ou esvaziar.

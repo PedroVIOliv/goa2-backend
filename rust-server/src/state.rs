@@ -6,6 +6,7 @@
 
 use crate::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
+use crate::error::SetupError;
 use crate::py::PyRandom;
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -217,12 +218,12 @@ impl Game {
 }
 
 /// (ondas por faixa, vidas): `GameSetup.get_game_config`.
-fn game_config(game_type: GameType, players: usize, lanes: usize) -> Result<(u8, u8), String> {
+fn game_config(game_type: GameType, players: usize, lanes: usize) -> Result<(u8, u8), SetupError> {
     let (table, waves): (&[(usize, u8)], u8) = match (lanes, game_type) {
         (2, _) => (&[(8, 6), (10, 7)], 7),
         (1, GameType::Quick) => (&[(2, 3), (4, 4), (5, 4), (6, 5)], 3),
         (1, GameType::Long) => (&[(2, 6), (4, 6), (5, 6), (6, 8)], 5),
-        _ => return Err(format!("{lanes} faixas: só 1 ou 2")),
+        _ => return Err(SetupError::Lanes(lanes)),
     };
     let lives = table
         .iter()
@@ -311,11 +312,8 @@ pub fn create_game(
     blue: &[&str],
     game_type: GameType,
     seed: u128,
-) -> Result<(Game, State), String> {
+) -> Result<(Game, State), SetupError> {
     let (waves, lives) = game_config(game_type, red.len() + blue.len(), board.lanes.len())?;
-    if board.lanes.is_empty() {
-        return Err("mapa sem faixa".into());
-    }
     let battle_zones: Vec<ZoneId> = board
         .lanes
         .iter()
@@ -382,11 +380,9 @@ pub fn create_game(
             let def = all_heroes
                 .iter()
                 .find(|h| h.name == *name)
-                .ok_or_else(|| format!("herói {name} não existe"))?;
+                .ok_or_else(|| SetupError::UnknownHero(name.to_string()))?;
             if def.piece_supply > 0 {
-                return Err(format!(
-                    "{name}: herói de várias peças ainda não existe no Rust"
-                ));
+                return Err(SetupError::MultiPieceHero(name.to_string()));
             }
             let hi = game.heroes.len();
             let add = |c: &CardDef, game: &mut Game, st: &mut State| -> CardId {
@@ -461,7 +457,7 @@ pub fn create_game(
                                 })
                         })
                 });
-            let spot = spot.ok_or_else(|| format!("sem nascimento livre para {name}"))?;
+            let spot = spot.ok_or_else(|| SetupError::NoFreeSpawn(name.to_string()))?;
             st.place(entity, spot);
         }
     }

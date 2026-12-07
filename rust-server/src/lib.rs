@@ -9,6 +9,7 @@ pub mod data;
 pub mod effects;
 pub mod end_phase;
 pub mod engine;
+pub mod error;
 pub mod filters;
 pub mod phases;
 pub mod probe;

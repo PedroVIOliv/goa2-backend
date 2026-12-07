@@ -4,6 +4,7 @@
 //! As casas viram números (`TileId`): as jogáveis primeiro, depois as de terreno, cada grupo
 //! em ordem de (q, r). Assim um conjunto de casas jogáveis cabe em poucos `u64`.
 
+use crate::error::DataError;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
@@ -151,19 +152,25 @@ impl Board {
             .map(|i| i as ZoneId)
     }
 
-    pub fn load(path: &std::path::Path) -> Result<Board, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let map_id = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
+    /// Um mapa de um arquivo no formato de `data/maps/` (o nome do arquivo é o `map_id`).
+    pub fn load(path: &std::path::Path) -> Result<Board, DataError> {
+        let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let map_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         Board::from_json(&text, map_id)
     }
 
-    pub fn from_json(text: &str, map_id: String) -> Result<Board, String> {
-        let file: MapFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        build(file, map_id)
+    pub fn from_json(text: &str, map_id: &str) -> Result<Board, DataError> {
+        let file: MapFile = serde_json::from_str(text).map_err(|source| DataError::Json {
+            name: format!("mapa {map_id}"),
+            source,
+        })?;
+        build(file, map_id.to_string()).map_err(|problem| DataError::Map {
+            map: map_id.to_string(),
+            problem,
+        })
     }
 }
 
@@ -231,6 +238,9 @@ fn parse_spawn(tag: &str, hex: Hex) -> Result<Option<SpawnPoint>, String> {
     Ok(Some(SpawnPoint { hex, team, kind }))
 }
 
+/// A maior coordenada (em módulo) que um mapa pode ter.
+const MAX_COORD: i8 = 60;
+
 fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     let zone_ix: HashMap<&str, ZoneId> = file
         .zone_definitions
@@ -240,6 +250,24 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         .collect();
     if zone_ix.len() != file.zone_definitions.len() {
         return Err("zona repetida em zone_definitions".into());
+    }
+    // Os ids de zona e de nascimento cabem num byte; as coordenadas, com a margem, num `i8`.
+    if file.zone_definitions.len() > ZoneId::MAX as usize {
+        return Err(format!(
+            "{} zonas: o limite é {}",
+            file.zone_definitions.len(),
+            ZoneId::MAX
+        ));
+    }
+    if let Some(d) = file
+        .hex_map
+        .iter()
+        .find(|d| d.q.abs().max(d.r.abs()) > MAX_COORD)
+    {
+        return Err(format!(
+            "casa ({}, {}, {}) além de {MAX_COORD}",
+            d.q, d.r, d.s
+        ));
     }
 
     // Casas de cada zona (a referência usa conjuntos: repetição não conta duas vezes).
@@ -289,6 +317,16 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         |h: Hex| h.q >= q0 && h.r >= r0 && h.q < q0 + width as i8 && h.r < r0 + height as i8;
     if let Some(h) = obstacles.iter().find(|h| !inside(**h)) {
         return Err(format!("terreno {h} fora do mapa"));
+    }
+    if let Some(sp) = spawn_points.iter().find(|sp| !inside(sp.hex)) {
+        return Err(format!("nascimento {} fora do mapa", sp.hex));
+    }
+    if spawn_points.len() > u8::MAX as usize {
+        return Err(format!(
+            "{} nascimentos: o limite é {}",
+            spawn_points.len(),
+            u8::MAX
+        ));
     }
 
     let mut all: Vec<Hex> = (0..width as i8)

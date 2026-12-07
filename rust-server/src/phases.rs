@@ -4,23 +4,46 @@
 
 use crate::data::{CardState, Stat};
 use crate::engine::push_steps;
+use crate::error::InputError;
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, Game, Phase, State};
 use crate::steps::{Step, hero_turn_steps};
 
-/// `commit_card`: a carta sai da mão e fica virada na mesa.
-pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) {
-    assert_eq!(st.phase, Phase::Planning);
-    if st.pending_inputs.iter().any(|(h, _)| *h == hero) {
-        not_ported!("segunda carta no planejamento (ultimate do Emmitt)");
+/// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
+fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
+    st.heroes[hero as usize].level >= 8
+        && game.heroes[hero as usize].ultimate.is_some_and(|u| {
+            crate::effects::info(&game.cards[u as usize].effect_id)
+                .is_some_and(|e| e.plays_two_cards)
+        })
+}
+
+/// O que `commit_card` e `pass_turn` conferem antes de mexer no estado.
+fn check_planning(game: &Game, st: &State, hero: u8) -> Result<(), InputError> {
+    if st.phase != Phase::Planning {
+        return Err(InputError::NotPlanning(st.phase));
     }
+    if hero as usize >= st.heroes.len() {
+        return Err(InputError::UnknownHero(hero));
+    }
+    if st.pending_inputs.iter().any(|(h, _)| *h == hero) {
+        if can_play_two_cards(game, st, hero) {
+            not_ported!("segunda carta no planejamento (ultimate do Emmitt)");
+        }
+        return Err(InputError::AlreadyCommitted(hero));
+    }
+    Ok(())
+}
+
+/// `commit_card`: a carta sai da mão e fica virada na mesa. O Python só avisa no log quando a
+/// fase ou a carta não servem; aqui é `Err`, com o estado igual.
+pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) -> Result<(), InputError> {
+    check_planning(game, st, hero)?;
     let h = &mut st.heroes[hero as usize];
-    let i = h
-        .hand
-        .iter()
-        .position(|c| *c == card)
-        .expect("carta fora da mão");
+    let Some(i) = h.hand.iter().position(|c| *c == card) else {
+        return Err(InputError::CardNotInHand { hero, card });
+    };
     h.hand.remove(i);
     h.current = Some(card);
     let ci = &mut st.cards[card as usize];
@@ -29,33 +52,27 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) {
     ci.played_this_round = true;
     st.pending_inputs.push((hero, Some(card)));
     check_phase_transition(game, st);
+    Ok(())
 }
 
 /// `pass_turn`: só com a mão vazia.
-pub fn pass_turn(game: &Game, st: &mut State, hero: u8) {
-    assert_eq!(st.phase, Phase::Planning);
-    assert!(
-        st.heroes[hero as usize].hand.is_empty(),
-        "passar com cartas na mão"
-    );
+pub fn pass_turn(game: &Game, st: &mut State, hero: u8) -> Result<(), InputError> {
+    check_planning(game, st, hero)?;
+    if !st.heroes[hero as usize].hand.is_empty() {
+        return Err(InputError::HandNotEmpty { hero });
+    }
     st.pending_inputs.push((hero, None));
     check_phase_transition(game, st);
+    Ok(())
 }
 
 fn check_phase_transition(game: &Game, st: &mut State) {
     if st.pending_inputs.len() < st.heroes.len() {
         return;
     }
-    if st.heroes.iter().any(|h| h.level >= 8) {
-        // `planning_open_for_second_card` depende de a ultimate jogar duas cartas.
-        for (i, _) in st.heroes.iter().enumerate().filter(|(_, h)| h.level >= 8) {
-            if let Some(u) = game.heroes[i].ultimate
-                && crate::effects::info(&game.cards[u as usize].effect_id)
-                    .is_some_and(|e| e.plays_two_cards)
-            {
-                not_ported!("ultimate que joga duas cartas");
-            }
-        }
+    // `planning_open_for_second_card` depende de a ultimate jogar duas cartas.
+    if (0..st.heroes.len() as u8).any(|h| can_play_two_cards(game, st, h)) {
+        not_ported!("ultimate que joga duas cartas");
     }
     start_revelation_phase(game, st);
 }

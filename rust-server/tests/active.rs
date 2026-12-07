@@ -92,13 +92,13 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
 
     // Recusou: o lacaio sai; Arien ganha as moedas de qualquer jeito.
     let mut skip: State = st.clone();
-    submit_input(&mut skip, Sel::Tag("SKIP"));
+    submit_input(&mut skip, Sel::Tag("SKIP")).unwrap();
     process_stack(&game, &mut skip);
     assert_eq!(skip.pos[minion as usize], None);
     assert_eq!(skip.heroes[arien as usize].gold, gold + 2);
 
     // Descartou: o lacaio fica, a carta vai para o descarte.
-    submit_input(&mut st, Sel::Card(bulwark));
+    submit_input(&mut st, Sel::Card(bulwark)).unwrap();
     process_stack(&game, &mut st);
     assert_eq!(st.pos[minion as usize], Some(spot));
     assert_eq!(st.heroes[arien as usize].gold, gold + 2);
