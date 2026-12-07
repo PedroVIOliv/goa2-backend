@@ -11,11 +11,17 @@ const STEP_BUDGET: usize = 500;
 
 /// `choice_does_something` (sem `worth_asking` e sem `floor`).
 pub fn choice_does_something(game: &Game, st: &State, frame: &Frame, selection: Sel) -> bool {
+    choice_does_something_from(game, st, frame, selection, None)
+}
+
+/// `choice_does_something` com `floor`: `Some(0)` roda também os passos que já esperam na
+/// pilha (um "escolha um" cujos modos vêm depois dele).
+pub fn choice_does_something_from(game: &Game, st: &State, frame: &Frame, selection: Sel, floor: Option<usize>) -> bool {
     let mut trial_state = st.clone();
     trial_state.probe_depth += 1;
     let mut trial = frame.clone();
     trial.base.pending = Some(selection);
-    let base = trial_state.stack.len();
+    let base = floor.unwrap_or(trial_state.stack.len());
     let mut result = trial.step.resolve(&mut trial.base, game, &mut trial_state);
     if result.unfinished && result.request.is_none() && !result.abort {
         trial_state.stack.push(trial);

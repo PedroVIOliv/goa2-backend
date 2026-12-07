@@ -194,7 +194,8 @@ impl Frame {
             }
         }
         if let Some(k) = self.base.skip_if {
-            if ctx.get(k).is_some() {
+            // `context.get(k) is not None`: a chave com `None` não pula.
+            if ctx.some(k).is_some() {
                 return true;
             }
         }
