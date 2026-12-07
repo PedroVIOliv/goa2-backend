@@ -27,22 +27,64 @@ pub struct SelectStep {
     pub output_key: Key,
     pub filters: Vec<Filter>,
     pub auto_select_if_one: bool,
+    pub skip_self_filter: bool,
+    pub skip_immunity_filter: bool,
 }
 
 impl SelectStep {
     pub fn hex(output_key: Key, filters: Vec<Filter>) -> SelectStep {
-        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false }
+        SelectStep { target: TargetType::Hex, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+    }
+
+    pub fn unit(output_key: Key, filters: Vec<Filter>) -> SelectStep {
+        SelectStep { target: TargetType::Unit, output_key, filters, auto_select_if_one: false, skip_self_filter: false, skip_immunity_filter: false }
+    }
+
+    /// `_get_effective_filters`: seleção de unidade exclui quem age e os imunes.
+    fn effective_filters(&self) -> Vec<Filter> {
+        let mut f = self.filters.clone();
+        if matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
+            if !self.skip_self_filter && !f.iter().any(|x| matches!(x, Filter::ExcludeIdentity { exclude_self: true, .. })) {
+                f.push(Filter::ExcludeIdentity { exclude_self: true, exclude_keys: Vec::new() });
+            }
+            if !self.skip_immunity_filter && !f.iter().any(|x| matches!(x, Filter::Immunity)) {
+                f.push(Filter::Immunity);
+            }
+        }
+        f
     }
 
     fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-        let Some(actor) = st.current_actor else { not_ported!("SelectStep sem herói agindo") };
-        if self.target != TargetType::Hex {
-            not_ported!("SelectStep de alvo {:?}", self.target);
-        }
-        let bound: Vec<(bool, crate::filters::Bound)> = self.filters.iter().map(|f| (f.is_range(), f.bind(game, st))).collect();
-        let valid: Vec<Cand> = (0..game.board.tiles.len() as u16)
-            .map(Cand::Tile)
+        let Some(actor) = st.actor_hero() else { not_ported!("SelectStep sem herói agindo") };
+        let candidates: Vec<Cand> = match self.target {
+            TargetType::Hex => (0..game.board.tiles.len() as u16).map(Cand::Tile).collect(),
+            TargetType::Unit => (0..st.entities.len() as EntityId)
+                .filter(|e| st.pos[*e as usize].is_some())
+                .filter(|e| match st.entities[*e as usize].kind {
+                    crate::state::EntityKind::Token(crate::state::TokenType::Illusion) => not_ported!("SelectStep de unidade com ilusão"),
+                    crate::state::EntityKind::Token(_) => false,
+                    _ => true,
+                })
+                .map(Cand::Entity)
+                .collect(),
+            t => not_ported!("SelectStep de alvo {t:?}"),
+        };
+        let filters = self.effective_filters();
+        let bound: Vec<(bool, crate::filters::Bound)> = filters.iter().map(|f| (f.is_range(), f.bind(game, st))).collect();
+        let actor_e = st.current_actor;
+        let valid: Vec<Cand> = candidates
+            .into_iter()
             .filter(|c| bound.iter().filter(|b| b.0).all(|b| b.1.check(game, st, *c)))
+            .filter(|c| match c {
+                // `can_be_targeted`: os dois no tabuleiro (bloqueio de visão vem de efeito ativo).
+                Cand::Entity(e) => {
+                    if !st.active_effects.is_empty() {
+                        not_ported!("can_be_targeted com efeitos ativos");
+                    }
+                    actor_e.is_some_and(|a| st.pos[a as usize].is_some()) && st.pos[*e as usize].is_some()
+                }
+                _ => true,
+            })
             .filter(|c| bound.iter().filter(|b| !b.0).all(|b| b.1.check(game, st, *c)))
             .collect();
         let mandatory = !base.optional;
@@ -55,6 +97,7 @@ impl SelectStep {
         }
         let value = |c: Cand| match c {
             Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
+            Cand::Entity(e) => Val::Entity(e),
             _ => unreachable!(),
         };
         if self.auto_select_if_one && valid.len() == 1 && mandatory {
@@ -68,22 +111,31 @@ impl SelectStep {
                 base.pending = None;
                 return StepResult::done();
             }
-            if let Sel::Hex(h) = sel {
-                if let Some(t) = game.board.tile_at(h).filter(|t| valid.contains(&Cand::Tile(*t))) {
-                    st.ctx.set(self.output_key, value(Cand::Tile(t)));
-                    base.pending = None;
-                    return StepResult::done();
-                }
+            let chosen = match sel {
+                Sel::Hex(h) => game.board.tile_at(h).map(Cand::Tile),
+                Sel::Entity(e) => Some(Cand::Entity(e)),
+                _ => None,
+            };
+            if let Some(c) = chosen.filter(|c| valid.contains(c)) {
+                st.ctx.set(self.output_key, value(c));
+                base.pending = None;
+                return StepResult::done();
             }
         }
         let options = valid
             .iter()
             .map(|c| match c {
                 Cand::Tile(t) => Sel::Hex(game.board.tile(*t).hex),
+                Cand::Entity(e) => Sel::Entity(*e),
                 _ => unreachable!(),
             })
             .collect();
-        let mut req = Request::new(ReqKind::SelectHex, Player::Hero(actor), options);
+        let kind = match self.target {
+            TargetType::Hex => ReqKind::SelectHex,
+            TargetType::UnitOrToken => ReqKind::SelectUnitOrToken,
+            _ => ReqKind::SelectUnit,
+        };
+        let mut req = Request::new(kind, Player::Hero(actor), options);
         req.can_skip = !mandatory;
         StepResult::ask(req)
     }
@@ -143,7 +195,8 @@ pub enum Step {
     // steps/cards.py
     ResolveCard { hero: u8 },
     ResolveCardText { card: CardId, hero: u8 },
-    ResolvePreActionDiscard { hero: u8 },
+    ResolvePreActionDiscard { hero: Option<u8>, hero_key: Option<Key>, abort_on_defeat: bool },
+    DiscardCard { card: CardId, hero: u8 },
     // steps/reactions.py
     ConfirmResolution { hero: u8 },
     // steps/phases.py
@@ -153,10 +206,22 @@ pub enum Step {
     RespawnHero { hero: u8 },
     ReturnMinionToZone,
     CheckLanePush,
+    AttackSequence(Box<crate::combat::AttackSequence>),
+    ResolveCombat { damage: i32, target_key: Key },
+    DefeatUnit { victim: EntityId, killer: Option<EntityId> },
+    RemoveUnit { unit: EntityId },
+    TriggerGameOver { winner: crate::board::Team },
+    // steps/reactions.py
+    ReactionWindow { target_key: Key },
+    ResolveDefenseText,
+    ResolveOnBlockEffect,
+    // steps/phases.py (2)
+    RestoreActionType,
     // steps/utility.py
     FlipTieBreakerCoin,
     LogMessage,
     SetContextFlag { key: &'static str, value: Val },
+    SetActor { actor_key: Option<Key>, actor: Option<EntityId>, save_key: Key },
     // steps/effects.py
     CheckPassiveAbilities { trigger: &'static str, hero: Option<u8> },
     // steps/pieces.py
@@ -164,14 +229,12 @@ pub enum Step {
     // steps/selection.py
     Select(Box<SelectStep>),
     // steps/movement.py
-    ResolvePreActionMovement { hero: u8 },
+    ResolvePreActionMovement { hero: Option<u8>, hero_key: Option<Key> },
     /// `range_stat`: soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
     MoveSequence { unit: u8, range: i32, range_stat: bool, destination_key: Key },
     MoveUnit { unit: EntityId, destination_key: Key, range: i32, is_movement_action: bool, pass_through: bool },
     FastTravelSequence { unit: u8, card: CardId },
     FastTravelUnit { unit: EntityId, destination_key: Key },
-    // steps/combat.py
-    AttackSequence { damage: i32, range: i32 },
     /// As ações de limpar (`_clear_steps`).
     Clear { hero: u8 },
 }
@@ -191,15 +254,43 @@ impl Step {
             Step::ResolveTieBreaker { tied } => resolve_tie_breaker(tied, base, game, st),
             Step::ResolveCard { hero } => resolve_card(*hero, base, game, st),
             Step::ResolveCardText { card, hero } => resolve_card_text(*card, *hero, game, st),
-            Step::ResolvePreActionDiscard { hero } => {
-                if !st.has_board_presence(*hero) {
-                    return StepResult::abort();
+            Step::ResolvePreActionDiscard { hero, hero_key, abort_on_defeat } => {
+                let Some(h) = hero.or_else(|| hero_key.and_then(|k| st.ctx.entity(k)).and_then(|e| st.hero_of(e))) else {
+                    return StepResult::done();
+                };
+                if !st.has_board_presence(h) {
+                    return StepResult { abort: *abort_on_defeat, ..Default::default() };
                 }
                 if !st.active_effects.is_empty() {
                     not_ported!("ResolvePreActionDiscardStep com efeitos ativos");
                 }
                 StepResult::done()
             }
+            Step::DiscardCard { card, hero } => crate::combat::discard_card(*card, *hero, st),
+            Step::AttackSequence(a) => a.resolve(base, game, st),
+            Step::ResolveCombat { damage, target_key } => crate::combat::resolve_combat(*damage, target_key, game, st),
+            Step::DefeatUnit { victim, killer } => crate::combat::defeat_unit(*victim, *killer, game, st),
+            Step::RemoveUnit { unit } => {
+                if st.pos[*unit as usize].is_none() {
+                    return StepResult::done();
+                }
+                st.remove(*unit);
+                StepResult { event: true, ..Default::default() }
+            }
+            Step::TriggerGameOver { winner } => crate::combat::trigger_game_over(*winner, st),
+            Step::ReactionWindow { target_key } => crate::combat::reaction_window(target_key, base, game, st),
+            Step::ResolveDefenseText => crate::combat::resolve_defense_text(game, st),
+            Step::ResolveOnBlockEffect => crate::combat::resolve_on_block(game, st),
+            Step::RestoreActionType => {
+                if let Some(Val::List(mut stack)) = st.ctx.remove("action_type_stack") {
+                    if let Some(prev) = stack.pop() {
+                        st.ctx.set("current_action_type", prev);
+                    }
+                    st.ctx.set("action_type_stack", Val::List(stack));
+                }
+                StepResult::done()
+            }
+            Step::SetActor { actor_key, actor, save_key } => crate::combat::set_actor(*actor_key, *actor, save_key, st),
             Step::ConfirmResolution { hero } => {
                 if st.ctx.get("rollback_frozen").is_some_and(Val::truthy)
                     || st.ctx.get("rollback_reanchor_pending").is_some_and(Val::truthy)
@@ -290,7 +381,6 @@ impl Step {
                 st.place(*unit, t);
                 StepResult { event: true, ..Default::default() }
             }
-            Step::AttackSequence { .. } => not_ported!("AttackSequenceStep"),
             Step::Clear { .. } => not_ported!("_clear_steps"),
         }
     }
@@ -366,7 +456,7 @@ fn resolve_tie_breaker(tied: &[u8], base: &mut Base, game: &Game, st: &mut State
     }
     let w = winner.unwrap();
     st.unresolved.retain(|h| *h != w);
-    st.current_actor = Some(w);
+    st.current_actor = Some(st.hero_entity(w));
     st.resolution_owner = Some(w);
     StepResult::then(turn_steps(st, w, flip_after))
 }
@@ -455,7 +545,10 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
                         if range == 0 {
                             range = 1;
                         }
-                        vec![Step::AttackSequence { damage: secondary(act).unwrap_or(val), range }.into()]
+                        let mut atk = crate::combat::AttackSequence::new(secondary(act).unwrap_or(val), range);
+                        atk.damage_stat = true;
+                        atk.range_stat = true;
+                        vec![Step::AttackSequence(Box::new(atk)).into()]
                     }
                     Action::Clear => vec![Step::Clear { hero }.into()],
                     _ => vec![Step::LogMessage.into()],
@@ -486,8 +579,8 @@ pub fn card_action_lifecycle(
     let mut steps: Vec<Frame> = vec![Step::ChooseActingPiece { hero }.into()];
     steps.extend(action_checks_before(Some(act)));
     if is_primary {
-        steps.push(Step::ResolvePreActionMovement { hero }.into());
-        steps.push(Step::ResolvePreActionDiscard { hero }.into());
+        steps.push(Step::ResolvePreActionMovement { hero: Some(hero), hero_key: None }.into());
+        steps.push(Step::ResolvePreActionDiscard { hero: Some(hero), hero_key: None, abort_on_defeat: true }.into());
     }
     let restrictions = action_steps.iter().any(|f| matches!(f.step, Step::MoveSequence { .. }));
     steps.extend(action_steps);
@@ -609,7 +702,7 @@ fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
 
 /// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
 fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mut State) -> StepResult {
-    let Some(h) = hero.or(st.current_actor) else { return StepResult::done() };
+    let Some(h) = hero.or_else(|| st.actor_hero()) else { return StepResult::done() };
     let mut cards: Vec<CardId> = st.heroes[h as usize]
         .played
         .iter()

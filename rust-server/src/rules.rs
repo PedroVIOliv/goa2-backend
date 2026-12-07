@@ -177,7 +177,7 @@ pub fn find_reachable(
     pass_through: bool,
     _moved: Option<EntityId>,
 ) -> Vec<crate::board::TileId> {
-    let actor = st.current_actor.map(|h| st.hero_entity(h));
+    let actor = st.current_actor;
     let mut reachable = vec![start];
     if max_steps <= 0 {
         return reachable;
@@ -220,7 +220,7 @@ pub fn validate_movement_path(
     max_steps: i32,
     pass_through: bool,
 ) -> bool {
-    let actor = st.current_actor.map(|h| st.hero_entity(h));
+    let actor = st.current_actor;
     if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
         return false;
     }
