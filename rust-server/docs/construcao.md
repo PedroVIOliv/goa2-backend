@@ -10,8 +10,8 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
   - `dump_board.py`: tabuleiros;
   - `py_values.py`: valores internos do CPython que o Rust imita;
   - `export_heroes.py`: dados dos heróis (`data/heroes.json`);
-  - `trace_games.py`: partidas gravadas.
-- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
+  - `trace_games.py`: partidas gravadas; `regravar_fixtures.py` regrava todas as fixtures (a lista delas está no script; heróis novos entram lá).
+- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. Desde 07/12 cada decisão guarda também os `events` (os `GameEvent` emitidos desde a decisão anterior, completos e na ordem, antes do filtro por jogador) e, nas `input`, o `request` (o `to_dict()` que o frontend recebe, com o `prompt`); o teste Rust ainda não os compara. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
 - **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
   - **começo de turno**: a primeira decisão de planejamento de cada turno (`round_start` no turno 1, `turn_start` nos outros; na rodada 1, a criação). Quem está sem carta já pode ter passado;
   - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
