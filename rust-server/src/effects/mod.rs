@@ -51,7 +51,7 @@ pub(crate) mod prelude {
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
-    ("rowenna_effects", &rowenna::Rowenna, false),
+    ("rowenna_effects", &rowenna::Rowenna, true),
 ];
 
 /// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
