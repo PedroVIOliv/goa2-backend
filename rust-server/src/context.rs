@@ -1,0 +1,248 @@
+//! O contexto de execução (`state.execution_context` do Python): o que os passos de uma ação
+//! deixam uns para os outros. Vale do começo ao fim do turno de um herói.
+//!
+//! As chaves são um enum. Uma chave nova (de um passo do motor ou de uma carta) é uma linha em
+//! `keys!`, com o nome do Python ao lado.
+
+use crate::board::Hex;
+use crate::data::Action;
+use crate::state::{CardId, EntityId};
+
+/// Monta o enum `Key` e o nome que cada chave tem no Python.
+macro_rules! keys {
+    ($($(#[$doc:meta])* $name:ident = $py:literal,)*) => {
+        /// Uma chave do contexto de execução.
+        #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+        #[repr(u8)]
+        pub enum Key {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl Key {
+            /// O nome da chave no Python (para mensagens e documentação).
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Key::$name => $py,)*
+                }
+            }
+        }
+    };
+}
+
+keys! {
+    // Ataque e defesa (`steps/combat.py`, `steps/reactions.py`).
+    AttackerId = "attacker_id",
+    AttackDamage = "attack_damage",
+    AttackIsRanged = "attack_is_ranged",
+    AttackIsBasic = "attack_is_basic",
+    AttackCardId = "attack_card_id",
+    AttackEffectId = "attack_effect_id",
+    VictimId = "victim_id",
+    DefenderId = "defender_id",
+    DefenseValue = "defense_value",
+    DefenseCardId = "defense_card_id",
+    DefenseCardColor = "defense_card_color",
+    DefenseBonus = "defense_bonus",
+    DefenseInvalid = "defense_invalid",
+    DefenseUsesInitiative = "defense_uses_initiative",
+    IsPrimaryDefense = "is_primary_defense",
+    BlockPrimaryDefense = "block_primary_defense",
+    BlockSucceeded = "block_succeeded",
+    AutoBlock = "auto_block",
+    IgnoreMinionDefense = "ignore_minion_defense",
+    MinionDefenseModifier = "minion_defense_modifier",
+    SnorriUltRuneDefense = "snorri_ult_rune_defense",
+    LastCombatTarget = "last_combat_target",
+    LastDefeatedMinionId = "last_defeated_minion_id",
+    DefeatLog = "defeat_log",
+    DefeatMarks = "defeat_marks",
+    /// Onde o `SetActorStep` guarda quem agia antes da defesa.
+    PrePamActor = "_pre_pam_actor",
+    DiscardPam = "_discard_pam",
+    PreDefenseActor = "_pre_defense_actor",
+    Discard = "_discard",
+
+    // A ação em curso (`steps/cards.py`, `steps/utility.py`).
+    CurrentActionType = "current_action_type",
+    CurrentCardId = "current_card_id",
+    ActionTypeStack = "action_type_stack",
+    ActionContextStack = "action_context_stack",
+    PerformingCardId = "performing_card_id",
+    RepeatedAction = "repeated_action",
+    BasicActionType = "basic_action_type",
+    BasicActionValue = "basic_action_value",
+    BasicActionRange = "basic_action_range",
+    BasicActionEffectId = "basic_action_effect_id",
+    BasicActionCardId = "basic_action_card_id",
+    BasicActionMoveRestrictions = "basic_action_move_restrictions",
+
+    // Movimento, descarte, limpar, renascer.
+    TargetHex = "target_hex",
+    PushVictimId = "push_victim_id",
+    CardToDiscard = "card_to_discard",
+    DiscardSource = "discard_source",
+    DiscardedCardId = "discarded_card_id",
+    DiscardedCardOwnerId = "discarded_card_owner_id",
+    ClearTargets = "clear_targets",
+    SkippedRespawn = "skipped_respawn",
+
+    // Desfazer (`engine/session.py`).
+    RollbackFrozen = "rollback_frozen",
+    RollbackReanchorPending = "rollback_reanchor_pending",
+
+    // Chaves escolhidas pelas cartas (`src/effects/`), por herói.
+    // Arien
+    VictimId1 = "victim_id_1",
+    VictimId2 = "victim_id_2",
+    BackstabVictimId = "backstab_victim_id",
+    BackstabVictimId1 = "backstab_victim_id_1",
+    BackstabVictimId2 = "backstab_victim_id_2",
+    NudgeUnitId = "nudge_unit_id",
+    NudgeDest = "nudge_dest",
+    SwapTargetId = "swap_target_id",
+    SwapTarget1 = "swap_target_1",
+    SwapTarget2 = "swap_target_2",
+    CanRepeat = "can_repeat",
+    PushTargetId = "push_target_id",
+    PushDistance = "push_distance",
+    // Brogan
+    SelectedHex = "selected_hex",
+    VictimHex = "victim_hex",
+    BashVictim = "bash_victim",
+    CounterVictim = "counter_victim",
+    DashDestination = "dash_destination",
+    RushDestination = "rush_destination",
+    ChargeDestination = "charge_destination",
+    AttackChoice = "attack_choice",
+    ChoseMelee = "chose_melee",
+    ChoseRanged = "chose_ranged",
+    MeleeVictimId = "melee_victim_id",
+    /// Com o erro de grafia do Python (Throwing Axe): é outra chave, não a de cima.
+    MeeleeVictimId = "meelee_victim_id",
+    DiscardForRange = "discard_for_range",
+    DiscardCount = "discard_count",
+    HasDiscard = "has_discard",
+    CoinTarget = "coin_target",
+    HeroDied = "hero_died",
+    RetrievedCard = "retrieved_card",
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Um valor do contexto. Fica dinâmico porque a mesma chave de carta (`output_key`) guarda o
+/// que a carta escolher: unidade, casa, carta ou número.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val {
+    /// A chave existe com `None` (o Python distingue de chave ausente em `in` e `pop`).
+    None,
+    Bool(bool),
+    Int(i64),
+    Str(&'static str),
+    Entity(EntityId),
+    Card(CardId),
+    Hex(Hex),
+    Action(Action),
+    Key(Key),
+    List(Vec<Val>),
+}
+
+impl Val {
+    /// Verdade do Python: `None`, falso, 0, texto vazio e lista vazia são falsos.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Val::None => false,
+            Val::Bool(b) => *b,
+            Val::Int(n) => *n != 0,
+            Val::Str(s) => !s.is_empty(),
+            Val::List(v) => !v.is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn entity(&self) -> Option<EntityId> {
+        match self {
+            Val::Entity(e) => Some(*e),
+            Val::None => None,
+            v => panic!("esperava entidade, veio {v:?}"),
+        }
+    }
+
+    pub fn int(&self) -> Option<i64> {
+        match self {
+            Val::Int(n) => Some(*n),
+            Val::None => None,
+            v => panic!("esperava número, veio {v:?}"),
+        }
+    }
+}
+
+/// O contexto de execução: poucas chaves vivas por vez, então um vetor pequeno com busca linear
+/// por um byte. Medido na régua contra um array indexado pela chave (07/12/2026): o vetor foi
+/// ~4% mais rápido, porque copiar o estado copia só as chaves vivas.
+#[derive(Clone, Debug, Default)]
+pub struct Ctx(Vec<(Key, Val)>);
+
+impl Ctx {
+    pub fn get(&self, k: Key) -> Option<&Val> {
+        self.0.iter().find(|(key, _)| *key == k).map(|(_, v)| v)
+    }
+
+    /// `context.get(k)` que não seja `None`.
+    pub fn some(&self, k: Key) -> Option<&Val> {
+        self.get(k).filter(|v| **v != Val::None)
+    }
+
+    pub fn entity(&self, k: Key) -> Option<EntityId> {
+        self.some(k).and_then(Val::entity)
+    }
+
+    pub fn truthy(&self, k: Key) -> bool {
+        self.get(k).is_some_and(Val::truthy)
+    }
+
+    pub fn set(&mut self, k: Key, v: Val) {
+        match self.0.iter_mut().find(|(key, _)| *key == k) {
+            Some(slot) => slot.1 = v,
+            None => self.0.push((k, v)),
+        }
+    }
+
+    pub fn remove(&mut self, k: Key) -> Option<Val> {
+        let i = self.0.iter().position(|(key, _)| *key == k)?;
+        Some(self.0.swap_remove(i).1)
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_get_remove_and_python_none() {
+        let mut ctx = Ctx::default();
+        assert!(ctx.is_empty());
+        ctx.set(Key::VictimId, Val::Entity(3));
+        ctx.set(Key::HeroDied, Val::None);
+        ctx.set(Key::VictimId, Val::Entity(4));
+        assert_eq!(ctx.entity(Key::VictimId), Some(4));
+        // Chave presente com `None`: `get` vê, `some` não, e não é verdadeira.
+        assert_eq!(ctx.get(Key::HeroDied), Some(&Val::None));
+        assert_eq!(ctx.some(Key::HeroDied), None);
+        assert!(!ctx.truthy(Key::HeroDied));
+        assert_eq!(ctx.remove(Key::VictimId), Some(Val::Entity(4)));
+        assert_eq!(ctx.remove(Key::VictimId), None);
+        assert_eq!(Key::MeeleeVictimId.as_str(), "meelee_victim_id");
+    }
+}

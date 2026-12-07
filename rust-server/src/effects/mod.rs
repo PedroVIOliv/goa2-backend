@@ -5,6 +5,7 @@
 //! (`tools/conferencia/export_effects.py`): gancho não implementado no Python dá o padrão
 //! no Rust; gancho implementado e ainda não portado para com "não portado".
 
+use crate::context::Key;
 use crate::data::{Action, Stat};
 use crate::engine::Frame;
 use crate::not_ported;
@@ -158,14 +159,14 @@ pub(crate) fn optional(f: impl Into<Frame>) -> Frame {
 }
 
 /// `active_if_key=...`.
-pub(crate) fn active_if(key: crate::engine::Key, f: impl Into<Frame>) -> Frame {
+pub(crate) fn active_if(key: Key, f: impl Into<Frame>) -> Frame {
     let mut f = f.into();
     f.base.active_if = Some(key);
     f
 }
 
 /// `skip_if_key=...`.
-pub(crate) fn skip_if(key: crate::engine::Key, f: impl Into<Frame>) -> Frame {
+pub(crate) fn skip_if(key: Key, f: impl Into<Frame>) -> Frame {
     let mut f = f.into();
     f.base.skip_if = Some(key);
     f
@@ -179,7 +180,7 @@ pub(crate) fn select(s: crate::steps::SelectStep) -> Frame {
 pub(crate) fn attack(
     damage: i32,
     range: i32,
-    target_id_key: Option<crate::engine::Key>,
+    target_id_key: Option<Key>,
     is_ranged: bool,
 ) -> Frame {
     let mut a = crate::combat::AttackSequence::new(damage, range);
@@ -191,8 +192,8 @@ pub(crate) fn attack(
 /// `MoveUnitStep`.
 pub(crate) fn move_unit(
     unit: Option<crate::state::EntityId>,
-    unit_key: Option<crate::engine::Key>,
-    destination_key: crate::engine::Key,
+    unit_key: Option<Key>,
+    destination_key: Key,
     range: i32,
     force_straight_line: bool,
 ) -> Frame {

@@ -1,9 +1,10 @@
 //! Os passos. Cada variante de `Step` é uma classe `*Step` do Python, com o mesmo nome e os
 //! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
 
+use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat};
 use crate::effects;
-use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -529,7 +530,7 @@ pub enum Step {
     FlipTieBreakerCoin,
     LogMessage,
     SetContextFlag {
-        key: &'static str,
+        key: Key,
         value: Val,
     },
     SetActor {
@@ -731,7 +732,7 @@ impl Step {
             Step::DiscardCard { card, hero } => crate::combat::discard_card(*card, *hero, st),
             Step::AttackSequence(a) => a.resolve(base, game, st),
             Step::ResolveCombat { damage, target_key } => {
-                crate::combat::resolve_combat(*damage, target_key, game, st)
+                crate::combat::resolve_combat(*damage, *target_key, game, st)
             }
             Step::DefeatUnit { victim, killer } => {
                 crate::combat::defeat_unit(*victim, *killer, game, st)
@@ -748,16 +749,16 @@ impl Step {
             }
             Step::TriggerGameOver { winner } => crate::combat::trigger_game_over(*winner, st),
             Step::ReactionWindow { target_key } => {
-                crate::combat::reaction_window(target_key, base, game, st)
+                crate::combat::reaction_window(*target_key, base, game, st)
             }
             Step::ResolveDefenseText => crate::combat::resolve_defense_text(game, st),
             Step::ResolveOnBlockEffect => crate::combat::resolve_on_block(game, st),
             Step::RestoreActionType => {
-                if let Some(Val::List(mut stack)) = st.ctx.remove("action_type_stack") {
+                if let Some(Val::List(mut stack)) = st.ctx.remove(Key::ActionTypeStack) {
                     if let Some(prev) = stack.pop() {
-                        st.ctx.set("current_action_type", prev);
+                        st.ctx.set(Key::CurrentActionType, prev);
                     }
-                    st.ctx.set("action_type_stack", Val::List(stack));
+                    st.ctx.set(Key::ActionTypeStack, Val::List(stack));
                 }
                 StepResult::done()
             }
@@ -765,12 +766,12 @@ impl Step {
                 actor_key,
                 actor,
                 save_key,
-            } => crate::combat::set_actor(*actor_key, *actor, save_key, st),
+            } => crate::combat::set_actor(*actor_key, *actor, *save_key, st),
             Step::ConfirmResolution { hero } => {
-                if st.ctx.get("rollback_frozen").is_some_and(Val::truthy)
+                if st.ctx.get(Key::RollbackFrozen).is_some_and(Val::truthy)
                     || st
                         .ctx
-                        .get("rollback_reanchor_pending")
+                        .get(Key::RollbackReanchorPending)
                         .is_some_and(Val::truthy)
                 {
                     return StepResult::done();
@@ -806,7 +807,7 @@ impl Step {
             }
             Step::LogMessage => StepResult::done(),
             Step::SetContextFlag { key, value } => {
-                st.ctx.set(key, value.clone());
+                st.ctx.set(*key, value.clone());
                 StepResult::done()
             }
             Step::CheckPassiveAbilities { trigger, hero } => {
@@ -829,7 +830,7 @@ impl Step {
                 *unit,
                 *range,
                 *range_stat,
-                destination_key,
+                *destination_key,
                 base.optional,
                 game,
                 st,
@@ -843,7 +844,7 @@ impl Step {
                 target_hex,
             } => move_unit(
                 *unit,
-                destination_key,
+                *destination_key,
                 *range,
                 *is_movement_action,
                 *pass_through,
@@ -864,14 +865,14 @@ impl Step {
                     },
                     step: Step::FastTravelUnit {
                         unit: actor,
-                        destination_key: "target_hex",
+                        destination_key: Key::TargetHex,
                     },
                 };
-                if st.ctx.get("target_hex").is_some_and(Val::truthy) {
+                if st.ctx.get(Key::TargetHex).is_some_and(Val::truthy) {
                     return StepResult::then(vec![unit_step]);
                 }
                 let select = SelectStep::hex(
-                    "target_hex",
+                    Key::TargetHex,
                     vec![Filter::FastTravelDestination {
                         unit: Some(actor),
                         require_zone_change: false,
@@ -892,7 +893,7 @@ impl Step {
                 unit,
                 destination_key,
             } => {
-                let Some(Val::Hex(dest)) = st.ctx.get(destination_key).cloned() else {
+                let Some(Val::Hex(dest)) = st.ctx.get(*destination_key).cloned() else {
                     return StepResult::done();
                 };
                 let Some(t) = game.board.tile_at(dest) else {
@@ -919,19 +920,23 @@ impl Step {
             Step::RecordHex {
                 unit_key,
                 output_key,
-            } => crate::card_steps::record_hex(unit_key, output_key, game, st),
+            } => crate::card_steps::record_hex(*unit_key, *output_key, game, st),
             Step::CheckAdjacency {
                 unit_a,
                 unit_b_key,
                 output_key,
-            } => crate::card_steps::check_adjacency(*unit_a, unit_b_key, output_key, game, st),
+            } => crate::card_steps::check_adjacency(*unit_a, *unit_b_key, *output_key, game, st),
             Step::CheckContextCondition {
                 input_key,
                 operator,
                 threshold,
                 output_key,
             } => crate::card_steps::check_context_condition(
-                input_key, *operator, *threshold, output_key, st,
+                *input_key,
+                *operator,
+                *threshold,
+                *output_key,
+                st,
             ),
             Step::CheckHeroDefeatedThisRound { output_key } => {
                 let v = if st.heroes_defeated_this_round.is_empty() {
@@ -939,7 +944,7 @@ impl Step {
                 } else {
                     Val::Bool(true)
                 };
-                st.ctx.set(output_key, v);
+                st.ctx.set(*output_key, v);
                 StepResult::done()
             }
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
@@ -949,7 +954,7 @@ impl Step {
                 distance_key,
                 distance,
             } => crate::card_steps::push_unit(
-                target_key,
+                *target_key,
                 *distance_key,
                 *distance,
                 base.optional,
@@ -957,24 +962,24 @@ impl Step {
                 st,
             ),
             Step::SwapUnits { unit_a, unit_b_key } => {
-                crate::card_steps::swap_units(*unit_a, unit_b_key, base.optional, game, st)
+                crate::card_steps::swap_units(*unit_a, *unit_b_key, base.optional, game, st)
             }
             Step::DiscardCardKey {
                 card_key,
                 hero,
                 hero_key,
-            } => crate::card_steps::discard_card_key(card_key, *hero, *hero_key, st),
-            Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(victim_key, st),
+            } => crate::card_steps::discard_card_key(*card_key, *hero, *hero_key, st),
+            Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(*victim_key, st),
             Step::ForceDiscardOrDefeat { victim_key } => {
-                crate::card_steps::force_discard_or_defeat(victim_key, st)
+                crate::card_steps::force_discard_or_defeat(*victim_key, st)
             }
             Step::CountCards { hero, output_key } => {
                 let n = st.heroes[*hero as usize].discard.len();
-                st.ctx.set(output_key, Val::Int(n as i64));
+                st.ctx.set(*output_key, Val::Int(n as i64));
                 StepResult::done()
             }
             Step::GainCoins { hero_key, amount } => {
-                crate::card_steps::gain_coins(hero_key, *amount, st)
+                crate::card_steps::gain_coins(*hero_key, *amount, st)
             }
             Step::OfferPassive {
                 card,
@@ -1005,7 +1010,7 @@ impl Step {
                 killer,
                 tried,
             } => crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st),
-            Step::RetrieveCard { card_key } => retrieve_card(card_key, st),
+            Step::RetrieveCard { card_key } => retrieve_card(*card_key, st),
             Step::EndPhase => crate::end_phase::end_phase(st),
             Step::MinionBattle => crate::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {
@@ -1047,7 +1052,7 @@ impl Step {
             } => crate::end_phase::place_unit(
                 *unit,
                 *unit_key,
-                destination_key,
+                *destination_key,
                 *target_hex,
                 base,
                 game,
@@ -1204,7 +1209,7 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
     if !st.has_board_presence(hero) {
         return StepResult::done();
     }
-    st.ctx.set("current_card_id", Val::Card(card));
+    st.ctx.set(Key::CurrentCardId, Val::Card(card));
     let mut options = action_options(hero, game, st, card);
     if base.pending.is_none() && st.probe_depth == 0 {
         // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
@@ -1224,7 +1229,7 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
         let primary = rules::current_primary(game, st, card);
         let is_primary =
             Some(act) == primary || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
-        st.ctx.set("current_action_type", Val::Action(act));
+        st.ctx.set(Key::CurrentActionType, Val::Action(act));
         let secondary = |a: Action| {
             rules::current_secondary(game, st, card)
                 .iter()
@@ -1240,7 +1245,7 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
                         unit: hero,
                         range: secondary(act).unwrap_or(val),
                         range_stat: true,
-                        destination_key: "target_hex",
+                        destination_key: Key::TargetHex,
                     }
                     .into(),
                 ],
@@ -1329,7 +1334,7 @@ fn passive(trigger: &'static str) -> Frame {
     .into()
 }
 
-fn flag(key: &'static str, value: Val) -> Frame {
+fn flag(key: Key, value: Val) -> Frame {
     Step::SetContextFlag { key, value }.into()
 }
 
@@ -1357,8 +1362,8 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
     let faceup = !st.cards[card as usize].facedown;
     let mut steps = Vec::new();
     if act == Action::Attack && is_primary && faceup {
-        steps.push(flag("attack_effect_id", Val::Card(card)));
-        steps.push(flag("attack_card_id", Val::Card(card)));
+        steps.push(flag(Key::AttackEffectId, Val::Card(card)));
+        steps.push(flag(Key::AttackCardId, Val::Card(card)));
     }
     match act {
         Action::Attack => steps.push(passive("after_attack")),
@@ -1376,24 +1381,24 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
     if rules::is_basic(game, card)
         && matches!(act, Action::Attack | Action::Movement | Action::Skill)
     {
-        steps.push(flag("basic_action_type", Val::Action(act)));
-        steps.push(flag("basic_action_value", Val::Int(val as i64)));
+        steps.push(flag(Key::BasicActionType, Val::Action(act)));
+        steps.push(flag(Key::BasicActionValue, Val::Int(val as i64)));
         if act == Action::Attack {
             let mut r = rules::base_stat(game, st, card, Stat::Range);
             if r == 0 {
                 r = 1;
             }
             let computed = rules::computed_stat(game, st, st.hero_entity(hero), Stat::Range, r);
-            steps.push(flag("basic_action_range", Val::Int(computed as i64)));
+            steps.push(flag(Key::BasicActionRange, Val::Int(computed as i64)));
         }
         if is_primary && faceup {
-            steps.push(flag("basic_action_effect_id", Val::Card(card)));
+            steps.push(flag(Key::BasicActionEffectId, Val::Card(card)));
         }
-        steps.push(flag("basic_action_card_id", Val::Card(card)));
+        steps.push(flag(Key::BasicActionCardId, Val::Card(card)));
         // `move_restrictions` só lista `force_straight_line`/`force_full_distance` verdadeiros de
         // um `MoveSequenceStep`; o `Step::MoveSequence` ainda não tem esses campos, então fica vazio.
         steps.push(flag(
-            "basic_action_move_restrictions",
+            Key::BasicActionMoveRestrictions,
             Val::List(Vec::new()),
         ));
         steps.push(passive("after_basic_action"));
@@ -1409,7 +1414,7 @@ fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> St
     let Some(card) = st.heroes[hero as usize].current else {
         return StepResult::done();
     };
-    st.ctx.set("current_card_id", Val::Card(card));
+    st.ctx.set(Key::CurrentCardId, Val::Card(card));
     if st.cards[card as usize].facedown {
         return StepResult::done();
     }

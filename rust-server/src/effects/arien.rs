@@ -7,8 +7,9 @@ use crate::active::{
 };
 use crate::card_steps::MayRepeat;
 use crate::combat::Relation;
+use crate::context::{Key, Val};
 use crate::data::{Action, Color};
-use crate::engine::{Frame, Key, Val};
+use crate::engine::Frame;
 use crate::filters::{Filter, UnitKind};
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::{SelectStep, Step};
@@ -72,18 +73,18 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: i64) -> Vec<
     vec![
         attack(damage, range, None, is_ranged),
         optional(select(SelectStep::unit(
-            "push_target_id",
+            Key::PushTargetId,
             vec![Filter::range(None, Some(1)), enemy()],
         ))),
         active_if(
-            "push_target_id",
-            select(SelectStep::number("push_distance", (0..=push).collect())),
+            Key::PushTargetId,
+            select(SelectStep::number(Key::PushDistance, (0..=push).collect())),
         ),
         active_if(
-            "push_target_id",
+            Key::PushTargetId,
             optional(Step::PushUnit {
-                target_key: "push_target_id",
-                distance_key: Some("push_distance"),
+                target_key: Key::PushTargetId,
+                distance_key: Some(Key::PushDistance),
                 distance: 1,
             }),
         ),
@@ -107,11 +108,11 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
         });
     }
     vec![
-        select(SelectStep::hex("target_hex", filters)),
+        select(SelectStep::hex(Key::TargetHex, filters)),
         Step::PlaceUnit {
             unit: Some(me),
             unit_key: None,
-            destination_key: "target_hex",
+            destination_key: Key::TargetHex,
             target_hex: None,
         }
         .into(),
@@ -146,7 +147,7 @@ fn movement_zone(
             unit: hero,
             range: stats.primary_value,
             range_stat: false,
-            destination_key: "target_hex",
+            destination_key: Key::TargetHex,
         }
         .into(),
     ]
@@ -168,13 +169,13 @@ fn duelist(st: &State, hero: u8, card: CardId, duration: DurationType) -> Vec<Fr
     effect.source_card = Some(card);
     vec![
         Step::SetContextFlag {
-            key: "ignore_minion_defense",
+            key: Key::IgnoreMinionDefense,
             value: Val::Bool(true),
         }
         .into(),
         Step::CreateEffect(Box::new(CreateEffectStep {
             effect,
-            except_attacker_key: Some("attacker_id"),
+            except_attacker_key: Some(Key::AttackerId),
         }))
         .into(),
     ]
@@ -210,31 +211,31 @@ pub fn build_steps(
         "slippery_ground" => movement_zone(st, hero, card, Shape::Adjacent, 0, stats),
         "deluge" => movement_zone(st, hero, card, Shape::Radius, radius, stats),
         "noble_blade" => vec![
-            adjacent_target("victim_id"),
+            adjacent_target(Key::VictimId),
             optional(select(SelectStep::unit(
-                "nudge_unit_id",
+                Key::NudgeUnitId,
                 vec![
                     Filter::AdjacencyToContext {
-                        target_key: "victim_id",
+                        target_key: Key::VictimId,
                     },
                     Filter::ExcludeIdentity {
                         exclude_self: true,
-                        exclude_keys: vec!["victim_id"],
+                        exclude_keys: vec![Key::VictimId],
                     },
                     Filter::HasEmptyNeighbor,
                     Filter::CanBeMovedByActor,
                 ],
             ))),
             active_if(
-                "nudge_unit_id",
+                Key::NudgeUnitId,
                 select(SelectStep::hex(
-                    "nudge_dest",
+                    Key::NudgeDest,
                     vec![
                         Filter::Range {
                             max: Some(1),
                             min: None,
                             origin: None,
-                            origin_key: Some("nudge_unit_id"),
+                            origin_key: Some(Key::NudgeUnitId),
                             origin_hex_key: None,
                             max_key: None,
                             min_key: None,
@@ -245,37 +246,37 @@ pub fn build_steps(
                 )),
             ),
             active_if(
-                "nudge_unit_id",
-                move_unit(None, Some("nudge_unit_id"), "nudge_dest", 1, false),
+                Key::NudgeUnitId,
+                move_unit(None, Some(Key::NudgeUnitId), Key::NudgeDest, 1, false),
             ),
-            attack(damage, 1, Some("victim_id"), false),
+            attack(damage, 1, Some(Key::VictimId), false),
         ],
         "arcane_whirlpool" => vec![
-            select(swap_select("swap_target_id", stats.range, None)),
+            select(swap_select(Key::SwapTargetId, stats.range, None)),
             Step::SwapUnits {
                 unit_a: me,
-                unit_b_key: "swap_target_id",
+                unit_b_key: Key::SwapTargetId,
             }
             .into(),
         ],
         "ebb_and_flow" => vec![
-            select(swap_select("swap_target_1", stats.range, None)),
+            select(swap_select(Key::SwapTarget1, stats.range, None)),
             Step::CheckAdjacency {
                 unit_a: me,
-                unit_b_key: "swap_target_1",
-                output_key: "can_repeat",
+                unit_b_key: Key::SwapTarget1,
+                output_key: Key::CanRepeat,
             }
             .into(),
             Step::SwapUnits {
                 unit_a: me,
-                unit_b_key: "swap_target_1",
+                unit_b_key: Key::SwapTarget1,
             }
             .into(),
             active_if(
-                "can_repeat",
+                Key::CanRepeat,
                 Step::MayRepeatOnce(Box::new(MayRepeat::once(vec![
                     optional(select(swap_select(
-                        "swap_target_2",
+                        Key::SwapTarget2,
                         stats.range,
                         Some(Filter::ExcludeIdentity {
                             exclude_self: true,
@@ -283,48 +284,51 @@ pub fn build_steps(
                         }),
                     ))),
                     active_if(
-                        "swap_target_2",
+                        Key::SwapTarget2,
                         Step::SwapUnits {
                             unit_a: me,
-                            unit_b_key: "swap_target_2",
+                            unit_b_key: Key::SwapTarget2,
                         },
                     ),
                 ]))),
             ),
         ],
         "dangerous_current" => {
-            let mut steps = vec![adjacent_target("victim_id")];
-            steps.extend(backstab("victim_id", "backstab_victim_id", 2, damage));
+            let mut steps = vec![adjacent_target(Key::VictimId)];
+            steps.extend(backstab(Key::VictimId, Key::BackstabVictimId, 2, damage));
             steps
         }
         "raging_stream" => {
-            let mut steps = vec![adjacent_target("victim_id")];
-            steps.extend(backstab("victim_id", "backstab_victim_id", 3, damage));
+            let mut steps = vec![adjacent_target(Key::VictimId)];
+            steps.extend(backstab(Key::VictimId, Key::BackstabVictimId, 3, damage));
             steps
         }
         "violent_torrent" => {
-            let mut steps = vec![adjacent_target("victim_id_1")];
-            steps.extend(backstab("victim_id_1", "backstab_victim_id_1", 5, damage));
-            let [behind, discard, _] = backstab("victim_id_2", "backstab_victim_id_2", 5, damage);
+            let mut steps = vec![adjacent_target(Key::VictimId1)];
+            steps.extend(backstab(Key::VictimId1, Key::BackstabVictimId1, 5, damage));
+            let [behind, discard, _] = backstab(Key::VictimId2, Key::BackstabVictimId2, 5, damage);
             let repeat = vec![
                 optional(select(SelectStep::unit(
-                    "victim_id_2",
+                    Key::VictimId2,
                     vec![
                         Filter::range(None, Some(1)),
                         enemy(),
                         Filter::ExcludeIdentity {
                             exclude_self: true,
-                            exclude_keys: vec!["victim_id_1"],
+                            exclude_keys: vec![Key::VictimId1],
                         },
                     ],
                 ))),
                 behind,
                 discard,
                 // Com guarda: sem victim_id_2 o ataque abriria a própria escolha de alvo.
-                active_if("victim_id_2", attack(damage, 1, Some("victim_id_2"), false)),
+                active_if(
+                    Key::VictimId2,
+                    attack(damage, 1, Some(Key::VictimId2), false),
+                ),
             ];
             steps.push(active_if(
-                "victim_id_1",
+                Key::VictimId1,
                 Step::MayRepeatOnce(Box::new(MayRepeat::once(repeat))),
             ));
             steps
@@ -358,7 +362,7 @@ pub fn build_passive_steps(
                 unit: hero,
                 range: 1,
                 range_stat: false,
-                destination_key: "target_hex",
+                destination_key: Key::TargetHex,
             })]
         }
         _ => return None,
@@ -376,7 +380,7 @@ pub fn build_defense_steps(
     let steps = match id {
         "aspiring_duelist" => vec![
             Step::SetContextFlag {
-                key: "ignore_minion_defense",
+                key: Key::IgnoreMinionDefense,
                 value: Val::Bool(true),
             }
             .into(),
