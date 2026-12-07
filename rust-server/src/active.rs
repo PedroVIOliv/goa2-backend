@@ -145,7 +145,11 @@ pub struct ActiveEffect {
 
 impl ActiveEffect {
     /// Os padrões do Python. `id`, `source` e `created_at_*` são preenchidos na criação.
-    pub fn new(effect_type: EffectType, scope: EffectScope, duration: DurationType) -> ActiveEffect {
+    pub fn new(
+        effect_type: EffectType,
+        scope: EffectScope,
+        duration: DurationType,
+    ) -> ActiveEffect {
         ActiveEffect {
             id: 0,
             source: 0,
@@ -189,7 +193,12 @@ pub fn has_type(st: &State, t: EffectType) -> bool {
 
 /// Há restrição de topologia (Nebkher)? Sem ela, toda casa está conectada a toda casa.
 pub fn topology_active(st: &State) -> bool {
-    st.active_effects.iter().any(|e| matches!(e.effect_type, EffectType::TopologySplit | EffectType::TopologyIsolation))
+    st.active_effects.iter().any(|e| {
+        matches!(
+            e.effect_type,
+            EffectType::TopologySplit | EffectType::TopologyIsolation
+        )
+    })
 }
 
 /// `_is_effect_active` (`stats.py`; o de `validation_effects.py` é igual).
@@ -202,7 +211,9 @@ pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
     }
     match e.duration {
         DurationType::ThisTurn => st.turn == e.created_at_turn && st.round == e.created_at_round,
-        DurationType::NextTurn => st.round == e.created_at_round && st.turn == e.created_at_turn + 1,
+        DurationType::NextTurn => {
+            st.round == e.created_at_round && st.turn == e.created_at_turn + 1
+        }
         DurationType::ThisRound => st.round == e.created_at_round,
         DurationType::Passive => true,
     }
@@ -273,7 +284,9 @@ fn validator_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: 
     if affects == AffectsFilter::AllUnits {
         return true;
     }
-    let (Some(source_team), Some(target_team)) = (st.team_of(game, e.source), st.team_of(game, target)) else {
+    let (Some(source_team), Some(target_team)) =
+        (st.team_of(game, e.source), st.team_of(game, target))
+    else {
         return false;
     };
     let same = source_team == target_team;
@@ -294,31 +307,49 @@ fn validator_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: 
 
 /// `stats.is_unit_in_effect_scope`.
 pub fn is_unit_in_effect_scope(game: &Game, st: &State, e: &ActiveEffect, unit: EntityId) -> bool {
-    let Some(t) = st.pos[unit as usize] else { return false };
+    let Some(t) = st.pos[unit as usize] else {
+        return false;
+    };
     stats_matches_affects(game, st, e, unit) && hex_in_scope(game, st, e, t)
 }
 
 /// `EffectValidationMixin._is_in_scope`.
-pub fn is_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: EntityId, target_tile: TileId) -> bool {
+pub fn is_in_scope(
+    game: &Game,
+    st: &State,
+    e: &ActiveEffect,
+    target: EntityId,
+    target_tile: TileId,
+) -> bool {
     validator_matches_affects(game, st, e, target) && hex_in_scope(game, st, e, target_tile)
 }
 
 /// `rules.unit_ignores_effect_due_to_immunity`: um imune não sofre a ação de outro. Nenhuma
 /// ficha portada tem dono, então o controlador de cada peça é ela mesma.
-pub fn unit_ignores_effect_due_to_immunity(game: &Game, st: &State, e: &ActiveEffect, unit: EntityId) -> bool {
+pub fn unit_ignores_effect_due_to_immunity(
+    game: &Game,
+    st: &State,
+    e: &ActiveEffect,
+    unit: EntityId,
+) -> bool {
     if matches!(st.entities[unit as usize].kind, EntityKind::Token(_)) || e.source == unit {
         return false;
     }
-    if let Some(basic) = e.origin_attack_is_basic {
-        if is_immune_to_attack(st, unit, Some(e.source), basic) {
-            return true;
-        }
+    if let Some(basic) = e.origin_attack_is_basic
+        && is_immune_to_attack(st, unit, Some(e.source), basic)
+    {
+        return true;
     }
     crate::combat::is_immune_to_actor(game, st, unit, Some(e.source))
 }
 
 /// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?
-pub fn is_immune_to_attack(st: &State, target: EntityId, attacker: Option<EntityId>, is_basic: bool) -> bool {
+pub fn is_immune_to_attack(
+    st: &State,
+    target: EntityId,
+    attacker: Option<EntityId>,
+    is_basic: bool,
+) -> bool {
     st.active_effects.iter().any(|e| {
         e.effect_type == EffectType::AttackImmunity
             && e.is_active
@@ -331,9 +362,16 @@ pub fn is_immune_to_attack(st: &State, target: EntityId, attacker: Option<Entity
 }
 
 /// `_actor_blocked_by_effect`.
-pub fn actor_blocked_by_effect(game: &Game, st: &State, e: &ActiveEffect, actor: Option<EntityId>) -> bool {
+pub fn actor_blocked_by_effect(
+    game: &Game,
+    st: &State,
+    e: &ActiveEffect,
+    actor: Option<EntityId>,
+) -> bool {
     let Some(actor) = actor else { return false };
-    let (Some(actor_team), Some(source_team)) = (st.team_of(game, actor), st.team_of(game, e.source)) else {
+    let (Some(actor_team), Some(source_team)) =
+        (st.team_of(game, actor), st.team_of(game, e.source))
+    else {
         return false;
     };
     let enemy = actor_team != source_team;
@@ -357,7 +395,11 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
     // `resolve_board_actor` só muda a origem de herói de várias peças; STATIC_BARRIER não é criado.
     if let Some(card) = e.source_card {
         // `_find_existing_instance`: mesma carta, mesmo tipo, mesmo `affects`, ativo ou não.
-        if st.active_effects.iter().any(|x| x.source_card == Some(card) && x.effect_type == e.effect_type && x.scope.affects == e.scope.affects) {
+        if st.active_effects.iter().any(|x| {
+            x.source_card == Some(card)
+                && x.effect_type == e.effect_type
+                && x.scope.affects == e.scope.affects
+        }) {
             return None;
         }
         // Dormente só enquanto a carta espera resolver (FinalizeHeroTurnStep ativa).
@@ -390,7 +432,7 @@ pub fn collect_turn_expiry(st: &State) -> Vec<u16> {
         .iter()
         .filter(|e| match e.duration {
             DurationType::ThisTurn => true,
-            DurationType::NextTurn => st.round != e.created_at_round || st.turn >= e.created_at_turn + 1,
+            DurationType::NextTurn => st.round != e.created_at_round || st.turn > e.created_at_turn,
             _ => false,
         })
         .map(|e| e.id)
@@ -409,7 +451,12 @@ pub fn expire_effects(st: &mut State, duration: DurationType) {
 
 /// O herói dono da carta (`get_card_owner`).
 fn card_owner(game: &Game, card: CardId) -> Option<u8> {
-    game.heroes.iter().position(|h| h.deck.contains(&card) || h.ultimate == Some(card) || h.spells.contains(&card)).map(|h| h as u8)
+    game.heroes
+        .iter()
+        .position(|h| {
+            h.deck.contains(&card) || h.ultimate == Some(card) || h.spells.contains(&card)
+        })
+        .map(|h| h as u8)
 }
 
 /// `EffectManager.expire_by_source`: derrotado, os efeitos dele acabam. Efeito de carta segue
@@ -419,20 +466,30 @@ pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
         Some(owner) => st.hero_entity(owner) == source,
         None => e.source == source,
     };
-    let mut keep = st.active_effects.iter().map(|e| !expiring(e)).collect::<Vec<_>>().into_iter();
+    let mut keep = st
+        .active_effects
+        .iter()
+        .map(|e| !expiring(e))
+        .collect::<Vec<_>>()
+        .into_iter();
     st.active_effects.retain(|_| keep.next().unwrap());
 }
 
 /// `EffectManager.activate_effects_by_card`.
 pub fn activate_effects_by_card(st: &mut State, card: CardId) {
-    for e in st.active_effects.iter_mut().filter(|e| e.source_card == Some(card)) {
+    for e in st
+        .active_effects
+        .iter_mut()
+        .filter(|e| e.source_card == Some(card))
+    {
         e.is_active = true;
     }
 }
 
 /// `EffectManager.cleanup_stale_effects` (fim da rodada).
 pub fn cleanup_stale_effects(st: &mut State) {
-    st.active_effects.retain(|e| e.source_card.is_none() || e.duration == DurationType::Passive || e.is_active);
+    st.active_effects
+        .retain(|e| e.source_card.is_none() || e.duration == DurationType::Passive || e.is_active);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -452,32 +509,41 @@ pub struct CreateEffectStep {
 /// O passo de uma carta (`get_steps`/`get_defense_steps` carimbam a carta).
 pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
     effect.source_card = Some(card);
-    crate::steps::Step::CreateEffect(Box::new(CreateEffectStep { effect, except_attacker_key: None })).into()
+    crate::steps::Step::CreateEffect(Box::new(CreateEffectStep {
+        effect,
+        except_attacker_key: None,
+    }))
+    .into()
 }
 
 impl CreateEffectStep {
     pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
-        let Some(source) = st.current_actor else { not_ported!("CreateEffectStep sem ator (source_id \"system\")") };
+        let Some(source) = st.current_actor else {
+            not_ported!("CreateEffectStep sem ator (source_id \"system\")")
+        };
         let mut e = self.effect.clone();
         e.source = source;
-        if e.source_card.is_none() {
-            if let Some(Val::Card(c)) = st.ctx.some("current_card_id") {
-                e.source_card = Some(*c);
-            }
+        if e.source_card.is_none()
+            && let Some(Val::Card(c)) = st.ctx.some("current_card_id")
+        {
+            e.source_card = Some(*c);
         }
-        if e.origin_action_type.is_none() {
-            if let Some(Val::Action(a)) = st.ctx.some("current_action_type") {
-                e.origin_action_type = Some(*a);
-            }
+        if e.origin_action_type.is_none()
+            && let Some(Val::Action(a)) = st.ctx.some("current_action_type")
+        {
+            e.origin_action_type = Some(*a);
         }
-        if let Some(a) = self.except_attacker_key.and_then(|k| st.ctx.entity(k)) {
-            if !e.except_attackers.contains(&a) {
-                e.except_attackers.push(a);
-            }
+        if let Some(a) = self.except_attacker_key.and_then(|k| st.ctx.entity(k))
+            && !e.except_attackers.contains(&a)
+        {
+            e.except_attackers.push(a);
         }
         match create_effect(game, st, e) {
             None => StepResult::done(),
-            Some(_) => StepResult { event: true, ..Default::default() },
+            Some(_) => StepResult {
+                event: true,
+                ..Default::default()
+            },
         }
     }
 }

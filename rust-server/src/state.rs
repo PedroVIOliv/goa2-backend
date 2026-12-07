@@ -98,7 +98,11 @@ impl Team {
 pub enum EntityKind {
     /// Índice em `Game::heroes`.
     Hero(u8),
-    Minion { team: Team, kind: MinionType, lane: u8 },
+    Minion {
+        team: Team,
+        kind: MinionType,
+        lane: u8,
+    },
     Token(TokenType),
 }
 
@@ -204,7 +208,9 @@ impl Game {
         match e.kind {
             EntityKind::Hero(h) => self.heroes[h as usize].id.clone(),
             EntityKind::Minion { .. } => format!("minion_{}", e.num),
-            EntityKind::Token(TokenType::MineBlast | TokenType::MineDud) => format!("mine_{}", e.num),
+            EntityKind::Token(TokenType::MineBlast | TokenType::MineDud) => {
+                format!("mine_{}", e.num)
+            }
             EntityKind::Token(t) => format!("{}_{}", TOKEN_SUPPLY[t as usize].2, e.num),
         }
     }
@@ -218,7 +224,11 @@ fn game_config(game_type: GameType, players: usize, lanes: usize) -> Result<(u8,
         (1, GameType::Long) => (&[(2, 6), (4, 6), (5, 6), (6, 8)], 5),
         _ => return Err(format!("{lanes} faixas: só 1 ou 2")),
     };
-    let lives = table.iter().find(|(p, _)| *p >= players).unwrap_or(table.last().unwrap()).1;
+    let lives = table
+        .iter()
+        .find(|(p, _)| *p >= players)
+        .unwrap_or(table.last().unwrap())
+        .1;
     Ok((waves, lives))
 }
 
@@ -273,15 +283,18 @@ impl State {
 
     /// `remove_entity`: sai do tabuleiro (continua registrada).
     pub fn remove(&mut self, e: EntityId) {
-        if let Some(t) = self.pos[e as usize].take() {
-            if self.occupant[t as usize] == Some(e) {
-                self.occupant[t as usize] = None;
-            }
+        if let Some(t) = self.pos[e as usize].take()
+            && self.occupant[t as usize] == Some(e)
+        {
+            self.occupant[t as usize] = None;
         }
     }
 
     pub fn place(&mut self, e: EntityId, t: TileId) {
-        assert!(self.occupant[t as usize].is_none_or(|o| o == e), "casa ocupada");
+        assert!(
+            self.occupant[t as usize].is_none_or(|o| o == e),
+            "casa ocupada"
+        );
         if let Some(old) = self.pos[e as usize] {
             self.occupant[old as usize] = None;
         }
@@ -308,11 +321,22 @@ pub fn create_game(
         .iter()
         .enumerate()
         .map(|(i, lane)| {
-            board.starting_battle_zones.iter().find(|(l, _)| *l == i).map(|(_, z)| *z).unwrap_or(lane.zones[lane.zones.len() / 2])
+            board
+                .starting_battle_zones
+                .iter()
+                .find(|(l, _)| *l == i)
+                .map(|(_, z)| *z)
+                .unwrap_or(lane.zones[lane.zones.len() / 2])
         })
         .collect();
 
-    let mut game = Game { board, cards: Vec::new(), heroes: Vec::new(), game_type, seed };
+    let mut game = Game {
+        board,
+        cards: Vec::new(),
+        heroes: Vec::new(),
+        game_type,
+        seed,
+    };
     let tiles = game.board.tiles.len();
     let mut st = State {
         phase: Phase::Setup,
@@ -355,14 +379,24 @@ pub fn create_game(
             .map(|sp| game.board.tile_at(sp.hex).unwrap())
             .collect();
         for name in names {
-            let def = all_heroes.iter().find(|h| h.name == *name).ok_or_else(|| format!("herói {name} não existe"))?;
+            let def = all_heroes
+                .iter()
+                .find(|h| h.name == *name)
+                .ok_or_else(|| format!("herói {name} não existe"))?;
             if def.piece_supply > 0 {
-                return Err(format!("{name}: herói de várias peças ainda não existe no Rust"));
+                return Err(format!(
+                    "{name}: herói de várias peças ainda não existe no Rust"
+                ));
             }
             let hi = game.heroes.len();
             let add = |c: &CardDef, game: &mut Game, st: &mut State| -> CardId {
                 game.cards.push(c.clone());
-                st.cards.push(CardInst { state: c.state, facedown: c.is_facedown, played_this_round: false, passive_uses_this_turn: 0 });
+                st.cards.push(CardInst {
+                    state: c.state,
+                    facedown: c.is_facedown,
+                    played_this_round: false,
+                    passive_uses_this_turn: 0,
+                });
                 (game.cards.len() - 1) as CardId
             };
             let start = game.cards.len() as CardId;
@@ -378,13 +412,23 @@ pub fn create_game(
                 }
             }
             let deck = start..game.cards.len() as CardId;
-            let ultimate = def.ultimate_card.as_ref().map(|c| add(c, &mut game, &mut st));
+            let ultimate = def
+                .ultimate_card
+                .as_ref()
+                .map(|c| add(c, &mut game, &mut st));
             let s0 = game.cards.len() as CardId;
             for c in &def.spells {
                 add(c, &mut game, &mut st);
             }
             let spells = s0..game.cards.len() as CardId;
-            game.heroes.push(GameHero { id: def.id.clone(), name: def.name.clone(), team, deck, ultimate, spells });
+            game.heroes.push(GameHero {
+                id: def.id.clone(),
+                name: def.name.clone(),
+                team,
+                deck,
+                ultimate,
+                spells,
+            });
             let entity = st.new_entity(EntityKind::Hero(hi as u8));
             st.heroes.push(HeroState {
                 entity,
@@ -397,16 +441,26 @@ pub fn create_game(
                 items: Vec::new(),
                 resolved_turn_count: 0,
             });
-            let spot = spawns.iter().copied().find(|t| st.occupant[*t as usize].is_none()).or_else(|| {
-                // 8 a 10 jogadores: casa livre vizinha de um nascimento ocupado, na ordem fixa.
-                spawns.iter().filter(|t| st.occupant[**t as usize].is_some()).find_map(|t| {
-                    game.board.neighbors[*t as usize]
+            let spot = spawns
+                .iter()
+                .copied()
+                .find(|t| st.occupant[*t as usize].is_none())
+                .or_else(|| {
+                    // 8 a 10 jogadores: casa livre vizinha de um nascimento ocupado, na ordem fixa.
+                    spawns
                         .iter()
-                        .flatten()
-                        .copied()
-                        .find(|n| !game.board.tile(*n).terrain && st.occupant[*n as usize].is_none())
-                })
-            });
+                        .filter(|t| st.occupant[**t as usize].is_some())
+                        .find_map(|t| {
+                            game.board.neighbors[*t as usize]
+                                .iter()
+                                .flatten()
+                                .copied()
+                                .find(|n| {
+                                    !game.board.tile(*n).terrain
+                                        && st.occupant[*n as usize].is_none()
+                                })
+                        })
+                });
             let spot = spot.ok_or_else(|| format!("sem nascimento livre para {name}"))?;
             st.place(entity, spot);
         }
@@ -418,8 +472,11 @@ pub fn create_game(
             TokenType::MineDud => {}
             TokenType::MineBlast => {
                 let mut types = vec![TokenType::MineBlast; *supply as usize];
-                types.extend(std::iter::repeat_n(TokenType::MineDud, TOKEN_SUPPLY[ti + 1].1 as usize));
-                PyRandom::from_str(&format!("goa2:mine-supply:{seed}")).shuffle(&mut types);
+                types.extend(std::iter::repeat_n(
+                    TokenType::MineDud,
+                    TOKEN_SUPPLY[ti + 1].1 as usize,
+                ));
+                PyRandom::from_text(&format!("goa2:mine-supply:{seed}")).shuffle(&mut types);
                 for t in types {
                     let e = st.new_entity(EntityKind::Token(t));
                     st.token_pool[t as usize].push(e);
@@ -440,9 +497,15 @@ pub fn create_game(
         for &t in &zone.py_order {
             // `Board.get_spawn_point` devolve o primeiro nascimento da lista naquela casa.
             let hex = game.board.tile(t).hex;
-            let Some(sp) = game.board.spawn_points.iter().find(|sp| sp.hex == hex) else { continue };
+            let Some(sp) = game.board.spawn_points.iter().find(|sp| sp.hex == hex) else {
+                continue;
+            };
             if let SpawnKind::Minion(kind) = sp.kind {
-                let e = st.new_entity(EntityKind::Minion { team: sp.team, kind, lane: lane as u8 });
+                let e = st.new_entity(EntityKind::Minion {
+                    team: sp.team,
+                    kind,
+                    lane: lane as u8,
+                });
                 st.minions[sp.team.index()].push(e);
                 st.place(e, t);
             }
@@ -484,7 +547,15 @@ pub fn digest(game: &Game, st: &State) -> Value {
         .entities
         .iter()
         .zip(&st.pos)
-        .filter_map(|(e, p)| p.map(|t| (game.entity_py_id(e), game.board.tile(t).hex.q, game.board.tile(t).hex.r)))
+        .filter_map(|(e, p)| {
+            p.map(|t| {
+                (
+                    game.entity_py_id(e),
+                    game.board.tile(t).hex.q,
+                    game.board.tile(t).hex.r,
+                )
+            })
+        })
         .collect();
     loc.sort();
     let lanes = &game.board.lanes;

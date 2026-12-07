@@ -169,7 +169,12 @@ pub struct Request {
 
 impl Request {
     pub fn new(kind: ReqKind, player: Player, options: Vec<Sel>) -> Request {
-        Request { kind, player, options, can_skip: false }
+        Request {
+            kind,
+            player,
+            options,
+            can_skip: false,
+        }
     }
 }
 
@@ -190,10 +195,10 @@ pub struct Frame {
 
 impl Frame {
     pub fn should_skip(&self, ctx: &Ctx) -> bool {
-        if let Some(k) = self.base.active_if {
-            if !ctx.truthy(k) {
-                return true;
-            }
+        if let Some(k) = self.base.active_if
+            && !ctx.truthy(k)
+        {
+            return true;
         }
         if let Some(k) = self.base.skip_if {
             // `context.get(k) is not None`: a chave com `None` não pula.
@@ -207,7 +212,10 @@ impl Frame {
 
 impl From<Step> for Frame {
     fn from(step: Step) -> Frame {
-        Frame { base: Base::default(), step }
+        Frame {
+            base: Base::default(),
+            step,
+        }
     }
 }
 
@@ -226,13 +234,22 @@ impl StepResult {
         StepResult::default()
     }
     pub fn then(new_steps: Vec<Frame>) -> StepResult {
-        StepResult { new_steps, ..Default::default() }
+        StepResult {
+            new_steps,
+            ..Default::default()
+        }
     }
     pub fn ask(request: Request) -> StepResult {
-        StepResult { request: Some(request), ..Default::default() }
+        StepResult {
+            request: Some(request),
+            ..Default::default()
+        }
     }
     pub fn abort() -> StepResult {
-        StepResult { abort: true, ..Default::default() }
+        StepResult {
+            abort: true,
+            ..Default::default()
+        }
     }
 }
 
@@ -243,7 +260,10 @@ pub fn push_steps(st: &mut State, steps: Vec<Frame>) {
 
 /// `submit_input`: grava a resposta no passo do topo.
 pub fn submit_input(st: &mut State, answer: Sel) {
-    let top = st.stack.last_mut().expect("nenhum passo esperando resposta");
+    let top = st
+        .stack
+        .last_mut()
+        .expect("nenhum passo esperando resposta");
     top.base.pending = Some(answer);
     st.request = None;
 }
@@ -307,7 +327,9 @@ fn clear_after_abort(st: &mut State) {
 /// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
 /// só confirmar) desfaz a marca. As fotos para desfazer não importam ao motor.
 fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
-    let Some(actor) = st.current_actor else { return };
+    let Some(actor) = st.current_actor else {
+        return;
+    };
     if st.ctx.truthy("rollback_frozen") {
         return;
     }

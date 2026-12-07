@@ -8,23 +8,31 @@
 //! `RoundResetStep`, `apply_hero_upgrade`), `steps/movement.py` (`ResolveDisplacementStep`,
 //! `PlaceUnitStep`), `engine/map_logic.py`, `domain/models/unit.py` (`Hero.retrieve_cards`).
 
+use crate::active::{self, DurationType, EffectType};
 use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::data::{CardState, Color, Stat, Tier};
 use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
-use crate::active::{self, DurationType, EffectType};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
 
 fn other(t: Team) -> Team {
-    if t == Team::Red { Team::Blue } else { Team::Red }
+    if t == Team::Red {
+        Team::Blue
+    } else {
+        Team::Red
+    }
 }
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
     // Nenhum efeito portado tem passos de encerramento (`finishing_steps`).
     active::expire_effects(st, DurationType::ThisRound);
-    StepResult::then(vec![Step::MinionBattle.into(), Step::CheckLanePush.into(), Step::EndPhaseCleanup.into()])
+    StepResult::then(vec![
+        Step::MinionBattle.into(),
+        Step::CheckLanePush.into(),
+        Step::EndPhaseCleanup.into(),
+    ])
 }
 
 fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
@@ -36,7 +44,9 @@ fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
 
 /// As unidades nas casas da zona (`state.unit_locations` filtrado pela zona).
 fn units_in_zone(game: &Game, st: &State, zone: ZoneId) -> Vec<EntityId> {
-    (0..st.entities.len() as EntityId).filter(|e| st.pos[*e as usize].is_some_and(|t| game.board.tile(t).zone == Some(zone))).collect()
+    (0..st.entities.len() as EntityId)
+        .filter(|e| st.pos[*e as usize].is_some_and(|t| game.board.tile(t).zone == Some(zone)))
+        .collect()
 }
 
 /// `MinionBattleStep`: em cada faixa, o time com menos lacaios na zona de batalha perde a
@@ -53,62 +63,118 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
         }
         // `_one_man_army_bonus`: herói com a ultimate One Man Army conta como lacaio.
         for h in 0..st.heroes.len() as u8 {
-            let Some(u) = game.heroes[h as usize].ultimate else { continue };
-            if st.heroes[h as usize].level < 8 || game.cards[u as usize].effect_id != "one_man_army" {
+            let Some(u) = game.heroes[h as usize].ultimate else {
+                continue;
+            };
+            if st.heroes[h as usize].level < 8 || game.cards[u as usize].effect_id != "one_man_army"
+            {
                 continue;
             }
-            if st.hero_pos(h).is_some_and(|t| game.board.tile(t).zone == Some(zone)) {
+            if st
+                .hero_pos(h)
+                .is_some_and(|t| game.board.tile(t).zone == Some(zone))
+            {
                 count[game.heroes[h as usize].team.index()] += 1;
             }
         }
         if active::has_type(st, EffectType::MinionBattleExclusion) {
-            not_ported!("MinionBattleStep: exclusão da batalha por efeito ativo (MINION_BATTLE_EXCLUSION)");
+            not_ported!(
+                "MinionBattleStep: exclusão da batalha por efeito ativo (MINION_BATTLE_EXCLUSION)"
+            );
         }
         let diff = (count[0] - count[1]).unsigned_abs();
         if diff == 0 {
             continue;
         }
-        let loser = if count[0] < count[1] { Team::Red } else { Team::Blue };
-        steps.push(Step::ChooseMinionRemoval { losing_team: loser, remaining_to_remove: diff as u8, zone }.into());
+        let loser = if count[0] < count[1] {
+            Team::Red
+        } else {
+            Team::Blue
+        };
+        steps.push(
+            Step::ChooseMinionRemoval {
+                losing_team: loser,
+                remaining_to_remove: diff as u8,
+                zone,
+            }
+            .into(),
+        );
     }
     StepResult::then(steps)
 }
 
 /// `ChooseMinionRemovalStep`: o time perdedor escolhe que lacaio sai; pesado só quando não
 /// sobra outro.
-pub fn choose_minion_removal(losing_team: Team, remaining: u8, zone: ZoneId, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+pub fn choose_minion_removal(
+    losing_team: Team,
+    remaining: u8,
+    zone: ZoneId,
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     if remaining == 0 {
         return StepResult::done();
     }
     let minions: Vec<(EntityId, MinionType)> = units_in_zone(game, st, zone)
         .into_iter()
-        .filter_map(|e| is_minion(st, e).filter(|(t, _)| *t == losing_team).map(|(_, k)| (e, k)))
+        .filter_map(|e| {
+            is_minion(st, e)
+                .filter(|(t, _)| *t == losing_team)
+                .map(|(_, k)| (e, k))
+        })
         .collect();
     if minions.is_empty() {
         return StepResult::done();
     }
-    let non_heavy: Vec<EntityId> = minions.iter().filter(|m| m.1 != MinionType::Heavy).map(|m| m.0).collect();
-    let valid = if non_heavy.is_empty() { minions.iter().map(|m| m.0).collect() } else { non_heavy };
+    let non_heavy: Vec<EntityId> = minions
+        .iter()
+        .filter(|m| m.1 != MinionType::Heavy)
+        .map(|m| m.0)
+        .collect();
+    let valid = if non_heavy.is_empty() {
+        minions.iter().map(|m| m.0).collect()
+    } else {
+        non_heavy
+    };
     if valid.len() == 1 || remaining as usize >= valid.len() {
         let forced = &valid[..(remaining as usize).min(valid.len())];
-        let mut steps: Vec<Frame> = forced.iter().map(|m| Step::RemoveUnit { unit: *m }.into()).collect();
+        let mut steps: Vec<Frame> = forced
+            .iter()
+            .map(|m| Step::RemoveUnit { unit: *m }.into())
+            .collect();
         let left = remaining - forced.len() as u8;
         if left > 0 {
-            steps.push(Step::ChooseMinionRemoval { losing_team, remaining_to_remove: left, zone }.into());
+            steps.push(
+                Step::ChooseMinionRemoval {
+                    losing_team,
+                    remaining_to_remove: left,
+                    zone,
+                }
+                .into(),
+            );
         }
         return StepResult::then(steps);
     }
-    if let Some(sel) = base.pending.take() {
-        if let Sel::Entity(e) = sel {
-            if valid.contains(&e) {
-                return StepResult::then(vec![
-                    Step::RemoveUnit { unit: e }.into(),
-                    Step::ChooseMinionRemoval { losing_team, remaining_to_remove: remaining - 1, zone }.into(),
-                ]);
+    if let Some(sel) = base.pending.take()
+        && let Sel::Entity(e) = sel
+        && valid.contains(&e)
+    {
+        return StepResult::then(vec![
+            Step::RemoveUnit { unit: e }.into(),
+            Step::ChooseMinionRemoval {
+                losing_team,
+                remaining_to_remove: remaining - 1,
+                zone,
             }
-        }
+            .into(),
+        ]);
     }
-    StepResult::ask(Request::new(ReqKind::SelectUnit, Player::Team(losing_team), valid.into_iter().map(Sel::Entity).collect()))
+    StepResult::ask(Request::new(
+        ReqKind::SelectUnit,
+        Player::Team(losing_team),
+        valid.into_iter().map(Sel::Entity).collect(),
+    ))
 }
 
 /// `CheckLanePushStep`: a faixa cuja zona de batalha ficou sem lacaios de um time empurra.
@@ -128,19 +194,43 @@ pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
     StepResult::then(
         triggered
             .into_iter()
-            .map(|(lane, losing_team)| Step::LanePush { lane, losing_team, target_zone: None, skip_wave_counter: false }.into())
+            .map(|(lane, losing_team)| {
+                Step::LanePush {
+                    lane,
+                    losing_team,
+                    target_zone: None,
+                    skip_wave_counter: false,
+                }
+                .into()
+            })
             .collect(),
     )
 }
 
 /// `get_push_target_zone_id`: (zona seguinte, chegou ao trono). A faixa vai da base
 /// vermelha à azul.
-fn push_target_zone(game: &Game, st: &State, losing_team: Team, lane: u8) -> (Option<ZoneId>, bool) {
+fn push_target_zone(
+    game: &Game,
+    st: &State,
+    losing_team: Team,
+    lane: u8,
+) -> (Option<ZoneId>, bool) {
     let zones = &game.board.lanes[lane as usize].zones;
-    let Some(idx) = zones.iter().position(|z| *z == st.battle_zones[lane as usize]) else { return (None, false) };
+    let Some(idx) = zones
+        .iter()
+        .position(|z| *z == st.battle_zones[lane as usize])
+    else {
+        return (None, false);
+    };
     let idx = idx as i32;
-    let new_idx = if losing_team == Team::Red { idx - 1 } else { idx + 1 };
-    if (losing_team == Team::Red && new_idx <= 0) || (losing_team == Team::Blue && new_idx >= zones.len() as i32 - 1) {
+    let new_idx = if losing_team == Team::Red {
+        idx - 1
+    } else {
+        idx + 1
+    };
+    if (losing_team == Team::Red && new_idx <= 0)
+        || (losing_team == Team::Blue && new_idx >= zones.len() as i32 - 1)
+    {
         return (None, true);
     }
     (Some(zones[new_idx as usize]), false)
@@ -148,7 +238,14 @@ fn push_target_zone(game: &Game, st: &State, losing_team: Team, lane: u8) -> (Op
 
 /// `LanePushStep` (uma faixa): tira uma onda, move a zona de batalha, varre os lacaios da
 /// zona velha e faz nascer os da nova.
-pub fn lane_push(lane: u8, losing_team: Team, target_zone: Option<ZoneId>, skip_wave_counter: bool, game: &Game, st: &mut State) -> StepResult {
+pub fn lane_push(
+    lane: u8,
+    losing_team: Team,
+    target_zone: Option<ZoneId>,
+    skip_wave_counter: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     let winner = other(losing_team);
     if !skip_wave_counter {
         let remaining = st.waves[lane as usize] as i32 - 1;
@@ -185,18 +282,34 @@ fn wipe_minions_in_zone(game: &Game, st: &mut State, zone: ZoneId) {
 
 /// `_respawn_minions_at_spawn_points`: lacaios fora do tabuleiro daquela faixa nascem nos
 /// nascimentos da zona; nascimento ocupado por unidade vira deslocamento pendente.
-fn respawn_minions_at_spawn_points(game: &Game, st: &mut State, lane: u8, zone: ZoneId) -> Vec<(EntityId, Hex)> {
-    let next_candidate = |st: &State, team: Team, kind: MinionType, reserved: &[EntityId]| -> Option<EntityId> {
-        st.minions[team.index()].iter().copied().find(|m| {
-            let EntityKind::Minion { kind: k, lane: l, .. } = st.entities[*m as usize].kind else { unreachable!() };
-            k == kind && l == lane && st.pos[*m as usize].is_none() && !reserved.contains(m)
-        })
-    };
+fn respawn_minions_at_spawn_points(
+    game: &Game,
+    st: &mut State,
+    lane: u8,
+    zone: ZoneId,
+) -> Vec<(EntityId, Hex)> {
+    let next_candidate =
+        |st: &State, team: Team, kind: MinionType, reserved: &[EntityId]| -> Option<EntityId> {
+            st.minions[team.index()].iter().copied().find(|m| {
+                let EntityKind::Minion {
+                    kind: k, lane: l, ..
+                } = st.entities[*m as usize].kind
+                else {
+                    unreachable!()
+                };
+                k == kind && l == lane && st.pos[*m as usize].is_none() && !reserved.contains(m)
+            })
+        };
     let mut blocked = Vec::new();
     for &spi in &game.board.zones[zone as usize].spawn_points {
         let sp = game.board.spawn_points[spi as usize];
-        let SpawnKind::Minion(kind) = sp.kind else { continue };
-        let tile = game.board.tile_at(sp.hex).expect("nascimento fora do tabuleiro");
+        let SpawnKind::Minion(kind) = sp.kind else {
+            continue;
+        };
+        let tile = game
+            .board
+            .tile_at(sp.hex)
+            .expect("nascimento fora do tabuleiro");
         match st.occupant[tile as usize] {
             None => {
                 if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
@@ -212,7 +325,9 @@ fn respawn_minions_at_spawn_points(game: &Game, st: &mut State, lane: u8, zone: 
     let mut reserved = Vec::new();
     let mut pending = Vec::new();
     for (team, kind, hex) in blocked {
-        let Some(c) = next_candidate(st, team, kind, &reserved) else { continue };
+        let Some(c) = next_candidate(st, team, kind, &reserved) else {
+            continue;
+        };
         reserved.push(c);
         pending.push((c, hex));
     }
@@ -234,7 +349,9 @@ pub fn find_nearest_empty_hexes(
     if active::topology_active(st) {
         not_ported!("find_nearest_empty_hexes com efeitos ativos (topologia)");
     }
-    let Some(start) = game.board.tile_at(start) else { return Vec::new() };
+    let Some(start) = game.board.tile_at(start) else {
+        return Vec::new();
+    };
     let mut visited = vec![false; game.board.tiles.len()];
     visited[start as usize] = true;
     let mut queue = std::collections::VecDeque::from([(start, 0)]);
@@ -245,13 +362,21 @@ pub fn find_nearest_empty_hexes(
             break;
         }
         let tile = game.board.tile(cur);
-        if dist > 0 && tile.zone == Some(zone) && !tile.terrain && st.occupant[cur as usize].is_none() && allowed(cur) {
+        if dist > 0
+            && tile.zone == Some(zone)
+            && !tile.terrain
+            && st.occupant[cur as usize].is_none()
+            && allowed(cur)
+        {
             candidates.push(tile.hex);
             found = Some(dist);
         }
         if found.is_none() {
             for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
-                if respect_obstacles && crate::rules::is_obstacle_for_actor(game, st, nb, actor) && !crate::rules::is_passable_token(st, nb) {
+                if respect_obstacles
+                    && crate::rules::is_obstacle_for_actor(game, st, nb, actor)
+                    && !crate::rules::is_passable_token(st, nb)
+                {
                     continue;
                 }
                 if !visited[nb as usize] {
@@ -266,19 +391,39 @@ pub fn find_nearest_empty_hexes(
 
 /// `ResolveDisplacementStep`: põe os lacaios que não puderam nascer na casa vazia mais perto
 /// da zona de batalha da faixa; o time favorecido pela moeda resolve primeiro.
-pub fn resolve_displacement(displacements: &[(EntityId, Hex)], base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+pub fn resolve_displacement(
+    displacements: &[(EntityId, Hex)],
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     if displacements.is_empty() {
         return StepResult::done();
     }
-    let group = |t: Team| -> Vec<(EntityId, Hex)> { displacements.iter().copied().filter(|(u, _)| st.team_of(game, *u) == Some(t)).collect() };
+    let group = |t: Team| -> Vec<(EntityId, Hex)> {
+        displacements
+            .iter()
+            .copied()
+            .filter(|(u, _)| st.team_of(game, *u) == Some(t))
+            .collect()
+    };
     let (first, second) = (group(st.tie_breaker), group(other(st.tie_breaker)));
     let active_is_first = !first.is_empty();
-    let active = if active_is_first { first } else { second.clone() };
+    let active = if active_is_first {
+        first
+    } else {
+        second.clone()
+    };
     if active.is_empty() {
         return StepResult::done();
     }
     let rest = |except: usize| -> Vec<(EntityId, Hex)> {
-        let mut r: Vec<_> = active.iter().enumerate().filter(|(i, _)| *i != except).map(|(_, u)| *u).collect();
+        let mut r: Vec<_> = active
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != except)
+            .map(|(_, u)| *u)
+            .collect();
         if active_is_first {
             r.extend(second.iter().copied());
         }
@@ -293,8 +438,14 @@ pub fn resolve_displacement(displacements: &[(EntityId, Hex)], base: &mut Base, 
             };
             if let Some(i) = chosen {
                 return StepResult::then(vec![
-                    Step::ResolveDisplacement { displacements: vec![active[i]] }.into(),
-                    Step::ResolveDisplacement { displacements: rest(i) }.into(),
+                    Step::ResolveDisplacement {
+                        displacements: vec![active[i]],
+                    }
+                    .into(),
+                    Step::ResolveDisplacement {
+                        displacements: rest(i),
+                    }
+                    .into(),
                 ]);
             }
         }
@@ -304,38 +455,89 @@ pub fn resolve_displacement(displacements: &[(EntityId, Hex)], base: &mut Base, 
         origins.sort();
         origins.dedup();
         if origins.len() == active.len() {
-            return StepResult::ask(Request::new(ReqKind::SelectHex, Player::Team(team), active.iter().map(|(_, o)| Sel::Hex(*o)).collect()));
+            return StepResult::ask(Request::new(
+                ReqKind::SelectHex,
+                Player::Team(team),
+                active.iter().map(|(_, o)| Sel::Hex(*o)).collect(),
+            ));
         }
-        return StepResult::ask(Request::new(ReqKind::SelectUnit, Player::Team(team), active.iter().map(|(u, _)| Sel::Entity(*u)).collect()));
+        return StepResult::ask(Request::new(
+            ReqKind::SelectUnit,
+            Player::Team(team),
+            active.iter().map(|(u, _)| Sel::Entity(*u)).collect(),
+        ));
     }
     let (uid, origin) = active[0];
     let remaining = rest(0);
-    let EntityKind::Minion { lane, .. } = st.entities[uid as usize].kind else { not_ported!("ResolveDisplacementStep de não lacaio") };
+    let EntityKind::Minion { lane, .. } = st.entities[uid as usize].kind else {
+        not_ported!("ResolveDisplacementStep de não lacaio")
+    };
     let zone = st.battle_zones[lane as usize];
     let candidates = find_nearest_empty_hexes(game, st, origin, zone, false, None, &|_| true);
     if candidates.is_empty() {
-        return StepResult::then(vec![Step::ResolveDisplacement { displacements: remaining }.into()]);
+        return StepResult::then(vec![
+            Step::ResolveDisplacement {
+                displacements: remaining,
+            }
+            .into(),
+        ]);
     }
     let place = |h: Hex| -> Frame {
-        Frame { base: Base::default(), step: Step::PlaceUnit { unit: Some(uid), unit_key: None, destination_key: "target_hex", target_hex: Some(h) } }
-    };
-    if let Some(sel) = base.pending.take() {
-        if let Sel::Hex(h) = sel {
-            if candidates.contains(&h) {
-                return StepResult::then(vec![place(h), Step::ResolveDisplacement { displacements: remaining }.into()]);
-            }
+        Frame {
+            base: Base::default(),
+            step: Step::PlaceUnit {
+                unit: Some(uid),
+                unit_key: None,
+                destination_key: "target_hex",
+                target_hex: Some(h),
+            },
         }
+    };
+    if let Some(sel) = base.pending.take()
+        && let Sel::Hex(h) = sel
+        && candidates.contains(&h)
+    {
+        return StepResult::then(vec![
+            place(h),
+            Step::ResolveDisplacement {
+                displacements: remaining,
+            }
+            .into(),
+        ]);
     }
     if candidates.len() == 1 {
-        return StepResult::then(vec![place(candidates[0]), Step::ResolveDisplacement { displacements: remaining }.into()]);
+        return StepResult::then(vec![
+            place(candidates[0]),
+            Step::ResolveDisplacement {
+                displacements: remaining,
+            }
+            .into(),
+        ]);
     }
     let team = st.team_of(game, uid).unwrap_or(Team::Red);
-    StepResult::ask(Request::new(ReqKind::SelectHex, Player::Team(team), candidates.into_iter().map(Sel::Hex).collect()))
+    StepResult::ask(Request::new(
+        ReqKind::SelectHex,
+        Player::Team(team),
+        candidates.into_iter().map(Sel::Hex).collect(),
+    ))
 }
 
 /// `PlaceUnitStep`: põe a unidade direto na casa (sem caminho).
-pub fn place_unit(unit: Option<EntityId>, unit_key: Option<Key>, destination_key: Key, target_hex: Option<Hex>, base: &Base, game: &Game, st: &mut State) -> StepResult {
-    let Some(target) = unit.or_else(|| unit_key.and_then(|k| st.ctx.entity(k))).or(st.current_actor) else { return StepResult::done() };
+pub fn place_unit(
+    unit: Option<EntityId>,
+    unit_key: Option<Key>,
+    destination_key: Key,
+    target_hex: Option<Hex>,
+    base: &Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(target) = unit
+        .or_else(|| unit_key.and_then(|k| st.ctx.entity(k)))
+        .or(st.current_actor)
+    else {
+        return StepResult::done();
+    };
     let dest = match target_hex {
         Some(h) => h,
         None => match st.ctx.get(destination_key) {
@@ -354,7 +556,13 @@ pub fn place_unit(unit: Option<EntityId>, unit_key: Option<Key>, destination_key
         Some(t) if st.occupant[t as usize].is_some() => false,
         Some(_) if st.pos[target as usize].is_none() => true,
         Some(_) => match st.current_actor {
-            Some(actor) => crate::rules::can_be_displaced(game, st, target, actor, active::DisplacementType::Place),
+            Some(actor) => crate::rules::can_be_displaced(
+                game,
+                st,
+                target,
+                actor,
+                active::DisplacementType::Place,
+            ),
             None if active::has_type(st, EffectType::PlacementPrevention) => {
                 not_ported!("can_be_placed sem ator com PLACEMENT_PREVENTION")
             }
@@ -362,10 +570,16 @@ pub fn place_unit(unit: Option<EntityId>, unit_key: Option<Key>, destination_key
         },
     };
     if !allowed {
-        return StepResult { abort: !base.optional, ..Default::default() };
+        return StepResult {
+            abort: !base.optional,
+            ..Default::default()
+        };
     }
     st.place(target, tile.unwrap());
-    StepResult { event: true, ..Default::default() }
+    StepResult {
+        event: true,
+        ..Default::default()
+    }
 }
 
 /// `Hero.return_card_to_hand`.
@@ -386,7 +600,13 @@ fn return_card_to_hand(st: &mut State, h: u8, card: CardId) {
 
 /// `Hero.retrieve_cards`: jogadas, descartadas e a do turno voltam para a mão.
 fn retrieve_cards(st: &mut State, h: u8) {
-    let expiring: Vec<CardId> = st.heroes[h as usize].played.iter().flatten().chain(&st.heroes[h as usize].current).copied().collect();
+    let expiring: Vec<CardId> = st.heroes[h as usize]
+        .played
+        .iter()
+        .flatten()
+        .chain(&st.heroes[h as usize].current)
+        .copied()
+        .collect();
     for c in expiring {
         active::expire_by_card(st, c);
     }
@@ -413,7 +633,12 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
         retrieve_cards(st, h);
     }
     // `_clear_tokens`: só as fichas no tabuleiro mudam algo.
-    if st.entities.iter().zip(&st.pos).any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(_))) {
+    if st
+        .entities
+        .iter()
+        .zip(&st.pos)
+        .any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(_)))
+    {
         not_ported!("EndPhaseCleanupStep: fichas no tabuleiro (_clear_tokens)");
     }
     level_up(game, st);
@@ -447,7 +672,9 @@ fn level_up(game: &Game, st: &mut State) {
                 unlocked = true;
                 if let Some(u) = game.heroes[h as usize].ultimate {
                     let id = &game.cards[u as usize].effect_id;
-                    if crate::effects::info(id).is_some_and(|e| e.other_methods.iter().any(|m| m == "on_ultimate_unlocked")) {
+                    if crate::effects::info(id).is_some_and(|e| {
+                        e.other_methods.iter().any(|m| m == "on_ultimate_unlocked")
+                    }) {
                         not_ported!("on_ultimate_unlocked ({id})");
                     }
                 }
@@ -482,21 +709,39 @@ pub fn upgrade_options(game: &Game, st: &State, h: u8) -> Vec<[CardId; 2]> {
         .hand
         .iter()
         .copied()
-        .filter(|c| matches!(game.cards[*c as usize].color, Some(Color::Red | Color::Blue | Color::Green)))
+        .filter(|c| {
+            matches!(
+                game.cards[*c as usize].color,
+                Some(Color::Red | Color::Blue | Color::Green)
+            )
+        })
         .collect();
-    let Some(min_tier) = hand.iter().map(|c| tier_value(game.cards[*c as usize].tier)).min() else { return Vec::new() };
+    let Some(min_tier) = hand
+        .iter()
+        .map(|c| tier_value(game.cards[*c as usize].tier))
+        .min()
+    else {
+        return Vec::new();
+    };
     let target = match min_tier {
         1 => Tier::Ii,
         2 => Tier::Iii,
         _ => return Vec::new(),
     };
     let mut options = Vec::new();
-    for c in hand.iter().filter(|c| tier_value(game.cards[**c as usize].tier) == min_tier) {
+    for c in hand
+        .iter()
+        .filter(|c| tier_value(game.cards[**c as usize].tier) == min_tier)
+    {
         let color = game.cards[*c as usize].color;
         let pair: Vec<CardId> = game.heroes[h as usize]
             .deck
             .clone()
-            .filter(|d| game.cards[*d as usize].color == color && game.cards[*d as usize].tier == target && st.cards[*d as usize].state == CardState::Deck)
+            .filter(|d| {
+                game.cards[*d as usize].color == color
+                    && game.cards[*d as usize].tier == target
+                    && st.cards[*d as usize].state == CardState::Deck
+            })
             .collect();
         if pair.len() == 2 {
             options.push([pair[0], pair[1]]);
@@ -510,11 +755,22 @@ fn apply_hero_upgrade(game: &Game, st: &mut State, h: u8, chosen: CardId) {
     let def = &game.cards[chosen as usize];
     let ultimate = def.tier == Tier::Iv;
     let hero = &st.heroes[h as usize];
-    let prev = if ultimate { None } else { hero.hand.iter().copied().find(|c| game.cards[*c as usize].color == def.color) };
+    let prev = if ultimate {
+        None
+    } else {
+        hero.hand
+            .iter()
+            .copied()
+            .find(|c| game.cards[*c as usize].color == def.color)
+    };
     let pair = if ultimate {
         None
     } else {
-        game.heroes[h as usize].deck.clone().find(|c| *c != chosen && game.cards[*c as usize].color == def.color && game.cards[*c as usize].tier == def.tier)
+        game.heroes[h as usize].deck.clone().find(|c| {
+            *c != chosen
+                && game.cards[*c as usize].color == def.color
+                && game.cards[*c as usize].tier == def.tier
+        })
     };
     if let Some(p) = prev {
         st.heroes[h as usize].hand.retain(|c| *c != p);
@@ -548,29 +804,45 @@ fn add_item(st: &mut State, h: u8, stat: Stat) {
 
 /// O dono de uma carta do baralho.
 pub fn card_owner(game: &Game, c: CardId) -> Option<u8> {
-    game.heroes.iter().position(|h| h.deck.contains(&c)).map(|h| h as u8)
+    game.heroes
+        .iter()
+        .position(|h| h.deck.contains(&c))
+        .map(|h| h as u8)
 }
 
 /// `ResolveUpgradesStep`: pedido simultâneo; cada resposta aplica um upgrade de um herói,
 /// até não sobrar nenhum. As opções são as cartas de todos os pares oferecidos.
 pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-    if let Some(Sel::Card(c)) = base.pending.take() {
-        if let Some(h) = card_owner(game, c) {
-            let legal = st.pending_upgrades.iter().any(|(x, _)| *x == h) && upgrade_options(game, st, h).iter().flatten().any(|x| *x == c);
-            if legal {
-                apply_hero_upgrade(game, st, h, c);
-            }
+    if let Some(Sel::Card(c)) = base.pending.take()
+        && let Some(h) = card_owner(game, c)
+    {
+        let legal = st.pending_upgrades.iter().any(|(x, _)| *x == h)
+            && upgrade_options(game, st, h)
+                .iter()
+                .flatten()
+                .any(|x| *x == c);
+        if legal {
+            apply_hero_upgrade(game, st, h, c);
         }
     }
     if st.pending_upgrades.is_empty() {
         return StepResult::then(vec![Step::RoundReset.into()]);
     }
-    let options: Vec<Sel> =
-        st.pending_upgrades.iter().flat_map(|(h, _)| upgrade_options(game, st, *h)).flatten().map(Sel::Card).collect();
+    let options: Vec<Sel> = st
+        .pending_upgrades
+        .iter()
+        .flat_map(|(h, _)| upgrade_options(game, st, *h))
+        .flatten()
+        .map(Sel::Card)
+        .collect();
     if options.is_empty() {
         not_ported!("UPGRADE_PHASE sem opções (todo herói pendente só com nível III)");
     }
-    StepResult::ask(Request::new(ReqKind::UpgradePhase, Player::Simultaneous, options))
+    StepResult::ask(Request::new(
+        ReqKind::UpgradePhase,
+        Player::Simultaneous,
+        options,
+    ))
 }
 
 /// `RoundResetStep`.
@@ -588,7 +860,8 @@ fn token_on(game: &Game, st: &State, t: TileId) -> Option<EntityId> {
     if game.board.tile(t).terrain {
         return None;
     }
-    st.occupant[t as usize].filter(|o| matches!(st.entities[*o as usize].kind, EntityKind::Token(_)))
+    st.occupant[t as usize]
+        .filter(|o| matches!(st.entities[*o as usize].kind, EntityKind::Token(_)))
 }
 
 /// `RespawnHeroStep`: o herói derrotado escolhe renascer (e onde) ou passar. Regra da versão
@@ -608,7 +881,10 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     for sp in &game.board.spawn_points {
         if sp.kind == SpawnKind::Hero && sp.team == team {
             team_spawns.push(sp.hex);
-            let t = game.board.tile_at(sp.hex).expect("nascimento fora do tabuleiro");
+            let t = game
+                .board
+                .tile_at(sp.hex)
+                .expect("nascimento fora do tabuleiro");
             if !crate::rules::is_obstacle_for_actor(game, st, t, Some(entity)) {
                 valid.push(sp.hex);
             }
@@ -628,7 +904,13 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     if valid.is_empty() {
         return StepResult::done();
     }
-    let hex_request = |valid: Vec<Hex>| StepResult::ask(Request::new(ReqKind::ChooseRespawnHex, Player::Hero(hero), valid.into_iter().map(Sel::Hex).collect()));
+    let hex_request = |valid: Vec<Hex>| {
+        StepResult::ask(Request::new(
+            ReqKind::ChooseRespawnHex,
+            Player::Hero(hero),
+            valid.into_iter().map(Sel::Hex).collect(),
+        ))
+    };
     match base.pending {
         Some(Sel::Hex(h)) => {
             if !valid.contains(&h) {
@@ -642,7 +924,11 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             StepResult::done()
         }
         Some(Sel::Tag("RESPAWN")) => hex_request(valid),
-        _ => StepResult::ask(Request::new(ReqKind::ChooseRespawn, Player::Hero(hero), vec![Sel::Tag("RESPAWN"), Sel::Tag("PASS")])),
+        _ => StepResult::ask(Request::new(
+            ReqKind::ChooseRespawn,
+            Player::Hero(hero),
+            vec![Sel::Tag("RESPAWN"), Sel::Tag("PASS")],
+        )),
     }
 }
 
@@ -650,7 +936,12 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
 /// volta pelo caminho mais curto de casas vazias (ou, sem caminho, é posto na casa vazia mais
 /// perto). Um lacaio por vez, os do time favorecido pela moeda primeiro; empate de casa, o
 /// time escolhe.
-pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+pub fn return_minion_to_zone(
+    processed: &[EntityId],
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     let lane_of = |st: &State, m: EntityId| match st.entities[m as usize].kind {
         EntityKind::Minion { lane, .. } => lane,
         _ => unreachable!(),
@@ -659,7 +950,9 @@ pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Gam
     for team in [Team::Red, Team::Blue] {
         for &m in &st.minions[team.index()] {
             let zone = st.battle_zones[lane_of(st, m) as usize];
-            if !processed.contains(&m) && st.pos[m as usize].is_some_and(|p| game.board.tile(p).zone != Some(zone)) {
+            if !processed.contains(&m)
+                && st.pos[m as usize].is_some_and(|p| game.board.tile(p).zone != Some(zone))
+            {
                 outside.push((m, team));
             }
         }
@@ -677,7 +970,9 @@ pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Gam
     } else {
         Vec::new()
     };
-    let Some(loc) = st.pos[minion as usize] else { return StepResult::then(continuation) };
+    let Some(loc) = st.pos[minion as usize] else {
+        return StepResult::then(continuation);
+    };
     let home = st.battle_zones[lane_of(st, minion) as usize];
     let loc_hex = game.board.tile(loc).hex;
     // `can_walk_to` (`can_be_moved` e `can_move`) e `can_place_at` (`are_connected` e
@@ -685,29 +980,59 @@ pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Gam
     let actor = st.current_actor.unwrap_or(minion);
     let can_walk_to = |t: TileId| {
         crate::rules::can_be_displaced(game, st, minion, actor, active::DisplacementType::Move)
-            && crate::rules::can_move(game, st, minion, game.board.tile(t).hex.distance(loc_hex) as i32, false)
+            && crate::rules::can_move(
+                game,
+                st,
+                minion,
+                game.board.tile(t).hex.distance(loc_hex) as i32,
+                false,
+            )
     };
-    let mut candidates = find_nearest_empty_hexes(game, st, loc_hex, home, true, Some(minion), &can_walk_to);
+    let mut candidates =
+        find_nearest_empty_hexes(game, st, loc_hex, home, true, Some(minion), &can_walk_to);
     let fallback = candidates.is_empty();
     if fallback {
-        let can_place_at = |_: TileId| crate::rules::can_be_displaced(game, st, minion, actor, active::DisplacementType::Place);
-        candidates = find_nearest_empty_hexes(game, st, loc_hex, home, false, Some(minion), &can_place_at);
+        let can_place_at = |_: TileId| {
+            crate::rules::can_be_displaced(game, st, minion, actor, active::DisplacementType::Place)
+        };
+        candidates =
+            find_nearest_empty_hexes(game, st, loc_hex, home, false, Some(minion), &can_place_at);
     }
     if candidates.is_empty() {
         return StepResult::then(continuation);
     }
     let return_step = |st: &State, target: Hex| -> Frame {
-        let optional = Base { optional: true, ..Default::default() };
+        let optional = Base {
+            optional: true,
+            ..Default::default()
+        };
         if fallback {
-            return Frame { base: optional, step: Step::PlaceUnit { unit: Some(minion), unit_key: None, destination_key: "target_hex", target_hex: Some(target) } };
+            return Frame {
+                base: optional,
+                step: Step::PlaceUnit {
+                    unit: Some(minion),
+                    unit_key: None,
+                    destination_key: "target_hex",
+                    target_hex: Some(target),
+                },
+            };
         }
         // O tamanho do caminho mais curto de casas vazias (não a distância no mapa).
         let end = game.board.tile_at(target).unwrap();
         let tiles = game.board.tiles.len() as i32;
-        let range = (1..=tiles).find(|d| crate::rules::validate_movement_path(game, st, loc, end, *d, false)).unwrap_or(tiles);
+        let range = (1..=tiles)
+            .find(|d| crate::rules::validate_movement_path(game, st, loc, end, *d, false))
+            .unwrap_or(tiles);
         Frame {
             base: optional,
-            step: Step::MoveUnit { unit: minion, destination_key: "target_hex", range, is_movement_action: false, pass_through: false, target_hex: Some(target) },
+            step: Step::MoveUnit {
+                unit: minion,
+                destination_key: "target_hex",
+                range,
+                is_movement_action: false,
+                pass_through: false,
+                target_hex: Some(target),
+            },
         }
     };
     let chosen = match base.pending.take() {
@@ -720,5 +1045,9 @@ pub fn return_minion_to_zone(processed: &[EntityId], base: &mut Base, game: &Gam
         steps.extend(continuation);
         return StepResult::then(steps);
     }
-    StepResult::ask(Request::new(ReqKind::SelectHex, Player::Team(team), candidates.into_iter().map(Sel::Hex).collect()))
+    StepResult::ask(Request::new(
+        ReqKind::SelectHex,
+        Player::Team(team),
+        candidates.into_iter().map(Sel::Hex).collect(),
+    ))
 }

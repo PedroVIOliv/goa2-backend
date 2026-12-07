@@ -490,9 +490,6 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     } else {
         0
     };
-    let has_move_sequence = steps
-        .iter()
-        .any(|f| matches!(f.step, Step::MoveSequence { .. }));
     out.extend(steps);
     out.push(
         Step::SetContextFlag {
@@ -501,16 +498,14 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         }
         .into(),
     );
-    out.extend(crate::steps::action_checks_after(
-        game,
-        st,
-        h,
+    let action = crate::steps::CardAction {
+        hero: h,
         card,
-        act,
-        val,
+        action: act,
+        value: val,
         is_primary,
-        has_move_sequence,
-    ));
+    };
+    out.extend(crate::steps::action_checks_after(game, st, action));
     out.push(
         Step::SetContextFlag {
             key: "repeated_action",

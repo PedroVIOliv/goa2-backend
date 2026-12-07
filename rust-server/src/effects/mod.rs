@@ -54,7 +54,8 @@ fn table() -> &'static EffectsFile {
     static T: OnceLock<EffectsFile> = OnceLock::new();
     T.get_or_init(|| {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/effects.json");
-        serde_json::from_str(&std::fs::read_to_string(path).expect("data/effects.json")).expect("effects.json")
+        serde_json::from_str(&std::fs::read_to_string(path).expect("data/effects.json"))
+            .expect("effects.json")
     })
 }
 
@@ -89,7 +90,12 @@ pub struct CardStats {
 }
 
 /// `compute_card_stats` (`engine/stats.py`).
-pub fn compute_card_stats(game: &Game, st: &State, unit: crate::state::EntityId, card: CardId) -> CardStats {
+pub fn compute_card_stats(
+    game: &Game,
+    st: &State,
+    unit: crate::state::EntityId,
+    card: CardId,
+) -> CardStats {
     let def = &game.cards[card as usize];
     let base = crate::rules::current_primary_value(game, st, card).unwrap_or(0) as i32;
     let stat = |s: Stat, v: i32| crate::rules::computed_stat(game, st, unit, s, v);
@@ -104,7 +110,11 @@ pub fn compute_card_stats(game: &Game, st: &State, unit: crate::state::EntityId,
         _ => 1,
     };
     let radius = def.radius_value.map(|r| stat(Stat::Radius, r as i32));
-    CardStats { primary_value, range, radius }
+    CardStats {
+        primary_value,
+        range,
+        radius,
+    }
 }
 
 /// `CardEffect.get_steps`: os passos da ação primária da carta. Cada herói tem seu arquivo,
@@ -126,7 +136,13 @@ pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec
 }
 
 /// `CardEffect.get_passive_steps`.
-pub fn get_passive_steps(game: &Game, st: &State, hero: u8, card: CardId, trigger: &str) -> Vec<Frame> {
+pub fn get_passive_steps(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    trigger: &str,
+) -> Vec<Frame> {
     let id = game.cards[card as usize].effect_id.as_str();
     None.or_else(|| arien::build_passive_steps(id, game, st, hero, card, trigger))
         .unwrap_or_else(|| not_ported!("efeito {id}: get_passive_steps"))
@@ -160,7 +176,12 @@ pub(crate) fn select(s: crate::steps::SelectStep) -> Frame {
 }
 
 /// `AttackSequenceStep(damage, range_val, target_id_key, is_ranged)`.
-pub(crate) fn attack(damage: i32, range: i32, target_id_key: Option<crate::engine::Key>, is_ranged: bool) -> Frame {
+pub(crate) fn attack(
+    damage: i32,
+    range: i32,
+    target_id_key: Option<crate::engine::Key>,
+    is_ranged: bool,
+) -> Frame {
     let mut a = crate::combat::AttackSequence::new(damage, range);
     a.target_id_key = target_id_key;
     a.is_ranged = is_ranged;
@@ -175,7 +196,14 @@ pub(crate) fn move_unit(
     range: i32,
     force_straight_line: bool,
 ) -> Frame {
-    let m = crate::card_steps::MoveUnitStep { unit, unit_key, destination_key, target_hex_arg: None, range, force_straight_line };
+    let m = crate::card_steps::MoveUnitStep {
+        unit,
+        unit_key,
+        destination_key,
+        target_hex_arg: None,
+        range,
+        force_straight_line,
+    };
     crate::steps::Step::MoveUnitFull(Box::new(m)).into()
 }
 

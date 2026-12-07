@@ -13,23 +13,40 @@ use crate::state::{CardId, EntityId, EntityKind, Game, State};
 
 /// `Card.current_*`: virada para baixo, a carta não mostra nada.
 pub fn current_primary(game: &Game, st: &State, c: CardId) -> Option<Action> {
-    if st.cards[c as usize].facedown { None } else { game.cards[c as usize].primary_action }
+    if st.cards[c as usize].facedown {
+        None
+    } else {
+        game.cards[c as usize].primary_action
+    }
 }
 
 pub fn current_primary_value(game: &Game, st: &State, c: CardId) -> Option<i8> {
-    if st.cards[c as usize].facedown { None } else { game.cards[c as usize].primary_action_value }
+    if st.cards[c as usize].facedown {
+        None
+    } else {
+        game.cards[c as usize].primary_action_value
+    }
 }
 
 pub fn current_secondary(game: &Game, st: &State, c: CardId) -> Vec<(Action, i8)> {
     let def = &game.cards[c as usize];
     if st.cards[c as usize].facedown {
-        return def.secondary_actions.iter().filter(|(a, _)| *a == Action::Hold).map(|_| (Action::Hold, 0)).collect();
+        return def
+            .secondary_actions
+            .iter()
+            .filter(|(a, _)| *a == Action::Hold)
+            .map(|_| (Action::Hold, 0))
+            .collect();
     }
     def.secondary_actions.clone()
 }
 
 pub fn current_initiative(game: &Game, st: &State, c: CardId) -> i32 {
-    if st.cards[c as usize].facedown { 0 } else { game.cards[c as usize].initiative as i32 }
+    if st.cards[c as usize].facedown {
+        0
+    } else {
+        game.cards[c as usize].initiative as i32
+    }
 }
 
 pub fn is_basic(game: &Game, c: CardId) -> bool {
@@ -51,19 +68,21 @@ pub fn base_stat(game: &Game, st: &State, c: CardId, stat: Stat) -> i32 {
     if primary == Some(action) || (stat == Stat::Defense && primary == Some(Action::DefenseSkill)) {
         return current_primary_value(game, st, c).unwrap_or(0) as i32;
     }
-    current_secondary(game, st, c).iter().find(|(a, _)| *a == action).map_or(0, |(_, v)| *v as i32)
+    current_secondary(game, st, c)
+        .iter()
+        .find(|(a, _)| *a == action)
+        .map_or(0, |(_, v)| *v as i32)
 }
 
 /// `get_active_aura_effects`: a ultimate (nível 8+) e as cartas resolvidas viradas para cima.
 pub fn active_aura_cards(game: &Game, st: &State, h: u8) -> Vec<CardId> {
     let hero = &st.heroes[h as usize];
     let mut out = Vec::new();
-    if hero.level >= 8 {
-        if let Some(u) = game.heroes[h as usize].ultimate {
-            if !st.cards[u as usize].facedown {
-                out.push(u);
-            }
-        }
+    if hero.level >= 8
+        && let Some(u) = game.heroes[h as usize].ultimate
+        && !st.cards[u as usize].facedown
+    {
+        out.push(u);
     }
     for c in hero.played.iter().flatten() {
         let ci = st.cards[*c as usize];
@@ -84,9 +103,18 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
     let mut total = base;
     // 1. Itens (DOUBLE_ITEMS dobra).
     if let Some(h) = hero {
-        let mut item_bonus = st.heroes[h as usize].items.iter().filter(|(s, _)| *s == stat).map(|(_, v)| *v as i32).sum::<i32>();
+        let mut item_bonus = st.heroes[h as usize]
+            .items
+            .iter()
+            .filter(|(s, _)| *s == stat)
+            .map(|(_, v)| *v as i32)
+            .sum::<i32>();
         if item_bonus > 0
-            && st.active_effects.iter().any(|e| e.effect_type == EffectType::DoubleItems && e.source == unit && active::is_effect_active(e, st))
+            && st.active_effects.iter().any(|e| {
+                e.effect_type == EffectType::DoubleItems
+                    && e.source == unit
+                    && active::is_effect_active(e, st)
+            })
         {
             item_bonus *= 2;
         }
@@ -95,10 +123,15 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
     // 2. AREA_STAT_MODIFIER.
     let mut conditional: Vec<(i32, i32)> = Vec::new();
     for e in &st.active_effects {
-        if e.effect_type != EffectType::AreaStatModifier || e.stat_type != Some(stat) || !active::is_effect_active(e, st) {
+        if e.effect_type != EffectType::AreaStatModifier
+            || e.stat_type != Some(stat)
+            || !active::is_effect_active(e, st)
+        {
             continue;
         }
-        if active::unit_ignores_effect_due_to_immunity(game, st, e, unit) || !active::is_unit_in_effect_scope(game, st, e, unit) {
+        if active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+            || !active::is_unit_in_effect_scope(game, st, e, unit)
+        {
             continue;
         }
         match e.apply_stat_value_only_if_result_at_least {
@@ -127,23 +160,42 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
 
 /// `ValidationService.can_perform_action` (`validation_actions.py`). `card` é o
 /// `context["card"]`, de onde sai a cor das exceções ("exceto em cartas de ouro").
-pub fn can_perform_action(game: &Game, st: &State, actor: EntityId, action: Action, card: Option<CardId>) -> bool {
+pub fn can_perform_action(
+    game: &Game,
+    st: &State,
+    actor: EntityId,
+    action: Action,
+    card: Option<CardId>,
+) -> bool {
     // A ação que substitui outra também é proibida pelo que proíbe a outra.
     let required: &[Action] = match action {
         Action::FastTravel => &[Action::Movement, Action::FastTravel],
         Action::Clear => &[Action::Attack, Action::Clear],
         _ => std::slice::from_ref(&action),
     };
-    let color = card.and_then(|c| if st.cards[c as usize].facedown { None } else { game.cards[c as usize].color });
+    let color = card.and_then(|c| {
+        if st.cards[c as usize].facedown {
+            None
+        } else {
+            game.cards[c as usize].color
+        }
+    });
     let matches_exception = |colors: &[Color]| color.is_some_and(|c| colors.contains(&c));
     // Fora do tabuleiro (e sem peças), nada proíbe.
-    let Some(loc) = st.pos[actor as usize] else { return true };
+    let Some(loc) = st.pos[actor as usize] else {
+        return true;
+    };
     for &req in required {
         for e in &st.active_effects {
-            if !active::is_effect_active(e, st) || !e.restrictions.contains(&req) || matches_exception(&e.except_card_colors) {
+            if !active::is_effect_active(e, st)
+                || !e.restrictions.contains(&req)
+                || matches_exception(&e.except_card_colors)
+            {
                 continue;
             }
-            if !active::is_in_scope(game, st, e, actor, loc) || active::unit_ignores_effect_due_to_immunity(game, st, e, actor) {
+            if !active::is_in_scope(game, st, e, actor, loc)
+                || active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
+            {
                 continue;
             }
             if active::actor_blocked_by_effect(game, st, e, Some(actor)) {
@@ -163,7 +215,12 @@ pub fn can_perform_action(game: &Game, st: &State, actor: EntityId, action: Acti
 
 /// `get_safe_zones_for_fast_travel`: a zona de partida e as vizinhas sem inimigos (fichas não
 /// são inimigas); nenhuma se a de partida tiver inimigo.
-pub fn safe_zones_for_fast_travel(game: &Game, st: &State, team: crate::board::Team, zone: u8) -> Vec<u8> {
+pub fn safe_zones_for_fast_travel(
+    game: &Game,
+    st: &State,
+    team: crate::board::Team,
+    zone: u8,
+) -> Vec<u8> {
     let has_enemy = |z: u8| {
         st.pos.iter().zip(&st.entities).any(|(p, e)| {
             let enemy = match e.kind {
@@ -177,13 +234,20 @@ pub fn safe_zones_for_fast_travel(game: &Game, st: &State, team: crate::board::T
     if has_enemy(zone) {
         return Vec::new();
     }
-    std::iter::once(zone).chain(game.board.zones[zone as usize].neighbors.iter().copied()).filter(|z| !has_enemy(*z)).collect()
+    std::iter::once(zone)
+        .chain(game.board.zones[zone as usize].neighbors.iter().copied())
+        .filter(|z| !has_enemy(*z))
+        .collect()
 }
 
 /// `_fast_travel_has_safe_zone` (`steps/cards.py`).
 pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
-    let Some(t) = st.hero_pos(h) else { return false };
-    let Some(zone) = game.board.tile(t).zone else { return false };
+    let Some(t) = st.hero_pos(h) else {
+        return false;
+    };
+    let Some(zone) = game.board.tile(t).zone else {
+        return false;
+    };
     !safe_zones_for_fast_travel(game, st, game.heroes[h as usize].team, zone).is_empty()
 }
 
@@ -199,18 +263,28 @@ pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
 
 /// `ValidationService.can_move` (`validation_movement.py`): proibição da ação de movimento e
 /// teto de MOVEMENT_ZONE.
-pub fn can_move(game: &Game, st: &State, unit: EntityId, distance: i32, is_movement_action: bool) -> bool {
+pub fn can_move(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    distance: i32,
+    is_movement_action: bool,
+) -> bool {
     // O contexto de execução não tem "card".
     if is_movement_action && !can_perform_action(game, st, unit, Action::Movement, None) {
         return false;
     }
-    let Some(loc) = st.pos[unit as usize] else { return false };
+    let Some(loc) = st.pos[unit as usize] else {
+        return false;
+    };
     let mut max_allowed = i32::MAX;
     for e in &st.active_effects {
         if e.effect_type != EffectType::MovementZone || !active::is_effect_active(e, st) {
             continue;
         }
-        if !active::is_in_scope(game, st, e, unit, loc) || active::unit_ignores_effect_due_to_immunity(game, st, e, unit) {
+        if !active::is_in_scope(game, st, e, unit, loc)
+            || active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+        {
             continue;
         }
         if e.limit_actions_only && !is_movement_action {
@@ -227,8 +301,16 @@ pub fn can_move(game: &Game, st: &State, unit: EntityId, distance: i32, is_movem
 /// (`validation_displacement.py`, `_check_displacement_prevention`): PLACEMENT_PREVENTION
 /// impede `actor` de deslocar `unit`. A casa de destino de `can_be_placed` (existe e está
 /// vazia) fica com quem chama.
-pub fn can_be_displaced(game: &Game, st: &State, unit: EntityId, actor: EntityId, kind: DisplacementType) -> bool {
-    let Some(loc) = st.pos[unit as usize] else { return true };
+pub fn can_be_displaced(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    actor: EntityId,
+    kind: DisplacementType,
+) -> bool {
+    let Some(loc) = st.pos[unit as usize] else {
+        return true;
+    };
     !st.active_effects.iter().any(|e| {
         e.effect_type == EffectType::PlacementPrevention
             && active::is_effect_active(e, st)
@@ -241,11 +323,18 @@ pub fn can_be_displaced(game: &Game, st: &State, unit: EntityId, actor: EntityId
 
 /// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
 /// STATIC_BARRIER ou EMPTY_HEX_OBSTACLE.
-pub fn is_obstacle_for_actor(game: &Game, st: &State, t: crate::board::TileId, _actor: Option<EntityId>) -> bool {
+pub fn is_obstacle_for_actor(
+    game: &Game,
+    st: &State,
+    t: crate::board::TileId,
+    _actor: Option<EntityId>,
+) -> bool {
     if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
         return true;
     }
-    if active::has_type(st, EffectType::StaticBarrier) || active::has_type(st, EffectType::EmptyHexObstacle) {
+    if active::has_type(st, EffectType::StaticBarrier)
+        || active::has_type(st, EffectType::EmptyHexObstacle)
+    {
         not_ported!("is_obstacle_for_actor com efeitos de barreira");
     }
     false
@@ -253,10 +342,12 @@ pub fn is_obstacle_for_actor(game: &Game, st: &State, t: crate::board::TileId, _
 
 /// `is_passable_token`: uma mina deixa passar (sem pousar).
 pub fn is_passable_token(st: &State, t: crate::board::TileId) -> bool {
-    match st.occupant[t as usize].map(|e| st.entities[e as usize].kind) {
-        Some(EntityKind::Token(crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud)) => true,
-        _ => false,
-    }
+    matches!(
+        st.occupant[t as usize].map(|e| st.entities[e as usize].kind),
+        Some(EntityKind::Token(
+            crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud,
+        ))
+    )
 }
 
 /// `find_reachable_hexes` (BFS; casas de obstáculo atravessáveis só por mina).
@@ -335,7 +426,11 @@ pub fn validate_movement_path(
             if visited[nb as usize] {
                 continue;
             }
-            if !pass_through && nb != end && is_obstacle_for_actor(game, st, nb, actor) && !is_passable_token(st, nb) {
+            if !pass_through
+                && nb != end
+                && is_obstacle_for_actor(game, st, nb, actor)
+                && !is_passable_token(st, nb)
+            {
                 continue;
             }
             visited[nb as usize] = true;

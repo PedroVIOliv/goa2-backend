@@ -16,7 +16,13 @@ pub fn choice_does_something(game: &Game, st: &State, frame: &Frame, selection: 
 
 /// `choice_does_something` com `floor`: `Some(0)` roda também os passos que já esperam na
 /// pilha (um "escolha um" cujos modos vêm depois dele).
-pub fn choice_does_something_from(game: &Game, st: &State, frame: &Frame, selection: Sel, floor: Option<usize>) -> bool {
+pub fn choice_does_something_from(
+    game: &Game,
+    st: &State,
+    frame: &Frame,
+    selection: Sel,
+    floor: Option<usize>,
+) -> bool {
     let mut trial_state = st.clone();
     trial_state.probe_depth += 1;
     let mut trial = frame.clone();
@@ -43,7 +49,9 @@ pub fn choice_does_something_from(game: &Game, st: &State, frame: &Frame, select
             result = StepResult::done();
             continue;
         }
-        result = current.step.resolve(&mut current.base, game, &mut trial_state);
+        result = current
+            .step
+            .resolve(&mut current.base, game, &mut trial_state);
         if result.event {
             return true;
         }
