@@ -39,6 +39,8 @@ O **backend Rust** (motor de regras, servidor da API e parte quente do bot) **su
 - [Inventário das funções do motor de referência](issues/01-inventario-do-motor-de-referencia.md): o motor é um interpretador de pilha de passos (137 tipos, cerca de 100 usados pelos efeitos); 580 efeitos, 82% receita fixa; sorteio só na criação da partida; o ensaio e os eventos fazem parte da regra; o bot usa o interior do motor e o servidor, uma API estreita; detalhes em `docs/pesquisa/inventario-do-motor.md`
 - [Bibliotecas Rust para as peças do motor e do bot](issues/03-bibliotecas-rust.md): `ort` ou `tract` para a rede (a prova de conceito decide), bits à mão em `[u64; 4]`, `tinyvec`, threads da biblioteca padrão, `rand_pcg`, `criterion`, `ndarray-npy`; estado no padrão copiar e jogar; a rede atual não exporta para ONNX sem um ajuste
 - [Critério do vai/não vai](issues/04-criterio-vai-nao-vai.md): vai sem prova de conceito (decisão do Jonathan); fica a régua de velocidade: partidas aleatórias por segundo num núcleo, lances idênticos, contra o Python de hoje no mesmo PC
+- [Tradução da posição para a rede](issues/05-traducao-para-a-rede.md): a mesma de hoje, bit a bit; a rede roda com a conta à mão no Rust; sorteio do bot igual ao do Python; primeiro porte só do caminho de produção; Pi com servidor e bots ao vivo, sem geração
+- [Como o jogo ao vivo usa o motor Rust](issues/13-jogo-ao-vivo-usa-o-rust.md): o servidor também vai para o Rust, sem ponte, igual para o frontend da main; o que é só do jogo ao vivo (desfazer, rewind) é liga/desliga por partida
 
 ## Not yet specified
 

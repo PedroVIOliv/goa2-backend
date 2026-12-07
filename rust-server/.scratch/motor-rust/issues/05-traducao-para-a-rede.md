@@ -1,7 +1,7 @@
 # Tradução da posição para a rede
 
 Type: grilling
-Status: open
+Status: closed
 
 ## Question
 
@@ -13,3 +13,13 @@ Vindas da prova de conceito (fechada sem fazer em 07/12), a medir quando a rede 
 - a rede com `ort` ou com `tract`, ou o cálculo escrito à mão, com lotes de 1 a 64;
 - formas fixas ou dinâmicas no lote;
 - os binários do `ort` precisam de libc++, que o PC não tem (conferido). Plano B: carregar dinamicamente o ONNX Runtime oficial.
+
+## Answer
+
+Decidido pelo Jonathan em 07/12/2026, com o desenho do bot (`docs/pesquisa/bot-no-rust.md`, seção 7):
+- a tradução é a mesma de hoje, bit a bit: a h3-b e as sucessoras funcionam direto, e dá para conferir contra o Python;
+- a rede roda com a conta escrita à mão no Rust, igual nas três máquinas. O modelo Python não é mexido e nada é instalado. `ort` e `tract` ficam fora, porque exigiriam corrigir o modelo (`torch.export` falha em `model.py:159`);
+- o sorteio do bot é o do Python (mesmo gerador, mesma ordem), para a conferência exigir lances idênticos;
+- o primeiro porte cobre só o caminho de produção;
+- no Raspberry Pi rodam o servidor e os bots ao vivo, com teto de 200 MB, sem geração;
+- a placa de vídeo na geração fica adiada até a rede passar de metade do tempo no Rust.
