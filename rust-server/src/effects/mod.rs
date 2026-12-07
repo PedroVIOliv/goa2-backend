@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 mod arien;
 mod brogan;
+mod rowenna;
 
 /// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
 // É o vocabulário inteiro das cartas: nem todo nome é usado pelos heróis já portados.
@@ -50,6 +51,7 @@ pub(crate) mod prelude {
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
+    ("rowenna_effects", &rowenna::Rowenna, false),
 ];
 
 /// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
