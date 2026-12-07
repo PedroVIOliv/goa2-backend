@@ -45,6 +45,7 @@ pub struct MoveUnitStep {
     pub unit: Option<EntityId>,
     pub unit_key: Option<Key>,
     pub destination_key: Key,
+    pub target_hex_arg: Option<crate::board::Hex>,
     pub range: i32,
     pub force_straight_line: bool,
 }
@@ -54,7 +55,7 @@ impl MoveUnitStep {
         let Some(unit) = self.unit.or_else(|| self.unit_key.and_then(|k| st.ctx.entity(k))).or(st.current_actor) else {
             return StepResult::done();
         };
-        let Some(dest) = ctx_hex(st, self.destination_key) else { return StepResult::done() };
+        let Some(dest) = self.target_hex_arg.or_else(|| ctx_hex(st, self.destination_key)) else { return StepResult::done() };
         let Some(start) = st.pos[unit as usize] else { return StepResult::done() };
         let Some(end) = game.board.tile_at(dest) else { not_ported!("MoveUnitStep para fora do tabuleiro") };
         // `can_be_moved` e `can_move` (não é ação de movimento).
@@ -122,8 +123,15 @@ pub fn push_unit(target_key: Key, distance_key: Option<Key>, distance: i32, opti
 }
 
 /// `PlaceUnitStep` (`steps/movement.py`) com unidade fixa.
-pub fn place_unit(unit: EntityId, destination_key: Key, optional: bool, game: &Game, st: &mut State) -> StepResult {
-    let Some(dest) = ctx_hex(st, destination_key) else { return StepResult::done() };
+pub fn place_unit(
+    unit: EntityId,
+    destination_key: Key,
+    target_hex_arg: Option<crate::board::Hex>,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(dest) = target_hex_arg.or_else(|| ctx_hex(st, destination_key)) else { return StepResult::done() };
     let tile = game.board.tile_at(dest);
     if let Some(t) = tile {
         if st.occupant[t as usize].is_some_and(|o| o != unit) {
