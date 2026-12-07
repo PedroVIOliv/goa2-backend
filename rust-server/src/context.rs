@@ -63,6 +63,8 @@ keys! {
     PreDefenseActor = "_pre_defense_actor",
     PreOnblockActor = "_pre_onblock_actor",
     Discard = "_discard",
+    /// `save_key` padrão do `SetActorStep` (passos de encerramento).
+    SavedActorId = "saved_actor_id",
 
     // A ação em curso (`steps/cards.py`, `steps/utility.py`).
     CurrentActionType = "current_action_type",
@@ -317,6 +319,21 @@ keys! {
     TrampleHero = "trample_hero",
     TrampleMinion0 = "trample_minion_0",
     TrampleMinion1 = "trample_minion_1",
+    // Xargatha
+    AdjAtkBonus = "adj_atk_bonus",
+    AdjRngBonus = "adj_rng_bonus",
+    SirensCallTarget = "sirens_call_target",
+    SirensCallDest = "sirens_call_dest",
+    CharmedMinion = "charmed_minion",
+    CharmDest = "charm_dest",
+    CharmedMinionAfter = "charmed_minion_after",
+    CharmDestAfter = "charm_dest_after",
+    FinalEmbraceVictim = "final_embrace_victim",
+    ConstrictVictim = "constrict_victim",
+    AdjacentEnemyCount = "adjacent_enemy_count",
+    HasAdjacentEnemy = "has_adjacent_enemy",
+    AdjacentMinionCount = "adjacent_minion_count",
+    HasAdjacentMinion = "has_adjacent_minion",
     // Fichas (`steps/markers.py`)
     OverflowTokenToRemove = "overflow_token_to_remove",
     TargetId = "target_id",
