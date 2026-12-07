@@ -302,11 +302,39 @@ fn run(p: &Prepared, st: &mut State) -> Result<(), String> {
     Ok(())
 }
 
-fn measure(games: &[Prepared], secs: f64) -> Result<(), String> {
+/// Tempo de cpu desta thread, de `/proc/thread-self/stat` (resolução de 10 ms). Fora do Linux,
+/// `None`.
+fn cpu_time() -> Option<Duration> {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
+    let fields: Vec<&str> = stat
+        .get(stat.rfind(')')? + 2..)?
+        .split_whitespace()
+        .collect();
+    // utime e stime (campos 14 e 15), em USER_HZ, que no /proc do Linux é sempre 100.
+    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+    Some(Duration::from_millis(ticks * 10))
+}
+
+/// Uma linha da régua: as taxas para um tempo por passada.
+fn rates(name: &str, games: &[Prepared], per_pass: Duration) {
+    let secs = per_pass.as_secs_f64();
     let decisions: usize = games.iter().map(|p| p.answers.len()).sum();
-    let (mut passes, mut total) = (0u32, Duration::ZERO);
-    let (mut best, mut worst) = (Duration::MAX, Duration::ZERO);
-    while total.as_secs_f64() < secs {
+    let mut line = format!("{name}: {:.0} decisões/s", decisions as f64 / secs);
+    if games.iter().all(|p| p.complete) {
+        let rounds: f64 = games.iter().map(|p| f64::from(p.round)).sum();
+        line += &format!(
+            ", {:.1} partidas/s, {:.0} rodadas/s",
+            games.len() as f64 / secs,
+            rounds / secs
+        );
+    }
+    println!("{line}");
+}
+
+fn measure(games: &[Prepared], secs: f64) -> Result<(), String> {
+    let mut passes: Vec<Duration> = Vec::new();
+    let (wall, cpu) = (Instant::now(), cpu_time());
+    while passes.iter().sum::<Duration>().as_secs_f64() < secs {
         let mut pass = Duration::ZERO;
         for p in games {
             let mut st = p.start.clone();
@@ -315,29 +343,26 @@ fn measure(games: &[Prepared], secs: f64) -> Result<(), String> {
             pass += t0.elapsed();
             black_box(&st);
         }
-        passes += 1;
-        total += pass;
-        best = best.min(pass);
-        worst = worst.max(pass);
+        passes.push(pass);
     }
-    let rate = |n: f64, d: Duration| n / d.as_secs_f64();
-    let n = decisions as f64;
-    println!(
-        "{passes} passadas em {:.2} s: {:.0} decisões/s (melhor passada {:.0}, pior {:.0})",
-        total.as_secs_f64(),
-        rate(n * passes as f64, total),
-        rate(n, best),
-        rate(n, worst)
-    );
-    if games.iter().all(|p| p.complete) {
-        let rounds: f64 = games.iter().map(|p| f64::from(p.round)).sum();
-        let per_pass = total.as_secs_f64() / passes as f64;
-        println!(
-            "{:.3} partidas/s, {:.1} rodadas/s",
-            games.len() as f64 / per_pass,
-            rounds / per_pass
+    let (wall, cpu) = (wall.elapsed(), cpu_time().zip(cpu).map(|(b, a)| b - a));
+    let n = passes.len() as u32;
+    let total: Duration = passes.iter().sum();
+    passes.sort();
+    println!("{n} passadas, {:.2} s medidos", total.as_secs_f64());
+    rates("relógio, todas as passadas", games, total / n);
+    rates("relógio, passada mediana", games, passes[passes.len() / 2]);
+    rates("relógio, melhor passada", games, passes[0]);
+    if let Some(cpu) = cpu {
+        // O tempo de cpu cobre também as cópias do estado inicial, fora do tempo medido.
+        let share = 100.0 * cpu.as_secs_f64() / wall.as_secs_f64();
+        rates(
+            &format!("tempo de cpu ({share:.0}% da cpu)"),
+            games,
+            cpu / n,
         );
-    } else {
+    }
+    if !games.iter().all(|p| p.complete) {
         let done = games.iter().filter(|p| p.complete).count();
         println!(
             "partidas/s e rodadas/s: só com as partidas completas ({done} de {} agora)",
