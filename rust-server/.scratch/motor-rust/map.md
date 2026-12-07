@@ -4,15 +4,16 @@ Label: wayfinder:map
 
 ## Destination
 
-O **motor Rust** (motor de regras mais a parte quente do bot) **substituindo o motor de referência em todos os usos**: jogo ao vivo, bots e geração de partidas. Ele precisa ter todas as funções do motor de referência, exceto as que o Rust tornar desnecessárias, cada exceção justificada. O vai foi decidido em 07/12 sem prova de conceito; o mapa leva a construção junto com as decisões.
+O **backend Rust** (motor de regras, servidor da API e parte quente do bot) **substituindo o backend de referência em todos os usos**: jogo ao vivo com o frontend da main, bots e geração de partidas. Ele precisa ter todas as funções do motor de referência, exceto as que o Rust tornar desnecessárias, cada exceção justificada. O vai foi decidido em 07/12 sem prova de conceito; o mapa leva a construção junto com as decisões.
 
 ## Notes
 
+- **Regras fundamentais (Jonathan, 07/12/2026), em `CLAUDE.md`:** prioridades 1. paridade de 100% com o backend Python, 2. performance em todas as etapas, 3. estabilidade. Restrições: funcionar com o frontend da main (`goa2-frontend` `master`), compilar para Linux e macOS, padrões do Rust e não do Python, zero estouro de memória. Alvos: o PC (Ryzen 5700X3D, RTX 5060 Ti 16 GB), um Raspberry Pi 4 com 1 GB e o MacBook Pro M3 Pro 18 GB.
 - **O motor de referência é o Python da branch `ludoroo-ai`** (fork `jonathangoncalves/goa2-backend`, worktree local `/var/www/html/goa2/goa2-backend.wt/ludoroo-ai`): o Python original mais as nossas diferenças de regra. O Rust copia as regras dele; por dentro ele é livre, com foco em performance. Decisão de 07/12/2026.
 - **O Python original continua vivo.** O Pedro segue escrevendo cartas e regras em Python até ele decidir trocar pelo Rust. Por isso:
   - a conferência de regras é permanente;
-  - traduzir uma carta nova do Python para o Rust tem que ser quase mecânico, com os mesmos blocos e nomes de passos.
-- **Escopo:** o motor mais a parte quente do bot (busca ISMCTS, regra de bolso, tradução da posição para a rede). A geração de partidas roda inteira no Rust. O treino fica em Python (PyTorch) e conversa com o Rust por arquivo, sem ponte a cada lance.
+  - traduzir uma carta nova do Python para o Rust tem que ser quase mecânico. Desde 07/12 o código segue os padrões do Rust (regra fundamental): a tradução continua mecânica, mas para blocos Rust.
+- **Escopo:** o motor, o servidor (a mesma API REST e WebSocket do Python, com os mesmos eventos e visões por jogador, para o frontend da main) e a parte quente do bot (busca ISMCTS, regra de bolso, tradução da posição para a rede). A geração de partidas roda inteira no Rust. O treino fica em Python (PyTorch) e conversa com o Rust por arquivo, sem ponte a cada lance.
 - **As diferenças de regra ficam documentadas** em `docs/diferencas-de-regra.md`: como é no Python original e como fizemos. Só entram as de regra e de menu; as estruturais e as de velocidade não.
 - **Pessoas:**
   - Jonathan decide. Ele não conhece Rust: explicar cada escolha em termos leigos.
