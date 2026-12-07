@@ -1,0 +1,13 @@
+[package]
+name = "goa2"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order: the map's "lanes" keep the file's order, as in the Python dict.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+debug = 1
