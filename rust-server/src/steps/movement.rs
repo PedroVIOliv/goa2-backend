@@ -1,0 +1,339 @@
+//! Passos de movimento e deslocamento. Referência: `goa2/engine/steps/movement.py`.
+
+use crate::active::{self, DisplacementType};
+use crate::context::{Key, Val};
+use crate::data::{Stat, Trigger};
+use crate::engine::{Base, Frame, StepResult, UnitRef};
+use crate::filters::{Cand, Filter};
+use crate::not_ported;
+use crate::rules;
+use crate::state::{EntityId, EntityKind, Game, State, TokenType};
+use crate::steps::{SelectStep, Step};
+use crate::wire::{EventType, GameEvent, Prompt, V};
+
+/// `MoveSequenceStep` (`steps/movement.py`).
+pub fn move_sequence(
+    unit: u8,
+    range: i32,
+    range_stat: bool,
+    destination_key: Key,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let actor = st.hero_entity(unit);
+    let action_range = if range_stat {
+        rules::computed_stat(game, st, actor, Stat::Movement, range)
+    } else {
+        range
+    };
+    let range = effective_range(game, st, actor, action_range);
+    for c in rules::active_aura_cards(game, st, unit) {
+        if game.effect(c).is_some_and(|e| e.movement_aura) {
+            not_ported!("aura de movimento ({})", game.cards[c as usize].effect_id);
+        }
+    }
+    if crate::active::has_type(st, crate::active::EffectType::MovementAuraZone) {
+        not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
+    }
+    let base = Base {
+        optional,
+        ..Default::default()
+    };
+    let mv = Frame {
+        base: base.clone(),
+        step: Step::MoveUnit(MoveUnit {
+            unit: UnitRef::Id(actor),
+            destination_key,
+            range,
+            is_movement_action: true,
+            ..Default::default()
+        }),
+    };
+    if st.ctx.get(destination_key).is_some_and(Val::truthy) {
+        return StepResult::then(vec![mv]);
+    }
+    let filters = vec![
+        Filter::Obstacle {
+            is_obstacle: false,
+            exclude: Some(actor),
+            exclude_key: None,
+        },
+        Filter::MovementPath {
+            range,
+            unit: UnitRef::Id(actor),
+            pass_through: false,
+        },
+    ];
+    StepResult::then(vec![
+        Frame {
+            base,
+            step: Step::Select(Box::new(SelectStep::hex(
+                Prompt::with("Select Movement Destination (Range {})", &[V::Int(range)]),
+                destination_key,
+                filters,
+            ))),
+        },
+        mv,
+    ])
+}
+
+/// `MoveSequenceStep._get_effective_range`: o teto de MOVEMENT_ZONE (é sempre ação de movimento).
+fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
+    let Some(loc) = st.pos[unit as usize] else {
+        return range;
+    };
+    let mut max_range = range;
+    for e in &st.active_effects {
+        if e.effect_type != crate::active::EffectType::MovementZone
+            || !crate::active::is_effect_active(e, st)
+        {
+            continue;
+        }
+        if !crate::active::is_in_scope(game, st, e, unit, loc)
+            || crate::active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+        {
+            continue;
+        }
+        if let Some(m) = e.max_value {
+            max_range = max_range.min(m);
+        }
+    }
+    max_range
+}
+
+fn mines_on_board(st: &State) -> bool {
+    st.entities.iter().zip(&st.pos).any(|(e, p)| {
+        p.is_some()
+            && matches!(
+                e.kind,
+                EntityKind::Token(TokenType::MineBlast | TokenType::MineDud)
+            )
+    })
+}
+
+/// A casa de destino guardada no contexto (o Python guarda `Hex` ou o dicionário dele).
+fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
+    match st.ctx.get(k) {
+        Some(Val::Hex(h)) => Some(*h),
+        Some(v) if v.truthy() => not_ported!("chave {k} com {v:?} no lugar de casa"),
+        _ => None,
+    }
+}
+
+/// Quem desloca: `current_actor_id`; sem ele o Python passa "system", que não é entidade.
+fn displacing_actor(st: &State) -> EntityId {
+    st.current_actor
+        .unwrap_or_else(|| not_ported!("deslocamento sem quem age (\"system\")"))
+}
+
+/// `MoveUnitStep` (`steps/movement.py`). Os padrões são os do Python.
+#[derive(Clone, Debug)]
+pub struct MoveUnit {
+    pub unit: UnitRef,
+    pub destination_key: Key,
+    /// `target_hex_arg`: tem precedência sobre `destination_key`.
+    pub target_hex: Option<crate::board::Hex>,
+    pub range: i32,
+    pub is_movement_action: bool,
+    pub pass_through: bool,
+    pub force_straight_line: bool,
+}
+
+impl Default for MoveUnit {
+    fn default() -> MoveUnit {
+        MoveUnit {
+            unit: UnitRef::Actor,
+            destination_key: Key::TargetHex,
+            target_hex: None,
+            range: 1,
+            is_movement_action: false,
+            pass_through: false,
+            force_straight_line: false,
+        }
+    }
+}
+
+impl MoveUnit {
+    pub fn resolve(&self, base: &Base, game: &Game, st: &mut State) -> StepResult {
+        let Some(unit) = self.unit.resolve(st) else {
+            return StepResult::done();
+        };
+        let Some(dest) = self
+            .target_hex
+            .or_else(|| ctx_hex(st, self.destination_key))
+        else {
+            return StepResult::done();
+        };
+        let Some(start) = st.pos[unit as usize] else {
+            return StepResult::done();
+        };
+        let Some(end) = game.board.tile_at(dest) else {
+            not_ported!("MoveUnitStep para fora do tabuleiro")
+        };
+        // `can_be_moved` e `can_move`. A distância de MOVEMENT_ZONE é a da topologia; sem
+        // topologia, a geométrica (com topologia o caminho já para).
+        let actor = st.current_actor.unwrap_or(unit);
+        let distance = game.board.tile(start).hex.distance(dest) as i32;
+        if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move)
+            || !rules::can_move(game, st, unit, distance, self.is_movement_action)
+        {
+            return StepResult::abort_if(!base.optional);
+        }
+        let mut valid = if start == end {
+            self.range >= 0
+        } else {
+            rules::validate_movement_path(game, st, start, end, self.range, self.pass_through)
+        };
+        if valid && self.force_straight_line {
+            valid = [
+                Filter::InStraightLine { origin: Some(unit) },
+                Filter::StraightLinePath { origin: Some(unit) },
+            ]
+            .iter()
+            .all(|f| f.bind(game, st).check(game, st, Cand::Tile(end)));
+        }
+        if !valid {
+            return StepResult::done();
+        }
+        if mines_on_board(st) {
+            not_ported!("MoveUnitStep com minas no tabuleiro");
+        }
+        st.place(unit, end);
+        let (from, range) = (game.board.tile(start).hex, self.range);
+        st.emit(|| {
+            GameEvent::new(EventType::UnitMoved)
+                .actor(unit)
+                .from(from)
+                .to(dest)
+                .meta("range", range)
+        });
+        StepResult::done()
+    }
+}
+
+/// `PushUnitStep` (`steps/movement.py`), com origem em quem age e sem `ignore_obstacles`.
+pub fn push_unit(
+    target_key: Key,
+    distance_key: Option<Key>,
+    distance: i32,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(target) = st.ctx.entity(target_key) else {
+        return StepResult::done();
+    };
+    let distance = match distance_key.and_then(|k| st.ctx.some(k)) {
+        Some(Val::Int(n)) => *n as i32,
+        Some(v) => not_ported!("distância de empurrão {v:?}"),
+        None => distance,
+    };
+    let Some(target_loc) = st.pos[target as usize] else {
+        return StepResult::done();
+    };
+    let Some(src) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+        return StepResult::done();
+    };
+    if src == target_loc {
+        return StepResult::done();
+    }
+    if !rules::can_be_displaced(
+        game,
+        st,
+        target,
+        displacing_actor(st),
+        DisplacementType::Push,
+    ) {
+        return StepResult::abort_if(!optional);
+    }
+    let hex = |t: crate::board::TileId| game.board.tile(t).hex;
+    let Some(dir) = hex(src).direction_to(hex(target_loc)) else {
+        return StepResult::done();
+    };
+    if mines_on_board(st) {
+        not_ported!("PushUnitStep com minas no tabuleiro");
+    }
+    if active::topology_active(st) {
+        not_ported!("PushUnitStep com topologia");
+    }
+    let mut end = target_loc;
+    // `was_stopped_by_obstacle`: parou na borda do tabuleiro ou num obstáculo.
+    let (mut pushed, mut collision) = (0, false);
+    for _ in 0..distance {
+        let next = game.board.tile_at(hex(end).neighbor(dir));
+        let free = next.filter(|n| {
+            !rules::is_obstacle_for_actor(game, st, *n, st.current_actor.or(Some(target)))
+        });
+        let Some(next) = free else {
+            collision = true;
+            break;
+        };
+        end = next;
+        pushed += 1;
+    }
+    if end != target_loc {
+        st.place(target, end);
+    }
+    st.ctx.set(Key::PushVictimId, Val::Entity(target));
+    let is_token = matches!(st.entities[target as usize].kind, EntityKind::Token(_));
+    let mut steps = Vec::new();
+    if !is_token {
+        steps.push(
+            Step::CheckPassiveAbilities {
+                trigger: Trigger::AfterPush,
+                hero: None,
+            }
+            .into(),
+        );
+    }
+    let actor = st.current_actor;
+    st.emit(|| {
+        GameEvent::new(if is_token {
+            EventType::TokenPushed
+        } else {
+            EventType::UnitPushed
+        })
+        .actor(actor)
+        .target(target)
+        .from(hex(target_loc))
+        .to(hex(end))
+        .meta("distance", pushed)
+        .meta("collision", collision)
+    });
+    StepResult::then(steps)
+}
+
+/// `SwapUnitsStep` (`steps/movement.py`) com a primeira unidade fixa.
+pub fn swap_units(
+    unit_a: EntityId,
+    unit_b_key: Key,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(b) = st.ctx.entity(unit_b_key) else {
+        return StepResult::done();
+    };
+    let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else {
+        return StepResult::done();
+    };
+    let actor = displacing_actor(st);
+    if !rules::can_be_displaced(game, st, unit_a, actor, DisplacementType::Swap)
+        || !rules::can_be_displaced(game, st, b, actor, DisplacementType::Swap)
+    {
+        return StepResult::abort_if(!optional);
+    }
+    st.remove(unit_a);
+    st.remove(b);
+    st.place(unit_a, loc_b);
+    st.place(b, loc_a);
+    st.emit(|| {
+        GameEvent::new(EventType::UnitsSwapped)
+            .actor(unit_a)
+            .target(b)
+            .from(game.board.tile(loc_a).hex)
+            .to(game.board.tile(loc_b).hex)
+    });
+    StepResult::done()
+}

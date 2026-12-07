@@ -31,13 +31,14 @@ pub(crate) mod prelude {
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
         EffectType, Shape, create_effect_step,
     };
-    pub(crate) use crate::card_steps::{Comparison, MayRepeat, MoveUnit};
     pub(crate) use crate::combat::{AttackSequence, Relation};
     pub(crate) use crate::context::{Key, Val};
     pub(crate) use crate::data::{Action, Color, Trigger};
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
     pub(crate) use crate::filters::{Filter, RangeFilter, UnitKind};
     pub(crate) use crate::state::EntityId;
+    pub(crate) use crate::steps::movement::MoveUnit;
+    pub(crate) use crate::steps::utility::{Comparison, MayRepeat};
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
     pub(crate) use crate::wire::{Prompt, V};
 }
