@@ -1,5 +1,7 @@
 # Desenho do servidor Rust
 
+> Versão 2 · 07/12/2026 · respostas do Jonathan na seção 9 (download, guardar, compressão, link inválido, relógio, tetos, o que nasce ligado).
+>
 > Versão 1 · 07/12/2026 · primeira versão. Como o servidor Rust troca o FastAPI do Python sem o frontend `master` notar.
 
 **Fontes.** Python de referência `ludoroo-ai` (`dc95744`, caminhos `py:` a partir de `src/goa2/`), frontend `master` (`973340e`), o motor Rust deste repo. O contrato (rotas, mensagens, visão, eventos, pedidos) está em [`contrato-frontend.md`](contrato-frontend.md) e não é repetido aqui: cito como "contrato N". **Conferido rodando** o servidor Python com os padrões do uvicorn e uma sonda (`tools/servidor/`, seção 7): tudo o que aparece como "medido". O que não conferi está marcado **não confirmado**. Nada foi baixado; nenhuma biblioteca de servidor foi compilada.
@@ -311,6 +313,24 @@ Em paralelo, com 2 devs: (F1a ‖ F1b) → (F4 ‖ F10) → (F5 ‖ F11) → (F6
 Toda fatia segue o `CLAUDE.md`: `cargo fmt`, `cargo clippy -D warnings`, nenhum `unwrap` em dado de fora, compilação e testes em `taskset -c 4-7,12-15 nice -n 19`. A primeira compilação da F1b baixa tokio e axum: é o único download do plano até a F9.
 
 ## 9. Decisões para o Jonathan
+
+### Respostas (07/12/2026)
+
+Onde uma resposta contradiz o resto do documento, vale a resposta.
+
+- **Download:** autorizado baixar `tokio`, `axum` e dependências do crates.io. Condição: nada disso pode pesar no bot de treino. O pacote do motor não depende do servidor (workspace, seção 2.1) e a compilação segue nas cpus 4-7,12-15.
+- **1. Guardar a partida:** só a lista de lances, desde que o rewind funcione e, no fim, exista o link para compartilhar o replay (fatias F5 e F12 passam a ser obrigatórias, não opcionais).
+- **2. Comprimir as mensagens do WebSocket:** sim, pelas melhores práticas. Em aberto: fazer dentro do Rust ou num programa na frente. Ver "Compressão: onde fazer", abaixo.
+- **3. Link inválido:** o Rust manda o código certo (4001, 4003, 4004), para o frontend mostrar "link inválido" e parar. Diferença de propósito em relação ao Python; o defeito vai ser relatado ao Python original.
+- **4. Relógio depois do rewind:** tem de funcionar. O Rust mantém o relógio. Diferença de propósito; o defeito vai ser relatado ao Python original.
+- **5. Tetos:** sem limite, ou configurável. Os tetos de produto (partidas na memória, espectadores, registros de log, rascunhos de draft) nascem **desligados** e viram configuração; o Pi liga os dele no arquivo de configuração. Os que protegem a memória contra cliente defeituoso (tamanho do quadro, filas, mensagens por segundo) ficam ligados com folga e também são configuração.
+- **6. Bots antes do bot Rust:** sem resposta ainda (a pergunta não ficou clara; refeita em 07/12).
+- **7. O que nasce ligado:** tudo o que o Python já tem, inclusive o log de texto.
+- **8. Qual frontend:** sem resposta ainda (o Jonathan perguntou a diferença entre os dois).
+
+**Compressão: onde fazer.** Um proxy na frente (nginx, Caddy, Cloudflare) comprime respostas HTTP, mas a compressão de WebSocket (`permessage-deflate`) é combinada entre o navegador e quem fala o WebSocket: o proxy só repassa. No Python quem comprime é a biblioteca de WebSocket do uvicorn, não o nginx. O equivalente no Rust é uma biblioteca pronta que comprima (`yawc` ou `soketto`, seção 1), não código nosso. **Não confirmado:** se a compressão sobrevive ao caminho de produção (navegador, Worker da Cloudflare, túnel, servidor). Se a Cloudflare a derruba, ela não acontece hoje nem com o Python; a F9 mede isso antes de escolher a biblioteca.
+
+### As perguntas, como foram feitas
 
 1. **Como guardar a partida.** *Recomendo: só a lista de lances.* É como a notação de uma partida de xadrez: ocupa quase nada e o Rust refaz a partida em milésimos de segundo. O Python guarda uma foto de 210 KB a cada lance. O risco: se uma regra for corrigida com partidas em andamento, a notação antiga pode não refazer igual. Alternativa: guardar também uma foto por rodada (mais código e mais disco, sobrevive à troca de versão). Sugiro decidir a troca de versão no ticket 09, por exemplo "partida em andamento termina na versão em que começou".
 2. **Comprimir as mensagens.** *Recomendo: sim.* Cada atualização tem 90 KB e cai para 10 KB comprimida, como o Python já faz. Pela internet de casa do Pi é a diferença entre fluido e travado. O custo é usar uma biblioteca menos conhecida, escolhida por medição na F9. Alternativa: sem compressão, aceitável só em rede local.
