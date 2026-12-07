@@ -21,8 +21,11 @@ use std::sync::OnceLock;
 
 mod arien;
 mod brogan;
+mod brynn;
 mod misa;
 mod rowenna;
+mod sabina;
+mod wasp;
 
 /// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
 // É o vocabulário inteiro das cartas: nem todo nome é usado pelos heróis já portados.
@@ -52,8 +55,11 @@ pub(crate) mod prelude {
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
+    ("brynn_effects", &brynn::Brynn, true),
     ("misa_effects", &misa::Misa, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
+    ("sabina_effects", &sabina::Sabina, true),
+    ("wasp_effects", &wasp::Wasp, true),
 ];
 
 /// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
@@ -281,12 +287,12 @@ pub fn info(effect_id: &str) -> Result<Option<&'static EffectInfo>, DataError> {
 /// a conferência completa. Nenhum caminho de um herói assim chega a um `not_ported!`.
 pub fn hero_is_ready(hero: &HeroDef) -> Result<bool, DataError> {
     let table = table()?;
-    let mut cards = hero
-        .deck
-        .iter()
-        .chain(&hero.ultimate_card)
-        .chain(&hero.spells);
-    Ok(cards.all(|c| table.effects.get(&c.effect_id).is_some_and(|e| e.ready)))
+    let ready = |c: &crate::data::CardDef| table.effects.get(&c.effect_id).is_some_and(|e| e.ready);
+    // Uma ultimate sem efeito registrado (a Over the Top da Brynn) não tem passos: quem a lê é
+    // outra peça (um filtro), e essa peça é do herói que a porta.
+    let ultimate = |c: &crate::data::CardDef| !table.effects.contains_key(&c.effect_id) || ready(c);
+    Ok(hero.deck.iter().chain(&hero.spells).all(ready)
+        && hero.ultimate_card.as_ref().is_none_or(ultimate))
 }
 
 /// As auras de valor de uma carta ativa (`get_computed_stat`, item 3): o que elas somam a

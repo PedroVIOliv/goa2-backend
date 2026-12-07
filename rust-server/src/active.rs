@@ -192,6 +192,10 @@ pub struct ActiveEffect {
     pub origin_attack_is_basic: Option<bool>,
     pub allowed_discard_colors: Vec<Color>,
     pub protected_minion_types: Vec<MinionType>,
+    /// `barrier_radius` (STATIC_BARRIER, Wasp): o raio que separa dentro de fora.
+    pub barrier_radius: i32,
+    /// `barrier_origin_id`: de onde o raio é medido (sem ele, quem criou o efeito).
+    pub barrier_origin: Option<EntityId>,
 }
 
 impl ActiveEffect {
@@ -229,6 +233,8 @@ impl ActiveEffect {
             origin_attack_is_basic: None,
             allowed_discard_colors: Vec::new(),
             protected_minion_types: Vec::new(),
+            barrier_radius: 0,
+            barrier_origin: None,
         }
     }
 

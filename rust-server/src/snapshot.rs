@@ -380,5 +380,8 @@ fn active_effect(
             .iter()
             .map(minion_type)
             .collect(),
+        // `EFFECT_UNMODELED`: a foto com barreira ativa é pulada, então aqui é sempre o padrão.
+        barrier_radius: 0,
+        barrier_origin: None,
     }
 }
