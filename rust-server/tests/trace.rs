@@ -250,7 +250,9 @@ fn segment(game: &Game, p: &Value, next: Option<&Value>, decisions: &[Value], en
         }
     }
     let (n, stop) = replay(game, &mut st, &decisions[start..end], start)?;
-    if n < end - start {
+    // Um "não portado" ao processar a resposta da última decisão do trecho também encerra o
+    // trecho: o passo que entrou em pânico já saiu da pilha e o estado não vale mais.
+    if n < end - start || stop.starts_with("não portado") {
         return Ok(format!("{n} de {} decisões; {stop}", end - start));
     }
     if next.is_some_and(|x| x["point"] == "end_phase") {
