@@ -533,3 +533,28 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     );
     out
 }
+
+/// `CountAdjacentEnemiesStep`: `max(0, inimigos ao lado de quem age - subtract) * multiplier`
+/// no contexto. Inimigo é herói ou lacaio do outro time (ficha não conta); sem topologia.
+pub fn count_adjacent_enemies(
+    output_key: Key,
+    multiplier: i32,
+    subtract: i32,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let count = st
+        .current_actor
+        .and_then(|a| Some((st.team_of(game, a)?, st.pos[a as usize]?)))
+        .map_or(0, |(team, t)| {
+            game.board.neighbors[t as usize]
+                .iter()
+                .flatten()
+                .filter_map(|n| st.occupant[*n as usize])
+                .filter(|o| st.team_of(game, *o).is_some_and(|other| other != team))
+                .count() as i32
+        });
+    let bonus = (count - subtract).max(0) * multiplier;
+    st.ctx.set(output_key, Val::Int(bonus as i64));
+    StepResult::done()
+}

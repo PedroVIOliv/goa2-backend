@@ -122,8 +122,6 @@ fn effect_type_without_a_query_stops_at_creation() {
         }))
     };
     for effect_type in [
-        EffectType::Petrify,
-        EffectType::DelayedTrigger,
         EffectType::IllusionMinionEquivalence,
         EffectType::Enraged,
         EffectType::Equilibrium,

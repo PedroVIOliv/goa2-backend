@@ -26,6 +26,8 @@ mod misa;
 mod rowenna;
 mod sabina;
 mod wasp;
+mod wuk;
+mod xargatha;
 
 /// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
 // É o vocabulário inteiro das cartas: nem todo nome é usado pelos heróis já portados.
@@ -36,13 +38,15 @@ pub(crate) mod prelude {
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
         EffectType, Shape, create_effect_step,
     };
+    pub(crate) use crate::board::MinionType;
     pub(crate) use crate::combat::{AttackSequence, Relation};
     pub(crate) use crate::context::{Key, Val};
     pub(crate) use crate::data::{Action, Color, Trigger};
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
     pub(crate) use crate::filters::{Filter, RangeFilter, Tag, UnitKind};
-    pub(crate) use crate::state::EntityId;
-    pub(crate) use crate::steps::movement::MoveUnit;
+    pub(crate) use crate::state::{EntityId, TokenType};
+    pub(crate) use crate::steps::markers::{MoveToken, PlaceToken};
+    pub(crate) use crate::steps::movement::{MoveSequence, MoveUnit};
     pub(crate) use crate::steps::selection::MultiSelect;
     pub(crate) use crate::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
     pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
@@ -60,6 +64,8 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("wasp_effects", &wasp::Wasp, true),
+    ("wuk_effects", &wuk::Wuk, true),
+    ("xargatha_effects", &xargatha::Xargatha, true),
 ];
 
 /// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
