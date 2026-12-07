@@ -5,11 +5,16 @@
 //! (`tools/conferencia/export_effects.py`): gancho não implementado no Python dá o padrão
 //! no Rust; gancho implementado e ainda não portado para com "não portado".
 
-use crate::data::Stat;
+use crate::data::{Action, Stat};
+use crate::engine::Frame;
 use crate::not_ported;
+use crate::state::{CardId, Game, State};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+
+mod arien;
+mod brogan;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct PassiveConfig {
@@ -72,17 +77,49 @@ pub fn stat_auras(effect_id: &str, stat: Stat) -> i32 {
     }
 }
 
-/// `CardEffect.get_steps`: os passos da ação primária da carta. Cada efeito portado entra
-/// aqui, com o mesmo id do Python.
-pub fn get_steps(game: &crate::state::Game, _st: &crate::state::State, _hero: u8, card: crate::state::CardId) -> Vec<crate::engine::Frame> {
+/// `CardStats` (`engine/stats.py`): os valores da ação primária com os bônus aplicados.
+#[derive(Copy, Clone, Debug)]
+pub struct CardStats {
+    pub primary_value: i32,
+    pub range: i32,
+    pub radius: Option<i32>,
+}
+
+/// `compute_card_stats` (`engine/stats.py`).
+pub fn compute_card_stats(game: &Game, st: &State, unit: crate::state::EntityId, card: CardId) -> CardStats {
+    let def = &game.cards[card as usize];
+    let base = crate::rules::current_primary_value(game, st, card).unwrap_or(0) as i32;
+    let stat = |s: Stat, v: i32| crate::rules::computed_stat(game, st, unit, s, v);
+    let primary_value = match crate::rules::current_primary(game, st, card) {
+        Some(Action::Attack) => stat(Stat::Attack, base),
+        Some(Action::Movement) => stat(Stat::Movement, base),
+        Some(Action::Defense | Action::DefenseSkill) => stat(Stat::Defense, base),
+        _ => 0,
+    };
+    let range = match (def.is_ranged, def.range_value) {
+        (true, Some(r)) => stat(Stat::Range, r as i32),
+        _ => 1,
+    };
+    let radius = def.radius_value.map(|r| stat(Stat::Radius, r as i32));
+    CardStats { primary_value, range, radius }
+}
+
+/// `CardEffect.get_steps`: os passos da ação primária da carta. Cada herói tem seu arquivo,
+/// com os mesmos ids do Python; `None` quer dizer "este arquivo não tem o efeito".
+pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
     let id = game.cards[card as usize].effect_id.as_str();
-    not_ported!("efeito {id}: build_steps")
+    let stats = compute_card_stats(game, st, st.hero_entity(hero), card);
+    None.or_else(|| brogan::build_steps(id, game, st, hero, card, stats))
+        .or_else(|| arien::build_steps(id, game, st, hero, card, stats))
+        .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
 }
 
 /// `CardEffect.get_defense_steps`.
-pub fn get_defense_steps(game: &crate::state::Game, _st: &crate::state::State, _hero: u8, card: crate::state::CardId) -> Vec<crate::engine::Frame> {
+pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
     let id = game.cards[card as usize].effect_id.as_str();
-    not_ported!("efeito {id}: build_defense_steps")
+    None.or_else(|| brogan::build_defense_steps(id, game, st, hero, card))
+        .or_else(|| arien::build_defense_steps(id, game, st, hero, card))
+        .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
 }
 
 /// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
