@@ -120,3 +120,15 @@ fn boards_match_the_reference() {
     }
     assert_eq!(checked, 6);
 }
+
+/// Linha reta como `domain/hex.py`: direção NE = 0 e o caminho sem a casa de partida.
+#[test]
+fn straight_lines() {
+    let o = Hex::new(0, 0);
+    assert_eq!(o.direction_to(Hex::new(3, 0)), Some(0));
+    assert_eq!(o.direction_to(Hex::new(0, 2)), Some(5));
+    assert_eq!(o.direction_to(Hex::new(1, 1)), None);
+    assert_eq!(o.direction_to(o), None);
+    assert_eq!(o.line_to(Hex::new(-2, 2)), vec![Hex::new(-1, 1), Hex::new(-2, 2)]);
+    assert!(o.line_to(o).is_empty());
+}
