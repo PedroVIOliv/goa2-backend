@@ -1,0 +1,231 @@
+"""Grava as partidas que cobrem os efeitos de um herói: `tests/fixtures/traces/<herói>-cobertura.jsonl.gz`.
+
+As partidas de `regravar_fixtures.py` (2 por herói, 1 contra 1, escolhas ao acaso) deixam efeito
+de carta sem rodar. Este script gera muitas partidas candidatas com o Python da referência,
+mede o que cada uma executa (`medir_cobertura.py`, campo `coverage`) e escolhe, de forma gulosa,
+o menor conjunto que cobre o máximo dos itens do herói (ganchos, passos e filtros de cada
+carta, mais a ultimate ligada; ver `cobertura.py`).
+
+As candidatas:
+- mesas: 1 contra 1 e com aliado (2 contra 1, 1 contra 2, 2 contra 2), com o herói em cada lugar;
+  companheiros e adversários só entre os heróis prontos (`HEROES` em `src/effects/mod.rs`,
+  `--companions` troca a lista);
+- jogadores (`trace_games.py --agent`): `random` (o `RandomAgent`), `primary` (prefere a ação
+  principal da carta), `close` (e vai para perto do inimigo) e `group` (e vai para perto do aliado);
+- tipo de partida: rápida e longa, em alternância; sementes `--seed-base`, +1...
+
+A escolha: a cada passo, a candidata com mais itens novos (empate: a menor), até `--max-games`
+partidas ou `--max-bytes` comprimidos (1 MB por herói). O que nenhuma candidata cobriu sai na
+lista final: é isso que vai para a seção "Não coberto" do roteiro (com o motivo).
+
+Uso (da raiz do repo, python3 puro; o Python da referência é chamado sozinho, com
+`PYTHONHASHSEED=0`; nas cpus livres do PC de trabalho):
+  taskset -c 4-7,12-15 nice -n 19 python3 tools/conferencia/gravar_cobertura.py Rowenna
+  python3 tools/conferencia/gravar_cobertura.py Misa --formats 40 --seeds-per 3   # mais candidatas
+  python3 tools/conferencia/gravar_cobertura.py Misa --dry-run                    # só escolhe
+
+Depois: `python3 tools/conferencia/cobertura.py Rowenna` e `cargo test --release --test trace`.
+Ao portar um herói novo: regrave a fixture dele (`regravar_fixtures.py --only <nome>-brogan`,
+para ela ter `coverage`) e rode este script quando ele só tiver companheiros prontos.
+"""
+
+import argparse
+import concurrent.futures
+import gzip
+import itertools
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cobertura  # noqa: E402  (ao lado deste arquivo)
+
+REPO = cobertura.REPO
+REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
+LAYOUTS = ((1, 1), (2, 1), (1, 2), (2, 2))  # jogadores do vermelho e do azul
+AGENTS = ("random", "primary", "close", "group")
+
+
+def formats(hero, others, count, rng):
+    """Mesas `(vermelho, azul)` com o herói, intercalando os tamanhos de time."""
+    per_layout = []
+    for reds, blues in LAYOUTS:
+        need = reds + blues - 1
+        if need > len(others):
+            continue
+        tables = []
+        for rest in itertools.permutations(others, need):
+            for side, mine, theirs in (("red", reds, blues), ("blue", blues, reds)):
+                allies, enemies = list(rest[:mine - 1]), list(rest[mine - 1:])
+                for pos in range(mine):
+                    team = allies[:pos] + [hero] + allies[pos:]
+                    tables.append((team, enemies) if side == "red" else (enemies, team))
+        rng.shuffle(tables)
+        per_layout.append(tables)
+    mixed = [t for round_ in itertools.zip_longest(*per_layout) for t in round_ if t]
+    return mixed[:count]
+
+
+def run_group(group, ref, work):
+    """Roda o gravador numa mesa (várias sementes); devolve o caminho do `.jsonl`."""
+    out = work / f"{group['id']}.jsonl"
+    env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{ref}/src"}
+    cmd = [f"{ref}/.venv/bin/python", REPO / "tools/conferencia/trace_games.py",
+           "--red", ",".join(group["red"]), "--blue", ",".join(group["blue"]),
+           "--game-type", group["game_type"], "--agent", group["agent"],
+           "--seeds", group["seeds"], "--map", group["map"], "--out", out]
+    subprocess.run(cmd, env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    return out
+
+
+def load_candidates(path, hero, group):
+    """Cada partida do arquivo vira uma candidata (a linha comprimida fica na memória)."""
+    found = []
+    with open(path) as f:
+        for line in f:
+            game = json.loads(line)
+            head = game["game"]
+            found.append({
+                "name": f"{'+'.join(head['red'])} x {'+'.join(head['blue'])} "
+                        f"{head['game_type'].lower()} {group['agent']} semente {head['seed']}",
+                "decisions": len(game["decisions"]),
+                "coverage": game["coverage"],
+                "head": head,
+                "gz": gzip.compress(line.encode(), 6),
+            })
+    path.unlink()
+    return found
+
+
+def choose(cands, hero, max_games, max_bytes):
+    """Guloso: a candidata com mais itens novos (empate: a menor), até o teto de partidas e bytes."""
+    items, universe = [], set()
+    for c in cands:
+        possible, hits, _ = cobertura.game_hits(c["coverage"], hero)
+        universe |= possible
+        c["hits"] = {i for i, n in hits.items() if n > 0}
+    for c in cands:
+        c["hits"] &= universe
+    covered, chosen, size = set(), [], 0
+    while len(chosen) < max_games:
+        best = max((c for c in cands if c not in chosen and size + len(c["gz"]) <= max_bytes),
+                   key=lambda c: (len(c["hits"] - covered), -len(c["gz"])), default=None)
+        if best is None or not best["hits"] - covered:
+            break
+        best["gain"] = len(best["hits"] - covered)
+        covered |= best["hits"]
+        chosen.append(best)
+        size += len(best["gz"])
+    # Troca: a partida que menos acrescenta dá lugar a outra que acrescente mais (com 6 vagas,
+    # o guloso sozinho deixa itens que uma troca pegaria).
+    improved = True
+    while improved:
+        improved = False
+        for mine in list(chosen):
+            rest = [c for c in chosen if c is not mine]
+            rest_hits = set().union(*(c["hits"] for c in rest)) if rest else set()
+            room = max_bytes - sum(len(c["gz"]) for c in rest)
+            best = max((c for c in cands if c not in chosen and len(c["gz"]) <= room),
+                       key=lambda c: (len(c["hits"] - rest_hits), -len(c["gz"])), default=None)
+            if best and len(best["hits"] - rest_hits) > len(mine["hits"] - rest_hits):
+                chosen[chosen.index(mine)] = best
+                improved = True
+    covered = set().union(*(c["hits"] for c in chosen)) if chosen else set()
+    seen = set()
+    chosen.sort(key=lambda c: (-len(c["hits"]), c["name"]))
+    for c in chosen:  # o ganho de cada uma, da que mais cobre para a que menos
+        c["gain"] = len(c["hits"] - seen)
+        seen |= c["hits"]
+    return chosen, universe, covered
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("hero")
+    ap.add_argument("--companions", help="heróis das outras vagas, separados por vírgula "
+                    "(o padrão: os prontos em src/effects/mod.rs)")
+    ap.add_argument("--formats", type=int, default=24, help="quantas mesas (padrão 24)")
+    ap.add_argument("--seeds-per", type=int, default=2, help="sementes por mesa e jogador (2)")
+    ap.add_argument("--seed-base", type=int, default=101)
+    ap.add_argument("--map", default="forgotten_island")
+    ap.add_argument("--max-games", type=int, default=6)
+    ap.add_argument("--max-bytes", type=int, default=1_000_000)
+    ap.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)))
+    ap.add_argument("--ref", default=REF)
+    ap.add_argument("--out-dir", type=Path, default=REPO / "tests/fixtures/traces")
+    ap.add_argument("--dry-run", action="store_true", help="escolhe e mostra, sem gravar")
+    a = ap.parse_args()
+
+    hero = cobertura.Hero(a.hero)
+    pool = a.companions.split(",") if a.companions else cobertura.ready_heroes()
+    others = [h for h in pool if h != hero.name]
+    if not others:
+        sys.exit("sem companheiros prontos")
+    rng = random.Random(hero.name)
+    tables = formats(hero.name, others, a.formats, rng)
+    groups = []
+    for n, (red, blue) in enumerate(tables):
+        for agent in AGENTS:
+            groups.append({"id": f"g{len(groups)}", "red": red, "blue": blue, "agent": agent,
+                           "game_type": "QUICK" if n % 2 else "LONG", "map": a.map,
+                           "seeds": f"{a.seed_base}-{a.seed_base + a.seeds_per - 1}"})
+    print(f"{hero.name}: {len(groups)} mesas x {a.seeds_per} sementes, companheiros {others}, "
+          f"{a.jobs} processos", flush=True)
+
+    t0 = time.perf_counter()
+    cands = []
+    with tempfile.TemporaryDirectory(prefix="cobertura-") as tmp, \
+            concurrent.futures.ThreadPoolExecutor(a.jobs) as pool_:
+        work = Path(tmp)
+        futures = {pool_.submit(run_group, g, a.ref, work): g for g in groups}
+        for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
+            group = futures[future]
+            cands += load_candidates(future.result(), hero, group)
+            print(f"\r{done}/{len(groups)} mesas, {len(cands)} partidas", end="", flush=True)
+    print(f"\n{len(cands)} candidatas em {time.perf_counter() - t0:.0f}s")
+
+    cands.sort(key=lambda c: c["name"])  # a escolha não depende da ordem de chegada
+    chosen, universe, covered = choose(cands, hero, a.max_games, a.max_bytes)
+    total = len(universe)
+    print(f"escolhidas {len(chosen)} (cobrem {len(covered)} de {total} itens):")
+    for c in chosen:
+        print(f"  +{c['gain']:3} itens  {c['name']}: {c['decisions']} decisões, "
+              f"{len(c['gz']) / 1000:.0f} KB")
+    outside = sorted(universe - covered)
+    best_any = {i for c in cands for i in c["hits"]}
+    print(f"nenhuma candidata cobriu {len(universe - best_any)} itens; "
+          f"{len(best_any - covered)} cobertos por candidatas que o teto deixou de fora")
+
+    out = a.out_dir / f"{hero.name.lower()}-cobertura.jsonl.gz"
+    if not a.dry_run and chosen:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        # mtime=0 e sem nome no cabeçalho: o mesmo conteúdo dá sempre os mesmos bytes.
+        with open(out, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as gz:
+            for c in chosen:
+                gz.write(gzip.decompress(c["gz"]))
+        print(f"gravado: {out} ({out.stat().st_size} bytes)")
+
+    report = cobertura.Report(hero)
+    for c in chosen:
+        report.add(out.name, {"coverage": c["coverage"]})
+    # O que ficou de fora, já com o universo de todas as candidatas.
+    report.universe |= universe
+    print("\nficou de fora:")
+    for effect, kind, what in outside:
+        name = hero.cards.get(effect, (effect,))[0]
+        reached = "alguma candidata cobriu, o teto cortou" if (effect, kind, what) in best_any \
+            else "nenhuma candidata cobriu"
+        print(f"  {name} ({effect}): {kind} {what}  [{reached}]")
+    summary = cobertura.summary(report)
+    print(f"\n{hero.name}: {summary['completos']} de {summary['efeitos']} efeitos completos "
+          f"nas escolhidas; {summary['itens_rodaram']} de {summary['itens']} itens; "
+          f"ultimate ligada: {'sim' if summary['ult'] else 'não'}")
+
+
+if __name__ == "__main__":
+    main()
