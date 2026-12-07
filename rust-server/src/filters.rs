@@ -1,0 +1,169 @@
+//! Filtros de candidatos das seleções.
+//!
+//! Referência: `goa2/engine/filters_*.py`. Cada variante de `Filter` é uma classe `*Filter`
+//! do Python, com o mesmo nome. `bind` prepara o filtro uma vez por seleção (como o `bind`
+//! do Python) e `Bound::check` responde por candidato.
+
+use crate::board::TileId;
+use crate::engine::{Key, Val};
+use crate::not_ported;
+use crate::rules;
+use crate::state::{CardId, EntityId, Game, State};
+
+/// Um candidato de seleção.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Cand {
+    Entity(EntityId),
+    Tile(TileId),
+    Card(CardId),
+    Num(i64),
+}
+
+#[derive(Clone, Debug)]
+pub enum Filter {
+    /// `ObstacleFilter` (`filters_hex.py`).
+    Obstacle { is_obstacle: bool, exclude: Option<EntityId>, exclude_key: Option<Key> },
+    /// `RangeFilter` (`filters_hex.py`); `geometric` = `distance_mode="geometric"`.
+    Range {
+        max: Option<i32>,
+        min: Option<i32>,
+        origin: Option<EntityId>,
+        origin_key: Option<Key>,
+        origin_hex_key: Option<Key>,
+        max_key: Option<Key>,
+        min_key: Option<Key>,
+        geometric: bool,
+    },
+    /// `MovementPathFilter` (`filters_hex.py`).
+    MovementPath { range: i32, unit: Option<EntityId>, unit_key: Option<Key>, pass_through: bool },
+    /// `FastTravelDestinationFilter` (`filters_hex.py`).
+    FastTravelDestination { unit: Option<EntityId>, require_zone_change: bool },
+}
+
+impl Filter {
+    pub fn range(min: Option<i32>, max: Option<i32>) -> Filter {
+        Filter::Range { max, min, origin: None, origin_key: None, origin_hex_key: None, max_key: None, min_key: None, geometric: false }
+    }
+}
+
+pub enum Bound {
+    Obstacle { is_obstacle: bool, exclude: Option<EntityId> },
+    /// (origem, mín., máx.); sem origem, nada passa.
+    Range(Option<(TileId, i32, Option<i32>)>),
+    Reach(Vec<bool>),
+    FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
+}
+
+fn actor_entity(st: &State) -> Option<EntityId> {
+    st.current_actor.map(|h| st.hero_entity(h))
+}
+
+fn ctx_entity(st: &State, k: Key) -> Option<EntityId> {
+    match st.ctx.get(k) {
+        Some(Val::Entity(e)) => Some(*e),
+        Some(v) if v.truthy() => not_ported!("chave de contexto {k} com valor {v:?} no lugar de entidade"),
+        _ => None,
+    }
+}
+
+fn ctx_int(st: &State, k: Option<Key>) -> Option<i32> {
+    match k.and_then(|k| st.ctx.get(k)) {
+        Some(Val::Int(n)) => Some(*n as i32),
+        _ => None,
+    }
+}
+
+impl Filter {
+    pub fn is_range(&self) -> bool {
+        matches!(self, Filter::Range { .. })
+    }
+
+    pub fn bind(&self, game: &Game, st: &State) -> Bound {
+        match self {
+            Filter::Obstacle { is_obstacle, exclude, exclude_key } => {
+                let exclude = exclude.or_else(|| exclude_key.and_then(|k| ctx_entity(st, k)));
+                Bound::Obstacle { is_obstacle: *is_obstacle, exclude }
+            }
+            Filter::Range { max, min, origin, origin_key, origin_hex_key, max_key, min_key, geometric } => {
+                if !*geometric && !st.active_effects.is_empty() {
+                    not_ported!("RangeFilter com topologia (efeitos ativos)");
+                }
+                let max_r = ctx_int(st, *max_key).or(*max);
+                let min_r = ctx_int(st, *min_key).or(*min).unwrap_or(i32::MIN);
+                if origin_hex_key.is_some_and(|k| st.ctx.get(k).is_some()) {
+                    not_ported!("RangeFilter com origin_hex_key");
+                }
+                let uid = origin.or_else(|| origin_key.and_then(|k| ctx_entity(st, k))).or_else(|| actor_entity(st));
+                Bound::Range(uid.and_then(|u| st.pos[u as usize]).map(|t| (t, min_r, max_r)))
+            }
+            Filter::MovementPath { range, unit, unit_key, pass_through } => {
+                let uid = unit.or_else(|| unit_key.and_then(|k| ctx_entity(st, k))).or_else(|| actor_entity(st));
+                let mut reach = vec![false; game.board.tiles.len()];
+                if let Some(start) = uid.and_then(|u| st.pos[u as usize]) {
+                    for t in rules::find_reachable(game, st, start, *range, *pass_through, uid) {
+                        reach[t as usize] = true;
+                    }
+                }
+                Bound::Reach(reach)
+            }
+            Filter::FastTravelDestination { unit, require_zone_change } => {
+                let uid = unit.or_else(|| actor_entity(st));
+                let origin = uid.and_then(|u| {
+                    let crate::state::EntityKind::Hero(h) = st.entities[u as usize].kind else {
+                        not_ported!("viagem rápida de quem não é herói");
+                    };
+                    if !rules::can_fast_travel(game, st, u) {
+                        return None;
+                    }
+                    let t = st.pos[u as usize]?;
+                    let zone = game.board.tile(t).zone?;
+                    let safe = rules::safe_zones_for_fast_travel(game, st, game.heroes[h as usize].team, zone);
+                    (!safe.is_empty()).then_some((u, t, zone, safe))
+                });
+                Bound::FastTravel(origin, *require_zone_change)
+            }
+        }
+    }
+}
+
+impl Bound {
+    pub fn check(&self, game: &Game, st: &State, c: Cand) -> bool {
+        match self {
+            Bound::Obstacle { is_obstacle, exclude } => match c {
+                Cand::Tile(t) => {
+                    let is_obs = rules::is_obstacle_for_actor(game, st, t, actor_entity(st));
+                    if exclude.is_some() && st.occupant[t as usize] == *exclude {
+                        return true;
+                    }
+                    is_obs == *is_obstacle
+                }
+                _ => *is_obstacle,
+            },
+            Bound::Range(None) => false,
+            Bound::Range(Some((origin, min, max))) => {
+                let target = match c {
+                    Cand::Tile(t) => Some(t),
+                    Cand::Entity(e) => st.pos[e as usize],
+                    _ => None,
+                };
+                let Some(target) = target else { return false };
+                let d = game.board.tile(*origin).hex.distance(game.board.tile(target).hex) as i32;
+                d >= *min && max.is_none_or(|m| d <= m)
+            }
+            Bound::Reach(reach) => matches!(c, Cand::Tile(t) if reach[t as usize]),
+            Bound::FastTravel(None, _) => false,
+            Bound::FastTravel(Some((u, from, zone, safe)), require_zone_change) => {
+                let Cand::Tile(t) = c else { return false };
+                let Some(cz) = game.board.tile(t).zone else { return false };
+                if !safe.contains(&cz) || (*require_zone_change && cz == *zone) {
+                    return false;
+                }
+                let _ = (u, from); // topologia: sem efeitos, tudo conectado
+                if rules::is_obstacle_for_actor(game, st, t, Some(*u)) {
+                    return false;
+                }
+                st.occupant[t as usize].is_none()
+            }
+        }
+    }
+}

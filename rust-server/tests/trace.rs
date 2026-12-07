@@ -124,7 +124,7 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value]) -> Result<(usize, St
             let answer = canon(&d["answer"]);
             let sel = match options.iter().find(|o| o.0 == answer) {
                 Some(o) => o.1.clone(),
-                None if d["answer"] == "SKIP" => goa2::not_ported!("resposta SKIP"),
+                None if d["answer"] == "SKIP" && req.can_skip => Sel::Tag("SKIP"),
                 None => return Err(format!("resposta {answer} fora das opções")),
             };
             submit_input(st, sel);
