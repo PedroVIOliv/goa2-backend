@@ -292,6 +292,8 @@ O que a regra de bolso faz no Python e muda de forma no Rust:
 
 ## 7. Decisões para o Jonathan
 
+**Decididas em 07/12/2026: o Jonathan aceitou as 7 recomendações abaixo ("ok para todas").**
+
 **1. A tradução para a rede (ticket 05): a mesma de hoje ou uma nova?**
 Recomendo **a mesma, bit a bit**. A h3-b e as sucessoras funcionam direto, as partidas já gravadas continuam valendo e dá para conferir contra o Python. A alternativa é desenhar uma tradução nova: recomeça a linhagem com treino do zero e perde o juiz. Quando o treino pedir uma tabela nova (v6), ela nasce no Python e o Rust copia.
 
