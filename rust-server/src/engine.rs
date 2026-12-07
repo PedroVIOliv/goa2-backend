@@ -123,6 +123,28 @@ impl Request {
     }
 }
 
+/// De que unidade um passo fala: o par `unit_id`/`unit_key` do Python num tipo só.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum UnitRef {
+    /// Quem age (`current_actor_id`): o padrão do Python, sem `unit_id` nem `unit_key`.
+    #[default]
+    Actor,
+    /// `unit_id`: esta unidade.
+    Id(EntityId),
+    /// `unit_key`: a unidade guardada no contexto; sem ela, quem age.
+    Key(Key),
+}
+
+impl UnitRef {
+    pub fn resolve(self, st: &State) -> Option<EntityId> {
+        match self {
+            UnitRef::Actor => st.current_actor,
+            UnitRef::Id(e) => Some(e),
+            UnitRef::Key(k) => st.ctx.entity(k).or(st.current_actor),
+        }
+    }
+}
+
 /// Os campos de `GameStep` que todo passo tem.
 #[derive(Clone, Debug, Default)]
 pub struct Base {
@@ -155,11 +177,12 @@ impl Frame {
     }
 }
 
-impl From<Step> for Frame {
-    fn from(step: Step) -> Frame {
+/// Todo passo vira um `Frame` com os campos de `GameStep` no padrão (obrigatório, sem guarda).
+impl<T: Into<Step>> From<T> for Frame {
+    fn from(step: T) -> Frame {
         Frame {
             base: Base::default(),
-            step,
+            step: step.into(),
         }
     }
 }
@@ -187,6 +210,20 @@ impl StepResult {
     pub fn ask(request: Request) -> StepResult {
         StepResult {
             request: Some(request),
+            ..Default::default()
+        }
+    }
+    /// Terminou e houve evento público.
+    pub fn event() -> StepResult {
+        StepResult {
+            event: true,
+            ..Default::default()
+        }
+    }
+    /// Aborta a ação se `mandatory` (o passo era obrigatório); senão só termina.
+    pub fn abort_if(mandatory: bool) -> StepResult {
+        StepResult {
+            abort: mandatory,
             ..Default::default()
         }
     }

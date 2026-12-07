@@ -7,6 +7,7 @@
 use crate::board::TileId;
 use crate::context::{Key, Val};
 
+use crate::engine::UnitRef;
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityId, Game, State};
@@ -42,8 +43,7 @@ pub enum Filter {
     /// `MovementPathFilter` (`filters_hex.py`).
     MovementPath {
         range: i32,
-        unit: Option<EntityId>,
-        unit_key: Option<Key>,
+        unit: UnitRef,
         pass_through: bool,
     },
     /// `FastTravelDestinationFilter` (`filters_hex.py`).
@@ -106,6 +106,34 @@ impl Filter {
             max_key: None,
             min_key: None,
             geometric: false,
+        }
+    }
+
+    /// `RangeFilter(max_range=max)`: a até `max` casas de quem age.
+    pub fn within(max: i32) -> Filter {
+        Filter::range(None, Some(max))
+    }
+
+    /// `TeamFilter(relation="ENEMY")`.
+    pub fn enemy() -> Filter {
+        Filter::Team {
+            relation: crate::combat::Relation::Enemy,
+        }
+    }
+
+    /// `TeamFilter(relation="FRIENDLY")`.
+    pub fn friendly() -> Filter {
+        Filter::Team {
+            relation: crate::combat::Relation::Friendly,
+        }
+    }
+
+    /// `ObstacleFilter(is_obstacle=False)`: casa vazia.
+    pub fn empty() -> Filter {
+        Filter::Obstacle {
+            is_obstacle: false,
+            exclude: None,
+            exclude_key: None,
         }
     }
 }
@@ -203,12 +231,9 @@ impl Filter {
             Filter::MovementPath {
                 range,
                 unit,
-                unit_key,
                 pass_through,
             } => {
-                let uid = unit
-                    .or_else(|| unit_key.and_then(|k| ctx_entity(st, k)))
-                    .or_else(|| actor_entity(st));
+                let uid = unit.resolve(st);
                 let mut reach = vec![false; game.board.tiles.len()];
                 if let Some(start) = uid.and_then(|u| st.pos[u as usize]) {
                     for t in rules::find_reachable(game, st, start, *range, *pass_through, uid) {

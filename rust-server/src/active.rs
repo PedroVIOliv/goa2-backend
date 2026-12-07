@@ -450,20 +450,10 @@ pub fn expire_effects(st: &mut State, duration: DurationType) {
     st.active_effects.retain(|e| e.duration != duration);
 }
 
-/// O herói dono da carta (`get_card_owner`).
-fn card_owner(game: &Game, card: CardId) -> Option<u8> {
-    game.heroes
-        .iter()
-        .position(|h| {
-            h.deck.contains(&card) || h.ultimate == Some(card) || h.spells.contains(&card)
-        })
-        .map(|h| h as u8)
-}
-
 /// `EffectManager.expire_by_source`: derrotado, os efeitos dele acabam. Efeito de carta segue
 /// o dono da carta; sem carta, quem criou.
 pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
-    let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| card_owner(game, c)) {
+    let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| game.card_owner(c)) {
         Some(owner) => st.hero_entity(owner) == source,
         None => e.source == source,
     };
@@ -541,10 +531,7 @@ impl CreateEffectStep {
         }
         match create_effect(game, st, e) {
             None => StepResult::done(),
-            Some(_) => StepResult {
-                event: true,
-                ..Default::default()
-            },
+            Some(_) => StepResult::event(),
         }
     }
 }

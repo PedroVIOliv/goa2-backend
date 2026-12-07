@@ -52,10 +52,7 @@ impl AttackSequence {
         } else if let Some(k) = self.target_output_key {
             (k, true)
         } else if self.target_id_key.is_some() {
-            return StepResult {
-                abort: !base.optional,
-                ..Default::default()
-            };
+            return StepResult::abort_if(!base.optional);
         } else {
             (Key::VictimId, true)
         };
@@ -515,10 +512,7 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     }
     if st.ctx.truthy(Key::AutoBlock) {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(true));
-        return StepResult {
-            event: true,
-            ..Default::default()
-        };
+        return StepResult::event();
     }
     let modifier = if st.ctx.truthy(Key::IgnoreMinionDefense) {
         0
@@ -541,10 +535,7 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     };
     if defense + bonus + modifier as i64 >= damage as i64 {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(true));
-        return StepResult {
-            event: true,
-            ..Default::default()
-        };
+        return StepResult::event();
     }
     defeat(st)
 }
@@ -602,11 +593,7 @@ pub fn defeat_unit(
             let lives = &mut st.lives[team.index()];
             *lives = lives.saturating_sub(penalty);
             if *lives == 0 {
-                let winner = if team == Team::Red {
-                    Team::Blue
-                } else {
-                    Team::Red
-                };
+                let winner = team.other();
                 let mut steps = remove;
                 steps.push(Step::TriggerGameOver { winner }.into());
                 return StepResult {
@@ -639,10 +626,7 @@ pub fn trigger_game_over(winner: Team, st: &mut State) -> StepResult {
     st.winner = Some(winner);
     st.phase = Phase::GameOver;
     st.stack.clear();
-    StepResult {
-        event: true,
-        ..Default::default()
-    }
+    StepResult::event()
 }
 
 /// `DiscardCardStep` (da mão; da mesa se não estiver na mão).

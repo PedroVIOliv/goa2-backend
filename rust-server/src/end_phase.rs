@@ -10,20 +10,13 @@
 
 use crate::active::{self, DurationType, EffectType};
 use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::card_steps::MoveUnit;
 use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
-
-fn other(t: Team) -> Team {
-    if t == Team::Red {
-        Team::Blue
-    } else {
-        Team::Red
-    }
-}
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
@@ -247,7 +240,7 @@ pub fn lane_push(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let winner = other(losing_team);
+    let winner = losing_team.other();
     if !skip_wave_counter {
         let remaining = st.waves[lane as usize] as i32 - 1;
         st.waves[lane as usize] = remaining.max(0) as u8;
@@ -408,7 +401,7 @@ pub fn resolve_displacement(
             .filter(|(u, _)| st.team_of(game, *u) == Some(t))
             .collect()
     };
-    let (first, second) = (group(st.tie_breaker), group(other(st.tie_breaker)));
+    let (first, second) = (group(st.tie_breaker), group(st.tie_breaker.other()));
     let active_is_first = !first.is_empty();
     let active = if active_is_first {
         first
@@ -487,8 +480,7 @@ pub fn resolve_displacement(
         Frame {
             base: Base::default(),
             step: Step::PlaceUnit {
-                unit: Some(uid),
-                unit_key: None,
+                unit: UnitRef::Id(uid),
                 destination_key: Key::TargetHex,
                 target_hex: Some(h),
             },
@@ -525,18 +517,14 @@ pub fn resolve_displacement(
 
 /// `PlaceUnitStep`: põe a unidade direto na casa (sem caminho).
 pub fn place_unit(
-    unit: Option<EntityId>,
-    unit_key: Option<Key>,
+    unit: UnitRef,
     destination_key: Key,
     target_hex: Option<Hex>,
     base: &Base,
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let Some(target) = unit
-        .or_else(|| unit_key.and_then(|k| st.ctx.entity(k)))
-        .or(st.current_actor)
-    else {
+    let Some(target) = unit.resolve(st) else {
         return StepResult::done();
     };
     let dest = match target_hex {
@@ -571,32 +559,10 @@ pub fn place_unit(
         },
     };
     if !allowed {
-        return StepResult {
-            abort: !base.optional,
-            ..Default::default()
-        };
+        return StepResult::abort_if(!base.optional);
     }
     st.place(target, tile.unwrap());
-    StepResult {
-        event: true,
-        ..Default::default()
-    }
-}
-
-/// `Hero.return_card_to_hand`.
-fn return_card_to_hand(st: &mut State, h: u8, card: CardId) {
-    let hero = &mut st.heroes[h as usize];
-    assert!(!hero.hand.contains(&card), "carta já na mão");
-    st.cards[card as usize].state = CardState::Hand;
-    st.cards[card as usize].facedown = false;
-    hero.hand.push(card);
-    if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
-        *slot = None;
-    }
-    hero.discard.retain(|c| *c != card);
-    if hero.current == Some(card) {
-        hero.current = None;
-    }
+    StepResult::event()
 }
 
 /// `Hero.retrieve_cards`: jogadas, descartadas e a do turno voltam para a mão.
@@ -618,7 +584,7 @@ fn retrieve_cards(st: &mut State, h: u8) {
     for c in back {
         st.cards[c as usize].facedown = false;
         st.cards[c as usize].played_this_round = false;
-        return_card_to_hand(st, h, c);
+        st.return_card_to_hand(h, c);
     }
     st.heroes[h as usize].played.clear();
     st.heroes[h as usize].resolved_turn_count = 0;
@@ -803,19 +769,11 @@ fn add_item(st: &mut State, h: u8, stat: Stat) {
     }
 }
 
-/// O dono de uma carta do baralho.
-pub fn card_owner(game: &Game, c: CardId) -> Option<u8> {
-    game.heroes
-        .iter()
-        .position(|h| h.deck.contains(&c))
-        .map(|h| h as u8)
-}
-
 /// `ResolveUpgradesStep`: pedido simultâneo; cada resposta aplica um upgrade de um herói,
 /// até não sobrar nenhum. As opções são as cartas de todos os pares oferecidos.
 pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     if let Some(Sel::Card(c)) = base.pending.take()
-        && let Some(h) = card_owner(game, c)
+        && let Some(h) = game.card_owner(c)
     {
         let legal = st.pending_upgrades.iter().any(|(x, _)| *x == h)
             && upgrade_options(game, st, h)
@@ -1011,8 +969,7 @@ pub fn return_minion_to_zone(
             return Frame {
                 base: optional,
                 step: Step::PlaceUnit {
-                    unit: Some(minion),
-                    unit_key: None,
+                    unit: UnitRef::Id(minion),
                     destination_key: Key::TargetHex,
                     target_hex: Some(target),
                 },
@@ -1026,14 +983,12 @@ pub fn return_minion_to_zone(
             .unwrap_or(tiles);
         Frame {
             base: optional,
-            step: Step::MoveUnit {
-                unit: minion,
-                destination_key: Key::TargetHex,
-                range,
-                is_movement_action: false,
-                pass_through: false,
+            step: Step::MoveUnit(MoveUnit {
+                unit: UnitRef::Id(minion),
                 target_hex: Some(target),
-            },
+                range,
+                ..Default::default()
+            }),
         }
     };
     let chosen = match base.pending.take() {

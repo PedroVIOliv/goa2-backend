@@ -205,7 +205,7 @@ fn replay(
                     let (c0, id0) = ids(&pair[0]);
                     let mut ids = vec![id0, ids(&pair[1]).1];
                     ids.sort();
-                    let h = goa2::end_phase::card_owner(game, c0).unwrap();
+                    let h = game.card_owner(c0).unwrap();
                     by_hero
                         .entry(game.heroes[h as usize].id.clone())
                         .or_default()
