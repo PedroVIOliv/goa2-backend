@@ -185,7 +185,8 @@ pub fn can_perform_action(
             game.cards[c as usize].color
         }
     });
-    let matches_exception = |colors: &[Color]| color.is_some_and(|c| colors.contains(&c));
+    let matches_exception =
+        |colors: &active::EnumSet<Color>| color.is_some_and(|c| colors.contains(&c));
     // Fora do tabuleiro (e sem peças), nada proíbe.
     let Some(loc) = st.pos[actor as usize] else {
         return true;

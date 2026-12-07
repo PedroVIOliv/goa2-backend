@@ -19,6 +19,65 @@ use crate::state::{CardId, EntityId, EntityKind, Game, State};
 use crate::wire::{EventType, GameEvent};
 use serde::Deserialize;
 
+/// Um conjunto pequeno de um enum sem campos: as listas curtas do Python (restrições, cores,
+/// tipos de lacaio...). Nenhuma consulta lê a ordem, só `contains` e `is_empty`; num `u16` o
+/// efeito fica menor e copiá-lo não aloca.
+#[derive(Copy, Clone)]
+pub struct EnumSet<T>(u16, std::marker::PhantomData<T>);
+
+/// Um enum sem campos que cabe num `EnumSet` (menos de 16 variantes).
+pub trait SetMember: Copy {
+    fn bit(self) -> u16;
+}
+
+macro_rules! set_member {
+    ($($t:ty),*) => {$(
+        impl SetMember for $t {
+            fn bit(self) -> u16 {
+                1 << self as u16
+            }
+        }
+    )*};
+}
+set_member!(Action, Color, DisplacementType, MinionType);
+
+impl<T: SetMember> EnumSet<T> {
+    pub fn contains(&self, t: &T) -> bool {
+        self.0 & t.bit() != 0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl<T> Default for EnumSet<T> {
+    fn default() -> EnumSet<T> {
+        EnumSet(0, std::marker::PhantomData)
+    }
+}
+
+impl<T: SetMember> FromIterator<T> for EnumSet<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> EnumSet<T> {
+        EnumSet(
+            items.into_iter().fold(0, |bits, t| bits | t.bit()),
+            std::marker::PhantomData,
+        )
+    }
+}
+
+impl<T: SetMember, const N: usize> From<[T; N]> for EnumSet<T> {
+    fn from(items: [T; N]) -> EnumSet<T> {
+        items.into_iter().collect()
+    }
+}
+
+impl<T> std::fmt::Debug for EnumSet<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "EnumSet({:#b})", self.0)
+    }
+}
+
 /// `DurationType`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -170,9 +229,9 @@ pub struct ActiveEffect {
     pub source_card: Option<CardId>,
     pub effect_type: EffectType,
     pub scope: EffectScope,
-    pub restrictions: Vec<Action>,
-    pub displacement_blocks: Vec<DisplacementType>,
-    pub except_card_colors: Vec<Color>,
+    pub restrictions: EnumSet<Action>,
+    pub displacement_blocks: EnumSet<DisplacementType>,
+    pub except_card_colors: EnumSet<Color>,
     pub except_attackers: Vec<EntityId>,
     pub basic_attacks_only: bool,
     pub non_basic_attacks_only: bool,
@@ -190,8 +249,8 @@ pub struct ActiveEffect {
     pub blocks_self: bool,
     pub origin_action_type: Option<Action>,
     pub origin_attack_is_basic: Option<bool>,
-    pub allowed_discard_colors: Vec<Color>,
-    pub protected_minion_types: Vec<MinionType>,
+    pub allowed_discard_colors: EnumSet<Color>,
+    pub protected_minion_types: EnumSet<MinionType>,
     /// `barrier_radius` (STATIC_BARRIER, Wasp): o raio que separa dentro de fora.
     pub barrier_radius: i32,
     /// `barrier_origin_id`: de onde o raio é medido (sem ele, quem criou o efeito).
@@ -214,9 +273,9 @@ impl ActiveEffect {
             source_card: None,
             effect_type,
             scope,
-            restrictions: Vec::new(),
-            displacement_blocks: Vec::new(),
-            except_card_colors: Vec::new(),
+            restrictions: EnumSet::default(),
+            displacement_blocks: EnumSet::default(),
+            except_card_colors: EnumSet::default(),
             except_attackers: Vec::new(),
             basic_attacks_only: false,
             non_basic_attacks_only: false,
@@ -234,8 +293,8 @@ impl ActiveEffect {
             blocks_self: false,
             origin_action_type: None,
             origin_attack_is_basic: None,
-            allowed_discard_colors: Vec::new(),
-            protected_minion_types: Vec::new(),
+            allowed_discard_colors: EnumSet::default(),
+            protected_minion_types: EnumSet::default(),
             barrier_radius: 0,
             barrier_origin: None,
             finishing_steps: Vec::new(),

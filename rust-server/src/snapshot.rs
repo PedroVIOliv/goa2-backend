@@ -340,9 +340,15 @@ fn active_effect(
             origin: opt(&s["origin_id"], entity),
             affects: de(s, "affects"),
         },
-        restrictions: de(v, "restrictions"),
-        displacement_blocks: de(v, "displacement_blocks"),
-        except_card_colors: de(v, "except_card_colors"),
+        restrictions: de::<Vec<crate::data::Action>>(v, "restrictions")
+            .into_iter()
+            .collect(),
+        displacement_blocks: de::<Vec<crate::active::DisplacementType>>(v, "displacement_blocks")
+            .into_iter()
+            .collect(),
+        except_card_colors: de::<Vec<crate::data::Color>>(v, "except_card_colors")
+            .into_iter()
+            .collect(),
         except_attackers: v["except_attacker_ids"]
             .as_array()
             .unwrap()
@@ -365,7 +371,9 @@ fn active_effect(
         blocks_self: de(v, "blocks_self"),
         origin_action_type: de(v, "origin_action_type"),
         origin_attack_is_basic: de(v, "origin_attack_is_basic"),
-        allowed_discard_colors: de(v, "allowed_discard_colors"),
+        allowed_discard_colors: de::<Vec<crate::data::Color>>(v, "allowed_discard_colors")
+            .into_iter()
+            .collect(),
         protected_minion_types: v["protected_minion_types"]
             .as_array()
             .unwrap()
