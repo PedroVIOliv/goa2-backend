@@ -4,6 +4,7 @@
 //! `goa2/engine/stats.py` (`calculate_minion_defense_modifier`), `goa2/engine/rules.py`
 //! (imunidade, `attack_is_basic`).
 
+use crate::active::EffectType;
 use crate::board::{MinionType, Team};
 use crate::data::{Action, CardState, Stat};
 use crate::effects;
@@ -133,7 +134,7 @@ pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> b
 }
 
 /// `is_immune_to_actor`: o lacaio pesado é imune enquanto outro lacaio do time e da faixa
-/// estiver na zona de batalha; o resto vem de efeitos ativos.
+/// estiver na zona de batalha; IMMUNITY_ENEMY_ACTIONS protege o resto.
 pub fn is_immune_to_actor(game: &Game, st: &State, target: EntityId, actor: Option<EntityId>) -> bool {
     if actor == Some(target) {
         return false;
@@ -149,10 +150,21 @@ pub fn is_immune_to_actor(game: &Game, st: &State, target: EntityId, actor: Opti
             return true;
         }
     }
-    if !st.active_effects.is_empty() {
-        not_ported!("imunidade por efeito ativo (IMMUNITY_ENEMY_ACTIONS)");
-    }
-    false
+    // IMMUNITY_ENEMY_ACTIONS: contra inimigos (ou aliados também, com blocks_friendly_actors).
+    // Em raio vale para quem estiver no escopo agora; sem raio, para a unidade protegida.
+    let Some(a) = actor else { return false };
+    let (Some(target_team), Some(actor_team)) = (st.team_of(game, target), st.team_of(game, a)) else { return false };
+    let enemy = target_team != actor_team;
+    st.active_effects.iter().any(|e| {
+        e.effect_type == EffectType::ImmunityEnemyActions
+            && e.is_active
+            && (enemy || e.blocks_friendly_actors)
+            && if e.scope.shape == crate::active::Shape::Radius {
+                st.pos[target as usize].is_some_and(|t| crate::active::is_in_scope(game, st, e, target, t))
+            } else {
+                e.protected_unit() == target
+            }
+    })
 }
 
 /// `calculate_minion_defense_modifier`: +1 por lacaio aliado de perto (corpo a corpo ou
@@ -163,8 +175,8 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
     if st.entities.iter().zip(&st.pos).any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(crate::state::TokenType::Illusion))) {
         not_ported!("modificador de defesa com ilusão no tabuleiro");
     }
-    if !st.active_effects.is_empty() {
-        not_ported!("modificador de defesa com topologia (efeitos ativos)");
+    if crate::active::topology_active(st) {
+        not_ported!("modificador de defesa com topologia");
     }
     let center = game.board.tile(t).hex;
     let mut total = 0;
@@ -212,7 +224,7 @@ pub fn reaction_window(target_key: Key, base: &mut Base, game: &Game, st: &mut S
             !(block_primary && primary_def && !secondary_def) && (primary_def || secondary_def)
         })
         .collect();
-    if !st.active_effects.is_empty() {
+    if crate::active::has_type(st, EffectType::DiscardShield) {
         not_ported!("cartas-escudo (DISCARD_SHIELD) na reação");
     }
     let block_stat = if st.ctx.truthy("defense_uses_initiative") { Stat::Initiative } else { Stat::Defense };
@@ -365,16 +377,12 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
 
 /// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro.
 pub fn defeat_unit(victim: EntityId, killer: Option<EntityId>, game: &Game, st: &mut State) -> StepResult {
-    if !st.active_effects.is_empty() {
-        not_ported!("derrota com efeitos ativos (proteção de lacaio, expirar efeitos, recompensas)");
+    // Lacaio protegido: CheckMinionProtectionStep decide o resultado (moedas, remoção).
+    if matches!(st.entities[victim as usize].kind, EntityKind::Minion { .. }) && has_minion_protection(game, st, victim) {
+        return StepResult::then(vec![Step::CheckMinionProtection { minion: victim, killer, tried: Vec::new() }.into()]);
     }
-    // `record_defeat`
-    let mut log = match st.ctx.remove(DEFEAT_LOG_KEY) {
-        Some(Val::List(l)) => l,
-        _ => Vec::new(),
-    };
-    log.push(Val::List(vec![Val::Entity(victim), killer.map_or(Val::None, Val::Entity)]));
-    st.ctx.set(DEFEAT_LOG_KEY, Val::List(log));
+    record_defeat(st, victim, killer);
+    crate::active::expire_by_source(game, st, victim);
     let remove = vec![Step::RemoveUnit { unit: victim }.into()];
     let killer_hero = killer.and_then(|k| st.hero_of(k));
     match st.entities[victim as usize].kind {
@@ -414,7 +422,10 @@ pub fn defeat_unit(victim: EntityId, killer: Option<EntityId>, game: &Game, st: 
         EntityKind::Minion { kind, .. } => {
             st.ctx.set("last_defeated_minion_id", Val::Entity(victim));
             if let Some(k) = killer_hero {
-                st.heroes[k as usize].gold += if kind == MinionType::Heavy { 4 } else { 2 };
+                st.heroes[k as usize].gold += minion_value(kind);
+            }
+            if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
+                not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
             }
         }
         EntityKind::Token(_) => panic!("derrota de ficha"),
@@ -448,10 +459,91 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
     hero.discard.push(card);
     st.cards[card as usize].state = CardState::Discard;
     st.cards[card as usize].facedown = false;
-    if !st.active_effects.is_empty() {
-        not_ported!("descarte com efeitos ativos (expire_by_card)");
-    }
+    crate::active::expire_by_card(st, card);
     st.ctx.set("discarded_card_id", Val::Card(card));
     st.ctx.set("discarded_card_owner_id", Val::Entity(st.hero_entity(h)));
     StepResult::then(vec![Step::CheckPassiveAbilities { trigger: "after_card_discard", hero: Some(h) }.into()])
+}
+
+/// `record_defeat`: cada derrota de verdade do turno, em ordem, como [vítima, quem derrotou].
+fn record_defeat(st: &mut State, victim: EntityId, killer: Option<EntityId>) {
+    let mut log = match st.ctx.remove(DEFEAT_LOG_KEY) {
+        Some(Val::List(l)) => l,
+        _ => Vec::new(),
+    };
+    log.push(Val::List(vec![Val::Entity(victim), killer.map_or(Val::None, Val::Entity)]));
+    st.ctx.set(DEFEAT_LOG_KEY, Val::List(log));
+}
+
+/// `Minion.value`: as moedas da derrota.
+fn minion_value(kind: MinionType) -> u8 {
+    if kind == MinionType::Heavy { 4 } else { 2 }
+}
+
+/// Os MINION_PROTECTION ativos que cobrem o lacaio, na ordem da lista (sem imunidade).
+fn minion_protections<'a>(game: &'a Game, st: &'a State, minion: EntityId) -> impl Iterator<Item = &'a crate::active::ActiveEffect> {
+    let EntityKind::Minion { kind, .. } = st.entities[minion as usize].kind else { unreachable!() };
+    st.active_effects.iter().filter(move |e| {
+        e.effect_type == EffectType::MinionProtection
+            && crate::active::is_effect_active(e, st)
+            && crate::active::is_unit_in_effect_scope(game, st, e, minion)
+            && (e.protected_minion_types.is_empty() || e.protected_minion_types.contains(&kind))
+    })
+}
+
+/// `DefeatUnitStep._has_minion_protection`.
+fn has_minion_protection(game: &Game, st: &State, minion: EntityId) -> bool {
+    minion_protections(game, st, minion).next().is_some()
+}
+
+/// `CheckMinionProtectionStep._defeat_events`: a derrota conta (moedas e registro) mesmo
+/// quando o descarte salva o lacaio.
+fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
+    st.ctx.set("last_defeated_minion_id", Val::Entity(minion));
+    record_defeat(st, minion, killer);
+    let EntityKind::Minion { kind, .. } = st.entities[minion as usize].kind else { unreachable!() };
+    if let Some(k) = killer.and_then(|k| st.hero_of(k)) {
+        st.heroes[k as usize].gold += minion_value(kind);
+    }
+}
+
+/// `CheckMinionProtectionStep` (`steps/combat.py`): quem protege pode descartar uma carta da
+/// cor pedida para o lacaio não sair do tabuleiro. Sem totem (Tali): `sacrifice_origin_token`
+/// não existe, então a ordem dos candidatos é a da lista.
+pub fn check_minion_protection(minion: EntityId, killer: Option<EntityId>, tried: &[u16], base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+    let try_next = |id: u16| {
+        let mut tried = tried.to_vec();
+        tried.push(id);
+        StepResult::then(vec![Step::CheckMinionProtection { minion, killer, tried }.into()])
+    };
+    let protection = minion_protections(game, st, minion).find(|e| !tried.contains(&e.id)).cloned();
+    let Some(protection) = protection else {
+        minion_defeat(st, minion, killer);
+        if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
+            not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
+        }
+        return StepResult { new_steps: vec![Step::RemoveUnit { unit: minion }.into()], event: true, ..Default::default() };
+    };
+    let Some(protector) = st.hero_of(protection.source) else { return try_next(protection.id) };
+    let qualifying: Vec<CardId> = st.heroes[protector as usize]
+        .hand
+        .iter()
+        .copied()
+        .filter(|c| game.cards[*c as usize].color.is_some_and(|col| protection.allowed_discard_colors.contains(&col)))
+        .collect();
+    if qualifying.is_empty() {
+        return try_next(protection.id);
+    }
+    let Some(sel) = base.pending.take() else {
+        let mut req = Request::new(ReqKind::SelectCard, Player::Hero(protector), qualifying.iter().map(|c| Sel::Card(*c)).collect());
+        req.can_skip = true;
+        return StepResult::ask(req);
+    };
+    match sel {
+        Sel::Card(c) if qualifying.contains(&c) => {
+            minion_defeat(st, minion, killer);
+            StepResult { new_steps: vec![Step::DiscardCard { card: c, hero: protector }.into()], event: true, ..Default::default() }
+        }
+        _ => try_next(protection.id),
+    }
 }

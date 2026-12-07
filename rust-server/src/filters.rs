@@ -108,8 +108,8 @@ impl Filter {
                 Bound::Obstacle { is_obstacle: *is_obstacle, exclude }
             }
             Filter::Range { max, min, origin, origin_key, origin_hex_key, max_key, min_key, geometric } => {
-                if !*geometric && !st.active_effects.is_empty() {
-                    not_ported!("RangeFilter com topologia (efeitos ativos)");
+                if !*geometric && crate::active::topology_active(st) {
+                    not_ported!("RangeFilter com topologia");
                 }
                 let max_r = ctx_int(st, *max_key).or(*max);
                 let min_r = ctx_int(st, *min_key).or(*min).unwrap_or(i32::MIN);
@@ -213,17 +213,20 @@ impl Bound {
             }
             Bound::Immunity => {
                 let Cand::Entity(e) = c else { return false };
+                // Ficha: `is_immune_to_enemy_actions` só existe nas do Tali, que não foram portadas;
+                // e nenhuma ficha cria ATTACK_IMMUNITY.
                 if let crate::state::EntityKind::Token(_) = st.entities[e as usize].kind {
-                    if !st.active_effects.is_empty() {
-                        not_ported!("ImmunityFilter em ficha imune");
-                    }
                     return true;
                 }
                 if crate::combat::is_immune_to_actor(game, st, e, st.current_actor) {
                     return false;
                 }
-                if st.ctx.some("current_action_type") == Some(&Val::Action(crate::data::Action::Attack)) && !st.active_effects.is_empty() {
-                    not_ported!("ImmunityFilter: imunidade a ataque (ATTACK_IMMUNITY)");
+                if st.ctx.some("current_action_type") == Some(&Val::Action(crate::data::Action::Attack)) {
+                    let actor = st.current_actor;
+                    let basic = crate::combat::attack_is_basic(game, st, actor);
+                    if crate::active::is_immune_to_attack(st, e, actor, basic) {
+                        return false;
+                    }
                 }
                 true
             }
@@ -235,7 +238,10 @@ impl Bound {
                 if !safe.contains(&cz) || (*require_zone_change && cz == *zone) {
                     return false;
                 }
-                let _ = (u, from); // topologia: sem efeitos, tudo conectado
+                let _ = (u, from);
+                if crate::active::topology_active(st) {
+                    not_ported!("FastTravelDestinationFilter com topologia");
+                }
                 if rules::is_obstacle_for_actor(game, st, t, Some(*u)) {
                     return false;
                 }

@@ -137,10 +137,7 @@ pub struct CardInst {
     pub passive_uses_this_turn: u8,
 }
 
-/// Efeito ativo no tabuleiro (`ActiveEffect`). Ainda vazio: nenhum foi portado, e todo
-/// trecho que percorre a lista para com "não portado" se ela tiver algo.
-#[derive(Clone, Debug)]
-pub struct ActiveEffect;
+pub use crate::active::ActiveEffect;
 
 #[derive(Clone, Debug)]
 pub struct HeroState {
