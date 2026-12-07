@@ -172,7 +172,7 @@ pub(crate) fn move_unit(
     range: i32,
     force_straight_line: bool,
 ) -> Frame {
-    let m = crate::card_steps::MoveUnitStep { unit, unit_key, destination_key, range, force_straight_line };
+    let m = crate::card_steps::MoveUnitStep { unit, unit_key, destination_key, target_hex_arg: None, range, force_straight_line };
     crate::steps::Step::MoveUnitFull(Box::new(m)).into()
 }
 

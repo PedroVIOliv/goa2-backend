@@ -56,7 +56,7 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
     if strict {
         filters.push(Filter::AdjacentSpawnPoint { is_empty: true, must_not_have: true });
     }
-    vec![select(SelectStep::hex("target_hex", filters)), Step::PlaceUnit { unit: me, destination_key: "target_hex" }.into()]
+    vec![select(SelectStep::hex("target_hex", filters)), Step::PlaceUnit { unit: me, destination_key: "target_hex", target_hex_arg: None }.into()]
 }
 
 pub fn build_steps(id: &str, game: &Game, st: &State, hero: u8, card: CardId, stats: CardStats) -> Option<Vec<Frame>> {

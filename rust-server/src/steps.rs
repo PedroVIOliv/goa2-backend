@@ -344,7 +344,7 @@ pub enum Step {
     // steps/movement.py
     MoveUnitFull(Box<crate::card_steps::MoveUnitStep>),
     PushUnit { target_key: Key, distance_key: Option<Key>, distance: i32 },
-    PlaceUnit { unit: EntityId, destination_key: Key },
+    PlaceUnit { unit: EntityId, destination_key: Key, target_hex_arg: Option<crate::board::Hex> },
     SwapUnits { unit_a: EntityId, unit_b_key: Key },
     // steps/cards.py
     /// `DiscardCardStep` com `card_key` (e `hero_id` ou `hero_key`).
@@ -358,6 +358,9 @@ pub enum Step {
     /// `hero`: o `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
     OfferPassive { card: CardId, trigger: &'static str, is_optional: bool, hero: Option<u8> },
     MarkPassiveUsed { card: CardId },
+    // steps/combat.py
+    /// `ReturnMinionToZoneStep(processed_minion_ids=...)`: a continuação depois do primeiro.
+    ReturnMinionToZoneNext { processed: Vec<EntityId> },
 }
 
 impl Step {
@@ -429,19 +432,7 @@ impl Step {
                 StepResult::done()
             }
             Step::RespawnHero { .. } => not_ported!("RespawnHeroStep"),
-            Step::ReturnMinionToZone => {
-                let outside = (0..2).any(|t| {
-                    st.minions[t].iter().any(|m| {
-                        let crate::state::EntityKind::Minion { lane, .. } = st.entities[*m as usize].kind else { unreachable!() };
-                        let zone = st.battle_zones[lane as usize];
-                        st.pos[*m as usize].is_some_and(|p| game.board.tile(p).zone != Some(zone))
-                    })
-                });
-                if outside {
-                    not_ported!("ReturnMinionToZoneStep com lacaio fora da zona");
-                }
-                StepResult::done()
-            }
+            Step::ReturnMinionToZone => crate::combat::return_minion_to_zone(&[], base, game, st),
             Step::CheckLanePush => {
                 for lane in 0..st.battle_zones.len() {
                     if lane_push_loser(game, st, st.battle_zones[lane]).is_some() {
@@ -520,7 +511,9 @@ impl Step {
             Step::PushUnit { target_key, distance_key, distance } => {
                 crate::card_steps::push_unit(target_key, *distance_key, *distance, base.optional, game, st)
             }
-            Step::PlaceUnit { unit, destination_key } => crate::card_steps::place_unit(*unit, destination_key, base.optional, game, st),
+            Step::PlaceUnit { unit, destination_key, target_hex_arg } => {
+                crate::card_steps::place_unit(*unit, destination_key, *target_hex_arg, base.optional, game, st)
+            }
             Step::SwapUnits { unit_a, unit_b_key } => crate::card_steps::swap_units(*unit_a, unit_b_key, base.optional, st),
             Step::DiscardCardKey { card_key, hero, hero_key } => crate::card_steps::discard_card_key(card_key, *hero, *hero_key, st),
             Step::ForceDiscard { victim_key } => crate::card_steps::force_discard(victim_key, st),
@@ -540,6 +533,7 @@ impl Step {
                 }
                 StepResult::done()
             }
+            Step::ReturnMinionToZoneNext { processed } => crate::combat::return_minion_to_zone(&processed.clone(), base, game, st),
         }
     }
 }
