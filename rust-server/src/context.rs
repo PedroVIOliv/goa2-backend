@@ -332,6 +332,32 @@ keys! {
     HasAdjacentEnemy = "has_adjacent_enemy",
     AdjacentMinionCount = "adjacent_minion_count",
     HasAdjacentMinion = "has_adjacent_minion",
+    // Garrus
+    ChargeChoice = "charge_choice",
+    ChoseCharge = "chose_charge",
+    ChoseStandard = "chose_standard",
+    ChargeDiscardCount = "charge_discard_count",
+    ChargeHasDiscard = "charge_has_discard",
+    ChargeMoveDest = "charge_move_dest",
+    DashDest = "dash_dest",
+    DashPushTarget = "dash_push_target",
+    PullTarget = "pull_target",
+    PullDest = "pull_dest",
+    PushTarget = "push_target",
+    PushDest = "push_dest",
+    EnemyHeroCount = "enemy_hero_count",
+    RetrieveCard0 = "retrieve_card_0",
+    RetrieveCard1 = "retrieve_card_1",
+    PilumVictim = "pilum_victim",
+    PilumMoveDest = "pilum_move_dest",
+    AngryDiscardCount = "angry_discard_count",
+    HowlDiscardCard = "howl_discard_card",
+    // Contexto de ação (PerformPrimaryActionStep)
+    PerformingCardOwnerId = "performing_card_owner_id",
+    ReperformingCardId = "reperforming_card_id",
+    TokenTypeOverride = "token_type_override",
+    SkipMarkers = "skip_markers",
+    SubstitutionActorId = "substitution_actor_id",
     // Fichas (`steps/markers.py`)
     OverflowTokenToRemove = "overflow_token_to_remove",
     TargetId = "target_id",
@@ -433,7 +459,65 @@ impl Ctx {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// `push_action_context` (`steps/phases.py`): guarda as chaves da ação de fora (só as
+    /// presentes, como pares [chave, valor]) e põe a carta da ação aninhada no lugar.
+    pub fn push_action_context(&mut self, action: Action, card: CardId, owner: EntityId) {
+        let saved: Vec<Val> = ACTION_CONTEXT_KEYS
+            .iter()
+            .filter_map(|&k| Some(Val::List(vec![Val::Key(k), self.get(k)?.clone()])))
+            .collect();
+        match self
+            .0
+            .iter_mut()
+            .find(|(k, _)| *k == Key::ActionContextStack)
+        {
+            Some((_, Val::List(stack))) => stack.push(Val::List(saved)),
+            _ => self.set(Key::ActionContextStack, Val::List(vec![Val::List(saved)])),
+        }
+        self.set(Key::CurrentActionType, Val::Action(action));
+        self.set(Key::CurrentCardId, Val::Card(card));
+        self.set(Key::PerformingCardId, Val::Card(card));
+        self.set(Key::PerformingCardOwnerId, Val::Entity(owner));
+        self.set(Key::ReperformingCardId, Val::Card(card));
+    }
+
+    /// `restore_action_context` (`steps/phases.py`): volta as chaves da ação de fora.
+    pub fn restore_action_context(&mut self) {
+        let Some(Val::List(mut stack)) = self.remove(Key::ActionContextStack) else {
+            return;
+        };
+        let Some(Val::List(saved)) = stack.pop() else {
+            return;
+        };
+        for k in ACTION_CONTEXT_KEYS {
+            self.remove(k);
+        }
+        for pair in saved {
+            if let Val::List(mut kv) = pair
+                && let (Some(v), Some(Val::Key(k))) = (kv.pop(), kv.pop())
+            {
+                self.set(k, v);
+            }
+        }
+        if !stack.is_empty() {
+            self.set(Key::ActionContextStack, Val::List(stack));
+        }
+    }
 }
+
+/// `ACTION_CONTEXT_KEYS` (`steps/phases.py`): o que uma ação aninhada troca e devolve.
+const ACTION_CONTEXT_KEYS: [Key; 9] = [
+    Key::CurrentActionType,
+    Key::CurrentCardId,
+    Key::PerformingCardId,
+    Key::PerformingCardOwnerId,
+    Key::ReperformingCardId,
+    Key::TokenTypeOverride,
+    Key::SkipMarkers,
+    Key::SubstitutionActorId,
+    Key::RepeatedAction,
+];
 
 #[cfg(test)]
 mod tests {

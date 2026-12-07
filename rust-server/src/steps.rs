@@ -226,6 +226,8 @@ pub enum Step {
         /// `source_key`: de onde parte o empurrão (uma ficha, por exemplo); sem a chave ou sem
         /// valor nela, de quem age.
         source_key: Option<Key>,
+        /// `ignore_obstacles`: atravessa obstáculos e para na última casa livre.
+        ignore_obstacles: bool,
     },
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
@@ -267,6 +269,17 @@ pub enum Step {
         card_key: Key,
         /// `hero_key`: de quem é a carta; sem a chave, de quem age.
         hero_key: Option<Key>,
+    },
+    /// `PerformPrimaryActionStep` (`steps/cards.py`): a ação primária de outra carta, aninhada.
+    PerformPrimaryAction {
+        card_key: Key,
+        /// `hero_id`: sem ele, quem age.
+        hero: Option<u8>,
+        exclude_target_key: Option<Key>,
+    },
+    /// `RestoreActionContextStep` (`steps/phases.py`).
+    RestoreActionContext {
+        other_hero_action: bool,
     },
     // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
@@ -387,10 +400,6 @@ impl Step {
                 | Step::FinalizeHeroTurn { .. }
                 | Step::FinishedExpiringEffect
         )
-    }
-
-    pub fn is_restore_action_context(&self) -> bool {
-        false
     }
 
     pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
@@ -687,12 +696,14 @@ impl Step {
                 distance,
                 collision_key,
                 source_key,
+                ignore_obstacles,
             } => crate::steps::movement::push_unit(
                 *target_key,
                 *distance_key,
                 *distance,
                 *collision_key,
                 *source_key,
+                *ignore_obstacles,
                 base.optional,
                 game,
                 st,
@@ -731,6 +742,17 @@ impl Step {
                 tried,
             } => crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st),
             Step::RetrieveCard { card_key, hero_key } => retrieve_card(*card_key, *hero_key, st),
+            Step::PerformPrimaryAction {
+                card_key,
+                hero,
+                exclude_target_key,
+            } => {
+                cards::perform_primary_action(*card_key, *hero, *exclude_target_key, base, game, st)
+            }
+            Step::RestoreActionContext { .. } => {
+                st.ctx.restore_action_context();
+                StepResult::done()
+            }
             Step::EndPhase => crate::end_phase::end_phase(st),
             Step::MinionBattle => crate::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {

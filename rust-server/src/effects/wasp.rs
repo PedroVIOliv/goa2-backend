@@ -180,6 +180,7 @@ fn kinetic_push(distance: i32, distance_key: Option<Key>) -> Vec<Frame> {
                     distance,
                     collision_key: Some(Key::PushCollision),
                     source_key: None,
+                    ignore_obstacles: false,
                 }
                 .into(),
                 Step::CheckUnitType {

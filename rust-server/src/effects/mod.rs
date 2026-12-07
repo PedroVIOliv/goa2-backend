@@ -22,6 +22,7 @@ use std::sync::OnceLock;
 mod arien;
 mod brogan;
 mod brynn;
+mod garrus;
 mod misa;
 mod rowenna;
 mod sabina;
@@ -60,6 +61,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
+    ("garrus_effects", &garrus::Garrus, true),
     ("misa_effects", &misa::Misa, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
@@ -324,10 +326,7 @@ pub fn stat_auras(
 fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura) -> i32 {
     if aura.basic_only || aura.action_type_only.is_some() {
         // `card_for_stats`: a carta da ação em curso. Numa ação aninhada é a `performing_card`.
-        if st.ctx.some(Key::PerformingCardId).is_some() {
-            not_ported!("aura de valor com performing_card_id (ação aninhada)");
-        }
-        let Some(card) = st.heroes[hero as usize].current else {
+        let Some(card) = st.performing_card(hero) else {
             return 0;
         };
         if aura.basic_only && !crate::rules::is_basic(game, card) {

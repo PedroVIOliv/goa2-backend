@@ -87,6 +87,7 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: usize) -> Ve
                 distance: 1,
                 collision_key: None,
                 source_key: None,
+                ignore_obstacles: false,
             }),
         ),
     ]

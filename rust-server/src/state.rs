@@ -337,6 +337,14 @@ impl State {
         self.current_actor.and_then(|e| self.hero_of(e))
     }
 
+    /// `get_performing_card`: a carta da ação aninhada em curso, senão a carta do turno do herói.
+    pub fn performing_card(&self, h: u8) -> Option<CardId> {
+        match self.ctx.some(crate::context::Key::PerformingCardId) {
+            Some(&crate::context::Val::Card(c)) => Some(c),
+            _ => self.heroes[h as usize].current,
+        }
+    }
+
     pub fn team_of(&self, game: &Game, e: EntityId) -> Option<Team> {
         match self.entities[e as usize].kind {
             EntityKind::Hero(h) => Some(game.heroes[h as usize].team),
