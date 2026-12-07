@@ -1,0 +1,476 @@
+//! Os passos. Cada variante de `Step` é uma classe `*Step` do Python, com o mesmo nome e os
+//! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
+
+use crate::data::{Action, CardState, Color, Stat};
+use crate::effects;
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::not_ported;
+use crate::rules;
+use crate::state::{CardId, Game, State};
+
+#[derive(Clone, Debug)]
+pub enum Step {
+    // steps/selection.py
+    ResolveTieBreaker { tied: Vec<u8> },
+    // steps/cards.py
+    ResolveCard { hero: u8 },
+    ResolveCardText { card: CardId, hero: u8 },
+    ResolvePreActionDiscard { hero: u8 },
+    // steps/reactions.py
+    ConfirmResolution { hero: u8 },
+    // steps/phases.py
+    FinalizeHeroTurn { hero: u8 },
+    FindNextActor,
+    // steps/combat.py
+    RespawnHero { hero: u8 },
+    ReturnMinionToZone,
+    CheckLanePush,
+    // steps/utility.py
+    FlipTieBreakerCoin,
+    LogMessage,
+    SetContextFlag { key: &'static str, value: Val },
+    // steps/effects.py
+    CheckPassiveAbilities { trigger: &'static str, hero: Option<u8> },
+    // steps/pieces.py
+    ChooseActingPiece { hero: u8 },
+    // steps/movement.py
+    ResolvePreActionMovement { hero: u8 },
+    MoveSequence { unit: u8, range: i32 },
+    FastTravelSequence { unit: u8, card: CardId },
+    // steps/combat.py
+    AttackSequence { damage: i32, range: i32 },
+    /// As ações de limpar (`_clear_steps`).
+    Clear { hero: u8 },
+}
+
+impl Step {
+    /// Fronteira onde o aborto de uma ação para (`_clear_to_finalize`).
+    pub fn is_abort_boundary(&self) -> bool {
+        matches!(self, Step::ConfirmResolution { .. } | Step::FinalizeHeroTurn { .. })
+    }
+
+    pub fn is_restore_action_context(&self) -> bool {
+        false
+    }
+
+    pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        match self {
+            Step::ResolveTieBreaker { tied } => resolve_tie_breaker(tied, base, game, st),
+            Step::ResolveCard { hero } => resolve_card(*hero, base, game, st),
+            Step::ResolveCardText { card, hero } => resolve_card_text(*card, *hero, game, st),
+            Step::ResolvePreActionDiscard { hero } => {
+                if !st.has_board_presence(*hero) {
+                    return StepResult::abort();
+                }
+                if !st.active_effects.is_empty() {
+                    not_ported!("ResolvePreActionDiscardStep com efeitos ativos");
+                }
+                StepResult::done()
+            }
+            Step::ConfirmResolution { hero } => {
+                if st.ctx.get("rollback_frozen").is_some_and(Val::truthy)
+                    || st.ctx.get("rollback_reanchor_pending").is_some_and(Val::truthy)
+                {
+                    return StepResult::done();
+                }
+                if base.pending.take() == Some(Sel::Tag("CONFIRM")) {
+                    return StepResult::done();
+                }
+                StepResult::ask(Request::new(ReqKind::ChooseAction, Player::Hero(*hero), vec![Sel::Tag("CONFIRM")]))
+            }
+            Step::FinalizeHeroTurn { hero } => finalize_hero_turn(*hero, game, st),
+            Step::FindNextActor => {
+                crate::phases::resolve_next_action(game, st);
+                StepResult::done()
+            }
+            Step::RespawnHero { .. } => not_ported!("RespawnHeroStep"),
+            Step::ReturnMinionToZone => {
+                let outside = (0..2).any(|t| {
+                    st.minions[t].iter().any(|m| {
+                        let crate::state::EntityKind::Minion { lane, .. } = st.entities[*m as usize].kind else { unreachable!() };
+                        let zone = st.battle_zones[lane as usize];
+                        st.pos[*m as usize].is_some_and(|p| game.board.tile(p).zone != Some(zone))
+                    })
+                });
+                if outside {
+                    not_ported!("ReturnMinionToZoneStep com lacaio fora da zona");
+                }
+                StepResult::done()
+            }
+            Step::CheckLanePush => {
+                for lane in 0..st.battle_zones.len() {
+                    if lane_push_loser(game, st, st.battle_zones[lane]).is_some() {
+                        not_ported!("LanePushStep");
+                    }
+                }
+                StepResult::done()
+            }
+            Step::FlipTieBreakerCoin => {
+                st.tie_breaker = match st.tie_breaker {
+                    crate::board::Team::Red => crate::board::Team::Blue,
+                    crate::board::Team::Blue => crate::board::Team::Red,
+                };
+                StepResult { event: true, ..Default::default() }
+            }
+            Step::LogMessage => StepResult::done(),
+            Step::SetContextFlag { key, value } => {
+                st.ctx.set(key, value.clone());
+                StepResult::done()
+            }
+            Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(trigger, *hero, game, st),
+            Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
+            Step::ResolvePreActionMovement { .. } => {
+                if !st.active_effects.is_empty() {
+                    not_ported!("ResolvePreActionMovementStep com efeitos ativos");
+                }
+                StepResult::done()
+            }
+            Step::MoveSequence { .. } => not_ported!("MoveSequenceStep"),
+            Step::FastTravelSequence { .. } => not_ported!("FastTravelSequenceStep"),
+            Step::AttackSequence { .. } => not_ported!("AttackSequenceStep"),
+            Step::Clear { .. } => not_ported!("_clear_steps"),
+        }
+    }
+}
+
+/// `check_lane_push_trigger`: o time sem lacaios na zona de batalha (com o outro tendo) perde.
+pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::board::Team> {
+    let count = |t: usize| {
+        st.minions[t].iter().filter(|m| st.pos[**m as usize].is_some_and(|p| game.board.tile(p).zone == Some(zone))).count()
+    };
+    let (red, blue) = (count(0), count(1));
+    if red == 0 && blue > 0 {
+        Some(crate::board::Team::Red)
+    } else if blue == 0 && red > 0 {
+        Some(crate::board::Team::Blue)
+    } else {
+        None
+    }
+}
+
+fn turn_steps(st: &State, hero: u8, flip_after: bool) -> Vec<Frame> {
+    let mut steps: Vec<Frame> = Vec::new();
+    if !st.has_board_presence(hero) {
+        steps.push(Step::RespawnHero { hero }.into());
+    }
+    steps.push(Step::ResolveCard { hero }.into());
+    steps.push(Step::ConfirmResolution { hero }.into());
+    if flip_after {
+        steps.push(Step::FlipTieBreakerCoin.into());
+    }
+    steps.push(Step::FinalizeHeroTurn { hero }.into());
+    steps
+}
+
+/// `ResolveTieBreakerStep` (`steps/selection.py`).
+fn resolve_tie_breaker(tied: &[u8], base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+    if tied.is_empty() {
+        return StepResult::done();
+    }
+    // Times na ordem em que aparecem entre os empatados.
+    let mut teams: Vec<(crate::board::Team, Vec<u8>)> = Vec::new();
+    for &h in tied {
+        let t = game.heroes[h as usize].team;
+        match teams.iter_mut().find(|(tt, _)| *tt == t) {
+            Some((_, v)) => v.push(h),
+            None => teams.push((t, vec![h])),
+        }
+    }
+    let multiple = teams.len() > 1;
+    let (target, candidates) = if multiple {
+        teams.iter().find(|(t, _)| *t == st.tie_breaker).cloned().unwrap_or_else(|| teams[0].clone())
+    } else {
+        teams[0].clone()
+    };
+    let mut winner = None;
+    let mut flip_after = false;
+    if candidates.len() > 1 {
+        if let Some(sel) = base.pending.take() {
+            if let Sel::Entity(e) = sel {
+                if let Some(&h) = candidates.iter().find(|h| st.hero_entity(**h) == e) {
+                    winner = Some(h);
+                    flip_after = multiple;
+                }
+            }
+        }
+        if winner.is_none() {
+            let options = candidates.iter().map(|h| Sel::Entity(st.hero_entity(*h))).collect();
+            return StepResult::ask(Request::new(ReqKind::ChooseActor, Player::Team(target), options));
+        }
+    } else {
+        winner = Some(candidates[0]);
+        flip_after = multiple;
+    }
+    let w = winner.unwrap();
+    st.unresolved.retain(|h| *h != w);
+    st.current_actor = Some(w);
+    st.resolution_owner = Some(w);
+    StepResult::then(turn_steps(st, w, flip_after))
+}
+
+/// `resolve_next_action` empilha isto para um vencedor único.
+pub fn hero_turn_steps(st: &State, hero: u8) -> Vec<Frame> {
+    turn_steps(st, hero, false)
+}
+
+/// Opção do menu de ação: (ação, valor).
+fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<(Action, i32)> {
+    let unit = st.hero_entity(hero);
+    let available = |a: Action| -> bool {
+        if !rules::can_perform_action(game, st, unit, a) {
+            return false;
+        }
+        a != Action::FastTravel || rules::fast_travel_has_safe_zone(game, st, hero)
+    };
+    let value = |a: Action, base: Option<i8>| -> i32 {
+        let stat = match a {
+            Action::Movement => Some(Stat::Movement),
+            Action::Attack => Some(Stat::Attack),
+            Action::Defense | Action::DefenseSkill => Some(Stat::Defense),
+            _ => None,
+        };
+        let b = base.unwrap_or(0) as i32;
+        match stat {
+            Some(s) => rules::computed_stat(game, st, unit, s, b),
+            None => b,
+        }
+    };
+    let mut options = Vec::new();
+    let primary = rules::current_primary(game, st, card);
+    match primary {
+        Some(a) if a != Action::Defense && a != Action::DefenseSkill => {
+            if available(a) {
+                options.push((a, value(a, rules::current_primary_value(game, st, card))));
+            }
+        }
+        Some(Action::DefenseSkill) if available(Action::Skill) => {
+            options.push((Action::Skill, value(Action::Skill, rules::current_primary_value(game, st, card))));
+        }
+        _ => {}
+    }
+    for (a, v) in rules::current_secondary(game, st, card) {
+        if a != Action::Defense && available(a) {
+            options.push((a, value(a, Some(v))));
+        }
+    }
+    options
+}
+
+/// `ResolveCardStep` (`steps/cards.py`): o menu de ação do turno.
+fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+    let Some(card) = st.heroes[hero as usize].current else { return StepResult::done() };
+    if !st.has_board_presence(hero) {
+        return StepResult::done();
+    }
+    st.ctx.set("current_card_id", Val::Card(card));
+    let mut options = action_options(hero, game, st, card);
+    if base.pending.is_none() && st.probe_depth == 0 {
+        // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
+        // escolher (`goa2.engine.probe`).
+        let frame = Frame { base: base.clone(), step: Step::ResolveCard { hero } };
+        options.retain(|(a, _)| {
+            !matches!(a, Action::Attack | Action::Skill) || crate::probe::choice_does_something(game, st, &frame, Sel::Action(*a))
+        });
+    }
+    if let Some(Sel::Action(choice)) = base.pending.clone() {
+        if let Some(&(act, val)) = options.iter().find(|(a, _)| *a == choice) {
+            let primary = rules::current_primary(game, st, card);
+            let is_primary = Some(act) == primary || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
+            st.ctx.set("current_action_type", Val::Action(act));
+            let secondary = |a: Action| rules::current_secondary(game, st, card).iter().find(|(x, _)| *x == a).map(|(_, v)| *v as i32);
+            let action_steps: Vec<Frame> = if is_primary {
+                vec![Step::ResolveCardText { card, hero }.into()]
+            } else {
+                match act {
+                    Action::Movement => vec![Step::MoveSequence { unit: hero, range: secondary(act).unwrap_or(val) }.into()],
+                    Action::FastTravel => vec![Step::FastTravelSequence { unit: hero, card }.into()],
+                    Action::Attack => {
+                        let mut range = rules::base_stat(game, st, card, Stat::Range);
+                        if range == 0 {
+                            range = 1;
+                        }
+                        vec![Step::AttackSequence { damage: secondary(act).unwrap_or(val), range }.into()]
+                    }
+                    Action::Clear => vec![Step::Clear { hero }.into()],
+                    _ => vec![Step::LogMessage.into()],
+                }
+            };
+            return StepResult::then(card_action_lifecycle(game, st, hero, card, act, val, is_primary, action_steps));
+        }
+    }
+    StepResult::ask(Request::new(
+        ReqKind::ChooseAction,
+        Player::Hero(hero),
+        options.iter().map(|(a, _)| Sel::Action(*a)).collect(),
+    ))
+}
+
+/// `build_card_action_lifecycle` (`steps/cards.py`).
+#[allow(clippy::too_many_arguments)]
+pub fn card_action_lifecycle(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    act: Action,
+    val: i32,
+    is_primary: bool,
+    action_steps: Vec<Frame>,
+) -> Vec<Frame> {
+    let mut steps: Vec<Frame> = vec![Step::ChooseActingPiece { hero }.into()];
+    steps.extend(action_checks_before(Some(act)));
+    if is_primary {
+        steps.push(Step::ResolvePreActionMovement { hero }.into());
+        steps.push(Step::ResolvePreActionDiscard { hero }.into());
+    }
+    let restrictions = action_steps.iter().any(|f| matches!(f.step, Step::MoveSequence { .. }));
+    steps.extend(action_steps);
+    steps.extend(action_checks_after(game, st, hero, card, act, val, is_primary, restrictions));
+    steps.push(passive("after_resolve_card"));
+    steps
+}
+
+fn passive(trigger: &'static str) -> Frame {
+    Step::CheckPassiveAbilities { trigger, hero: None }.into()
+}
+
+fn flag(key: &'static str, value: Val) -> Frame {
+    Step::SetContextFlag { key, value }.into()
+}
+
+/// `action_checks_before`.
+pub fn action_checks_before(act: Option<Action>) -> Vec<Frame> {
+    let mut steps = vec![passive("before_action")];
+    match act {
+        Some(Action::Attack) => steps.push(passive("before_attack")),
+        Some(Action::Movement) => steps.push(passive("before_movement")),
+        Some(Action::Skill) => steps.push(passive("before_skill")),
+        _ => {}
+    }
+    steps
+}
+
+/// `action_checks_after`.
+#[allow(clippy::too_many_arguments)]
+pub fn action_checks_after(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    act: Action,
+    val: i32,
+    is_primary: bool,
+    has_move_sequence: bool,
+) -> Vec<Frame> {
+    let faceup = !st.cards[card as usize].facedown;
+    let mut steps = Vec::new();
+    if act == Action::Attack && is_primary && faceup {
+        steps.push(flag("attack_effect_id", Val::Card(card)));
+        steps.push(flag("attack_card_id", Val::Card(card)));
+    }
+    match act {
+        Action::Attack => steps.push(passive("after_attack")),
+        Action::Movement => steps.push(passive("after_movement")),
+        _ => {}
+    }
+    let color = if faceup { game.cards[card as usize].color } else { None };
+    if act == Action::Skill && matches!(color, Some(Color::Gold | Color::Silver)) {
+        steps.push(passive("after_basic_skill"));
+    }
+    if rules::is_basic(game, card) && matches!(act, Action::Attack | Action::Movement | Action::Skill) {
+        steps.push(flag("basic_action_type", Val::Action(act)));
+        steps.push(flag("basic_action_value", Val::Int(val as i64)));
+        if act == Action::Attack {
+            let mut r = rules::base_stat(game, st, card, Stat::Range);
+            if r == 0 {
+                r = 1;
+            }
+            let computed = rules::computed_stat(game, st, st.hero_entity(hero), Stat::Range, r);
+            steps.push(flag("basic_action_range", Val::Int(computed as i64)));
+        }
+        if is_primary && faceup {
+            steps.push(flag("basic_action_effect_id", Val::Card(card)));
+        }
+        steps.push(flag("basic_action_card_id", Val::Card(card)));
+        if has_move_sequence {
+            not_ported!("basic_action_move_restrictions com MoveSequenceStep forçado");
+        }
+        steps.push(flag("basic_action_move_restrictions", Val::List(Vec::new())));
+        steps.push(passive("after_basic_action"));
+    }
+    if is_primary {
+        steps.push(passive("after_primary_action"));
+    }
+    steps
+}
+
+/// `ResolveCardTextStep` (`steps/cards.py`): a ação primária roda o efeito da carta.
+fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> StepResult {
+    let Some(card) = st.heroes[hero as usize].current else { return StepResult::done() };
+    st.ctx.set("current_card_id", Val::Card(card));
+    if st.cards[card as usize].facedown {
+        return StepResult::done();
+    }
+    let effect_id = &game.cards[card as usize].effect_id;
+    if effects::info(effect_id).is_some() {
+        return StepResult::then(effects::get_steps(game, st, hero, card));
+    }
+    not_ported!("ResolveCardTextStep sem efeito registrado ({effect_id})")
+}
+
+/// `FinalizeHeroTurnStep` (`steps/phases.py`).
+fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
+    let _ = game;
+    crate::phases::resolve_current_card(st, hero);
+    if !st.active_effects.is_empty() {
+        not_ported!("FinalizeHeroTurnStep com efeitos ativos (ativar efeitos da carta, zerar usos)");
+    }
+    let h = &st.heroes[hero as usize];
+    let mut reset: Vec<CardId> = h.played.iter().flatten().copied().collect();
+    reset.extend(game.heroes[hero as usize].ultimate);
+    for c in reset {
+        st.cards[c as usize].passive_uses_this_turn = 0;
+    }
+    st.ctx.clear();
+    st.current_actor = None;
+    st.resolution_owner = None;
+    StepResult {
+        new_steps: vec![Step::ReturnMinionToZone.into(), Step::CheckLanePush.into(), Step::FindNextActor.into()],
+        event: true,
+        ..Default::default()
+    }
+}
+
+/// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
+fn check_passive_abilities(trigger: &str, hero: Option<u8>, game: &Game, st: &mut State) -> StepResult {
+    let Some(h) = hero.or(st.current_actor) else { return StepResult::done() };
+    let mut cards: Vec<CardId> = st.heroes[h as usize]
+        .played
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|c| st.cards[*c as usize].state == CardState::Resolved && !st.cards[*c as usize].facedown)
+        .collect();
+    if st.heroes[h as usize].level >= 8 {
+        cards.extend(game.heroes[h as usize].ultimate);
+    }
+    if !st.active_effects.is_empty() {
+        not_ported!("CheckPassiveAbilitiesStep: passivas concedidas por efeito ativo");
+    }
+    for c in cards {
+        if st.cards[c as usize].facedown {
+            continue;
+        }
+        let Some(info) = effects::info(&game.cards[c as usize].effect_id) else { continue };
+        for config in &info.passive_configs {
+            if config.trigger != trigger {
+                continue;
+            }
+            if config.uses_per_turn > 0 && st.cards[c as usize].passive_uses_this_turn as i8 >= config.uses_per_turn {
+                continue;
+            }
+            not_ported!("OfferPassiveStep ({}, gatilho {trigger})", game.cards[c as usize].effect_id);
+        }
+    }
+    StepResult::done()
+}

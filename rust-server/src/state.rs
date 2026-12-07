@@ -133,7 +133,14 @@ pub struct Game {
 pub struct CardInst {
     pub state: CardState,
     pub facedown: bool,
+    pub played_this_round: bool,
+    pub passive_uses_this_turn: u8,
 }
+
+/// Efeito ativo no tabuleiro (`ActiveEffect`). Ainda vazio: nenhum foi portado, e todo
+/// trecho que percorre a lista para com "não portado" se ela tiver algo.
+#[derive(Clone, Debug)]
+pub struct ActiveEffect;
 
 #[derive(Clone, Debug)]
 pub struct HeroState {
@@ -145,6 +152,7 @@ pub struct HeroState {
     pub gold: u8,
     pub level: u8,
     pub items: Vec<(Stat, i8)>,
+    pub resolved_turn_count: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +181,20 @@ pub struct State {
     pub token_pool: Vec<Vec<EntityId>>,
     /// Onde cada entidade estava na virada do turno.
     pub last_turn_positions: Vec<Option<TileId>>,
+    pub stack: Vec<crate::engine::Frame>,
+    pub ctx: crate::engine::Ctx,
+    /// O pedido de decisão em aberto (o passo do topo espera a resposta).
+    pub request: Option<crate::engine::Request>,
+    /// Planejamento, na ordem dos compromissos: (herói, carta ou passe).
+    pub pending_inputs: Vec<(u8, Option<CardId>)>,
+    /// Heróis que ainda não agiram no turno, na ordem da revelação.
+    pub unresolved: Vec<u8>,
+    pub current_actor: Option<u8>,
+    pub resolution_owner: Option<u8>,
+    pub active_effects: Vec<ActiveEffect>,
+    /// Quantos ensaios envolvem o código agora (0 no jogo de verdade). No Python fica fora
+    /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
+    pub probe_depth: u8,
 }
 
 impl Game {
@@ -211,6 +233,19 @@ impl State {
         self.pos.push(None);
         self.last_turn_positions.push(None);
         (self.entities.len() - 1) as EntityId
+    }
+
+    pub fn hero_entity(&self, h: u8) -> EntityId {
+        self.heroes[h as usize].entity
+    }
+
+    /// `has_board_presence`: o herói (ou uma peça dele) está no tabuleiro.
+    pub fn has_board_presence(&self, h: u8) -> bool {
+        self.pos[self.hero_entity(h) as usize].is_some()
+    }
+
+    pub fn hero_pos(&self, h: u8) -> Option<TileId> {
+        self.pos[self.hero_entity(h) as usize]
     }
 
     pub fn place(&mut self, e: EntityId, t: TileId) {
@@ -264,6 +299,15 @@ pub fn create_game(
         minions: [Vec::new(), Vec::new()],
         token_pool: vec![Vec::new(); TOKEN_SUPPLY.len()],
         last_turn_positions: Vec::new(),
+        stack: Vec::new(),
+        ctx: Default::default(),
+        request: None,
+        pending_inputs: Vec::new(),
+        unresolved: Vec::new(),
+        current_actor: None,
+        resolution_owner: None,
+        active_effects: Vec::new(),
+        probe_depth: 0,
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
@@ -283,7 +327,7 @@ pub fn create_game(
             let hi = game.heroes.len();
             let add = |c: &CardDef, game: &mut Game, st: &mut State| -> CardId {
                 game.cards.push(c.clone());
-                st.cards.push(CardInst { state: c.state, facedown: c.is_facedown });
+                st.cards.push(CardInst { state: c.state, facedown: c.is_facedown, played_this_round: false, passive_uses_this_turn: 0 });
                 (game.cards.len() - 1) as CardId
             };
             let start = game.cards.len() as CardId;
@@ -291,7 +335,8 @@ pub fn create_game(
             for c in &def.deck {
                 let id = add(c, &mut game, &mut st);
                 if matches!(c.tier, Tier::I | Tier::Untiered) && !c.starts_in_deck {
-                    st.cards[id as usize] = CardInst { state: CardState::Hand, facedown: false };
+                    st.cards[id as usize].state = CardState::Hand;
+                    st.cards[id as usize].facedown = false;
                     hand.push(id);
                 } else {
                     st.cards[id as usize].state = CardState::Deck;
@@ -315,6 +360,7 @@ pub fn create_game(
                 gold: 0,
                 level: 1,
                 items: Vec::new(),
+                resolved_turn_count: 0,
             });
             let spot = spawns.iter().copied().find(|t| st.occupant[*t as usize].is_none()).or_else(|| {
                 // 8 a 10 jogadores: casa livre vizinha de um nascimento ocupado, na ordem fixa.
