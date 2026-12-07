@@ -72,11 +72,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     // Entidades como em `create_game`: os heróis na ordem do jogo, depois fichas e lacaios
     // na ordem dos números (a ordem em que o Python os criou).
     let mut entities: Vec<Entity> = (0..game.heroes.len())
-        .map(|h| Entity {
-            kind: EntityKind::Hero(h as u8),
-            num: 0,
-            rank: 0,
-        })
+        .map(|h| Entity::new(EntityKind::Hero(h as u8), 0))
         .collect();
     let mut others: Vec<(u16, EntityKind)> = Vec::new();
     for (ti, (_, _, name)) in TOKEN_SUPPLY.iter().enumerate() {
@@ -104,11 +100,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         }
     }
     others.sort_by_key(|o| o.0);
-    entities.extend(
-        others
-            .iter()
-            .map(|&(num, kind)| Entity { kind, num, rank: 0 }),
-    );
+    entities.extend(others.iter().map(|&(num, kind)| Entity::new(kind, num)));
     let ids: HashMap<String, EntityId> = entities
         .iter()
         .enumerate()
@@ -380,8 +372,10 @@ fn active_effect(
             .iter()
             .map(minion_type)
             .collect(),
-        // `EFFECT_UNMODELED`: a foto com barreira ativa é pulada, então aqui é sempre o padrão.
+        // `EFFECT_UNMODELED`: a foto com barreira ativa ou passos de encerramento é pulada,
+        // então aqui é sempre o padrão.
         barrier_radius: 0,
         barrier_origin: None,
+        finishing_steps: Vec::new(),
     }
 }

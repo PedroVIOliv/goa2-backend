@@ -330,6 +330,24 @@ pub fn can_be_displaced(
     })
 }
 
+/// `is_terrain_hex`: terreno do tabuleiro, ou a casa de uma unidade petrificada (PETRIFY). No
+/// Python só `TerrainFilter`, `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` e a casa de
+/// pouso do movimento em grupo leem assim; quem portar um deles lê o terreno por aqui.
+pub fn is_terrain_hex(game: &Game, st: &State, t: crate::board::TileId) -> bool {
+    if game.board.tile(t).terrain {
+        return true;
+    }
+    let Some(occupant) = st.occupant[t as usize] else {
+        return false;
+    };
+    st.active_effects.iter().any(|e| {
+        e.effect_type == EffectType::Petrify
+            && active::is_effect_active(e, st)
+            && !active::unit_ignores_effect_due_to_immunity(game, st, e, occupant)
+            && active::is_in_scope(game, st, e, occupant, t)
+    })
+}
+
 /// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
 /// STATIC_BARRIER (Wasp) ou EMPTY_HEX_OBSTACLE (Takahide, ainda não portado). Sem `actor`, vale
 /// quem age.

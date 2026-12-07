@@ -12,10 +12,11 @@ use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityId, Game, State};
-use crate::steps::movement::MoveUnit;
+use crate::steps::movement::{MoveSequence, MoveUnit};
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
 pub mod cards;
+pub mod markers;
 pub mod movement;
 pub mod passives;
 pub mod selection;
@@ -55,6 +56,10 @@ pub enum Step {
         hero: u8,
     },
     FindNextActor,
+    /// `AdvanceTurnStep`: o fim do turno adiado pelos passos de encerramento.
+    AdvanceTurn {
+        expire: Vec<u16>,
+    },
     // steps/combat.py
     RespawnHero {
         hero: u8,
@@ -96,7 +101,15 @@ pub enum Step {
     ResolveOnBlockEffect,
     // steps/phases.py (2)
     RestoreActionType,
+    // steps/effects.py
+    /// `FinishedExpiringEffectStep`: marca o fim dos passos de encerramento de um efeito.
+    FinishedExpiringEffect,
     // steps/utility.py
+    CountAdjacentEnemies {
+        output_key: Key,
+        multiplier: i32,
+        subtract: i32,
+    },
     FlipTieBreakerCoin,
     LogMessage,
     SetContextFlag {
@@ -122,13 +135,7 @@ pub enum Step {
     ResolvePreActionMovement {
         hero: HeroRef,
     },
-    /// `range_stat`: soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
-    MoveSequence {
-        unit: u8,
-        range: i32,
-        range_stat: bool,
-        destination_key: Key,
-    },
+    MoveSequence(MoveSequence),
     MoveUnit(MoveUnit),
     FastTravelSequence {
         unit: u8,
@@ -216,6 +223,9 @@ pub enum Step {
         distance: i32,
         /// `collision_output_key`: grava aqui se o empurrão parou num obstáculo ou na borda.
         collision_key: Option<Key>,
+        /// `source_key`: de onde parte o empurrão (uma ficha, por exemplo); sem a chave ou sem
+        /// valor nela, de quem age.
+        source_key: Option<Key>,
     },
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
@@ -284,6 +294,25 @@ pub enum Step {
         destination_key: Key,
         target_hex: Option<crate::board::Hex>,
     },
+    // steps/markers.py
+    PlaceToken(markers::PlaceToken),
+    RemoveToken {
+        /// `token_id`/`token_key`: sem ficha na chave, nada acontece.
+        token: UnitRef,
+    },
+    MoveToken(markers::MoveToken),
+}
+
+impl From<markers::PlaceToken> for Step {
+    fn from(p: markers::PlaceToken) -> Step {
+        Step::PlaceToken(p)
+    }
+}
+
+impl From<markers::MoveToken> for Step {
+    fn from(m: markers::MoveToken) -> Step {
+        Step::MoveToken(m)
+    }
 }
 
 impl From<SelectStep> for Step {
@@ -295,6 +324,12 @@ impl From<SelectStep> for Step {
 impl From<crate::combat::AttackSequence> for Step {
     fn from(a: crate::combat::AttackSequence) -> Step {
         Step::AttackSequence(Box::new(a))
+    }
+}
+
+impl From<MoveSequence> for Step {
+    fn from(m: MoveSequence) -> Step {
+        Step::MoveSequence(m)
     }
 }
 
@@ -348,7 +383,9 @@ impl Step {
     pub fn is_abort_boundary(&self) -> bool {
         matches!(
             self,
-            Step::ConfirmResolution { .. } | Step::FinalizeHeroTurn { .. }
+            Step::ConfirmResolution { .. }
+                | Step::FinalizeHeroTurn { .. }
+                | Step::FinishedExpiringEffect
         )
     }
 
@@ -451,6 +488,11 @@ impl Step {
                 ))
             }
             Step::FinalizeHeroTurn { hero } => finalize_hero_turn(*hero, game, st),
+            Step::AdvanceTurn { expire } => {
+                crate::phases::advance_turn(game, st, expire);
+                StepResult::done()
+            }
+            Step::FinishedExpiringEffect => StepResult::done(),
             Step::FindNextActor => {
                 crate::phases::resolve_next_action(game, st);
                 StepResult::done()
@@ -488,20 +530,7 @@ impl Step {
                 movement::resolve_pre_action_movement(*hero, st)
             }
             Step::Select(s) => s.resolve(base, game, st),
-            Step::MoveSequence {
-                unit,
-                range,
-                range_stat,
-                destination_key,
-            } => movement::move_sequence(
-                *unit,
-                *range,
-                *range_stat,
-                *destination_key,
-                base.optional,
-                game,
-                st,
-            ),
+            Step::MoveSequence(m) => m.resolve(base.optional, game, st),
             Step::MoveUnit(m) => m.resolve(base, game, st),
             Step::FastTravelSequence { unit, .. } => {
                 let actor = st.hero_entity(*unit);
@@ -603,6 +632,11 @@ impl Step {
             }
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
             Step::Count(c) => c.count(game, st),
+            Step::CountAdjacentEnemies {
+                output_key,
+                multiplier,
+                subtract,
+            } => utility::count_adjacent_enemies(*output_key, *multiplier, *subtract, game, st),
             Step::CollectUnits(c) => c.collect_units(game, st),
             Step::ForEach(f) => f.resolve(st),
             Step::CheckUnitType {
@@ -652,11 +686,13 @@ impl Step {
                 distance_key,
                 distance,
                 collision_key,
+                source_key,
             } => crate::steps::movement::push_unit(
                 *target_key,
                 *distance_key,
                 *distance,
                 *collision_key,
+                *source_key,
                 base.optional,
                 game,
                 st,
@@ -733,6 +769,9 @@ impl Step {
                 destination_key,
                 target_hex,
             } => crate::end_phase::place_unit(*unit, *destination_key, *target_hex, base, game, st),
+            Step::PlaceToken(p) => p.resolve(game, st),
+            Step::RemoveToken { token } => markers::remove_token(*token, game, st),
+            Step::MoveToken(m) => m.resolve(game, st),
         }
     }
 }
@@ -963,11 +1002,9 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
         } else {
             match act {
                 Action::Movement => vec![
-                    Step::MoveSequence {
-                        unit: hero,
-                        range: secondary(act).unwrap_or(val),
+                    MoveSequence {
                         range_stat: true,
-                        destination_key: Key::TargetHex,
+                        ..MoveSequence::new(hero, secondary(act).unwrap_or(val), Key::TargetHex)
                     }
                     .into(),
                 ],

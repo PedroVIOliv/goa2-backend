@@ -5,16 +5,17 @@
 use goa2::active::{
     ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
 };
-use goa2::board::Board;
+use goa2::board::{Board, MinionType, SpawnKind};
 use goa2::combat::is_immune_to_actor;
 use goa2::context::{Key, Val};
-use goa2::data::Stat;
+use goa2::data::{Action, Stat};
 use goa2::engine::{Choice, ReqKind, Sel, UnitRef, process_stack, submit_input};
 use goa2::filters::{Cand, Filter};
-use goa2::state::{EntityId, Game, GameType, State, create_game};
-use goa2::steps::Step;
+use goa2::rules::{can_perform_action, is_terrain_hex};
+use goa2::state::{EntityId, EntityKind, Game, GameType, State, create_game};
 use goa2::steps::selection::MultiSelect;
 use goa2::steps::utility::{Comparison, CountStep, ForEach};
+use goa2::steps::{SelectStep, Step};
 
 /// Uma partida nova com o primeiro herói do vermelho agindo.
 fn game(red: &[&str], blue: &[&str]) -> (Game, State) {
@@ -300,6 +301,7 @@ fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
                 distance_key: None,
                 distance: 1,
                 collision_key: None,
+                source_key: None,
             }],
         );
         st.request.map(|r| (r.kind, r.player))
@@ -554,10 +556,438 @@ fn push_reports_whether_it_collided() {
                 distance_key: None,
                 distance,
                 collision_key: Some(Key::PushCollision),
+                source_key: None,
             }],
         );
         st.ctx.get(Key::PushCollision).cloned()
     };
     assert_eq!(push(0), Some(Val::Bool(false)), "sem andar, sem colisão");
     assert_eq!(push(60), Some(Val::Bool(true)), "o mapa acaba antes");
+}
+
+/// `n` casas vazias perto da unidade, na ordem do tabuleiro.
+fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::board::Hex> {
+    let origin = g.board.tile(st.pos[near as usize].unwrap()).hex;
+    let free: Vec<_> = (g.board.py_order.iter().copied())
+        .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .map(|t| g.board.tile(t).hex)
+        .filter(|h| origin.distance(*h) <= 3)
+        .take(n)
+        .collect();
+    assert_eq!(free.len(), n);
+    free
+}
+
+/// F3, fichas: colocar (dono, saída, estoque esgotado), o filtro por tipo, mover, tirar e a
+/// limpeza do fim da rodada.
+#[test]
+fn tokens_place_overflow_move_remove_and_clear() {
+    use goa2::state::TokenType;
+    use goa2::steps::markers::{MoveToken, PlaceToken};
+    let (g, mut st) = game(&["Wuk"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let hexes = empty_hexes(&g, &st, me, 6);
+    let tile = |h| g.board.tile_at(h).unwrap();
+    let place = |st: &mut State, token_type, h| {
+        st.ctx.set(Key::TargetHex, Val::Hex(h));
+        let step = PlaceToken {
+            output_key: Some(Key::TargetId),
+            ..PlaceToken::new(token_type, Key::TargetHex)
+        };
+        run(&g, st, vec![step.into()]);
+    };
+    let trees = st.token_pool[TokenType::Tree as usize].clone();
+    assert_eq!(trees.len(), 3);
+    for (i, h) in hexes[..3].iter().enumerate() {
+        place(&mut st, TokenType::Tree, *h);
+        // As fichas saem do estoque na ordem de criação.
+        assert_eq!(st.pos[trees[i] as usize], Some(tile(*h)));
+        assert_eq!(st.entities[trees[i] as usize].owner, Some(0));
+        assert_eq!(st.ctx.get(Key::TargetId), Some(&Val::Entity(trees[i])));
+    }
+    // Casa ocupada: nada acontece.
+    place(&mut st, TokenType::Tree, hexes[0]);
+    assert!(st.request.is_none());
+
+    // Estoque esgotado: o dono escolhe qual sai, e é ela que vai para a casa nova.
+    place(&mut st, TokenType::Tree, hexes[3]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.kind, ReqKind::SelectUnitOrToken);
+    assert!(!request.can_skip);
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        "Select a tree token to remove from the board."
+    );
+    assert_eq!(request.options.len(), 3);
+    submit_input(&mut st, Sel::Entity(trees[1])).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none());
+    assert_eq!(st.pos[trees[1] as usize], Some(tile(hexes[3])));
+    assert_eq!(st.occupant[tile(hexes[1]) as usize], None);
+
+    // O filtro por tipo.
+    let passes = |f: Filter, e: EntityId| f.bind(&g, &st).check(&g, &st, Cand::Entity(e));
+    assert!(passes(Filter::TokenType(Some(TokenType::Tree)), trees[0]));
+    assert!(passes(Filter::TokenType(None), trees[0]));
+    assert!(!passes(
+        Filter::TokenType(Some(TokenType::Zombie)),
+        trees[0]
+    ));
+    assert!(!passes(Filter::TokenType(None), me));
+
+    // Mover: até 1 casa, para casa vazia; destino ocupado ou longe demais não move.
+    let from = st.pos[trees[0] as usize].unwrap();
+    let step_to = g.board.neighbors[from as usize]
+        .iter()
+        .flatten()
+        .copied()
+        .find(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .unwrap();
+    let move_to = |st: &mut State, h, range| {
+        st.ctx.set(Key::TargetId, Val::Entity(trees[0]));
+        st.ctx.set(Key::TargetHex, Val::Hex(h));
+        let step = MoveToken::new(Key::TargetId, Key::TargetHex, range);
+        run(&g, st, vec![step.into()]);
+    };
+    move_to(&mut st, g.board.tile(step_to).hex, 1);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to));
+    move_to(&mut st, hexes[3], 9);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "casa ocupada");
+    move_to(&mut st, g.board.tile(step_to).hex, 0);
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "a mesma casa");
+
+    // Tirar leva os efeitos presos à ficha.
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(trees[0]),
+        affects: AffectsFilter::SelfOnly,
+    };
+    let bound = ActiveEffect {
+        source: me,
+        is_active: true,
+        ..ActiveEffect::new(EffectType::AreaStatModifier, scope, DurationType::Passive)
+    };
+    create_effect(&g, &mut st, bound);
+    assert_eq!(st.active_effects.len(), 1);
+    let remove = Step::RemoveToken {
+        token: UnitRef::Id(trees[0]),
+    };
+    run(&g, &mut st, vec![remove]);
+    assert_eq!(st.pos[trees[0] as usize], None);
+    assert!(st.active_effects.is_empty());
+
+    // Fim da rodada: a Magma sai, a Tree fica.
+    place(&mut st, TokenType::Magma, hexes[4]);
+    let magma = st.ctx.entity(Key::TargetId).unwrap();
+    assert!(st.pos[magma as usize].is_some());
+    run(&g, &mut st, vec![Step::EndPhaseCleanup]);
+    assert_eq!(st.pos[magma as usize], None);
+    assert!(st.pos[trees[1] as usize].is_some());
+    assert!(st.pos[trees[2] as usize].is_some());
+}
+
+/// MINION_BATTLE_EXCLUSION (Claim Dominance do Wuk): o lacaio inimigo ao lado dele, na zona de
+/// batalha, não conta na batalha de lacaios. As partidas gravadas criam o efeito, mas nunca com
+/// lacaio ao lado na hora da batalha (a conferência passa com a redução zerada).
+#[test]
+fn minion_battle_exclusion_removes_adjacent_enemy_minions_from_the_count() {
+    let (g, mut st) = game(&["Wuk"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let zone = st.battle_zones[0];
+    run(&g, &mut st, vec![Step::MinionBattle]);
+    assert!(st.request.is_none(), "a partida começa empatada");
+
+    // O Wuk vai para uma casa vazia da zona ao lado de um lacaio azul.
+    let in_zone = |t: &u16| g.board.tile(*t).zone == Some(zone);
+    let (minion, spot) = st.minions[1]
+        .iter()
+        .filter_map(|m| st.pos[*m as usize].map(|p| (*m, p)))
+        .filter(|(_, p)| in_zone(p))
+        .find_map(|(m, p)| {
+            let free = g.board.neighbors[p as usize]
+                .iter()
+                .flatten()
+                .copied()
+                .find(|t| {
+                    in_zone(t) && st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain
+                })?;
+            Some((m, free))
+        })
+        .unwrap();
+    st.place(me, spot);
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(me),
+        affects: AffectsFilter::SelfOnly,
+    };
+    let exclusion = ActiveEffect {
+        source: me,
+        max_value: Some(2),
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::MinionBattleExclusion,
+            scope,
+            DurationType::Passive,
+        )
+    };
+    create_effect(&g, &mut st, exclusion);
+    // Lacaios azuis ao lado (o teto é 2): cada um sai da contagem azul.
+    let adjacent = g.board.neighbors[spot as usize]
+        .iter()
+        .flatten()
+        .filter(|t| in_zone(t))
+        .filter_map(|t| st.occupant[*t as usize])
+        .filter(|o| st.minions[1].contains(o))
+        .count()
+        .min(2);
+    assert!(adjacent >= 1 && st.minions[1].contains(&minion));
+    run(&g, &mut st, vec![Step::MinionBattle]);
+    let request = st.request.clone().expect("o azul perde a batalha");
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        format!("Team BLUE, choose a minion to remove ({adjacent} remaining).")
+    );
+}
+
+/// DELAYED_TRIGGER no fim da rodada (Final Embrace): os passos de encerramento rodam antes da
+/// batalha de lacaios, agindo como quem criou o efeito. As partidas gravadas criam o gatilho,
+/// mas nunca com lacaio ao lado (a seleção obrigatória sem candidato aborta até a fronteira).
+#[test]
+fn delayed_trigger_runs_its_finishing_steps_before_the_minion_battle() {
+    let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    // Um lacaio comum: o pesado é imune enquanto tem outro lacaio do time ao lado.
+    let minion = *st.minions[1]
+        .iter()
+        .find(|m| {
+            matches!(
+                st.entities[**m as usize].kind,
+                EntityKind::Minion {
+                    kind: MinionType::Melee,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    put_next_to(&g, &mut st, me, minion);
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::AllUnits,
+    };
+    let trigger = ActiveEffect {
+        source: me,
+        is_active: true,
+        finishing_steps: vec![
+            SelectStep::unit(
+                "Select enemy melee or ranged minion to defeat (Final Embrace)",
+                Key::FinalEmbraceVictim,
+                vec![Filter::enemy(), Filter::within(1)],
+            )
+            .into(),
+            Step::DefeatUnit {
+                victim: UnitRef::Key(Key::FinalEmbraceVictim),
+                killer: Some(me),
+                assist_multiplier: 1,
+            }
+            .into(),
+        ],
+        ..ActiveEffect::new(EffectType::DelayedTrigger, scope, DurationType::ThisRound)
+    };
+    create_effect(&g, &mut st, trigger);
+    st.current_actor = Some(brogan);
+    run(&g, &mut st, vec![Step::EndPhase]);
+    let request = st.request.clone().expect("o gatilho pede a vítima");
+    assert_eq!(st.current_actor, Some(me), "age quem criou o efeito");
+    assert_eq!(st.ctx.entity(Key::SavedActorId), Some(brogan));
+    assert!(request.options.contains(&Sel::Entity(minion)));
+    assert!(
+        st.active_effects.is_empty(),
+        "o efeito acaba antes dos passos"
+    );
+    assert!(
+        st.stack
+            .iter()
+            .any(|f| matches!(f.step, Step::MinionBattle)),
+        "a batalha espera os passos"
+    );
+    submit_input(&mut st, Sel::Entity(minion)).unwrap();
+    process_stack(&g, &mut st);
+    assert_eq!(st.pos[minion as usize], None);
+}
+
+/// DELAYED_TRIGGER de turno: com passos de encerramento, o avanço do turno espera por eles
+/// (`AdvanceTurnStep`), e os efeitos do turno só saem depois.
+#[test]
+fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
+    let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let scope = || EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::AllUnits,
+    };
+    let trigger = ActiveEffect {
+        source: me,
+        is_active: true,
+        finishing_steps: vec![
+            Step::SetContextFlag {
+                key: Key::HasAdjacentEnemy,
+                value: Val::Int(1),
+            }
+            .into(),
+        ],
+        ..ActiveEffect::new(EffectType::DelayedTrigger, scope(), DurationType::ThisTurn)
+    };
+    let plain = ActiveEffect {
+        source: me,
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::PlacementPrevention,
+            scope(),
+            DurationType::ThisTurn,
+        )
+    };
+    create_effect(&g, &mut st, trigger);
+    create_effect(&g, &mut st, plain);
+    let turn = st.turn;
+    goa2::phases::end_turn(&g, &mut st);
+    assert_eq!(st.turn, turn, "o turno espera os passos");
+    assert_eq!(
+        st.active_effects.len(),
+        2,
+        "os efeitos do turno ficam até o avanço"
+    );
+    process_stack(&g, &mut st);
+    assert!(st.ctx.truthy(Key::HasAdjacentEnemy));
+    assert_eq!(st.turn, turn + 1);
+    assert!(st.active_effects.is_empty());
+}
+
+/// PETRIFY (Turn into Statues): no próximo turno, o herói inimigo no raio conta como terreno
+/// e não pode se mover nem viajar. As partidas gravadas criam o efeito sem consultar o terreno
+/// (nenhum filtro portado lê `is_terrain_hex`).
+#[test]
+fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
+    let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    put_next_to(&g, &mut st, brogan, me);
+    let statues = ActiveEffect {
+        source: me,
+        is_active: true,
+        restrictions: vec![Action::Movement, Action::FastTravel],
+        ..ActiveEffect::new(
+            EffectType::Petrify,
+            EffectScope {
+                shape: Shape::Radius,
+                range: 2,
+                origin: Some(me),
+                affects: AffectsFilter::EnemyHeroes,
+            },
+            DurationType::NextTurn,
+        )
+    };
+    create_effect(&g, &mut st, statues);
+    let terrain = |st: &State, e: EntityId| is_terrain_hex(&g, st, st.pos[e as usize].unwrap());
+    let moves = |st: &State, e: EntityId, a: Action| can_perform_action(&g, st, e, a, None);
+    assert!(!terrain(&st, brogan), "só vale no turno seguinte");
+    st.turn += 1;
+    assert!(terrain(&st, brogan));
+    assert!(!terrain(&st, me));
+    assert!(!moves(&st, brogan, Action::Movement));
+    assert!(!moves(&st, brogan, Action::FastTravel));
+    assert!(moves(&st, me, Action::Movement));
+    st.turn += 1;
+    assert!(!terrain(&st, brogan));
+}
+
+/// `CountAdjacentEnemiesStep` (Threatening Slash e família): `max(0, inimigos ao lado -
+/// subtract) * multiplier`. As partidas gravadas não mudam com o bônus zerado.
+#[test]
+fn count_adjacent_enemies_scales_and_never_goes_negative() {
+    let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let count = |st: &mut State, multiplier, subtract| {
+        run(
+            &g,
+            st,
+            vec![Step::CountAdjacentEnemies {
+                output_key: Key::AdjAtkBonus,
+                multiplier,
+                subtract,
+            }],
+        );
+        st.ctx.get(Key::AdjAtkBonus).cloned()
+    };
+    assert_eq!(
+        count(&mut st, 3, 1),
+        Some(Val::Int(0)),
+        "sem inimigo ao lado"
+    );
+    put_next_to(&g, &mut st, brogan, me);
+    let minion = st.minions[1][1];
+    put_next_to(&g, &mut st, minion, me);
+    let friend = st.minions[0][1];
+    put_next_to(&g, &mut st, friend, me);
+    assert_eq!(
+        count(&mut st, 2, 1),
+        Some(Val::Int(2)),
+        "2 inimigos, menos o alvo, vezes 2"
+    );
+    assert_eq!(count(&mut st, 1, 0), Some(Val::Int(2)));
+}
+
+/// `minion_only` e `battle_zone_only` dos filtros de ponto de nascimento (Whisper, Dodger): o
+/// ponto de herói não conta como de lacaio, e fora da zona de batalha o vizinho não conta.
+#[test]
+fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
+    let (g, st) = game(&["Xargatha"], &["Brogan"]);
+    let check = |f: Filter, t: u16| f.bind(&g, &st).check(&g, &st, Cand::Tile(t));
+    let kind = |t: u16| {
+        g.board
+            .tile(t)
+            .spawn
+            .map(|i| g.board.spawn_points[i as usize].kind)
+    };
+    let tiles = 0..g.board.tiles.len() as u16;
+    let hero_spawn = tiles
+        .clone()
+        .find(|t| kind(*t) == Some(SpawnKind::Hero))
+        .unwrap();
+    let on = |minion_only| Filter::SpawnPoint {
+        has_spawn_point: true,
+        minion_only,
+    };
+    assert!(check(on(false), hero_spawn));
+    assert!(!check(on(true), hero_spawn));
+    let next_to = |minion_only, battle_zone_only| Filter::AdjacentSpawnPoint {
+        is_empty: false,
+        must_not_have: false,
+        battle_zone_only,
+        minion_only,
+    };
+    // Uma casa ao lado de ponto de lacaio fora da zona de batalha, e de nenhum outro.
+    let zone_of = |t: u16| g.board.tile(t).zone;
+    let outside = tiles
+        .clone()
+        .find(|t| {
+            let spawns: Vec<u16> = g.board.neighbors[*t as usize]
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|n| kind(*n).is_some())
+                .collect();
+            !spawns.is_empty()
+                && spawns.iter().all(|n| {
+                    matches!(kind(*n), Some(SpawnKind::Minion(_)))
+                        && zone_of(*n).is_some_and(|z| !st.battle_zones.contains(&z))
+                })
+        })
+        .unwrap();
+    assert!(check(next_to(true, false), outside));
+    assert!(!check(next_to(true, true), outside));
 }
