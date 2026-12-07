@@ -83,8 +83,9 @@ pub enum Filter {
     },
     /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
     /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
-    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter`.
-    ChargeAnchor,
+    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter` (e
+    /// `UnitTypeFilter(HERO)` com `heroes_only`).
+    ChargeAnchor { heroes_only: bool },
     /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
     PlayedCard { action: crate::data::Action },
     /// `LineBehindTargetFilter` (`filters_geometry.py`).
@@ -588,7 +589,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     }
                 })
         }
-        Filter::ChargeAnchor => {
+        Filter::ChargeAnchor { heroes_only } => {
             let Some(o) = cand_tile(st, c) else {
                 return false;
             };
@@ -611,7 +612,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     return false;
                 }
                 topology_guard(st, "charge_anchor_filter");
-                team.check(game, st, Cand::Entity(e)) && immunity.check(game, st, Cand::Entity(e))
+                (!*heroes_only || st.hero_of(e).is_some())
+                    && team.check(game, st, Cand::Entity(e))
+                    && immunity.check(game, st, Cand::Entity(e))
             })
         }
         Filter::PlayedCard { action } => {

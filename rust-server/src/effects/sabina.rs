@@ -320,6 +320,7 @@ impl HeroEffects for Sabina {
                         distance: 1,
                         collision_key: None,
                         source_key: None,
+                        ignore_obstacles: false,
                     }),
                 ),
             ],

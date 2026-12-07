@@ -254,7 +254,7 @@ impl MoveUnit {
     }
 }
 
-/// `PushUnitStep` (`steps/movement.py`), sem `source_hex` e sem `ignore_obstacles`.
+/// `PushUnitStep` (`steps/movement.py`), sem `source_hex`.
 #[allow(clippy::too_many_arguments)]
 pub fn push_unit(
     target_key: Key,
@@ -262,6 +262,7 @@ pub fn push_unit(
     distance: i32,
     collision_key: Option<Key>,
     source_key: Option<Key>,
+    ignore_obstacles: bool,
     optional: bool,
     game: &Game,
     st: &mut State,
@@ -305,21 +306,26 @@ pub fn push_unit(
     if active::topology_active(st) {
         not_ported!("PushUnitStep com topologia");
     }
-    let mut end = target_loc;
-    // `was_stopped_by_obstacle`: parou na borda do tabuleiro ou num obstáculo.
-    let (mut pushed, mut collision) = (0, false);
-    for _ in 0..distance {
-        let next = game.board.tile_at(hex(end).neighbor(dir));
-        let free = next.filter(|n| {
-            !rules::is_obstacle_for_actor(game, st, *n, st.current_actor.or(Some(target)))
-        });
-        let Some(next) = free else {
+    let blocked = |t| rules::is_obstacle_for_actor(game, st, t, st.current_actor.or(Some(target)));
+    // `end`: a última casa livre do caminho, onde a unidade para (com `ignore_obstacles`, os
+    // obstáculos do fim do caminho saem dele). `was_stopped_by_obstacle`: parou na borda, num
+    // obstáculo, ou voltou de obstáculos no fim.
+    let (mut path_end, mut end, mut pushed, mut collision) = (target_loc, target_loc, 0, false);
+    for step in 1..=distance {
+        let Some(next) = game.board.tile_at(hex(path_end).neighbor(dir)) else {
             collision = true;
             break;
         };
-        end = next;
-        pushed += 1;
+        if !blocked(next) {
+            end = next;
+            pushed = step;
+        } else if !ignore_obstacles {
+            collision = true;
+            break;
+        }
+        path_end = next;
     }
+    collision |= end != path_end;
     if end != target_loc {
         st.place(target, end);
     }

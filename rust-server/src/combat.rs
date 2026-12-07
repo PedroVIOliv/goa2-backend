@@ -199,11 +199,7 @@ pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> b
     let Some(h) = attacker.and_then(|a| st.hero_of(a)) else {
         return false;
     };
-    if st.ctx.some(Key::PerformingCardId).is_some() {
-        not_ported!("attack_is_basic com performing_card_id");
-    }
-    st.heroes[h as usize]
-        .current
+    st.performing_card(h)
         .is_some_and(|c| rules::is_basic(game, c))
 }
 
@@ -762,7 +758,13 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
         st.ctx.set(Key::DiscardSource, Val::Str("current_turn"));
     } else if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
         *slot = None;
-        st.ctx.set(Key::DiscardSource, Val::Str("PLAYED"));
+        // Carta jogada que ainda não resolveu conta como a do turno (a Battle Fury só vale
+        // para carta resolvida).
+        let resolved = st.cards[card as usize].state == CardState::Resolved;
+        st.ctx.set(
+            Key::DiscardSource,
+            Val::Str(if resolved { "PLAYED" } else { "current_turn" }),
+        );
     } else {
         return StepResult::done();
     }

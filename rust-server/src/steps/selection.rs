@@ -7,7 +7,7 @@ use crate::engine::{
 };
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
-use crate::state::{EntityId, Game, State};
+use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::Step;
 use crate::wire::{Prompt, V};
 
@@ -193,13 +193,22 @@ impl SelectStep {
                     .and_then(|h| h.resolve(st))
                     .unwrap_or(actor);
                 let h = &st.heroes[hero as usize];
+                let played: Vec<CardId>;
                 let list = match self.card_container {
                     CardContainer::Hand => &h.hand,
                     CardContainer::Discard => &h.discard,
-                    c => not_ported!("SelectStep de carta em {c:?}"),
+                    CardContainer::Played => {
+                        played = h.played.iter().flatten().copied().collect();
+                        &played
+                    }
+                    CardContainer::Deck => not_ported!("SelectStep de carta no baralho"),
                 };
-                // Virada para baixo no descarte, a carta perdeu a identidade (sem `include_facedown`).
-                let in_discard = self.card_container == CardContainer::Discard;
+                // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade (sem
+                // `include_facedown`).
+                let in_discard = matches!(
+                    self.card_container,
+                    CardContainer::Discard | CardContainer::Played
+                );
                 list.iter()
                     .copied()
                     .filter(|c| {
@@ -408,7 +417,7 @@ impl MultiSelect {
     }
 
     /// `_get_candidates`: quem ainda pode ser escolhido.
-    fn candidates(&self, game: &Game, st: &State, actor: EntityId) -> Vec<EntityId> {
+    pub(crate) fn candidates(&self, game: &Game, st: &State, actor: EntityId) -> Vec<EntityId> {
         if !matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
             not_ported!("MultiSelectStep de {:?}", self.target);
         }

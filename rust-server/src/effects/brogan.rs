@@ -85,6 +85,7 @@ fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
                 distance: 1,
                 collision_key: None,
                 source_key: None,
+                ignore_obstacles: false,
             },
         ),
     ]
@@ -100,7 +101,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
             vec![
                 Filter::range(Some(2), Some(max)),
                 Filter::InStraightLine { origin: Some(me) },
-                Filter::ChargeAnchor,
+                Filter::ChargeAnchor { heroes_only: false },
                 Filter::empty(),
                 Filter::StraightLinePath {
                     origin: Some(me),
