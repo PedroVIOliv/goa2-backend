@@ -1,5 +1,7 @@
 # Desenho do servidor Rust
 
+> Versão 3 · 07/12/2026 · respostas 2 (o frontend não muda), 6 e 8 (opção A; bots de verdade e frontend `ludoroo-ai` no final).
+>
 > Versão 2 · 07/12/2026 · respostas do Jonathan na seção 9 (download, guardar, compressão, link inválido, relógio, tetos, o que nasce ligado).
 >
 > Versão 1 · 07/12/2026 · primeira versão. Como o servidor Rust troca o FastAPI do Python sem o frontend `master` notar.
@@ -320,13 +322,13 @@ Onde uma resposta contradiz o resto do documento, vale a resposta.
 
 - **Download:** autorizado baixar `tokio`, `axum` e dependências do crates.io. Condição: nada disso pode pesar no bot de treino. O pacote do motor não depende do servidor (workspace, seção 2.1) e a compilação segue nas cpus 4-7,12-15.
 - **1. Guardar a partida:** só a lista de lances, desde que o rewind funcione e, no fim, exista o link para compartilhar o replay (fatias F5 e F12 passam a ser obrigatórias, não opcionais).
-- **2. Comprimir as mensagens do WebSocket:** sim, pelas melhores práticas. Em aberto: fazer dentro do Rust ou num programa na frente. Ver "Compressão: onde fazer", abaixo.
+- **2. Comprimir as mensagens do WebSocket:** sim, pelas melhores práticas, dentro do Rust com biblioteca pronta (um proxy na frente não comprime WebSocket; ver abaixo). **O frontend não muda:** ele abre o canal com `new WebSocket(url)` (`fe:src/api/socket.ts:40`) e o próprio navegador combina a compressão com o servidor.
 - **3. Link inválido:** o Rust manda o código certo (4001, 4003, 4004), para o frontend mostrar "link inválido" e parar. Diferença de propósito em relação ao Python; o defeito vai ser relatado ao Python original.
 - **4. Relógio depois do rewind:** tem de funcionar. O Rust mantém o relógio. Diferença de propósito; o defeito vai ser relatado ao Python original.
 - **5. Tetos:** sem limite, ou configurável. Os tetos de produto (partidas na memória, espectadores, registros de log, rascunhos de draft) nascem **desligados** e viram configuração; o Pi liga os dele no arquivo de configuração. Os que protegem a memória contra cliente defeituoso (tamanho do quadro, filas, mensagens por segundo) ficam ligados com folga e também são configuração.
-- **6. Bots antes do bot Rust:** sem resposta ainda (a pergunta não ficou clara; refeita em 07/12).
+- **6. Bots antes do bot Rust:** opção A. O servidor Rust só tem o bot aleatório; o bot de verdade segue no servidor Python. O objetivo é o Rust substituir o Python também nisso, mas fica para o final: a fatia F13 com os bots de verdade entra depois do bot Rust (`bot-no-rust.md`).
 - **7. O que nasce ligado:** tudo o que o Python já tem, inclusive o log de texto.
-- **8. Qual frontend:** sem resposta ainda (o Jonathan perguntou a diferença entre os dois).
+- **8. Qual frontend:** o `master` agora. As diferenças da `ludoroo-ai` (criar partida com bots, contrato 10) entram no final, junto com os bots de verdade (item 6).
 
 **Compressão: onde fazer.** Um proxy na frente (nginx, Caddy, Cloudflare) comprime respostas HTTP, mas a compressão de WebSocket (`permessage-deflate`) é combinada entre o navegador e quem fala o WebSocket: o proxy só repassa. No Python quem comprime é a biblioteca de WebSocket do uvicorn, não o nginx. O equivalente no Rust é uma biblioteca pronta que comprima (`yawc` ou `soketto`, seção 1), não código nosso. **Não confirmado:** se a compressão sobrevive ao caminho de produção (navegador, Worker da Cloudflare, túnel, servidor). Se a Cloudflare a derruba, ela não acontece hoje nem com o Python; a F9 mede isso antes de escolher a biblioteca.
 
