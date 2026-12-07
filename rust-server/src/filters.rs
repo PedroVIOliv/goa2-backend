@@ -75,8 +75,12 @@ pub enum Filter {
     Or(Vec<Filter>),
     /// `InStraightLineFilter` (`filters_geometry.py`).
     InStraightLine { origin: Option<EntityId> },
-    /// `StraightLinePathFilter` (`filters_geometry.py`).
-    StraightLinePath { origin: Option<EntityId> },
+    /// `StraightLinePathFilter` (`filters_geometry.py`). `pass_through` é o
+    /// `pass_through_obstacles`.
+    StraightLinePath {
+        origin: Option<EntityId>,
+        pass_through: bool,
+    },
     /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
     /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
     /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter`.
@@ -524,7 +528,10 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             topology_guard(st, "InStraightLineFilter");
             true
         }
-        Filter::StraightLinePath { origin } => {
+        Filter::StraightLinePath {
+            origin,
+            pass_through,
+        } => {
             let Cand::Tile(t) = c else { return false };
             let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
                 return false;
@@ -532,12 +539,14 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
+            // As casas do meio têm de existir; atravessando obstáculos, é só isso.
             path[..path.len().saturating_sub(1)]
                 .iter()
                 .all(|h| match game.board.tile_at(*h) {
                     None => false,
                     Some(p) => {
-                        !rules::is_obstacle_for_actor(game, st, p, *origin)
+                        *pass_through
+                            || !rules::is_obstacle_for_actor(game, st, p, *origin)
                             || rules::is_passable_token(st, p)
                     }
                 })

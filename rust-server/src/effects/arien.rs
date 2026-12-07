@@ -252,7 +252,7 @@ impl HeroEffects for Arien {
             "arcane_whirlpool" => vec![
                 swap_select(SWAP, Key::SwapTargetId, stats.range, None).into(),
                 Step::SwapUnits {
-                    unit_a: me,
+                    unit_a: UnitRef::Id(me),
                     unit_b_key: Key::SwapTargetId,
                 }
                 .into(),
@@ -266,7 +266,7 @@ impl HeroEffects for Arien {
                 }
                 .into(),
                 Step::SwapUnits {
-                    unit_a: me,
+                    unit_a: UnitRef::Id(me),
                     unit_b_key: Key::SwapTarget1,
                 }
                 .into(),
@@ -285,7 +285,7 @@ impl HeroEffects for Arien {
                         active_if(
                             Key::SwapTarget2,
                             Step::SwapUnits {
-                                unit_a: me,
+                                unit_a: UnitRef::Id(me),
                                 unit_b_key: Key::SwapTarget2,
                             },
                         ),

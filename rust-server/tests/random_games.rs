@@ -117,21 +117,31 @@ fn ready_heroes_play_random_games_to_the_end() {
             }
         }
     }
+    // ponytail: as mesas crescem com o cubo dos heróis prontos (33 heróis: 33 mil). Sem `HEROES`,
+    // o teste de todo dia joga perto de 1.500 partidas, pulando mesas e sementes em passo fixo;
+    // se isso deixar herói sem mesa, sortear as mesas por herói.
+    let all_games = tables.len() as u64 * seeds;
+    let stride = if named.is_some() {
+        1
+    } else {
+        all_games.div_ceil(1500).max(1) as usize
+    };
+    let picked = (0..all_games).step_by(stride);
     std::panic::set_hook(Box::new(|_| {}));
     let (mut games, mut decisions) = (0, 0u64);
     let mut stops = std::collections::BTreeMap::<String, (u32, String)>::new();
     let mut seen = Seen::new();
-    for (red, blue) in &tables {
-        for seed in 1..=seeds {
-            games += 1;
-            match play(red, blue, seed, &mut seen) {
-                Ok(n) => decisions += n as u64,
-                Err(stop) => {
-                    // Por motivo: quantas vezes e a primeira mesa em que apareceu.
-                    let reason = stop.split_once(": ").map_or(stop.clone(), |s| s.1.into());
-                    let first = format!("{red:?} x {blue:?} semente {seed}, {stop}");
-                    stops.entry(reason).or_insert((0, first)).0 += 1;
-                }
+    for n in picked {
+        let (red, blue) = &tables[(n / seeds) as usize];
+        let seed = n % seeds + 1;
+        games += 1;
+        match play(red, blue, seed, &mut seen) {
+            Ok(n) => decisions += n as u64,
+            Err(stop) => {
+                // Por motivo: quantas vezes e a primeira mesa em que apareceu.
+                let reason = stop.split_once(": ").map_or(stop.clone(), |s| s.1.into());
+                let first = format!("{red:?} x {blue:?} semente {seed}, {stop}");
+                stops.entry(reason).or_insert((0, first)).0 += 1;
             }
         }
     }

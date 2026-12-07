@@ -144,7 +144,8 @@ pub enum Step {
     // Passos dos efeitos de carta (`steps/utility.rs`, `steps/movement.rs`, `steps/cards.rs`).
     // steps/utility.py
     RecordHex {
-        unit_key: Key,
+        /// `unit_id`/`unit_key`: sem unidade na chave, nada é guardado.
+        unit: UnitRef,
         output_key: Key,
     },
     CheckAdjacency {
@@ -214,7 +215,8 @@ pub enum Step {
         distance: i32,
     },
     SwapUnits {
-        unit_a: EntityId,
+        /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
+        unit_a: UnitRef,
         unit_b_key: Key,
     },
     // steps/cards.py
@@ -476,11 +478,8 @@ impl Step {
                 check_passive_abilities(*trigger, *hero, game, st)
             }
             Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
-            Step::ResolvePreActionMovement { .. } => {
-                if crate::active::has_type(st, crate::active::EffectType::PreActionMovement) {
-                    not_ported!("ResolvePreActionMovementStep com PRE_ACTION_MOVEMENT");
-                }
-                StepResult::done()
+            Step::ResolvePreActionMovement { hero } => {
+                movement::resolve_pre_action_movement(*hero, st)
             }
             Step::Select(s) => s.resolve(base, game, st),
             Step::MoveSequence {
@@ -565,10 +564,9 @@ impl Step {
                 StepResult::done()
             }
             Step::Clear { hero } => crate::steps::cards::clear(*hero, game, st),
-            Step::RecordHex {
-                unit_key,
-                output_key,
-            } => crate::steps::utility::record_hex(*unit_key, *output_key, game, st),
+            Step::RecordHex { unit, output_key } => {
+                utility::record_hex(*unit, *output_key, game, st)
+            }
             Step::CheckAdjacency {
                 unit_a,
                 unit_b_key,

@@ -140,7 +140,7 @@ fn swap_steps(me: EntityId, range: i32) -> Vec<Frame> {
         )
         .into(),
         Step::SwapUnits {
-            unit_a: me,
+            unit_a: UnitRef::Id(me),
             unit_b_key: Key::SwapTarget,
         }
         .into(),

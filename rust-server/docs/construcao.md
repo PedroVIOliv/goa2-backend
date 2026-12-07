@@ -111,7 +111,7 @@ O Python é o juiz das regras; a forma é Rust (regra fundamental do `CLAUDE.md`
 | `active_if_key="x"`, `skip_if_key="x"` | `active_if(Key::X, passo)`, `skip_if(Key::X, passo)` |
 | passo com campos que têm padrão: `MoveUnitStep(unit_id=hero.id, destination_key="victim_hex")` | o `struct` com os campos que o Python escreve e `..` para os padrões: `MoveUnit { unit: UnitRef::Id(me), destination_key: Key::VictimHex, ..Default::default() }` |
 | passo com campos obrigatórios: `AttackSequenceStep(damage=d, range_val=1, target_id_key="victim_id")` | `AttackSequence { target_id_key: Some(Key::VictimId), ..AttackSequence::new(d, 1) }` |
-| passo simples: `RecordHexStep(unit_key="victim_id", output_key="victim_hex")` | `Step::RecordHex { unit_key: Key::VictimId, output_key: Key::VictimHex }` |
+| passo simples: `RecordHexStep(unit_key="victim_id", output_key="victim_hex")` | `Step::RecordHex { unit: UnitRef::Key(Key::VictimId), output_key: Key::VictimHex }` |
 | `CreateEffectStep(effect_type=..., scope=..., duration=...)` | `create_effect_step(play.card, ActiveEffect { ..ActiveEffect::new(tipo, escopo, duração) })` |
 | `stats.primary_value`, `stats.range`, `stats.radius or 0` | `stats.primary_value`, `stats.range`, `stats.radius.unwrap_or(0)` |
 
@@ -128,7 +128,7 @@ Exemplo (Onslaught, do Brogan):
         vec![Filter::within(1), Filter::enemy()],
     )
     .into(),
-    Step::RecordHex { unit_key: Key::VictimId, output_key: Key::VictimHex }.into(),
+    Step::RecordHex { unit: UnitRef::Key(Key::VictimId), output_key: Key::VictimHex }.into(),
     AttackSequence { target_id_key: Some(Key::VictimId), ..AttackSequence::new(damage, 1) }.into(),
     optional(MoveUnit {
         unit: UnitRef::Id(me),

@@ -14,8 +14,8 @@ use crate::steps::{Step, TargetType, selection};
 use crate::wire::{Prompt, V};
 
 /// `RecordHexStep` (`steps/utility.py`).
-pub fn record_hex(unit_key: Key, output_key: Key, game: &Game, st: &mut State) -> StepResult {
-    let Some(t) = st.ctx.entity(unit_key).and_then(|u| st.pos[u as usize]) else {
+pub fn record_hex(unit: UnitRef, output_key: Key, game: &Game, st: &mut State) -> StepResult {
+    let Some(t) = unit.given(st).and_then(|u| st.pos[u as usize]) else {
         return StepResult::done();
     };
     st.ctx.set(output_key, Val::Hex(game.board.tile(t).hex));

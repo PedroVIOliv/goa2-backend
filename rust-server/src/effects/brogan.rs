@@ -99,7 +99,10 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
                 Filter::InStraightLine { origin: Some(me) },
                 Filter::ChargeAnchor,
                 Filter::empty(),
-                Filter::StraightLinePath { origin: Some(me) },
+                Filter::StraightLinePath {
+                    origin: Some(me),
+                    pass_through: false,
+                },
             ],
         )
         .into(),
@@ -251,7 +254,7 @@ impl HeroEffects for Brogan {
                 )
                 .into(),
                 Step::RecordHex {
-                    unit_key: Key::VictimId,
+                    unit: UnitRef::Key(Key::VictimId),
                     output_key: Key::VictimHex,
                 }
                 .into(),
