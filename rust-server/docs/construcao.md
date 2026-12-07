@@ -13,10 +13,10 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
   - `trace_games.py`: partidas gravadas.
 - **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
 - **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
-  - **começo de rodada**: a primeira decisão de planejamento da rodada (na rodada 1, a criação);
+  - **começo de turno**: a primeira decisão de planejamento de cada turno (`round_start` no turno 1, `turn_start` nos outros; na rodada 1, a criação). Quem está sem carta já pode ter passado;
   - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
 
-  Cada ponto é refeito sozinho até o ponto seguinte (um trecho). Ao chegar a um começo de rodada, o estado inteiro do Rust é comparado com a foto (o `Debug` do `State`). O que o `State` ainda não representa (efeito ativo, marcador, contexto não vazio, ficha no tabuleiro...) vai na lista `unsupported` da foto, e o ponto é pulado com aviso. A foto da criação carregada tem de dar o mesmo `State` de `create_game` (23 criações e as partidas).
+  Cada ponto é refeito sozinho até o ponto seguinte (um trecho). Ao chegar a um começo de turno, o estado inteiro do Rust é comparado com a foto (o `Debug` do `State`). O que o `State` ainda não representa (efeito ativo, marcador, contexto não vazio, ficha no tabuleiro...) vai na lista `unsupported` da foto, e o ponto é pulado com aviso. A foto da criação carregada tem de dar o mesmo `State` de `create_game` (23 criações e as partidas).
 - `cargo test --release` roda tudo, sempre nas cpus livres: `taskset -c 4-7,12-15 nice -n 19`.
 
 ## Feito e conferido
@@ -33,12 +33,15 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 | Menu de ação (`ResolveCardStep`) com o ensaio | `src/steps.rs`, `src/probe.rs` | partidas gravadas |
 | Movimento e viagem rápida: casas alcançáveis, filtros de casa, seleção de casa | `src/rules.rs`, `src/filters.rs`, `src/steps.rs` | partidas gravadas |
 | Pontos de retomada: `State` a partir da foto do Python | `src/snapshot.rs` | foto da criação = `create_game`; resumo de cada foto |
+| Fim da rodada: batalha de lacaios com escolha do time, empurrão de onda (uma faixa) com deslocamento dos que não nascem, cartas voltando, subir de nível, moeda de consolo, upgrades | `src/end_phase.rs` | 129 trechos "fim do turno 4 → turno seguinte" com o `State` inteiro igual, 2 deles até o fim da partida |
+| Renascimento (`RespawnHeroStep`) | `src/end_phase.rs` | ofertas de `CHOOSE_RESPAWN` e `CHOOSE_RESPAWN_HEX` (1 caso) |
 
 Escrito e compilando, mas a conferência ainda não chega lá:
 - combate (`src/combat.rs`): sequência de ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo;
-- seleção de unidade com os filtros de time, tipo, identidade e imunidade.
+- seleção de unidade com os filtros de time, tipo, identidade e imunidade;
+- volta do lacaio à zona de batalha (`ReturnMinionToZoneStep`, com `MoveUnit`/`PlaceUnit`): só acontece depois de um empurrão de carta.
 
-**Até onde a conferência chega (07/12):** 2, 5 e 2 decisões nas 3 partidas Arien × Brogan desde o começo (na contagem antiga, 1, 4 e 1). Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade. Trecho a trecho: 292 trechos, 17 pulados por efeito ativo; os de rodada param nos efeitos de carta, os de fim do turno 4 no `EndPhaseStep`.
+**Até onde a conferência chega (07/12):** 2, 5 e 2 decisões nas 3 partidas Arien × Brogan desde o começo (na contagem antiga, 1, 4 e 1). Ela para nos efeitos das cartas (`onslaught`, `shield`), porque o menu ensaia toda carta de ataque ou habilidade. Trecho a trecho: 730 trechos (começo de cada turno e fim do turno 4), 48 pulados por efeito ativo; todos os de fim do turno 4 que carregam chegam ao turno seguinte com o estado igual (129); os de turno param nos efeitos de carta.
 
 ## Como o código segue o Python
 
@@ -75,5 +78,5 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
    - Arien: `noble_blade`, `spell_break`, `dangerous_current`, `liquid_leap`, `aspiring_duelist`.
    
    Eles puxam passos novos: `RecordHexStep`, `PushUnitStep`, `RetrieveCardStep`, seleção de carta e de número (o número com rótulo também ensaia). E filtros novos: `OrFilter`, `InStraightLineFilter`, `StraightLinePathFilter`, `charge_anchor_filter` (diferença de regra da versão 12).
-3. Os outros 24 efeitos de Arien e Brogan; fim da rodada (`EndPhaseStep`: batalha de lacaios, empurrão de onda, subir de nível, upgrades); renascimento.
+3. Os outros 24 efeitos de Arien e Brogan. Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`) e o que depende de efeito ativo, ficha ou marcador (parado em "não portado").
 4. Régua de velocidade do Rust contra o Python, no mesmo núcleo.

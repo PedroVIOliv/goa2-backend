@@ -6,7 +6,7 @@ e o que foi escolhido. O Rust refaz a partida seguindo as mesmas escolhas e tem 
 mesmas ofertas e aos mesmos resumos, decisão a decisão.
 
 Cada partida leva também os pontos de retomada (`points`): fotos completas do estado em
-momentos de pilha vazia (o começo de cada rodada e o fim do turno 4), para o Rust conferir
+momentos de pilha vazia (o começo de cada turno e o fim do turno 4), para o Rust conferir
 cada trecho da partida sozinho (`snapshot` abaixo, `src/snapshot.rs` no Rust).
 
 Uso (da raiz deste repo, com o Python da referência):
@@ -158,9 +158,12 @@ class TraceAgent:
         self.points = points
 
     def choose_planning(self, state, hero):
-        # Ponto de retomada: a primeira decisão de planejamento de cada rodada.
-        if state.turn == 1 and not state.pending_inputs and state.round > self.points[-1]["round"]:
-            self.points.append(snapshot(state, "round_start", len(self.log)))
+        # Ponto de retomada: a primeira decisão de planejamento de cada turno (quem ficou sem
+        # carta já pode ter passado).
+        last = self.points[-1]
+        if (state.round, state.turn) != (last["round"], last["turn"]):
+            point = "round_start" if state.turn == 1 else "turn_start"
+            self.points.append(snapshot(state, point, len(self.log)))
         hand = sorted(hero.hand, key=lambda c: str(c.id))
         rec = {"kind": "planning", "hero": str(hero.id), "options": [card_id(c) for c in hand],
                "state": digest(state)}
