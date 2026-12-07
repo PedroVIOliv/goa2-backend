@@ -155,6 +155,8 @@ impl ReqKind {
 pub enum Player {
     Hero(u8),
     Team(Team),
+    /// `player_id="simultaneous"`: todos respondem (fase de upgrade).
+    Simultaneous,
 }
 
 #[derive(Clone, Debug)]

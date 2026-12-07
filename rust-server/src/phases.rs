@@ -156,5 +156,5 @@ pub fn end_turn(game: &Game, st: &mut State) {
 /// `start_end_phase`.
 pub fn start_end_phase(_game: &Game, st: &mut State) {
     st.phase = Phase::Cleanup;
-    not_ported!("EndPhaseStep (fim da rodada)");
+    push_steps(st, vec![Step::EndPhase.into()]);
 }
