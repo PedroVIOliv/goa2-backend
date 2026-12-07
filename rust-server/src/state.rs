@@ -1,0 +1,422 @@
+//! O estado da partida e a criação do jogo.
+//!
+//! Referência: `goa2/domain/state.py`, `goa2/engine/setup.py`.
+//! `Game` é o que não muda depois da criação (tabuleiro, cartas, heróis); `State` é o que
+//! muda e é copiado pela busca.
+
+use crate::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
+use crate::py::PyRandom;
+use serde_json::{Value, json};
+use std::ops::Range;
+
+pub type CardId = u16;
+pub type EntityId = u16;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum GameType {
+    Quick,
+    Long,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Setup,
+    Planning,
+    Revelation,
+    Resolution,
+    Cleanup,
+    LevelUp,
+    GameOver,
+}
+
+impl Phase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Setup => "SETUP",
+            Phase::Planning => "PLANNING",
+            Phase::Revelation => "REVELATION",
+            Phase::Resolution => "RESOLUTION",
+            Phase::Cleanup => "CLEANUP",
+            Phase::LevelUp => "LEVEL_UP",
+            Phase::GameOver => "GAME_OVER",
+        }
+    }
+}
+
+/// Na ordem do `TokenType` da referência: é a ordem em que as fichas ganham número.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TokenType {
+    SmokeBomb,
+    Grenade,
+    MineBlast,
+    MineDud,
+    Zombie,
+    Pyro,
+    Barrier,
+    Ice,
+    Totem,
+    Tree,
+    Rock,
+    Magma,
+    Glitch,
+    Illusion,
+    Familiar,
+}
+
+pub const TOKEN_SUPPLY: [(TokenType, u8, &str); 15] = [
+    (TokenType::SmokeBomb, 1, "smoke_bomb"),
+    (TokenType::Grenade, 1, "grenade"),
+    (TokenType::MineBlast, 2, "mine_blast"),
+    (TokenType::MineDud, 2, "mine_dud"),
+    (TokenType::Zombie, 4, "zombie"),
+    (TokenType::Pyro, 1, "pyro"),
+    (TokenType::Barrier, 3, "barrier"),
+    (TokenType::Ice, 3, "ice"),
+    (TokenType::Totem, 1, "totem"),
+    (TokenType::Tree, 3, "tree"),
+    (TokenType::Rock, 3, "rock"),
+    (TokenType::Magma, 4, "magma"),
+    (TokenType::Glitch, 3, "glitch"),
+    (TokenType::Illusion, 3, "illusion"),
+    (TokenType::Familiar, 1, "familiar"),
+];
+
+impl Team {
+    pub fn index(self) -> usize {
+        self as usize
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Team::Red => "RED",
+            Team::Blue => "BLUE",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum EntityKind {
+    /// Índice em `Game::heroes`.
+    Hero(u8),
+    Minion { team: Team, kind: MinionType, lane: u8 },
+    Token(TokenType),
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct Entity {
+    pub kind: EntityKind,
+    /// O N do id `prefixo_N` do Python (0 nos heróis).
+    pub num: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct GameHero {
+    pub id: String,
+    pub name: String,
+    pub team: Team,
+    pub deck: Range<CardId>,
+    pub ultimate: Option<CardId>,
+    pub spells: Range<CardId>,
+}
+
+/// O que não muda depois da criação da partida.
+#[derive(Clone, Debug)]
+pub struct Game {
+    pub board: Board,
+    pub cards: Vec<CardDef>,
+    pub heroes: Vec<GameHero>,
+    pub game_type: GameType,
+    pub seed: u128,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct CardInst {
+    pub state: CardState,
+    pub facedown: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HeroState {
+    pub entity: EntityId,
+    pub hand: Vec<CardId>,
+    pub discard: Vec<CardId>,
+    pub played: Vec<Option<CardId>>,
+    pub current: Option<CardId>,
+    pub gold: u8,
+    pub level: u8,
+    pub items: Vec<(Stat, i8)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct State {
+    pub phase: Phase,
+    pub round: u16,
+    pub turn: u8,
+    pub tie_breaker: Team,
+    pub lives: [u8; 2],
+    /// Por faixa (índice em `Board::lanes`).
+    pub waves: Vec<u8>,
+    pub battle_zones: Vec<ZoneId>,
+    pub next_entity_id: u16,
+    pub entities: Vec<Entity>,
+    /// Por entidade.
+    pub pos: Vec<Option<TileId>>,
+    /// Por casa.
+    pub occupant: Vec<Option<EntityId>>,
+    /// Mesmo índice de `Game::heroes`.
+    pub heroes: Vec<HeroState>,
+    /// Por carta (`CardId`).
+    pub cards: Vec<CardInst>,
+    /// Lacaios de cada time, na ordem de criação.
+    pub minions: [Vec<EntityId>; 2],
+    /// Fichas fora do tabuleiro, por tipo (índice em `TOKEN_SUPPLY`).
+    pub token_pool: Vec<Vec<EntityId>>,
+    /// Onde cada entidade estava na virada do turno.
+    pub last_turn_positions: Vec<Option<TileId>>,
+}
+
+impl Game {
+    pub fn entity_py_id(&self, e: &Entity) -> String {
+        match e.kind {
+            EntityKind::Hero(h) => self.heroes[h as usize].id.clone(),
+            EntityKind::Minion { .. } => format!("minion_{}", e.num),
+            EntityKind::Token(TokenType::MineBlast | TokenType::MineDud) => format!("mine_{}", e.num),
+            EntityKind::Token(t) => format!("{}_{}", TOKEN_SUPPLY[t as usize].2, e.num),
+        }
+    }
+}
+
+/// (ondas por faixa, vidas): `GameSetup.get_game_config`.
+fn game_config(game_type: GameType, players: usize, lanes: usize) -> Result<(u8, u8), String> {
+    let (table, waves): (&[(usize, u8)], u8) = match (lanes, game_type) {
+        (2, _) => (&[(8, 6), (10, 7)], 7),
+        (1, GameType::Quick) => (&[(2, 3), (4, 4), (5, 4), (6, 5)], 3),
+        (1, GameType::Long) => (&[(2, 6), (4, 6), (5, 6), (6, 8)], 5),
+        _ => return Err(format!("{lanes} faixas: só 1 ou 2")),
+    };
+    let lives = table.iter().find(|(p, _)| *p >= players).unwrap_or(table.last().unwrap()).1;
+    Ok((waves, lives))
+}
+
+impl State {
+    fn new_entity(&mut self, kind: EntityKind) -> EntityId {
+        let num = match kind {
+            EntityKind::Hero(_) => 0,
+            _ => {
+                self.next_entity_id += 1;
+                self.next_entity_id - 1
+            }
+        };
+        self.entities.push(Entity { kind, num });
+        self.pos.push(None);
+        self.last_turn_positions.push(None);
+        (self.entities.len() - 1) as EntityId
+    }
+
+    pub fn place(&mut self, e: EntityId, t: TileId) {
+        assert!(self.occupant[t as usize].is_none_or(|o| o == e), "casa ocupada");
+        if let Some(old) = self.pos[e as usize] {
+            self.occupant[old as usize] = None;
+        }
+        self.pos[e as usize] = Some(t);
+        self.occupant[t as usize] = Some(e);
+    }
+}
+
+/// `GameSetup.create_game` (sem relógio e sem trapaças; a moeda sai da semente).
+pub fn create_game(
+    board: Board,
+    all_heroes: &[HeroDef],
+    red: &[&str],
+    blue: &[&str],
+    game_type: GameType,
+    seed: u128,
+) -> Result<(Game, State), String> {
+    let (waves, lives) = game_config(game_type, red.len() + blue.len(), board.lanes.len())?;
+    if board.lanes.is_empty() {
+        return Err("mapa sem faixa".into());
+    }
+    let battle_zones: Vec<ZoneId> = board
+        .lanes
+        .iter()
+        .enumerate()
+        .map(|(i, lane)| {
+            board.starting_battle_zones.iter().find(|(l, _)| *l == i).map(|(_, z)| *z).unwrap_or(lane.zones[lane.zones.len() / 2])
+        })
+        .collect();
+
+    let mut game = Game { board, cards: Vec::new(), heroes: Vec::new(), game_type, seed };
+    let tiles = game.board.tiles.len();
+    let mut st = State {
+        phase: Phase::Setup,
+        round: 1,
+        turn: 1,
+        tie_breaker: Team::Red,
+        lives: [lives; 2],
+        waves: vec![waves; game.board.lanes.len()],
+        battle_zones,
+        next_entity_id: 1,
+        entities: Vec::new(),
+        pos: Vec::new(),
+        occupant: vec![None; tiles],
+        heroes: Vec::new(),
+        cards: Vec::new(),
+        minions: [Vec::new(), Vec::new()],
+        token_pool: vec![Vec::new(); TOKEN_SUPPLY.len()],
+        last_turn_positions: Vec::new(),
+    };
+
+    // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
+    for (team, names) in [(Team::Red, red), (Team::Blue, blue)] {
+        let spawns: Vec<TileId> = game
+            .board
+            .spawn_points
+            .iter()
+            .filter(|sp| sp.team == team && sp.kind == SpawnKind::Hero)
+            .map(|sp| game.board.tile_at(sp.hex).unwrap())
+            .collect();
+        for name in names {
+            let def = all_heroes.iter().find(|h| h.name == *name).ok_or_else(|| format!("herói {name} não existe"))?;
+            if def.piece_supply > 0 {
+                return Err(format!("{name}: herói de várias peças ainda não existe no Rust"));
+            }
+            let hi = game.heroes.len();
+            let add = |c: &CardDef, game: &mut Game, st: &mut State| -> CardId {
+                game.cards.push(c.clone());
+                st.cards.push(CardInst { state: c.state, facedown: c.is_facedown });
+                (game.cards.len() - 1) as CardId
+            };
+            let start = game.cards.len() as CardId;
+            let mut hand = Vec::new();
+            for c in &def.deck {
+                let id = add(c, &mut game, &mut st);
+                if matches!(c.tier, Tier::I | Tier::Untiered) && !c.starts_in_deck {
+                    st.cards[id as usize] = CardInst { state: CardState::Hand, facedown: false };
+                    hand.push(id);
+                } else {
+                    st.cards[id as usize].state = CardState::Deck;
+                }
+            }
+            let deck = start..game.cards.len() as CardId;
+            let ultimate = def.ultimate_card.as_ref().map(|c| add(c, &mut game, &mut st));
+            let s0 = game.cards.len() as CardId;
+            for c in &def.spells {
+                add(c, &mut game, &mut st);
+            }
+            let spells = s0..game.cards.len() as CardId;
+            game.heroes.push(GameHero { id: def.id.clone(), name: def.name.clone(), team, deck, ultimate, spells });
+            let entity = st.new_entity(EntityKind::Hero(hi as u8));
+            st.heroes.push(HeroState {
+                entity,
+                hand,
+                discard: Vec::new(),
+                played: Vec::new(),
+                current: None,
+                gold: 0,
+                level: 1,
+                items: Vec::new(),
+            });
+            let spot = spawns.iter().copied().find(|t| st.occupant[*t as usize].is_none()).or_else(|| {
+                // 8 a 10 jogadores: casa livre vizinha de um nascimento ocupado, na ordem fixa.
+                spawns.iter().filter(|t| st.occupant[**t as usize].is_some()).find_map(|t| {
+                    game.board.neighbors[*t as usize]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .find(|n| !game.board.tile(*n).terrain && st.occupant[*n as usize].is_none())
+                })
+            });
+            let spot = spot.ok_or_else(|| format!("sem nascimento livre para {name}"))?;
+            st.place(entity, spot);
+        }
+    }
+
+    // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
+    for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {
+        match tt {
+            TokenType::MineDud => {}
+            TokenType::MineBlast => {
+                let mut types = vec![TokenType::MineBlast; *supply as usize];
+                types.extend(std::iter::repeat_n(TokenType::MineDud, TOKEN_SUPPLY[ti + 1].1 as usize));
+                PyRandom::from_str(&format!("goa2:mine-supply:{seed}")).shuffle(&mut types);
+                for t in types {
+                    let e = st.new_entity(EntityKind::Token(t));
+                    st.token_pool[t as usize].push(e);
+                }
+            }
+            _ => {
+                for _ in 0..*supply {
+                    let e = st.new_entity(EntityKind::Token(*tt));
+                    st.token_pool[ti].push(e);
+                }
+            }
+        }
+    }
+
+    // Lacaios iniciais na zona de batalha de cada faixa, na ordem do conjunto do Python.
+    for lane in 0..game.board.lanes.len() {
+        let zone = &game.board.zones[st.battle_zones[lane] as usize];
+        for &t in &zone.py_order {
+            // `Board.get_spawn_point` devolve o primeiro nascimento da lista naquela casa.
+            let hex = game.board.tile(t).hex;
+            let Some(sp) = game.board.spawn_points.iter().find(|sp| sp.hex == hex) else { continue };
+            if let SpawnKind::Minion(kind) = sp.kind {
+                let e = st.new_entity(EntityKind::Minion { team: sp.team, kind, lane: lane as u8 });
+                st.minions[sp.team.index()].push(e);
+                st.place(e, t);
+            }
+        }
+    }
+
+    st.tie_breaker = PyRandom::from_int(seed).choice(&[Team::Red, Team::Blue]);
+    st.last_turn_positions = st.pos.clone();
+    st.phase = Phase::Planning;
+    Ok((game, st))
+}
+
+/// O resumo do estado que o gravador do Python escreve (`trace_games.py: digest`).
+pub fn digest(game: &Game, st: &State) -> Value {
+    let card = |c: CardId| game.cards[c as usize].id.clone();
+    let sorted = |v: &[CardId]| {
+        let mut ids: Vec<String> = v.iter().map(|c| card(*c)).collect();
+        ids.sort();
+        ids
+    };
+    let mut heroes = serde_json::Map::new();
+    for (gh, h) in game.heroes.iter().zip(&st.heroes) {
+        let mut items = h.items.clone();
+        items.sort();
+        heroes.insert(
+            gh.id.clone(),
+            json!({
+                "hand": sorted(&h.hand),
+                "discard": sorted(&h.discard),
+                "played": h.played.iter().map(|c| c.map(card)).collect::<Vec<_>>(),
+                "current": h.current.map(card),
+                "gold": h.gold,
+                "level": h.level,
+                "items": items.iter().map(|(s, v)| (s.name().to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+    }
+    let mut loc: Vec<(String, i8, i8)> = st
+        .entities
+        .iter()
+        .zip(&st.pos)
+        .filter_map(|(e, p)| p.map(|t| (game.entity_py_id(e), game.board.tile(t).hex.q, game.board.tile(t).hex.r)))
+        .collect();
+    loc.sort();
+    let lanes = &game.board.lanes;
+    json!({
+        "phase": st.phase.name(),
+        "round": st.round,
+        "turn": st.turn,
+        "loc": loc.iter().map(|(e, q, r)| json!([e, q, r])).collect::<Vec<_>>(),
+        "heroes": heroes,
+        "lives": {"RED": st.lives[0], "BLUE": st.lives[1]},
+        "wave": lanes.iter().zip(&st.waves).map(|(l, w)| (l.id.clone(), json!(w))).collect::<serde_json::Map<_, _>>(),
+        "bz": lanes.iter().zip(&st.battle_zones)
+            .map(|(l, z)| (l.id.clone(), json!(game.board.zones[*z as usize].id))).collect::<serde_json::Map<_, _>>(),
+        "tie": st.tie_breaker.name(),
+    })
+}
