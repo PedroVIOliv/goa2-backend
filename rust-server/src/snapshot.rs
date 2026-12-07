@@ -299,6 +299,17 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         pending_upgrades: Vec::new(),
         events: Default::default(),
     };
+    // Efeito de um tipo que o Rust ainda não consulta: o ponto é pulado, não jogado sem ele.
+    if let Some(e) = st
+        .active_effects
+        .iter()
+        .find(|e| e.effect_type.has_no_query())
+    {
+        return Err(format!(
+            "efeito ativo {} sem consulta no Rust",
+            e.effect_type.name()
+        ));
+    }
     // Na ordem do dicionário `entity_locations` do Python (`State::board_order`).
     let placed: Vec<(EntityId, crate::board::TileId)> = snap["loc"]
         .as_object()

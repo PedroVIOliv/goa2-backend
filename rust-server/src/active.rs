@@ -242,6 +242,23 @@ pub fn has_type(st: &State, t: EffectType) -> bool {
     st.active_effects.iter().any(|e| e.effect_type == t)
 }
 
+impl EffectType {
+    /// Tipos que nenhuma consulta do Rust lê ainda (`docs/pesquisa/catalogo-dos-herois.md`,
+    /// seção 4.4). Um efeito assim seria criado e ignorado em silêncio; por isso a criação para
+    /// (`create_effect`) e a foto do Python que o traz é pulada (`snapshot::load`). Quem portar a
+    /// consulta de um tipo tira o tipo desta lista.
+    pub fn has_no_query(self) -> bool {
+        matches!(
+            self,
+            EffectType::Petrify
+                | EffectType::DelayedTrigger
+                | EffectType::IllusionMinionEquivalence
+                | EffectType::Enraged
+                | EffectType::Equilibrium
+        )
+    }
+}
+
 /// Há restrição de topologia (Nebkher)? Sem ela, toda casa está conectada a toda casa.
 pub fn topology_active(st: &State) -> bool {
     st.active_effects.iter().any(|e| {
@@ -443,6 +460,9 @@ pub fn actor_blocked_by_effect(
 /// `EffectManager.create_effect`. Devolve `None` se a carta já tem esta instância (regra de
 /// uma instância por carta: repetir não duplica nem renova).
 pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option<u16> {
+    if e.effect_type.has_no_query() {
+        not_ported!("efeito ativo {} sem consulta no Rust", e.effect_type.name());
+    }
     // `resolve_board_actor` só muda a origem de herói de várias peças; STATIC_BARRIER não é criado.
     if let Some(card) = e.source_card {
         // `_find_existing_instance`: mesma carta, mesmo tipo, mesmo `affects`, ativo ou não.
