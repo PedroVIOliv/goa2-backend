@@ -1213,11 +1213,9 @@ fn check_passive_abilities(
             {
                 continue;
             }
-            if info.should_offer_passive {
-                not_ported!(
-                    "should_offer_passive ({})",
-                    game.cards[c as usize].effect_id
-                );
+            if info.should_offer_passive && !effects::should_offer_passive(game, st, h, c, trigger)
+            {
+                continue;
             }
             offers.push(
                 Step::OfferPassive(crate::steps::passives::OfferPassive {

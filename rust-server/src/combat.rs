@@ -499,13 +499,30 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     if !find_defense_card(st, h, card) || st.cards[card as usize].facedown {
         return StepResult::done();
     }
-    if game.effect(card).is_some_and(|e| e.on_block_steps) {
-        not_ported!(
-            "efeito ao bloquear ({})",
-            game.cards[card as usize].effect_id
-        );
+    if !game.effect(card).is_some_and(|e| e.on_block_steps) {
+        return StepResult::done();
     }
-    StepResult::done()
+    let steps = effects::get_on_block_steps(game, st, h, card);
+    if steps.is_empty() {
+        return StepResult::done();
+    }
+    // Quem defendeu é o ator enquanto os passos rodam.
+    let mut wrapped = vec![
+        Step::SetActor {
+            actor: UnitRef::Key(Key::DefenderId),
+            save_key: Key::PreOnblockActor,
+        }
+        .into(),
+    ];
+    wrapped.extend(steps);
+    wrapped.push(
+        Step::SetActor {
+            actor: UnitRef::Key(Key::PreOnblockActor),
+            save_key: Key::Discard,
+        }
+        .into(),
+    );
+    StepResult::then(wrapped)
 }
 
 /// `ResolveCombatStep`: defesa + bônus + modificador dos lacaios contra o ataque.

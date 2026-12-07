@@ -399,7 +399,7 @@ impl HeroEffects for Arien {
         Some(steps)
     }
 
-    fn defense_steps(&self, id: &str, play: &Play) -> Option<Vec<Frame>> {
+    fn defense_steps(&self, id: &str, play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
         let steps = match id {
             "aspiring_duelist" => vec![
                 Step::SetContextFlag {

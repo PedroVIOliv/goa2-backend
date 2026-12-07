@@ -61,6 +61,7 @@ keys! {
     PrePamActor = "_pre_pam_actor",
     DiscardPam = "_discard_pam",
     PreDefenseActor = "_pre_defense_actor",
+    PreOnblockActor = "_pre_onblock_actor",
     Discard = "_discard",
 
     // A ação em curso (`steps/cards.py`, `steps/utility.py`).
