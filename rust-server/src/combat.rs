@@ -16,7 +16,7 @@ use crate::engine::{
 use crate::filters::Filter;
 use crate::not_ported;
 use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
+use crate::state::{CardId, EntityId, EntityKind, Game, MarkerType, Phase, State};
 use crate::steps::{SelectStep, Step};
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
@@ -634,6 +634,18 @@ pub fn defeat_unit(
             .actor(killer)
             .target(victim)
     });
+    // O Bounty conta antes de os marcadores do derrotado voltarem à reserva. Os que ele colocou
+    // ficam com quem os tem.
+    let victim_hero = st.hero_of(victim);
+    let mut has_bounty = false;
+    for i in 0..st.markers.len() {
+        if victim_hero.is_some()
+            && st.markers[i].is_some_and(|m| st.hero_of(m.target) == victim_hero)
+        {
+            has_bounty |= i == MarkerType::Bounty as usize;
+            st.markers[i] = None;
+        }
+    }
     crate::active::expire_by_source(game, st, victim);
     let remove = vec![
         Step::RemoveUnit {
@@ -666,6 +678,7 @@ pub fn defeat_unit(
                 7 | 8 => (level, 3, 3),
                 _ => (level, 1, 1),
             };
+            let penalty = penalty + has_bounty as u8;
             if let Some(k) = killer_hero {
                 gold_gained(st, k, kill_gold, "kill");
             }

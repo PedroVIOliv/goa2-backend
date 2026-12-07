@@ -281,6 +281,16 @@ pub enum Step {
     RestoreActionContext {
         other_hero_action: bool,
     },
+    /// `PlaceMarkerStep` (`steps/markers.py`).
+    PlaceMarker {
+        marker: crate::state::MarkerType,
+        target_key: Key,
+        value: i8,
+    },
+    /// `RemoveMarkerStep` (`steps/markers.py`).
+    RemoveMarker {
+        marker: crate::state::MarkerType,
+    },
     // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
     EndPhase,
@@ -753,6 +763,12 @@ impl Step {
                 st.ctx.restore_action_context();
                 StepResult::done()
             }
+            Step::PlaceMarker {
+                marker,
+                target_key,
+                value,
+            } => crate::steps::markers::place_marker(*marker, *target_key, *value, st),
+            Step::RemoveMarker { marker } => crate::steps::markers::remove_marker(*marker, st),
             Step::EndPhase => crate::end_phase::end_phase(st),
             Step::MinionBattle => crate::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {
