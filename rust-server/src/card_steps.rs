@@ -5,26 +5,12 @@
 use crate::active::{self, DisplacementType, EffectType};
 use crate::context::{Key, Val};
 use crate::data::{Action, Trigger};
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
 use crate::state::{EntityId, EntityKind, Game, State, TokenType};
 use crate::steps::{CardContainer, SelectStep, Step};
-
-fn moved() -> StepResult {
-    StepResult {
-        event: true,
-        ..Default::default()
-    }
-}
-
-fn abort_if(mandatory: bool) -> StepResult {
-    StepResult {
-        abort: mandatory,
-        ..Default::default()
-    }
-}
 
 fn mines_on_board(st: &State) -> bool {
     st.entities.iter().zip(&st.pos).any(|(e, p)| {
@@ -60,29 +46,40 @@ pub fn record_hex(unit_key: Key, output_key: Key, game: &Game, st: &mut State) -
     StepResult::done()
 }
 
-/// `MoveUnitStep` (`steps/movement.py`) com todos os campos que os efeitos usam. O
-/// `Step::MoveUnit` antigo é o caso de unidade fixa sem linha reta.
+/// `MoveUnitStep` (`steps/movement.py`). Os padrões são os do Python.
 #[derive(Clone, Debug)]
-pub struct MoveUnitStep {
-    pub unit: Option<EntityId>,
-    pub unit_key: Option<Key>,
+pub struct MoveUnit {
+    pub unit: UnitRef,
     pub destination_key: Key,
-    pub target_hex_arg: Option<crate::board::Hex>,
+    /// `target_hex_arg`: tem precedência sobre `destination_key`.
+    pub target_hex: Option<crate::board::Hex>,
     pub range: i32,
+    pub is_movement_action: bool,
+    pub pass_through: bool,
     pub force_straight_line: bool,
 }
 
-impl MoveUnitStep {
+impl Default for MoveUnit {
+    fn default() -> MoveUnit {
+        MoveUnit {
+            unit: UnitRef::Actor,
+            destination_key: Key::TargetHex,
+            target_hex: None,
+            range: 1,
+            is_movement_action: false,
+            pass_through: false,
+            force_straight_line: false,
+        }
+    }
+}
+
+impl MoveUnit {
     pub fn resolve(&self, base: &Base, game: &Game, st: &mut State) -> StepResult {
-        let Some(unit) = self
-            .unit
-            .or_else(|| self.unit_key.and_then(|k| st.ctx.entity(k)))
-            .or(st.current_actor)
-        else {
+        let Some(unit) = self.unit.resolve(st) else {
             return StepResult::done();
         };
         let Some(dest) = self
-            .target_hex_arg
+            .target_hex
             .or_else(|| ctx_hex(st, self.destination_key))
         else {
             return StepResult::done();
@@ -93,19 +90,19 @@ impl MoveUnitStep {
         let Some(end) = game.board.tile_at(dest) else {
             not_ported!("MoveUnitStep para fora do tabuleiro")
         };
-        // `can_be_moved` e `can_move` (não é ação de movimento). A distância de MOVEMENT_ZONE é a
-        // da topologia; sem topologia, a geométrica (com topologia o caminho já para).
+        // `can_be_moved` e `can_move`. A distância de MOVEMENT_ZONE é a da topologia; sem
+        // topologia, a geométrica (com topologia o caminho já para).
         let actor = st.current_actor.unwrap_or(unit);
         let distance = game.board.tile(start).hex.distance(dest) as i32;
         if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move)
-            || !rules::can_move(game, st, unit, distance, false)
+            || !rules::can_move(game, st, unit, distance, self.is_movement_action)
         {
-            return abort_if(!base.optional);
+            return StepResult::abort_if(!base.optional);
         }
         let mut valid = if start == end {
             self.range >= 0
         } else {
-            rules::validate_movement_path(game, st, start, end, self.range, false)
+            rules::validate_movement_path(game, st, start, end, self.range, self.pass_through)
         };
         if valid && self.force_straight_line {
             valid = [
@@ -122,7 +119,7 @@ impl MoveUnitStep {
             not_ported!("MoveUnitStep com minas no tabuleiro");
         }
         st.place(unit, end);
-        moved()
+        StepResult::event()
     }
 }
 
@@ -159,7 +156,7 @@ pub fn push_unit(
         displacing_actor(st),
         DisplacementType::Push,
     ) {
-        return abort_if(!optional);
+        return StepResult::abort_if(!optional);
     }
     let hex = |t: crate::board::TileId| game.board.tile(t).hex;
     let Some(dir) = hex(src).direction_to(hex(target_loc)) else {
@@ -220,13 +217,13 @@ pub fn swap_units(
     if !rules::can_be_displaced(game, st, unit_a, actor, DisplacementType::Swap)
         || !rules::can_be_displaced(game, st, b, actor, DisplacementType::Swap)
     {
-        return abort_if(!optional);
+        return StepResult::abort_if(!optional);
     }
     st.remove(unit_a);
     st.remove(b);
     st.place(unit_a, loc_b);
     st.place(b, loc_a);
-    moved()
+    StepResult::event()
 }
 
 /// `CheckAdjacencyStep` (`steps/utility.py`) com a primeira unidade fixa.
@@ -378,7 +375,7 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     };
     let gold = &mut st.heroes[h as usize].gold;
     *gold = gold.saturating_add(amount);
-    moved()
+    StepResult::event()
 }
 
 /// `MayRepeatNTimesStep`/`MayRepeatOnceStep` (`steps/utility.py`), perguntando sempre (`ask`).

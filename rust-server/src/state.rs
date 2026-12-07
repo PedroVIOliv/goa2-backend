@@ -88,6 +88,13 @@ impl Team {
     pub fn index(self) -> usize {
         self as usize
     }
+    /// O time adversário.
+    pub fn other(self) -> Team {
+        match self {
+            Team::Red => Team::Blue,
+            Team::Blue => Team::Red,
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
             Team::Red => "RED",
@@ -213,6 +220,16 @@ impl Game {
         self.effects[card as usize]
     }
 
+    /// O herói dono da carta (`get_card_owner`): do baralho, a ultimate ou um feitiço.
+    pub fn card_owner(&self, card: CardId) -> Option<u8> {
+        self.heroes
+            .iter()
+            .position(|h| {
+                h.deck.contains(&card) || h.ultimate == Some(card) || h.spells.contains(&card)
+            })
+            .map(|h| h as u8)
+    }
+
     pub fn entity_py_id(&self, e: &Entity) -> String {
         match e.kind {
             EntityKind::Hero(h) => self.heroes[h as usize].id.clone(),
@@ -287,6 +304,22 @@ impl State {
             EntityKind::Hero(h) => Some(game.heroes[h as usize].team),
             EntityKind::Minion { team, .. } => Some(team),
             EntityKind::Token(_) => None,
+        }
+    }
+
+    /// `Hero.return_card_to_hand`: da mesa, do descarte ou do turno de volta à mão.
+    pub fn return_card_to_hand(&mut self, h: u8, card: CardId) {
+        let hero = &mut self.heroes[h as usize];
+        assert!(!hero.hand.contains(&card), "carta já na mão");
+        self.cards[card as usize].state = CardState::Hand;
+        self.cards[card as usize].facedown = false;
+        hero.hand.push(card);
+        if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
+            *slot = None;
+        }
+        hero.discard.retain(|c| *c != card);
+        if hero.current == Some(card) {
+            hero.current = None;
         }
     }
 

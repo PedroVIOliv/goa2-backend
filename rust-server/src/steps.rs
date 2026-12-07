@@ -1,10 +1,11 @@
 //! Os passos. Cada variante de `Step` é uma classe `*Step` do Python, com o mesmo nome e os
 //! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
 
+use crate::card_steps::MoveUnit;
 use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::effects;
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -335,14 +336,13 @@ fn move_sequence(
     };
     let mv = Frame {
         base: base.clone(),
-        step: Step::MoveUnit {
-            unit: actor,
+        step: Step::MoveUnit(MoveUnit {
+            unit: UnitRef::Id(actor),
             destination_key,
             range,
             is_movement_action: true,
-            pass_through: false,
-            target_hex: None,
-        },
+            ..Default::default()
+        }),
     };
     if st.ctx.get(destination_key).is_some_and(Val::truthy) {
         return StepResult::then(vec![mv]);
@@ -355,8 +355,7 @@ fn move_sequence(
         },
         Filter::MovementPath {
             range,
-            unit: Some(actor),
-            unit_key: None,
+            unit: UnitRef::Id(actor),
             pass_through: false,
         },
     ];
@@ -391,74 +390,6 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
         }
     }
     max_range
-}
-
-/// `MoveUnitStep` (`steps/movement.py`), sem minas nem linha reta forçada.
-// Os campos do `MoveUnitStep` do Python; some quando os dois passos de mover forem um só.
-#[allow(clippy::too_many_arguments)]
-fn move_unit(
-    unit: EntityId,
-    destination_key: Key,
-    range: i32,
-    is_movement_action: bool,
-    pass_through: bool,
-    target_hex: Option<crate::board::Hex>,
-    optional: bool,
-    game: &Game,
-    st: &mut State,
-) -> StepResult {
-    let from_ctx = || match st.ctx.get(destination_key) {
-        Some(Val::Hex(h)) => Some(*h),
-        _ => None,
-    };
-    let Some(dest) = target_hex.or_else(from_ctx) else {
-        return StepResult::done();
-    };
-    let Some(start) = st.pos[unit as usize] else {
-        return StepResult::done();
-    };
-    let Some(end) = game.board.tile_at(dest) else {
-        not_ported!("MoveUnitStep para fora do tabuleiro")
-    };
-    let actor = st.current_actor.unwrap_or(unit);
-    if !rules::can_be_displaced(game, st, unit, actor, crate::active::DisplacementType::Move) {
-        return StepResult {
-            abort: !optional,
-            ..Default::default()
-        };
-    }
-    // A distância de MOVEMENT_ZONE é a da topologia (sem topologia, a geométrica).
-    let distance = game.board.tile(start).hex.distance(dest) as i32;
-    if !rules::can_move(game, st, unit, distance, is_movement_action) {
-        return StepResult {
-            abort: !optional,
-            ..Default::default()
-        };
-    }
-    let valid = if start == end {
-        range >= 0
-    } else {
-        rules::validate_movement_path(game, st, start, end, range, pass_through)
-    };
-    if !valid {
-        return StepResult::done();
-    }
-    if st.entities.iter().zip(&st.pos).any(|(e, p)| {
-        p.is_some()
-            && matches!(
-                e.kind,
-                crate::state::EntityKind::Token(
-                    crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud
-                )
-            )
-    }) {
-        not_ported!("MoveUnitStep com minas no tabuleiro");
-    }
-    st.place(unit, end);
-    StepResult {
-        event: true,
-        ..Default::default()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -559,15 +490,7 @@ pub enum Step {
         range_stat: bool,
         destination_key: Key,
     },
-    /// `target_hex`: o `target_hex_arg` do Python (tem precedência sobre `destination_key`).
-    MoveUnit {
-        unit: EntityId,
-        destination_key: Key,
-        range: i32,
-        is_movement_action: bool,
-        pass_through: bool,
-        target_hex: Option<crate::board::Hex>,
-    },
+    MoveUnit(MoveUnit),
     FastTravelSequence {
         unit: u8,
         card: CardId,
@@ -602,7 +525,6 @@ pub enum Step {
     },
     MayRepeatOnce(Box<crate::card_steps::MayRepeat>),
     // steps/movement.py
-    MoveUnitFull(Box<crate::card_steps::MoveUnitStep>),
     PushUnit {
         target_key: Key,
         distance_key: Option<Key>,
@@ -679,11 +601,40 @@ pub enum Step {
         displacements: Vec<(EntityId, crate::board::Hex)>,
     },
     PlaceUnit {
-        unit: Option<EntityId>,
-        unit_key: Option<Key>,
+        unit: UnitRef,
         destination_key: Key,
         target_hex: Option<crate::board::Hex>,
     },
+}
+
+impl From<SelectStep> for Step {
+    fn from(s: SelectStep) -> Step {
+        Step::Select(Box::new(s))
+    }
+}
+
+impl From<crate::combat::AttackSequence> for Step {
+    fn from(a: crate::combat::AttackSequence) -> Step {
+        Step::AttackSequence(Box::new(a))
+    }
+}
+
+impl From<MoveUnit> for Step {
+    fn from(m: MoveUnit) -> Step {
+        Step::MoveUnit(m)
+    }
+}
+
+impl From<crate::card_steps::MayRepeat> for Step {
+    fn from(m: crate::card_steps::MayRepeat) -> Step {
+        Step::MayRepeatOnce(Box::new(m))
+    }
+}
+
+impl From<crate::active::CreateEffectStep> for Step {
+    fn from(c: crate::active::CreateEffectStep) -> Step {
+        Step::CreateEffect(Box::new(c))
+    }
 }
 
 impl Step {
@@ -717,10 +668,7 @@ impl Step {
                     return StepResult::done();
                 };
                 if !st.has_board_presence(h) {
-                    return StepResult {
-                        abort: *abort_on_defeat,
-                        ..Default::default()
-                    };
+                    return StepResult::abort_if(*abort_on_defeat);
                 }
                 if crate::active::has_type(st, crate::active::EffectType::PreActionDiscard) {
                     not_ported!("ResolvePreActionDiscardStep com PRE_ACTION_DISCARD");
@@ -740,10 +688,7 @@ impl Step {
                     return StepResult::done();
                 }
                 st.remove(*unit);
-                StepResult {
-                    event: true,
-                    ..Default::default()
-                }
+                StepResult::event()
             }
             Step::TriggerGameOver { winner } => crate::combat::trigger_game_over(*winner, st),
             Step::ReactionWindow { target_key } => {
@@ -794,14 +739,8 @@ impl Step {
             }
             Step::CheckLanePush => crate::end_phase::check_lane_push(game, st),
             Step::FlipTieBreakerCoin => {
-                st.tie_breaker = match st.tie_breaker {
-                    crate::board::Team::Red => crate::board::Team::Blue,
-                    crate::board::Team::Blue => crate::board::Team::Red,
-                };
-                StepResult {
-                    event: true,
-                    ..Default::default()
-                }
+                st.tie_breaker = st.tie_breaker.other();
+                StepResult::event()
             }
             Step::LogMessage => StepResult::done(),
             Step::SetContextFlag { key, value } => {
@@ -833,24 +772,7 @@ impl Step {
                 game,
                 st,
             ),
-            Step::MoveUnit {
-                unit,
-                destination_key,
-                range,
-                is_movement_action,
-                pass_through,
-                target_hex,
-            } => move_unit(
-                *unit,
-                *destination_key,
-                *range,
-                *is_movement_action,
-                *pass_through,
-                *target_hex,
-                base.optional,
-                game,
-                st,
-            ),
+            Step::MoveUnit(m) => m.resolve(base, game, st),
             Step::FastTravelSequence { unit, .. } => {
                 let actor = st.hero_entity(*unit);
                 if !rules::can_fast_travel(game, st, actor) {
@@ -903,16 +825,10 @@ impl Step {
                 }
                 .bind(game, st);
                 if !bound.check(game, st, Cand::Tile(t)) {
-                    return StepResult {
-                        abort: !base.optional,
-                        ..Default::default()
-                    };
+                    return StepResult::abort_if(!base.optional);
                 }
                 st.place(*unit, t);
-                StepResult {
-                    event: true,
-                    ..Default::default()
-                }
+                StepResult::event()
             }
             Step::Clear { hero } => crate::card_steps::clear(*hero, game, st),
             Step::RecordHex {
@@ -946,7 +862,6 @@ impl Step {
                 StepResult::done()
             }
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
-            Step::MoveUnitFull(m) => m.resolve(base, game, st),
             Step::PushUnit {
                 target_key,
                 distance_key,
@@ -1044,18 +959,9 @@ impl Step {
             }
             Step::PlaceUnit {
                 unit,
-                unit_key,
                 destination_key,
                 target_hex,
-            } => crate::end_phase::place_unit(
-                *unit,
-                *unit_key,
-                *destination_key,
-                *target_hex,
-                base,
-                game,
-                st,
-            ),
+            } => crate::end_phase::place_unit(*unit, *destination_key, *target_hex, base, game, st),
         }
     }
 }
@@ -1524,27 +1430,14 @@ fn retrieve_card(card_key: Key, st: &mut State) -> StepResult {
     let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else {
         return StepResult::done();
     };
-    let hero = &mut st.heroes[h as usize];
+    let hero = &st.heroes[h as usize];
     if !hero.played.contains(&Some(card))
         && !hero.discard.contains(&card)
         && hero.current != Some(card)
     {
         return StepResult::done();
     }
-    // `Hero.return_card_to_hand`
-    hero.hand.push(card);
-    if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
-        *slot = None;
-    }
-    hero.discard.retain(|c| *c != card);
-    if hero.current == Some(card) {
-        hero.current = None;
-    }
-    st.cards[card as usize].state = CardState::Hand;
-    st.cards[card as usize].facedown = false;
+    st.return_card_to_hand(h, card);
     crate::active::expire_by_card(st, card);
-    StepResult {
-        event: true,
-        ..Default::default()
-    }
+    StepResult::event()
 }

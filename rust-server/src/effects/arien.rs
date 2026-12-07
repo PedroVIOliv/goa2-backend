@@ -1,68 +1,43 @@
 //! Efeitos de Arien. Referência: `goa2/scripts/arien_effects.py`.
 
-use super::{CardStats, HeroEffects, Play, active_if, attack, move_unit, optional, select};
-use crate::active::{
-    ActiveEffect, AffectsFilter, CreateEffectStep, DurationType, EffectScope, EffectType, Shape,
-    create_effect_step,
-};
-use crate::card_steps::MayRepeat;
-use crate::combat::Relation;
-use crate::context::{Key, Val};
-use crate::data::{Action, Color, Trigger};
-use crate::engine::Frame;
-use crate::filters::{Filter, UnitKind};
-use crate::state::EntityId;
-use crate::steps::{SelectStep, Step};
-
-fn enemy() -> Filter {
-    Filter::Team {
-        relation: Relation::Enemy,
-    }
-}
-
-fn empty() -> Filter {
-    Filter::Obstacle {
-        is_obstacle: false,
-        exclude: None,
-        exclude_key: None,
-    }
-}
+use super::prelude::*;
 
 fn adjacent_target(key: Key) -> Frame {
-    select(SelectStep::unit(
-        key,
-        vec![Filter::range(None, Some(1)), enemy()],
-    ))
+    SelectStep::unit(key, vec![Filter::within(1), Filter::enemy()]).into()
 }
 
 /// Dangerous Current, Raging Stream, Violent Torrent: até 1 herói inimigo nas `length` casas em
 /// linha reta atrás do alvo descarta ou é derrotado; depois o ataque.
 fn backstab(victim_key: Key, backstab_key: Key, length: i32, damage: i32) -> [Frame; 3] {
     [
-        optional(select(SelectStep::unit(
+        optional(SelectStep::unit(
             backstab_key,
             vec![
                 Filter::UnitType(UnitKind::Hero),
-                enemy(),
+                Filter::enemy(),
                 Filter::LineBehindTarget {
                     target_key: victim_key,
                     length,
                 },
             ],
-        ))),
+        )),
         Step::ForceDiscardOrDefeat {
             victim_key: backstab_key,
         }
         .into(),
-        attack(damage, 1, Some(victim_key), false),
+        AttackSequence {
+            target_id_key: Some(victim_key),
+            ..AttackSequence::new(damage, 1)
+        }
+        .into(),
     ]
 }
 
 fn swap_select(key: Key, range: i32, extra: Option<Filter>) -> SelectStep {
     let mut filters = vec![
         Filter::UnitType(UnitKind::Minion),
-        enemy(),
-        Filter::range(None, Some(range)),
+        Filter::enemy(),
+        Filter::within(range),
     ];
     filters.extend(extra);
     SelectStep::unit(key, filters)
@@ -71,14 +46,18 @@ fn swap_select(key: Key, range: i32, extra: Option<Filter>) -> SelectStep {
 /// Rogue Wave e Tidal Blast: ataque no alcance; depois pode empurrar um inimigo adjacente.
 fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: i64) -> Vec<Frame> {
     vec![
-        attack(damage, range, None, is_ranged),
-        optional(select(SelectStep::unit(
+        AttackSequence {
+            is_ranged,
+            ..AttackSequence::new(damage, range)
+        }
+        .into(),
+        optional(SelectStep::unit(
             Key::PushTargetId,
-            vec![Filter::range(None, Some(1)), enemy()],
-        ))),
+            vec![Filter::within(1), Filter::enemy()],
+        )),
         active_if(
             Key::PushTargetId,
-            select(SelectStep::number(Key::PushDistance, (0..=push).collect())),
+            SelectStep::number(Key::PushDistance, (0..=push).collect()),
         ),
         active_if(
             Key::PushTargetId,
@@ -95,8 +74,8 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: i64) -> Vec<
 /// (e, no estrito, não adjacente a nascimento vazio).
 fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
     let mut filters = vec![
-        Filter::range(None, Some(range)),
-        empty(),
+        Filter::within(range),
+        Filter::empty(),
         Filter::SpawnPoint {
             has_spawn_point: false,
         },
@@ -108,10 +87,9 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
         });
     }
     vec![
-        select(SelectStep::hex(Key::TargetHex, filters)),
+        SelectStep::hex(Key::TargetHex, filters).into(),
         Step::PlaceUnit {
-            unit: Some(me),
-            unit_key: None,
+            unit: UnitRef::Id(me),
             destination_key: Key::TargetHex,
             target_hex: None,
         }
@@ -203,7 +181,7 @@ impl HeroEffects for Arien {
             "deluge" => movement_zone(play, Shape::Radius, radius, stats),
             "noble_blade" => vec![
                 adjacent_target(Key::VictimId),
-                optional(select(SelectStep::unit(
+                optional(SelectStep::unit(
                     Key::NudgeUnitId,
                     vec![
                         Filter::AdjacencyToContext {
@@ -216,10 +194,10 @@ impl HeroEffects for Arien {
                         Filter::HasEmptyNeighbor,
                         Filter::CanBeMovedByActor,
                     ],
-                ))),
+                )),
                 active_if(
                     Key::NudgeUnitId,
-                    select(SelectStep::hex(
+                    SelectStep::hex(
                         Key::NudgeDest,
                         vec![
                             Filter::Range {
@@ -232,18 +210,27 @@ impl HeroEffects for Arien {
                                 min_key: None,
                                 geometric: false,
                             },
-                            empty(),
+                            Filter::empty(),
                         ],
-                    )),
+                    ),
                 ),
                 active_if(
                     Key::NudgeUnitId,
-                    move_unit(None, Some(Key::NudgeUnitId), Key::NudgeDest, 1, false),
+                    MoveUnit {
+                        unit: UnitRef::Key(Key::NudgeUnitId),
+                        destination_key: Key::NudgeDest,
+                        range: 1,
+                        ..Default::default()
+                    },
                 ),
-                attack(damage, 1, Some(Key::VictimId), false),
+                AttackSequence {
+                    target_id_key: Some(Key::VictimId),
+                    ..AttackSequence::new(damage, 1)
+                }
+                .into(),
             ],
             "arcane_whirlpool" => vec![
-                select(swap_select(Key::SwapTargetId, stats.range, None)),
+                swap_select(Key::SwapTargetId, stats.range, None).into(),
                 Step::SwapUnits {
                     unit_a: me,
                     unit_b_key: Key::SwapTargetId,
@@ -251,7 +238,7 @@ impl HeroEffects for Arien {
                 .into(),
             ],
             "ebb_and_flow" => vec![
-                select(swap_select(Key::SwapTarget1, stats.range, None)),
+                swap_select(Key::SwapTarget1, stats.range, None).into(),
                 Step::CheckAdjacency {
                     unit_a: me,
                     unit_b_key: Key::SwapTarget1,
@@ -266,14 +253,14 @@ impl HeroEffects for Arien {
                 active_if(
                     Key::CanRepeat,
                     Step::MayRepeatOnce(Box::new(MayRepeat::once(vec![
-                        optional(select(swap_select(
+                        optional(swap_select(
                             Key::SwapTarget2,
                             stats.range,
                             Some(Filter::ExcludeIdentity {
                                 exclude_self: true,
                                 exclude_keys: Vec::new(),
                             }),
-                        ))),
+                        )),
                         active_if(
                             Key::SwapTarget2,
                             Step::SwapUnits {
@@ -300,23 +287,26 @@ impl HeroEffects for Arien {
                 let [behind, discard, _] =
                     backstab(Key::VictimId2, Key::BackstabVictimId2, 5, damage);
                 let repeat = vec![
-                    optional(select(SelectStep::unit(
+                    optional(SelectStep::unit(
                         Key::VictimId2,
                         vec![
-                            Filter::range(None, Some(1)),
-                            enemy(),
+                            Filter::within(1),
+                            Filter::enemy(),
                             Filter::ExcludeIdentity {
                                 exclude_self: true,
                                 exclude_keys: vec![Key::VictimId1],
                             },
                         ],
-                    ))),
+                    )),
                     behind,
                     discard,
                     // Com guarda: sem victim_id_2 o ataque abriria a própria escolha de alvo.
                     active_if(
                         Key::VictimId2,
-                        attack(damage, 1, Some(Key::VictimId2), false),
+                        AttackSequence {
+                            target_id_key: Some(Key::VictimId2),
+                            ..AttackSequence::new(damage, 1)
+                        },
                     ),
                 ];
                 steps.push(active_if(

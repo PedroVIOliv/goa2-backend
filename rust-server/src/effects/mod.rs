@@ -22,6 +22,25 @@ use std::sync::OnceLock;
 mod arien;
 mod brogan;
 
+/// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
+// É o vocabulário inteiro das cartas: nem todo nome é usado pelos heróis já portados.
+#[allow(unused_imports)]
+pub(crate) mod prelude {
+    pub(crate) use super::{CardStats, HeroEffects, Play, active_if, optional, skip_if};
+    pub(crate) use crate::active::{
+        ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
+        EffectType, Shape, create_effect_step,
+    };
+    pub(crate) use crate::card_steps::{Comparison, MayRepeat, MoveUnit};
+    pub(crate) use crate::combat::{AttackSequence, Relation};
+    pub(crate) use crate::context::{Key, Val};
+    pub(crate) use crate::data::{Action, Color, Trigger};
+    pub(crate) use crate::engine::{Frame, UnitRef};
+    pub(crate) use crate::filters::{Filter, UnitKind};
+    pub(crate) use crate::state::EntityId;
+    pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
+}
+
 /// Os heróis portados: o módulo do Python (`goa2/scripts/<módulo>.py`), o arquivo Rust que o
 /// traduz e se a conferência dele está completa. Só com a conferência completa o herói pode ser
 /// oferecido para jogar (`hero_is_ready`).
@@ -291,42 +310,6 @@ pub(crate) fn skip_if(key: Key, f: impl Into<Frame>) -> Frame {
     let mut f = f.into();
     f.base.skip_if = Some(key);
     f
-}
-
-pub(crate) fn select(s: crate::steps::SelectStep) -> Frame {
-    crate::steps::Step::Select(Box::new(s)).into()
-}
-
-/// `AttackSequenceStep(damage, range_val, target_id_key, is_ranged)`.
-pub(crate) fn attack(
-    damage: i32,
-    range: i32,
-    target_id_key: Option<Key>,
-    is_ranged: bool,
-) -> Frame {
-    let mut a = crate::combat::AttackSequence::new(damage, range);
-    a.target_id_key = target_id_key;
-    a.is_ranged = is_ranged;
-    crate::steps::Step::AttackSequence(Box::new(a)).into()
-}
-
-/// `MoveUnitStep`.
-pub(crate) fn move_unit(
-    unit: Option<crate::state::EntityId>,
-    unit_key: Option<Key>,
-    destination_key: Key,
-    range: i32,
-    force_straight_line: bool,
-) -> Frame {
-    let m = crate::card_steps::MoveUnitStep {
-        unit,
-        unit_key,
-        destination_key,
-        target_hex_arg: None,
-        range,
-        force_straight_line,
-    };
-    crate::steps::Step::MoveUnitFull(Box::new(m)).into()
 }
 
 /// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
