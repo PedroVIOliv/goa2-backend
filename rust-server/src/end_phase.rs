@@ -22,13 +22,13 @@ use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
-    // Nenhum efeito portado tem passos de encerramento (`finishing_steps`).
-    active::expire_effects(st, DurationType::ThisRound);
-    StepResult::then(vec![
+    let mut steps = active::finishing_frames(active::expire_effects(st, DurationType::ThisRound));
+    steps.extend([
         Step::MinionBattle.into(),
         Step::CheckLanePush.into(),
         Step::EndPhaseCleanup.into(),
-    ])
+    ]);
+    StepResult::then(steps)
 }
 
 fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
@@ -74,11 +74,9 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
                 count[game.heroes[h as usize].team.index()] += 1;
             }
         }
-        if active::has_type(st, EffectType::MinionBattleExclusion) {
-            not_ported!(
-                "MinionBattleStep: exclusão da batalha por efeito ativo (MINION_BATTLE_EXCLUSION)"
-            );
-        }
+        let excluded = battle_exclusion_reductions(game, st, zone);
+        count[0] -= excluded[0];
+        count[1] -= excluded[1];
         let diff = (count[0] - count[1]).unsigned_abs();
         if diff == 0 {
             continue;
@@ -98,6 +96,51 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
         );
     }
     StepResult::then(steps)
+}
+
+/// `_battle_exclusion_reductions`: quantos lacaios de cada time não contam na batalha, por
+/// MINION_BATTLE_EXCLUSION (Claim e Assert Dominance do Wuk). Por herói de origem: até a soma
+/// dos tetos dos efeitos dele, entre os lacaios inimigos ao lado dele dentro da zona (imunes
+/// também); o mesmo lacaio não sai duas vezes.
+fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2] {
+    let mut reductions = [0; 2];
+    // Os tetos somados por origem, na ordem em que os efeitos aparecem.
+    let mut caps: Vec<(EntityId, i32)> = Vec::new();
+    for e in &st.active_effects {
+        if e.effect_type != EffectType::MinionBattleExclusion || !e.is_active {
+            continue;
+        }
+        let cap = e.max_value.unwrap_or(0);
+        match caps.iter_mut().find(|c| c.0 == e.source) {
+            Some(c) => c.1 += cap,
+            None => caps.push((e.source, cap)),
+        }
+    }
+    if caps.is_empty() {
+        return reductions;
+    }
+    if active::topology_active(st) {
+        not_ported!("MINION_BATTLE_EXCLUSION com topologia");
+    }
+    let mut excluded: Vec<EntityId> = Vec::new();
+    for (origin, cap) in caps {
+        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.pos[origin as usize]) else {
+            continue;
+        };
+        let enemy = team.other();
+        let adjacent: Vec<EntityId> = game.board.neighbors[loc as usize]
+            .iter()
+            .flatten()
+            .filter(|n| game.board.tile(**n).zone == Some(zone))
+            .filter_map(|n| st.occupant[*n as usize])
+            .filter(|o| is_minion(st, *o).is_some_and(|(t, _)| t == enemy))
+            .filter(|o| !excluded.contains(o))
+            .collect();
+        let take = (cap.max(0) as usize).min(adjacent.len());
+        excluded.extend(&adjacent[..take]);
+        reductions[enemy.index()] += take as i32;
+    }
+    reductions
 }
 
 /// `ChooseMinionRemovalStep`: o time perdedor escolhe que lacaio sai; pesado só quando não
@@ -333,8 +376,12 @@ fn respawn_minions_at_spawn_points(
                     st.place(c, tile);
                 }
             }
+            // Ficha no nascimento sai para o lacaio nascer (sem evento, como no Python).
             Some(o) if matches!(st.entities[o as usize].kind, EntityKind::Token(_)) => {
-                not_ported!("nascimento de lacaio sobre ficha (_remove_token_from_board)");
+                if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
+                    crate::steps::markers::remove_token_from_board(st, o);
+                    st.place(c, tile);
+                }
             }
             Some(_) => blocked.push((sp.team, kind, sp.hex)),
         }
@@ -645,21 +692,14 @@ fn retrieve_cards(st: &mut State, h: u8) {
 /// `EndPhaseCleanupStep`: cartas voltam, fichas saem, sobe de nível; com upgrades a fazer,
 /// abre a fase de upgrade, senão começa a rodada seguinte.
 pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
+    // O que nasceu na batalha acaba sem os passos de encerramento (como no Python).
     active::expire_effects(st, DurationType::ThisRound);
     // Marcadores: nenhum herói portado coloca marcador ainda.
     active::cleanup_stale_effects(st);
     for h in 0..st.heroes.len() as u8 {
         retrieve_cards(st, h);
     }
-    // `_clear_tokens`: só as fichas no tabuleiro mudam algo.
-    if st
-        .entities
-        .iter()
-        .zip(&st.pos)
-        .any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(_)))
-    {
-        not_ported!("EndPhaseCleanupStep: fichas no tabuleiro (_clear_tokens)");
-    }
+    clear_tokens(game, st);
     level_up(game, st);
     if !st.pending_upgrades.is_empty() {
         return StepResult::then(vec![Step::ResolveUpgrades.into()]);
@@ -669,6 +709,28 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     st.last_turn_positions = st.pos.clone();
     st.phase = Phase::Planning;
     StepResult::done()
+}
+
+/// `_clear_tokens`: as fichas que não persistem saem do tabuleiro, na ordem do `token_pool`.
+fn clear_tokens(game: &Game, st: &mut State) {
+    for ti in 0..st.token_pool.len() {
+        if crate::state::TOKEN_SUPPLY[ti].0.persists_end_of_round() {
+            continue;
+        }
+        for i in 0..st.token_pool[ti].len() {
+            let token = st.token_pool[ti][i];
+            let Some((from, removed)) = crate::steps::markers::remove_token_from_board(st, token)
+            else {
+                continue;
+            };
+            st.emit(|| {
+                GameEvent::new(EventType::TokenRemoved)
+                    .target(token)
+                    .from(game.board.tile(from).hex)
+                    .meta("effects_removed", removed)
+            });
+        }
+    }
 }
 
 /// `_level_up`: o ouro compra níveis (obrigatório); quem não sobe ganha 1 moeda.
@@ -930,8 +992,16 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                 return hex_request(st, valid);
             }
             let t = game.board.tile_at(h).unwrap();
-            if token_on(game, st, t).is_some() {
-                not_ported!("renascer sobre ficha (_remove_token_from_board)");
+            if let Some(token) = token_on(game, st, t)
+                && let Some((from, _)) = crate::steps::markers::remove_token_from_board(st, token)
+            {
+                st.emit(|| {
+                    GameEvent::new(EventType::TokenRemoved)
+                        .actor(entity)
+                        .target(token)
+                        .from(game.board.tile(from).hex)
+                        .meta("reason", "respawn")
+                });
             }
             st.place(entity, t);
             StepResult::done()

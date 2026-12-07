@@ -214,11 +214,45 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 | `get_passive_configs` (duas passivas numa carta) | já vinha dos dados (`EffectInfo::passives`) | sem herói que use |
 
 Ainda da etapa 1:
-- **Tipo de efeito ativo sem consulta** (`PETRIFY`, `DELAYED_TRIGGER`, `ILLUSION_MINION_EQUIVALENCE`, `ENRAGED`, `EQUILIBRIUM`): criar um para com "não portado" (`EffectType::has_no_query`), em vez de o efeito ser ignorado. Quem portar a consulta tira o tipo da lista.
+- **Tipo de efeito ativo sem consulta** (`ILLUSION_MINION_EQUIVALENCE`, `ENRAGED`, `EQUILIBRIUM`; `PETRIFY` e `DELAYED_TRIGGER` saíram na etapa 2): criar um para com "não portado" (`EffectType::has_no_query`), em vez de o efeito ser ignorado. Quem portar a consulta tira o tipo da lista.
 - **Chaves de contexto** sem teto de 256 (`Key` deixou de ser `repr(u8)`).
-- **Faltam de F2**, para heróis de lotes mais adiante: `AdjacentToTerrainFilter` (Mrak, Swift), `ClearLineOfSightFilter` (Bain, Cutter), `HasStraightLineDestinationFilter` (Emmitt, Ignatia) e `SameDirectionFromOriginFilter` (Cutter, Mrak).
+- **Faltam de F2**, para heróis de lotes mais adiante: `AdjacentToTerrainFilter` (Mrak, Swift), `ClearLineOfSightFilter` (Bain, Cutter) e `SameDirectionFromOriginFilter` (Cutter, Mrak); o `HasStraightLineDestinationFilter` veio na etapa 2.
 - **F10** (`AREA_STAT_MODIFIER`, `IMMUNITY_ENEMY_ACTIONS`, `DOUBLE_ITEMS`): as três consultas seguem sem partida que as exercite de modo visível. A Misa cria o `AREA_STAT_MODIFIER` (1 vez nas gravadas; o evento e o estado conferem), mas não é atacada no mesmo turno: a conferência dela passa mesmo com a consulta ignorando o valor (teste de mutação feito em 07/12). As três têm teste direto em `tests/pieces.rs` (`active_effect_queries_without_a_game`), contra a leitura do Python. A partida que as confere vem com Cordelia, Dodger, Tali e Trinkets (`AREA_STAT_MODIFIER`), Emmitt, Hanu, Snorri e Whisper (`IMMUNITY_ENEMY_ACTIONS`) e Min (`DOUBLE_ITEMS`); vale gravar uma partida dirigida em que o efeito mude uma defesa.
 - **`PRE_ACTION_MOVEMENT`** saiu da lista dos tipos que param: a Misa o cria e as partidas dela o conferem.
+
+### O que a etapa 2 da fundação entregou
+
+Peças prontas para os lotes 3, 4 e 12 (fichas, passos de encerramento, lacaios e zonas). Mesma legenda da etapa 1; "aleatórias" quer dizer que o caminho só roda nas partidas aleatórias, sem parada. Os heróis de prova são o Wuk (lote 3) e a Xargatha (lote 4), os dois prontos: as 2 partidas de cada batem inteiras (Wuk 1.318 e 2.745 decisões, 7.176 comparações de contrato; Xargatha 666 e 1.833, 4.296) e 1.800 aleatórias com cada um (2,5 milhões de decisões) não param. "Mutação" quer dizer que a peça foi quebrada de propósito para ver se a conferência acusa.
+
+| Python | Rust | Conferência |
+|---|---|---|
+| `PlaceTokenStep(token_type=T, hex_key=h, output_key=o, owner_key=k, existing_token_key=e, is_immune=b)` | `PlaceToken { output_key: Some(Key::O), ..PlaceToken::new(TokenType::T, Key::H) }`; sem ficha livre, pede qual tirar e coloca de novo | partida (Wuk: 221 colocações, 186 pedidos de qual árvore tirar); `owner_key`, `existing_token_key` e `is_immune`: sem teste |
+| `RemoveTokenStep(token_key=k)` | `Step::RemoveToken { token: UnitRef::Key(Key::K) }`; leva junto os efeitos presos à ficha (`source` ou `scope.origin`) | partida (Wuk, custo de tirar árvore) e teste |
+| `MoveTokenStep(token_key, destination_key, range_val)` | `MoveToken::new(Key::T, Key::D, n)` | teste |
+| `TokenTypeFilter(token_type=T)` | `Filter::TokenType(Some(TokenType::T))` | partida (Wuk) |
+| fim da rodada: saem as fichas que não persistem (Zombie, Pyro e Tree ficam) | `end_phase::clear_tokens`, `TokenType::persists_end_of_round` | árvore que fica: partida (Wuk); a que sai: teste |
+| ação de limpar com ficha ao lado | `steps/cards.rs` (`clear`: `MultiSelect` e `RemoveToken`) | partida (Wuk, 10 pedidos) |
+| lacaio ou herói que nasce em casa com ficha (a ficha sai) | `end_phase.rs` | sem teste |
+| ficha imune a ações inimigas | `Entity::immune`, `Bound::Immunity` | sem teste |
+| `MoveSequenceStep(pass_through_obstacles, force_straight_line, force_full_distance)` | `MoveSequence { pass_through: true, force_straight_line: true, ..MoveSequence::new(herói, n, Key::D) }` | linha reta atravessando: partida (Wuk, Trample); `force_full_distance`: sem teste |
+| `PushUnitStep(source_key=k)` | `Step::PushUnit { source_key: Some(Key::K), .. }` | sem teste (Mortimer) |
+| `MINION_BATTLE_EXCLUSION` | `end_phase::battle_exclusion_reductions` | teste; a partida do Wuk cria o efeito, mas passa com a redução zerada (mutação) |
+| `CreateEffectStep(effect_type=DELAYED_TRIGGER, finishing_steps=[...])` | `ActiveEffect { finishing_steps: vec![...], ..ActiveEffect::new(EffectType::DelayedTrigger, ..) }` em `create_effect_step` | fim da rodada: partida (Xargatha, 12 gatilhos, nunca com lacaio ao lado: a seleção obrigatória aborta até o fim dos passos, e sem essa fronteira a conferência quebra); com vítima: teste e aleatórias |
+| `end_turn` com passos de encerramento, `AdvanceTurnStep(expire_effect_ids)` | `phases::end_turn`, `Step::AdvanceTurn { expire }` | teste |
+| `FinishedExpiringEffectStep` | `Step::FinishedExpiringEffect` (fronteira do aborto, como `ConfirmResolution`) | partida (mutação) |
+| `PETRIFY` | as restrições são as genéricas; "conta como terreno": `rules::is_terrain_hex` | restrições: partida (Xargatha, mutação); terreno: teste, porque nenhum filtro portado lê terreno assim |
+| `CountAdjacentEnemiesStep(output_key, multiplier, subtract)` | `Step::CountAdjacentEnemies { .. }` | teste; as partidas passam com o bônus zerado (mutação) |
+| `MinionTypesFilter(minion_types=[...])` | `Filter::MinionTypes(&[MinionType::..])`; com ilusão para em "não portado" | aleatórias; por partida só sem candidato |
+| `BattleZoneFilter`, `SpawnPointTeamFilter(friendly=...)` | `Filter::BattleZone`, `Filter::SpawnPointTeam { friendly }`, com a Tide of Darkness (`filters::has_tide_of_darkness`) | sem teste (Dodger) |
+| `SpawnPointFilter(minion_only=...)`, `AdjacentSpawnPointFilter(battle_zone_only=..., minion_only=...)` | os campos com o mesmo nome | teste (Whisper, Dodger) |
+| `HasStraightLineDestinationFilter(distance, max_distance, pass_through_obstacles)` | `Filter::HasStraightLineDestination { .. }` | sem teste (Ignatia, Emmitt) |
+
+O que os lotes 3, 4 e 12 ainda não encontram:
+- **Lote 3:** Ignatia: `PlaceTokenTrailStep` (o rastro de Magma) e a consulta de `EQUILIBRIUM`. Mortimer: nada de peça; o Zombie persiste e o `source_key` do empurrão existe, os dois sem teste.
+- **Lote 4:** Dodger: `RespawnMinionAtHexStep` (291 linhas, dois modos, suprimento por faixa), `GainItemStep` e a consulta de `REPEAT_PREVENTION`. Whisper: `ForceDefenseCardMovementStep` (180 linhas) e `UnitOnSpawnPointFilter`.
+- **Lote 12:** Gydion: as magias (`CastSpellStep`, `PrepareSpellbookStep`, `RemovePreparedSpellsStep`, `WishSequenceStep`, gatilho `BEFORE_PREPARE_SPELLBOOK`), `RespawnMinionAtHexStep`, `RestoreSpentLifeCounterStep`, `CanBePlacedByActorFilter`, a consulta de `ATTACK_IMMUNITY` e a ficha Familiar.
+- **Fichas, para lotes de depois:** `PlaceTokenBatchStep` (Emmitt, Mrak), `PlaceTokensInLineStep` (Mrak), `effective_token_type` (NebKher, Mind Grip), efeito preso a ficha (`token_id`: Min, Tali, Trinkets) e minas no `MoveUnit` e no `PushUnit`. Os `finishing_steps` não resolvem `color_key` na criação (`resolve_steps`): nenhum herói portado usa.
+- **Conferência com fichas:** o gravador pula a foto que tem ficha no tabuleiro, então quase todo trecho do Wuk é pulado (13 de 595 chegam) e a conferência dele vale pelo replay desde o começo. Liberar a ficha na foto é do `tools/conferencia/`.
 
 ### Como escrever um passo
 
@@ -328,6 +362,8 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 | 07/12/2026 | Rust (`fundacao-1`, release), depois da etapa 1 da fundação, da Rowenna e da Misa | 208,9 | 10.549 | 298.394 | Arien × Brogan, coleta desligada. Medidos alternados, 3 rodadas de 10 s, cpu 5 a 100%, passada mediana em mil decisões/s: antes (`cefc368`) 292,6 / 295,9 / 299,4; depois 296,3 / 298,4 / 298,6. Melhor passada: antes 310,2 / 314,3 / 313,5; depois 315,1 / 312,9 / 312,7. Iguais dentro do ruído: a etapa não deixou Arien × Brogan mais lento. A máquina estava mais carregada que na medição de cima; o que vale é a comparação lado a lado |
 
+| 07/12/2026 | Rust (`fundacao-2`, release), depois da etapa 2 da fundação, do Wuk e da Xargatha | 111,3 | 5.620 | 158.986 | Arien × Brogan, coleta desligada, máquina com a geração do bot (metade da vazão da linha de cima). Medidos alternados, 3 rodadas de 10 s, cpu 5, passada mediana em mil decisões/s: antes (`8fe7b8c`) 161,4 / 163,2 / 161,0; depois 157,8 / 159,0 / 159,7 (1,9% abaixo). `--diag`: aplicar uma decisão 3.605 → 3.630 ns (+0,7%), copiar o estado 1.141 → 1.149 ns, listar igual; heap do estado 4.283 → 4.386 bytes. A causa é tamanho: `ActiveEffect` 208 → 232 bytes (`finishing_steps`) e `Entity` com dono e imunidade. Compensação proposta: as 5 listas curtas de enum do `ActiveEffect` (restrições, deslocamentos, cores, tipos de lacaio) virarem conjuntos de bits |
+
 O contrato (eventos, textos, ordem das opções) não custa nada com a coleta desligada: +1% sobre a base com a mesma compilação, dentro do ruído. O que foi preciso para isso:
 - **uma unidade de compilação** (`codegen-units = 1` no `Cargo.toml`). Com as 16 do padrão, a primeira versão do contrato media 5% abaixo da base, e nenhum corte no código novo mexia nesse número: as funções de `rules.rs`, que não tinham mudado, estavam compiladas de outro jeito (outro tamanho, outras funções embutidas). Com uma unidade a base ganha de 3% a 5% e essa diferença some;
 - **o texto impresso das cartas fora do `CardDef`** (`data::card_print`): dentro dele, a régua caía de 1,5% a 2,5% (medido com uma unidade). A causa provável, não conferida, é a memória: os textos ficam entre os blocos que o motor lê o tempo todo;
@@ -381,7 +417,7 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 1. ~~Regravar as partidas dos outros heróis~~ (feito em 07/12): os 30 `<herói>-brogan` (2 sementes cada) e o da Razzle em `traces-pendentes/` estão em `tools/conferencia/regravar_fixtures.py` e regravados com eventos e pedidos; as decisões, os pontos de retomada e os estados ficaram idênticos aos das antigas.
 2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
 3. **Os outros 30 heróis do pool** (28 depois da Rowenna e da Misa). A Cordelia, que é beta (`is_playtest=True` no Python), fica de fora até sair oficialmente (decisão do Jonathan, 07/12/2026): o lote 2 passa a ser Sabina e Wasp. Pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
-   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta, **feita em 07/12** (ver "O que a etapa 1 da fundação entregou"), com a Rowenna e a Misa portadas como prova; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
+   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta, **feita em 07/12** (ver "O que a etapa 1 da fundação entregou"), com a Rowenna e a Misa portadas como prova; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas, **feita em 07/12** (ver "O que a etapa 2 da fundação entregou"), com o Wuk e a Xargatha portados como prova; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
    - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
    - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
    - essas partidas já trazem eventos e textos de pedido: o contrato de cada herói é conferido junto com as regras.

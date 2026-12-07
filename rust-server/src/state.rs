@@ -85,6 +85,18 @@ pub const TOKEN_SUPPLY: [(TokenType, u8, &str); 15] = [
     (TokenType::Familiar, 1, "familiar"),
 ];
 
+impl TokenType {
+    /// `TokenType.value`: o prefixo do id e o texto dos eventos e pedidos.
+    pub fn name(self) -> &'static str {
+        TOKEN_SUPPLY[self as usize].2
+    }
+
+    /// `Token.persists_end_of_round` (`GameSetup`): só estas fichas ficam no fim da rodada.
+    pub fn persists_end_of_round(self) -> bool {
+        matches!(self, TokenType::Zombie | TokenType::Pyro | TokenType::Tree)
+    }
+}
+
 impl Team {
     pub fn index(self) -> usize {
         self as usize
@@ -125,6 +137,23 @@ pub struct Entity {
     /// número de entidades no tabuleiro, sem buracos). Quem entra vai para o fim, quem só muda
     /// de casa fica onde está. Fora do tabuleiro: 0. Ver `State::board_order`.
     pub rank: u16,
+    /// Só fichas: `Token.owner_id`, o herói que a colocou por último (fica depois de a ficha
+    /// sair do tabuleiro, como no Python).
+    pub owner: Option<u8>,
+    /// Só fichas: `Token.is_immune_to_enemy_actions`, decidido a cada colocação.
+    pub immune: bool,
+}
+
+impl Entity {
+    pub fn new(kind: EntityKind, num: u16) -> Entity {
+        Entity {
+            kind,
+            num,
+            rank: 0,
+            owner: None,
+            immune: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -194,7 +223,8 @@ pub struct State {
     pub cards: Vec<CardInst>,
     /// Lacaios de cada time, na ordem de criação.
     pub minions: [Vec<EntityId>; 2],
-    /// Fichas fora do tabuleiro, por tipo (índice em `TOKEN_SUPPLY`).
+    /// `token_pool`: todas as fichas de cada tipo (índice em `TOKEN_SUPPLY`), no tabuleiro ou
+    /// fora dele, na ordem de criação.
     pub token_pool: Vec<Vec<EntityId>>,
     /// Onde cada entidade estava na virada do turno.
     pub last_turn_positions: Vec<Option<TileId>>,
@@ -275,7 +305,7 @@ impl State {
                 self.next_entity_id - 1
             }
         };
-        self.entities.push(Entity { kind, num, rank: 0 });
+        self.entities.push(Entity::new(kind, num));
         self.pos.push(None);
         self.last_turn_positions.push(None);
         (self.entities.len() - 1) as EntityId

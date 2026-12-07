@@ -37,6 +37,8 @@ pub enum V {
     Hex(Hex),
     /// O id de um efeito ativo: "eff_e_12".
     Effect(u16),
+    /// `TokenType.value`: "tree".
+    Token(crate::state::TokenType),
     /// As opções do pedido, como o Python escreve uma lista num texto: "['a', 'b']".
     Offered,
 }
@@ -94,6 +96,7 @@ impl V {
             V::Action(a) => a.name().into(),
             V::Hex(h) => h.to_string(),
             V::Effect(n) => format!("eff_e_{n}"),
+            V::Token(t) => t.name().into(),
             V::Offered => {
                 let ids: Vec<String> = offered
                     .iter()

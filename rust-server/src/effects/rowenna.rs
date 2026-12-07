@@ -326,13 +326,7 @@ fn choose_and_place(p: &Placing, radius: Option<i32>) -> Vec<Frame> {
 /// Close Quarters, Melee, Grand Melee: o movimento e "se você está ao lado de um herói inimigo".
 fn move_then_check(hero: u8, range: i32) -> Vec<Frame> {
     vec![
-        Step::MoveSequence {
-            unit: hero,
-            range,
-            range_stat: false,
-            destination_key: Key::TargetHex,
-        }
-        .into(),
+        MoveSequence::new(hero, range, Key::TargetHex).into(),
         CountStep::units(
             vec![
                 Filter::within(1),

@@ -11,72 +11,110 @@ use crate::state::{EntityId, EntityKind, Game, State, TokenType};
 use crate::steps::{SelectStep, Step};
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
-/// `MoveSequenceStep` (`steps/movement.py`).
-pub fn move_sequence(
-    unit: u8,
-    range: i32,
-    range_stat: bool,
-    destination_key: Key,
-    optional: bool,
-    game: &Game,
-    st: &mut State,
-) -> StepResult {
-    let actor = st.hero_entity(unit);
-    let action_range = if range_stat {
-        rules::computed_stat(game, st, actor, Stat::Movement, range)
-    } else {
-        range
-    };
-    let range = effective_range(game, st, actor, action_range);
-    // A aura de movimento (`get_movement_aura`) de uma carta ativa do herói: o movimento
-    // atravessa obstáculos.
-    let pass_through = rules::active_aura_cards(game, st, unit)
-        .iter()
-        .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
-    if crate::active::has_type(st, crate::active::EffectType::MovementAuraZone) {
-        not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
-    }
-    let base = Base {
-        optional,
-        ..Default::default()
-    };
-    let mv = Frame {
-        base: base.clone(),
-        step: Step::MoveUnit(MoveUnit {
-            unit: UnitRef::Id(actor),
+/// `MoveSequenceStep` (`steps/movement.py`): escolhe o destino e anda. Só para ações de
+/// movimento. Os padrões são os do Python (`MoveSequence::new`).
+#[derive(Clone, Debug)]
+pub struct MoveSequence {
+    pub unit: u8,
+    pub range: i32,
+    /// Soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
+    pub range_stat: bool,
+    pub destination_key: Key,
+    /// `pass_through_obstacles`.
+    pub pass_through: bool,
+    pub force_straight_line: bool,
+    /// Só destinos a exatamente o alcance.
+    pub force_full_distance: bool,
+}
+
+impl MoveSequence {
+    /// `MoveSequenceStep(unit_id=..., range_val=..., destination_key=...)`.
+    pub fn new(unit: u8, range: i32, destination_key: Key) -> MoveSequence {
+        MoveSequence {
+            unit,
+            range,
+            range_stat: false,
             destination_key,
-            range,
-            is_movement_action: true,
-            pass_through,
-            ..Default::default()
-        }),
-    };
-    if st.ctx.get(destination_key).is_some_and(Val::truthy) {
-        return StepResult::then(vec![mv]);
+            pass_through: false,
+            force_straight_line: false,
+            force_full_distance: false,
+        }
     }
-    let filters = vec![
-        Filter::Obstacle {
-            is_obstacle: false,
-            exclude: Some(actor),
-            exclude_key: None,
-        },
-        Filter::MovementPath {
-            range,
-            unit: UnitRef::Id(actor),
-            pass_through,
-        },
-    ];
-    StepResult::then(vec![
-        Frame {
-            base,
-            step: Step::Select(Box::new(SelectStep::hex(
-                Prompt::with("Select Movement Destination (Range {})", &[V::Int(range)]),
+
+    pub fn resolve(&self, optional: bool, game: &Game, st: &mut State) -> StepResult {
+        let destination_key = self.destination_key;
+        let actor = st.hero_entity(self.unit);
+        let action_range = if self.range_stat {
+            rules::computed_stat(game, st, actor, Stat::Movement, self.range)
+        } else {
+            self.range
+        };
+        let range = effective_range(game, st, actor, action_range);
+        // A aura de movimento (`get_movement_aura`) de uma carta ativa do herói: o movimento
+        // atravessa obstáculos.
+        let pass_through = self.pass_through
+            || rules::active_aura_cards(game, st, self.unit)
+                .iter()
+                .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
+        if !pass_through && crate::active::has_type(st, crate::active::EffectType::MovementAuraZone)
+        {
+            not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
+        }
+        let base = Base {
+            optional,
+            ..Default::default()
+        };
+        let mv = Frame {
+            base: base.clone(),
+            step: Step::MoveUnit(MoveUnit {
+                unit: UnitRef::Id(actor),
                 destination_key,
-                filters,
-            ))),
-        },
-        mv,
-    ])
+                range,
+                is_movement_action: true,
+                pass_through,
+                force_straight_line: self.force_straight_line,
+                ..Default::default()
+            }),
+        };
+        if st.ctx.get(destination_key).is_some_and(Val::truthy) {
+            return StepResult::then(vec![mv]);
+        }
+        let mut filters = vec![
+            Filter::Obstacle {
+                is_obstacle: false,
+                exclude: Some(actor),
+                exclude_key: None,
+            },
+            Filter::MovementPath {
+                range,
+                unit: UnitRef::Id(actor),
+                pass_through,
+            },
+        ];
+        if self.force_straight_line {
+            filters.push(Filter::InStraightLine {
+                origin: Some(actor),
+            });
+            filters.push(Filter::StraightLinePath {
+                origin: Some(actor),
+                pass_through,
+            });
+        }
+        if self.force_full_distance {
+            filters.push(Filter::range(Some(range), Some(range)));
+        }
+        StepResult::then(vec![
+            Frame {
+                base,
+                step: Step::Select(Box::new(SelectStep::hex(
+                    Prompt::with("Select Movement Destination (Range {})", &[V::Int(range)]),
+                    destination_key,
+                    filters,
+                ))),
+            },
+            mv,
+        ])
+    }
 }
 
 /// `MoveSequenceStep._get_effective_range`: o teto de MOVEMENT_ZONE (é sempre ação de movimento).
@@ -114,7 +152,7 @@ fn mines_on_board(st: &State) -> bool {
 }
 
 /// A casa de destino guardada no contexto (o Python guarda `Hex` ou o dicionário dele).
-fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
+pub(crate) fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
     match st.ctx.get(k) {
         Some(Val::Hex(h)) => Some(*h),
         Some(v) if v.truthy() => not_ported!("chave {k} com {v:?} no lugar de casa"),
@@ -216,12 +254,14 @@ impl MoveUnit {
     }
 }
 
-/// `PushUnitStep` (`steps/movement.py`), com origem em quem age e sem `ignore_obstacles`.
+/// `PushUnitStep` (`steps/movement.py`), sem `source_hex` e sem `ignore_obstacles`.
+#[allow(clippy::too_many_arguments)]
 pub fn push_unit(
     target_key: Key,
     distance_key: Option<Key>,
     distance: i32,
     collision_key: Option<Key>,
+    source_key: Option<Key>,
     optional: bool,
     game: &Game,
     st: &mut State,
@@ -237,7 +277,10 @@ pub fn push_unit(
     let Some(target_loc) = st.pos[target as usize] else {
         return StepResult::done();
     };
-    let Some(src) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+    let source = source_key
+        .and_then(|k| st.ctx.entity(k))
+        .and_then(|s| st.pos[s as usize]);
+    let Some(src) = source.or_else(|| st.current_actor.and_then(|a| st.pos[a as usize])) else {
         return StepResult::done();
     };
     if src == target_loc {
