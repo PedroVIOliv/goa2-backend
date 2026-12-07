@@ -269,6 +269,9 @@ pub fn find_reachable(
     _moved: Option<EntityId>,
 ) -> Vec<crate::board::TileId> {
     let actor = st.current_actor;
+    if active::topology_active(st) {
+        not_ported!("find_reachable_hexes com topologia");
+    }
     let mut reachable = vec![start];
     if max_steps <= 0 {
         return reachable;
@@ -312,6 +315,9 @@ pub fn validate_movement_path(
     pass_through: bool,
 ) -> bool {
     let actor = st.current_actor;
+    if active::topology_active(st) {
+        not_ported!("validate_movement_path com topologia");
+    }
     if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
         return false;
     }
