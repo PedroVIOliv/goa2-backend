@@ -6,6 +6,7 @@
 
 use crate::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
+use crate::effects::EffectInfo;
 use crate::error::SetupError;
 use crate::py::PyRandom;
 use serde_json::{Value, json};
@@ -129,6 +130,8 @@ pub struct GameHero {
 pub struct Game {
     pub board: Board,
     pub cards: Vec<CardDef>,
+    /// Por carta: o que a tabela de efeitos diz do efeito dela (`None` sem efeito registrado).
+    pub effects: Vec<Option<&'static EffectInfo>>,
     pub heroes: Vec<GameHero>,
     pub game_type: GameType,
     pub seed: u128,
@@ -205,6 +208,11 @@ pub struct State {
 }
 
 impl Game {
+    /// `CardEffectRegistry.get(card.effect_id)`, já resolvido na criação da partida.
+    pub fn effect(&self, card: CardId) -> Option<&'static EffectInfo> {
+        self.effects[card as usize]
+    }
+
     pub fn entity_py_id(&self, e: &Entity) -> String {
         match e.kind {
             EntityKind::Hero(h) => self.heroes[h as usize].id.clone(),
@@ -331,6 +339,7 @@ pub fn create_game(
     let mut game = Game {
         board,
         cards: Vec::new(),
+        effects: Vec::new(),
         heroes: Vec::new(),
         game_type,
         seed,
@@ -461,6 +470,12 @@ pub fn create_game(
             st.place(entity, spot);
         }
     }
+
+    game.effects = game
+        .cards
+        .iter()
+        .map(|c| crate::effects::info(&c.effect_id))
+        .collect::<Result<_, _>>()?;
 
     // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
     for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {

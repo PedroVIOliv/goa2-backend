@@ -4,7 +4,7 @@
 
 use crate::active::{self, DisplacementType, EffectType};
 use crate::context::{Key, Val};
-use crate::data::Action;
+use crate::data::{Action, Trigger};
 use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
@@ -189,7 +189,7 @@ pub fn push_unit(
     if !matches!(st.entities[target as usize].kind, EntityKind::Token(_)) {
         steps.push(
             Step::CheckPassiveAbilities {
-                trigger: "after_push",
+                trigger: Trigger::AfterPush,
                 hero: None,
             }
             .into(),
@@ -537,7 +537,7 @@ pub fn passive_card(
 /// `OfferPassiveStep` (`steps/effects.py`), sem passiva concedida por efeito ativo.
 pub fn offer_passive(
     card: crate::state::CardId,
-    trigger: &'static str,
+    trigger: Trigger,
     is_optional: bool,
     hero: Option<u8>,
     base: &mut Base,
@@ -551,9 +551,7 @@ pub fn offer_passive(
         return StepResult::done();
     };
     // `current_effect_id`: carta virada não tem efeito.
-    if st.cards[c as usize].facedown
-        || crate::effects::info(&game.cards[c as usize].effect_id).is_none()
-    {
+    if st.cards[c as usize].facedown || game.effect(c).is_none() {
         return StepResult::done();
     }
     let execute = |st: &State| {

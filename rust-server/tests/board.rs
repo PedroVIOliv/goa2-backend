@@ -4,7 +4,6 @@
 use goa2::board::{Board, Hex, MinionType, SpawnKind, Team};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 fn hex(v: &Value) -> Hex {
     let a = v.as_array().unwrap();
@@ -51,7 +50,7 @@ fn boards_match_the_reference() {
     for entry in std::fs::read_dir("tests/fixtures/board").unwrap() {
         let path = entry.unwrap().path();
         let fx: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let b = Board::load(&Path::new("data/maps").join(path.file_name().unwrap())).unwrap();
+        let b = Board::builtin(path.file_stem().unwrap().to_str().unwrap()).unwrap();
         let name = path.display();
 
         assert_eq!(b.map_id, fx["map_id"].as_str().unwrap(), "{name}");

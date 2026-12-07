@@ -15,7 +15,6 @@
 //! uma decisão, em cada ponto de decisão das partidas.
 
 use goa2::board::Board;
-use goa2::data::load_heroes;
 use goa2::engine::{ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{CardId, Game, GameType, Phase, State, create_game, digest};
 use serde_json::{Value, json};
@@ -206,8 +205,7 @@ fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
 /// com o Python é erro: a régua não mede outra partida.
 fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, String> {
     let seed = field(rec, "seed")?.as_u64().ok_or("semente não é número")?;
-    let board = Board::load(&Path::new("data/maps").join(format!("{}.json", text(rec, "map")?)))
-        .map_err(|e| e.to_string())?;
+    let board = Board::builtin(text(rec, "map")?).map_err(|e| e.to_string())?;
     let game_type = if text(rec, "game_type")? == "QUICK" {
         GameType::Quick
     } else {
@@ -533,7 +531,7 @@ fn main_inner() -> Result<(), String> {
         }
     }
     quiet_not_ported();
-    let heroes = load_heroes(Path::new("data/heroes.json")).map_err(|e| e.to_string())?;
+    let heroes = goa2::data::heroes().map_err(|e| e.to_string())?;
     let mut games = Vec::new();
     for rec in read_records(Path::new(&file))? {
         games.push(prepare(&heroes, &rec?)?);

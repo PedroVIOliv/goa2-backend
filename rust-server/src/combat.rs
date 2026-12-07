@@ -7,7 +7,7 @@
 use crate::active::EffectType;
 use crate::board::{MinionType, Team};
 use crate::context::{Key, Val};
-use crate::data::{Action, CardState, Stat};
+use crate::data::{Action, CardState, Stat, Trigger};
 use crate::effects;
 use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::Filter;
@@ -140,7 +140,7 @@ impl AttackSequence {
             }
             .into(),
             Step::CheckPassiveAbilities {
-                trigger: "before_action",
+                trigger: Trigger::BeforeAction,
                 hero: None,
             }
             .into(),
@@ -363,7 +363,7 @@ pub fn reaction_window(
                 return StepResult::then(vec![
                     Step::DiscardCard { card: c, hero: h }.into(),
                     Step::CheckPassiveAbilities {
-                        trigger: "before_defense",
+                        trigger: Trigger::BeforeDefense,
                         hero: Some(h),
                     }
                     .into(),
@@ -429,11 +429,10 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     {
         return StepResult::done();
     }
-    let effect_id = &game.cards[card as usize].effect_id;
-    let Some(info) = effects::info(effect_id) else {
+    let Some(info) = game.effect(card) else {
         return StepResult::done();
     };
-    let steps = if info.overrides("build_defense_steps") {
+    let steps = if info.defense_steps {
         effects::get_defense_steps(game, st, h, card)
     } else {
         effects::get_steps(game, st, h, card)
@@ -476,9 +475,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     if !find_defense_card(st, h, card) || st.cards[card as usize].facedown {
         return StepResult::done();
     }
-    if effects::info(&game.cards[card as usize].effect_id)
-        .is_some_and(|e| e.overrides("build_on_block_steps"))
-    {
+    if game.effect(card).is_some_and(|e| e.on_block_steps) {
         not_ported!(
             "efeito ao bloquear ({})",
             game.cards[card as usize].effect_id
@@ -672,7 +669,7 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
         .set(Key::DiscardedCardOwnerId, Val::Entity(st.hero_entity(h)));
     StepResult::then(vec![
         Step::CheckPassiveAbilities {
-            trigger: "after_card_discard",
+            trigger: Trigger::AfterCardDiscard,
             hero: Some(h),
         }
         .into(),

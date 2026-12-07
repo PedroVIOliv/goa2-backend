@@ -1,5 +1,6 @@
 //! Dados dos heróis, lidos de `data/heroes.json` (exportado do Python por
-//! `tools/conferencia/export_heroes.py`). Nada aqui muda durante a partida.
+//! `tools/conferencia/export_heroes.py`) e embutidos no binário. Nada aqui muda durante a
+//! partida.
 
 use crate::error::DataError;
 use serde::Deserialize;
@@ -77,6 +78,28 @@ impl Stat {
     }
 }
 
+/// `PassiveTrigger` (`domain/models/enums.py`): quando uma passiva pode disparar.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    BeforeDefense,
+    BeforeAttack,
+    BeforeMovement,
+    BeforeSkill,
+    BeforePrepareSpellbook,
+    BeforeAction,
+    AfterBasicSkill,
+    AfterBasicAction,
+    AfterAttack,
+    AfterMovement,
+    AfterPush,
+    AfterPlaceMarker,
+    AfterCardDiscard,
+    AfterPrimaryAction,
+    AfterResolveCard,
+    AfterLaugh,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CardState {
@@ -149,16 +172,16 @@ struct HeroesFile {
     heroes: Vec<HeroDef>,
 }
 
-/// Os heróis de um arquivo no formato de `data/heroes.json`.
-pub fn load_heroes(path: &std::path::Path) -> Result<Vec<HeroDef>, DataError> {
-    let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    heroes_from_json(&text, &path.display().to_string())
+/// Os heróis embutidos no binário (`data/heroes.json`).
+pub fn heroes() -> Result<Vec<HeroDef>, DataError> {
+    heroes_from_json(
+        include_str!("../data/heroes.json"),
+        "data/heroes.json (embutido)",
+    )
 }
 
-/// `name` diz de onde o texto veio, para a mensagem de erro.
+/// Heróis no formato de `data/heroes.json`. `name` diz de onde o texto veio, para a mensagem
+/// de erro.
 pub fn heroes_from_json(text: &str, name: &str) -> Result<Vec<HeroDef>, DataError> {
     let f: HeroesFile = serde_json::from_str(text).map_err(|source| DataError::Json {
         name: name.to_string(),

@@ -3,13 +3,12 @@
 
 use goa2::active::EffectType;
 use goa2::board::{Board, MinionType};
-use goa2::data::{CardState, load_heroes};
+use goa2::data::CardState;
 use goa2::engine::{Player, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{EntityKind, GameType, State, create_game};
 use goa2::steps::Step;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
 
 #[test]
 fn shield_saves_a_friendly_minion_for_a_silver_card() {
@@ -25,8 +24,8 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
         .iter()
         .find(|p| p["effects"][0]["source_card_id"] == "brogan_shield")
         .unwrap();
-    let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
-    let board = Board::load(Path::new("data/maps/forgotten_island.json")).unwrap();
+    let heroes = goa2::data::heroes().unwrap();
+    let board = Board::builtin("forgotten_island").unwrap();
     let (game, _) =
         create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 2).unwrap();
     let mut st = goa2::snapshot::load(&game, p).unwrap();

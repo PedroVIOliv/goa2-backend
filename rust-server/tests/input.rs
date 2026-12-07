@@ -2,17 +2,15 @@
 //! resposta do tipo certo fora das opções continua aceita (ticket 10).
 
 use goa2::board::Board;
-use goa2::data::load_heroes;
 use goa2::engine::{ReqKind, Sel, process_stack, submit_input};
 use goa2::error::InputError;
 use goa2::phases::{commit_card, pass_turn};
 use goa2::state::{GameType, Phase, create_game};
-use std::path::Path;
 
 #[test]
 fn bad_input_is_an_error_and_changes_nothing() {
-    let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
-    let board = Board::load(Path::new("data/maps/forgotten_island.json")).unwrap();
+    let heroes = goa2::data::heroes().unwrap();
+    let board = Board::builtin("forgotten_island").unwrap();
     let (game, mut st) =
         create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 1).unwrap();
     let before = format!("{st:?}");
@@ -73,4 +71,16 @@ fn bad_input_is_an_error_and_changes_nothing() {
     submit_input(&mut st, Sel::Tag("YES")).unwrap();
     process_stack(&game, &mut st);
     assert_eq!(st.request.unwrap().kind, ReqKind::ChooseAction);
+}
+
+/// Só o herói com a conferência completa pode ser oferecido para jogar.
+#[test]
+fn only_checked_heroes_are_ready() {
+    let heroes = goa2::data::heroes().unwrap();
+    let ready: Vec<&str> = heroes
+        .iter()
+        .filter(|h| goa2::effects::hero_is_ready(h).unwrap())
+        .map(|h| h.name.as_str())
+        .collect();
+    assert_eq!(ready, ["Arien", "Brogan"]);
 }

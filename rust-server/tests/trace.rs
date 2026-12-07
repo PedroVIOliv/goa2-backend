@@ -9,13 +9,12 @@
 //! não portado na rodada 1 não esconde o resto da partida.
 
 use goa2::board::Board;
-use goa2::data::{HeroDef, load_heroes};
+use goa2::data::HeroDef;
 use goa2::engine::{Player, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{Game, GameType, Phase, State, create_game, digest};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
 use std::sync::Once;
 
 fn traces() -> Vec<(String, Value)> {
@@ -47,10 +46,7 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
             .collect()
     };
     let (red, blue) = (names("red"), names("blue"));
-    let board = Board::load(
-        &Path::new("data/maps").join(format!("{}.json", head["map"].as_str().unwrap())),
-    )
-    .unwrap();
+    let board = Board::builtin(head["map"].as_str().unwrap()).unwrap();
     let game_type = if head["game_type"] == "QUICK" {
         GameType::Quick
     } else {
@@ -419,7 +415,7 @@ fn segment(
 
 #[test]
 fn initial_state_matches_the_reference() {
-    let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
+    let heroes = goa2::data::heroes().unwrap();
     let all = traces();
     assert!(!all.is_empty());
     for (file, g) in &all {
@@ -441,7 +437,7 @@ fn initial_state_matches_the_reference() {
 #[test]
 fn games_follow_the_reference() {
     quiet_not_ported();
-    let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
+    let heroes = goa2::data::heroes().unwrap();
     let mut report = Vec::new();
     let mut failures = Vec::new();
     for (file, g) in traces() {
