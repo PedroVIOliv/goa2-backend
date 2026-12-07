@@ -502,7 +502,7 @@ impl Step {
                 st.ctx.set(key, value.clone());
                 StepResult::done()
             }
-            Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(*trigger, *hero, game, st),
+            Step::CheckPassiveAbilities { trigger, hero } => check_passive_abilities(trigger, *hero, game, st),
             Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
             Step::ResolvePreActionMovement { .. } => {
                 if crate::active::has_type(st, crate::active::EffectType::PreActionMovement) {
