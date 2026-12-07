@@ -1,0 +1,52 @@
+# Mapa: motor do GoA2 em Rust
+
+Label: wayfinder:map
+
+## Destination
+
+Uma **especificação fechada** do motor Rust (motor de regras mais a parte quente do bot) capaz de **substituir o motor de referência em todos os usos**: jogo ao vivo, bots e geração de partidas. Ele precisa ter todas as funções do motor de referência, exceto as que o Rust tornar desnecessárias, cada exceção justificada. A especificação vem com a decisão **vai/não vai**, tomada pelo ganho medido numa prova de conceito. Ao fim do mapa, escrever o motor é execução pura.
+
+## Notes
+
+- **O motor de referência é o Python da branch `ludoroo-ai`** (fork `jonathangoncalves/goa2-backend`, worktree local `/var/www/html/goa2/goa2-backend.wt/ludoroo-ai`): o Python original mais as nossas diferenças de regra. O Rust copia as regras dele; por dentro ele é livre, com foco em performance. Decisão de 07/12/2026.
+- **O Python original continua vivo.** O Pedro segue escrevendo cartas e regras em Python até ele decidir trocar pelo Rust. Por isso:
+  - a conferência de regras é permanente;
+  - traduzir uma carta nova do Python para o Rust tem que ser quase mecânico, com os mesmos blocos e nomes de passos.
+- **Escopo:** o motor mais a parte quente do bot (busca ISMCTS, regra de bolso, tradução da posição para a rede). A geração de partidas roda inteira no Rust. O treino fica em Python (PyTorch) e conversa com o Rust por arquivo, sem ponte a cada lance.
+- **As diferenças de regra ficam documentadas** em `docs/diferencas-de-regra.md`: como é no Python original e como fizemos. Só entram as de regra e de menu; as estruturais e as de velocidade não.
+- **Pessoas:**
+  - Jonathan decide. Ele não conhece Rust: explicar cada escolha em termos leigos.
+  - Pedro é o dono do Python original e vai receber acesso a este repositório.
+- **Máquinas:**
+  - No PC de trabalho, a geração do bot ocupa as cpus 0-3,8-11. Builds e benchmarks do Rust rodam nas cpus 4-7,12-15, com `taskset -c 4-7,12-15 nice -n 19`.
+  - O Mac (M3 Pro, ARM) pode ser usado à vontade, mas hoje está gerando partidas.
+- **Método:** medir sempre antes e depois. Número estranho = olhar lance por lance antes de seguir.
+- **Skills:**
+  - `/grilling` e `/domain-modeling`, com o glossário em `CONTEXT.md`;
+  - `/prototype` e `/research`;
+  - as skills de carta do Python (`goa2-card-effects`, `goa2-card-effect-tests`) serão trazidas e adaptadas quando o jeito de escrever carta estiver decidido.
+- **Git:**
+  - push pelo alias `git@gitjonathan:jonathangoncalves/goa2-backend-rust.git`;
+  - pesquisas em branches `research/<nome>`;
+  - nenhuma atribuição ao Claude em commits, PRs ou issues.
+- **Idioma:** português nos documentos; código, nomes e commits em inglês.
+
+## Decisions so far
+
+## Not yet specified
+
+- Desenho interno definitivo do estado e da pilha de passos: sai da prova de conceito.
+- Interface entre o motor e o bot: copiar o estado, listar e aplicar lances, sortear as cartas escondidas, threads, lotes para a rede.
+- Como acompanhar as mudanças do motor de referência e do Python original durante o porte (revisão congelada mais lotes de atualização? acompanhamento contínuo?).
+- Ordem de porte dos 38 heróis e 580 efeitos, e o critério de "herói pronto".
+- Adaptar as skills de carta para o Rust.
+- Como o jogo ao vivo usaria o Rust quando o Pedro quiser trocar: ponte com o Python ou servidor em Rust, partidas salvas, eventos e visões por jogador para o frontend.
+- Estrutura do repositório, CI, build no PC (x86) e no Mac (ARM).
+- Formato dos arquivos de partida para o treino (provavelmente o mesmo `.npz` de hoje).
+
+## Out of scope
+
+- Treinar a rede em Rust: o treino fica em PyTorch.
+- Portar as 580 cartas e escrever o motor completo: é execução, fica para o próximo mapa.
+- Trocar o motor do servidor ao vivo: decisão do Pedro.
+- Frontend.
