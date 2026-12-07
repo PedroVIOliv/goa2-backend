@@ -1,7 +1,8 @@
 # Inventário das funções do motor de referência
 
 Type: research
-Status: open
+Status: claimed
+Pesquisa: branch `research/inventario`, arquivo `docs/pesquisa/inventario-do-motor.md`
 
 ## Question
 

@@ -1,7 +1,8 @@
 # Diferenças de regra entre o Python original e a referência
 
 Type: research
-Status: open
+Status: claimed
+Pesquisa: branch `research/diferencas-de-regra`, arquivo `docs/diferencas-de-regra.md`
 
 ## Question
 

@@ -1,7 +1,8 @@
 # Bibliotecas Rust para as peças do motor e do bot
 
 Type: research
-Status: open
+Status: claimed
+Pesquisa: branch `research/bibliotecas-rust`, arquivo `docs/pesquisa/bibliotecas-rust.md`
 
 ## Question
 
