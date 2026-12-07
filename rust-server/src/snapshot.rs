@@ -295,6 +295,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|v| active_effect(v, &entity, &card))
             .collect(),
         probe_depth: 0,
+        markers: [None; 3],
         heroes_defeated_this_round: snap["defeated_this_round"]
             .as_array()
             .unwrap()

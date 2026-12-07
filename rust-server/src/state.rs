@@ -244,12 +244,48 @@ pub struct State {
     /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
     pub probe_depth: u8,
     pub heroes_defeated_this_round: Vec<u8>,
+    /// `markers`: cada tipo de marcador é um só, colocado em um herói ou na reserva (`None`).
+    pub markers: [Option<Marker>; 3],
     pub winner: Option<Team>,
     /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
     pub pending_upgrades: Vec<(u8, u8)>,
     /// Quem coleta os eventos (`GameEvent`). No Python eles ficam fora do estado; aqui a
     /// partida os guarda até alguém os levar (`take_events`). Desligado por padrão.
     pub events: Events,
+}
+
+/// `MarkerType` (`domain/models/marker.py`): o índice em `State::markers`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MarkerType {
+    Venom,
+    Poison,
+    Bounty,
+}
+
+impl MarkerType {
+    pub fn name(self) -> &'static str {
+        match self {
+            MarkerType::Venom => "venom",
+            MarkerType::Poison => "poison",
+            MarkerType::Bounty => "bounty",
+        }
+    }
+
+    /// `MARKER_EFFECTS`: Venom e Poison somam o valor do marcador em ataque, defesa e
+    /// iniciativa; o Bounty não mexe em valor (custa uma vida a mais na derrota).
+    pub fn affects(self, stat: crate::data::Stat) -> bool {
+        use crate::data::Stat;
+        self != MarkerType::Bounty
+            && matches!(stat, Stat::Attack | Stat::Defense | Stat::Initiative)
+    }
+}
+
+/// Um marcador colocado (`Marker`): em quem, com que valor e quem colocou (`None` = "system").
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Marker {
+    pub target: EntityId,
+    pub value: i8,
+    pub source: Option<EntityId>,
 }
 
 impl Game {
@@ -509,6 +545,7 @@ pub fn create_game(
         active_effects: Vec::new(),
         probe_depth: 0,
         heroes_defeated_this_round: Vec::new(),
+        markers: [None; 3],
         winner: None,
         pending_upgrades: Vec::new(),
         events: Events::default(),

@@ -1188,3 +1188,66 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
         })
     ));
 }
+
+/// Marcadores (F8): um de cada tipo, que muda de dono ao ser colocado de novo; Venom e Poison
+/// somam o valor no ataque, na defesa e na iniciativa de quem os tem; o Bounty custa uma vida a
+/// mais na derrota; todos voltam à reserva na derrota de quem os tem e no fim da rodada.
+#[test]
+fn markers_move_between_heroes_change_stats_and_return_to_supply() {
+    use goa2::state::MarkerType;
+    let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
+    let (me, brogan, wuk) = (st.hero_entity(0), st.hero_entity(2), st.hero_entity(3));
+    let attack = |st: &State, e| goa2::rules::computed_stat(&g, st, e, Stat::Attack, 4);
+    let place = |st: &mut State, marker, target, value| {
+        st.ctx.set(Key::VictimId, Val::Entity(target));
+        run(
+            &g,
+            st,
+            vec![Step::PlaceMarker {
+                marker,
+                target_key: Key::VictimId,
+                value,
+            }],
+        );
+    };
+    place(&mut st, MarkerType::Poison, brogan, -2);
+    assert_eq!(attack(&st, brogan), 2);
+    assert_eq!(st.ctx.entity(Key::MarkerTargetId), Some(brogan));
+    let has = Filter::HasMarker(MarkerType::Poison).bind(&g, &st);
+    assert!(has.check(&g, &st, Cand::Entity(brogan)) && !has.check(&g, &st, Cand::Entity(wuk)));
+    place(&mut st, MarkerType::Poison, wuk, -1);
+    assert_eq!(
+        (attack(&st, brogan), attack(&st, wuk)),
+        (4, 3),
+        "um só marcador"
+    );
+    place(&mut st, MarkerType::Bounty, brogan, 0);
+    assert_eq!(attack(&st, brogan), 4, "o Bounty não mexe em valor");
+    let lives = st.lives[1];
+    run(
+        &g,
+        &mut st,
+        vec![Step::DefeatUnit {
+            victim: UnitRef::Id(brogan),
+            killer: Some(me),
+            assist_multiplier: 1,
+        }],
+    );
+    assert_eq!(st.lives[1], lives - 2, "nível 1: 1 vida, +1 do Bounty");
+    assert!(st.markers[MarkerType::Bounty as usize].is_none());
+    assert!(
+        st.markers[MarkerType::Poison as usize].is_some(),
+        "o do Wuk fica"
+    );
+    run(
+        &g,
+        &mut st,
+        vec![Step::RemoveMarker {
+            marker: MarkerType::Poison,
+        }],
+    );
+    assert_eq!(attack(&st, wuk), 4);
+    place(&mut st, MarkerType::Venom, wuk, -1);
+    goa2::end_phase::end_phase_cleanup(&g, &mut st);
+    assert_eq!(st.markers, [None; 3]);
+}

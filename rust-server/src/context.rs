@@ -358,6 +358,8 @@ keys! {
     TokenTypeOverride = "token_type_override",
     SkipMarkers = "skip_markers",
     SubstitutionActorId = "substitution_actor_id",
+    // Marcadores (`steps/markers.py`)
+    MarkerTargetId = "marker_target_id",
     // Fichas (`steps/markers.py`)
     OverflowTokenToRemove = "overflow_token_to_remove",
     TargetId = "target_id",

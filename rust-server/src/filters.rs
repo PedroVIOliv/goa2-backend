@@ -88,6 +88,8 @@ pub enum Filter {
     ChargeAnchor { heroes_only: bool },
     /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
     PlayedCard { action: crate::data::Action },
+    /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
+    HasMarker(crate::state::MarkerType),
     /// `LineBehindTargetFilter` (`filters_geometry.py`).
     LineBehindTarget { target_key: Key, length: i32 },
     /// `AdjacencyToContextFilter` (`filters_units.py`).
@@ -616,6 +618,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     && team.check(game, st, Cand::Entity(e))
                     && immunity.check(game, st, Cand::Entity(e))
             })
+        }
+        Filter::HasMarker(m) => {
+            matches!(c, Cand::Entity(e) if st.markers[*m as usize].is_some_and(|x| x.target == e))
         }
         Filter::PlayedCard { action } => {
             let Cand::Entity(e) = c else { return false };
