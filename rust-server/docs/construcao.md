@@ -39,7 +39,15 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 ## Próximo
 
-1. Fluxo do turno: planejamento, revelação, resolução, escolha da ação (`CHOOSE_ACTION`), fim do turno e da rodada. A conferência passa a andar decisão a decisão nas partidas Arien × Brogan.
+1. Fluxo do turno: planejamento, revelação, resolução, escolha da ação (`CHOOSE_ACTION`), fim do turno e da rodada. A conferência passa a andar decisão a decisão nas partidas Arien × Brogan e diz até onde o Rust concorda; o que ainda não foi portado para com "não portado: X", nunca com um palpite.
+   - **O primeiro `CHOOSE_ACTION` já puxa um núcleo inteiro** (`ResolveCardStep`, `steps/cards.py:725`):
+     - `validator.can_perform_action`;
+     - viagem rápida com zona segura;
+     - valores calculados (`stats.py:get_computed_stat`: itens, `AREA_STAT_MODIFIER`, `BASIC_ACTION_STAT_BONUS`, auras das cartas, marcadores);
+     - o ensaio (`probe.choice_does_something`) das opções de ataque e habilidade, que roda os efeitos das cartas numa cópia.
+     
+     Ou seja: efeitos ativos, a API de efeito de carta, filtros e o passo `Select` entram juntos.
+   - **Desempate de iniciativa** (`ResolveTieBreakerStep`, `steps/selection.py`): a moeda só vira **depois** do turno do vencedor de um empate entre times. A ordem de `unresolved_hero_ids` é a ordem dos compromissos no planejamento, e a ordenação por iniciativa é estável.
 2. Pilha de passos e os passos da ação básica: mover, atacar, defender, segurar, viagem rápida, limpar.
 3. Os 34 efeitos de Arien e Brogan.
 4. Régua de velocidade: partidas aleatórias por segundo contra o Python, no mesmo núcleo.
