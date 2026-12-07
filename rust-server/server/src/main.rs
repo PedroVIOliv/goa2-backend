@@ -1,0 +1,62 @@
+//! O binário do servidor. A configuração vem do ambiente (`config::Config`).
+
+use goa2_server::config::Config;
+use goa2_server::registry::Registry;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("goa2-server: configuração inválida: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // `GOA2_WORKER_THREADS`: no Raspberry Pi, 2.
+    let workers = std::env::var("GOA2_WORKER_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0);
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.enable_all();
+    if let Some(n) = workers {
+        builder.worker_threads(n);
+    }
+    let runtime = match builder.build() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("goa2-server: não consegui iniciar o runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async move {
+        let registry = match Registry::new(config.clone()) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("goa2-server: dados embutidos inválidos: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let listener = match tokio::net::TcpListener::bind(config.bind).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("goa2-server: não consegui abrir {}: {e}", config.bind);
+                return ExitCode::FAILURE;
+            }
+        };
+        eprintln!("goa2-server: ouvindo em {}", config.bind);
+        let shutdown = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        match axum::serve(listener, goa2_server::app(registry))
+            .with_graceful_shutdown(shutdown)
+            .await
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("goa2-server: erro no servidor: {e}");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}
