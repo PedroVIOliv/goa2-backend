@@ -144,6 +144,7 @@ Handshake: token válido → 101; inválido, de outra partida ou ausente → **H
 
 Detalhes que a sonda mostrou e o contrato não traz:
 - `STATE_UPDATE` tem as chaves nesta ordem: `type, view, input_request?, awaiting_input, winner?, hero_names?, events?, client_action_id?`; `events` some quando a lista é vazia. `ACTION_RESULT` sempre traz `events`, `input_request` (pode ser `null`) e `winner` (pode ser `null`).
+- **Reconexão:** o socket novo do mesmo token derruba o antigo (4002) e recebe a `STATE_UPDATE` inteira, sem eventos. Nada é reenviado e o servidor não guarda fila para quem está fora.
 - Erro **devolvido** pelo tratador (por exemplo "Decision already timed out") ainda manda `STATE_UPDATE` a todos; erro **levantado** (vez errada, fase errada, carta fora da mão) manda `ERROR` só ao autor.
 - O JSON do fio é compacto e com acentos crus (`json.dumps(separators=(",", ":"), ensure_ascii=False)`, `starlette/websockets.py:174`), o que o `serde_json::to_string` também faz.
 
@@ -165,7 +166,7 @@ A visão ainda não existe no Rust. Ela vai para o motor (`src/view.rs`), porque
 
 A mensagem de cada destinatário é a concatenação dos pedaços; a do espectador é uma só para todos (`Bytes` compartilhado, como no Python). Entre duas visões seguidas do mesmo jogador (244 pares medidos) o tabuleiro só mudou em 13,5% das vezes: guardar o último tabuleiro montado é um ganho barato a mais.
 
-**Em duas etapas, com medição entre elas.** F1 monta tudo direto com `json!` (certo antes de rápido; a F2 confere). A F3 troca pelos pedaços e mede antes e depois. Custo que sobra, medido no PC com zlib: comprimir uma mensagem de 89 KB leva 1,16 ms no nível 6 (9,6 KB) e 0,29 ms no nível 1 (12,0 KB). A compressão roda na tarefa de escrita de cada conexão, fora da tarefa da partida. No Pi: **não medido** (fatia F9, que escolhe o nível).
+**Em duas etapas, com medição entre elas.** A F1a monta tudo direto com `json!` (certo antes de rápido) e confere. A F3 troca pelos pedaços e mede antes e depois. Custo que sobra, medido no PC com zlib: comprimir uma mensagem de 89 KB leva 1,16 ms no nível 6 (9,6 KB) e 0,29 ms no nível 1 (12,0 KB). A compressão roda na tarefa de escrita de cada conexão, fora da tarefa da partida. No Pi: **não medido** (fatia F9, que escolhe o nível).
 
 ### 4.2 O que esconder
 
@@ -175,7 +176,7 @@ Três filtros, todos em `src/visibility.rs`, espelhos de `py:server/visibility.p
 2. **Pedido:** só quem pode responder o recebe (o herói, o time em `team:X`, ou cada um em `simultaneous`); no `UPGRADE_PHASE`, `players` é cortado para a entrada do próprio jogador. `awaiting_input` é público.
 3. **Eventos:** o filtro do Python anda pela árvore do evento **já em JSON** e apaga (`null`) todo texto igual ao id de uma carta escondida do destinatário; em chaves com `card` ou `spell`, também nomes de carta, e compacta listas. O Rust faz igual, sobre a saída de `wire::event_json`, e não sobre o evento tipado: há textos que não são carta e batem com id de carta (`source: "alternative_timelines"` e `source: "ready_for_war"` são ids de ultimates), e o Python os apaga também. `GUESSED_CARD_REVEALED` e `CARD_REVEALED` passam inteiros. A visibilidade é a do estado **depois** do comando.
 
-O `label` do histórico de overrides passa pelo mesmo filtro. **Teste de vazamento** (F2, não depende do Python): nas partidas aleatórias, nenhuma mensagem para X contém, em nenhum texto, o id ou o nome de uma carta escondida de X.
+O `label` do histórico de overrides passa pelo mesmo filtro. **Teste de vazamento** (F1a, não depende do Python): nas partidas aleatórias, nenhuma mensagem para X contém, em nenhum texto, o id ou o nome de uma carta escondida de X.
 
 ### 4.3 Como conferir byte a byte
 
@@ -195,16 +196,16 @@ O motor já entrega eventos, pedidos, erros como `Result` e os dados embutidos. 
 
 | O quê | Fatia |
 |---|---|
-| `view.rs` e `visibility.rs` inteiros (4.1 e 4.2) | F1, F2 |
-| Carta na visão: a versão completa e a mascarada (`current_*`), com `effective_initiative`, `is_active`, `spell_rank`; `wire::card_json` hoje devolve `is_active_base`, `enraged_active_override` e `metadata` com valor padrão | F1 |
-| `difficulty_stars` e `title` no `HeroDef` (existem em `data/heroes.json`) | F1 |
-| `Sel` a partir do JSON da `selection` (hoje só em `examples/regua.rs` e nos testes) | F1 |
-| `session.rs`: tipo do resultado (`INPUT_NEEDED`...), vencedor, `request_id` e `can_rollback` na ordem das chaves do Python, foto e `rollback()` | F1 (resultado), F4 (desfazer) |
+| `view.rs` e `visibility.rs` inteiros (4.1 e 4.2) | F1a |
+| Carta na visão: a versão completa e a mascarada (`current_*`), com `effective_initiative`, `is_active`, `spell_rank`; `wire::card_json` hoje devolve `is_active_base`, `enraged_active_override` e `metadata` com valor padrão | F1a |
+| `difficulty_stars` e `title` no `HeroDef` (existem em `data/heroes.json`) | F1a |
+| `Sel` a partir do JSON da `selection` (hoje só em `examples/regua.rs` e nos testes) | F1b |
+| `session.rs`: tipo do resultado (`INPUT_NEEDED`...), vencedor, `request_id` e `can_rollback` na ordem das chaves do Python, foto e `rollback()` | F1b (resultado), F4 (desfazer) |
 | Congelar o desfazer por fora (lance automático) | F4 |
 | `replay.rs`: aplicar um registro do log | F5 |
 | `uncommit_card`, `finish_planning`, posições iniciais, trapaças (`cheats_enabled`, moedas) | F11 |
 | As 19 operações de override e o resumo delas | F7 |
-| `upgrade_reveal_snapshot` (itens na visão durante o upgrade) | F1 |
+| `upgrade_reveal_snapshot` (itens na visão durante o upgrade) | F1a |
 
 Fora do desenho por enquanto: `controlled_hero_id` (Hanu, não portado) e tudo o que é só da Cordelia (`card_reveal` vai sempre `null`).
 
@@ -259,3 +260,77 @@ Proposta em três passos:
 Alternativa que **não** recomendo: um processo Python ao lado, que acompanha a partida pelo log de decisões (o formato é o mesmo), refaz o estado no motor Python, roda o agente atual e responde pelo WebSocket. Funciona no PC, mas traz de volta a ponte que o ticket 13 fechou, cada processo de busca do Python ocupa 400 a 580 MB (não cabe no Pi) e qualquer diferença de regra entre os dois motores dessincroniza o bot. Fica como decisão 6.
 
 **Informação oculta:** a tarefa entrega ao bot o `State` inteiro, como o Python faz. Olhar só o que o herói vê é contrato do bot (ele usa a visão por jogador), não do servidor.
+
+## 7. Como conferir o servidor
+
+Quatro camadas, da mais barata à mais cara:
+
+1. **Biblioteca contra fixtures** (`cargo test`, sem servidor): visão e filtros (4.3), sessão e desfazer, aplicação do log, conta do relógio.
+2. **A sonda de sessão** (`tools/servidor/`, trazida da pesquisa e rodada de novo a partir do repo):
+   - `subir_python.py <porta> <dir>` sobe o servidor de referência com os padrões do uvicorn, escrevendo tudo em `<dir>`;
+   - `gravar_sessao.py <porta> <saída.jsonl> [decisões]` faz o que um navegador faria: erros do REST, handshakes recusados (a resposta HTTP crua), uma partida Arien × Brogan com 2 jogadores e 1 espectador jogando sempre a primeira opção, os casos de borda e a troca de socket. Grava cada quadro enviado e recebido;
+   - `analisar_sessao.py <sessão.jsonl>` imprime ordem, chaves, tamanhos, pedidos, eventos e casos de borda.
+
+   **A mesma sonda roda contra o servidor Rust** e as duas gravações têm de bater, quadro a quadro, por conexão. Para isso a partida do Rust precisa da mesma semente: o servidor aceita `GOA2_TEST_SEED` (variável de ambiente, só para teste, nunca no corpo do `POST /games`), com a semente lida da primeira linha de `<dir>/replays/<id>.jsonl`. Falta o `comparar_sessoes.py`, que entra na fatia F1b (só dá para testá-lo com um servidor Rust de pé).
+3. **Log cruzado.** Como o log de decisões tem o formato do Python, uma partida jogada no servidor Rust é refeita pela verificação de replay do Python (a que ele roda no fim de cada partida, `py:server/replay.py`), e uma partida do Python é refeita pelo `replay::rebuild`. Pega o que a sonda não exercita: `rollback`, `timer_timeout`, `ov_rewind`.
+4. **O frontend de verdade.** Um teste de fumaça com Playwright: frontend `master` com `BACKEND_ORIGIN` apontando para o servidor Rust, criar Arien × Brogan, duas abas, uma rodada inteira, nenhum erro no console.
+
+**O que pode ser diferente** (o comparador ignora ou traduz; todo o resto é igual):
+- ids sorteados: `game_id`, tokens, `request_id`, `ping_id`, `proposal_id`. O comparador traduz pelo primeiro aparecimento, então o **padrão** tem de bater (depois do `ROLLBACK`, o id antigo reaparece);
+- tempos: `clock`, `expires_at`, `ts`, `created_at`; e o campo `engine` do cabeçalho do log;
+- a ordem entre conexões diferentes (a ordem dentro de cada conexão tem de bater);
+- cabeçalhos HTTP `date` e `server`; o texto `msg` do 422;
+- parâmetros e nível da compressão; a forma de um número não inteiro repassado (`POINTER`);
+- de propósito: JSON que não é objeto recebe `ERROR` em vez de derrubar a conexão; cliente lento é desconectado; os tetos da 2.4.
+
+As gravações da pesquisa (423 quadros, 21 MB) ficaram em `/home/jonathan/.claude/jobs/fb16804f/tmp/servidor-rust/` e não vão para o repo: a sonda as refaz em um minuto.
+
+## 8. Fatias
+
+Para devs em Sonnet, uma sessão cada. "Pronto" é o teste que fecha a fatia. A bala traçante é a F1, em duas metades que andam em paralelo com a assinatura combinada antes (`view::build(game, st, viewer) -> Value`, `visibility::{events_for, request_for, awaiting}`).
+
+| Fatia | O que entra | Pronto quando | Depende de |
+|---|---|---|---|
+| **F1a** Visão conferida (motor) | `trace_games.py --views`, `dump_view.py`, `view.rs`, `visibility.rs`, carta completa, `difficulty_stars`, 2 partidas 2v2 | CRC canônico igual em todas as partidas de herói pronto; teste de vazamento passa | — |
+| **F1b** Servidor mínimo | workspace e `server/`; `GET /heroes/metadata`, `GET /drafts/maps`, `POST /games`, token de espectador; WebSocket com 403 e 4002; `GET_VIEW`, `COMMIT_CARD`, `PASS_TURN`, `SUBMIT_INPUT`; tarefa por partida com transação; `session.rs` mínimo (resultado, `request_id`); `comparar_sessoes.py`. Só memória, sem desfazer, sem relógio | sonda de 60 decisões igual à do Python; comando de teste que entra em pânico não derruba a partida nem as outras; **com a F1a junto: o frontend `master` joga Arien × Brogan até o fim** (Playwright) | — (a visão é um molde vazio até a F1a chegar) |
+| **F3** Visão em pedaços | molde do tabuleiro, pedaços públicos, herói em duas versões, mensagem de espectador compartilhada | bytes iguais aos de antes; tempo e alocação por envio medidos antes e depois | F1 |
+| **F4** Desfazer | foto e âncora na sessão, `can_rollback`, `ROLLBACK`, congelar; a sonda ganha `--rollback-a-cada N` | sonda com desfazer igual à do Python | F1b |
+| **F5** Log, reinício e rewind | log no formato do Python, `meta.json`, refazer no acesso, sair da memória pelo teto, votação, `rewind`, histórico | log cruzado nos dois sentidos; matar o processo no meio da partida e continuar | F4 |
+| **F6** Relógio | `clock.rs` com fixtures do Python, `SET_READY`, prazo, escolha automática, suspensão | fixtures iguais; sonda com tempo curto | F5 |
+| **F7** Overrides | as 19 operações, `pause`, `reveal_player`, esquema exportado | cada operação contra uma fixture do Python | F5 |
+| **F8** Sala | `PING`, `POINTER`, espectadores, entrada inválida, todos os tetos da 2.4, limite de criação por IP | casos de borda da sonda iguais; teste de cada teto | F1b |
+| **F9** Compressão e memória | `yawc` × `soketto` medidos, nível, teste de memória com 8 partidas | handshake com a extensão; pico abaixo do teto | F3 |
+| **F10** Draft | REST e WebSocket de leitura, modos, teto e validade | sonda de draft igual à do Python | F1b |
+| **F11** Planejamento e pré-jogo | `UNCOMMIT_CARD`, `FINISH_PLANNING`, `STARTING_POSITION`, `CHEATS_GOLD` | fixtures e sonda | F1b |
+| **F12** Relatórios, compartilhamento, administração | relatório de bug, `share`, `/shared`, `/replays`, rotas de ferramenta em uso | páginas `/replays` e `/reports` do frontend funcionam | F5 |
+| **F13** Bots | o encaixe da seção 6 e o `random` | partida de bots `random` até o fim pelo servidor; 100 seguidas sem erro | F5 |
+| **F14** Fecho | sonda de partida inteira (mais de 2.000 decisões), 8 partidas ao mesmo tempo, roteiro de Playwright completo | tudo igual; nenhuma diferença fora da lista da seção 7 | todas |
+
+Em paralelo, com 2 devs: (F1a ‖ F1b) → (F4 ‖ F10) → (F5 ‖ F11) → (F6 ‖ F8) → (F7 ‖ F3) → (F9 ‖ F13) → F12 → F14. Para o grupo jogar no dia a dia sem relógio nem draft bastam F1, F4, F5, F8 e F11. A F7 é a maior (820 linhas no Python): se não couber, corta em `patch` (15 operações) e `unstick` (4).
+
+Toda fatia segue o `CLAUDE.md`: `cargo fmt`, `cargo clippy -D warnings`, nenhum `unwrap` em dado de fora, compilação e testes em `taskset -c 4-7,12-15 nice -n 19`. A primeira compilação da F1b baixa tokio e axum: é o único download do plano até a F9.
+
+## 9. Decisões para o Jonathan
+
+1. **Como guardar a partida.** *Recomendo: só a lista de lances.* É como a notação de uma partida de xadrez: ocupa quase nada e o Rust refaz a partida em milésimos de segundo. O Python guarda uma foto de 210 KB a cada lance. O risco: se uma regra for corrigida com partidas em andamento, a notação antiga pode não refazer igual. Alternativa: guardar também uma foto por rodada (mais código e mais disco, sobrevive à troca de versão). Sugiro decidir a troca de versão no ticket 09, por exemplo "partida em andamento termina na versão em que começou".
+2. **Comprimir as mensagens.** *Recomendo: sim.* Cada atualização tem 90 KB e cai para 10 KB comprimida, como o Python já faz. Pela internet de casa do Pi é a diferença entre fluido e travado. O custo é usar uma biblioteca menos conhecida, escolhida por medição na F9. Alternativa: sem compressão, aceitável só em rede local.
+3. **Link de partida inválido.** *Recomendo: igual ao Python.* Hoje, pelo código do frontend, o navegador fica tentando reconectar sem parar, porque o Python recusa a conexão antes de dizer o motivo (medi a recusa; não testei num navegador). O frontend foi escrito para mostrar "link inválido" e parar, mas o Python nunca manda o código que ele espera. Alternativa: o Rust mandar o código certo; fica melhor para quem joga, e deixa de ser idêntico. Vale avisar o Pedro do defeito.
+4. **Relógio depois de voltar a partida por voto.** No Python, uma partida com tempo fica **sem relógio** depois do rewind; parece defeito. *Recomendo: copiar o Python agora e perguntar ao Pedro.* Alternativa: manter o relógio.
+5. **Limites novos** (tabela da 2.4): 32 partidas na memória no Pi, 16 espectadores por partida, mensagem de até 64 KiB, cliente muito lento é desconectado e reconecta. O Python não tem nenhum deles; sem eles não há como garantir o teto de 200 MB. *Recomendo os valores da tabela*; todos mudam por configuração.
+6. **Bots antes do bot Rust.** *Recomendo: só o bot aleatório no servidor Rust*, e o bot de verdade continua no servidor Python até o bot Rust chegar. Alternativa: um processo Python ao lado do servidor Rust (seção 6): funciona no PC, não cabe no Pi.
+7. **O que nasce ligado numa partida criada pelo frontend.** *Recomendo:* desfazer, log de decisões (e com ele rewind e volta depois de reinício) ligados; log de texto desligado (o Python grava um `.log` e um `.json` que nada lê); relógio conforme o formulário.
+8. **Frontend da `ludoroo-ai`** (o da porta 3018, que cria partidas com bots). A restrição escrita é o `master`. *Recomendo: só o `master` agora*; as diferenças são poucas (contrato 10) e entram com a F13.
+
+A resposta fora das opções (ticket 10) não é decidida aqui: o servidor repete o que o motor fizer.
+
+## 10. Não confirmado
+
+- Tempo de compilação e tamanho do binário com tokio e axum; a compilação cruzada para o Pi.
+- Memória do servidor e custo da compressão **no Pi** (as contas da 2.4 e da 4.1 são do PC ou estimativa).
+- Se `yawc` e `soketto` encaixam no upgrade do axum 0.8 sem código de cola grande (o `yawc` anuncia a feature `axum`; o `soketto` não).
+- Se a ordem das casas que o Rust guarda (`Board::py_order`) é a do dicionário `board.tiles` do Python. A F1a responde pelo CRC cru.
+- Se o `serde_json` lê e escreve a semente de 128 bits como número num campo `u128` sem a feature `arbitrary_precision`. A F5 confere; o plano B é escrever o número à mão.
+- Se o escape de caracteres de controle é idêntico entre `json.dumps` e `serde_json`. O CRC cru pega.
+- Se o Python dá `request_id` novo ao pedido pendente depois de um reinício.
+- O nível de compressão que o uvicorn usa.
+- A referência andou para `f6e69c6` durante a pesquisa; `src/goa2` não mudou desde `dc95744` (`git diff --stat` vazio).
