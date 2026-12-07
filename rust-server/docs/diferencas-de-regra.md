@@ -86,6 +86,11 @@ própria:
 quem não estava empatado". Decisão do Jonathan, também de 28/11: "No empate do
 mesmo time, decidem os empatados".
 
+**Com o frontend da main.** O frontend `master` mostra a escolha para o time
+inteiro, e o colega fora do empate recebe erro se clicar
+(`docs/pesquisa/contrato-frontend.md`). Decisão do Jonathan em 07/12/2026: a
+regra fica, e aceitamos esse defeito de tela, que não quebra o jogo.
+
 **No código.**
 
 - O passo do motor (`ResolveTieBreakerStep`, em `engine/steps/selection.py`)

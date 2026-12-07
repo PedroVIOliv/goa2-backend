@@ -10,8 +10,8 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
   - `dump_board.py`: tabuleiros;
   - `py_values.py`: valores internos do CPython que o Rust imita;
   - `export_heroes.py`: dados dos heróis (`data/heroes.json`);
-  - `trace_games.py`: partidas gravadas.
-- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
+  - `trace_games.py`: partidas gravadas; `regravar_fixtures.py` regrava todas as fixtures (a lista delas está no script; heróis novos entram lá).
+- **Partidas gravadas** (`tests/fixtures/traces/*.jsonl.gz`): a cada decisão, o resumo do estado, as opções oferecidas (em ordem canônica) e a escolha. O Rust refaz seguindo as mesmas escolhas e tem de chegar às mesmas ofertas e aos mesmos resumos. Desde 07/12 cada decisão guarda também os `events` (os `GameEvent` emitidos desde a decisão anterior, completos e na ordem, antes do filtro por jogador) e, nas `input`, o `request` (o `to_dict()` que o frontend recebe, com o `prompt`); o teste Rust ainda não os compara. "X de M decisões" conta as que concordaram (resumo e ofertas); a que foi respondida antes de um "não portado" conta.
 - **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
   - **começo de turno**: a primeira decisão de planejamento de cada turno (`round_start` no turno 1, `turn_start` nos outros; na rodada 1, a criação). Quem está sem carta já pode ter passado;
   - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
@@ -221,6 +221,14 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 
 ## Próximo
 
-1. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`, em pesquisa). Rewind liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
-2. **Os outros 33 heróis**, em paralelo, na forma de "Como escrever uma carta". Do fim da rodada falta o empurrão com várias faixas (`_resolve_multi_lane`); de fichas, minas e marcadores, o que os heróis novos pedirem.
-3. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
+1. **O contrato com o frontend dentro do motor** (`docs/pesquisa/contrato-frontend.md`), antes dos heróis novos, para eles já nascerem certos:
+   - os eventos de verdade (`GameEvent`: 38 tipos, 70 pontos de emissão), completos e na ordem, inclusive os de passos que abortaram; hoje o Rust só marca "houve evento";
+   - o texto de cada pedido (o frontend reconhece pedidos pelo texto: "direction", "line of spaces") e o formato `to_dict` de cada tipo de pedido;
+   - conferência de eventos e pedidos nas partidas gravadas.
+2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
+3. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
+   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
+   - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
+   - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
+   - pendências: essas partidas ainda não têm eventos nem textos de pedido (regravar com `regravar_fixtures.py`), e o teste lê todas as partidas de uma vez (15 s e muita memória; passar a ler uma por vez).
+4. Compilar para o Raspberry Pi 4 (aarch64 Linux) e para o Mac (aarch64 macOS).
