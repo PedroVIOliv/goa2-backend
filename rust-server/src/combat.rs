@@ -636,7 +636,12 @@ pub fn defeat_unit(
             .target(victim)
     });
     crate::active::expire_by_source(game, st, victim);
-    let remove = vec![Step::RemoveUnit { unit: victim }.into()];
+    let remove = vec![
+        Step::RemoveUnit {
+            unit: UnitRef::Id(victim),
+        }
+        .into(),
+    ];
     let killer_hero = killer.and_then(|k| st.hero_of(k));
     let gold_gained = |st: &mut State, hero: u8, amount: u8, reason: &'static str| {
         st.heroes[hero as usize].gold += amount;
@@ -870,7 +875,12 @@ pub fn check_minion_protection(
         if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
             not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
         }
-        return StepResult::then(vec![Step::RemoveUnit { unit: minion }.into()]);
+        return StepResult::then(vec![
+            Step::RemoveUnit {
+                unit: UnitRef::Id(minion),
+            }
+            .into(),
+        ]);
     };
     let Some(protector) = st.hero_of(protection.source) else {
         return try_next(protection.id);
