@@ -3,6 +3,10 @@
 //! Cada partida é refeita decisão a decisão, com as mesmas escolhas. Diferença no resumo do
 //! estado ou nas opções oferecidas é falha. Trecho ainda não portado encerra aquela partida
 //! sem falhar e entra no relatório: é a fronteira da construção.
+//!
+//! Além do replay desde o começo, cada ponto de retomada gravado (começo de rodada, fim do
+//! turno 4) é carregado (`goa2::snapshot`) e refeito até o ponto seguinte: assim um efeito
+//! não portado na rodada 1 não esconde o resto da partida.
 
 use goa2::board::Board;
 use goa2::data::{HeroDef, load_heroes};
@@ -12,6 +16,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Once;
 
 fn traces() -> Vec<(String, Value)> {
     let mut paths: Vec<_> = std::fs::read_dir("tests/fixtures/traces").unwrap().map(|e| e.unwrap().path()).collect();
@@ -68,16 +73,44 @@ fn canon(v: &Value) -> String {
     }
 }
 
-/// Refaz uma partida; devolve quantas decisões concordaram e onde parou.
-fn replay(game: &Game, st: &mut State, decisions: &[Value]) -> Result<(usize, String), String> {
-    for (i, d) in decisions.iter().enumerate() {
-        let step = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
-            while st.phase != Phase::Planning && st.request.is_none() && st.phase != Phase::GameOver {
-                if st.stack.is_empty() {
-                    return Err("pilha vazia sem decisão".into());
-                }
-                process_stack(game, st);
+/// Roda a pilha até a próxima decisão (pedido em aberto ou planejamento).
+fn advance(game: &Game, st: &mut State) -> Result<(), String> {
+    while st.phase != Phase::Planning && st.request.is_none() && st.phase != Phase::GameOver {
+        if st.stack.is_empty() {
+            return Err("pilha vazia sem decisão".into());
+        }
+        process_stack(game, st);
+    }
+    Ok(())
+}
+
+fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
+    panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}
+
+/// O pânico de "não portado" é o fim esperado de um trecho: não suja a saída.
+fn quiet_not_ported() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let msg = info.payload().downcast_ref::<String>().map(String::as_str).unwrap_or("");
+            if !msg.starts_with("não portado") {
+                default(info);
             }
+        }));
+    });
+}
+
+/// Refaz decisões gravadas; devolve quantas concordaram e onde parou. `first` é o número
+/// da primeira delas na partida (para as mensagens).
+fn replay(game: &Game, st: &mut State, decisions: &[Value], first: usize) -> Result<(usize, String), String> {
+    for (i, d) in decisions.iter().enumerate() {
+        // A decisão concordou (resumo e ofertas) e foi respondida; um "não portado" depois
+        // disso ainda a conta.
+        let mut agreed = false;
+        let step = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+            advance(game, st)?;
             let got = digest(game, st);
             if got != d["state"] {
                 return Err(format!("resumo diferente\n  rust:   {got}\n  python: {}", d["state"]));
@@ -93,6 +126,7 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value]) -> Result<(usize, St
                 if json!(hand) != d["options"] {
                     return Err(format!("mão diferente: {hand:?} × {}", d["options"]));
                 }
+                agreed = true;
                 let before = st.phase;
                 match d["answer"].as_str() {
                     None => goa2::phases::pass_turn(game, st, h),
@@ -127,23 +161,85 @@ fn replay(game: &Game, st: &mut State, decisions: &[Value]) -> Result<(usize, St
                 None if d["answer"] == "SKIP" && req.can_skip => Sel::Tag("SKIP"),
                 None => return Err(format!("resposta {answer} fora das opções")),
             };
+            agreed = true;
             submit_input(st, sel);
             process_stack(game, st);
             Ok(())
         }));
         match step {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("decisão {i}: {e}")),
+            Ok(Err(e)) => return Err(format!("decisão {}: {e}", first + i)),
             Err(panic) => {
-                let msg = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                let msg = panic_message(panic);
                 if msg.starts_with("não portado") {
-                    return Ok((i, msg));
+                    return Ok((i + agreed as usize, msg));
                 }
-                return Err(format!("decisão {i}: pânico: {msg}"));
+                return Err(format!("decisão {}: pânico: {msg}", first + i));
             }
         }
     }
     Ok((decisions.len(), "fim da partida".into()))
+}
+
+/// Compara dois estados por inteiro (o `Debug`), apontando a primeira linha diferente.
+fn same_state(got: &State, want: &State) -> Result<(), String> {
+    let (a, b) = (format!("{got:#?}"), format!("{want:#?}"));
+    if a == b {
+        return Ok(());
+    }
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let i = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let context = |v: &[&str]| v[i.saturating_sub(8)..(i + 3).min(v.len())].join("\n");
+    Err(format!("estado diferente na linha {i}\n--- rust:\n{}\n--- foto:\n{}", context(&a), context(&b)))
+}
+
+fn point_name(p: &Value) -> String {
+    let kind = if p["point"] == "end_phase" { "fim do turno 4" } else { "começo" };
+    format!("rodada {} ({kind})", p["round"])
+}
+
+/// Refaz um trecho: do ponto `p` até o próximo ponto (ou até o fim da partida). Ao chegar a
+/// um começo de rodada, onde o Rust para sozinho, confere o estado inteiro contra a foto.
+fn segment(game: &Game, p: &Value, next: Option<&Value>, decisions: &[Value]) -> Result<String, String> {
+    let mut st = match goa2::snapshot::load(game, p) {
+        Ok(st) => st,
+        Err(why) => return Ok(format!("pulado: {why}")),
+    };
+    if digest(game, &st) != p["digest"] {
+        return Err(format!("foto carregada com resumo diferente\n  rust:   {}\n  python: {}", digest(game, &st), p["digest"]));
+    }
+    let start = p["decision"].as_u64().unwrap() as usize;
+    let end = next.map_or(decisions.len(), |n| n["decision"].as_u64().unwrap() as usize);
+    if p["point"] == "end_phase" {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| goa2::phases::start_end_phase(game, &mut st))) {
+            let msg = panic_message(panic);
+            if msg.starts_with("não portado") {
+                return Ok(format!("0 de {} decisões; {msg}", end - start));
+            }
+            return Err(format!("start_end_phase: pânico: {msg}"));
+        }
+    }
+    let (n, stop) = replay(game, &mut st, &decisions[start..end], start)?;
+    let Some(next) = next.filter(|_| n == end - start) else { return Ok(format!("{n} de {} decisões; {stop}", end - start)) };
+    if next["point"] != "round_start" {
+        return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
+    }
+    match catch_unwind(AssertUnwindSafe(|| advance(game, &mut st))) {
+        Ok(r) => r.map_err(|e| format!("a caminho do ponto seguinte: {e}"))?,
+        Err(panic) => {
+            let msg = panic_message(panic);
+            if msg.starts_with("não portado") {
+                return Ok(format!("{n} de {n} decisões; {msg} (antes do ponto seguinte)"));
+            }
+            return Err(format!("a caminho do ponto seguinte: pânico: {msg}"));
+        }
+    }
+    match goa2::snapshot::load(game, next) {
+        Ok(want) => same_state(&st, &want).map_err(|e| format!("no ponto seguinte: {e}"))?,
+        Err(_) if digest(game, &st) != next["digest"] => return Err("no ponto seguinte: resumo diferente".into()),
+        Err(_) => {}
+    }
+    Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte, estado igual"))
 }
 
 #[test]
@@ -154,11 +250,17 @@ fn initial_state_matches_the_reference() {
     for (file, g) in &all {
         let (game, st) = new_game(&heroes, &g["game"]);
         assert_eq!(digest(&game, &st), g["game"]["initial"], "{file} semente {}", g["game"]["seed"]);
+        // A foto do começo da partida carrega no mesmo estado que `create_game`.
+        let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
+        if let Err(e) = same_state(&loaded, &st) {
+            panic!("{file} semente {}: foto inicial: {e}", g["game"]["seed"]);
+        }
     }
 }
 
 #[test]
 fn games_follow_the_reference() {
+    quiet_not_ported();
     let heroes = load_heroes(Path::new("data/heroes.json")).unwrap();
     let mut report = Vec::new();
     let mut failures = Vec::new();
@@ -169,10 +271,25 @@ fn games_follow_the_reference() {
         }
         let (game, mut st) = new_game(&heroes, &g["game"]);
         let seed = &g["game"]["seed"];
-        match replay(&game, &mut st, decisions) {
+        match replay(&game, &mut st, decisions, 0) {
             Ok((n, stop)) => report.push(format!("{file} semente {seed}: {n} de {} decisões; {stop}", decisions.len())),
             Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
         }
+        // Trecho a trecho, a partir de cada ponto de retomada.
+        let points = g["points"].as_array().unwrap();
+        let (mut reached, mut skipped) = (0, 0);
+        for (i, p) in points.iter().enumerate() {
+            let name = format!("{file} semente {seed} trecho {i}, {}", point_name(p));
+            match segment(&game, p, points.get(i + 1), decisions) {
+                Ok(line) => {
+                    reached += line.contains("chegou ao ponto seguinte") as usize;
+                    skipped += line.starts_with("pulado") as usize;
+                    report.push(format!("  {name}: {line}"));
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
+        }
+        report.push(format!("{file} semente {seed}: {} trechos, {reached} chegaram ao ponto seguinte, {skipped} pulados", points.len()));
     }
     println!("{}", report.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
