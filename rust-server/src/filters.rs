@@ -95,10 +95,18 @@ pub enum Filter {
     HasEmptyNeighbor,
     /// `CanBeMovedByActorFilter` (`filters_units.py`).
     CanBeMovedByActor,
-    /// `SpawnPointFilter` (`filters_hex.py`), sem `minion_only`.
-    SpawnPoint { has_spawn_point: bool },
-    /// `AdjacentSpawnPointFilter` (`filters_hex.py`), sem `battle_zone_only` e `minion_only`.
-    AdjacentSpawnPoint { is_empty: bool, must_not_have: bool },
+    /// `SpawnPointFilter` (`filters_hex.py`).
+    SpawnPoint {
+        has_spawn_point: bool,
+        minion_only: bool,
+    },
+    /// `AdjacentSpawnPointFilter` (`filters_hex.py`).
+    AdjacentSpawnPoint {
+        is_empty: bool,
+        must_not_have: bool,
+        battle_zone_only: bool,
+        minion_only: bool,
+    },
     /// `AndFilter` (`filters_composite.py`).
     And(Vec<Filter>),
     /// `CountMatchFilter` (`filters_composite.py`): quantas unidades passam nos `sub_filters`
@@ -139,6 +147,25 @@ pub enum Filter {
     /// são obstáculos (terreno, unidade, ficha, ou a borda do mapa). A ultimate da Brynn faz todo
     /// herói inimigo passar.
     AdjacentToObstacles { min_count: u8 },
+    /// `TokenTypeFilter` (`filters_units.py`): uma ficha deste tipo; `None`, de qualquer tipo.
+    TokenType(Option<crate::state::TokenType>),
+    /// `MinionTypesFilter` (`filters_units.py`): um lacaio de um destes tipos.
+    MinionTypes(&'static [crate::board::MinionType]),
+    /// `BattleZoneFilter` (`filters_hex.py`): casa de uma zona de batalha. Com a ultimate do
+    /// Dodger (Tide of Darkness), toda casa conta para ele.
+    BattleZone,
+    /// `SpawnPointTeamFilter` (`filters_hex.py`): casa com nascimento de lacaio do time de quem
+    /// age (`friendly`) ou do outro. Com a Tide of Darkness, toda casa sem terreno é nascimento
+    /// amigo para o Dodger.
+    SpawnPointTeam { friendly: bool },
+    /// `HasStraightLineDestinationFilter` (`filters_geometry.py`): a unidade pode andar de
+    /// `distance` a `max_distance` casas (sem ele, exatamente `distance`) em alguma linha reta
+    /// e pousar numa casa livre.
+    HasStraightLineDestination {
+        distance: i32,
+        max_distance: Option<i32>,
+        pass_through: bool,
+    },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -454,10 +481,16 @@ impl Bound {
             }
             Bound::Immunity => {
                 let Cand::Entity(e) = c else { return false };
-                // Ficha: `is_immune_to_enemy_actions` só existe nas do Tali, que não foram portadas;
-                // e nenhuma ficha cria ATTACK_IMMUNITY.
-                if let crate::state::EntityKind::Token(_) = st.entities[e as usize].kind {
-                    return true;
+                // Ficha: só a imune a ações inimigas (`is_immune_to_enemy_actions`) sai, e só
+                // para quem é de outro time que o dono. Nenhuma ficha cria ATTACK_IMMUNITY.
+                let entity = st.entities[e as usize];
+                if let crate::state::EntityKind::Token(_) = entity.kind {
+                    let actor_team = st.current_actor.and_then(|a| st.team_of(game, a));
+                    let owner_team = entity.owner.map(|h| game.heroes[h as usize].team);
+                    return !(entity.immune
+                        && actor_team.is_some()
+                        && owner_team.is_some()
+                        && actor_team != owner_team);
                 }
                 if crate::combat::is_immune_to_actor(game, st, e, st.current_actor) {
                     return false;
@@ -638,20 +671,35 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 rules::can_be_displaced(game, st, e, a, crate::active::DisplacementType::Move)
             })
         }
-        Filter::SpawnPoint { has_spawn_point } => match c {
-            Cand::Tile(t) => game.board.tile(t).spawn.is_some() == *has_spawn_point,
+        Filter::SpawnPoint {
+            has_spawn_point,
+            minion_only,
+        } => match c {
+            Cand::Tile(t) => spawn_counts(game, t, *minion_only) == *has_spawn_point,
             _ => false,
         },
         Filter::AdjacentSpawnPoint {
             is_empty,
             must_not_have,
+            battle_zone_only,
+            minion_only,
         } => {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
             topology_guard(st, "AdjacentSpawnPointFilter");
             let has_adj = game.board.neighbors[t as usize].iter().flatten().any(|n| {
-                game.board.tile(*n).spawn.is_some()
+                // "a Zona de Batalha" vale como "uma" em mapa de várias faixas.
+                let in_battle = || {
+                    actor_has_tide_of_darkness(game, st)
+                        || game
+                            .board
+                            .tile(*n)
+                            .zone
+                            .is_some_and(|z| st.battle_zones.contains(&z))
+                };
+                spawn_counts(game, *n, *minion_only)
+                    && (!*battle_zone_only || in_battle())
                     && (!*is_empty || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
             });
             if *must_not_have { !has_adj } else { has_adj }
@@ -802,8 +850,117 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .count();
             count >= *min_count as usize
         }
+        Filter::TokenType(token_type) => {
+            let Cand::Entity(e) = c else { return false };
+            match st.entities[e as usize].kind {
+                EntityKind::Token(t) => token_type.is_none_or(|want| want == t),
+                _ => false,
+            }
+        }
+        Filter::MinionTypes(types) => {
+            let Cand::Entity(e) = c else { return false };
+            match st.entities[e as usize].kind {
+                EntityKind::Minion { kind, .. } => types.contains(&kind),
+                // A ilusão conta como lacaio corpo a corpo com ILLUSION_MINION_EQUIVALENCE.
+                EntityKind::Token(crate::state::TokenType::Illusion)
+                    if types.contains(&crate::board::MinionType::Melee) =>
+                {
+                    not_ported!("MinionTypesFilter com ilusão")
+                }
+                _ => false,
+            }
+        }
+        Filter::BattleZone => {
+            let Cand::Tile(t) = c else { return false };
+            actor_has_tide_of_darkness(game, st)
+                || game
+                    .board
+                    .tile(t)
+                    .zone
+                    .is_some_and(|z| st.battle_zones.contains(&z))
+        }
+        Filter::SpawnPointTeam { friendly } => {
+            let Cand::Tile(t) = c else { return false };
+            let tile = game.board.tile(t);
+            if actor_has_tide_of_darkness(game, st) {
+                return *friendly && !tile.terrain;
+            }
+            let Some(sp) = tile.spawn.map(|i| game.board.spawn_points[i as usize]) else {
+                return false;
+            };
+            if !matches!(sp.kind, crate::board::SpawnKind::Minion(_)) {
+                return false;
+            }
+            let Some(team) = st.current_actor.and_then(|a| st.team_of(game, a)) else {
+                return false;
+            };
+            (sp.team == team) == *friendly
+        }
+        Filter::HasStraightLineDestination {
+            distance,
+            max_distance,
+            pass_through,
+        } => {
+            let Cand::Entity(e) = c else { return false };
+            let Some(origin) = st.pos[e as usize] else {
+                return false;
+            };
+            topology_guard(st, "HasStraightLineDestinationFilter");
+            let path_clear = Filter::StraightLinePath {
+                origin: Some(e),
+                pass_through: *pass_through,
+            };
+            (0..6).any(|dir| {
+                let mut h = hex(origin);
+                for step in 1..=max_distance.unwrap_or(*distance) {
+                    h = h.neighbor(dir);
+                    // Fora do mapa, o resto do raio também não existe.
+                    let Some(dest) = game.board.tile_at(h) else {
+                        return false;
+                    };
+                    if step < *distance {
+                        continue;
+                    }
+                    if !apply(&path_clear, game, st, Cand::Tile(dest)) {
+                        return false;
+                    }
+                    if !rules::is_obstacle_for_actor(game, st, dest, st.current_actor) {
+                        return true;
+                    }
+                }
+                false
+            })
+        }
         _ => unreachable!("filtro com preparo próprio"),
     }
+}
+
+/// `_has_tide_of_darkness` (`scripts/dodger_effects.py`): o herói tem a ultimate do Dodger no
+/// nível 8. Vale "enquanto ele faz uma ação": toda casa conta como zona de batalha e como
+/// nascimento de lacaio amigo.
+pub fn has_tide_of_darkness(game: &Game, st: &State, hero: u8) -> bool {
+    st.heroes[hero as usize].level >= 8
+        && game.heroes[hero as usize]
+            .ultimate
+            .is_some_and(|u| game.cards[u as usize].effect_id == "tide_of_darkness")
+}
+
+/// A casa tem ponto de nascimento (só de lacaio, com `minion_only`).
+fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
+    game.board.tile(t).spawn.is_some_and(|i| {
+        !minion_only
+            || matches!(
+                game.board.spawn_points[i as usize].kind,
+                crate::board::SpawnKind::Minion(_)
+            )
+    })
+}
+
+/// `_actor_has_tide_of_darkness`: a forma dos filtros, sobre quem age.
+fn actor_has_tide_of_darkness(game: &Game, st: &State) -> bool {
+    st.current_actor
+        .and_then(|a| st.hero_of(a))
+        .is_some_and(|h| has_tide_of_darkness(game, st, h))
 }
 
 /// `AdjacentToObstaclesFilter._over_the_top_applies`: com a ultimate Over the Top virada para

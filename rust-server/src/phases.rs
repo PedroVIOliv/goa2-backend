@@ -157,11 +157,22 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     st.stack.push(Step::ResolveTieBreaker { tied }.into());
 }
 
-/// `end_turn`. Os efeitos de turno acabam aqui; nenhum efeito portado tem finishing_steps,
-/// então o avanço é sempre imediato (sem AdvanceTurnStep).
+/// `end_turn`. Os efeitos de turno acabam aqui. Com passos de encerramento, eles rodam antes
+/// e o avanço fica para o `AdvanceTurnStep`, que só então remove os efeitos do turno.
 pub fn end_turn(game: &Game, st: &mut State) {
-    let lingering = crate::active::collect_turn_expiry(st);
-    crate::active::remove_effects(st, &lingering);
+    let (finishing, lingering) = crate::active::collect_turn_expiry(st);
+    if finishing.is_empty() {
+        advance_turn(game, st, &lingering);
+        return;
+    }
+    let mut steps = crate::active::finishing_frames(finishing);
+    steps.push(Step::AdvanceTurn { expire: lingering }.into());
+    push_steps(st, steps);
+}
+
+/// `AdvanceTurnStep`: remove os efeitos do turno e passa ao turno seguinte (ou ao fim da rodada).
+pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
+    crate::active::remove_effects(st, expire);
     if st.turn < 4 {
         st.turn += 1;
         st.last_turn_positions = st.pos.clone();

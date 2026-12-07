@@ -4,9 +4,12 @@
 use crate::active::{self, EffectType};
 use crate::context::{Key, Val};
 use crate::engine::{CardRef, HeroRef, StepResult, UnitRef};
+use crate::filters::{Filter, UnitKind};
 use crate::not_ported;
 use crate::state::{EntityKind, Game, State};
-use crate::steps::{CardContainer, SelectStep, Step};
+use crate::steps::selection::MultiSelect;
+use crate::steps::utility::ForEach;
+use crate::steps::{CardContainer, SelectStep, Step, TargetType};
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
 fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
@@ -112,7 +115,7 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
 }
 
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
-/// `ForEachStep` de `RemoveTokenStep`. Só o caso sem ficha ao lado está portado.
+/// `ForEachStep` de `RemoveTokenStep`.
 pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if !st.has_board_presence(hero) {
         return StepResult::done();
@@ -124,9 +127,29 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
         matches!(e.kind, EntityKind::Token(_))
             && p.is_some_and(|p| game.board.tile(p).hex.distance(game.board.tile(o).hex) <= 1)
     });
-    if near_token {
-        not_ported!("limpar com ficha ao lado (MultiSelectStep, RemoveTokenStep)");
+    // Sem ficha ao lado, os dois passos só gravam a lista vazia: o atalho poupa empilhá-los.
+    if !near_token {
+        st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
+        return StepResult::done();
     }
-    st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
-    StepResult::done()
+    let select = MultiSelect {
+        target: TargetType::UnitOrToken,
+        ..MultiSelect::units(
+            "Select tokens to clear. ({}/{})",
+            Key::ClearTargets,
+            6,
+            vec![
+                Filter::UnitType(UnitKind::Token),
+                Filter::within(1),
+                Filter::Immunity,
+            ],
+        )
+    };
+    let remove = Step::RemoveToken {
+        token: UnitRef::Key(Key::TargetId),
+    };
+    StepResult::then(vec![
+        select.into(),
+        ForEach::new(Key::ClearTargets, Key::TargetId, vec![remove.into()]).into(),
+    ])
 }

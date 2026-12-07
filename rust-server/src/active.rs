@@ -6,7 +6,7 @@
 //! (`_is_effect_active`, escopo), `goa2/engine/validation_effects.py`, `goa2/engine/rules.py`
 //! (imunidade) e `goa2/engine/topology.py` (`hex_in_scope`).
 //!
-//! Campos do Python que nenhum efeito portado usa ainda (finishing_steps, token_id,
+//! Campos do Python que nenhum efeito portado usa ainda (token_id,
 //! subject_id, origin_hex, direction, barreira, topologia, passiva concedida...) entram com
 //! quem precisar. Os tipos que dependem deles param com "não portado" onde são consultados.
 
@@ -196,6 +196,9 @@ pub struct ActiveEffect {
     pub barrier_radius: i32,
     /// `barrier_origin_id`: de onde o raio é medido (sem ele, quem criou o efeito).
     pub barrier_origin: Option<EntityId>,
+    /// `finishing_steps` (DELAYED_TRIGGER): rodam quando o efeito acaba pela duração, nunca
+    /// quando acaba antes (carta sai de jogo, dono derrotado).
+    pub finishing_steps: Vec<Frame>,
 }
 
 impl ActiveEffect {
@@ -235,6 +238,7 @@ impl ActiveEffect {
             protected_minion_types: Vec::new(),
             barrier_radius: 0,
             barrier_origin: None,
+            finishing_steps: Vec::new(),
         }
     }
 
@@ -256,11 +260,7 @@ impl EffectType {
     pub fn has_no_query(self) -> bool {
         matches!(
             self,
-            EffectType::Petrify
-                | EffectType::DelayedTrigger
-                | EffectType::IllusionMinionEquivalence
-                | EffectType::Enraged
-                | EffectType::Equilibrium
+            EffectType::IllusionMinionEquivalence | EffectType::Enraged | EffectType::Equilibrium
         )
     }
 }
@@ -502,18 +502,48 @@ pub fn expire_by_card(st: &mut State, card: CardId) {
     st.active_effects.retain(|e| e.source_card != Some(card));
 }
 
-/// `EffectManager.collect_turn_expiry`: os efeitos que acabam com este turno. Nenhum efeito
-/// portado tem finishing_steps nem é preso a ficha.
-pub fn collect_turn_expiry(st: &State) -> Vec<u16> {
-    st.active_effects
-        .iter()
-        .filter(|e| match e.duration {
+/// Os `finishing_steps` dos efeitos que acabam pela duração, com quem os criou. O gatilho
+/// AFTER_CARDS_PLAYED só dispara no começo da resolução; acabar aqui é perder a janela.
+pub type Finishing = Vec<(EntityId, Vec<Frame>)>;
+
+fn finishing_of<'a>(expiring: impl Iterator<Item = &'a ActiveEffect>) -> Finishing {
+    expiring
+        .filter(|e| {
+            !e.finishing_steps.is_empty() && e.effect_type != EffectType::AfterCardsPlayedTrigger
+        })
+        .map(|e| (e.source, e.finishing_steps.clone()))
+        .collect()
+}
+
+/// Os passos de encerramento na pilha: cada efeito age como quem o criou e termina num
+/// `FinishedExpiringEffectStep`, onde o aborto de uma ação dele para.
+pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
+    let mut frames = Vec::new();
+    for (source, steps) in finishing {
+        frames.push(
+            crate::steps::Step::SetActor {
+                actor: crate::engine::UnitRef::Id(source),
+                save_key: Key::SavedActorId,
+            }
+            .into(),
+        );
+        frames.extend(steps);
+        frames.push(crate::steps::Step::FinishedExpiringEffect.into());
+    }
+    frames
+}
+
+/// `EffectManager.collect_turn_expiry`: os passos de encerramento e os ids dos efeitos que
+/// acabam com este turno, sem removê-los. Nenhum efeito portado é preso a ficha.
+pub fn collect_turn_expiry(st: &State) -> (Finishing, Vec<u16>) {
+    let expiring = || {
+        st.active_effects.iter().filter(|e| match e.duration {
             DurationType::ThisTurn => true,
             DurationType::NextTurn => st.round != e.created_at_round || st.turn > e.created_at_turn,
             _ => false,
         })
-        .map(|e| e.id)
-        .collect()
+    };
+    (finishing_of(expiring()), expiring().map(|e| e.id).collect())
 }
 
 /// `EffectManager.remove_effects`.
@@ -521,9 +551,12 @@ pub fn remove_effects(st: &mut State, ids: &[u16]) {
     st.active_effects.retain(|e| !ids.contains(&e.id));
 }
 
-/// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND).
-pub fn expire_effects(st: &mut State, duration: DurationType) {
+/// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND)
+/// e devolve os passos de encerramento deles.
+pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
+    let finishing = finishing_of(st.active_effects.iter().filter(|e| e.duration == duration));
     st.active_effects.retain(|e| e.duration != duration);
+    finishing
 }
 
 /// `EffectManager.expire_by_source`: derrotado, os efeitos dele acabam. Efeito de carta segue
