@@ -30,6 +30,8 @@ pub enum Choice {
     Skip,
     Pass,
     Respawn,
+    /// Terminar uma seleção de vários (`MultiSelectStep`).
+    Done,
 }
 
 impl Choice {
@@ -42,6 +44,7 @@ impl Choice {
             Choice::Skip => "SKIP",
             Choice::Pass => "PASS",
             Choice::Respawn => "RESPAWN",
+            Choice::Done => "DONE",
         }
     }
 
@@ -253,6 +256,16 @@ impl UnitRef {
             UnitRef::Actor => st.current_actor,
             UnitRef::Id(e) => Some(e),
             UnitRef::Key(k) => st.ctx.entity(k).or(st.current_actor),
+        }
+    }
+
+    /// Para os passos em que a falta da unidade não cai em quem age (`DefeatUnitStep`,
+    /// `CheckUnitTypeStep`, `CheckDistanceStep`...): só o `x_id` ou o valor de `x_key`.
+    pub fn given(self, st: &State) -> Option<EntityId> {
+        match self {
+            UnitRef::Actor => None,
+            UnitRef::Id(e) => Some(e),
+            UnitRef::Key(k) => st.ctx.entity(k),
         }
     }
 }

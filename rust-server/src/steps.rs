@@ -69,8 +69,16 @@ pub enum Step {
         target_key: Key,
     },
     DefeatUnit {
-        victim: EntityId,
+        /// `victim_id`/`victim_key`: sem vítima na chave, nada acontece (não cai em quem age).
+        victim: UnitRef,
         killer: Option<EntityId>,
+        /// `assist_multiplier`: multiplica as moedas de assistência (o padrão do Python é 1).
+        assist_multiplier: u8,
+    },
+    CheckTargetDefeated {
+        target_key: Key,
+        output_key: Key,
+        by_actor: bool,
     },
     RemoveUnit {
         unit: EntityId,
@@ -154,6 +162,51 @@ pub enum Step {
         output_key: Key,
     },
     MayRepeatOnce(Box<crate::steps::utility::MayRepeat>),
+    Count(Box<utility::CountStep>),
+    CollectUnits(Box<utility::CountStep>),
+    ForEach(Box<utility::ForEach>),
+    CheckUnitType {
+        /// `unit_id`/`unit_key`: sem unidade na chave, o resultado é `False`.
+        unit: UnitRef,
+        expected: crate::filters::UnitKind,
+        output_key: Key,
+    },
+    CheckUnitFilters {
+        unit_key: Key,
+        filters: Vec<Filter>,
+        output_key: Key,
+    },
+    CheckDistance {
+        unit_a: UnitRef,
+        unit_b: UnitRef,
+        operator: utility::Comparison,
+        threshold: i32,
+        output_key: Key,
+    },
+    ComputeHex {
+        /// `None`: quem age.
+        origin_key: Option<Key>,
+        target_key: Key,
+        scale: i32,
+        output_key: Key,
+    },
+    AddContextValue {
+        key: Key,
+        amount: i64,
+    },
+    CombineBooleanContext {
+        key_a: Key,
+        key_b: Key,
+        output_key: Key,
+        /// `operation="AND"`; falso é `"OR"`.
+        and: bool,
+    },
+    RecordTarget {
+        input_key: Key,
+        output_list_key: Key,
+    },
+    // steps/selection.py
+    MultiSelect(Box<selection::MultiSelect>),
     // steps/movement.py
     PushUnit {
         target_key: Key,
@@ -171,9 +224,10 @@ pub enum Step {
     ForceDiscardOrDefeat {
         victim_key: Key,
     },
-    /// `CountCardsStep` do descarte (o único `card_container` usado).
     CountCards {
-        hero: u8,
+        /// `hero_id`/`hero_key`: sem eles (ou sem valor na chave), quem age.
+        hero: UnitRef,
+        card_container: CardContainer,
         output_key: Key,
     },
     GainCoins {
@@ -193,9 +247,11 @@ pub enum Step {
         killer: Option<EntityId>,
         tried: Vec<u16>,
     },
-    // steps/cards.py: só `card_key`, do herói que age (o mínimo do Bulwark).
+    // steps/cards.py (sem `retrieve_all_discarded`)
     RetrieveCard {
         card_key: Key,
+        /// `hero_key`: de quem é a carta; sem a chave, de quem age.
+        hero_key: Option<Key>,
     },
     // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
@@ -255,7 +311,34 @@ impl From<crate::active::CreateEffectStep> for Step {
     }
 }
 
+impl From<utility::CountStep> for Step {
+    fn from(c: utility::CountStep) -> Step {
+        Step::Count(Box::new(c))
+    }
+}
+
+impl From<utility::ForEach> for Step {
+    fn from(f: utility::ForEach) -> Step {
+        Step::ForEach(Box::new(f))
+    }
+}
+
+impl From<selection::MultiSelect> for Step {
+    fn from(m: selection::MultiSelect) -> Step {
+        Step::MultiSelect(Box::new(m))
+    }
+}
+
 impl Step {
+    /// `DefeatUnitStep(victim_id=..., killer_id=...)`, com os padrões do Python.
+    pub fn defeat(victim: EntityId, killer: Option<EntityId>) -> Step {
+        Step::DefeatUnit {
+            victim: UnitRef::Id(victim),
+            killer,
+            assist_multiplier: 1,
+        }
+    }
+
     /// Fronteira onde o aborto de uma ação para (`_clear_to_finalize`).
     pub fn is_abort_boundary(&self) -> bool {
         matches!(
@@ -296,9 +379,21 @@ impl Step {
             Step::ResolveCombat { damage, target_key } => {
                 crate::combat::resolve_combat(*damage, *target_key, game, st)
             }
-            Step::DefeatUnit { victim, killer } => {
-                crate::combat::defeat_unit(*victim, *killer, game, st)
-            }
+            Step::DefeatUnit {
+                victim,
+                killer,
+                assist_multiplier,
+            } => match victim.given(st) {
+                Some(victim) => {
+                    crate::combat::defeat_unit(victim, *killer, *assist_multiplier, game, st)
+                }
+                None => StepResult::done(),
+            },
+            Step::CheckTargetDefeated {
+                target_key,
+                output_key,
+                by_actor,
+            } => utility::check_target_defeated(*target_key, *output_key, *by_actor, st),
             Step::RemoveUnit { unit } => {
                 // O evento sai mesmo que a unidade já esteja fora do tabuleiro (sem casa).
                 let (unit, from) = (*unit, st.pos[*unit as usize]);
@@ -503,6 +598,51 @@ impl Step {
                 StepResult::done()
             }
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
+            Step::Count(c) => c.count(game, st),
+            Step::CollectUnits(c) => c.collect_units(game, st),
+            Step::ForEach(f) => f.resolve(st),
+            Step::CheckUnitType {
+                unit,
+                expected,
+                output_key,
+            } => utility::check_unit_type(*unit, *expected, *output_key, st),
+            Step::CheckUnitFilters {
+                unit_key,
+                filters,
+                output_key,
+            } => utility::check_unit_filters(*unit_key, filters, *output_key, game, st),
+            Step::CheckDistance {
+                unit_a,
+                unit_b,
+                operator,
+                threshold,
+                output_key,
+            } => utility::check_distance(
+                (*unit_a, *unit_b),
+                *operator,
+                *threshold,
+                *output_key,
+                game,
+                st,
+            ),
+            Step::ComputeHex {
+                origin_key,
+                target_key,
+                scale,
+                output_key,
+            } => utility::compute_hex(*origin_key, *target_key, *scale, *output_key, game, st),
+            Step::AddContextValue { key, amount } => utility::add_context_value(*key, *amount, st),
+            Step::CombineBooleanContext {
+                key_a,
+                key_b,
+                output_key,
+                and,
+            } => utility::combine_boolean_context((*key_a, *key_b), *output_key, *and, st),
+            Step::RecordTarget {
+                input_key,
+                output_list_key,
+            } => utility::record_target(*input_key, *output_list_key, st),
+            Step::MultiSelect(m) => m.resolve(base, game, st),
             Step::PushUnit {
                 target_key,
                 distance_key,
@@ -524,11 +664,11 @@ impl Step {
             Step::ForceDiscardOrDefeat { victim_key } => {
                 crate::steps::cards::force_discard_or_defeat(*victim_key, st)
             }
-            Step::CountCards { hero, output_key } => {
-                let n = st.heroes[*hero as usize].discard.len();
-                st.ctx.set(*output_key, Val::Int(n as i64));
-                StepResult::done()
-            }
+            Step::CountCards {
+                hero,
+                card_container,
+                output_key,
+            } => cards::count_cards(*hero, *card_container, *output_key, st),
             Step::GainCoins { hero_key, amount } => {
                 crate::steps::cards::gain_coins(*hero_key, *amount, st)
             }
@@ -548,7 +688,7 @@ impl Step {
                 killer,
                 tried,
             } => crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st),
-            Step::RetrieveCard { card_key } => retrieve_card(*card_key, st),
+            Step::RetrieveCard { card_key, hero_key } => retrieve_card(*card_key, *hero_key, st),
             Step::EndPhase => crate::end_phase::end_phase(st),
             Step::MinionBattle => crate::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {
@@ -1094,9 +1234,14 @@ fn check_passive_abilities(
     StepResult::then(offers)
 }
 
-/// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão.
-fn retrieve_card(card_key: Key, st: &mut State) -> StepResult {
-    let Some(h) = st.actor_hero() else {
+/// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão. Com
+/// `hero_key`, a carta é do herói guardado na chave (sem valor nela, nada acontece).
+fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> StepResult {
+    let owner = match hero_key {
+        Some(k) => st.ctx.entity(k).and_then(|e| st.hero_of(e)),
+        None => st.actor_hero(),
+    };
+    let Some(h) = owner else {
         return StepResult::done();
     };
     let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else {

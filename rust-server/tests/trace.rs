@@ -362,6 +362,7 @@ fn replay(
             let sel = match options.iter().find(|o| o.0 == answer) {
                 Some(o) => o.1,
                 None if d["answer"] == "SKIP" && req.can_skip => Sel::Choice(Choice::Skip),
+                None if d["answer"] == "DONE" && req.can_skip => Sel::Choice(Choice::Done),
                 None => return Err(format!("resposta {answer} fora das opções")),
             };
             agreed = true;

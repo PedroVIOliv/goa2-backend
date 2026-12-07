@@ -312,7 +312,8 @@ impl HeroEffects for Brogan {
                 steps.push(active_if(
                     Key::ChoseRanged,
                     Step::CountCards {
-                        hero,
+                        hero: UnitRef::Id(me),
+                        card_container: CardContainer::Discard,
                         output_key: Key::DiscardCount,
                     },
                 ));
@@ -352,6 +353,7 @@ impl HeroEffects for Brogan {
                     Key::RetrievedCard,
                     Step::RetrieveCard {
                         card_key: Key::RetrievedCard,
+                        hero_key: None,
                     },
                 ),
                 bulwark_effect(play, radius_or(0), AffectsFilter::FriendlyUnits),

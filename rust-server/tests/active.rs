@@ -71,13 +71,7 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     st.heroes[brogan as usize].hand = vec![bulwark];
     st.cards[bulwark as usize].state = CardState::Hand;
     st.current_actor = Some(arien_e);
-    st.stack.push(
-        Step::DefeatUnit {
-            victim: minion,
-            killer: Some(arien_e),
-        }
-        .into(),
-    );
+    st.stack.push(Step::defeat(minion, Some(arien_e)).into());
     process_stack(&game, &mut st);
     let req = st.request.clone().unwrap();
     assert_eq!(

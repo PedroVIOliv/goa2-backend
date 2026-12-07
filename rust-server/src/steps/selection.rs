@@ -30,6 +30,69 @@ pub enum CardContainer {
     Deck,
 }
 
+/// Os candidatos que estão no tabuleiro (casas, unidades, unidades e fichas), na ordem do Python:
+/// `board.tiles` e `entity_locations` são dicionários. É de onde partem o `SelectStep`, o
+/// `CountStep`, o `CollectUnitsStep` e o `MultiSelectStep`.
+pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand> {
+    let tokens = target == TargetType::UnitOrToken;
+    let on_board_kind = |e: &EntityId| match st.entities[*e as usize].kind {
+        crate::state::EntityKind::Token(crate::state::TokenType::Illusion) if !tokens => {
+            not_ported!("seleção de unidade com ilusão")
+        }
+        crate::state::EntityKind::Token(_) => tokens,
+        _ => true,
+    };
+    match target {
+        TargetType::Hex => game
+            .board
+            .py_order
+            .iter()
+            .copied()
+            .map(Cand::Tile)
+            .collect(),
+        TargetType::Unit | TargetType::UnitOrToken => st
+            .board_order()
+            .into_iter()
+            .filter(on_board_kind)
+            .map(Cand::Entity)
+            .collect(),
+        TargetType::Card | TargetType::Number => Vec::new(),
+    }
+}
+
+/// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
+/// (exclui quem age e os imunes), se a carta já não os trouxe.
+pub fn implied_filters(
+    target: TargetType,
+    filters: &[Filter],
+    skip_self: bool,
+    skip_immunity: bool,
+) -> Vec<Filter> {
+    let mut extra = Vec::new();
+    if matches!(target, TargetType::Unit | TargetType::UnitOrToken) {
+        let has = |pred: fn(&Filter) -> bool| filters.iter().any(pred);
+        let excludes_self = |f: &Filter| {
+            matches!(
+                f,
+                Filter::ExcludeIdentity {
+                    exclude_self: true,
+                    ..
+                }
+            )
+        };
+        if !skip_self && !has(excludes_self) {
+            extra.push(Filter::ExcludeIdentity {
+                exclude_self: true,
+                exclude_keys: Vec::new(),
+            });
+        }
+        if !skip_immunity && !has(|f| matches!(f, Filter::Immunity)) {
+            extra.push(Filter::Immunity);
+        }
+    }
+    extra
+}
+
 /// `SelectStep` (`steps/selection.py`). Os filtros de propriedade de carta entram quando um
 /// efeito portado precisar deles.
 #[derive(Clone, Debug)]
@@ -106,34 +169,6 @@ impl SelectStep {
         }
     }
 
-    /// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
-    /// (exclui quem age e os imunes), se a carta já não os trouxe.
-    fn implied_filters(&self) -> Vec<Filter> {
-        let mut extra = Vec::new();
-        if matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
-            let has = |pred: fn(&Filter) -> bool| self.filters.iter().any(pred);
-            let excludes_self = |f: &Filter| {
-                matches!(
-                    f,
-                    Filter::ExcludeIdentity {
-                        exclude_self: true,
-                        ..
-                    }
-                )
-            };
-            if !self.skip_self_filter && !has(excludes_self) {
-                extra.push(Filter::ExcludeIdentity {
-                    exclude_self: true,
-                    exclude_keys: Vec::new(),
-                });
-            }
-            if !self.skip_immunity_filter && !has(|f| matches!(f, Filter::Immunity)) {
-                extra.push(Filter::Immunity);
-            }
-        }
-        extra
-    }
-
     pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
         // Quem responde: quem age, ou o `override_player_id(_key)`.
         let actor_e = match self.override_player {
@@ -144,28 +179,10 @@ impl SelectStep {
         let Some(actor) = actor_e.and_then(|e| st.hero_of(e)) else {
             not_ported!("SelectStep sem herói agindo")
         };
-        let on_board_kind = |e: EntityId, tokens: bool| match st.entities[e as usize].kind {
-            crate::state::EntityKind::Token(crate::state::TokenType::Illusion) if !tokens => {
-                not_ported!("SelectStep de unidade com ilusão")
-            }
-            crate::state::EntityKind::Token(_) => tokens,
-            _ => true,
-        };
         let candidates: Vec<Cand> = match self.target {
-            // Na ordem do Python: `board.tiles` e `entity_locations` são dicionários.
-            TargetType::Hex => game
-                .board
-                .py_order
-                .iter()
-                .copied()
-                .map(Cand::Tile)
-                .collect(),
-            TargetType::Unit | TargetType::UnitOrToken => st
-                .board_order()
-                .into_iter()
-                .filter(|e| on_board_kind(*e, self.target == TargetType::UnitOrToken))
-                .map(Cand::Entity)
-                .collect(),
+            TargetType::Hex | TargetType::Unit | TargetType::UnitOrToken => {
+                board_candidates(self.target, game, st)
+            }
             TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
             TargetType::Card => {
                 let hero = self
@@ -192,7 +209,12 @@ impl SelectStep {
                     .collect()
             }
         };
-        let implied = self.implied_filters();
+        let implied = implied_filters(
+            self.target,
+            &self.filters,
+            self.skip_self_filter,
+            self.skip_immunity_filter,
+        );
         let bound: Vec<(bool, crate::filters::Bound)> = self
             .filters
             .iter()
@@ -330,5 +352,135 @@ impl SelectStep {
                 false => r,
             });
         st.ask(req)
+    }
+}
+
+/// `MultiSelectStep` (`steps/selection.py`): escolhe até `max_selections` unidades, uma por
+/// pedido, e guarda a lista em `output_key`. Para com "DONE" (com o mínimo já escolhido), ao
+/// chegar ao máximo ou quando acabam os candidatos.
+#[derive(Clone, Debug)]
+pub struct MultiSelect {
+    /// `Unit` ou `UnitOrToken`: nenhuma carta escolhe várias casas.
+    pub target: TargetType,
+    /// O `prompt` do Python já com o fim que o passo acrescenta (" ({escolhidas}/{máximo})"):
+    /// um `{}` para cada número.
+    pub prompt: &'static str,
+    pub output_key: Key,
+    pub max_selections: u8,
+    pub min_selections: u8,
+    pub filters: Vec<Filter>,
+    pub skip_immunity_filter: bool,
+    pub skip_self_filter: bool,
+    /// O que já foi escolhido (o passo volta para a pilha entre um pedido e outro).
+    pub selections: Vec<EntityId>,
+}
+
+impl MultiSelect {
+    /// `MultiSelectStep(target_type=TargetType.UNIT, prompt=..., output_key=...,
+    /// max_selections=..., filters=[...])`, com os padrões do Python (mínimo 0).
+    pub fn units(
+        prompt: &'static str,
+        output_key: Key,
+        max_selections: u8,
+        filters: Vec<Filter>,
+    ) -> MultiSelect {
+        MultiSelect {
+            target: TargetType::Unit,
+            prompt,
+            output_key,
+            max_selections,
+            min_selections: 0,
+            filters,
+            skip_immunity_filter: false,
+            skip_self_filter: false,
+            selections: Vec::new(),
+        }
+    }
+
+    /// `_get_candidates`: quem ainda pode ser escolhido.
+    fn candidates(&self, game: &Game, st: &State, actor: EntityId) -> Vec<EntityId> {
+        if !matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
+            not_ported!("MultiSelectStep de {:?}", self.target);
+        }
+        let implied = implied_filters(
+            self.target,
+            &self.filters,
+            self.skip_self_filter,
+            self.skip_immunity_filter,
+        );
+        let bound: Vec<crate::filters::Bound> = self
+            .filters
+            .iter()
+            .chain(&implied)
+            .map(|f| f.bind(game, st))
+            .collect();
+        let is_token = |e: EntityId| {
+            matches!(
+                st.entities[e as usize].kind,
+                crate::state::EntityKind::Token(_)
+            )
+        };
+        // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
+        let targetable = |e: EntityId| {
+            if crate::active::has_type(st, crate::active::EffectType::LosBlocker) {
+                not_ported!("can_be_targeted com LOS_BLOCKER");
+            }
+            st.pos[actor as usize].is_some() && st.pos[e as usize].is_some()
+        };
+        board_candidates(self.target, game, st)
+            .into_iter()
+            .filter_map(|c| match c {
+                Cand::Entity(e) => Some(e),
+                _ => None,
+            })
+            .filter(|e| !self.selections.contains(e))
+            .filter(|e| is_token(*e) || targetable(*e))
+            .filter(|e| bound.iter().all(|b| b.check(game, st, Cand::Entity(*e))))
+            .collect()
+    }
+
+    pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let chosen = |s: &[EntityId]| Val::List(s.iter().map(|e| Val::Entity(*e)).collect());
+        let Some(actor) = st.current_actor else {
+            st.ctx.set(self.output_key, chosen(&self.selections));
+            return StepResult::done();
+        };
+        let enough = |s: &[EntityId]| s.len() >= self.min_selections as usize;
+        match base.pending.take() {
+            // Terminar antes só vale com o mínimo escolhido; senão o passo pede de novo.
+            Some(Sel::Choice(Choice::Done | Choice::Skip)) if enough(&self.selections) => {
+                st.ctx.set(self.output_key, chosen(&self.selections));
+                return StepResult::done();
+            }
+            Some(Sel::Entity(e)) if self.candidates(game, st, actor).contains(&e) => {
+                self.selections.push(e);
+                st.ctx.set(self.output_key, chosen(&self.selections));
+                if self.selections.len() >= self.max_selections as usize {
+                    return StepResult::done();
+                }
+            }
+            _ => {}
+        }
+        let candidates = self.candidates(game, st, actor);
+        if candidates.is_empty() {
+            st.ctx.set(self.output_key, chosen(&self.selections));
+            return StepResult::abort_if(!base.optional && !enough(&self.selections));
+        }
+        // `normalize_prompt_player_id`: quem responde é o herói que age.
+        let Some(player) = st.hero_of(actor) else {
+            not_ported!("MultiSelectStep de quem não é herói")
+        };
+        let prompt = Prompt::with(
+            self.prompt,
+            &[
+                V::Int(self.selections.len() as i32),
+                V::Int(self.max_selections as i32),
+            ],
+        );
+        let options = candidates.into_iter().map(Sel::Entity).collect();
+        st.ask(
+            Request::new(ReqKind::SelectUnit, Player::Hero(player), prompt, options)
+                .skippable(enough(&self.selections)),
+        )
     }
 }

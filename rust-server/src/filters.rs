@@ -4,13 +4,15 @@
 //! do Python, com o mesmo nome. `bind` prepara o filtro uma vez por seleção (como o `bind`
 //! do Python) e `Bound::check` responde por candidato.
 
-use crate::board::TileId;
+use crate::board::{Hex, TileId};
 use crate::context::{Key, Val};
-
+use crate::data::CardState;
 use crate::engine::UnitRef;
 use crate::not_ported;
 use crate::rules;
-use crate::state::{CardId, EntityId, Game, State};
+use crate::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::steps::CardContainer;
+use crate::steps::utility::Comparison;
 
 /// Um candidato de seleção.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -93,6 +95,42 @@ pub enum Filter {
     SpawnPoint { has_spawn_point: bool },
     /// `AdjacentSpawnPointFilter` (`filters_hex.py`), sem `battle_zone_only` e `minion_only`.
     AdjacentSpawnPoint { is_empty: bool, must_not_have: bool },
+    /// `AndFilter` (`filters_composite.py`).
+    And(Vec<Filter>),
+    /// `CountMatchFilter` (`filters_composite.py`): quantas unidades passam nos `sub_filters`
+    /// medidos a partir do candidato. O sub-filtro que mede a distância até o candidato é o
+    /// `RangeFilter` com `origin_hex_key: Some(Key::CmfOriginHex)` (`Filter::near_candidate`).
+    CountMatch {
+        sub_filters: Vec<Filter>,
+        min_count: u8,
+        max_count: Option<u8>,
+        include_tokens: bool,
+    },
+    /// `CardsInContainerFilter` (`filters_cards.py`): heróis com tantas cartas na mão, no
+    /// descarte ou jogadas.
+    CardsInContainer {
+        container: CardContainer,
+        min_cards: Option<u8>,
+        max_cards: Option<u8>,
+        exclude_facedown: bool,
+    },
+    /// `AdjacencyFilter` (`filters_units.py`): ao lado de uma unidade com todas estas marcas
+    /// (`target_tags`). É presença, não mira: o imune conta.
+    Adjacency(&'static [Tag]),
+    /// `HasUnresolvedCardFilter` (`filters_cards.py`).
+    HasUnresolvedCard,
+    /// `NotInStraightLineFilter` (`filters_geometry.py`).
+    NotInStraightLine { origin: UnitRef },
+    /// `RelativeDistanceFilter` (`filters_geometry.py`): a distância da origem ao candidato
+    /// comparada (`operator`) com a distância da origem à unidade de `reference_key`.
+    RelativeDistance {
+        reference_key: Key,
+        origin: UnitRef,
+        operator: Comparison,
+    },
+    /// `BetweenHexesFilter` (`filters_geometry.py`): na linha reta entre duas casas do contexto,
+    /// sem contar as pontas.
+    BetweenHexes { from_hex_key: Key, to_hex_key: Key },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -100,6 +138,15 @@ pub enum UnitKind {
     Hero,
     Minion,
     Token,
+}
+
+/// As marcas do `AdjacencyFilter` (`target_tags`), relativas a quem age.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Tag {
+    Friendly,
+    Enemy,
+    Hero,
+    Minion,
 }
 
 impl Filter {
@@ -138,6 +185,40 @@ impl Filter {
             exclude_key: None,
         }
     }
+
+    /// `RangeFilter(max_range=max, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY)`: a até `max`
+    /// casas do candidato de um `CountMatchFilter`.
+    pub fn near_candidate(max: i32) -> Filter {
+        Filter::Range(RangeFilter {
+            max: Some(max),
+            origin_hex_key: Some(Key::CmfOriginHex),
+            ..Default::default()
+        })
+    }
+
+    /// `CountMatchFilter(sub_filters=[...], min_count=n)`, com os padrões do Python.
+    pub fn count_match(sub_filters: Vec<Filter>, min_count: u8) -> Filter {
+        Filter::CountMatch {
+            sub_filters,
+            min_count,
+            max_count: None,
+            include_tokens: false,
+        }
+    }
+
+    /// `CardsInContainerFilter(container=..., min_cards=..., max_cards=...)`.
+    pub fn cards_in(
+        container: CardContainer,
+        min_cards: Option<u8>,
+        max_cards: Option<u8>,
+    ) -> Filter {
+        Filter::CardsInContainer {
+            container,
+            min_cards,
+            max_cards,
+            exclude_facedown: false,
+        }
+    }
 }
 
 pub enum Bound {
@@ -150,10 +231,11 @@ pub enum Bound {
     Exclude(bool, Vec<Val>),
     Immunity,
     /// (origem, mín., máx.); sem origem, nada passa.
-    Range(Option<(TileId, i32, Option<i32>)>),
+    Range(Option<(Hex, i32, Option<i32>)>),
     Reach(Vec<bool>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
     Or(Vec<Bound>),
+    And(Vec<Bound>),
     /// Filtro sem preparo: o `bind` padrão do Python (`apply` por candidato).
     Apply(Filter),
 }
@@ -192,6 +274,12 @@ impl Filter {
     }
 
     pub fn bind(&self, game: &Game, st: &State) -> Bound {
+        self.bind_at(game, st, None)
+    }
+
+    /// `bind` dentro de um `CountMatchFilter`: `cmf_origin` é a casa do candidato dele, que o
+    /// Python publica no contexto em `_cmf_origin_hex` enquanto conta.
+    fn bind_at(&self, game: &Game, st: &State, cmf_origin: Option<Hex>) -> Bound {
         match self {
             Filter::Obstacle {
                 is_obstacle,
@@ -210,14 +298,21 @@ impl Filter {
                 }
                 let max_r = ctx_int(st, r.max_key).or(r.max);
                 let min_r = ctx_int(st, r.min_key).or(r.min).unwrap_or(i32::MIN);
-                if r.origin_hex_key.is_some_and(|k| st.ctx.get(k).is_some()) {
-                    not_ported!("RangeFilter com origin_hex_key");
-                }
-                let uid = r.origin.resolve(st);
-                Bound::Range(
-                    uid.and_then(|u| st.pos[u as usize])
-                        .map(|t| (t, min_r, max_r)),
-                )
+                // A origem, por prioridade: a casa de `origin_hex_key`; senão a unidade
+                // (`origin_id`, `origin_key`, quem age).
+                let from_hex = match r.origin_hex_key {
+                    Some(Key::CmfOriginHex) => cmf_origin,
+                    Some(k) => match st.ctx.get(k) {
+                        Some(Val::Hex(h)) => Some(*h),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let origin = from_hex.or_else(|| {
+                    let unit = r.origin.resolve(st)?;
+                    Some(game.board.tile(st.pos[unit as usize]?).hex)
+                });
+                Bound::Range(origin.map(|h| (h, min_r, max_r)))
             }
             Filter::MovementPath {
                 range,
@@ -270,7 +365,12 @@ impl Filter {
                     .collect(),
             ),
             Filter::Immunity => Bound::Immunity,
-            Filter::Or(fs) => Bound::Or(fs.iter().map(|f| f.bind(game, st)).collect()),
+            Filter::Or(fs) => {
+                Bound::Or(fs.iter().map(|f| f.bind_at(game, st, cmf_origin)).collect())
+            }
+            Filter::And(fs) => {
+                Bound::And(fs.iter().map(|f| f.bind_at(game, st, cmf_origin)).collect())
+            }
             f => Bound::Apply(f.clone()),
         }
     }
@@ -300,11 +400,7 @@ impl Bound {
                     _ => None,
                 };
                 let Some(target) = target else { return false };
-                let d = game
-                    .board
-                    .tile(*origin)
-                    .hex
-                    .distance(game.board.tile(target).hex) as i32;
+                let d = origin.distance(game.board.tile(target).hex) as i32;
                 d >= *min && max.is_none_or(|m| d <= m)
             }
             Bound::Team(relation) => {
@@ -389,6 +485,7 @@ impl Bound {
                 st.occupant[t as usize].is_none()
             }
             Bound::Or(bs) => bs.iter().any(|b| b.check(game, st, c)),
+            Bound::And(bs) => bs.iter().all(|b| b.check(game, st, c)),
             Bound::Apply(f) => apply(f, game, st, c),
         }
     }
@@ -545,6 +642,133 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     && (!*is_empty || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
             });
             if *must_not_have { !has_adj } else { has_adj }
+        }
+        Filter::CountMatch {
+            sub_filters,
+            min_count,
+            max_count,
+            include_tokens,
+        } => {
+            let Some(origin) = cand_tile(st, c) else {
+                return false;
+            };
+            // Os sub-filtros medem a partir da casa do candidato: um preparo por candidato.
+            let bound: Vec<Bound> = sub_filters
+                .iter()
+                .map(|f| f.bind_at(game, st, Some(hex(origin))))
+                .collect();
+            let count = (0..st.entities.len() as EntityId)
+                .filter(|e| st.pos[*e as usize].is_some())
+                .filter(|e| {
+                    *include_tokens
+                        || !matches!(st.entities[*e as usize].kind, EntityKind::Token(_))
+                })
+                .filter(|e| bound.iter().all(|b| b.check(game, st, Cand::Entity(*e))))
+                .count();
+            count >= *min_count as usize && max_count.is_none_or(|m| count <= m as usize)
+        }
+        Filter::CardsInContainer {
+            container,
+            min_cards,
+            max_cards,
+            exclude_facedown,
+        } => {
+            let Cand::Entity(e) = c else { return false };
+            let Some(h) = st.hero_of(e) else { return false };
+            let hero = &st.heroes[h as usize];
+            let cards: Vec<CardId> = match container {
+                CardContainer::Hand => hero.hand.clone(),
+                CardContainer::Discard => hero.discard.clone(),
+                CardContainer::Played => hero.played.iter().flatten().copied().collect(),
+                CardContainer::Deck => not_ported!("CardsInContainerFilter do baralho"),
+            };
+            let count = cards
+                .iter()
+                .filter(|c| !(*exclude_facedown && st.cards[**c as usize].facedown))
+                .count();
+            min_cards.is_none_or(|m| count >= m as usize)
+                && max_cards.is_none_or(|m| count <= m as usize)
+        }
+        Filter::Adjacency(tags) => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            let Some(actor) = st.current_actor else {
+                return false;
+            };
+            topology_guard(st, "AdjacencyFilter");
+            let actor_team = st.team_of(game, actor);
+            game.board.neighbors[t as usize].iter().flatten().any(|n| {
+                let Some(occupant) = st.occupant[*n as usize] else {
+                    return false;
+                };
+                let team = st.team_of(game, occupant);
+                let teams = team.is_some() && actor_team.is_some();
+                tags.iter().all(|tag| match tag {
+                    Tag::Friendly => teams && team == actor_team && occupant != actor,
+                    Tag::Enemy => teams && team != actor_team,
+                    Tag::Hero => matches!(st.entities[occupant as usize].kind, EntityKind::Hero(_)),
+                    Tag::Minion => matches!(
+                        st.entities[occupant as usize].kind,
+                        EntityKind::Minion { .. }
+                    ),
+                })
+            })
+        }
+        Filter::HasUnresolvedCard => {
+            let Cand::Entity(e) = c else { return false };
+            st.hero_of(e)
+                .and_then(|h| st.heroes[h as usize].current)
+                .is_some_and(|card| st.cards[card as usize].state == CardState::Unresolved)
+        }
+        Filter::NotInStraightLine { origin } => {
+            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            topology_guard(st, "NotInStraightLineFilter");
+            !hex(o).is_straight_line(hex(t))
+        }
+        Filter::RelativeDistance {
+            reference_key,
+            origin,
+            operator,
+        } => {
+            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(reference) = ctx_entity(st, *reference_key).and_then(|e| st.pos[e as usize])
+            else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            topology_guard(st, "RelativeDistanceFilter");
+            let (new, current) = (hex(o).distance(hex(t)), hex(o).distance(hex(reference)));
+            operator.holds(new as i64, current as i64)
+        }
+        Filter::BetweenHexes {
+            from_hex_key,
+            to_hex_key,
+        } => {
+            let ctx_hex = |k: Key| match st.ctx.get(k) {
+                Some(Val::Hex(h)) => Some(*h),
+                _ => None,
+            };
+            let (Some(from), Some(to)) = (ctx_hex(*from_hex_key), ctx_hex(*to_hex_key)) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            // `line_to` vai até a casa de chegada, que não conta; fora de linha reta, nada passa.
+            from != to
+                && from
+                    .line_to(to)
+                    .is_some_and(|path| path[..path.len() - 1].contains(&hex(t)))
         }
         _ => unreachable!("filtro com preparo próprio"),
     }
