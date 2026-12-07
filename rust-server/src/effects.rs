@@ -79,6 +79,12 @@ pub fn get_steps(game: &crate::state::Game, _st: &crate::state::State, _hero: u8
     not_ported!("efeito {id}: build_steps")
 }
 
+/// `CardEffect.get_defense_steps`.
+pub fn get_defense_steps(game: &crate::state::Game, _st: &crate::state::State, _hero: u8, card: crate::state::CardId) -> Vec<crate::engine::Frame> {
+    let id = game.cards[card as usize].effect_id.as_str();
+    not_ported!("efeito {id}: build_defense_steps")
+}
+
 /// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
 pub fn prevents_action(effect_id: &str) -> bool {
     if info(effect_id).is_some_and(|e| e.overrides("get_action_prevention_reason")) {

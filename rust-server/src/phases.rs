@@ -116,7 +116,7 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     let tied: Vec<u8> = candidates.iter().filter(|c| c.1 == highest).map(|c| c.0).collect();
     if tied.len() == 1 {
         let h = tied[0];
-        st.current_actor = Some(h);
+        st.current_actor = Some(st.hero_entity(h));
         st.resolution_owner = Some(h);
         st.unresolved.retain(|x| *x != h);
         let steps = hero_turn_steps(st, h);

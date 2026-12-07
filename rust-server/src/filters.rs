@@ -38,6 +38,21 @@ pub enum Filter {
     MovementPath { range: i32, unit: Option<EntityId>, unit_key: Option<Key>, pass_through: bool },
     /// `FastTravelDestinationFilter` (`filters_hex.py`).
     FastTravelDestination { unit: Option<EntityId>, require_zone_change: bool },
+    /// `TeamFilter` (`filters_units.py`).
+    Team { relation: crate::combat::Relation },
+    /// `UnitTypeFilter` (`filters_units.py`).
+    UnitType(UnitKind),
+    /// `ExcludeIdentityFilter` (`filters_units.py`).
+    ExcludeIdentity { exclude_self: bool, exclude_keys: Vec<Key> },
+    /// `ImmunityFilter` (`filters_units.py`).
+    Immunity,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UnitKind {
+    Hero,
+    Minion,
+    Token,
 }
 
 impl Filter {
@@ -48,14 +63,22 @@ impl Filter {
 
 pub enum Bound {
     Obstacle { is_obstacle: bool, exclude: Option<EntityId> },
+    Team(crate::combat::Relation),
+    UnitType(UnitKind),
+    Exclude(bool, Vec<Val>),
+    Immunity,
     /// (origem, mín., máx.); sem origem, nada passa.
     Range(Option<(TileId, i32, Option<i32>)>),
     Reach(Vec<bool>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
 }
 
+fn is_illusion(st: &State, e: EntityId) -> bool {
+    matches!(st.entities[e as usize].kind, crate::state::EntityKind::Token(crate::state::TokenType::Illusion))
+}
+
 fn actor_entity(st: &State) -> Option<EntityId> {
-    st.current_actor.map(|h| st.hero_entity(h))
+    st.current_actor
 }
 
 fn ctx_entity(st: &State, k: Key) -> Option<EntityId> {
@@ -122,6 +145,12 @@ impl Filter {
                 });
                 Bound::FastTravel(origin, *require_zone_change)
             }
+            Filter::Team { relation } => Bound::Team(*relation),
+            Filter::UnitType(k) => Bound::UnitType(*k),
+            Filter::ExcludeIdentity { exclude_self, exclude_keys } => {
+                Bound::Exclude(*exclude_self, exclude_keys.iter().filter_map(|k| st.ctx.some(k).cloned()).collect())
+            }
+            Filter::Immunity => Bound::Immunity,
         }
     }
 }
@@ -149,6 +178,54 @@ impl Bound {
                 let Some(target) = target else { return false };
                 let d = game.board.tile(*origin).hex.distance(game.board.tile(target).hex) as i32;
                 d >= *min && max.is_none_or(|m| d <= m)
+            }
+            Bound::Team(relation) => {
+                let (Some(actor), Cand::Entity(target)) = (actor_entity(st), c) else { return false };
+                if is_illusion(st, target) {
+                    not_ported!("TeamFilter com ilusão");
+                }
+                let (Some(at), Some(tt)) = (st.team_of(game, actor), st.team_of(game, target)) else { return false };
+                match relation {
+                    crate::combat::Relation::SelfOnly => actor == target,
+                    crate::combat::Relation::Friendly => at == tt && actor != target,
+                    crate::combat::Relation::Enemy => at != tt,
+                }
+            }
+            Bound::UnitType(k) => {
+                let Cand::Entity(e) = c else { return false };
+                match (k, st.entities[e as usize].kind) {
+                    (UnitKind::Hero, crate::state::EntityKind::Hero(_)) => true,
+                    (UnitKind::Minion, crate::state::EntityKind::Minion { .. }) => true,
+                    (UnitKind::Token, crate::state::EntityKind::Token(_)) => true,
+                    (UnitKind::Minion, crate::state::EntityKind::Token(_)) if is_illusion(st, e) => not_ported!("UnitTypeFilter com ilusão"),
+                    _ => false,
+                }
+            }
+            Bound::Exclude(exclude_self, vals) => {
+                let Cand::Entity(e) = c else { return true };
+                if *exclude_self && st.current_actor == Some(e) {
+                    return false;
+                }
+                !vals.iter().any(|v| match v {
+                    Val::List(l) => l.contains(&Val::Entity(e)),
+                    v => *v == Val::Entity(e),
+                })
+            }
+            Bound::Immunity => {
+                let Cand::Entity(e) = c else { return false };
+                if let crate::state::EntityKind::Token(_) = st.entities[e as usize].kind {
+                    if !st.active_effects.is_empty() {
+                        not_ported!("ImmunityFilter em ficha imune");
+                    }
+                    return true;
+                }
+                if crate::combat::is_immune_to_actor(game, st, e, st.current_actor) {
+                    return false;
+                }
+                if st.ctx.some("current_action_type") == Some(&Val::Action(crate::data::Action::Attack)) && !st.active_effects.is_empty() {
+                    not_ported!("ImmunityFilter: imunidade a ataque (ATTACK_IMMUNITY)");
+                }
+                true
             }
             Bound::Reach(reach) => matches!(c, Cand::Tile(t) if reach[t as usize]),
             Bound::FastTravel(None, _) => false,

@@ -189,12 +189,15 @@ pub struct State {
     pub pending_inputs: Vec<(u8, Option<CardId>)>,
     /// Heróis que ainda não agiram no turno, na ordem da revelação.
     pub unresolved: Vec<u8>,
-    pub current_actor: Option<u8>,
+    /// `current_actor_id`: em geral um herói, mas a defesa põe o defensor (até lacaio).
+    pub current_actor: Option<EntityId>,
     pub resolution_owner: Option<u8>,
     pub active_effects: Vec<ActiveEffect>,
     /// Quantos ensaios envolvem o código agora (0 no jogo de verdade). No Python fica fora
     /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
     pub probe_depth: u8,
+    pub heroes_defeated_this_round: Vec<u8>,
+    pub winner: Option<Team>,
 }
 
 impl Game {
@@ -246,6 +249,36 @@ impl State {
 
     pub fn hero_pos(&self, h: u8) -> Option<TileId> {
         self.pos[self.hero_entity(h) as usize]
+    }
+
+    /// Herói da entidade, se ela for um herói.
+    pub fn hero_of(&self, e: EntityId) -> Option<u8> {
+        match self.entities[e as usize].kind {
+            EntityKind::Hero(h) => Some(h),
+            _ => None,
+        }
+    }
+
+    /// `state.get_hero(current_actor_id)`.
+    pub fn actor_hero(&self) -> Option<u8> {
+        self.current_actor.and_then(|e| self.hero_of(e))
+    }
+
+    pub fn team_of(&self, game: &Game, e: EntityId) -> Option<Team> {
+        match self.entities[e as usize].kind {
+            EntityKind::Hero(h) => Some(game.heroes[h as usize].team),
+            EntityKind::Minion { team, .. } => Some(team),
+            EntityKind::Token(_) => None,
+        }
+    }
+
+    /// `remove_entity`: sai do tabuleiro (continua registrada).
+    pub fn remove(&mut self, e: EntityId) {
+        if let Some(t) = self.pos[e as usize].take() {
+            if self.occupant[t as usize] == Some(e) {
+                self.occupant[t as usize] = None;
+            }
+        }
     }
 
     pub fn place(&mut self, e: EntityId, t: TileId) {
@@ -308,6 +341,8 @@ pub fn create_game(
         resolution_owner: None,
         active_effects: Vec::new(),
         probe_depth: 0,
+        heroes_defeated_this_round: Vec::new(),
+        winner: None,
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.

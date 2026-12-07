@@ -21,6 +21,8 @@ pub type Key = &'static str;
 /// Um valor do contexto de execução (`state.execution_context` do Python).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
+    /// A chave existe com `None` (o Python distingue de chave ausente em `in` e `pop`).
+    None,
     Bool(bool),
     Int(i64),
     Str(&'static str),
@@ -32,15 +34,43 @@ pub enum Val {
 }
 
 impl Val {
-    /// Verdade do Python: falso, 0, texto vazio e lista vazia são falsos.
+    /// Verdade do Python: `None`, falso, 0, texto vazio e lista vazia são falsos.
     pub fn truthy(&self) -> bool {
         match self {
+            Val::None => false,
             Val::Bool(b) => *b,
             Val::Int(n) => *n != 0,
             Val::Str(s) => !s.is_empty(),
             Val::List(v) => !v.is_empty(),
             _ => true,
         }
+    }
+
+    pub fn entity(&self) -> Option<EntityId> {
+        match self {
+            Val::Entity(e) => Some(*e),
+            Val::None => None,
+            v => panic!("esperava entidade, veio {v:?}"),
+        }
+    }
+
+    pub fn int(&self) -> Option<i64> {
+        match self {
+            Val::Int(n) => Some(*n),
+            Val::None => None,
+            v => panic!("esperava número, veio {v:?}"),
+        }
+    }
+}
+
+impl Ctx {
+    /// `context.get(k)` que não seja `None`.
+    pub fn some(&self, k: &str) -> Option<&Val> {
+        self.get(k).filter(|v| **v != Val::None)
+    }
+
+    pub fn entity(&self, k: &str) -> Option<EntityId> {
+        self.some(k).and_then(Val::entity)
     }
 }
 

@@ -1,0 +1,457 @@
+//! Ataque, defesa e derrota.
+//!
+//! Referência: `goa2/engine/steps/combat.py`, `goa2/engine/steps/reactions.py`,
+//! `goa2/engine/stats.py` (`calculate_minion_defense_modifier`), `goa2/engine/rules.py`
+//! (imunidade, `attack_is_basic`).
+
+use crate::board::{MinionType, Team};
+use crate::data::{Action, CardState, Stat};
+use crate::effects;
+use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::filters::Filter;
+use crate::not_ported;
+use crate::rules;
+use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
+use crate::steps::{SelectStep, Step};
+
+pub const DEFEAT_LOG_KEY: Key = "defeat_log";
+pub const DEFEAT_MARKS_KEY: Key = "defeat_marks";
+
+/// `AttackSequenceStep`: escolhe o alvo, abre a reação e resolve o combate.
+#[derive(Clone, Debug)]
+pub struct AttackSequence {
+    pub damage: i32,
+    pub range: i32,
+    pub is_ranged: bool,
+    pub target_id_key: Option<Key>,
+    pub target_output_key: Option<Key>,
+    pub target_filters: Vec<Filter>,
+    pub damage_stat: bool,
+    pub range_stat: bool,
+    pub defense_uses_initiative: bool,
+}
+
+impl AttackSequence {
+    pub fn new(damage: i32, range: i32) -> AttackSequence {
+        AttackSequence {
+            damage,
+            range,
+            is_ranged: false,
+            target_id_key: None,
+            target_output_key: None,
+            target_filters: Vec::new(),
+            damage_stat: false,
+            range_stat: false,
+            defense_uses_initiative: false,
+        }
+    }
+
+    pub fn resolve(&self, base: &Base, game: &Game, st: &mut State) -> StepResult {
+        let (key, select_target) = if let Some(k) = self.target_id_key.filter(|k| st.ctx.truthy(k)) {
+            (k, false)
+        } else if let Some(k) = self.target_output_key {
+            (k, true)
+        } else if self.target_id_key.is_some() {
+            return StepResult { abort: !base.optional, ..Default::default() };
+        } else {
+            ("victim_id", true)
+        };
+        let log_len = match st.ctx.get(DEFEAT_LOG_KEY) {
+            Some(Val::List(l)) => l.len(),
+            _ => 0,
+        };
+        let mut marks = match st.ctx.remove(DEFEAT_MARKS_KEY) {
+            Some(Val::List(m)) => m,
+            _ => Vec::new(),
+        };
+        marks.retain(|m| !matches!(m, Val::List(p) if p[0] == Val::Str(key)));
+        marks.push(Val::List(vec![Val::Str(key), Val::Int(log_len as i64)]));
+        st.ctx.set(DEFEAT_MARKS_KEY, Val::List(marks));
+
+        let actor = st.current_actor;
+        let (mut damage, mut range) = (self.damage, self.range);
+        if let Some(a) = actor {
+            if self.damage_stat {
+                damage = rules::computed_stat(game, st, a, Stat::Attack, self.damage);
+            }
+            if self.range_stat {
+                range = rules::computed_stat(game, st, a, Stat::Range, self.range);
+            }
+        }
+        st.ctx.set("attack_is_ranged", Val::Bool(self.is_ranged));
+        st.ctx.set("attacker_id", actor.map_or(Val::None, Val::Entity));
+        st.ctx.set("attack_damage", Val::Int(damage as i64));
+        st.ctx.set("defense_uses_initiative", Val::Bool(self.defense_uses_initiative));
+        let basic = attack_is_basic(game, st, actor);
+        st.ctx.set("attack_is_basic", Val::Bool(basic));
+
+        let mut steps: Vec<Frame> = Vec::new();
+        if select_target {
+            let mut filters = vec![Filter::range(Some(0), Some(range)), Filter::Team { relation: Relation::Enemy }];
+            filters.extend(self.target_filters.iter().cloned());
+            let select = SelectStep::unit(key, filters);
+            steps.push(Frame { base: Base { optional: base.optional, ..Default::default() }, step: Step::Select(Box::new(select)) });
+            if base.optional {
+                let mut again = self.clone();
+                again.target_id_key = Some(key);
+                again.target_output_key = None;
+                steps.push(Frame { base: Base { optional: true, active_if: Some(key), ..Default::default() }, step: Step::AttackSequence(Box::new(again)) });
+                return StepResult::then(steps);
+            }
+        }
+        let primary_def = |s: Step| Frame { base: Base { active_if: Some("is_primary_defense"), ..Default::default() }, step: s };
+        steps.extend([
+            Step::ReactionWindow { target_key: key }.into(),
+            Step::SetActor { actor_key: Some("defender_id"), actor: None, save_key: "_pre_pam_actor" }.into(),
+            Step::CheckPassiveAbilities { trigger: "before_action", hero: None }.into(),
+            primary_def(Step::ResolvePreActionMovement { hero: None, hero_key: Some("defender_id") }),
+            primary_def(Step::ResolvePreActionDiscard { hero: None, hero_key: Some("defender_id"), abort_on_defeat: false }),
+            Step::SetActor { actor_key: Some("_pre_pam_actor"), actor: None, save_key: "_discard_pam" }.into(),
+            Step::ResolveDefenseText.into(),
+            Step::ResolveCombat { damage, target_key: key }.into(),
+            Step::ResolveOnBlockEffect.into(),
+            Step::RestoreActionType.into(),
+        ]);
+        StepResult::then(steps)
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Relation {
+    Friendly,
+    Enemy,
+    SelfOnly,
+}
+
+/// `rules.attack_is_basic` (regras atuais: a carta é básica).
+pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> bool {
+    let Some(h) = attacker.and_then(|a| st.hero_of(a)) else { return false };
+    if st.ctx.some("performing_card_id").is_some() {
+        not_ported!("attack_is_basic com performing_card_id");
+    }
+    st.heroes[h as usize].current.is_some_and(|c| rules::is_basic(game, c))
+}
+
+/// `is_immune_to_actor`: o lacaio pesado é imune enquanto outro lacaio do time e da faixa
+/// estiver na zona de batalha; o resto vem de efeitos ativos.
+pub fn is_immune_to_actor(game: &Game, st: &State, target: EntityId, actor: Option<EntityId>) -> bool {
+    if actor == Some(target) {
+        return false;
+    }
+    if let EntityKind::Minion { team, kind: MinionType::Heavy, lane } = st.entities[target as usize].kind {
+        let zone = st.battle_zones[lane as usize];
+        let protected = st.minions[team.index()].iter().any(|m| {
+            *m != target
+                && matches!(st.entities[*m as usize].kind, EntityKind::Minion { lane: l, .. } if l == lane)
+                && st.pos[*m as usize].is_some_and(|p| game.board.tile(p).zone == Some(zone))
+        });
+        if protected {
+            return true;
+        }
+    }
+    if !st.active_effects.is_empty() {
+        not_ported!("imunidade por efeito ativo (IMMUNITY_ENEMY_ACTIONS)");
+    }
+    false
+}
+
+/// `calculate_minion_defense_modifier`: +1 por lacaio aliado de perto (corpo a corpo ou
+/// pesado) adjacente, -1 por inimigo adjacente, -1 por lacaio inimigo à distância a 2 casas.
+pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32 {
+    let Some(t) = st.pos[target as usize] else { return 0 };
+    let Some(team) = st.team_of(game, target) else { return 0 };
+    if st.entities.iter().zip(&st.pos).any(|(e, p)| p.is_some() && matches!(e.kind, EntityKind::Token(crate::state::TokenType::Illusion))) {
+        not_ported!("modificador de defesa com ilusão no tabuleiro");
+    }
+    if !st.active_effects.is_empty() {
+        not_ported!("modificador de defesa com topologia (efeitos ativos)");
+    }
+    let center = game.board.tile(t).hex;
+    let mut total = 0;
+    for (i, e) in st.entities.iter().enumerate() {
+        let EntityKind::Minion { team: mt, kind, .. } = e.kind else { continue };
+        let Some(p) = st.pos[i] else { continue };
+        match center.distance(game.board.tile(p).hex) {
+            1 if mt == team && matches!(kind, MinionType::Melee | MinionType::Heavy) => total += 1,
+            1 if mt != team => total -= 1,
+            2 if mt != team && kind == MinionType::Ranged => total -= 1,
+            _ => {}
+        }
+    }
+    total
+}
+
+const PER_DEFENSE_KEYS: [Key; 5] = ["auto_block", "defense_invalid", "defense_bonus", "ignore_minion_defense", "snorri_ult_rune_defense"];
+
+fn no_defense(st: &mut State, target: EntityId) {
+    st.ctx.set("defense_value", Val::None);
+    st.ctx.set("defense_card_id", Val::None);
+    st.ctx.set("defense_card_color", Val::None);
+    st.ctx.set("defender_id", Val::Entity(target));
+    st.ctx.set("is_primary_defense", Val::Bool(false));
+}
+
+/// `ReactionWindowStep`: o alvo herói escolhe uma carta de defesa ou passa.
+pub fn reaction_window(target_key: Key, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+    for k in PER_DEFENSE_KEYS {
+        st.ctx.remove(k);
+    }
+    let Some(target) = st.ctx.entity(target_key) else { return StepResult::done() };
+    let Some(h) = st.hero_of(target) else {
+        no_defense(st, target);
+        return StepResult::done();
+    };
+    let block_primary = st.ctx.truthy("block_primary_defense");
+    let valid: Vec<CardId> = st.heroes[h as usize]
+        .hand
+        .iter()
+        .copied()
+        .filter(|c| {
+            let primary_def = matches!(rules::current_primary(game, st, *c), Some(Action::Defense | Action::DefenseSkill));
+            let secondary_def = rules::current_secondary(game, st, *c).iter().any(|(a, _)| *a == Action::Defense);
+            !(block_primary && primary_def && !secondary_def) && (primary_def || secondary_def)
+        })
+        .collect();
+    if !st.active_effects.is_empty() {
+        not_ported!("cartas-escudo (DISCARD_SHIELD) na reação");
+    }
+    let block_stat = if st.ctx.truthy("defense_uses_initiative") { Stat::Initiative } else { Stat::Defense };
+    if let Some(sel) = base.pending.clone() {
+        match sel {
+            Sel::Tag("PASS") => {
+                no_defense(st, target);
+                return StepResult::done();
+            }
+            Sel::Card(c) if valid.contains(&c) => {
+                let base_def = rules::base_stat(game, st, c, block_stat);
+                let total = rules::computed_stat(game, st, target, block_stat, base_def);
+                let primary = !block_primary && matches!(rules::current_primary(game, st, c), Some(Action::Defense | Action::DefenseSkill));
+                st.ctx.set("defense_value", Val::Int(total as i64));
+                st.ctx.set("defense_card_id", Val::Card(c));
+                st.ctx.set("defense_card_color", Val::Card(c));
+                st.ctx.set("defender_id", Val::Entity(target));
+                st.ctx.set("is_primary_defense", Val::Bool(primary));
+                let mut stack = match st.ctx.remove("action_type_stack") {
+                    Some(Val::List(l)) => l,
+                    _ => Vec::new(),
+                };
+                if let Some(cur) = st.ctx.some("current_action_type").cloned() {
+                    stack.push(cur);
+                }
+                st.ctx.set("action_type_stack", Val::List(stack));
+                st.ctx.set("current_action_type", Val::Action(Action::Defense));
+                return StepResult::then(vec![
+                    Step::DiscardCard { card: c, hero: h }.into(),
+                    Step::CheckPassiveAbilities { trigger: "before_defense", hero: Some(h) }.into(),
+                ]);
+            }
+            _ => base.pending = None,
+        }
+    }
+    let modifier = minion_defense_modifier(game, st, target);
+    st.ctx.set("minion_defense_modifier", Val::Int(modifier as i64));
+    let mut options: Vec<Sel> = valid.iter().map(|c| Sel::Card(*c)).collect();
+    options.push(Sel::Tag("PASS"));
+    StepResult::ask(Request::new(ReqKind::SelectCardOrPass, Player::Hero(h), options))
+}
+
+/// `SetActorStep`.
+pub fn set_actor(actor_key: Option<Key>, actor: Option<EntityId>, save_key: Key, st: &mut State) -> StepResult {
+    let saved = st.current_actor.map_or(Val::None, Val::Entity);
+    st.ctx.set(save_key, saved);
+    let new = match actor_key {
+        Some(k) => st.ctx.entity(k),
+        None => actor,
+    };
+    if let Some(e) = new {
+        st.current_actor = Some(e);
+    }
+    StepResult::done()
+}
+
+fn find_defense_card(st: &State, h: u8, c: CardId) -> bool {
+    let hero = &st.heroes[h as usize];
+    hero.hand.contains(&c) || hero.discard.contains(&c)
+}
+
+/// `ResolveDefenseTextStep`: a defesa primária roda o texto da carta.
+pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
+    let card = match st.ctx.some("defense_card_id") {
+        Some(Val::Card(c)) => *c,
+        _ => return StepResult::done(),
+    };
+    let Some(defender) = st.ctx.entity("defender_id") else { return StepResult::done() };
+    if !st.ctx.truthy("is_primary_defense") {
+        return StepResult::done();
+    }
+    let Some(h) = st.hero_of(defender) else { return StepResult::done() };
+    if !st.has_board_presence(h) || !find_defense_card(st, h, card) || st.cards[card as usize].facedown {
+        return StepResult::done();
+    }
+    let effect_id = &game.cards[card as usize].effect_id;
+    let Some(info) = effects::info(effect_id) else { return StepResult::done() };
+    let steps = if info.overrides("build_defense_steps") {
+        effects::get_defense_steps(game, st, h, card)
+    } else {
+        effects::get_steps(game, st, h, card)
+    };
+    if steps.is_empty() {
+        return StepResult::done();
+    }
+    let mut wrapped = vec![Step::SetActor { actor_key: Some("defender_id"), actor: None, save_key: "_pre_defense_actor" }.into()];
+    wrapped.extend(steps);
+    wrapped.push(Step::SetActor { actor_key: Some("_pre_defense_actor"), actor: None, save_key: "_discard" }.into());
+    StepResult::then(wrapped)
+}
+
+/// `ResolveOnBlockEffectStep`.
+pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
+    if !st.ctx.truthy("block_succeeded") || !st.ctx.truthy("is_primary_defense") {
+        return StepResult::done();
+    }
+    let card = match st.ctx.some("defense_card_id") {
+        Some(Val::Card(c)) => *c,
+        _ => return StepResult::done(),
+    };
+    let Some(h) = st.ctx.entity("defender_id").and_then(|d| st.hero_of(d)) else { return StepResult::done() };
+    if !find_defense_card(st, h, card) || st.cards[card as usize].facedown {
+        return StepResult::done();
+    }
+    if effects::info(&game.cards[card as usize].effect_id).is_some_and(|e| e.overrides("build_on_block_steps")) {
+        not_ported!("efeito ao bloquear ({})", game.cards[card as usize].effect_id);
+    }
+    StepResult::done()
+}
+
+/// `ResolveCombatStep`: defesa + bônus + modificador dos lacaios contra o ataque.
+pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State) -> StepResult {
+    let Some(target) = st.ctx.entity(target_key) else {
+        st.ctx.set("block_succeeded", Val::Bool(false));
+        return StepResult::done();
+    };
+    if st.pos[target as usize].is_none() {
+        st.ctx.set("block_succeeded", Val::Bool(false));
+        return StepResult::done();
+    }
+    st.ctx.set("last_combat_target", Val::Entity(target));
+    let killer = st.current_actor;
+    let defeat = |st: &mut State| {
+        st.ctx.set("block_succeeded", Val::Bool(false));
+        StepResult { new_steps: vec![Step::DefeatUnit { victim: target, killer }.into()], event: true, ..Default::default() }
+    };
+    if st.ctx.truthy("defense_invalid") {
+        return defeat(st);
+    }
+    if st.ctx.truthy("auto_block") {
+        st.ctx.set("block_succeeded", Val::Bool(true));
+        return StepResult { event: true, ..Default::default() };
+    }
+    let modifier = if st.ctx.truthy("ignore_minion_defense") {
+        0
+    } else {
+        match st.ctx.some("minion_defense_modifier") {
+            Some(v) => v.int().unwrap() as i32,
+            None => minion_defense_modifier(game, st, target),
+        }
+    };
+    let Some(defense) = st.ctx.some("defense_value").and_then(Val::int) else { return defeat(st) };
+    let bonus = if st.ctx.truthy("defense_uses_initiative") { 0 } else { st.ctx.some("defense_bonus").and_then(Val::int).unwrap_or(0) };
+    if defense + bonus + modifier as i64 >= damage as i64 {
+        st.ctx.set("block_succeeded", Val::Bool(true));
+        return StepResult { event: true, ..Default::default() };
+    }
+    defeat(st)
+}
+
+/// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro.
+pub fn defeat_unit(victim: EntityId, killer: Option<EntityId>, game: &Game, st: &mut State) -> StepResult {
+    if !st.active_effects.is_empty() {
+        not_ported!("derrota com efeitos ativos (proteção de lacaio, expirar efeitos, recompensas)");
+    }
+    // `record_defeat`
+    let mut log = match st.ctx.remove(DEFEAT_LOG_KEY) {
+        Some(Val::List(l)) => l,
+        _ => Vec::new(),
+    };
+    log.push(Val::List(vec![Val::Entity(victim), killer.map_or(Val::None, Val::Entity)]));
+    st.ctx.set(DEFEAT_LOG_KEY, Val::List(log));
+    let remove = vec![Step::RemoveUnit { unit: victim }.into()];
+    let killer_hero = killer.and_then(|k| st.hero_of(k));
+    match st.entities[victim as usize].kind {
+        EntityKind::Hero(h) => {
+            crate::phases::resolve_current_card(st, h);
+            st.unresolved.retain(|x| *x != h);
+            if !st.heroes_defeated_this_round.contains(&h) {
+                st.heroes_defeated_this_round.push(h);
+            }
+            let level = st.heroes[h as usize].level;
+            let (kill_gold, assist_gold, penalty) = match level {
+                1..=3 => (level, 1, 1),
+                4..=6 => (level, 2, 2),
+                7 | 8 => (level, 3, 3),
+                _ => (level, 1, 1),
+            };
+            if let Some(k) = killer_hero {
+                st.heroes[k as usize].gold += kill_gold;
+            }
+            if let Some(kt) = killer.and_then(|k| st.team_of(game, k)) {
+                for ally in 0..st.heroes.len() as u8 {
+                    if game.heroes[ally as usize].team == kt && Some(st.hero_entity(ally)) != killer {
+                        st.heroes[ally as usize].gold += assist_gold;
+                    }
+                }
+            }
+            let team = game.heroes[h as usize].team;
+            let lives = &mut st.lives[team.index()];
+            *lives = lives.saturating_sub(penalty);
+            if *lives == 0 {
+                let winner = if team == Team::Red { Team::Blue } else { Team::Red };
+                let mut steps = remove;
+                steps.push(Step::TriggerGameOver { winner }.into());
+                return StepResult { new_steps: steps, event: true, ..Default::default() };
+            }
+        }
+        EntityKind::Minion { kind, .. } => {
+            st.ctx.set("last_defeated_minion_id", Val::Entity(victim));
+            if let Some(k) = killer_hero {
+                st.heroes[k as usize].gold += if kind == MinionType::Heavy { 4 } else { 2 };
+            }
+        }
+        EntityKind::Token(_) => panic!("derrota de ficha"),
+    }
+    StepResult { new_steps: remove, event: true, ..Default::default() }
+}
+
+/// `TriggerGameOverStep`.
+pub fn trigger_game_over(winner: Team, st: &mut State) -> StepResult {
+    st.winner = Some(winner);
+    st.phase = Phase::GameOver;
+    st.stack.clear();
+    StepResult { event: true, ..Default::default() }
+}
+
+/// `DiscardCardStep` (da mão; da mesa se não estiver na mão).
+pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
+    let hero = &mut st.heroes[h as usize];
+    if let Some(i) = hero.hand.iter().position(|c| *c == card) {
+        hero.hand.remove(i);
+        st.ctx.set("discard_source", Val::Str("HAND"));
+    } else if hero.current == Some(card) {
+        hero.current = None;
+        st.ctx.set("discard_source", Val::Str("current_turn"));
+    } else if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
+        *slot = None;
+        st.ctx.set("discard_source", Val::Str("PLAYED"));
+    } else {
+        return StepResult::done();
+    }
+    hero.discard.push(card);
+    st.cards[card as usize].state = CardState::Discard;
+    st.cards[card as usize].facedown = false;
+    if !st.active_effects.is_empty() {
+        not_ported!("descarte com efeitos ativos (expire_by_card)");
+    }
+    st.ctx.set("discarded_card_id", Val::Card(card));
+    st.ctx.set("discarded_card_owner_id", Val::Entity(st.hero_entity(h)));
+    StepResult::then(vec![Step::CheckPassiveAbilities { trigger: "after_card_discard", hero: Some(h) }.into()])
+}
