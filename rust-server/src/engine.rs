@@ -5,6 +5,7 @@
 //! e a partida para; a resposta é gravada no próprio passo, que roda de novo do começo.
 
 use crate::board::{Hex, Team};
+use crate::context::{Ctx, Key, Val};
 use crate::data::Action;
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::Step;
@@ -14,90 +15,6 @@ use crate::steps::Step;
 #[macro_export]
 macro_rules! not_ported {
     ($($arg:tt)*) => { panic!("não portado: {}", format!($($arg)*)) };
-}
-
-pub type Key = &'static str;
-
-/// Um valor do contexto de execução (`state.execution_context` do Python).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Val {
-    /// A chave existe com `None` (o Python distingue de chave ausente em `in` e `pop`).
-    None,
-    Bool(bool),
-    Int(i64),
-    Str(&'static str),
-    Entity(EntityId),
-    Card(CardId),
-    Hex(Hex),
-    Action(Action),
-    List(Vec<Val>),
-}
-
-impl Val {
-    /// Verdade do Python: `None`, falso, 0, texto vazio e lista vazia são falsos.
-    pub fn truthy(&self) -> bool {
-        match self {
-            Val::None => false,
-            Val::Bool(b) => *b,
-            Val::Int(n) => *n != 0,
-            Val::Str(s) => !s.is_empty(),
-            Val::List(v) => !v.is_empty(),
-            _ => true,
-        }
-    }
-
-    pub fn entity(&self) -> Option<EntityId> {
-        match self {
-            Val::Entity(e) => Some(*e),
-            Val::None => None,
-            v => panic!("esperava entidade, veio {v:?}"),
-        }
-    }
-
-    pub fn int(&self) -> Option<i64> {
-        match self {
-            Val::Int(n) => Some(*n),
-            Val::None => None,
-            v => panic!("esperava número, veio {v:?}"),
-        }
-    }
-}
-
-impl Ctx {
-    /// `context.get(k)` que não seja `None`.
-    pub fn some(&self, k: &str) -> Option<&Val> {
-        self.get(k).filter(|v| **v != Val::None)
-    }
-
-    pub fn entity(&self, k: &str) -> Option<EntityId> {
-        self.some(k).and_then(Val::entity)
-    }
-}
-
-/// O contexto de execução: um dicionário pequeno de chaves fixas no código.
-#[derive(Clone, Debug, Default)]
-pub struct Ctx(Vec<(Key, Val)>);
-
-impl Ctx {
-    pub fn get(&self, k: &str) -> Option<&Val> {
-        self.0.iter().find(|(key, _)| *key == k).map(|(_, v)| v)
-    }
-    pub fn set(&mut self, k: Key, v: Val) {
-        match self.0.iter_mut().find(|(key, _)| *key == k) {
-            Some(slot) => slot.1 = v,
-            None => self.0.push((k, v)),
-        }
-    }
-    pub fn remove(&mut self, k: &str) -> Option<Val> {
-        let i = self.0.iter().position(|(key, _)| *key == k)?;
-        Some(self.0.remove(i).1)
-    }
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-    pub fn truthy(&self, k: &str) -> bool {
-        self.get(k).is_some_and(Val::truthy)
-    }
 }
 
 /// Uma resposta (ou opção) de jogador: o `selection_value` do Python, com tipo.
@@ -304,7 +221,7 @@ pub fn process_stack(game: &Game, st: &mut State) {
 
 /// `_clear_after_abort`: descarta o resto da ação até a fronteira do turno.
 fn clear_after_abort(st: &mut State) {
-    if st.ctx.truthy("defense_card_id") && st.ctx.truthy("is_primary_defense") {
+    if st.ctx.truthy(Key::DefenseCardId) && st.ctx.truthy(Key::IsPrimaryDefense) {
         not_ported!("abortar durante a defesa (_clear_to_pending_combat)");
     }
     while let Some(top) = st.stack.last() {
@@ -316,10 +233,10 @@ fn clear_after_abort(st: &mut State) {
         }
         st.stack.pop();
     }
-    if st.ctx.get("action_context_stack").is_some() {
+    if st.ctx.get(Key::ActionContextStack).is_some() {
         not_ported!("abortar com pilha de contextos de ação");
     }
-    st.ctx.remove("repeated_action");
+    st.ctx.remove(Key::RepeatedAction);
 }
 
 /// A parte de `GameSession._manage_rollback` (`engine/session.py`) que muda o jogo: um pedido a
@@ -330,14 +247,14 @@ fn manage_rollback(st: &mut State, request: &Request, confirm_only: bool) {
     let Some(actor) = st.current_actor else {
         return;
     };
-    if st.ctx.truthy("rollback_frozen") {
+    if st.ctx.truthy(Key::RollbackFrozen) {
         return;
     }
     let owner = st.resolution_owner.map_or(actor, |h| st.hero_entity(h));
     if !matches!(request.player, Player::Hero(h) if st.hero_entity(h) == owner) {
-        st.ctx.set("rollback_reanchor_pending", Val::Bool(true));
+        st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
     } else if !confirm_only {
-        st.ctx.remove("rollback_reanchor_pending");
+        st.ctx.remove(Key::RollbackReanchorPending);
     }
 }
 

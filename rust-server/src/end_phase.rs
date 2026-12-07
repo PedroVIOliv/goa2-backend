@@ -10,8 +10,9 @@
 
 use crate::active::{self, DurationType, EffectType};
 use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
-use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
@@ -488,7 +489,7 @@ pub fn resolve_displacement(
             step: Step::PlaceUnit {
                 unit: Some(uid),
                 unit_key: None,
-                destination_key: "target_hex",
+                destination_key: Key::TargetHex,
                 target_hex: Some(h),
             },
         }
@@ -871,7 +872,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         return StepResult::done();
     }
     if base.pending == Some(Sel::Tag("PASS")) {
-        st.ctx.set("skipped_respawn", Val::Bool(true));
+        st.ctx.set(Key::SkippedRespawn, Val::Bool(true));
         return StepResult::done();
     }
     let team = game.heroes[hero as usize].team;
@@ -1012,7 +1013,7 @@ pub fn return_minion_to_zone(
                 step: Step::PlaceUnit {
                     unit: Some(minion),
                     unit_key: None,
-                    destination_key: "target_hex",
+                    destination_key: Key::TargetHex,
                     target_hex: Some(target),
                 },
             };
@@ -1027,7 +1028,7 @@ pub fn return_minion_to_zone(
             base: optional,
             step: Step::MoveUnit {
                 unit: minion,
-                destination_key: "target_hex",
+                destination_key: Key::TargetHex,
                 range,
                 is_movement_action: false,
                 pass_through: false,

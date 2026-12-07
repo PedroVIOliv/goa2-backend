@@ -5,9 +5,9 @@
 //! `goa2/domain/models/card.py` (valores da carta).
 
 use crate::active::{self, DisplacementType, EffectType};
+use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Tier};
 use crate::effects;
-use crate::engine::Val;
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, State};
 
@@ -254,7 +254,7 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
 /// `ValidationService.can_fast_travel`. Os chamadores portados não carimbam `source_card_id`,
 /// então a carta é a do contexto (`current_card_id`).
 pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
-    let card = match st.ctx.some("current_card_id") {
+    let card = match st.ctx.some(Key::CurrentCardId) {
         Some(Val::Card(c)) => Some(*c),
         _ => None,
     };

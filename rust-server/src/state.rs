@@ -183,7 +183,7 @@ pub struct State {
     /// Onde cada entidade estava na virada do turno.
     pub last_turn_positions: Vec<Option<TileId>>,
     pub stack: Vec<crate::engine::Frame>,
-    pub ctx: crate::engine::Ctx,
+    pub ctx: crate::context::Ctx,
     /// O pedido de decisão em aberto (o passo do topo espera a resposta).
     pub request: Option<crate::engine::Request>,
     /// Planejamento, na ordem dos compromissos: (herói, carta ou passe).

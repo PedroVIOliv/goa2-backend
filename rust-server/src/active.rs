@@ -11,8 +11,9 @@
 //! quem precisar. Os tipos que dependem deles param com "não portado" onde são consultados.
 
 use crate::board::{MinionType, TileId};
+use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat};
-use crate::engine::{Frame, Key, StepResult, Val};
+use crate::engine::{Frame, StepResult};
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, State};
 use serde::Deserialize;
@@ -524,12 +525,12 @@ impl CreateEffectStep {
         let mut e = self.effect.clone();
         e.source = source;
         if e.source_card.is_none()
-            && let Some(Val::Card(c)) = st.ctx.some("current_card_id")
+            && let Some(Val::Card(c)) = st.ctx.some(Key::CurrentCardId)
         {
             e.source_card = Some(*c);
         }
         if e.origin_action_type.is_none()
-            && let Some(Val::Action(a)) = st.ctx.some("current_action_type")
+            && let Some(Val::Action(a)) = st.ctx.some(Key::CurrentActionType)
         {
             e.origin_action_type = Some(*a);
         }

@@ -7,8 +7,9 @@ use crate::active::{
 };
 use crate::card_steps::Comparison;
 use crate::combat::Relation;
+use crate::context::Key;
 use crate::data::{Action, Color};
-use crate::engine::{Frame, Key};
+use crate::engine::Frame;
 use crate::filters::{Filter, UnitKind};
 use crate::state::{CardId, EntityId, Game, State};
 use crate::steps::{CardContainer, SelectStep, Step, TargetType};
@@ -72,27 +73,33 @@ fn bulwark_effect(st: &State, hero: u8, card: CardId, range: i32, affects: Affec
 fn move_then_push(me: EntityId, move_range: i32, push: i64) -> Vec<Frame> {
     vec![
         optional(select(SelectStep::hex(
-            "selected_hex",
+            Key::SelectedHex,
             vec![Filter::range(None, Some(move_range)), empty()],
         ))),
-        optional(move_unit(Some(me), None, "selected_hex", move_range, false)),
+        optional(move_unit(
+            Some(me),
+            None,
+            Key::SelectedHex,
+            move_range,
+            false,
+        )),
         select(SelectStep::new(
             TargetType::UnitOrToken,
-            "push_target_id",
+            Key::PushTargetId,
             vec![
                 Filter::range(None, Some(1)),
                 Filter::Or(vec![enemy(), Filter::UnitType(UnitKind::Token)]),
             ],
         )),
         active_if(
-            "push_target_id",
-            select(SelectStep::number("push_distance", (0..=push).collect())),
+            Key::PushTargetId,
+            select(SelectStep::number(Key::PushDistance, (0..=push).collect())),
         ),
         active_if(
-            "push_target_id",
+            Key::PushTargetId,
             Step::PushUnit {
-                target_key: "push_target_id",
-                distance_key: Some("push_distance"),
+                target_key: Key::PushTargetId,
+                distance_key: Some(Key::PushDistance),
                 distance: 1,
             },
         ),
@@ -146,28 +153,28 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
 /// Throwing Axe e Throwing Spear: o modo (1 adjacente, 2 à distância) e o ramo corpo a corpo.
 fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
     vec![
-        select(SelectStep::number("attack_choice", vec![1, 2])),
-        condition("attack_choice", Comparison::Eq, 1, "chose_melee"),
-        condition("attack_choice", Comparison::Eq, 2, "chose_ranged"),
+        select(SelectStep::number(Key::AttackChoice, vec![1, 2])),
+        condition(Key::AttackChoice, Comparison::Eq, 1, Key::ChoseMelee),
+        condition(Key::AttackChoice, Comparison::Eq, 2, Key::ChoseRanged),
         active_if(
-            "chose_melee",
+            Key::ChoseMelee,
             select(SelectStep::unit(
                 melee_key,
                 vec![Filter::range(None, Some(1)), enemy()],
             )),
         ),
-        active_if("chose_melee", attack(damage, 1, Some(melee_key), true)),
+        active_if(Key::ChoseMelee, attack(damage, 1, Some(melee_key), true)),
         active_if(
-            "chose_ranged",
+            Key::ChoseRanged,
             optional(select(SelectStep::card(
-                "discard_for_range",
+                Key::DiscardForRange,
                 CardContainer::Hand,
             ))),
         ),
         active_if(
-            "discard_for_range",
+            Key::DiscardForRange,
             Step::DiscardCardKey {
-                card_key: "discard_for_range",
+                card_key: Key::DiscardForRange,
                 hero: Some(hero),
                 hero_key: None,
             },
@@ -179,7 +186,7 @@ fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
 fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
     vec![
         select(SelectStep::unit(
-            "coin_target",
+            Key::CoinTarget,
             vec![
                 Filter::UnitType(UnitKind::Hero),
                 Filter::Team {
@@ -189,20 +196,20 @@ fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
             ],
         )),
         Step::CheckHeroDefeatedThisRound {
-            output_key: "hero_died",
+            output_key: Key::HeroDied,
         }
         .into(),
         active_if(
-            "hero_died",
+            Key::HeroDied,
             Step::GainCoins {
-                hero_key: "coin_target",
+                hero_key: Key::CoinTarget,
                 amount: died,
             },
         ),
         skip_if(
-            "hero_died",
+            Key::HeroDied,
             Step::GainCoins {
-                hero_key: "coin_target",
+                hero_key: Key::CoinTarget,
                 amount: otherwise,
             },
         ),
@@ -227,54 +234,59 @@ pub fn build_steps(
         "savage_kick" => move_then_push(me, 2, 2),
         "onslaught" => vec![
             select(SelectStep::unit(
-                "victim_id",
+                Key::VictimId,
                 vec![Filter::range(None, Some(1)), enemy()],
             )),
             Step::RecordHex {
-                unit_key: "victim_id",
-                output_key: "victim_hex",
+                unit_key: Key::VictimId,
+                output_key: Key::VictimHex,
             }
             .into(),
-            attack(damage, 1, Some("victim_id"), false),
-            optional(move_unit(Some(me), None, "victim_hex", 1, false)),
+            attack(damage, 1, Some(Key::VictimId), false),
+            optional(move_unit(Some(me), None, Key::VictimHex, 1, false)),
         ],
         "shield_bash" => vec![
-            attacker_select("bash_victim"),
+            attacker_select(Key::BashVictim),
             Step::ForceDiscard {
-                victim_key: "bash_victim",
+                victim_key: Key::BashVictim,
             }
             .into(),
         ],
         "counterattack" => vec![
-            attacker_select("counter_victim"),
+            attacker_select(Key::CounterVictim),
             Step::ForceDiscardOrDefeat {
-                victim_key: "counter_victim",
+                victim_key: Key::CounterVictim,
             }
             .into(),
         ],
-        "mad_dash" => charge(me, "dash_destination", 2, damage),
-        "bullrush" => charge(me, "rush_destination", 3, damage),
-        "furious_charge" => charge(me, "charge_destination", 4, damage),
+        "mad_dash" => charge(me, Key::DashDestination, 2, damage),
+        "bullrush" => charge(me, Key::RushDestination, 3, damage),
+        "furious_charge" => charge(me, Key::ChargeDestination, 4, damage),
         "throwing_axe" => {
-            let mut steps = throwing_mode(hero, "meelee_victim_id", damage);
+            let mut steps = throwing_mode(hero, Key::MeeleeVictimId, damage);
             steps.push(active_if(
-                "discard_for_range",
+                Key::DiscardForRange,
                 attack(damage, stats.range, None, true),
             ));
             steps
         }
         "throwing_spear" => {
-            let mut steps = throwing_mode(hero, "melee_victim_id", damage);
+            let mut steps = throwing_mode(hero, Key::MeleeVictimId, damage);
             steps.push(active_if(
-                "chose_ranged",
+                Key::ChoseRanged,
                 Step::CountCards {
                     hero,
-                    output_key: "discard_count",
+                    output_key: Key::DiscardCount,
                 },
             ));
-            steps.push(condition("discard_count", Comparison::Ge, 1, "has_discard"));
+            steps.push(condition(
+                Key::DiscardCount,
+                Comparison::Ge,
+                1,
+                Key::HasDiscard,
+            ));
             steps.push(active_if(
-                "has_discard",
+                Key::HasDiscard,
                 attack(damage, stats.range, None, true),
             ));
             steps
@@ -298,13 +310,13 @@ pub fn build_steps(
         "master_skald" => coins(stats.range, 4, 2),
         "bulwark" => vec![
             optional(select(SelectStep::card(
-                "retrieved_card",
+                Key::RetrievedCard,
                 CardContainer::Discard,
             ))),
             active_if(
-                "retrieved_card",
+                Key::RetrievedCard,
                 Step::RetrieveCard {
-                    card_key: "retrieved_card",
+                    card_key: Key::RetrievedCard,
                 },
             ),
             bulwark_effect(st, hero, card, radius_or(0), AffectsFilter::FriendlyUnits),

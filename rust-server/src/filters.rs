@@ -5,7 +5,8 @@
 //! do Python) e `Bound::check` responde por candidato.
 
 use crate::board::TileId;
-use crate::engine::{Key, Val};
+use crate::context::{Key, Val};
+
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityId, Game, State};
@@ -249,7 +250,7 @@ impl Filter {
                 *exclude_self,
                 exclude_keys
                     .iter()
-                    .filter_map(|k| st.ctx.some(k).cloned())
+                    .filter_map(|k| st.ctx.some(*k).cloned())
                     .collect(),
             ),
             Filter::Immunity => Bound::Immunity,
@@ -341,7 +342,7 @@ impl Bound {
                 if crate::combat::is_immune_to_actor(game, st, e, st.current_actor) {
                     return false;
                 }
-                if st.ctx.some("current_action_type")
+                if st.ctx.some(Key::CurrentActionType)
                     == Some(&Val::Action(crate::data::Action::Attack))
                 {
                     let actor = st.current_actor;
@@ -464,7 +465,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .any(|card| rules::current_primary(game, st, card) == Some(*action))
         }
         Filter::LineBehindTarget { target_key, length } => {
-            let Some(target) = ctx_entity(st, target_key).and_then(|e| st.pos[e as usize]) else {
+            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
                 return false;
             };
             let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
@@ -483,7 +484,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             hex(target).distance(hex(t)) as i32 <= *length
         }
         Filter::AdjacencyToContext { target_key } => {
-            let Some(target) = ctx_entity(st, target_key).and_then(|e| st.pos[e as usize]) else {
+            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
                 return false;
             };
             let Some(t) = cand_tile(st, c) else {

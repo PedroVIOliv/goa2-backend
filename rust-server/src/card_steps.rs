@@ -3,8 +3,9 @@
 //! da referência.
 
 use crate::active::{self, DisplacementType, EffectType};
+use crate::context::{Key, Val};
 use crate::data::Action;
-use crate::engine::{Base, Frame, Key, Player, ReqKind, Request, Sel, StepResult, Val};
+use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -183,7 +184,7 @@ pub fn push_unit(
     if end != target_loc {
         st.place(target, end);
     }
-    st.ctx.set("push_victim_id", Val::Entity(target));
+    st.ctx.set(Key::PushVictimId, Val::Entity(target));
     let mut steps = Vec::new();
     if !matches!(st.entities[target as usize].kind, EntityKind::Token(_)) {
         steps.push(
@@ -269,12 +270,12 @@ pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
     let select = SelectStep {
         context_hero: Some(victim),
         override_player: Some(victim),
-        ..card_select("card_to_discard")
+        ..card_select(Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
         Step::DiscardCardKey {
-            card_key: "card_to_discard",
+            card_key: Key::CardToDiscard,
             hero: Some(victim),
             hero_key: None,
         }
@@ -305,12 +306,12 @@ pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
     let select = SelectStep {
         context_hero_key: Some(victim_key),
         override_player_key: Some(victim_key),
-        ..card_select("card_to_discard")
+        ..card_select(Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
         Step::DiscardCardKey {
-            card_key: "card_to_discard",
+            card_key: Key::CardToDiscard,
             hero: None,
             hero_key: Some(victim_key),
         }
@@ -415,7 +416,7 @@ impl MayRepeat {
             };
         }
         // `can_repeat_action`.
-        if st.ctx.truthy("repeated_action") {
+        if st.ctx.truthy(Key::RepeatedAction) {
             return StepResult::done();
         }
         if active::has_type(st, EffectType::RepeatPrevention) {
@@ -461,13 +462,13 @@ impl MayRepeat {
 /// `_as_separate_action` (`steps/utility.py`): cada repetição é uma ação, com as passivas de
 /// ação em volta (regras ≥ `SHARED_ACTION_LIFECYCLE`).
 fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> {
-    let act = match st.ctx.some("current_action_type") {
+    let act = match st.ctx.some(Key::CurrentActionType) {
         Some(Val::Action(a)) => Some(*a),
         _ => None,
     };
     let mut out = crate::steps::action_checks_before(act);
     let hero = st.actor_hero();
-    let card = match (hero, st.ctx.some("current_card_id")) {
+    let card = match (hero, st.ctx.some(Key::CurrentCardId)) {
         (Some(h), Some(Val::Card(c))) => {
             let hs = &st.heroes[h as usize];
             hs.current
@@ -493,7 +494,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     out.extend(steps);
     out.push(
         Step::SetContextFlag {
-            key: "repeated_action",
+            key: Key::RepeatedAction,
             value: Val::Bool(true),
         }
         .into(),
@@ -508,7 +509,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     out.extend(crate::steps::action_checks_after(game, st, action));
     out.push(
         Step::SetContextFlag {
-            key: "repeated_action",
+            key: Key::RepeatedAction,
             value: Val::None,
         }
         .into(),
@@ -597,6 +598,6 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if near_token {
         not_ported!("limpar com ficha ao lado (MultiSelectStep, RemoveTokenStep)");
     }
-    st.ctx.set("clear_targets", Val::List(Vec::new()));
+    st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
     StepResult::done()
 }
