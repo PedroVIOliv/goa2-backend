@@ -33,6 +33,8 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 
 ## Decisions so far
 
+- [Diferenças de regra entre o Python original e a referência](issues/02-diferencas-de-regra.md): 3 de regra (empate, investidas na versão 12, risada do NebKher), 7 de menu (o ensaio corta opções que não fariam nada) e 2 de formato; documentadas em `docs/diferencas-de-regra.md`
+
 ## Not yet specified
 
 - Desenho interno definitivo do estado e da pilha de passos: sai da prova de conceito.
@@ -41,6 +43,7 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 - Ordem de porte dos 38 heróis e 580 efeitos, e o critério de "herói pronto".
 - Adaptar as skills de carta para o Rust.
 - Como o jogo ao vivo usaria o Rust quando o Pedro quiser trocar: ponte com o Python ou servidor em Rust, partidas salvas, eventos e visões por jogador para o frontend.
+- Regras que hoje moram no servidor e não no motor (por exemplo, o empate de iniciativa): passam para o motor Rust? O inventário deve listar quais são.
 - Estrutura do repositório, CI, build no PC (x86) e no Mac (ARM).
 - Formato dos arquivos de partida para o treino (provavelmente o mesmo `.npz` de hoje).
 
