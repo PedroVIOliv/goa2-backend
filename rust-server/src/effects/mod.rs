@@ -73,7 +73,13 @@ pub trait HeroEffects: std::fmt::Debug + Sync {
     fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>>;
 
     /// `build_defense_steps`: os passos da carta usada como defesa primária.
-    fn defense_steps(&self, _id: &str, _play: &Play) -> Option<Vec<Frame>> {
+    fn defense_steps(&self, _id: &str, _play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
+        None
+    }
+
+    /// `build_on_block_steps`: os passos depois de um bloqueio que deu certo ("se bloquear").
+    /// Rodam com quem defendeu como ator.
+    fn on_block_steps(&self, _id: &str, _play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
         None
     }
 
@@ -81,6 +87,87 @@ pub trait HeroEffects: std::fmt::Debug + Sync {
     fn passive_steps(&self, _id: &str, _play: &Play, _trigger: Trigger) -> Option<Vec<Frame>> {
         None
     }
+
+    /// `should_offer_passive`: a passiva vale agora? O gatilho dispara para todos; o efeito diz
+    /// se este caso é o dele (o contexto está em `play.st.ctx`).
+    fn should_offer_passive(&self, _id: &str, _play: &Play, _trigger: Trigger) -> Option<bool> {
+        None
+    }
+
+    /// `get_action_prevention_reason`: este efeito, ativo como aura do herói de `source`,
+    /// proíbe `actor` de fazer `action` com a carta `action_card`? (O Python devolve o motivo;
+    /// aqui basta se proíbe.)
+    fn prevents_action(
+        &self,
+        _id: &str,
+        _source: &Play,
+        _actor: EntityId,
+        _action: Action,
+        _action_card: Option<CardId>,
+    ) -> Option<bool> {
+        None
+    }
+}
+
+/// `StatAura` (`engine/effects.py`): um bônus de valor que vale enquanto a carta está ativa
+/// (resolvida e virada para cima, ou a ultimate no nível 8). Vem inteira dos dados exportados.
+#[derive(Debug, Deserialize)]
+pub struct StatAura {
+    pub stat_type: Stat,
+    /// O bônus fixo; sem ele, `multiplier` por unidade que passa nos `count_filters`.
+    pub flat_bonus: Option<i32>,
+    pub multiplier: i32,
+    /// Os filtros de contagem, medidos a partir de quem tem a aura. `None`: algum filtro dos
+    /// dados ainda não tem tradução aqui (a aura para com "não portado" ao ser consultada).
+    #[serde(deserialize_with = "aura_filters")]
+    pub count_filters: Option<Vec<AuraFilter>>,
+    /// Só quando a carta da ação é básica.
+    pub basic_only: bool,
+    /// Só quando a ação primária da carta da ação é esta.
+    pub action_type_only: Option<Action>,
+}
+
+/// Um `count_filter` de aura. Só os dois que os dados têm hoje (a ultimate da Xargatha).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum AuraFilter {
+    /// `TeamFilter(relation=...)`, em relação a quem tem a aura.
+    Team(crate::combat::Relation),
+    /// `RangeFilter(min_range=..., max_range=...)`, a partir de quem tem a aura.
+    Range { min: i32, max: Option<i32> },
+}
+
+/// Lê os `count_filters` do JSON exportado (`FilterCondition.model_dump()`).
+fn aura_filters<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<AuraFilter>>, D::Error> {
+    let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
+    let one = |f: &serde_json::Value| match f["type"].as_str()? {
+        "team_filter" => Some(AuraFilter::Team(match f["relation"].as_str()? {
+            "ENEMY" => crate::combat::Relation::Enemy,
+            "FRIENDLY" => crate::combat::Relation::Friendly,
+            "SELF" => crate::combat::Relation::SelfOnly,
+            _ => return None,
+        })),
+        // Só a forma simples: a partir de quem age, sem chaves de contexto.
+        "range_filter"
+            if [
+                "origin_id",
+                "origin_key",
+                "origin_hex_key",
+                "max_range_key",
+                "min_range_key",
+            ]
+            .iter()
+            .all(|k| f[k].is_null()) =>
+        {
+            Some(AuraFilter::Range {
+                min: f["min_range"].as_i64().unwrap_or(0) as i32,
+                max: f["max_range"].as_i64().map(|m| m as i32),
+            })
+        }
+        _ => None,
+    };
+    Ok(raw.iter().map(one).collect())
 }
 
 /// `PassiveConfig` (`engine/effects.py`).
@@ -108,10 +195,11 @@ pub struct EffectInfo {
     pub on_ultimate_unlocked: bool,
     pub plays_two_cards: bool,
     pub passives: Vec<PassiveConfig>,
-    /// Os valores que `get_stat_auras` muda.
-    pub stat_auras: Vec<Stat>,
-    /// Tem `get_movement_aura`.
-    pub movement_aura: bool,
+    /// `get_stat_auras`.
+    pub stat_auras: Vec<StatAura>,
+    /// `get_movement_aura().pass_through_obstacles`: o movimento de quem tem a carta ativa
+    /// atravessa obstáculos.
+    pub moves_through_obstacles: bool,
     /// As cartas do herói dono do efeito, se ele já tem arquivo no Rust.
     hero: Option<&'static dyn HeroEffects>,
     /// A conferência do herói está completa.
@@ -127,13 +215,14 @@ struct RawEffect {
     other_methods: Vec<String>,
     plays_two_cards: bool,
     passive_configs: Vec<PassiveConfig>,
-    stat_auras: Vec<RawStatAura>,
-    movement_aura: Option<serde::de::IgnoredAny>,
+    stat_auras: Vec<StatAura>,
+    movement_aura: Option<RawMovementAura>,
 }
 
+/// `MovementAura` (`engine/effects.py`).
 #[derive(Deserialize)]
-struct RawStatAura {
-    stat_type: Stat,
+struct RawMovementAura {
+    pass_through_obstacles: bool,
 }
 
 impl From<RawEffect> for EffectInfo {
@@ -150,8 +239,8 @@ impl From<RawEffect> for EffectInfo {
                 .iter()
                 .any(|m| m == "on_ultimate_unlocked"),
             plays_two_cards: raw.plays_two_cards,
-            stat_auras: raw.stat_auras.iter().map(|a| a.stat_type).collect(),
-            movement_aura: raw.movement_aura.is_some(),
+            stat_auras: raw.stat_auras,
+            moves_through_obstacles: raw.movement_aura.is_some_and(|a| a.pass_through_obstacles),
             hero: ported.map(|(_, hero, _)| *hero),
             ready: ported.is_some_and(|(.., ready)| *ready),
             passives: raw.passive_configs,
@@ -198,18 +287,89 @@ pub fn hero_is_ready(hero: &HeroDef) -> Result<bool, DataError> {
     Ok(cards.all(|c| table.effects.get(&c.effect_id).is_some_and(|e| e.ready)))
 }
 
-/// `get_stat_auras` do efeito, para um valor. Só 3 efeitos têm aura; nenhuma foi portada.
-pub fn stat_auras(game: &Game, card: CardId, stat: Stat) -> i32 {
-    if game
-        .effect(card)
-        .is_some_and(|e| e.stat_auras.contains(&stat))
-    {
-        not_ported!(
-            "aura de valor do efeito {}",
-            game.cards[card as usize].effect_id
-        );
+/// As auras de valor de uma carta ativa (`get_computed_stat`, item 3): o que elas somam a
+/// `stat` para `unit`, a peça do herói `hero` que tem a carta. Só 3 efeitos têm aura.
+pub fn stat_auras(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    hero: u8,
+    card: CardId,
+    stat: Stat,
+) -> i32 {
+    let Some(info) = game.effect(card) else {
+        return 0;
+    };
+    info.stat_auras
+        .iter()
+        .filter(|a| a.stat_type == stat)
+        .map(|a| aura_bonus(game, st, unit, hero, a))
+        .sum()
+}
+
+fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura) -> i32 {
+    if aura.basic_only || aura.action_type_only.is_some() {
+        // `card_for_stats`: a carta da ação em curso. Numa ação aninhada é a `performing_card`.
+        if st.ctx.some(Key::PerformingCardId).is_some() {
+            not_ported!("aura de valor com performing_card_id (ação aninhada)");
+        }
+        let Some(card) = st.heroes[hero as usize].current else {
+            return 0;
+        };
+        if aura.basic_only && !crate::rules::is_basic(game, card) {
+            return 0;
+        }
+        // `card.primary_action`, a impressa: não depende de a carta estar virada.
+        if aura.action_type_only.is_some()
+            && game.cards[card as usize].primary_action != aura.action_type_only
+        {
+            return 0;
+        }
     }
-    0
+    if let Some(flat) = aura.flat_bonus {
+        return flat;
+    }
+    let Some(filters) = &aura.count_filters else {
+        not_ported!("aura de valor com filtro de contagem sem tradução")
+    };
+    let Some(origin) = st.pos[unit as usize] else {
+        return 0;
+    };
+    if crate::active::topology_active(st) {
+        not_ported!("aura de valor com topologia");
+    }
+    // `_matching_unit_ids`: tudo o que está no tabuleiro e passa nos filtros, com quem tem a
+    // aura no lugar de quem age.
+    let team = st.team_of(game, unit);
+    let hex = |t: crate::board::TileId| game.board.tile(t).hex;
+    let matches = |e: EntityId, at: crate::board::TileId| {
+        filters.iter().all(|f| match *f {
+            AuraFilter::Team(relation) => {
+                if matches!(
+                    st.entities[e as usize].kind,
+                    crate::state::EntityKind::Token(crate::state::TokenType::Illusion)
+                ) {
+                    not_ported!("aura de valor com ilusão no tabuleiro");
+                }
+                match (team, st.team_of(game, e)) {
+                    (Some(mine), Some(theirs)) => match relation {
+                        crate::combat::Relation::SelfOnly => e == unit,
+                        crate::combat::Relation::Friendly => mine == theirs && e != unit,
+                        crate::combat::Relation::Enemy => mine != theirs,
+                    },
+                    _ => false,
+                }
+            }
+            AuraFilter::Range { min, max } => {
+                let d = hex(origin).distance(hex(at)) as i32;
+                d >= min && max.is_none_or(|m| d <= m)
+            }
+        })
+    };
+    let count = (0..st.entities.len() as EntityId)
+        .filter(|e| st.pos[*e as usize].is_some_and(|at| matches(*e, at)))
+        .count();
+    count as i32 * aura.multiplier
 }
 
 /// `CardStats` (`engine/stats.py`): os valores da ação primária com os bônus aplicados.
@@ -272,12 +432,37 @@ pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> 
         .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
 }
 
-/// `CardEffect.get_defense_steps`.
+/// `CardEffect.get_defense_steps`. Os valores são os de quem defende (`_defense_stats_unit_id`:
+/// a peça atingida, que para herói de uma peça é ele mesmo).
 pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
     let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
     hero_effects(game, card)
-        .and_then(|h| h.defense_steps(id, &play))
+        .and_then(|h| h.defense_steps(id, &play, stats))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
+}
+
+/// `CardEffect.get_on_block_steps`.
+pub fn get_on_block_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
+    let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
+    hero_effects(game, card)
+        .and_then(|h| h.on_block_steps(id, &play, stats))
+        .unwrap_or_else(|| not_ported!("efeito {id}: build_on_block_steps"))
+}
+
+/// `CardEffect.should_offer_passive`, para o efeito que o sobrescreve.
+pub fn should_offer_passive(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    trigger: Trigger,
+) -> bool {
+    let (id, play) = play(game, st, hero, card);
+    hero_effects(game, card)
+        .and_then(|h| h.should_offer_passive(id, &play, trigger))
+        .unwrap_or_else(|| not_ported!("efeito {id}: should_offer_passive"))
 }
 
 /// `CardEffect.get_passive_steps`.
@@ -317,13 +502,21 @@ pub(crate) fn skip_if(key: Key, f: impl Into<Frame>) -> Frame {
     f
 }
 
-/// `get_action_prevention_reason`: só a ultimate da Cordelia sobrescreve.
-pub fn prevents_action(game: &Game, card: CardId) -> bool {
-    if game.effect(card).is_some_and(|e| e.prevents_action) {
-        not_ported!(
-            "proibição de ação do efeito {}",
-            game.cards[card as usize].effect_id
-        );
+/// `get_action_prevention_reason`: a carta `card`, ativa como aura do herói `source`, proíbe
+/// `actor` de fazer `action` com `action_card`? Só a ultimate da Cordelia sobrescreve.
+pub fn prevents_action(
+    game: &Game,
+    st: &State,
+    (source, card): (u8, CardId),
+    actor: EntityId,
+    action: Action,
+    action_card: Option<CardId>,
+) -> bool {
+    if !game.effect(card).is_some_and(|e| e.prevents_action) {
+        return false;
     }
-    false
+    let (id, play) = play(game, st, source, card);
+    hero_effects(game, card)
+        .and_then(|h| h.prevents_action(id, &play, actor, action, action_card))
+        .unwrap_or_else(|| not_ported!("efeito {id}: get_action_prevention_reason"))
 }

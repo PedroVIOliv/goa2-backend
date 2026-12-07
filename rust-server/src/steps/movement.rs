@@ -28,11 +28,11 @@ pub fn move_sequence(
         range
     };
     let range = effective_range(game, st, actor, action_range);
-    for c in rules::active_aura_cards(game, st, unit) {
-        if game.effect(c).is_some_and(|e| e.movement_aura) {
-            not_ported!("aura de movimento ({})", game.cards[c as usize].effect_id);
-        }
-    }
+    // A aura de movimento (`get_movement_aura`) de uma carta ativa do herói: o movimento
+    // atravessa obstáculos.
+    let pass_through = rules::active_aura_cards(game, st, unit)
+        .iter()
+        .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
     if crate::active::has_type(st, crate::active::EffectType::MovementAuraZone) {
         not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
     }
@@ -47,6 +47,7 @@ pub fn move_sequence(
             destination_key,
             range,
             is_movement_action: true,
+            pass_through,
             ..Default::default()
         }),
     };
@@ -62,7 +63,7 @@ pub fn move_sequence(
         Filter::MovementPath {
             range,
             unit: UnitRef::Id(actor),
-            pass_through: false,
+            pass_through,
         },
     ];
     StepResult::then(vec![

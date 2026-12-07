@@ -151,7 +151,7 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         }
         // 3. Auras de carta.
         for c in active_aura_cards(game, st, h) {
-            total += effects::stat_auras(game, c, stat);
+            total += effects::stat_auras(game, st, unit, h, c, stat);
         }
         // 4. Marcadores: nenhum herói portado coloca marcador ainda.
     }
@@ -208,9 +208,13 @@ pub fn can_perform_action(
             }
         }
     }
+    // `card_effect_blocker`: carta ativa de algum herói que proíbe a ação.
     for h in 0..st.heroes.len() as u8 {
         for c in active_aura_cards(game, st, h) {
-            if effects::prevents_action(game, c) {
+            if required
+                .iter()
+                .any(|&req| effects::prevents_action(game, st, (h, c), actor, req, card))
+            {
                 return false;
             }
         }
