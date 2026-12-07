@@ -5,10 +5,23 @@ motor ofereceu (em ordem canônica, para a ordem interna dos conjuntos do Python
 e o que foi escolhido. O Rust refaz a partida seguindo as mesmas escolhas e tem de chegar às
 mesmas ofertas e aos mesmos resumos, decisão a decisão.
 
+Cada partida leva também os pontos de retomada (`points`): fotos completas do estado em
+momentos de pilha vazia (o começo de cada rodada e o fim do turno 4), para o Rust conferir
+cada trecho da partida sozinho (`snapshot` abaixo, `src/snapshot.rs` no Rust).
+
 Uso (da raiz deste repo, com o Python da referência):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/trace_games.py \
-      --red Arien --blue Brogan --seeds 1-20 --out tests/fixtures/traces/arien-brogan.jsonl
+      --red Arien --blue Brogan --seeds 1-3 --out tests/fixtures/traces/arien-brogan.jsonl
+  gzip -f tests/fixtures/traces/arien-brogan.jsonl
+
+`setups.jsonl.gz` são só criações (`--max-rounds 0`, sementes 1-4), concatenadas na ordem:
+  --map across_the_river --red Arien,Wasp,Garrus,Bain --blue Tigerclaw,Brogan,Silverarrow,Whisper
+  --map forgotten_island --red Arien,Wasp,Garrus --blue Tigerclaw,Brogan,Silverarrow
+  --map magma_and_ice --red Arien,Wasp,Garrus,Bain,Gydion
+                      --blue Tigerclaw,Brogan,Silverarrow,Whisper,Takahide
+  --map narrow_passages --red Bain,Whisper --blue Min,Misa --game-type QUICK
+  --map vexing_cliffs_v2 --red Snorri --blue Ursafar --game-type QUICK
 """
 
 import argparse
@@ -60,14 +73,94 @@ def digest(state):
     }
 
 
+def hex_list(h):
+    return [h.q, h.r]
+
+
+def snapshot(state, point, decision):
+    """Foto completa do estado num ponto de pilha vazia: o Rust retoma a partida dali.
+
+    `decision` é o índice da próxima decisão gravada. O que o `State` do Rust ainda não
+    representa vai em `unsupported`, e o Rust pula o ponto em vez de adivinhar.
+    """
+    unsupported = []
+    if state.execution_stack or state.input_stack:
+        unsupported.append("pilha de passos não vazia")
+    if state.execution_context:
+        unsupported.append("contexto: " + ",".join(sorted(state.execution_context)))
+    unsupported += [f"efeito ativo {e.effect_type.value}" for e in state.active_effects]
+    unsupported += [f"marcador {m.type.value}" for m in state.markers.values() if m.is_placed]
+    for name in ("pending_second_cards", "planning_done", "pending_upgrades", "acting_piece_id"):
+        if getattr(state, name):
+            unsupported.append(name)
+    tokens = {t.value: [str(k.id) for k in ks] for t, ks in state.token_pool.items()}
+    token_ids = {i for ks in tokens.values() for i in ks}
+    unsupported += [f"entidade {e}" for e in state.misc_entities if str(e) not in token_ids]
+    unsupported += [f"ficha no tabuleiro {e}" for e in state.entity_locations if str(e) in token_ids]
+    heroes, cards = {}, {}
+    for team in state.teams.values():
+        for h in team.heroes:
+            for name in ("extra_turn_card", "rune_slots", "wish_cast_count", "markers"):
+                if getattr(h, name):
+                    unsupported.append(f"{h.id}.{name}")
+            heroes[str(h.id)] = {
+                "hand": [card_id(c) for c in h.hand],
+                "discard": [card_id(c) for c in h.discard_pile],
+                "played": [card_id(c) for c in h.played_cards],
+                "current": card_id(h.current_turn_card),
+                "gold": h.gold,
+                "level": h.level,
+                "items": [[k.value, v] for k, v in h.items.items()],
+                "resolved_turn_count": h.resolved_turn_count,
+            }
+            all_cards = [*h.deck, *([h.ultimate_card] if h.ultimate_card else []), *h.spells]
+            for c in all_cards:
+                if c.initiative_override is not None or c.is_active_base or c.enraged_active_override \
+                        or c.metadata:
+                    unsupported.append(f"carta {c.id}: estado de efeito")
+                cards[str(c.id)] = [c.state.value, c.is_facedown, c.played_this_round,
+                                    c.passive_uses_this_turn]
+    return {
+        "point": point,
+        "decision": decision,
+        "unsupported": unsupported,
+        "digest": digest(state),
+        "phase": state.phase.value,
+        "round": state.round,
+        "turn": state.turn,
+        "tie": state.tie_breaker_team.value,
+        "lives": {c.value: t.life_counters for c, t in state.teams.items()},
+        "wave": dict(state.wave_counters),
+        "bz": dict(state.battle_zones),
+        "next_entity_id": state.next_entity_id,
+        "minions": {c.value: [[str(m.id), m.type.value, m.lane_id] for m in t.minions]
+                    for c, t in state.teams.items()},
+        "tokens": tokens,
+        "loc": {str(e): hex_list(h) for e, h in state.entity_locations.items()},
+        "last_loc": {str(e): hex_list(h) for e, h in state.last_turn_positions.items()},
+        "heroes": heroes,
+        "cards": cards,
+        "pending_inputs": [[str(h), card_id(c)] for h, c in state.pending_inputs.items()],
+        "unresolved": [str(h) for h in state.unresolved_hero_ids],
+        "current_actor": state.current_actor_id and str(state.current_actor_id),
+        "resolution_owner": state.resolution_owner_id and str(state.resolution_owner_id),
+        "defeated_this_round": [str(h) for h in state.heroes_defeated_this_round],
+        "winner": state.winner and state.winner.value,
+    }
+
+
 class TraceAgent:
     """Escolhe ao acaso entre as opções em ordem canônica e grava tudo."""
 
-    def __init__(self, seed, log):
+    def __init__(self, seed, log, points):
         self.rng = random.Random(seed)
         self.log = log
+        self.points = points
 
     def choose_planning(self, state, hero):
+        # Ponto de retomada: a primeira decisão de planejamento de cada rodada.
+        if state.turn == 1 and not state.pending_inputs and state.round > self.points[-1]["round"]:
+            self.points.append(snapshot(state, "round_start", len(self.log)))
         hand = sorted(hero.hand, key=lambda c: str(c.id))
         rec = {"kind": "planning", "hero": str(hero.id), "options": [card_id(c) for c in hand],
                "state": digest(state)}
@@ -129,22 +222,39 @@ def main():
     a = ap.parse_args()
 
     import goa2
+    import goa2.engine.phases as phases
     ref = goa2.__file__.rsplit("/src/", 1)[0]
     register_all_effects()
     red, blue = a.red.split(","), a.blue.split(",")
+
+    # Ponto de retomada no fim do turno 4: `start_end_phase` roda com a pilha vazia (o
+    # FindNextActorStep já saiu), os efeitos do turno já expiraram e o EndPhaseStep ainda
+    # não entrou. O Rust carrega a foto e chama o seu `start_end_phase`.
+    live = {}
+    original_start_end_phase = phases.start_end_phase
+
+    def start_end_phase(state):
+        if state is live.get("state"):
+            live["points"].append(snapshot(state, "end_phase", len(live["log"])))
+        original_start_end_phase(state)
+
+    phases.start_end_phase = start_end_phase
+
     with open(a.out, "w") as f:
         for seed in seeds(a.seeds):
             state = GameSetup.create_game(map_path=f"{ref}/{REF_MAPS}/{a.map}.json", red_heroes=red,
                                           blue_heroes=blue, game_type=a.game_type, seed=seed)
             log = []
-            agent = TraceAgent(seed, log)
+            points = [snapshot(state, "round_start", 0)]
+            live.update(state=state, log=log, points=points)
+            agent = TraceAgent(seed, log, points)
             agents = {str(h.id): agent for t in state.teams.values() for h in t.heroes}
             head = {"map": a.map, "red": red, "blue": blue, "game_type": a.game_type, "seed": seed,
                     "rules_version": state.rules_version, "initial": digest(state)}
             t0 = time.perf_counter()
             result = continue_game(state, agents, max_rounds=a.max_rounds)
             secs = time.perf_counter() - t0
-            f.write(json.dumps({"game": head, "decisions": log,
+            f.write(json.dumps({"game": head, "decisions": log, "points": points,
                                 "end": {"winner": result.winner, "reason": result.reason,
                                         "rounds": result.rounds, "final": digest(state)},
                                 "seconds": round(secs, 3)}, separators=(",", ":")) + "\n")
