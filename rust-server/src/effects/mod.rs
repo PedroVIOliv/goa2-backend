@@ -33,6 +33,9 @@ pub struct EffectInfo {
     pub passive_configs: Vec<PassiveConfig>,
     pub stat_auras: Vec<serde_json::Value>,
     pub movement_aura: Option<serde_json::Value>,
+    /// Métodos fora da interface de `CardEffect` (ex.: `on_ultimate_unlocked`).
+    #[serde(default)]
+    pub other_methods: Vec<String>,
 }
 
 impl EffectInfo {
