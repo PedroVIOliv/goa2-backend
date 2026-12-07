@@ -154,7 +154,7 @@ impl AttackSequence {
             Step::ReactionWindow { target_key: key }.into(),
             Step::SetActor {
                 actor: UnitRef::Key(Key::DefenderId),
-                save_key: Key::PrePamActor,
+                save_key: Some(Key::PrePamActor),
             }
             .into(),
             Step::CheckPassiveAbilities {
@@ -171,7 +171,7 @@ impl AttackSequence {
             }),
             Step::SetActor {
                 actor: UnitRef::Key(Key::PrePamActor),
-                save_key: Key::DiscardPam,
+                save_key: Some(Key::DiscardPam),
             }
             .into(),
             Step::ResolveDefenseText.into(),
@@ -438,9 +438,12 @@ pub fn reaction_window(
 }
 
 /// `SetActorStep`: guarda quem agia em `save_key` e passa a vez a `actor` (sem ele, nada muda).
-pub fn set_actor(actor: UnitRef, save_key: Key, st: &mut State) -> StepResult {
-    let saved = st.current_actor.map_or(Val::None, Val::Entity);
-    st.ctx.set(save_key, saved);
+/// `save_key: None` é o padrão do Python (`saved_actor_id`), que nenhum passo lê: não guarda.
+pub fn set_actor(actor: UnitRef, save_key: Option<Key>, st: &mut State) -> StepResult {
+    if let Some(key) = save_key {
+        let saved = st.current_actor.map_or(Val::None, Val::Entity);
+        st.ctx.set(key, saved);
+    }
     if let Some(e) = actor.resolve(st) {
         st.current_actor = Some(e);
     }
@@ -487,7 +490,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     let mut wrapped = vec![
         Step::SetActor {
             actor: UnitRef::Key(Key::DefenderId),
-            save_key: Key::PreDefenseActor,
+            save_key: Some(Key::PreDefenseActor),
         }
         .into(),
     ];
@@ -495,7 +498,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     wrapped.push(
         Step::SetActor {
             actor: UnitRef::Key(Key::PreDefenseActor),
-            save_key: Key::Discard,
+            save_key: Some(Key::Discard),
         }
         .into(),
     );
@@ -528,7 +531,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     let mut wrapped = vec![
         Step::SetActor {
             actor: UnitRef::Key(Key::DefenderId),
-            save_key: Key::PreOnblockActor,
+            save_key: Some(Key::PreOnblockActor),
         }
         .into(),
     ];
@@ -536,7 +539,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     wrapped.push(
         Step::SetActor {
             actor: UnitRef::Key(Key::PreOnblockActor),
-            save_key: Key::Discard,
+            save_key: Some(Key::Discard),
         }
         .into(),
     );

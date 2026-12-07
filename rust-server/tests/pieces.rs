@@ -802,7 +802,6 @@ fn delayed_trigger_runs_its_finishing_steps_before_the_minion_battle() {
     run(&g, &mut st, vec![Step::EndPhase]);
     let request = st.request.clone().expect("o gatilho pede a vítima");
     assert_eq!(st.current_actor, Some(me), "age quem criou o efeito");
-    assert_eq!(st.ctx.entity(Key::SavedActorId), Some(brogan));
     assert!(request.options.contains(&Sel::Entity(minion)));
     assert!(
         st.active_effects.is_empty(),
