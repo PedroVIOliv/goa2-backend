@@ -48,7 +48,7 @@ Também conferidos pelas partidas gravadas: combate (ataque, reação com carta 
 
 **Até onde a conferência chega (07/12):** Arien × Brogan está completo. As 18 partidas gravadas batem inteiras, decisão a decisão, até o fim: 13 longas (sementes 1-13) e 5 rápidas com os lados trocados. São 4.236 trechos, todos chegam ao ponto seguinte com o estado igual, nenhum pulado, e nenhum "não portado" é atingido. O contrato também: 41.202 comparações iguais no replay desde o começo (os eventos nos 24.000 pontos, 18 deles o fim da partida, e 17.202 pedidos), e de novo em cada trecho.
 
-**Rowenna (07/12):** o primeiro herói portado sobre a fundação está pronto (`effects::hero_is_ready`). As 2 partidas dela contra o Brogan batem inteiras: 2.802 decisões, 490 trechos, 4.822 comparações de contrato. O que essas partidas exercitam e o que não está em "Roteiro do dev".
+**Rowenna e Misa (07/12):** os dois primeiros heróis portados sobre a fundação estão prontos (`effects::hero_is_ready`). As 2 partidas de cada uma contra o Brogan batem inteiras: Rowenna com 2.802 decisões, 490 trechos e 4.822 comparações de contrato; Misa com 2.094 decisões, 365 trechos e 3.606 comparações. O que essas partidas exercitam e o que não está em "Roteiro do dev".
 
 **Partidas aleatórias** (`tests/random_games.rs`, desde 07/12): os heróis prontos jogam entre si até o fim, 1 contra 1 e 2 contra 1, com escolhas sorteadas. É uma checagem de estabilidade (nenhum `not_ported!`, nenhum outro pânico, toda partida acaba), não de regra: 480 partidas e 577 mil decisões em 3 s a cada `cargo test`.
 
@@ -143,7 +143,7 @@ Para conferir o herói, siga o roteiro abaixo.
 
 ### Roteiro do dev: portar um herói
 
-O exemplo é a Rowenna (`src/effects/rowenna.rs`), o primeiro herói portado sobre a fundação. Os comandos rodam da raiz do repo, com `PATH=$HOME/.cargo/bin:$PATH` e, no PC de trabalho, `taskset -c 4-7,12-15 nice -n 19` na frente.
+O exemplo é a Rowenna (`src/effects/rowenna.rs`), o primeiro herói portado sobre a fundação; a Misa (`src/effects/misa.rs`) é o segundo, com efeito ativo e mecânica própria. Os comandos rodam da raiz do repo, com `PATH=$HOME/.cargo/bin:$PATH` e, no PC de trabalho, `taskset -c 4-7,12-15 nice -n 19` na frente.
 
 1. **A ficha.** `python3 tools/conferencia/catalogar_herois.py --ref /var/www/html/goa2/goa2-backend.wt/ludoroo-ai --hero Rowenna` lista, por carta, os passos e filtros que ela usa e quais o Rust ainda não tem. Leia também o `goa2/scripts/<herói>_effects.py` inteiro: a ficha lê nomes, não argumentos.
 2. **O que falta no motor.** Peça que só o seu herói usa: escreva-a (ver "Como escrever um passo" e "Como escrever um filtro"). Peça que outro herói também usa e não está na lista da etapa (abaixo): avise antes de escrever, para não nascerem duas. Argumento que um passo existente ainda não aceita: acrescente o campo, com o padrão do Python.
@@ -154,6 +154,8 @@ O exemplo é a Rowenna (`src/effects/rowenna.rs`), o primeiro herói portado sob
 7. **O commit.** `cargo fmt`, `cargo clippy --all-targets -- -D warnings` e `cargo test --release` verdes; a régua antes e depois se você mexeu no motor (não nas cartas). No relatório, diga o que as partidas gravadas exercitaram e o que só as aleatórias visitaram: o segundo grupo é "estável", não "conferido".
 
 Números da Rowenna (07/12): as 2 partidas batem inteiras (1.540 e 1.262 decisões, 490 trechos, 4.822 comparações de contrato). Das 18 cartas, as partidas gravadas executam `throw_the_gauntlet` (10 vezes), as três de movimento (24 vezes, sempre sem herói inimigo ao lado), o ataque de `paragon_of_valor` (4) e `code_of_chivalry` (1); a troca de `stand_guard` e a rendição só passam pelo ensaio do menu. Colocar lacaio, moedas e recuperação do aliado, as repetições e `DefeatUnit` por chave só rodam nas aleatórias (7.200 partidas, 8,7 milhões de decisões, nenhuma parada).
+
+Números da Misa (07/12), o segundo herói: as 2 partidas batem inteiras (699 e 1.395 decisões, 365 trechos, 3.606 comparações de contrato). O que elas executam: `watch_how_i_soar` 15 vezes (13 colocações no alcance máximo e 2 derrotas de lacaio por chave); o movimento em linha reta atravessando unidades 12 vezes (`death_from_above` e `gust_of_wind`), nunca com um inimigo no caminho, então o `BetweenHexesFilter` só deu "ninguém"; `storm_spirit` 7 vezes, com 3 trocas; `swoop_in` com 4 colocações (o `CountMatchFilter` com opções de verdade); `focus` e `discipline` 9 vezes, com o movimento antes da ação oferecido 2; `thunder_shot` 2 vezes, sem o empurrão; e o efeito de defesa das vermelhas criado 1 vez. Só nas aleatórias (5.400 partidas, 6,7 milhões de decisões, nenhuma parada): a ultimate, `living_tornado`, o inimigo atravessado (descartar ou colocar), o empurrão do tiro e a recuperação de carta do `swoop_in`. A mecânica própria dela, o movimento antes da ação (`PRE_ACTION_MOVEMENT`, `ResolvePreActionMovementStep`), está em `steps/movement.rs`.
 
 ### O que a etapa 1 da fundação entregou
 
@@ -167,17 +169,21 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 | `MultiSelectStep(target_type=UNIT, prompt="X", output_key=k, max_selections=n, filters=[...])` | `MultiSelect::units("X ({}/{})", Key::K, n, vec![...]).into()` (o texto já com o fim que o passo acrescenta) | teste |
 | `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times` e `ask` sem teste |
 | `CheckUnitTypeStep(unit_key=k, expected_type="HERO", output_key=o)` | `Step::CheckUnitType { unit: UnitRef::Key(Key::K), expected: UnitKind::Hero, output_key: Key::O }` | partida (Rowenna) |
-| `CheckUnitFiltersStep`, `CheckDistanceStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste (o `CheckUnitFilters` sem teste) |
+| `CheckDistanceStep` | `Step::CheckDistance { unit_a, unit_b, operator, threshold, output_key }` | partida (Misa, 2 vezes) e teste |
+| `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste (o `CheckUnitFilters` sem teste) |
+| `RecordHexStep(unit_id=...)`, `SwapUnitsStep(unit_a_key=...)` | `Step::RecordHex { unit: UnitRef::Id(e), .. }`, `Step::SwapUnits { unit_a: UnitRef::Key(k), .. }` | partida (Misa) |
 | `CheckContextConditionStep(operator=...)` | os seis operadores em `Comparison` | `Eq` e `Ge` por partida |
 | `CountCardsStep(card_container=c)` de quem age ou de outro herói | `Step::CountCards { hero: UnitRef::Actor, card_container: CardContainer::C, output_key }` | partida (descarte) |
 | `RetrieveCardStep(card_key=c, hero_key=h)` | `Step::RetrieveCard { card_key, hero_key: Some(Key::H) }` | `None` por partida; com chave só nas aleatórias |
-| `DefeatUnitStep(victim_key=k, killer_id=..., assist_multiplier=n)` | `Step::DefeatUnit { victim: UnitRef::Key(Key::K), killer, assist_multiplier: n }`; o caso comum é `Step::defeat(vítima, quem)` | por chave só nas aleatórias |
+| `DefeatUnitStep(victim_key=k, killer_id=..., assist_multiplier=n)` | `Step::DefeatUnit { victim: UnitRef::Key(Key::K), killer, assist_multiplier: n }`; o caso comum é `Step::defeat(vítima, quem)` | por chave: partida (Misa); o multiplicador só nas aleatórias |
 | `AndFilter(filters=[...])` | `Filter::And(vec![...])` | sem teste próprio (irmão do `Or`) |
-| `CountMatchFilter(sub_filters=[RangeFilter(max_range=1, origin_hex_key=ORIGIN_HEX_KEY), ...], min_count=n)` | `Filter::count_match(vec![Filter::near_candidate(1), ...], n)` | teste (igual ao `ChargeAnchor` em toda casa) |
-| `RangeFilter(origin_hex_key=k)` | `RangeFilter { origin_hex_key: Some(Key::K), .. }` | teste (pelo `CountMatch`) |
+| `CountMatchFilter(sub_filters=[RangeFilter(max_range=1, origin_hex_key=ORIGIN_HEX_KEY), ...], min_count=n)` | `Filter::count_match(vec![Filter::near_candidate(1), ...], n)` | partida (Misa) |
+| `RangeFilter(origin_hex_key=k)` | `RangeFilter { origin_hex_key: Some(Key::K), .. }` | partida (Misa, pelo `CountMatch`); com casa do contexto, sem teste |
 | `CardsInContainerFilter(container=c, min_cards=a, max_cards=b)` | `Filter::cards_in(CardContainer::C, a, b)` | partida (Rowenna, no ensaio do menu) |
 | `AdjacencyFilter(target_tags=["ENEMY", "HERO"])` | `Filter::Adjacency(&[Tag::Enemy, Tag::Hero])` | partida (Rowenna, no ensaio do menu) |
-| `HasUnresolvedCardFilter`, `NotInStraightLineFilter`, `RelativeDistanceFilter`, `BetweenHexesFilter` | as variantes de `Filter` com o mesmo nome | sem teste |
+| `RelativeDistanceFilter`, `StraightLinePathFilter(pass_through_obstacles=True)` | `Filter::RelativeDistance`, `Filter::StraightLinePath { pass_through: true, .. }` | partida (Misa) |
+| `BetweenHexesFilter` | `Filter::BetweenHexes { from_hex_key, to_hex_key }` | partida (Misa), só o caso sem ninguém no caminho; com alguém, só nas aleatórias |
+| `HasUnresolvedCardFilter`, `NotInStraightLineFilter` | as variantes de `Filter` com o mesmo nome | sem teste |
 | `build_on_block_steps`, `should_offer_passive`, `get_action_prevention_reason` | `on_block_steps`, `should_offer_passive`, `prevents_action` no trait `HeroEffects`; `defense_steps` e `on_block_steps` recebem `stats` | sem teste (nenhum herói portado os usa) |
 | `get_stat_auras`, `get_movement_aura` | nada a escrever: saem inteiros de `data/effects.json` (`EffectInfo::stat_auras`, `moves_through_obstacles`) | teste (as 3 ultimates que têm aura) |
 | `get_passive_configs` (duas passivas numa carta) | já vinha dos dados (`EffectInfo::passives`) | sem herói que use |
@@ -186,7 +192,8 @@ Ainda da etapa 1:
 - **Tipo de efeito ativo sem consulta** (`PETRIFY`, `DELAYED_TRIGGER`, `ILLUSION_MINION_EQUIVALENCE`, `ENRAGED`, `EQUILIBRIUM`): criar um para com "não portado" (`EffectType::has_no_query`), em vez de o efeito ser ignorado. Quem portar a consulta tira o tipo da lista.
 - **Chaves de contexto** sem teto de 256 (`Key` deixou de ser `repr(u8)`).
 - **Faltam de F2**, para heróis de lotes mais adiante: `AdjacentToTerrainFilter` (Mrak, Swift), `ClearLineOfSightFilter` (Bain, Cutter), `HasStraightLineDestinationFilter` (Emmitt, Ignatia) e `SameDirectionFromOriginFilter` (Cutter, Mrak).
-- **F10** (`AREA_STAT_MODIFIER`, `IMMUNITY_ENEMY_ACTIONS`, `DOUBLE_ITEMS`): as consultas continuam sem partida que as exercite. A primeira vem com a Misa (lote 1); as outras duas, com Emmitt, Hanu, Snorri, Whisper e Min.
+- **F10** (`AREA_STAT_MODIFIER`, `IMMUNITY_ENEMY_ACTIONS`, `DOUBLE_ITEMS`): as três consultas seguem sem partida que as exercite de modo visível. A Misa cria o `AREA_STAT_MODIFIER` (1 vez nas gravadas; o evento e o estado conferem), mas não é atacada no mesmo turno: a conferência dela passa mesmo com a consulta ignorando o valor (teste de mutação feito em 07/12). As três têm teste direto em `tests/pieces.rs` (`active_effect_queries_without_a_game`), contra a leitura do Python. A partida que as confere vem com Cordelia, Dodger, Tali e Trinkets (`AREA_STAT_MODIFIER`), Emmitt, Hanu, Snorri e Whisper (`IMMUNITY_ENEMY_ACTIONS`) e Min (`DOUBLE_ITEMS`); vale gravar uma partida dirigida em que o efeito mude uma defesa.
+- **`PRE_ACTION_MOVEMENT`** saiu da lista dos tipos que param: a Misa o cria e as partidas dela o conferem.
 
 ### Como escrever um passo
 
@@ -257,7 +264,7 @@ O que só o jogo ao vivo precisa é ligado por partida e, desligado, não custa 
 - **Resposta do tipo certo fora das opções** continua aceita, como no Python: cada passo decide (em geral pede de novo). A checagem única existe e está desligada (`engine::REJECT_ANSWERS_OUTSIDE_THE_OFFER`), à espera do ticket `.scratch/motor-rust/issues/10-respostas-fora-da-oferta.md`.
 - **Dados** (mapa, heróis, tabela de efeitos) devolvem `DataError`; a criação da partida, `SetupError`.
 - **`not_ported!`** é um marcador de desenvolvimento, como o `todo!()`: o trecho da referência que o Rust ainda não tem. A conferência para ali, com o nome, em vez de seguir com um palpite. **Um herói só fica disponível para jogar quando a conferência dele está completa**: todas as partidas gravadas dele batem inteiras e nenhuma atinge um "não portado". Só então a linha dele em `HEROES` vira `true`, e `effects::hero_is_ready` passa a dizer sim. O servidor só oferece herói pronto, então nenhum caminho de herói disponível chega a um `not_ported!`.
-- Tipo de efeito ativo que nenhuma carta portada cria (topologia, barreira, LOS_BLOCKER, PRE_ACTION_*, CONTROL_NEXT_ACTION...) para com "não portado" onde é consultado (`active::has_type`), em vez de ganhar campos que ninguém preenche.
+- Tipo de efeito ativo que nenhuma carta portada cria (topologia, barreira, LOS_BLOCKER, PRE_ACTION_DISCARD, CONTROL_NEXT_ACTION...) para com "não portado" onde é consultado (`active::has_type`), em vez de ganhar campos que ninguém preenche. Tipo que nenhuma consulta lê para já na criação (`EffectType::has_no_query`).
 - Os outros pânicos (`unreachable!`, `assert!`, `unwrap` de invariante) são defeito do motor, não entrada.
 
 ### Dados embutidos
@@ -294,7 +301,7 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 | 07/12/2026 | Rust (`contrato-no-motor`, release, 1 unidade de compilação), com eventos e pedidos completos | 232,7 | 11.751 | 332.413 | coleta de eventos **desligada** (o treino). Medidos alternados, 3 rodadas de 10 s, cpu 5 a 100%, passada mediana em mil decisões/s: antes como estava (`96a7f20`, 16 unidades) 319,0 / 319,5 / 322,3; antes com 1 unidade 328,4 / 331,8 / 327,9; depois desligada 332,0 / 332,4 / 333,8; depois **ligada** (`--events`) 327,0 / 327,0 / 324,7 (~2% abaixo da desligada) |
 
-| 07/12/2026 | Rust (`fundacao-1`, release), depois da etapa 1 da fundação e da Rowenna | 213,1 | 10.764 | 304.482 | Arien × Brogan, coleta desligada. Medidos alternados, 3 rodadas de 10 s, cpu 5 a 100%, passada mediana em mil decisões/s: antes (`cefc368`) 276,0 / 295,7 / 300,6; depois 304,5 / 306,2 / 304,5. Melhor passada: antes 311,0 / 310,4 / 311,2; depois 318,2 / 320,0 / 317,6. A máquina estava mais carregada que na medição de cima; o que vale é a comparação lado a lado: a etapa não deixou Arien × Brogan mais lento (de +1% a +3%, do `RangeFilter` que passou a guardar a casa de origem em vez de consultá-la por candidato) |
+| 07/12/2026 | Rust (`fundacao-1`, release), depois da etapa 1 da fundação, da Rowenna e da Misa | 208,9 | 10.549 | 298.394 | Arien × Brogan, coleta desligada. Medidos alternados, 3 rodadas de 10 s, cpu 5 a 100%, passada mediana em mil decisões/s: antes (`cefc368`) 292,6 / 295,9 / 299,4; depois 296,3 / 298,4 / 298,6. Melhor passada: antes 310,2 / 314,3 / 313,5; depois 315,1 / 312,9 / 312,7. Iguais dentro do ruído: a etapa não deixou Arien × Brogan mais lento. A máquina estava mais carregada que na medição de cima; o que vale é a comparação lado a lado |
 
 O contrato (eventos, textos, ordem das opções) não custa nada com a coleta desligada: +1% sobre a base com a mesma compilação, dentro do ruído. O que foi preciso para isso:
 - **uma unidade de compilação** (`codegen-units = 1` no `Cargo.toml`). Com as 16 do padrão, a primeira versão do contrato media 5% abaixo da base, e nenhum corte no código novo mexia nesse número: as funções de `rules.rs`, que não tinham mudado, estavam compiladas de outro jeito (outro tamanho, outras funções embutidas). Com uma unidade a base ganha de 3% a 5% e essa diferença some;
@@ -349,7 +356,7 @@ O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a r�
 1. ~~Regravar as partidas dos outros heróis~~ (feito em 07/12): os 30 `<herói>-brogan` (2 sementes cada) e o da Razzle em `traces-pendentes/` estão em `tools/conferencia/regravar_fixtures.py` e regravados com eventos e pedidos; as decisões, os pontos de retomada e os estados ficaram idênticos aos das antigas.
 2. **Servidor** com a mesma API REST e WebSocket do Python, para o frontend da main (contrato em `docs/pesquisa/contrato-frontend.md`). O jogo passa todo pelo WebSocket, com a visão inteira de cada jogador a cada mudança. Desfazer, rewind, log de replay e o resto do que é só do jogo ao vivo: liga/desliga por partida. Ele só oferece herói pronto (`effects::hero_is_ready`).
 3. **Os outros 31 heróis** (30 jogáveis e a Cordelia; 566 efeitos), pelo plano de `docs/pesquisa/catalogo-dos-herois.md` e na forma de "Como escrever uma carta":
-   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta, **feita em 07/12** (ver "O que a etapa 1 da fundação entregou"), com a Rowenna portada como prova; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
+   - a fundação primeiro, em 3 etapas feitas pelo arquiteto: (1) passos utilitários, filtros genéricos e ganchos de carta, **feita em 07/12** (ver "O que a etapa 1 da fundação entregou"), com a Rowenna e a Misa portadas como prova; (2) fichas no tabuleiro, efeito de fim de turno, lacaios e zonas; (3) ação aninhada, cartas em jogadas/baralho, marcadores, deslocamento em dupla;
    - depois 13 lotes de heróis para devs em paralelo; a etapa 1 libera os lotes 1, 2 e 13, a etapa 2 os 3, 4 e 12, a etapa 3 os 5 a 11;
    - cada herói já tem 2 partidas gravadas contra o Brogan em `tests/fixtures/traces/<herói>-brogan.jsonl.gz` (a da Razzle fica em `traces-pendentes/` até existir herói de várias peças). `tools/conferencia/catalogar_herois.py --hero Nome` dá a ficha do que falta.
    - essas partidas já trazem eventos e textos de pedido: o contrato de cada herói é conferido junto com as regras.
