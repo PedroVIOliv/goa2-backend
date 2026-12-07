@@ -10,7 +10,6 @@
 
 use crate::active::{self, DurationType, EffectType};
 use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
-use crate::card_steps::MoveUnit;
 use crate::combat::Victory;
 use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
@@ -18,6 +17,7 @@ use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResu
 use crate::not_ported;
 use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::steps::Step;
+use crate::steps::movement::MoveUnit;
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
