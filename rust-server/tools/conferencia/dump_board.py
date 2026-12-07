@@ -32,7 +32,10 @@ def main(maps_dir: str, out_dir: str) -> None:
             key=lambda t: t["hex"],
         )
         zones = {
+            # "hexes_order": a ordem em que o Python percorre o conjunto (os lacaios
+            # iniciais são numerados nela).
             z.id: {"label": z.label, "hexes": sorted(hexkey(h) for h in z.hexes),
+                   "hexes_order": [hexkey(h) for h in z.hexes],
                    "neighbors": sorted(z.neighbors),
                    "spawn_points": [hexkey(sp.location) for sp in z.spawn_points]}
             for z in b.zones.values()
