@@ -21,6 +21,22 @@ pub enum Cand {
     Num(i64),
 }
 
+/// `RangeFilter` (`filters_hex.py`): a distância até uma origem. Os padrões são os do Python:
+/// sem limites, a partir de quem age.
+#[derive(Clone, Debug, Default)]
+pub struct RangeFilter {
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    /// `origin_id`/`origin_key`.
+    pub origin: UnitRef,
+    pub origin_hex_key: Option<Key>,
+    /// `max_range_key`/`min_range_key`: um número do contexto que, se existir, vale no lugar.
+    pub max_key: Option<Key>,
+    pub min_key: Option<Key>,
+    /// `distance_mode="geometric"`.
+    pub geometric: bool,
+}
+
 #[derive(Clone, Debug)]
 pub enum Filter {
     /// `ObstacleFilter` (`filters_hex.py`).
@@ -29,17 +45,8 @@ pub enum Filter {
         exclude: Option<EntityId>,
         exclude_key: Option<Key>,
     },
-    /// `RangeFilter` (`filters_hex.py`); `geometric` = `distance_mode="geometric"`.
-    Range {
-        max: Option<i32>,
-        min: Option<i32>,
-        origin: Option<EntityId>,
-        origin_key: Option<Key>,
-        origin_hex_key: Option<Key>,
-        max_key: Option<Key>,
-        min_key: Option<Key>,
-        geometric: bool,
-    },
+    /// `RangeFilter` (`filters_hex.py`).
+    Range(RangeFilter),
     /// `MovementPathFilter` (`filters_hex.py`).
     MovementPath {
         range: i32,
@@ -97,16 +104,11 @@ pub enum UnitKind {
 
 impl Filter {
     pub fn range(min: Option<i32>, max: Option<i32>) -> Filter {
-        Filter::Range {
+        Filter::Range(RangeFilter {
             max,
             min,
-            origin: None,
-            origin_key: None,
-            origin_hex_key: None,
-            max_key: None,
-            min_key: None,
-            geometric: false,
-        }
+            ..Default::default()
+        })
     }
 
     /// `RangeFilter(max_range=max)`: a até `max` casas de quem age.
@@ -186,7 +188,7 @@ fn ctx_int(st: &State, k: Option<Key>) -> Option<i32> {
 
 impl Filter {
     pub fn is_range(&self) -> bool {
-        matches!(self, Filter::Range { .. })
+        matches!(self, Filter::Range(_))
     }
 
     pub fn bind(&self, game: &Game, st: &State) -> Bound {
@@ -202,27 +204,16 @@ impl Filter {
                     exclude,
                 }
             }
-            Filter::Range {
-                max,
-                min,
-                origin,
-                origin_key,
-                origin_hex_key,
-                max_key,
-                min_key,
-                geometric,
-            } => {
-                if !*geometric && crate::active::topology_active(st) {
+            Filter::Range(r) => {
+                if !r.geometric && crate::active::topology_active(st) {
                     not_ported!("RangeFilter com topologia");
                 }
-                let max_r = ctx_int(st, *max_key).or(*max);
-                let min_r = ctx_int(st, *min_key).or(*min).unwrap_or(i32::MIN);
-                if origin_hex_key.is_some_and(|k| st.ctx.get(k).is_some()) {
+                let max_r = ctx_int(st, r.max_key).or(r.max);
+                let min_r = ctx_int(st, r.min_key).or(r.min).unwrap_or(i32::MIN);
+                if r.origin_hex_key.is_some_and(|k| st.ctx.get(k).is_some()) {
                     not_ported!("RangeFilter com origin_hex_key");
                 }
-                let uid = origin
-                    .or_else(|| origin_key.and_then(|k| ctx_entity(st, k)))
-                    .or_else(|| actor_entity(st));
+                let uid = r.origin.resolve(st);
                 Bound::Range(
                     uid.and_then(|u| st.pos[u as usize])
                         .map(|t| (t, min_r, max_r)),

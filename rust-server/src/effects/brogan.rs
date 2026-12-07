@@ -156,10 +156,9 @@ fn throwing_mode(hero: u8, melee_key: Key, damage: i32) -> Vec<Frame> {
         ),
         active_if(
             Key::DiscardForRange,
-            Step::DiscardCardKey {
-                card_key: Key::DiscardForRange,
-                hero: Some(hero),
-                hero_key: None,
+            Step::DiscardCard {
+                card: CardRef::Key(Key::DiscardForRange),
+                hero: HeroRef::Id(hero),
             },
         ),
     ]

@@ -5,7 +5,9 @@
 use crate::active::{self, DisplacementType, EffectType};
 use crate::context::{Key, Val};
 use crate::data::{Action, Trigger};
-use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{
+    Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -265,16 +267,15 @@ pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
         not_ported!("ForceDiscardStep com cartas-escudo (DISCARD_SHIELD)");
     }
     let select = SelectStep {
-        context_hero: Some(victim),
-        override_player: Some(victim),
+        context_hero: Some(HeroRef::Id(victim)),
+        override_player: Some(HeroRef::Id(victim)),
         ..card_select(Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
-        Step::DiscardCardKey {
-            card_key: Key::CardToDiscard,
-            hero: Some(victim),
-            hero_key: None,
+        Step::DiscardCard {
+            card: CardRef::Key(Key::CardToDiscard),
+            hero: HeroRef::Id(victim),
         }
         .into(),
     ])
@@ -301,39 +302,18 @@ pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
         ]);
     }
     let select = SelectStep {
-        context_hero_key: Some(victim_key),
-        override_player_key: Some(victim_key),
+        context_hero: Some(HeroRef::Key(victim_key)),
+        override_player: Some(HeroRef::Key(victim_key)),
         ..card_select(Key::CardToDiscard)
     };
     StepResult::then(vec![
         Step::Select(Box::new(select)).into(),
-        Step::DiscardCardKey {
-            card_key: Key::CardToDiscard,
-            hero: None,
-            hero_key: Some(victim_key),
+        Step::DiscardCard {
+            card: CardRef::Key(Key::CardToDiscard),
+            hero: HeroRef::Key(victim_key),
         }
         .into(),
     ])
-}
-
-/// `DiscardCardStep` (`steps/cards.py`) com a carta e o herói vindos do contexto.
-pub fn discard_card_key(
-    card_key: Key,
-    hero: Option<u8>,
-    hero_key: Option<Key>,
-    st: &mut State,
-) -> StepResult {
-    let Some(h) = hero.or_else(|| {
-        hero_key
-            .and_then(|k| st.ctx.entity(k))
-            .and_then(|e| st.hero_of(e))
-    }) else {
-        return StepResult::done();
-    };
-    let Some(Val::Card(c)) = st.ctx.some(card_key).cloned() else {
-        return StepResult::done();
-    };
-    crate::combat::discard_card(c, h, st)
 }
 
 /// O `operator` do `CheckContextConditionStep` (só os usados por efeitos portados).

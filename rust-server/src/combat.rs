@@ -9,7 +9,9 @@ use crate::board::{MinionType, Team};
 use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Stat, Trigger};
 use crate::effects;
-use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{
+    Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+};
 use crate::filters::Filter;
 use crate::not_ported;
 use crate::rules;
@@ -131,8 +133,7 @@ impl AttackSequence {
         steps.extend([
             Step::ReactionWindow { target_key: key }.into(),
             Step::SetActor {
-                actor_key: Some(Key::DefenderId),
-                actor: None,
+                actor: UnitRef::Key(Key::DefenderId),
                 save_key: Key::PrePamActor,
             }
             .into(),
@@ -142,17 +143,14 @@ impl AttackSequence {
             }
             .into(),
             primary_def(Step::ResolvePreActionMovement {
-                hero: None,
-                hero_key: Some(Key::DefenderId),
+                hero: HeroRef::Key(Key::DefenderId),
             }),
             primary_def(Step::ResolvePreActionDiscard {
-                hero: None,
-                hero_key: Some(Key::DefenderId),
+                hero: HeroRef::Key(Key::DefenderId),
                 abort_on_defeat: false,
             }),
             Step::SetActor {
-                actor_key: Some(Key::PrePamActor),
-                actor: None,
+                actor: UnitRef::Key(Key::PrePamActor),
                 save_key: Key::DiscardPam,
             }
             .into(),
@@ -358,7 +356,11 @@ pub fn reaction_window(
                 st.ctx
                     .set(Key::CurrentActionType, Val::Action(Action::Defense));
                 return StepResult::then(vec![
-                    Step::DiscardCard { card: c, hero: h }.into(),
+                    Step::DiscardCard {
+                        card: CardRef::Id(c),
+                        hero: HeroRef::Id(h),
+                    }
+                    .into(),
                     Step::CheckPassiveAbilities {
                         trigger: Trigger::BeforeDefense,
                         hero: Some(h),
@@ -381,20 +383,11 @@ pub fn reaction_window(
     ))
 }
 
-/// `SetActorStep`.
-pub fn set_actor(
-    actor_key: Option<Key>,
-    actor: Option<EntityId>,
-    save_key: Key,
-    st: &mut State,
-) -> StepResult {
+/// `SetActorStep`: guarda quem agia em `save_key` e passa a vez a `actor` (sem ele, nada muda).
+pub fn set_actor(actor: UnitRef, save_key: Key, st: &mut State) -> StepResult {
     let saved = st.current_actor.map_or(Val::None, Val::Entity);
     st.ctx.set(save_key, saved);
-    let new = match actor_key {
-        Some(k) => st.ctx.entity(k),
-        None => actor,
-    };
-    if let Some(e) = new {
+    if let Some(e) = actor.resolve(st) {
         st.current_actor = Some(e);
     }
     StepResult::done()
@@ -439,8 +432,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     }
     let mut wrapped = vec![
         Step::SetActor {
-            actor_key: Some(Key::DefenderId),
-            actor: None,
+            actor: UnitRef::Key(Key::DefenderId),
             save_key: Key::PreDefenseActor,
         }
         .into(),
@@ -448,8 +440,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     wrapped.extend(steps);
     wrapped.push(
         Step::SetActor {
-            actor_key: Some(Key::PreDefenseActor),
-            actor: None,
+            actor: UnitRef::Key(Key::PreDefenseActor),
             save_key: Key::Discard,
         }
         .into(),
@@ -781,8 +772,8 @@ pub fn check_minion_protection(
             StepResult {
                 new_steps: vec![
                     Step::DiscardCard {
-                        card: c,
-                        hero: protector,
+                        card: CardRef::Id(c),
+                        hero: HeroRef::Id(protector),
                     }
                     .into(),
                 ],
