@@ -157,6 +157,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         heroes_defeated_this_round: snap["defeated_this_round"].as_array().unwrap().iter().map(hero).collect(),
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
         entities: Vec::new(),
+        pending_upgrades: Vec::new(),
     };
     let pos = positions(&snap["loc"]);
     st.entities = entities;

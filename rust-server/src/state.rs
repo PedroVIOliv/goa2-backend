@@ -195,6 +195,8 @@ pub struct State {
     pub probe_depth: u8,
     pub heroes_defeated_this_round: Vec<u8>,
     pub winner: Option<Team>,
+    /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
+    pub pending_upgrades: Vec<(u8, u8)>,
 }
 
 impl Game {
@@ -340,6 +342,7 @@ pub fn create_game(
         probe_depth: 0,
         heroes_defeated_this_round: Vec::new(),
         winner: None,
+        pending_upgrades: Vec::new(),
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
