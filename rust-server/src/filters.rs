@@ -135,6 +135,10 @@ pub enum Filter {
     /// `BetweenHexesFilter` (`filters_geometry.py`): na linha reta entre duas casas do contexto,
     /// sem contar as pontas.
     BetweenHexes { from_hex_key: Key, to_hex_key: Key },
+    /// `AdjacentToObstaclesFilter` (`filters_hex.py`): `min_count` ou mais das 6 casas vizinhas
+    /// são obstáculos (terreno, unidade, ficha, ou a borda do mapa). A ultimate da Brynn faz todo
+    /// herói inimigo passar.
+    AdjacentToObstacles { min_count: u8 },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -779,6 +783,43 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     .line_to(to)
                     .is_some_and(|path| path[..path.len() - 1].contains(&hex(t)))
         }
+        Filter::AdjacentToObstacles { min_count } => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            if let Cand::Entity(e) = c
+                && over_the_top_applies(game, st, e)
+            {
+                return true;
+            }
+            topology_guard(st, "AdjacentToObstaclesFilter");
+            // A casa fora do mapa é a borda, que conta como obstáculo.
+            let count = game.board.neighbors[t as usize]
+                .iter()
+                .filter(|n| {
+                    n.is_none_or(|n| rules::is_obstacle_for_actor(game, st, n, st.current_actor))
+                })
+                .count();
+            count >= *min_count as usize
+        }
         _ => unreachable!("filtro com preparo próprio"),
     }
+}
+
+/// `AdjacentToObstaclesFilter._over_the_top_applies`: com a ultimate Over the Top virada para
+/// cima (nível 8), quem age trata todo herói inimigo como ao lado de 3 obstáculos.
+fn over_the_top_applies(game: &Game, st: &State, target: EntityId) -> bool {
+    let Some(h) = st.current_actor.and_then(|a| st.hero_of(a)) else {
+        return false;
+    };
+    if st.heroes[h as usize].level < 8 {
+        return false;
+    }
+    let Some(ult) = game.heroes[h as usize].ultimate else {
+        return false;
+    };
+    if st.cards[ult as usize].facedown || game.cards[ult as usize].effect_id != "over_the_top" {
+        return false;
+    }
+    st.hero_of(target).is_some() && st.team_of(game, target) != st.team_of(game, st.hero_entity(h))
 }

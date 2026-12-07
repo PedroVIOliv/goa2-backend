@@ -1,7 +1,7 @@
 //! Seleção de alvo. Referência: `goa2/engine/steps/selection.py`.
 
 use crate::context::{Key, Val};
-use crate::data::CardState;
+use crate::data::{Action, CardState};
 use crate::engine::{
     Base, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
 };
@@ -93,8 +93,8 @@ pub fn implied_filters(
     extra
 }
 
-/// `SelectStep` (`steps/selection.py`). Os filtros de propriedade de carta entram quando um
-/// efeito portado precisar deles.
+/// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta, só
+/// `card_action_types` está portado; os outros entram quando um efeito precisar deles.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
     pub target: TargetType,
@@ -108,6 +108,8 @@ pub struct SelectStep {
     /// cada número é ensaiado antes de ser oferecido.
     pub number_options: Vec<(i64, &'static str)>,
     pub card_container: CardContainer,
+    /// `card_action_types`: só cartas cuja ação primária impressa está na lista.
+    pub card_action_types: Option<&'static [Action]>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
     pub context_hero: Option<HeroRef>,
     /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
@@ -132,6 +134,7 @@ impl SelectStep {
             skip_immunity_filter: false,
             number_options: Vec::new(),
             card_container: CardContainer::Hand,
+            card_action_types: None,
             context_hero: None,
             override_player: None,
         }
@@ -204,6 +207,13 @@ impl SelectStep {
                         !(in_discard
                             && ci.facedown
                             && matches!(ci.state, CardState::Discard | CardState::Resolved))
+                    })
+                    .filter(|c| {
+                        self.card_action_types.is_none_or(|types| {
+                            game.cards[*c as usize]
+                                .primary_action
+                                .is_some_and(|a| types.contains(&a))
+                        })
                     })
                     .map(Cand::Card)
                     .collect()

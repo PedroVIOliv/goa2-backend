@@ -29,6 +29,10 @@ pub struct AttackSequence {
     pub target_id_key: Option<Key>,
     pub target_output_key: Option<Key>,
     pub target_filters: Vec<Filter>,
+    /// `damage_bonus_key`/`range_bonus_key`: um número do contexto (0 se não há) somado ao dano
+    /// e ao alcance.
+    pub damage_bonus_key: Option<Key>,
+    pub range_bonus_key: Option<Key>,
     pub damage_stat: bool,
     pub range_stat: bool,
     pub defense_uses_initiative: bool,
@@ -43,6 +47,8 @@ impl AttackSequence {
             target_id_key: None,
             target_output_key: None,
             target_filters: Vec::new(),
+            damage_bonus_key: None,
+            range_bonus_key: None,
             damage_stat: false,
             range_stat: false,
             defense_uses_initiative: false,
@@ -82,6 +88,18 @@ impl AttackSequence {
                 range = rules::computed_stat(game, st, a, Stat::Range, self.range);
             }
         }
+        // `int(context.get(key, 0))`.
+        let bonus = |k: Option<Key>| {
+            k.and_then(|k| st.ctx.get(k)).map_or(0, |v| match v {
+                Val::Int(n) => *n as i32,
+                Val::Bool(b) => *b as i32,
+                v => not_ported!("bônus de ataque com {v:?}"),
+            })
+        };
+        let (damage, range) = (
+            damage + bonus(self.damage_bonus_key),
+            range + bonus(self.range_bonus_key),
+        );
         st.ctx.set(Key::AttackIsRanged, Val::Bool(self.is_ranged));
         st.ctx
             .set(Key::AttackerId, actor.map_or(Val::None, Val::Entity));
