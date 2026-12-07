@@ -35,6 +35,7 @@ Uma **especificação fechada** do motor Rust (motor de regras mais a parte quen
 
 - [Diferenças de regra entre o Python original e a referência](issues/02-diferencas-de-regra.md): 3 de regra (empate, investidas na versão 12, risada do NebKher), 7 de menu (o ensaio corta opções que não fariam nada) e 2 de formato; documentadas em `docs/diferencas-de-regra.md`
 - [Inventário das funções do motor de referência](issues/01-inventario-do-motor-de-referencia.md): o motor é um interpretador de pilha de passos (137 tipos, cerca de 100 usados pelos efeitos); 580 efeitos, 82% receita fixa; sorteio só na criação da partida; o ensaio e os eventos fazem parte da regra; o bot usa o interior do motor e o servidor, uma API estreita; detalhes em `docs/pesquisa/inventario-do-motor.md`
+- [Bibliotecas Rust para as peças do motor e do bot](issues/03-bibliotecas-rust.md): `ort` ou `tract` para a rede (a prova de conceito decide), bits à mão em `[u64; 4]`, `tinyvec`, threads da biblioteca padrão, `rand_pcg`, `criterion`, `ndarray-npy`; estado no padrão copiar e jogar; a rede atual não exporta para ONNX sem um ajuste
 
 ## Not yet specified
 
