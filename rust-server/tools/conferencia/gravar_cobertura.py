@@ -21,7 +21,8 @@ lista final: é isso que vai para a seção "Não coberto" do roteiro (com o mot
 Uso (da raiz do repo, python3 puro; o Python da referência é chamado sozinho, com
 `PYTHONHASHSEED=0`; nas cpus livres do PC de trabalho):
   taskset -c 4-7,12-15 nice -n 19 python3 tools/conferencia/gravar_cobertura.py Rowenna
-  python3 tools/conferencia/gravar_cobertura.py Misa --formats 40 --seeds-per 3   # mais candidatas
+  python3 tools/conferencia/gravar_cobertura.py Misa --formats 60 --seeds-per 4   # mais candidatas
+  python3 tools/conferencia/gravar_cobertura.py Misa --layouts 2v1,1v2,2v2        # só com aliado
   python3 tools/conferencia/gravar_cobertura.py Misa --dry-run                    # só escolhe
 
 Depois: `python3 tools/conferencia/cobertura.py Rowenna` e `cargo test --release --test trace`.
@@ -51,10 +52,10 @@ LAYOUTS = ((1, 1), (2, 1), (1, 2), (2, 2))  # jogadores do vermelho e do azul
 AGENTS = ("random", "primary", "close", "group")
 
 
-def formats(hero, others, count, rng):
+def formats(hero, others, count, rng, layouts=LAYOUTS):
     """Mesas `(vermelho, azul)` com o herói, intercalando os tamanhos de time."""
     per_layout = []
-    for reds, blues in LAYOUTS:
+    for reds, blues in layouts:
         need = reds + blues - 1
         if need > len(others):
             continue
@@ -149,8 +150,10 @@ def main():
     ap.add_argument("hero")
     ap.add_argument("--companions", help="heróis das outras vagas, separados por vírgula "
                     "(o padrão: os prontos em src/effects/mod.rs)")
-    ap.add_argument("--formats", type=int, default=24, help="quantas mesas (padrão 24)")
-    ap.add_argument("--seeds-per", type=int, default=2, help="sementes por mesa e jogador (2)")
+    ap.add_argument("--formats", type=int, default=36, help="quantas mesas (36)")
+    ap.add_argument("--layouts", default="1v1,2v1,1v2,2v2",
+                    help="tamanhos de time sorteados, por exemplo 2v1,2v2 (o padrão: todos)")
+    ap.add_argument("--seeds-per", type=int, default=3, help="sementes por mesa e jogador (3)")
     ap.add_argument("--seed-base", type=int, default=101)
     ap.add_argument("--map", default="forgotten_island")
     ap.add_argument("--max-games", type=int, default=6)
@@ -167,7 +170,8 @@ def main():
     if not others:
         sys.exit("sem companheiros prontos")
     rng = random.Random(hero.name)
-    tables = formats(hero.name, others, a.formats, rng)
+    layouts = [tuple(map(int, n.split("v"))) for n in a.layouts.split(",")]
+    tables = formats(hero.name, others, a.formats, rng, layouts)
     groups = []
     for n, (red, blue) in enumerate(tables):
         for agent in AGENTS:
