@@ -685,3 +685,67 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert!(st.pos[trees[1] as usize].is_some());
     assert!(st.pos[trees[2] as usize].is_some());
 }
+
+/// MINION_BATTLE_EXCLUSION (Claim Dominance do Wuk): o lacaio inimigo ao lado dele, na zona de
+/// batalha, não conta na batalha de lacaios. As partidas gravadas criam o efeito, mas nunca com
+/// lacaio ao lado na hora da batalha (a conferência passa com a redução zerada).
+#[test]
+fn minion_battle_exclusion_removes_adjacent_enemy_minions_from_the_count() {
+    let (g, mut st) = game(&["Wuk"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let zone = st.battle_zones[0];
+    run(&g, &mut st, vec![Step::MinionBattle]);
+    assert!(st.request.is_none(), "a partida começa empatada");
+
+    // O Wuk vai para uma casa vazia da zona ao lado de um lacaio azul.
+    let in_zone = |t: &u16| g.board.tile(*t).zone == Some(zone);
+    let (minion, spot) = st.minions[1]
+        .iter()
+        .filter_map(|m| st.pos[*m as usize].map(|p| (*m, p)))
+        .filter(|(_, p)| in_zone(p))
+        .find_map(|(m, p)| {
+            let free = g.board.neighbors[p as usize]
+                .iter()
+                .flatten()
+                .copied()
+                .find(|t| {
+                    in_zone(t) && st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain
+                })?;
+            Some((m, free))
+        })
+        .unwrap();
+    st.place(me, spot);
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(me),
+        affects: AffectsFilter::SelfOnly,
+    };
+    let exclusion = ActiveEffect {
+        source: me,
+        max_value: Some(2),
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::MinionBattleExclusion,
+            scope,
+            DurationType::Passive,
+        )
+    };
+    create_effect(&g, &mut st, exclusion);
+    // Lacaios azuis ao lado (o teto é 2): cada um sai da contagem azul.
+    let adjacent = g.board.neighbors[spot as usize]
+        .iter()
+        .flatten()
+        .filter(|t| in_zone(t))
+        .filter_map(|t| st.occupant[*t as usize])
+        .filter(|o| st.minions[1].contains(o))
+        .count()
+        .min(2);
+    assert!(adjacent >= 1 && st.minions[1].contains(&minion));
+    run(&g, &mut st, vec![Step::MinionBattle]);
+    let request = st.request.clone().expect("o azul perde a batalha");
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        format!("Team BLUE, choose a minion to remove ({adjacent} remaining).")
+    );
+}

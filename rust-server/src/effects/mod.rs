@@ -26,6 +26,7 @@ mod misa;
 mod rowenna;
 mod sabina;
 mod wasp;
+mod wuk;
 
 /// O que um arquivo de herói usa para escrever cartas: `use super::prelude::*;`.
 // É o vocabulário inteiro das cartas: nem todo nome é usado pelos heróis já portados.
@@ -62,6 +63,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("wasp_effects", &wasp::Wasp, true),
+    ("wuk_effects", &wuk::Wuk, true),
 ];
 
 /// O que uma carta recebe para montar os passos: os argumentos de `build_steps` do Python.
