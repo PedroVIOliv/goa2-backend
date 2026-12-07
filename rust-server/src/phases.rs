@@ -1,0 +1,155 @@
+//! As fases do turno.
+//!
+//! Referência: `goa2/engine/phases.py` e os métodos de carta de `goa2/domain/models/unit.py`.
+
+use crate::data::{CardState, Stat};
+use crate::engine::push_steps;
+use crate::not_ported;
+use crate::rules;
+use crate::state::{CardId, Game, Phase, State};
+use crate::steps::{Step, hero_turn_steps};
+
+/// `commit_card`: a carta sai da mão e fica virada na mesa.
+pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) {
+    assert_eq!(st.phase, Phase::Planning);
+    if st.pending_inputs.iter().any(|(h, _)| *h == hero) {
+        not_ported!("segunda carta no planejamento (ultimate do Emmitt)");
+    }
+    let h = &mut st.heroes[hero as usize];
+    let i = h.hand.iter().position(|c| *c == card).expect("carta fora da mão");
+    h.hand.remove(i);
+    h.current = Some(card);
+    let ci = &mut st.cards[card as usize];
+    ci.state = CardState::Unresolved;
+    ci.facedown = true;
+    ci.played_this_round = true;
+    st.pending_inputs.push((hero, Some(card)));
+    check_phase_transition(game, st);
+}
+
+/// `pass_turn`: só com a mão vazia.
+pub fn pass_turn(game: &Game, st: &mut State, hero: u8) {
+    assert_eq!(st.phase, Phase::Planning);
+    assert!(st.heroes[hero as usize].hand.is_empty(), "passar com cartas na mão");
+    st.pending_inputs.push((hero, None));
+    check_phase_transition(game, st);
+}
+
+fn check_phase_transition(game: &Game, st: &mut State) {
+    if st.pending_inputs.len() < st.heroes.len() {
+        return;
+    }
+    if st.heroes.iter().any(|h| h.level >= 8) {
+        // `planning_open_for_second_card` depende de a ultimate jogar duas cartas.
+        for (i, _) in st.heroes.iter().enumerate().filter(|(_, h)| h.level >= 8) {
+            if let Some(u) = game.heroes[i].ultimate {
+                if crate::effects::info(&game.cards[u as usize].effect_id).is_some_and(|e| e.plays_two_cards) {
+                    not_ported!("ultimate que joga duas cartas");
+                }
+            }
+        }
+    }
+    start_revelation_phase(game, st);
+}
+
+/// `Hero.resolve_current_card`: fecha a vaga do turno, mesmo que a carta já tenha saído.
+pub fn resolve_current_card(st: &mut State, hero: u8) {
+    let turn = st.turn;
+    let h = &mut st.heroes[hero as usize];
+    while h.played.len() < turn as usize {
+        h.played.push(None);
+    }
+    if let Some(c) = h.current.take() {
+        st.cards[c as usize].state = CardState::Resolved;
+        h.played[turn as usize - 1] = Some(c);
+    }
+    h.resolved_turn_count = h.resolved_turn_count.max(turn);
+}
+
+fn start_revelation_phase(game: &Game, st: &mut State) {
+    st.phase = Phase::Revelation;
+    st.unresolved.clear();
+    for (h, card) in std::mem::take(&mut st.pending_inputs) {
+        match card {
+            None => resolve_current_card(st, h),
+            Some(c) => {
+                st.cards[c as usize].facedown = false;
+                st.heroes[h as usize].current = Some(c);
+                st.unresolved.push(h);
+            }
+        }
+    }
+    start_resolution_phase(game, st);
+}
+
+fn start_resolution_phase(game: &Game, st: &mut State) {
+    st.phase = Phase::Resolution;
+    if !st.active_effects.is_empty() {
+        not_ported!("gatilhos AFTER_CARDS_PLAYED na resolução");
+    }
+    resolve_next_action(game, st);
+}
+
+/// `resolve_next_action`: age quem tem a maior iniciativa calculada; empate vai para a moeda.
+pub fn resolve_next_action(game: &Game, st: &mut State) {
+    if st.unresolved.is_empty() {
+        end_turn(game, st);
+        return;
+    }
+    if !st.active_effects.is_empty() {
+        not_ported!("iniciativa invertida (REVERSED_INITIATIVE)");
+    }
+    let mut candidates: Vec<(u8, i32)> = st
+        .unresolved
+        .iter()
+        .filter_map(|&h| {
+            let card = st.heroes[h as usize].current?;
+            let base = rules::base_stat(game, st, card, Stat::Initiative);
+            Some((h, rules::computed_stat(game, st, st.hero_entity(h), Stat::Initiative, base)))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    candidates.sort_by(|a, b| b.1.cmp(&a.1));
+    let highest = candidates[0].1;
+    let tied: Vec<u8> = candidates.iter().filter(|c| c.1 == highest).map(|c| c.0).collect();
+    if tied.len() == 1 {
+        let h = tied[0];
+        st.current_actor = Some(h);
+        st.resolution_owner = Some(h);
+        st.unresolved.retain(|x| *x != h);
+        let steps = hero_turn_steps(st, h);
+        push_steps(st, steps);
+        return;
+    }
+    st.stack.push(Step::ResolveTieBreaker { tied }.into());
+}
+
+/// `end_turn`.
+pub fn end_turn(game: &Game, st: &mut State) {
+    if !st.active_effects.is_empty() {
+        not_ported!("fim do turno com efeitos ativos");
+    }
+    if st.turn < 4 {
+        st.turn += 1;
+        st.last_turn_positions = st.pos.clone();
+        st.phase = Phase::Planning;
+        let mut auto_passed = false;
+        // Na ordem dos times (vermelho, azul) e dos heróis em cada time.
+        for team in [crate::board::Team::Red, crate::board::Team::Blue] {
+            for h in 0..st.heroes.len() as u8 {
+                if game.heroes[h as usize].team == team && st.heroes[h as usize].hand.is_empty() {
+                    st.pending_inputs.push((h, None));
+                    auto_passed = true;
+                }
+            }
+        }
+        if auto_passed {
+            check_phase_transition(game, st);
+        }
+    } else {
+        st.phase = Phase::Cleanup;
+        not_ported!("EndPhaseStep (fim da rodada)");
+    }
+}
