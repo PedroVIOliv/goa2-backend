@@ -331,22 +331,75 @@ pub fn can_be_displaced(
 }
 
 /// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
-/// STATIC_BARRIER ou EMPTY_HEX_OBSTACLE.
+/// STATIC_BARRIER (Wasp) ou EMPTY_HEX_OBSTACLE (Takahide, ainda não portado). Sem `actor`, vale
+/// quem age.
 pub fn is_obstacle_for_actor(
     game: &Game,
     st: &State,
     t: crate::board::TileId,
-    _actor: Option<EntityId>,
+    actor: Option<EntityId>,
 ) -> bool {
     if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
         return true;
     }
-    if active::has_type(st, EffectType::StaticBarrier)
-        || active::has_type(st, EffectType::EmptyHexObstacle)
-    {
-        not_ported!("is_obstacle_for_actor com efeitos de barreira");
+    // Só estes dois efeitos fazem uma casa vazia ser obstáculo; sem eles a resposta é não.
+    if !st.active_effects.iter().any(|e| {
+        matches!(
+            e.effect_type,
+            EffectType::StaticBarrier | EffectType::EmptyHexObstacle
+        )
+    }) {
+        return false;
     }
-    false
+    let Some(actor) = actor.or(st.current_actor) else {
+        return false;
+    };
+    if active::has_type(st, EffectType::EmptyHexObstacle) {
+        not_ported!("is_obstacle_for_actor com EMPTY_HEX_OBSTACLE");
+    }
+    // A barreira só vale contra herói que age.
+    if st.hero_of(actor).is_none() {
+        return false;
+    }
+    static_barrier_blocks(game, st, t, actor)
+}
+
+/// O trecho de STATIC_BARRIER de `is_obstacle_for_actor`: herói inimigo fora do raio vê as
+/// casas de dentro como obstáculo; herói inimigo dentro do raio vê as de fora.
+fn static_barrier_blocks(
+    game: &Game,
+    st: &State,
+    t: crate::board::TileId,
+    actor: EntityId,
+) -> bool {
+    st.active_effects
+        .iter()
+        .filter(|e| e.effect_type == EffectType::StaticBarrier && active::is_effect_active(e, st))
+        .any(|e| {
+            let (Some(actor_team), Some(source_team)) =
+                (st.team_of(game, actor), st.team_of(game, e.source))
+            else {
+                return false;
+            };
+            if actor_team == source_team
+                || active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
+            {
+                return false;
+            }
+            let origin = e.barrier_origin.unwrap_or(e.source);
+            let (Some(origin_t), Some(actor_t)) = (st.pos[origin as usize], st.pos[actor as usize])
+            else {
+                return false;
+            };
+            if active::topology_active(st) {
+                not_ported!("STATIC_BARRIER com topologia");
+            }
+            let dist = |a: crate::board::TileId, b: crate::board::TileId| {
+                i32::from(game.board.tile(a).hex.distance(game.board.tile(b).hex))
+            };
+            let inside = |d: i32| d <= e.barrier_radius;
+            inside(dist(origin_t, actor_t)) != inside(dist(origin_t, t))
+        })
 }
 
 /// `is_passable_token`: uma mina deixa passar (sem pousar).
