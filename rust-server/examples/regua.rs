@@ -15,7 +15,7 @@
 //! uma decisão, em cada ponto de decisão das partidas.
 
 use goa2::board::Board;
-use goa2::engine::{ReqKind, Sel, process_stack, submit_input};
+use goa2::engine::{Choice, ReqKind, Sel, process_stack, submit_input};
 use goa2::state::{CardId, Game, GameType, Phase, State, create_game, digest};
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -82,7 +82,7 @@ fn sel_json(game: &Game, st: &State, s: &Sel) -> Value {
         Sel::Card(c) => json!(game.cards[*c as usize].id),
         Sel::Hex(h) => json!({"q": h.q, "r": h.r, "s": h.s()}),
         Sel::Int(n) => json!(n),
-        Sel::Tag(t) => json!(t),
+        Sel::Choice(c) => json!(c.as_str()),
     }
 }
 
@@ -99,7 +99,7 @@ fn advance(game: &Game, st: &mut State) -> Result<(), String> {
 
 fn apply(game: &Game, st: &mut State, a: &Answer) -> Result<(), String> {
     let planning = match a {
-        Answer::Input(sel) => submit_input(st, sel.clone()).map(|()| false),
+        Answer::Input(sel) => submit_input(st, *sel).map(|()| false),
         Answer::Commit(h, c) => goa2::phases::commit_card(game, st, *h, *c).map(|()| true),
         Answer::Pass(h) => goa2::phases::pass_turn(game, st, *h).map(|()| true),
     }
@@ -185,10 +185,10 @@ fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
         .iter()
         .find(|o| sel_json(game, st, o) == *answer)
     {
-        return Ok(Answer::Input(o.clone()));
+        return Ok(Answer::Input(*o));
     }
     if answer == "SKIP" && req.can_skip {
-        return Ok(Answer::Input(Sel::Tag("SKIP")));
+        return Ok(Answer::Input(Sel::Choice(Choice::Skip)));
     }
     Err(format!("{kind}: resposta {answer} fora das opções"))
 }

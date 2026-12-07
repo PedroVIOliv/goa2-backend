@@ -5,7 +5,7 @@
 use crate::active::{self, DisplacementType, EffectType};
 use crate::context::{Key, Val};
 use crate::data::{Action, Trigger};
-use crate::engine::{Base, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::filters::{Cand, Filter};
 use crate::not_ported;
 use crate::rules;
@@ -420,7 +420,7 @@ impl MayRepeat {
             not_ported!("can_repeat_action com REPEAT_PREVENTION");
         }
         if let Some(sel) = base.pending.take() {
-            if sel != Sel::Tag("YES") {
+            if sel != Sel::Choice(Choice::Yes) {
                 return StepResult::done();
             }
             self.repeats_done += 1;
@@ -441,7 +441,7 @@ impl MayRepeat {
             step: Step::MayRepeatOnce(Box::new(self.clone())),
         };
         if st.probe_depth <= 1
-            && !crate::probe::choice_does_something(game, st, &frame, Sel::Tag("YES"))
+            && !crate::probe::choice_does_something(game, st, &frame, Sel::Choice(Choice::Yes))
         {
             return StepResult::done();
         }
@@ -451,7 +451,7 @@ impl MayRepeat {
         StepResult::ask(Request::new(
             ReqKind::SelectOption,
             Player::Hero(h),
-            vec![Sel::Tag("YES"), Sel::Tag("NO")],
+            vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
         ))
     }
 }
@@ -564,7 +564,7 @@ pub fn offer_passive(
         return execute(st);
     }
     if let Some(sel) = base.pending.take() {
-        return if sel == Sel::Tag("YES") {
+        return if sel == Sel::Choice(Choice::Yes) {
             execute(st)
         } else {
             StepResult::done()
@@ -573,7 +573,7 @@ pub fn offer_passive(
     StepResult::ask(Request::new(
         ReqKind::ConfirmPassive,
         Player::Hero(h),
-        vec![Sel::Tag("YES"), Sel::Tag("NO")],
+        vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
     ))
 }
 

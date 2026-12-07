@@ -28,17 +28,22 @@ pub fn current_primary_value(game: &Game, st: &State, c: CardId) -> Option<i8> {
     }
 }
 
-pub fn current_secondary(game: &Game, st: &State, c: CardId) -> Vec<(Action, i8)> {
+/// `Card.current_secondary_actions`: virada para baixo, a carta só segura (HOLD).
+pub fn current_secondary<'a>(game: &'a Game, st: &State, c: CardId) -> &'a [(Action, i8)] {
+    const HOLD: &[(Action, i8)] = &[(Action::Hold, 0)];
     let def = &game.cards[c as usize];
-    if st.cards[c as usize].facedown {
-        return def
-            .secondary_actions
-            .iter()
-            .filter(|(a, _)| *a == Action::Hold)
-            .map(|_| (Action::Hold, 0))
-            .collect();
+    if !st.cards[c as usize].facedown {
+        return &def.secondary_actions;
     }
-    def.secondary_actions.clone()
+    if def
+        .secondary_actions
+        .iter()
+        .any(|(a, _)| *a == Action::Hold)
+    {
+        HOLD
+    } else {
+        &[]
+    }
 }
 
 pub fn current_initiative(game: &Game, st: &State, c: CardId) -> i32 {
