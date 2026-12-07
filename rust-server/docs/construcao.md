@@ -167,7 +167,7 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 | `CollectUnitsStep(filters=[...], output_key=k)` | `CountStep::collect(vec![...], Key::K).into()` | teste |
 | `ForEachStep(list_key=l, item_key=i, steps_template=[...])` | `ForEach::new(Key::L, Key::I, vec![...]).into()` | teste |
 | `MultiSelectStep(target_type=UNIT, prompt="X", output_key=k, max_selections=n, filters=[...])` | `MultiSelect::units("X ({}/{})", Key::K, n, vec![...]).into()` (o texto já com o fim que o passo acrescenta) | teste |
-| `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times` e `ask` sem teste |
+| `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times`: o pedido "(0/2 done)" por partida (Sabina, Path to Victory), a repetição só nas aleatórias; `ask` sem teste |
 | `CheckUnitTypeStep(unit_key=k, expected_type="HERO", output_key=o)` | `Step::CheckUnitType { unit: UnitRef::Key(Key::K), expected: UnitKind::Hero, output_key: Key::O }` | partida (Rowenna) |
 | `CheckDistanceStep` | `Step::CheckDistance { unit_a, unit_b, operator, threshold, output_key }` | partida (Misa, 2 vezes) e teste |
 | `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste; o `CheckUnitFilters` por partida (Brynn, 4 vezes) |

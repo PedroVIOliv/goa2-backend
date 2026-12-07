@@ -138,7 +138,12 @@ pub fn choose_minion_removal(
         let forced = &valid[..(remaining as usize).min(valid.len())];
         let mut steps: Vec<Frame> = forced
             .iter()
-            .map(|m| Step::RemoveUnit { unit: *m }.into())
+            .map(|m| {
+                Step::RemoveUnit {
+                    unit: UnitRef::Id(*m),
+                }
+                .into()
+            })
             .collect();
         let left = remaining - forced.len() as u8;
         if left > 0 {
@@ -158,7 +163,10 @@ pub fn choose_minion_removal(
         && valid.contains(&e)
     {
         return StepResult::then(vec![
-            Step::RemoveUnit { unit: e }.into(),
+            Step::RemoveUnit {
+                unit: UnitRef::Id(e),
+            }
+            .into(),
             Step::ChooseMinionRemoval {
                 losing_team,
                 remaining_to_remove: remaining - 1,

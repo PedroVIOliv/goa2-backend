@@ -283,6 +283,45 @@ fn small_context_steps() {
     assert_eq!(hex(brogan).distance(*behind), 1);
 }
 
+/// Sabina, Big Sodding Gun (nível 8): empurrar um herói inimigo o faz descartar ou ser derrotado.
+/// Empurrar lacaio, ou herói aliado, não faz nada; abaixo do nível 8, também não.
+#[test]
+fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
+    let push = |level: u8, target: &dyn Fn(&Game, &mut State) -> EntityId| {
+        let (g, mut st) = game(&["Sabina"], &["Brogan"]);
+        st.heroes[0].level = level;
+        let target = target(&g, &mut st);
+        st.ctx.set(Key::VictimId, Val::Entity(target));
+        run(
+            &g,
+            &mut st,
+            vec![Step::PushUnit {
+                target_key: Key::VictimId,
+                distance_key: None,
+                distance: 1,
+            }],
+        );
+        st.request.map(|r| (r.kind, r.player))
+    };
+    let enemy_hero = |g: &Game, st: &mut State| {
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        put_next_to(g, st, brogan, me);
+        brogan
+    };
+    let enemy_minion = |g: &Game, st: &mut State| {
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let minion = (0..st.entities.len() as EntityId)
+            .find(|e| st.hero_of(*e).is_none() && st.team_of(g, *e) == st.team_of(g, brogan))
+            .unwrap();
+        put_next_to(g, st, minion, me);
+        minion
+    };
+    let asked = Some((ReqKind::SelectCard, goa2::engine::Player::Hero(1)));
+    assert_eq!(push(8, &enemy_hero), asked);
+    assert_eq!(push(7, &enemy_hero), None, "a ultimate só vale no nível 8");
+    assert_eq!(push(8, &enemy_minion), None, "lacaio não conta");
+}
+
 /// `AdjacentToObstaclesFilter` (Brynn): conta as 6 vizinhas que são terreno, unidade, ficha ou
 /// borda do mapa; a ultimate Over the Top (nível 8, virada para cima) faz todo herói inimigo
 /// passar, e o lacaio só pela geografia.
