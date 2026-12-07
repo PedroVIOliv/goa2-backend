@@ -282,3 +282,61 @@ fn small_context_steps() {
     assert_eq!(hex(me).distance(*behind), 2);
     assert_eq!(hex(brogan).distance(*behind), 1);
 }
+
+/// `AdjacentToObstaclesFilter` (Brynn): conta as 6 vizinhas que são terreno, unidade, ficha ou
+/// borda do mapa; a ultimate Over the Top (nível 8, virada para cima) faz todo herói inimigo
+/// passar, e o lacaio só pela geografia.
+#[test]
+fn adjacent_to_obstacles_and_over_the_top() {
+    let (g, mut st) = game(&["Brynn"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let obstacles = |st: &State, t: u16| {
+        g.board.neighbors[t as usize]
+            .iter()
+            .filter(|n| {
+                n.is_none_or(|n| g.board.tile(n).terrain || st.occupant[n as usize].is_some())
+            })
+            .count()
+    };
+    let free =
+        |st: &State, t: &u16| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain;
+    let tiles = 0..g.board.tiles.len() as u16;
+    let with = |n: usize| {
+        tiles
+            .clone()
+            .find(|t| free(&st, t) && obstacles(&st, *t) == n)
+    };
+    let (open, wall, tight) = (with(0).unwrap(), with(2).unwrap(), with(3).unwrap());
+    let at_least = |n: u8, st: &State, c: Cand| {
+        Filter::AdjacentToObstacles { min_count: n }
+            .bind(&g, st)
+            .check(&g, st, c)
+    };
+    let passes = |st: &State, e: EntityId| at_least(3, st, Cand::Entity(e));
+    st.place(brogan, open);
+    assert!(!passes(&st, brogan));
+    st.place(brogan, tight);
+    assert!(passes(&st, brogan), "3 obstáculos é o mínimo");
+    st.place(brogan, wall);
+    assert!(!passes(&st, brogan), "2 não basta");
+    assert!(at_least(2, &st, Cand::Entity(brogan)));
+    // A casa também é candidata, medida da mesma forma.
+    assert!(at_least(3, &st, Cand::Tile(tight)));
+
+    // Over the Top: nível 8 e a ultimate virada para cima.
+    let ultimate = g.heroes[0].ultimate.unwrap();
+    st.place(brogan, open);
+    st.heroes[0].level = 8;
+    st.cards[ultimate as usize].facedown = true;
+    assert!(!passes(&st, brogan), "a ultimate está virada para baixo");
+    st.cards[ultimate as usize].facedown = false;
+    assert!(passes(&st, brogan), "herói inimigo passa em qualquer lugar");
+    assert!(!passes(&st, me), "o próprio herói não é inimigo");
+    let minion = (0..st.entities.len() as EntityId)
+        .find(|e| st.pos[*e as usize].is_some() && st.hero_of(*e).is_none())
+        .unwrap();
+    let minion_tile = st.pos[minion as usize].unwrap();
+    assert_eq!(passes(&st, minion), obstacles(&st, minion_tile) >= 3);
+    st.heroes[0].level = 7;
+    assert!(!passes(&st, brogan), "abaixo do nível 8 não vale");
+}

@@ -170,7 +170,7 @@ Peças prontas para os lotes 1, 2 e 13. "Partida" quer dizer conferida contra o 
 | `MayRepeatNTimesStep(max_repeats=n, ask=False, ...)` | `MayRepeat { ask: false, ..MayRepeat::times(n, passos) }` | `once` por partida; `times` e `ask` sem teste |
 | `CheckUnitTypeStep(unit_key=k, expected_type="HERO", output_key=o)` | `Step::CheckUnitType { unit: UnitRef::Key(Key::K), expected: UnitKind::Hero, output_key: Key::O }` | partida (Rowenna) |
 | `CheckDistanceStep` | `Step::CheckDistance { unit_a, unit_b, operator, threshold, output_key }` | partida (Misa, 2 vezes) e teste |
-| `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste (o `CheckUnitFilters` sem teste) |
+| `CheckUnitFiltersStep`, `ComputeHexStep`, `AddContextValueStep`, `CombineBooleanContextStep`, `RecordTargetStep`, `CheckTargetDefeatedStep` | as variantes de `Step` com o mesmo nome | teste; o `CheckUnitFilters` por partida (Brynn, 4 vezes) |
 | `RecordHexStep(unit_id=...)`, `SwapUnitsStep(unit_a_key=...)` | `Step::RecordHex { unit: UnitRef::Id(e), .. }`, `Step::SwapUnits { unit_a: UnitRef::Key(k), .. }` | partida (Misa) |
 | `CheckContextConditionStep(operator=...)` | os seis operadores em `Comparison` | `Eq` e `Ge` por partida |
 | `CountCardsStep(card_container=c)` de quem age ou de outro herói | `Step::CountCards { hero: UnitRef::Actor, card_container: CardContainer::C, output_key }` | partida (descarte) |
