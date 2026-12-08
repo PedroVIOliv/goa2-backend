@@ -233,9 +233,11 @@ fn stat_total(
         if active::has_type(st, EffectType::BasicActionStatBonus) {
             not_ported!("BASIC_ACTION_STAT_BONUS (performing_card)");
         }
-        // 3. Auras de carta.
-        for c in active_aura_cards(game, st, h) {
-            total += effects::stat_auras(game, st, unit, h, c, stat);
+        // 3. Auras de carta (só 3 cartas do jogo as têm: sem elas na mesa, nem percorre).
+        if game.has_stat_auras {
+            for c in active_aura_cards(game, st, h) {
+                total += effects::stat_auras(game, st, unit, h, c, stat);
+            }
         }
         // 4. Marcadores no herói (em qualquer peça dele).
         for (i, m) in st.markers.iter().enumerate() {
@@ -317,14 +319,17 @@ fn action_blocked_at<F: Fn(&active::EnumSet<Color>) -> bool + ?Sized>(
             }
         }
     }
-    // `card_effect_blocker`: carta ativa de algum herói que proíbe a ação.
-    for h in 0..st.heroes.len() as u8 {
-        for c in active_aura_cards(game, st, h) {
-            if required
-                .iter()
-                .any(|&req| effects::prevents_action(game, st, (h, c), check, req, card))
-            {
-                return true;
+    // `card_effect_blocker`: carta ativa de algum herói que proíbe a ação. Só a ultimate da
+    // Cordelia o faz: sem ela na mesa, nem percorre as cartas.
+    if game.has_action_preventer {
+        for h in 0..st.heroes.len() as u8 {
+            for c in active_aura_cards(game, st, h) {
+                if required
+                    .iter()
+                    .any(|&req| effects::prevents_action(game, st, (h, c), check, req, card))
+                {
+                    return true;
+                }
             }
         }
     }
@@ -672,15 +677,31 @@ pub fn find_reachable(
     let ids = moved.or(actor);
     let ids = ids.as_slice();
     let start_hex = game.board.tile(start).hex;
-    let mut reachable = vec![start];
     if max_steps <= 0 {
-        return reachable;
+        return vec![start];
     }
     let n = game.board.tiles.len();
-    let mut visited = vec![false; n];
-    visited[start as usize] = true;
-    let mut queue = std::collections::VecDeque::from([(start, 0)]);
-    while let Some((cur, dist)) = queue.pop_front() {
+    // O disco de raio `max_steps` (no máximo o mapa) dimensiona a lista e a fila de uma vez: elas
+    // cresciam aos poucos, uma realocação por vez. Os visitados são bits na pilha (os mapas têm
+    // até 806 casas); só um mapa de mais de 1024 casas usa o heap.
+    let ring = (max_steps as usize).min(n);
+    let cap = (3 * ring * (ring + 1) + 1).min(n);
+    let mut reachable = Vec::with_capacity(cap);
+    reachable.push(start);
+    let mut stack_words = [0u64; 16];
+    let mut heap_words;
+    let visited: &mut [u64] = if n <= 1024 {
+        &mut stack_words
+    } else {
+        heap_words = vec![0u64; n.div_ceil(64)];
+        &mut heap_words
+    };
+    visited[start as usize >> 6] |= 1 << (start as usize & 63);
+    let mut queue: Vec<(crate::domain::board::TileId, i32)> = Vec::with_capacity(cap);
+    queue.push((start, 0));
+    let mut head = 0;
+    while let Some(&(cur, dist)) = queue.get(head) {
+        head += 1;
         if dist >= max_steps {
             continue;
         }
@@ -689,7 +710,8 @@ pub fn find_reachable(
             .flatten()
             .copied()
         {
-            if visited[nb as usize] {
+            let (word, bit) = (nb as usize >> 6, 1u64 << (nb as usize & 63));
+            if visited[word] & bit != 0 {
                 continue;
             }
             if topo
@@ -706,15 +728,15 @@ pub fn find_reachable(
             let obstacle = !pass_through && is_obstacle_for_actor(game, st, nb, actor);
             if obstacle {
                 // `get_traversable_neighbors` já descarta obstáculo que não é mina.
-                visited[nb as usize] = true;
+                visited[word] |= bit;
                 if is_passable_token_for(st, nb, moved) {
-                    queue.push_back((nb, dist + 1));
+                    queue.push((nb, dist + 1));
                 }
                 continue;
             }
             reachable.push(nb);
-            visited[nb as usize] = true;
-            queue.push_back((nb, dist + 1));
+            visited[word] |= bit;
+            queue.push((nb, dist + 1));
         }
     }
     reachable

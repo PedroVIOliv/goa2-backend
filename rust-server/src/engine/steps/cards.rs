@@ -825,9 +825,21 @@ impl MenuOption {
 }
 
 /// As opções do menu de ação, na ordem do Python: a primária e as secundárias na ordem da carta.
-fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<MenuOption> {
+/// Com `only`, só as de uma ação: quem já recebeu a resposta só procura a escolhida, e o menu
+/// inteiro (que consulta `can_perform_action` e o atributo de cada opção) custava quase o mesmo
+/// de novo.
+fn action_options(
+    hero: u8,
+    game: &Game,
+    st: &State,
+    card: CardId,
+    only: Option<Action>,
+) -> Vec<MenuOption> {
     let unit = st.hero_entity(hero);
     let available = |a: Action| -> bool {
+        if only.is_some_and(|only| a != only) {
+            return false;
+        }
         if !rules::can_perform_action(game, st, unit, a, Some(card)) {
             return false;
         }
@@ -992,7 +1004,11 @@ impl PerformCardAction {
         let Some(card) = card else {
             return StepResult::done();
         };
-        let mut options = action_options(performer, game, st, card);
+        let chosen = match base.pending {
+            Some(Sel::Action(a)) => Some(a),
+            _ => None,
+        };
+        let mut options = action_options(performer, game, st, card, chosen);
         if base.pending.is_none() && st.probe_depth <= 2 {
             // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
             // escolher (`goa2.engine.probe`).
@@ -1079,6 +1095,10 @@ impl PerformCardAction {
             steps.push(restore_action_context());
             return StepResult::then(steps);
         }
+        if chosen.is_some() {
+            // Resposta fora do menu: o pedido sai de novo, com o menu inteiro.
+            options = action_options(performer, game, st, card, None);
+        }
         let req = Request::new(
             ReqKind::ChooseAction,
             Player::Hero(performer),
@@ -1152,7 +1172,11 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         return StepResult::done();
     }
     st.ctx.set(Key::CurrentCardId, Val::Card(card));
-    let mut options = action_options(hero, game, st, card);
+    let chosen = match base.pending {
+        Some(Sel::Action(a)) => Some(a),
+        _ => None,
+    };
+    let mut options = action_options(hero, game, st, card, chosen);
     if base.pending.is_none() && st.probe_depth == 0 {
         // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
         // escolher (`goa2.engine.probe`).
@@ -1195,6 +1219,10 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         };
         return StepResult::then(card_action_lifecycle(game, st, action, action_steps));
     }
+    if chosen.is_some() {
+        // Resposta fora do menu: o pedido sai de novo, com o menu inteiro.
+        options = action_options(hero, game, st, card, None);
+    }
     let req = Request::new(
         ReqKind::ChooseAction,
         Player::Hero(hero),
@@ -1234,8 +1262,16 @@ pub fn card_action_lifecycle_with(
     action_steps: Vec<Frame>,
     after_resolve_card: bool,
 ) -> Vec<Frame> {
-    let mut steps = lifecycle_without_piece(game, st, action, action_steps, after_resolve_card);
-    steps.insert(0, Step::ChooseActingPiece { hero: action.hero }.into());
+    let mut steps = Vec::with_capacity(lifecycle_len(game, action, action_steps.len(), true));
+    steps.push(Step::ChooseActingPiece { hero: action.hero }.into());
+    lifecycle_into(
+        &mut steps,
+        game,
+        st,
+        action,
+        action_steps,
+        after_resolve_card,
+    );
     steps
 }
 
@@ -1248,8 +1284,45 @@ pub fn lifecycle_without_piece(
     action_steps: Vec<Frame>,
     after_resolve_card: bool,
 ) -> Vec<Frame> {
+    let mut steps = Vec::with_capacity(lifecycle_len(game, action, action_steps.len(), false));
+    lifecycle_into(
+        &mut steps,
+        game,
+        st,
+        action,
+        action_steps,
+        after_resolve_card,
+    );
+    steps
+}
+
+/// Quantos passos o ciclo de uma ação leva, no máximo, para o `Vec` nascer do tamanho certo: a
+/// lista era montada em três pedaços (antes, depois e o total) que cresciam aos poucos, e cada
+/// crescimento era uma alocação. Só dimensiona: errar custa uma realocação, nunca o resultado.
+fn lifecycle_len(game: &Game, action: CardAction, action_steps: usize, piece: bool) -> usize {
+    let act = action.action;
+    let basic = rules::is_basic(game, action.card)
+        && matches!(act, Action::Attack | Action::Movement | Action::Skill);
+    usize::from(piece)
+        + 3 // `action_checks_before`: BeforeAction e a da ação
+        + if action.is_primary { 3 } else { 0 } // movimento e descarte antes, AfterPrimaryAction
+        + action_steps
+        + 4 // `action_checks_after` sem ser básica: as duas marcas do ataque, a da ação e a do skill
+        + if basic { 7 } else { 0 }
+        + 1 // AfterResolveCard
+}
+
+/// O miolo do ciclo (`lifecycle_without_piece`), escrito no `steps` que o chamador dimensionou.
+fn lifecycle_into(
+    steps: &mut Vec<Frame>,
+    game: &Game,
+    st: &State,
+    action: CardAction,
+    action_steps: Vec<Frame>,
+    after_resolve_card: bool,
+) {
     let hero = action.hero;
-    let mut steps: Vec<Frame> = action_checks_before(Some(action.action));
+    action_checks_before_into(steps, Some(action.action));
     if action.is_primary {
         steps.push(
             Step::ResolvePreActionMovement {
@@ -1263,11 +1336,10 @@ pub fn lifecycle_without_piece(
     }
     let restrictions = move_restrictions(&action_steps);
     steps.extend(action_steps);
-    steps.extend(action_checks_after(game, st, action, restrictions));
+    action_checks_after_into(steps, game, st, action, restrictions);
     if after_resolve_card {
         steps.push(passive(Trigger::AfterResolveCard));
     }
-    steps
 }
 
 fn passive(trigger: Trigger) -> Frame {
@@ -1284,14 +1356,19 @@ fn flag(key: Key, value: Val) -> Frame {
 
 /// `action_checks_before`.
 pub fn action_checks_before(act: Option<Action>) -> Vec<Frame> {
-    let mut steps = vec![passive(Trigger::BeforeAction)];
+    let mut steps = Vec::with_capacity(2);
+    action_checks_before_into(&mut steps, act);
+    steps
+}
+
+fn action_checks_before_into(steps: &mut Vec<Frame>, act: Option<Action>) {
+    steps.push(passive(Trigger::BeforeAction));
     match act {
         Some(Action::Attack) => steps.push(passive(Trigger::BeforeAttack)),
         Some(Action::Movement) => steps.push(passive(Trigger::BeforeMovement)),
         Some(Action::Skill) => steps.push(passive(Trigger::BeforeSkill)),
         _ => {}
     }
-    steps
 }
 
 /// `action_checks_after`.
@@ -1301,6 +1378,18 @@ pub fn action_checks_after(
     action: CardAction,
     restrictions: Val,
 ) -> Vec<Frame> {
+    let mut steps = Vec::with_capacity(12);
+    action_checks_after_into(&mut steps, game, st, action, restrictions);
+    steps
+}
+
+fn action_checks_after_into(
+    steps: &mut Vec<Frame>,
+    game: &Game,
+    st: &State,
+    action: CardAction,
+    restrictions: Val,
+) {
     let CardAction {
         hero,
         card,
@@ -1309,7 +1398,6 @@ pub fn action_checks_after(
         is_primary,
     } = action;
     let faceup = !st.cards[card as usize].facedown;
-    let mut steps = Vec::new();
     if act == Action::Attack && is_primary && faceup {
         steps.push(flag(Key::AttackEffectId, Val::Card(card)));
         steps.push(flag(Key::AttackCardId, Val::Card(card)));
@@ -1350,7 +1438,6 @@ pub fn action_checks_after(
     if is_primary {
         steps.push(passive(Trigger::AfterPrimaryAction));
     }
-    steps
 }
 
 /// `ResolveCardTextStep` (`steps/cards.py`): a ação primária roda o efeito da carta.
