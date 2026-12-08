@@ -197,6 +197,9 @@ pub struct Game {
     pub heroes: Vec<GameHero>,
     pub game_type: GameType,
     pub seed: u128,
+    /// `cheats_enabled`: a mesa liga as trapaças na criação (`CHEATS_GOLD`). Só o jogo ao vivo
+    /// lê; o treino a deixa desligada.
+    pub cheats_enabled: bool,
     /// Id da carta (o texto do Python) para o `CardId`; só a visibilidade dos eventos usa, e só
     /// a primeira vez que alguém pede (`card_by_id`): o treino não paga nada.
     card_index: std::sync::OnceLock<std::collections::HashMap<String, CardId>>,
@@ -629,7 +632,8 @@ impl State {
     }
 }
 
-/// `GameSetup.create_game` (sem relógio e sem trapaças; a moeda sai da semente).
+/// `GameSetup.create_game` (sem relógio; as trapaças ficam desligadas, quem quer liga
+/// `Game::cheats_enabled` depois; a moeda sai da semente).
 pub fn create_game(
     board: Board,
     all_heroes: &[HeroDef],
@@ -660,6 +664,7 @@ pub fn create_game(
         heroes: Vec::new(),
         game_type,
         seed,
+        cheats_enabled: false,
         card_index: std::sync::OnceLock::new(),
     };
     let tiles = game.board.tiles.len();

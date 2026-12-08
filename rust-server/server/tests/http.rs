@@ -292,6 +292,46 @@ async fn play_over_websocket_and_replace_the_socket() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cheats_enabled_turns_cheats_gold_on_for_that_game_only() {
+    let addr = start(Config::default()).await;
+    let cheating = NEW_GAME.replace(r#""game_type""#, r#""cheats_enabled":true,"game_type""#);
+    let (status, body) = http(addr, "POST", "/games", Some(&cheating), None);
+    assert_eq!(status, 201, "{body}");
+    let on = json_of(&body);
+    let off = create(addr);
+
+    // Entra como Arien e pede ouro: devolve o socket, a marca da visão e a primeira resposta.
+    let gold = |game: &Value| {
+        let mine = game["player_tokens"][0]["token"].as_str().unwrap();
+        let id = game["game_id"].as_str().unwrap();
+        let mut ws = Ws::connect(addr, &ws_path(id, mine));
+        let first = ws.recv().unwrap();
+        ws.send(
+            &json!({"type": "CHEATS_GOLD", "hero_id": "hero_arien", "amount": 2,
+                        "client_action_id": "g1"}),
+        );
+        let reply = ws.recv().unwrap();
+        (ws, first["view"]["cheats_enabled"].clone(), reply)
+    };
+    let (mut ws, flag, reply) = gold(&on);
+    assert_eq!(flag, true);
+    assert_eq!(reply["type"], "ACTION_RESULT");
+    assert_eq!(reply["events"][0]["event_type"], "GOLD_GAINED");
+    assert!(reply.get("awaiting_input").is_none());
+    assert_eq!(ws.recv().unwrap()["type"], "STATE_UPDATE");
+
+    let (mut ws, flag, reply) = gold(&off);
+    assert_eq!(flag, false);
+    assert_eq!(
+        reply,
+        json!({"type": "ERROR", "detail": "Cheats are not enabled for this game",
+               "client_action_id": "g1"})
+    );
+    // A recusa é devolvida, não levantada: a `STATE_UPDATE` ainda chega.
+    assert_eq!(ws.recv().unwrap()["type"], "STATE_UPDATE");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn overrides_history_needs_a_token_of_this_game() {
     let addr = start(Config::default()).await;
     let created = create(addr);

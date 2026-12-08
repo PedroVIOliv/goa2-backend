@@ -24,7 +24,7 @@ use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
 use goa2::engine::replay::{self, Setup, is_decision};
-use goa2::engine::session::{GameOptions, Session, SessionResult, py_str};
+use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -241,11 +241,60 @@ const PING_CARD_ZONES: [&str; 6] = ["CURRENT", "EXTRA", "PLAYED", "DISCARD", "UL
 enum Mutation {
     Commit(String),
     Pass,
+    Uncommit,
+    FinishPlanning,
     Submit {
         request_id: String,
         selection: Value,
     },
     Rollback,
+    /// `STARTING_POSITION`: a mensagem inteira (`op`, `destination`, `target`...).
+    StartingPosition(Map<String, Value>),
+    /// `CHEATS_GOLD`: a mensagem inteira (`hero_id`, `amount`).
+    CheatsGold(Map<String, Value>),
+}
+
+/// O que o autor recebe de uma jogada aceita.
+enum Reply {
+    /// `ACTION_RESULT` (`_action_result_message`).
+    Action(SessionResult),
+    /// `ACTION_RESULT` do `CHEATS_GOLD`: sem `awaiting_input`, e `input_request` e `winner` nulos.
+    Gold(SessionResult),
+    /// `STARTING_POSITION_UPDATED`: só o aviso; o que mudou chega na `STATE_UPDATE`.
+    PositionUpdated,
+}
+
+/// O que ir para o log de decisões depois de uma jogada aceita.
+enum Logged {
+    /// O registro de sempre da jogada (`commit`, `pass`, `uncommit`...), com a rodada e o turno de
+    /// antes.
+    Standard,
+    /// Nada (pedir e cancelar troca de posição, recusar uma troca).
+    Nothing,
+    /// Um registro com formato próprio (`starting_position`, `cheat_gold`).
+    Custom(Map<String, Value>),
+}
+
+struct Applied {
+    reply: Reply,
+    logged: Logged,
+}
+
+impl Applied {
+    fn action(result: SessionResult) -> Applied {
+        Applied {
+            reply: Reply::Action(result),
+            logged: Logged::Standard,
+        }
+    }
+}
+
+/// O `client_action_id` no fim da mensagem, como o `ws.py` faz com a resposta ao autor.
+fn echo_action_id(mut message: Value, action_id: Option<&str>) -> Value {
+    if let (Some(id), Some(m)) = (action_id, message.as_object_mut()) {
+        m.insert("client_action_id".into(), json!(id));
+    }
+    message
 }
 
 /// A partida ao vivo. Pública para os testes a conduzirem sem rede (`handle`).
@@ -470,7 +519,10 @@ impl Live {
     ) -> Value {
         let mut m = Map::new();
         m.insert("type".into(), json!("STATE_UPDATE"));
-        m.insert("view".into(), view::build(&self.game, &self.st, viewer));
+        m.insert(
+            "view".into(),
+            view::build_live(&self.game, &self.st, viewer, self.session.swap_requests()),
+        );
         if let Some(request) = &shared.request
             && let Some(mine) = visibility::request_for(&self.game, &self.st, request, viewer)
         {
@@ -521,19 +573,55 @@ impl Live {
         Value::Object(m)
     }
 
+    /// `ACTION_RESULT` do `CHEATS_GOLD` (`_handle_cheats_gold`): as seis chaves do Python, sem
+    /// `awaiting_input`.
+    fn gold_result(
+        &self,
+        result: &SessionResult,
+        viewer: Viewer,
+        action_id: Option<&str>,
+    ) -> Value {
+        let events = visibility::events_for(&self.game, &self.st, &result.events, viewer);
+        echo_action_id(
+            json!({
+                "type": "ACTION_RESULT",
+                "result_type": result.result_type.name(),
+                "current_phase": result.phase.name(),
+                "events": events,
+                "input_request": null,
+                "winner": null,
+            }),
+            action_id,
+        )
+    }
+
     /// Depois de uma jogada aceita: `ACTION_RESULT` ao autor, a `STATE_UPDATE` dele, e a dos outros
     /// (jogadores, depois a arquibancada, que recebe uma mensagem só). Tudo do mesmo estado.
     fn fan_out(&mut self, author: usize, result: &SessionResult, action_id: Option<&str>) {
         let shared = self.shared();
+        let viewer = Self::viewer(self.conns[author].seat);
+        let reply = self.action_result(result, &shared, viewer, action_id);
+        self.deliver(author, &shared, reply, &result.events, action_id);
+    }
+
+    /// O envio de uma jogada: `reply` ao autor, a `STATE_UPDATE` dele e a dos outros, com os
+    /// `events` (vazios: a chave `events` some).
+    fn deliver(
+        &mut self,
+        author: usize,
+        shared: &Shared,
+        reply: Value,
+        events: &[Value],
+        action_id: Option<&str>,
+    ) {
         let author_conn = self.conns[author].id;
         let mut dead = Vec::new();
 
         let viewer = Self::viewer(self.conns[author].seat);
-        let reply = self.action_result(result, &shared, viewer, action_id);
         if !self.push(author, &encode(&reply)) {
             dead.push(author_conn);
         }
-        let update = self.state_update(&shared, viewer, &result.events, action_id);
+        let update = self.state_update(shared, viewer, events, action_id);
         if !self.push(author, &encode(&update)) {
             dead.push(author_conn);
         }
@@ -546,10 +634,10 @@ impl Live {
             let seat = self.conns[i].seat;
             let msg = match seat {
                 Seat::Hero(_) => {
-                    encode(&self.state_update(&shared, Self::viewer(seat), &result.events, None))
+                    encode(&self.state_update(shared, Self::viewer(seat), events, None))
                 }
                 Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
-                    encode(&self.state_update(&shared, Viewer::Spectator, &result.events, None))
+                    encode(&self.state_update(shared, Viewer::Spectator, events, None))
                 })),
             };
             if !self.push(i, &msg) {
@@ -642,6 +730,10 @@ impl Live {
                 self.mutate(ci, Mutation::Commit(card), action_id);
             }
             "PASS_TURN" => self.mutate(ci, Mutation::Pass, action_id),
+            "UNCOMMIT_CARD" => self.mutate(ci, Mutation::Uncommit, action_id),
+            "FINISH_PLANNING" => self.mutate(ci, Mutation::FinishPlanning, action_id),
+            "STARTING_POSITION" => self.mutate(ci, Mutation::StartingPosition(data), action_id),
+            "CHEATS_GOLD" => self.mutate(ci, Mutation::CheatsGold(data), action_id),
             "SUBMIT_INPUT" => {
                 let request_id = match data.get("request_id") {
                     None => String::new(),
@@ -665,9 +757,8 @@ impl Live {
                     self.error(ci, &text);
                 }
             }
-            // Existem no Python; entram nas fatias F6 a F11 do desenho.
-            "UNCOMMIT_CARD" | "FINISH_PLANNING" | "STARTING_POSITION" | "SET_READY"
-            | "CHEATS_GOLD" => {
+            // Existe no Python; entra com o relógio (F6).
+            "SET_READY" => {
                 self.error(ci, &format!("Message type not supported yet: {msg_type}"));
             }
             _ => {
@@ -681,7 +772,8 @@ impl Live {
         }
     }
 
-    /// `COMMIT_CARD`, `PASS_TURN`, `SUBMIT_INPUT` e `ROLLBACK`: a transação do comando.
+    /// As jogadas de mesa (`COMMIT_CARD`, `PASS_TURN`, `UNCOMMIT_CARD`, `FINISH_PLANNING`,
+    /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`): a transação do comando.
     fn mutate(&mut self, ci: usize, mutation: Mutation, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
@@ -697,25 +789,82 @@ impl Live {
         let Live {
             game, st, session, ..
         } = self;
-        let applied = catch_unwind(AssertUnwindSafe(|| match &mutation {
-            Mutation::Commit(card_id) => session.commit_card(game, st, hero, card_id),
-            Mutation::Pass => session.pass_turn(game, st, hero),
-            Mutation::Submit {
-                request_id,
-                selection,
-            } => session.submit(game, st, hero, request_id, selection),
-            Mutation::Rollback => session.rollback(game, st, hero),
+        let applied = catch_unwind(AssertUnwindSafe(|| {
+            Ok(match &mutation {
+                Mutation::Commit(card_id) => {
+                    Applied::action(session.commit_card(game, st, hero, card_id)?)
+                }
+                Mutation::Pass => Applied::action(session.pass_turn(game, st, hero)?),
+                Mutation::Uncommit => Applied::action(session.uncommit_card(game, st, hero)?),
+                Mutation::FinishPlanning => {
+                    Applied::action(session.finish_planning(game, st, hero)?)
+                }
+                Mutation::Submit {
+                    request_id,
+                    selection,
+                } => Applied::action(session.submit(game, st, hero, request_id, selection)?),
+                Mutation::Rollback => Applied::action(session.rollback(game, st, hero)?),
+                Mutation::StartingPosition(data) => Applied {
+                    reply: Reply::PositionUpdated,
+                    // Só a mudança aceita vai para o log: pedir e cancelar não.
+                    logged: match session.starting_position(game, st, hero, data)? {
+                        Some(change) => Logged::Custom(change.to_record(game)),
+                        None => Logged::Nothing,
+                    },
+                },
+                Mutation::CheatsGold(data) => {
+                    let cheat = session.cheats_gold(game, st, data)?;
+                    let mut record = Map::new();
+                    record.insert("type".into(), json!("cheat_gold"));
+                    record.insert("r".into(), json!(round));
+                    record.insert("t".into(), json!(turn));
+                    record.insert("hero".into(), json!(game.heroes[cheat.target as usize].id));
+                    record.insert("amount".into(), json!(cheat.amount));
+                    Applied {
+                        reply: Reply::Gold(cheat.result),
+                        logged: Logged::Custom(record),
+                    }
+                }
+            })
         }));
         match applied {
-            Ok(Ok(result)) => {
-                self.record(&mutation, hero, round, turn);
-                self.fan_out(ci, &result, action_id.as_deref());
+            Ok(Ok(Applied { reply, logged })) => {
+                match logged {
+                    Logged::Standard => self.record(&mutation, hero, round, turn),
+                    Logged::Custom(record) => self.append_record(record),
+                    Logged::Nothing => {}
+                }
+                let id = action_id.as_deref();
+                match reply {
+                    Reply::Action(result) => self.fan_out(ci, &result, id),
+                    Reply::Gold(result) => {
+                        let shared = self.shared();
+                        let viewer = Self::viewer(self.conns[ci].seat);
+                        let message = self.gold_result(&result, viewer, id);
+                        self.deliver(ci, &shared, message, &result.events, id);
+                    }
+                    Reply::PositionUpdated => {
+                        let shared = self.shared();
+                        let message =
+                            echo_action_id(json!({"type": "STARTING_POSITION_UPDATED"}), id);
+                        self.deliver(ci, &shared, message, &[], id);
+                    }
+                }
             }
-            Ok(Err(e)) => {
+            Ok(Err::<Applied, CommandError>(e)) => {
                 // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
                 // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica.
                 self.st = before.0;
-                self.error(ci, &e.to_string());
+                if e.is_returned() {
+                    // O Python devolve este erro como resposta (não o levanta): como toda mutação,
+                    // ele ainda manda a `STATE_UPDATE` a todos, sem eventos.
+                    let id = action_id.as_deref();
+                    let shared = self.shared();
+                    let message = echo_action_id(error_message(&e.to_string()), id);
+                    self.deliver(ci, &shared, message, &[], id);
+                } else {
+                    self.error(ci, &e.to_string());
+                }
             }
             Err(payload) => {
                 (self.st, self.session) = before;
@@ -732,19 +881,21 @@ impl Live {
         }
     }
 
-    /// Grava a jogada aceita no log (`record_commit`, `record_pass`, `record_input`,
-    /// `record_rollback`), antes do envio. Sem log, não faz nada. Erro de disco não derruba a
-    /// partida (como no Python): o log para e o servidor avisa.
+    /// Grava a jogada aceita no log (`record_commit`, `record_pass`, `record_uncommit`,
+    /// `record_finish_planning`, `record_input`, `record_rollback`), antes do envio. Sem log, não
+    /// faz nada. Erro de disco não derruba a partida (como no Python): o log para e o servidor
+    /// avisa.
     fn record(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8) {
-        let Some(gl) = &mut self.log else {
-            return;
-        };
         let mut record = Map::new();
         let (kind, extra) = match mutation {
             Mutation::Commit(card) => ("commit", Some(("card", json!(card)))),
             Mutation::Pass => ("pass", None),
+            Mutation::Uncommit => ("uncommit", None),
+            Mutation::FinishPlanning => ("finish_planning", None),
             Mutation::Submit { selection, .. } => ("input", Some(("sel", selection.clone()))),
             Mutation::Rollback => ("rollback", None),
+            // Estas gravam um registro próprio (`Logged::Custom`).
+            Mutation::StartingPosition(_) | Mutation::CheatsGold(_) => return,
         };
         record.insert("type".into(), json!(kind));
         record.insert("r".into(), json!(round));
@@ -753,6 +904,13 @@ impl Live {
         if let Some((key, value)) = extra {
             record.insert(key.into(), value);
         }
+        self.append_record(record);
+    }
+
+    fn append_record(&mut self, record: Map<String, Value>) {
+        let Some(gl) = &mut self.log else {
+            return;
+        };
         if let Err(why) = gl.append(record) {
             log(&format!("partida {}: {why}", self.id));
         }

@@ -36,6 +36,12 @@ pub enum InputError {
     HandNotEmpty {
         hero: u8,
     },
+    /// Desconfirmar sem carta confirmada neste turno.
+    NothingCommitted(u8),
+    /// Desconfirmar depois de passar (mão vazia): não há carta para pegar de volta.
+    PassedNothingToTakeBack(u8),
+    /// Terminar o planejamento antes de confirmar uma carta.
+    FinishBeforeCommit(u8),
 }
 
 impl fmt::Display for InputError {
@@ -64,6 +70,24 @@ impl fmt::Display for InputError {
             }
             InputError::HandNotEmpty { hero } => {
                 write!(f, "o herói {hero} não pode passar com cartas na mão")
+            }
+            InputError::NothingCommitted(h) => {
+                write!(
+                    f,
+                    "o herói {h} não tem carta confirmada para pegar de volta"
+                )
+            }
+            InputError::PassedNothingToTakeBack(h) => {
+                write!(
+                    f,
+                    "o herói {h} passou (mão vazia): nada para pegar de volta"
+                )
+            }
+            InputError::FinishBeforeCommit(h) => {
+                write!(
+                    f,
+                    "o herói {h} precisa confirmar uma carta antes de terminar o planejamento"
+                )
             }
         }
     }
