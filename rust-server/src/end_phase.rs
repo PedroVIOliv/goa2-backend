@@ -735,7 +735,7 @@ fn clear_tokens(game: &Game, st: &mut State) {
 
 /// `_level_up`: o ouro compra níveis (obrigatório); quem não sobe ganha 1 moeda.
 fn level_up(game: &Game, st: &mut State) {
-    const COSTS: [u8; 9] = [0, 0, 1, 2, 3, 4, 5, 6, 7];
+    const COSTS: [u16; 9] = [0, 0, 1, 2, 3, 4, 5, 6, 7];
     let mut any = false;
     for h in 0..st.heroes.len() as u8 {
         let mut upgrades = 0;

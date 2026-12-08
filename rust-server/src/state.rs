@@ -213,7 +213,7 @@ pub struct HeroState {
     pub discard: Vec<CardId>,
     pub played: Vec<Option<CardId>>,
     pub current: Option<CardId>,
-    pub gold: u8,
+    pub gold: u16,
     pub level: u8,
     pub items: Vec<(Stat, i8)>,
     pub resolved_turn_count: u8,
