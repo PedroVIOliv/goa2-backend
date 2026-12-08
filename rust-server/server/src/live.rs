@@ -33,7 +33,8 @@ use crate::textlog::TextLog;
 use crate::timed::{NowMs, Pick, TimedGame, wall_ms};
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
-use goa2::domain::view::{self, Viewer};
+use goa2::domain::view::Viewer;
+use goa2::domain::view_bytes::{ViewCache, ViewParts, json_into};
 use goa2::domain::visibility;
 use goa2::engine::clock::timed::{
     Emitted, Timed, client_decision_timed_out, mark_human_action, stop_clock_for_accepted_decision,
@@ -418,6 +419,9 @@ pub struct Live {
     player_tokens: Vec<(String, String)>,
     /// Os bots da partida (F13); `None` numa partida sem bot, que não paga nada por eles.
     bot: Option<Box<BotSide>>,
+    /// Os pedaços da visão que valem de um envio para o outro (o tabuleiro e os heróis, F3). Nasce
+    /// vazio; sem conexão nenhuma a partida o solta.
+    view: ViewCache,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -520,6 +524,7 @@ impl Live {
             text: None,
             player_tokens: Vec::new(),
             bot: None,
+            view: ViewCache::new(),
         }
     }
 
@@ -630,6 +635,7 @@ impl Live {
         self.clock_deadline();
         self.flush_text();
         self.sync_stats();
+        self.release_view();
         // A pausa do bot venceu, ou o relógio decidiu por alguém: quem deve jogar pode ter mudado.
         self.poke_bots();
     }
@@ -705,8 +711,17 @@ impl Live {
         }
         self.flush_text();
         self.sync_stats();
+        self.release_view();
         // Partida com bot: quem deve jogar agora? Sem bot, `None` e nada mais.
         self.poke_bots();
+    }
+
+    /// Sem ninguém conectado nada será enviado: os pedaços da visão (~100 KB) não ficam na memória
+    /// de uma partida parada.
+    fn release_view(&mut self) {
+        if self.conns.is_empty() {
+            self.view.clear();
+        }
     }
 
     /// O id do herói de um assento (`None` para a arquibancada).
@@ -763,8 +778,12 @@ impl Live {
     }
 
     fn reply(&mut self, conn: usize, value: &Value) {
-        let msg = encode(value);
-        if !self.push(conn, &msg) {
+        self.send(conn, &encode(value));
+    }
+
+    /// Manda uma mensagem pronta a uma conexão; se a fila dela não a aceita, ela sai.
+    fn send(&mut self, conn: usize, msg: &Arc<str>) {
+        if !self.push(conn, msg) {
             let id = self.conns[conn].id;
             self.drop_conns(&[id]);
         }
@@ -777,58 +796,82 @@ impl Live {
     // ---- Mensagens montadas ----------------------------------------------------------------------
 
     /// O que é igual para todos os destinatários de um envio.
-    fn shared(&self) -> Shared {
+    ///
+    /// Também põe em dia a visão em pedaços (F3): o tabuleiro e os heróis guardados, e o que é
+    /// igual para todos montado uma vez (`ViewCache::parts`), para os destinatários de agora.
+    fn shared(&mut self) -> Shared {
         let request = self.session.input_request(&self.game, &self.st);
+        let awaiting = visibility::awaiting(&self.game, &self.st);
+        let winner = self.session.winner(&self.st);
+        // A foto pública do relógio, extrapolada até agora (uma vez por envio, igual para todos).
+        let clock = self
+            .timed
+            .as_ref()
+            .map_or(Value::Null, |t| t.clock.public_view((self.now)()));
+        // O que vem depois da visão e é igual para todos: `awaiting_input`, `winner`, `hero_names`.
+        let mut fixed = String::from(r#","awaiting_input":"#);
+        json_into(&mut fixed, &awaiting);
+        if let Some(winner) = winner {
+            fixed.push_str(r#","winner":"#);
+            json_into(&mut fixed, &winner);
+        }
+        if !self.hero_names.is_empty() {
+            fixed.push_str(r#","hero_names":"#);
+            json_into(&mut fixed, &self.hero_names);
+        }
+        // `time_control` e `clock` moram fora do `State`: a visão do motor leva `null` e o servidor
+        // põe o que é dele no mesmo lugar (a ordem das chaves não muda).
+        let time_control = self.timed.as_ref().map_or(&Value::Null, |t| &t.config_json);
+        let viewers: Vec<Viewer> = self.conns.iter().map(|c| Self::viewer(c.seat)).collect();
+        let parts = self
+            .view
+            .parts(&self.game, &self.st, &viewers, time_control, &clock);
         Shared {
             request,
-            awaiting: visibility::awaiting(&self.game, &self.st),
-            winner: self.session.winner(&self.st),
-            clock: self
-                .timed
-                .as_ref()
-                .map(|t| t.clock.public_view((self.now)())),
+            awaiting,
+            parts,
+            fixed,
         }
     }
 
-    /// `_build_state_update`, mais os eventos e o eco do `client_action_id`.
+    /// `_build_state_update`, mais os eventos e o eco do `client_action_id`: a mensagem inteira já
+    /// em texto, os mesmos bytes de `serde_json::to_string` da árvore de `Value` que o Python
+    /// monta (`tests/view_bytes.rs` confere a visão; `server/tests/send.rs`, a mensagem).
     fn state_update(
         &self,
         shared: &Shared,
         viewer: Viewer,
         events: &[Value],
         action_id: Option<&str>,
-    ) -> Value {
-        let mut m = Map::new();
-        m.insert("type".into(), json!("STATE_UPDATE"));
-        let mut body = view::build_live(&self.game, &self.st, viewer, self.session.swap_requests());
-        // `time_control` e `clock` moram fora do `State`: a visão do motor leva `null` e o servidor
-        // põe o que é dele no mesmo lugar (a ordem das chaves não muda).
-        if let (Some(t), Some(fields)) = (&self.timed, body.as_object_mut()) {
-            fields.insert("time_control".into(), t.config_json.clone());
-            fields.insert("clock".into(), shared.clock.clone().unwrap_or(Value::Null));
-        }
-        m.insert("view".into(), body);
+    ) -> Arc<str> {
+        let mut out = String::with_capacity(shared.parts.size_hint() + 512 * events.len());
+        out.push_str(r#"{"type":"STATE_UPDATE","view":"#);
+        shared.parts.write(
+            &self.game,
+            &self.st,
+            viewer,
+            self.session.swap_requests(),
+            &mut out,
+        );
         if let Some(request) = &shared.request
             && let Some(mine) = visibility::request_for(&self.game, &self.st, request, viewer)
         {
-            m.insert("input_request".into(), mine);
+            out.push_str(r#","input_request":"#);
+            json_into(&mut out, &mine);
         }
-        m.insert("awaiting_input".into(), json!(shared.awaiting));
-        if let Some(winner) = shared.winner {
-            m.insert("winner".into(), json!(winner));
-        }
-        if !self.hero_names.is_empty() {
-            m.insert("hero_names".into(), Value::Object(self.hero_names.clone()));
-        }
+        out.push_str(&shared.fixed);
         // `if events:` é sobre a lista inteira, antes do filtro.
         if !events.is_empty() {
             let mine = visibility::events_for(&self.game, &self.st, events, viewer);
-            m.insert("events".into(), Value::Array(mine));
+            out.push_str(r#","events":"#);
+            json_into(&mut out, &mine);
         }
         if let Some(id) = action_id {
-            m.insert("client_action_id".into(), json!(id));
+            out.push_str(r#","client_action_id":"#);
+            json_into(&mut out, id);
         }
-        Value::Object(m)
+        out.push('}');
+        Arc::from(out)
     }
 
     /// `_action_result_message`, só para o autor.
@@ -907,7 +950,7 @@ impl Live {
             dead.push(author_conn);
         }
         let update = self.state_update(shared, viewer, events, action_id);
-        if !self.push(author, &encode(&update)) {
+        if !self.push(author, &update) {
             dead.push(author_conn);
         }
 
@@ -918,11 +961,9 @@ impl Live {
             }
             let seat = self.conns[i].seat;
             let msg = match seat {
-                Seat::Hero(_) => {
-                    encode(&self.state_update(shared, Self::viewer(seat), events, None))
-                }
+                Seat::Hero(_) => self.state_update(shared, Self::viewer(seat), events, None),
                 Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
-                    encode(&self.state_update(shared, Viewer::Spectator, events, None))
+                    self.state_update(shared, Viewer::Spectator, events, None)
                 })),
             };
             if !self.push(i, &msg) {
@@ -989,7 +1030,7 @@ impl Live {
         }
         let shared = self.shared();
         let update = self.state_update(&shared, Self::viewer(seat), &[], None);
-        self.reply(at, &update);
+        self.send(at, &update);
     }
 
     // ---- Mensagens do cliente --------------------------------------------------------------------
@@ -1019,7 +1060,7 @@ impl Live {
                 let shared = self.shared();
                 let update =
                     self.state_update(&shared, Self::viewer(seat), &[], action_id.as_deref());
-                self.reply(ci, &update);
+                self.send(ci, &update);
             }
             "COMMIT_CARD" => {
                 let card = data.get("card_id").map(py_str).unwrap_or_default();
@@ -2088,6 +2129,8 @@ impl Live {
         self.game = rebuilt.game;
         self.st = rebuilt.st;
         self.session = rebuilt.session;
+        // Os pedaços guardados são de um `Game`: o refeito começa do zero.
+        self.view.clear();
         // A partida voltou no tempo: a decisão que um bot ainda calculava era sobre o futuro.
         self.reset_bots();
         self.save_swaps();
@@ -2116,11 +2159,9 @@ impl Live {
         for i in 0..self.conns.len() {
             let seat = self.conns[i].seat;
             let msg = match seat {
-                Seat::Hero(_) => {
-                    encode(&self.state_update(&shared, Self::viewer(seat), events, None))
-                }
+                Seat::Hero(_) => self.state_update(&shared, Self::viewer(seat), events, None),
                 Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
-                    encode(&self.state_update(&shared, Viewer::Spectator, events, None))
+                    self.state_update(&shared, Viewer::Spectator, events, None)
                 })),
             };
             if !self.push(i, &msg) {
@@ -2386,9 +2427,11 @@ fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, St
 struct Shared {
     request: Option<Value>,
     awaiting: Vec<String>,
-    winner: Option<&'static str>,
-    /// A foto pública do relógio, extrapolada até agora (uma vez por envio, igual para todos).
-    clock: Option<Value>,
+    /// A visão em pedaços: o que é igual para todos, pronto, e o tabuleiro e os heróis guardados.
+    parts: ViewParts,
+    /// O que vem depois da visão e é igual para todos, já em texto: `,"awaiting_input":…`, o
+    /// `winner` e os `hero_names`.
+    fixed: String,
 }
 
 /// Dorme até `deadline`; sem prazo, nunca acorda.

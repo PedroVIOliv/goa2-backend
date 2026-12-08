@@ -97,13 +97,43 @@ fn build_requests(
     pieces: &mut dyn Pieces,
     requests: &[SwapRequest],
 ) -> Value {
-    let mut view = Map::new();
-    let lanes = &game.board.lanes;
-    let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
+    let mut view = head_fields(game, st);
+    view.insert(
+        "unresolved_cards".into(),
+        Value::Array(unresolved_cards(game, st, viewer)),
+    );
+    view.extend(mid_fields(game, st));
+    let teams: Map<String, Value> = [Team::Red, Team::Blue]
+        .into_iter()
+        .map(|t| (t.name().to_string(), team_view(game, st, t, viewer, pieces)))
+        .collect();
+    view.insert("teams".into(), Value::Object(teams));
+    view.insert("board".into(), pieces.board(game, st));
+    view.insert("effects".into(), effects(game, st));
+    view.insert("markers".into(), markers(game, st));
+    view.insert("tokens".into(), tokens(game, st, viewer));
+    view.insert("board_entities".into(), board_entities(game, st));
+    view.insert("hero_pieces".into(), hero_pieces(game, st));
+    view.insert("card_guess".into(), card_guess(game, st));
+    view.insert("card_reveal".into(), Value::Null);
+    let position = match viewer {
+        Viewer::Hero(h) => starting_positions::position_view(game, st, h, requests),
+        _ => None,
+    };
+    view.insert("starting_position".into(), position.unwrap_or(Value::Null));
+    view.insert("time_control".into(), Value::Null);
+    view.insert("clock".into(), Value::Null);
+    Value::Object(view)
+}
+
+/// As cinco primeiras chaves da visão, iguais para todos: fase, rodada, turno, quem age e os
+/// heróis que ainda não resolveram.
+pub(crate) fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
     let actor = st
         .current_actor
         .map(|e| game.entity_py_id(&st.entities[e as usize]));
     let hero_id = |h: &u8| game.heroes[*h as usize].id.as_str();
+    let mut view = Map::new();
     view.insert("phase".into(), json!(st.phase.name()));
     view.insert("round".into(), json!(st.round));
     view.insert("turn".into(), json!(st.turn));
@@ -112,10 +142,15 @@ fn build_requests(
         "unresolved_hero_ids".into(),
         json!(st.unresolved.iter().map(hero_id).collect::<Vec<_>>()),
     );
-    view.insert(
-        "unresolved_cards".into(),
-        Value::Array(unresolved_cards(game, st, viewer)),
-    );
+    view
+}
+
+/// As chaves entre `unresolved_cards` e `teams`, iguais para todos: as faixas, as ondas, a
+/// trapaça e o desempate.
+pub(crate) fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
+    let lanes = &game.board.lanes;
+    let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
+    let mut view = Map::new();
     // Campo antigo, de uma faixa só: com mais de uma, `null`.
     view.insert(
         "active_zone_id".into(),
@@ -144,31 +179,11 @@ fn build_requests(
     );
     view.insert("cheats_enabled".into(), json!(game.cheats_enabled));
     view.insert("tie_breaker_team".into(), json!(st.tie_breaker.name()));
-    let teams: Map<String, Value> = [Team::Red, Team::Blue]
-        .into_iter()
-        .map(|t| (t.name().to_string(), team_view(game, st, t, viewer, pieces)))
-        .collect();
-    view.insert("teams".into(), Value::Object(teams));
-    view.insert("board".into(), pieces.board(game, st));
-    view.insert("effects".into(), effects(game, st));
-    view.insert("markers".into(), markers(game, st));
-    view.insert("tokens".into(), tokens(game, st, viewer));
-    view.insert("board_entities".into(), board_entities(game, st));
-    view.insert("hero_pieces".into(), hero_pieces(game, st));
-    view.insert("card_guess".into(), card_guess(game, st));
-    view.insert("card_reveal".into(), Value::Null);
-    let position = match viewer {
-        Viewer::Hero(h) => starting_positions::position_view(game, st, h, requests),
-        _ => None,
-    };
-    view.insert("starting_position".into(), position.unwrap_or(Value::Null));
-    view.insert("time_control".into(), Value::Null);
-    view.insert("clock".into(), Value::Null);
-    Value::Object(view)
+    view
 }
 
 /// `_build_hero_pieces_view`: as peças do herói de várias peças, no tabuleiro ou na reserva.
-fn hero_pieces(game: &Game, st: &State) -> Value {
+pub(crate) fn hero_pieces(game: &Game, st: &State) -> Value {
     let mut out = Map::new();
     for gh in &game.heroes {
         for &p in &gh.pieces {
@@ -190,22 +205,43 @@ pub fn board(game: &Game, st: &State) -> Value {
     let b = &game.board;
     let mut tiles = Map::with_capacity(b.tiles.len());
     for &t in &b.py_order {
-        let tile = b.tile(t);
-        let h = tile.hex;
-        tiles.insert(
-            format!("{}_{}_{}", h.q, h.r, h.s()),
-            obj!({
-                "hex": hex_json(h),
-                "zone_id": tile.zone.map(|z| b.zones[z as usize].id.as_str()),
-                "is_terrain": tile.terrain,
-                "occupant_id": st.occupant[t as usize]
-                    .map(|e| game.entity_py_id(&st.entities[e as usize])),
-                "spawn_point": tile.spawn.map(|i| spawn_point(&b.spawn_points[i as usize])),
-            }),
-        );
+        let occupant = st.occupant[t as usize].map(|e| game.entity_py_id(&st.entities[e as usize]));
+        let (key, tile) = tile_entry(game, t, occupant);
+        tiles.insert(key, tile);
     }
-    let zones: Map<String, Value> = b
-        .zones
+    obj!({
+        "map": b.map_id.as_str(),
+        "tiles": tiles,
+        "zones": zones(game),
+        "entity_locations": entity_locations(game, st),
+    })
+}
+
+/// Uma casa de `board.tiles`: a chave (`q_r_s`) e o valor, com quem está nela.
+pub(crate) fn tile_entry(
+    game: &Game,
+    t: crate::domain::board::TileId,
+    occupant: Option<String>,
+) -> (String, Value) {
+    let b = &game.board;
+    let tile = b.tile(t);
+    let h = tile.hex;
+    (
+        format!("{}_{}_{}", h.q, h.r, h.s()),
+        obj!({
+            "hex": hex_json(h),
+            "zone_id": tile.zone.map(|z| b.zones[z as usize].id.as_str()),
+            "is_terrain": tile.terrain,
+            "occupant_id": occupant,
+            "spawn_point": tile.spawn.map(|i| spawn_point(&b.spawn_points[i as usize])),
+        }),
+    )
+}
+
+/// `board.zones`: não muda durante a partida.
+pub(crate) fn zones(game: &Game) -> Map<String, Value> {
+    let b = &game.board;
+    b.zones
         .iter()
         .map(|z| {
             (
@@ -221,24 +257,21 @@ pub fn board(game: &Game, st: &State) -> Value {
                 }),
             )
         })
-        .collect();
-    let locations: Map<String, Value> = st
-        .board_order()
+        .collect()
+}
+
+/// `board.entity_locations`: onde cada unidade está, na ordem em que entrou no tabuleiro.
+pub(crate) fn entity_locations(game: &Game, st: &State) -> Map<String, Value> {
+    st.board_order()
         .into_iter()
         .map(|e| {
-            let at = st.pos[e as usize].map(|t| b.tile(t).hex);
+            let at = st.pos[e as usize].map(|t| game.board.tile(t).hex);
             (
                 game.entity_py_id(&st.entities[e as usize]),
                 at.map_or(Value::Null, hex_json),
             )
         })
-        .collect();
-    obj!({
-        "map": b.map_id.as_str(),
-        "tiles": tiles,
-        "zones": zones,
-        "entity_locations": locations,
-    })
+        .collect()
 }
 
 fn spawn_point(sp: &SpawnPoint) -> Value {
@@ -262,12 +295,6 @@ fn team_view(
     viewer: Viewer,
     pieces: &mut dyn Pieces,
 ) -> Value {
-    let (_, starting) = crate::domain::state::game_config(
-        game.game_type,
-        game.heroes.len(),
-        game.board.lanes.len(),
-    )
-    .unwrap_or_default();
     let heroes: Vec<Value> = game
         .heroes
         .iter()
@@ -285,17 +312,33 @@ fn team_view(
             v
         })
         .collect();
-    let minions: Vec<Value> = st.minions[team.index()]
+    let mut view = team_head(game, st, team);
+    view.insert("heroes".into(), Value::Array(heroes));
+    view.insert("minions".into(), Value::Array(team_minions(game, st, team)));
+    Value::Object(view)
+}
+
+/// As três primeiras chaves de um time, antes de `heroes`.
+pub(crate) fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Value> {
+    let (_, starting) = crate::domain::state::game_config(
+        game.game_type,
+        game.heroes.len(),
+        game.board.lanes.len(),
+    )
+    .unwrap_or_default();
+    let mut view = Map::new();
+    view.insert("color".into(), Value::from(team.name()));
+    view.insert("life_counters".into(), Value::from(st.lives[team.index()]));
+    view.insert("starting_life_counters".into(), Value::from(starting));
+    view
+}
+
+/// Os lacaios de um time (`minions`).
+pub(crate) fn team_minions(game: &Game, st: &State, team: Team) -> Vec<Value> {
+    st.minions[team.index()]
         .iter()
         .map(|&m| minion_view(game, st, m))
-        .collect();
-    obj!({
-        "color": team.name(),
-        "life_counters": st.lives[team.index()],
-        "starting_life_counters": starting,
-        "heroes": heroes,
-        "minions": minions,
-    })
+        .collect()
 }
 
 /// `_build_minion_view`.
@@ -503,7 +546,7 @@ pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
 }
 
 /// `_build_unresolved_cards_view`: na resolução, as cartas na ordem em que os heróis agem.
-fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
+pub(crate) fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
     if st.phase != Phase::Resolution {
         return Vec::new();
     }
@@ -589,7 +632,7 @@ fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
 }
 
 /// `_build_effects_view`.
-fn effects(game: &Game, st: &State) -> Value {
+pub(crate) fn effects(game: &Game, st: &State) -> Value {
     st.active_effects
         .iter()
         .map(|e| effect_view(game, st, e))
@@ -621,7 +664,7 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
 
 /// `_build_markers_view`: uma entrada por tipo de marcador já colocado alguma vez, na ordem da
 /// primeira colocação; devolvido à reserva, fica com tudo nulo (`State::marker_order`).
-fn markers(game: &Game, st: &State) -> Value {
+pub(crate) fn markers(game: &Game, st: &State) -> Value {
     let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
     st.marker_order
         .iter()
@@ -643,7 +686,7 @@ fn markers(game: &Game, st: &State) -> Value {
 /// `_build_card_guess_view`: o palpite em curso, público. A carta só aparece depois da revelação,
 /// com a face inteira (como `_build_revealed_card_view`), onde estiver (mão ou descarte do
 /// alvo); virada para cima mesmo que esteja virada.
-fn card_guess(game: &Game, st: &State) -> Value {
+pub(crate) fn card_guess(game: &Game, st: &State) -> Value {
     let Some(guess) = &st.card_guess else {
         return Value::Null;
     };
@@ -702,7 +745,7 @@ fn token_name(t: TokenType) -> String {
 
 /// `_build_board_entities_view`: a Turret da Trinkets, depois da primeira colocação (o Python a
 /// registra nesse momento e a mantém, sem casa, quando ela sai do tabuleiro).
-fn board_entities(game: &Game, st: &State) -> Value {
+pub(crate) fn board_entities(game: &Game, st: &State) -> Value {
     let Some(turret) = st.turret() else {
         return json!([]);
     };
@@ -723,7 +766,7 @@ fn board_entities(game: &Game, st: &State) -> Value {
 
 /// `_build_tokens_view`: as fichas no tabuleiro, por id (em ordem de texto); a mina virada de
 /// outro herói aparece como "mine".
-fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
+pub(crate) fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
     let mut placed: Vec<(String, EntityId, TokenType)> = st
         .token_pool
         .iter()

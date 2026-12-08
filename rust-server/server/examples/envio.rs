@@ -19,15 +19,18 @@ use goa2::data::heroes;
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, Phase, create_game};
 use goa2::domain::wire::Events;
-use goa2::engine::phases::planning_open_for_second_card;
 use goa2::engine::session::GameOptions;
 use goa2_server::live::{Cmd, Live, Out, Seat};
-use serde_json::{Map, Value, json};
+use serde_json::Map;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Instant;
 use tokio::sync::mpsc;
+
+#[path = "../tests/support/drive.rs"]
+mod drive;
+use drive::{Rng, next_move};
 
 /// O alocador padrão com contas: quantas alocações, quantos bytes pedidos e o pico de bytes vivos.
 struct Counting;
@@ -63,18 +66,6 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOC: Counting = Counting;
-
-/// xorshift64*.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
-    }
-}
 
 /// FNV-1a de 64 bits sobre tudo o que sai: serve de prova de que dois binários mandam os mesmos
 /// bytes.
@@ -146,90 +137,6 @@ fn measure(live: &mut Live, cmd: Cmd) -> Cost {
 fn median(v: &mut [u64]) -> u64 {
     v.sort_unstable();
     v.get(v.len() / 2).copied().unwrap_or(0)
-}
-
-/// Uma opção sorteada do pedido, como `tools/servidor/jogar_ate_o_fim.py`.
-fn pick(req: &Value, hero_id: &str, rng: &mut Rng) -> Option<Value> {
-    let one = |v: &Value, rng: &mut Rng| -> Option<Value> {
-        let a = v.as_array()?;
-        (!a.is_empty()).then(|| a[rng.below(a.len())].clone())
-    };
-    Some(match req["type"].as_str()? {
-        "SELECT_UNIT" | "SELECT_UNIT_OR_TOKEN" | "SELECT_NUMBER" | "SELECT_CARD" | "SELECT_HEX" => {
-            one(&req["valid_options"], rng)?
-        }
-        "CHOOSE_ACTION" | "SELECT_OPTION" | "SELECT_CARD_OR_PASS" => {
-            one(&req["options"], rng)?["id"].clone()
-        }
-        "CONFIRM_PASSIVE" => one(&req["options"], rng)?,
-        "CHOOSE_ACTOR" => one(&req["player_ids"], rng)?,
-        "CHOOSE_RESPAWN" => one(
-            if req["options"].is_array() {
-                &req["options"]
-            } else {
-                &req["valid_hexes"]
-            },
-            rng,
-        )?,
-        "CHOOSE_RESPAWN_HEX" => one(&req["valid_hexes"], rng)?,
-        "UPGRADE_PHASE" => json!({
-            "hero_id": hero_id,
-            "card_id": one(&req["players"][hero_id]["options"], rng)?["pair"][0].clone(),
-        }),
-        _ => return None,
-    })
-}
-
-/// Quem joga agora e a mensagem: `(índice do herói, texto)`. `None` se ninguém tem o que fazer.
-fn next_move(live: &Live, rng: &mut Rng) -> Option<(u8, String)> {
-    let (game, st) = (&live.game, &live.st);
-    if st.phase == Phase::Planning {
-        let hero = (0..st.heroes.len() as u8).find(|h| {
-            !st.pending_inputs.iter().any(|(p, _)| p == h)
-                || planning_open_for_second_card(game, st, *h)
-        })?;
-        let hand = &st.heroes[hero as usize].hand;
-        let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
-        let msg = if second && rng.below(3) == 0 {
-            json!({"type": "FINISH_PLANNING"})
-        } else if hand.is_empty() {
-            json!({"type": "PASS_TURN"})
-        } else {
-            let card = &game.cards[hand[rng.below(hand.len())] as usize].id;
-            json!({"type": "COMMIT_CARD", "card_id": card})
-        };
-        return Some((hero, msg.to_string()));
-    }
-    let req = live.session.input_request(game, st)?;
-    let player = req["player_id"].as_str()?;
-    let hero_of = |id: &str| game.heroes.iter().position(|g| g.id == id).map(|h| h as u8);
-    let hero = match player {
-        // O empate de iniciativa: responde um dos heróis empatados.
-        _ if req["type"] == "CHOOSE_ACTOR" => {
-            let ids = req["player_ids"].as_array()?;
-            hero_of(ids.get(rng.below(ids.len()))?.as_str()?)?
-        }
-        "simultaneous" => {
-            let pending = req["players"].as_object()?;
-            pending.keys().find_map(|id| hero_of(id))?
-        }
-        team if team.starts_with("team:") => game
-            .heroes
-            .iter()
-            .position(|g| g.team.name() == &team[5..])
-            .map(|h| h as u8)?,
-        id => hero_of(id)?,
-    };
-    let selection = pick(&req, &game.heroes[hero as usize].id, rng)?;
-    Some((
-        hero,
-        json!({
-            "type": "SUBMIT_INPUT",
-            "request_id": req["request_id"],
-            "selection": selection,
-        })
-        .to_string(),
-    ))
 }
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -318,7 +225,7 @@ fn main() {
     };
     seen.drain(&mut conns);
 
-    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut rng = Rng::from_seed(seed);
     let mut costs: Vec<Cost> = Vec::new();
     let baseline_live = LIVE.load(Relaxed);
     while live.st.phase != Phase::GameOver && costs.len() < max_decisions {
