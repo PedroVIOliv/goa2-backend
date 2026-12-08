@@ -1265,7 +1265,7 @@ impl Registry {
         let mut pinned = HashSet::new();
         if let Some(dir) = &self.config.bug_report_dir {
             pinned.extend(
-                crate::bugs::list(dir)
+                crate::bugs::list(dir, None)
                     .into_iter()
                     .filter(|r| r.status == "open")
                     .map(|r| r.game_id),

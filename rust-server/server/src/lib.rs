@@ -8,6 +8,7 @@ pub mod bot_spec;
 pub mod bots;
 pub mod bugs;
 pub mod config;
+pub mod cors;
 pub mod draft;
 pub mod draft_registry;
 pub mod draft_ws;
@@ -90,8 +91,14 @@ pub fn app(registry: Arc<Registry>) -> Router {
     } else {
         router
     };
-    router
+    let cors = registry.config.cors.clone();
+    let router = router
         .fallback(rest::not_found)
-        .method_not_allowed_fallback(rest::method_not_allowed)
-        .with_state(registry)
+        .method_not_allowed_fallback(rest::method_not_allowed);
+    // O CORS fica por fora de tudo, inclusive do 404 e do 405 (`app.add_middleware` do Python).
+    let router = match cors {
+        Some(cors) => router.layer(axum::middleware::from_fn_with_state(cors, cors::layer)),
+        None => router,
+    };
+    router.with_state(registry)
 }

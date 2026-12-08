@@ -6,7 +6,7 @@
 use goa2_server::config::Config;
 #[path = "support/net.rs"]
 mod net;
-use net::{NEW_GAME, Ws, create, http, json_of, start, ws_path};
+use net::{NEW_GAME, Ws, create, http, http_full, json_of, start, ws_path};
 use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -321,4 +321,97 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
         ws.recv().unwrap(),
         json!({"type": "ERROR", "detail": "This match does not use time controls"})
     );
+}
+
+/// O CORS opcional (`GOA2_CORS_ORIGINS`, `GOA2_CORS_ORIGIN_REGEX`) responde como o
+/// `CORSMiddleware` do Starlette; a sonda `tools/servidor/sonda_cors.py` confere o roteiro inteiro
+/// contra o Python (270 linhas iguais). Desligado, nenhum cabeçalho CORS aparece.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
+    use goa2_server::cors::Cors;
+    let header = |head: &str, name: &str| {
+        head.lines()
+            .find_map(|l| {
+                l.split_once(": ")
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+            })
+            .map(|(_, v)| v.to_string())
+    };
+    let preflight = [
+        ("Origin", "http://app.test"),
+        ("Access-Control-Request-Method", "POST"),
+        ("Access-Control-Request-Headers", "content-type, x-outro"),
+    ];
+
+    let off = start(Config::default()).await;
+    let origin = [("Origin", "http://app.test")];
+    let (status, head, _) = http_full(off, "GET", "/heroes", None, None, &origin);
+    assert_eq!(status, 200);
+    assert_eq!(header(&head, "access-control-allow-origin"), None);
+    assert_eq!(
+        http_full(off, "OPTIONS", "/games", None, None, &preflight).0,
+        405
+    );
+
+    let config = Config {
+        cors: Cors::from_vars("http://app.test", r"https://.*\.dev\.test")
+            .unwrap()
+            .map(std::sync::Arc::new),
+        ..Config::default()
+    };
+    let on = start(config).await;
+    // Preflight: 200 `OK`, a origem e os cabeçalhos pedidos devolvidos, todos os métodos.
+    let (status, head, body) = http_full(on, "OPTIONS", "/games", None, None, &preflight);
+    assert_eq!((status, body.as_str()), (200, "OK"));
+    let get = |name: &str| header(&head, name);
+    assert_eq!(
+        get("access-control-allow-origin").as_deref(),
+        Some("http://app.test")
+    );
+    assert_eq!(
+        get("access-control-allow-credentials").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        get("access-control-allow-headers").as_deref(),
+        Some("content-type, x-outro")
+    );
+    assert_eq!(get("access-control-max-age").as_deref(), Some("600"));
+    assert_eq!(get("vary").as_deref(), Some("Origin"));
+    assert_eq!(
+        get("access-control-allow-methods").as_deref(),
+        Some("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT")
+    );
+    // Origem fora da lista e método que o servidor não tem: 400 com o que foi recusado.
+    let bad = [
+        ("Origin", "http://evil.test"),
+        ("Access-Control-Request-Method", "FOO"),
+    ];
+    let (status, head, body) = http_full(on, "OPTIONS", "/games", None, None, &bad);
+    assert_eq!(
+        (status, body.as_str()),
+        (400, "Disallowed CORS origin, method")
+    );
+    assert_eq!(header(&head, "access-control-allow-origin"), None);
+    // Resposta comum: as credenciais sempre que há `Origin`, a origem só se permitida (regex
+    // inclusive), e o 404 também leva.
+    for (origin, allowed) in [
+        ("http://app.test", true),
+        ("https://x.dev.test", true),
+        ("http://evil.test", false),
+    ] {
+        let extra = [("Origin", origin)];
+        let (_, head, _) = http_full(on, "GET", "/nao-existe", None, None, &extra);
+        assert_eq!(
+            header(&head, "access-control-allow-credentials").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            header(&head, "access-control-allow-origin").is_some(),
+            allowed,
+            "{origin}"
+        );
+    }
+    let (_, head, _) = http_full(on, "GET", "/heroes", None, None, &[]);
+    assert_eq!(header(&head, "access-control-allow-credentials"), None);
 }
