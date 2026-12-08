@@ -7,7 +7,7 @@
 //! para mostrar "link inválido" e parar de reconectar.
 
 use crate::live::{Cmd, Out};
-use crate::registry::Registry;
+use crate::registry::{GameError, Registry};
 use crate::rest::{Reg, query_param};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -41,6 +41,10 @@ pub async fn game_ws(
 }
 
 async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    close_with(socket, code, reason.into()).await;
+}
+
+async fn close_with(socket: &mut WebSocket, code: u16, reason: String) {
     let frame = CloseFrame {
         code,
         reason: reason.into(),
@@ -63,23 +67,40 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
     if token_game != game_id {
         return close(&mut socket, 4003, "Token does not match game").await;
     }
-    let Some(commands) = reg.game(&game_id) else {
-        return close(&mut socket, 4004, "Game not found").await;
-    };
-
     let conn = reg.next_conn_id();
     let (out_tx, mut out_rx) = mpsc::channel::<Out>(reg.config.out_queue);
-    if commands
-        .send(Cmd::Join {
-            seat,
-            conn,
-            tx: out_tx,
-        })
-        .await
-        .is_err()
-    {
-        return close(&mut socket, 1011, "Game is gone").await;
-    }
+    // A partida pode estar só no disco (volta do log aqui) ou estar saindo da memória agora (a fila
+    // fecha entre achar a partida e entrar nela): nesse caso pede de novo, que ela volta.
+    let mut join = Cmd::Join {
+        seat,
+        conn,
+        tx: out_tx,
+    };
+    let mut tries = 0;
+    let commands = loop {
+        let commands = match reg.game(&game_id).await {
+            Ok(commands) => commands,
+            Err(GameError::NotFound) => return close(&mut socket, 4004, "Game not found").await,
+            Err(GameError::Busy) => return close(&mut socket, 1013, "Try again later").await,
+            Err(GameError::Unrecoverable(why)) => {
+                // A mesa lê o motivo no `ERROR` e o fechamento diz que não adianta reconectar.
+                let error = serde_json::json!({
+                    "type": "ERROR",
+                    "detail": format!("The game could not be restored from its log: {why}"),
+                });
+                let _ = socket.send(Message::Text(error.to_string().into())).await;
+                return close(&mut socket, 1011, "Game could not be restored").await;
+            }
+        };
+        match commands.send(join).await {
+            Ok(()) => break commands,
+            Err(mpsc::error::SendError(back)) if tries < 2 => {
+                join = back;
+                tries += 1;
+            }
+            Err(_) => return close(&mut socket, 1011, "Game is gone").await,
+        }
+    };
 
     let limit = reg.config.max_msgs_per_sec;
     let mut window_start = Instant::now();
