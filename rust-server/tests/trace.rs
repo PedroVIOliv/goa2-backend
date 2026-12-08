@@ -947,7 +947,9 @@ fn segment(
     if n < end - start || stop.starts_with("não portado") {
         return Ok(format!("{n} de {} decisões; {stop}", end - start));
     }
-    if next.is_some_and(|x| x["point"] == "end_phase") {
+    // O ponto arrumado pelo gravador de situações (`gravar_situacoes.py`) vem de uma arrumação do
+    // Python sem decisão: o trecho que chega a ele não tem estado para comparar.
+    if next.is_some_and(|x| x["point"] == "end_phase" || x["arranged"] == true) {
         return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
     }
     if let Some(msg) =

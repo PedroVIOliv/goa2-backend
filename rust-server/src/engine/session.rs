@@ -1046,8 +1046,20 @@ impl Session {
         hero: u8,
         selection: &Value,
     ) -> Result<SessionResult, CommandError> {
-        let answer =
-            selection_from_json(game, st, hero, selection).ok_or(CommandError::InvalidSelection)?;
+        let Some(answer) = selection_from_json(game, st, hero, selection) else {
+            // `ResolveUpgradesStep` lê qualquer resposta e ignora a que não vale (`_is_legal_upgrade`):
+            // o passo roda de novo e pede o mesmo, sem erro para quem respondeu.
+            if st
+                .request
+                .as_ref()
+                .is_some_and(|r| r.kind == ReqKind::UpgradePhase)
+            {
+                st.request = None;
+                let boundary = process_stack_anchored(game, st);
+                return Ok(self.build_result(game, st, boundary));
+            }
+            return Err(CommandError::InvalidSelection);
+        };
         submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;
         let boundary = process_stack_anchored(game, st);
         Ok(self.build_result(game, st, boundary))

@@ -96,16 +96,67 @@ fn an_effect_the_reduced_model_cannot_hold_is_refused() {
         "invalid_args"
     );
     assert_eq!(
+        refused("add_effect", effect(json!({"finishing_steps": [{"x": 1}]}))),
+        "invalid_args"
+    );
+    assert_eq!(
         refused(
             "add_effect",
-            effect(json!({"scope": {"shape": "line", "affects": "all_units"}}))
+            effect(json!({"granted_passive_effect_id": "x"}))
+        ),
+        "invalid_args"
+    );
+    // A ficha e a origem da barreira têm de ser unidades do jogo; a casa tem de fechar a soma;
+    // o eixo da divisão é q, r ou s.
+    assert_eq!(
+        refused("add_effect", effect(json!({"token_id": "nada"}))),
+        "invalid_args"
+    );
+    assert_eq!(
+        refused("add_effect", effect(json!({"barrier_origin_id": "nada"}))),
+        "invalid_args"
+    );
+    assert_eq!(
+        refused(
+            "add_effect",
+            effect(json!({"scope": {"shape": "zone", "origin_hex": {"q": 1, "r": 1, "s": 1}}}))
         ),
         "invalid_args"
     );
     assert_eq!(
-        refused("add_effect", effect(json!({"finishing_steps": [{"x": 1}]}))),
+        refused("add_effect", effect(json!({"split_axis": "x"}))),
         "invalid_args"
     );
+}
+
+/// O que o Python aceita e o Rust também: a forma de linha e de zona, a casa de origem (mesmo
+/// fora do mapa), a ficha e a barreira (a conferência decisão a decisão está nas fixtures de
+/// `server/tests/overrides.rs`).
+#[test]
+fn an_effect_with_the_whole_model_is_accepted() {
+    let (game, mut st, mut session) = table();
+    let add = |st: &mut State, session: &mut Session, n: u16, extra: Value| {
+        let mut e = json!({"id": format!("eff_e_{n}"), "source_id": "hero_arien",
+            "effect_type": "area_stat_modifier",
+            "scope": {"shape": "global", "affects": "all_units"}, "stat_type": "ATTACK",
+            "stat_value": 2, "duration": "THIS_ROUND", "created_at_turn": 1, "created_at_round": 1});
+        for (k, v) in extra.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        apply_override_decision(session, &game, st, "add_effect", &json!({"effect": e}))
+    };
+    let line = json!({"scope": {"shape": "line", "range": 3, "origin_id": "hero_brogan",
+                                "direction": 2, "affects": "all_units"}});
+    add(&mut st, &mut session, 10, line).unwrap();
+    let off_map = json!({"scope": {"shape": "zone", "origin_hex": {"q": 50, "r": 50, "s": -100}}});
+    add(&mut st, &mut session, 11, off_map).unwrap();
+    let token = json!({"token_id": "hero_brogan", "duration": "PASSIVE",
+                       "barrier_origin_id": "hero_brogan", "split_axis": "q", "split_value": -2,
+                       "named_color": "GOLD", "marker_type": "venom"});
+    add(&mut st, &mut session, 12, token).unwrap();
+    assert_eq!(st.active_effects.len(), 3);
+    assert!(st.active_effects[2].token.is_some());
+    assert!(st.active_effects[1].origin_hex.is_some());
 }
 
 #[test]

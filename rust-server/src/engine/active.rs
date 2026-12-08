@@ -291,7 +291,9 @@ pub struct ActiveEffect {
     pub restrictions: EnumSet<Action>,
     pub displacement_blocks: EnumSet<DisplacementType>,
     pub except_card_colors: EnumSet<Color>,
-    pub except_attackers: Vec<EntityId>,
+    /// `except_attacker_ids`: quase sempre vazio, então um `Box<[_]>` (16 bytes) e não um `Vec`
+    /// (24): o `ActiveEffect` não passa de 128 bytes (`hot_path_types_keep_their_size`).
+    pub except_attackers: Box<[EntityId]>,
     pub basic_attacks_only: bool,
     pub non_basic_attacks_only: bool,
     pub stat_type: Option<Stat>,
@@ -323,10 +325,15 @@ pub struct ActiveEffect {
     /// `discard_or_defeat` (PRE_ACTION_DISCARD, Disruptor): sem carta para descartar, o herói é
     /// derrotado.
     pub discard_or_defeat: bool,
-    /// `token_id is not None` (`_is_token_bound`): o efeito é da ficha em `scope.origin` (o
-    /// aura da Barrier da Trinkets). Sobrevive a quem o criou, não tem carta que saia de jogo,
-    /// nenhuma varredura por duração o toca e só acaba quando a ficha sai do tabuleiro.
-    pub token_bound: bool,
+    /// `token_id` (`_is_token_bound` é `token_id is not None`): o efeito é da ficha (o aura da
+    /// Barrier da Trinkets; nas cartas é a mesma de `scope.origin`, num override pode ser outra).
+    /// Sobrevive a quem o criou, não tem carta que saia de jogo, nenhuma varredura por duração o
+    /// toca e só acaba quando a ficha sai do tabuleiro.
+    pub token: Option<EntityId>,
+    /// `scope.origin_hex`: casa fixa que manda no escopo no lugar da posição de `scope.origin`
+    /// (só um override cria). Fica aqui e não em `EffectScope` para as 60 cartas que montam um
+    /// escopo não precisarem dele.
+    pub origin_hex: Option<crate::domain::board::Hex>,
     /// `sacrifice_origin_token` (MINION_PROTECTION, o Totem da Tali): a proteção gasta a ficha
     /// de origem em vez de uma carta, e vem antes das que descartam carta.
     pub sacrifice_origin_token: bool,
@@ -364,7 +371,7 @@ impl ActiveEffect {
             restrictions: EnumSet::default(),
             displacement_blocks: EnumSet::default(),
             except_card_colors: EnumSet::default(),
-            except_attackers: Vec::new(),
+            except_attackers: Box::default(),
             basic_attacks_only: false,
             non_basic_attacks_only: false,
             stat_type: None,
@@ -388,7 +395,8 @@ impl ActiveEffect {
             finishing_steps: Vec::new(),
             grants_pass_through_obstacles: false,
             discard_or_defeat: false,
-            token_bound: false,
+            token: None,
+            origin_hex: None,
             sacrifice_origin_token: false,
             subject: None,
             controlled_card: None,
@@ -501,28 +509,26 @@ pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
     }
 }
 
-/// `_get_origin_hex`.
-fn origin_tile(st: &State, e: &ActiveEffect) -> Option<TileId> {
-    st.pos[e.scope.origin.unwrap_or(e.source) as usize]
-}
-
 /// `_hex_in_scope` com `TopologyService.hex_in_scope`: `unit` é quem se testa (entra na consulta
-/// de conexão, onde um imune ignora a divisão).
+/// de conexão, onde um imune ignora a divisão). A origem é `scope.origin_hex` (só um override a
+/// põe, e pode ser uma casa fora do mapa), senão a posição de `scope.origin_id` ou de quem criou.
 fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit: EntityId) -> bool {
-    let origin = origin_tile(st, e);
+    let hex = |t: TileId| game.board.tile(t).hex;
+    let origin = e
+        .origin_hex
+        .or_else(|| st.pos[e.scope.origin.unwrap_or(e.source) as usize].map(hex));
     if origin.is_none() && e.scope.shape != Shape::Global {
         return false;
     }
-    let hex = |t: TileId| game.board.tile(t).hex;
     let target_hex = hex(target);
     // Global "é tudo o que está conectado à origem"; sem origem, a própria casa.
-    let origin_hex = origin.map_or(target_hex, hex);
+    let origin_hex = origin.unwrap_or(target_hex);
     let ids = [unit];
     match e.scope.shape {
         Shape::Global => {
             crate::engine::topology::are_connected(game, st, origin_hex, target_hex, &ids)
         }
-        Shape::Point => origin == Some(target),
+        Shape::Point => origin_hex == target_hex,
         Shape::Adjacent => {
             origin_hex.distance(target_hex) == 1
                 && crate::engine::topology::are_connected(game, st, origin_hex, target_hex, &ids)
@@ -536,9 +542,13 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
                 && crate::engine::topology::distance(game, st, origin_hex, target_hex, &ids)
                     <= e.scope.range
         }
+        // `get_zone_for_hex`: uma origem fora do mapa não tem zona.
         Shape::Zone => {
-            let z = game.board.tile(origin.unwrap()).zone;
-            z.is_some() && z == game.board.tile(target).zone
+            let zone = game
+                .board
+                .tile_at(origin_hex)
+                .and_then(|t| game.board.tile(t).zone);
+            zone.is_some() && zone == game.board.tile(target).zone
         }
     }
 }
@@ -827,7 +837,7 @@ pub fn take_after_cards_played(st: &mut State) -> Vec<Frame> {
 pub fn collect_turn_expiry(st: &State) -> (Finishing, Vec<u16>) {
     let expiring = || {
         st.active_effects.iter().filter(|e| {
-            !e.token_bound
+            e.token.is_none()
                 && match e.duration {
                     DurationType::ThisTurn => true,
                     DurationType::NextTurn => {
@@ -849,10 +859,10 @@ pub fn remove_effects(st: &mut State, ids: &[u16]) {
 /// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND)
 /// e devolve os passos de encerramento deles.
 pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
-    let expiring = |e: &&ActiveEffect| e.duration == duration && !e.token_bound;
+    let expiring = |e: &&ActiveEffect| e.duration == duration && e.token.is_none();
     let finishing = finishing_of(st.active_effects.iter().filter(expiring));
     st.active_effects
-        .retain(|e| e.duration != duration || e.token_bound);
+        .retain(|e| e.duration != duration || e.token.is_some());
     finishing
 }
 
@@ -860,7 +870,7 @@ pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
 /// o dono da carta; sem carta, quem criou.
 pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
     let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| game.card_owner(c)) {
-        _ if e.token_bound => false,
+        _ if e.token.is_some() => false,
         Some(owner) => st.hero_entity(owner) == source,
         None => e.source == source,
     };
@@ -906,7 +916,7 @@ pub struct CreateEffectStep {
     /// `origin_id_key`: a chave do contexto com a unidade ou ficha que vira `scope.origin_id`.
     pub origin_key: Option<Key>,
     /// `is_token_effect`: o efeito é da ficha da origem, e não de uma carta (ver
-    /// `ActiveEffect::token_bound`).
+    /// `ActiveEffect::token`).
     pub token_effect: bool,
     /// `named_color_key`: a chave com a cor que o jogador nomeou; vira `named_color` do efeito e
     /// entra nos passos de encerramento que pedem a cor (`resolve_steps`).
@@ -978,7 +988,11 @@ impl CreateEffectStep {
         if let Some(origin) = self.origin_key.and_then(|k| st.ctx.entity(k)) {
             e.scope.origin = Some(origin);
         }
-        e.token_bound = self.token_effect && e.scope.origin.is_some();
+        e.token = if self.token_effect {
+            e.scope.origin
+        } else {
+            None
+        };
         if e.origin_action_type.is_none()
             && let Some(Val::Action(a)) = st.ctx.some(Key::CurrentActionType)
         {
@@ -987,7 +1001,7 @@ impl CreateEffectStep {
         if let Some(a) = self.except_attacker_key.and_then(|k| st.ctx.entity(k))
             && !e.except_attackers.contains(&a)
         {
-            e.except_attackers.push(a);
+            e.except_attackers = e.except_attackers.iter().copied().chain([a]).collect();
         }
         // A cor nomeada: pública no efeito e escrita nos passos de encerramento (o contexto não
         // sobrevive até o gatilho).
