@@ -416,12 +416,49 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     (out, ALLOC_BYTES.load(Relaxed), ALLOC_BLOCKS.load(Relaxed))
 }
 
+/// Blocos e bytes que a cópia de cada campo do estado pede ao alocador (campo vazio não pede).
+fn field_heap(st: &State) -> Vec<(&'static str, usize, usize)> {
+    macro_rules! fields {
+        ($($name:literal => $e:expr),* $(,)?) => {
+            vec![$({
+                let (v, bytes, n) = counted(|| $e);
+                drop(black_box(v));
+                ($name, n, bytes)
+            }),*]
+        };
+    }
+    fields![
+        "waves" => st.waves.clone(),
+        "battle_zones" => st.battle_zones.clone(),
+        "entities" => st.entities.clone(),
+        "pos" => st.pos.clone(),
+        "occupant" => st.occupant.clone(),
+        "heroes" => st.heroes.clone(),
+        "cards" => st.cards.clone(),
+        "minions" => st.minions.clone(),
+        "token_pool" => st.token_pool.clone(),
+        "last_turn_positions" => st.last_turn_positions.clone(),
+        "stack" => st.stack.clone(),
+        "ctx" => st.ctx.clone(),
+        "request" => st.request.clone(),
+        "pending_inputs" => st.pending_inputs.clone(),
+        "unresolved" => st.unresolved.clone(),
+        "active_effects" => st.active_effects.clone(),
+        "heroes_defeated_this_round" => st.heroes_defeated_this_round.clone(),
+        "card_guess" => st.card_guess.clone(),
+        "pending_upgrades" => st.pending_upgrades.clone(),
+        "upgrade_reveal" => st.upgrade_reveal.clone(),
+        "events" => st.events.clone(),
+    ]
+}
+
 /// Custo de copiar o estado, de listar as opções e de aplicar uma decisão, em cada ponto de
 /// decisão de cada partida.
 fn diagnose(games: &[Prepared]) -> Result<(), String> {
     let (mut copy, mut list, mut apply_t) = (Vec::new(), Vec::new(), Vec::new());
     let (mut heap, mut blocks, mut heap_max, mut mismatched) = (0, 0, 0, 0);
     let (mut apply_bytes, mut apply_blocks) = (0, 0);
+    let mut per_field: Vec<(&'static str, usize, usize)> = Vec::new();
     for p in games {
         let mut st = p.start.clone();
         for a in &p.answers {
@@ -430,6 +467,12 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
             let (twin, bytes, n) = counted(|| st.clone());
             (heap, blocks, heap_max) = (heap + bytes, blocks + n, heap_max.max(bytes));
             drop(twin);
+            for (i, (name, n, bytes)) in field_heap(&st).into_iter().enumerate() {
+                match per_field.get_mut(i) {
+                    Some(f) => (f.1, f.2) = (f.1 + n, f.2 + bytes),
+                    None => per_field.push((name, n, bytes)),
+                }
+            }
             // Alocações de uma decisão, numa cópia (contar não entra no tempo de aplicar).
             let mut trial = st.clone();
             let (r, bytes, n) = counted(|| {
@@ -469,6 +512,14 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
         heap / points,
         blocks / points
     );
+    println!("heap por campo (média por ponto de decisão):");
+    for (name, n, bytes) in &per_field {
+        println!(
+            "  {name}: {:.2} blocos, {:.0} bytes",
+            *n as f64 / points as f64,
+            *bytes as f64 / points as f64
+        );
+    }
     summary("copiar o estado (clonar e soltar)", &copy);
     summary("listar as opções (gerar o pedido de novo)", &list);
     summary(
