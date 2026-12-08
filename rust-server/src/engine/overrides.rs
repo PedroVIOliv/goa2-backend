@@ -1167,6 +1167,7 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
             }
             st.active_effects
                 .retain(|e| format!("eff_e_{}", e.id) != *effect_id);
+            crate::engine::active::sync_topology(st);
             Ok(())
         }
         Args::SkipInput => {
@@ -1469,6 +1470,7 @@ fn add_effect(game: &Game, st: &mut State, raw: &Map<String, Value>) -> Result<(
         );
     }
     st.active_effects.push(effect);
+    crate::engine::active::sync_topology(st);
     Ok(())
 }
 
@@ -1604,12 +1606,12 @@ fn effect_from_payload(
     unsupported(raw, "passive_uses_this_turn", &Value::from(0))?;
     unsupported(raw, "finishing_steps", &Value::Array(Vec::new()))?;
     let effect_type: EffectType = payload_enum(required("effect_type")?, "effect_type")?;
-    if effect_type.has_no_query()
-        || matches!(
-            effect_type,
-            EffectType::TopologySplit | EffectType::TopologyIsolation
-        )
-    {
+    // Topologia (NebKher) muda as conexões do tabuleiro; um efeito dela criado à mão não tem as
+    // casas que o Python guarda nele, então fica recusado.
+    if matches!(
+        effect_type,
+        EffectType::TopologySplit | EffectType::TopologyIsolation
+    ) {
         return Err(invalid_effect(format!(
             "effect_type {} is not supported by this server",
             effect_type.name()
@@ -1704,7 +1706,7 @@ fn effect_from_payload(
     e.apply_stat_value_only_if_result_at_least =
         match payload_opt_int(raw, "apply_stat_value_only_if_result_at_least")? {
             None => None,
-            Some(n) => Some(i16::try_from(n).map_err(|_| {
+            Some(n) => Some(i8::try_from(n).map_err(|_| {
                 invalid_effect(
                     "apply_stat_value_only_if_result_at_least is out of range on this server",
                 )
@@ -1713,7 +1715,7 @@ fn effect_from_payload(
     e.max_value = match payload_opt_int(raw, "max_value")? {
         None => None,
         Some(n) => Some(
-            i32::try_from(n)
+            i16::try_from(n)
                 .map_err(|_| invalid_effect("max_value is out of range on this server"))?,
         ),
     };
