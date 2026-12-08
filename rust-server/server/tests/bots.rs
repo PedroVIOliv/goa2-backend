@@ -1,0 +1,658 @@
+//! Os bots (F13): a criação com `bots`, uma partida só de bots até o fim, a jogada de bot como
+//! comando comum (descartada se velha, com `automatic` no log, relógio e pausa), e as falhas do bot
+//! (pânico, erro) que não derrubam a partida. A conferência contra o Python é a sonda
+//! `tools/servidor/sonda_bots.py`.
+//!
+//! As partidas de verdade (REST e WebSocket) vêm do servidor numa porta, falado pelo cliente mínimo
+//! de `support/net.rs`; as falhas vêm de uma `Live` montada direto, com a política do bot trocada.
+
+use goa2::data::heroes;
+use goa2::domain::board::Board;
+use goa2::domain::state::{GameType, create_game};
+use goa2::domain::wire::Events;
+use goa2::engine::clock::TimeControl;
+use goa2::engine::session::GameOptions;
+use goa2::py::PyRandom;
+use goa2_server::bot_spec::{BotKind, BotSpec};
+use goa2_server::bots::{self, Choice, Task};
+use goa2_server::config::Config;
+use goa2_server::live::{self, BotSide, Cmd, Live, Out, Seat};
+use goa2_server::registry::{NewGame, Registry};
+use goa2_server::store::Store;
+#[path = "support/net.rs"]
+mod net;
+use net::{Ws, http, json_of, start, ws_path};
+use serde_json::{Map, Value, json};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("goa2-f13-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Dir(dir)
+    }
+
+    fn config(&self) -> Config {
+        Config {
+            store: Some(Store {
+                replays: self.0.join("replays"),
+                games: self.0.join("games"),
+            }),
+            bot_pace: Duration::ZERO,
+            ..Config::default()
+        }
+    }
+
+    fn log(&self, id: &str) -> Vec<Value> {
+        let text = fs::read_to_string(self.0.join("replays").join(format!("{id}.jsonl")))
+            .expect("log da partida");
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn meta(&self, id: &str) -> Value {
+        let text = fs::read_to_string(self.0.join("games").join(format!("{id}.meta.json")))
+            .expect("meta da partida");
+        serde_json::from_str(&text).unwrap()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn random_bot() -> BotSpec {
+    BotSpec {
+        kind: BotKind::Random,
+    }
+}
+
+fn body(red: &[&str], blue: &[&str], bots: Value) -> String {
+    json!({
+        "map_name": "forgotten_island",
+        "red_heroes": red,
+        "blue_heroes": blue,
+        "game_type": "QUICK",
+        "bots": bots,
+    })
+    .to_string()
+}
+
+/// A visão de uma `STATE_UPDATE`/`GAME_STATE`: a fase em que a partida está.
+fn phase(message: &Value) -> Option<&str> {
+    message["view"]["phase"].as_str()
+}
+
+/// Lê o espectador até a partida acabar (ou o tempo estourar): quantas atualizações vieram.
+fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
+    let deadline = Instant::now() + within;
+    let mut updates = 0;
+    while Instant::now() < deadline {
+        let Some(next) = spectator.try_next() else {
+            continue;
+        };
+        let message = next.expect("o servidor não fecha o espectador");
+        if message["type"] == "STATE_UPDATE" {
+            updates += 1;
+            if phase(&message) == Some("GAME_OVER") {
+                return updates;
+            }
+        }
+    }
+    panic!("a partida só de bots não acabou em {within:?} ({updates} atualizações)");
+}
+
+// ---- Criação ------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn creation_validates_bots_like_the_reference() {
+    let addr = start(Config::default()).await;
+    let post = |b: String| http(addr, "POST", "/games", Some(&b), None);
+
+    // Sem bots, ou com `bots` vazio ou nulo: a partida de sempre.
+    assert_eq!(post(body(&["Arien"], &["Brogan"], Value::Null)).0, 201);
+    assert_eq!(post(body(&["Arien"], &["Brogan"], json!({}))).0, 201);
+    // Um bot aleatório.
+    let (status, text) = post(body(
+        &["Arien"],
+        &["Brogan"],
+        json!({"hero_brogan": {"kind": "random"}}),
+    ));
+    assert_eq!(
+        (
+            status,
+            json_of(&text)["player_tokens"].as_array().map(Vec::len)
+        ),
+        (201, Some(2))
+    );
+
+    // Herói que não está na mesa: 400, ids em ordem, escritos como o Python escreve a lista.
+    let (status, text) = post(body(
+        &["Arien"],
+        &["Brogan"],
+        json!({"hero_zzz": {"kind": "random"}, "hero_aaa": {"kind": "random"}}),
+    ));
+    assert_eq!(status, 400, "{text}");
+    assert_eq!(
+        json_of(&text)["detail"],
+        "bot_specs references hero(s) not in the game roster: ['hero_aaa', 'hero_zzz']"
+    );
+
+    // `heuristic` e `ismcts` passam pela validação e depois são recusados com um texto claro.
+    for kind in ["heuristic", "ismcts"] {
+        let (status, text) = post(body(
+            &["Arien"],
+            &["Brogan"],
+            json!({"hero_brogan": {"kind": kind}}),
+        ));
+        assert_eq!(status, 400, "{text}");
+        let detail = json_of(&text)["detail"].as_str().unwrap().to_string();
+        assert!(
+            detail.contains(kind) && detail.contains("not supported"),
+            "{detail}"
+        );
+    }
+    // A conferência do herói vem antes da do tipo (a ordem do Python: o herói é de `create_game`).
+    let (_, text) = post(body(
+        &["Arien"],
+        &["Brogan"],
+        json!({"hero_zzz": {"kind": "heuristic"}}),
+    ));
+    assert!(
+        json_of(&text)["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("bot_specs references")
+    );
+
+    // O formato errado é 422, no formato do Pydantic.
+    let (status, text) = post(body(
+        &["Arien"],
+        &["Brogan"],
+        json!({"hero_brogan": {"kind": "foo"}}),
+    ));
+    assert_eq!(status, 422);
+    let error = &json_of(&text)["detail"][0];
+    assert_eq!(error["type"], "literal_error");
+    assert_eq!(error["loc"], json!(["body", "bots", "hero_brogan", "kind"]));
+    let (status, _) = post(body(&["Arien"], &["Brogan"], json!(5)));
+    assert_eq!(status, 422);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_specs_are_saved_in_the_meta_file() {
+    let dir = Dir::new("meta");
+    let addr = start(dir.config()).await;
+    let (status, text) = http(
+        addr,
+        "POST",
+        "/games",
+        Some(&body(
+            &["Arien"],
+            &["Brogan"],
+            json!({"hero_brogan": {"kind": "random"}}),
+        )),
+        None,
+    );
+    assert_eq!(status, 201, "{text}");
+    let id = json_of(&text)["game_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        dir.meta(&id)["bot_specs"],
+        json!({"hero_brogan": {"kind": "random", "search": null}})
+    );
+    // Sem bots a chave nem aparece: o `meta.json` é o de sempre.
+    let (_, text) = http(
+        addr,
+        "POST",
+        "/games",
+        Some(&body(&["Arien"], &["Brogan"], Value::Null)),
+        None,
+    );
+    let plain = json_of(&text)["game_id"].as_str().unwrap().to_string();
+    assert!(dir.meta(&plain).get("bot_specs").is_none());
+}
+
+// ---- Partida só de bots ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_of_random_bots_reaches_the_end_with_a_spectator_watching() {
+    let dir = Dir::new("allbots");
+    let addr = start(dir.config()).await;
+    let (status, text) = http(
+        addr,
+        "POST",
+        "/games",
+        Some(&body(
+            &["Arien"],
+            &["Brogan"],
+            json!({"hero_arien": {"kind": "random"}, "hero_brogan": {"kind": "random"}}),
+        )),
+        None,
+    );
+    assert_eq!(status, 201, "{text}");
+    let created = json_of(&text);
+    let id = created["game_id"].as_str().unwrap().to_string();
+    let mut spectator = Ws::connect(
+        addr,
+        &ws_path(&id, created["spectator_token"].as_str().unwrap()),
+    );
+    let updates = watch_to_the_end(&mut spectator, Duration::from_secs(120));
+    assert!(updates > 10, "{updates} atualizações");
+
+    // O log: toda resposta de pedido é `automatic`; carta e passe, não.
+    let log = dir.log(&id);
+    let inputs: Vec<&Value> = log.iter().filter(|r| r["type"] == "input").collect();
+    assert!(!inputs.is_empty());
+    assert!(inputs.iter().all(|r| r["automatic"] == true), "{inputs:?}");
+    for r in log
+        .iter()
+        .filter(|r| r["type"] == "commit" || r["type"] == "pass")
+    {
+        assert!(r.get("automatic").is_none(), "{r}");
+    }
+    // A ordem das chaves é a do Python: type, r, t, hero, sel, automatic.
+    let keys: Vec<&String> = inputs[0].as_object().unwrap().keys().collect();
+    assert_eq!(keys[..5], ["type", "r", "t", "hero", "sel"]);
+    assert_eq!(keys[5], "automatic");
+}
+
+// ---- A jogada de bot ------------------------------------------------------------------------------
+
+fn table_with_bot(
+    policy: bots::Policy,
+    bot_hero: u8,
+    pace: Duration,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+) -> (
+    Live,
+    mpsc::Receiver<Out>,
+    mpsc::Sender<Cmd>,
+    mpsc::Receiver<Cmd>,
+) {
+    let heroes = heroes().expect("dados embutidos");
+    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (game, mut st) =
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
+    st.events = Events::on();
+    let side = BotSide::new(&game, "g1", &[bot_hero], pace, permits).with_policy(policy);
+    let mut live = Live::new(
+        "g1".into(),
+        game,
+        st,
+        Map::new(),
+        None,
+        GameOptions::default(),
+    )
+    .with_bots(side);
+    let (tx, rx) = mpsc::channel(64);
+    live.bind_bots(tx.downgrade());
+    let (out, out_rx) = mpsc::channel(4096);
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(1 - bot_hero),
+        conn: 1,
+        tx: out,
+    });
+    (live, out_rx, tx, rx)
+}
+
+fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Ok(item) = rx.try_recv() {
+        if let Out::Text(text) = item {
+            out.push(serde_json::from_str(&text).expect("JSON do servidor"));
+        }
+    }
+    out
+}
+
+/// O próximo comando que o bot mandou de volta à partida.
+async fn next_answer(rx: &mut mpsc::Receiver<Cmd>) -> bots::Answer {
+    match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+        Ok(Some(Cmd::Bot(answer))) => answer,
+        other => panic!(
+            "esperava a resposta do bot, veio {:?}",
+            other.map(|c| c.is_some())
+        ),
+    }
+}
+
+fn permits(n: usize) -> std::sync::Arc<tokio::sync::Semaphore> {
+    bots::permits(n)
+}
+
+#[tokio::test]
+async fn the_bot_answers_through_the_command_queue_and_the_game_applies_it() {
+    let (mut live, mut out, _tx, mut rx) =
+        table_with_bot(bots::random, 1, Duration::ZERO, permits(1));
+    drain(&mut out);
+    live.handle(Cmd::Poke);
+    // Nada mudou ainda: o bot decide fora, e a partida não esperou.
+    assert!(drain(&mut out).is_empty());
+    let answer = next_answer(&mut rx).await;
+    assert!(matches!(answer.outcome, Ok(Choice::Card(_))));
+    live.handle(Cmd::Bot(answer));
+    // O humano (herói 0, conectado) vê a jogada do bot como uma `STATE_UPDATE`, nunca um
+    // `ACTION_RESULT`.
+    let seen = drain(&mut out);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["type"], "STATE_UPDATE");
+}
+
+#[tokio::test]
+async fn a_stale_answer_is_dropped_without_a_word() {
+    let (mut live, mut out, _tx, mut rx) =
+        table_with_bot(bots::random, 1, Duration::ZERO, permits(1));
+    drain(&mut out);
+    live.handle(Cmd::Poke);
+    let answer = next_answer(&mut rx).await;
+
+    // Outro bilhete (a `Job` não é a que a partida espera).
+    let mut wrong_ticket = bots::Answer {
+        outcome: answer.outcome.clone(),
+        owed: answer.owed.clone(),
+        rng: None,
+        ..answer
+    };
+    wrong_ticket.ticket += 7;
+    live.handle(Cmd::Bot(wrong_ticket));
+    assert!(drain(&mut out).is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_for_a_move_that_is_no_longer_owed_is_dropped() {
+    let (mut live, mut out, _tx, mut rx) =
+        table_with_bot(bots::random, 1, Duration::ZERO, permits(1));
+    drain(&mut out);
+    live.handle(Cmd::Poke);
+    let mut answer = next_answer(&mut rx).await;
+    // O lance devido já é outro (a rodada andou, o pedido mudou): a resposta não vale.
+    answer.owed = match answer.owed {
+        bots::Owed::Plan { hero, round, turn } => bots::Owed::Plan {
+            hero,
+            round: round + 1,
+            turn,
+        },
+        other => other,
+    };
+    live.handle(Cmd::Bot(answer));
+    assert!(drain(&mut out).is_empty());
+}
+
+fn panicking(_: &mut PyRandom, _: &Task) -> Result<Choice, String> {
+    panic!("o bot quebrou")
+}
+
+fn failing(_: &mut PyRandom, _: &Task) -> Result<Choice, String> {
+    Err("o bot não soube".into())
+}
+
+#[tokio::test]
+async fn a_panic_or_an_error_of_the_bot_stops_the_bots_not_the_game() {
+    for policy in [panicking as bots::Policy, failing] {
+        let (mut live, mut out, _tx, mut rx) =
+            table_with_bot(policy, 1, Duration::ZERO, permits(1));
+        drain(&mut out);
+        live.handle(Cmd::Poke);
+        let answer = next_answer(&mut rx).await;
+        assert!(answer.outcome.is_err());
+        live.handle(Cmd::Bot(answer));
+        // Nada foi aplicado e nenhuma outra tarefa saiu: o bot parou, sem laço.
+        assert!(drain(&mut out).is_empty());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "o bot não pode insistir sozinho"
+        );
+        // A partida segue atendendo, e o próximo comando de fora dá a vez ao bot de novo.
+        live.handle(Cmd::Text {
+            conn: 1,
+            text: json!({"type": "GET_VIEW"}).to_string(),
+        });
+        let seen = drain(&mut out);
+        assert!(seen.iter().any(|m| m["type"] == "STATE_UPDATE"), "{seen:?}");
+        let again = next_answer(&mut rx).await;
+        assert!(again.outcome.is_err());
+    }
+}
+
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn slow(rng: &mut PyRandom, task: &Task) -> Result<Choice, String> {
+    let now = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+    PEAK.fetch_max(now, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(80));
+    NOW.fetch_sub(1, Ordering::SeqCst);
+    bots::random(rng, task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_process_wide_cap_limits_simultaneous_decisions() {
+    let shared = permits(2);
+    let mut tables: Vec<_> = (0..5)
+        .map(|_| table_with_bot(slow, 1, Duration::ZERO, shared.clone()))
+        .collect();
+    for (live, _, _, _) in &mut tables {
+        live.handle(Cmd::Poke);
+    }
+    for (_, _, _, rx) in &mut tables {
+        let answer = next_answer(rx).await;
+        assert!(answer.outcome.is_ok());
+    }
+    let peak = PEAK.load(Ordering::SeqCst);
+    assert!(peak <= 2, "{peak} decisões ao mesmo tempo com o teto em 2");
+    assert!(peak >= 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_a_human_at_the_table_the_bot_waits_between_moves() {
+    // Dois bots e um humano que não joga: as duas cartas dos bots saem uma por vez, com a pausa.
+    let pace = Duration::from_millis(400);
+    let heroes = heroes().expect("dados embutidos");
+    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (game, mut st) = create_game(
+        board,
+        &heroes,
+        &["Arien", "Wasp"],
+        &["Brogan"],
+        GameType::Quick,
+        7,
+    )
+    .expect("partida");
+    st.events = Events::on();
+    let side = BotSide::new(&game, "g2", &[1, 2], pace, permits(2));
+    let mut live = Live::new(
+        "g2".into(),
+        game,
+        st,
+        Map::new(),
+        None,
+        GameOptions::default(),
+    )
+    .with_bots(side);
+    let (tx, rx) = mpsc::channel(64);
+    live.bind_bots(tx.downgrade());
+    let (out, mut out_rx) = mpsc::channel(4096);
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(0),
+        conn: 1,
+        tx: out,
+    });
+    drain(&mut out_rx);
+    let started = Instant::now();
+    tokio::spawn(live::run(live, rx));
+    tx.send(Cmd::Poke).await.unwrap();
+
+    let mut moments = Vec::new();
+    while moments.len() < 2 && started.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        for message in drain(&mut out_rx) {
+            if message["type"] == "STATE_UPDATE" {
+                moments.push(started.elapsed());
+            }
+        }
+    }
+    assert_eq!(moments.len(), 2, "{moments:?}");
+    assert!(moments[0] < Duration::from_millis(300), "{moments:?}");
+    assert!(
+        moments[1] - moments[0] >= Duration::from_millis(350),
+        "a pausa de 400 ms não foi respeitada: {moments:?}"
+    );
+}
+
+// ---- Relógio ------------------------------------------------------------------------------------
+
+fn timed(seconds: i64) -> TimeControl {
+    TimeControl::validate(&json!({
+        "planning_allowance_seconds": seconds, "resolution_allowance_seconds": seconds,
+        "initiative_bonus_seconds": 0, "response_grant_seconds": seconds,
+        "initial_time_bank_seconds": 5, "time_bank_increment_seconds": 0,
+        "max_time_bank_seconds": 5, "upgrade_allowance_seconds": seconds,
+        "automatic_turn_limit": 0, "enforce_timeouts": true,
+    }))
+    .expect("time_control válido")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
+    let dir = Dir::new("timed");
+    let id = {
+        let registry = Registry::new(dir.config()).expect("registro");
+        let created = registry
+            .create(NewGame {
+                map_name: "forgotten_island".into(),
+                red: vec!["Arien".into()],
+                blue: vec!["Brogan".into()],
+                game_type: GameType::Quick,
+                cheats_enabled: false,
+                player_names: vec![],
+                time_control: Some(timed(60)),
+                bots: vec![("hero_brogan".into(), random_bot())],
+            })
+            .await
+            .expect("cria");
+        created.game_id
+    };
+    // Um registro novo sobre o mesmo disco: a partida volta com os bots que o `meta.json` guardou.
+    let registry = Registry::new(dir.config()).expect("registro");
+    let tx = registry.game(&id).await.expect("a partida volta");
+    let conn = registry.next_conn_id();
+    let (out, mut out_rx) = mpsc::channel(4096);
+    tx.send(Cmd::Join {
+        seat: Seat::Hero(0),
+        conn,
+        tx: out,
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let first = drain(&mut out_rx);
+    let clock = |v: &[Value]| {
+        v.iter()
+            .rev()
+            .find_map(|m| m["view"]["clock"]["status"].as_str().map(str::to_string))
+    };
+    // O bot já marcou "pronto" (na volta) e o relógio espera só o humano; sem relógio andando,
+    // bot nenhum joga.
+    assert_eq!(
+        clock(&first).as_deref(),
+        Some("WAITING_FOR_PLAYERS"),
+        "{first:?}"
+    );
+    assert!(
+        !dir.log(&id)
+            .iter()
+            .any(|r| r["type"] == "commit" || r["type"] == "pass"),
+        "o bot jogou com o relógio parado"
+    );
+
+    tx.send(Cmd::Text {
+        conn,
+        text: json!({"type": "SET_READY", "ready": true}).to_string(),
+    })
+    .await
+    .unwrap();
+    // O humano é o último a ficar pronto: o relógio anda e o bot joga o planejamento dele.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut moved = false;
+    while Instant::now() < deadline && !moved {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        moved = dir
+            .log(&id)
+            .iter()
+            .any(|r| (r["type"] == "commit" || r["type"] == "pass") && r["hero"] == "hero_brogan");
+    }
+    assert!(moved, "o bot não jogou depois de o relógio andar");
+    let seen = drain(&mut out_rx);
+    assert!(
+        seen.iter().any(|m| m["type"] == "READY_UPDATED"),
+        "{seen:?}"
+    );
+    assert_eq!(clock(&seen).as_deref(), Some("RUNNING"), "{seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
+    let dir = Dir::new("timedbots");
+    let registry = Registry::new(dir.config()).expect("registro");
+    let created = registry
+        .create(NewGame {
+            map_name: "forgotten_island".into(),
+            red: vec!["Arien".into()],
+            blue: vec!["Brogan".into()],
+            game_type: GameType::Quick,
+            cheats_enabled: false,
+            player_names: vec![],
+            time_control: Some(timed(600)),
+            bots: vec![
+                ("hero_arien".into(), random_bot()),
+                ("hero_brogan".into(), random_bot()),
+            ],
+        })
+        .await
+        .expect("cria");
+    let tx = registry.game(&created.game_id).await.expect("sobe");
+    let (out, mut out_rx) = mpsc::channel(65_536);
+    tx.send(Cmd::Join {
+        seat: Seat::Spectator,
+        conn: registry.next_conn_id(),
+        tx: out,
+    })
+    .await
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut over = false;
+    let mut last = Value::Null;
+    while Instant::now() < deadline && !over {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for m in drain(&mut out_rx) {
+            over |= phase(&m) == Some("GAME_OVER");
+            last = m;
+        }
+    }
+    let log = dir.log(&created.game_id);
+    assert!(
+        over,
+        "a partida de bots com relógio não acabou: {} linhas no log, última {:?}; relógio {:?} fase {:?}",
+        log.len(),
+        log.last(),
+        last["view"]["clock"],
+        last["view"]["phase"]
+    );
+    assert!(
+        dir.log(&created.game_id)
+            .iter()
+            .any(|r| r["type"] == "clock")
+    );
+}

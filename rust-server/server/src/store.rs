@@ -212,6 +212,10 @@ pub struct Meta {
     /// sem tempo, então o arquivo dela é o de sempre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Value>,
+    /// Os heróis que um bot joga (`bot_specs` do Python: `{id do herói: {"kind", "search"}}`).
+    /// Ausente numa partida sem bot, então o arquivo dela é o de sempre.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub bot_specs: Map<String, Value>,
 }
 
 /// `Meta::swaps`: o contador dos ids de pedido já emitidos e os pedidos ainda pendentes.
@@ -405,6 +409,7 @@ mod tests {
             undo: true,
             swaps: None,
             clock: None,
+            bot_specs: Map::new(),
         };
         meta.write(&path).unwrap();
         // Sem pedido de troca o arquivo é o de sempre: a chave nem aparece.
