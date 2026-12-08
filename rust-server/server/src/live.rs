@@ -45,6 +45,7 @@ use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
 use goa2::engine::starting_positions::SwapRequest;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -422,6 +423,10 @@ pub struct Live {
     /// Os pedaços da visão que valem de um envio para o outro (o tabuleiro e os heróis, F3). Nasce
     /// vazio; sem conexão nenhuma a partida o solta.
     view: ViewCache,
+    /// O texto da mensagem em montagem: reaproveitado de um envio para o outro (a alocação nova de
+    /// ~100 KB a cada destinatário custava a metade do tempo do envio). Uma mensagem só, solto
+    /// junto com `view` e nunca acima de `SCRATCH_MAX`.
+    scratch: RefCell<String>,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -525,6 +530,7 @@ impl Live {
             player_tokens: Vec::new(),
             bot: None,
             view: ViewCache::new(),
+            scratch: RefCell::new(String::new()),
         }
     }
 
@@ -721,6 +727,7 @@ impl Live {
     fn release_view(&mut self) {
         if self.conns.is_empty() {
             self.view.clear();
+            *self.scratch.get_mut() = String::new();
         }
     }
 
@@ -844,7 +851,9 @@ impl Live {
         events: &[Value],
         action_id: Option<&str>,
     ) -> Arc<str> {
-        let mut out = String::with_capacity(shared.parts.size_hint() + 512 * events.len());
+        let mut out = self.scratch.take();
+        out.clear();
+        out.reserve(shared.parts.size_hint() + 512 * events.len());
         out.push_str(r#"{"type":"STATE_UPDATE","view":"#);
         shared.parts.write(
             &self.game,
@@ -871,7 +880,11 @@ impl Live {
             json_into(&mut out, id);
         }
         out.push('}');
-        Arc::from(out)
+        let msg: Arc<str> = Arc::from(out.as_str());
+        if out.capacity() <= SCRATCH_MAX {
+            *self.scratch.borrow_mut() = out;
+        }
+        msg
     }
 
     /// `_action_result_message`, só para o autor.
@@ -2422,6 +2435,10 @@ fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, St
         to: None,
     })
 }
+
+/// O maior texto de mensagem que `Live::scratch` guarda para o envio seguinte (uma mensagem de
+/// duas faixas já tem 90 KB no começo da partida; acima do teto a alocação é solta).
+const SCRATCH_MAX: usize = 512 * 1024;
 
 /// O que é igual para todos os destinatários de um envio.
 struct Shared {
