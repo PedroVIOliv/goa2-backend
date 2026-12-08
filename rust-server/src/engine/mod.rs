@@ -18,6 +18,7 @@ pub mod session;
 pub mod snapshot;
 pub mod starting_positions;
 pub mod steps;
+pub mod topology;
 
 use crate::data::Action;
 use crate::domain::board::{Hex, Team};

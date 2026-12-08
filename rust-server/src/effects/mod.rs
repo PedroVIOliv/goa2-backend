@@ -35,6 +35,7 @@ mod min;
 mod misa;
 mod mortimer;
 mod mrak;
+mod nebkher;
 mod rowenna;
 mod sabina;
 mod silverarrow;
@@ -93,6 +94,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("misa_effects", &misa::Misa, true),
     ("mortimer_effects", &mortimer::Mortimer, true),
     ("mrak_effects", &mrak::Mrak, true),
+    ("nebkher_effects", &nebkher::Nebkher, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("silverarrow_effects", &silverarrow::Silverarrow, true),
@@ -394,9 +396,6 @@ fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura
     let Some(origin) = st.pos[unit as usize] else {
         return 0;
     };
-    if crate::engine::active::topology_active(st) {
-        not_ported!("aura de valor com topologia");
-    }
     // `_matching_unit_ids`: tudo o que está no tabuleiro e passa nos filtros, com quem tem a
     // aura no lugar de quem age.
     let team = st.team_of(game, unit);
@@ -404,15 +403,19 @@ fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura
     let matches = |e: EntityId, at: crate::domain::board::TileId| {
         filters.iter().all(|f| match *f {
             AuraFilter::Team(relation) => {
-                if matches!(
-                    st.entities[e as usize].kind,
-                    crate::domain::state::EntityKind::Token(
-                        crate::domain::state::TokenType::Illusion
+                // A ilusão conta como lacaio do time da equivalência, com a unidade da aura
+                // no lugar de quem age.
+                let theirs = st.team_of(game, e).or_else(|| {
+                    matches!(
+                        st.entities[e as usize].kind,
+                        crate::domain::state::EntityKind::Token(
+                            crate::domain::state::TokenType::Illusion
+                        )
                     )
-                ) {
-                    not_ported!("aura de valor com ilusão no tabuleiro");
-                }
-                match (team, st.team_of(game, e)) {
+                    .then(|| crate::engine::active::illusion_minion_team_for(game, st, Some(unit)))
+                    .flatten()
+                });
+                match (team, theirs) {
                     (Some(mine), Some(theirs)) => match relation {
                         crate::engine::combat::Relation::SelfOnly => e == unit,
                         crate::engine::combat::Relation::Friendly => mine == theirs && e != unit,
@@ -423,7 +426,15 @@ fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura
             }
             AuraFilter::Range { min, max } => {
                 let d = hex(origin).distance(hex(at)) as i32;
-                d >= min && max.is_none_or(|m| d <= m)
+                d >= min
+                    && max.is_none_or(|m| d <= m)
+                    && crate::engine::topology::are_connected(
+                        game,
+                        st,
+                        hex(origin),
+                        hex(at),
+                        &[unit, e],
+                    )
             }
         })
     };
@@ -495,16 +506,20 @@ pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> 
 
 /// Os `finishing_steps` do DELAYED_TRIGGER que a carta cria; `None` se o herói não tem a carta
 /// portada ou ela não cria um (a foto do ponto de retomada não traz os passos).
-pub fn finishing_steps_of(game: &Game, st: &State, hero: u8, card: CardId) -> Option<Vec<Frame>> {
+pub fn finishing_steps_of(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    effect_type: crate::engine::active::EffectType,
+) -> Option<Vec<Frame>> {
     let (id, play) = play(game, st, hero, card);
     let stats = compute_card_stats(game, st, play.me, card);
     hero_effects(game, card)?
         .steps(id, &play, stats)?
         .into_iter()
         .find_map(|f| match f.step {
-            crate::engine::steps::Step::CreateEffect(c)
-                if c.effect.effect_type == crate::engine::active::EffectType::DelayedTrigger =>
-            {
+            crate::engine::steps::Step::CreateEffect(c) if c.effect.effect_type == effect_type => {
                 Some(c.effect.finishing_steps)
             }
             _ => None,

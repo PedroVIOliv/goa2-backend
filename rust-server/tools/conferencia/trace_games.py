@@ -222,11 +222,11 @@ EFFECT_FIELDS = {
     "origin_action_type", "origin_attack_is_basic", "allowed_discard_colors",
     "protected_minion_types", "grants_pass_through_obstacles", "token_id", "discard_or_defeat",
     "sacrifice_origin_token", "subject_id", "controlled_card_id",
+    "split_axis", "split_value", "isolated_hex", "named_color",
 }
 EFFECT_UNMODELED = (
     "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
-    "split_axis", "split_value", "isolated_hex", "named_color", "barrier_radius",
-    "barrier_origin_id", "finishing_steps",
+    "barrier_radius", "barrier_origin_id", "finishing_steps",
 )
 
 

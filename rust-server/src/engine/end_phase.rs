@@ -110,7 +110,7 @@ fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2
         if e.effect_type != EffectType::MinionBattleExclusion || !e.is_active {
             continue;
         }
-        let cap = e.max_value.unwrap_or(0);
+        let cap = e.max_value.map_or(0, i32::from);
         match caps.iter_mut().find(|c| c.0 == e.source) {
             Some(c) => c.1 += cap,
             None => caps.push((e.source, cap)),
@@ -119,16 +119,13 @@ fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2
     if caps.is_empty() {
         return reductions;
     }
-    if active::topology_active(st) {
-        not_ported!("MINION_BATTLE_EXCLUSION com topologia");
-    }
     let mut excluded: Vec<EntityId> = Vec::new();
     for (origin, cap) in caps {
         let (Some(team), Some(loc)) = (st.team_of(game, origin), st.pos[origin as usize]) else {
             continue;
         };
         let enemy = team.other();
-        let adjacent: Vec<EntityId> = game.board.neighbors[loc as usize]
+        let adjacent: Vec<EntityId> = crate::engine::topology::neighbor_slots(game, st, loc)
             .iter()
             .flatten()
             .filter(|n| game.board.tile(**n).zone == Some(zone))
@@ -410,12 +407,12 @@ pub fn find_nearest_empty_hexes(
     actor: Option<EntityId>,
     allowed: &dyn Fn(TileId) -> bool,
 ) -> Vec<Hex> {
-    if active::topology_active(st) {
-        not_ported!("find_nearest_empty_hexes com efeitos ativos (topologia)");
-    }
+    let start_hex = start;
     let Some(start) = game.board.tile_at(start) else {
         return Vec::new();
     };
+    // As unidades da consulta de topologia: quem anda (`unit_ids=[actor_id]`).
+    let ids = actor.as_slice();
     let mut visited = vec![false; game.board.tiles.len()];
     visited[start as usize] = true;
     let mut queue = std::collections::VecDeque::from([(start, 0)]);
@@ -436,7 +433,24 @@ pub fn find_nearest_empty_hexes(
             found = Some(dist);
         }
         if found.is_none() {
-            for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
+            for nb in crate::engine::topology::neighbor_slots_for(game, st, cur, ids)
+                .iter()
+                .flatten()
+                .copied()
+            {
+                // `get_traversable_neighbors(movement_origin=start)`: toda casa do caminho tem de
+                // ser visível da casa de partida, não só da anterior.
+                if respect_obstacles
+                    && !crate::engine::topology::are_connected(
+                        game,
+                        st,
+                        start_hex,
+                        game.board.tile(nb).hex,
+                        ids,
+                    )
+                {
+                    continue;
+                }
                 if respect_obstacles
                     && crate::engine::rules::is_obstacle_for_actor(game, st, nb, actor)
                     && !crate::engine::rules::is_passable_token(st, nb)
@@ -1360,8 +1374,14 @@ pub fn return_minion_to_zone(
         find_nearest_empty_hexes(game, st, loc_hex, home, true, Some(minion), &can_walk_to);
     let fallback = candidates.is_empty();
     if fallback {
-        let can_place_at = |_: TileId| {
-            crate::engine::rules::can_be_displaced(
+        let can_place_at = |t: TileId| {
+            crate::engine::topology::are_connected(
+                game,
+                st,
+                loc_hex,
+                game.board.tile(t).hex,
+                &[minion],
+            ) && crate::engine::rules::can_be_displaced(
                 game,
                 st,
                 minion,
@@ -1395,7 +1415,16 @@ pub fn return_minion_to_zone(
         let tiles = game.board.tiles.len() as i32;
         let range = (1..=tiles)
             .find(|d| {
-                crate::engine::rules::validate_movement_path(game, st, loc, end, *d, false, None)
+                crate::engine::rules::validate_movement_path(
+                    game,
+                    st,
+                    loc,
+                    end,
+                    *d,
+                    false,
+                    None,
+                    Some(minion),
+                )
             })
             .unwrap_or(tiles);
         Frame {

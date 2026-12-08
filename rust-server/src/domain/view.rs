@@ -595,9 +595,9 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
         },
         "stat_type": e.stat_type.map(|s| s.name()),
         "stat_value": e.stat_value,
-        "split_axis": Value::Null,
-        "split_value": 0,
-        "named_color": Value::Null,
+        "split_axis": e.split_axis.map(|a| a.name()),
+        "split_value": e.split_value,
+        "named_color": e.named_color.map(|c| c.name()),
     })
 }
 

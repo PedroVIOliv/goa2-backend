@@ -231,7 +231,7 @@ fn pre_action_move(play: &Play, move_distance: i32) -> Vec<Frame> {
         affects: AffectsFilter::SelfOnly,
     };
     let effect = ActiveEffect {
-        max_value: Some(move_distance),
+        max_value: Some(move_distance as i16),
         is_active: true,
         ..ActiveEffect::new(EffectType::PreActionMovement, scope, DurationType::NextTurn)
     };

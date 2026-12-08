@@ -38,11 +38,6 @@ pub enum CardContainer {
 pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand> {
     let tokens = target == TargetType::UnitOrToken;
     let on_board_kind = |e: &EntityId| match st.entities[*e as usize].kind {
-        crate::domain::state::EntityKind::Token(crate::domain::state::TokenType::Illusion)
-            if !tokens =>
-        {
-            not_ported!("seleção de unidade com ilusão")
-        }
         crate::domain::state::EntityKind::Token(_) => tokens,
         // `get_units_and_tokens`: a Turret não é unidade nem ficha.
         crate::domain::state::EntityKind::Turret => false,
@@ -56,12 +51,25 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
             .copied()
             .map(Cand::Tile)
             .collect(),
-        TargetType::Unit | TargetType::UnitOrToken => st
-            .board_order()
-            .into_iter()
-            .filter(on_board_kind)
-            .map(Cand::Entity)
-            .collect(),
+        TargetType::Unit | TargetType::UnitOrToken => {
+            let mut out: Vec<Cand> = st
+                .board_order()
+                .into_iter()
+                .filter(on_board_kind)
+                .map(Cand::Entity)
+                .collect();
+            // As ilusões que contam como lacaios amigos também são oferecidas como unidade, no
+            // fim da lista (o Python as acrescenta depois das unidades).
+            if !tokens && crate::engine::active::illusion_minion_team(game, st).is_some() {
+                out.extend(
+                    st.board_order()
+                        .into_iter()
+                        .filter(|e| crate::engine::active::is_equivalent_illusion(game, st, *e))
+                        .map(Cand::Entity),
+                );
+            }
+            out
+        }
         TargetType::Card | TargetType::Number => Vec::new(),
     }
 }
@@ -185,6 +193,9 @@ pub struct SelectStep {
     pub card_has_item: Option<bool>,
     /// `exclude_card_states`: tira as cartas num destes estados.
     pub exclude_card_states: EnumSet<CardState>,
+    /// `exclude_card_id_keys` (só uma chave, o único uso: "escolha duas cartas diferentes"): a
+    /// carta guardada nela não é oferecida.
+    pub exclude_card_key: Option<Key>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
     pub context_hero: Option<HeroRef>,
     /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
@@ -223,6 +234,7 @@ impl SelectStep {
             card_tier_key: None,
             card_has_item: None,
             exclude_card_states: EnumSet::default(),
+            exclude_card_key: None,
             context_hero: None,
             override_player: None,
         }
@@ -274,6 +286,10 @@ impl SelectStep {
             Some(Val::Tier(t)) => Some(*t),
             _ => None,
         };
+        let excluded = match self.exclude_card_key.and_then(|k| st.ctx.some(k)) {
+            Some(Val::Card(c)) => Some(*c),
+            _ => None,
+        };
         let filters_color = !self.card_colors.is_empty() || key_color.is_some();
         // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade: não é oferecida
         // (sem `include_facedown`) e nunca passa por um filtro de identidade.
@@ -291,6 +307,7 @@ impl SelectStep {
             let lost =
                 inst.facedown && matches!(inst.state, CardState::Discard | CardState::Resolved);
             !(lost && (drops_facedown || wants_identity))
+                && excluded != Some(c)
                 && (self.card_action_types.is_empty()
                     || def
                         .primary_action

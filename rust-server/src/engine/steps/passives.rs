@@ -156,3 +156,24 @@ pub fn check_passive_abilities(
     }
     StepResult::then(offers)
 }
+
+/// `LaughStep` (`steps/effects.py`): quem age (sem ator, nada) ri, `True` em `output_key`, o evento
+/// `HERO_LAUGHED` e a passiva `AFTER_LAUGH` antes de tudo o que veio depois deste passo.
+pub fn laugh(output_key: crate::engine::context::Key, st: &mut State) -> StepResult {
+    let Some(actor) = st.current_actor else {
+        return StepResult::done();
+    };
+    st.ctx
+        .set(output_key, crate::engine::context::Val::Bool(true));
+    st.emit(|| {
+        crate::domain::wire::GameEvent::new(crate::domain::wire::EventType::HeroLaughed)
+            .actor(actor)
+    });
+    StepResult::then(vec![
+        Step::CheckPassiveAbilities {
+            trigger: Trigger::AfterLaugh,
+            hero: None,
+        }
+        .into(),
+    ])
+}

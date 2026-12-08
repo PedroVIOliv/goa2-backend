@@ -844,6 +844,236 @@ fn action_options(hero: u8, game: &Game, st: &State, card: CardId) -> Vec<MenuOp
     options
 }
 
+/// Os passos de uma ação secundária de `card` feita por `hero` (a mesma tradução do menu de ação
+/// do turno e da `PerformCardActionStep`): movimento, viagem rápida, ataque, limpar ou nada.
+fn secondary_steps(
+    hero: u8,
+    game: &Game,
+    st: &State,
+    card: CardId,
+    act: Action,
+    val: i32,
+) -> Vec<Frame> {
+    let secondary = |a: Action| {
+        rules::current_secondary(game, st, card)
+            .iter()
+            .find(|(x, _)| *x == a)
+            .map(|(_, v)| *v as i32)
+    };
+    match act {
+        Action::Movement => vec![
+            MoveSequence {
+                range_stat: true,
+                ..MoveSequence::new(hero, secondary(act).unwrap_or(val), Key::TargetHex)
+            }
+            .into(),
+        ],
+        Action::FastTravel => {
+            vec![
+                Step::FastTravelSequence {
+                    unit: hero,
+                    require_zone_change: false,
+                }
+                .into(),
+            ]
+        }
+        Action::Attack => {
+            let mut range = rules::base_stat(game, st, card, Stat::Range);
+            if range == 0 {
+                range = 1;
+            }
+            let mut atk =
+                crate::engine::combat::AttackSequence::new(secondary(act).unwrap_or(val), range);
+            atk.damage_stat = true;
+            atk.range_stat = true;
+            vec![Step::AttackSequence(Box::new(atk)).into()]
+        }
+        Action::Clear => vec![Step::Clear { hero }.into()],
+        _ => vec![Step::LogMessage.into()],
+    }
+}
+
+/// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher): faz uma ação da carta que
+/// está na vaga do turno anterior de outro herói, como quem copia: o menu de ação da carta sem a
+/// defesa, os valores da carta com quem copia como ator. Só a forma `previous_slot=True`, o único
+/// uso. `token_type_override` e `skip_markers` valem para quem copia e para tudo o que a ação
+/// monta, até o `RestoreActionContext`.
+#[derive(Clone, Debug)]
+pub struct PerformCardAction {
+    /// `card_owner_key`: a chave com o herói dono da carta.
+    pub card_owner_key: Key,
+    /// `hero_id`: quem copia a ação.
+    pub performer: u8,
+    pub token_type_override: Option<crate::domain::state::TokenType>,
+    pub skip_markers: bool,
+}
+
+impl PerformCardAction {
+    pub fn resolve(&self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let performer = self.performer;
+        let me = st.hero_entity(performer);
+        let owner = st
+            .ctx
+            .entity(self.card_owner_key)
+            .and_then(|e| st.hero_of(e))
+            .unwrap_or(performer);
+        // `card_in_turn_slot(turn - 1)`: a vaga é `turn - 2` (de zero), e sem carta nela nada.
+        let Some(card) = (st.turn as usize).checked_sub(2).and_then(|slot| {
+            st.heroes[owner as usize]
+                .played
+                .get(slot)
+                .copied()
+                .flatten()
+        }) else {
+            return StepResult::done();
+        };
+        let mut options = action_options(performer, game, st, card);
+        if base.pending.is_none() && st.probe_depth <= 2 {
+            // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
+            // escolher (`goa2.engine.probe`).
+            let frame = Frame {
+                base: base.clone(),
+                step: Step::PerformCardAction(Box::new(self.clone())),
+            };
+            let offered: Vec<MenuOption> = options
+                .iter()
+                .copied()
+                .filter(|o| {
+                    !matches!(o.action, Action::Attack | Action::Skill)
+                        || crate::engine::probe::choice_does_something(
+                            game,
+                            st,
+                            &frame,
+                            Sel::Action(o.action),
+                        )
+                })
+                .collect();
+            if !options.is_empty() && offered.is_empty() {
+                return StepResult::abort();
+            }
+            options = offered;
+        }
+        if let Some(Sel::Action(choice)) = base.pending
+            && let Some(&MenuOption {
+                action: act,
+                value: val,
+                ..
+            }) = options.iter().find(|o| o.action == choice)
+        {
+            let primary = rules::current_primary(game, st, card);
+            let is_primary = Some(act) == primary
+                || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
+            st.ctx.push_action_context(act, card, st.hero_entity(owner));
+            if self.token_type_override.is_some() || self.skip_markers {
+                st.ctx.set(Key::SubstitutionActorId, Val::Entity(me));
+                st.ctx.set(
+                    Key::TokenTypeOverride,
+                    self.token_type_override
+                        .map_or(Val::None, |t| Val::Str(t.name())),
+                );
+                st.ctx.set(Key::SkipMarkers, Val::Bool(self.skip_markers));
+            }
+            let action_steps = if is_primary {
+                st.ctx.set(Key::ReperformingCardId, Val::Card(card));
+                if game.effect(card).is_some() {
+                    effects::get_steps(game, st, performer, card)
+                } else {
+                    // Sem efeito registrado: as primitivas.
+                    let stats = effects::compute_card_stats(game, st, me, card);
+                    match act {
+                        Action::Attack => vec![
+                            crate::engine::combat::AttackSequence::new(
+                                stats.primary_value,
+                                if stats.range == 0 { 1 } else { stats.range },
+                            )
+                            .into(),
+                        ],
+                        Action::Movement => vec![
+                            MoveSequence::new(performer, stats.primary_value, Key::TargetHex)
+                                .into(),
+                        ],
+                        _ => Vec::new(),
+                    }
+                }
+            } else {
+                secondary_steps(performer, game, st, card, act, val)
+            };
+            let mut steps = card_action_lifecycle(
+                game,
+                st,
+                CardAction {
+                    hero: performer,
+                    card,
+                    action: act,
+                    value: val,
+                    is_primary,
+                },
+                action_steps,
+            );
+            steps.push(restore_action_context());
+            return StepResult::then(steps);
+        }
+        let req = Request::new(
+            ReqKind::ChooseAction,
+            Player::Hero(performer),
+            Prompt::with("Choose an action to perform on {}", &[V::CardName(card)]),
+            options.iter().map(|o| Sel::Action(o.action)).collect(),
+        )
+        .live(st, |r| r.info(options.iter().map(|o| o.info())));
+        st.ask(req)
+    }
+}
+
+/// `SwapResolvedCardsStep` (`steps/cards.py`): duas cartas RESOLVIDAS do mesmo herói trocam de
+/// vaga, sem acabar com os efeitos ativos delas (eles seguem a carta, não a vaga). Sem as duas
+/// resolvidas nas vagas, nada acontece.
+pub fn swap_resolved_cards(
+    hero_key: Key,
+    card_a_key: Key,
+    card_b_key: Key,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let (Some(&Val::Card(a)), Some(&Val::Card(b))) =
+        (st.ctx.some(card_a_key), st.ctx.some(card_b_key))
+    else {
+        return StepResult::done();
+    };
+    if a == b {
+        return StepResult::done();
+    }
+    let slot = |c: CardId| {
+        st.heroes[h as usize]
+            .played
+            .iter()
+            .position(|x| *x == Some(c))
+            .filter(|_| st.cards[c as usize].state == CardState::Resolved)
+    };
+    let (Some(ia), Some(ib)) = (slot(a), slot(b)) else {
+        return StepResult::done();
+    };
+    st.heroes[h as usize].played.swap(ia, ib);
+    let (ca, cb) = (st.cards[a as usize], st.cards[b as usize]);
+    for (card, from) in [(a, cb), (b, ca)] {
+        let inst = &mut st.cards[card as usize];
+        inst.set_state(from.state);
+        inst.facedown = from.facedown;
+        inst.played_this_round = from.played_this_round;
+    }
+    let actor = st.current_actor;
+    let victim = st.hero_entity(h);
+    st.emit(|| {
+        GameEvent::new(EventType::ResolvedCardsSwapped)
+            .actor(actor)
+            .target(victim)
+            .meta("card_a_id", V::Card(a))
+            .meta("card_b_id", V::Card(b))
+    });
+    StepResult::done()
+}
+
 /// `ResolveCardStep` (`steps/cards.py`): o menu de ação do turno.
 pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     let Some(card) = st.heroes[hero as usize].current else {
@@ -882,48 +1112,10 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         let is_primary =
             Some(act) == primary || (primary == Some(Action::DefenseSkill) && act == Action::Skill);
         st.ctx.set(Key::CurrentActionType, Val::Action(act));
-        let secondary = |a: Action| {
-            rules::current_secondary(game, st, card)
-                .iter()
-                .find(|(x, _)| *x == a)
-                .map(|(_, v)| *v as i32)
-        };
         let action_steps: Vec<Frame> = if is_primary {
             vec![Step::ResolveCardText { card, hero }.into()]
         } else {
-            match act {
-                Action::Movement => vec![
-                    MoveSequence {
-                        range_stat: true,
-                        ..MoveSequence::new(hero, secondary(act).unwrap_or(val), Key::TargetHex)
-                    }
-                    .into(),
-                ],
-                Action::FastTravel => {
-                    vec![
-                        Step::FastTravelSequence {
-                            unit: hero,
-                            require_zone_change: false,
-                        }
-                        .into(),
-                    ]
-                }
-                Action::Attack => {
-                    let mut range = rules::base_stat(game, st, card, Stat::Range);
-                    if range == 0 {
-                        range = 1;
-                    }
-                    let mut atk = crate::engine::combat::AttackSequence::new(
-                        secondary(act).unwrap_or(val),
-                        range,
-                    );
-                    atk.damage_stat = true;
-                    atk.range_stat = true;
-                    vec![Step::AttackSequence(Box::new(atk)).into()]
-                }
-                Action::Clear => vec![Step::Clear { hero }.into()],
-                _ => vec![Step::LogMessage.into()],
-            }
+            secondary_steps(hero, game, st, card, act, val)
         };
         let action = CardAction {
             hero,
@@ -1411,6 +1603,7 @@ impl PreActionDiscard {
             if !hand_empty {
                 // `EffectManager.expire_effect_by_id`: a carta só fica virada enquanto existe efeito.
                 st.active_effects.retain(|x| x.id != id);
+                crate::engine::active::sync_topology(st);
                 st.ctx.set(Key::PreActionDiscardVictim, Val::Entity(unit));
                 return StepResult {
                     unfinished: true,
