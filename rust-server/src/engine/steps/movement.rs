@@ -58,7 +58,9 @@ impl MoveSequence {
                 .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
         // MOVEMENT_AURA_ZONE (Trailblazer): medida no começo do movimento, em quem está no
         // escopo e não ignora o efeito por imunidade.
-        let pass_through = pass_through || movement_aura_zone_grants(game, st, actor);
+        let pass_through = pass_through
+            || (active::has_type(st, active::EffectType::MovementAuraZone)
+                && movement_aura_zone_grants_slow(game, st, actor));
         let base = Base {
             optional,
             ..Default::default()
@@ -118,10 +120,9 @@ impl MoveSequence {
 }
 
 /// Algum MOVEMENT_AURA_ZONE ativo que dá `grants_pass_through_obstacles` cobre `actor`?
-fn movement_aura_zone_grants(game: &Game, st: &State, actor: EntityId) -> bool {
-    if !active::has_type(st, active::EffectType::MovementAuraZone) {
-        return false;
-    }
+/// A conta fica fora do `resolve` (`#[inline(never)]`): quase nunca há uma aura destas.
+#[inline(never)]
+fn movement_aura_zone_grants_slow(game: &Game, st: &State, actor: EntityId) -> bool {
     let Some(at) = st.pos[actor as usize] else {
         return false;
     };
