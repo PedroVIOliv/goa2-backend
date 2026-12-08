@@ -29,7 +29,7 @@ fn run(path: &str) -> Result<Value, String> {
     }
     let board = Board::builtin(&setup.map).map_err(|e| e.to_string())?;
     let all = heroes().map_err(|e| e.to_string())?;
-    let r = replay::restore(&setup, &decisions, board, &all, GameOptions::default())
+    let r = replay::restore(&setup, &decisions, board, &all, GameOptions { undo: true })
         .map_err(|e| e.to_string())?;
     let mut request = r
         .session

@@ -709,7 +709,8 @@ impl Registry {
                     game_type: new.game_type,
                     cheats: false,
                     seed,
-                    tie_breaker: Some(st.tie_breaker),
+                    // Como o Python: sem draft, a moeda sai da semente e o cabeçalho leva `null`.
+                    tie_breaker: None,
                     rules_version: RULES_VERSION,
                     timed: false,
                 };
