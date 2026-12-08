@@ -1,7 +1,7 @@
 //! Conferência do tabuleiro: cada mapa carregado pelo Rust contra a foto tirada do Python
 //! (`tools/conferencia/dump_board.py`).
 
-use goa2::board::{Board, Hex, MinionType, SpawnKind, Team};
+use goa2::domain::board::{Board, Hex, MinionType, SpawnKind, Team};
 use serde_json::Value;
 use std::collections::BTreeSet;
 

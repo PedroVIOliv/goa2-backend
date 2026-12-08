@@ -3,12 +3,12 @@
 //! Referência: `goa2/engine/phases.py` e os métodos de carta de `goa2/domain/models/unit.py`.
 
 use crate::data::{CardState, Stat};
+use crate::domain::state::{CardId, Game, Phase, State};
 use crate::engine::push_steps;
+use crate::engine::rules;
+use crate::engine::steps::{Step, hero_turn_steps};
 use crate::error::InputError;
 use crate::not_ported;
-use crate::rules;
-use crate::state::{CardId, Game, Phase, State};
-use crate::steps::{Step, hero_turn_steps};
 
 /// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
 fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
@@ -108,7 +108,10 @@ fn start_revelation_phase(game: &Game, st: &mut State) {
 
 fn start_resolution_phase(game: &Game, st: &mut State) {
     st.phase = Phase::Resolution;
-    if crate::active::has_type(st, crate::active::EffectType::AfterCardsPlayedTrigger) {
+    if crate::engine::active::has_type(
+        st,
+        crate::engine::active::EffectType::AfterCardsPlayedTrigger,
+    ) {
         not_ported!("gatilhos AFTER_CARDS_PLAYED na resolução");
     }
     resolve_next_action(game, st);
@@ -120,7 +123,7 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
         end_turn(game, st);
         return;
     }
-    if crate::active::has_type(st, crate::active::EffectType::ReversedInitiative) {
+    if crate::engine::active::has_type(st, crate::engine::active::EffectType::ReversedInitiative) {
         not_ported!("iniciativa invertida (REVERSED_INITIATIVE)");
     }
     let mut candidates: Vec<(u8, i32)> = st
@@ -160,26 +163,29 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
 /// `end_turn`. Os efeitos de turno acabam aqui. Com passos de encerramento, eles rodam antes
 /// e o avanço fica para o `AdvanceTurnStep`, que só então remove os efeitos do turno.
 pub fn end_turn(game: &Game, st: &mut State) {
-    let (finishing, lingering) = crate::active::collect_turn_expiry(st);
+    let (finishing, lingering) = crate::engine::active::collect_turn_expiry(st);
     if finishing.is_empty() {
         advance_turn(game, st, &lingering);
         return;
     }
-    let mut steps = crate::active::finishing_frames(finishing);
+    let mut steps = crate::engine::active::finishing_frames(finishing);
     steps.push(Step::AdvanceTurn { expire: lingering }.into());
     push_steps(st, steps);
 }
 
 /// `AdvanceTurnStep`: remove os efeitos do turno e passa ao turno seguinte (ou ao fim da rodada).
 pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
-    crate::active::remove_effects(st, expire);
+    crate::engine::active::remove_effects(st, expire);
     if st.turn < 4 {
         st.turn += 1;
         st.last_turn_positions = st.pos.clone();
         st.phase = Phase::Planning;
         let mut auto_passed = false;
         // Na ordem dos times (vermelho, azul) e dos heróis em cada time.
-        for team in [crate::board::Team::Red, crate::board::Team::Blue] {
+        for team in [
+            crate::domain::board::Team::Red,
+            crate::domain::board::Team::Blue,
+        ] {
             for h in 0..st.heroes.len() as u8 {
                 if game.heroes[h as usize].team == team && st.heroes[h as usize].hand.is_empty() {
                     st.pending_inputs.push((h, None));

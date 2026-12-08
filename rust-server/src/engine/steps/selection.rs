@@ -1,15 +1,15 @@
 //! Seleção de alvo. Referência: `goa2/engine/steps/selection.py`.
 
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState};
+use crate::domain::state::{CardId, EntityId, Game, State};
+use crate::domain::wire::{Prompt, V};
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Cand, Filter};
+use crate::engine::steps::Step;
 use crate::engine::{
     Base, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
 };
-use crate::filters::{Cand, Filter};
 use crate::not_ported;
-use crate::state::{CardId, EntityId, Game, State};
-use crate::steps::Step;
-use crate::wire::{Prompt, V};
 
 /// `TargetType` da referência.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -36,10 +36,12 @@ pub enum CardContainer {
 pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand> {
     let tokens = target == TargetType::UnitOrToken;
     let on_board_kind = |e: &EntityId| match st.entities[*e as usize].kind {
-        crate::state::EntityKind::Token(crate::state::TokenType::Illusion) if !tokens => {
+        crate::domain::state::EntityKind::Token(crate::domain::state::TokenType::Illusion)
+            if !tokens =>
+        {
             not_ported!("seleção de unidade com ilusão")
         }
-        crate::state::EntityKind::Token(_) => tokens,
+        crate::domain::state::EntityKind::Token(_) => tokens,
         _ => true,
     };
     match target {
@@ -234,7 +236,7 @@ impl SelectStep {
             self.skip_self_filter,
             self.skip_immunity_filter,
         );
-        let bound: Vec<(bool, crate::filters::Bound)> = self
+        let bound: Vec<(bool, crate::engine::filters::Bound)> = self
             .filters
             .iter()
             .chain(&implied)
@@ -253,10 +255,13 @@ impl SelectStep {
                 Cand::Entity(e)
                     if !matches!(
                         st.entities[*e as usize].kind,
-                        crate::state::EntityKind::Token(_)
+                        crate::domain::state::EntityKind::Token(_)
                     ) =>
                 {
-                    if crate::active::has_type(st, crate::active::EffectType::LosBlocker) {
+                    if crate::engine::active::has_type(
+                        st,
+                        crate::engine::active::EffectType::LosBlocker,
+                    ) {
                         not_ported!("can_be_targeted com LOS_BLOCKER");
                     }
                     actor_e.is_some_and(|a| st.pos[a as usize].is_some())
@@ -321,7 +326,13 @@ impl SelectStep {
             };
             let does = |c: &Cand| {
                 let Cand::Num(n) = c else { unreachable!() };
-                crate::probe::choice_does_something_from(game, st, &frame, Sel::Int(*n), Some(0))
+                crate::engine::probe::choice_does_something_from(
+                    game,
+                    st,
+                    &frame,
+                    Sel::Int(*n),
+                    Some(0),
+                )
             };
             let useful: Vec<Cand> = if st.probe_depth > 0 {
                 valid
@@ -427,7 +438,7 @@ impl MultiSelect {
             self.skip_self_filter,
             self.skip_immunity_filter,
         );
-        let bound: Vec<crate::filters::Bound> = self
+        let bound: Vec<crate::engine::filters::Bound> = self
             .filters
             .iter()
             .chain(&implied)
@@ -436,12 +447,12 @@ impl MultiSelect {
         let is_token = |e: EntityId| {
             matches!(
                 st.entities[e as usize].kind,
-                crate::state::EntityKind::Token(_)
+                crate::domain::state::EntityKind::Token(_)
             )
         };
         // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
         let targetable = |e: EntityId| {
-            if crate::active::has_type(st, crate::active::EffectType::LosBlocker) {
+            if crate::engine::active::has_type(st, crate::engine::active::EffectType::LosBlocker) {
                 not_ported!("can_be_targeted com LOS_BLOCKER");
             }
             st.pos[actor as usize].is_some() && st.pos[e as usize].is_some()

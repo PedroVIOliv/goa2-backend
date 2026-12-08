@@ -21,7 +21,7 @@
 //! fronteira da construção.
 //!
 //! Além do replay desde o começo, cada ponto de retomada gravado (começo de turno, fim do
-//! turno 4) é carregado (`goa2::snapshot`) e refeito até o ponto seguinte: assim um efeito
+//! turno 4) é carregado (`goa2::engine::snapshot`) e refeito até o ponto seguinte: assim um efeito
 //! não portado na rodada 1 não esconde o resto da partida.
 //!
 //! As partidas são lidas por uma fila e refeitas em paralelo (uma por fio, no máximo 8): só
@@ -29,13 +29,13 @@
 //! sai na ordem dos arquivos.
 
 use flate2::Crc;
-use goa2::board::Board;
 use goa2::data::{CardState, HeroDef, Stat};
+use goa2::domain::board::Board;
+use goa2::domain::state::{CardId, EntityId, Game, GameType, Phase, State, create_game, digest};
+use goa2::domain::view::{self, Pieces, Viewer};
+use goa2::domain::visibility;
+use goa2::domain::wire::{Events, event_json, request_json, selection_json};
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{CardId, EntityId, Game, GameType, Phase, State, create_game, digest};
-use goa2::view::{self, Pieces, Viewer};
-use goa2::visibility;
-use goa2::wire::{Events, event_json, request_json, selection_json};
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -692,7 +692,9 @@ fn replay(
                 agreed = true;
                 let before = st.phase;
                 match d["answer"].as_str() {
-                    None => goa2::phases::pass_turn(game, st, h).map_err(|e| e.to_string())?,
+                    None => {
+                        goa2::engine::phases::pass_turn(game, st, h).map_err(|e| e.to_string())?
+                    }
                     Some(cid) => {
                         let c = st.heroes[h as usize]
                             .hand
@@ -700,7 +702,8 @@ fn replay(
                             .copied()
                             .find(|c| game.cards[*c as usize].id == cid)
                             .unwrap();
-                        goa2::phases::commit_card(game, st, h, c).map_err(|e| e.to_string())?;
+                        goa2::engine::phases::commit_card(game, st, h, c)
+                            .map_err(|e| e.to_string())?;
                     }
                 }
                 if st.phase != before {
@@ -881,7 +884,7 @@ fn segment(
     end_of_game: &Value,
     contract: &mut Contract,
 ) -> Result<String, String> {
-    let mut st = match goa2::snapshot::load(game, p) {
+    let mut st = match goa2::engine::snapshot::load(game, p) {
         Ok(st) => st,
         Err(why) => return Ok(format!("pulado: {why}")),
     };
@@ -899,7 +902,7 @@ fn segment(
     });
     if p["point"] == "end_phase"
         && let Err(panic) = catch_unwind(AssertUnwindSafe(|| {
-            goa2::phases::start_end_phase(game, &mut st)
+            goa2::engine::phases::start_end_phase(game, &mut st)
         }))
     {
         let msg = panic_message(panic);
@@ -955,7 +958,7 @@ fn segment(
     };
     // Os eventos ficam fora da comparação: a foto não os tem.
     st.events = Events::default();
-    match goa2::snapshot::load(game, next) {
+    match goa2::engine::snapshot::load(game, next) {
         Ok(want) => same_state(&st, &want).map_err(|e| format!("no ponto seguinte: {e}"))?,
         Err(_) if digest(game, &st) != next["digest"] => {
             return Err("no ponto seguinte: resumo diferente".into());
@@ -1041,7 +1044,7 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
             ));
             break 'game;
         }
-        let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
+        let loaded = goa2::engine::snapshot::load(&game, &g["points"][0]).unwrap();
         if let Err(e) = same_state(&loaded, &st) {
             failures.push(format!("{file} semente {seed}: foto inicial: {e}"));
             break 'game;

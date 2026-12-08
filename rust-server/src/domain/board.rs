@@ -199,27 +199,27 @@ impl Board {
 pub const BUILTIN_MAPS: [(&str, &str); 6] = [
     (
         "across_the_river",
-        include_str!("../data/maps/across_the_river.json"),
+        include_str!("../../data/maps/across_the_river.json"),
     ),
     (
         "forgotten_island",
-        include_str!("../data/maps/forgotten_island.json"),
+        include_str!("../../data/maps/forgotten_island.json"),
     ),
     (
         "magma_and_ice",
-        include_str!("../data/maps/magma_and_ice.json"),
+        include_str!("../../data/maps/magma_and_ice.json"),
     ),
     (
         "narrow_passages",
-        include_str!("../data/maps/narrow_passages.json"),
+        include_str!("../../data/maps/narrow_passages.json"),
     ),
     (
         "vexing_cliffs",
-        include_str!("../data/maps/vexing_cliffs.json"),
+        include_str!("../../data/maps/vexing_cliffs.json"),
     ),
     (
         "vexing_cliffs_v2",
-        include_str!("../data/maps/vexing_cliffs_v2.json"),
+        include_str!("../../data/maps/vexing_cliffs_v2.json"),
     ),
 ];
 

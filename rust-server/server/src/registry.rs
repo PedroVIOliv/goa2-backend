@@ -6,11 +6,11 @@
 use crate::config::Config;
 use crate::ids;
 use crate::live::{self, Cmd, Live, Seat};
-use goa2::board::Board;
 use goa2::data::{HeroDef, heroes};
+use goa2::domain::board::Board;
+use goa2::domain::state::{GameType, create_game};
+use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
-use goa2::state::{GameType, create_game};
-use goa2::wire::Events;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -135,7 +135,7 @@ impl Registry {
             .map(|h| h.name.clone())
             .collect();
         let mut boards = Vec::new();
-        for (name, _) in goa2::board::BUILTIN_MAPS {
+        for (name, _) in goa2::domain::board::BUILTIN_MAPS {
             boards.push((name.to_string(), Board::builtin(name).map_err(text_pt)?));
         }
         boards.sort_by(|a, b| a.0.cmp(&b.0));

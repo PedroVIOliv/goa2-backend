@@ -11,12 +11,12 @@
 //! Ainda sem desfazer (F4): `can_rollback` nunca aparece no pedido.
 
 use crate::data::Action;
+use crate::domain::state::{CardId, Game, Phase, State};
+use crate::engine::phases;
 use crate::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
 use crate::error::InputError;
-use crate::phases;
-use crate::state::{CardId, Game, Phase, State};
 
-use crate::wire::{event_json, player_id, request_json, selection_json};
+use crate::domain::wire::{event_json, player_id, request_json, selection_json};
 use serde_json::{Map, Value};
 use std::fmt;
 
@@ -505,7 +505,7 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
         Value::Object(o) => {
             let coord = |k: &str| o.get(k)?.as_i64().and_then(|v| i8::try_from(v).ok());
             let (q, r) = (coord("q")?, coord("r")?);
-            let hex = crate::board::Hex::new(q, r);
+            let hex = crate::domain::board::Hex::new(q, r);
             (coord("s")? == hex.s()).then_some(Sel::Hex(hex))
         }
         _ => None,

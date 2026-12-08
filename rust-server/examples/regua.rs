@@ -17,10 +17,10 @@
 //! `--diag` mede, em vez da régua, o custo de copiar o estado, de listar as opções e de aplicar
 //! uma decisão, em cada ponto de decisão das partidas.
 
-use goa2::board::Board;
+use goa2::domain::board::Board;
+use goa2::domain::state::{CardId, Game, GameType, Phase, State, create_game, digest};
+use goa2::domain::wire::{Events, selection_json};
 use goa2::engine::{Choice, ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{CardId, Game, GameType, Phase, State, create_game, digest};
-use goa2::wire::{Events, selection_json};
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -92,8 +92,8 @@ fn advance(game: &Game, st: &mut State) -> Result<(), String> {
 fn apply(game: &Game, st: &mut State, a: &Answer) -> Result<(), String> {
     let planning = match a {
         Answer::Input(sel) => submit_input(st, *sel).map(|()| false),
-        Answer::Commit(h, c) => goa2::phases::commit_card(game, st, *h, *c).map(|()| true),
-        Answer::Pass(h) => goa2::phases::pass_turn(game, st, *h).map(|()| true),
+        Answer::Commit(h, c) => goa2::engine::phases::commit_card(game, st, *h, *c).map(|()| true),
+        Answer::Pass(h) => goa2::engine::phases::pass_turn(game, st, *h).map(|()| true),
     }
     .map_err(|e| e.to_string())?;
     if !planning || st.phase != Phase::Planning {

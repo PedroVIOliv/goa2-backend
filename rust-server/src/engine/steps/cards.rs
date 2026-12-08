@@ -1,21 +1,21 @@
 //! Passos de carta: descarte forçado, moedas, limpar. Referência:
 //! `goa2/engine/steps/cards.py`.
 
-use crate::active::{self, EffectType};
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Stat};
+use crate::domain::state::{CardId, EntityKind, Game, State};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
+use crate::engine::active::{self, EffectType};
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Filter, UnitKind};
+use crate::engine::rules;
+use crate::engine::steps::movement::MoveSequence;
+use crate::engine::steps::selection::MultiSelect;
+use crate::engine::steps::utility::ForEach;
+use crate::engine::steps::{CardContainer, SelectStep, Step, TargetType};
 use crate::engine::{
     Base, CardRef, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult, UnitRef,
 };
-use crate::filters::{Filter, UnitKind};
 use crate::not_ported;
-use crate::rules;
-use crate::state::{CardId, EntityKind, Game, State};
-use crate::steps::movement::MoveSequence;
-use crate::steps::selection::MultiSelect;
-use crate::steps::utility::ForEach;
-use crate::steps::{CardContainer, SelectStep, Step, TargetType};
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
     SelectStep::card(prompt, output_key, CardContainer::Hand)
@@ -222,7 +222,12 @@ pub fn perform_primary_action(
                             exclude_target_key,
                         },
                     };
-                    if !crate::probe::choice_does_something(game, st, &frame, Sel::Action(action)) {
+                    if !crate::engine::probe::choice_does_something(
+                        game,
+                        st,
+                        &frame,
+                        Sel::Action(action),
+                    ) {
                         options.remove(0);
                     }
                 }
@@ -315,14 +320,15 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
             f.base.optional = false;
         }
     }
-    let action = crate::steps::CardAction {
+    let action = crate::engine::steps::CardAction {
         hero: h,
         card,
         action: Action::Movement,
         value,
         is_primary: primary,
     };
-    let lifecycle = crate::steps::lifecycle_without_piece(game, st, action, action_steps, false);
+    let lifecycle =
+        crate::engine::steps::lifecycle_without_piece(game, st, action, action_steps, false);
     // O defensor age enquanto anda; o `RestoreActionContext` de outro herói segura o aborto
     // (a incapacidade dele não para o texto de quem atacou).
     let mut steps: Vec<Frame> = vec![

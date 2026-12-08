@@ -9,10 +9,10 @@
 //! aplicação dentro de `catch_unwind`. Em pânico (ou erro) a cópia volta, só o autor recebe
 //! `ERROR`, e a partida segue. O envio vem depois da aplicação, então nada saiu ainda.
 
-use goa2::session::{CommandError, Session, SessionResult, py_str};
-use goa2::state::{Game, Phase, State};
-use goa2::view::{self, Viewer};
-use goa2::visibility;
+use goa2::domain::state::{Game, Phase, State};
+use goa2::domain::view::{self, Viewer};
+use goa2::domain::visibility;
+use goa2::engine::session::{CommandError, Session, SessionResult, py_str};
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -443,7 +443,7 @@ impl Live {
             .to_string()
         } else {
             let responder = match &self.st.request {
-                Some(r) => Some(goa2::wire::player_id(&self.game, r.player)),
+                Some(r) => Some(goa2::domain::wire::player_id(&self.game, r.player)),
                 None => self
                     .st
                     .current_actor
@@ -548,7 +548,8 @@ impl Live {
                     return Err("PING hex coordinates must be integers");
                 };
                 let hex = (|| {
-                    let h = goa2::board::Hex::new(i8::try_from(q).ok()?, i8::try_from(r).ok()?);
+                    let h =
+                        goa2::domain::board::Hex::new(i8::try_from(q).ok()?, i8::try_from(r).ok()?);
                     (i64::from(h.s()) == s).then_some(h)
                 })();
                 if hex.is_none_or(|h| self.game.board.tile_at(h).is_none()) {

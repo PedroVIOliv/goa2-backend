@@ -15,12 +15,12 @@
 //! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion, `card_guess`
 //! e `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada".
 
-use crate::active::ActiveEffect;
-use crate::board::{SpawnKind, SpawnPoint, Team};
 use crate::data::{Action, CardState, Tier};
-use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State, TokenType};
-use crate::wire::hex_json;
+use crate::domain::board::{SpawnKind, SpawnPoint, Team};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, Phase, State, TokenType};
+use crate::domain::wire::hex_json;
+use crate::engine::active::ActiveEffect;
+use crate::engine::rules;
 use serde_json::{Map, Value, json};
 
 /// Um objeto JSON montado direto. O `json!` serializa de novo cada valor que não é literal
@@ -141,7 +141,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
     view.insert("card_guess".into(), Value::Null);
     view.insert("card_reveal".into(), Value::Null);
     let position = match viewer {
-        Viewer::Hero(h) => crate::starting_positions::position_view(game, st, h),
+        Viewer::Hero(h) => crate::engine::starting_positions::position_view(game, st, h),
         _ => None,
     };
     view.insert("starting_position".into(), position.unwrap_or(Value::Null));
@@ -227,9 +227,12 @@ fn team_view(
     viewer: Viewer,
     pieces: &mut dyn Pieces,
 ) -> Value {
-    let (_, starting) =
-        crate::state::game_config(game.game_type, game.heroes.len(), game.board.lanes.len())
-            .unwrap_or_default();
+    let (_, starting) = crate::domain::state::game_config(
+        game.game_type,
+        game.heroes.len(),
+        game.board.lanes.len(),
+    )
+    .unwrap_or_default();
     let heroes: Vec<Value> = game
         .heroes
         .iter()
@@ -256,7 +259,7 @@ fn minion_view(game: &Game, st: &State, m: EntityId) -> Value {
     let EntityKind::Minion { team, kind, .. } = e.kind else {
         return Value::Null;
     };
-    let heavy = kind == crate::board::MinionType::Heavy;
+    let heavy = kind == crate::domain::board::MinionType::Heavy;
     obj!({
         "id": game.entity_py_id(e),
         "type": kind.name(),
@@ -556,7 +559,7 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
 // ponytail: o primeiro herói pronto com marcador precisa de `State::marker_entries` (a ordem e as
 // entradas devolvidas) e da foto dele.
 fn markers(game: &Game, st: &State) -> Value {
-    use crate::state::MarkerType;
+    use crate::domain::state::MarkerType;
     let names = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
     names
         .iter()

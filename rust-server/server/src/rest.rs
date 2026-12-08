@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use goa2::state::GameType;
+use goa2::domain::state::GameType;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 

@@ -4,21 +4,21 @@
 //! `goa2/engine/stats.py` (`calculate_minion_defense_modifier`), `goa2/engine/rules.py`
 //! (imunidade, `attack_is_basic`).
 
-use crate::active::EffectType;
-use crate::board::{MinionType, Team};
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Stat, Trigger};
+use crate::domain::board::{MinionType, Team};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, Phase, State};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
+use crate::engine::active::EffectType;
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::Filter;
+use crate::engine::rules;
+use crate::engine::steps::{SelectStep, Step};
 use crate::engine::{
     Base, CardRef, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
     UnitRef,
 };
-use crate::filters::Filter;
 use crate::not_ported;
-use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, MarkerType, Phase, State};
-use crate::steps::{SelectStep, Step};
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `AttackSequenceStep`: escolhe o alvo, abre a reação e resolve o combate.
 #[derive(Clone, Debug)]
@@ -242,9 +242,9 @@ pub fn is_immune_to_actor(
         e.effect_type == EffectType::ImmunityEnemyActions
             && e.is_active
             && (enemy || e.blocks_friendly_actors)
-            && if e.scope.shape == crate::active::Shape::Radius {
+            && if e.scope.shape == crate::engine::active::Shape::Radius {
                 st.pos[target as usize]
-                    .is_some_and(|t| crate::active::is_in_scope(game, st, e, target, t))
+                    .is_some_and(|t| crate::engine::active::is_in_scope(game, st, e, target, t))
             } else {
                 e.protected_unit() == target
             }
@@ -261,11 +261,15 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
         return 0;
     };
     if st.entities.iter().zip(&st.pos).any(|(e, p)| {
-        p.is_some() && matches!(e.kind, EntityKind::Token(crate::state::TokenType::Illusion))
+        p.is_some()
+            && matches!(
+                e.kind,
+                EntityKind::Token(crate::domain::state::TokenType::Illusion)
+            )
     }) {
         not_ported!("modificador de defesa com ilusão no tabuleiro");
     }
-    if crate::active::topology_active(st) {
+    if crate::engine::active::topology_active(st) {
         not_ported!("modificador de defesa com topologia");
     }
     let center = game.board.tile(t).hex;
@@ -334,7 +338,7 @@ pub fn reaction_window(
             !(block_primary && primary_def && !secondary_def) && (primary_def || secondary_def)
         })
         .collect();
-    if crate::active::has_type(st, EffectType::DiscardShield) {
+    if crate::engine::active::has_type(st, EffectType::DiscardShield) {
         not_ported!("cartas-escudo (DISCARD_SHIELD) na reação");
     }
     let block_stat = if st.ctx.truthy(Key::DefenseUsesInitiative) {
@@ -646,7 +650,7 @@ pub fn defeat_unit(
             st.markers[i] = None;
         }
     }
-    crate::active::expire_by_source(game, st, victim);
+    crate::engine::active::expire_by_source(game, st, victim);
     let remove = vec![
         Step::RemoveUnit {
             unit: UnitRef::Id(victim),
@@ -667,7 +671,7 @@ pub fn defeat_unit(
     };
     match st.entities[victim as usize].kind {
         EntityKind::Hero(h) => {
-            crate::phases::resolve_current_card(st, h);
+            crate::engine::phases::resolve_current_card(st, h);
             st.unresolved.retain(|x| *x != h);
             if !st.heroes_defeated_this_round.contains(&h) {
                 st.heroes_defeated_this_round.push(h);
@@ -717,7 +721,7 @@ pub fn defeat_unit(
             if let Some(k) = killer_hero {
                 gold_gained(st, k, minion_value(kind), "minion_kill");
             }
-            if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
+            if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
                 not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
             }
         }
@@ -785,7 +789,7 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
     hero.discard.push(card);
     st.cards[card as usize].state = CardState::Discard;
     st.cards[card as usize].facedown = false;
-    crate::active::expire_by_card(st, card);
+    crate::engine::active::expire_by_card(st, card);
     st.ctx.set(Key::DiscardedCardId, Val::Card(card));
     st.ctx
         .set(Key::DiscardedCardOwnerId, Val::Entity(st.hero_entity(h)));
@@ -821,14 +825,14 @@ fn minion_protections<'a>(
     game: &'a Game,
     st: &'a State,
     minion: EntityId,
-) -> impl Iterator<Item = &'a crate::active::ActiveEffect> {
+) -> impl Iterator<Item = &'a crate::engine::active::ActiveEffect> {
     let EntityKind::Minion { kind, .. } = st.entities[minion as usize].kind else {
         unreachable!()
     };
     st.active_effects.iter().filter(move |e| {
         e.effect_type == EffectType::MinionProtection
-            && crate::active::is_effect_active(e, st)
-            && crate::active::is_unit_in_effect_scope(game, st, e, minion)
+            && crate::engine::active::is_effect_active(e, st)
+            && crate::engine::active::is_unit_in_effect_scope(game, st, e, minion)
             && (e.protected_minion_types.is_empty() || e.protected_minion_types.contains(&kind))
     })
 }
@@ -892,7 +896,7 @@ pub fn check_minion_protection(
         .cloned();
     let Some(protection) = protection else {
         minion_defeat(st, minion, killer);
-        if crate::active::has_type(st, EffectType::MinionDefeatBounty) {
+        if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
             not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
         }
         return StepResult::then(vec![

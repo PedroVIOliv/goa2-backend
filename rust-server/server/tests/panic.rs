@@ -4,10 +4,10 @@
 //! duas cartas, ainda não portada), fechar o planejamento cai num `not_ported!`. O Emmitt não é
 //! herói pronto, então a partida é montada direto com o motor, sem passar pelo `POST /games`.
 
-use goa2::board::Board;
 use goa2::data::heroes;
-use goa2::state::{GameType, create_game};
-use goa2::wire::Events;
+use goa2::domain::board::Board;
+use goa2::domain::state::{GameType, create_game};
+use goa2::domain::wire::Events;
 use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;

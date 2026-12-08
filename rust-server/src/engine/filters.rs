@@ -4,15 +4,15 @@
 //! do Python, com o mesmo nome. `bind` prepara o filtro uma vez por seleção (como o `bind`
 //! do Python) e `Bound::check` responde por candidato.
 
-use crate::board::{Hex, TileId};
-use crate::context::{Key, Val};
 use crate::data::CardState;
+use crate::domain::board::{Hex, TileId};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
 use crate::engine::UnitRef;
+use crate::engine::context::{Key, Val};
+use crate::engine::rules;
+use crate::engine::steps::CardContainer;
+use crate::engine::steps::utility::Comparison;
 use crate::not_ported;
-use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, State};
-use crate::steps::CardContainer;
-use crate::steps::utility::Comparison;
 
 /// Um candidato de seleção.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -61,7 +61,9 @@ pub enum Filter {
         require_zone_change: bool,
     },
     /// `TeamFilter` (`filters_units.py`).
-    Team { relation: crate::combat::Relation },
+    Team {
+        relation: crate::engine::combat::Relation,
+    },
     /// `UnitTypeFilter` (`filters_units.py`).
     UnitType(UnitKind),
     /// `ExcludeIdentityFilter` (`filters_units.py`).
@@ -92,7 +94,7 @@ pub enum Filter {
     /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
     PlayedCard { action: crate::data::Action },
     /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
-    HasMarker(crate::state::MarkerType),
+    HasMarker(crate::domain::state::MarkerType),
     /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
     /// parceiro andando o mesmo tanto na mesma direção.
     CoMoverValidHex {
@@ -164,9 +166,9 @@ pub enum Filter {
     /// herói inimigo passar.
     AdjacentToObstacles { min_count: u8 },
     /// `TokenTypeFilter` (`filters_units.py`): uma ficha deste tipo; `None`, de qualquer tipo.
-    TokenType(Option<crate::state::TokenType>),
+    TokenType(Option<crate::domain::state::TokenType>),
     /// `MinionTypesFilter` (`filters_units.py`): um lacaio de um destes tipos.
-    MinionTypes(&'static [crate::board::MinionType]),
+    MinionTypes(&'static [crate::domain::board::MinionType]),
     /// `BattleZoneFilter` (`filters_hex.py`): casa de uma zona de batalha. Com a ultimate do
     /// Dodger (Tide of Darkness), toda casa conta para ele.
     BattleZone,
@@ -217,14 +219,14 @@ impl Filter {
     /// `TeamFilter(relation="ENEMY")`.
     pub fn enemy() -> Filter {
         Filter::Team {
-            relation: crate::combat::Relation::Enemy,
+            relation: crate::engine::combat::Relation::Enemy,
         }
     }
 
     /// `TeamFilter(relation="FRIENDLY")`.
     pub fn friendly() -> Filter {
         Filter::Team {
-            relation: crate::combat::Relation::Friendly,
+            relation: crate::engine::combat::Relation::Friendly,
         }
     }
 
@@ -277,7 +279,7 @@ pub enum Bound {
         is_obstacle: bool,
         exclude: Option<EntityId>,
     },
-    Team(crate::combat::Relation),
+    Team(crate::engine::combat::Relation),
     UnitType(UnitKind),
     Exclude(bool, Vec<Val>),
     Immunity,
@@ -294,7 +296,7 @@ pub enum Bound {
 fn is_illusion(st: &State, e: EntityId) -> bool {
     matches!(
         st.entities[e as usize].kind,
-        crate::state::EntityKind::Token(crate::state::TokenType::Illusion)
+        crate::domain::state::EntityKind::Token(crate::domain::state::TokenType::Illusion)
     )
 }
 
@@ -344,7 +346,7 @@ impl Filter {
                 }
             }
             Filter::Range(r) => {
-                if !r.geometric && crate::active::topology_active(st) {
+                if !r.geometric && crate::engine::active::topology_active(st) {
                     not_ported!("RangeFilter com topologia");
                 }
                 let max_r = ctx_int(st, r.max_key).or(r.max);
@@ -385,7 +387,8 @@ impl Filter {
             } => {
                 let uid = unit.or_else(|| actor_entity(st));
                 let origin = uid.and_then(|u| {
-                    let crate::state::EntityKind::Hero(h) = st.entities[u as usize].kind else {
+                    let crate::domain::state::EntityKind::Hero(h) = st.entities[u as usize].kind
+                    else {
                         not_ported!("viagem rápida de quem não é herói");
                     };
                     if !rules::can_fast_travel(game, st, u) {
@@ -466,18 +469,18 @@ impl Bound {
                     return false;
                 };
                 match relation {
-                    crate::combat::Relation::SelfOnly => actor == target,
-                    crate::combat::Relation::Friendly => at == tt && actor != target,
-                    crate::combat::Relation::Enemy => at != tt,
+                    crate::engine::combat::Relation::SelfOnly => actor == target,
+                    crate::engine::combat::Relation::Friendly => at == tt && actor != target,
+                    crate::engine::combat::Relation::Enemy => at != tt,
                 }
             }
             Bound::UnitType(k) => {
                 let Cand::Entity(e) = c else { return false };
                 match (k, st.entities[e as usize].kind) {
-                    (UnitKind::Hero, crate::state::EntityKind::Hero(_)) => true,
-                    (UnitKind::Minion, crate::state::EntityKind::Minion { .. }) => true,
-                    (UnitKind::Token, crate::state::EntityKind::Token(_)) => true,
-                    (UnitKind::Minion, crate::state::EntityKind::Token(_))
+                    (UnitKind::Hero, crate::domain::state::EntityKind::Hero(_)) => true,
+                    (UnitKind::Minion, crate::domain::state::EntityKind::Minion { .. }) => true,
+                    (UnitKind::Token, crate::domain::state::EntityKind::Token(_)) => true,
+                    (UnitKind::Minion, crate::domain::state::EntityKind::Token(_))
                         if is_illusion(st, e) =>
                     {
                         not_ported!("UnitTypeFilter com ilusão")
@@ -508,7 +511,7 @@ impl Bound {
                 // Ficha: só a imune a ações inimigas (`is_immune_to_enemy_actions`) sai, e só
                 // para quem é de outro time que o dono. Nenhuma ficha cria ATTACK_IMMUNITY.
                 let entity = st.entities[e as usize];
-                if let crate::state::EntityKind::Token(_) = entity.kind {
+                if let crate::domain::state::EntityKind::Token(_) = entity.kind {
                     let actor_team = st.current_actor.and_then(|a| st.team_of(game, a));
                     let owner_team = entity.owner.map(|h| game.heroes[h as usize].team);
                     return !(entity.immune
@@ -516,15 +519,15 @@ impl Bound {
                         && owner_team.is_some()
                         && actor_team != owner_team);
                 }
-                if crate::combat::is_immune_to_actor(game, st, e, st.current_actor) {
+                if crate::engine::combat::is_immune_to_actor(game, st, e, st.current_actor) {
                     return false;
                 }
                 if st.ctx.some(Key::CurrentActionType)
                     == Some(&Val::Action(crate::data::Action::Attack))
                 {
                     let actor = st.current_actor;
-                    let basic = crate::combat::attack_is_basic(game, st, actor);
-                    if crate::active::is_immune_to_attack(st, e, actor, basic) {
+                    let basic = crate::engine::combat::attack_is_basic(game, st, actor);
+                    if crate::engine::active::is_immune_to_attack(st, e, actor, basic) {
                         return false;
                     }
                 }
@@ -541,7 +544,7 @@ impl Bound {
                     return false;
                 }
                 let _ = (u, from);
-                if crate::active::topology_active(st) {
+                if crate::engine::active::topology_active(st) {
                     not_ported!("FastTravelDestinationFilter com topologia");
                 }
                 if rules::is_obstacle_for_actor(game, st, t, Some(*u)) {
@@ -558,7 +561,7 @@ impl Bound {
 
 /// Topologia (`engine/topology.py`): sem restrição de topologia, tudo está conectado.
 fn topology_guard(st: &State, what: &str) {
-    if crate::active::topology_active(st) {
+    if crate::engine::active::topology_active(st) {
         not_ported!("topologia ({what})");
     }
 }
@@ -623,14 +626,14 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 return false;
             };
             let team = Filter::Team {
-                relation: crate::combat::Relation::Enemy,
+                relation: crate::engine::combat::Relation::Enemy,
             }
             .bind(game, st);
             let immunity = Filter::Immunity.bind(game, st);
             (0..st.entities.len() as EntityId).any(|e| {
                 if matches!(
                     st.entities[e as usize].kind,
-                    crate::state::EntityKind::Token(_)
+                    crate::domain::state::EntityKind::Token(_)
                 ) {
                     return false;
                 }
@@ -689,7 +692,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 };
                 let moved_is_token = matches!(
                     st.entities[moved as usize].kind,
-                    crate::state::EntityKind::Token(_)
+                    crate::domain::state::EntityKind::Token(_)
                 );
                 path[..path.len().saturating_sub(1)]
                     .iter()
@@ -764,7 +767,13 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         Filter::CanBeMovedByActor => {
             let Cand::Entity(e) = c else { return false };
             st.current_actor.is_none_or(|a| {
-                rules::can_be_displaced(game, st, e, a, crate::active::DisplacementType::Move)
+                rules::can_be_displaced(
+                    game,
+                    st,
+                    e,
+                    a,
+                    crate::engine::active::DisplacementType::Move,
+                )
             })
         }
         Filter::UnitOnSpawnPoint => match c {
@@ -964,8 +973,8 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             match st.entities[e as usize].kind {
                 EntityKind::Minion { kind, .. } => types.contains(&kind),
                 // A ilusão conta como lacaio corpo a corpo com ILLUSION_MINION_EQUIVALENCE.
-                EntityKind::Token(crate::state::TokenType::Illusion)
-                    if types.contains(&crate::board::MinionType::Melee) =>
+                EntityKind::Token(crate::domain::state::TokenType::Illusion)
+                    if types.contains(&crate::domain::board::MinionType::Melee) =>
                 {
                     not_ported!("MinionTypesFilter com ilusão")
                 }
@@ -990,7 +999,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(sp) = tile.spawn.map(|i| game.board.spawn_points[i as usize]) else {
                 return false;
             };
-            if !matches!(sp.kind, crate::board::SpawnKind::Minion(_)) {
+            if !matches!(sp.kind, crate::domain::board::SpawnKind::Minion(_)) {
                 return false;
             }
             let Some(team) = st.current_actor.and_then(|a| st.team_of(game, a)) else {
@@ -1096,7 +1105,7 @@ fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
         !minion_only
             || matches!(
                 game.board.spawn_points[i as usize].kind,
-                crate::board::SpawnKind::Minion(_)
+                crate::domain::board::SpawnKind::Minion(_)
             )
     })
 }

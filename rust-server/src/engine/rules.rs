@@ -4,12 +4,12 @@
 //! (pode fazer a ação?), `goa2/engine/rules.py` (zonas seguras da viagem rápida),
 //! `goa2/domain/models/card.py` (valores da carta).
 
-use crate::active::{self, DisplacementType, EffectType};
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Tier};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, State};
 use crate::effects;
+use crate::engine::active::{self, DisplacementType, EffectType};
+use crate::engine::context::{Key, Val};
 use crate::not_ported;
-use crate::state::{CardId, EntityId, EntityKind, Game, MarkerType, State};
 
 const MARKER_TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
 
@@ -238,7 +238,7 @@ pub fn can_perform_action(
 pub fn safe_zones_for_fast_travel(
     game: &Game,
     st: &State,
-    team: crate::board::Team,
+    team: crate::domain::board::Team,
     zone: u8,
 ) -> Vec<u8> {
     let has_enemy = |z: u8| {
@@ -344,7 +344,7 @@ pub fn can_be_displaced(
 /// `is_terrain_hex`: terreno do tabuleiro, ou a casa de uma unidade petrificada (PETRIFY). No
 /// Python só `TerrainFilter`, `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` e a casa de
 /// pouso do movimento em grupo leem assim; quem portar um deles lê o terreno por aqui.
-pub fn is_terrain_hex(game: &Game, st: &State, t: crate::board::TileId) -> bool {
+pub fn is_terrain_hex(game: &Game, st: &State, t: crate::domain::board::TileId) -> bool {
     if game.board.tile(t).terrain {
         return true;
     }
@@ -365,7 +365,7 @@ pub fn is_terrain_hex(game: &Game, st: &State, t: crate::board::TileId) -> bool 
 pub fn is_obstacle_for_actor(
     game: &Game,
     st: &State,
-    t: crate::board::TileId,
+    t: crate::domain::board::TileId,
     actor: Option<EntityId>,
 ) -> bool {
     if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
@@ -398,7 +398,7 @@ pub fn is_obstacle_for_actor(
 fn static_barrier_blocks(
     game: &Game,
     st: &State,
-    t: crate::board::TileId,
+    t: crate::domain::board::TileId,
     actor: EntityId,
 ) -> bool {
     st.active_effects
@@ -423,7 +423,7 @@ fn static_barrier_blocks(
             if active::topology_active(st) {
                 not_ported!("STATIC_BARRIER com topologia");
             }
-            let dist = |a: crate::board::TileId, b: crate::board::TileId| {
+            let dist = |a: crate::domain::board::TileId, b: crate::domain::board::TileId| {
                 i32::from(game.board.tile(a).hex.distance(game.board.tile(b).hex))
             };
             let inside = |d: i32| d <= e.barrier_radius;
@@ -432,11 +432,11 @@ fn static_barrier_blocks(
 }
 
 /// `is_passable_token`: uma mina deixa passar (sem pousar).
-pub fn is_passable_token(st: &State, t: crate::board::TileId) -> bool {
+pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
     matches!(
         st.occupant[t as usize].map(|e| st.entities[e as usize].kind),
         Some(EntityKind::Token(
-            crate::state::TokenType::MineBlast | crate::state::TokenType::MineDud,
+            crate::domain::state::TokenType::MineBlast | crate::domain::state::TokenType::MineDud,
         ))
     )
 }
@@ -445,11 +445,11 @@ pub fn is_passable_token(st: &State, t: crate::board::TileId) -> bool {
 pub fn find_reachable(
     game: &Game,
     st: &State,
-    start: crate::board::TileId,
+    start: crate::domain::board::TileId,
     max_steps: i32,
     pass_through: bool,
     _moved: Option<EntityId>,
-) -> Vec<crate::board::TileId> {
+) -> Vec<crate::domain::board::TileId> {
     let actor = st.current_actor;
     if active::topology_active(st) {
         not_ported!("find_reachable_hexes com topologia");
@@ -491,8 +491,8 @@ pub fn find_reachable(
 pub fn validate_movement_path(
     game: &Game,
     st: &State,
-    start: crate::board::TileId,
-    end: crate::board::TileId,
+    start: crate::domain::board::TileId,
+    end: crate::domain::board::TileId,
     max_steps: i32,
     pass_through: bool,
 ) -> bool {

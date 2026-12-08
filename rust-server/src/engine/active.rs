@@ -10,13 +10,13 @@
 //! subject_id, origin_hex, direction, barreira, topologia, passiva concedida...) entram com
 //! quem precisar. Os tipos que dependem deles param com "não portado" onde são consultados.
 
-use crate::board::{MinionType, TileId};
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat};
+use crate::domain::board::{MinionType, TileId};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::domain::wire::{EventType, GameEvent};
+use crate::engine::context::{Key, Val};
 use crate::engine::{Frame, StepResult};
 use crate::not_ported;
-use crate::state::{CardId, EntityId, EntityKind, Game, State};
-use crate::wire::{EventType, GameEvent};
 use serde::Deserialize;
 
 /// Um conjunto pequeno de um enum sem campos: as listas curtas do Python (restrições, cores,
@@ -504,7 +504,7 @@ pub fn unit_ignores_effect_due_to_immunity(
     {
         return true;
     }
-    crate::combat::is_immune_to_actor(game, st, unit, Some(e.source))
+    crate::engine::combat::is_immune_to_actor(game, st, unit, Some(e.source))
 }
 
 /// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?
@@ -575,7 +575,11 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
         }
     }
     if e.origin_action_type == Some(Action::Attack) {
-        e.origin_attack_is_basic = Some(crate::combat::attack_is_basic(game, st, st.current_actor));
+        e.origin_attack_is_basic = Some(crate::engine::combat::attack_is_basic(
+            game,
+            st,
+            st.current_actor,
+        ));
     }
     e.id = st.next_entity_id;
     st.next_entity_id += 1;
@@ -611,14 +615,14 @@ pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
     let mut frames = Vec::new();
     for (source, steps) in finishing {
         frames.push(
-            crate::steps::Step::SetActor {
+            crate::engine::steps::Step::SetActor {
                 actor: crate::engine::UnitRef::Id(source),
                 save_key: None,
             }
             .into(),
         );
         frames.extend(steps);
-        frames.push(crate::steps::Step::FinishedExpiringEffect.into());
+        frames.push(crate::engine::steps::Step::FinishedExpiringEffect.into());
     }
     frames
 }
@@ -699,7 +703,7 @@ pub struct CreateEffectStep {
 /// O passo de uma carta (`get_steps`/`get_defense_steps` carimbam a carta).
 pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
     effect.source_card = Some(card);
-    crate::steps::Step::CreateEffect(Box::new(CreateEffectStep {
+    crate::engine::steps::Step::CreateEffect(Box::new(CreateEffectStep {
         effect,
         except_attacker_key: None,
     }))

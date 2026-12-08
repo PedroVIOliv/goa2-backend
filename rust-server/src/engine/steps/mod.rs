@@ -1,19 +1,19 @@
 //! Os passos. Cada variante de `Step` é uma classe `*Step` do Python, com o mesmo nome e os
 //! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
 
-use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Trigger};
+use crate::domain::state::{CardId, EntityId, Game, State};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Cand, Filter};
+use crate::engine::rules;
+use crate::engine::steps::movement::{MoveSequence, MoveUnit};
 use crate::engine::{
     Base, CardRef, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
     UnitRef,
 };
-use crate::filters::{Cand, Filter};
 use crate::not_ported;
-use crate::rules;
-use crate::state::{CardId, EntityId, Game, State};
-use crate::steps::movement::{MoveSequence, MoveUnit};
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 pub mod cards;
 pub mod markers;
@@ -68,7 +68,7 @@ pub enum Step {
         processed: Vec<EntityId>,
     },
     CheckLanePush,
-    AttackSequence(Box<crate::combat::AttackSequence>),
+    AttackSequence(Box<crate::engine::combat::AttackSequence>),
     ResolveCombat {
         damage: i32,
         target_key: Key,
@@ -90,8 +90,8 @@ pub enum Step {
         unit: UnitRef,
     },
     TriggerGameOver {
-        winner: crate::board::Team,
-        condition: crate::combat::Victory,
+        winner: crate::domain::board::Team,
+        condition: crate::engine::combat::Victory,
     },
     // steps/reactions.py
     ReactionWindow {
@@ -163,21 +163,21 @@ pub enum Step {
     },
     CheckContextCondition {
         input_key: Key,
-        operator: crate::steps::utility::Comparison,
+        operator: crate::engine::steps::utility::Comparison,
         threshold: i64,
         output_key: Key,
     },
     CheckHeroDefeatedThisRound {
         output_key: Key,
     },
-    MayRepeatOnce(Box<crate::steps::utility::MayRepeat>),
+    MayRepeatOnce(Box<crate::engine::steps::utility::MayRepeat>),
     Count(Box<utility::CountStep>),
     CollectUnits(Box<utility::CountStep>),
     ForEach(Box<utility::ForEach>),
     CheckUnitType {
         /// `unit_id`/`unit_key`: sem unidade na chave, o resultado é `False`.
         unit: UnitRef,
-        expected: crate::filters::UnitKind,
+        expected: crate::engine::filters::UnitKind,
         output_key: Key,
     },
     CheckUnitFilters {
@@ -252,12 +252,12 @@ pub enum Step {
         amount: u8,
     },
     // steps/effects.py
-    OfferPassive(crate::steps::passives::OfferPassive),
+    OfferPassive(crate::engine::steps::passives::OfferPassive),
     MarkPassiveUsed {
         card: CardId,
     },
     // steps/effects.py
-    CreateEffect(Box<crate::active::CreateEffectStep>),
+    CreateEffect(Box<crate::engine::active::CreateEffectStep>),
     // steps/combat.py
     CheckMinionProtection {
         minion: EntityId,
@@ -289,13 +289,13 @@ pub enum Step {
     },
     /// `PlaceMarkerStep` (`steps/markers.py`).
     PlaceMarker {
-        marker: crate::state::MarkerType,
+        marker: crate::domain::state::MarkerType,
         target_key: Key,
         value: i8,
     },
     /// `RemoveMarkerStep` (`steps/markers.py`).
     RemoveMarker {
-        marker: crate::state::MarkerType,
+        marker: crate::domain::state::MarkerType,
     },
     /// `CoDirectionalDragStep` (`steps/movement.py`): a âncora vai à casa escolhida e o parceiro
     /// anda o mesmo vetor. As chaves: âncora, parceiro, destino da âncora, destino do parceiro.
@@ -304,31 +304,31 @@ pub enum Step {
         ignore_path_obstacles: bool,
         anchor_is_token: bool,
     },
-    // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
+    // Fim da rodada (`src/engine/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
     EndPhase,
     MinionBattle,
     ChooseMinionRemoval {
-        losing_team: crate::board::Team,
+        losing_team: crate::domain::board::Team,
         remaining_to_remove: u8,
-        zone: crate::board::ZoneId,
+        zone: crate::domain::board::ZoneId,
     },
     LanePush {
         lane: u8,
-        losing_team: crate::board::Team,
-        target_zone: Option<crate::board::ZoneId>,
+        losing_team: crate::domain::board::Team,
+        target_zone: Option<crate::domain::board::ZoneId>,
         skip_wave_counter: bool,
     },
     EndPhaseCleanup,
     ResolveUpgrades,
     RoundReset,
     ResolveDisplacement {
-        displacements: Vec<(EntityId, crate::board::Hex)>,
+        displacements: Vec<(EntityId, crate::domain::board::Hex)>,
     },
     PlaceUnit {
         unit: UnitRef,
         destination_key: Key,
-        target_hex: Option<crate::board::Hex>,
+        target_hex: Option<crate::domain::board::Hex>,
     },
     // steps/markers.py
     PlaceToken(markers::PlaceToken),
@@ -364,8 +364,8 @@ impl From<SelectStep> for Step {
     }
 }
 
-impl From<crate::combat::AttackSequence> for Step {
-    fn from(a: crate::combat::AttackSequence) -> Step {
+impl From<crate::engine::combat::AttackSequence> for Step {
+    fn from(a: crate::engine::combat::AttackSequence) -> Step {
         Step::AttackSequence(Box::new(a))
     }
 }
@@ -382,14 +382,14 @@ impl From<MoveUnit> for Step {
     }
 }
 
-impl From<crate::steps::utility::MayRepeat> for Step {
-    fn from(m: crate::steps::utility::MayRepeat) -> Step {
+impl From<crate::engine::steps::utility::MayRepeat> for Step {
+    fn from(m: crate::engine::steps::utility::MayRepeat) -> Step {
         Step::MayRepeatOnce(Box::new(m))
     }
 }
 
-impl From<crate::active::CreateEffectStep> for Step {
-    fn from(c: crate::active::CreateEffectStep) -> Step {
+impl From<crate::engine::active::CreateEffectStep> for Step {
+    fn from(c: crate::engine::active::CreateEffectStep) -> Step {
         Step::CreateEffect(Box::new(c))
     }
 }
@@ -463,27 +463,34 @@ impl Step {
                 if !st.has_board_presence(h) {
                     return StepResult::abort_if(*abort_on_defeat);
                 }
-                if crate::active::has_type(st, crate::active::EffectType::PreActionDiscard) {
+                if crate::engine::active::has_type(
+                    st,
+                    crate::engine::active::EffectType::PreActionDiscard,
+                ) {
                     not_ported!("ResolvePreActionDiscardStep com PRE_ACTION_DISCARD");
                 }
                 StepResult::done()
             }
             Step::DiscardCard { card, hero } => match (card.resolve(st), hero.resolve(st)) {
-                (Some(c), Some(h)) => crate::combat::discard_card(c, h, st),
+                (Some(c), Some(h)) => crate::engine::combat::discard_card(c, h, st),
                 _ => StepResult::done(),
             },
             Step::AttackSequence(a) => a.resolve(base, game, st),
             Step::ResolveCombat { damage, target_key } => {
-                crate::combat::resolve_combat(*damage, *target_key, game, st)
+                crate::engine::combat::resolve_combat(*damage, *target_key, game, st)
             }
             Step::DefeatUnit {
                 victim,
                 killer,
                 assist_multiplier,
             } => match victim.given(st) {
-                Some(victim) => {
-                    crate::combat::defeat_unit(victim, *killer, *assist_multiplier, game, st)
-                }
+                Some(victim) => crate::engine::combat::defeat_unit(
+                    victim,
+                    *killer,
+                    *assist_multiplier,
+                    game,
+                    st,
+                ),
                 None => StepResult::done(),
             },
             Step::CheckTargetDefeated {
@@ -506,13 +513,13 @@ impl Step {
                 StepResult::done()
             }
             Step::TriggerGameOver { winner, condition } => {
-                crate::combat::trigger_game_over(*winner, *condition, st)
+                crate::engine::combat::trigger_game_over(*winner, *condition, st)
             }
             Step::ReactionWindow { target_key } => {
-                crate::combat::reaction_window(*target_key, base, game, st)
+                crate::engine::combat::reaction_window(*target_key, base, game, st)
             }
-            Step::ResolveDefenseText => crate::combat::resolve_defense_text(game, st),
-            Step::ResolveOnBlockEffect => crate::combat::resolve_on_block(game, st),
+            Step::ResolveDefenseText => crate::engine::combat::resolve_defense_text(game, st),
+            Step::ResolveOnBlockEffect => crate::engine::combat::resolve_on_block(game, st),
             Step::RestoreActionType => {
                 if let Some(Val::List(mut stack)) = st.ctx.remove(Key::ActionTypeStack) {
                     if let Some(prev) = stack.pop() {
@@ -522,7 +529,9 @@ impl Step {
                 }
                 StepResult::done()
             }
-            Step::SetActor { actor, save_key } => crate::combat::set_actor(*actor, *save_key, st),
+            Step::SetActor { actor, save_key } => {
+                crate::engine::combat::set_actor(*actor, *save_key, st)
+            }
             Step::ConfirmResolution { hero } => {
                 if st.ctx.get(Key::RollbackFrozen).is_some_and(Val::truthy)
                     || st
@@ -544,26 +553,28 @@ impl Step {
             }
             Step::FinalizeHeroTurn { hero } => finalize_hero_turn(*hero, game, st),
             Step::AdvanceTurn { expire } => {
-                crate::phases::advance_turn(game, st, expire);
+                crate::engine::phases::advance_turn(game, st, expire);
                 StepResult::done()
             }
             Step::FinishedExpiringEffect => StepResult::done(),
             Step::FindNextActor => {
-                crate::phases::resolve_next_action(game, st);
+                crate::engine::phases::resolve_next_action(game, st);
                 StepResult::done()
             }
-            Step::RespawnHero { hero } => crate::end_phase::respawn_hero(*hero, base, game, st),
-            Step::ReturnMinionToZone { processed } => {
-                crate::end_phase::return_minion_to_zone(processed, base, game, st)
+            Step::RespawnHero { hero } => {
+                crate::engine::end_phase::respawn_hero(*hero, base, game, st)
             }
-            Step::CheckLanePush => crate::end_phase::check_lane_push(game, st),
+            Step::ReturnMinionToZone { processed } => {
+                crate::engine::end_phase::return_minion_to_zone(processed, base, game, st)
+            }
+            Step::CheckLanePush => crate::engine::end_phase::check_lane_push(game, st),
             Step::FlipTieBreakerCoin => {
                 let team = st.tie_breaker.other();
                 st.tie_breaker = team;
                 // `coin_face`: a moeda a favor do azul mostra a face azul; do vermelho, a laranja.
                 let face = match team {
-                    crate::board::Team::Blue => "BLUE",
-                    crate::board::Team::Red => "ORANGE",
+                    crate::domain::board::Team::Blue => "BLUE",
+                    crate::domain::board::Team::Red => "ORANGE",
                 };
                 st.emit(|| {
                     GameEvent::new(EventType::TieBreakerFlipped)
@@ -653,7 +664,7 @@ impl Step {
                 });
                 StepResult::done()
             }
-            Step::Clear { hero } => crate::steps::cards::clear(*hero, game, st),
+            Step::Clear { hero } => crate::engine::steps::cards::clear(*hero, game, st),
             Step::RecordHex { unit, output_key } => {
                 utility::record_hex(*unit, *output_key, game, st)
             }
@@ -661,15 +672,19 @@ impl Step {
                 unit_a,
                 unit_b_key,
                 output_key,
-            } => {
-                crate::steps::utility::check_adjacency(*unit_a, *unit_b_key, *output_key, game, st)
-            }
+            } => crate::engine::steps::utility::check_adjacency(
+                *unit_a,
+                *unit_b_key,
+                *output_key,
+                game,
+                st,
+            ),
             Step::CheckContextCondition {
                 input_key,
                 operator,
                 threshold,
                 output_key,
-            } => crate::steps::utility::check_context_condition(
+            } => crate::engine::steps::utility::check_context_condition(
                 *input_key,
                 *operator,
                 *threshold,
@@ -743,7 +758,7 @@ impl Step {
                 collision_key,
                 source_key,
                 ignore_obstacles,
-            } => crate::steps::movement::push_unit(
+            } => crate::engine::steps::movement::push_unit(
                 *target_key,
                 *distance_key,
                 *distance,
@@ -754,14 +769,18 @@ impl Step {
                 game,
                 st,
             ),
-            Step::SwapUnits { unit_a, unit_b_key } => {
-                crate::steps::movement::swap_units(*unit_a, *unit_b_key, base.optional, game, st)
-            }
+            Step::SwapUnits { unit_a, unit_b_key } => crate::engine::steps::movement::swap_units(
+                *unit_a,
+                *unit_b_key,
+                base.optional,
+                game,
+                st,
+            ),
             Step::ForceDiscard { victim_key } => {
-                crate::steps::cards::force_discard(*victim_key, st)
+                crate::engine::steps::cards::force_discard(*victim_key, st)
             }
             Step::ForceDiscardOrDefeat { victim_key } => {
-                crate::steps::cards::force_discard_or_defeat(*victim_key, st)
+                crate::engine::steps::cards::force_discard_or_defeat(*victim_key, st)
             }
             Step::CountCards {
                 hero,
@@ -769,13 +788,13 @@ impl Step {
                 output_key,
             } => cards::count_cards(*hero, *card_container, *output_key, st),
             Step::GainCoins { hero_key, amount } => {
-                crate::steps::cards::gain_coins(*hero_key, *amount, st)
+                crate::engine::steps::cards::gain_coins(*hero_key, *amount, st)
             }
             Step::OfferPassive(offer) => offer.resolve(base, game, st),
             Step::MarkPassiveUsed { card } => {
                 if let Some(c) = st
                     .actor_hero()
-                    .and_then(|h| crate::steps::passives::passive_card(game, st, h, *card))
+                    .and_then(|h| crate::engine::steps::passives::passive_card(game, st, h, *card))
                 {
                     st.cards[c as usize].passive_uses_this_turn += 1;
                 }
@@ -786,7 +805,9 @@ impl Step {
                 minion,
                 killer,
                 tried,
-            } => crate::combat::check_minion_protection(*minion, *killer, tried, base, game, st),
+            } => crate::engine::combat::check_minion_protection(
+                *minion, *killer, tried, base, game, st,
+            ),
             Step::RetrieveCard { card_key, hero_key } => retrieve_card(*card_key, *hero_key, st),
             Step::PerformPrimaryAction {
                 card_key,
@@ -806,26 +827,28 @@ impl Step {
                 marker,
                 target_key,
                 value,
-            } => crate::steps::markers::place_marker(*marker, *target_key, *value, st),
-            Step::RemoveMarker { marker } => crate::steps::markers::remove_marker(*marker, st),
+            } => crate::engine::steps::markers::place_marker(*marker, *target_key, *value, st),
+            Step::RemoveMarker { marker } => {
+                crate::engine::steps::markers::remove_marker(*marker, st)
+            }
             Step::CoDirectionalDrag {
                 keys,
                 ignore_path_obstacles,
                 anchor_is_token,
-            } => crate::steps::movement::co_directional_drag(
+            } => crate::engine::steps::movement::co_directional_drag(
                 *keys,
                 *ignore_path_obstacles,
                 *anchor_is_token,
                 game,
                 st,
             ),
-            Step::EndPhase => crate::end_phase::end_phase(st),
-            Step::MinionBattle => crate::end_phase::minion_battle(game, st),
+            Step::EndPhase => crate::engine::end_phase::end_phase(st),
+            Step::MinionBattle => crate::engine::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {
                 losing_team,
                 remaining_to_remove,
                 zone,
-            } => crate::end_phase::choose_minion_removal(
+            } => crate::engine::end_phase::choose_minion_removal(
                 *losing_team,
                 *remaining_to_remove,
                 *zone,
@@ -838,7 +861,7 @@ impl Step {
                 losing_team,
                 target_zone,
                 skip_wave_counter,
-            } => crate::end_phase::lane_push(
+            } => crate::engine::end_phase::lane_push(
                 *lane,
                 *losing_team,
                 *target_zone,
@@ -846,17 +869,24 @@ impl Step {
                 game,
                 st,
             ),
-            Step::EndPhaseCleanup => crate::end_phase::end_phase_cleanup(game, st),
-            Step::ResolveUpgrades => crate::end_phase::resolve_upgrades(base, game, st),
-            Step::RoundReset => crate::end_phase::round_reset(st),
+            Step::EndPhaseCleanup => crate::engine::end_phase::end_phase_cleanup(game, st),
+            Step::ResolveUpgrades => crate::engine::end_phase::resolve_upgrades(base, game, st),
+            Step::RoundReset => crate::engine::end_phase::round_reset(st),
             Step::ResolveDisplacement { displacements } => {
-                crate::end_phase::resolve_displacement(displacements, base, game, st)
+                crate::engine::end_phase::resolve_displacement(displacements, base, game, st)
             }
             Step::PlaceUnit {
                 unit,
                 destination_key,
                 target_hex,
-            } => crate::end_phase::place_unit(*unit, *destination_key, *target_hex, base, game, st),
+            } => crate::engine::end_phase::place_unit(
+                *unit,
+                *destination_key,
+                *target_hex,
+                base,
+                game,
+                st,
+            ),
             Step::PlaceToken(p) => p.resolve(game, st),
             Step::PlaceTokenTrail(p) => p.resolve(st),
             Step::RemoveToken { token } => markers::remove_token(*token, game, st),
@@ -866,7 +896,7 @@ impl Step {
 }
 
 /// `check_lane_push_trigger`: o time sem lacaios na zona de batalha (com o outro tendo) perde.
-pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::board::Team> {
+pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::domain::board::Team> {
     let count = |t: usize| {
         st.minions[t]
             .iter()
@@ -875,9 +905,9 @@ pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::board
     };
     let (red, blue) = (count(0), count(1));
     if red == 0 && blue > 0 {
-        Some(crate::board::Team::Red)
+        Some(crate::domain::board::Team::Red)
     } else if blue == 0 && red > 0 {
-        Some(crate::board::Team::Blue)
+        Some(crate::domain::board::Team::Blue)
     } else {
         None
     }
@@ -903,7 +933,7 @@ fn resolve_tie_breaker(tied: &[u8], base: &mut Base, game: &Game, st: &mut State
         return StepResult::done();
     }
     // Times na ordem em que aparecem entre os empatados.
-    let mut teams: Vec<(crate::board::Team, Vec<u8>)> = Vec::new();
+    let mut teams: Vec<(crate::domain::board::Team, Vec<u8>)> = Vec::new();
     for &h in tied {
         let t = game.heroes[h as usize].team;
         match teams.iter_mut().find(|(tt, _)| *tt == t) {
@@ -1066,7 +1096,12 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
         };
         options.retain(|o| {
             !matches!(o.action, Action::Attack | Action::Skill)
-                || crate::probe::choice_does_something(game, st, &frame, Sel::Action(o.action))
+                || crate::engine::probe::choice_does_something(
+                    game,
+                    st,
+                    &frame,
+                    Sel::Action(o.action),
+                )
         });
     }
     if let Some(Sel::Action(choice)) = base.pending
@@ -1105,8 +1140,10 @@ fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepR
                     if range == 0 {
                         range = 1;
                     }
-                    let mut atk =
-                        crate::combat::AttackSequence::new(secondary(act).unwrap_or(val), range);
+                    let mut atk = crate::engine::combat::AttackSequence::new(
+                        secondary(act).unwrap_or(val),
+                        range,
+                    );
                     atk.damage_stat = true;
                     atk.range_stat = true;
                     vec![Step::AttackSequence(Box::new(atk)).into()]
@@ -1319,9 +1356,9 @@ fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> St
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
 fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     let card = st.heroes[hero as usize].current;
-    crate::phases::resolve_current_card(st, hero);
+    crate::engine::phases::resolve_current_card(st, hero);
     if let Some(c) = card {
-        crate::active::activate_effects_by_card(st, c);
+        crate::engine::active::activate_effects_by_card(st, c);
     }
     // `effect.passive_uses_this_turn`: só efeito com passiva concedida usa; nenhum portado.
     let h = &st.heroes[hero as usize];
@@ -1390,7 +1427,7 @@ fn check_passive_abilities(
                 continue;
             }
             offers.push(
-                Step::OfferPassive(crate::steps::passives::OfferPassive {
+                Step::OfferPassive(crate::engine::steps::passives::OfferPassive {
                     card: c,
                     trigger,
                     is_optional: config.is_optional,
@@ -1425,7 +1462,7 @@ fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> StepRe
         return StepResult::done();
     }
     st.return_card_to_hand(h, card);
-    crate::active::expire_by_card(st, card);
+    crate::engine::active::expire_by_card(st, card);
     let actor = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::CardRetrieved)

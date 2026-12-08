@@ -7,10 +7,10 @@
 //! e o JSON do Python são montados na borda (`event_json`, `request_json`), com o `Game` e o
 //! `State` para traduzir os ids. O treino nunca chama a borda.
 
-use crate::board::{Hex, Team};
 use crate::data::Action;
+use crate::domain::board::{Hex, Team};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
 use crate::engine::{Player, ReqKind, Request, Sel};
-use crate::state::{CardId, EntityId, EntityKind, Game, State};
 use serde_json::{Map, Value, json};
 
 /// Um valor que só vira texto ou JSON na borda: um número, ou um id numérico do Rust que o
@@ -38,7 +38,7 @@ pub enum V {
     /// O id de um efeito ativo: "eff_e_12".
     Effect(u16),
     /// `TokenType.value`: "tree".
-    Token(crate::state::TokenType),
+    Token(crate::domain::state::TokenType),
     /// As opções do pedido, como o Python escreve uma lista num texto: "['a', 'b']".
     Offered,
 }
@@ -351,7 +351,7 @@ impl GameEvent {
 /// busca deixam em `None` (o padrão), e `State::emit` nem monta o evento.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Events {
-    /// Saiu algum evento desde que alguém baixou esta marca. É só o que o ensaio (`probe.rs`)
+    /// Saiu algum evento desde que alguém baixou esta marca. É só o que o ensaio (`engine/probe.rs`)
     /// precisa saber.
     pub seen: bool,
     /// Com alguém coletando (o jogo ao vivo): os eventos, na ordem, até alguém os levar
@@ -515,7 +515,7 @@ pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
 fn upgrade_players(game: &Game, st: &State) -> Value {
     let mut players = Map::new();
     for &(h, remaining) in &st.pending_upgrades {
-        let options: Value = crate::end_phase::upgrade_options(game, st, h)
+        let options: Value = crate::engine::end_phase::upgrade_options(game, st, h)
             .iter()
             .map(|pair| {
                 let def = &game.cards[pair[0] as usize];

@@ -7,7 +7,8 @@ use crate::data::Stat;
 /// à distância, com alcance impresso 2 mais os bônus de alcance; sem ela, corpo a corpo.
 fn lance(play: &Play) -> (i32, bool) {
     if play.st.heroes[play.hero as usize].level >= 8 {
-        let range = crate::rules::computed_stat(play.game, play.st, play.me, Stat::Range, 2);
+        let range =
+            crate::engine::rules::computed_stat(play.game, play.st, play.me, Stat::Range, 2);
         (range, true)
     } else {
         (1, false)

@@ -9,9 +9,9 @@
 //! públicas e passam inteiros.
 
 use crate::data::CardState;
+use crate::domain::state::{CardId, EntityKind, Game, State};
+use crate::domain::view::Viewer;
 use crate::engine::Player;
-use crate::state::{CardId, EntityKind, Game, State};
-use crate::view::Viewer;
 use serde_json::{Map, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;

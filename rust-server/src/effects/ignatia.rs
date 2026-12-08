@@ -9,7 +9,7 @@
 //! e `SLOT_B` na repetição da ultimate (o `ign_{slot}_...` do Python).
 
 use super::prelude::*;
-use crate::state::State;
+use crate::domain::state::State;
 
 /// As chaves de um "pode repetir uma vez" dentro de um dos textos (`_repeat_block`).
 struct RepeatKeys {
@@ -157,8 +157,8 @@ impl Build<'_> {
 /// A moeda mostra a face azul quando está a favor do azul (`GameState.coin_face`).
 fn coin_face(st: &State) -> Face {
     match st.tie_breaker {
-        crate::board::Team::Blue => Face::Blue,
-        crate::board::Team::Red => Face::Orange,
+        crate::domain::board::Team::Blue => Face::Blue,
+        crate::domain::board::Team::Red => Face::Orange,
     }
 }
 
