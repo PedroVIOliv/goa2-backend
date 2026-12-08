@@ -182,7 +182,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         })
         .collect();
 
-    let heroes = game
+    let heroes: Vec<HeroState> = game
         .heroes
         .iter()
         .enumerate()
@@ -263,7 +263,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         next_entity_id: int(&snap["next_entity_id"]) as u16,
         pos: std::sync::Arc::new([]),
         occupant: vec![None; game.board.tiles.len()].into(),
-        heroes,
+        heroes: heroes.into(),
         cards: card_states,
         minions: std::sync::Arc::new(minions),
         token_pool: token_pool.into(),
