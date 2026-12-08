@@ -3,9 +3,8 @@
 //! ordem das conferências do Python: **corpo que não é JSON, autenticação, campos do corpo, e só
 //! então a regra** (`draft.rs`). Quem guarda os rascunhos é `draft_registry.rs`.
 //!
-//! **Diferenças de propósito do Python** (todas na seção 7 do desenho): o mapa de um draft tem de
-//! ser jogável aqui (um mapa de várias faixas é recusado na criação e no `PATCH`, em vez de falhar
-//! no último `claim`); e o teto e a validade dos rascunhos.
+//! **Diferenças de propósito do Python** (todas na seção 7 do desenho): o teto e a validade dos
+//! rascunhos.
 
 use crate::draft::{
     Change, DraftError, Fault, Mode, NewDraft, Settings, VALID_TOTALS, normalize_name,
@@ -395,20 +394,13 @@ fn parse_stars(stars: i64) -> Result<u8, Response> {
         .ok_or_else(|| bad_request("max_hero_stars must be between 1 and 4"))
 }
 
-/// `_map_path`: 404 se o mapa não existe. **Diferença de propósito:** um mapa de várias faixas
-/// existe mas ainda não se joga aqui (`MULTI_LANE_MAPS_PLAYABLE`): 400, em vez de deixar o draft
-/// inteiro andar até falhar no último `claim`.
+/// `_map_path`: 404 se o mapa não existe.
 fn check_map(reg: &Registry, name: &str) -> Result<(), Response> {
     if !reg.has_map(name) {
         return Err(detail(
             StatusCode::NOT_FOUND,
             format!("Map '{name}' not found"),
         ));
-    }
-    if !reg.map_names().contains(&name) {
-        return Err(bad_request(format!(
-            "Map '{name}' is not playable on this server yet"
-        )));
     }
     Ok(())
 }
