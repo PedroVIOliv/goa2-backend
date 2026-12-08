@@ -216,7 +216,7 @@ fn swap_two(first: (&'static str, Vec<Filter>), second: (&'static str, Vec<Filte
         SelectStep::unit(second.0, Key::SwapB, second_filters).into(),
         Step::SwapUnits {
             unit_a: UnitRef::Key(Key::SwapA),
-            unit_b_key: Key::SwapB,
+            unit_b: UnitRef::Key(Key::SwapB),
         }
         .into(),
     ]

@@ -501,7 +501,7 @@ impl Session {
             self.photo = None;
         }
         // Pedido de outro jogador: fronteira do trecho (a marca é posta pelo motor).
-        if !matches!(request.player, Player::Hero(h) if st.hero_entity(h) == owner) {
+        if !crate::engine::is_owner_input(st, request, owner) {
             self.photo = None;
             return;
         }

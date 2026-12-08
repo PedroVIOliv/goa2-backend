@@ -394,7 +394,7 @@ fn swap(b: &Build, friendly: bool) -> Vec<Frame> {
         SelectStep::unit(prompt, b.k.v1, filters).into(),
         Step::SwapUnits {
             unit_a: UnitRef::Id(b.play.me),
-            unit_b_key: b.k.v1,
+            unit_b: UnitRef::Key(b.k.v1),
         }
         .into(),
     ]

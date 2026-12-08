@@ -1,0 +1,351 @@
+//! Efeitos de Hanu. Referência: `goa2/scripts/hanu_effects.py`.
+
+use super::prelude::*;
+use super::{HeroEffects, optional_move_one};
+use crate::engine::filters::Tag;
+use crate::engine::steps::utility::Comparison;
+
+/// `_optional_self_move_1`: "você pode andar 1 casa" depois do efeito.
+fn move_after(steps: &mut Vec<Frame>, me: EntityId) {
+    steps.extend(optional_move_one(me, Key::HanuMoveDest));
+}
+
+/// `_MonkeySwapEffect`: trocar de lugar duas unidades aliadas no raio (Hanu nunca é uma delas: a
+/// seleção de unidade tira quem age); o Monkey Business depois deixa andar 1 casa.
+fn monkey_swap(me: EntityId, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
+    let mut steps: Vec<Frame> = vec![
+        SelectStep::unit(
+            "Select the first friendly unit to swap",
+            Key::SwapA,
+            vec![Filter::friendly(), Filter::range(None, radius)],
+        )
+        .into(),
+        SelectStep::unit(
+            "Select the second friendly unit to swap",
+            Key::SwapB,
+            vec![
+                Filter::friendly(),
+                Filter::range(None, radius),
+                Filter::ExcludeIdentity {
+                    exclude_self: true,
+                    exclude_keys: vec![Key::SwapA],
+                },
+            ],
+        )
+        .into(),
+        Step::SwapUnits {
+            unit_a: UnitRef::Key(Key::SwapA),
+            unit_b: UnitRef::Key(Key::SwapB),
+        }
+        .into(),
+    ];
+    if with_move {
+        move_after(&mut steps, me);
+    }
+    steps
+}
+
+/// `_swap_with_enemy_hero_step`.
+fn swap_with_enemy_hero(radius: Option<i32>, output_key: Key) -> SelectStep {
+    SelectStep::unit(
+        "Select an enemy hero to swap with",
+        output_key,
+        vec![
+            Filter::UnitType(UnitKind::Hero),
+            Filter::enemy(),
+            Filter::range(None, radius),
+        ],
+    )
+}
+
+/// `_EnemyHeroSwapEffect`: trocar de lugar com um herói inimigo no raio; o See Nothing depois deixa
+/// andar 1 casa.
+fn enemy_hero_swap(me: EntityId, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
+    let mut steps: Vec<Frame> = vec![
+        swap_with_enemy_hero(radius, Key::SwapEnemy).into(),
+        Step::SwapUnits {
+            unit_a: UnitRef::Id(me),
+            unit_b: UnitRef::Key(Key::SwapEnemy),
+        }
+        .into(),
+    ];
+    if with_move {
+        move_after(&mut steps, me);
+    }
+    steps
+}
+
+/// `_bullet_b_filters`: "um herói/lacaio ao lado de um herói aliado" (o `AdjacencyFilter` não conta
+/// o próprio Hanu como âncora); o Trusted Sidekick ainda exige "e não ao seu lado".
+fn bullet_b_filters(kind: UnitKind, not_adjacent: bool) -> Vec<Filter> {
+    let mut filters = vec![
+        Filter::UnitType(kind),
+        Filter::Adjacency(&[Tag::Friendly, Tag::Hero]),
+    ];
+    if not_adjacent {
+        filters.push(Filter::range(Some(2), None));
+    }
+    filters
+}
+
+/// Um ataque de Hanu: o dano, o alcance e os filtros de alvo.
+fn attack(play: &Play, damage: i32, range: i32, filters: Vec<Filter>) -> AttackSequence {
+    AttackSequence {
+        is_ranged: play.game.cards[play.card as usize].is_ranged,
+        target_filters: filters,
+        ..AttackSequence::new(damage, range)
+    }
+}
+
+/// `_AltTargetAttackEffect`: "escolha um": um só ataque cujo alvo passa na bala A (ao seu lado)
+/// ou na B (no alcance, ao lado de um herói aliado).
+fn alt_target_attack(play: &Play, stats: CardStats, bullet_b: UnitKind) -> Vec<Frame> {
+    let range = if stats.range == 0 { 1 } else { stats.range };
+    vec![
+        attack(
+            play,
+            stats.primary_value,
+            range,
+            vec![Filter::Or(vec![
+                Filter::range(None, Some(1)),
+                Filter::And(bullet_b_filters(bullet_b, false)),
+            ])],
+        )
+        .into(),
+    ]
+}
+
+/// `_AltTargetBothAttackEffect`: "escolha um ou os dois, em qualquer ordem": a ordem primeiro, e
+/// depois um ataque opcional por bala.
+fn alt_target_both_attacks(
+    play: &Play,
+    stats: CardStats,
+    bullet_b: UnitKind,
+    not_adjacent: bool,
+) -> Vec<Frame> {
+    let range = if stats.range == 0 { 1 } else { stats.range };
+    let damage = stats.primary_value;
+    let a = |active: Key| active_if(active, optional(attack(play, damage, 1, Vec::new())));
+    let b = |active: Key| {
+        active_if(
+            active,
+            optional(attack(
+                play,
+                damage,
+                range,
+                bullet_b_filters(bullet_b, not_adjacent),
+            )),
+        )
+    };
+    vec![
+        SelectStep::number(
+            "Choose which attack to resolve first",
+            Key::AtsOrder,
+            &[
+                (1, "Attack an adjacent unit first"),
+                (2, "Attack a unit by your friendly hero first"),
+            ],
+        )
+        .into(),
+        condition(Key::AtsOrder, 1, Key::AtsAFirst),
+        condition(Key::AtsOrder, 2, Key::AtsBFirst),
+        a(Key::AtsAFirst),
+        b(Key::AtsAFirst),
+        b(Key::AtsBFirst),
+        a(Key::AtsBFirst),
+    ]
+}
+
+/// `CheckContextConditionStep(input_key=..., operator="==", threshold=..., output_key=...)`.
+fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
+    Step::CheckContextCondition {
+        input_key,
+        operator: Comparison::Eq,
+        threshold,
+        output_key,
+    }
+    .into()
+}
+
+/// `_CoDirectionalMoveEffect` (This Way! e That Way!): Hanu e um herói aliado no raio andam a mesma
+/// distância na mesma direção, inteira ou nenhum. O aliado escolhe a distância; Hanu, a direção.
+fn co_directional_move(me: EntityId, radius: Option<i32>, max_distance: i64) -> Vec<Frame> {
+    let distances: Vec<(i64, &'static str)> = (1..=max_distance).map(|d| (d, "")).collect();
+    vec![
+        Step::SetContextFlag {
+            key: Key::TwAnchor,
+            value: Val::Entity(me),
+        }
+        .into(),
+        SelectStep::unit(
+            "Select a friendly hero to move with you",
+            Key::TwPartner,
+            vec![
+                Filter::UnitType(UnitKind::Hero),
+                Filter::friendly(),
+                Filter::range(None, radius),
+            ],
+        )
+        .into(),
+        SelectStep {
+            override_player: Some(HeroRef::Key(Key::TwPartner)),
+            context_hero: Some(HeroRef::Key(Key::TwPartner)),
+            ..SelectStep::number("Choose a distance to move", Key::TwDistance, &distances)
+        }
+        .into(),
+        SelectStep::hex(
+            "Choose a direction (both move the full distance)",
+            Key::TwDest,
+            vec![
+                Filter::Range(RangeFilter {
+                    min_key: Some(Key::TwDistance),
+                    max_key: Some(Key::TwDistance),
+                    origin: UnitRef::Key(Key::TwAnchor),
+                    ..Default::default()
+                }),
+                Filter::InStraightLineFrom {
+                    origin_key: Key::TwAnchor,
+                },
+                Filter::CoMoverValidHex {
+                    anchor_key: Key::TwAnchor,
+                    partner_key: Key::TwPartner,
+                    ignore_path_obstacles: false,
+                },
+            ],
+        )
+        .into(),
+        Step::CoDirectionalDrag {
+            keys: [
+                Key::TwAnchor,
+                Key::TwPartner,
+                Key::TwDest,
+                Key::CoDragPartnerDest,
+            ],
+            ignore_path_obstacles: false,
+            anchor_is_token: false,
+        }
+        .into(),
+    ]
+}
+
+/// `_JourneyEffect`: trocar com um herói inimigo no raio, que fica imune no turno, e agendar a
+/// troca de volta para o fim dele (o Safe Travels depois deixa andar 1 casa).
+fn journey(play: &Play, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
+    vec![
+        swap_with_enemy_hero(radius, Key::JourneyEnemy).into(),
+        Step::SwapUnits {
+            unit_a: UnitRef::Id(play.me),
+            unit_b: UnitRef::Key(Key::JourneyEnemy),
+        }
+        .into(),
+        Step::ScheduleJourneyReturn {
+            enemy_key: Key::JourneyEnemy,
+            move_after: with_move,
+            card: play.card,
+        }
+        .into(),
+    ]
+}
+
+/// Fight and Flight: atacar uma unidade ao lado; se ela sobrevive, fugir 3 casas em linha reta
+/// (obrigatório, se houver como).
+fn fight_and_flight(play: &Play, stats: CardStats) -> Vec<Frame> {
+    let me = play.me;
+    vec![
+        AttackSequence {
+            is_ranged: play.game.cards[play.card as usize].is_ranged,
+            target_output_key: Some(Key::FfVictim),
+            ..AttackSequence::new(stats.primary_value, 1)
+        }
+        .into(),
+        Step::CheckTargetDefeated {
+            target_key: Key::FfVictim,
+            output_key: Key::FfDefeated,
+            by_actor: false,
+        }
+        .into(),
+        condition(Key::FfDefeated, 0, Key::FfSurvived),
+        active_if(
+            Key::FfSurvived,
+            SelectStep::hex(
+                "Flee: move 3 spaces in a straight line",
+                Key::FfDest,
+                vec![
+                    Filter::range(Some(3), Some(3)),
+                    Filter::InStraightLine { origin: Some(me) },
+                    Filter::StraightLinePath {
+                        origin: Some(me),
+                        origin_key: None,
+                        pass_through: false,
+                    },
+                    Filter::empty(),
+                ],
+            ),
+        ),
+        active_if(
+            Key::FfDest,
+            MoveUnit {
+                unit: UnitRef::Id(me),
+                destination_key: Key::FfDest,
+                range: 3,
+                force_straight_line: true,
+                ..Default::default()
+            },
+        ),
+    ]
+}
+
+/// Hurry Up!: a carta ainda não resolvida de um herói no alcance passa a ter iniciativa 11, e, com
+/// a ultimate, quem a joga decide a ação dele.
+fn hurry_up(stats: CardStats) -> Vec<Frame> {
+    vec![
+        SelectStep::unit(
+            "Select a hero whose unresolved card gets Initiative 11",
+            Key::HurryTarget,
+            vec![
+                Filter::UnitType(UnitKind::Hero),
+                Filter::within(stats.range),
+                Filter::HasUnresolvedCard,
+            ],
+        )
+        .into(),
+        Step::SetCardInitiative {
+            hero_key: Key::HurryTarget,
+            value: 11,
+        }
+        .into(),
+        Step::ScheduleActionControl {
+            hero_key: Key::HurryTarget,
+        }
+        .into(),
+    ]
+}
+
+#[derive(Debug)]
+pub struct Hanu;
+
+impl HeroEffects for Hanu {
+    fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
+        let me = play.me;
+        let steps = match id {
+            "monkey_trick" | "monkey_twist" => monkey_swap(me, stats.radius, false),
+            "monkey_business" => monkey_swap(me, stats.radius, true),
+            "hear_nothing" => enemy_hero_swap(me, stats.radius, false),
+            "see_nothing" => enemy_hero_swap(me, stats.radius, true),
+            "helping_hand" | "even_the_odds" => alt_target_attack(play, stats, UnitKind::Hero),
+            "outnumber" => alt_target_attack(play, stats, UnitKind::Minion),
+            "trusted_sidekick" => alt_target_both_attacks(play, stats, UnitKind::Hero, true),
+            "pile_on" => alt_target_both_attacks(play, stats, UnitKind::Minion, false),
+            "this_way" => co_directional_move(me, stats.radius, 2),
+            "that_way" => co_directional_move(me, stats.radius, 3),
+            "unexpected_journey" | "there_and_back_again" => journey(play, stats.radius, false),
+            "safe_travels" => journey(play, stats.radius, true),
+            "fight_and_flight" => fight_and_flight(play, stats),
+            "hurry_up" => hurry_up(stats),
+            // A ultimate é passiva: o controle sai do Hurry Up! e do remapeamento do pedido.
+            "the_ultimate_trick" => Vec::new(),
+            _ => return None,
+        };
+        Some(steps)
+    }
+}

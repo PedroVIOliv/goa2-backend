@@ -320,7 +320,7 @@ fn stage_choice(
         k.swap,
         Step::SwapUnits {
             unit_a: UnitRef::Key(k.hero),
-            unit_b_key: k.swap,
+            unit_b: UnitRef::Key(k.swap),
         },
     ));
     steps

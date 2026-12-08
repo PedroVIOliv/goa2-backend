@@ -901,7 +901,7 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
         return StepResult::done();
     }
     hero.discard.push(card);
-    st.cards[card as usize].state = CardState::Discard;
+    st.cards[card as usize].set_state(CardState::Discard);
     st.cards[card as usize].facedown = false;
     crate::engine::active::expire_by_card(st, card);
     st.ctx.set(Key::DiscardedCardId, Val::Card(card));

@@ -3657,3 +3657,129 @@ fn totem_sacrifices_itself_instead_of_the_defeated_minion() {
     run(&g, &mut st, vec![Step::defeat(minion, Some(brogan))]);
     assert!(st.pos[minion as usize].is_none());
 }
+
+/// Hanu, linha Journey: o herói inimigo trocado fica imune a todos (os aliados dele também) neste
+/// turno; Hanu não; e no fim do turno a troca de volta acontece sem olhar a imunidade.
+#[test]
+fn hanu_journey_immunizes_the_swapped_hero_and_swaps_back_at_end_of_turn() {
+    let (g, mut st) = game(&["Hanu"], &["Brogan"]);
+    let (hanu, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let journey = g.card_by_id("unexpected_journey").unwrap();
+    let (hanu_at, brogan_at) = (st.pos[hanu as usize], st.pos[brogan as usize]);
+    st.ctx.set(Key::JourneyEnemy, Val::Entity(brogan));
+    run(
+        &g,
+        &mut st,
+        vec![
+            Step::SwapUnits {
+                unit_a: UnitRef::Id(hanu),
+                unit_b: UnitRef::Key(Key::JourneyEnemy),
+            },
+            Step::ScheduleJourneyReturn {
+                enemy_key: Key::JourneyEnemy,
+                move_after: false,
+                card: journey,
+            },
+        ],
+    );
+    assert_eq!(
+        (st.pos[hanu as usize], st.pos[brogan as usize]),
+        (brogan_at, hanu_at)
+    );
+    // O imune é quem foi deslocado (`subject_id`), não quem criou o efeito.
+    assert!(is_immune_to_actor(&g, &st, brogan, Some(hanu)));
+    assert!(!is_immune_to_actor(&g, &st, hanu, Some(brogan)));
+    assert_eq!(st.active_effects.len(), 2);
+    assert_eq!(st.active_effects[0].protected_unit(), brogan);
+    assert_eq!(st.active_effects[0].source, hanu);
+
+    // Fim do turno: a troca de volta roda e os efeitos do turno saem.
+    goa2::engine::phases::end_turn(&g, &mut st);
+    process_stack(&g, &mut st);
+    assert_eq!(
+        (st.pos[hanu as usize], st.pos[brogan as usize]),
+        (hanu_at, brogan_at)
+    );
+    assert!(st.active_effects.is_empty());
+}
+
+/// Hanu, Hurry Up!: a iniciativa impressa da carta ainda não resolvida vira 11 (os itens e outros
+/// bônus continuam somando) até a carta mudar de estado; voltar a NÃO RESOLVIDA não a traz de volta.
+#[test]
+fn hanu_hurry_up_overrides_the_printed_initiative_until_the_card_changes_state() {
+    use goa2::data::CardState;
+    let (g, mut st) = game(&["Hanu"], &["Brogan"]);
+    let (hanu, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let card = st.heroes[1].hand[0];
+    st.heroes[1].hand.retain(|c| *c != card);
+    st.heroes[1].current = Some(card);
+    st.cards[card as usize].set_state(CardState::Unresolved);
+    st.cards[card as usize].facedown = false;
+    let printed = g.cards[card as usize].initiative as i32;
+    let initiative = |st: &State| goa2::engine::rules::current_initiative(&g, st, card);
+    assert_eq!(initiative(&st), printed);
+
+    st.current_actor = Some(hanu);
+    st.ctx.set(Key::HurryTarget, Val::Entity(brogan));
+    let set = || Step::SetCardInitiative {
+        hero_key: Key::HurryTarget,
+        value: 11,
+    };
+    run(&g, &mut st, vec![set()]);
+    assert_eq!(initiative(&st), 11);
+
+    // Resolver a carta apaga o override; o estado volta a ser o impresso.
+    st.cards[card as usize].set_state(CardState::Resolved);
+    assert_eq!(initiative(&st), printed);
+    st.cards[card as usize].set_state(CardState::Unresolved);
+    assert_eq!(initiative(&st), printed, "o override não volta sozinho");
+
+    // Carta que não está NÃO RESOLVIDA não recebe o override.
+    st.cards[card as usize].set_state(CardState::Resolved);
+    run(&g, &mut st, vec![set()]);
+    assert_eq!(st.cards[card as usize].initiative_override, 0);
+}
+
+/// Hanu, The Ultimate Trick: com a ultimate (nível 8), o Hurry Up! cria um CONTROL_NEXT_ACTION e,
+/// enquanto o alvo resolve a carta marcada, o pedido dele vai para o Hanu (`controlled_hero_id`).
+#[test]
+fn hanu_ultimate_remaps_the_requests_of_the_controlled_hero() {
+    use goa2::data::CardState;
+    let (g, mut st) = game(&["Hanu"], &["Brogan"]);
+    let (hanu, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let card = st.heroes[1].hand[0];
+    st.heroes[1].hand.retain(|c| *c != card);
+    st.heroes[1].current = Some(card);
+    st.cards[card as usize].set_state(CardState::Unresolved);
+    st.current_actor = Some(hanu);
+    st.ctx.set(Key::HurryTarget, Val::Entity(brogan));
+    let control = || Step::ScheduleActionControl {
+        hero_key: Key::HurryTarget,
+    };
+
+    // Sem o nível 8, nada acontece.
+    run(&g, &mut st, vec![control()]);
+    assert!(st.active_effects.is_empty());
+    st.heroes[0].level = 8;
+    run(&g, &mut st, vec![control()]);
+    assert_eq!(st.active_effects.len(), 1);
+    assert_eq!(st.active_effects[0].controlled_card, Some(card));
+
+    // O alvo pede algo no próprio turno: quem responde é o Hanu.
+    st.current_actor = Some(brogan);
+    st.resolution_owner = Some(1);
+    let pick = || Step::Select(Box::new(SelectStep::unit("Pick", Key::VictimId, vec![])));
+    run(&g, &mut st, vec![pick()]);
+    let request = st.request.clone().expect("pedido em aberto");
+    assert_eq!(request.player, goa2::engine::Player::Hero(0));
+    assert_eq!(request.controlled, Some(1));
+
+    // Num turno que não é dele (a defesa que outro o faz jogar), ele responde sozinho.
+    st.request = None;
+    st.stack.clear();
+    st.resolution_owner = Some(0);
+    run(&g, &mut st, vec![pick()]);
+    let request = st.request.clone().expect("pedido em aberto");
+    assert_eq!(request.player, goa2::engine::Player::Hero(1));
+    assert_eq!(request.controlled, None);
+}

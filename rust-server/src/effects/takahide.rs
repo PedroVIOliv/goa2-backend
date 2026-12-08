@@ -378,7 +378,7 @@ fn ready_for_war(game: &Game, st: &mut State, hero: u8) {
         hs.current = None;
     }
     let inst = &mut st.cards[silver as usize];
-    inst.state = CardState::Deck;
+    inst.set_state(CardState::Deck);
     inst.facedown = false;
     inst.played_this_round = false;
     let actor = st.hero_entity(hero);

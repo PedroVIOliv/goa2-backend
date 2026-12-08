@@ -367,7 +367,7 @@ impl HeroEffects for Wasp {
             }
             "static_barrier" => {
                 let effect = ActiveEffect {
-                    barrier_radius: stats.radius.unwrap_or(0),
+                    barrier_radius: stats.radius.unwrap_or(0) as i16,
                     barrier_origin: Some(me),
                     ..ActiveEffect::new(
                         EffectType::StaticBarrier,

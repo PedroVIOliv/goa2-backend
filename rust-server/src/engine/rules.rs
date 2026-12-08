@@ -48,11 +48,20 @@ pub fn current_secondary<'a>(game: &'a Game, st: &State, c: CardId) -> &'a [(Act
     }
 }
 
+/// `Card.effective_initiative`: o `initiative_override` de uma carta NÃO RESOLVIDA (Hurry Up!),
+/// senão a impressa.
+pub fn effective_initiative(game: &Game, st: &State, c: CardId) -> i32 {
+    match st.cards[c as usize].initiative_override {
+        0 => game.cards[c as usize].initiative as i32,
+        o => o as i32,
+    }
+}
+
 pub fn current_initiative(game: &Game, st: &State, c: CardId) -> i32 {
     if st.cards[c as usize].facedown {
         0
     } else {
-        game.cards[c as usize].initiative as i32
+        effective_initiative(game, st, c)
     }
 }
 
@@ -163,7 +172,7 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         }
         match e.apply_stat_value_only_if_result_at_least {
             None => total += e.stat_value,
-            Some(min) => conditional.push((e.stat_value, min)),
+            Some(min) => conditional.push((e.stat_value, i32::from(min))),
         }
     }
     if let Some(h) = hero {
@@ -493,7 +502,7 @@ fn static_barrier_blocks(
             let dist = |a: crate::domain::board::TileId, b: crate::domain::board::TileId| {
                 i32::from(game.board.tile(a).hex.distance(game.board.tile(b).hex))
             };
-            let inside = |d: i32| d <= e.barrier_radius;
+            let inside = |d: i32| d <= i32::from(e.barrier_radius);
             inside(dist(origin_t, actor_t)) != inside(dist(origin_t, t))
         })
 }

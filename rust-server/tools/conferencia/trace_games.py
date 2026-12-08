@@ -221,13 +221,12 @@ EFFECT_FIELDS = {
     "is_active", "blocks_enemy_actors", "blocks_friendly_actors", "blocks_self",
     "origin_action_type", "origin_attack_is_basic", "allowed_discard_colors",
     "protected_minion_types", "grants_pass_through_obstacles", "token_id", "discard_or_defeat",
-    "sacrifice_origin_token",
+    "sacrifice_origin_token", "subject_id", "controlled_card_id",
 }
 EFFECT_UNMODELED = (
-    "subject_id", "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
+    "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
     "split_axis", "split_value", "isolated_hex", "named_color", "barrier_radius",
     "barrier_origin_id", "finishing_steps",
-    "controlled_card_id",
 )
 
 
@@ -296,11 +295,10 @@ def snapshot(state, point, decision):
             override = h.level >= 8 and ult is not None and ult.id == "unbound_fury"
             for c in all_cards:
                 # `is_active_base` (carta "virada" por ter efeito) vem dos efeitos ativos.
-                if (c.initiative_override is not None or c.enraged_active_override != override
-                        or c.metadata):
+                if c.enraged_active_override != override or c.metadata:
                     unsupported.append(f"carta {c.id}: estado de efeito")
                 cards[str(c.id)] = [c.state.value, c.is_facedown, c.played_this_round,
-                                    c.passive_uses_this_turn]
+                                    c.passive_uses_this_turn, c.initiative_override or 0]
     return {
         "point": point,
         "decision": decision,

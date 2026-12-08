@@ -47,7 +47,7 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) -> Resul
     h.hand.remove(i);
     h.current = Some(card);
     let ci = &mut st.cards[card as usize];
-    ci.state = CardState::Unresolved;
+    ci.set_state(CardState::Unresolved);
     ci.facedown = true;
     ci.played_this_round = true;
     st.pending_inputs.push((hero, Some(card)));
@@ -90,7 +90,7 @@ pub fn uncommit_card(st: &mut State, hero: u8) -> Result<CardId, InputError> {
     h.hand.push(card);
     h.current = None;
     let ci = &mut st.cards[card as usize];
-    ci.state = CardState::Hand;
+    ci.set_state(CardState::Hand);
     ci.facedown = false;
     ci.played_this_round = false;
     Ok(card)
@@ -135,7 +135,7 @@ pub fn resolve_current_card(st: &mut State, hero: u8) {
         h.played.push(None);
     }
     if let Some(c) = h.current.take() {
-        st.cards[c as usize].state = CardState::Resolved;
+        st.cards[c as usize].set_state(CardState::Resolved);
         h.played[turn as usize - 1] = Some(c);
     }
     h.resolved_turn_count = h.resolved_turn_count.max(turn);

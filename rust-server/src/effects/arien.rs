@@ -256,7 +256,7 @@ impl HeroEffects for Arien {
                 swap_select(SWAP, Key::SwapTargetId, stats.range, None).into(),
                 Step::SwapUnits {
                     unit_a: UnitRef::Id(me),
-                    unit_b_key: Key::SwapTargetId,
+                    unit_b: UnitRef::Key(Key::SwapTargetId),
                 }
                 .into(),
             ],
@@ -270,7 +270,7 @@ impl HeroEffects for Arien {
                 .into(),
                 Step::SwapUnits {
                     unit_a: UnitRef::Id(me),
-                    unit_b_key: Key::SwapTarget1,
+                    unit_b: UnitRef::Key(Key::SwapTarget1),
                 }
                 .into(),
                 active_if(
@@ -289,7 +289,7 @@ impl HeroEffects for Arien {
                             Key::SwapTarget2,
                             Step::SwapUnits {
                                 unit_a: UnitRef::Id(me),
-                                unit_b_key: Key::SwapTarget2,
+                                unit_b: UnitRef::Key(Key::SwapTarget2),
                             },
                         ),
                     ]))),

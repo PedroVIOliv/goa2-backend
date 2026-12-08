@@ -621,7 +621,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         .iter()
         .map(|(a, v)| (a.name().to_string(), json!(v)))
         .collect();
-    json!({
+    let mut card = json!({
         "id": def.id,
         "name": def.name,
         "tier": def.tier,
@@ -647,7 +647,12 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
             .is_some_and(|h| crate::engine::rules::has_unbound_fury(game, st, h)),
         "image_id": print.and_then(|p| p.image_id.as_deref()),
         "metadata": {},
-    })
+    });
+    // `exclude_if=lambda v: v is None`: só aparece com o Hurry Up! em cima da carta.
+    if inst.initiative_override != 0 {
+        card["initiative_override"] = json!(inst.initiative_override);
+    }
+    card
 }
 
 #[cfg(test)]

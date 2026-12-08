@@ -253,7 +253,7 @@ fn design_swap(play: &Play, turret: EntityId, radius: i32, active_if_key: Key) -
             Key::DesignSwapTarget,
             Step::SwapUnits {
                 unit_a: UnitRef::Id(play.me),
-                unit_b_key: Key::DesignSwapTarget,
+                unit_b: UnitRef::Key(Key::DesignSwapTarget),
             },
         ),
     ]

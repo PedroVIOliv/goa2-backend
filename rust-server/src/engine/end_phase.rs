@@ -859,16 +859,16 @@ fn apply_hero_upgrade(game: &Game, st: &mut State, h: u8, chosen: CardId) {
     };
     if let Some(p) = prev {
         st.heroes[h as usize].hand.retain(|c| *c != p);
-        st.cards[p as usize].state = CardState::Retired;
+        st.cards[p as usize].set_state(CardState::Retired);
     }
-    st.cards[chosen as usize].state = CardState::Hand;
+    st.cards[chosen as usize].set_state(CardState::Hand);
     st.cards[chosen as usize].facedown = false;
     st.heroes[h as usize].hand.push(chosen);
     if let Some(p) = pair {
         if let Some(stat) = game.cards[p as usize].item {
             add_item(st, h, stat);
         }
-        st.cards[p as usize].state = CardState::Item;
+        st.cards[p as usize].set_state(CardState::Item);
     }
     if let Some(i) = st.pending_upgrades.iter().position(|(x, _)| *x == h) {
         st.pending_upgrades[i].1 -= 1;

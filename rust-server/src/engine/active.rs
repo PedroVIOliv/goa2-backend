@@ -13,7 +13,7 @@
 use crate::data::{Action, CardState, Color, Stat};
 use crate::domain::board::{MinionType, TileId};
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
-use crate::domain::wire::{EventType, GameEvent};
+use crate::domain::wire::{EventType, GameEvent, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::{Frame, StepResult};
 use crate::not_ported;
@@ -268,7 +268,7 @@ pub struct ActiveEffect {
     pub non_basic_attacks_only: bool,
     pub stat_type: Option<Stat>,
     pub stat_value: i32,
-    pub apply_stat_value_only_if_result_at_least: Option<i32>,
+    pub apply_stat_value_only_if_result_at_least: Option<i16>,
     pub max_value: Option<i32>,
     pub limit_actions_only: bool,
     pub duration: DurationType,
@@ -283,7 +283,7 @@ pub struct ActiveEffect {
     pub allowed_discard_colors: EnumSet<Color>,
     pub protected_minion_types: EnumSet<MinionType>,
     /// `barrier_radius` (STATIC_BARRIER, Wasp): o raio que separa dentro de fora.
-    pub barrier_radius: i32,
+    pub barrier_radius: i16,
     /// `barrier_origin_id`: de onde o raio é medido (sem ele, quem criou o efeito).
     pub barrier_origin: Option<EntityId>,
     /// `finishing_steps` (DELAYED_TRIGGER): rodam quando o efeito acaba pela duração, nunca
@@ -302,6 +302,12 @@ pub struct ActiveEffect {
     /// `sacrifice_origin_token` (MINION_PROTECTION, o Totem da Tali): a proteção gasta a ficha
     /// de origem em vez de uma carta, e vem antes das que descartam carta.
     pub sacrifice_origin_token: bool,
+    /// `subject_id`: a unidade a que o efeito se refere quando não é quem o criou (o herói
+    /// deslocado na linha Journey do Hanu, imune por causa dele). Leia por `protected_unit`.
+    pub subject: Option<EntityId>,
+    /// `controlled_card_id` (CONTROL_NEXT_ACTION, ultimate do Hanu): a carta não resolvida cuja
+    /// resolução ele controla; se a carta mudar, o controle some.
+    pub controlled_card: Option<CardId>,
 }
 
 impl ActiveEffect {
@@ -346,12 +352,14 @@ impl ActiveEffect {
             discard_or_defeat: false,
             token_bound: false,
             sacrifice_origin_token: false,
+            subject: None,
+            controlled_card: None,
         }
     }
 
-    /// `protected_unit_id`: `subject_id` só existe no Hanu; sem ele é quem criou.
+    /// `protected_unit_id`: o `subject_id` (só o Hanu o usa); sem ele, quem criou.
     pub fn protected_unit(&self) -> EntityId {
-        self.source
+        self.subject.unwrap_or(self.source)
     }
 }
 
@@ -843,4 +851,128 @@ impl CreateEffectStep {
         }
         StepResult::done()
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Hanu (`steps/effects.py`)
+// ---------------------------------------------------------------------------------------
+
+/// `ScheduleJourneyReturnStep`: o herói inimigo trocado fica imune a todos neste turno (até aos
+/// aliados dele: `blocks_friendly_actors`) e a troca de volta, sem olhar alcance nem imunidade,
+/// fica agendada para o fim do turno (e, no Safe Travels, depois dela o Hanu pode andar 1 casa).
+/// Os dois ids vão como literais nos passos de encerramento: o contexto do turno já foi limpo.
+#[inline(never)]
+pub fn schedule_journey_return(
+    enemy_key: Key,
+    move_after: bool,
+    card: CardId,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let (Some(actor), Some(enemy)) = (st.current_actor, st.ctx.entity(enemy_key)) else {
+        return StepResult::done();
+    };
+    let global = || EffectScope {
+        shape: Shape::Global,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::AllUnits,
+    };
+    let before = st.active_effects.len();
+    let immunity = ActiveEffect {
+        source: actor,
+        subject: Some(enemy),
+        source_card: Some(card),
+        is_active: true,
+        blocks_friendly_actors: true,
+        ..ActiveEffect::new(
+            EffectType::ImmunityEnemyActions,
+            global(),
+            DurationType::ThisTurn,
+        )
+    };
+    create_effect(game, st, immunity);
+    let mut finishing: Vec<Frame> = vec![
+        crate::engine::steps::Step::SwapUnits {
+            unit_a: crate::engine::UnitRef::Id(actor),
+            unit_b: crate::engine::UnitRef::Id(enemy),
+        }
+        .into(),
+    ];
+    if move_after {
+        finishing.extend(crate::effects::optional_move_one(
+            actor,
+            Key::JourneyMoveDest,
+        ));
+    }
+    let delayed = ActiveEffect {
+        source: actor,
+        source_card: Some(card),
+        is_active: true,
+        finishing_steps: finishing,
+        ..ActiveEffect::new(EffectType::DelayedTrigger, global(), DurationType::ThisTurn)
+    };
+    create_effect(game, st, delayed);
+    if st.active_effects.len() != before {
+        st.emit(|| {
+            GameEvent::new(EventType::EffectCreated)
+                .actor(actor)
+                .target(enemy)
+                .meta("effect_type", EffectType::ImmunityEnemyActions.name())
+        });
+    }
+    StepResult::done()
+}
+
+/// `ScheduleActionControlStep`: com a ultimate aberta (nível 8), o alvo do Hurry Up! passa a ser
+/// controlado: enquanto ele resolve a carta da vez de agora, quem responde por ele é quem agia
+/// (`action_controller`).
+#[inline(never)]
+pub fn schedule_action_control(hero_key: Key, game: &Game, st: &mut State) -> StepResult {
+    let Some(actor) = st.current_actor else {
+        return StepResult::done();
+    };
+    let Some(me) = st.hero_of(actor) else {
+        return StepResult::done();
+    };
+    if st.heroes[me as usize].level < 8 || game.heroes[me as usize].ultimate.is_none() {
+        return StepResult::done();
+    }
+    let Some(target) = st.ctx.entity(hero_key) else {
+        return StepResult::done();
+    };
+    let Some(card) = st
+        .hero_of(target)
+        .and_then(|h| st.heroes[h as usize].current)
+    else {
+        return StepResult::done();
+    };
+    if st.cards[card as usize].state != CardState::Unresolved {
+        return StepResult::done();
+    }
+    let control = ActiveEffect {
+        source: actor,
+        is_active: true,
+        controlled_card: Some(card),
+        ..ActiveEffect::new(
+            EffectType::ControlNextAction,
+            EffectScope {
+                shape: Shape::Point,
+                range: 0,
+                origin: Some(target),
+                affects: AffectsFilter::AllUnits,
+            },
+            DurationType::ThisRound,
+        )
+    };
+    create_effect(game, st, control);
+    st.emit(|| {
+        GameEvent::new(EventType::EffectCreated)
+            .actor(actor)
+            .target(target)
+            .meta("effect", "action_control")
+            .meta("controller_id", V::Unit(actor))
+            .meta("card_id", V::Card(card))
+    });
+    StepResult::done()
 }

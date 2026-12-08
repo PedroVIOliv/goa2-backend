@@ -63,7 +63,7 @@ fn swap_two_minions(
         second.into(),
         Step::SwapUnits {
             unit_a: UnitRef::Key(Key::SwapA),
-            unit_b_key: Key::SwapB,
+            unit_b: UnitRef::Key(Key::SwapB),
         }
         .into(),
     ]
@@ -284,7 +284,7 @@ impl HeroEffects for Sabina {
                 .into(),
                 Step::SwapUnits {
                     unit_a: UnitRef::Id(me),
-                    unit_b_key: Key::SwapTargetId,
+                    unit_b: UnitRef::Key(Key::SwapTargetId),
                 }
                 .into(),
             ],
