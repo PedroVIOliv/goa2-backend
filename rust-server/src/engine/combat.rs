@@ -220,7 +220,9 @@ pub fn snapshot_adjacent_heroes(
     let immunity = crate::engine::filters::Filter::Immunity.bind(game, st);
     let mut heroes = Vec::new();
     for e in 0..st.entities.len() as EntityId {
-        let (EntityKind::Hero(h), Some(tile)) = (st.entities[e as usize].kind, st.pos[e as usize])
+        // `is_hero_unit`: o herói ou uma peça dele.
+        let (EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h }, Some(tile)) =
+            (st.entities[e as usize].kind, st.pos[e as usize])
         else {
             continue;
         };
@@ -263,6 +265,12 @@ pub fn is_immune_to_actor(
     actor: Option<EntityId>,
 ) -> bool {
     if actor == Some(target) {
+        return false;
+    }
+    // `_controller_id`: o herói de várias peças e as peças dele são o mesmo jogador.
+    if let EntityKind::HeroPiece { hero } = st.entities[target as usize].kind
+        && actor.and_then(|a| st.hero_of(a)) == Some(hero)
+    {
         return false;
     }
     if let EntityKind::Minion {
@@ -573,7 +581,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     let Some(h) = st.hero_of(defender) else {
         return StepResult::done();
     };
-    if !st.has_board_presence(h)
+    if !st.has_board_presence(game, h)
         || !find_defense_card(st, h, card)
         || st.cards[card as usize].facedown
     {
@@ -722,6 +730,22 @@ pub fn defeat_unit(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
+    // Herói de várias peças: derrotar qualquer peça derrota o herói e tira todas as peças.
+    let mut pieces: Vec<EntityId> = Vec::new();
+    let mut victim = victim;
+    if matches!(
+        st.entities[victim as usize].kind,
+        EntityKind::HeroPiece { .. }
+    ) || matches!(st.entities[victim as usize].kind, EntityKind::Hero(h) if !game.heroes[h as usize].pieces.is_empty())
+    {
+        match multi_piece_victim(game, st, victim) {
+            Some((owner, on_board)) => {
+                victim = owner;
+                pieces = on_board;
+            }
+            None => return StepResult::done(),
+        }
+    }
     // Lacaio protegido: CheckMinionProtectionStep decide o resultado (moedas, remoção).
     if matches!(st.entities[victim as usize].kind, EntityKind::Minion { .. })
         && has_minion_protection(game, st, victim)
@@ -736,6 +760,9 @@ pub fn defeat_unit(
         ]);
     }
     record_defeat(st, victim, killer);
+    for &p in &pieces {
+        record_defeat(st, p, killer);
+    }
     st.emit(|| {
         GameEvent::new(EventType::UnitDefeated)
             .actor(killer)
@@ -754,13 +781,29 @@ pub fn defeat_unit(
         }
     }
     crate::engine::active::expire_by_source(game, st, victim);
-    let remove = vec![
-        Step::RemoveUnit {
-            unit: UnitRef::Id(victim),
-        }
-        .into(),
-    ];
-    let killer_hero = killer.and_then(|k| st.hero_of(k));
+    let remove: Vec<Frame> = if pieces.is_empty() {
+        vec![
+            Step::RemoveUnit {
+                unit: UnitRef::Id(victim),
+            }
+            .into(),
+        ]
+    } else {
+        pieces
+            .iter()
+            .map(|&p| {
+                Step::RemoveUnit {
+                    unit: UnitRef::Id(p),
+                }
+                .into()
+            })
+            .collect()
+    };
+    // Só o herói ganha ouro (a peça não tem `gold`).
+    let killer_hero = killer.and_then(|k| match st.entities[k as usize].kind {
+        EntityKind::Hero(h) => Some(h),
+        _ => None,
+    });
     let gold_gained = |st: &mut State, hero: u8, amount: u8, reason: &'static str| {
         let gold = &mut st.heroes[hero as usize].gold;
         *gold = gold.saturating_add(u16::from(amount));
@@ -773,7 +816,7 @@ pub fn defeat_unit(
         });
     };
     match st.entities[victim as usize].kind {
-        EntityKind::Hero(h) => {
+        EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
             crate::engine::phases::resolve_current_card(st, h);
             st.unresolved.retain(|x| *x != h);
             if !st.heroes_defeated_this_round.contains(&h) {
@@ -830,6 +873,34 @@ pub fn defeat_unit(
         EntityKind::Token(_) | EntityKind::Turret => panic!("derrota de ficha"),
     }
     StepResult::then(remove)
+}
+
+/// A derrota de uma peça (ou do herói de várias peças): o herói dono e as peças dele no
+/// tabuleiro, que saem todas. `None`: derrota velha (a peça, ou o herói sem nenhuma, já está
+/// fora do tabuleiro) e nada acontece.
+#[cold]
+#[inline(never)]
+fn multi_piece_victim(
+    game: &Game,
+    st: &State,
+    victim: EntityId,
+) -> Option<(EntityId, Vec<EntityId>)> {
+    let (hero, is_piece) = match st.entities[victim as usize].kind {
+        EntityKind::HeroPiece { hero } => (hero, true),
+        EntityKind::Hero(h) => (h, false),
+        _ => return None,
+    };
+    if is_piece && st.pos[victim as usize].is_none() {
+        return None;
+    }
+    let owner = st.hero_entity(hero);
+    if !is_piece {
+        // O herói em si como vítima (não uma peça): sai só ele, que nem está no tabuleiro.
+        return st
+            .has_board_presence(game, hero)
+            .then(|| (owner, Vec::new()));
+    }
+    Some((owner, st.piece_ids(game, hero)))
 }
 
 /// `SpendAdditionalLifeCounterStep`: a vítima (um herói) gasta mais `amount` vidas do time dela

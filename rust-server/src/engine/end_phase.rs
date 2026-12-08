@@ -960,7 +960,7 @@ fn token_on(game: &Game, st: &State, t: TileId) -> Option<EntityId> {
 /// `RespawnHeroStep`: o herói derrotado escolhe renascer (e onde) ou passar. Regra da versão
 /// 11 em diante: ficha bloqueia o nascimento.
 pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-    if st.has_board_presence(hero) {
+    if st.has_board_presence(game, hero) {
         return StepResult::done();
     }
     if base.pending == Some(Sel::Choice(Choice::Pass)) {
@@ -1023,7 +1023,9 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                         .meta("reason", "respawn")
                 });
             }
-            st.place(entity, t);
+            // O herói de várias peças nasce pela primeira peça da reserva.
+            let body = st.supply_piece(game, hero).unwrap_or(entity);
+            st.place(body, t);
             StepResult::done()
         }
         Some(Sel::Choice(Choice::Respawn)) => hex_request(st, valid),

@@ -92,6 +92,15 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     let mut entities: Vec<Entity> = (0..game.heroes.len())
         .map(|h| Entity::new(EntityKind::Hero(h as u8), 0))
         .collect();
+    // As peças do herói de várias peças, também como em `create_game` (logo depois dos heróis).
+    for (h, gh) in game.heroes.iter().enumerate() {
+        for n in 1..=gh.pieces.len() {
+            entities.push(Entity::new(
+                EntityKind::HeroPiece { hero: h as u8 },
+                n as u16,
+            ));
+        }
+    }
     // A Turret, fora do tabuleiro (a foto com ela registrada é pulada: `entidade trinkets_turret`).
     if game.has_turret() {
         entities.push(Entity::new(EntityKind::Turret, 0));
@@ -288,6 +297,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         last_turn_positions: positions(&snap["last_loc"]).into(),
         stack: Vec::new(),
         ctx: Default::default(),
+        acting_piece: None,
         request: None,
         pending_inputs: snap["pending_inputs"]
             .as_array()
@@ -317,7 +327,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         probe_depth: 0,
         markers: markers(&snap["markers"], &entity),
         marker_order: marker_order(&snap["marker_order"]),
-        card_guess: card_guess(&snap["card_guess"], &hero, &card),
+        card_guess: card_guess(&snap["card_guess"], &hero, &entity, &card),
         heroes_defeated_this_round: snap["defeated_this_round"]
             .as_array()
             .unwrap()
@@ -462,6 +472,7 @@ fn marker_order(v: &Value) -> [Option<MarkerType>; 3] {
 fn card_guess(
     v: &Value,
     hero: &dyn Fn(&Value) -> u8,
+    entity: &dyn Fn(&Value) -> EntityId,
     card: &dyn Fn(&Value) -> CardId,
 ) -> Option<Box<CardGuess>> {
     if v.is_null() {
@@ -474,7 +485,7 @@ fn card_guess(
         .flatten()
         .map(|a| GuessAttempt {
             attempt: int(&a["attempt"]) as u8,
-            victim: hero(&a["victim_id"]),
+            victim: entity(&a["victim_id"]),
             card: card(&a["card_id"]),
             guessed: color(&a["guessed_color"]),
             actual: color(&a["actual_color"]),

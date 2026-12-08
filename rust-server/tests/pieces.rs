@@ -2930,14 +2930,14 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     let (g, mut st) = setup(false);
     st.heroes[1].hand.clear();
     run(&g, &mut st, vec![step()]);
-    assert!(st.has_board_presence(1));
+    assert!(st.has_board_presence(&g, 1));
     assert_eq!(st.active_effects.len(), 1);
 
     // Sem cartas, o Grid derrota o herói e o efeito fica (só descarte gasta).
     let (g, mut st) = setup(true);
     st.heroes[1].hand.clear();
     run(&g, &mut st, vec![step()]);
-    assert!(!st.has_board_presence(1), "derrotado");
+    assert!(!st.has_board_presence(&g, 1), "derrotado");
     assert_eq!(st.active_effects.len(), 1);
 
     // Fora do raio da Turret, nada acontece.

@@ -144,6 +144,23 @@ pub enum EntityKind {
     /// ficha e conta como obstáculo. Fora do tabuleiro quando está removida (o Python a mantém
     /// registrada); só existe nas partidas com a Trinkets (`Game::has_turret`).
     Turret,
+    /// `HeroPiece` (`domain/models/unit.py`): uma das peças de um herói de várias peças (a
+    /// Razzle), do herói `hero`. O `num` da entidade é o número da peça (1 a `piece_supply`) e o
+    /// id do Python é `<herói>_piece_<num>`. O herói em si (`Hero`) nunca está no tabuleiro; só as
+    /// peças.
+    HeroPiece {
+        hero: u8,
+    },
+}
+
+impl EntityKind {
+    /// `get_unit` acha: herói, peça de herói e lacaio (não a ficha nem a Turret).
+    pub fn is_unit(self) -> bool {
+        matches!(
+            self,
+            EntityKind::Hero(_) | EntityKind::HeroPiece { .. } | EntityKind::Minion { .. }
+        )
+    }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -185,6 +202,9 @@ pub struct GameHero {
     pub deck: Range<CardId>,
     pub ultimate: Option<CardId>,
     pub spells: Range<CardId>,
+    /// As peças do herói de várias peças (`piece_supply`), na ordem de `piece_id(hero, i)`.
+    /// Vazio nos outros 31 heróis: o herói é a própria peça.
+    pub pieces: Vec<EntityId>,
 }
 
 /// O que não muda depois da criação da partida.
@@ -346,6 +366,9 @@ pub struct State {
     pub unresolved: Vec<u8>,
     /// `current_actor_id`: em geral um herói, mas a defesa põe o defensor (até lacaio).
     pub current_actor: Option<EntityId>,
+    /// `acting_piece_id`: a peça do herói de várias peças que age agora (ligada pelo
+    /// `ChooseActingPieceStep`, solta no fim do turno do herói).
+    pub acting_piece: Option<EntityId>,
     pub resolution_owner: Option<u8>,
     pub active_effects: Vec<ActiveEffect>,
     /// Há um efeito de topologia (TOPOLOGY_SPLIT ou TOPOLOGY_ISOLATION) em `active_effects`? Cache
@@ -391,7 +414,9 @@ pub struct CardGuess {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct GuessAttempt {
     pub attempt: u8,
-    pub victim: u8,
+    /// A unidade escolhida como alvo, como o Python grava o `victim_id`: a peça, quando o alvo é
+    /// herói de várias peças (o dono da mão sai de `hero_of`).
+    pub victim: EntityId,
     pub card: CardId,
     pub guessed: Option<crate::data::Color>,
     pub actual: Option<crate::data::Color>,
@@ -471,6 +496,9 @@ impl Game {
             }
             EntityKind::Token(t) => format!("{}_{}", TOKEN_SUPPLY[t as usize].2, e.num),
             EntityKind::Turret => "trinkets_turret".to_string(),
+            EntityKind::HeroPiece { hero } => {
+                format!("{}_piece_{}", self.heroes[hero as usize].id, e.num)
+            }
         }
     }
 
@@ -501,9 +529,16 @@ pub(crate) fn game_config(
 }
 
 impl State {
+    /// A peça `num` (de 1) do herói `hero`.
+    fn new_piece(&mut self, hero: u8, num: u8) -> EntityId {
+        let e = self.new_entity(EntityKind::HeroPiece { hero });
+        Arc::make_mut(&mut self.entities)[e as usize].num = num as u16;
+        e
+    }
+
     fn new_entity(&mut self, kind: EntityKind) -> EntityId {
         let num = match kind {
-            EntityKind::Hero(_) | EntityKind::Turret => 0,
+            EntityKind::Hero(_) | EntityKind::Turret | EntityKind::HeroPiece { .. } => 0,
             _ => {
                 self.next_entity_id += 1;
                 self.next_entity_id - 1
@@ -524,20 +559,122 @@ impl State {
     }
 
     /// `has_board_presence`: o herói (ou uma peça dele) está no tabuleiro.
-    pub fn has_board_presence(&self, h: u8) -> bool {
+    #[inline]
+    pub fn has_board_presence(&self, game: &Game, h: u8) -> bool {
         self.pos[self.hero_entity(h) as usize].is_some()
+            || game.heroes[h as usize]
+                .pieces
+                .iter()
+                .any(|&p| self.pos[p as usize].is_some())
     }
 
+    /// `get_position(hero_id)`: a casa do herói; o de várias peças responde pela peça que age.
+    #[inline]
     pub fn hero_pos(&self, h: u8) -> Option<TileId> {
-        self.pos[self.hero_entity(h) as usize]
+        self.position(self.hero_entity(h))
     }
 
-    /// Herói da entidade, se ela for um herói.
+    /// `get_position(entity_id)`: a casa da entidade. Só o herói de várias peças, que nunca está
+    /// no tabuleiro, responde pela peça que age (`acting_piece`), se ela é dele.
+    #[inline]
+    pub fn position(&self, e: EntityId) -> Option<TileId> {
+        match self.pos[e as usize] {
+            Some(t) => Some(t),
+            None if self.acting_piece.is_some() => self.acting_position(e),
+            None => None,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn acting_position(&self, e: EntityId) -> Option<TileId> {
+        let piece = self.board_actor(e);
+        (piece != e).then(|| self.pos[piece as usize]).flatten()
+    }
+
+    /// `resolve_board_actor`: a entidade que de fato age por `e`. O herói de várias peças, com uma
+    /// peça ligada (`acting_piece`) que é dele, age pela peça; o resto, por si mesmo.
+    #[inline]
+    pub fn board_actor(&self, e: EntityId) -> EntityId {
+        match self.acting_piece {
+            None => e,
+            Some(p) => self.board_actor_of(e, p),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn board_actor_of(&self, e: EntityId, piece: EntityId) -> EntityId {
+        match (
+            self.entities[e as usize].kind,
+            self.entities[piece as usize].kind,
+        ) {
+            (EntityKind::Hero(h), EntityKind::HeroPiece { hero }) if h == hero => piece,
+            _ => e,
+        }
+    }
+
+    /// `pieces_in_supply(...)[0]`: a primeira peça do herói de várias peças fora do tabuleiro
+    /// (`None` nos heróis de uma peça).
+    pub fn supply_piece(&self, game: &Game, h: u8) -> Option<EntityId> {
+        game.heroes[h as usize]
+            .pieces
+            .iter()
+            .copied()
+            .find(|&p| self.pos[p as usize].is_none())
+    }
+
+    /// `get_piece_ids`: as peças do herói que estão no tabuleiro (a do herói de uma peça é ele
+    /// mesmo).
+    pub fn piece_ids(&self, game: &Game, h: u8) -> Vec<EntityId> {
+        let pieces = &game.heroes[h as usize].pieces;
+        if pieces.is_empty() {
+            let e = self.hero_entity(h);
+            return self.pos[e as usize].map(|_| e).into_iter().collect();
+        }
+        pieces
+            .iter()
+            .copied()
+            .filter(|&p| self.pos[p as usize].is_some())
+            .collect()
+    }
+
+    /// Herói da entidade, se ela for um herói; a peça de um herói de várias peças é do herói dela
+    /// (`get_hero` resolve o id da peça para o dono).
     pub fn hero_of(&self, e: EntityId) -> Option<u8> {
         match self.entities[e as usize].kind {
-            EntityKind::Hero(h) => Some(h),
+            EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => Some(h),
             _ => None,
         }
+    }
+
+    /// A peça `e` é a que age (`acting_piece`) e é de `actor`, o herói de várias peças: a peça que
+    /// age "é você", não "outro herói".
+    #[inline]
+    pub fn is_acting_piece_of(&self, e: EntityId, actor: EntityId) -> bool {
+        self.acting_piece == Some(e)
+            && matches!(
+                (self.entities[e as usize].kind, self.entities[actor as usize].kind),
+                (EntityKind::HeroPiece { hero }, EntityKind::Hero(h)) if hero == h
+            )
+    }
+
+    /// `hero_owner_id`: a identidade de jogador de uma entidade. A peça vale pelo herói dela; o
+    /// resto, por si.
+    #[inline]
+    pub fn owner_entity(&self, e: EntityId) -> EntityId {
+        match self.entities[e as usize].kind {
+            EntityKind::HeroPiece { hero } => self.hero_entity(hero),
+            _ => e,
+        }
+    }
+
+    /// `is_hero_unit`: o herói ou uma peça dele (a presença do herói no tabuleiro).
+    pub fn is_hero_unit(&self, e: EntityId) -> bool {
+        matches!(
+            self.entities[e as usize].kind,
+            EntityKind::Hero(_) | EntityKind::HeroPiece { .. }
+        )
     }
 
     /// `state.get_hero(current_actor_id)`.
@@ -555,7 +692,9 @@ impl State {
 
     pub fn team_of(&self, game: &Game, e: EntityId) -> Option<Team> {
         match self.entities[e as usize].kind {
-            EntityKind::Hero(h) => Some(game.heroes[h as usize].team),
+            EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
+                Some(game.heroes[h as usize].team)
+            }
             EntityKind::Minion { team, .. } => Some(team),
             EntityKind::Token(_) | EntityKind::Turret => None,
         }
@@ -732,6 +871,7 @@ pub fn create_game(
         pending_inputs: Vec::new(),
         unresolved: Vec::new(),
         current_actor: None,
+        acting_piece: None,
         resolution_owner: None,
         active_effects: Vec::new(),
         topology: false,
@@ -747,6 +887,28 @@ pub fn create_game(
         events: Events::default(),
     };
 
+    // As entidades dos heróis (índice da entidade = índice do herói) e, depois delas, as peças de
+    // quem tem várias (`create_hero_pieces`): ficam registradas fora do tabuleiro até serem postas.
+    let mut hero_defs = Vec::new();
+    for name in red.iter().chain(blue) {
+        let def = all_heroes
+            .iter()
+            .find(|h| h.name == *name)
+            .ok_or_else(|| SetupError::UnknownHero(name.to_string()))?;
+        hero_defs.push(def);
+    }
+    for hi in 0..hero_defs.len() {
+        st.new_entity(EntityKind::Hero(hi as u8));
+    }
+    let mut hero_pieces: Vec<Vec<EntityId>> = Vec::new();
+    for (hi, def) in hero_defs.iter().enumerate() {
+        hero_pieces.push(
+            (1..=def.piece_supply)
+                .map(|n| st.new_piece(hi as u8, n))
+                .collect(),
+        );
+    }
+
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
     let mut hero_states = Vec::new();
     for (team, names) in [(Team::Red, red), (Team::Blue, blue)] {
@@ -758,14 +920,8 @@ pub fn create_game(
             .map(|sp| game.board.tile_at(sp.hex).unwrap())
             .collect();
         for name in names {
-            let def = all_heroes
-                .iter()
-                .find(|h| h.name == *name)
-                .ok_or_else(|| SetupError::UnknownHero(name.to_string()))?;
-            if def.piece_supply > 0 {
-                return Err(SetupError::MultiPieceHero(name.to_string()));
-            }
             let hi = game.heroes.len();
+            let def = hero_defs[hi];
             let add = |c: &CardDef, game: &mut Game, st: &mut State| -> CardId {
                 game.cards.push(c.clone());
                 st.cards.push(CardInst {
@@ -807,8 +963,9 @@ pub fn create_game(
                 deck,
                 ultimate,
                 spells,
+                pieces: hero_pieces[hi].clone(),
             });
-            let entity = st.new_entity(EntityKind::Hero(hi as u8));
+            let entity = hi as EntityId;
             hero_states.push(HeroState {
                 entity,
                 hand,
@@ -847,7 +1004,8 @@ pub fn create_game(
                         })
                 });
             let spot = spot.ok_or_else(|| SetupError::NoFreeSpawn(name.to_string()))?;
-            st.place(entity, spot);
+            // O herói de várias peças nunca ocupa o tabuleiro: a peça 1 vai no lugar dele.
+            st.place(hero_pieces[hi].first().copied().unwrap_or(entity), spot);
         }
     }
     st.heroes = hero_states.into();

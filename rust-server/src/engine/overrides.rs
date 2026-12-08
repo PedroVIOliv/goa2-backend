@@ -944,6 +944,43 @@ fn find_entity(game: &Game, st: &State, id: &str, registered: bool) -> Option<En
         .map(|e| e as EntityId)
 }
 
+/// `_resolve_board_entity_id`: o id do herói de várias peças vale pela única peça dele no
+/// tabuleiro; com nenhuma ou mais de uma a operação é recusada (`ambiguous_entity`). Os demais
+/// ids passam como estão.
+fn resolve_board_entity(
+    game: &Game,
+    st: &State,
+    found: Option<EntityId>,
+    id: &str,
+) -> Result<Option<EntityId>, OverrideError> {
+    let Some(e) = found else {
+        return Ok(None);
+    };
+    let EntityKind::Hero(h) = st.entities[e as usize].kind else {
+        return Ok(found);
+    };
+    if game.heroes[h as usize].pieces.is_empty() {
+        return Ok(found);
+    }
+    let pieces = st.piece_ids(game, h);
+    if let [only] = pieces[..] {
+        return Ok(Some(only));
+    }
+    let listed = if pieces.is_empty() {
+        "no pieces on board".to_string()
+    } else {
+        let ids: Vec<String> = pieces
+            .iter()
+            .map(|&p| py_repr(&py_id(game, st, p)))
+            .collect();
+        format!("[{}]", ids.join(", "))
+    };
+    fail(
+        "ambiguous_entity",
+        format!("{id} is a multi-piece hero; specify one of its piece ids ({listed})"),
+    )
+}
+
 fn py_id(game: &Game, st: &State, e: EntityId) -> String {
     game.entity_py_id(&st.entities[e as usize])
 }
@@ -1027,18 +1064,20 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
     match args {
         Args::MoveEntity { entity_id, hex } => {
             let found =
-                find_entity(game, st, entity_id, false).filter(|&e| st.pos[e as usize].is_some());
+                resolve_board_entity(game, st, find_entity(game, st, entity_id, false), entity_id)?
+                    .filter(|&e| st.pos[e as usize].is_some());
             let Some(e) = found else {
                 return fail(
                     "not_on_board",
                     format!("{entity_id} is not on the board (use place_entity)"),
                 );
             };
-            place_entity(game, st, e, entity_id, *hex)
+            place_entity(game, st, e, &py_id(game, st, e), *hex)
         }
         Args::RemoveEntity { entity_id } => {
             let found =
-                find_entity(game, st, entity_id, false).filter(|&e| st.pos[e as usize].is_some());
+                resolve_board_entity(game, st, find_entity(game, st, entity_id, false), entity_id)?
+                    .filter(|&e| st.pos[e as usize].is_some());
             let Some(e) = found else {
                 return fail("not_on_board", format!("{entity_id} is not on the board"));
             };
@@ -1052,7 +1091,8 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
                     format!("Unknown entity {}", py_repr(entity_id)),
                 );
             };
-            place_entity(game, st, e, entity_id, *hex)
+            let e = resolve_board_entity(game, st, Some(e), entity_id)?.unwrap_or(e);
+            place_entity(game, st, e, &py_id(game, st, e), *hex)
         }
         Args::SetGold { hero_id, value } => {
             let h = require_hero(game, hero_id)?;

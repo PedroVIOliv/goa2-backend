@@ -904,17 +904,19 @@ impl OfferRockUltimate {
             if enemy.team == team {
                 continue;
             }
-            let e = st.hero_entity(h as u8);
-            let Some(at) = st.pos[e as usize] else {
-                continue;
-            };
-            let at = game.board.tile(at).hex;
-            if hexes
-                .iter()
-                .any(|rock| topology::distance(game, st, at, *rock, &[]) == 1)
-                && !crate::engine::combat::is_immune_to_actor(game, st, e, Some(actor))
-            {
-                affected.push(Val::Entity(e));
+            // `get_piece_ids`: cada peça no tabuleiro conta.
+            for e in st.piece_ids(game, h as u8) {
+                let Some(at) = st.pos[e as usize] else {
+                    continue;
+                };
+                let at = game.board.tile(at).hex;
+                if hexes
+                    .iter()
+                    .any(|rock| topology::distance(game, st, at, *rock, &[]) == 1)
+                    && !crate::engine::combat::is_immune_to_actor(game, st, e, Some(actor))
+                {
+                    affected.push(Val::Entity(e));
+                }
             }
         }
         if affected.is_empty() {

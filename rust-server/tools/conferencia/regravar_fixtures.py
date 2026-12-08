@@ -39,7 +39,7 @@ VIEWS_ARGS = ["--views", "--views-full", "600", "--views-full-games", "1"]
 
 # Fixtures que ficam em `tests/fixtures/traces-pendentes/` (ao lado de `--out-dir`), fora da
 # conferência, até o herói ter como ser jogado.
-PENDENTES = {"razzle-brogan"}
+PENDENTES: set[str] = set()
 
 
 def setup(map_name, red, blue, game_type="LONG"):

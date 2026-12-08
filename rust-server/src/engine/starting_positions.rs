@@ -12,21 +12,42 @@
 //! reinício nem a um rewind (o Python também o perde no rewind, que refaz do log).
 
 use crate::domain::board::{Hex, SpawnKind, Team, ZoneId};
-use crate::domain::state::{EntityId, Game, Phase, State};
+use crate::domain::state::{EntityId, EntityKind, Game, Phase, State};
 use crate::domain::wire::hex_json;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt;
 
 /// `eligible`: R1T1 em planejamento, o herói sem carta comprometida e com a peça no tabuleiro
-/// (`len(get_piece_ids) == 1`: um override pode tirá-la). Os heróis de uma peça só (os de várias
-/// peças não existem no motor ainda).
+/// (`len(get_piece_ids) == 1`: um override pode tirá-la; o herói de várias peças vale com uma só
+/// no tabuleiro).
 pub(crate) fn eligible(st: &State, hero: u8) -> bool {
     st.phase == Phase::Planning
         && st.round == 1
         && st.turn == 1
         && !st.pending_inputs.iter().any(|(h, _)| *h == hero)
-        && st.hero_pos(hero).is_some()
+        && start_piece(st, hero).is_some()
+}
+
+/// `_piece`: a única peça do herói no tabuleiro (ele mesmo, se tem uma só). O herói de várias
+/// peças fica fora do caminho comum: só se olha as peças quando ele não está no tabuleiro.
+fn start_piece(st: &State, hero: u8) -> Option<EntityId> {
+    let me = st.hero_entity(hero);
+    if st.pos[me as usize].is_some() {
+        return Some(me);
+    }
+    single_piece(st, hero)
+}
+
+#[cold]
+#[inline(never)]
+fn single_piece(st: &State, hero: u8) -> Option<EntityId> {
+    let mut on_board = (0..st.entities.len() as EntityId).filter(|&e| {
+        matches!(st.entities[e as usize].kind, EntityKind::HeroPiece { hero: h } if h == hero)
+            && st.pos[e as usize].is_some()
+    });
+    let first = on_board.next()?;
+    on_board.next().is_none().then_some(first)
 }
 
 /// `_legal_arrangement`: a organização que sai de pôr cada entidade de `changes` na casa ao lado.
@@ -87,14 +108,16 @@ fn legal_arrangement(game: &Game, st: &State, hero: u8, changes: &[(EntityId, He
             if g.team != team {
                 continue;
             }
-            let piece = st.hero_entity(h as u8);
-            let at = changes
-                .iter()
-                .find(|(e, _)| *e == piece)
-                .map(|(_, h)| *h)
-                .or_else(|| st.hero_pos(h as u8).map(|t| board.tile(t).hex));
-            if !at.is_some_and(|p| spawns.contains(&p)) {
-                return false;
+            // `get_piece_ids`: as peças no tabuleiro (nenhuma, se o herói não está).
+            for piece in st.piece_ids(game, h as u8) {
+                let at = changes
+                    .iter()
+                    .find(|(e, _)| *e == piece)
+                    .map(|(_, h)| *h)
+                    .or_else(|| st.pos[piece as usize].map(|t| board.tile(t).hex));
+                if !at.is_some_and(|p| spawns.contains(&p)) {
+                    return false;
+                }
             }
         }
     }
@@ -105,8 +128,10 @@ fn legal_arrangement(game: &Game, st: &State, hero: u8, changes: &[(EntityId, He
 fn destinations(game: &Game, st: &State, hero: u8) -> Vec<Hex> {
     let board = &game.board;
     let team = game.heroes[hero as usize].team;
-    let piece = st.hero_entity(hero);
-    let origin = st.hero_pos(hero).map(|t| board.tile(t).hex);
+    let Some(piece) = start_piece(st, hero) else {
+        return Vec::new();
+    };
+    let origin = st.pos[piece as usize].map(|t| board.tile(t).hex);
     let mut candidates = BTreeSet::new();
     for sp in &board.spawn_points {
         if sp.kind == SpawnKind::Hero && sp.team == team {
@@ -129,12 +154,15 @@ fn can_swap(game: &Game, st: &State, hero: u8, target: u8) -> bool {
     {
         return false;
     }
-    let (Some(mine), Some(theirs)) = (st.hero_pos(hero), st.hero_pos(target)) else {
+    let (Some(mine), Some(theirs)) = (start_piece(st, hero), start_piece(st, target)) else {
+        return false;
+    };
+    let (Some(mine_at), Some(theirs_at)) = (st.pos[mine as usize], st.pos[theirs as usize]) else {
         return false;
     };
     let changes = [
-        (st.hero_entity(hero), game.board.tile(theirs).hex),
-        (st.hero_entity(target), game.board.tile(mine).hex),
+        (mine, game.board.tile(theirs_at).hex),
+        (theirs, game.board.tile(mine_at).hex),
     ];
     legal_arrangement(game, st, hero, &changes)
 }
@@ -242,12 +270,15 @@ fn swap_changes(
     if hero == target || game.heroes[hero as usize].team != game.heroes[target as usize].team {
         return Err(PositionError::NotTeammate);
     }
-    let (Some(mine), Some(theirs)) = (st.hero_pos(hero), st.hero_pos(target)) else {
+    let (Some(mine), Some(theirs)) = (start_piece(st, hero), start_piece(st, target)) else {
+        return Err(PositionError::InvalidSwap);
+    };
+    let (Some(mine_at), Some(theirs_at)) = (st.pos[mine as usize], st.pos[theirs as usize]) else {
         return Err(PositionError::InvalidSwap);
     };
     let changes = [
-        (st.hero_entity(hero), game.board.tile(theirs).hex),
-        (st.hero_entity(target), game.board.tile(mine).hex),
+        (mine, game.board.tile(theirs_at).hex),
+        (theirs, game.board.tile(mine_at).hex),
     ];
     if legal_arrangement(game, st, hero, &changes) {
         Ok(changes)
@@ -272,11 +303,12 @@ pub fn apply_position(
     let changes: Vec<(EntityId, Hex)> = match swap_with {
         Some(target) => swap_changes(game, st, hero, target)?.to_vec(),
         None => {
-            let at = st.hero_pos(hero).map(|t| game.board.tile(t).hex);
+            let piece = start_piece(st, hero).ok_or(PositionError::NotEligible)?;
+            let at = st.pos[piece as usize].map(|t| game.board.tile(t).hex);
             let Some(dest) = destination.filter(|d| Some(*d) != at) else {
                 return Err(PositionError::SameSpace);
             };
-            let changes = vec![(st.hero_entity(hero), dest)];
+            let changes = vec![(piece, dest)];
             if !legal_arrangement(game, st, hero, &changes) {
                 return Err(PositionError::InvalidSpace);
             }

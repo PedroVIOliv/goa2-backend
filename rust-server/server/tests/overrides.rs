@@ -465,6 +465,11 @@ fn item_overrides_match_python() {
 }
 
 #[test]
+fn multi_piece_hero_overrides_match_python() {
+    replay_fixture("pecas-razzle");
+}
+
+#[test]
 fn voting_with_four_players_matches_python() {
     replay_fixture("votacao-2x2");
 }

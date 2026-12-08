@@ -303,7 +303,7 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
         st.current_actor = Some(st.hero_entity(h));
         st.resolution_owner = Some(h);
         st.unresolved.retain(|x| *x != h);
-        let steps = hero_turn_steps(st, h);
+        let steps = hero_turn_steps(game, st, h);
         push_steps(st, steps);
         return;
     }

@@ -101,6 +101,7 @@ fn only_checked_heroes_are_ready() {
             "Mortimer",
             "Mrak",
             "NebKher",
+            "Razzle",
             "Rowenna",
             "Sabina",
             "Silverarrow",

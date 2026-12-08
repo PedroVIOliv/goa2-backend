@@ -150,17 +150,19 @@ fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
         if hero.team == my_team {
             continue;
         }
-        let entity = st.hero_entity(h as u8);
-        let Some(at) = st.pos[entity as usize] else {
-            continue;
-        };
-        let near =
-            crate::engine::topology::distance(game, st, from_hex, game.board.tile(at).hex, &[])
-                <= radius;
-        if near && adjacent_to_empty_spawn_in_battle_zone(game, st, at, play.hero) {
-            valid = true;
-        } else {
-            excluded.push(Val::Entity(entity));
+        // `get_piece_ids`: cada peça no tabuleiro conta (o herói de várias peças dá uma por peça).
+        for entity in st.piece_ids(game, h as u8) {
+            let Some(at) = st.pos[entity as usize] else {
+                continue;
+            };
+            let near =
+                crate::engine::topology::distance(game, st, from_hex, game.board.tile(at).hex, &[])
+                    <= radius;
+            if near && adjacent_to_empty_spawn_in_battle_zone(game, st, at, play.hero) {
+                valid = true;
+            } else {
+                excluded.push(Val::Entity(entity));
+            }
         }
     }
     if !valid {

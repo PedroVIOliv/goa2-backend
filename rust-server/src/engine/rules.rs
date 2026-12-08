@@ -5,6 +5,7 @@
 //! `goa2/domain/models/card.py` (valores da carta).
 
 use crate::data::{Action, CardState, Color, Stat, Tier};
+use crate::domain::board::TileId;
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, State};
 use crate::effects;
 use crate::engine::active::{self, DisplacementType, EffectType};
@@ -131,11 +132,62 @@ pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
 
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
-    let hero = match st.entities[unit as usize].kind {
-        EntityKind::Hero(h) => Some(h),
-        EntityKind::Minion { .. } => None,
-        EntityKind::Token(_) | EntityKind::Turret => return base,
+    match st.entities[unit as usize].kind {
+        EntityKind::Hero(h) if game.heroes[h as usize].pieces.is_empty() => {
+            stat_total(game, st, unit, Some(h), &[unit], stat, base)
+        }
+        EntityKind::Minion { .. } => stat_total(game, st, unit, None, &[unit], stat, base),
+        EntityKind::Token(_) | EntityKind::Turret => base,
+        EntityKind::Hero(_) | EntityKind::HeroPiece { .. } => {
+            computed_stat_multi(game, st, unit, stat, base)
+        }
+    }
+}
+
+/// `get_computed_stat` do herói de várias peças e das peças dele. A iniciativa vem da carta do
+/// turno, então a de uma peça é a do dono; o resto é da peça que age, quando há uma ligada. Sem
+/// peça ligada, os efeitos de área contam se alguma peça está no escopo (a iniciativa é uma
+/// soma do dono: cada efeito entra uma vez).
+#[cold]
+#[inline(never)]
+fn computed_stat_multi(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
+    let (h, owner) = match st.entities[unit as usize].kind {
+        EntityKind::HeroPiece { hero } => (hero, st.hero_entity(hero)),
+        EntityKind::Hero(h) => (h, unit),
+        _ => return base,
     };
+    if unit != owner {
+        if stat == Stat::Initiative {
+            return computed_stat(game, st, owner, stat, base);
+        }
+        return stat_total(game, st, unit, Some(h), &[unit], stat, base);
+    }
+    if stat != Stat::Initiative {
+        let board = st.board_actor(unit);
+        if board != unit {
+            return computed_stat(game, st, board, stat, base);
+        }
+    }
+    let pieces = st.piece_ids(game, h);
+    if pieces.is_empty() {
+        stat_total(game, st, unit, Some(h), &[unit], stat, base)
+    } else {
+        stat_total(game, st, unit, Some(h), &pieces, stat, base)
+    }
+}
+
+/// O corpo de `get_computed_stat`. `scope` são as unidades que o escopo dos efeitos de área
+/// consulta (uma só, fora o herói de várias peças sem peça ligada).
+#[inline]
+fn stat_total(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    hero: Option<u8>,
+    scope: &[EntityId],
+    stat: Stat,
+    base: i32,
+) -> i32 {
     let mut total = base;
     // 1. Itens (DOUBLE_ITEMS dobra).
     if let Some(h) = hero {
@@ -148,7 +200,7 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         if item_bonus > 0
             && st.active_effects.iter().any(|e| {
                 e.effect_type == EffectType::DoubleItems
-                    && e.source == unit
+                    && e.source == st.owner_entity(unit)
                     && active::is_effect_active(e, st)
             })
         {
@@ -165,9 +217,10 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         {
             continue;
         }
-        if active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
-            || !active::is_unit_in_effect_scope(game, st, e, unit)
-        {
+        if !scope.iter().any(|&u| {
+            !active::unit_ignores_effect_due_to_immunity(game, st, e, u)
+                && active::is_unit_in_effect_scope(game, st, e, u)
+        }) {
             continue;
         }
         match e.apply_stat_value_only_if_result_at_least {
@@ -226,10 +279,25 @@ pub fn can_perform_action(
     });
     let matches_exception =
         |colors: &active::EnumSet<Color>| color.is_some_and(|c| colors.contains(&c));
-    // Fora do tabuleiro (e sem peças), nada proíbe.
-    let Some(loc) = st.pos[actor as usize] else {
-        return true;
+    // Fora do tabuleiro (e sem peças), nada proíbe; o herói de várias peças sem peça ligada vale
+    // por qualquer uma delas.
+    let Some(loc) = st.position(actor) else {
+        return unbound_pieces_can_perform(game, st, actor, required, &matches_exception, card);
     };
+    !action_blocked_at(game, st, actor, loc, required, &matches_exception, card)
+}
+
+/// `blocking_result(check_id, check_hex)` de `can_perform_action`: algum efeito ativo, ou carta
+/// ativa de algum herói, proíbe a ação a `check` parado em `loc`.
+fn action_blocked_at(
+    game: &Game,
+    st: &State,
+    check: EntityId,
+    loc: TileId,
+    required: &[Action],
+    matches_exception: &dyn Fn(&active::EnumSet<Color>) -> bool,
+    card: Option<CardId>,
+) -> bool {
     for &req in required {
         for e in &st.active_effects {
             if !active::is_effect_active(e, st)
@@ -238,13 +306,13 @@ pub fn can_perform_action(
             {
                 continue;
             }
-            if !active::is_in_scope(game, st, e, actor, loc)
-                || active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
+            if !active::is_in_scope(game, st, e, check, loc)
+                || active::unit_ignores_effect_due_to_immunity(game, st, e, check)
             {
                 continue;
             }
-            if active::actor_blocked_by_effect(game, st, e, Some(actor)) {
-                return false;
+            if active::actor_blocked_by_effect(game, st, e, Some(check)) {
+                return true;
             }
         }
     }
@@ -253,13 +321,42 @@ pub fn can_perform_action(
         for c in active_aura_cards(game, st, h) {
             if required
                 .iter()
-                .any(|&req| effects::prevents_action(game, st, (h, c), actor, req, card))
+                .any(|&req| effects::prevents_action(game, st, (h, c), check, req, card))
             {
-                return false;
+                return true;
             }
         }
     }
-    true
+    false
+}
+
+/// O herói de várias peças sem peça ligada: cada peça é um ator independente. Pode fazer a
+/// ação se alguma peça no tabuleiro pode; só não pode se todas estão barradas. Quem não é
+/// esse herói, fora do tabuleiro, nunca é barrado.
+#[cold]
+#[inline(never)]
+fn unbound_pieces_can_perform(
+    game: &Game,
+    st: &State,
+    actor: EntityId,
+    required: &[Action],
+    matches_exception: &dyn Fn(&active::EnumSet<Color>) -> bool,
+    card: Option<CardId>,
+) -> bool {
+    let EntityKind::Hero(h) = st.entities[actor as usize].kind else {
+        return true;
+    };
+    let mut blocked_any = false;
+    for p in st.piece_ids(game, h) {
+        let Some(at) = st.pos[p as usize] else {
+            continue;
+        };
+        if !action_blocked_at(game, st, p, at, required, matches_exception, card) {
+            return true;
+        }
+        blocked_any = true;
+    }
+    !blocked_any
 }
 
 /// `get_safe_zones_for_fast_travel`: a zona de partida e as vizinhas sem inimigos (fichas não
@@ -275,7 +372,9 @@ pub fn safe_zones_for_fast_travel(
     let mut enemy_zones = [0u64; 4];
     for (p, e) in st.pos.iter().zip(st.entities.iter()) {
         let enemy = match e.kind {
-            EntityKind::Hero(o) => game.heroes[o as usize].team != team,
+            EntityKind::Hero(o) | EntityKind::HeroPiece { hero: o } => {
+                game.heroes[o as usize].team != team
+            }
             EntityKind::Minion { team: mt, .. } => mt != team,
             EntityKind::Token(_) | EntityKind::Turret => false,
         };
@@ -295,6 +394,9 @@ pub fn safe_zones_for_fast_travel(
 
 /// `_fast_travel_has_safe_zone` (`steps/cards.py`).
 pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
+    if !game.heroes[h as usize].pieces.is_empty() {
+        return pieces_have_safe_zone(game, st, h);
+    }
     let Some(t) = st.hero_pos(h) else {
         return false;
     };
@@ -305,12 +407,27 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     let team = game.heroes[h as usize].team;
     !st.pos.iter().zip(st.entities.iter()).any(|(p, e)| {
         let enemy = match e.kind {
-            EntityKind::Hero(o) => game.heroes[o as usize].team != team,
+            EntityKind::Hero(o) | EntityKind::HeroPiece { hero: o } => {
+                game.heroes[o as usize].team != team
+            }
             EntityKind::Minion { team: mt, .. } => mt != team,
             EntityKind::Token(_) | EntityKind::Turret => false,
         };
         enemy && p.is_some_and(|p| game.board.tile(p).zone == Some(zone))
     })
+}
+
+/// `_fast_travel_has_safe_zone` do herói de várias peças: alguma peça no tabuleiro está numa zona
+/// com alguma zona segura (`get_positions` junta as zonas de todas as peças).
+#[cold]
+#[inline(never)]
+fn pieces_have_safe_zone(game: &Game, st: &State, h: u8) -> bool {
+    let team = game.heroes[h as usize].team;
+    st.piece_ids(game, h)
+        .into_iter()
+        .filter_map(|p| st.pos[p as usize])
+        .filter_map(|t| game.board.tile(t).zone)
+        .any(|zone| !safe_zones_for_fast_travel(game, st, team, zone).is_empty())
 }
 
 /// `ValidationService.can_fast_travel`. Os chamadores portados não carimbam `source_card_id`,

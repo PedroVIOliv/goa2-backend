@@ -16,6 +16,7 @@ pub mod markers;
 pub mod movement;
 pub mod passives;
 pub mod phases;
+pub mod pieces;
 pub mod runes;
 pub mod selection;
 pub mod spells;
@@ -131,6 +132,14 @@ pub enum Step {
     ChooseActingPiece {
         hero: u8,
     },
+    /// `SetActingPieceStep(hero_id, piece_key=...)`.
+    SetActingPiece {
+        hero: u8,
+        piece_key: Key,
+    },
+    SpawnHeroPiece(pieces::SpawnHeroPiece),
+    RemoveHeroPiece(pieces::RemoveHeroPiece),
+    RazzleMirroredPush(pieces::RazzleMirroredPush),
     // steps/selection.py
     Select(Box<SelectStep>),
     // steps/movement.py
@@ -578,6 +587,24 @@ pub enum Step {
     MoveToken(markers::MoveToken),
 }
 
+impl From<pieces::SpawnHeroPiece> for Step {
+    fn from(p: pieces::SpawnHeroPiece) -> Step {
+        Step::SpawnHeroPiece(p)
+    }
+}
+
+impl From<pieces::RemoveHeroPiece> for Step {
+    fn from(p: pieces::RemoveHeroPiece) -> Step {
+        Step::RemoveHeroPiece(p)
+    }
+}
+
+impl From<pieces::RazzleMirroredPush> for Step {
+    fn from(p: pieces::RazzleMirroredPush) -> Step {
+        Step::RazzleMirroredPush(p)
+    }
+}
+
 impl From<crate::engine::end_phase::RespawnMinionAtHex> for Step {
     fn from(r: crate::engine::end_phase::RespawnMinionAtHex) -> Step {
         Step::RespawnMinionAtHex(Box::new(r))
@@ -846,7 +873,13 @@ impl Step {
             Step::CheckPassiveAbilities { trigger, hero } => {
                 passives::check_passive_abilities(*trigger, *hero, game, st)
             }
-            Step::ChooseActingPiece { .. } => StepResult::done(), // só heróis de várias peças
+            Step::ChooseActingPiece { hero } => pieces::choose_acting_piece(*hero, base, game, st),
+            Step::SetActingPiece { hero, piece_key } => {
+                pieces::set_acting_piece(*hero, *piece_key, base, game, st)
+            }
+            Step::SpawnHeroPiece(p) => p.resolve(base, game, st),
+            Step::RemoveHeroPiece(p) => p.resolve(base, game, st),
+            Step::RazzleMirroredPush(p) => p.resolve(base, game, st),
             Step::ResolvePreActionMovement { hero } => {
                 movement::resolve_pre_action_movement(*hero, st)
             }
@@ -867,7 +900,8 @@ impl Step {
                 unit,
                 require_zone_change,
             } => {
-                let (actor, require_zone_change) = (st.hero_entity(*unit), *require_zone_change);
+                let (actor, require_zone_change) =
+                    (st.board_actor(st.hero_entity(*unit)), *require_zone_change);
                 if !rules::can_fast_travel(game, st, actor) {
                     return StepResult::done();
                 }

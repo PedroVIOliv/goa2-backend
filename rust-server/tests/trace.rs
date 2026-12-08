@@ -1061,7 +1061,22 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
     // `loop` de uma volta: cada saída antecipada da partida é um `break`.
     'game: {
         let head = &g["game"];
-        let seed = &head["seed"];
+        // A mesa e o jogador entram no nome da partida: numa caça em escala a semente se repete.
+        let names = |side: &str| {
+            let list: Vec<&str> = head[side]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            list.join("+")
+        };
+        let seed = format!(
+            "{} ({} x {}, {} {})",
+            head["seed"],
+            names("red"),
+            names("blue"),
+            head["game_type"].as_str().unwrap_or("?"),
+            head["agent"].as_str().unwrap_or("random"),
+        );
         let (game, mut st) = new_game(heroes, head);
         // A criação: o resumo, e a foto do começo carrega no mesmo estado que `create_game`.
         if digest(&game, &st) != head["initial"] {

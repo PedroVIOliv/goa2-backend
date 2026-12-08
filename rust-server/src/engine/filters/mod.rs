@@ -24,6 +24,7 @@ pub mod geometry;
 pub mod gydion;
 pub mod hex;
 pub mod nebkher;
+pub mod razzle;
 pub mod turn;
 pub mod units;
 
@@ -123,6 +124,11 @@ pub enum Filter {
     CardIn(Box<[CardId]>),
     /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
     HasMarker(crate::domain::state::MarkerType),
+    /// `HeroPieceFilter` (`filters_units.py`): uma peça do herói que age (menos a que age, com
+    /// `exclude_acting`).
+    HeroPiece { exclude_acting: bool },
+    /// `CanRepeatFilter` (`filters_units.py`): a unidade pode repetir a ação (`can_repeat_action`).
+    CanRepeat,
     /// `ContextIdsFilter` (`filters_units.py`): só as unidades da lista guardada no contexto
     /// (a foto de `SnapshotAdjacentHeroesStep`); sem lista, nenhuma passa.
     ContextIds { ids_key: Key },
@@ -469,7 +475,7 @@ impl Filter {
                 let mut origin_unit = None;
                 let origin = from_hex.or_else(|| {
                     let unit = r.origin.resolve(st)?;
-                    let at = game.board.tile(st.pos[unit as usize]?).hex;
+                    let at = game.board.tile(st.position(unit)?).hex;
                     origin_unit = Some(unit);
                     Some(at)
                 });
@@ -481,7 +487,7 @@ impl Filter {
                 pass_through,
             } => {
                 let uid = unit.resolve(st);
-                let reach = match uid.and_then(|u| st.pos[u as usize]) {
+                let reach = match uid.and_then(|u| st.position(u)) {
                     Some(start) => {
                         rules::find_reachable(game, st, start, *range, *pass_through, uid)
                     }
@@ -495,7 +501,9 @@ impl Filter {
             } => {
                 let uid = unit.or_else(|| actor_entity(st));
                 let origin = uid.and_then(|u| {
-                    let crate::domain::state::EntityKind::Hero(h) = st.entities[u as usize].kind
+                    let (crate::domain::state::EntityKind::Hero(h)
+                    | crate::domain::state::EntityKind::HeroPiece { hero: h }) =
+                        st.entities[u as usize].kind
                     else {
                         not_ported!("viagem rápida de quem não é herói");
                     };
@@ -613,14 +621,20 @@ impl Bound {
                 };
                 match relation {
                     crate::engine::combat::Relation::SelfOnly => actor == target,
-                    crate::engine::combat::Relation::Friendly => at == tt && actor != target,
+                    crate::engine::combat::Relation::Friendly => {
+                        at == tt && actor != target && !st.is_acting_piece_of(target, actor)
+                    }
                     crate::engine::combat::Relation::Enemy => at != tt,
                 }
             }
             Bound::UnitType(k) => {
                 let Cand::Entity(e) = c else { return false };
                 match (k, st.entities[e as usize].kind) {
-                    (UnitKind::Hero, crate::domain::state::EntityKind::Hero(_)) => true,
+                    (
+                        UnitKind::Hero,
+                        crate::domain::state::EntityKind::Hero(_)
+                        | crate::domain::state::EntityKind::HeroPiece { .. },
+                    ) => true,
                     (UnitKind::Minion, crate::domain::state::EntityKind::Minion { .. }) => true,
                     (UnitKind::Token, crate::domain::state::EntityKind::Token(_)) => true,
                     (UnitKind::Minion, crate::domain::state::EntityKind::Token(_)) => {
@@ -634,7 +648,12 @@ impl Bound {
                 // número passam.
                 let candidate = match c {
                     Cand::Entity(e) => {
-                        if *exclude_self && st.current_actor == Some(e) {
+                        if *exclude_self
+                            && (st.current_actor == Some(e)
+                                || st
+                                    .current_actor
+                                    .is_some_and(|a| st.is_acting_piece_of(e, a)))
+                        {
                             return false;
                         }
                         Val::Entity(e)
@@ -762,6 +781,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             nebkher::apply(f, game, st, c)
         }
         Filter::CanBePlacedByActor => gydion::apply(f, game, st, c),
+        Filter::HeroPiece { .. } | Filter::CanRepeat => razzle::apply(f, game, st, c),
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filtro com preparo próprio"),
     }

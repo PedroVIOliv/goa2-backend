@@ -445,8 +445,8 @@ pub fn check_target_defeated(
 }
 
 /// `ValidationService.can_repeat_action` (`validation_actions.py`) de `actor`: uma ação repetida
-/// não se repete, e um REPEAT_PREVENTION no escopo do ator (Enfeeblement do Dodger) proíbe. Só
-/// heróis de uma peça: o ator fora do tabuleiro não é barrado.
+/// não se repete, e um REPEAT_PREVENTION no escopo do ator (Enfeeblement do Dodger) proíbe. O
+/// herói de várias peças sem peça ligada vale por qualquer uma delas (`can_repeat_action_pieces`).
 pub fn can_repeat_action(game: &Game, st: &State, actor: EntityId) -> bool {
     if st.ctx.truthy(Key::RepeatedAction) {
         return false;
@@ -454,16 +454,47 @@ pub fn can_repeat_action(game: &Game, st: &State, actor: EntityId) -> bool {
     if !active::has_type(st, EffectType::RepeatPrevention) {
         return true;
     }
-    let Some(at) = st.pos[actor as usize] else {
-        return true;
+    let Some(at) = st.position(actor) else {
+        return can_repeat_action_pieces(game, st, actor);
     };
-    !st.active_effects.iter().any(|e| {
+    !repeat_blocked_at(game, st, actor, at)
+}
+
+/// Algum REPEAT_PREVENTION cobre `check` (e a casa `at`) e barra quem age?
+fn repeat_blocked_at(
+    game: &Game,
+    st: &State,
+    check: EntityId,
+    at: crate::domain::board::TileId,
+) -> bool {
+    st.active_effects.iter().any(|e| {
         e.effect_type == EffectType::RepeatPrevention
             && active::is_effect_active(e, st)
-            && active::is_in_scope(game, st, e, actor, at)
-            && !active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
-            && active::actor_blocked_by_effect(game, st, e, Some(actor))
+            && active::is_in_scope(game, st, e, check, at)
+            && !active::unit_ignores_effect_due_to_immunity(game, st, e, check)
+            && active::actor_blocked_by_effect(game, st, e, Some(check))
     })
+}
+
+/// O herói de várias peças sem peça ligada (cada peça é um ator independente): pode repetir se
+/// alguma peça no tabuleiro pode; só não pode se todas estão barradas. Os outros heróis, fora do
+/// tabuleiro, não são barrados.
+#[inline(never)]
+fn can_repeat_action_pieces(game: &Game, st: &State, actor: EntityId) -> bool {
+    let Some(h) = st.hero_of(actor) else {
+        return true;
+    };
+    let mut blocked_any = false;
+    for p in st.piece_ids(game, h) {
+        let Some(at) = st.pos[p as usize] else {
+            continue;
+        };
+        if !repeat_blocked_at(game, st, p, at) {
+            return true;
+        }
+        blocked_any = true;
+    }
+    !blocked_any
 }
 
 /// `ValidateRepeatStep` (`steps/utility.py`): `can_repeat_action` de quem age, e (`and_with_key`)

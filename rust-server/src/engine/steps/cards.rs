@@ -90,7 +90,8 @@ fn force_discard_of(
     // A carta-escudo do Mrak (DISCARD_SHIELD) recebe o descarte no lugar de uma da mão: a
     // escolha oferece a mão e, depois dela, as cartas-escudo da mesa.
     let shield = !active::active_shield_cards(st, victim).is_empty();
-    let prompt = Prompt::with("{}, select a card to discard.", &[V::Hero(victim)]);
+    // O texto leva o id que o Python recebeu: a peça, se o alvo é herói de várias peças.
+    let prompt = Prompt::with("{}, select a card to discard.", &[V::Unit(victim_e)]);
     let select = SelectStep {
         context_hero: Some(HeroRef::Id(victim)),
         override_player: Some(HeroRef::Id(victim)),
@@ -162,7 +163,10 @@ pub fn force_discard_by_color(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let Some(victim) = st.ctx.entity(victim_key).and_then(|e| st.hero_of(e)) else {
+    let Some(victim_e) = st.ctx.entity(victim_key) else {
+        return StepResult::done();
+    };
+    let Some(victim) = st.hero_of(victim_e) else {
         return StepResult::done();
     };
     let color = color.or_else(|| match color_key.and_then(|k| st.ctx.some(k)) {
@@ -181,7 +185,7 @@ pub fn force_discard_by_color(
     }
     let prompt = Prompt::with(
         "{}, select a {} card to discard.",
-        &[V::Hero(victim), V::Color(color)],
+        &[V::Unit(victim_e), V::Color(color)],
     );
     let select = SelectStep {
         context_hero: Some(HeroRef::Key(victim_key)),
@@ -393,12 +397,15 @@ pub fn steal_coins(
 
 /// `GainCoinsStep` (`steps/cards.py`) com valor fixo.
 pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
-    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+    let Some((actor, h)) = st
+        .ctx
+        .entity(hero_key)
+        .and_then(|e| st.hero_of(e).map(|h| (e, h)))
+    else {
         return StepResult::done();
     };
     let gold = &mut st.heroes[h as usize].gold;
     *gold = gold.saturating_add(u16::from(amount));
-    let actor = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::GoldGained)
             .actor(actor)
@@ -411,7 +418,11 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
 /// `GainItemStep` (`steps/cards.py`): `hero.items[stat] += amount` (o dicionário guarda a ordem em
 /// que cada item entrou) e o evento `ITEM_GAINED`.
 pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepResult {
-    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+    let Some((actor, h)) = st
+        .ctx
+        .entity(hero_key)
+        .and_then(|e| st.hero_of(e).map(|h| (e, h)))
+    else {
         return StepResult::done();
     };
     let items = &mut st.heroes[h as usize].items;
@@ -419,7 +430,6 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
         Some(slot) => slot.1 += amount,
         None => items.push((stat, amount)),
     }
-    let actor = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::ItemGained)
             .actor(actor)
@@ -482,10 +492,10 @@ pub fn check_solo_win(hero_key: Key, threshold: u16, st: &State) -> StepResult {
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
 /// `ForEachStep` de `RemoveTokenStep`.
 pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
-    if !st.has_board_presence(hero) {
+    if !st.has_board_presence(game, hero) {
         return StepResult::done();
     }
-    let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+    let Some(o) = st.current_actor.and_then(|a| st.position(a)) else {
         not_ported!("limpar sem quem age no tabuleiro")
     };
     let near_token = st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
@@ -1082,7 +1092,11 @@ pub fn swap_resolved_cards(
     card_b_key: Key,
     st: &mut State,
 ) -> StepResult {
-    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+    let Some((victim, h)) = st
+        .ctx
+        .entity(hero_key)
+        .and_then(|e| st.hero_of(e).map(|h| (e, h)))
+    else {
         return StepResult::done();
     };
     let (Some(&Val::Card(a)), Some(&Val::Card(b))) =
@@ -1112,7 +1126,6 @@ pub fn swap_resolved_cards(
         inst.played_this_round = from.played_this_round;
     }
     let actor = st.current_actor;
-    let victim = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::ResolvedCardsSwapped)
             .actor(actor)
@@ -1128,7 +1141,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     let Some(card) = st.heroes[hero as usize].current else {
         return StepResult::done();
     };
-    if !st.has_board_presence(hero) {
+    if !st.has_board_presence(game, hero) {
         return StepResult::done();
     }
     st.ctx.set(Key::CurrentCardId, Val::Card(card));
@@ -1409,11 +1422,12 @@ pub fn retrieve_unresolved_card(
 /// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão. Com
 /// `hero_key`, a carta é do herói guardado na chave (sem valor nela, nada acontece).
 pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> StepResult {
-    let owner = match hero_key {
-        Some(k) => st.ctx.entity(k).and_then(|e| st.hero_of(e)),
-        None => st.actor_hero(),
+    // `actor_id` do evento é o id como veio (a peça, no herói de várias peças).
+    let who = match hero_key {
+        Some(k) => st.ctx.entity(k),
+        None => st.current_actor,
     };
-    let Some(h) = owner else {
+    let Some((actor, h)) = who.and_then(|e| st.hero_of(e).map(|h| (e, h))) else {
         return StepResult::done();
     };
     let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else {
@@ -1428,7 +1442,6 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
     }
     st.return_card_to_hand(h, card);
     crate::engine::active::expire_by_card(st, card);
-    let actor = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::CardRetrieved)
             .actor(actor)
@@ -1441,11 +1454,14 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
 /// `RetrieveCardStep(retrieve_all_discarded=True)`: todo o descarte do herói da chave volta à
 /// mão (cada carta tira o efeito ativo dela), e cada uma tem o seu `CARD_RETRIEVED`.
 pub fn retrieve_all_discarded(hero_key: Key, st: &mut State) -> StepResult {
-    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+    let Some((actor, h)) = st
+        .ctx
+        .entity(hero_key)
+        .and_then(|e| st.hero_of(e).map(|h| (e, h)))
+    else {
         return StepResult::done();
     };
     let cards = st.heroes[h as usize].discard.clone();
-    let actor = st.hero_entity(h);
     for card in cards {
         st.return_card_to_hand(h, card);
         crate::engine::active::expire_by_card(st, card);
@@ -1650,18 +1666,20 @@ impl PreActionDiscard {
         let Some(h) = self.hero.resolve(st) else {
             return StepResult::done();
         };
-        if !st.has_board_presence(h) {
+        if !st.has_board_presence(game, h) {
             return StepResult::abort_if(self.abort_on_defeat);
         }
         let unit = st.hero_entity(h);
+        // `resolve_board_actor`: o herói de várias peças entra no alcance pela peça que age.
+        let board_actor = st.board_actor(unit);
         let hand_empty = st.heroes[h as usize].hand.is_empty();
         for i in 0..st.active_effects.len() {
             let e = &st.active_effects[i];
             if e.effect_type != active::EffectType::PreActionDiscard
                 || self.processed.as_ref().is_some_and(|p| p.contains(&e.id))
                 || !active::is_effect_active(e, st)
-                || !active::is_unit_in_effect_scope(game, st, e, unit)
-                || active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+                || !active::is_unit_in_effect_scope(game, st, e, board_actor)
+                || active::unit_ignores_effect_due_to_immunity(game, st, e, board_actor)
             {
                 continue;
             }

@@ -63,9 +63,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     tags.iter().all(|tag| match tag {
                         Tag::Friendly => teams && team == actor_team && occupant != actor,
                         Tag::Enemy => teams && team != actor_team,
-                        Tag::Hero => {
-                            matches!(st.entities[occupant as usize].kind, EntityKind::Hero(_))
-                        }
+                        Tag::Hero => matches!(
+                            st.entities[occupant as usize].kind,
+                            EntityKind::Hero(_) | EntityKind::HeroPiece { .. }
+                        ),
                         Tag::Minion => matches!(
                             st.entities[occupant as usize].kind,
                             EntityKind::Minion { .. }

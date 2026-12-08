@@ -38,6 +38,8 @@ As partidas:
   por vidas (no planejamento e na resolução) e a partida ressuscitada;
 - `itens`: duas rodadas com ouro de trapaça até a melhoria; troca de carta de item, itens e
   efeito com carta de origem;
+- `pecas-razzle`: Razzle contra Brogan: o id do herói de várias peças vale pela única peça no
+  tabuleiro, e com nenhuma ou mais de uma a operação é recusada (`ambiguous_entity`);
 - `votacao-2x2`: dois contra dois conectados: o limiar de 3, votos, recusa por impossibilidade,
   cancelar e o espectador que só assiste.
 """
@@ -467,6 +469,46 @@ async def itens(ref, workdir, full):
     return t
 
 
+async def pecas_razzle(ref, workdir, full):
+    """A Razzle (várias peças): o id do herói vale pela peça só quando há uma no tabuleiro."""
+    R, B = "hero_razzle", "hero_brogan"
+    P1, P2 = "hero_razzle_piece_1", "hero_razzle_piece_2"
+    t = OvTable(ref, "pecas-razzle", "forgotten_island", ["Razzle"], ["Brogan"], "LONG", True,
+                20261205, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(R, B, family, op, args)  # noqa: E731
+    hx = free_hexes(t)
+    home = where(t, P1)
+    # Uma peça no tabuleiro: o id do herói vale por ela, e o id da peça também.
+    await ap("patch", "move_entity", {"entity_id": R, "hex": hx[0]})
+    await ap("patch", "move_entity", {"entity_id": P1, "hex": hx[1]})
+    await ap("patch", "move_entity", {"entity_id": R, "hex": where(t, B)})
+    await ap("patch", "move_entity", {"entity_id": P2, "hex": hx[2]})
+    # A segunda peça entra: com duas, o id do herói é ambíguo (nas três operações).
+    await ap("patch", "place_entity", {"entity_id": P2, "hex": hx[2]})
+    await ap("patch", "move_entity", {"entity_id": R, "hex": hx[3]})
+    await ap("patch", "remove_entity", {"entity_id": R})
+    await ap("patch", "place_entity", {"entity_id": R, "hex": hx[3]})
+    await ap("patch", "move_entity", {"entity_id": P2, "hex": hx[3]})
+    await ap("patch", "place_entity", {"entity_id": "hero_razzle_piece_3", "hex": hx[4]})
+    await ap("patch", "place_entity", {"entity_id": "hero_razzle_piece_9", "hex": hx[5]})
+    # De volta a uma peça: o id do herói vale pela que sobrou.
+    await ap("patch", "remove_entity", {"entity_id": P1})
+    await ap("patch", "move_entity", {"entity_id": R, "hex": hx[4]})
+    await ap("patch", "remove_entity", {"entity_id": "hero_razzle_piece_3"})
+    await ap("patch", "remove_entity", {"entity_id": R})
+    # Nenhuma peça: ambíguo ("no pieces on board"), e a peça fora do tabuleiro não se move.
+    await ap("patch", "move_entity", {"entity_id": R, "hex": hx[5]})
+    await ap("patch", "remove_entity", {"entity_id": R})
+    await ap("patch", "move_entity", {"entity_id": P1, "hex": hx[5]})
+    await ap("patch", "place_entity", {"entity_id": R, "hex": hx[5]})
+    # A peça volta ao lugar de origem e a rodada se joga com ela.
+    await ap("patch", "place_entity", {"entity_id": P1, "hex": home})
+    await commit_all(t, [R, B])
+    await t.play_round()
+    t.close()
+    return t
+
+
 async def votacao_2x2(ref, workdir, full):
     A, R, B, M = "hero_arien", "hero_rowenna", "hero_brogan", "hero_misa"
     names = {A: "Arien da Silva", M: ""}
@@ -526,7 +568,7 @@ async def main():
     register_all_effects()
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
-        for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, votacao_2x2):
+        for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2):
             name = make.__name__.replace("_", "-")
             if a.only and a.only != name:
                 continue

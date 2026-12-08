@@ -141,11 +141,14 @@ fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> 
         let (Some(me), true) = (my_pos, radius > 0) else {
             continue;
         };
-        let Some(at) = st.hero_pos(h) else {
-            continue;
-        };
-        let (me_hex, at_hex) = (game.board.tile(me).hex, game.board.tile(at).hex);
-        if crate::engine::topology::distance(game, st, me_hex, at_hex, &[]) <= radius {
+        // `any(... for piece_id in get_piece_ids(hid))`: basta uma peça no raio.
+        let me_hex = game.board.tile(me).hex;
+        if st.piece_ids(game, h).into_iter().any(|p| {
+            st.pos[p as usize].is_some_and(|at| {
+                crate::engine::topology::distance(game, st, me_hex, game.board.tile(at).hex, &[])
+                    <= radius
+            })
+        }) {
             eligible.push(h);
         }
     }

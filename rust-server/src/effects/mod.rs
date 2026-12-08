@@ -37,6 +37,7 @@ mod misa;
 mod mortimer;
 mod mrak;
 mod nebkher;
+mod razzle;
 mod rowenna;
 mod sabina;
 mod silverarrow;
@@ -97,6 +98,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("mortimer_effects", &mortimer::Mortimer, true),
     ("mrak_effects", &mrak::Mrak, true),
     ("nebkher_effects", &nebkher::Nebkher, true),
+    ("razzle_effects", &razzle::Razzle, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("silverarrow_effects", &silverarrow::Silverarrow, true),
@@ -549,11 +551,20 @@ pub fn finishing_steps_of(
         })
 }
 
+/// `_defense_stats_unit_id`: a peça atingida (`defender_id`) quando é do herói que defende (o de
+/// várias peças defende com a peça que levou o ataque); senão o próprio herói.
+fn defense_stats_unit(st: &State, hero: u8) -> EntityId {
+    match st.ctx.entity(Key::DefenderId) {
+        Some(d) if st.hero_of(d) == Some(hero) => d,
+        _ => st.hero_entity(hero),
+    }
+}
+
 /// `CardEffect.get_defense_steps`. Os valores são os de quem defende (`_defense_stats_unit_id`:
 /// a peça atingida, que para herói de uma peça é ele mesmo).
 pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
     let (id, play) = play(game, st, hero, card);
-    let stats = compute_card_stats(game, st, play.me, card);
+    let stats = compute_card_stats(game, st, defense_stats_unit(st, hero), card);
     hero_effects(game, card)
         .and_then(|h| h.defense_steps(id, &play, stats))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_defense_steps"))
@@ -562,7 +573,7 @@ pub fn get_defense_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec
 /// `CardEffect.get_on_block_steps`.
 pub fn get_on_block_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> {
     let (id, play) = play(game, st, hero, card);
-    let stats = compute_card_stats(game, st, play.me, card);
+    let stats = compute_card_stats(game, st, defense_stats_unit(st, hero), card);
     hero_effects(game, card)
         .and_then(|h| h.on_block_steps(id, &play, stats))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_on_block_steps"))
