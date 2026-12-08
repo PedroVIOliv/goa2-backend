@@ -818,6 +818,7 @@ pub async fn claim(
         cheats_enabled: plan.cheats,
         player_names: plan.player_names.clone(),
         time_control: plan.time_control.clone(),
+        bots: Vec::new(),
     };
     let created = match reg.create_with(new, plan.tie_breaker).await {
         Ok(c) => c,

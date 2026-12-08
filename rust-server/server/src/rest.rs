@@ -1,5 +1,6 @@
 //! As rotas REST. Erros saem como `{"detail": ...}`, com os status e os textos do Python.
 
+use crate::bot_spec::{BotSpec, parse_bots};
 use crate::config::Admin;
 use crate::rate_limit;
 use crate::registry::{CreateError, GameError, HistoryError, NewGame, Registry};
@@ -202,7 +203,8 @@ struct CreateBody {
     game_type: String,
     time_control: Option<TimeControl>,
     player_names: Vec<(String, String)>,
-    bots: bool,
+    /// `bots`: `{id do herói: declaração}`, na ordem em que vieram.
+    bots: Vec<(String, BotSpec)>,
 }
 
 /// O erro `json_invalid` do FastAPI para um corpo que não é JSON. O `loc` leva a posição do erro em
@@ -303,7 +305,10 @@ fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
             other,
         )),
     }
-    let bots = body.get("bots").is_some_and(|v| !v.is_null());
+    let bots = match body.get("bots") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => parse_bots(v, &mut errors),
+    };
 
     match (red, blue) {
         (Some(red), Some(blue)) if errors.is_empty() => Ok(CreateBody {
@@ -372,13 +377,6 @@ pub async fn create_game(
             );
         }
     };
-    // Ainda não atendidos aqui (fatia F13 do desenho): melhor recusar do que ignorar.
-    if body.bots {
-        return detail(
-            StatusCode::BAD_REQUEST,
-            "bots are not supported by this server yet",
-        );
-    }
     let new = NewGame {
         map_name: body.map_name,
         red: body.red,
@@ -387,6 +385,7 @@ pub async fn create_game(
         cheats_enabled: body.cheats_enabled,
         player_names: body.player_names,
         time_control: body.time_control,
+        bots: body.bots,
     };
     match reg.create(new).await {
         Ok(created) => {
