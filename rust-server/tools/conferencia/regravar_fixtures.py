@@ -33,7 +33,7 @@ REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
 
 
 # Sem `--views`: só criações (não há decisão para conferir) e as fixtures que não vão a lugar nenhum.
-SEM_VISAO = {"setups"}
+SEM_VISAO = {"setups", "empurrao-faixas"}
 VIEWS_ARGS = ["--views", "--views-full", "600", "--views-full-games", "1"]
 
 
@@ -55,12 +55,30 @@ FIXTURES = {
     "arien-brogan-4-13": [["--red", "Arien", "--blue", "Brogan", "--seeds", "4-13"]],
     "brogan-arien-quick": [["--red", "Brogan", "--blue", "Arien", "--game-type", "QUICK",
                             "--seeds", "1-5"]],
+    # O empurrão de várias faixas (`gravar_empurrao.py`, cenários que o Python arruma no fim da
+    # rodada 1; já grava as visões).
+    "empurrao-faixas": [["--empurrao"]],
+    # Uma partida inteira e pequena em cada mapa que não é o forgotten_island (que tem as dos
+    # heróis): as casas, as zonas, as faixas e o nascimento de cada mapa, com as visões. As de duas
+    # faixas são partidas de caça que acabaram em empurrão (`LANE_PUSH`) logo nas primeiras rodadas.
+    "mapa-narrow-passages": [["--map", "narrow_passages", "--red", "Whisper", "--blue",
+                              "Silverarrow", "--game-type", "QUICK", "--seeds", "1"]],
+    "mapa-vexing-cliffs": [["--map", "vexing_cliffs", "--red", "Cutter", "--blue", "Tigerclaw",
+                            "--game-type", "QUICK", "--seeds", "1"]],
+    "mapa-vexing-cliffs-v2": [["--map", "vexing_cliffs_v2", "--red", "Tali", "--blue", "Xargatha",
+                               "--game-type", "QUICK", "--seeds", "1"]],
+    "mapa-magma-and-ice": [["--map", "magma_and_ice", "--red", "Garrus,Mortimer,Trinkets", "--blue",
+                            "Snorri,Wuk,Dodger", "--game-type", "QUICK", "--seeds", "901",
+                            "--agent", "close"]],
+    "mapa-across-the-river": [["--map", "across_the_river", "--red", "Snorri", "--blue", "Mrak",
+                               "--game-type", "LONG", "--seeds", "900", "--agent", "close"]],
     "setups": [
         setup("across_the_river", "Arien,Wasp,Garrus,Bain", "Tigerclaw,Brogan,Silverarrow,Whisper"),
         setup("forgotten_island", "Arien,Wasp,Garrus", "Tigerclaw,Brogan,Silverarrow"),
         setup("magma_and_ice", "Arien,Wasp,Garrus,Bain,Gydion",
               "Tigerclaw,Brogan,Silverarrow,Whisper,Takahide"),
         setup("narrow_passages", "Bain,Whisper", "Min,Misa", "QUICK"),
+        setup("vexing_cliffs", "Arien,Wuk", "Brogan,Tali", "QUICK"),
         setup("vexing_cliffs_v2", "Snorri", "Ursafar", "QUICK"),
     ],
     # Os outros heróis contra o Brogan (forgotten_island, LONG), 2 sementes cada.
@@ -203,6 +221,8 @@ def run_one(args, ref, part):
     """Uma execução do gravador (uma ou mais sementes) escrevendo em `part`."""
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{ref}/src"}
     script = REPO / "tools/conferencia/trace_games.py"
+    if args == ["--empurrao"]:
+        script, args = REPO / "tools/conferencia/gravar_empurrao.py", []
     subprocess.run([f"{ref}/.venv/bin/python", script, *args, "--out", part],
                    env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
 
