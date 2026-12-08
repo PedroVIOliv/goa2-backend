@@ -131,6 +131,9 @@ pub struct Board {
     /// sai de uma união de conjuntos no Python; aqui fica em ordem de id, e nenhuma escolha
     /// portada o oferece.
     pub py_order: Vec<TileId>,
+    /// A posição de cada casa em `py_order` (a inversa), para ordenar uma lista de casas sem
+    /// varrer o mapa.
+    pub py_rank: Vec<u16>,
     /// Casas jogáveis (sem terreno): os ids `0..playable`.
     pub playable: u16,
     pub neighbors: Vec<[Option<TileId>; 6]>,
@@ -155,6 +158,30 @@ impl Board {
             return None;
         }
         Some(self.grid[dq as usize * self.height as usize + dr as usize])
+    }
+
+    /// As casas a até `max` casas de `origin` (as do disco), sem ordem. `None` quando o disco é
+    /// grande demais para valer mais que varrer o mapa.
+    pub fn tiles_within(&self, origin: Hex, max: i32) -> Option<Vec<TileId>> {
+        if max < 0 {
+            return Some(Vec::new());
+        }
+        if 3 * max * (max + 1) + 1 > self.tiles.len() as i32 / 4 {
+            return None;
+        }
+        let mut tiles = Vec::with_capacity((3 * max * (max + 1) + 1) as usize);
+        for dq in -max..=max {
+            for dr in (-max).max(-dq - max)..=max.min(-dq + max) {
+                let q = i8::try_from(origin.q as i32 + dq);
+                let r = i8::try_from(origin.r as i32 + dr);
+                if let (Ok(q), Ok(r)) = (q, r)
+                    && let Some(t) = self.tile_at(Hex::new(q, r))
+                {
+                    tiles.push(t);
+                }
+            }
+        }
+        Some(tiles)
     }
 
     /// `Board.is_on_map` da referência: as casas de margem contam.
@@ -597,10 +624,16 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
+    let mut py_rank = vec![0; tiles.len()];
+    for (rank, &t) in py_order.iter().enumerate() {
+        py_rank[t as usize] = rank as u16;
+    }
+
     Ok(Board {
         map_id,
         tiles,
         py_order,
+        py_rank,
         playable,
         neighbors,
         zones,
