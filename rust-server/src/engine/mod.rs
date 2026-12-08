@@ -22,6 +22,7 @@ use crate::data::Action;
 use crate::domain::board::{Hex, Team};
 use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::domain::wire::{Meta, Prompt, V};
+use crate::engine::active::{EffectType, has_type};
 use crate::engine::context::{Ctx, Key, Val};
 use crate::engine::steps::Step;
 use crate::error::InputError;
@@ -204,6 +205,10 @@ pub struct Request {
     /// `context`: as chaves a mais que o Python manda no pedido (valor do ataque, defesa
     /// necessária...), com o nome do Python. Vazio com a partida fora do ar.
     pub context: Vec<(&'static str, Meta)>,
+    /// O herói a quem o pedido era dirigido, quando o Hanu o responde por ele (The Ultimate
+    /// Trick): o `context["controlled_hero_id"]` do Python, que existe também fora do jogo ao
+    /// vivo porque o desfazer o lê.
+    pub controlled: Option<u8>,
 }
 
 impl Request {
@@ -223,6 +228,7 @@ impl Request {
             can_rollback: false,
             option_info: Vec::new(),
             context: Vec::new(),
+            controlled: None,
         }
     }
 
@@ -491,10 +497,9 @@ fn run_stack<const ANCHORED: bool>(game: &Game, st: &mut State) -> bool {
             continue;
         }
         if result.asked {
-            let mut player = st.request.as_ref().expect("pediu sem pedido").player;
-            if let Some(controller) = action_controller(st, player) {
-                player = controller;
-                st.request.as_mut().expect("pediu sem pedido").player = controller;
+            let player = st.request.as_ref().expect("pediu sem pedido").player;
+            if has_type(st, EffectType::ControlNextAction) {
+                remap_to_controller(st, player);
             }
             let confirm_only = matches!(frame.step, Step::ConfirmResolution { .. });
             st.stack.push(frame);
@@ -580,6 +585,14 @@ pub fn rollback_owner(st: &State) -> Option<EntityId> {
     Some(st.resolution_owner.map_or(actor, |h| st.hero_entity(h)))
 }
 
+/// `GameSession._is_owner_input`: o pedido é do dono da resolução, endereçado a ele ou, no caso
+/// do Hanu, remapeado para quem o controla (`controlled_hero_id`).
+pub fn is_owner_input(st: &State, request: &Request, owner: EntityId) -> bool {
+    let is_owner = |h: u8| st.hero_entity(h) == owner;
+    matches!(request.player, Player::Hero(h) if is_owner(h))
+        || request.controlled.is_some_and(is_owner)
+}
+
 /// A parte de `GameSession._manage_rollback` (`engine/session.py`) que muda o jogo: um pedido a
 /// outro jogador no turno de alguém é fronteira (`rollback_reanchor_pending`), e então o
 /// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
@@ -598,10 +611,46 @@ fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
     }
 }
 
-/// `_action_controller` (The Ultimate Trick, Hanu): só muda quem responde.
-fn action_controller(st: &State, _player: Player) -> Option<Player> {
-    if crate::engine::active::has_type(st, crate::engine::active::EffectType::ControlNextAction) {
-        not_ported!("controle de ação (CONTROL_NEXT_ACTION)");
+/// `_action_controller` (The Ultimate Trick, Hanu): se `player` resolve o próprio turno na carta
+/// que um CONTROL_NEXT_ACTION ativo mira, devolve o herói que o controla. Só muda quem responde:
+/// as opções e a legalidade já foram calculadas em relação a quem age. Vale o turno inteiro dele
+/// (ações aninhadas da carta, pedidos fora de carta), e só com ele como dono da resolução: uma
+/// ação forçada nele no turno de outro (a defesa que a Whisper o faz mover) ele responde sozinho.
+#[inline(never)]
+fn action_controller(st: &State, player: Player) -> Option<u8> {
+    let Player::Hero(h) = player else { return None };
+    let actor = st.hero_entity(h);
+    if st.current_actor != Some(actor) || st.resolution_owner != Some(h) {
+        return None;
     }
-    None
+    let card = st.heroes[h as usize].current?;
+    st.active_effects
+        .iter()
+        .find(|e| {
+            e.effect_type == EffectType::ControlNextAction
+                && e.is_active
+                && e.scope.origin == Some(actor)
+                && e.controlled_card == Some(card)
+        })
+        .and_then(|e| st.hero_of(e.source))
+}
+
+/// `process_stack`: o pedido de quem é controlado vai para quem o controla, com o herói
+/// controlado em `controlled_hero_id`.
+#[inline(never)]
+fn remap_to_controller(st: &mut State, player: Player) {
+    let (Some(controller), Player::Hero(controlled)) = (action_controller(st, player), player)
+    else {
+        return;
+    };
+    let live = st.live();
+    if let Some(request) = st.request.as_mut() {
+        request.player = Player::Hero(controller);
+        request.controlled = Some(controlled);
+        if live {
+            request
+                .context
+                .push(("controlled_hero_id", V::Hero(controlled).into()));
+        }
+    }
 }

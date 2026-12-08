@@ -13,6 +13,8 @@ use crate::data::{Action, HeroDef, Stat, Trigger};
 use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::Frame;
 use crate::engine::context::Key;
+use crate::engine::filters::Filter;
+use crate::engine::steps::SelectStep;
 use crate::error::DataError;
 use crate::not_ported;
 use serde::Deserialize;
@@ -26,6 +28,7 @@ mod brynn;
 mod cutter;
 mod dodger;
 mod garrus;
+mod hanu;
 mod ignatia;
 mod min;
 mod misa;
@@ -82,6 +85,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("cutter_effects", &cutter::Cutter, true),
     ("dodger_effects", &dodger::Dodger, true),
     ("garrus_effects", &garrus::Garrus, true),
+    ("hanu_effects", &hanu::Hanu, true),
     ("ignatia_effects", &ignatia::Ignatia, true),
     ("min_effects", &min::Min, true),
     ("misa_effects", &misa::Misa, true),
@@ -576,6 +580,33 @@ pub(crate) fn active_if(key: Key, f: impl Into<Frame>) -> Frame {
     let mut f = f.into();
     f.base.active_if = Some(key);
     f
+}
+
+/// `_optional_self_move_1` do Hanu, e o fim do Safe Travels: "você pode andar 1 casa" (um passo de
+/// efeito, não uma ação de movimento), respeitando obstáculos e o caminho de 1 casa.
+pub(crate) fn optional_move_one(unit: EntityId, dest_key: Key) -> [Frame; 2] {
+    [
+        optional(SelectStep::hex(
+            "You may move 1 space",
+            dest_key,
+            vec![
+                Filter::MovementPath {
+                    range: 1,
+                    unit: crate::engine::UnitRef::Id(unit),
+                    pass_through: false,
+                },
+                Filter::empty(),
+            ],
+        )),
+        active_if(
+            dest_key,
+            crate::engine::steps::movement::MoveUnit {
+                unit: crate::engine::UnitRef::Id(unit),
+                destination_key: dest_key,
+                ..Default::default()
+            },
+        ),
+    ]
 }
 
 /// `skip_if_key=...`.

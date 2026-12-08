@@ -423,7 +423,10 @@ pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
             "effect_text".into(),
             json!(print.and_then(|p| p.effect_text.as_deref()).unwrap_or("")),
         );
-        card.insert("initiative".into(), json!(def.initiative));
+        card.insert(
+            "initiative".into(),
+            json!(rules::effective_initiative(game, st, c)),
+        );
         card.insert("state".into(), json!(inst.state));
         card.insert("is_facedown".into(), json!(inst.facedown));
         card.insert("is_ranged".into(), json!(def.is_ranged));

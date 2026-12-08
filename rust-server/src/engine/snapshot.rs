@@ -243,6 +243,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                 facedown: v[1].as_bool().unwrap(),
                 played_this_round: v[2].as_bool().unwrap(),
                 passive_uses_this_turn: int(&v[3]) as u8,
+                initiative_override: v.get(4).map_or(0, |o| int(o) as u8),
             }
         })
         .collect();
@@ -554,5 +555,7 @@ fn active_effect(
         discard_or_defeat: v["discard_or_defeat"].as_bool().unwrap_or(false),
         token_bound: !v["token_id"].is_null(),
         sacrifice_origin_token: v["sacrifice_origin_token"].as_bool().unwrap_or(false),
+        subject: opt(&v["subject_id"], entity),
+        controlled_card: opt(&v["controlled_card_id"], card),
     }
 }

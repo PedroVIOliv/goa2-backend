@@ -131,7 +131,7 @@ fn swap_with_smoke_bomb(me: EntityId, stats: CardStats) -> Vec<Frame> {
             Key::SwapTokenId,
             optional(Step::SwapUnits {
                 unit_a: UnitRef::Id(me),
-                unit_b_key: Key::SwapTokenId,
+                unit_b: UnitRef::Key(Key::SwapTokenId),
             }),
         ),
     ]
@@ -194,7 +194,7 @@ fn smoke_bomb_swap_defense(play: &Play, stats: CardStats, allow_replacement: boo
         .into(),
         Step::SwapUnits {
             unit_a: UnitRef::Id(me),
-            unit_b_key: Key::SwapTokenId,
+            unit_b: UnitRef::Key(Key::SwapTokenId),
         }
         .into(),
         Step::SetContextFlag {

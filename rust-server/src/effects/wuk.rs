@@ -89,7 +89,7 @@ fn canopy_choice_steps(me: EntityId, radius: i32) -> Vec<Frame> {
             Key::CanopyTreeSelf,
             Step::SwapUnits {
                 unit_a: UnitRef::Id(me),
-                unit_b_key: Key::CanopyTreeSelf,
+                unit_b: UnitRef::Key(Key::CanopyTreeSelf),
             },
         ),
         chose(Key::CanopyChoice, 2, Key::CanopyAlly),
@@ -106,7 +106,7 @@ fn canopy_choice_steps(me: EntityId, radius: i32) -> Vec<Frame> {
             Key::CanopyTreeAlly,
             Step::SwapUnits {
                 unit_a: UnitRef::Key(Key::CanopyAllyUnit),
-                unit_b_key: Key::CanopyTreeAlly,
+                unit_b: UnitRef::Key(Key::CanopyTreeAlly),
             },
         ),
     ]

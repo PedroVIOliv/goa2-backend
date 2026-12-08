@@ -92,6 +92,7 @@ fn only_checked_heroes_are_ready() {
             "Cutter",
             "Dodger",
             "Garrus",
+            "Hanu",
             "Ignatia",
             "Min",
             "Misa",

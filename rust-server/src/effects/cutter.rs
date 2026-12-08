@@ -97,7 +97,7 @@ fn outmaneuver(me: EntityId, nudge: i32, stats: CardStats) -> Vec<Frame> {
         .into(),
         Step::SwapUnits {
             unit_a: UnitRef::Id(me),
-            unit_b_key: Key::SwapMinion,
+            unit_b: UnitRef::Key(Key::SwapMinion),
         }
         .into(),
         optional(SelectStep::hex(

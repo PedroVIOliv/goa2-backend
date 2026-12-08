@@ -823,15 +823,15 @@ pub fn resolve_pre_action_movement(hero: HeroRef, st: &mut State) -> StepResult 
     ])
 }
 
-/// `SwapUnitsStep` (`steps/movement.py`): a segunda unidade vem sempre do contexto.
+/// `SwapUnitsStep` (`steps/movement.py`).
 pub fn swap_units(
     unit_a: UnitRef,
-    unit_b_key: Key,
+    unit_b: UnitRef,
     optional: bool,
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let (Some(unit_a), Some(b)) = (unit_a.given(st), st.ctx.entity(unit_b_key)) else {
+    let (Some(unit_a), Some(b)) = (unit_a.given(st), unit_b.given(st)) else {
         return StepResult::done();
     };
     let (Some(loc_a), Some(loc_b)) = (st.pos[unit_a as usize], st.pos[b as usize]) else {

@@ -171,7 +171,7 @@ fn move_swap(play: &Play, stats: CardStats, extra: i32) -> Vec<Frame> {
             )),
             Step::SwapUnits {
                 unit_a: UnitRef::Id(me),
-                unit_b_key: Key::SwapTarget,
+                unit_b: UnitRef::Key(Key::SwapTarget),
             }
             .into(),
         ]);

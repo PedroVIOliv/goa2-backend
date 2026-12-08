@@ -1074,6 +1074,23 @@ keys! {
     IceBlastDiscardHero = "ice_blast_discard_hero",
     ReignVictim = "reign_victim",
     ReignColor = "reign_color",
+    // Hanu (`scripts/hanu_effects.py`).
+    SwapEnemy = "swap_enemy",
+    HanuMoveDest = "hanu_move_dest",
+    AtsOrder = "ats_order",
+    AtsAFirst = "ats_a_first",
+    AtsBFirst = "ats_b_first",
+    TwAnchor = "tw_anchor",
+    TwPartner = "tw_partner",
+    TwDistance = "tw_distance",
+    TwDest = "tw_dest",
+    JourneyEnemy = "journey_enemy",
+    JourneyMoveDest = "journey_move_dest",
+    FfVictim = "ff_victim",
+    FfDefeated = "ff_defeated",
+    FfSurvived = "ff_survived",
+    FfDest = "ff_dest",
+    HurryTarget = "hurry_target",
 }
 
 impl std::fmt::Display for Key {

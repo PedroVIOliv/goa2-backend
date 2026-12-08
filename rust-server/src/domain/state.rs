@@ -211,6 +211,20 @@ pub struct CardInst {
     pub facedown: bool,
     pub played_this_round: bool,
     pub passive_uses_this_turn: u8,
+    /// `initiative_override` (Hurry Up!, do Hanu): a iniciativa impressa no lugar da carta
+    /// enquanto ela está NÃO RESOLVIDA; 0 é "sem". Sair do estado limpa (`set_state`).
+    pub initiative_override: u8,
+}
+
+impl CardInst {
+    /// `Card.__setattr__("state", ...)`: qualquer estado que não seja NÃO RESOLVIDA apaga o
+    /// `initiative_override`.
+    pub fn set_state(&mut self, state: CardState) {
+        if state != CardState::Unresolved {
+            self.initiative_override = 0;
+        }
+        self.state = state;
+    }
 }
 
 pub use crate::engine::active::ActiveEffect;
@@ -537,7 +551,7 @@ impl State {
     pub fn return_card_to_hand(&mut self, h: u8, card: CardId) {
         let hero = &mut self.heroes[h as usize];
         assert!(!hero.hand.contains(&card), "carta já na mão");
-        self.cards[card as usize].state = CardState::Hand;
+        self.cards[card as usize].set_state(CardState::Hand);
         self.cards[card as usize].facedown = false;
         hero.hand.push(card);
         if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
@@ -734,6 +748,7 @@ pub fn create_game(
                     facedown: c.is_facedown,
                     played_this_round: false,
                     passive_uses_this_turn: 0,
+                    initiative_override: 0,
                 });
                 (game.cards.len() - 1) as CardId
             };
@@ -742,11 +757,11 @@ pub fn create_game(
             for c in &def.deck {
                 let id = add(c, &mut game, &mut st);
                 if matches!(c.tier, Tier::I | Tier::Untiered) && !c.starts_in_deck {
-                    st.cards[id as usize].state = CardState::Hand;
+                    st.cards[id as usize].set_state(CardState::Hand);
                     st.cards[id as usize].facedown = false;
                     hand.push(id);
                 } else {
-                    st.cards[id as usize].state = CardState::Deck;
+                    st.cards[id as usize].set_state(CardState::Deck);
                 }
             }
             let deck = start..game.cards.len() as CardId;

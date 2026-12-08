@@ -161,7 +161,7 @@ fn swap_with_pyro(distance: i32, mandatory: bool, friends: bool) -> Vec<Frame> {
             maybe(
                 Step::SwapUnits {
                     unit_a: UnitRef::Key(Key::PyroSwapId),
-                    unit_b_key: Key::PyroSwapTarget,
+                    unit_b: UnitRef::Key(Key::PyroSwapTarget),
                 }
                 .into(),
             ),

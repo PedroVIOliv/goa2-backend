@@ -279,7 +279,7 @@ struct HeroKey {
     level: u8,
     items: Vec<(Stat, i8)>,
     runes: Option<[goa2::data::Rune; 4]>,
-    cards: Vec<(CardState, bool)>,
+    cards: Vec<(CardState, bool, u8)>,
     active: Vec<bool>,
     reveal: Option<Vec<(Stat, i8)>>,
 }
@@ -303,7 +303,10 @@ fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
         runes: hs.rune_slots,
         cards: ids
             .iter()
-            .map(|&c| (st.cards[c as usize].state, st.cards[c as usize].facedown))
+            .map(|&c| {
+                let inst = &st.cards[c as usize];
+                (inst.state, inst.facedown, inst.initiative_override)
+            })
             .collect(),
         active: ids
             .iter()

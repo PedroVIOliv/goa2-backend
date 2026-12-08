@@ -255,7 +255,7 @@ pub fn swap_card(
     let (ci, cj) = (st.cards[source as usize], st.cards[target as usize]);
     for (card, from) in [(source, cj), (target, ci)] {
         let inst = &mut st.cards[card as usize];
-        inst.state = from.state;
+        inst.set_state(from.state);
         inst.facedown = from.facedown;
         inst.played_this_round = from.played_this_round;
     }
@@ -303,11 +303,11 @@ pub fn swap_with_deck_card(
     let facedown =
         from.facedown || (facedown_rider && matches!(spot, Spot::Discard(_) | Spot::Played(_)));
     let inst = &mut st.cards[incoming as usize];
-    inst.state = from.state;
+    inst.set_state(from.state);
     inst.facedown = facedown;
     inst.played_this_round = from.played_this_round;
     let inst = &mut st.cards[outgoing as usize];
-    inst.state = CardState::Deck;
+    inst.set_state(CardState::Deck);
     inst.facedown = false;
     inst.played_this_round = false;
     active::expire_by_card(st, outgoing);
@@ -404,6 +404,36 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
             .actor(actor)
             .meta("stat_type", stat.name())
             .meta("amount", i32::from(amount))
+    });
+    StepResult::done()
+}
+
+/// `SetCardInitiativeStep` (`steps/cards.py`, versão de regras 12): a carta da vez do herói da
+/// chave, ainda não resolvida, passa a ter `value` de iniciativa impressa (as outras alterações
+/// de iniciativa continuam somando) até a carta mudar de estado.
+#[inline(never)]
+pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResult {
+    let Some(target) = st.ctx.entity(hero_key) else {
+        return StepResult::done();
+    };
+    let Some(h) = st.hero_of(target) else {
+        return StepResult::done();
+    };
+    let Some(card) = st.heroes[h as usize].current else {
+        return StepResult::done();
+    };
+    if st.cards[card as usize].state != CardState::Unresolved {
+        return StepResult::done();
+    }
+    st.cards[card as usize].initiative_override = value;
+    let actor = st.current_actor;
+    st.emit(|| {
+        GameEvent::new(EventType::EffectCreated)
+            .actor(actor)
+            .target(target)
+            .meta("effect", "initiative_override")
+            .meta("card_id", V::Card(card))
+            .meta("value", i32::from(value))
     });
     StepResult::done()
 }
@@ -1170,11 +1200,11 @@ pub fn swap_item_card(
         None if original.state != CardState::Deck => return StepResult::done(),
         None => {}
     }
-    st.cards[item_card as usize].state = original.state;
+    st.cards[item_card as usize].set_state(original.state);
     st.cards[item_card as usize].facedown = original.facedown;
     st.cards[item_card as usize].played_this_round = original.played_this_round;
     let swapped = &mut st.cards[target as usize];
-    swapped.state = CardState::Item;
+    swapped.set_state(CardState::Item);
     swapped.facedown = false;
     swapped.played_this_round = false;
     // `hero.items[stat] = hero.items.get(stat, 0) + delta`: a entrada fica, mesmo em zero.
@@ -1214,7 +1244,7 @@ pub fn convert_card_to_item(card_key: Key, hero: u8, st: &mut State, game: &Game
         Some(slot) => slot.1 += 1,
         None => items.push((stat, 1)),
     }
-    st.cards[card as usize].state = CardState::Item;
+    st.cards[card as usize].set_state(CardState::Item);
     let actor = st.hero_entity(hero);
     st.emit(|| {
         GameEvent::new(EventType::ItemGained)

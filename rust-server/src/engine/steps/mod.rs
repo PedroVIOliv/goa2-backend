@@ -274,7 +274,8 @@ pub enum Step {
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
         unit_a: UnitRef,
-        unit_b_key: Key,
+        /// `unit_b_id`/`unit_b_key`: idem.
+        unit_b: UnitRef,
     },
     /// `MoveTowardTargetStep` (`steps/movement.py`): anda em linha reta até a casa ao lado da
     /// casa de `target_hex_key`. `unit`: quem anda (sem `unit_id`, quem age).
@@ -370,6 +371,24 @@ pub enum Step {
     },
     // steps/effects.py
     CreateEffect(Box<crate::engine::active::CreateEffectStep>),
+    /// `ScheduleJourneyReturnStep` (`steps/effects.py`, Hanu): o herói inimigo trocado fica imune
+    /// no turno e a troca de volta fica agendada para o fim dele. `card` é a carta Journey
+    /// (`source_card_id`, posto por `bind_effect_cards`).
+    ScheduleJourneyReturn {
+        enemy_key: Key,
+        move_after: bool,
+        card: CardId,
+    },
+    /// `ScheduleActionControlStep` (`steps/effects.py`, a ultimate do Hanu).
+    ScheduleActionControl {
+        hero_key: Key,
+    },
+    /// `SetCardInitiativeStep` (`steps/cards.py`, Hurry Up! do Hanu): só na versão de regras 12
+    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), a única do motor.
+    SetCardInitiative {
+        hero_key: Key,
+        value: u8,
+    },
     // steps/combat.py
     CheckMinionProtection {
         minion: EntityId,
@@ -981,9 +1000,9 @@ impl Step {
                 target_hex_key,
                 unit,
             } => movement::move_toward_target(*target_hex_key, *unit, game, st),
-            Step::SwapUnits { unit_a, unit_b_key } => crate::engine::steps::movement::swap_units(
+            Step::SwapUnits { unit_a, unit_b } => crate::engine::steps::movement::swap_units(
                 *unit_a,
-                *unit_b_key,
+                *unit_b,
                 base.optional,
                 game,
                 st,
@@ -1072,6 +1091,23 @@ impl Step {
                 StepResult::done()
             }
             Step::CreateEffect(s) => s.resolve(game, st),
+            Step::ScheduleJourneyReturn {
+                enemy_key,
+                move_after,
+                card,
+            } => crate::engine::active::schedule_journey_return(
+                *enemy_key,
+                *move_after,
+                *card,
+                game,
+                st,
+            ),
+            Step::ScheduleActionControl { hero_key } => {
+                crate::engine::active::schedule_action_control(*hero_key, game, st)
+            }
+            Step::SetCardInitiative { hero_key, value } => {
+                cards::set_card_initiative(*hero_key, *value, st)
+            }
             Step::CheckMinionProtection {
                 minion,
                 killer,
