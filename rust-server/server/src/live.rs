@@ -67,9 +67,27 @@ pub enum Cmd {
         seat: Seat,
         reply: oneshot::Sender<Result<Value, String>>,
     },
+    /// `POST /games/{id}/bug-reports`: onde a partida está agora (rodada, turno, quantas decisões
+    /// o log tem) e quem pergunta, para o relatório se ligar ao momento do replay.
+    Position {
+        seat: Seat,
+        reply: oneshot::Sender<GamePosition>,
+    },
     /// O registro quer tirar a partida da memória (o teto de partidas): `true` se ela aceitou
     /// (parada, sem conexão, sem votação aberta); aceitando, a tarefa fecha a fila e termina.
     Evict(oneshot::Sender<bool>),
+}
+
+/// Onde a partida está, para o relatório de bug (`routes_bug_reports.py`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GamePosition {
+    pub round: u16,
+    pub turn: u8,
+    /// Decisões do log (a posição do cursor do replay, `count_replay_decisions`); `None` com o log
+    /// desligado.
+    pub decisions: Option<usize>,
+    /// O id do herói de quem perguntou; `None` para o espectador.
+    pub hero: Option<String>,
 }
 
 /// O que o registro enxerga de uma partida sem pedir nada a ela: serve a escolher quem sai da
@@ -450,6 +468,17 @@ impl Live {
             Cmd::Text { conn, text } => self.on_text(conn, &text),
             Cmd::History { seat, reply } => {
                 let _ = reply.send(self.history(seat));
+            }
+            Cmd::Position { seat, reply } => {
+                let _ = reply.send(GamePosition {
+                    round: self.st.round,
+                    turn: self.st.turn,
+                    decisions: self.log.as_ref().map(|l| l.decisions),
+                    hero: match seat {
+                        Seat::Hero(h) => Some(self.game.heroes[h as usize].id.clone()),
+                        Seat::Spectator => None,
+                    },
+                });
             }
             // Só `run` tem a fila para fechar; quem chega aqui não sai da memória.
             Cmd::Evict(reply) => {

@@ -15,6 +15,23 @@ pub fn random_u128() -> io::Result<u128> {
     Ok(u128::from_le_bytes(bytes))
 }
 
+/// Um `secrets.token_urlsafe(32)` do Python: 32 bytes do sistema em base64 de URL, sem preenchimento
+/// (43 caracteres). É o link de um replay compartilhado, que é a própria credencial.
+pub fn urlsafe_token() -> io::Result<String> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes))?;
+    let mut out = String::with_capacity(43);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - chunk.len()));
+        // 3 bytes dão 4 caracteres; 2 dão 3 e 1 dá 2.
+        for i in 0..chunk.len() + 1 {
+            out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+    }
+    Ok(out)
+}
+
 fn with_uuid4_bits(n: u128) -> u128 {
     (n & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
 }
@@ -53,6 +70,17 @@ mod tests {
         assert_eq!(&text[12..13], "4");
         assert!(matches!(&text[16..17], "8" | "9" | "a" | "b"));
         assert_ne!(uuid4().unwrap(), uuid4().unwrap());
+    }
+
+    #[test]
+    fn url_safe_tokens_have_43_characters_of_the_url_alphabet() {
+        let (a, b) = (urlsafe_token().unwrap(), urlsafe_token().unwrap());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 43);
+        assert!(
+            a.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        );
     }
 
     #[test]

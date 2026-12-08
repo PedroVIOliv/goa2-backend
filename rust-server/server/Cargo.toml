@@ -8,10 +8,13 @@ description = "Servidor REST e WebSocket do Guards of Atlantis II sobre o motor 
 [dependencies]
 goa2 = { path = ".." }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 # Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
-
-[dev-dependencies]
+# F12 (replays compartilhados): os grupos assados saem em brotli; quem não aceita brotli recebe
+# gzip; o índice partida -> link usa o SHA-256 do id, como o Python (`shares.py`). Só do servidor:
+# o motor `goa2` não depende de nenhuma delas.
+brotli = "9"
 flate2 = "1"
+sha2 = "0.11"

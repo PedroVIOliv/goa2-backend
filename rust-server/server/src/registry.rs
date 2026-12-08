@@ -13,7 +13,7 @@
 
 use crate::config::Config;
 use crate::ids;
-use crate::live::{self, Cmd, GameLog, Live, Seat, Stats};
+use crate::live::{self, Cmd, GameLog, GamePosition, Live, Seat, Stats};
 use crate::store::{self, Meta};
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::Board;
@@ -179,6 +179,12 @@ pub struct Registry {
     /// A porta de subir e descer partidas (ver o topo do arquivo).
     admission: tokio::sync::Mutex<()>,
     next_conn: AtomicU64,
+    /// Os trabalhos pesados do replay (`GOA2_REPLAY_JOBS`): refazer uma partida para a visão
+    /// onisciente, assar um compartilhamento, os relatórios. Cada um roda numa thread à parte, e
+    /// só estes permits podem estar ocupados ao mesmo tempo: a memória e a cpu deles têm teto.
+    jobs: Arc<tokio::sync::Semaphore>,
+    /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
+    pub bake_gate: tokio::sync::Mutex<()>,
 }
 
 fn text_pt(e: impl std::fmt::Display) -> String {
@@ -201,6 +207,7 @@ impl Registry {
         }
         boards.sort_by(|a, b| a.0.cmp(&b.0));
         let inner = Self::scan_disk(&config);
+        let jobs = Arc::new(tokio::sync::Semaphore::new(config.replay_jobs.max(1)));
         Ok(Arc::new(Registry {
             config,
             heroes: Arc::new(heroes),
@@ -209,6 +216,8 @@ impl Registry {
             inner: Mutex::new(inner),
             admission: tokio::sync::Mutex::new(()),
             next_conn: AtomicU64::new(1),
+            jobs,
+            bake_gate: tokio::sync::Mutex::new(()),
         }))
     }
 
@@ -320,6 +329,48 @@ impl Registry {
         self.boards.iter().any(|(n, _)| n == name)
     }
 
+    /// Os heróis dos dados embutidos (o visualizador de replays refaz partidas com eles).
+    pub fn heroes(&self) -> &[HeroDef] {
+        &self.heroes
+    }
+
+    /// Uma cópia do tabuleiro de um mapa embutido.
+    pub fn board(&self, name: &str) -> Option<Board> {
+        self.boards
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| b.clone())
+    }
+
+    /// Roda um trabalho pesado de replay fora das tarefas do runtime e de qualquer partida, com um
+    /// dos `GOA2_REPLAY_JOBS` permits (ver `blocking`).
+    pub async fn heavy<T, F>(&self, work: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let _permit = Arc::clone(&self.jobs)
+            .acquire_owned()
+            .await
+            .map_err(|e| e.to_string())?;
+        Registry::blocking(work).await
+    }
+
+    /// Numa thread à parte (`spawn_blocking`) e dentro de `catch_unwind`: um pânico vira `Err` com
+    /// a mensagem, e o servidor e as partidas seguem. Quem chama limita quantos correm juntos
+    /// (`heavy` com os permits; o bake com `bake_gate`).
+    pub async fn blocking<T, F>(work: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        match tokio::task::spawn_blocking(move || catch_unwind(AssertUnwindSafe(work))).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(payload)) => Err(live::panic_message(payload.as_ref())),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// O número da próxima conexão.
     pub fn next_conn_id(&self) -> u64 {
         self.next_conn.fetch_add(1, Ordering::Relaxed)
@@ -385,6 +436,26 @@ impl Registry {
             };
         }
         Err(HistoryError::Game(GameError::Busy))
+    }
+
+    /// Onde a partida está agora e quem pergunta (`POST /games/{id}/bug-reports`); a partida sobe
+    /// do log se estava só no disco.
+    pub async fn position(
+        self: &Arc<Self>,
+        game_id: &str,
+        seat: Seat,
+    ) -> Result<GamePosition, GameError> {
+        for _ in 0..3 {
+            let commands = self.game(game_id).await?;
+            let (reply, answer) = oneshot::channel();
+            if commands.send(Cmd::Position { seat, reply }).await.is_err() {
+                continue;
+            }
+            if let Ok(position) = answer.await {
+                return Ok(position);
+            }
+        }
+        Err(GameError::Busy)
     }
 
     /// A tarefa caiu por pânico fora da transação de um comando. Com log, a partida volta do disco

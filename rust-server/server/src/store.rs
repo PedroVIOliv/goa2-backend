@@ -126,6 +126,9 @@ pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
 #[derive(Debug)]
 pub struct Log {
     pub setup: Setup,
+    /// A linha do cabeçalho como foi gravada: o visualizador a devolve inteira (`setup` de
+    /// `GET /replays/{id}`), com a semente de 128 bits intacta.
+    pub header: String,
     pub decisions: Vec<Value>,
     /// Bytes até o último `\n`: o que vem depois é uma linha pela metade (queda de energia no meio
     /// da escrita).
@@ -167,6 +170,7 @@ pub fn read_log(path: &Path) -> Result<Log, String> {
     }
     Ok(Log {
         setup,
+        header: first.trim().to_string(),
         decisions,
         valid_len: last as u64 + 1,
         file_len,
