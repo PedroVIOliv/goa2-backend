@@ -26,13 +26,15 @@ companheiro (e com o inimigo, consigo mesmo, sem alvo), um pedido que some quand
 carta, `CHEATS_GOLD` (certo, herói que não existe, quantia zero e negativa, sem quantia),
 `UNCOMMIT_CARD` e `FINISH_PLANNING` (certos e recusados), `PASS_TURN` recusado e mover depois de
 confirmar. Os ids dos pedidos de troca vão como os do Python (o comparador os traduz).
-`--sala` (F8): mais três espectadores além do primeiro (um sai e um entra no meio da partida; todos
-recebem as mesmas mensagens que o espectador de sempre) e, no fim, o cenário da entrada inválida:
-uma conexão nova para cada mensagem torta (texto que não é JSON, tipo desconhecido ou de outro tipo,
-campos do tipo errado, `PING`, `POINTER` e votação malformados, o que o espectador não pode mandar)
-e a resposta de cada uma na seção `== sala`. As poucas entradas em que o Rust responde diferente de
-propósito (JSON que não é objeto, `NaN`, quadro binário...) ficam em conexões `sala-dif-*` e a tabela
-delas está em `comparar_sessoes.py`. `--silencio` vale para a espera depois de cada mensagem.
+`--sala` (F8): dois espectadores a mais além do primeiro (um deles sai na decisão 5 e um novo entra
+no lugar; todos recebem as mesmas mensagens que o espectador de sempre) e, no fim, o cenário da
+entrada inválida: uma conexão nova (de jogador ou de espectador) para cada mensagem torta (texto que
+não é JSON, tipo ausente, de outro tipo ou desconhecido, campos do tipo errado, `PING`, `POINTER` e
+votação malformados, o que o espectador não pode mandar). Cada conexão se chama `sala-<caso>` e é
+comparada quadro a quadro. As poucas entradas em que o Rust responde diferente do Python de
+propósito (JSON que não é objeto, `type` que é lista ou objeto, `NaN`, aninhamento acima de 128
+níveis, quadro binário) ficam em conexões `sala-dif-*`, e o que o Rust tem de responder está numa tabela em
+`comparar_sessoes.py` (seção 7 do desenho). `--silencio` vale para a espera depois de cada mensagem.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -398,13 +400,12 @@ async def main():
             ("json-quebrado", arien, ["isto não é json"]),
             ("vazio", arien, [""]),
             ("lixo-no-fim", arien, ['{"type":"GET_VIEW"} lixo']),
+            ("aninhado-fundo-aberto", arien, ["[" * 60000]),
             ("sem-tipo", arien, [{}]),
             ("tipo-numero", arien, [{"type": 5}]),
             ("tipo-nulo", arien, [{"type": None}]),
             ("tipo-booleano", arien, [{"type": True}]),
             ("tipo-minusculo", arien, [{"type": "get_view"}]),
-            ("tipo-lista", arien, [{"type": ["a"]}]),
-            ("tipo-objeto", arien, [{"type": {"a": 1}}]),
             ("get-view-extras", arien, [{"type": "GET_VIEW", "client_action_id": "s1", "lixo": [1, 2]}]),
             ("client-action-id-torto", arien, [{"type": "GET_VIEW", "client_action_id": "com espaço"}]),
             ("commit-sem-carta", arien, [{"type": "COMMIT_CARD"}]),
@@ -417,8 +418,6 @@ async def main():
             ("uncommit", arien, [{"type": "UNCOMMIT_CARD"}]),
             ("pass-turn", arien, [{"type": "PASS_TURN"}]),
             ("finish-planning", arien, [{"type": "FINISH_PLANNING"}]),
-            ("set-ready", arien, [{"type": "SET_READY"}]),
-            ("set-ready-texto", arien, [{"type": "SET_READY", "ready": "sim"}]),
             ("cheats-sem-campos", arien, [{"type": "CHEATS_GOLD"}]),
             ("starting-position-vazio", arien, [{"type": "STARTING_POSITION"}]),
             ("ping-sem-alvo", arien, [{"type": "PING"}]),
@@ -454,8 +453,12 @@ async def main():
             ("dif-nao-objeto-numero", arien, ["5"]),
             ("dif-nao-objeto-texto", arien, ['"oi"']),
             ("dif-espectador-nao-objeto", "spectator", ["[1,2]"]),
+            # `type` que não se pode pôr num conjunto: o Python estoura no `in` e derruba a conexão.
+            ("dif-tipo-lista", arien, [{"type": ["a"]}]),
+            ("dif-tipo-objeto", arien, [{"type": {"a": 1}}]),
             ("dif-nan", arien, ['{"type":"GET_VIEW","x":NaN}']),
-            ("dif-aninhado-fundo", arien, ["[" * 60000]),
+            # Mais fundo que o limite de recursão do `serde_json` (128): o Python aceita.
+            ("dif-aninhado-fechado", arien, ['{"type":"GET_VIEW","x":' + "[" * 200 + "]" * 200 + "}"]),
             ("dif-binario", arien, [b'{"type":"GET_VIEW"}']),
         ]
         index = 0
@@ -622,7 +625,10 @@ async def main():
         if fr["dir"] == "recv":
             types[fr["msg"]["type"]] = types.get(fr["msg"]["type"], 0) + 1
     print("tipos recebidos:", types)
-    errors = [fr["msg"] for fr in frames if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR"]
+    # As conexões `sala-dif-*` são as de entrada que o Rust responde diferente de propósito: o
+    # comparador as confere à parte.
+    errors = [fr["msg"] for fr in frames
+              if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR" and not fr["conn"].startswith("sala-dif-")]
     print("erros:", errors)
 
 

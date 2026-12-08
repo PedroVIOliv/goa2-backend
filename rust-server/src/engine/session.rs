@@ -952,7 +952,24 @@ impl Session {
         request_id: &str,
         selection: &Value,
     ) -> Result<SessionResult, CommandError> {
+        self.submit_with(game, st, hero, Some(request_id), selection)
+    }
+
+    /// `submit` com o `request_id` como o cliente o mandou: `None` é um que não é texto, que o
+    /// Python recusa na validação do `InputResponse` **depois** de conferir de quem é a vez e antes
+    /// de qualquer outra conferência.
+    pub fn submit_with(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        request_id: Option<&str>,
+        selection: &Value,
+    ) -> Result<SessionResult, CommandError> {
         self.check_turn(game, st, hero, selection)?;
+        let Some(request_id) = request_id else {
+            return Err(CommandError::BadMessage("request_id must be a string"));
+        };
         if st.phase == Phase::Planning {
             return Err(CommandError::AdvanceInPlanning);
         }

@@ -878,8 +878,6 @@ impl Registry {
 
 /// Quanto uma partida que ninguém abriu espera antes de ser apagada (`UNJOINED_GAME_TTL_SECONDS`).
 pub const UNJOINED_TTL: Duration = Duration::from_secs(24 * 3600);
-/// Quanto uma partida terminada, sem ninguém, fica na memória (`FINISHED_GAME_IDLE_SECONDS`).
-pub const FINISHED_IDLE: Duration = Duration::from_secs(3600);
 /// De quanto em quanto a limpeza roda (no Python: 5 min para as não abertas, 1 h para o resto).
 pub const SWEEP_EVERY: Duration = Duration::from_secs(300);
 
@@ -1080,7 +1078,7 @@ impl Registry {
             if gone.contains(&seen.id)
                 || !seen.finished
                 || seen.connections > 0
-                || seen.idle < FINISHED_IDLE
+                || seen.idle < self.config.finished_idle
             {
                 continue;
             }
@@ -1202,6 +1200,65 @@ mod tests {
             !maps.contains(&"across_the_river"),
             "mapa de várias faixas ainda não joga"
         );
+    }
+
+    /// A limpeza solta da memória a partida terminada e parada (e só ela): a que ainda tem conexão,
+    /// a que não terminou e a que está parada há menos que o limite ficam.
+    #[tokio::test]
+    async fn the_sweep_unloads_only_finished_games_with_nobody_connected() {
+        let config = Config {
+            store: Some(crate::store::Store {
+                replays: std::env::temp_dir().join(format!("goa2-sweep-r-{}", std::process::id())),
+                games: std::env::temp_dir().join(format!("goa2-sweep-g-{}", std::process::id())),
+            }),
+            finished_idle: Duration::ZERO,
+            test_seed: Some(3),
+            ..Config::default()
+        };
+        let dirs = config.store.clone().expect("store");
+        let reg = Registry::new(config).expect("registro");
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(
+                reg.create(new_game("Arien", "Brogan"))
+                    .await
+                    .expect("cria")
+                    .game_id,
+            );
+        }
+        let stats = |id: &str| match &reg.lock().games[id].slot {
+            Slot::Live { stats, .. } => Arc::clone(stats),
+            _ => panic!("a partida devia estar na memória"),
+        };
+        // Terminada e sem conexão; terminada com uma conexão; sem terminar.
+        stats(&ids[0]).touch(0, true);
+        stats(&ids[1]).touch(1, true);
+        stats(&ids[2]).touch(0, false);
+        assert_eq!(reg.sweep().await.unloaded, 1);
+        let slots: Vec<bool> = ids
+            .iter()
+            .map(|id| matches!(reg.lock().games[id].slot, Slot::Unloaded))
+            .collect();
+        assert_eq!(slots, [true, false, false]);
+        // Quem foi solto volta do log no próximo acesso.
+        assert!(reg.game(&ids[0]).await.is_ok());
+        // Com o limite padrão (1 h), uma partida recém-terminada fica.
+        let slow = Registry::new(Config {
+            store: Some(dirs.clone()),
+            ..Config::default()
+        })
+        .expect("registro");
+        let id = slow
+            .create(new_game("Arien", "Brogan"))
+            .await
+            .expect("cria")
+            .game_id;
+        if let Slot::Live { stats, .. } = &slow.lock().games[&id].slot {
+            stats.touch(0, true);
+        }
+        assert_eq!(slow.sweep().await.unloaded, 0);
+        let _ = std::fs::remove_dir_all(&dirs.replays);
+        let _ = std::fs::remove_dir_all(&dirs.games);
     }
 
     #[tokio::test]
