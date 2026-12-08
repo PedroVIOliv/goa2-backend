@@ -117,6 +117,7 @@ fn blue_move_steps(me: EntityId, max_range: i32) -> Vec<Frame> {
                 Filter::InStraightLine { origin: Some(me) },
                 Filter::StraightLinePath {
                     origin: Some(me),
+                    origin_key: None,
                     pass_through: true,
                 },
                 Filter::empty(),
