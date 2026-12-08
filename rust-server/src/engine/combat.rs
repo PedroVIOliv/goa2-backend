@@ -837,6 +837,8 @@ pub enum Victory {
     LastPush,
     /// O Cutter chegou a 13 moedas com a A Fistful of Coins.
     AFistfulOfCoins,
+    /// A mesa zerou as vidas de um time por override (`set_life_counters`).
+    OverrideLifeCounters,
 }
 
 impl Victory {
@@ -846,6 +848,7 @@ impl Victory {
             Victory::LanePush => "LANE_PUSH",
             Victory::LastPush => "LAST_PUSH",
             Victory::AFistfulOfCoins => "A_FISTFUL_OF_COINS",
+            Victory::OverrideLifeCounters => "override_life_counters",
         }
     }
 }

@@ -287,6 +287,12 @@ impl Rig {
             GameOptions { undo: true },
         )
         .with_log(gamelog)
+        .with_player_tokens(
+            hero_ids
+                .iter()
+                .map(|h| (h.clone(), format!("token_{h}")))
+                .collect(),
+        )
         .with_time_source(Arc::new(move || clock_time.load(Ordering::SeqCst)))
         .with_clock(config, None)
         .with_chooser(Box::new(move |n| {
@@ -806,6 +812,107 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
         rig.player("hero_arien").planning_allowance_ms,
         90_000 - 8_000
     );
+}
+
+/// Um override de `patch` aprovado com o relógio andando: a votação não cobra ninguém (o relógio
+/// para na abertura), a operação vale e o relógio volta a andar; o `ov_patch` fica no log.
+#[test]
+fn a_patch_vote_charges_nobody_and_the_clock_runs_again() {
+    let mut rig = Rig::new("patch", &head_1v1(long_clock()));
+    rig.ready_all(1_000, 0);
+    rig.commit(0, 11_000);
+    assert_eq!(rig.player("hero_arien").planning_allowance_ms, 90_000);
+    assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 90_000);
+    rig.new_log_records();
+
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_gold",
+                "args": {"hero_id": "hero_brogan", "value": 11}}),
+        20_000,
+    );
+    assert_eq!(
+        rig.live.clock().unwrap().active_kind,
+        None,
+        "proposta aberta"
+    );
+    // A mesa leva 60 s votando: o Brogan não paga por isso.
+    let seen = rig.vote(1, &id, 80_000, 0);
+    let resolved = seen
+        .iter()
+        .find(|m| m["type"] == "OVERRIDE_RESOLVED")
+        .unwrap_or_else(|| panic!("a proposta não foi resolvida: {seen:?}"));
+    assert_eq!(resolved["outcome"], "applied", "{resolved}");
+    assert_eq!(rig.live.st.heroes[1].gold, 11);
+    assert_eq!(
+        rig.player("hero_brogan").planning_allowance_ms,
+        100_000 - 19_000
+    );
+    assert!(
+        rig.live.clock().unwrap().active_kind.is_some(),
+        "o relógio volta a andar"
+    );
+    let logged = rig.new_log_records();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["type"], "ov_patch");
+    assert_eq!(logged[0]["op"], "set_gold");
+    assert_eq!(logged[0]["hero"], "hero_arien");
+    assert_eq!(logged[0]["voters"], json!(["hero_arien", "hero_brogan"]));
+}
+
+/// Com a partida pausada só o `reveal_player` pode ser proposto (a mesa recupera um lugar sem
+/// ninguém marcar pronto); o link vai aos jogadores e a partida segue pausada.
+#[test]
+fn a_player_link_can_be_revealed_while_the_match_is_paused() {
+    let mut rig = Rig::new("revelar", &head_1v1(long_clock()));
+    rig.ready_all(1_000, 0);
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "pause"}),
+        11_000,
+    );
+    rig.vote(1, &id, 12_000, 0);
+    assert_eq!(rig.live.clock().unwrap().status.name(), "PAUSED");
+
+    // Uma operação de `patch` é recusada na entrada; revelar o link, não.
+    rig.at(20_000);
+    rig.say(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_gold",
+                "args": {"hero_id": "hero_arien", "value": 1}}),
+    );
+    let got = rig.drain();
+    assert_eq!(
+        got[0][0]["detail"],
+        "The match is paused; every player must ready up to resume"
+    );
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "reveal_player",
+                "args": {"hero_id": "hero_brogan"}}),
+        21_000,
+    );
+    rig.at(22_000);
+    rig.say(
+        1,
+        &json!({"type": "VOTE_OVERRIDE", "proposal_id": id, "approve": true}),
+    );
+    let got = rig.drain();
+    for (seat, received) in got.iter().take(2).enumerate() {
+        let links: Vec<&Value> = received
+            .iter()
+            .filter(|m| m["type"] == "PLAYER_LINK_REVEALED")
+            .collect();
+        assert_eq!(links.len(), 1, "jogador {seat}: {received:?}");
+        assert_eq!(links[0]["hero_id"], "hero_brogan");
+        assert_eq!(links[0]["token"], "token_hero_brogan");
+    }
+    assert!(
+        got[2].iter().all(|m| m["type"] != "PLAYER_LINK_REVEALED"),
+        "o espectador não recebe o token: {:?}",
+        got[2]
+    );
+    assert_eq!(rig.live.clock().unwrap().status.name(), "PAUSED");
 }
 
 /// A ultimate do Emmitt joga duas cartas: confirmar a primeira não fecha o planejamento, então o

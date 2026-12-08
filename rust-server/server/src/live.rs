@@ -22,7 +22,7 @@
 //! relógio no `meta.json` e arma o prazo) e quando o prazo único do `select!` vence.
 
 use crate::history;
-use crate::overrides::{self, FAMILIES, Proposal};
+use crate::overrides::{self, Draft, FAMILIES, Proposal};
 use crate::store::{self, Meta, Store, SwapMeta};
 use crate::textlog::TextLog;
 use crate::timed::{NowMs, Pick, TimedGame, wall_ms};
@@ -34,6 +34,7 @@ use goa2::engine::clock::timed::{
     Emitted, Timed, client_decision_timed_out, mark_human_action, stop_clock_for_accepted_decision,
 };
 use goa2::engine::clock::{Clock, ClockStatus, TimeControl};
+use goa2::engine::overrides as ops;
 use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
 use goa2::engine::starting_positions::SwapRequest;
@@ -402,6 +403,9 @@ pub struct Live {
     now: NowMs,
     /// O log de texto (`logs/games/<id>.log`); `None` desligado.
     text: Option<TextLog>,
+    /// O token de cada lugar, `(id do herói, token)`, para a mesa entregar o link de um jogador
+    /// (`reveal_player`). Vazio quando ninguém os deu (os testes sem rede).
+    player_tokens: Vec<(String, String)>,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -502,6 +506,7 @@ impl Live {
             timed: None,
             now: Arc::new(wall_ms),
             text: None,
+            player_tokens: Vec::new(),
         }
     }
 
@@ -542,6 +547,12 @@ impl Live {
         if let Some(t) = &mut self.timed {
             t.pick = pick;
         }
+        self
+    }
+
+    /// Os tokens dos lugares, `(id do herói, token)`: o que o `reveal_player` entrega.
+    pub fn with_player_tokens(mut self, tokens: Vec<(String, String)>) -> Live {
+        self.player_tokens = tokens;
         self
     }
 
@@ -1726,24 +1737,36 @@ impl Live {
         if !family.is_some_and(|f| FAMILIES.contains(&f)) {
             return Err(format!("family must be one of: {}", FAMILIES.join(", ")));
         }
-        if !matches!(family, Some("rewind" | "pause")) {
-            // As outras famílias chegam com a F7 (overrides).
-            return Err(format!(
-                "Override family '{}' is not supported by this server yet",
-                family.unwrap_or_default()
-            ));
-        }
-        let to = if family == Some("pause") {
-            if overrides::py_truthy(data.get("op")) || overrides::py_truthy(data.get("args")) {
-                return Err("pause proposals take no op or args".into());
+        let draft = match family {
+            Some("pause") => {
+                if overrides::py_truthy(data.get("op")) || overrides::py_truthy(data.get("args")) {
+                    return Err("pause proposals take no op or args".into());
+                }
+                Draft {
+                    family: "pause",
+                    op: None,
+                    args: json!({}),
+                    to: None,
+                    summary: "Pause the match".into(),
+                }
             }
-            None
-        } else {
-            let Some(to) = overrides::rewind_target(data) else {
-                return Err("rewind requires a non-negative integer 'to'".into());
-            };
-            Some(to)
+            Some("reveal_player") => self.reveal_draft(data)?,
+            Some("rewind") => {
+                let Some(to) = overrides::rewind_target(data) else {
+                    return Err("rewind requires a non-negative integer 'to'".into());
+                };
+                Draft {
+                    family: "rewind",
+                    op: None,
+                    args: json!({}),
+                    to: Some(to),
+                    summary: format!("Rewind the game to decision {to}"),
+                }
+            }
+            Some("unstick") => op_draft("unstick", data)?,
+            _ => op_draft("patch", data)?,
         };
+        let to = draft.to;
         let eligible = self.connected_heroes();
         if !eligible.iter().any(|h| h == hero) {
             return Err("Proposer must be a connected player".into());
@@ -1759,23 +1782,14 @@ impl Live {
             ));
         }
         let id: String = crate::ids::ping_id().chars().take(12).collect();
-        let proposal = match to {
-            Some(to) => Proposal::new(
-                id,
-                hero.to_string(),
-                to,
-                eligible,
-                store::now_secs(),
-                self.override_timeout,
-            ),
-            None => Proposal::pause(
-                id,
-                hero.to_string(),
-                eligible,
-                store::now_secs(),
-                self.override_timeout,
-            ),
-        };
+        let proposal = Proposal::open(
+            id,
+            hero.to_string(),
+            draft,
+            eligible,
+            store::now_secs(),
+            self.override_timeout,
+        );
         let proposed = proposal.proposed_msg();
         let decided = proposal.outcome();
         self.proposal = Some(proposal);
@@ -1799,6 +1813,18 @@ impl Live {
         };
         let mut outcome = outcome;
         let mut reason = None;
+        // O que a operação aplicada devolve para a `STATE_UPDATE` (os eventos do pedido refeito).
+        let mut events: Vec<Value> = Vec::new();
+        if outcome == "applied" && proposal.family == "reveal_player" {
+            // Revelar não muda a partida e não cobra o relógio de ninguém: pula a conta do tempo,
+            // o que também deixa a mesa recuperar um lugar com a partida pausada por quem saiu.
+            self.finalize_clock();
+            self.relay(&proposal.resolved_msg(outcome, None), None);
+            if let Some(hero) = proposal.args.get("hero_id").and_then(Value::as_str) {
+                self.reveal_link(hero);
+            }
+            return;
+        }
         if outcome == "applied" {
             // O que já venceu vale antes de a decisão da mesa (`prepare_timed_mutation`). Com o
             // relógio parado (esperando, suspenso, pausado) não há o que cobrar e a proposta
@@ -1820,7 +1846,8 @@ impl Live {
                     Err(("invalid_op", why))
                 }
                 Ok(_) if proposal.family == "pause" => self.apply_pause(&proposal, at),
-                Ok(_) => self.apply_rewind(&proposal),
+                Ok(_) if proposal.family == "rewind" => self.apply_rewind(&proposal),
+                Ok(_) => self.apply_patch(&proposal).map(|e| events = e),
             };
             if let Err((code, message)) = applied {
                 outcome = "rejected";
@@ -1832,8 +1859,114 @@ impl Live {
         // O resultado primeiro, depois o estado novo.
         self.relay(&proposal.resolved_msg(outcome, reason), None);
         if outcome == "applied" {
-            self.broadcast_events(&[]);
+            self.broadcast_events(&events);
         }
+    }
+
+    /// `PLAYER_LINK_REVEALED`: o token do lugar vai só aos jogadores conectados. A arquibancada
+    /// assiste à votação como qualquer outra, mas o token é um assento na mesa: nunca sai por uma
+    /// conexão de espectador.
+    fn reveal_link(&mut self, hero: &str) {
+        let Some((_, token)) = self.player_tokens.iter().find(|(h, _)| h == hero) else {
+            return;
+        };
+        let msg = encode(&json!({"type": "PLAYER_LINK_REVEALED", "hero_id": hero, "token": token}));
+        let mut dead = Vec::new();
+        for i in 0..self.conns.len() {
+            if matches!(self.conns[i].seat, Seat::Hero(_)) && !self.push(i, &msg) {
+                dead.push(self.conns[i].id);
+            }
+        }
+        self.drop_conns(&dead);
+    }
+
+    /// `reveal_player` na criação da proposta: o herói tem de ser desta partida.
+    fn reveal_draft(&self, data: &Map<String, Value>) -> Result<Draft, String> {
+        // `str((data.get("args") or {}).get("hero_id", ""))`.
+        let hero = match data.get("args") {
+            Some(Value::Object(args)) => args.get("hero_id").map(py_str).unwrap_or_default(),
+            _ => String::new(),
+        };
+        if !self.game.heroes.iter().any(|h| h.id == hero) {
+            return Err("reveal_player requires a hero_id from this match".into());
+        }
+        // `_hero_label`: o nome que o jogador deu, senão o do herói.
+        let label = self
+            .hero_names
+            .get(&hero)
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                title_case(
+                    &hero
+                        .strip_prefix("hero_")
+                        .unwrap_or(&hero)
+                        .replace('_', " "),
+                )
+            });
+        Ok(Draft {
+            family: "reveal_player",
+            op: None,
+            args: json!({"hero_id": hero}),
+            to: None,
+            summary: format!("Share {label}'s player link"),
+        })
+    }
+
+    /// Uma operação de `patch` ou `unstick` aprovada: o motor a aplica e refaz o pedido em aberto,
+    /// o log ganha o `ov_patch`/`ov_unstick` (com a rodada e o turno de **antes**) e os eventos do
+    /// pedido refeito voltam para a `STATE_UPDATE`. Qualquer falha desfaz a operação, o log inclusive
+    /// (o registro só entra depois de a operação passar).
+    fn apply_patch(&mut self, proposal: &Proposal) -> Result<Vec<Value>, (&'static str, String)> {
+        let Some(name) = proposal.op.as_deref() else {
+            return Err(("invalid_op", "an override needs an op".into()));
+        };
+        let (round, turn) = (self.st.round, self.st.turn);
+        let before = self.snapshot();
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            ops::apply_override_decision(
+                &mut self.session,
+                &self.game,
+                &mut self.st,
+                name,
+                &proposal.args,
+            )
+        }));
+        let events = match ran {
+            Ok(Ok(result)) => result.map(|r| r.events).unwrap_or_default(),
+            Ok(Err(e)) => {
+                self.restore(before);
+                return Err((e.code, e.message));
+            }
+            Err(payload) => {
+                log(&format!(
+                    "partida {}: pânico ao aplicar o override {name}: {}",
+                    self.id,
+                    panic_message(payload.as_ref())
+                ));
+                self.restore(before);
+                return Err((
+                    "invalid_result",
+                    "Internal error while applying the override; the game was not changed".into(),
+                ));
+            }
+        };
+        if let Some(gl) = self.log.as_mut() {
+            let mut record = Map::new();
+            record.insert("type".into(), json!(format!("ov_{}", proposal.family)));
+            record.insert("r".into(), json!(round));
+            record.insert("t".into(), json!(turn));
+            record.insert("hero".into(), json!(proposal.proposer));
+            record.insert("voters".into(), json!(proposal.voters()));
+            record.insert("op".into(), json!(name));
+            record.insert("args".into(), proposal.args.clone());
+            if let Err(m) = gl.append(record) {
+                self.restore(before);
+                return Err(("invalid_op", m));
+            }
+        }
+        Ok(events)
     }
 
     /// `pause_game_for_consensus`: a mesa votou a pausa. O relógio congela e só volta quando
@@ -2141,6 +2274,55 @@ impl Live {
         }
         self.drop_conns(&dead);
     }
+}
+
+/// `str.title()` do Python: a primeira letra de cada palavra em maiúscula, o resto em minúscula.
+fn title_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after_letter = false;
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            if after_letter {
+                out.extend(c.to_lowercase());
+            } else {
+                out.extend(c.to_uppercase());
+            }
+            after_letter = true;
+        } else {
+            out.push(c);
+            after_letter = false;
+        }
+    }
+    out
+}
+
+/// `patch` e `unstick` na criação da proposta (`create_proposal`): a operação existe e é da
+/// família, os argumentos passam na validação do Pydantic e o resumo sai deles, crus.
+fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, String> {
+    let name = data.get("op").map(py_str).unwrap_or_default();
+    let Some(op) = ops::find_op(&name) else {
+        return Err(ops::unknown_op(&name).message);
+    };
+    if op.family.name() != family {
+        return Err(format!(
+            "op {} belongs to family {}",
+            goa2::engine::session::py_repr(&name),
+            goa2::engine::session::py_repr(op.family.name())
+        ));
+    }
+    // `data.get("args") or {}`.
+    let args = match data.get("args") {
+        Some(v) if overrides::py_truthy(Some(v)) => v.clone(),
+        _ => json!({}),
+    };
+    ops::validate_args(op, &args).map_err(|why| format!("Invalid args for {name}: {why}"))?;
+    Ok(Draft {
+        family,
+        op: Some(name),
+        summary: ops::summarize(op, &args).unwrap_or_default(),
+        args,
+        to: None,
+    })
 }
 
 /// O que é igual para todos os destinatários de um envio.

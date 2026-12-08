@@ -44,6 +44,14 @@ vencer** (a decisão automática é a única que não depende de sorteio). Com `
 acontece com o relógio andando: o Python perde o relógio depois dele (defeito 2) e o Rust não. O REST
 ganha os 422 de `time_control` inválido. Os tempos que o relógio mostra saem do relógio de parede de
 cada servidor: o comparador os confere com tolerância.
+`--overrides-em N` (F7): depois de N decisões, o cenário dos overrides `patch`, `unstick` e
+`reveal_player` no meio da partida: propostas recusadas na entrada (operação que não existe, de
+outra família, argumentos que o Pydantic recusa), valores (ouro, nível, onda, desempate, vidas, itens),
+peças no tabuleiro (mover, remover, pôr de volta, casa ocupada, fora do mapa), marcador, efeito, uma
+carta entre zonas, as quatro operações de destravar com um pedido em aberto (que ganha id novo), revelar
+o link de um jogador (o token só aos jogadores), uma proposta reprovada e uma cancelada; o histórico
+(`/overrides/history`) de antes e de depois, e a partida continua dali. Combina com `--prejogo`
+(4 jogadores, limiar de 3) e com `--rewind-em`.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -84,6 +92,7 @@ _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _args.add_argument("--prejogo", action="store_true")
 _args.add_argument("--sala", action="store_true")
 _args.add_argument("--relogio", action="store_true")
+_args.add_argument("--overrides-em", type=int, default=0, metavar="N")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -95,6 +104,7 @@ REWIND_AT = _opts.rewind_em
 PREJOGO = _opts.prejogo
 SALA = _opts.sala
 RELOGIO = _opts.relogio
+OVERRIDES_AT = _opts.overrides_em
 # Curto de propósito: o prazo vence durante a sonda. Planejamento folgado (a sonda joga rápido) e
 # resolução curta (é onde ela deixa o tempo acabar).
 TIME_CONTROL = (
@@ -266,6 +276,7 @@ async def main():
     latest = {}
     proposals = {}  # a última proposta de override vista por conexão
     resolved = [0]  # quantos `OVERRIDE_RESOLVED` chegaram (o rewind aprovado demora no Python)
+    revealed = []  # `PLAYER_LINK_REVEALED` recebidos: (conexão, herói, o token é o do herói)
     last_rx = [time.monotonic()]
 
     async def reader(name, ws):
@@ -280,6 +291,8 @@ async def main():
                     proposals[name] = msg["proposal_id"]
                 elif msg.get("type") == "OVERRIDE_RESOLVED":
                     resolved[0] += 1
+                elif msg.get("type") == "PLAYER_LINK_REVEALED":
+                    revealed.append((name, msg["hero_id"], msg["token"] == tokens.get(msg["hero_id"])))
         except ConnectionClosed as e:
             frames.append({"t": time.time(), "dir": "close", "conn": name, "code": e.rcvd.code if e.rcvd else None,
                            "reason": e.rcvd.reason if e.rcvd else None})
@@ -350,6 +363,122 @@ async def main():
             latest.pop(name, None)
         for name in tokens:
             await say(name, {"type": "GET_VIEW"})
+
+    async def overrides_scenario():
+        print("== overrides: patch, unstick e reveal_player (F7) ==")
+        first, second, *_ = list(tokens)
+        need = len(tokens) // 2 + 1  # o limiar: o proponente conta o primeiro voto
+        before = history("antes/jogador", tokens[first])
+        print("overrides: decisões no log antes", before["total"])
+        corner = [{"q": -11, "r": -14, "s": 25}, {"q": -11, "r": -13, "s": 24}, {"q": -11, "r": -12, "s": 23}]
+        count = [0]
+
+        async def propose(who, **data):
+            count[0] += 1
+            await say(who, {"type": "PROPOSE_OVERRIDE", "client_action_id": f"o{count[0]}", **data})
+
+        async def agree(who, **data):
+            """Propõe e os outros eleitores votam sim até o limiar."""
+            await propose(who, **data)
+            voters = [n for n in tokens if n != who][: need - 1]
+            for name in voters:
+                await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals.get(name, "nenhuma"),
+                                 "approve": True})
+
+        async def settle():
+            """O pedido em aberto tem outro id depois de um override: pede a visão de novo."""
+            for name in tokens:
+                latest.pop(name, None)
+            for name in tokens:
+                await say(name, {"type": "GET_VIEW"})
+
+        async def drop(who):
+            """Cancela a proposta que a sonda deixou aberta (ou erra, se não há)."""
+            await say(who, {"type": "CANCEL_OVERRIDE", "proposal_id": proposals.get(who, "nenhuma")})
+
+        # Recusadas na entrada.
+        for data in [
+            {"family": "bogus"},
+            {"family": "patch"},
+            {"family": "patch", "op": "bogus", "args": {}},
+            {"family": "patch", "op": "skip_input", "args": {}},
+            {"family": "unstick", "op": "set_gold", "args": {}},
+            {"family": "patch", "op": "set_gold"},
+            {"family": "patch", "op": "set_gold", "args": {"hero_id": first, "value": -1}},
+            {"family": "patch", "op": "set_gold", "args": {"hero_id": 5, "value": "abc"}},
+            {"family": "patch", "op": "set_level", "args": {"hero_id": first, "value": 9}},
+            {"family": "patch", "op": "add_marker", "args": {"marker_type": "foo", "target_id": first}},
+            {"family": "reveal_player"},
+            {"family": "reveal_player", "args": {"hero_id": "hero_ninguem"}},
+        ]:
+            await propose(first, **data)
+        await propose("spectator", family="patch", op="set_gold", args={"hero_id": first, "value": 1})
+        # Aceita pelo Pydantic e cancelada; reprovada; cancelada por quem não propôs.
+        await propose(first, family="patch", op="move_entity", args={"entity_id": first, "hex": {"q": 1, "r": 1, "s": 1}})
+        await drop(first)
+        await propose(first, family="unstick", op="end_turn", args={})
+        for name in [n for n in tokens if n != first][: len(tokens) - need + 1]:
+            await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals.get(name, "nenhuma"), "approve": False})
+        await propose(first, family="unstick", op="end_turn", args={})
+        await drop(second)
+        await drop(first)
+
+        # Valores.
+        await agree(first, family="patch", op="set_gold", args={"hero_id": second, "value": "12"})
+        await agree(first, family="patch", op="set_gold", args={"hero_id": "hero_ninguem", "value": 3})
+        await agree(first, family="patch", op="set_level", args={"hero_id": first, "value": 3})
+        await agree(first, family="patch", op="set_wave_counter", args={"lane_id": "lane_1", "value": 3})
+        await agree(first, family="patch", op="set_wave_counter", args={"lane_id": "lane_9", "value": 3})
+        await agree(first, family="patch", op="set_tie_breaker_team", args={"team": "BLUE"})
+        await agree(first, family="patch", op="set_life_counters", args={"team": "RED", "value": 4})
+        await agree(first, family="patch", op="set_item", args={"hero_id": first, "stat": "ATTACK", "value": 2})
+        await agree(first, family="patch", op="set_item", args={"hero_id": first, "stat": "ATTACK", "value": 0})
+        # Tabuleiro, marcador e efeito.
+        await agree(first, family="patch", op="move_entity", args={"entity_id": second, "hex": corner[0]})
+        await agree(first, family="patch", op="move_entity", args={"entity_id": first, "hex": corner[0]})
+        await agree(first, family="patch", op="move_entity", args={"entity_id": first, "hex": {"q": 50, "r": 50, "s": -100}})
+        await agree(first, family="patch", op="remove_entity", args={"entity_id": "minion_36"})
+        await agree(first, family="patch", op="remove_entity", args={"entity_id": "minion_36"})
+        await agree(first, family="patch", op="place_entity", args={"entity_id": "minion_36", "hex": corner[1]})
+        await agree(first, family="patch", op="place_entity", args={"entity_id": "nada", "hex": corner[2]})
+        await agree(first, family="patch", op="add_marker",
+                    args={"marker_type": "venom", "target_id": second, "value": 1, "source_id": first})
+        await agree(first, family="patch", op="remove_marker", args={"marker_type": "venom"})
+        effect = {"id": "eff_e_900", "source_id": first, "effect_type": "area_stat_modifier",
+                  "scope": {"shape": "global", "affects": "all_units"}, "stat_type": "ATTACK", "stat_value": 2,
+                  "duration": "THIS_ROUND", "created_at_turn": 1, "created_at_round": 1}
+        await agree(first, family="patch", op="add_effect", args={"effect": effect})
+        await agree(first, family="patch", op="add_effect", args={"effect": effect})
+        await agree(first, family="patch", op="remove_effect", args={"effect_id": "eff_e_900"})
+        # Uma carta da mão para o descarte e de volta.
+        view = latest[first]["view"]
+        hand = own_hero(view, first)["hand"]
+        if hand:
+            card = hand[0]["id"]
+            await agree(first, family="patch", op="move_card", args={"hero_id": first, "card_id": card, "zone": "discard"})
+            await agree(first, family="patch", op="move_card", args={"hero_id": first, "card_id": card, "zone": "hand"})
+        await agree(first, family="patch", op="swap_item_card", args={"hero_id": first, "color": "RED", "tier": "II"})
+        await settle()
+
+        # Destravar: com o pedido em aberto cada um refaz o pedido (id novo) ou é recusado.
+        await agree(first, family="unstick", op="skip_input", args={})
+        await settle()
+        await agree(first, family="unstick", op="abort_action", args={})
+        await settle()
+        await agree(first, family="unstick", op="force_actor", args={"hero_id": second})
+        await agree(first, family="unstick", op="force_actor", args={"hero_id": "hero_ninguem"})
+        await agree(first, family="unstick", op="end_turn", args={})
+        await settle()
+
+        # Revelar o link: o token vai só aos jogadores (o espectador assiste à votação).
+        for target in (second, first):
+            await agree(first, family="reveal_player", args={"hero_id": target})
+        print("overrides: links revelados (conexão, herói, token certo)", sorted(revealed))
+        after = history("depois/jogador", tokens[first])
+        history("depois/outro jogador", tokens[second])
+        history("depois/espectador", spectator)
+        print("overrides: decisões no log depois", after["total"])
+        await settle()
 
     async def prejogo_scenario():
         print("== pré-jogo e planejamento (F11) ==")
@@ -601,6 +730,7 @@ async def main():
     other_choice = set()  # quem acabou de desfazer escolhe outra coisa
     refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
     rewound = False
+    overridden = False
     paused = expired = False
     while decisions < MAX_DECISIONS:
         if RELOGIO and decisions >= 4 and not paused:
@@ -624,6 +754,9 @@ async def main():
         if REWIND_AT and decisions >= REWIND_AT and not rewound:
             rewound = True
             await rewind_scenario()
+        if OVERRIDES_AT and decisions >= OVERRIDES_AT and not overridden:
+            overridden = True
+            await overrides_scenario()
         if SALA and decisions >= 5 and "espectador3" in conns:
             # Um espectador sai no meio da partida; outro entra logo depois e vê o estado de então.
             await conns.pop("espectador3").close()

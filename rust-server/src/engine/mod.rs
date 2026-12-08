@@ -10,6 +10,7 @@ pub mod combat;
 pub mod context;
 pub mod end_phase;
 pub mod filters;
+pub mod overrides;
 pub mod phases;
 pub mod probe;
 pub mod replay;
@@ -556,7 +557,7 @@ fn clear_to_pending_combat(st: &mut State) -> bool {
 }
 
 /// `_clear_after_abort`: descarta o resto da ação até a fronteira do turno.
-fn clear_after_abort(st: &mut State) {
+pub(crate) fn clear_after_abort(st: &mut State) {
     if clear_to_pending_combat(st) {
         return;
     }

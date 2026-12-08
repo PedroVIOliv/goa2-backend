@@ -1,0 +1,541 @@
+"""Grava os overrides do motor de referência, para a conferência da F7.
+
+Cobre `PROPOSE_OVERRIDE`, `VOTE_OVERRIDE` e `CANCEL_OVERRIDE` das famílias `patch`, `unstick` e
+`reveal_player` (as 19 operações do `goa2/engine/overrides.py`), com as jogadas que as cercam.
+
+Sem subir servidor, como o `gravar_prejogo.py`: cada mensagem passa pelo **tratador de verdade**
+(`ws._handle_override_message`, que devolve as mensagens por destinatário) sobre um `ManagedGame`
+montado à mão, e as jogadas comuns passam pelos tratadores de sempre.
+
+Cada partida é um arquivo `.jsonl`: a primeira linha é a criação (`setup`, `heroes`, `hero_names`)
+e cada linha seguinte é um passo (`n`, `kind`, `hero`, `msg`, `digest`, `log`):
+
+- `kind: "ws"`: uma jogada comum (só o resumo do estado e o log são conferidos; as respostas já
+  têm fixtures próprias);
+- `kind: "ov"`: uma mensagem de override. `recv` traz, por destinatário (cada herói e `spectator`),
+  a lista do que ele recebeu, em ordem: `{"crc": [cru, canônico]}` para uma `STATE_UPDATE` (com os
+  ids sorteados trocados por `"ID"`) e `{"msg": ...}` para as demais (com `proposal_id` e
+  `expires_at` trocados por `"ID"` e `"T"`). `error: true` quando o Python levantou `ValueError`
+  (vira um `ERROR` só ao autor);
+- `msg`: o que o cliente mandou; o `proposal_id` da proposta em aberto vai como `"OPEN"` e o
+  `request_id` de um `SUBMIT_INPUT` como `"CURRENT"` (o Rust põe os dele);
+- `digest`: o resumo do estado (`trace_games.digest`);
+- `log`: os registros que o Python gravou no log de decisões neste passo, sem o `ts`.
+
+Uso (da raiz deste repo, com o Python da referência):
+  REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
+  PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/gravar_overrides.py \\
+      --out tests/fixtures/overrides
+  gzip -f tests/fixtures/overrides/*.jsonl
+
+As partidas:
+- `valores-e-tabuleiro`: Arien contra Brogan, no planejamento: recusas na proposta (texto do
+  Pydantic), valores, peças no tabuleiro, marcadores, efeitos, as operações que só existem no
+  meio da resolução recusadas, revelar um jogador e os caminhos da votação (não, cancelar, voto
+  fora de hora);
+- `fluxo-e-cartas`: o mesmo duelo até a resolução: destravar (`skip_input`, `abort_action`,
+  `force_actor`, `end_turn`), refazer o pedido com a peça movida, cartas entre zonas, fim de jogo
+  por vidas (no planejamento e na resolução) e a partida ressuscitada;
+- `itens`: duas rodadas com ouro de trapaça até a melhoria; troca de carta de item, itens e
+  efeito com carta de origem;
+- `votacao-2x2`: dois contra dois conectados: o limiar de 3, votos, recusa por impossibilidade,
+  cancelar e o espectador que só assiste.
+"""
+
+import argparse
+import asyncio
+import json
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import gravar_prejogo as gp  # noqa: E402  (a mesma pasta)
+from automata.runtime.effects import register_all_effects
+from goa2.server import ws
+from pydantic_core import to_json
+
+tg = gp.tg
+
+
+class OvTable(gp.Table):
+    """O `Table` do pré-jogo com as mensagens de override."""
+
+    def __init__(self, *args, hero_names=None, **kw):
+        super().__init__(*args, **kw)
+        self.registry = SimpleNamespace(save_game=lambda gid: None)
+        self.hero_names = hero_names or {}
+        self.game.hero_names = dict(self.hero_names)
+        self.full_left = self.full
+
+    async def say(self, hero, msg):
+        """Uma jogada comum: só o resumo do estado e o log importam aqui."""
+        reply, raised = await super().say(hero, msg)
+        step = self.steps[-1]
+        for key in ("reply", "updates", "full"):
+            step.pop(key, None)
+        step["kind"] = "ws"
+        return reply, raised
+
+    async def play_round(self, limit=800):
+        """Responde a tudo com a primeira opção (na melhoria, o primeiro par) até o próximo
+        planejamento ou o fim."""
+        for _ in range(limit):
+            result = self.game.last_result
+            request = result.input_request if result else None
+            if request is None:
+                return
+            req = request.to_dict()
+            if req["type"] == "UPGRADE_PHASE":
+                hero = str(next(iter(self.state.pending_upgrades)))
+                pair = request.context["players"][hero]["options"][0]["pair"]
+                await self.say(hero, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
+                                      "selection": {"hero_id": hero, "card_id": pair[0]}})
+                continue
+            who = self.game.current_responder
+            if req["type"] == "CHOOSE_ACTOR":
+                who = req["player_ids"][0]
+            await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
+                                 "selection": gp.pick(req)})
+
+    def norm(self, message):
+        if message["type"] == "STATE_UPDATE":
+            blank = gp.without_request_id(message)
+            item = {"crc": gp.crc_pair(blank)}
+            if self.full_left > 0:
+                item["full"] = json.loads(to_json(blank))
+            return item
+        out = json.loads(to_json(message))
+        if "proposal_id" in out:
+            out["proposal_id"] = "ID"
+        if "expires_at" in out:
+            out["expires_at"] = "T"
+        return {"msg": out}
+
+    async def ov(self, hero, kind, **data):
+        """Uma mensagem de override de `hero`, pelo tratador de verdade."""
+        self.n += 1
+        n = self.n
+        msg = {"type": kind, **data}
+        sent = dict(data)
+        if sent.get("proposal_id") == "OPEN":
+            pending = self.game.pending_override
+            sent["proposal_id"] = pending.id if pending is not None else "sem-proposta"
+        before = len(self.recorder.records)
+        error = None
+        out = []
+        try:
+            out = await ws._handle_override_message(self.game, self.registry, hero, kind, sent)
+        except ValueError as exc:
+            error = str(exc)
+        recv = {}
+        if error is not None:
+            recv[hero] = [{"msg": {"type": "ERROR", "detail": error}}]
+        else:
+            for tok, _, message in out:
+                name = self.game.player_tokens.get(tok, "spectator") if tok else "spectator"
+                recv.setdefault(name, []).append(self.norm(message))
+            if any("full" in i for items in recv.values() for i in items):
+                self.full_left -= 1
+        step = {"n": n, "kind": "ov", "hero": hero, "msg": msg, "error": error is not None,
+                "recv": recv, "digest": tg.digest(self.state),
+                "log": [{k: v for k, v in r.items() if k != "ts"}
+                        for r in self.recorder.records[before:]]}
+        self.steps.append(step)
+        return out, error
+
+    async def propose_and_approve(self, who, other, family, op=None, args=None):
+        """A proposta de `who` e o voto "sim" de `other` (com 2 conectados, o limiar é 2)."""
+        data = {"family": family}
+        if op is not None:
+            data["op"] = op
+        if args is not None:
+            data["args"] = args
+        await self.ov(who, "PROPOSE_OVERRIDE", **data)
+        if self.game.pending_override is not None:
+            await self.ov(other, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+
+    def close(self):
+        task = self.game.override_expiry_task
+        if task is not None:
+            task.cancel()
+            self.game.override_expiry_task = None
+
+    def write(self, directory):
+        path = Path(directory) / f"{self.name}.jsonl"
+        with open(path, "w") as f:
+            f.write(json.dumps({"setup": self.setup, "heroes": self.heroes,
+                                "hero_names": self.hero_names},
+                               separators=(",", ":")) + "\n")
+            for step in self.steps:
+                f.write(json.dumps(step, separators=(",", ":"), ensure_ascii=False) + "\n")
+        return path
+
+
+def free_hexes(t):
+    """Casas do mapa sem ninguém, em ordem fixa."""
+    taken = {(h.q, h.r) for h in t.state.entity_locations.values()}
+    tiles = sorted(t.state.board.tiles, key=lambda h: (h.q, h.r))
+    return [{"q": h.q, "r": h.r, "s": h.s} for h in tiles if (h.q, h.r) not in taken]
+
+
+def where(t, entity):
+    h = t.state.entity_locations[entity]
+    return {"q": h.q, "r": h.r, "s": h.s}
+
+
+def hero_of(t, hero):
+    for team in t.state.teams.values():
+        for h in team.heroes:
+            if str(h.id) == hero:
+                return h
+    raise KeyError(hero)
+
+
+def effect_payload(effect_id, source, **extra):
+    """Um `ActiveEffect` mínimo (bônus de ataque para todos), como o cliente o mandaria."""
+    return {"id": effect_id, "source_id": source, "effect_type": "area_stat_modifier",
+            "scope": {"shape": "global", "affects": "all_units"}, "stat_type": "ATTACK",
+            "stat_value": 2, "duration": "THIS_ROUND", "created_at_turn": 1,
+            "created_at_round": 1, **extra}
+
+
+async def commit_all(t, order):
+    for hero in order:
+        await t.say(hero, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, hero)})
+
+
+async def valores_e_tabuleiro(ref, workdir, full):
+    A, B = "hero_arien", "hero_brogan"
+    names = {B: "Brogão"}
+    t = OvTable(ref, "valores-e-tabuleiro", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261201, workdir, full, hero_names=names)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+
+    async def P(**kw):
+        """Uma proposta que o Pydantic aceita fica aberta: o autor a cancela."""
+        await t.ov(A, "PROPOSE_OVERRIDE", **kw)
+        if t.game.pending_override is not None:
+            await t.ov(A, "CANCEL_OVERRIDE", proposal_id="OPEN")
+
+    hx = free_hexes(t)
+    minions = [str(e) for e in t.state.entity_locations if str(e).startswith("minion_")]
+
+    # Recusas na proposta: o texto vem da operação e do Pydantic.
+    await P(family="bogus")
+    await P(family="patch")
+    await P(family="patch", op="bogus", args={})
+    await P(family="patch", op="skip_input", args={})
+    await P(family="unstick", op="set_gold", args={})
+    await P(family="patch", op="set_gold")
+    await P(family="patch", op="set_gold", args={"hero_id": A, "value": -1})
+    await P(family="patch", op="set_gold", args={"hero_id": 5, "value": "abc"})
+    await P(family="patch", op="set_gold", args=[1, 2])
+    await P(family="patch", op="set_gold", args="texto")
+    await P(family="patch", op="set_gold", args={"hero_id": A, "value": 1.5})
+    await P(family="patch", op="set_gold", args={"hero_id": A, "value": None})
+    await P(family="patch", op="set_gold", args={"hero_id": A, "value": [3]})
+    await P(family="patch", op="set_level", args={"hero_id": A, "value": 9})
+    await P(family="patch", op="set_level", args={"hero_id": A, "value": 0})
+    await P(family="patch", op="move_entity", args={"entity_id": A, "hex": {"q": 1, "r": 1, "s": 1}})
+    await P(family="patch", op="move_entity", args={"entity_id": A, "hex": {"q": 1}})
+    await P(family="patch", op="move_entity", args={"entity_id": A})
+    await P(family="patch", op="move_card", args={"hero_id": A, "card_id": "spell_break",
+                                                    "zone": "x", "slot": 9})
+    await P(family="patch", op="move_card", args={"hero_id": A, "card_id": "spell_break",
+                                                    "zone": "played", "slot": 0})
+    await P(family="patch", op="swap_item_card", args={"hero_id": A, "color": "YELLOW", "tier": "II"})
+    await P(family="patch", op="swap_item_card", args={"hero_id": A, "color": "GOLD", "tier": "II"})
+    await P(family="patch", op="swap_item_card", args={"hero_id": A, "color": "RED", "tier": "I"})
+    await P(family="patch", op="add_marker", args={"marker_type": "foo", "target_id": A})
+    await P(family="patch", op="set_tie_breaker_team", args={"team": "GREEN"})
+    await P(family="patch", op="remove_effect", args={})
+    await P(family="patch", op="set_life_counters", args={"team": "RED", "value": -3})
+    await P(family="patch", op="set_item", args={"hero_id": A, "stat": "LUCK", "value": 1})
+    await P(family="patch", op="set_wave_counter", args={"lane_id": "lane_1", "value": True})
+    await P(family="unstick", op="force_actor", args={})
+    # Argumentos que o Pydantic aceita: texto com número, número com ponto, chave a mais.
+    await ap("patch", "set_gold", {"hero_id": B, "value": "12", "extra": 1})
+    await ap("patch", "set_gold", {"hero_id": A, "value": 7.0})
+    await ap("patch", "set_gold", {"hero_id": A, "value": True})
+    await ap("patch", "set_gold", {"hero_id": "hero_ninguem", "value": 7})
+    await ap("patch", "set_gold", {"hero_id": A, "value": 7})
+
+    # Valores.
+    await ap("patch", "set_level", {"hero_id": A, "value": 3})
+    await ap("patch", "set_level", {"hero_id": B, "value": 2.0})
+    await ap("patch", "set_level", {"hero_id": "hero_ninguem", "value": 2})
+    await ap("patch", "set_wave_counter", {"lane_id": "lane_1", "value": 3})
+    await ap("patch", "set_wave_counter", {"lane_id": "lane_9", "value": 3})
+    await ap("patch", "set_tie_breaker_team", {"team": "BLUE"})
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 3})
+    await ap("patch", "set_life_counters", {"team": "BLUE", "value": 4})
+    await ap("patch", "set_item", {"hero_id": A, "stat": "ATTACK", "value": 2})
+    await ap("patch", "set_item", {"hero_id": A, "stat": "RANGE", "value": 1})
+    await ap("patch", "set_item", {"hero_id": A, "stat": "ATTACK", "value": 0})
+    await ap("patch", "set_item", {"hero_id": "hero_ninguem", "stat": "RANGE", "value": 1})
+
+    # Tabuleiro.
+    await ap("patch", "move_entity", {"entity_id": A, "hex": hx[0]})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": hx[1]})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": where(t, B)})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": {"q": 50, "r": 50, "s": -100}})
+    await ap("patch", "move_entity", {"entity_id": "hero_ninguem", "hex": hx[2]})
+    await ap("patch", "move_entity", {"entity_id": minions[0], "hex": hx[2]})
+    await ap("patch", "remove_entity", {"entity_id": minions[1]})
+    await ap("patch", "remove_entity", {"entity_id": minions[1]})
+    await ap("patch", "remove_entity", {"entity_id": "nada"})
+    await ap("patch", "move_entity", {"entity_id": minions[1], "hex": hx[3]})
+    await ap("patch", "place_entity", {"entity_id": minions[1], "hex": hx[3]})
+    await ap("patch", "place_entity", {"entity_id": minions[2], "hex": where(t, minions[3])})
+    await ap("patch", "place_entity", {"entity_id": "nada", "hex": hx[4]})
+    await ap("patch", "remove_entity", {"entity_id": A})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": hx[4]})
+    await ap("patch", "place_entity", {"entity_id": A, "hex": hx[4]})
+    await ap("patch", "place_entity", {"entity_id": B, "hex": hx[5]})
+
+    # Marcadores.
+    await ap("patch", "add_marker", {"marker_type": "venom", "target_id": B, "value": 2,
+                                     "source_id": A})
+    await ap("patch", "add_marker", {"marker_type": "venom", "target_id": A, "value": 1,
+                                     "source_id": B})
+    await ap("patch", "add_marker", {"marker_type": "poison", "target_id": minions[0],
+                                     "source_id": A})
+    await ap("patch", "add_marker", {"marker_type": "bounty", "target_id": B, "value": 3,
+                                     "source_id": A})
+    await ap("patch", "add_marker", {"marker_type": "bounty", "target_id": "nada",
+                                     "source_id": A})
+    await ap("patch", "remove_marker", {"marker_type": "venom"})
+    await ap("patch", "remove_marker", {"marker_type": "venom"})
+    await ap("patch", "remove_marker", {"marker_type": "bounty"})
+
+    # Efeitos.
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_77", A)})
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_77", A)})
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_78", B, duration="THIS_TURN",
+                                                              stat_type="DEFENSE", stat_value=-1)})
+    await ap("patch", "remove_effect", {"effect_id": "eff_e_77"})
+    await ap("patch", "remove_effect", {"effect_id": "eff_e_77"})
+
+    # O que só faz sentido na resolução.
+    await ap("unstick", "skip_input", {})
+    await ap("unstick", "end_turn", {})
+    await ap("unstick", "force_actor", {"hero_id": B})
+    await ap("unstick", "force_actor", {"hero_id": "hero_ninguem"})
+
+    # Revelar um jogador: o link vai só aos jogadores.
+    await P(family="reveal_player")
+    await P(family="reveal_player", args={"hero_id": "hero_ninguem"})
+    await t.ov(A, "PROPOSE_OVERRIDE", family="reveal_player", args={"hero_id": B})
+    await t.ov(B, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+    await t.ov(B, "PROPOSE_OVERRIDE", family="reveal_player", args={"hero_id": A})
+    await t.ov(A, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+
+    # A votação: não, cancelar, voto fora de hora, duas propostas.
+    raw = lambda **kw: t.ov(A, "PROPOSE_OVERRIDE", **kw)  # noqa: E731
+    await t.ov(B, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+    await raw(family="patch", op="set_gold", args={"hero_id": A, "value": 9})
+    await raw(family="patch", op="set_gold", args={"hero_id": A, "value": 8})
+    await t.ov(B, "VOTE_OVERRIDE", proposal_id="outra", approve=True)
+    await t.ov(B, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    await t.ov(B, "VOTE_OVERRIDE", proposal_id="OPEN", approve=False)
+    await raw(family="unstick", op="end_turn", args={})
+    await t.ov(A, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    await raw(family="unstick", op="end_turn", args={})
+    await t.ov(B, "VOTE_OVERRIDE", proposal_id="OPEN", approve=False)
+    await t.ov(A, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    t.close()
+    return t
+
+
+async def fluxo_e_cartas(ref, workdir, full):
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "fluxo-e-cartas", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261202, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    hx = free_hexes(t)
+
+    # O planejamento: a resolução começa quando os dois confirmam.
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, A)})
+    await ap("unstick", "skip_input", {})
+    await ap("unstick", "abort_action", {})
+    await commit_all(t, [B])
+    # O pedido em aberto: mexer na mesa o refaz (o `request_id` antigo deixa de valer).
+    await ap("patch", "set_gold", {"hero_id": A, "value": 4})
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hx[0]})
+    await ap("unstick", "force_actor", {"hero_id": B})
+    await ap("unstick", "force_actor", {"hero_id": A})
+    await ap("unstick", "skip_input", {})
+    await ap("unstick", "abort_action", {})
+    await ap("unstick", "end_turn", {})
+    await t.play_until_planning()
+
+    # O segundo turno: o primeiro já foi jogado (`resolved_turn_count` = 1).
+    hand = [c.id for c in hero_of(t, A).hand]
+    deck = [c.id for c in hero_of(t, A).deck if c.state.value == "DECK"]
+    played = [c.id for c in hero_of(t, A).played_cards if c is not None]
+    mv = lambda card, zone, **kw: ap("patch", "move_card",  # noqa: E731
+                                     {"hero_id": A, "card_id": card, "zone": zone, **kw})
+    await mv(hand[0], "discard")
+    await mv(hand[0], "hand")
+    await mv(hand[1], "deck")
+    await mv(hand[1], "hand")
+    await mv(hand[2], "played")
+    await mv(hand[3], "played", slot=1)
+    await mv(hand[3], "played", slot=2)
+    await mv(hand[3], "played", slot=1)
+    await mv(played[0], "hand")
+    await mv(played[0], "played", slot=1)
+    await mv(played[0], "played")
+    await mv(hand[2], "hand", slot=1)
+    await mv(deck[0], "hand")
+    await mv(deck[1], "discard")
+    await mv(deck[0], "deck")
+    await mv("carta_que_nao_existe", "hand")
+    await ap("patch", "move_card", {"hero_id": "hero_ninguem", "card_id": hand[0], "zone": "hand"})
+    # A carta confirmada neste turno (`current`) também sai do lugar.
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": hand[0]})
+    await mv(hand[0], "discard")
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": hand[0]})
+
+    # Fim de jogo por vidas, no planejamento: resolvido na hora; depois a partida ressuscita.
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 0})
+    await ap("patch", "set_gold", {"hero_id": A, "value": 3})
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 0})
+    await ap("patch", "set_life_counters", {"team": "BLUE", "value": 2})
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 2})
+    await ap("unstick", "end_turn", {})
+    await t.play_until_planning()
+
+    # Fim de jogo na resolução: a pilha refeita processa o `TriggerGameOverStep`; depois a
+    # partida volta (com um ator em turno e com a mesa a procurar o próximo).
+    await commit_all(t, [A, B])
+    await ap("patch", "set_life_counters", {"team": "BLUE", "value": 0})
+    await ap("patch", "set_life_counters", {"team": "BLUE", "value": 1})
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 0})
+    await ap("unstick", "force_actor", {"hero_id": B})
+    await ap("patch", "set_life_counters", {"team": "RED", "value": 5})
+    await t.play_until_planning()
+    return t
+
+
+async def itens(ref, workdir, full):
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "itens", "forgotten_island", ["Arien"], ["Brogan"], "LONG", True, 20261203,
+                workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    # Ouro de trapaça nos dois; uma rodada inteira até a melhoria (o primeiro par de cada herói).
+    for hero in (A, B):
+        await t.say(hero, {"type": "CHEATS_GOLD", "hero_id": hero, "amount": 20})
+    for _ in range(4):
+        await commit_all(t, [A, B])
+        await t.play_round()
+    items = [(c.color.value, c.tier.value, c.id) for c in hero_of(t, A).deck
+             if c.state.value == "ITEM"]
+    assert items, "a rodada não chegou a uma melhoria"
+    color, tier, item_id = items[0]
+    sw = lambda hero, c, ti: ap("patch", "swap_item_card",  # noqa: E731
+                                {"hero_id": hero, "color": c, "tier": ti})
+    await sw(A, color, tier)
+    await sw(A, color, tier)
+    await sw(A, color, "III")
+    await sw(A, "GREEN" if color != "GREEN" else "RED", tier)
+    await sw("hero_ninguem", color, tier)
+    # A irmã na mão, no descarte e a carta de item que não sai do lugar.
+    sibling = next(c.id for c in hero_of(t, A).deck
+                   if c.color.value == color and c.tier.value == tier and c.state.value != "ITEM")
+    await ap("patch", "move_card", {"hero_id": A, "card_id": item_id, "zone": "hand"})
+    await ap("patch", "move_card", {"hero_id": A, "card_id": sibling, "zone": "hand"})
+    await sw(A, color, tier)
+    await ap("patch", "move_card", {"hero_id": A, "card_id": sibling, "zone": "discard"})
+    await sw(A, color, tier)
+    await ap("patch", "move_card", {"hero_id": A, "card_id": sibling, "zone": "deck"})
+    await sw(A, color, tier)
+    # Os itens (o contador de cada atributo) e um efeito que nasce de uma carta.
+    for stat, value in (("ATTACK", 3), ("DEFENSE", 1), ("INITIATIVE", 2), ("MOVEMENT", 0),
+                        ("RANGE", 2), ("RADIUS", 1)):
+        await ap("patch", "set_item", {"hero_id": A, "stat": stat, "value": value})
+    card = hero_of(t, A).hand[0].id
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_90", A, source_card_id=card)})
+    await ap("patch", "remove_effect", {"effect_id": "eff_e_90"})
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_91", B, source_card_id=card)})
+    await ap("patch", "add_effect", {"effect": effect_payload("eff_e_92", B, subject_id=A,
+                                                              duration="PASSIVE")})
+    await commit_all(t, [A, B])
+    await t.play_round()
+    t.close()
+    return t
+
+
+async def votacao_2x2(ref, workdir, full):
+    A, R, B, M = "hero_arien", "hero_rowenna", "hero_brogan", "hero_misa"
+    names = {A: "Arien da Silva", M: ""}
+    t = OvTable(ref, "votacao-2x2", "forgotten_island", ["Arien", "Rowenna"], ["Brogan", "Misa"],
+                "LONG", True, 20261204, workdir, full, hero_names=names)
+    prop = lambda who, **kw: t.ov(who, "PROPOSE_OVERRIDE", **kw)  # noqa: E731
+    vote = lambda who, yes: t.ov(who, "VOTE_OVERRIDE", proposal_id="OPEN", approve=yes)  # noqa: E731
+    gold = lambda v: {"family": "patch", "op": "set_gold", "args": {"hero_id": A, "value": v}}  # noqa: E731
+    # O limiar é 3 de 4: um "sim" a mais não basta; o voto muda; o terceiro "sim" aplica.
+    await prop(A, **gold(1))
+    await vote(R, True)
+    await vote(R, False)
+    await vote(R, True)
+    await vote(B, True)
+    await vote(M, True)
+    # Três "não" tornam o limiar impossível: recusada antes de todos votarem.
+    await prop(B, **gold(2))
+    await vote(M, False)
+    await vote(A, False)
+    await vote(R, False)
+    # O proponente cancela; ninguém mais pode.
+    await prop(R, **gold(3))
+    await t.ov(A, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    await t.ov(R, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    await t.ov(R, "CANCEL_OVERRIDE", proposal_id="OPEN")
+    # Uma operação de fluxo que vence e um efeito do tabuleiro recusado na hora de aplicar.
+    await prop(M, family="patch", op="move_entity",
+               args={"entity_id": A, "hex": where(t, B)})
+    await vote(A, True)
+    await vote(B, True)
+    await prop(M, family="unstick", op="force_actor", args={"hero_id": R})
+    await vote(B, True)
+    await vote(R, True)
+    # Revelar o link: o nome do jogador (ou o do herói) no resumo, o token só aos jogadores.
+    for target in (A, M, R):
+        await prop(B, family="reveal_player", args={"hero_id": target})
+        await vote(M, True)
+        await vote(A, True)
+    await prop(B, family="reveal_player", args={"hero_id": "hero_ninguem"})
+    await prop(B, family="reveal_player", args={"hero_id": R})
+    await vote(M, False)
+    await vote(A, False)
+    await vote(R, False)
+    t.close()
+    return t
+
+
+async def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--full", type=int, default=0, metavar="N",
+                    help="grava a `STATE_UPDATE` inteira dos N primeiros passos de override")
+    ap.add_argument("--only", help="só esta partida")
+    a = ap.parse_args()
+    import goa2
+    ref = goa2.__file__.rsplit("/src/", 1)[0]
+    register_all_effects()
+    a.out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as workdir:
+        for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, votacao_2x2):
+            name = make.__name__.replace("_", "-")
+            if a.only and a.only != name:
+                continue
+            table = await make(ref, workdir, a.full)
+            path = table.write(a.out)
+            errors = sum(1 for s in table.steps if s.get("error"))
+            print(f"{path.name}: {len(table.steps)} passos, {errors} erros, "
+                  f"{len(table.recorder.records) - 1} registros no log")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

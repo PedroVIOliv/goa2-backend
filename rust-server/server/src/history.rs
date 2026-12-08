@@ -7,6 +7,7 @@
 
 use goa2::domain::state::{Game, State};
 use goa2::domain::visibility::card_visible_to;
+use goa2::engine::overrides::{find_op, summarize};
 use goa2::engine::replay::effective_indices;
 use goa2::engine::session::py_repr;
 use serde_json::{Map, Value, json};
@@ -100,9 +101,20 @@ fn decision_label(game: &Game, st: &State, d: &Value, viewer: Option<u8>) -> Str
             py_str(d.get("amount"), "None")
         ),
         "timer_timeout" => format!("Automatic decision for {hero} (timer expired)"),
-        // O resumo legível de um override (`summarize_op`) chega com a F7; antes dela vale o texto
-        // que o Python usa quando não consegue resumir.
-        "ov_patch" | "ov_unstick" => format!("Override: {}", py_str(d.get("op"), "None")),
+        // O resumo legível do override (`summarize_op`); sem ele (operação desconhecida, argumentos
+        // que não são um objeto) vale só o nome da operação.
+        "ov_patch" | "ov_unstick" => {
+            let empty = json!({});
+            let summary = d
+                .get("op")
+                .and_then(Value::as_str)
+                .and_then(find_op)
+                .and_then(|op| summarize(op, d.get("args").unwrap_or(&empty)));
+            match summary {
+                Some(text) => format!("Override: {text}"),
+                None => format!("Override: {}", py_str(d.get("op"), "None")),
+            }
+        }
         "ov_rewind" => format!(
             "The table rewound the game to decision {}",
             py_str(d.get("to"), "None")
