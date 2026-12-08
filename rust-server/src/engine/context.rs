@@ -976,6 +976,36 @@ keys! {
     ErRetrieveLast = "er_retrieve_last",
     ErRetrieveCardFirst = "er_retrieve_card_first",
     ErRetrieveCardLast = "er_retrieve_card_last",
+    // Snorri (`scripts/snorri_effects.py`).
+    SnorriUltRuneAction = "snorri_ult_rune_action",
+    SnorriOathRune = "snorri_oath_rune",
+    SnorriOathRuneMatches = "snorri_oath_rune_matches",
+    RunicMeleeMoveHex = "runic_melee_move_hex",
+    RunicMeleeRepeatMoveHex = "runic_melee_repeat_move_hex",
+    RunicMeleeRetrieve = "runic_melee_retrieve",
+    RunicMeleeRepeatRetrieve = "runic_melee_repeat_retrieve",
+    RunicBattleaxeRepeatTargets = "runic_battleaxe_repeat_targets",
+    RunicBattleaxeCanRepeat = "runic_battleaxe_can_repeat",
+    RunicRangedMoveHex = "runic_ranged_move_hex",
+    RcAdjacent = "rc_adjacent",
+    RcDiscardVictim = "rc_discard_victim",
+    RtVictim = "rt_victim",
+    RbRune = "rb_rune",
+    RbDiscardColor = "rb_discard_color",
+    AbHero = "ab_hero",
+    AbResolvedCard = "ab_resolved_card",
+    AbHandCard = "ab_hand_card",
+    AbItemCard = "ab_item_card",
+    AbItemColor = "ab_item_color",
+    AbItemTier = "ab_item_tier",
+    AbItemTarget = "ab_item_target",
+    RsActor = "rs_actor",
+    RsTarget = "rs_target",
+    RsTargetIsHero = "rs_target_is_hero",
+    RsRepeatTargets = "rs_repeat_targets",
+    RsCanRepeat = "rs_can_repeat",
+    RsRepeatTarget = "rs_repeat_target",
+    RsRepeatTargetIsHero = "rs_repeat_target_is_hero",
 }
 
 impl std::fmt::Display for Key {
@@ -1001,6 +1031,10 @@ pub enum Val {
     /// Uma cor de carta (`card.color.value` guardado no contexto, o `card_color_key` do
     /// `SelectStep`, a cor nomeada em `ChooseCardColorStep` e `GuessCardColorStep`).
     Color(crate::data::Color),
+    /// Uma runa escolhida (`ChooseRuneStep`, `snorri_ult_rune_action` e `_defense`).
+    Rune(crate::data::Rune),
+    /// O nível de uma carta (`selected_card_tier_key`, `card_tier_key`).
+    Tier(crate::data::Tier),
     List(Vec<Val>),
 }
 

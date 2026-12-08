@@ -109,6 +109,9 @@ def digest(state):
                 "level": h.level,
                 "items": {k.value: v for k, v in sorted(h.items.items())},
             }
+            if h.rune_slots:
+                # Só entra com runas postas (o Snorri): as fixtures dos outros heróis não mudam.
+                heroes[str(h.id)]["rune_slots"] = [h.rune_slots[i].value for i in (1, 2, 3, 4)]
     return {
         "phase": state.phase.value,
         "round": state.round,
@@ -266,7 +269,9 @@ def snapshot(state, point, decision):
     heroes, cards = {}, {}
     for team in state.teams.values():
         for h in team.heroes:
-            for name in ("extra_turn_card", "rune_slots", "wish_cast_count", "markers"):
+            if h.rune_slots and sorted(h.rune_slots) != [1, 2, 3, 4]:
+                unsupported.append(f"{h.id}.rune_slots")
+            for name in ("extra_turn_card", "wish_cast_count", "markers"):
                 if getattr(h, name):
                     unsupported.append(f"{h.id}.{name}")
             heroes[str(h.id)] = {
@@ -278,6 +283,9 @@ def snapshot(state, point, decision):
                 "level": h.level,
                 "items": [[k.value, v] for k, v in h.items.items()],
                 "resolved_turn_count": h.resolved_turn_count,
+                "rune_slots": (
+                    [h.rune_slots[i].value for i in (1, 2, 3, 4)] if h.rune_slots else None
+                ),
             }
             all_cards = [*h.deck, *([h.ultimate_card] if h.ultimate_card else []), *h.spells]
             # `enraged_active_override` não tem campo no Rust: é a conta "o herói tem a Unbound

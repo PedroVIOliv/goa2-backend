@@ -85,6 +85,9 @@ pub enum Sel {
     /// Uma cor de carta nomeada (`SELECT_OPTION` de `ChooseCardColorStep` e `GuessCardColorStep`,
     /// onde o `id` da opção é o nome da cor).
     Color(crate::data::Color),
+    /// Uma runa (`SELECT_OPTION` de `ChooseRuneStep` e `PlaceRunesStep`, onde o `id` da opção é
+    /// o valor da runa e o texto é o valor com a primeira letra maiúscula).
+    Rune(crate::data::Rune),
 }
 
 /// `InputRequestType` da referência.
@@ -125,7 +128,7 @@ impl ReqKind {
             Sel::Card(_) => matches!(self, SelectCard | SelectCardOrPass | UpgradePhase),
             Sel::Int(_) => self == SelectNumber,
             Sel::Choice(_) => !matches!(self, ChooseActor | UpgradePhase),
-            Sel::Color(_) => self == SelectOption,
+            Sel::Color(_) | Sel::Rune(_) => self == SelectOption,
         }
     }
 

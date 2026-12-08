@@ -33,6 +33,7 @@ mod mrak;
 mod rowenna;
 mod sabina;
 mod silverarrow;
+mod snorri;
 mod swift;
 mod takahide;
 mod tigerclaw;
@@ -86,6 +87,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("silverarrow_effects", &silverarrow::Silverarrow, true),
+    ("snorri_effects", &snorri::Snorri, true),
     ("swift_effects", &swift::Swift, true),
     ("takahide_effects", &takahide::Takahide, true),
     ("tigerclaw_effects", &tigerclaw::Tigerclaw, true),

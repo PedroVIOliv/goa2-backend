@@ -99,6 +99,7 @@ fn only_checked_heroes_are_ready() {
             "Rowenna",
             "Sabina",
             "Silverarrow",
+            "Snorri",
             "Swift",
             "Takahide",
             "Tigerclaw",

@@ -224,6 +224,11 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                     })
                     .collect(),
                 resolved_turn_count: int(&h["resolved_turn_count"]) as u8,
+                rune_slots: h["rune_slots"].as_array().map(|slots| {
+                    std::array::from_fn(|i| {
+                        crate::data::Rune::from_name(slots[i].as_str().unwrap()).unwrap()
+                    })
+                }),
             }
         })
         .collect();

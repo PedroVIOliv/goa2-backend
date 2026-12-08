@@ -268,7 +268,7 @@ fn piece_crc(v: &Value) -> PieceCrc {
 type BoardKey = (Vec<Option<EntityId>>, Vec<EntityId>);
 
 /// Do que a visão de um herói depende (`view::hero_view`): o estado dele, o das cartas dele, quais
-/// têm efeito ativo e os itens de antes da fase de upgrades.
+/// têm efeito ativo, as runas e os itens de antes da fase de upgrades.
 #[derive(PartialEq)]
 struct HeroKey {
     hand: Vec<CardId>,
@@ -278,6 +278,7 @@ struct HeroKey {
     gold: u16,
     level: u8,
     items: Vec<(Stat, i8)>,
+    runes: Option<[goa2::data::Rune; 4]>,
     cards: Vec<(CardState, bool)>,
     active: Vec<bool>,
     reveal: Option<Vec<(Stat, i8)>>,
@@ -299,6 +300,7 @@ fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
         gold: hs.gold,
         level: hs.level,
         items: hs.items.clone(),
+        runes: hs.rune_slots,
         cards: ids
             .iter()
             .map(|&c| (st.cards[c as usize].state, st.cards[c as usize].facedown))

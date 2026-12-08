@@ -110,6 +110,9 @@ pub enum Filter {
     CardIn(Box<[CardId]>),
     /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
     HasMarker(crate::domain::state::MarkerType),
+    /// `ContextIdsFilter` (`filters_units.py`): só as unidades da lista guardada no contexto
+    /// (a foto de `SnapshotAdjacentHeroesStep`); sem lista, nenhuma passa.
+    ContextIds { ids_key: Key },
     /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
     /// parceiro andando o mesmo tanto na mesma direção.
     CoMoverValidHex {
@@ -672,6 +675,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::BatchCompletable { .. }
         | Filter::RemovalCompletable { .. } => hex::apply(f, game, st, c),
         Filter::HasMarker(..)
+        | Filter::ContextIds { .. }
         | Filter::AdjacencyToContext { .. }
         | Filter::CanBeMovedByActor
         | Filter::UnitOnSpawnPoint
