@@ -45,8 +45,8 @@ pub struct Config {
     /// volta depois de um reinício. O padrão do **processo** é ligado (`from_env`); o `Default`
     /// desta estrutura é desligado, para os testes não escreverem na pasta de trabalho.
     pub store: Option<Store>,
-    /// `GOA2_MAX_LOG_RECORDS`: decisões por partida. Desligado. Cheio, a partida para de aceitar
-    /// jogadas (o que já está no log continua se refazendo).
+    /// `GOA2_MAX_LOG_RECORDS`: registros de decisão por partida (padrão 50 mil, ~5 MB; 0 desliga).
+    /// Cheio, a partida para de aceitar jogadas (o que já está no log continua se refazendo).
     pub max_log_records: Cap,
     /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta de rewind. Padrão 120 s.
     pub override_timeout: Duration,
@@ -65,7 +65,7 @@ impl Default for Config {
             test_seed: None,
             undo: true,
             store: None,
-            max_log_records: None,
+            max_log_records: Some(50_000),
             override_timeout: crate::live::OVERRIDE_TIMEOUT,
         }
     }
@@ -119,7 +119,11 @@ impl Config {
                 _ => return Err(format!("GOA2_UNDO={v:?} deve ser 0 ou 1")),
             };
         }
-        c.max_log_records = cap("GOA2_MAX_LOG_RECORDS")?;
+        c.max_log_records = match number::<usize>("GOA2_MAX_LOG_RECORDS")? {
+            None => c.max_log_records,
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
         if let Some(secs) = number::<u64>("GOA2_OVERRIDE_TIMEOUT_SECONDS")? {
             if secs == 0 {
                 return Err("GOA2_OVERRIDE_TIMEOUT_SECONDS precisa ser maior que zero".into());

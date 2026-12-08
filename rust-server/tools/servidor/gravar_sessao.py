@@ -199,6 +199,7 @@ async def main():
     frames = []
     latest = {}
     proposals = {}  # a última proposta de override vista por conexão
+    resolved = [0]  # quantos `OVERRIDE_RESOLVED` chegaram (o rewind aprovado demora no Python)
     last_rx = [time.monotonic()]
 
     async def reader(name, ws):
@@ -211,6 +212,8 @@ async def main():
                     latest[name] = msg
                 elif msg.get("type") == "OVERRIDE_PROPOSED":
                     proposals[name] = msg["proposal_id"]
+                elif msg.get("type") == "OVERRIDE_RESOLVED":
+                    resolved[0] += 1
         except ConnectionClosed as e:
             frames.append({"t": time.time(), "dir": "close", "conn": name, "code": e.rcvd.code if e.rcvd else None,
                            "reason": e.rcvd.reason if e.rcvd else None})
@@ -260,7 +263,13 @@ async def main():
         # Aprovada: o outro jogador propõe, quem não propôs não cancela, e o primeiro vota a favor.
         await say(second, propose(target))
         await say(first, {"type": "CANCEL_OVERRIDE", "proposal_id": proposals[first]})
+        seen = resolved[0]
         await say(first, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
+        # O Python refaz a partida num processo à parte: espera o resultado chegar às 3 conexões.
+        deadline = time.monotonic() + 60
+        while resolved[0] < seen + 3 and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        await quiet()
         await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
         after = history("depois/jogador", tokens[first])
         history("depois/outro jogador", tokens[second])

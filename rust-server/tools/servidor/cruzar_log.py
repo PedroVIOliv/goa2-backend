@@ -26,12 +26,18 @@ import json
 import subprocess
 import sys
 
+from goa2.bootstrap import register_all_effects
+from goa2.domain.models import GamePhase
 from goa2.server.replay import (
     _apply_decision,
     build_session_from_setup,
     effective_decisions,
     load_replay,
 )
+
+# Sem isto os efeitos das cartas não existem e a partida refeita pula toda habilidade (o servidor
+# registra na subida, `goa2/server/app.py`).
+register_all_effects()
 
 
 def card_id(c):
@@ -76,16 +82,19 @@ def python_state(path):
                 _apply_decision(session, earlier)
         else:
             _apply_decision(session, decision)
-    stack = session.state.input_stack
+    summary = json.loads(json.dumps(digest(session.state)))  # antes de pedir o pedido em aberto
+    # O pedido em aberto, como o servidor o obtém depois de um rewind (`_resolve_override`).
     request = None
-    if stack:
-        request = json.loads(json.dumps(stack[-1].to_dict(), default=str))
-        request.pop("request_id", None)
-        request.pop("can_rollback", None)
+    if session.state.phase not in (GamePhase.PLANNING, GamePhase.GAME_OVER):
+        ask = session.advance(None).input_request
+        if ask is not None:
+            request = json.loads(json.dumps(ask.to_dict(), default=str))
+            request.pop("request_id", None)
+            request.pop("can_rollback", None)
     return {
         "decisions": len(decisions),
         "rewinds": sum(1 for d in decisions if d.get("type") == "ov_rewind"),
-        "digest": json.loads(json.dumps(digest(session.state))),
+        "digest": summary,
         "request": request,
     }
 

@@ -732,3 +732,48 @@ async fn the_history_label_hides_a_card_that_is_still_secret_to_the_viewer() {
         assert_eq!(seen["decisions"][0]["label"], "hero_arien committed a card");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_log_stops_taking_moves_but_the_game_still_comes_back() {
+    let dir = Dir::new("cap-log");
+    let config = Config {
+        max_log_records: Some(4),
+        ..dir.config()
+    };
+    let reg = Registry::new(config.clone()).unwrap();
+    let mut table = Table::create(&reg).await;
+    let id = table.id.clone();
+    table.plan().await;
+    assert!(table.answer().await);
+    assert!(table.answer().await, "4 registros: o teto ainda não passou");
+    // O quinto lance é recusado, com o motivo, e nada é gravado.
+    let view = table.arien.view().await;
+    let owner = if view["input_request"].is_null() {
+        &mut table.brogan
+    } else {
+        &mut table.arien
+    };
+    let view = owner.view().await;
+    let request = &view["input_request"];
+    let pick = request["options"][0]["id"].clone();
+    owner
+        .say(&json!({"type": "SUBMIT_INPUT", "request_id": request["request_id"], "selection": pick}))
+        .await;
+    owner.sync().await;
+    let replies = owner.drain();
+    assert_eq!(replies[0]["type"], "ERROR");
+    assert!(
+        replies[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("log is full")
+    );
+    assert_eq!(dir.lines(&id).len(), 1 + 4);
+    let before = essence(&owner.view().await);
+    drop(table);
+    // Cheio não é quebrado: volta do log como estava.
+    let reg2 = Registry::new(config).unwrap();
+    let mut table = Table::open(&reg2, &id).await;
+    let after = table.views().await;
+    assert!(after.iter().any(|v| essence(v) == before));
+}

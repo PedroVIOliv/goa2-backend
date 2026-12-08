@@ -942,6 +942,10 @@ impl Live {
         record.insert("voters".into(), json!(proposal.voters()));
         record.insert("to".into(), json!(proposal.to));
         gl.append(record).map_err(|m| ("invalid_op", m))?;
+        // Só estes três são trocados. O relógio (F6) é um campo de `Live`, fora do `State`, e
+        // **continua como está**: o defeito 2 do Python (`docs/defeitos-do-python.md`) nasce de o
+        // relógio morar dentro da sessão refeita. A F6 põe aqui só a reconciliação (pausar na
+        // proposta e retomar depois), nunca recriar o relógio.
         self.game = rebuilt.game;
         self.st = rebuilt.st;
         self.session = rebuilt.session;
