@@ -59,7 +59,6 @@ DONOS_SERVIDOR = {
     "replay.py": "`server/src/store.rs`, `replays.rs`, `src/engine/replay.rs`",
     "routes_bug_reports.py": "`server/src/rest_bugs.rs`",
     "routes_draft.py": "`server/src/rest_draft.rs`",
-    "routes_games.py": "`server/src/rest.rs`",
     "routes_heroes.py": "`server/src/rest.rs`",
     "routes_overrides.py": "`server/src/rest.rs`, `history.rs`",
     "routes_replays.py": "`server/src/rest_replay.rs`, `replays.rs`",
@@ -71,6 +70,9 @@ DONOS_SERVIDOR = {
     "ws.py": "`server/src/ws.rs`, `live.rs`, `src/engine/session.rs`",
     "result_logging.py": "`server/src/live.rs`",
 }
+
+REST_SEM_PAR = ("rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); "
+                "o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta")
 
 SIMBOLOS = {
     "goa2/server/auth.py::PlayerContext": ("c", "injeção de dependência do FastAPI (o Rust lê o token no tratador)"),
@@ -86,18 +88,41 @@ SIMBOLOS = {
              "Pequeno, fora do caminho do jogo"),
     "goa2/server/replay.py::verify_replay_in_background": ("b", "idem `verify_replay` (roda num processo à parte)"),
     "goa2/server/replay.py::_engine_revision": ("b", "idem `verify_replay` (a revisão do motor que gravou o log)"),
-    "goa2/server/routes_games.py::get_game_view": ("b", "rota REST sem par (ver a tabela de rotas)"),
-    "goa2/server/routes_games.py::rollback_action": ("b", "rota REST sem par (ver a tabela de rotas)"),
-    "goa2/server/routes_games.py::give_gold_cheat": ("b", "rota REST sem par (ver a tabela de rotas)"),
-    "goa2/server/routes_games.py::_result_to_response": ("b", "resposta das rotas REST de jogada, sem par"),
-    "goa2/server/time_control.py::timed_rest_mutation": ("b", "relógio nas rotas REST de jogada, sem par"),
+    **{f"goa2/server/routes_games.py::{n}": ("b", REST_SEM_PAR) for n in (
+        "_result_to_response", "set_ready", "get_game_view", "commit_card", "uncommit_card", "pass_turn",
+        "planning_done", "submit_input", "advance", "rollback_action", "give_gold_cheat")},
+    "goa2/server/routes_games.py::create_game": ("a", "`rest::create_game` (`server/src/rest.rs`)"),
+    "goa2/server/routes_games.py::get_spectator_token": ("a", "`rest::spectator_token` (`server/src/rest.rs`)"),
+    "goa2/server/routes_games.py::create_player_share": ("a", "`rest_replay::create_player_share`"),
+    "goa2/server/routes_games.py::_map_path": ("a", "os 6 mapas embutidos (`Board::builtin`)"),
+    "goa2/server/time_control.py::timed_rest_mutation": ("b", "relógio nas rotas REST de jogada, sem par (ver a tabela de rotas)"),
+    "goa2/domain/input.py::InputResponse.from_legacy": ("d", "nenhum chamador"),
+    "goa2/domain/models/unit.py::Hero.return_card_to_deck": ("d", "nenhum chamador (a Takahide cita o nome só em comentário)"),
+    "goa2/domain/state.py::GameState.awaiting_input_type": ("d", "nenhum chamador"),
+    "goa2/engine/effect_manager.py::EffectManager.deactivate_effects_by_card": ("d", "nenhum chamador (só comentário)"),
+    "goa2/engine/effect_manager.py::EffectManager.activate_effect_by_id": ("d", "nenhum chamador (só comentário)"),
+    "goa2/engine/effect_manager.py::EffectManager.deactivate_effect_by_id": ("d", "nenhum chamador (só comentário)"),
+    "goa2/engine/effect_manager.py::EffectManager.expire_active_turn_effects": (
+        "c", "legado: só com `rules_version` abaixo de 7 (`THIS_TURN_OUTLASTS_END_OF_TURN`)"),
+    "goa2/engine/filters_units.py::is_attack_immune_to_actor": ("c", IA + " (só `automata/` o chama)"),
+    "goa2/engine/session.py::GameSession.reapply_rollback_flag": (
+        "c", "reaplica o desfazer depois de recarregar o save em JSON do Python; o Rust refaz do log"),
+    "goa2/engine/steps/cards.py::RestoreCardInitiativeStep": ("c", "legado: só com `rules_version` abaixo de 3"),
+    "goa2/engine/steps/cards.py::RestoreCardInitiativeStep.resolve": ("c", "legado: só com `rules_version` abaixo de 3"),
+    "goa2/engine/steps/cards.py::LoseCoinsStep": ("c", BETA_REASON),
+    "goa2/engine/steps/cards.py::LoseCoinsStep.resolve": ("c", BETA_REASON),
+    "goa2/engine/steps/cards.py::RevealHandCardStep": ("c", BETA_REASON),
+    "goa2/engine/steps/cards.py::RevealHandCardStep.resolve": ("c", BETA_REASON),
+    "goa2/engine/steps/combat.py::RespawnMinionStep": ("d", "ninguém monta o passo (o jogo usa `RespawnMinionAtHexStep`)"),
+    "goa2/engine/steps/combat.py::RespawnMinionStep.resolve": ("d", "ninguém monta o passo"),
+    "goa2/engine/steps/selection.py::AskConfirmationStep": ("d", "só um teste do Python monta o passo"),
+    "goa2/engine/steps/selection.py::AskConfirmationStep.resolve": ("d", "só um teste do Python monta o passo"),
+    **{f"goa2/engine/steps/effects.py::CancelEffectsStep{suf}": ("d", "só o exemplo da docstring monta o passo")
+       for suf in ("", ".resolve", "._get_effect_origin", "._get_scope_origin", "._get_zone_for_hex")},
     "goa2/domain/models/marker.py::MarkerStatEffect": ("a", "o efeito do marcador no valor, em `rules::computed_stat` (executado nas gravações)"),
     "goa2/domain/models/spawn.py::SpawnType": ("a", "`SpawnKind` (`src/domain/board.rs`); a tabela de tipos já o confere"),
     "goa2/domain/state.py::PublicRevealedCard": ("a", "o que `view::build_with` expõe de `card_reveal`; conferido pelo CRC da visão"),
     "goa2/engine/handler.py::StackResult": ("a", "`process_stack` devolve o estado e o pedido em aberto, sem struct"),
-    "goa2/engine/overrides.py::OverrideRejectedError": ("a", "`OverrideError` (`src/engine/overrides.rs`), com o mesmo `code`"),
-    "goa2/engine/overrides.py::_register": ("a", "a tabela de operações (`OPS`, `src/engine/overrides.rs`)"),
-    "goa2/engine/overrides.py::_apply_set_tie_breaker": ("a", "`set_tie_breaker_team` (`src/engine/overrides.rs`)"),
     "goa2/engine/persistence.py::save_game": (
         "c", "save em JSON do estado inteiro; o Rust guarda o log de decisões (`servidor-rust.md` 5.2)"),
     "goa2/engine/persistence.py::load_game": ("c", "idem `save_game`"),
@@ -195,10 +220,82 @@ def classificar(rel, full, kind, found, dead, mod_class, size):
 # "módulo::função" -> (classe, motivo ou como alcançar). Classe 1: regra alcançável nunca exercitada;
 # 2 beta; 3 defesa ou morto; 4 ferramenta ou IA. A chave é o caminho como o `ast` o vê
 # (`goa2/engine/steps/cards.py::ResolveCardStep.resolve`).
-NAO_COBERTO = {}
+NAO_COBERTO = {
+    **{f"goa2/{k}": ("3", "nenhum chamador (só aparece em comentário)") for k in (
+        "domain/models/unit.py::Hero.return_card_to_deck", "domain/state.py::GameState.awaiting_input_type",
+        "domain/input.py::InputResponse.from_legacy", "engine/effect_manager.py::EffectManager.deactivate_effects_by_card",
+        "engine/effect_manager.py::EffectManager.activate_effect_by_id",
+        "engine/effect_manager.py::EffectManager.deactivate_effect_by_id")},
+    "goa2/engine/effect_manager.py::EffectManager.expire_active_turn_effects": (
+        "3", "legado: só com `rules_version` abaixo de 7 (`THIS_TURN_OUTLASTS_END_OF_TURN`)"),
+    "goa2/engine/steps/combat.py::RespawnMinionAtHexStep._resolve_legacy": (
+        "3", "legado: ninguém monta o passo sem `lane_bound=True` (Dodger e Gydion usam o modo da faixa)"),
+    "goa2/engine/steps/combat.py::RespawnMinionStep.resolve": (
+        "3", "a classe nunca é montada (o jogo usa `RespawnMinionAtHexStep`)"),
+    "goa2/engine/steps/cards.py::ResolveCardTextStep.resolve": (
+        "3", "o ramo é a carta sem efeito registrado; as 618 do jogo têm (o Rust aborta num `not_ported!`, que nenhuma carta alcança)"),
+    "goa2/engine/steps/cards.py::LoseCoinsStep.resolve": ("2", BETA_REASON),
+    "goa2/engine/steps/cards.py::RevealHandCardStep.resolve": ("2", BETA_REASON),
+    "goa2/engine/steps/selection.py::AskConfirmationStep.resolve": (
+        "3", "só um teste do Python monta o passo"),
+    "goa2/engine/steps/cards.py::RestoreCardInitiativeStep.resolve": (
+        "3", "legado: só com `rules_version` abaixo de 3 (`HURRY_UP_INITIATIVE_OVERRIDE`)"),
+    "goa2/engine/validation_actions.py::ActionValidationMixin.can_repeat_action": (
+        "1", "o `deny` por efeito que impede a repetição (linha 224) e o herói sem posição própria (234-254: a Razzle, `piece_supply > 0`, "
+             "que age pelas peças). Alcançar: a Razzle numa carta que repete a ação; uma carta que repete com efeito de proibição ativo"),
+    "goa2/engine/steps/combat.py::CheckMinionProtectionStep.resolve": (
+        "1", "a proteção de lacaio que sacrifica a ficha (`sacrifice_origin_token`, o Totem da Tali). "
+             "Alcançar: Tali com o Totem na mesa e um ataque a lacaio aliado dentro do alcance"),
+    "goa2/engine/steps/movement.py::ForceDefenseCardMovementStep._build_primary_movement_steps": (
+        "1", "monta o movimento da carta de defesa forçada (a carta joga o movimento como ação principal). "
+             "Alcançar: um efeito que force uma defesa e a carta jogada ser de movimento"),
+    "goa2/domain/hex.py::Hex._round": (
+        "1", "arredondamento do hex fracionário (linha de visão e alcance diagonal); o Rust refaz com inteiros. "
+             "Alcançar: um filtro de linha reta ou de visão com ponto fracionário"),
+    "goa2/domain/time_control.py::finish_game_clock": (
+        "1", "para o relógio da partida no fim do jogo. Alcançar: partida com relógio que acaba por `GAME_OVER` "
+             "(a sonda `--relogio` parou antes)"),
+    "goa2/engine/session.py::GameSession.reapply_rollback_flag": (
+        "1", "reaplica o desfazer depois de recarregar a partida do save; caminho do reinício do servidor"),
+}
 
-# (regex sobre "módulo::função", classe, motivo): vale para o que não tem entrada própria acima.
-PADROES_COBERTURA = []
+# (regex sobre "módulo::função", classe, motivo ou como alcançar): vale para o que não tem entrada própria acima.
+RESTART = "caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL)"
+PADROES_COBERTURA = [
+    (r"^goa2/engine/steps/effects\.py::CancelEffectsStep", "3", "só o exemplo da docstring monta o passo"),
+    (r"^goa2/engine/steps/cards\.py::RestoreCardInitiativeStep", "3", "legado: só com `rules_version` abaixo de 3"),
+    (r"^goa2/server/routes_games\.py::", "1",
+     "rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). "
+     "Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python"),
+    (r"^goa2/server/time_control\.py::timed_rest_mutation", "1", "relógio nas rotas REST de jogada (idem `routes_games.py`)"),
+    (r"^goa2/server/(registry|app)\.py::", "1",
+     RESTART + ". Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), "
+               "com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza"),
+    (r"^goa2/engine/persistence\.py::", "1",
+     "save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). " + RESTART),
+    (r"^goa2/server/replay\.py::(ReplayRecorder\.restore_from_save|cleanup_old_replays|_replay_ttl_days)", "1", RESTART),
+    (r"^goa2/server/game_logger\.py::(delete_game_logs|GameLogger\.close)", "1", RESTART),
+    (r"^goa2/server/(shares|bug_reports)\.py::(_ensure_legacy_shares_indexed|migrate_share_to_groups|"
+     r"_normalize_decision_index|position_path)", "3", "migração de dado gravado por versão antiga do Python"),
+    (r"^goa2/server/replay\.py::_apply_decision", "1",
+     "as decisões do log que a sonda não grava (`timer_timeout`, `ov_patch`, `ov_unstick`, `ov_rewind`) quando o log é refeito pelo replay. "
+     "Alcançar: abrir `/replays/{id}/state` de uma partida com essas decisões"),
+    (r"^goa2/server/ws\.py::_normalize_ping_target", "1",
+     "alvo de `POINTER` mal formado (hex fora do tabuleiro, unidade escondida). Alcançar: sonda de sala com `POINTER` torto"),
+    (r"^goa2/server/ws\.py::", "1",
+     "mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso"),
+    (r"^goa2/server/time_control\.py::", "1",
+     "retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override"),
+    (r"^goa2/server/", "1",
+     "ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida"),
+    (r"^goa2/draft/", "1", "ramo do draft que a sonda não alcança"),
+    (r"^goa2/scripts/", "1",
+     "ramo da carta que nenhuma partida de 1.200 + as fixtures exercitou. Alcançar: `tools/conferencia/gravar_cobertura.py <Herói>` "
+     "com mais candidatas, ou uma mesa dirigida"),
+    (r"^goa2/engine/(steps|filters)", "1",
+     "ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta"),
+    (r"^goa2/(engine|domain)/", "1", "ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida"),
+]
 
 IA_MODULOS = {"goa2/domain/card_knowledge.py"}
 
