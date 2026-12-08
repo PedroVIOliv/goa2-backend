@@ -8,17 +8,17 @@
 //! `RoundResetStep`, `apply_hero_upgrade`), `steps/movement.py` (`ResolveDisplacementStep`,
 //! `PlaceUnitStep`), `engine/map_logic.py`, `domain/models/unit.py` (`Hero.retrieve_cards`).
 
-use crate::active::{self, DurationType, EffectType};
-use crate::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
-use crate::combat::Victory;
-use crate::context::{Key, Val};
 use crate::data::{CardState, Color, Stat, Tier};
+use crate::domain::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, Phase, State};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
+use crate::engine::active::{self, DurationType, EffectType};
+use crate::engine::combat::Victory;
+use crate::engine::context::{Key, Val};
+use crate::engine::steps::Step;
+use crate::engine::steps::movement::MoveUnit;
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
-use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
-use crate::steps::Step;
-use crate::steps::movement::MoveUnit;
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
 pub fn end_phase(st: &mut State) -> StepResult {
@@ -233,7 +233,8 @@ pub fn choose_minion_removal(
 pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
     let mut triggered = Vec::new();
     for lane in 0..st.battle_zones.len() {
-        if let Some(loser) = crate::steps::lane_push_loser(game, st, st.battle_zones[lane]) {
+        if let Some(loser) = crate::engine::steps::lane_push_loser(game, st, st.battle_zones[lane])
+        {
             triggered.push((lane as u8, loser));
         }
     }
@@ -379,7 +380,7 @@ fn respawn_minions_at_spawn_points(
             // Ficha no nascimento sai para o lacaio nascer (sem evento, como no Python).
             Some(o) if matches!(st.entities[o as usize].kind, EntityKind::Token(_)) => {
                 if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
-                    crate::steps::markers::remove_token_from_board(st, o);
+                    crate::engine::steps::markers::remove_token_from_board(st, o);
                     st.place(c, tile);
                 }
             }
@@ -438,8 +439,8 @@ pub fn find_nearest_empty_hexes(
         if found.is_none() {
             for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
                 if respect_obstacles
-                    && crate::rules::is_obstacle_for_actor(game, st, nb, actor)
-                    && !crate::rules::is_passable_token(st, nb)
+                    && crate::engine::rules::is_obstacle_for_actor(game, st, nb, actor)
+                    && !crate::engine::rules::is_passable_token(st, nb)
                 {
                     continue;
                 }
@@ -630,7 +631,7 @@ pub fn place_unit(
         Some(t) if st.occupant[t as usize].is_some() => false,
         Some(_) if st.pos[target as usize].is_none() => true,
         Some(_) => match st.current_actor {
-            Some(actor) => crate::rules::can_be_displaced(
+            Some(actor) => crate::engine::rules::can_be_displaced(
                 game,
                 st,
                 target,
@@ -714,12 +715,16 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
 /// `_clear_tokens`: as fichas que não persistem saem do tabuleiro, na ordem do `token_pool`.
 fn clear_tokens(game: &Game, st: &mut State) {
     for ti in 0..st.token_pool.len() {
-        if crate::state::TOKEN_SUPPLY[ti].0.persists_end_of_round() {
+        if crate::domain::state::TOKEN_SUPPLY[ti]
+            .0
+            .persists_end_of_round()
+        {
             continue;
         }
         for i in 0..st.token_pool[ti].len() {
             let token = st.token_pool[ti][i];
-            let Some((from, removed)) = crate::steps::markers::remove_token_from_board(st, token)
+            let Some((from, removed)) =
+                crate::engine::steps::markers::remove_token_from_board(st, token)
             else {
                 continue;
             };
@@ -967,7 +972,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                 .board
                 .tile_at(sp.hex)
                 .expect("nascimento fora do tabuleiro");
-            if !crate::rules::is_obstacle_for_actor(game, st, t, Some(entity)) {
+            if !crate::engine::rules::is_obstacle_for_actor(game, st, t, Some(entity)) {
                 valid.push(sp.hex);
             }
         }
@@ -1001,7 +1006,8 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             }
             let t = game.board.tile_at(h).unwrap();
             if let Some(token) = token_on(game, st, t)
-                && let Some((from, _)) = crate::steps::markers::remove_token_from_board(st, token)
+                && let Some((from, _)) =
+                    crate::engine::steps::markers::remove_token_from_board(st, token)
             {
                 st.emit(|| {
                     GameEvent::new(EventType::TokenRemoved)
@@ -1080,21 +1086,32 @@ pub fn return_minion_to_zone(
     // `can_be_placed`). A busca já exige casa vazia e para com topologia ativa.
     let actor = st.current_actor.unwrap_or(minion);
     let can_walk_to = |t: TileId| {
-        crate::rules::can_be_displaced(game, st, minion, actor, active::DisplacementType::Move)
-            && crate::rules::can_move(
-                game,
-                st,
-                minion,
-                game.board.tile(t).hex.distance(loc_hex) as i32,
-                false,
-            )
+        crate::engine::rules::can_be_displaced(
+            game,
+            st,
+            minion,
+            actor,
+            active::DisplacementType::Move,
+        ) && crate::engine::rules::can_move(
+            game,
+            st,
+            minion,
+            game.board.tile(t).hex.distance(loc_hex) as i32,
+            false,
+        )
     };
     let mut candidates =
         find_nearest_empty_hexes(game, st, loc_hex, home, true, Some(minion), &can_walk_to);
     let fallback = candidates.is_empty();
     if fallback {
         let can_place_at = |_: TileId| {
-            crate::rules::can_be_displaced(game, st, minion, actor, active::DisplacementType::Place)
+            crate::engine::rules::can_be_displaced(
+                game,
+                st,
+                minion,
+                actor,
+                active::DisplacementType::Place,
+            )
         };
         candidates =
             find_nearest_empty_hexes(game, st, loc_hex, home, false, Some(minion), &can_place_at);
@@ -1121,7 +1138,7 @@ pub fn return_minion_to_zone(
         let end = game.board.tile_at(target).unwrap();
         let tiles = game.board.tiles.len() as i32;
         let range = (1..=tiles)
-            .find(|d| crate::rules::validate_movement_path(game, st, loc, end, *d, false))
+            .find(|d| crate::engine::rules::validate_movement_path(game, st, loc, end, *d, false))
             .unwrap_or(tiles);
         Frame {
             base: optional,

@@ -2,20 +2,20 @@
 //! confere o que o código faz contra a leitura do Python, não contra o Python rodando: a
 //! conferência de verdade vem com as partidas dos heróis que usam cada peça.
 
-use goa2::active::{
+use goa2::data::{Action, Stat};
+use goa2::domain::board::{Board, MinionType, SpawnKind};
+use goa2::domain::state::{EntityId, EntityKind, Game, GameType, State, create_game};
+use goa2::engine::active::{
     ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
 };
-use goa2::board::{Board, MinionType, SpawnKind};
-use goa2::combat::is_immune_to_actor;
-use goa2::context::{Key, Val};
-use goa2::data::{Action, Stat};
+use goa2::engine::combat::is_immune_to_actor;
+use goa2::engine::context::{Key, Val};
+use goa2::engine::filters::{Cand, Filter};
+use goa2::engine::rules::{can_perform_action, is_terrain_hex};
+use goa2::engine::steps::selection::MultiSelect;
+use goa2::engine::steps::utility::{Comparison, CountStep, ForEach};
+use goa2::engine::steps::{SelectStep, Step};
 use goa2::engine::{Choice, ReqKind, Sel, UnitRef, process_stack, submit_input};
-use goa2::filters::{Cand, Filter};
-use goa2::rules::{can_perform_action, is_terrain_hex};
-use goa2::state::{EntityId, EntityKind, Game, GameType, State, create_game};
-use goa2::steps::selection::MultiSelect;
-use goa2::steps::utility::{Comparison, CountStep, ForEach};
-use goa2::steps::{SelectStep, Step};
 
 /// Uma partida nova com o primeiro herói do vermelho agindo.
 fn game(red: &[&str], blue: &[&str]) -> (Game, State) {
@@ -48,7 +48,7 @@ fn auras_come_from_the_exported_table() {
     // Xargatha, Metamorphosis: +1 de movimento por inimigo adjacente, e atravessa obstáculos.
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
-    let movement = |st: &State| goa2::rules::computed_stat(&g, st, me, Stat::Movement, 3);
+    let movement = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Movement, 3);
     assert_eq!(movement(&st), 3, "a ultimate só vale no nível 8");
     st.heroes[0].level = 8;
     let alone = movement(&st);
@@ -61,15 +61,18 @@ fn auras_come_from_the_exported_table() {
     let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
     let me = st.hero_entity(0);
     st.heroes[0].level = 8;
-    assert_eq!(goa2::rules::computed_stat(&g, &st, me, Stat::Range, 2), 3);
+    assert_eq!(
+        goa2::engine::rules::computed_stat(&g, &st, me, Stat::Range, 2),
+        3
+    );
 
     // Sabina, Big Sodding Gun: +2 de ataque, só com carta básica de ataque em jogo.
     let (g, mut st) = game(&["Sabina"], &["Brogan"]);
     let me = st.hero_entity(0);
     st.heroes[0].level = 8;
-    let attack = |st: &State| goa2::rules::computed_stat(&g, st, me, Stat::Attack, 4);
+    let attack = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Attack, 4);
     assert_eq!(attack(&st), 4, "sem carta do turno, a aura não vale");
-    let basic = |c: &u16| goa2::rules::is_basic(&g, *c);
+    let basic = |c: &u16| goa2::engine::rules::is_basic(&g, *c);
     let attacks = |c: &u16| g.cards[*c as usize].primary_action == Some(goa2::data::Action::Attack);
     let hand = st.heroes[0].hand.clone();
     st.heroes[0].current = hand.iter().copied().find(|c| basic(c) && attacks(c));
@@ -101,7 +104,8 @@ fn active_effect_queries_without_a_game() {
         }
     };
     // AREA_STAT_MODIFIER (a defesa do Matter of Honor): +3 só para a Misa, só neste turno.
-    let defense = |st: &State, unit| goa2::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
+    let defense =
+        |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
     let boost = effect(EffectType::AreaStatModifier, Some(Stat::Defense));
     create_effect(&g, &mut st, boost);
     assert_eq!(defense(&st, me), 6);
@@ -111,7 +115,7 @@ fn active_effect_queries_without_a_game() {
     st.turn -= 1;
 
     // DOUBLE_ITEMS: o bônus de item de quem criou o efeito vale em dobro.
-    let attack = |st: &State| goa2::rules::computed_stat(&g, st, me, Stat::Attack, 2);
+    let attack = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Attack, 2);
     st.heroes[0].items.push((Stat::Attack, 1));
     assert_eq!(attack(&st), 3);
     create_effect(&g, &mut st, effect(EffectType::DoubleItems, None));
@@ -239,7 +243,7 @@ fn small_context_steps() {
             },
             Step::CheckUnitType {
                 unit: UnitRef::Key(Key::VictimId),
-                expected: goa2::filters::UnitKind::Hero,
+                expected: goa2::engine::filters::UnitKind::Hero,
                 output_key: Key::TargetIsHero,
             },
             Step::CombineBooleanContext {
@@ -421,7 +425,7 @@ fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
         ..ActiveEffect::new(EffectType::StaticBarrier, scope, DurationType::ThisTurn)
     };
     let obstacle =
-        |st: &State, tile, actor| goa2::rules::is_obstacle_for_actor(&g, st, tile, actor);
+        |st: &State, tile, actor| goa2::engine::rules::is_obstacle_for_actor(&g, st, tile, actor);
     // Sem o efeito, nenhuma casa vazia é obstáculo.
     st.place(brogan, far);
     assert!(!obstacle(&st, near, Some(brogan)));
@@ -448,7 +452,7 @@ fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
 /// colocadas por elas mesmas nem por heróis inimigos (mover e empurrar seguem livres), neste turno.
 #[test]
 fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
-    use goa2::active::DisplacementType::{Move, Place, Push, Swap};
+    use goa2::engine::active::DisplacementType::{Move, Place, Push, Swap};
     let (g, mut st) = game(&["Wasp"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
     put_next_to(&g, &mut st, brogan, me);
@@ -464,7 +468,9 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     let steps = goa2::effects::get_steps(&g, &st, 0, card);
     st.stack.push(steps.into_iter().last().unwrap());
     process_stack(&g, &mut st);
-    let can = |st: &State, actor, kind| goa2::rules::can_be_displaced(&g, st, brogan, actor, kind);
+    let can = |st: &State, actor, kind| {
+        goa2::engine::rules::can_be_displaced(&g, st, brogan, actor, kind)
+    };
     assert!(!can(&st, brogan, Place) && !can(&st, brogan, Swap));
     assert!(can(&st, brogan, Move) && can(&st, brogan, Push));
     assert!(can(&st, me, Place), "quem criou o efeito não é bloqueado");
@@ -505,10 +511,10 @@ fn projectile_cards_block_only_ranged_attacks() {
             &g,
             &mut st,
             vec![Step::AttackSequence(Box::new(
-                goa2::combat::AttackSequence {
+                goa2::engine::combat::AttackSequence {
                     is_ranged: ranged,
                     target_id_key: Some(Key::VictimId),
-                    ..goa2::combat::AttackSequence::new(1, 3)
+                    ..goa2::engine::combat::AttackSequence::new(1, 3)
                 },
             ))],
         );
@@ -568,7 +574,7 @@ fn push_reports_whether_it_collided() {
 }
 
 /// `n` casas vazias perto da unidade, na ordem do tabuleiro.
-fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::board::Hex> {
+fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::domain::board::Hex> {
     let origin = g.board.tile(st.pos[near as usize].unwrap()).hex;
     let free: Vec<_> = (g.board.py_order.iter().copied())
         .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
@@ -584,8 +590,8 @@ fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::boar
 /// limpeza do fim da rodada.
 #[test]
 fn tokens_place_overflow_move_remove_and_clear() {
-    use goa2::state::TokenType;
-    use goa2::steps::markers::{MoveToken, PlaceToken};
+    use goa2::domain::state::TokenType;
+    use goa2::engine::steps::markers::{MoveToken, PlaceToken};
     let (g, mut st) = game(&["Wuk"], &["Brogan"]);
     let me = st.hero_entity(0);
     let hexes = empty_hexes(&g, &st, me, 6);
@@ -856,7 +862,7 @@ fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
     create_effect(&g, &mut st, trigger);
     create_effect(&g, &mut st, plain);
     let turn = st.turn;
-    goa2::phases::end_turn(&g, &mut st);
+    goa2::engine::phases::end_turn(&g, &mut st);
     assert_eq!(st.turn, turn, "o turno espera os passos");
     assert_eq!(
         st.active_effects.len(),
@@ -1178,7 +1184,7 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
         Some(&Val::Action(Action::Attack))
     );
     assert!(
-        goa2::combat::attack_is_basic(&g, &st, Some(me)),
+        goa2::engine::combat::attack_is_basic(&g, &st, Some(me)),
         "Angry Strike é ouro"
     );
     assert!(matches!(
@@ -1194,10 +1200,10 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
 /// mais na derrota; todos voltam à reserva na derrota de quem os tem e no fim da rodada.
 #[test]
 fn markers_move_between_heroes_change_stats_and_return_to_supply() {
-    use goa2::state::MarkerType;
+    use goa2::domain::state::MarkerType;
     let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
     let (me, brogan, wuk) = (st.hero_entity(0), st.hero_entity(2), st.hero_entity(3));
-    let attack = |st: &State, e| goa2::rules::computed_stat(&g, st, e, Stat::Attack, 4);
+    let attack = |st: &State, e| goa2::engine::rules::computed_stat(&g, st, e, Stat::Attack, 4);
     let place = |st: &mut State, marker, target, value| {
         st.ctx.set(Key::VictimId, Val::Entity(target));
         run(
@@ -1248,7 +1254,7 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
     );
     assert_eq!(attack(&st, wuk), 4);
     place(&mut st, MarkerType::Venom, wuk, -1);
-    goa2::end_phase::end_phase_cleanup(&g, &mut st);
+    goa2::engine::end_phase::end_phase_cleanup(&g, &mut st);
     assert_eq!(st.markers, [None; 3]);
 }
 

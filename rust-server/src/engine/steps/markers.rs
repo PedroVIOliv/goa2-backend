@@ -4,17 +4,17 @@
 //! Sem a troca de tipo do Mind Grip (`effective_token_type`, de NebKher) e sem os efeitos presos
 //! à ficha (`token_id`, de Min, Tali e Trinkets): entram com esses heróis.
 
-use crate::board::{Hex, TileId};
-use crate::context::{Key, Val};
 use crate::data::Trigger;
+use crate::domain::board::{Hex, TileId};
+use crate::domain::state::{EntityId, EntityKind, Game, Marker, MarkerType, State, TokenType};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Cand, Filter, UnitKind};
+use crate::engine::rules;
+use crate::engine::steps::movement::ctx_hex;
+use crate::engine::steps::{SelectStep, Step, TargetType};
 use crate::engine::{Frame, HeroRef, StepResult, UnitRef};
-use crate::filters::{Cand, Filter, UnitKind};
 use crate::not_ported;
-use crate::rules;
-use crate::state::{EntityId, EntityKind, Game, Marker, MarkerType, State, TokenType};
-use crate::steps::movement::ctx_hex;
-use crate::steps::{SelectStep, Step, TargetType};
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// O tipo da ficha, se a entidade for uma.
 pub fn token_type(st: &State, e: EntityId) -> Option<TokenType> {

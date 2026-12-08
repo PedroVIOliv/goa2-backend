@@ -7,7 +7,7 @@
 //! passiva: sobe de 3 para 5 as voltas das cartas com limite 3 (`choice_limit`).
 
 use super::prelude::*;
-use crate::state::EntityId;
+use crate::domain::state::EntityId;
 
 /// As chaves de uma volta de `_stage_dive_choice_steps`.
 struct StageKeys {

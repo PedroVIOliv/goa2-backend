@@ -4,9 +4,9 @@
 //! decisão; só não é oferecida se a ação abortar (escolha obrigatória sem candidato) antes
 //! de qualquer decisão e de qualquer evento.
 
+use crate::domain::state::{Game, State};
+use crate::domain::wire::Events;
 use crate::engine::{Frame, Sel, StepResult};
-use crate::state::{Game, State};
-use crate::wire::Events;
 
 const STEP_BUDGET: usize = 500;
 

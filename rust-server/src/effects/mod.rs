@@ -9,12 +9,12 @@
 //! implementa dá o padrão no Rust; gancho implementado e ainda não portado para com "não
 //! portado".
 
-use crate::context::Key;
 use crate::data::{Action, HeroDef, Stat, Trigger};
+use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::Frame;
+use crate::engine::context::Key;
 use crate::error::DataError;
 use crate::not_ported;
-use crate::state::{CardId, EntityId, Game, State};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -38,23 +38,23 @@ mod xargatha;
 #[allow(unused_imports)]
 pub(crate) mod prelude {
     pub(crate) use super::{CardStats, HeroEffects, Play, active_if, optional, skip_if};
-    pub(crate) use crate::active::{
+    pub(crate) use crate::data::{Action, Color, Trigger};
+    pub(crate) use crate::domain::board::MinionType;
+    pub(crate) use crate::domain::state::{EntityId, TokenType};
+    pub(crate) use crate::domain::wire::{Prompt, V};
+    pub(crate) use crate::engine::active::{
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
         EffectType, EnumSet, Shape, create_effect_step,
     };
-    pub(crate) use crate::board::MinionType;
-    pub(crate) use crate::combat::{AttackSequence, Relation};
-    pub(crate) use crate::context::{Key, Val};
-    pub(crate) use crate::data::{Action, Color, Trigger};
+    pub(crate) use crate::engine::combat::{AttackSequence, Relation};
+    pub(crate) use crate::engine::context::{Key, Val};
+    pub(crate) use crate::engine::filters::{Filter, RangeFilter, Tag, UnitKind};
+    pub(crate) use crate::engine::steps::markers::{MoveToken, PlaceToken, PlaceTokenTrail};
+    pub(crate) use crate::engine::steps::movement::{MoveSequence, MoveUnit};
+    pub(crate) use crate::engine::steps::selection::MultiSelect;
+    pub(crate) use crate::engine::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
+    pub(crate) use crate::engine::steps::{CardContainer, SelectStep, Step, TargetType};
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
-    pub(crate) use crate::filters::{Filter, RangeFilter, Tag, UnitKind};
-    pub(crate) use crate::state::{EntityId, TokenType};
-    pub(crate) use crate::steps::markers::{MoveToken, PlaceToken, PlaceTokenTrail};
-    pub(crate) use crate::steps::movement::{MoveSequence, MoveUnit};
-    pub(crate) use crate::steps::selection::MultiSelect;
-    pub(crate) use crate::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
-    pub(crate) use crate::steps::{CardContainer, SelectStep, Step, TargetType};
-    pub(crate) use crate::wire::{Prompt, V};
 }
 
 /// Os heróis portados: o módulo do Python (`goa2/scripts/<módulo>.py`), o arquivo Rust que o
@@ -153,7 +153,7 @@ pub struct StatAura {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AuraFilter {
     /// `TeamFilter(relation=...)`, em relação a quem tem a aura.
-    Team(crate::combat::Relation),
+    Team(crate::engine::combat::Relation),
     /// `RangeFilter(min_range=..., max_range=...)`, a partir de quem tem a aura.
     Range { min: i32, max: Option<i32> },
 }
@@ -165,9 +165,9 @@ fn aura_filters<'de, D: serde::Deserializer<'de>>(
     let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
     let one = |f: &serde_json::Value| match f["type"].as_str()? {
         "team_filter" => Some(AuraFilter::Team(match f["relation"].as_str()? {
-            "ENEMY" => crate::combat::Relation::Enemy,
-            "FRIENDLY" => crate::combat::Relation::Friendly,
-            "SELF" => crate::combat::Relation::SelfOnly,
+            "ENEMY" => crate::engine::combat::Relation::Enemy,
+            "FRIENDLY" => crate::engine::combat::Relation::Friendly,
+            "SELF" => crate::engine::combat::Relation::SelfOnly,
             _ => return None,
         })),
         // Só a forma simples: a partir de quem age, sem chaves de contexto.
@@ -335,7 +335,7 @@ fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura
         let Some(card) = st.performing_card(hero) else {
             return 0;
         };
-        if aura.basic_only && !crate::rules::is_basic(game, card) {
+        if aura.basic_only && !crate::engine::rules::is_basic(game, card) {
             return 0;
         }
         // `card.primary_action`, a impressa: não depende de a carta estar virada.
@@ -354,27 +354,29 @@ fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura
     let Some(origin) = st.pos[unit as usize] else {
         return 0;
     };
-    if crate::active::topology_active(st) {
+    if crate::engine::active::topology_active(st) {
         not_ported!("aura de valor com topologia");
     }
     // `_matching_unit_ids`: tudo o que está no tabuleiro e passa nos filtros, com quem tem a
     // aura no lugar de quem age.
     let team = st.team_of(game, unit);
-    let hex = |t: crate::board::TileId| game.board.tile(t).hex;
-    let matches = |e: EntityId, at: crate::board::TileId| {
+    let hex = |t: crate::domain::board::TileId| game.board.tile(t).hex;
+    let matches = |e: EntityId, at: crate::domain::board::TileId| {
         filters.iter().all(|f| match *f {
             AuraFilter::Team(relation) => {
                 if matches!(
                     st.entities[e as usize].kind,
-                    crate::state::EntityKind::Token(crate::state::TokenType::Illusion)
+                    crate::domain::state::EntityKind::Token(
+                        crate::domain::state::TokenType::Illusion
+                    )
                 ) {
                     not_ported!("aura de valor com ilusão no tabuleiro");
                 }
                 match (team, st.team_of(game, e)) {
                     (Some(mine), Some(theirs)) => match relation {
-                        crate::combat::Relation::SelfOnly => e == unit,
-                        crate::combat::Relation::Friendly => mine == theirs && e != unit,
-                        crate::combat::Relation::Enemy => mine != theirs,
+                        crate::engine::combat::Relation::SelfOnly => e == unit,
+                        crate::engine::combat::Relation::Friendly => mine == theirs && e != unit,
+                        crate::engine::combat::Relation::Enemy => mine != theirs,
                     },
                     _ => false,
                 }
@@ -403,13 +405,13 @@ pub struct CardStats {
 pub fn compute_card_stats(
     game: &Game,
     st: &State,
-    unit: crate::state::EntityId,
+    unit: crate::domain::state::EntityId,
     card: CardId,
 ) -> CardStats {
     let def = &game.cards[card as usize];
-    let base = crate::rules::current_primary_value(game, st, card).unwrap_or(0) as i32;
-    let stat = |s: Stat, v: i32| crate::rules::computed_stat(game, st, unit, s, v);
-    let primary_value = match crate::rules::current_primary(game, st, card) {
+    let base = crate::engine::rules::current_primary_value(game, st, card).unwrap_or(0) as i32;
+    let stat = |s: Stat, v: i32| crate::engine::rules::computed_stat(game, st, unit, s, v);
+    let primary_value = match crate::engine::rules::current_primary(game, st, card) {
         Some(Action::Attack) => stat(Stat::Attack, base),
         Some(Action::Movement) => stat(Stat::Movement, base),
         Some(Action::Defense | Action::DefenseSkill) => stat(Stat::Defense, base),
@@ -460,8 +462,8 @@ pub fn finishing_steps_of(game: &Game, st: &State, hero: u8, card: CardId) -> Op
         .steps(id, &play, stats)?
         .into_iter()
         .find_map(|f| match f.step {
-            crate::steps::Step::CreateEffect(c)
-                if c.effect.effect_type == crate::active::EffectType::DelayedTrigger =>
+            crate::engine::steps::Step::CreateEffect(c)
+                if c.effect.effect_type == crate::engine::active::EffectType::DelayedTrigger =>
             {
                 Some(c.effect.finishing_steps)
             }

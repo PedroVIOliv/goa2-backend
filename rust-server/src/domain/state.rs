@@ -4,12 +4,12 @@
 //! `Game` é o que não muda depois da criação (tabuleiro, cartas, heróis); `State` é o que
 //! muda e é copiado pela busca.
 
-use crate::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
 use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
+use crate::domain::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::domain::wire::{Events, GameEvent};
 use crate::effects::EffectInfo;
 use crate::error::SetupError;
 use crate::py::PyRandom;
-use crate::wire::{Events, GameEvent};
 use serde_json::{Value, json};
 use std::ops::Range;
 
@@ -204,7 +204,7 @@ pub struct CardInst {
     pub passive_uses_this_turn: u8,
 }
 
-pub use crate::active::ActiveEffect;
+pub use crate::engine::active::ActiveEffect;
 
 #[derive(Clone, Debug)]
 pub struct HeroState {
@@ -247,7 +247,7 @@ pub struct State {
     /// Onde cada entidade estava na virada do turno.
     pub last_turn_positions: Vec<Option<TileId>>,
     pub stack: Vec<crate::engine::Frame>,
-    pub ctx: crate::context::Ctx,
+    pub ctx: crate::engine::context::Ctx,
     /// O pedido de decisão em aberto (o passo do topo espera a resposta).
     pub request: Option<crate::engine::Request>,
     /// Planejamento, na ordem dos compromissos: (herói, carta ou passe).
@@ -415,8 +415,8 @@ impl State {
 
     /// `get_performing_card`: a carta da ação aninhada em curso, senão a carta do turno do herói.
     pub fn performing_card(&self, h: u8) -> Option<CardId> {
-        match self.ctx.some(crate::context::Key::PerformingCardId) {
-            Some(&crate::context::Val::Card(c)) => Some(c),
+        match self.ctx.some(crate::engine::context::Key::PerformingCardId) {
+            Some(&crate::engine::context::Val::Card(c)) => Some(c),
             _ => self.heroes[h as usize].current,
         }
     }

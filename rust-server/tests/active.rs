@@ -1,14 +1,14 @@
 //! Proteção de lacaio (Shield de Brogan), que as partidas gravadas ainda não alcançam: parte
 //! de uma foto do Python com o efeito ativo e derrota um lacaio aliado no raio.
 
-use goa2::active::{
+use goa2::data::CardState;
+use goa2::domain::board::{Board, MinionType};
+use goa2::domain::state::{EntityKind, GameType, State, create_game};
+use goa2::engine::active::{
     ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape, create_effect,
 };
-use goa2::board::{Board, MinionType};
-use goa2::data::CardState;
+use goa2::engine::steps::Step;
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{EntityKind, GameType, State, create_game};
-use goa2::steps::Step;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 
@@ -30,7 +30,7 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     let board = Board::builtin("forgotten_island").unwrap();
     let (game, _) =
         create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 2).unwrap();
-    let mut st = goa2::snapshot::load(&game, p).unwrap();
+    let mut st = goa2::engine::snapshot::load(&game, p).unwrap();
     assert_eq!(
         st.active_effects[0].effect_type,
         EffectType::MinionProtection

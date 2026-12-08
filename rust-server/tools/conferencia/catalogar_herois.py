@@ -292,13 +292,13 @@ STEP_ALIAS = {
 
 
 def rust_pieces(repo):
-    src = (repo / "src/steps.rs").read_text()
+    src = (repo / "src/engine/steps/mod.rs").read_text()
     body = src.split("pub enum Step {", 1)[1].split("\n}\n", 1)[0]
     variants = re.findall(r"^    ([A-Z]\w*)\b", body, re.M)
     steps = set()
     for v in variants:
         steps |= set(STEP_ALIAS.get(v, [v + "Step"]))
-    filt = (repo / "src/filters.rs").read_text()
+    filt = (repo / "src/engine/filters.rs").read_text()
     fbody = filt.split("pub enum Filter {", 1)[1].split("\n}\n", 1)[0]
     filters = {v + "Filter" for v in re.findall(r"^    ([A-Z]\w*)\b", fbody, re.M)}
     filters |= {"ObstacleFilter", "TeamFilter", "UnitTypeFilter", "RangeFilter", "OrFilter", "ImmunityFilter"}

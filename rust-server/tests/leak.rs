@@ -20,14 +20,14 @@
 //! `LEAK_GAMES=200` muda o número de partidas (o padrão é 12) e `HEROES=Arien,Brogan` limita os
 //! heróis.
 
-use goa2::board::Board;
 use goa2::data::{CardState, HeroDef};
+use goa2::domain::board::Board;
+use goa2::domain::state::{CardId, Game, GameType, Phase, State, create_game};
+use goa2::domain::view::{self, Viewer};
+use goa2::domain::visibility;
+use goa2::domain::wire::{Events, event_json, request_json};
+use goa2::engine::phases::{commit_card, pass_turn};
 use goa2::engine::{Choice, Sel, process_stack, submit_input};
-use goa2::phases::{commit_card, pass_turn};
-use goa2::state::{CardId, Game, GameType, Phase, State, create_game};
-use goa2::view::{self, Viewer};
-use goa2::visibility;
-use goa2::wire::{Events, event_json, request_json};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -199,8 +199,8 @@ fn needles(table: &[[Needle; 2]], cards: impl IntoIterator<Item = CardId>) -> Ve
 
 /// O que o tabuleiro da visão tem de diferente de uma decisão para outra (ver `tests/trace.rs`).
 type BoardKey = (
-    Vec<Option<goa2::state::EntityId>>,
-    Vec<goa2::state::EntityId>,
+    Vec<Option<goa2::domain::state::EntityId>>,
+    Vec<goa2::domain::state::EntityId>,
 );
 
 /// As partes da visão com o tabuleiro de fora: ele é igual para todos e quase nunca muda, então se

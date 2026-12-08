@@ -4,13 +4,26 @@
 //! Como no Python: o passo do topo sai da pilha e roda; se pedir decisão, volta para a pilha
 //! e a partida para; a resposta é gravada no próprio passo, que roda de novo do começo.
 
-use crate::board::{Hex, Team};
-use crate::context::{Ctx, Key, Val};
+pub mod active;
+pub mod combat;
+pub mod context;
+pub mod end_phase;
+pub mod filters;
+pub mod phases;
+pub mod probe;
+pub mod rules;
+pub mod session;
+pub mod snapshot;
+pub mod starting_positions;
+pub mod steps;
+
 use crate::data::Action;
+use crate::domain::board::{Hex, Team};
+use crate::domain::state::{CardId, EntityId, Game, State};
+use crate::domain::wire::{Meta, Prompt, V};
+use crate::engine::context::{Ctx, Key, Val};
+use crate::engine::steps::Step;
 use crate::error::InputError;
-use crate::state::{CardId, EntityId, Game, State};
-use crate::steps::Step;
-use crate::wire::{Meta, Prompt, V};
 
 /// Trecho da referência que o Rust ainda não tem: um marcador de desenvolvimento, como o
 /// `todo!()`. A conferência para aqui, com o nome, em vez de seguir com um palpite. Um herói só
@@ -437,7 +450,7 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
 
 /// `process_stack`: roda a pilha até pedir decisão ou esvaziar.
 pub fn process_stack(game: &Game, st: &mut State) {
-    if st.phase == crate::state::Phase::GameOver {
+    if st.phase == crate::domain::state::Phase::GameOver {
         return;
     }
     let mut count = 0;
@@ -555,7 +568,7 @@ fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
 
 /// `_action_controller` (The Ultimate Trick, Hanu): só muda quem responde.
 fn action_controller(st: &State, _player: Player) -> Option<Player> {
-    if crate::active::has_type(st, crate::active::EffectType::ControlNextAction) {
+    if crate::engine::active::has_type(st, crate::engine::active::EffectType::ControlNextAction) {
         not_ported!("controle de ação (CONTROL_NEXT_ACTION)");
     }
     None

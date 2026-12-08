@@ -3,10 +3,10 @@
 //! (`crate::effects`).
 
 use crate::data::Trigger;
+use crate::domain::state::{Game, State};
+use crate::domain::wire::{Prompt, V};
+use crate::engine::steps::Step;
 use crate::engine::{Base, Choice, Player, ReqKind, Request, Sel, StepResult};
-use crate::state::{Game, State};
-use crate::steps::Step;
-use crate::wire::{Prompt, V};
 
 /// A carta da passiva: jogada pelo herói ou a ultimate dele (`OfferPassiveStep`,
 /// `MarkPassiveUsedStep`).
@@ -14,8 +14,8 @@ pub fn passive_card(
     game: &Game,
     st: &State,
     h: u8,
-    card: crate::state::CardId,
-) -> Option<crate::state::CardId> {
+    card: crate::domain::state::CardId,
+) -> Option<crate::domain::state::CardId> {
     let played = st.heroes[h as usize]
         .played
         .iter()
@@ -28,7 +28,7 @@ pub fn passive_card(
 /// `OfferPassiveStep` (`steps/effects.py`), sem passiva concedida por efeito ativo.
 #[derive(Copy, Clone, Debug)]
 pub struct OfferPassive {
-    pub card: crate::state::CardId,
+    pub card: crate::domain::state::CardId,
     pub trigger: Trigger,
     pub is_optional: bool,
     /// Qual `PassiveConfig` do efeito da carta (o índice em `EffectInfo::passives`): é dele

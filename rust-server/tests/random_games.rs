@@ -9,10 +9,10 @@
 //! muda o número de partidas por mesa (o padrão é 40) e `PROMPTS=1` lista os pedidos que
 //! apareceram, para ver que caminhos foram visitados.
 
-use goa2::board::Board;
+use goa2::domain::board::Board;
+use goa2::domain::state::{Game, GameType, Phase, State, create_game};
+use goa2::engine::phases::{commit_card, pass_turn};
 use goa2::engine::{Choice, Sel, process_stack, submit_input};
-use goa2::phases::{commit_card, pass_turn};
-use goa2::state::{Game, GameType, Phase, State, create_game};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// xorshift64*: basta para escolher opções; sem dependência.

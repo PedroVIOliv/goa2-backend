@@ -2,13 +2,13 @@
 //! (`tools/conferencia/trace_games.py: snapshot`). Com eles cada trecho de uma partida gravada
 //! é conferido sozinho, sem precisar que tudo antes dele já esteja portado.
 
-use crate::active::{ActiveEffect, EffectScope, EffectType};
-use crate::board::{Hex, MinionType, Team};
-use crate::context::{Key, Val};
 use crate::data::{CardState, Stat};
-use crate::state::{
+use crate::domain::board::{Hex, MinionType, Team};
+use crate::domain::state::{
     CardId, CardInst, Entity, EntityId, EntityKind, Game, HeroState, Phase, State, TOKEN_SUPPLY,
 };
+use crate::engine::active::{ActiveEffect, EffectScope, EffectType};
+use crate::engine::context::{Key, Val};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -320,7 +320,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         ));
     }
     // Na ordem do dicionário `entity_locations` do Python (`State::board_order`).
-    let placed: Vec<(EntityId, crate::board::TileId)> = snap["loc"]
+    let placed: Vec<(EntityId, crate::domain::board::TileId)> = snap["loc"]
         .as_object()
         .unwrap()
         .iter()
@@ -417,9 +417,12 @@ fn active_effect(
         restrictions: de::<Vec<crate::data::Action>>(v, "restrictions")
             .into_iter()
             .collect(),
-        displacement_blocks: de::<Vec<crate::active::DisplacementType>>(v, "displacement_blocks")
-            .into_iter()
-            .collect(),
+        displacement_blocks: de::<Vec<crate::engine::active::DisplacementType>>(
+            v,
+            "displacement_blocks",
+        )
+        .into_iter()
+        .collect(),
         except_card_colors: de::<Vec<crate::data::Color>>(v, "except_card_colors")
             .into_iter()
             .collect(),

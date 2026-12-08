@@ -4,9 +4,9 @@
 //! As chaves são um enum. Uma chave nova (de um passo do motor ou de uma carta) é uma linha em
 //! `keys!`, com o nome do Python ao lado.
 
-use crate::board::Hex;
 use crate::data::Action;
-use crate::state::{CardId, EntityId};
+use crate::domain::board::Hex;
+use crate::domain::state::{CardId, EntityId};
 
 /// Monta o enum `Key` e o nome que cada chave tem no Python.
 macro_rules! keys {

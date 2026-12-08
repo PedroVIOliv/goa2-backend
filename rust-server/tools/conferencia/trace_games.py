@@ -7,7 +7,7 @@ mesmas ofertas e aos mesmos resumos, decisão a decisão.
 
 Cada partida leva também os pontos de retomada (`points`): fotos completas do estado em
 momentos de pilha vazia (o começo de cada turno e o fim do turno 4), para o Rust conferir
-cada trecho da partida sozinho (`snapshot` abaixo, `src/snapshot.rs` no Rust).
+cada trecho da partida sozinho (`snapshot` abaixo, `src/engine/snapshot.rs` no Rust).
 
 O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) também é gravado:
 
@@ -30,7 +30,7 @@ O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) t
 
 `token_state` (em cada ponto de retomada): `{id: [dono ou null, is_immune_to_enemy_actions, is_facedown,
 is_passable]}` de cada ficha do `token_pool`. Com ele o Rust carrega a foto com ficha no tabuleiro
-(`src/snapshot.rs: load_tokens`); sem ele o ponto era pulado.
+(`src/engine/snapshot.rs: load_tokens`); sem ele o ponto era pulado.
 
 `--views` grava a visão por jogador (`docs/pesquisa/servidor-rust.md`, seção 4.3). A cada decisão,
 `vh: [cru, canônico]`: cada um é a lista de CRC-32, um por destinatário (cada herói na ordem da
@@ -207,7 +207,7 @@ class Views:
             raise Stop(payloads(state, request, rec["events"]))
 
 
-# Campos de `ActiveEffect` que o Rust representa (`src/active.rs`); os de EFFECT_UNMODELED
+# Campos de `ActiveEffect` que o Rust representa (`src/engine/active.rs`); os de EFFECT_UNMODELED
 # com valor diferente do padrão fazem o ponto ser pulado.
 EFFECT_FIELDS = {
     "id", "source_id", "source_card_id", "effect_type", "scope", "restrictions",

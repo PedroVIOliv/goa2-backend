@@ -4,8 +4,8 @@
 //! Defeito do próprio motor (invariante quebrada) e trecho ainda não portado (`not_ported!`)
 //! continuam sendo pânico: não são entrada.
 
+use crate::domain::state::{CardId, EntityId, Phase};
 use crate::engine::{ReqKind, Sel};
-use crate::state::{CardId, EntityId, Phase};
 use std::fmt;
 
 /// Entrada de jogador que o motor não consegue interpretar. O estado não muda.

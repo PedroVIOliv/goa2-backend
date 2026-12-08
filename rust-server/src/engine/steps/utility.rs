@@ -1,17 +1,17 @@
 //! Passos utilitários: contexto, contagem, checagem e controle de fluxo. Referência:
 //! `goa2/engine/steps/utility.py`.
 
-use crate::active::{self, EffectType};
-use crate::board::Hex;
-use crate::context::{Key, Val};
 use crate::data::Action;
+use crate::domain::board::Hex;
+use crate::domain::state::{EntityId, Game, State};
+use crate::domain::wire::{Prompt, V};
+use crate::engine::active::{self, EffectType};
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Bound, Cand, Filter, UnitKind};
+use crate::engine::rules;
+use crate::engine::steps::{Step, TargetType, selection};
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
-use crate::filters::{Bound, Cand, Filter, UnitKind};
 use crate::not_ported;
-use crate::rules;
-use crate::state::{EntityId, Game, State};
-use crate::steps::{Step, TargetType, selection};
-use crate::wire::{Prompt, V};
 
 /// `RecordHexStep` (`steps/utility.py`).
 pub fn record_hex(unit: UnitRef, output_key: Key, game: &Game, st: &mut State) -> StepResult {
@@ -301,7 +301,7 @@ pub fn compute_hex(
     let Some(dir) = from.direction_to(to) else {
         return StepResult::done();
     };
-    let (dq, dr) = crate::board::DIRECTIONS[dir];
+    let (dq, dr) = crate::domain::board::DIRECTIONS[dir];
     let result = Hex::new(to.q + dq * scale as i8, to.r + dr * scale as i8);
     st.ctx.set(output_key, Val::Hex(result));
     StepResult::done()
@@ -454,7 +454,12 @@ impl MayRepeat {
             step: Step::MayRepeatOnce(Box::new(self.clone())),
         };
         if st.probe_depth <= 1
-            && !crate::probe::choice_does_something(game, st, &frame, Sel::Choice(Choice::Yes))
+            && !crate::engine::probe::choice_does_something(
+                game,
+                st,
+                &frame,
+                Sel::Choice(Choice::Yes),
+            )
         {
             return StepResult::done();
         }
@@ -483,7 +488,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         Some(Val::Action(a)) => Some(*a),
         _ => None,
     };
-    let mut out = crate::steps::action_checks_before(act);
+    let mut out = crate::engine::steps::action_checks_before(act);
     let hero = st.actor_hero();
     let card = match (hero, st.ctx.some(Key::CurrentCardId)) {
         (Some(h), Some(Val::Card(c))) => {
@@ -508,7 +513,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     } else {
         0
     };
-    let restrictions = crate::steps::move_restrictions(&steps);
+    let restrictions = crate::engine::steps::move_restrictions(&steps);
     out.extend(steps);
     out.push(
         Step::SetContextFlag {
@@ -517,14 +522,14 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         }
         .into(),
     );
-    let action = crate::steps::CardAction {
+    let action = crate::engine::steps::CardAction {
         hero: h,
         card,
         action: act,
         value: val,
         is_primary,
     };
-    out.extend(crate::steps::action_checks_after(
+    out.extend(crate::engine::steps::action_checks_after(
         game,
         st,
         action,

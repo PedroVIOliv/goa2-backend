@@ -1,11 +1,11 @@
 //! Entrada de jogador que o motor não consegue interpretar vira `Err`, com o estado igual; a
 //! resposta do tipo certo fora das opções continua aceita (ticket 10).
 
-use goa2::board::Board;
+use goa2::domain::board::Board;
+use goa2::domain::state::{GameType, Phase, create_game};
+use goa2::engine::phases::{commit_card, pass_turn};
 use goa2::engine::{Choice, ReqKind, Sel, process_stack, submit_input};
 use goa2::error::InputError;
-use goa2::phases::{commit_card, pass_turn};
-use goa2::state::{GameType, Phase, create_game};
 
 #[test]
 fn bad_input_is_an_error_and_changes_nothing() {

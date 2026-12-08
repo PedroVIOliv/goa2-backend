@@ -1,9 +1,9 @@
 //! A tarefa da partida sem rede: conexões, tetos e erros de entrada, conduzidos por `Live::handle`.
 
-use goa2::board::Board;
 use goa2::data::heroes;
-use goa2::state::{GameType, create_game};
-use goa2::wire::Events;
+use goa2::domain::board::Board;
+use goa2::domain::state::{GameType, create_game};
+use goa2::domain::wire::Events;
 use goa2_server::live::{Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;

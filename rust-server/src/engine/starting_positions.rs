@@ -8,9 +8,9 @@
 //! troca pendentes: eles são estado do servidor e não existem no `State`, então `requests` sai
 //! sempre vazio.
 
-use crate::board::{Hex, SpawnKind, Team, ZoneId};
-use crate::state::{EntityId, Game, Phase, State};
-use crate::wire::hex_json;
+use crate::domain::board::{Hex, SpawnKind, Team, ZoneId};
+use crate::domain::state::{EntityId, Game, Phase, State};
+use crate::domain::wire::hex_json;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 

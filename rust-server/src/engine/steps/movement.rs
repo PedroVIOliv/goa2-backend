@@ -1,15 +1,15 @@
 //! Passos de movimento e deslocamento. Referência: `goa2/engine/steps/movement.py`.
 
-use crate::active::{self, DisplacementType};
-use crate::context::{Key, Val};
 use crate::data::{Stat, Trigger};
+use crate::domain::state::{EntityId, EntityKind, Game, State, TokenType};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
+use crate::engine::active::{self, DisplacementType};
+use crate::engine::context::{Key, Val};
+use crate::engine::filters::{Cand, Filter};
+use crate::engine::rules;
+use crate::engine::steps::{SelectStep, Step};
 use crate::engine::{Base, Frame, HeroRef, StepResult, UnitRef};
-use crate::filters::{Cand, Filter};
 use crate::not_ported;
-use crate::rules;
-use crate::state::{EntityId, EntityKind, Game, State, TokenType};
-use crate::steps::{SelectStep, Step};
-use crate::wire::{EventType, GameEvent, Prompt, V};
 
 /// `MoveSequenceStep` (`steps/movement.py`): escolhe o destino e anda. Só para ações de
 /// movimento. Os padrões são os do Python (`MoveSequence::new`).
@@ -56,7 +56,11 @@ impl MoveSequence {
             || rules::active_aura_cards(game, st, self.unit)
                 .iter()
                 .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
-        if !pass_through && crate::active::has_type(st, crate::active::EffectType::MovementAuraZone)
+        if !pass_through
+            && crate::engine::active::has_type(
+                st,
+                crate::engine::active::EffectType::MovementAuraZone,
+            )
         {
             not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
         }
@@ -125,13 +129,13 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
     };
     let mut max_range = range;
     for e in &st.active_effects {
-        if e.effect_type != crate::active::EffectType::MovementZone
-            || !crate::active::is_effect_active(e, st)
+        if e.effect_type != crate::engine::active::EffectType::MovementZone
+            || !crate::engine::active::is_effect_active(e, st)
         {
             continue;
         }
-        if !crate::active::is_in_scope(game, st, e, unit, loc)
-            || crate::active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+        if !crate::engine::active::is_in_scope(game, st, e, unit, loc)
+            || crate::engine::active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
         {
             continue;
         }
@@ -153,7 +157,7 @@ fn mines_on_board(st: &State) -> bool {
 }
 
 /// A casa de destino guardada no contexto (o Python guarda `Hex` ou o dicionário dele).
-pub(crate) fn ctx_hex(st: &State, k: Key) -> Option<crate::board::Hex> {
+pub(crate) fn ctx_hex(st: &State, k: Key) -> Option<crate::domain::board::Hex> {
     match st.ctx.get(k) {
         Some(Val::Hex(h)) => Some(*h),
         Some(v) if v.truthy() => not_ported!("chave {k} com {v:?} no lugar de casa"),
@@ -173,7 +177,7 @@ pub struct MoveUnit {
     pub unit: UnitRef,
     pub destination_key: Key,
     /// `target_hex_arg`: tem precedência sobre `destination_key`.
-    pub target_hex: Option<crate::board::Hex>,
+    pub target_hex: Option<crate::domain::board::Hex>,
     pub range: i32,
     pub is_movement_action: bool,
     pub pass_through: bool,
@@ -330,7 +334,7 @@ pub fn push_unit(
     ) {
         return StepResult::abort_if(!optional);
     }
-    let hex = |t: crate::board::TileId| game.board.tile(t).hex;
+    let hex = |t: crate::domain::board::TileId| game.board.tile(t).hex;
     let Some(dir) = hex(src).direction_to(hex(target_loc)) else {
         return StepResult::done();
     };
@@ -507,7 +511,7 @@ pub fn co_directional_drag(
         return StepResult::done();
     };
     let (ah, ph) = (game.board.tile(at).hex, game.board.tile(pt).hex);
-    let partner_dest = crate::board::Hex::new(
+    let partner_dest = crate::domain::board::Hex::new(
         ph.q.wrapping_add(dest.q.wrapping_sub(ah.q)),
         ph.r.wrapping_add(dest.r.wrapping_sub(ah.r)),
     );
@@ -525,10 +529,10 @@ pub fn co_directional_drag(
         .into()
     };
     let anchor_move = if anchor_is_token {
-        crate::steps::markers::MoveToken {
+        crate::engine::steps::markers::MoveToken {
             pass_through: ignore_path_obstacles,
             force_straight_line: true,
-            ..crate::steps::markers::MoveToken::new(anchor_key, anchor_dest_key, range)
+            ..crate::engine::steps::markers::MoveToken::new(anchor_key, anchor_dest_key, range)
         }
         .into()
     } else {

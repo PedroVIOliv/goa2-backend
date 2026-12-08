@@ -392,13 +392,13 @@ impl HeroEffects for Garrus {
             && match ctx.some(Key::DiscardedCardId) {
                 Some(&Val::Card(c)) => {
                     st.heroes[play.hero as usize].discard.contains(&c)
-                        && crate::rules::current_primary(game, st, c).is_some_and(|a| {
+                        && crate::engine::rules::current_primary(game, st, c).is_some_and(|a| {
                             let a = if a == Action::DefenseSkill {
                                 Action::Skill
                             } else {
                                 a
                             };
-                            crate::rules::can_perform_action(game, st, play.me, a, Some(c))
+                            crate::engine::rules::can_perform_action(game, st, play.me, a, Some(c))
                         })
                 }
                 _ => false,
