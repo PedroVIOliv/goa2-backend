@@ -6,12 +6,20 @@ do Python da referência, que o script chama sozinho (com `PYTHONHASHSEED=0`):
 
   taskset -c 4-7,12-15 nice -n 19 python3 tools/conferencia/regravar_fixtures.py
   python3 tools/conferencia/regravar_fixtures.py --only arien-brogan --out-dir /tmp/novas
+  python3 tools/conferencia/regravar_fixtures.py --only arien-brogan --jobs 8
 
 `--only` (repetível) regrava só essas; `--out-dir` escreve em outro lugar (para conferir
 antes de trocar as fixtures do repo; as `PENDENTES` vão para `<out-dir>/../traces-pendentes`). `--ref` aponta outra cópia da referência.
+`--jobs N` roda N partidas ao mesmo tempo (cada partida é um processo do gravador; `taskset` na frente
+limita as cpus de todos). Toda fixture (menos `setups`) sai com `--views` (a visão por jogador, ver
+`trace_games.py`): `--views-full 600`, a visão inteira na primeira partida de cada execução.
+
+Os `<herói>-cobertura` listam, uma por partida, as partidas que o `gravar_cobertura.py` escolheu em
+07/12 (lidas das cabeças das fixtures): regravar não refaz a escolha, só joga as mesmas de novo.
 """
 
 import argparse
+import concurrent.futures
 import gzip
 import os
 import shutil
@@ -22,6 +30,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
+
+
+# Sem `--views`: só criações (não há decisão para conferir) e as fixtures que não vão a lugar nenhum.
+SEM_VISAO = {"setups"}
+VIEWS_ARGS = ["--views", "--views-full", "600", "--views-full-games", "1"]
 
 
 # Fixtures que ficam em `tests/fixtures/traces-pendentes/` (ao lado de `--out-dir`), fora da
@@ -82,29 +95,96 @@ FIXTURES = {
     "wuk-brogan": [["--red", "Wuk", "--blue", "Brogan", "--seeds", "1-2"]],
     "xargatha-brogan": [["--red", "Xargatha", "--blue", "Brogan", "--seeds", "1-2"]],
     "razzle-brogan": [["--red", "Razzle", "--blue", "Brogan", "--seeds", "1-2"]],
+    # Partidas 2 contra 2 (Arien e Rowenna contra Brogan e Misa): o `{count}` de aliado na visão,
+    # os pedidos de time e o `CHOOSE_ACTOR`.
+    "arien-rowenna-brogan-misa": [["--red", "Arien,Rowenna", "--blue", "Brogan,Misa",
+                                   "--seeds", "1-2"]],
+    # As partidas que `gravar_cobertura.py` escolheu (uma execução por partida; ver o topo).
+    "arien-cobertura": [
+        ['--red', 'Arien', '--blue', 'Brynn,Rowenna', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 589 decisões
+        ['--red', 'Arien', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 659 decisões
+        ['--red', 'Arien', '--blue', 'Misa,Wasp', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 562 decisões
+        ['--red', 'Wasp,Sabina', '--blue', 'Arien', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'close'],  # game_over, 262 decisões
+    ],
+    "brogan-cobertura": [
+        ['--red', 'Misa', '--blue', 'Brogan', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 373 decisões
+        ['--red', 'Brogan', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 511 decisões
+        ['--red', 'Wasp,Brogan', '--blue', 'Misa', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'close'],  # game_over, 510 decisões
+    ],
+    "brynn-cobertura": [
+        ['--red', 'Brynn', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 547 decisões
+        ['--red', 'Misa', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 519 decisões
+        ['--red', 'Brogan', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '301', '--agent', 'primary'],  # game_over, 1433 decisões
+        ['--red', 'Wasp', '--blue', 'Sabina,Brynn', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 991 decisões
+        ['--red', 'Rowenna,Wasp', '--blue', 'Sabina,Brynn', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 418 decisões
+        ['--red', 'Brogan', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 446 decisões
+    ],
+    "misa-cobertura": [
+        ['--red', 'Misa', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1008 decisões
+        ['--red', 'Misa', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 513 decisões
+        ['--red', 'Misa', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 519 decisões
+        ['--red', 'Brogan', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 408 decisões
+        ['--red', 'Misa', '--blue', 'Arien,Sabina', '--game-type', 'LONG', '--seeds', '301', '--agent', 'primary'],  # game_over, 727 decisões
+    ],
+    "rowenna-cobertura": [
+        ['--red', 'Brogan,Rowenna', '--blue', 'Sabina,Wasp', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 500 decisões
+        ['--red', 'Rowenna', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 276 decisões
+        ['--red', 'Brogan', '--blue', 'Rowenna,Misa', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 581 decisões
+        ['--red', 'Misa', '--blue', 'Rowenna', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 411 decisões
+        ['--red', 'Wasp', '--blue', 'Rowenna,Brogan', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1664 decisões
+    ],
+    "sabina-cobertura": [
+        ['--red', 'Brynn', '--blue', 'Sabina', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 684 decisões
+        ['--red', 'Sabina', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 424 decisões
+        ['--red', 'Arien', '--blue', 'Sabina', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 361 decisões
+        ['--red', 'Sabina', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1039 decisões
+        ['--red', 'Rowenna,Brogan', '--blue', 'Arien,Sabina', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 454 decisões
+        ['--red', 'Sabina,Brogan', '--blue', 'Wasp', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 328 decisões
+    ],
+    "wasp-cobertura": [
+        ['--red', 'Wasp', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 634 decisões
+        ['--red', 'Brogan', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 539 decisões
+        ['--red', 'Wasp', '--blue', 'Sabina', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 550 decisões
+        ['--red', 'Sabina', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 464 decisões
+        ['--red', 'Rowenna,Brogan', '--blue', 'Wasp,Brynn', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 426 decisões
+        ['--red', 'Rowenna,Arien', '--blue', 'Brynn,Wasp', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 280 decisões
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }
 
 
-def regravar(name, runs, ref, out_dir):
+def run_one(args, ref, part):
+    """Uma execução do gravador (uma ou mais sementes) escrevendo em `part`."""
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{ref}/src"}
     script = REPO / "tools/conferencia/trace_games.py"
-    final = (out_dir.parent / "traces-pendentes" if name in PENDENTES else out_dir) / f"{name}.jsonl.gz"
-    final.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        parts = []
-        for i, args in enumerate(runs):
-            part = Path(tmp) / f"{i}.jsonl"
-            subprocess.run([f"{ref}/.venv/bin/python", script, *args, "--out", part],
-                           env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
-            parts.append(part)
-        # mtime=0 e sem nome no cabeçalho: o mesmo conteúdo dá sempre os mesmos bytes.
-        with open(final, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as gz:
-            for part in parts:
-                with open(part, "rb") as f:
-                    shutil.copyfileobj(f, gz)
-    print(f"{name}: {final.stat().st_size} bytes", flush=True)
+    subprocess.run([f"{ref}/.venv/bin/python", script, *args, "--out", part],
+                   env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+
+
+def regravar(names, ref, out_dir, jobs):
+    """Regrava `names`: todas as execuções de todas as fixtures juntas, `jobs` de cada vez."""
+    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        parts = {}
+        futures = []
+        for name in names:
+            views = [] if name in SEM_VISAO else VIEWS_ARGS
+            for i, args in enumerate(FIXTURES[name]):
+                part = Path(tmp) / f"{name}-{i}.jsonl"
+                parts.setdefault(name, []).append(part)
+                futures.append(pool.submit(run_one, [*args, *views], ref, part))
+        for future in concurrent.futures.as_completed(futures):
+            future.result()
+        for name in names:
+            final = (out_dir.parent / "traces-pendentes" if name in PENDENTES else out_dir) \
+                / f"{name}.jsonl.gz"
+            final.parent.mkdir(parents=True, exist_ok=True)
+            # mtime=0 e sem nome no cabeçalho: o mesmo conteúdo dá sempre os mesmos bytes.
+            with open(final, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as gz:
+                for part in parts[name]:
+                    with open(part, "rb") as f:
+                        shutil.copyfileobj(f, gz)
+            print(f"{name}: {final.stat().st_size} bytes", flush=True)
 
 
 def main():
@@ -112,10 +192,10 @@ def main():
     ap.add_argument("--only", action="append", choices=sorted(FIXTURES), help="regrava só esta")
     ap.add_argument("--out-dir", type=Path, default=REPO / "tests/fixtures/traces")
     ap.add_argument("--ref", default=REF)
+    ap.add_argument("--jobs", type=int, default=1, help="partidas ao mesmo tempo (1)")
     a = ap.parse_args()
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    for name in a.only or FIXTURES:
-        regravar(name, FIXTURES[name], a.ref, a.out_dir)
+    regravar(a.only or list(FIXTURES), a.ref, a.out_dir, a.jobs)
 
 
 if __name__ == "__main__":
