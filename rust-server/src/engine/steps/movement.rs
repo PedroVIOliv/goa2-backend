@@ -857,6 +857,32 @@ pub fn swap_units(
     StepResult::done()
 }
 
+/// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): publica a casa em que a unidade
+/// estava na virada do turno como destino de uma colocação. A casa precisa estar livre: quem nunca
+/// saiu dela a ocupa, então "devolvê-lo" falha em vez de não fazer nada (aborta a ação se o
+/// passo é obrigatório).
+#[inline(never)]
+pub fn resolve_turn_start_hex(
+    unit_key: Key,
+    output_key: Key,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let fail = StepResult::abort_if(!optional);
+    let Some(unit) = st.ctx.entity(unit_key) else {
+        return fail;
+    };
+    let Some(tile) = crate::engine::filters::turn::start_position(st, unit) else {
+        return fail;
+    };
+    if st.occupant[tile as usize].is_some() {
+        return fail;
+    }
+    st.ctx.set(output_key, Val::Hex(game.board.tile(tile).hex));
+    StepResult::done()
+}
+
 /// `CoDirectionalDragStep`: o destino do parceiro é o dele mais o vetor da âncora. Quem está no
 /// caminho da âncora anda primeiro, para abrir passagem. A casa da âncora já foi validada pelo
 /// `CoMoverValidHex` da seleção.

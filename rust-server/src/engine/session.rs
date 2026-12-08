@@ -85,6 +85,10 @@ pub enum CommandError {
     NotYourTurn { actual: String, expected: String },
     /// `phases.commit_card`: o herói já jogou a carta do turno.
     AlreadyCommitted { hero_id: String },
+    /// `phases.commit_card`: o herói de duas cartas já jogou as duas.
+    AlreadyCommittedTwo { hero_id: String },
+    /// `phases.commit_card`: o herói de duas cartas já fechou o planejamento.
+    AlreadyFinishedPlanning { hero_id: String },
     /// `phases.pass_turn`: o herói já fechou o planejamento.
     AlreadyPassed { hero_id: String },
     /// `phases.pass_turn` com cartas na mão.
@@ -172,6 +176,12 @@ impl fmt::Display for CommandError {
             }
             CommandError::AlreadyCommitted { hero_id } => {
                 write!(f, "{hero_id} has already committed a card this turn")
+            }
+            CommandError::AlreadyCommittedTwo { hero_id } => {
+                write!(f, "{hero_id} has already committed two cards this turn")
+            }
+            CommandError::AlreadyFinishedPlanning { hero_id } => {
+                write!(f, "{hero_id} has already finished planning this turn")
             }
             CommandError::AlreadyPassed { hero_id } => {
                 write!(f, "{hero_id} has already completed planning this turn")
@@ -689,14 +699,24 @@ impl Session {
         hero: u8,
         card: CardId,
     ) -> Result<SessionResult, CommandError> {
+        // A segunda carta de quem joga duas (Emmitt) não limpa os pedidos de troca de posição.
+        let second = st.pending_inputs.iter().any(|(h, _)| *h == hero);
         phases::commit_card(game, st, hero, card).map_err(|e| match e {
             InputError::AlreadyCommitted(h) => CommandError::AlreadyCommitted {
+                hero_id: game.heroes[h as usize].id.clone(),
+            },
+            InputError::AlreadyCommittedTwo(h) => CommandError::AlreadyCommittedTwo {
+                hero_id: game.heroes[h as usize].id.clone(),
+            },
+            InputError::AlreadyFinishedPlanning(h) => CommandError::AlreadyFinishedPlanning {
                 hero_id: game.heroes[h as usize].id.clone(),
             },
             // Fase e carta já foram conferidas acima; o resto não é entrada de jogador.
             _ => CommandError::InvalidSelection,
         })?;
-        starting_positions::clear_requests(&mut self.swaps, hero);
+        if !second {
+            starting_positions::clear_requests(&mut self.swaps, hero);
+        }
         Ok(self.after_planning(game, st))
     }
 

@@ -26,7 +26,9 @@ use goa2::domain::state::{CardId, Game, GameType, Phase, State, create_game};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
 use goa2::domain::wire::{Events, event_json, request_json};
-use goa2::engine::phases::{commit_card, pass_turn};
+use goa2::engine::phases::{
+    commit_card, finish_planning, pass_turn, planning_open_for_second_card,
+};
 use goa2::engine::{Choice, Sel, process_stack, submit_input};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -48,11 +50,18 @@ impl Rng {
 /// Uma decisão aleatória (a mesma de `tests/random_games.rs`).
 fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
     if st.phase == Phase::Planning {
+        // Quem falta confirmar a carta, ou quem joga duas (Emmitt) e ainda pode a segunda.
         let hero = (0..st.heroes.len() as u8)
-            .find(|h| !st.pending_inputs.iter().any(|(p, _)| p == h))
+            .find(|h| {
+                !st.pending_inputs.iter().any(|(p, _)| p == h)
+                    || planning_open_for_second_card(game, st, *h)
+            })
             .expect("planejamento sem herói por jogar");
         let hand = st.heroes[hero as usize].hand.clone();
-        if hand.is_empty() {
+        let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
+        if second && rng.below(3) == 0 {
+            finish_planning(game, st, hero).unwrap();
+        } else if hand.is_empty() {
             pass_turn(game, st, hero).unwrap();
         } else {
             commit_card(game, st, hero, hand[rng.below(hand.len())]).unwrap();
@@ -102,6 +111,7 @@ fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
             let public_place = hs.played.contains(&Some(c))
                 || hs.discard.contains(&c)
                 || hs.current == Some(c)
+                || hs.extra == Some(c)
                 || hero.ultimate == Some(c)
                 || (hero.spells.contains(&c) && inst.state == CardState::OutsideSpellbook);
             // Na mão, no baralho e no livro de feitiços nunca; virada para baixo, nunca.

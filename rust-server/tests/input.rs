@@ -91,6 +91,7 @@ fn only_checked_heroes_are_ready() {
             "Brynn",
             "Cutter",
             "Dodger",
+            "Emmitt",
             "Garrus",
             "Hanu",
             "Ignatia",

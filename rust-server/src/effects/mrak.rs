@@ -8,7 +8,7 @@
 
 use super::prelude::*;
 use crate::engine::steps::markers::{
-    OfferRockUltimate, PlaceTokenBatch, PlaceTokensInLine, TokenBatch,
+    OfferRockUltimate, PlaceTokenBatch, PlaceTokensInLine, SlotRule, TokenBatch,
 };
 
 /// `_adjacent_to_rock_filter`: pelo menos uma ficha Rock ao lado do candidato (casa ou unidade).
@@ -336,8 +336,12 @@ fn boulder_steps(me: EntityId, max_n: i32) -> Vec<Frame> {
 static STONE_GRIP: TokenBatch = TokenBatch {
     token_type: TokenType::Rock,
     hex_keys: &[Key::GripHex0, Key::GripHex1, Key::GripHex2],
-    origin: UnitRef::Actor,
-    anchor_key: Key::GripHero,
+    rule: SlotRule::Farthest {
+        origin: UnitRef::Actor,
+        anchor_key: Key::GripHero,
+    },
+    opt_in: None,
+    placed_flag: None,
 };
 
 /// Stone Grip: "Coloque exatamente 3 fichas Rock em casas vazias ao lado de um herói inimigo no

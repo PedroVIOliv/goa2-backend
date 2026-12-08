@@ -229,6 +229,10 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                         crate::data::Rune::from_name(slots[i].as_str().unwrap()).unwrap()
                     })
                 }),
+                extra: None,
+                pending_second: None,
+                planning_done: false,
+                turn_discards: Vec::new(),
             }
         })
         .collect();

@@ -42,6 +42,10 @@ pub enum InputError {
     PassedNothingToTakeBack(u8),
     /// Terminar o planejamento antes de confirmar uma carta.
     FinishBeforeCommit(u8),
+    /// Um herói de duas cartas (Emmitt) já confirmou a segunda.
+    AlreadyCommittedTwo(u8),
+    /// Um herói de duas cartas (Emmitt) já fechou o planejamento com uma carta só.
+    AlreadyFinishedPlanning(u8),
 }
 
 impl fmt::Display for InputError {
@@ -82,6 +86,12 @@ impl fmt::Display for InputError {
                     f,
                     "o herói {h} passou (mão vazia): nada para pegar de volta"
                 )
+            }
+            InputError::AlreadyCommittedTwo(h) => {
+                write!(f, "o herói {h} já jogou duas cartas neste turno")
+            }
+            InputError::AlreadyFinishedPlanning(h) => {
+                write!(f, "o herói {h} já terminou o planejamento neste turno")
             }
             InputError::FinishBeforeCommit(h) => {
                 write!(

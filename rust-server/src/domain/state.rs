@@ -200,6 +200,9 @@ pub struct Game {
     /// `cheats_enabled`: a mesa liga as trapaças na criação (`CHEATS_GOLD`). Só o jogo ao vivo
     /// lê; o treino a deixa desligada.
     pub cheats_enabled: bool,
+    /// Alguma carta da mesa lê o `turn_discard_log` (Time Capsule, Future Proof, do Emmitt): só
+    /// então o descarte do turno vai para `HeroState::turn_discards`.
+    pub tracks_turn_discards: bool,
     /// Id da carta (o texto do Python) para o `CardId`; só a visibilidade dos eventos usa, e só
     /// a primeira vez que alguém pede (`card_by_id`): o treino não paga nada.
     card_index: std::sync::OnceLock<std::collections::HashMap<String, CardId>>,
@@ -282,6 +285,16 @@ pub struct HeroState {
     /// `rune_slots` (Snorri): a runa de cada vez, da 1 à 4. Vazio até a Inscribe the Runes; o
     /// Python só o escreve inteiro (as 4 de uma vez).
     pub rune_slots: Option<[crate::data::Rune; 4]>,
+    /// `extra_turn_card`: a segunda carta revelada de um herói de duas cartas (Emmitt, Alternative
+    /// Timelines), até ele devolver uma delas à mão no começo da resolução.
+    pub extra: Option<CardId>,
+    /// `pending_second_cards[hero]`: a segunda carta confirmada no planejamento.
+    pub pending_second: Option<CardId>,
+    /// `hero in planning_done`: fechou o planejamento com uma carta só.
+    pub planning_done: bool,
+    /// `turn_discard_log[hero]`: as cartas que ele descartou neste turno (qualquer origem). Só se
+    /// escreve com `Game::tracks_turn_discards`: o treino sem Emmitt não paga nada.
+    pub turn_discards: Vec<CardId>,
 }
 
 #[derive(Clone, Debug)]
@@ -682,6 +695,7 @@ pub fn create_game(
         game_type,
         seed,
         cheats_enabled: false,
+        tracks_turn_discards: false,
         card_index: std::sync::OnceLock::new(),
     };
     let tiles = game.board.tiles.len();
@@ -795,6 +809,10 @@ pub fn create_game(
                 items: Vec::new(),
                 resolved_turn_count: 0,
                 rune_slots: None,
+                extra: None,
+                pending_second: None,
+                planning_done: false,
+                turn_discards: Vec::new(),
             });
             let spot = spawns
                 .iter()
@@ -827,6 +845,10 @@ pub fn create_game(
         .iter()
         .map(|c| crate::effects::info(&c.effect_id))
         .collect::<Result<_, _>>()?;
+    game.tracks_turn_discards = game
+        .cards
+        .iter()
+        .any(|c| matches!(c.effect_id.as_str(), "time_capsule" | "future_proof"));
 
     // A Turret da Trinkets: logo depois dos heróis, fora do tabuleiro até a primeira colocação.
     if game.has_turret() {

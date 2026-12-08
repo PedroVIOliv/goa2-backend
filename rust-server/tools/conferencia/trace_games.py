@@ -256,7 +256,8 @@ def snapshot(state, point, decision):
         for m in state.markers.values()
         if m.is_placed and m.source_id == "system"
     ]
-    for name in ("pending_second_cards", "planning_done", "pending_upgrades", "acting_piece_id"):
+    for name in ("pending_second_cards", "planning_done", "turn_discard_log", "pending_upgrades",
+                 "acting_piece_id"):
         if getattr(state, name):
             unsupported.append(name)
     tokens = {t.value: [str(k.id) for k in ks] for t, ks in state.token_pool.items()}
@@ -345,6 +346,8 @@ def snapshot(state, point, decision):
 PRIMARY_BIAS = 0.9
 PRIMARY_SKIP = 0.03
 CLOSE_BIAS = 0.8
+# Com a janela da segunda carta aberta (Emmitt com a ultimate), a chance de encerrar com uma carta só.
+FINISH_CHANCE = 0.3
 
 
 def hex_distance(option, hex_):
@@ -392,6 +395,13 @@ class TraceAgent:
             rec["answer"] = None
             self.log.append(rec)
             return PlanningDecision.pass_()
+        if hero.id in state.pending_inputs:
+            # A janela da segunda carta (Alternative Timelines, do Emmitt): o `driver` só volta a
+            # perguntar enquanto ela está aberta, e a resposta é a segunda carta ou "FINISH".
+            if self.rng.random() < FINISH_CHANCE:
+                rec["answer"] = "FINISH"
+                self.log.append(rec)
+                return PlanningDecision.finish()
         card = self.rng.choice(hand)
         rec["answer"] = card_id(card)
         self.log.append(rec)

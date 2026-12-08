@@ -271,6 +271,12 @@ pub enum Step {
         /// `ignore_obstacles`: atravessa obstáculos e para na última casa livre.
         ignore_obstacles: bool,
     },
+    /// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): a casa da unidade de `unit_key` na
+    /// virada do turno, se estiver livre, vai para `output_key`.
+    ResolveTurnStartHex {
+        unit_key: Key,
+        output_key: Key,
+    },
     SwapUnits {
         /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
         unit_a: UnitRef,
@@ -394,6 +400,11 @@ pub enum Step {
         minion: EntityId,
         killer: Option<EntityId>,
         tried: Vec<u16>,
+    },
+    /// `RetrieveUnresolvedCardStep` (Emmitt, Alternative Timelines): o herói devolve à mão uma das
+    /// duas cartas reveladas.
+    RetrieveUnresolvedCard {
+        hero: u8,
     },
     // steps/cards.py (sem `retrieve_all_discarded`)
     RetrieveCard {
@@ -665,7 +676,7 @@ impl Step {
             }
             Step::ResolvePreActionDiscard(p) => p.resolve(game, st),
             Step::DiscardCard { card, hero } => match (card.resolve(st), hero.resolve(st)) {
-                (Some(c), Some(h)) => crate::engine::combat::discard_card(c, h, st),
+                (Some(c), Some(h)) => crate::engine::combat::discard_card(c, h, game, st),
                 _ => StepResult::done(),
             },
             Step::AttackSequence(a) => a.resolve(base, game, st),
@@ -1115,6 +1126,13 @@ impl Step {
             } => crate::engine::combat::check_minion_protection(
                 *minion, *killer, tried, base, game, st,
             ),
+            Step::ResolveTurnStartHex {
+                unit_key,
+                output_key,
+            } => movement::resolve_turn_start_hex(*unit_key, *output_key, base.optional, game, st),
+            Step::RetrieveUnresolvedCard { hero } => {
+                cards::retrieve_unresolved_card(*hero, base, game, st)
+            }
             Step::RetrieveCard { card_key, hero_key } => {
                 cards::retrieve_card(*card_key, *hero_key, st)
             }

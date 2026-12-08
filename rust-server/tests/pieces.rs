@@ -3783,3 +3783,161 @@ fn hanu_ultimate_remaps_the_requests_of_the_controlled_hero() {
     assert_eq!(request.player, goa2::engine::Player::Hero(1));
     assert_eq!(request.controlled, None);
 }
+
+/// Emmitt, Alternative Timelines (nível 8): joga duas cartas por turno. A segunda é confirmada
+/// depois da primeira (o planejamento dele fica aberto até ele fechar), o desfazer devolve a
+/// segunda primeiro, e depois da revelação ele devolve uma das duas à mão antes de qualquer herói
+/// agir.
+#[test]
+fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
+    use goa2::domain::state::Phase;
+    use goa2::engine::phases::{
+        commit_card, finish_planning, planning_open_for_second_card, uncommit_card,
+    };
+    use goa2::error::InputError;
+    let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
+    let (first, second, third) = (
+        st.heroes[0].hand[0],
+        st.heroes[0].hand[1],
+        st.heroes[0].hand[2],
+    );
+
+    // Sem a ultimate, a segunda carta é recusada.
+    commit_card(&g, &mut st, 0, first).unwrap();
+    assert!(!planning_open_for_second_card(&g, &st, 0));
+    assert_eq!(
+        commit_card(&g, &mut st, 0, second),
+        Err(InputError::AlreadyCommitted(0))
+    );
+    uncommit_card(&mut st, 0).unwrap();
+
+    // Com ela, o planejamento dele fica aberto depois da primeira.
+    st.heroes[0].level = 8;
+    assert_eq!(
+        finish_planning(&g, &mut st, 0),
+        Err(InputError::FinishBeforeCommit(0))
+    );
+    commit_card(&g, &mut st, 0, first).unwrap();
+    assert!(planning_open_for_second_card(&g, &st, 0));
+    commit_card(&g, &mut st, 0, second).unwrap();
+    assert!(!planning_open_for_second_card(&g, &st, 0));
+    assert_eq!(
+        commit_card(&g, &mut st, 0, third),
+        Err(InputError::AlreadyCommittedTwo(0))
+    );
+
+    // Desfazer: a segunda volta primeiro, a primeira passa a ser a da vez de novo; o "terminei"
+    // cai com o desfazer.
+    assert_eq!(uncommit_card(&mut st, 0), Ok(second));
+    assert_eq!(st.heroes[0].current, Some(first));
+    assert!(planning_open_for_second_card(&g, &st, 0));
+    finish_planning(&g, &mut st, 0).unwrap();
+    assert!(!planning_open_for_second_card(&g, &st, 0));
+    assert_eq!(
+        commit_card(&g, &mut st, 0, second),
+        Err(InputError::AlreadyFinishedPlanning(0))
+    );
+    assert_eq!(uncommit_card(&mut st, 0), Ok(first));
+    assert!(!st.heroes[0].planning_done);
+    assert!(st.pending_inputs.is_empty());
+
+    // As duas de novo; o último herói a confirmar revela tudo.
+    commit_card(&g, &mut st, 0, first).unwrap();
+    commit_card(&g, &mut st, 0, second).unwrap();
+    assert_eq!(st.phase, Phase::Planning);
+    let brogan_card = st.heroes[1].hand[0];
+    commit_card(&g, &mut st, 1, brogan_card).unwrap();
+    process_stack(&g, &mut st);
+    assert_eq!(st.phase, Phase::Resolution);
+    assert_eq!(st.heroes[0].extra, Some(second));
+    let request = st.request.clone().expect("o Emmitt devolve uma carta");
+    assert_eq!(request.kind, ReqKind::SelectCard);
+    assert_eq!(request.player, goa2::engine::Player::Hero(0));
+    assert_eq!(request.options, [Sel::Card(first), Sel::Card(second)]);
+
+    // A carta devolvida volta à mão e a outra fica como a da vez.
+    submit_input(&mut st, Sel::Card(second)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.heroes[0].hand.contains(&second));
+    assert_eq!(st.heroes[0].extra, None);
+    assert_eq!(st.heroes[0].current, Some(first));
+}
+
+/// Emmitt, Reverse Time: a inversão de iniciativa só vale no turno seguinte ao da carta e na mesma
+/// rodada.
+#[test]
+fn emmitt_reverse_time_only_reverses_the_next_turn_of_the_same_round() {
+    use goa2::engine::phases::initiative_is_reversed;
+    let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
+    st.round = 2;
+    st.turn = 2;
+    let reverse = ActiveEffect {
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::ReversedInitiative,
+            EffectScope {
+                shape: Shape::Global,
+                range: 0,
+                origin: None,
+                affects: AffectsFilter::AllUnits,
+            },
+            DurationType::NextTurn,
+        )
+    };
+    create_effect(&g, &mut st, reverse);
+    assert!(!initiative_is_reversed(&st), "no turno da carta ainda não");
+    st.turn = 3;
+    assert!(initiative_is_reversed(&st));
+    st.turn = 4;
+    assert!(!initiative_is_reversed(&st), "dura só um turno");
+    st.turn = 3;
+    st.round = 3;
+    assert!(
+        !initiative_is_reversed(&st),
+        "não passa de uma rodada para a outra"
+    );
+}
+
+/// Emmitt, o instantâneo da virada do turno: `RemainedInPlace` e `HasTurnStartPosition` leem
+/// `last_turn_positions`, e o `ResolveTurnStartHex` só devolve a casa se ela estiver livre.
+#[test]
+fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
+    let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
+    let (emmitt, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let check = |st: &State, f: Filter, e: EntityId| f.bind(&g, st).check(&g, st, Cand::Entity(e));
+
+    // Sem instantâneo, ninguém tem casa de início de turno.
+    st.last_turn_positions = std::sync::Arc::new([]);
+    assert!(!check(&st, Filter::HasTurnStartPosition, brogan));
+    assert!(!check(&st, Filter::RemainedInPlace, brogan));
+
+    st.last_turn_positions = st.pos.clone();
+    assert!(check(&st, Filter::HasTurnStartPosition, brogan));
+    assert!(check(&st, Filter::RemainedInPlace, brogan));
+
+    // Saiu da casa (o outro herói é quem ocupa a casa dele agora): perdeu o "ficou no lugar", mas
+    // ainda tem a casa de início do turno, que agora está ocupada.
+    let (emmitt_at, brogan_at) = (st.pos[emmitt as usize], st.pos[brogan as usize]);
+    st.remove(brogan);
+    st.remove(emmitt);
+    st.place(brogan, emmitt_at.unwrap());
+    st.place(emmitt, brogan_at.unwrap());
+    assert!(!check(&st, Filter::RemainedInPlace, brogan));
+    assert!(check(&st, Filter::HasTurnStartPosition, brogan));
+
+    // A casa de início de turno do Emmitt está ocupada pelo Brogan: o passo falha (e aborta a ação
+    // se é obrigatório); com a casa livre, publica a casa.
+    st.ctx.set(Key::BttfTarget, Val::Entity(emmitt));
+    let resolve = || Step::ResolveTurnStartHex {
+        unit_key: Key::BttfTarget,
+        output_key: Key::BttfTargetHex,
+    };
+    run(&g, &mut st, vec![resolve()]);
+    assert!(st.ctx.get(Key::BttfTargetHex).is_none());
+    st.remove(brogan);
+    run(&g, &mut st, vec![resolve()]);
+    let Some(Val::Hex(h)) = st.ctx.get(Key::BttfTargetHex) else {
+        panic!("a casa livre devia sair");
+    };
+    assert_eq!(g.board.tile_at(*h), emmitt_at);
+}
