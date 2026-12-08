@@ -97,6 +97,7 @@ impl MoveSequence {
             });
             filters.push(Filter::StraightLinePath {
                 origin: Some(actor),
+                origin_key: None,
                 pass_through,
             });
         }
@@ -177,6 +178,12 @@ pub struct MoveUnit {
     pub is_movement_action: bool,
     pub pass_through: bool,
     pub force_straight_line: bool,
+    /// `crossed_obstacles_output_key`: guarda a lista das casas por onde passou (sem a de
+    /// chegada) que eram obstáculo, quando o movimento é em linha reta; vazia nos outros.
+    pub crossed_obstacles_key: Option<Key>,
+    /// `success_output_key`: `true` se o movimento aconteceu; a chave é tirada antes de cada
+    /// tentativa (também quando o passo é pulado: `Step::on_skip`).
+    pub success_key: Option<Key>,
 }
 
 impl Default for MoveUnit {
@@ -189,12 +196,17 @@ impl Default for MoveUnit {
             is_movement_action: false,
             pass_through: false,
             force_straight_line: false,
+            crossed_obstacles_key: None,
+            success_key: None,
         }
     }
 }
 
 impl MoveUnit {
     pub fn resolve(&self, base: &Base, game: &Game, st: &mut State) -> StepResult {
+        if let Some(k) = self.success_key {
+            st.ctx.remove(k);
+        }
         let Some(unit) = self.unit.resolve(st) else {
             return StepResult::done();
         };
@@ -229,6 +241,7 @@ impl MoveUnit {
                 Filter::InStraightLine { origin: Some(unit) },
                 Filter::StraightLinePath {
                     origin: Some(unit),
+                    origin_key: None,
                     pass_through: self.pass_through,
                 },
             ]
@@ -241,7 +254,28 @@ impl MoveUnit {
         if mines_on_board(st) {
             not_ported!("MoveUnitStep com minas no tabuleiro");
         }
+        if let Some(k) = self.crossed_obstacles_key {
+            let crossed = if self.force_straight_line {
+                let between = game.board.tile(start).hex.line_to(dest).unwrap_or_default();
+                let between = &between[..between.len().saturating_sub(1)];
+                between
+                    .iter()
+                    .filter(|h| {
+                        game.board
+                            .tile_at(**h)
+                            .is_some_and(|t| rules::is_obstacle_for_actor(game, st, t, Some(actor)))
+                    })
+                    .map(|h| Val::Hex(*h))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            st.ctx.set(k, Val::List(crossed));
+        }
         st.place(unit, end);
+        if let Some(k) = self.success_key {
+            st.ctx.set(k, Val::Bool(true));
+        }
         let (from, range) = (game.board.tile(start).hex, self.range);
         st.emit(|| {
             GameEvent::new(EventType::UnitMoved)

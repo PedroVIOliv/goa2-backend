@@ -508,6 +508,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     } else {
         0
     };
+    let restrictions = crate::steps::move_restrictions(&steps);
     out.extend(steps);
     out.push(
         Step::SetContextFlag {
@@ -523,7 +524,12 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         value: val,
         is_primary,
     };
-    out.extend(crate::steps::action_checks_after(game, st, action));
+    out.extend(crate::steps::action_checks_after(
+        game,
+        st,
+        action,
+        restrictions,
+    ));
     out.push(
         Step::SetContextFlag {
             key: Key::RepeatedAction,

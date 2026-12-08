@@ -445,6 +445,7 @@ pub fn process_stack(game: &Game, st: &mut State) {
         count += 1;
         assert!(count <= 1000, "laço infinito na pilha de passos");
         if frame.should_skip(&st.ctx) {
+            frame.step.on_skip(st);
             continue;
         }
         let result = frame.step.resolve(&mut frame.base, game, st);

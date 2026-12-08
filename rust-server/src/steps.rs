@@ -277,6 +277,12 @@ pub enum Step {
         hero: Option<u8>,
         exclude_target_key: Option<Key>,
     },
+    /// `ForceDefenseCardMovementStep` (`steps/movement.py`): quem defendeu (a chave, ou o
+    /// `defender_id` do contexto) faz, se puder, a ação de movimento da carta com que defendeu,
+    /// em linha reta e a distância toda.
+    ForceDefenseCardMovement {
+        defender_key: Key,
+    },
     /// `RestoreActionContextStep` (`steps/phases.py`).
     RestoreActionContext {
         other_hero_action: bool,
@@ -326,6 +332,7 @@ pub enum Step {
     },
     // steps/markers.py
     PlaceToken(markers::PlaceToken),
+    PlaceTokenTrail(markers::PlaceTokenTrail),
     RemoveToken {
         /// `token_id`/`token_key`: sem ficha na chave, nada acontece.
         token: UnitRef,
@@ -336,6 +343,12 @@ pub enum Step {
 impl From<markers::PlaceToken> for Step {
     fn from(p: markers::PlaceToken) -> Step {
         Step::PlaceToken(p)
+    }
+}
+
+impl From<markers::PlaceTokenTrail> for Step {
+    fn from(p: markers::PlaceTokenTrail) -> Step {
+        Step::PlaceTokenTrail(p)
     }
 }
 
@@ -406,6 +419,22 @@ impl Step {
             victim: UnitRef::Id(victim),
             killer,
             assist_multiplier: 1,
+        }
+    }
+
+    /// O que o passo grava quando `active_if` ou `skip_if` o pulam (o `should_skip` do Python):
+    /// a contagem 0, a lista vazia, e o `MoveUnit` tira a marca de sucesso. O resto não faz nada.
+    pub fn on_skip(&self, st: &mut State) {
+        match self {
+            Step::Count(c) => st.ctx.set(c.output_key, Val::Int(0)),
+            Step::CollectUnits(c) => st.ctx.set(c.output_key, Val::List(Vec::new())),
+            Step::MultiSelect(m) => st.ctx.set(m.output_key, Val::List(Vec::new())),
+            Step::MoveUnit(m) => {
+                if let Some(k) = m.success_key {
+                    st.ctx.remove(k);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -766,6 +795,9 @@ impl Step {
             } => {
                 cards::perform_primary_action(*card_key, *hero, *exclude_target_key, base, game, st)
             }
+            Step::ForceDefenseCardMovement { defender_key } => {
+                cards::force_defense_card_movement(*defender_key, game, st)
+            }
             Step::RestoreActionContext { .. } => {
                 st.ctx.restore_action_context();
                 StepResult::done()
@@ -826,6 +858,7 @@ impl Step {
                 target_hex,
             } => crate::end_phase::place_unit(*unit, *destination_key, *target_hex, base, game, st),
             Step::PlaceToken(p) => p.resolve(game, st),
+            Step::PlaceTokenTrail(p) => p.resolve(st),
             Step::RemoveToken { token } => markers::remove_token(*token, game, st),
             Step::MoveToken(m) => m.resolve(game, st),
         }
@@ -1118,9 +1151,22 @@ pub fn card_action_lifecycle(
     action: CardAction,
     action_steps: Vec<Frame>,
 ) -> Vec<Frame> {
+    let mut steps = lifecycle_without_piece(game, st, action, action_steps, true);
+    steps.insert(0, Step::ChooseActingPiece { hero: action.hero }.into());
+    steps
+}
+
+/// `build_card_action_lifecycle` sem o `ChooseActingPieceStep` do começo (o movimento forçado do
+/// defensor não escolhe peça) e, com `after_resolve_card` falso, sem o `AFTER_RESOLVE_CARD`.
+pub fn lifecycle_without_piece(
+    game: &Game,
+    st: &State,
+    action: CardAction,
+    action_steps: Vec<Frame>,
+    after_resolve_card: bool,
+) -> Vec<Frame> {
     let hero = action.hero;
-    let mut steps: Vec<Frame> = vec![Step::ChooseActingPiece { hero }.into()];
-    steps.extend(action_checks_before(Some(action.action)));
+    let mut steps: Vec<Frame> = action_checks_before(Some(action.action));
     if action.is_primary {
         steps.push(
             Step::ResolvePreActionMovement {
@@ -1136,10 +1182,37 @@ pub fn card_action_lifecycle(
             .into(),
         );
     }
+    let restrictions = move_restrictions(&action_steps);
     steps.extend(action_steps);
-    steps.extend(action_checks_after(game, st, action));
-    steps.push(passive(Trigger::AfterResolveCard));
+    steps.extend(action_checks_after(game, st, action, restrictions));
+    if after_resolve_card {
+        steps.push(passive(Trigger::AfterResolveCard));
+    }
     steps
+}
+
+/// `move_restrictions` (`steps/movement.py`): o que o movimento dos `steps` restringe, para uma
+/// repetição da ação manter. O dicionário do Python vai como lista de pares [campo, verdadeiro].
+pub fn move_restrictions(steps: &[Frame]) -> Val {
+    let mut found: Vec<&'static str> = Vec::new();
+    for f in steps {
+        if let Step::MoveSequence(m) = &f.step {
+            for (name, on) in [
+                ("force_straight_line", m.force_straight_line),
+                ("force_full_distance", m.force_full_distance),
+            ] {
+                if on && !found.contains(&name) {
+                    found.push(name);
+                }
+            }
+        }
+    }
+    Val::List(
+        found
+            .into_iter()
+            .map(|n| Val::List(vec![Val::Str(n), Val::Bool(true)]))
+            .collect(),
+    )
 }
 
 fn passive(trigger: Trigger) -> Frame {
@@ -1167,7 +1240,12 @@ pub fn action_checks_before(act: Option<Action>) -> Vec<Frame> {
 }
 
 /// `action_checks_after`.
-pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<Frame> {
+pub fn action_checks_after(
+    game: &Game,
+    st: &State,
+    action: CardAction,
+    restrictions: Val,
+) -> Vec<Frame> {
     let CardAction {
         hero,
         card,
@@ -1211,12 +1289,7 @@ pub fn action_checks_after(game: &Game, st: &State, action: CardAction) -> Vec<F
             steps.push(flag(Key::BasicActionEffectId, Val::Card(card)));
         }
         steps.push(flag(Key::BasicActionCardId, Val::Card(card)));
-        // `move_restrictions` só lista `force_straight_line`/`force_full_distance` verdadeiros de
-        // um `MoveSequenceStep`; o `Step::MoveSequence` ainda não tem esses campos, então fica vazio.
-        steps.push(flag(
-            Key::BasicActionMoveRestrictions,
-            Val::List(Vec::new()),
-        ));
+        steps.push(flag(Key::BasicActionMoveRestrictions, restrictions));
         steps.push(passive(Trigger::AfterBasicAction));
     }
     if is_primary {

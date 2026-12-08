@@ -3,7 +3,7 @@
 
 use crate::active::{self, EffectType};
 use crate::context::{Key, Val};
-use crate::data::{Action, CardState};
+use crate::data::{Action, CardState, Stat};
 use crate::engine::{
     Base, CardRef, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult, UnitRef,
 };
@@ -11,6 +11,7 @@ use crate::filters::{Filter, UnitKind};
 use crate::not_ported;
 use crate::rules;
 use crate::state::{CardId, EntityKind, Game, State};
+use crate::steps::movement::MoveSequence;
 use crate::steps::selection::MultiSelect;
 use crate::steps::utility::ForEach;
 use crate::steps::{CardContainer, SelectStep, Step, TargetType};
@@ -252,6 +253,99 @@ pub fn perform_primary_action(
         inject_exclusion(&mut steps, key);
     }
     steps.push(restore_action_context());
+    StepResult::then(steps)
+}
+
+/// `ForceDefenseCardMovementStep` (`steps/movement.py`, regras ≥ `SHARED_ACTION_LIFECYCLE`).
+pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut State) -> StepResult {
+    let Some(&Val::Card(card)) = st.ctx.some(Key::DefenseCardId) else {
+        return StepResult::done();
+    };
+    let defender = [defender_key, Key::DefenderId]
+        .into_iter()
+        .find_map(|k| st.ctx.get(k).filter(|v| v.truthy()).and_then(Val::entity));
+    let Some(h) = defender.and_then(|d| st.hero_of(d)) else {
+        return StepResult::done();
+    };
+    let me = st.hero_entity(h);
+    // A carta pode estar no descarte ou ainda jogada.
+    let hs = &st.heroes[h as usize];
+    if !hs.discard.contains(&card) && !hs.played.iter().flatten().any(|c| *c == card) {
+        return StepResult::done();
+    }
+    // Quem defende "faz" a ação de movimento (se puder): o que proíbe movimento vale contra a
+    // carta de defesa.
+    if !rules::can_perform_action(game, st, me, Action::Movement, Some(card)) {
+        return StepResult::done();
+    }
+    // Virada para baixo, a carta perdeu as ações (`current_*`).
+    let primary = rules::current_primary(game, st, card) == Some(Action::Movement);
+    let secondary = rules::current_secondary(game, st, card)
+        .iter()
+        .find(|(a, _)| *a == Action::Movement)
+        .map(|&(_, v)| v as i32);
+    if !primary && secondary.is_none() {
+        return StepResult::done();
+    }
+    st.ctx.push_action_context(Action::Movement, card, me);
+    let (value, mut action_steps) = if primary {
+        let stats = crate::effects::compute_card_stats(game, st, me, card);
+        let steps = if game.effect(card).is_some() {
+            crate::effects::get_steps(game, st, h, card)
+        } else {
+            vec![MoveSequence::new(h, stats.primary_value, Key::TargetHex).into()]
+        };
+        (stats.primary_value, steps)
+    } else {
+        let base = secondary.unwrap_or(0);
+        let value = rules::computed_stat(game, st, me, Stat::Movement, base);
+        let step = MoveSequence {
+            range_stat: true,
+            ..MoveSequence::new(h, base, Key::TargetHex)
+        };
+        (value, vec![step.into()])
+    };
+    for f in &mut action_steps {
+        if let Step::MoveSequence(m) = &mut f.step {
+            if !primary {
+                m.destination_key = Key::SjForcedDest;
+            }
+            m.force_straight_line = true;
+            m.force_full_distance = true;
+            f.base.optional = false;
+        }
+    }
+    let action = crate::steps::CardAction {
+        hero: h,
+        card,
+        action: Action::Movement,
+        value,
+        is_primary: primary,
+    };
+    let lifecycle = crate::steps::lifecycle_without_piece(game, st, action, action_steps, false);
+    // O defensor age enquanto anda; o `RestoreActionContext` de outro herói segura o aborto
+    // (a incapacidade dele não para o texto de quem atacou).
+    let mut steps: Vec<Frame> = vec![
+        Step::SetActor {
+            actor: UnitRef::Id(me),
+            save_key: Some(Key::SjSavedActor),
+        }
+        .into(),
+    ];
+    steps.extend(lifecycle);
+    steps.push(
+        Step::RestoreActionContext {
+            other_hero_action: true,
+        }
+        .into(),
+    );
+    steps.push(
+        Step::SetActor {
+            actor: UnitRef::Key(Key::SjSavedActor),
+            save_key: Some(Key::SjSavedActorUnused),
+        }
+        .into(),
+    );
     StepResult::then(steps)
 }
 
