@@ -66,6 +66,43 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
     }
 }
 
+/// As casas oferecidas numa seleção de casa, na ordem do Python (`Board::py_order`), já sem as
+/// que algum filtro com lista barata (`Bound::tiles`) recusa: o resultado é o mesmo de varrer o
+/// mapa inteiro e testar cada casa (os filtros rodam depois, nesta lista, como antes), só que
+/// sem pagar o mapa todo (572 casas) por seleção.
+fn hex_candidates<'a>(
+    game: &Game,
+    bound: impl Iterator<Item = &'a crate::engine::filters::Bound>,
+) -> Vec<Cand> {
+    let shortest = bound
+        .filter_map(|b| b.tiles(game))
+        .min_by_key(|tiles| tiles.len());
+    let Some(mut tiles) = shortest else {
+        return game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect();
+    };
+    // Em ordem de `py_order` sem ordenar: um bit por posição (os mapas têm até 806 casas), lido
+    // do menor para o maior. Passou de 1024 casas, ordena.
+    let board = &game.board;
+    if board.py_order.len() > 1024 {
+        tiles.sort_unstable_by_key(|&t| board.py_rank[t as usize]);
+        return tiles.into_iter().map(Cand::Tile).collect();
+    }
+    let mut bits = [0u64; 16];
+    for &t in &tiles {
+        let rank = board.py_rank[t as usize] as usize;
+        bits[rank >> 6] |= 1 << (rank & 63);
+    }
+    let mut out = Vec::with_capacity(tiles.len());
+    for (w, mut word) in bits.into_iter().enumerate() {
+        while word != 0 {
+            let rank = w * 64 + word.trailing_zeros() as usize;
+            out.push(Cand::Tile(board.py_order[rank]));
+            word &= word - 1;
+        }
+    }
+    out
+}
+
 /// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
 /// (exclui quem age e os imunes), se a carta já não os trouxe.
 pub fn implied_filters(
@@ -286,19 +323,6 @@ impl SelectStep {
         let Some(actor) = actor_e.and_then(|e| st.hero_of(e)) else {
             not_ported!("SelectStep sem herói agindo")
         };
-        let candidates: Vec<Cand> = match self.target {
-            TargetType::Hex | TargetType::Unit | TargetType::UnitOrToken => {
-                board_candidates(self.target, game, st)
-            }
-            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
-            TargetType::Card => {
-                let hero = self
-                    .context_hero
-                    .and_then(|h| h.resolve(st))
-                    .unwrap_or(actor);
-                self.card_candidates(game, st, hero)
-            }
-        };
         let implied = implied_filters(
             self.target,
             &self.filters,
@@ -311,6 +335,18 @@ impl SelectStep {
             .chain(&implied)
             .map(|f| (f.is_range(), f.bind(game, st)))
             .collect();
+        let candidates: Vec<Cand> = match self.target {
+            TargetType::Hex => hex_candidates(game, bound.iter().map(|b| &b.1)),
+            TargetType::Unit | TargetType::UnitOrToken => board_candidates(self.target, game, st),
+            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
+            TargetType::Card => {
+                let hero = self
+                    .context_hero
+                    .and_then(|h| h.resolve(st))
+                    .unwrap_or(actor);
+                self.card_candidates(game, st, hero)
+            }
+        };
         let valid: Vec<Cand> = candidates
             .into_iter()
             .filter(|c| {

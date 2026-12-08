@@ -1,6 +1,6 @@
 //! As rotas REST. Erros saem como `{"detail": ...}`, com os status e os textos do Python.
 
-use crate::registry::{CreateError, NewGame, Registry};
+use crate::registry::{CreateError, GameError, HistoryError, NewGame, Registry};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
@@ -285,7 +285,7 @@ pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
         game_type,
         player_names: body.player_names,
     };
-    match reg.create(new) {
+    match reg.create(new).await {
         Ok(created) => {
             let tokens: Vec<Value> = created
                 .player_tokens
@@ -351,6 +351,43 @@ pub async fn spectator_token(
             &json!({"game_id": game_id, "spectator_token": token}),
         ),
         None => detail(StatusCode::NOT_FOUND, format!("Game '{game_id}' not found")),
+    }
+}
+
+/// `GET /games/{id}/overrides/history`: as decisões do log, com o rótulo do ponto de vista de
+/// quem pergunta. **Diferença do Python** (que deixa um token de outra partida ler): o token tem
+/// de ser desta partida.
+pub async fn overrides_history(
+    State(reg): Reg,
+    Path(game_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (token_game, seat) = match bearer(&reg, &headers) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if token_game != game_id {
+        return detail(StatusCode::FORBIDDEN, "Token does not match this game");
+    }
+    match reg.history(&game_id, seat).await {
+        Ok(body) => json_response(StatusCode::OK, &body),
+        Err(HistoryError::Game(error)) => game_error(&game_id, error),
+        Err(HistoryError::Log(why)) => {
+            crate::live::log(&format!("partida {game_id}: histórico: {why}"));
+            detail(StatusCode::INTERNAL_SERVER_ERROR, why)
+        }
+    }
+}
+
+/// A resposta de uma partida que não está disponível.
+fn game_error(game_id: &str, error: GameError) -> Response {
+    match error {
+        GameError::NotFound => detail(StatusCode::NOT_FOUND, "Game not found"),
+        GameError::Unrecoverable(why) => detail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Game '{game_id}' could not be restored from its log: {why}"),
+        ),
+        GameError::Busy => detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full"),
     }
 }
 

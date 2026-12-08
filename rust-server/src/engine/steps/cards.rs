@@ -437,7 +437,7 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
         not_ported!("limpar sem quem age no tabuleiro")
     };
-    let near_token = st.entities.iter().zip(&st.pos).any(|(e, p)| {
+    let near_token = st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
         matches!(e.kind, EntityKind::Token(_))
             && p.is_some_and(|p| game.board.tile(p).hex.distance(game.board.tile(o).hex) <= 1)
     });

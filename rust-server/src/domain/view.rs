@@ -103,7 +103,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
     // Campo antigo, de uma faixa só: com mais de uma, `null`.
     view.insert(
         "active_zone_id".into(),
-        match st.battle_zones.as_slice() {
+        match &st.battle_zones[..] {
             [z] => json!(zone_id(*z)),
             _ => Value::Null,
         },
@@ -112,7 +112,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
         "battle_zones".into(),
         lanes
             .iter()
-            .zip(&st.battle_zones)
+            .zip(st.battle_zones.iter())
             .map(|(l, z)| (l.id.clone(), json!(zone_id(*z))))
             .collect::<Map<_, _>>()
             .into(),
@@ -121,7 +121,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
         "wave_counters".into(),
         lanes
             .iter()
-            .zip(&st.waves)
+            .zip(st.waves.iter())
             .map(|(l, w)| (l.id.clone(), json!(w)))
             .collect::<Map<_, _>>()
             .into(),

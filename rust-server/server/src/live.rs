@@ -8,16 +8,30 @@
 //! **Cada comando é uma transação** (`Live::mutate`): cópia do `State` e da sessão antes, e a
 //! aplicação dentro de `catch_unwind`. Em pânico (ou erro) a cópia volta, só o autor recebe
 //! `ERROR`, e a partida segue. O envio vem depois da aplicação, então nada saiu ainda.
+//!
+//! **O log** (`GameLog`, opcional): cada jogada aceita vira uma linha do log de decisões, no
+//! formato do Python, **antes** do envio. O log é o save: o rewind e a volta depois de um reinício
+//! refazem a partida dele (`goa2::engine::replay`). Sem log (`log: None`) nada disso existe, e a
+//! partida não custa nada a mais. O relógio (F6) vai morar aqui, ao lado do `State`, e não dentro
+//! dele: o rewind troca `game`, `st` e `session` e deixa o resto como está, então não há como
+//! perder o relógio (o defeito 2 do Python, `docs/defeitos-do-python.md`).
 
+use crate::history;
+use crate::overrides::{self, FAMILIES, Proposal};
+use crate::store::{self, Meta, Store};
+use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
+use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{GameOptions, Session, SessionResult, py_str};
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// Onde a conexão senta: um herói (índice em `Game::heroes`) ou a arquibancada.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -48,6 +62,154 @@ pub enum Cmd {
     Leave { conn: u64 },
     /// Uma mensagem de texto do cliente, como chegou.
     Text { conn: u64, text: String },
+    /// `GET /games/{id}/overrides/history`: o log lido, com os rótulos do ponto de vista de `seat`.
+    History {
+        seat: Seat,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// O registro quer tirar a partida da memória (o teto de partidas): `true` se ela aceitou
+    /// (parada, sem conexão, sem votação aberta); aceitando, a tarefa fecha a fila e termina.
+    Evict(oneshot::Sender<bool>),
+}
+
+/// O que o registro enxerga de uma partida sem pedir nada a ela: serve a escolher quem sai da
+/// memória (a parada há mais tempo e sem conexão).
+#[derive(Debug)]
+pub struct Stats {
+    base: Instant,
+    connections: AtomicUsize,
+    last_active_ms: AtomicU64,
+    finished: AtomicBool,
+}
+
+impl Stats {
+    pub fn new() -> Stats {
+        Stats {
+            base: Instant::now(),
+            connections: AtomicUsize::new(0),
+            last_active_ms: AtomicU64::new(0),
+            finished: AtomicBool::new(false),
+        }
+    }
+
+    /// Conexões abertas agora.
+    pub fn connections(&self) -> usize {
+        self.connections.load(Ordering::Relaxed)
+    }
+
+    /// Há quanto tempo ninguém mexe na partida.
+    pub fn idle(&self) -> Duration {
+        let last = Duration::from_millis(self.last_active_ms.load(Ordering::Relaxed));
+        self.base.elapsed().saturating_sub(last)
+    }
+
+    /// A partida acabou (`GAME_OVER`).
+    pub fn finished(&self) -> bool {
+        self.finished.load(Ordering::Relaxed)
+    }
+
+    fn touch(&self, connections: usize, finished: bool) {
+        self.connections.store(connections, Ordering::Relaxed);
+        self.finished.store(finished, Ordering::Relaxed);
+        let now = u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_active_ms.store(now, Ordering::Relaxed);
+    }
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        Stats::new()
+    }
+}
+
+/// O log de decisões de uma partida em disco (`replays/<id>.jsonl`) e o que é preciso para
+/// refazê-la. Só existe com o log ligado; sem ele `Live::log` é `None`.
+///
+/// Na memória fica só o que cabe em poucos bytes: quantas decisões o arquivo tem (o `to` do rewind
+/// mede nesse espaço). O conteúdo é lido do arquivo quando alguém pede (rewind, histórico).
+pub struct GameLog {
+    path: PathBuf,
+    meta_path: PathBuf,
+    meta: Meta,
+    setup: Setup,
+    options: GameOptions,
+    heroes: Arc<Vec<HeroDef>>,
+    decisions: usize,
+    max_records: Option<usize>,
+    /// Uma escrita falhou: nada mais é escrito (o arquivo continua um prefixo que se refaz) e o
+    /// rewind é recusado, porque refazer do arquivo daria outra partida.
+    failed: bool,
+}
+
+impl GameLog {
+    pub fn new(
+        store: &Store,
+        meta: Meta,
+        setup: Setup,
+        heroes: Arc<Vec<HeroDef>>,
+        decisions: usize,
+        max_records: Option<usize>,
+    ) -> GameLog {
+        GameLog {
+            path: store.log_path(&meta.game_id),
+            meta_path: store.meta_path(&meta.game_id),
+            options: meta.options(),
+            meta,
+            setup,
+            heroes,
+            decisions,
+            max_records,
+            failed: false,
+        }
+    }
+
+    /// O teto de registros (`GOA2_MAX_LOG_RECORDS`) foi atingido.
+    pub fn is_full(&self) -> bool {
+        self.max_records.is_some_and(|max| self.decisions >= max)
+    }
+
+    /// Acrescenta um registro (com o `ts`, como o Python). Em erro de disco o log para de vez.
+    fn append(&mut self, mut record: Map<String, Value>) -> Result<(), String> {
+        if self.failed {
+            return Err("the replay log stopped after a write error".into());
+        }
+        let decision = is_decision(&Value::Object(record.clone()));
+        record.insert("ts".into(), json!(store::now_secs()));
+        let line = serde_json::to_string(&Value::Object(record)).map_err(|e| e.to_string())?;
+        if let Err(e) = store::append_line(&self.path, &line) {
+            self.failed = true;
+            let why = format!(
+                "could not write the replay log {}: {e}",
+                self.path.display()
+            );
+            log(&why);
+            return Err(why);
+        }
+        self.decisions += usize::from(decision);
+        Ok(())
+    }
+
+    /// As decisões do arquivo.
+    fn read(&self) -> Result<Vec<Value>, String> {
+        match std::fs::metadata(&self.path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            _ => store::read_log(&self.path).map(|l| l.decisions),
+        }
+    }
+
+    /// Marca a primeira entrada de um jogador no `meta.json`.
+    fn mark_joined(&mut self) {
+        if self.meta.joined {
+            return;
+        }
+        self.meta.joined = true;
+        if let Err(e) = self.meta.write(&self.meta_path) {
+            log(&format!(
+                "não consegui gravar {}: {e}",
+                self.meta_path.display()
+            ));
+        }
+    }
 }
 
 struct Conn {
@@ -96,13 +258,22 @@ pub struct Live {
     pub hero_names: Map<String, Value>,
     conns: Vec<Conn>,
     max_spectators: Option<usize>,
+    /// O log em disco; `None` com o log desligado (sem rewind, sem histórico, sem volta).
+    log: Option<GameLog>,
+    stats: Arc<Stats>,
+    /// A proposta de rewind aberta, se houver (uma por vez).
+    proposal: Option<Proposal>,
+    override_timeout: Duration,
 }
+
+/// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta (padrão 120 s).
+pub const OVERRIDE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn log(message: &str) {
     eprintln!("goa2-server: {message}");
 }
 
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<String>()
         .cloned()
@@ -139,6 +310,18 @@ impl Live {
         options: GameOptions,
     ) -> Live {
         let session = Session::new(&game, &st, options);
+        Live::resumed(id, game, st, session, hero_names, max_spectators)
+    }
+
+    /// Uma partida com a sessão já pronta (refeita do log).
+    pub fn resumed(
+        id: String,
+        game: Game,
+        st: State,
+        session: Session,
+        hero_names: Map<String, Value>,
+        max_spectators: Option<usize>,
+    ) -> Live {
         Live {
             id,
             game,
@@ -147,7 +330,55 @@ impl Live {
             hero_names,
             conns: Vec::new(),
             max_spectators,
+            log: None,
+            stats: Arc::new(Stats::new()),
+            proposal: None,
+            override_timeout: OVERRIDE_TIMEOUT,
         }
+    }
+
+    /// Liga o log em disco (o cabeçalho já está escrito, ou foi lido).
+    pub fn with_log(mut self, log: GameLog) -> Live {
+        self.log = Some(log);
+        self
+    }
+
+    pub fn with_override_timeout(mut self, timeout: Duration) -> Live {
+        self.override_timeout = timeout;
+        self
+    }
+
+    /// O que o registro enxerga desta partida.
+    pub fn stats(&self) -> Arc<Stats> {
+        Arc::clone(&self.stats)
+    }
+
+    /// Quando a tarefa precisa acordar sem comando nenhum: o fim da votação aberta (o relógio da
+    /// F6 entra aqui, num prazo só: o menor dos dois).
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.proposal.as_ref().map(|p| p.deadline)
+    }
+
+    /// Acordou pelo prazo: a proposta que venceu expira (uma recusa por falta de votos).
+    pub fn on_deadline(&mut self) {
+        if self
+            .proposal
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.deadline)
+        {
+            self.resolve_override("expired");
+        }
+        self.sync_stats();
+    }
+
+    /// Pode sair da memória: ninguém conectado, nenhuma votação aberta, e há log de onde voltar.
+    fn can_evict(&self) -> bool {
+        self.conns.is_empty() && self.proposal.is_none() && self.log.is_some()
+    }
+
+    fn sync_stats(&self) {
+        self.stats
+            .touch(self.conns.len(), self.st.phase == Phase::GameOver);
     }
 
     fn viewer(seat: Seat) -> Viewer {
@@ -168,7 +399,15 @@ impl Live {
             Cmd::Join { seat, conn, tx } => self.join(seat, conn, tx),
             Cmd::Leave { conn } => self.conns.retain(|c| c.id != conn),
             Cmd::Text { conn, text } => self.on_text(conn, &text),
+            Cmd::History { seat, reply } => {
+                let _ = reply.send(self.history(seat));
+            }
+            // Só `run` tem a fila para fechar; quem chega aqui não sai da memória.
+            Cmd::Evict(reply) => {
+                let _ = reply.send(false);
+            }
         }
+        self.sync_stats();
     }
 
     // ---- Envio ---------------------------------------------------------------------------------
@@ -359,6 +598,11 @@ impl Live {
                 self.conns.len() - 1
             }
         };
+        if matches!(seat, Seat::Hero(_))
+            && let Some(log) = &mut self.log
+        {
+            log.mark_joined();
+        }
         let shared = self.shared();
         let update = self.state_update(&shared, Self::viewer(seat), &[], None);
         self.reply(at, &update);
@@ -415,9 +659,15 @@ impl Live {
                 );
             }
             "ROLLBACK" => self.mutate(ci, Mutation::Rollback, action_id),
-            // Existem no Python; entram nas fatias F4 a F11 do desenho.
+            // A votação não muda o jogo por si só (não é uma jogada): só o resultado muda.
+            "PROPOSE_OVERRIDE" | "VOTE_OVERRIDE" | "CANCEL_OVERRIDE" => {
+                if let Err(text) = self.override_message(ci, &msg_type, &data) {
+                    self.error(ci, &text);
+                }
+            }
+            // Existem no Python; entram nas fatias F6 a F11 do desenho.
             "UNCOMMIT_CARD" | "FINISH_PLANNING" | "STARTING_POSITION" | "SET_READY"
-            | "CHEATS_GOLD" | "PROPOSE_OVERRIDE" | "VOTE_OVERRIDE" | "CANCEL_OVERRIDE" => {
+            | "CHEATS_GOLD" => {
                 self.error(ci, &format!("Message type not supported yet: {msg_type}"));
             }
             _ => {
@@ -436,6 +686,13 @@ impl Live {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
         };
+        // O teto de registros (desligado por padrão): a partida para de aceitar jogadas, e o que
+        // já está no log continua se refazendo.
+        if self.log.as_ref().is_some_and(GameLog::is_full) {
+            return self.error(ci, "Game log is full; no more moves are accepted");
+        }
+        // A rodada e o turno de **antes** da jogada, como o Python grava.
+        let (round, turn) = (self.st.round, self.st.turn);
         let before = (self.st.clone(), self.session.clone());
         let Live {
             game, st, session, ..
@@ -450,7 +707,10 @@ impl Live {
             Mutation::Rollback => session.rollback(game, st, hero),
         }));
         match applied {
-            Ok(Ok(result)) => self.fan_out(ci, &result, action_id.as_deref()),
+            Ok(Ok(result)) => {
+                self.record(&mutation, hero, round, turn);
+                self.fan_out(ci, &result, action_id.as_deref());
+            }
             Ok(Err(e)) => {
                 // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
                 // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica.
@@ -470,6 +730,261 @@ impl Live {
                 );
             }
         }
+    }
+
+    /// Grava a jogada aceita no log (`record_commit`, `record_pass`, `record_input`,
+    /// `record_rollback`), antes do envio. Sem log, não faz nada. Erro de disco não derruba a
+    /// partida (como no Python): o log para e o servidor avisa.
+    fn record(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8) {
+        let Some(gl) = &mut self.log else {
+            return;
+        };
+        let mut record = Map::new();
+        let (kind, extra) = match mutation {
+            Mutation::Commit(card) => ("commit", Some(("card", json!(card)))),
+            Mutation::Pass => ("pass", None),
+            Mutation::Submit { selection, .. } => ("input", Some(("sel", selection.clone()))),
+            Mutation::Rollback => ("rollback", None),
+        };
+        record.insert("type".into(), json!(kind));
+        record.insert("r".into(), json!(round));
+        record.insert("t".into(), json!(turn));
+        record.insert("hero".into(), json!(self.game.heroes[hero as usize].id));
+        if let Some((key, value)) = extra {
+            record.insert(key.into(), value);
+        }
+        if let Err(why) = gl.append(record) {
+            log(&format!("partida {}: {why}", self.id));
+        }
+    }
+
+    // ---- Votação e rewind -----------------------------------------------------------------------
+
+    /// Os jogadores com uma conexão aberta, em ordem. Espectador não conta.
+    fn connected_heroes(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .conns
+            .iter()
+            .filter_map(|c| match c.seat {
+                Seat::Hero(h) => Some(self.game.heroes[h as usize].id.clone()),
+                Seat::Spectator => None,
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// `PROPOSE_OVERRIDE`, `VOTE_OVERRIDE` e `CANCEL_OVERRIDE` (`_handle_override_message`). O
+    /// erro é o texto do `ERROR` ao autor.
+    fn override_message(
+        &mut self,
+        ci: usize,
+        msg_type: &str,
+        data: &Map<String, Value>,
+    ) -> Result<(), String> {
+        let Seat::Hero(h) = self.conns[ci].seat else {
+            return Ok(());
+        };
+        let hero = self.game.heroes[h as usize].id.clone();
+        if msg_type == "PROPOSE_OVERRIDE" {
+            return self.propose(&hero, data);
+        }
+        let matches = self.proposal.as_ref().is_some_and(|p| {
+            data.get("proposal_id").and_then(Value::as_str) == Some(p.id.as_str())
+        });
+        if !matches {
+            return Err("No matching open proposal".into());
+        }
+        let Some(proposal) = self.proposal.as_mut() else {
+            return Err("No matching open proposal".into());
+        };
+        if msg_type == "VOTE_OVERRIDE" {
+            let approve = overrides::py_truthy(data.get("approve"));
+            proposal.vote(&hero, approve).map_err(str::to_string)?;
+            match proposal.outcome() {
+                None => {
+                    let update = proposal.updated_msg();
+                    self.relay(&update, None);
+                }
+                Some(outcome) => self.resolve_override(outcome),
+            }
+            return Ok(());
+        }
+        // CANCEL_OVERRIDE
+        if hero != proposal.proposer {
+            return Err("Only the proposer may cancel an override proposal".into());
+        }
+        self.resolve_override("cancelled");
+        Ok(())
+    }
+
+    /// `PROPOSE_OVERRIDE` (`create_proposal` e a conferência do alvo). Só o rewind existe.
+    fn propose(&mut self, hero: &str, data: &Map<String, Value>) -> Result<(), String> {
+        if self.proposal.is_some() {
+            return Err("Another override proposal is already open".into());
+        }
+        let family = data.get("family").and_then(Value::as_str);
+        if !family.is_some_and(|f| FAMILIES.contains(&f)) {
+            return Err(format!("family must be one of: {}", FAMILIES.join(", ")));
+        }
+        if family != Some("rewind") {
+            // As outras famílias chegam com a F7 (overrides) e a F6 (pausa).
+            return Err(format!(
+                "Override family '{}' is not supported by this server yet",
+                family.unwrap_or_default()
+            ));
+        }
+        let Some(to) = overrides::rewind_target(data) else {
+            return Err("rewind requires a non-negative integer 'to'".into());
+        };
+        let eligible = self.connected_heroes();
+        if !eligible.iter().any(|h| h == hero) {
+            return Err("Proposer must be a connected player".into());
+        }
+        // Com o log ligado o alvo tem de existir; sem ele a proposta segue e é recusada na hora de
+        // aplicar, com `no_replay` (como no Python).
+        if let Some(log) = &self.log
+            && to > log.decisions
+        {
+            return Err(format!(
+                "Rewind target {to} out of range 0..{}",
+                log.decisions
+            ));
+        }
+        let id: String = crate::ids::ping_id().chars().take(12).collect();
+        let proposal = Proposal::new(
+            id,
+            hero.to_string(),
+            to,
+            eligible,
+            store::now_secs(),
+            self.override_timeout,
+        );
+        let proposed = proposal.proposed_msg();
+        let decided = proposal.outcome();
+        self.proposal = Some(proposal);
+        self.relay(&proposed, None);
+        // Com um só jogador conectado, o "sim" do proponente já é a maioria.
+        if decided == Some("applied") {
+            self.resolve_override("applied");
+        }
+        Ok(())
+    }
+
+    /// `_resolve_override`: fecha a proposta aberta. Aprovada, refaz do log e troca a partida; se
+    /// não der (sem log, log danificado, regra que mudou), a recusa leva o motivo e a partida
+    /// fica como estava.
+    fn resolve_override(&mut self, outcome: &str) {
+        let Some(proposal) = self.proposal.take() else {
+            return;
+        };
+        let mut outcome = outcome;
+        let mut reason = None;
+        if outcome == "applied"
+            && let Err((code, message)) = self.apply_rewind(&proposal)
+        {
+            outcome = "rejected";
+            reason = Some(json!({"code": code, "message": message}));
+        }
+        // O resultado primeiro, depois o estado novo.
+        self.relay(&proposal.resolved_msg(outcome, reason), None);
+        if outcome == "applied" {
+            self.broadcast_state();
+        }
+    }
+
+    /// O rewind aprovado: refaz do arquivo até `to` **sem tocar na partida**, grava o `ov_rewind`
+    /// (o log nunca é cortado) e só então troca `game`, `st` e `session`. Qualquer falha antes da
+    /// troca deixa a partida e o log como estavam.
+    fn apply_rewind(&mut self, proposal: &Proposal) -> Result<(), (&'static str, String)> {
+        let Some(gl) = self.log.as_mut() else {
+            return Err(("no_replay", "This game has no replay log to rewind".into()));
+        };
+        if gl.failed {
+            return Err((
+                "invalid_op",
+                "The replay log of this game could not be written; it cannot be rewound".into(),
+            ));
+        }
+        let decisions = gl.read().map_err(|m| ("invalid_op", m))?;
+        let board = self.game.board.clone();
+        let rebuilt = catch_unwind(AssertUnwindSafe(|| {
+            replay::rewind(
+                &gl.setup,
+                &decisions,
+                proposal.to,
+                board,
+                &gl.heroes,
+                gl.options,
+            )
+        }));
+        let rebuilt = match rebuilt {
+            Ok(Ok(rebuilt)) => rebuilt,
+            Ok(Err(e)) => return Err(("invalid_op", e.to_string())),
+            Err(payload) => {
+                log(&format!(
+                    "partida {}: pânico ao refazer o log no rewind: {}",
+                    self.id,
+                    panic_message(payload.as_ref())
+                ));
+                return Err((
+                    "invalid_op",
+                    "Internal error while rebuilding the game; the game was not changed".into(),
+                ));
+            }
+        };
+        let mut record = Map::new();
+        record.insert("type".into(), json!("ov_rewind"));
+        record.insert("r".into(), json!(self.st.round));
+        record.insert("t".into(), json!(self.st.turn));
+        record.insert("hero".into(), json!(proposal.proposer));
+        record.insert("voters".into(), json!(proposal.voters()));
+        record.insert("to".into(), json!(proposal.to));
+        gl.append(record).map_err(|m| ("invalid_op", m))?;
+        // Só estes três são trocados. O relógio (F6) é um campo de `Live`, fora do `State`, e
+        // **continua como está**: o defeito 2 do Python (`docs/defeitos-do-python.md`) nasce de o
+        // relógio morar dentro da sessão refeita. A F6 põe aqui só a reconciliação (pausar na
+        // proposta e retomar depois), nunca recriar o relógio.
+        self.game = rebuilt.game;
+        self.st = rebuilt.st;
+        self.session = rebuilt.session;
+        Ok(())
+    }
+
+    /// A `STATE_UPDATE` de cada conexão, sem eventos (depois de um rewind). A arquibancada recebe
+    /// uma mensagem só.
+    fn broadcast_state(&mut self) {
+        let shared = self.shared();
+        let mut spectators: Option<Arc<str>> = None;
+        let mut dead = Vec::new();
+        for i in 0..self.conns.len() {
+            let seat = self.conns[i].seat;
+            let msg = match seat {
+                Seat::Hero(_) => encode(&self.state_update(&shared, Self::viewer(seat), &[], None)),
+                Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
+                    encode(&self.state_update(&shared, Viewer::Spectator, &[], None))
+                })),
+            };
+            if !self.push(i, &msg) {
+                dead.push(self.conns[i].id);
+            }
+        }
+        self.drop_conns(&dead);
+    }
+
+    /// `GET /games/{id}/overrides/history`: as decisões do log com o rótulo do ponto de vista de
+    /// quem pergunta. Sem log (ou sem arquivo ainda), a lista vazia.
+    fn history(&self, seat: Seat) -> Result<Value, String> {
+        let viewer = match seat {
+            Seat::Hero(h) => Some(h),
+            Seat::Spectator => None,
+        };
+        let Some(log) = &self.log else {
+            return Ok(json!({"total": 0, "decisions": []}));
+        };
+        let decisions = log.read()?;
+        Ok(history::build(&self.game, &self.st, &decisions, viewer))
     }
 
     // ---- PING e POINTER (repasse, sem tocar no jogo) -------------------------------------------
@@ -648,11 +1163,53 @@ struct Shared {
     winner: Option<&'static str>,
 }
 
-/// A tarefa da partida: um comando por vez, até todos os remetentes sumirem. O que muda a partida
-/// já está numa transação (`Live::mutate`); esta rede de segurança cobre o resto (montar uma
-/// mensagem, entrar uma conexão): um pânico ali perde aquele comando e a partida segue.
+/// Dorme até `deadline`; sem prazo, nunca acorda.
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// A tarefa da partida: um comando por vez, até todos os remetentes sumirem (ou até ela mesma sair
+/// da memória, a pedido do registro). O que muda a partida já está numa transação
+/// (`Live::mutate`); esta rede de segurança cobre o resto (montar uma mensagem, entrar uma
+/// conexão): um pânico ali perde aquele comando e a partida segue.
 pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
-    while let Some(cmd) = commands.recv().await {
+    loop {
+        let cmd = tokio::select! {
+            cmd = commands.recv() => cmd,
+            () = sleep_until(live.next_deadline()) => {
+                if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.on_deadline())) {
+                    log(&format!(
+                        "partida {}: pânico no prazo, ignorado: {}",
+                        live.id,
+                        panic_message(payload.as_ref())
+                    ));
+                }
+                continue;
+            }
+        };
+        let Some(cmd) = cmd else {
+            return;
+        };
+        if let Cmd::Evict(reply) = cmd {
+            // Sair da memória: só parada, sem conexão e sem fila de comandos. Aceitando, a fila
+            // fecha (quem mandar depois recebe erro e pede a partida de novo ao registro); quem
+            // entrou na fila entre a conferência e o fechamento é mandado tentar mais tarde.
+            if live.can_evict() && commands.is_empty() {
+                commands.close();
+                while let Ok(late) = commands.try_recv() {
+                    if let Cmd::Join { tx, .. } = late {
+                        let _ = tx.try_send(Out::Close(1013, "Try again later"));
+                    }
+                }
+                let _ = reply.send(true);
+                return;
+            }
+            let _ = reply.send(false);
+            continue;
+        }
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.handle(cmd))) {
             log(&format!(
                 "partida {}: pânico fora da transação, comando perdido: {}",

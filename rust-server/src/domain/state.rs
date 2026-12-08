@@ -12,6 +12,7 @@ use crate::error::SetupError;
 use crate::py::PyRandom;
 use serde_json::{Value, json};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub type CardId = u16;
 
@@ -211,6 +212,45 @@ pub struct CardInst {
 
 pub use crate::engine::active::ActiveEffect;
 
+/// Lista dividida entre as cópias do estado e copiada só ao escrever. Ler é de graça (`Deref`);
+/// escrever (`DerefMut`) refaz o bloco se alguma cópia ainda o divide (`Arc::make_mut`). Serve
+/// ao que o ensaio de uma opção quase nunca escreve: copiar o estado fica sem esse bloco.
+#[derive(Clone, Debug)]
+pub struct CowList<T: Clone>(std::sync::Arc<[T]>);
+
+impl<T: Clone> Default for CowList<T> {
+    fn default() -> Self {
+        CowList(std::sync::Arc::new([]))
+    }
+}
+
+impl<T: Clone> From<Vec<T>> for CowList<T> {
+    fn from(v: Vec<T>) -> Self {
+        CowList(v.into())
+    }
+}
+
+impl<T: Clone> std::ops::Deref for CowList<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for CowList<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a CowList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HeroState {
     pub entity: EntityId,
@@ -231,26 +271,33 @@ pub struct State {
     pub turn: u8,
     pub tie_breaker: Team,
     pub lives: [u8; 2],
-    /// Por faixa (índice em `Board::lanes`).
-    pub waves: Vec<u8>,
-    pub battle_zones: Vec<ZoneId>,
+    /// Por faixa (índice em `Board::lanes`). `waves`, `battle_zones`, `minions` e
+    /// `last_turn_positions` quase não mudam: as cópias do estado (um ensaio por opção) dividem
+    /// o bloco (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    pub waves: std::sync::Arc<[u8]>,
+    pub battle_zones: std::sync::Arc<[ZoneId]>,
     pub next_entity_id: u16,
-    pub entities: Vec<Entity>,
+    /// `entities`, `pos` e `occupant` têm o tamanho fixo depois da criação e quase não mudam
+    /// numa decisão (só `place` e `remove` os escrevem): as cópias do estado dividem o bloco
+    /// (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    pub entities: std::sync::Arc<[Entity]>,
     /// Por entidade.
-    pub pos: Vec<Option<TileId>>,
+    pub pos: std::sync::Arc<[Option<TileId>]>,
     /// Por casa.
-    pub occupant: Vec<Option<EntityId>>,
-    /// Mesmo índice de `Game::heroes`.
-    pub heroes: Vec<HeroState>,
+    pub occupant: std::sync::Arc<[Option<EntityId>]>,
+    /// Mesmo índice de `Game::heroes`. Também dividido entre as cópias do estado: o ensaio de
+    /// uma opção quase nunca escreve num herói.
+    pub heroes: CowList<HeroState>,
     /// Por carta (`CardId`).
     pub cards: Vec<CardInst>,
-    /// Lacaios de cada time, na ordem de criação.
-    pub minions: [Vec<EntityId>; 2],
+    /// Lacaios de cada time, na ordem de criação (a lista só cresce na criação da partida).
+    pub minions: std::sync::Arc<[Vec<EntityId>; 2]>,
     /// `token_pool`: todas as fichas de cada tipo (índice em `TOKEN_SUPPLY`), no tabuleiro ou
-    /// fora dele, na ordem de criação.
-    pub token_pool: Vec<Vec<EntityId>>,
+    /// fora dele, na ordem de criação. Não muda depois da criação da partida, então as cópias
+    /// do estado (um ensaio por opção) dividem a mesma lista: eram 16 blocos por cópia.
+    pub token_pool: std::sync::Arc<[Vec<EntityId>]>,
     /// Onde cada entidade estava na virada do turno.
-    pub last_turn_positions: Vec<Option<TileId>>,
+    pub last_turn_positions: std::sync::Arc<[Option<TileId>]>,
     pub stack: Vec<crate::engine::Frame>,
     pub ctx: crate::engine::context::Ctx,
     /// O pedido de decisão em aberto (o passo do topo espera a resposta).
@@ -420,9 +467,13 @@ impl State {
                 self.next_entity_id - 1
             }
         };
-        self.entities.push(Entity::new(kind, num));
-        self.pos.push(None);
-        self.last_turn_positions.push(None);
+        // Só a criação da partida chama: o custo de refazer o bloco é de uma vez só.
+        let mut entities = self.entities.to_vec();
+        entities.push(Entity::new(kind, num));
+        self.entities = entities.into();
+        let mut pos = self.pos.to_vec();
+        pos.push(None);
+        self.pos = pos.into();
         (self.entities.len() - 1) as EntityId
     }
 
@@ -494,15 +545,17 @@ impl State {
 
     /// `remove_entity`: sai do tabuleiro (continua registrada).
     pub fn remove(&mut self, e: EntityId) {
-        let Some(t) = self.pos[e as usize].take() else {
+        let Some(t) = self.pos[e as usize] else {
             return;
         };
+        Arc::make_mut(&mut self.pos)[e as usize] = None;
         if self.occupant[t as usize] == Some(e) {
-            self.occupant[t as usize] = None;
+            Arc::make_mut(&mut self.occupant)[t as usize] = None;
         }
         // Como o `del` num dicionário: quem vinha depois sobe uma posição.
-        let rank = std::mem::take(&mut self.entities[e as usize].rank);
-        for (other, pos) in self.entities.iter_mut().zip(&self.pos) {
+        let entities = Arc::make_mut(&mut self.entities);
+        let rank = std::mem::take(&mut entities[e as usize].rank);
+        for (other, pos) in entities.iter_mut().zip(self.pos.iter()) {
             if pos.is_some() && other.rank > rank {
                 other.rank -= 1;
             }
@@ -527,12 +580,16 @@ impl State {
             self.occupant[t as usize].is_none_or(|o| o == e),
             "casa ocupada"
         );
+        let occupant = Arc::make_mut(&mut self.occupant);
         match self.pos[e as usize] {
-            Some(old) => self.occupant[old as usize] = None,
-            None => self.entities[e as usize].rank = self.pos.iter().flatten().count() as u16,
+            Some(old) => occupant[old as usize] = None,
+            None => {
+                let rank = self.pos.iter().flatten().count() as u16;
+                Arc::make_mut(&mut self.entities)[e as usize].rank = rank;
+            }
         }
-        self.pos[e as usize] = Some(t);
-        self.occupant[t as usize] = Some(e);
+        occupant[t as usize] = Some(e);
+        Arc::make_mut(&mut self.pos)[e as usize] = Some(t);
     }
 
     /// Emite um evento (o `events=[GameEvent(...)]` de um `StepResult` do Python). O evento só
@@ -612,17 +669,17 @@ pub fn create_game(
         turn: 1,
         tie_breaker: Team::Red,
         lives: [lives; 2],
-        waves: vec![waves; game.board.lanes.len()],
-        battle_zones,
+        waves: vec![waves; game.board.lanes.len()].into(),
+        battle_zones: battle_zones.into(),
         next_entity_id: 1,
-        entities: Vec::new(),
-        pos: Vec::new(),
-        occupant: vec![None; tiles],
-        heroes: Vec::new(),
+        entities: std::sync::Arc::new([]),
+        pos: std::sync::Arc::new([]),
+        occupant: vec![None; tiles].into(),
+        heroes: CowList::default(),
         cards: Vec::new(),
-        minions: [Vec::new(), Vec::new()],
-        token_pool: vec![Vec::new(); TOKEN_SUPPLY.len()],
-        last_turn_positions: Vec::new(),
+        minions: std::sync::Arc::new([Vec::new(), Vec::new()]),
+        token_pool: std::sync::Arc::new([]),
+        last_turn_positions: std::sync::Arc::new([]),
         stack: Vec::new(),
         ctx: Default::default(),
         request: None,
@@ -644,6 +701,7 @@ pub fn create_game(
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
+    let mut hero_states = Vec::new();
     for (team, names) in [(Team::Red, red), (Team::Blue, blue)] {
         let spawns: Vec<TileId> = game
             .board
@@ -703,7 +761,7 @@ pub fn create_game(
                 spells,
             });
             let entity = st.new_entity(EntityKind::Hero(hi as u8));
-            st.heroes.push(HeroState {
+            hero_states.push(HeroState {
                 entity,
                 hand,
                 discard: Vec::new(),
@@ -738,6 +796,7 @@ pub fn create_game(
             st.place(entity, spot);
         }
     }
+    st.heroes = hero_states.into();
 
     game.effects = game
         .cards
@@ -751,6 +810,7 @@ pub fn create_game(
     }
 
     // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
+    let mut token_pool = vec![Vec::new(); TOKEN_SUPPLY.len()];
     for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {
         match tt {
             TokenType::MineDud => {}
@@ -763,19 +823,22 @@ pub fn create_game(
                 PyRandom::from_text(&format!("goa2:mine-supply:{seed}")).shuffle(&mut types);
                 for t in types {
                     let e = st.new_entity(EntityKind::Token(t));
-                    st.token_pool[t as usize].push(e);
+                    token_pool[t as usize].push(e);
                 }
             }
             _ => {
                 for _ in 0..*supply {
                     let e = st.new_entity(EntityKind::Token(*tt));
-                    st.token_pool[ti].push(e);
+                    token_pool[ti].push(e);
                 }
             }
         }
     }
 
+    st.token_pool = token_pool.into();
+
     // Lacaios iniciais na zona de batalha de cada faixa, na ordem do conjunto do Python.
+    let mut minions = [Vec::new(), Vec::new()];
     for lane in 0..game.board.lanes.len() {
         let zone = &game.board.zones[st.battle_zones[lane] as usize];
         for &t in &zone.py_order {
@@ -790,11 +853,12 @@ pub fn create_game(
                     kind,
                     lane: lane as u8,
                 });
-                st.minions[sp.team.index()].push(e);
+                minions[sp.team.index()].push(e);
                 st.place(e, t);
             }
         }
     }
+    st.minions = std::sync::Arc::new(minions);
 
     st.tie_breaker = PyRandom::from_int(seed).choice(&[Team::Red, Team::Blue]);
     st.last_turn_positions = st.pos.clone();
@@ -831,7 +895,7 @@ pub fn digest(game: &Game, st: &State) -> Value {
     let mut loc: Vec<(String, i8, i8)> = st
         .entities
         .iter()
-        .zip(&st.pos)
+        .zip(st.pos.iter())
         .filter_map(|(e, p)| {
             p.map(|t| {
                 (
@@ -851,8 +915,8 @@ pub fn digest(game: &Game, st: &State) -> Value {
         "loc": loc.iter().map(|(e, q, r)| json!([e, q, r])).collect::<Vec<_>>(),
         "heroes": heroes,
         "lives": {"RED": st.lives[0], "BLUE": st.lives[1]},
-        "wave": lanes.iter().zip(&st.waves).map(|(l, w)| (l.id.clone(), json!(w))).collect::<serde_json::Map<_, _>>(),
-        "bz": lanes.iter().zip(&st.battle_zones)
+        "wave": lanes.iter().zip(st.waves.iter()).map(|(l, w)| (l.id.clone(), json!(w))).collect::<serde_json::Map<_, _>>(),
+        "bz": lanes.iter().zip(st.battle_zones.iter())
             .map(|(l, z)| (l.id.clone(), json!(game.board.zones[*z as usize].id))).collect::<serde_json::Map<_, _>>(),
         "tie": st.tie_breaker.name(),
     })

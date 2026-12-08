@@ -54,8 +54,7 @@ impl MoveSequence {
         // atravessa obstáculos.
         let pass_through = self.pass_through
             || rules::active_aura_cards(game, st, self.unit)
-                .iter()
-                .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
+                .any(|c| game.effect(c).is_some_and(|e| e.moves_through_obstacles));
         // MOVEMENT_AURA_ZONE (Trailblazer): medida no começo do movimento, em quem está no
         // escopo e não ignora o efeito por imunidade.
         let pass_through = pass_through
@@ -160,7 +159,7 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
 }
 
 fn mines_on_board(st: &State) -> bool {
-    st.entities.iter().zip(&st.pos).any(|(e, p)| {
+    st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
         p.is_some()
             && matches!(
                 e.kind,

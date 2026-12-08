@@ -5,10 +5,13 @@
 //! do motor. O desenho está em `docs/pesquisa/servidor-rust.md`.
 
 pub mod config;
+pub mod history;
 pub mod ids;
 pub mod live;
+pub mod overrides;
 pub mod registry;
 pub mod rest;
+pub mod store;
 pub mod ws;
 
 use axum::Router;
@@ -24,6 +27,10 @@ pub fn app(registry: Arc<Registry>) -> Router {
         .route("/drafts/maps", get(rest::draft_maps))
         .route("/games", post(rest::create_game))
         .route("/games/{id}/spectator-token", get(rest::spectator_token))
+        .route(
+            "/games/{id}/overrides/history",
+            get(rest::overrides_history),
+        )
         .route("/games/{id}/ws", get(ws::game_ws))
         .fallback(rest::not_found)
         .method_not_allowed_fallback(rest::method_not_allowed)
