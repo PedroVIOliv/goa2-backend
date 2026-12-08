@@ -323,23 +323,28 @@ pub fn reaction_window(
         return StepResult::done();
     };
     let block_primary = st.ctx.truthy(Key::BlockPrimaryDefense);
-    let valid: Vec<CardId> = st.heroes[h as usize]
+    // As cartas da mão com defesa e, depois delas, as cartas-escudo da mesa (DISCARD_SHIELD, do
+    // Mrak) com defesa, como se estivessem na mão.
+    let can_defend = |c: &CardId| {
+        let primary_def = matches!(
+            rules::current_primary(game, st, *c),
+            Some(Action::Defense | Action::DefenseSkill)
+        );
+        let secondary_def = rules::current_secondary(game, st, *c)
+            .iter()
+            .any(|(a, _)| *a == Action::Defense);
+        !(block_primary && primary_def && !secondary_def) && (primary_def || secondary_def)
+    };
+    let mut valid: Vec<CardId> = st.heroes[h as usize]
         .hand
         .iter()
         .copied()
-        .filter(|c| {
-            let primary_def = matches!(
-                rules::current_primary(game, st, *c),
-                Some(Action::Defense | Action::DefenseSkill)
-            );
-            let secondary_def = rules::current_secondary(game, st, *c)
-                .iter()
-                .any(|(a, _)| *a == Action::Defense);
-            !(block_primary && primary_def && !secondary_def) && (primary_def || secondary_def)
-        })
+        .filter(&can_defend)
         .collect();
-    if crate::engine::active::has_type(st, EffectType::DiscardShield) {
-        not_ported!("cartas-escudo (DISCARD_SHIELD) na reação");
+    for c in crate::engine::active::active_shield_cards(st, h) {
+        if can_defend(&c) && !valid.contains(&c) {
+            valid.push(c);
+        }
     }
     let block_stat = if st.ctx.truthy(Key::DefenseUsesInitiative) {
         Stat::Initiative

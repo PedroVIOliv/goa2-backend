@@ -14,6 +14,7 @@ use crate::engine::UnitRef;
 use crate::engine::context::{Key, Val};
 use crate::engine::rules;
 use crate::engine::steps::CardContainer;
+use crate::engine::steps::markers;
 use crate::engine::steps::utility::Comparison;
 use crate::not_ported;
 
@@ -222,6 +223,31 @@ pub enum Filter {
         origin: UnitRef,
         origin_hex_key: Option<Key>,
         reference_key: Key,
+    },
+    /// `FarthestEmptyAdjacentFilter` (`filters_geometry.py`): só as casas vazias ao lado da
+    /// unidade de `anchor_key` que ficam mais longe da origem (`origin_id`, `origin_key`, quem
+    /// age); empate passa todo. `occupied` são as chaves das casas já escolhidas do lote, que
+    /// contam como ocupadas.
+    FarthestEmptyAdjacent {
+        origin: UnitRef,
+        anchor_key: Key,
+        occupied: &'static [Key],
+    },
+    /// `MaxEmptySpacesInLineFilter` (`filters_geometry.py`): a linha reta da origem até a casa
+    /// atravessa no máximo `max_empty` casas vazias no meio (obstáculo para quem anda não conta).
+    MaxEmptySpacesInLine { origin: UnitRef, max_empty: u8 },
+    /// `HexBatchCompletableFilter` (`filters_hex.py`) de um lote de fichas: a casa só passa na
+    /// vaga `slot` se as vagas que faltam ainda têm como ser preenchidas.
+    BatchCompletable {
+        batch: &'static markers::TokenBatch,
+        slot: u8,
+    },
+    /// `TokenRemovalCompletableFilter` (`filters_hex.py`): a ficha só pode sair para liberar o
+    /// estoque de um lote se, depois dela e das `remaining - 1` remoções que faltam, o lote ainda
+    /// cabe.
+    RemovalCompletable {
+        batch: &'static markers::TokenBatch,
+        remaining: u8,
     },
 }
 
@@ -624,7 +650,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::AdjacentToTerrain { .. }
         | Filter::Terrain { .. }
         | Filter::BattleZone
-        | Filter::SpawnPointTeam { .. } => hex::apply(f, game, st, c),
+        | Filter::SpawnPointTeam { .. }
+        | Filter::BatchCompletable { .. }
+        | Filter::RemovalCompletable { .. } => hex::apply(f, game, st, c),
         Filter::HasMarker(..)
         | Filter::AdjacencyToContext { .. }
         | Filter::CanBeMovedByActor
@@ -643,7 +671,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::HasStraightLineDestination { .. }
         | Filter::ClearLineOfSight { .. }
         | Filter::SpaceBehindEmpty { .. }
-        | Filter::SameDirectionFromOrigin { .. } => geometry::apply(f, game, st, c),
+        | Filter::SameDirectionFromOrigin { .. }
+        | Filter::FarthestEmptyAdjacent { .. }
+        | Filter::MaxEmptySpacesInLine { .. } => geometry::apply(f, game, st, c),
         Filter::PlayedCard { .. }
         | Filter::CardIn(..)
         | Filter::CardsInContainer { .. }

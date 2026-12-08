@@ -116,6 +116,9 @@ pub struct SelectStep {
     /// `card_containers=[card_container, card_then]`: junta os candidatos de um segundo lugar,
     /// depois dos do primeiro (nenhum efeito usa mais de dois).
     pub card_then: Option<CardContainer>,
+    /// `restrict_played_to_shields`: da mesa, só as cartas com um DISCARD_SHIELD ativo do herói
+    /// (`get_active_shield_cards`) entram, e não todas as jogadas.
+    pub restrict_played_to_shields: bool,
     /// `include_facedown`: no descarte e na mesa, a carta virada para baixo também entra (ela
     /// perdeu a identidade; só vale para quem apenas move a carta entre lugares).
     pub include_facedown: bool,
@@ -156,6 +159,7 @@ impl SelectStep {
             number_options: Vec::new(),
             card_container: CardContainer::Hand,
             card_then: None,
+            restrict_played_to_shields: false,
             include_facedown: false,
             card_action_types: EnumSet::default(),
             card_colors: EnumSet::default(),
@@ -247,6 +251,11 @@ impl SelectStep {
         for container in containers.into_iter().flatten() {
             match container {
                 CardContainer::Hand => h.hand.iter().for_each(|&c| offer(c)),
+                CardContainer::Played if self.restrict_played_to_shields => {
+                    crate::engine::active::active_shield_cards(st, hero)
+                        .into_iter()
+                        .for_each(&mut offer)
+                }
                 CardContainer::Played => h.played.iter().flatten().for_each(|&c| offer(c)),
                 CardContainer::Discard => h.discard.iter().for_each(|&c| offer(c)),
                 CardContainer::Deck => game.heroes[hero as usize].deck.clone().for_each(&mut offer),

@@ -422,6 +422,9 @@ pub enum Step {
     // steps/markers.py
     PlaceToken(markers::PlaceToken),
     PlaceTokenTrail(markers::PlaceTokenTrail),
+    PlaceTokenBatch(markers::PlaceTokenBatch),
+    PlaceTokensInLine(Box<markers::PlaceTokensInLine>),
+    OfferRockUltimate(markers::OfferRockUltimate),
     RemoveToken {
         /// `token_id`/`token_key`: sem ficha na chave, nada acontece.
         token: UnitRef,
@@ -444,6 +447,24 @@ impl From<markers::PlaceToken> for Step {
 impl From<markers::PlaceTokenTrail> for Step {
     fn from(p: markers::PlaceTokenTrail) -> Step {
         Step::PlaceTokenTrail(p)
+    }
+}
+
+impl From<markers::PlaceTokenBatch> for Step {
+    fn from(p: markers::PlaceTokenBatch) -> Step {
+        Step::PlaceTokenBatch(p)
+    }
+}
+
+impl From<markers::PlaceTokensInLine> for Step {
+    fn from(p: markers::PlaceTokensInLine) -> Step {
+        Step::PlaceTokensInLine(Box::new(p))
+    }
+}
+
+impl From<markers::OfferRockUltimate> for Step {
+    fn from(o: markers::OfferRockUltimate) -> Step {
+        Step::OfferRockUltimate(o)
     }
 }
 
@@ -1071,6 +1092,9 @@ impl Step {
             ),
             Step::PlaceToken(p) => p.resolve(game, st),
             Step::PlaceTokenTrail(p) => p.resolve(st),
+            Step::PlaceTokenBatch(p) => p.resolve(base.optional, game, st),
+            Step::PlaceTokensInLine(p) => p.resolve(game, st),
+            Step::OfferRockUltimate(o) => o.resolve(game, st),
             Step::RemoveToken { token } => markers::remove_token(*token, game, st),
             Step::MoveToken(m) => m.resolve(game, st),
         }

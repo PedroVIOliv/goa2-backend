@@ -881,6 +881,43 @@ keys! {
     FightAsOneInitialTarget = "fight_as_one_initial_target",
     FightAsOneSkillCard = "fight_as_one_skill_card",
     DragonKnightSkillCard = "dragon_knight_skill_card",
+    // Mrak
+    SeismicVictim = "seismic_victim",
+    SeismicVictim2 = "seismic_victim_2",
+    RockslideUnit = "rockslide_unit",
+    RockslideDest = "rockslide_dest",
+    RockslideUnit2 = "rockslide_unit_2",
+    RockslideDest2 = "rockslide_dest_2",
+    StompUnit = "stomp_unit",
+    StompDest = "stomp_dest",
+    StompVacated = "stomp_vacated",
+    StompUnit2 = "stomp_unit_2",
+    StompDest2 = "stomp_dest_2",
+    StompVacated2 = "stomp_vacated_2",
+    RollingDest = "rolling_dest",
+    BoulderTarget = "boulder_target",
+    BoulderTargetOrigin = "boulder_target_origin",
+    BoulderPushDist = "boulder_push_dist",
+    BoulderFollowDest = "boulder_follow_dest",
+    GripHero = "grip_hero",
+    GripHex0 = "grip_hex_0",
+    GripHex1 = "grip_hex_1",
+    GripHex2 = "grip_hex_2",
+    FissureTarget = "fissure_target",
+    FissureDirRef = "fissure_dir_ref",
+    FissureRockHexes = "fissure_rock_hexes",
+    RsRetrieveCard = "rs_retrieve_card",
+    /// A ultimate do Mrak (Rock and a Hard Place): a bandeira de "já usada neste turno", a
+    /// escolha e as vítimas.
+    RockUltimateUsed = "rock_ultimate_used",
+    RockUltChoice = "rock_ult_choice",
+    RockUltYes = "rock_ult_yes",
+    RockUltAffected = "_rock_ult_affected",
+    RockUltVictim = "_rock_ult_victim",
+    /// Onde o `PlaceTokensInLineStep` guarda cada casa para o `PlaceTokenStep` que a preenche.
+    LineRockHex0 = "_line_rock_hex_0",
+    LineRockHex1 = "_line_rock_hex_1",
+    LineRockHex2 = "_line_rock_hex_2",
 }
 
 impl std::fmt::Display for Key {

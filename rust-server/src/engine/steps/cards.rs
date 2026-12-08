@@ -5,7 +5,7 @@ use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
-use crate::engine::active::{self, EffectType};
+use crate::engine::active;
 use crate::engine::combat;
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Filter, UnitKind};
@@ -67,13 +67,15 @@ pub fn force_discard(
     if st.heroes[victim as usize].hand.is_empty() {
         return StepResult::done();
     }
-    if active::has_type(st, EffectType::DiscardShield) {
-        not_ported!("ForceDiscardStep com cartas-escudo (DISCARD_SHIELD)");
-    }
+    // A carta-escudo do Mrak (DISCARD_SHIELD) recebe o descarte no lugar de uma da mão: a
+    // escolha oferece a mão e, depois dela, as cartas-escudo da mesa.
+    let shield = !active::active_shield_cards(st, victim).is_empty();
     let prompt = Prompt::with("{}, select a card to discard.", &[V::Hero(victim)]);
     let select = SelectStep {
         context_hero: Some(HeroRef::Id(victim)),
         override_player: Some(HeroRef::Id(victim)),
+        card_then: shield.then_some(CardContainer::Played),
+        restrict_played_to_shields: shield,
         ..card_select(prompt, Key::CardToDiscard)
     };
     StepResult::then(vec![

@@ -29,6 +29,7 @@ mod garrus;
 mod ignatia;
 mod misa;
 mod mortimer;
+mod mrak;
 mod rowenna;
 mod sabina;
 mod silverarrow;
@@ -79,6 +80,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("ignatia_effects", &ignatia::Ignatia, true),
     ("misa_effects", &misa::Misa, true),
     ("mortimer_effects", &mortimer::Mortimer, true),
+    ("mrak_effects", &mrak::Mrak, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("silverarrow_effects", &silverarrow::Silverarrow, true),

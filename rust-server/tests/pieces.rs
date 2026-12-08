@@ -2344,3 +2344,436 @@ fn dragon_knight_is_offered_only_with_a_performable_faceup_skill_card() {
         goa2::effects::get_passive_steps(&g, &st, 0, ultimate, Trigger::AfterAttack).is_empty()
     );
 }
+
+/// Empilha os passos montados da carta (com `optional` e `active_if`) e roda até o primeiro
+/// pedido.
+fn run_frames(game: &Game, st: &mut State, frames: Vec<goa2::engine::Frame>) {
+    st.stack.extend(frames.into_iter().rev());
+    process_stack(game, st);
+}
+
+/// Responde cada pedido com a primeira opção e devolve os textos dos pedidos, na ordem.
+fn answer_first_each(game: &Game, st: &mut State) -> Vec<String> {
+    let mut prompts = Vec::new();
+    while let Some(request) = st.request.clone() {
+        prompts.push(request.prompt.render(game, st, &request.options));
+        submit_input(st, request.options[0]).unwrap();
+        process_stack(game, st);
+    }
+    prompts
+}
+
+/// Mrak, Rolling Stone e Strolling Stone: `MaxEmptySpacesInLineFilter` conta só as casas vazias do
+/// meio da reta, no mapa; obstáculo atravessado, partida e chegada não gastam o limite.
+#[test]
+fn max_empty_spaces_in_line_counts_only_the_empty_interior() {
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 5);
+    st.place(me, line[0]);
+    let passes = |st: &State, to: u16, max_empty: u8| {
+        Filter::MaxEmptySpacesInLine {
+            origin: UnitRef::Id(me),
+            max_empty,
+        }
+        .bind(&g, st)
+        .check(&g, st, Cand::Tile(to))
+    };
+    // Duas casas vazias no meio (line[1] e line[2]) até line[3].
+    assert!(!passes(&st, line[3], 1));
+    assert!(passes(&st, line[3], 2));
+    // A chegada não conta: line[1] não tem nada no meio.
+    assert!(passes(&st, line[1], 0));
+    // Um obstáculo no meio (o Brogan) não gasta o limite.
+    st.place(brogan, line[1]);
+    assert!(passes(&st, line[3], 1));
+    assert!(!passes(&st, line[4], 1), "line[2] e line[3] são vazias");
+    // Fora de linha reta, nada passa.
+    let hex = |t: u16| g.board.tile(t).hex;
+    let bent = (0..g.board.tiles.len() as u16)
+        .find(|t| !hex(line[0]).is_straight_line(hex(*t)))
+        .unwrap();
+    assert!(!passes(&st, bent, 9));
+}
+
+/// Mrak, Stone Grip: `FarthestEmptyAdjacentFilter` deixa passar só a casa vazia ao lado do alvo
+/// mais longe de quem age (empate passa todo); as casas já escolhidas do lote contam como
+/// ocupadas e a próxima mais longe passa a valer.
+#[test]
+fn farthest_empty_adjacent_follows_the_chosen_hexes_of_the_batch() {
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 4);
+    st.place(me, line[0]);
+    st.place(brogan, line[2]);
+    st.ctx.set(Key::GripHero, Val::Entity(brogan));
+    let hex = |t: u16| g.board.tile(t).hex;
+    let distance = |t: u16| hex(line[0]).distance(hex(t));
+    let empty_neighbors: Vec<u16> = g.board.neighbors[line[2] as usize]
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .collect();
+    let passing = |st: &State, occupied: &'static [Key]| -> Vec<u16> {
+        let f = Filter::FarthestEmptyAdjacent {
+            origin: UnitRef::Actor,
+            anchor_key: Key::GripHero,
+            occupied,
+        }
+        .bind(&g, st);
+        (0..g.board.tiles.len() as u16)
+            .filter(|t| f.check(&g, st, Cand::Tile(*t)))
+            .collect()
+    };
+    let farthest = empty_neighbors.iter().map(|t| distance(*t)).max().unwrap();
+    let first = passing(&st, &[]);
+    assert!(!first.is_empty());
+    assert!(first.iter().all(|t| distance(*t) == farthest));
+    assert!(first.iter().all(|t| empty_neighbors.contains(t)));
+    assert_eq!(
+        first.len(),
+        empty_neighbors
+            .iter()
+            .filter(|t| distance(**t) == farthest)
+            .count(),
+        "o empate passa inteiro"
+    );
+    // Com a primeira casa escolhida (vaga 0), a próxima mais longe passa e ela não.
+    st.ctx.set(Key::GripHex0, Val::Hex(hex(first[0])));
+    let second = passing(&st, &[Key::GripHex0]);
+    assert!(!second.contains(&first[0]));
+    let rest: Vec<u16> = empty_neighbors
+        .iter()
+        .copied()
+        .filter(|t| *t != first[0])
+        .collect();
+    let next = rest.iter().map(|t| distance(*t)).max().unwrap();
+    assert!(second.iter().all(|t| distance(*t) == next));
+}
+
+/// Mrak, Stone Grip: o lote é de 3 Rock ou nada. Com ficha no tabuleiro, as 3 saem antes (a
+/// ficha tirada libera o estoque) e só então vem a escolha das casas; sem 3 casas vazias ao lado
+/// do alvo, o passo opcional termina sem pedir nada.
+#[test]
+fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
+    use goa2::domain::state::TokenType;
+    let setup = || {
+        let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 4);
+        st.place(me, line[0]);
+        st.place(brogan, line[2]);
+        (g, st)
+    };
+    let grip = |g: &Game, st: &State| {
+        let card = card_by_effect(g, 0, "stone_grip");
+        goa2::effects::get_steps(g, st, 0, card)
+    };
+    let rocks_on_board = |st: &State| {
+        st.token_pool[TokenType::Rock as usize]
+            .iter()
+            .filter(|t| st.pos[**t as usize].is_some())
+            .count()
+    };
+
+    // Estoque livre: alvo, três escolhas de casa, e as 3 fichas no tabuleiro.
+    let (g, mut st) = setup();
+    let frames = grip(&g, &st);
+    run_frames(&g, &mut st, frames);
+    let prompts = answer_first_each(&g, &mut st);
+    let places: Vec<&String> = prompts
+        .iter()
+        .filter(|p| p.starts_with("Place rock"))
+        .collect();
+    assert_eq!(places.len(), 3, "{prompts:?}");
+    assert_eq!(rocks_on_board(&st), 3);
+    let placed: Vec<u16> = st.token_pool[TokenType::Rock as usize]
+        .iter()
+        .filter_map(|t| st.pos[*t as usize])
+        .collect();
+    assert_eq!(placed.len(), 3);
+
+    // As 3 fichas no tabuleiro: o dono tira as 3 (a primeira opção de cada vez), e só depois
+    // escolhe as casas. Nenhuma ficha do lote é oferecida para sair.
+    let (g, mut st) = setup();
+    let rocks = st.token_pool[TokenType::Rock as usize].clone();
+    let far: Vec<u16> = (0..g.board.tiles.len() as u16)
+        .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .rev()
+        .take(3)
+        .collect();
+    for (rock, tile) in rocks.iter().zip(&far) {
+        st.place(*rock, *tile);
+    }
+    let frames = grip(&g, &st);
+    run_frames(&g, &mut st, frames);
+    let prompts = answer_first_each(&g, &mut st);
+    let removals = prompts
+        .iter()
+        .filter(|p| p.starts_with("Select a rock token to remove"))
+        .count();
+    assert_eq!(removals, 3, "{prompts:?}");
+    let first_place = prompts
+        .iter()
+        .position(|p| p.starts_with("Place rock"))
+        .unwrap();
+    assert!(
+        prompts[..first_place]
+            .iter()
+            .filter(|p| p.starts_with("Select a rock token to remove"))
+            .count()
+            == 3
+    );
+    assert_eq!(rocks_on_board(&st), 3);
+
+    // Sem 3 casas vazias ao lado do alvo: o lote não cabe, nada é pedido e nada é colocado.
+    let (g, mut st) = setup();
+    let brogan = st.hero_entity(1);
+    let at = st.pos[brogan as usize].unwrap();
+    let mut blockers = st
+        .minions
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut left = 4;
+    for n in g.board.neighbors[at as usize].iter().flatten() {
+        if left > 0 && st.occupant[*n as usize].is_none() && !g.board.tile(*n).terrain {
+            // Qualquer peça vale como obstáculo: um lacaio da reserva ou uma ficha.
+            let piece = blockers.next().unwrap();
+            if st.pos[piece as usize].is_some() {
+                st.remove(piece);
+            }
+            st.place(piece, *n);
+            left -= 1;
+        }
+    }
+    let empty_around = g.board.neighbors[at as usize]
+        .iter()
+        .flatten()
+        .filter(|n| st.occupant[**n as usize].is_none() && !g.board.tile(**n).terrain)
+        .count();
+    assert!(empty_around < 3, "preparo: só {empty_around} casas vazias");
+    let frames = grip(&g, &st);
+    run_frames(&g, &mut st, frames);
+    let prompts = answer_first_each(&g, &mut st);
+    assert!(
+        prompts.iter().all(|p| !p.starts_with("Place rock")),
+        "{prompts:?}"
+    );
+    assert_eq!(rocks_on_board(&st), 0);
+}
+
+/// Mrak, Fissure: `PlaceTokensInLineStep` põe uma Rock em cada uma das 3 primeiras casas vazias
+/// da reta, pulando as casas com obstáculo, e guarda a lista; sem estoque livre, o dono tira a
+/// que falta e a reta é recalculada.
+#[test]
+fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces() {
+    use goa2::domain::state::TokenType;
+    use goa2::engine::steps::markers::PlaceTokensInLine;
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 7);
+    let hex = |t: u16| g.board.tile(t).hex;
+    st.place(me, line[0]);
+    // O Brogan ao lado fixa a direção; um obstáculo na terceira casa é pulado.
+    st.place(brogan, line[3]);
+    st.ctx.set(Key::FissureDirRef, Val::Hex(hex(line[1])));
+    let step = || PlaceTokensInLine {
+        token_type: TokenType::Rock,
+        origin: UnitRef::Actor,
+        direction_ref_key: Key::FissureDirRef,
+        output_key: Some(Key::FissureRockHexes),
+    };
+    run(&g, &mut st, vec![step().into()]);
+    let expected = [line[1], line[2], line[4]];
+    for t in expected {
+        let occupant = st.occupant[t as usize].expect("ficha na casa");
+        assert!(matches!(
+            st.entities[occupant as usize].kind,
+            EntityKind::Token(TokenType::Rock)
+        ));
+    }
+    assert_eq!(
+        st.ctx.get(Key::FissureRockHexes),
+        Some(&Val::List(
+            expected.iter().map(|t| Val::Hex(hex(*t))).collect()
+        ))
+    );
+    assert!(st.occupant[line[5] as usize].is_none());
+
+    // Sem estoque livre: a quarta rodada tira uma antes de colocar.
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let line = free_line(&g, &st, 8);
+    st.place(me, line[0]);
+    let rocks = st.token_pool[TokenType::Rock as usize].clone();
+    for (rock, tile) in rocks.iter().zip([line[6], line[7], line[5]]) {
+        st.place(*rock, tile);
+    }
+    let hex = |t: u16| g.board.tile(t).hex;
+    st.ctx.set(Key::FissureDirRef, Val::Hex(hex(line[1])));
+    run(&g, &mut st, vec![step().into()]);
+    let request = st.request.clone().expect("o dono escolhe a ficha a tirar");
+    assert!(request.options.len() == 3);
+    let prompts = answer_first_each(&g, &mut st);
+    assert!(prompts.len() <= 3, "{prompts:?}");
+    let on_board = rocks
+        .iter()
+        .filter(|t| st.pos[**t as usize].is_some())
+        .count();
+    assert_eq!(
+        on_board, 3,
+        "as 3 fichas no tabuleiro depois de reposicionar"
+    );
+}
+
+/// Mrak, Stone Carapace e Rock Solid (DISCARD_SHIELD): a carta jogada recebe o descarte forçado
+/// no lugar de uma da mão (a escolha oferece a mão e, depois, a carta-escudo) e também pode ser
+/// usada na reação de defesa; quando é descartada, o efeito sai junto.
+#[test]
+fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
+    use goa2::data::CardState;
+    let setup = |with_shield: bool| {
+        let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+        let me = st.hero_entity(0);
+        let line = free_line(&g, &st, 1);
+        st.place(me, line[0]);
+        let carapace = card_by_effect(&g, 0, "stone_carapace");
+        st.heroes[0].hand.retain(|c| *c != carapace);
+        st.heroes[0].played = vec![Some(carapace)];
+        st.cards[carapace as usize].state = CardState::Resolved;
+        st.cards[carapace as usize].facedown = false;
+        if with_shield {
+            let scope = EffectScope {
+                shape: Shape::Point,
+                range: 0,
+                origin: Some(me),
+                affects: AffectsFilter::AllUnits,
+            };
+            let effect = ActiveEffect {
+                source: me,
+                source_card: Some(carapace),
+                is_active: true,
+                ..ActiveEffect::new(EffectType::DiscardShield, scope, DurationType::ThisRound)
+            };
+            create_effect(&g, &mut st, effect);
+        }
+        st.ctx.set(Key::VictimId, Val::Entity(me));
+        (g, st, carapace)
+    };
+    let discard = Step::ForceDiscard {
+        victim_key: Key::VictimId,
+        immunity_source: None,
+    };
+
+    // Sem o escudo, só a mão.
+    let (g, mut st, carapace) = setup(false);
+    run(&g, &mut st, vec![discard.clone()]);
+    let hand: Vec<Sel> = st.heroes[0].hand.iter().map(|c| Sel::Card(*c)).collect();
+    assert_eq!(st.request.as_ref().unwrap().options, hand);
+
+    // Com o escudo, a mão e depois a carta jogada; escolhê-la a descarta e acaba com o efeito.
+    let (g, mut st, carapace2) = setup(true);
+    assert_eq!(carapace, carapace2);
+    run(&g, &mut st, vec![discard]);
+    let mut with_shield = hand.clone();
+    with_shield.push(Sel::Card(carapace));
+    assert_eq!(st.request.as_ref().unwrap().options, with_shield);
+    submit_input(&mut st, Sel::Card(carapace)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.heroes[0].played[0].is_none());
+    assert!(st.heroes[0].discard.contains(&carapace));
+    assert!(!goa2::engine::active::has_type(
+        &st,
+        EffectType::DiscardShield
+    ));
+
+    // A reação de defesa também oferece a carta-escudo (defesa secundária), depois da mão.
+    let (g, mut st, carapace) = setup(true);
+    st.ctx.set(Key::AttackDamage, Val::Int(3));
+    run(
+        &g,
+        &mut st,
+        vec![Step::ReactionWindow {
+            target_key: Key::VictimId,
+        }],
+    );
+    let request = st.request.clone().unwrap();
+    assert!(request.options.contains(&Sel::Card(carapace)));
+    assert_eq!(request.options.last(), Some(&Sel::Choice(Choice::Pass)));
+    let hand_defenders = request
+        .options
+        .iter()
+        .position(|o| *o == Sel::Card(carapace));
+    assert_eq!(
+        hand_defenders,
+        Some(request.options.len() - 2),
+        "a carta-escudo vem depois das cartas da mão"
+    );
+}
+
+/// Mrak, ultimate (Rock and a Hard Place): só do nível 8, uma vez por turno, e cada herói
+/// inimigo ao lado de uma Rock do grupo descarta uma carta (imune, não).
+#[test]
+fn offer_rock_ultimate_asks_once_and_makes_the_adjacent_enemy_discard() {
+    use goa2::engine::steps::markers::OfferRockUltimate;
+    let setup = || {
+        let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 5);
+        st.place(me, line[0]);
+        st.place(brogan, line[3]);
+        // A Rock vai em line[2], ao lado do Brogan.
+        st.ctx
+            .set(Key::StompVacated, Val::Hex(g.board.tile(line[2]).hex));
+        (g, st)
+    };
+    let offer = || OfferRockUltimate {
+        hex_keys: &[Key::StompVacated],
+        hexes_key: None,
+    };
+
+    // Abaixo do nível 8, nada.
+    let (g, mut st) = setup();
+    run(&g, &mut st, vec![offer().into()]);
+    assert!(st.request.is_none());
+
+    // No nível 8: pergunta; "Apply" faz o Brogan descartar, e uma segunda oferta não pergunta.
+    let (g, mut st) = setup();
+    st.heroes[0].level = 8;
+    let hand_before = st.heroes[1].hand.len();
+    run(&g, &mut st, vec![offer().into(), offer().into()]);
+    let request = st.request.clone().expect("a ultimate pergunta");
+    assert_eq!(request.options, vec![Sel::Int(1), Sel::Int(0)]);
+    submit_input(&mut st, Sel::Int(1)).unwrap();
+    process_stack(&g, &mut st);
+    let discard = st.request.clone().expect("o Brogan escolhe o descarte");
+    assert_eq!(discard.player, goa2::engine::Player::Hero(1));
+    submit_input(&mut st, discard.options[0]).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none(), "a segunda oferta não pergunta");
+    assert_eq!(st.heroes[1].hand.len(), hand_before - 1);
+
+    // "Skip" não gasta a oferta: a próxima pergunta de novo.
+    let (g, mut st) = setup();
+    st.heroes[0].level = 8;
+    run(&g, &mut st, vec![offer().into(), offer().into()]);
+    submit_input(&mut st, Sel::Int(0)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_some(), "recusar não marca como usada");
+}
+
+/// Os tamanhos que a régua de velocidade pressupõe (`docs/construcao.md`): uma variante nova
+/// grande demais engorda toda cópia da pilha de passos. Passo grande vai em `Box`.
+#[test]
+fn hot_path_types_keep_their_size() {
+    use goa2::engine::Frame;
+    assert_eq!(size_of::<Step>(), 32);
+    assert_eq!(size_of::<Filter>(), 32);
+    assert_eq!(size_of::<Frame>(), 56);
+    assert_eq!(size_of::<SelectStep>(), 128);
+    assert_eq!(size_of::<State>(), 656);
+}

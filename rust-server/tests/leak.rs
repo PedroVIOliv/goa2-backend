@@ -77,6 +77,16 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
 /// uma carta de outro herói só aparece virada para cima num lugar público.
 fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
     let mut hidden = Vec::new();
+    // O palpite do Bain vira uma carta da mão da vítima para cima, de propósito, para a mesa toda
+    // (`GUESSED_CARD_REVEALED` e `card_guess` na visão): no Python é uma exceção de nome, e
+    // continua pública enquanto o palpite está na mesa.
+    let guessed: Vec<CardId> = st.card_guess.as_ref().map_or_else(Vec::new, |g| {
+        g.attempts
+            .iter()
+            .filter(|a| a.correct.is_some())
+            .map(|a| a.card)
+            .collect()
+    });
     for (o, hero) in game.heroes.iter().enumerate() {
         if me == Some(o as u8) {
             continue;
@@ -96,6 +106,9 @@ fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
                 || (hero.spells.contains(&c) && inst.state == CardState::OutsideSpellbook);
             // Na mão, no baralho e no livro de feitiços nunca; virada para baixo, nunca.
             let in_hand = hs.hand.contains(&c);
+            if guessed.contains(&c) {
+                continue;
+            }
             if in_hand || !public_place || inst.facedown {
                 hidden.push(c);
             }
