@@ -369,7 +369,7 @@ impl Events {
     }
 }
 
-fn hex_json(h: Hex) -> Value {
+pub(crate) fn hex_json(h: Hex) -> Value {
     json!({"q": h.q, "r": h.r, "s": h.s()})
 }
 

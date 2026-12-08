@@ -120,7 +120,7 @@ fn dominance_steps(play: &Play, cap: i32) -> Vec<Frame> {
         shape: Shape::Point,
         range: 0,
         origin: Some(play.me),
-        affects: AffectsFilter::SelfOnly,
+        affects: AffectsFilter::AllUnits, // o padrão do `EffectScope` (a visão mostra)
     };
     let effect = ActiveEffect {
         max_value: Some(cap),

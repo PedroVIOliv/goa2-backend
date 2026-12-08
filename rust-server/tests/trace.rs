@@ -9,6 +9,14 @@
 //!   é falha quando todos os heróis da partida estão prontos (`effects::hero_is_ready`); senão
 //!   entra no relatório.
 //!
+//! - a visão por jogador: quando a decisão gravada tem `vh`, monta a mensagem de cada destinatário
+//!   (cada herói e o espectador: `view`, `input_request`, `awaiting_input`, `events`) e compara
+//!   o CRC-32 dos bytes. O canônico (chaves ordenadas) diferente é falha; o cru (a ordem das
+//!   chaves) diferente com o canônico igual entra no relatório e passa a falhar quando a
+//!   conferência bater inteira (`RAW_VIEW_STRICT`). Decisão sem `vh` não compara a visão. Com
+//!   `VIEW_DUMP=pasta` o teste escreve a mensagem do Rust (`rust-<n>-<destinatário>.json`, chaves
+//!   ordenadas) da primeira decisão que diferir, para um `diff` contra `dump_view.py`.
+//!
 //! Trecho ainda não portado encerra aquela partida sem falhar e entra no relatório: é a
 //! fronteira da construção.
 //!
@@ -16,17 +24,25 @@
 //! turno 4) é carregado (`goa2::snapshot`) e refeito até o ponto seguinte: assim um efeito
 //! não portado na rodada 1 não esconde o resto da partida.
 //!
-//! As partidas são lidas uma por vez: só uma fica na memória.
+//! As partidas são lidas por uma fila e refeitas em paralelo (uma por fio, no máximo 8): só
+//! as que estão em andamento ficam na memória, e o relatório sai na ordem dos arquivos.
 
+use flate2::Crc;
 use goa2::board::Board;
 use goa2::data::HeroDef;
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{Game, GameType, Phase, State, create_game, digest};
+use goa2::state::{EntityId, Game, GameType, Phase, State, create_game, digest};
+use goa2::view::{self, Viewer};
+use goa2::visibility;
 use goa2::wire::{Events, event_json, request_json, selection_json};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Once;
+use std::sync::{Mutex, Once};
+
+/// O CRC cru (a ordem das chaves) diferente com o canônico igual é falha, não só relatório.
+/// Vira `true` quando Arien × Brogan bater inteiro.
+const RAW_VIEW_STRICT: bool = false;
 
 /// As partidas gravadas, uma por vez: (arquivo, partida). Com `TRACE=rowenna` no ambiente, só
 /// os arquivos com esse texto no nome: é o ciclo de quem porta um herói. `TRACE_DIR=pasta` lê
@@ -77,20 +93,122 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
 }
 
 fn canon(v: &Value) -> String {
-    // Igual ao json.dumps(sort_keys=True, separators=(",", ":")) do gravador.
+    let mut out = Vec::new();
+    canon_into(v, &mut out);
+    String::from_utf8(out).expect("JSON é UTF-8")
+}
+
+/// Igual ao json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False) do gravador.
+fn canon_into(v: &Value, out: &mut Vec<u8>) {
     match v {
         Value::Object(m) => {
-            let mut keys: Vec<_> = m.keys().collect();
-            keys.sort();
-            let parts: Vec<String> = keys
-                .iter()
-                .map(|k| format!("{}:{}", Value::String((*k).clone()), canon(&m[*k])))
-                .collect();
-            format!("{{{}}}", parts.join(","))
+            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            out.push(b'{');
+            for (i, (k, v)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, k).expect("escrever em Vec");
+                out.push(b':');
+                canon_into(v, out);
+            }
+            out.push(b'}');
         }
-        Value::Array(a) => format!("[{}]", a.iter().map(canon).collect::<Vec<_>>().join(",")),
-        _ => v.to_string(),
+        Value::Array(a) => {
+            out.push(b'[');
+            for (i, v) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                canon_into(v, out);
+            }
+            out.push(b']');
+        }
+        _ => serde_json::to_writer(&mut *out, v).expect("escrever em Vec"),
     }
+}
+
+/// `v` com as chaves ordenadas em todos os níveis (para escrever o arquivo de `diff`).
+fn sorted(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), sorted(v)))
+                    .collect::<Map<_, _>>(),
+            )
+        }
+        Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
+        _ => v.clone(),
+    }
+}
+
+/// O primeiro lugar em que dois JSON diferem (caminho e os dois valores), para a mensagem.
+fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
+    let short = |v: &Value| v.to_string().chars().take(300).collect::<String>();
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                match y.get(k) {
+                    None => return Some(format!("{path}/{k}: só no rust: {}", short(v))),
+                    Some(w) => {
+                        if let Some(d) = first_diff(v, w, &format!("{path}/{k}")) {
+                            return Some(d);
+                        }
+                    }
+                }
+            }
+            y.keys()
+                .find(|k| !x.contains_key(*k))
+                .map(|k| format!("{path}/{k}: só no python: {}", short(&y[k])))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            for (i, (v, w)) in x.iter().zip(y).enumerate() {
+                if let Some(d) = first_diff(v, w, &format!("{path}[{i}]")) {
+                    return Some(d);
+                }
+            }
+            (x.len() != y.len())
+                .then(|| format!("{path}: {} itens no rust, {} no python", x.len(), y.len()))
+        }
+        _ if a == b => None,
+        _ => Some(format!("{path}: rust {} × python {}", short(a), short(b))),
+    }
+}
+
+/// A mensagem de um destinatário, como o servidor a monta (`view`, o pedido que ele pode ver, quem
+/// é esperado e os eventos já filtrados); `board` é o tabuleiro ou um texto no lugar dele.
+fn message(
+    game: &Game,
+    st: &State,
+    viewer: Viewer,
+    request: Option<&Value>,
+    events: &[Value],
+    board: Value,
+) -> Value {
+    let mut m = Map::new();
+    m.insert(
+        "view".into(),
+        view::build_with_board(game, st, viewer, board),
+    );
+    if let Some(mine) = request.and_then(|r| visibility::request_for(game, st, r, viewer)) {
+        m.insert("input_request".into(), mine);
+    }
+    m.insert(
+        "awaiting_input".into(),
+        json!(visibility::awaiting(game, st)),
+    );
+    if !events.is_empty() {
+        m.insert(
+            "events".into(),
+            Value::Array(visibility::events_for(game, st, events, viewer)),
+        );
+    }
+    Value::Object(m)
 }
 
 /// Roda a pilha até a próxima decisão (pedido em aberto ou planejamento).
@@ -130,6 +248,62 @@ fn quiet_not_ported() {
     });
 }
 
+/// O tabuleiro da visão é igual para todos os destinatários e quase nunca muda de uma decisão
+/// para a outra: o teste o serializa uma vez e guarda os CRC dele (cru e canônico).
+struct BoardCrc {
+    /// Do que o tabuleiro depende além do que não muda: quem está em cada casa e a ordem de
+    /// `entity_locations`.
+    key: (Vec<Option<EntityId>>, Vec<EntityId>),
+    raw: Crc,
+    canon: Crc,
+}
+
+/// O texto que fica no lugar do tabuleiro enquanto a mensagem é serializada (como o JSON o
+/// escreve): o CRC de antes e de depois dele é combinado com o do tabuleiro.
+const BOARD_MARK: &str = "\u{1}board\u{1}";
+const BOARD_MARK_JSON: &str = "\"\\u0001board\\u0001\"";
+
+/// O CRC-32 de `text` com `BOARD_MARK_JSON` trocado pelo trecho de CRC `board`.
+fn crc_with_board(text: &str, board: &Crc) -> u32 {
+    let at = text.find(BOARD_MARK_JSON).expect("marca do tabuleiro");
+    let mut crc = Crc::new();
+    crc.update(&text.as_bytes()[..at]);
+    crc.combine(board);
+    let mut tail = Crc::new();
+    tail.update(&text.as_bytes()[at + BOARD_MARK_JSON.len()..]);
+    crc.combine(&tail);
+    crc.sum()
+}
+
+/// O `VIEW_DUMP` escreve só a primeira divergência do processo.
+static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A conferência da visão por jogador de uma partida.
+#[derive(Default)]
+struct ViewCheck {
+    board: Option<BoardCrc>,
+    /// Mensagens comparadas e, entre elas, as de CRC cru diferente (canônico igual).
+    compared: usize,
+    raw_differ: usize,
+    first_raw: Option<String>,
+}
+
+/// O CRC do tabuleiro do estado `st` (refeito só quando algo mudou de lugar).
+fn board_crc<'a>(cache: &'a mut Option<BoardCrc>, game: &Game, st: &State) -> &'a BoardCrc {
+    let key = (st.occupant.clone(), st.board_order());
+    if cache.as_ref().is_none_or(|b| b.key != key) {
+        let board = view::board(game, st);
+        let mut raw = Crc::new();
+        raw.update(&serde_json::to_vec(&board).expect("serializar"));
+        let mut bytes = Vec::new();
+        canon_into(&board, &mut bytes);
+        let mut canon = Crc::new();
+        canon.update(&bytes);
+        *cache = Some(BoardCrc { key, raw, canon });
+    }
+    cache.as_ref().expect("recém-calculado")
+}
+
 /// A conferência do contrato (eventos e pedidos) de uma partida.
 struct Contract {
     /// Todos os heróis da partida estão prontos: diferença é falha.
@@ -139,9 +313,98 @@ struct Contract {
     different: usize,
     /// A primeira diferença, para o relatório.
     first: Option<String>,
+    views: ViewCheck,
 }
 
 impl Contract {
+    /// A visão de cada destinatário na decisão `n` (`d`) contra os CRC gravados (`vh`). Os eventos
+    /// da mensagem são os gravados: a conferência dos eventos é a de `events`, e assim o replay
+    /// que começa num ponto de retomada também compara a primeira decisão dele.
+    fn views(&mut self, game: &Game, st: &State, n: usize, d: &Value) -> Result<(), String> {
+        let Some(vh) = d.get("vh") else {
+            return Ok(());
+        };
+        let (Some(want_raw), Some(want_canon)) = (vh[0].as_array(), vh[1].as_array()) else {
+            return Err("vh malformado".into());
+        };
+        let viewers: Vec<Viewer> = (0..game.heroes.len() as u8)
+            .map(Viewer::Hero)
+            .chain([Viewer::Spectator])
+            .collect();
+        if want_raw.len() != viewers.len() || want_canon.len() != viewers.len() {
+            return Err(format!(
+                "vh tem {} destinatários, a partida tem {}",
+                want_raw.len(),
+                viewers.len()
+            ));
+        }
+        let events: &[Value] = d["events"].as_array().map_or(&[], Vec::as_slice);
+        let request = st.request.as_ref().map(|r| request_json(game, st, r));
+        let board = board_crc(&mut self.views.board, game, st);
+        let mark = || Value::String(BOARD_MARK.into());
+        let mut bad = None;
+        for (i, viewer) in viewers.iter().enumerate() {
+            let msg = message(game, st, *viewer, request.as_ref(), events, mark());
+            let raw = crc_with_board(
+                &serde_json::to_string(&msg).expect("serializar"),
+                &board.raw,
+            );
+            let canon = crc_with_board(&canon(&msg), &board.canon);
+            self.views.compared += 1;
+            if u64::from(canon) != want_canon[i].as_u64().unwrap_or(u64::MAX) {
+                bad = Some((i, *viewer));
+                break;
+            }
+            if u64::from(raw) != want_raw[i].as_u64().unwrap_or(u64::MAX) {
+                self.views.raw_differ += 1;
+                let what = format!(
+                    "decisão {n}, {}: mesma visão com as chaves em outra ordem (CRC cru)",
+                    viewer_name(game, *viewer)
+                );
+                if RAW_VIEW_STRICT {
+                    return Err(what);
+                }
+                self.views.first_raw.get_or_insert(what);
+            }
+        }
+        let Some((i, viewer)) = bad else {
+            return Ok(());
+        };
+        // Diferiu: a mensagem inteira do Rust, para comparar e para escrever.
+        let whole =
+            |v: Viewer| message(game, st, v, request.as_ref(), events, view::board(game, st));
+        let name = viewer_name(game, viewer);
+        let mut why = format!("destinatário {name}: visão diferente (CRC canônico)");
+        match d.get("vf").and_then(|f| f.get(i)) {
+            Some(want) => {
+                let got = whole(viewer);
+                why += &format!(
+                    "\n  {}",
+                    first_diff(&got, want, "").unwrap_or("só a ordem das chaves".into())
+                );
+            }
+            None => {
+                why += "\n  sem a visão inteira gravada nesta decisão: tools/conferencia/dump_view.py \
+                        --decision N e VIEW_DUMP=pasta mostram as duas";
+            }
+        }
+        // Só a primeira divergência do processo: o resto costuma ser a mesma.
+        if let Ok(dir) = std::env::var("VIEW_DUMP")
+            && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            let dir = std::path::Path::new(&dir);
+            let _ = std::fs::create_dir_all(dir);
+            for (k, v) in viewers.iter().enumerate() {
+                let text = serde_json::to_string_pretty(&sorted(&whole(*v))).expect("serializar");
+                let file = dir.join(format!("rust-{n}-{}.json", viewer_name(game, *v)));
+                if std::fs::write(&file, text + "\n").is_ok() && k == 0 {
+                    why += &format!("\n  escrito em {}", dir.display());
+                }
+            }
+        }
+        Err(why)
+    }
+
     fn differs(&mut self, what: String) -> Result<(), String> {
         if self.strict {
             return Err(what);
@@ -197,7 +460,7 @@ impl Contract {
     }
 
     fn summary(&self) -> String {
-        match &self.first {
+        let mut line = match &self.first {
             None => format!("contrato igual em {} comparações", self.same),
             Some(first) => format!(
                 "contrato: {} iguais, {} diferentes; a primeira: {}",
@@ -209,7 +472,26 @@ impl Contract {
                     .take(400)
                     .collect::<String>()
             ),
+        };
+        if self.views.compared > 0 {
+            line += &format!("; visões: {} mensagens", self.views.compared);
+            if let Some(first) = &self.views.first_raw {
+                line += &format!(
+                    ", {} com o CRC cru diferente (a primeira: {first})",
+                    self.views.raw_differ
+                );
+            }
         }
+        line
+    }
+}
+
+/// O nome do destinatário nas mensagens e nos arquivos de `VIEW_DUMP`.
+fn viewer_name(game: &Game, viewer: Viewer) -> String {
+    match viewer {
+        Viewer::Hero(h) => game.heroes[h as usize].id.clone(),
+        Viewer::Spectator => "spectator".into(),
+        Viewer::All => "all".into(),
     }
 }
 
@@ -239,6 +521,7 @@ fn replay(
             }
             contract.events(game, st, &d["events"], whole)?;
             whole = true;
+            contract.views(game, st, first + i, d)?;
             if d["kind"] == "planning" {
                 if st.phase != Phase::Planning {
                     return Err(format!("python planeja, rust está em {:?}", st.phase));
@@ -536,33 +819,79 @@ fn segment(
 fn games_follow_the_reference() {
     quiet_not_ported();
     let heroes = goa2::data::heroes().unwrap();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let queue = Mutex::new(traces().enumerate());
+    let done = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    // A leitura da partida fica sob a trava; a conferência, fora dela.
+                    let next = queue.lock().unwrap().next();
+                    let Some((i, (file, g))) = next else { break };
+                    let outcome = check_game(&heroes, &file, &g);
+                    done.lock().unwrap().push((i, outcome));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|(i, _)| *i);
+    let games = done.len();
+    let mut report = Vec::new();
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for (_, o) in done {
+        report.extend(o.report);
+        failures.extend(o.failures);
+        compared += o.compared;
+    }
+    report.push(format!(
+        "{games} partidas; contrato (eventos e pedidos) igual em {compared} comparações do replay desde o começo"
+    ));
+    println!("{}", report.join("\n"));
+    assert!(games > 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// O que a conferência de uma partida deixa para o relatório.
+#[derive(Default)]
+struct Outcome {
+    report: Vec<String>,
+    failures: Vec<String>,
+    /// Comparações de contrato que bateram no replay desde o começo.
+    compared: usize,
+}
+
+/// Refaz uma partida gravada: o replay desde o começo e depois trecho a trecho.
+fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
     let ready = |name: &Value| {
         let def = heroes.iter().find(|h| h.name == name.as_str().unwrap());
         def.is_some_and(|h| goa2::effects::hero_is_ready(h).unwrap())
     };
     let mut report = Vec::new();
     let mut failures = Vec::new();
-    let (mut games, mut compared) = (0, 0);
-    for (file, g) in traces() {
-        games += 1;
+    let mut compared = 0;
+    // `loop` de uma volta: cada saída antecipada da partida é um `break`.
+    'game: {
         let head = &g["game"];
         let seed = &head["seed"];
-        let (game, mut st) = new_game(&heroes, head);
+        let (game, mut st) = new_game(heroes, head);
         // A criação: o resumo, e a foto do começo carrega no mesmo estado que `create_game`.
         if digest(&game, &st) != head["initial"] {
             failures.push(format!(
                 "{file} semente {seed}: criação com resumo diferente"
             ));
-            continue;
+            break 'game;
         }
         let loaded = goa2::snapshot::load(&game, &g["points"][0]).unwrap();
         if let Err(e) = same_state(&loaded, &st) {
             failures.push(format!("{file} semente {seed}: foto inicial: {e}"));
-            continue;
+            break 'game;
         }
         let decisions = g["decisions"].as_array().unwrap();
         if decisions.is_empty() {
-            continue;
+            break 'game;
         }
         let players = head["red"].as_array().unwrap().iter();
         let mut contract = Contract {
@@ -570,6 +899,7 @@ fn games_follow_the_reference() {
             same: 0,
             different: 0,
             first: None,
+            views: ViewCheck::default(),
         };
         st.events = Events::on();
         match replay(&game, &mut st, decisions, 0, &mut contract, true) {
@@ -631,12 +961,15 @@ fn games_follow_the_reference() {
                 Err(e) => failures.push(format!("{name}: {e}")),
             }
         }
-        report.push(format!("{file} semente {seed}: {} trechos, {reached} chegaram ao ponto seguinte (ou ao fim igual), {skipped} pulados", points.len()));
+        report.push(format!(
+            "{file} semente {seed}: {} trechos, {reached} chegaram ao ponto seguinte (ou ao fim igual), {skipped} pulados; {} mensagens de visão comparadas no replay e nos trechos",
+            points.len(),
+            contract.views.compared
+        ));
     }
-    report.push(format!(
-        "{games} partidas; contrato (eventos e pedidos) igual em {compared} comparações do replay desde o começo"
-    ));
-    println!("{}", report.join("\n"));
-    assert!(games > 0);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    Outcome {
+        report,
+        failures,
+        compared,
+    }
 }

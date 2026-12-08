@@ -153,6 +153,12 @@ pub struct HeroDef {
     pub ultimate_card: Option<CardDef>,
     #[serde(default)]
     pub piece_supply: u8,
+    /// `Hero.title`: nenhum herói dos dados tem (o `null` sai na visão).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// `get_hero_difficulty_stars`: as estrelas de dificuldade (0 a 5).
+    #[serde(default)]
+    pub difficulty_stars: u8,
 }
 
 fn ordered_actions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(Action, i8)>, D::Error> {
@@ -174,13 +180,16 @@ struct HeroesFile {
     heroes: Vec<HeroDef>,
 }
 
-/// O que só o frontend usa de uma carta: o texto impresso e a imagem.
+/// O que só o frontend usa de uma carta: o texto impresso e a imagem. `spell_rank` é só dos
+/// feitiços (`SpellCard.spell_rank`).
 #[derive(Debug, Default, Deserialize)]
 pub struct CardPrint {
     #[serde(default)]
     pub effect_text: Option<String>,
     #[serde(default)]
     pub image_id: Option<String>,
+    #[serde(default)]
+    pub spell_rank: Option<u8>,
 }
 
 /// O texto e a imagem de uma carta dos heróis embutidos, pelo id dela. Ficam fora do `CardDef`

@@ -305,6 +305,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
         entities: Vec::new(),
         pending_upgrades: Vec::new(),
+        upgrade_reveal: None,
         events: Default::default(),
     };
     // Efeito de um tipo que o Rust ainda não consulta: o ponto é pulado, não jogado sem ele.
