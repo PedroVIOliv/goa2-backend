@@ -1,42 +1,33 @@
 //! Um comando que entra em pânico não derruba a partida, nem as outras.
 //!
-//! O pânico de teste é real e vem do motor: com um gatilho AFTER_CARDS_PLAYED ativo (o do NebKher,
-//! ainda não portado), fechar o planejamento cai num `not_ported!` no começo da resolução. A partida
-//! é montada direto com o motor, sem passar pelo `POST /games`. Quando o NebKher for portado, este
-//! caminho deixa de entrar em pânico e o teste precisa de outro.
+//! O pânico de teste é real e vem do motor: com heróis ainda não portados (Gydion e Cordelia), fechar
+//! o planejamento cai num `not_ported!` ao montar as ações da carta do primeiro a agir. A partida
+//! é montada direto com o motor, sem passar pelo `POST /games` (que não aceita esses heróis).
+//! Quando os dois forem portados, este caminho deixa de entrar em pânico e o teste precisa de
+//! outro (hoje o que resta é o `CheckLanePushStep` de várias faixas e as magias).
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
-use goa2::engine::active::{
-    ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape,
-};
 use goa2::engine::session::GameOptions;
 use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-/// Uma partida Arien x Brogan, com duas conexões já dentro; `broken` põe o gatilho que entra em
-/// pânico ao fechar o planejamento.
+/// Uma partida com duas conexões já dentro: Arien x Brogan, ou (`broken`) Gydion x Cordelia, que
+/// entra em pânico ao fechar o planejamento.
 fn table(id: &str, broken: bool) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
     let heroes = heroes().expect("dados embutidos");
     let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (red, blue) = if broken {
+        ("Gydion", "Cordelia")
+    } else {
+        ("Arien", "Brogan")
+    };
     let (game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &[red], &[blue], GameType::Quick, 7).expect("partida");
     st.events = Events::on();
-    if broken {
-        st.active_effects.push(ActiveEffect::new(
-            EffectType::AfterCardsPlayedTrigger,
-            EffectScope {
-                shape: Shape::Global,
-                range: 0,
-                origin: None,
-                affects: AffectsFilter::AllUnits,
-            },
-            DurationType::NextTurn,
-        ));
-    }
     let ids = [game.heroes[0].id.clone(), game.heroes[1].id.clone()];
     let mut live = Live::new(
         id.into(),

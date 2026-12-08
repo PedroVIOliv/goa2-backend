@@ -170,6 +170,7 @@ fn duelist(play: &Play, duration: DurationType) -> Vec<Frame> {
             except_attacker_key: Some(Key::AttackerId),
             origin_key: None,
             token_effect: false,
+            named_color_key: None,
         }))
         .into(),
     ]

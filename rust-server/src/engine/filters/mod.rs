@@ -22,6 +22,7 @@ pub mod cards;
 pub mod composite;
 pub mod geometry;
 pub mod hex;
+pub mod nebkher;
 pub mod turn;
 pub mod units;
 
@@ -32,6 +33,16 @@ pub enum Cand {
     Tile(TileId),
     Card(CardId),
     Num(i64),
+}
+
+impl Cand {
+    /// A unidade, se o candidato for uma.
+    pub fn entity(self) -> Option<EntityId> {
+        match self {
+            Cand::Entity(e) => Some(e),
+            _ => None,
+        }
+    }
 }
 
 /// `RangeFilter` (`filters_hex.py`): a distância até uma origem. Os padrões são os do Python:
@@ -168,6 +179,15 @@ pub enum Filter {
     Adjacency(&'static [Tag]),
     /// `HasUnresolvedCardFilter` (`filters_cards.py`).
     HasUnresolvedCard,
+    /// `AdjacentToTokenFilter` (`filters_units.py`, NebKher): o candidato está ao lado de uma
+    /// ficha do tipo que está a até `max_range` de quem age.
+    AdjacentToToken {
+        token_type: crate::domain::state::TokenType,
+        max_range: i32,
+    },
+    /// `HasPreviousSlotCardFilter` (`filters_cards.py`, NebKher): o herói tem carta na vaga do
+    /// turno anterior.
+    HasPreviousSlotCard,
     /// `HasResolvedCardFilter` (`filters_cards.py`): o herói já resolveu uma carta neste turno.
     HasResolvedCard,
     /// `HasTurnStartPositionFilter` (`filters_units.py`): a unidade estava no tabuleiro na virada
@@ -351,6 +371,10 @@ impl Filter {
     }
 }
 
+/// O que o `Bound::Range` guarda: origem, mínimo, máximo, a unidade de origem (para a topologia) e se
+/// a distância é a geométrica (sem topologia).
+type RangeBound = (Hex, i32, Option<i32>, Option<EntityId>, bool);
+
 pub enum Bound {
     Obstacle {
         is_obstacle: bool,
@@ -360,8 +384,8 @@ pub enum Bound {
     UnitType(UnitKind),
     Exclude(bool, Vec<Val>),
     Immunity,
-    /// (origem, mín., máx.); sem origem, nada passa.
-    Range(Option<(Hex, i32, Option<i32>)>),
+    /// Sem origem, nada passa.
+    Range(Option<RangeBound>),
     /// As casas alcançáveis (sem repetição).
     Reach(Vec<TileId>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
@@ -424,9 +448,6 @@ impl Filter {
                 }
             }
             Filter::Range(r) => {
-                if !r.geometric && crate::engine::active::topology_active(st) {
-                    not_ported!("RangeFilter com topologia");
-                }
                 let max_r = ctx_int(st, r.max_key).or(r.max);
                 let min_r = ctx_int(st, r.min_key).or(r.min).unwrap_or(i32::MIN);
                 // A origem, por prioridade: a casa de `origin_hex_key`; senão a unidade
@@ -439,11 +460,16 @@ impl Filter {
                     },
                     None => None,
                 };
+                // A unidade de origem entra na consulta da topologia (só quando a origem é a
+                // unidade, não a casa de `origin_hex_key`).
+                let mut origin_unit = None;
                 let origin = from_hex.or_else(|| {
                     let unit = r.origin.resolve(st)?;
-                    Some(game.board.tile(st.pos[unit as usize]?).hex)
+                    let at = game.board.tile(st.pos[unit as usize]?).hex;
+                    origin_unit = Some(unit);
+                    Some(at)
                 });
-                Bound::Range(origin.map(|h| (h, min_r, max_r)))
+                Bound::Range(origin.map(|h| (h, min_r, max_r, origin_unit, r.geometric)))
             }
             Filter::MovementPath {
                 range,
@@ -521,7 +547,9 @@ impl Bound {
                     .collect(),
             ),
             Bound::FastTravel(None, _) | Bound::Range(None) => Some(Vec::new()),
-            Bound::Range(Some((origin, _, Some(max)))) => game.board.tiles_within(*origin, *max),
+            Bound::Range(Some((origin, _, Some(max), _, _))) => {
+                game.board.tiles_within(*origin, *max)
+            }
             _ => None,
         }
     }
@@ -542,25 +570,41 @@ impl Bound {
                 _ => *is_obstacle,
             },
             Bound::Range(None) => false,
-            Bound::Range(Some((origin, min, max))) => {
+            Bound::Range(Some((origin, min, max, origin_unit, geometric))) => {
                 let target = match c {
                     Cand::Tile(t) => Some(t),
                     Cand::Entity(e) => st.pos[e as usize],
                     _ => None,
                 };
                 let Some(target) = target else { return false };
-                let d = origin.distance(game.board.tile(target).hex) as i32;
-                d >= *min && max.is_none_or(|m| d <= m)
+                let to = game.board.tile(target).hex;
+                let d = origin.distance(to) as i32;
+                if d < *min || max.is_some_and(|m| d > m) {
+                    return false;
+                }
+                // Sem topologia tudo está conectado; `distance_mode="geometric"` não pergunta.
+                if *geometric || !crate::engine::active::topology_active(st) {
+                    return true;
+                }
+                let mut ids = [0; 2];
+                let mut n = 0;
+                for u in [*origin_unit, c.entity()].into_iter().flatten() {
+                    ids[n] = u;
+                    n += 1;
+                }
+                crate::engine::topology::are_connected(game, st, *origin, to, &ids[..n])
             }
             Bound::Team(relation) => {
                 let (Some(actor), Cand::Entity(target)) = (actor_entity(st), c) else {
                     return false;
                 };
-                if is_illusion(st, target) {
-                    not_ported!("TeamFilter com ilusão");
-                }
-                let (Some(at), Some(tt)) = (st.team_of(game, actor), st.team_of(game, target))
-                else {
+                // A ilusão conta como lacaio do time da equivalência enquanto o dono do efeito age.
+                let target_team = st.team_of(game, target).or_else(|| {
+                    is_illusion(st, target)
+                        .then(|| crate::engine::active::illusion_minion_team(game, st))
+                        .flatten()
+                });
+                let (Some(at), Some(tt)) = (st.team_of(game, actor), target_team) else {
                     return false;
                 };
                 match relation {
@@ -575,10 +619,8 @@ impl Bound {
                     (UnitKind::Hero, crate::domain::state::EntityKind::Hero(_)) => true,
                     (UnitKind::Minion, crate::domain::state::EntityKind::Minion { .. }) => true,
                     (UnitKind::Token, crate::domain::state::EntityKind::Token(_)) => true,
-                    (UnitKind::Minion, crate::domain::state::EntityKind::Token(_))
-                        if is_illusion(st, e) =>
-                    {
-                        not_ported!("UnitTypeFilter com ilusão")
+                    (UnitKind::Minion, crate::domain::state::EntityKind::Token(_)) => {
+                        crate::engine::active::is_equivalent_illusion(game, st, e)
                     }
                     _ => false,
                 }
@@ -638,9 +680,16 @@ impl Bound {
                 if !safe.contains(&cz) || (*require_zone_change && cz == *zone) {
                     return false;
                 }
-                let _ = (u, from);
-                if crate::engine::active::topology_active(st) {
-                    not_ported!("FastTravelDestinationFilter com topologia");
+                // Viagem rápida também respeita a topologia (a unidade entra na consulta).
+                let from_hex = game.board.tile(*from).hex;
+                if !crate::engine::topology::are_connected(
+                    game,
+                    st,
+                    from_hex,
+                    game.board.tile(t).hex,
+                    &[*u],
+                ) {
+                    return false;
                 }
                 if rules::is_obstacle_for_actor(game, st, t, Some(*u)) {
                     return false;
@@ -651,13 +700,6 @@ impl Bound {
             Bound::And(bs) => bs.iter().all(|b| b.check(game, st, c)),
             Bound::Apply(f) => apply(f, game, st, c),
         }
-    }
-}
-
-/// Topologia (`engine/topology.py`): sem restrição de topologia, tudo está conectado.
-pub(crate) fn topology_guard(st: &State, what: &str) {
-    if crate::engine::active::topology_active(st) {
-        not_ported!("topologia ({what})");
     }
 }
 
@@ -711,6 +753,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::HasUnresolvedCard => cards::apply(f, game, st, c),
         Filter::HasResolvedCard | Filter::HasTurnStartPosition | Filter::RemainedInPlace => {
             turn::apply(f, game, st, c)
+        }
+        Filter::AdjacentToToken { .. } | Filter::HasPreviousSlotCard => {
+            nebkher::apply(f, game, st, c)
         }
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filtro com preparo próprio"),

@@ -1,9 +1,10 @@
 //! Filtros de `filters_hex.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
 
-use super::{Cand, Filter, cand_tile, topology_guard};
+use super::{Cand, Filter, cand_tile};
 use crate::domain::board::TileId;
 use crate::domain::state::{EntityId, Game, State};
 use crate::engine::rules;
+use crate::engine::topology;
 
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     match f {
@@ -11,8 +12,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            topology_guard(st, "HasEmptyNeighborFilter");
-            game.board.neighbors[t as usize]
+            topology::neighbor_slots(game, st, t)
                 .iter()
                 .flatten()
                 .any(|n| !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
@@ -33,21 +33,24 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            topology_guard(st, "AdjacentSpawnPointFilter");
-            let has_adj = game.board.neighbors[t as usize].iter().flatten().any(|n| {
-                // "a Zona de Batalha" vale como "uma" em mapa de várias faixas.
-                let in_battle = || {
-                    actor_has_tide_of_darkness(game, st)
-                        || game
-                            .board
-                            .tile(*n)
-                            .zone
-                            .is_some_and(|z| st.battle_zones.contains(&z))
-                };
-                spawn_counts(game, *n, *minion_only)
-                    && (!*battle_zone_only || in_battle())
-                    && (!*is_empty || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
-            });
+            let has_adj = topology::neighbor_slots(game, st, t)
+                .iter()
+                .flatten()
+                .any(|n| {
+                    // "a Zona de Batalha" vale como "uma" em mapa de várias faixas.
+                    let in_battle = || {
+                        actor_has_tide_of_darkness(game, st)
+                            || game
+                                .board
+                                .tile(*n)
+                                .zone
+                                .is_some_and(|z| st.battle_zones.contains(&z))
+                    };
+                    spawn_counts(game, *n, *minion_only)
+                        && (!*battle_zone_only || in_battle())
+                        && (!*is_empty
+                            || !rules::is_obstacle_for_actor(game, st, *n, st.current_actor))
+                });
             if *must_not_have { !has_adj } else { has_adj }
         }
         Filter::AdjacentToObstacles { min_count } => {
@@ -59,9 +62,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             {
                 return true;
             }
-            topology_guard(st, "AdjacentToObstaclesFilter");
             // A casa fora do mapa é a borda, que conta como obstáculo.
-            let count = game.board.neighbors[t as usize]
+            let count = topology::neighbor_slots(game, st, t)
                 .iter()
                 .filter(|n| {
                     n.is_none_or(|n| rules::is_obstacle_for_actor(game, st, n, st.current_actor))
@@ -73,9 +75,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            topology_guard(st, "AdjacentToTerrainFilter");
             // Fora do mapa é a borda, que conta como terreno.
-            let has_terrain = game.board.neighbors[t as usize]
+            let has_terrain = topology::neighbor_slots(game, st, t)
                 .iter()
                 .any(|n| n.is_none_or(|n| rules::is_terrain_hex(game, st, n)));
             has_terrain == *is_adjacent
@@ -150,7 +151,6 @@ pub fn count_empty_spawn_points(
     if st.battle_zones.is_empty() && !tide {
         return 0;
     }
-    topology_guard(st, "TopologyService.distance");
     let from = game.board.tile(from).hex;
     let mut count = 0;
     for t in 0..game.board.tiles.len() as TileId {
@@ -163,7 +163,7 @@ pub fn count_empty_spawn_points(
         }
         if tile.terrain
             || st.occupant[t as usize].is_some()
-            || tile.hex.distance(from) as i32 > radius
+            || topology::distance(game, st, from, tile.hex, &[]) > radius
         {
             continue;
         }
@@ -183,10 +183,9 @@ pub fn adjacent_to_empty_spawn_in_battle_zone(
     at: TileId,
     hero: u8,
 ) -> bool {
-    topology_guard(st, "TopologyService.get_connected_neighbors");
     let me = st.hero_entity(hero);
     let tide = has_tide_of_darkness(game, st, hero);
-    game.board.neighbors[at as usize]
+    topology::neighbor_slots(game, st, at)
         .iter()
         .flatten()
         .any(|&n| {

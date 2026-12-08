@@ -462,6 +462,21 @@ pub enum Step {
     ForceDefenseCardMovement {
         defender_key: Key,
     },
+    /// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher). Caixa: os campos não
+    /// cabem nos 32 bytes do `Step`, e o passo é raro.
+    PerformCardAction(Box<cards::PerformCardAction>),
+    /// `SwapResolvedCardsStep` (`steps/cards.py`, NebKher): duas cartas resolvidas de um herói
+    /// trocam de vaga, sem acabar com os efeitos delas.
+    SwapResolvedCards {
+        hero_key: Key,
+        card_a_key: Key,
+        card_b_key: Key,
+    },
+    /// `LaughStep` (`steps/effects.py`, NebKher): a risada diabólica de quem age, sem perguntar;
+    /// guarda `True` em `output_key` e dispara as passivas `AFTER_LAUGH` na hora.
+    Laugh {
+        output_key: Key,
+    },
     /// `RestoreActionContextStep` (`steps/phases.py`).
     RestoreActionContext {
         other_hero_action: bool,
@@ -1166,6 +1181,13 @@ impl Step {
             Step::ForceDefenseCardMovement { defender_key } => {
                 cards::force_defense_card_movement(*defender_key, game, st)
             }
+            Step::PerformCardAction(p) => p.resolve(base, game, st),
+            Step::SwapResolvedCards {
+                hero_key,
+                card_a_key,
+                card_b_key,
+            } => cards::swap_resolved_cards(*hero_key, *card_a_key, *card_b_key, st),
+            Step::Laugh { output_key } => passives::laugh(*output_key, st),
             Step::RestoreActionContext { .. } => {
                 st.ctx.restore_action_context();
                 StepResult::done()

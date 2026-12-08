@@ -10,6 +10,7 @@ use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Bound, Cand, Filter, UnitKind};
 use crate::engine::rules;
 use crate::engine::steps::{Step, TargetType, selection};
+use crate::engine::topology;
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
 
@@ -34,12 +35,10 @@ pub fn check_adjacency(
         .ctx
         .entity(unit_b_key)
         .and_then(|b| Some((st.pos[unit_a as usize]?, st.pos[b as usize]?)));
+    // `are_adjacent`: ao lado e na mesma realidade.
     let adjacent = locs.is_some_and(|(a, b)| {
-        let d = game.board.tile(a).hex.distance(game.board.tile(b).hex);
-        if d == 1 && active::topology_active(st) {
-            not_ported!("CheckAdjacencyStep com topologia");
-        }
-        d == 1
+        let (a, b) = (game.board.tile(a).hex, game.board.tile(b).hex);
+        a.distance(b) == 1 && topology::are_connected(game, st, a, b, &[])
     });
     st.ctx.set(output_key, Val::Bool(adjacent));
     StepResult::done()
@@ -279,11 +278,14 @@ pub fn check_distance(
 ) -> StepResult {
     let tile = |u: UnitRef| u.given(st).and_then(|e| st.pos[e as usize]);
     let result = tile(units.0).zip(tile(units.1)).is_some_and(|(a, b)| {
-        if active::topology_active(st) {
-            not_ported!("CheckDistanceStep com topologia");
-        }
-        let d = game.board.tile(a).hex.distance(game.board.tile(b).hex);
-        operator.holds(d as i64, threshold as i64)
+        let d = topology::distance(
+            game,
+            st,
+            game.board.tile(a).hex,
+            game.board.tile(b).hex,
+            &[],
+        );
+        operator.holds(i64::from(d), i64::from(threshold))
     });
     st.ctx.set(output_key, flag(result));
     StepResult::done()
@@ -329,12 +331,8 @@ pub fn compute_distance(
         None => tile_of(other),
     };
     let distance = match a.zip(b) {
-        Some((a, b)) => {
-            if active::topology_active(st) {
-                not_ported!("ComputeDistanceStep com topologia");
-            }
-            a.distance(b) as i64
-        }
+        // Entre realidades separadas o Python guarda `math.inf`; aqui, o maior inteiro.
+        Some((a, b)) => i64::from(topology::distance(game, st, a, b, &[])),
         None => 0,
     };
     st.ctx.set(output_key, Val::Int(distance));
