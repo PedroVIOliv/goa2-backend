@@ -223,3 +223,27 @@ fn straight_lines() {
     assert_eq!(o.line_to(o), Some(Vec::new()));
     assert_eq!(o.line_to(Hex::new(1, 1)), None);
 }
+
+/// `py_rank` é a inversa de `py_order`, e `tiles_within` lista as mesmas casas que varrer o mapa
+/// e medir a distância (de cada casa de cada mapa, alcances de -1 a 9).
+#[test]
+fn rank_and_disk_agree_with_a_scan() {
+    for (name, _) in goa2::domain::board::BUILTIN_MAPS {
+        let b = Board::builtin(name).unwrap();
+        for (rank, &t) in b.py_order.iter().enumerate() {
+            assert_eq!(b.py_rank[t as usize] as usize, rank, "{name}: posição");
+        }
+        for origin in b.tiles.iter().map(|t| t.hex) {
+            for max in -1..=9 {
+                let scan: BTreeSet<_> = (0..b.tiles.len() as u16)
+                    .filter(|&t| max >= 0 && origin.distance(b.tile(t).hex) as i32 <= max)
+                    .collect();
+                if let Some(disk) = b.tiles_within(origin, max) {
+                    let set: BTreeSet<_> = disk.iter().copied().collect();
+                    assert_eq!(disk.len(), set.len(), "{name}: casa repetida");
+                    assert_eq!(set, scan, "{name}: {origin:?} alcance {max}");
+                }
+            }
+        }
+    }
+}

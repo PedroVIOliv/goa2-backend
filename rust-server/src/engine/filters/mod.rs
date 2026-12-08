@@ -319,7 +319,8 @@ pub enum Bound {
     Immunity,
     /// (origem, mín., máx.); sem origem, nada passa.
     Range(Option<(Hex, i32, Option<i32>)>),
-    Reach(Vec<bool>),
+    /// As casas alcançáveis (sem repetição).
+    Reach(Vec<TileId>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
     Or(Vec<Bound>),
     And(Vec<Bound>),
@@ -407,12 +408,12 @@ impl Filter {
                 pass_through,
             } => {
                 let uid = unit.resolve(st);
-                let mut reach = vec![false; game.board.tiles.len()];
-                if let Some(start) = uid.and_then(|u| st.pos[u as usize]) {
-                    for t in rules::find_reachable(game, st, start, *range, *pass_through, uid) {
-                        reach[t as usize] = true;
+                let reach = match uid.and_then(|u| st.pos[u as usize]) {
+                    Some(start) => {
+                        rules::find_reachable(game, st, start, *range, *pass_through, uid)
                     }
-                }
+                    None => Vec::new(),
+                };
                 Bound::Reach(reach)
             }
             Filter::FastTravelDestination {
@@ -465,6 +466,23 @@ impl Filter {
 }
 
 impl Bound {
+    /// As casas que este filtro deixa passar, fora de ordem, quando as lista sem varrer o mapa
+    /// (uma casa fora da lista não passa). `None`: o filtro não sabe, ou a lista não seria menor
+    /// que varrer. Só vale para a seleção de casa (candidatos `Cand::Tile`).
+    pub fn tiles(&self, game: &Game) -> Option<Vec<TileId>> {
+        match self {
+            Bound::Reach(reach) => Some(reach.clone()),
+            Bound::FastTravel(Some((_, _, _, safe)), _) => Some(
+                safe.iter()
+                    .flat_map(|&z| game.board.zones[z as usize].tiles.iter().copied())
+                    .collect(),
+            ),
+            Bound::FastTravel(None, _) | Bound::Range(None) => Some(Vec::new()),
+            Bound::Range(Some((origin, _, Some(max)))) => game.board.tiles_within(*origin, *max),
+            _ => None,
+        }
+    }
+
     pub fn check(&self, game: &Game, st: &State, c: Cand) -> bool {
         match self {
             Bound::Obstacle {
@@ -567,7 +585,7 @@ impl Bound {
                 }
                 true
             }
-            Bound::Reach(reach) => matches!(c, Cand::Tile(t) if reach[t as usize]),
+            Bound::Reach(reach) => matches!(c, Cand::Tile(t) if reach.contains(&t)),
             Bound::FastTravel(None, _) => false,
             Bound::FastTravel(Some((u, from, zone, safe)), require_zone_change) => {
                 let Cand::Tile(t) = c else { return false };
