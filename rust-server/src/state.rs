@@ -714,8 +714,9 @@ pub fn digest(game: &Game, st: &State) -> Value {
     };
     let mut heroes = serde_json::Map::new();
     for (gh, h) in game.heroes.iter().zip(&st.heroes) {
+        // O Python ordena os pares (`StatType` é texto): por nome, não pela ordem do enum.
         let mut items = h.items.clone();
-        items.sort();
+        items.sort_by_key(|(s, _)| s.name());
         heroes.insert(
             gh.id.clone(),
             json!({
