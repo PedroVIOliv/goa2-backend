@@ -205,17 +205,41 @@ struct CreateBody {
     bots: bool,
 }
 
+/// O erro `json_invalid` do FastAPI para um corpo que não é JSON. O `loc` leva a posição do erro em
+/// caracteres, como o `pos` do `json.JSONDecodeError` do Python: o `serde_json` conta linha e
+/// coluna em bytes, e no fim do texto a coluna já é a posição; nos outros erros ela é a do byte
+/// lido, um a mais. O texto de `ctx.error` vem da biblioteca de cada lado.
+pub(crate) fn json_invalid(bytes: &[u8], error: &serde_json::Error) -> Value {
+    let line_start = if error.line() > 1 {
+        bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| **b == b'\n')
+            .nth(error.line() - 2)
+            .map_or(bytes.len(), |(i, _)| i + 1)
+    } else {
+        0
+    };
+    let column = if error.classify() == serde_json::error::Category::Eof {
+        error.column()
+    } else {
+        error.column().saturating_sub(1)
+    };
+    let offset = (line_start + column).min(bytes.len());
+    let position = String::from_utf8_lossy(&bytes[..offset]).chars().count();
+    json!({
+        "type": "json_invalid",
+        "loc": ["body", position],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {"error": error.to_string()},
+    })
+}
+
 fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
     let invalid = |errors: Vec<Value>| json!({"detail": errors});
-    let value: Value = serde_json::from_slice(bytes).map_err(|e| {
-        invalid(vec![json!({
-            "type": "json_invalid",
-            "loc": ["body", e.column().saturating_sub(1)],
-            "msg": "JSON decode error",
-            "input": {},
-            "ctx": {"error": e.to_string()},
-        })])
-    })?;
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|e| invalid(vec![json_invalid(bytes, &e)]))?;
     let Value::Object(body) = &value else {
         return Err(invalid(vec![json!({
             "type": "model_attributes_type",
@@ -297,7 +321,7 @@ fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
 }
 
 /// 429 do limite de criação: o texto do Python e `Retry-After` em segundos.
-fn too_many_games(wait: u64) -> Response {
+pub(crate) fn too_many_games(wait: u64) -> Response {
     let body = json!({"detail": rate_limit::too_many_text(wait)});
     (
         StatusCode::TOO_MANY_REQUESTS,
@@ -507,4 +531,30 @@ fn percent_decode(text: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A posição que o Python (`json.JSONDecodeError.pos`) dá, para os defeitos que um cliente de
+    /// verdade comete: corpo cortado, chave sem aspas, valor que falta, em mais de uma linha e com
+    /// acento antes do erro (a posição é em caracteres, não em bytes).
+    #[test]
+    fn json_invalid_position_is_the_one_of_the_python_decoder() {
+        for (text, pos) in [
+            ("{", 1),
+            ("{x", 1),
+            (r#"{"a":"#, 5),
+            ("{\n\"a\":x}", 6),
+            ("[\n\n", 3),
+            (r#"{"a": 1}x"#, 8),
+            (r#"{"a":"é", "b": ]}"#, 15),
+        ] {
+            let error = serde_json::from_str::<Value>(text).unwrap_err();
+            let found = json_invalid(text.as_bytes(), &error);
+            assert_eq!(found["loc"], json!(["body", pos]), "{text:?}");
+            assert_eq!(found["type"], "json_invalid");
+        }
+    }
 }

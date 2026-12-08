@@ -5,7 +5,11 @@ saídas têm de ser idênticas (o `Retry-After` sai arredondado para o minuto, p
 quando o primeiro pedido da janela foi gasto).
 
 Uso:
-  python3 tools/servidor/sonda_limite.py <porta> > saida.txt
+  python3 tools/servidor/sonda_limite.py <porta> [--rascunhos] > saida.txt
+
+`--rascunhos` (F10): o mesmo limite visto pelo `POST /drafts`, que divide a janela com o
+`POST /games` (criar rascunho e partida gasta a mesma vaga do IP; o 422 vem antes do limite e o
+400 e o 404 vêm depois, sem gastar).
 
 O limite é por IP do cliente, lido do `X-Forwarded-For` quando o par é o proxy de confiança (o
 `127.0.0.1` do teste, como no uvicorn). O roteiro confere: o 422 vem antes do limite; o 404 de mapa
@@ -23,9 +27,9 @@ BASE = f"http://127.0.0.1:{PORT}"
 GOOD = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"]}
 
 
-def post(body, xff=None, raw=None):
+def post(body, xff=None, raw=None, path="/games"):
     data = raw if raw is not None else json.dumps(body).encode()
-    req = urllib.request.Request(BASE + "/games", data=data, method="POST")
+    req = urllib.request.Request(BASE + path, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
     if xff:
         req.add_header("X-Forwarded-For", xff)
@@ -47,6 +51,23 @@ def step(label, *args, **kwargs):
     print(f"-- {label}")
     post(*args, **kwargs)
 
+
+if "--rascunhos" in sys.argv:
+    DRAFT = {"host_name": "Ana"}
+    ip = "203.0.113.20"
+    step("rascunho com nome em branco (422, não gasta)", {"host_name": " "}, xff=ip, path="/drafts")
+    for n in range(2):
+        step(f"rascunho com modo que não existe #{n + 1} (400, não gasta)", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
+        step(f"rascunho com mapa que não existe #{n + 1} (404, não gasta)", {**DRAFT, "map_name": "nao_existe"}, xff=ip, path="/drafts")
+    step("rascunho criado #1", DRAFT, xff=ip, path="/drafts")
+    step("partida criada #2 (a mesma janela)", GOOD, xff=ip)
+    step("rascunho criado #3", DRAFT, xff=ip, path="/drafts")
+    step("o quarto, rascunho: 429", DRAFT, xff=ip, path="/drafts")
+    step("o quarto, partida: 429", GOOD, xff=ip)
+    step("429 vem antes do 400 de modo", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
+    step("422 vem antes do 429", {"host_name": " "}, xff=ip, path="/drafts")
+    step("outro IP tem a sua janela", DRAFT, xff="203.0.113.21", path="/drafts")
+    sys.exit()
 
 for n in range(2):
     step(f"mapa que não existe #{n + 1} (não gasta)", {**GOOD, "map_name": "nao_existe"}, xff="203.0.113.9")

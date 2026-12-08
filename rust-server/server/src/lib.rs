@@ -6,6 +6,9 @@
 
 pub mod bugs;
 pub mod config;
+pub mod draft;
+pub mod draft_registry;
+pub mod draft_ws;
 pub mod history;
 pub mod ids;
 pub mod live;
@@ -15,6 +18,7 @@ pub mod registry;
 pub mod replays;
 pub mod rest;
 pub mod rest_bugs;
+pub mod rest_draft;
 pub mod rest_replay;
 pub mod shares;
 pub mod store;
@@ -35,6 +39,22 @@ pub fn app(registry: Arc<Registry>) -> Router {
         .route("/heroes", get(rest::heroes))
         .route("/heroes/metadata", get(rest::heroes_metadata))
         .route("/drafts/maps", get(rest::draft_maps))
+        .route("/drafts/modes", get(rest_draft::modes))
+        .route("/drafts", post(rest_draft::create))
+        .route("/drafts/{id}", get(rest_draft::get))
+        .route("/drafts/{id}/settings", patch(rest_draft::settings))
+        .route("/drafts/{id}/join", post(rest_draft::join))
+        .route("/drafts/{id}/team", post(rest_draft::team))
+        .route("/drafts/{id}/leave-team", post(rest_draft::leave_team))
+        .route(
+            "/drafts/{id}/randomize-teams",
+            post(rest_draft::randomize_teams),
+        )
+        .route("/drafts/{id}/captain", post(rest_draft::captain))
+        .route("/drafts/{id}/start", post(rest_draft::start))
+        .route("/drafts/{id}/action", post(rest_draft::action))
+        .route("/drafts/{id}/claim", post(rest_draft::claim))
+        .route("/drafts/{id}/ws", get(draft_ws::draft_ws))
         .route("/games", post(rest::create_game))
         .route("/games/{id}/spectator-token", get(rest::spectator_token))
         .route("/overrides/schema", get(rest::overrides_schema))

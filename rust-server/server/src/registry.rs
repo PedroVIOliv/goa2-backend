@@ -12,13 +12,14 @@
 //! O `Mutex` do índice é curto e nunca fica preso durante um `await`.
 
 use crate::config::Config;
+use crate::draft_registry::Drafts;
 use crate::ids;
 use crate::live::{self, Cmd, GameLog, GamePosition, Live, Seat, Stats};
 use crate::rate_limit::Limiter;
 use crate::store::{self, Meta};
 use crate::textlog::TextLog;
 use goa2::data::{HeroDef, heroes};
-use goa2::domain::board::Board;
+use goa2::domain::board::{Board, Team};
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
@@ -190,8 +191,11 @@ pub struct Registry {
     jobs: Arc<tokio::sync::Semaphore>,
     /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
     pub bake_gate: tokio::sync::Mutex<()>,
-    /// O limite de criação por IP (`POST /games`; o `POST /drafts` da F10 usa o mesmo).
+    /// O limite de criação por IP (`POST /games`; o `POST /drafts` usa o mesmo).
     pub creation: Limiter,
+    /// Os rascunhos de draft (F10): na memória, com teto e validade; só o último `claim` toca nas
+    /// partidas (`create_with`).
+    pub drafts: Drafts,
 }
 
 fn text_pt(e: impl std::fmt::Display) -> String {
@@ -216,6 +220,7 @@ impl Registry {
         let inner = Self::scan_disk(&config);
         let jobs = Arc::new(tokio::sync::Semaphore::new(config.replay_jobs.max(1)));
         let create_limit = config.create_limit_per_hour;
+        let drafts = Drafts::new(&config);
         Ok(Arc::new(Registry {
             config,
             heroes: Arc::new(heroes),
@@ -227,6 +232,7 @@ impl Registry {
             jobs,
             bake_gate: tokio::sync::Mutex::new(()),
             creation: Limiter::new(create_limit),
+            drafts,
         }))
     }
 
@@ -303,6 +309,22 @@ impl Registry {
     /// no plano, então `include_playtest` não muda a lista.
     pub fn hero_names(&self) -> &[String] {
         &self.ready
+    }
+
+    /// Os heróis que o draft sorteia (`routes_draft.py`, `start_draft`): os prontos com 1 a
+    /// `max_stars` estrelas, na ordem do registro. Herói fora da tabela (0 estrelas) nunca entra.
+    pub fn draft_heroes(&self, max_stars: u8) -> Vec<String> {
+        self.ready
+            .iter()
+            .filter(|name| {
+                let stars = HERO_STARS
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or(0, |(_, s)| *s);
+                (1..=max_stars).contains(&stars)
+            })
+            .cloned()
+            .collect()
     }
 
     /// `GET /heroes/metadata`: `(nome, estrelas)` na ordem da tabela de dificuldade.
@@ -719,6 +741,16 @@ impl Registry {
     /// `POST /games`: cria a partida e põe a tarefa dela no ar. Tem de rodar dentro de um runtime
     /// do tokio.
     pub async fn create(self: &Arc<Self>, new: NewGame) -> Result<Created, CreateError> {
+        self.create_with(new, None).await
+    }
+
+    /// `create`, com a moeda do desempate já decidida por fora (o time que ganhou o sorteio do
+    /// draft: `tie_breaker_team` do Python). Sem ela, a moeda sai da semente.
+    pub async fn create_with(
+        self: &Arc<Self>,
+        new: NewGame,
+        tie_breaker: Option<Team>,
+    ) -> Result<Created, CreateError> {
         let board = self
             .boards
             .iter()
@@ -764,6 +796,9 @@ impl Registry {
         let (mut game, mut st) = create_game(board, &self.heroes, &red, &blue, new.game_type, seed)
             .map_err(|e| CreateError::Invalid(e.to_string()))?;
         game.cheats_enabled = new.cheats_enabled;
+        if let Some(team) = tie_breaker {
+            st.tie_breaker = team;
+        }
         st.events = Events::on();
 
         // `{nome do herói: nome do jogador}` para `{hero_id: nome}`: nome de herói que não está na
@@ -820,8 +855,8 @@ impl Registry {
                     game_type: new.game_type,
                     cheats: new.cheats_enabled,
                     seed,
-                    // Como o Python: sem draft, a moeda sai da semente e o cabeçalho leva `null`.
-                    tie_breaker: None,
+                    // A moeda do draft; sem draft ela sai da semente e o cabeçalho leva `null` (como o Python).
+                    tie_breaker,
                     rules_version: RULES_VERSION,
                     time_control: new.time_control.clone(),
                 };
@@ -1178,6 +1213,8 @@ impl Registry {
             loop {
                 tokio::time::sleep(every).await;
                 let round = Arc::clone(&registry);
+                // Os rascunhos vencidos saem da memória (a conta é curta e não toca o disco).
+                registry.drafts.sweep(store::now_secs());
                 if let Err(e) = tokio::spawn(async move { round.sweep().await }).await {
                     live::log(&format!("limpeza: a rodada caiu: {e}"));
                 }
