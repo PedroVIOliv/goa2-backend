@@ -525,6 +525,8 @@ Partidas aleatórias por segundo num núcleo (`tools/regua/`), Arien × Brogan, 
 
 | 08/12/2026 | Rust (`servidor-f5`, release), depois do log, do reinício e do rewind (`engine/replay.rs`, `epoch` no `request_id`) | 210,2 | 10.616 | 300.284 | Arien × Brogan, coleta desligada, máquina com a geração do bot (compare só dentro da série). Medidos alternados, 3 rodadas de 10 s, cpu 5, passada mediana em mil decisões/s: antes (`cefa688`) 307,0 / 304,0 / 307,0; depois 301,0 / 305,3 / 306,1 (iguais no ruído). Melhor passada: antes 314,4 / 316,0 / 314,8; depois 310,0 / 315,4 / 312,7. `--diag` igual: `State` 648 bytes, 4.365 de heap em 34 blocos, 34 alocações e 6.417 bytes por decisão. O log não está no caminho do treino (não há sessão). |
 
+| 08/12/2026 | Rust (`performance-1`, release), passada de desempenho: candidatos de casa a partir do filtro mais barato e `State` com blocos compartilhados entre as cópias | 501 | 25.300 | 716.155 | Arien × Brogan, coleta desligada, máquina com a geração do bot e carga de fora (`uptime` de 11 a 20 durante a medição). Medidos alternados, 12 rodadas de 8 s, cpu 5 a 100%, em mil decisões/s: mediana das passadas medianas, antes (`93304d0`) 306,9, depois 716,2 (2,33×); mediana das melhores passadas, antes 315,5, depois 741,5 (2,35×); pior passada mediana de todas as rodadas, antes 281,9, depois 699,9. Partidas/s e rodadas/s saem da razão com as decisões/s da mesma série. `--diag`: `State` de 656 para 552 bytes no lugar; no heap, de 4.365 bytes em 34 blocos para 479 em 4; aplicar uma decisão, de 34 blocos e 6.417 bytes para 20 e 3.307. Mesmos 28.570 casos e 20 de 20 partidas completas. A F4 não custava nada (ver "Passada de desempenho"). |
+
 O contrato (eventos, textos, ordem das opções) não custa nada com a coleta desligada: +1% sobre a base com a mesma compilação, dentro do ruído. O que foi preciso para isso:
 - **uma unidade de compilação** (`codegen-units = 1` no `Cargo.toml`). Com as 16 do padrão, a primeira versão do contrato media 5% abaixo da base, e nenhum corte no código novo mexia nesse número: as funções de `rules.rs`, que não tinham mudado, estavam compiladas de outro jeito (outro tamanho, outras funções embutidas). Com uma unidade a base ganha de 3% a 5% e essa diferença some;
 - **o texto impresso das cartas fora do `CardDef`** (`data::card_print`): dentro dele, a régua caía de 1,5% a 2,5% (medido com uma unidade). A causa provável, não conferida, é a memória: os textos ficam entre os blocos que o motor lê o tempo todo;
@@ -536,6 +538,46 @@ A passada de padrões não tinha a velocidade como alvo. O ganho veio de quatro 
 - o efeito de cada carta resolvido na criação da partida, em vez de uma busca por texto num dicionário a cada consulta;
 - a resposta do jogador (`Sel`) copiável;
 - as ações secundárias e as listas da seleção emprestadas em vez de copiadas.
+
+### Passada de desempenho (`performance-1`, 08/12/2026)
+
+A régua pedia pelo menos 1% sobre a `main` (`93304d0`); veio 2,33× na passada mediana (306,9 → 716,2 mil decisões/s) e 2,35× na melhor (315,5 → 741,5), sem mudar comportamento: o relatório de `cargo test --release --workspace` (incluindo `--test trace` com todas as fixtures e a visão por jogador) saiu igual, número por número, a cada mudança, e o `--diag` fechou os mesmos 28.570 casos e 20 de 20 partidas completas. Medição: binários alternados na cpu 5, 8 a 10 s por rodada, com a máquina carregada por outras sessões (`uptime` de 10 a 22); só valem as rodadas em que a cpu 5 ficou a 100%.
+
+O perfil veio de ferramentas feitas para isto, fora do repositório (o `perf` continua sem sudo): um amostrador de `SIGPROF` com `backtrace` e `addr2line`, e um alocador contador que guarda o `backtrace` de cada alocação. O primeiro número enganou: o que se imaginava ser a cópia do `State` era uma parte pequena, e **cerca de metade do tempo estava na seleção de casas**, que varria o tabuleiro inteiro (540 a 806 casas) para achar candidatos e só depois filtrava. O `--diag` ganhou "heap por campo" (blocos, bytes e tempo de copiar cada campo do `State`), que é o que mostra qual campo vale a pena compartilhar.
+
+O que ganhou, na ordem em que entrou (mil decisões/s, passada mediana / melhor, alternados contra o passo anterior):
+- **candidatos de casa a partir do filtro mais barato** (`SelectStep` de casa): 303 / 317 → 495 / 513 (+63%). Os candidatos saem da lista do filtro mais curto (`Bound::tiles`: alcance do movimento, zonas seguras do viagem rápida, disco de alcance por `Board::tiles_within`) e não de todas as casas; a ordem das opções tem de ser a do Python, então a lista é ordenada por `Board::py_rank` (o inverso de `py_order`). `tests/board.rs` confere `py_rank` e `tiles_within` contra uma varredura, em todos os mapas;
+- **`token_pool` em `Arc<[Vec<_>>]`** (não muda depois da criação): → 525 / 544 (+6%);
+- **`active_aura_cards` como iterador**, sem `Vec` por chamada: → 580 / 598 (+10%);
+- **viagem rápida**: as zonas com inimigo marcadas num conjunto de 256 bits numa só passada e `fast_travel_has_safe_zone` sem alocar: → 616 / ~640 (+6%);
+- **ordenar os candidatos de casa por bits** (`[u64; 16]` por `py_rank`) no lugar de `sort`: → 637 / ~660 (+3%);
+- **`minions`, `waves`, `battle_zones` e `last_turn_positions` em `Arc`**: 638 / 656 → 663 / 687 (+4%); copiar o estado de 631 para 481 ns;
+- **`entities`, `pos` e `occupant` em `Arc`** (o `occupant` é um bloco de 2.288 bytes, fora do caminho rápido do `malloc`): 665 / 688 → 673 / 697 (+1,2%; melhor passada à frente em 7 de 8 rodadas). Quem escreve (`place`, `remove`, ficha posta) usa `Arc::make_mut`;
+- **`heroes` em `CowList`** (um `Arc<[T]>` que lê por `Deref` e copia ao escrever por `DerefMut`): 678 / 700 → 708 / 730 (+4,5%). Tirou 6,5 blocos de cada cópia (a lista, a mão, o descarte, as jogadas e os itens de cada herói) e nenhuma linha de escrita mudou. O ensaio de uma opção quase nunca escreve num herói;
+- **`check_passive_abilities` sem o `Vec` de cartas**: +1,5% a 3% (com a máquina muito carregada) e um bloco a menos por decisão.
+
+Diagnósticos (`--diag`, média por ponto de decisão, antes e depois medidos em sequência com a mesma carga):
+
+| | Antes (`93304d0`) | Depois (`performance-1`) |
+|---|---|---|
+| `State` no lugar | 656 bytes | 552 bytes |
+| `State` no heap (média; máximo) | 4.365 bytes em 34 blocos; 6.803 | 479 bytes em 4 blocos; 2.913 |
+| copiar o estado | 1,58 µs | 0,31 µs (0,21 com a máquina mais livre) |
+| listar as opções | 4,48 µs | 1,47 µs |
+| aplicar uma decisão até a próxima | 5,50 µs; 34 blocos, 6.417 bytes | 1,97 µs; 20 blocos, 3.307 bytes |
+
+O `--diag` aplica cada decisão sobre uma cópia do estado, então a primeira escrita num herói (o `commit_card`) refaz o bloco compartilhado dos heróis nessa medida; na corrida da régua e no treino o estado é dono do bloco e a cópia não acontece. Na busca do bot, cada nó novo que escreve num herói paga essa cópia uma vez, no lugar de pagá-la em toda cópia do estado.
+
+A F4 (desfazer) não custava nada na régua: `79a9f0e^` (`3274043`) contra `79a9f0e` (o commit que traz o desfazer), alternados, 8 rodadas de 8 s na cpu 5 (6 limpas, as outras 2 com carga de fora), passada mediana nas limpas 293,8 / 307,3 / 307,6 / 294,5 / 298,7 / 306,1 contra 309,0 / 301,3 / 270,2 / 309,5 / 311,7 / 308,2 (iguais no ruído) e melhor passada de 314,0 a 316,2 contra 318,2 a 320,4 (o depois um pouco à frente, por posição de código); o `State` e as alocações do `--diag` são idênticos (648 bytes, 34 blocos, 6.417 bytes por decisão). Não há o que compensar.
+
+O que foi tentado e não ficou:
+- `cards` em `CowList`: 3 blocos no heap por cópia em vez de 4, mas a régua ficou igual (com `cards` compartilhado 707,1 / 702,8 / 709,7 / 714,6; sem 710,9 / 716,6 / 714,2 / 706,8): o ensaio escreve o estado das cartas quase sempre, então a cópia só trocou de lugar. Voltou;
+- vetores pequenos no lugar (mão, descarte, jogadas, itens) foram descartados antes de medir: precisariam de um tipo novo com `unsafe` ou de uma dependência, e o `CowList` já tirava os mesmos blocos sem nada disso.
+
+Armadilhas desta passada:
+- campo compartilhado que o ensaio escreve custa a cópia do bloco inteiro na primeira escrita: antes de pôr um campo novo em `Arc` ou `CowList`, olhe o "heap por campo" do `--diag` e meça;
+- `entities`, `pos`, `occupant`, `waves`, `battle_zones`, `last_turn_positions`, `minions` e `token_pool` são `Arc` simples (escreva com `Arc::make_mut`); `heroes` é `CowList` (escreva como antes). `CowList` não tem `push`: monte um `Vec` e converta com `.into()`;
+- o que sobrou por cópia (4 blocos): a pilha (`stack`), o contexto (`ctx`), o pedido (`request`) e as cartas (`cards`), que o ensaio escreve de verdade.
 
 Lances idênticos: as respostas do `RandomAgent(seed)` da régua do Python são gravadas por `tools/regua/record_answers.py` (`tests/fixtures/regua/arien-brogan.jsonl.gz`), e o Rust as refaz. A preparação, fora do tempo medido, confere a cada decisão o tipo do pedido, o número de opções e se a resposta está entre elas. No fim confere vencedor, rodada e resumo final. As 20 batem.
 
@@ -570,6 +612,8 @@ Gargalos anotados (sem otimizar ainda):
 - os filtros sem preparo são copiados para dentro do `Bound` a cada seleção (`Bound::Apply`);
 - o `State` é 34 blocos no heap: vetores pequenos de tamanho fixo por partida (mão, descarte, lacaios, fichas) poderiam ficar no lugar;
 - não há perfil, porque o `perf` precisa de sudo neste PC.
+
+O primeiro, o segundo, o quinto e o sexto itens foram atacados na "Passada de desempenho" acima; o perfil passou a existir (amostrador próprio, fora do repositório).
 
 O autogroup do kernel divide a cpu entre sessões e ignora o `nice`, então a régua imprime também a taxa por tempo de cpu e a fatia de cpu que teve.
 
