@@ -474,6 +474,25 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     assert!(!can(&st, brogan, Place) && !can(&st, brogan, Swap));
     assert!(can(&st, brogan, Move) && can(&st, brogan, Push));
     assert!(can(&st, me, Place), "quem criou o efeito não é bloqueado");
+    // `PlaceUnitStep` sem ator (o deslocamento de fim de rodada): quem age é a própria unidade
+    // (`current_actor_id or target_unit_id`), então o Brogan não é colocado dentro do raio.
+    let place = |st: &mut State, actor| {
+        let spot = free_tile_at(&g, st, brogan, 1);
+        st.current_actor = actor;
+        run(
+            &g,
+            st,
+            vec![Step::PlaceUnit {
+                unit: UnitRef::Id(brogan),
+                destination_key: Key::TargetHex,
+                target_hex: Some(g.board.tile(spot).hex),
+            }],
+        );
+        st.pos[brogan as usize] == Some(spot)
+    };
+    assert!(!place(&mut st, None), "o efeito vale sem ator");
+    assert!(place(&mut st, Some(me)), "o ator dono do efeito coloca");
+    st.current_actor = Some(me);
     // Fora do raio, vale tudo.
     let hex = |t: u16| g.board.tile(t).hex;
     let outside = (0..g.board.tiles.len() as u16)
@@ -3086,4 +3105,370 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     assert!(!anchor(&st, beside_turret));
     let beside_brogan = free_tile_at(&g, &st, brogan, 1);
     assert!(anchor(&st, beside_brogan), "o inimigo ao lado ancora");
+}
+
+/// Ursafar, `CheckUnitOnBoardStep`: `True` com a unidade da chave no tabuleiro; sem a chave ou
+/// com a unidade já removida, `None` (a chave existe com `None`, como no Python).
+#[test]
+fn check_unit_on_board_tells_a_removed_unit_from_a_present_one() {
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    let check = || Step::CheckUnitOnBoard {
+        unit_key: Key::VictimId,
+        output_key: Key::TargetNotRemoved,
+    };
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::None));
+    st.ctx.set(Key::VictimId, Val::Entity(brogan));
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::Bool(true)));
+    st.remove(brogan);
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::None));
+}
+
+/// Ursafar, Tear: `SpendAdditionalLifeCounterStep` tira a vida do time da vítima (nunca abaixo de
+/// 0) e avisa com o alvo e o motivo; sem vidas, o time perde (o evento de fim sai do passo, e o
+/// `TriggerGameOverStep` repete o evento ao encerrar). Sem herói na chave, nada acontece.
+#[test]
+fn spend_additional_life_counter_takes_a_life_and_can_end_the_game() {
+    use goa2::domain::board::Team;
+    use goa2::domain::state::Phase;
+    use goa2::domain::wire::{Events, event_json};
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    st.events = Events::on();
+    st.phase = Phase::Resolution;
+    let brogan = st.hero_entity(1);
+    let spend = || Step::SpendAdditionalLifeCounter {
+        victim_key: Key::TearVictim,
+        amount: 1,
+    };
+    let lives = st.lives[Team::Blue.index()];
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], lives, "sem herói na chave");
+    assert!(st.take_events().is_empty());
+    st.ctx.set(Key::TearVictim, Val::Entity(brogan));
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], lives - 1);
+    let events = st.take_events();
+    assert_eq!(events.len(), 1);
+    let json = event_json(&g, &st, &events[0]);
+    assert_eq!(json["event_type"], "LIFE_COUNTER_CHANGED");
+    assert_eq!(json["target_id"], g.heroes[1].id.as_str());
+    assert_eq!(json["metadata"]["team"], "BLUE");
+    assert_eq!(json["metadata"]["change"], -1);
+    assert_eq!(json["metadata"]["remaining"], lives - 1);
+    assert_eq!(json["metadata"]["reason"], "additional_life_counter");
+    assert_eq!(st.phase, Phase::Resolution);
+
+    st.lives[Team::Blue.index()] = 1;
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], 0);
+    assert_eq!((st.phase, st.winner), (Phase::GameOver, Some(Team::Red)));
+    let events: Vec<_> = st
+        .take_events()
+        .iter()
+        .map(|e| event_json(&g, &st, e))
+        .collect();
+    let names: Vec<_> = events
+        .iter()
+        .map(|j| j["event_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["LIFE_COUNTER_CHANGED", "GAME_OVER", "GAME_OVER"]);
+    assert_eq!(events[1]["metadata"]["reason"], "annihilation");
+    assert_eq!(events[1]["metadata"]["winning_team"], "RED");
+    assert_eq!(events[2]["metadata"]["condition"], "ANNIHILATION");
+}
+
+/// Ursafar, Unbound Fury: toda carta resolvida do herói conta como ativa no nível 8 (e só dele),
+/// e a carta com efeito ativo conta sempre (`Card.is_active`).
+#[test]
+fn unbound_fury_makes_every_resolved_card_active() {
+    use goa2::data::CardState;
+    use goa2::engine::rules::{card_is_active, has_unbound_fury};
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    let card = st.heroes[0].hand[0];
+    let other = st.heroes[1].hand[0];
+    st.cards[card as usize].state = CardState::Resolved;
+    st.cards[other as usize].state = CardState::Resolved;
+    assert!(!has_unbound_fury(&g, &st, 0) && !card_is_active(&g, &st, card));
+    st.heroes[0].level = 8;
+    assert!(has_unbound_fury(&g, &st, 0));
+    assert!(card_is_active(&g, &st, card), "resolvida, no nível 8");
+    assert!(!card_is_active(&g, &st, other), "carta de outro herói");
+    st.cards[card as usize].state = CardState::Hand;
+    assert!(!card_is_active(&g, &st, card), "só resolvida");
+    st.heroes[0].level = 7;
+    st.cards[card as usize].state = CardState::Resolved;
+    st.heroes[1].level = 8;
+    assert!(
+        !has_unbound_fury(&g, &st, 1),
+        "a ultimate do Brogan não é a do Ursafar"
+    );
+    assert!(!card_is_active(&g, &st, card));
+    // O pedido de upgrade leva a carta inteira (`Card.model_dump`): o campo segue a conta.
+    let flag = |st: &State, c| {
+        goa2::domain::wire::card_json(&g, st, c)["enraged_active_override"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!flag(&st, card));
+    st.heroes[0].level = 8;
+    assert!(flag(&st, card));
+    assert!(!flag(&st, other), "carta de outro herói");
+    st.heroes[0].level = 7;
+    // Efeito ativo da própria carta.
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::SelfOnly,
+    };
+    let mut effect = ActiveEffect::new(EffectType::Enraged, scope, DurationType::ThisRound);
+    effect.source_card = Some(card);
+    effect.is_active = true;
+    create_effect(&g, &mut st, effect).unwrap();
+    assert!(card_is_active(&g, &st, card));
+}
+
+/// A resposta da runa que o jogador dá ao pedido pendente.
+fn answer_rune(g: &Game, st: &mut State, rune: goa2::data::Rune) {
+    submit_input(st, Sel::Rune(rune)).unwrap();
+    process_stack(g, st);
+}
+
+/// `PlaceRunesStep` (Snorri, Inscribe the Runes): 3 perguntas, a quarta runa sobra e é posta
+/// sozinha; só no fim o `rune_slots` do herói é trocado, e sai `RUNES_PLACED` com as 4 vagas.
+#[test]
+fn place_runes_asks_three_and_places_the_last_one() {
+    use goa2::data::Rune;
+    use goa2::domain::wire::{Events, event_json};
+    use goa2::engine::Player;
+    let (g, mut st) = game(&["Snorri"], &["Brogan"]);
+    st.events = Events::on();
+    assert_eq!(st.heroes[0].rune_slots, None);
+    run(
+        &g,
+        &mut st,
+        vec![Step::PlaceRunes {
+            hero: 0,
+            placed: [None; 4],
+        }],
+    );
+    let asked = |st: &State| st.request.clone().unwrap();
+    let request = asked(&st);
+    assert_eq!(request.kind, ReqKind::SelectOption);
+    assert_eq!(request.player, Player::Hero(0));
+    let all: Vec<Sel> = [Rune::Axe, Rune::Bird, Rune::Anvil, Rune::Horn]
+        .map(Sel::Rune)
+        .into();
+    assert_eq!(request.options, all);
+    answer_rune(&g, &mut st, Rune::Anvil);
+    assert_eq!(
+        asked(&st).options,
+        [Rune::Axe, Rune::Bird, Rune::Horn].map(Sel::Rune).to_vec()
+    );
+    assert_eq!(st.heroes[0].rune_slots, None, "só no fim");
+    // O texto da resposta (o nome da runa) vira a runa.
+    let text = serde_json::json!("bird");
+    let parsed = goa2::engine::session::selection_from_json(&g, &st, 0, &text);
+    assert_eq!(parsed, Some(Sel::Rune(Rune::Bird)));
+    answer_rune(&g, &mut st, Rune::Horn);
+    assert_eq!(
+        asked(&st).options,
+        [Rune::Axe, Rune::Bird].map(Sel::Rune).to_vec()
+    );
+    answer_rune(&g, &mut st, Rune::Axe);
+    assert!(st.request.is_none(), "a última runa vai sozinha");
+    let slots = [Rune::Anvil, Rune::Horn, Rune::Axe, Rune::Bird];
+    assert_eq!(st.heroes[0].rune_slots, Some(slots));
+    let events = st.take_events();
+    assert_eq!(events.len(), 1);
+    let json = event_json(&g, &st, &events[0]);
+    assert_eq!(json["event_type"], "RUNES_PLACED");
+    assert_eq!(
+        json["metadata"]["rune_slots"],
+        serde_json::json!({"1": "anvil", "2": "horn", "3": "axe", "4": "bird"})
+    );
+}
+
+/// `ChooseRuneStep`: uma só opção é escolhida sem perguntar; com várias quem age escolhe (e uma
+/// runa que não é opção pergunta de novo); `matches_key` fica `True` só se a runa cumpre a
+/// condição (senão `None`) e `color_key` guarda a cor da runa escolhida.
+#[test]
+fn choose_rune_asks_the_actor_and_records_matching_and_color() {
+    use goa2::data::{Color, Rune};
+    use goa2::engine::Player;
+    use goa2::engine::steps::runes::ChooseRune;
+    let (g, mut st) = game(&["Snorri"], &["Brogan"]);
+    let choose = |options: Vec<Rune>| {
+        Step::ChooseRune(Box::new(ChooseRune {
+            matching: vec![Rune::Axe],
+            matches_key: Some(Key::SnorriOathRuneMatches),
+            colors: vec![(Rune::Axe, Color::Silver), (Rune::Horn, Color::Green)],
+            color_key: Some(Key::RbDiscardColor),
+            ..ChooseRune::new(Key::SnorriOathRune, options, "Choose one active rune")
+        }))
+    };
+    run(&g, &mut st, vec![choose(vec![Rune::Horn])]);
+    assert!(st.request.is_none(), "uma opção só");
+    assert_eq!(
+        st.ctx.get(Key::SnorriOathRune),
+        Some(&Val::Rune(Rune::Horn))
+    );
+    assert_eq!(st.ctx.get(Key::SnorriOathRuneMatches), Some(&Val::None));
+    assert_eq!(
+        st.ctx.get(Key::RbDiscardColor),
+        Some(&Val::Color(Color::Green))
+    );
+
+    run(&g, &mut st, vec![choose(vec![Rune::Horn, Rune::Axe])]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.kind, ReqKind::SelectOption);
+    assert_eq!(request.player, Player::Hero(0));
+    assert_eq!(
+        request.options,
+        [Rune::Horn, Rune::Axe].map(Sel::Rune).to_vec()
+    );
+    answer_rune(&g, &mut st, Rune::Anvil);
+    assert!(st.request.is_some(), "a Anvil não é opção");
+    answer_rune(&g, &mut st, Rune::Axe);
+    assert!(st.request.is_none());
+    assert_eq!(st.ctx.get(Key::SnorriOathRune), Some(&Val::Rune(Rune::Axe)));
+    assert_eq!(
+        st.ctx.get(Key::SnorriOathRuneMatches),
+        Some(&Val::Bool(true))
+    );
+    assert_eq!(
+        st.ctx.get(Key::RbDiscardColor),
+        Some(&Val::Color(Color::Silver))
+    );
+}
+
+/// `SnapshotAdjacentHeroesStep` e `ContextIdsFilter`: os heróis INIMIGOS ao lado do alvo, do
+/// momento em que o passo roda; o filtro deixa passar só quem está na lista guardada.
+#[test]
+fn snapshot_adjacent_heroes_feeds_the_context_ids_filter() {
+    let (g, mut st) = game(&["Snorri"], &["Brogan", "Rowenna"]);
+    let (me, brogan, rowenna) = (st.hero_entity(0), st.hero_entity(1), st.hero_entity(2));
+    put_next_to(&g, &mut st, me, brogan);
+    put_next_to(&g, &mut st, rowenna, brogan);
+    st.ctx.set(Key::TargetId, Val::Entity(brogan));
+    let snapshot = || Step::SnapshotAdjacentHeroes {
+        target_key: Key::TargetId,
+        output_key: Key::RcAdjacent,
+    };
+    run(&g, &mut st, vec![snapshot()]);
+    assert_eq!(
+        st.ctx.get(Key::RcAdjacent),
+        Some(&Val::List(vec![Val::Entity(rowenna)])),
+        "o aliado e o próprio alvo ficam de fora"
+    );
+    // Quem sai de perto depois continua na lista; a escolha só oferece quem está nela.
+    let far = free_tile_at(&g, &st, brogan, 4);
+    st.place(rowenna, far);
+    let pick = SelectStep::unit(
+        "Select",
+        Key::RcDiscardVictim,
+        vec![Filter::ContextIds {
+            ids_key: Key::RcAdjacent,
+        }],
+    );
+    run(&g, &mut st, vec![Step::Select(Box::new(pick))]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.options, vec![Sel::Entity(rowenna)]);
+    // Sem alvo no tabuleiro, a lista é vazia.
+    st.request = None;
+    st.stack.clear();
+    st.ctx.set(Key::TargetId, Val::None);
+    run(&g, &mut st, vec![snapshot()]);
+    assert_eq!(st.ctx.get(Key::RcAdjacent), Some(&Val::List(Vec::new())));
+}
+
+/// `RetrieveAllDiscardedStep` (Ancestral, runa Anvil): todo o descarte do herói da chave volta à
+/// mão, uma carta por vez, com `CARD_RETRIEVED` por carta.
+#[test]
+fn retrieve_all_discarded_returns_the_whole_pile() {
+    use goa2::data::CardState;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Snorri"], &["Brogan"]);
+    st.events = Events::on();
+    let me = st.hero_entity(0);
+    let (a, b) = (st.heroes[0].hand[0], st.heroes[0].hand[1]);
+    st.heroes[0].hand.drain(0..2);
+    st.heroes[0].discard = vec![a, b];
+    for c in [a, b] {
+        st.cards[c as usize].state = CardState::Discard;
+    }
+    let before = st.heroes[0].hand.len();
+    st.ctx.set(Key::AbHero, Val::Entity(me));
+    let all = || Step::RetrieveAllDiscarded {
+        hero_key: Key::AbHero,
+    };
+    run(&g, &mut st, vec![all()]);
+    assert!(st.heroes[0].discard.is_empty());
+    assert_eq!(st.heroes[0].hand.len(), before + 2);
+    assert!(st.heroes[0].hand.contains(&a) && st.heroes[0].hand.contains(&b));
+    assert_eq!(st.cards[a as usize].state, CardState::Hand);
+    assert_eq!(st.take_events().len(), 2);
+    // Sem herói na chave, nada acontece.
+    st.ctx.set(Key::AbHero, Val::None);
+    run(&g, &mut st, vec![all()]);
+    assert_eq!(st.heroes[0].hand.len(), before + 2);
+}
+
+/// `SwapItemCardStep` (Ancestral Grace, runa Bird): a carta de item e a nova (mesmo nível e cor,
+/// fora de ITEM) trocam de lugar; o item passa de um atributo ao outro (a entrada do antigo fica,
+/// em zero) e sai `ITEM_GAINED` do novo. A troca que não confere não faz nada.
+#[test]
+fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
+    use goa2::data::CardState;
+    use goa2::domain::wire::{Events, event_json};
+    let (g, mut st) = game(&["Snorri"], &["Brogan"]);
+    st.events = Events::on();
+    let me = st.hero_entity(0);
+    let card = |id: &str| g.card_by_id(id).unwrap();
+    // Nível II vermelho: Runecaster (item de defesa) e Runic Hammer (item de iniciativa);
+    // o Runetrap é nível II verde.
+    let (item, target, other_color) = (card("runecaster"), card("runic_hammer"), card("runetrap"));
+    for c in [item, target, other_color] {
+        st.heroes[0].hand.retain(|x| *x != c);
+    }
+    st.heroes[0].hand.push(target);
+    st.heroes[0].hand.push(other_color);
+    st.cards[item as usize].state = CardState::Item;
+    st.cards[target as usize].state = CardState::Hand;
+    st.cards[other_color as usize].state = CardState::Hand;
+    st.heroes[0].items = vec![(Stat::Defense, 1)];
+    st.ctx.set(Key::AbHero, Val::Entity(me));
+    st.ctx.set(Key::AbItemCard, Val::Card(item));
+    let swap = || Step::SwapItemCard {
+        hero_key: Key::AbHero,
+        item_card_key: Key::AbItemCard,
+        target_card_key: Key::AbItemTarget,
+    };
+    // Cor diferente: nada acontece.
+    st.ctx.set(Key::AbItemTarget, Val::Card(other_color));
+    run(&g, &mut st, vec![swap()]);
+    assert_eq!(st.cards[item as usize].state, CardState::Item);
+    assert!(st.take_events().is_empty());
+
+    st.ctx.set(Key::AbItemTarget, Val::Card(target));
+    run(&g, &mut st, vec![swap()]);
+    assert_eq!(st.cards[target as usize].state, CardState::Item);
+    assert_eq!(st.cards[item as usize].state, CardState::Hand);
+    assert!(st.heroes[0].hand.contains(&item) && !st.heroes[0].hand.contains(&target));
+    assert_eq!(
+        st.heroes[0].items,
+        vec![(Stat::Defense, 0), (Stat::Initiative, 1)]
+    );
+    let events = st.take_events();
+    assert_eq!(events.len(), 1);
+    let json = event_json(&g, &st, &events[0]);
+    assert_eq!(json["event_type"], "ITEM_GAINED");
+    assert_eq!(json["metadata"]["stat_type"], "INITIATIVE");
+    // Repetir: o alvo já é item.
+    run(&g, &mut st, vec![swap()]);
+    assert_eq!(st.heroes[0].items.len(), 2);
+    assert!(st.take_events().is_empty());
 }

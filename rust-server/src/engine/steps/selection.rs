@@ -137,7 +137,8 @@ pub fn implied_filters(
 }
 
 /// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta estão portados
-/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic` e `card_states`; os
+/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic`, `card_states` e
+/// `card_is_active`; os
 /// outros entram quando um efeito precisar deles.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
@@ -149,8 +150,9 @@ pub struct SelectStep {
     pub skip_self_filter: bool,
     pub skip_immunity_filter: bool,
     /// `number_options`, cada número com o seu `number_labels` (`""`: sem rótulo). Com rótulos,
-    /// cada número é ensaiado antes de ser oferecido.
-    pub number_options: Vec<(i64, &'static str)>,
+    /// cada número é ensaiado antes de ser oferecido. `Box<[_]>` (16 bytes, não os 24 do `Vec`): com os
+    /// campos de carta do Snorri o `SelectStep` só fica nos 128 bytes assim.
+    pub number_options: Box<[(i64, &'static str)]>,
     pub card_container: CardContainer,
     /// `card_containers=[card_container, card_then]`: junta os candidatos de um segundo lugar,
     /// depois dos do primeiro (nenhum efeito usa mais de dois).
@@ -171,8 +173,18 @@ pub struct SelectStep {
     pub card_is_basic: Option<bool>,
     /// `card_states`: só cartas num destes estados (vazio: qualquer).
     pub card_states: EnumSet<CardState>,
+    /// `card_is_active`: só cartas com efeito ativo (`true`) ou só as sem (`false`).
+    pub card_is_active: Option<bool>,
     /// `selected_card_color_key`: recebe a cor da carta escolhida (`None` se ela não tem cor).
     pub selected_card_color_key: Option<Key>,
+    /// `selected_card_tier_key`: recebe o nível da carta escolhida.
+    pub selected_card_tier_key: Option<Key>,
+    /// `card_tier_key`: só cartas do nível guardado no contexto (sem valor nele, qualquer um).
+    pub card_tier_key: Option<Key>,
+    /// `card_has_item`: só cartas com um atributo de item (`true`) ou só as sem (`false`).
+    pub card_has_item: Option<bool>,
+    /// `exclude_card_states`: tira as cartas num destes estados.
+    pub exclude_card_states: EnumSet<CardState>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
     pub context_hero: Option<HeroRef>,
     /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
@@ -195,7 +207,7 @@ impl SelectStep {
             auto_select_if_one: false,
             skip_self_filter: false,
             skip_immunity_filter: false,
-            number_options: Vec::new(),
+            number_options: Box::default(),
             card_container: CardContainer::Hand,
             card_then: None,
             restrict_played_to_shields: false,
@@ -205,7 +217,12 @@ impl SelectStep {
             card_color_key: None,
             card_is_basic: None,
             card_states: EnumSet::default(),
+            card_is_active: None,
             selected_card_color_key: None,
+            selected_card_tier_key: None,
+            card_tier_key: None,
+            card_has_item: None,
+            exclude_card_states: EnumSet::default(),
             context_hero: None,
             override_player: None,
         }
@@ -226,7 +243,7 @@ impl SelectStep {
         labelled: &[(i64, &'static str)],
     ) -> SelectStep {
         SelectStep {
-            number_options: labelled.to_vec(),
+            number_options: labelled.into(),
             ..SelectStep::new(TargetType::Number, prompt, output_key, Vec::new())
         }
     }
@@ -253,11 +270,17 @@ impl SelectStep {
             Some(Val::Color(c)) => Some(*c),
             _ => None,
         };
+        let key_tier = match self.card_tier_key.and_then(|k| st.ctx.some(k)) {
+            Some(Val::Tier(t)) => Some(*t),
+            _ => None,
+        };
         let filters_color = !self.card_colors.is_empty() || key_color.is_some();
         // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade: não é oferecida
         // (sem `include_facedown`) e nunca passa por um filtro de identidade.
-        let wants_identity =
-            !self.card_action_types.is_empty() || filters_color || self.card_is_basic.is_some();
+        let wants_identity = !self.card_action_types.is_empty()
+            || filters_color
+            || key_tier.is_some()
+            || self.card_is_basic.is_some();
         let drops_facedown = !self.include_facedown
             && containers
                 .iter()
@@ -276,10 +299,18 @@ impl SelectStep {
                     || def
                         .color
                         .is_some_and(|x| self.card_colors.contains(&x) || key_color == Some(x)))
+                && key_tier.is_none_or(|t| def.tier == t)
                 && self
                     .card_is_basic
                     .is_none_or(|basic| (def.tier == Tier::Untiered) == basic)
+                && self
+                    .card_has_item
+                    .is_none_or(|item| def.item.is_some() == item)
                 && (self.card_states.is_empty() || self.card_states.contains(&inst.state))
+                && !self.exclude_card_states.contains(&inst.state)
+                && self
+                    .card_is_active
+                    .is_none_or(|a| crate::engine::rules::card_is_active(game, st, c) == a)
         };
         let mut cards = Vec::new();
         let mut offer = |c: CardId| {
@@ -310,6 +341,9 @@ impl SelectStep {
                 .color
                 .map_or(Val::None, Val::Color);
             st.ctx.set(key, v);
+        }
+        if let Some(key) = self.selected_card_tier_key {
+            st.ctx.set(key, Val::Tier(game.cards[card as usize].tier));
         }
     }
 

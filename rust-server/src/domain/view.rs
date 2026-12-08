@@ -360,7 +360,13 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
         "gold": hs.gold,
         "items": items,
         "wish_cast_count": 0,
-        "rune_slots": Map::new(),
+        "rune_slots": hs.rune_slots.map_or_else(Map::new, |slots| {
+            slots
+                .iter()
+                .enumerate()
+                .map(|(i, r)| ((i + 1).to_string(), json!(r.name())))
+                .collect()
+        }),
         "hand": hand,
         "hand_size": hs.hand.len(),
         "deck": deck,
@@ -375,12 +381,6 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     })
 }
 
-/// `Card.is_active`: a carta tem efeito ativo (o `EffectManager` liga a marca ao criar e a
-/// desliga quando o último efeito dela sai).
-fn is_active(st: &State, c: CardId) -> bool {
-    st.active_effects.iter().any(|e| e.source_card == Some(c))
-}
-
 /// `_build_card_view_outside_hand`: no descarte e nas vagas já resolvidas, carta virada para
 /// baixo é segredo para todos, o dono também.
 fn card_outside_hand(game: &Game, st: &State, c: CardId, own: bool) -> Value {
@@ -392,7 +392,7 @@ fn card_outside_hand(game: &Game, st: &State, c: CardId, own: bool) -> Value {
 pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
-    let active = is_active(st, c);
+    let active = crate::engine::rules::card_is_active(game, st, c);
     if own || !inst.facedown {
         let print = crate::data::card_print(&def.id);
         let secondary: Map<String, Value> = def

@@ -66,6 +66,45 @@ impl Color {
     }
 }
 
+/// `RuneType` (`domain/models/enums.py`), as runas do Snorri. A ordem é a da definição do enum
+/// no Python (`for rune in RuneType`), que decide a ordem das opções.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Rune {
+    Axe,
+    Bird,
+    Anvil,
+    Horn,
+}
+
+impl Rune {
+    pub const ALL: [Rune; 4] = [Rune::Axe, Rune::Bird, Rune::Anvil, Rune::Horn];
+
+    /// `RuneType.value`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rune::Axe => "axe",
+            Rune::Bird => "bird",
+            Rune::Anvil => "anvil",
+            Rune::Horn => "horn",
+        }
+    }
+
+    /// `rune.value.title()`: o texto da opção.
+    pub fn title(self) -> &'static str {
+        match self {
+            Rune::Axe => "Axe",
+            Rune::Bird => "Bird",
+            Rune::Anvil => "Anvil",
+            Rune::Horn => "Horn",
+        }
+    }
+
+    /// `RuneType(texto)`: `None` se o texto não é uma runa.
+    pub fn from_name(text: &str) -> Option<Rune> {
+        Rune::ALL.into_iter().find(|r| r.name() == text)
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Action {

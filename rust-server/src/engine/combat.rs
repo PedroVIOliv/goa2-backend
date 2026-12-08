@@ -196,6 +196,48 @@ pub enum Relation {
     SelfOnly,
 }
 
+/// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), relação `ENEMY`: os heróis no tabuleiro de
+/// outro time que o de quem age, ao lado da casa onde o alvo está agora, e não imunes a quem
+/// age. A lista fica guardada (mesmo que o ataque derrote ou desloque o alvo): vale a
+/// vizinhança de quando a ação escolheu o alvo. Sem alvo no tabuleiro ou sem time de quem age,
+/// a lista é vazia.
+pub fn snapshot_adjacent_heroes(
+    target_key: Key,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let target_tile = match st.ctx.some(target_key) {
+        Some(Val::Entity(e)) => st.pos[*e as usize],
+        _ => None,
+    };
+    let actor_team = st.current_actor.and_then(|a| st.team_of(game, a));
+    let (Some(target_tile), Some(actor_team)) = (target_tile, actor_team) else {
+        st.ctx.set(output_key, Val::List(Vec::new()));
+        return StepResult::done();
+    };
+    let target_hex = game.board.tile(target_tile).hex;
+    let immunity = crate::engine::filters::Filter::Immunity.bind(game, st);
+    let mut heroes = Vec::new();
+    for e in 0..st.entities.len() as EntityId {
+        let (EntityKind::Hero(h), Some(tile)) = (st.entities[e as usize].kind, st.pos[e as usize])
+        else {
+            continue;
+        };
+        if game.heroes[h as usize].team == actor_team
+            || game.board.tile(tile).hex.distance(target_hex) != 1
+        {
+            continue;
+        }
+        crate::engine::filters::topology_guard(st, "SnapshotAdjacentHeroesStep");
+        if immunity.check(game, st, crate::engine::filters::Cand::Entity(e)) {
+            heroes.push(Val::Entity(e));
+        }
+    }
+    st.ctx.set(output_key, Val::List(heroes));
+    StepResult::done()
+}
+
 /// `rules.attack_is_basic` (regras atuais: a carta é básica).
 pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> bool {
     let Some(h) = attacker.and_then(|a| st.hero_of(a)) else {
@@ -734,6 +776,50 @@ pub fn defeat_unit(
         EntityKind::Token(_) | EntityKind::Turret => panic!("derrota de ficha"),
     }
     StepResult::then(remove)
+}
+
+/// `SpendAdditionalLifeCounterStep`: a vítima (um herói) gasta mais `amount` vidas do time dela
+/// (a Tear do Ursafar). Sem herói na chave ou no jogo, nada acontece; sem vidas, o time perde:
+/// o evento de fim sai aqui e o `TriggerGameOverStep` encerra a partida.
+pub fn spend_additional_life_counter(
+    victim_key: Key,
+    amount: u8,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(victim) = st.ctx.entity(victim_key) else {
+        return StepResult::done();
+    };
+    let Some(hero) = st.hero_of(victim) else {
+        return StepResult::done();
+    };
+    let team = game.heroes[hero as usize].team;
+    let remaining = st.lives[team.index()].saturating_sub(amount);
+    st.lives[team.index()] = remaining;
+    st.emit(|| {
+        GameEvent::new(EventType::LifeCounterChanged)
+            .target(victim)
+            .meta("team", team)
+            .meta("change", -(amount as i32))
+            .meta("remaining", remaining as i32)
+            .meta("reason", "additional_life_counter")
+    });
+    if remaining > 0 {
+        return StepResult::done();
+    }
+    let winner = team.other();
+    st.emit(|| {
+        GameEvent::new(EventType::GameOver)
+            .meta("reason", "annihilation")
+            .meta("winning_team", winner)
+    });
+    StepResult::then(vec![
+        Step::TriggerGameOver {
+            winner: Winner::Team(winner),
+            condition: Victory::Annihilation,
+        }
+        .into(),
+    ])
 }
 
 /// A `condition` do `TriggerGameOverStep`: como a partida acabou.
