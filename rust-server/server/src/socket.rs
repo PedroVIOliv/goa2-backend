@@ -27,7 +27,7 @@ use yawc::{
 /// Quanto esperar o `Close` do outro lado depois de mandar o nosso.
 pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
-/// Mensagens de até este tamanho saem sem compressão (o `PING`, o `ERROR` e o eco do `POINTER` não
+/// Mensagens menores que isto (em bytes) saem sem compressão (o `PING`, o `ERROR` e o eco do `POINTER` não
 /// encolhem, e comprimir custa o estado do deflate); a extensão permite escolher por mensagem.
 const COMPRESS_FROM: usize = 128;
 
