@@ -344,7 +344,13 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
         "gold": hs.gold,
         "items": items,
         "wish_cast_count": 0,
-        "rune_slots": Map::new(),
+        "rune_slots": hs.rune_slots.map_or_else(Map::new, |slots| {
+            slots
+                .iter()
+                .enumerate()
+                .map(|(i, r)| ((i + 1).to_string(), json!(r.name())))
+                .collect()
+        }),
         "hand": hand,
         "hand_size": hs.hand.len(),
         "deck": deck,

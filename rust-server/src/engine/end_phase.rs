@@ -629,19 +629,15 @@ pub fn place_unit(
         None => false,
         Some(t) if st.occupant[t as usize].is_some() => false,
         Some(_) if st.pos[target as usize].is_none() => true,
-        Some(_) => match st.current_actor {
-            Some(actor) => crate::engine::rules::can_be_displaced(
-                game,
-                st,
-                target,
-                actor,
-                active::DisplacementType::Place,
-            ),
-            None if active::has_type(st, EffectType::PlacementPrevention) => {
-                not_ported!("can_be_placed sem ator com PLACEMENT_PREVENTION")
-            }
-            None => true,
-        },
+        // Sem ator (o deslocamento do fim da rodada), quem age é a própria unidade:
+        // `actor_id = state.current_actor_id or target_unit_id`.
+        Some(_) => crate::engine::rules::can_be_displaced(
+            game,
+            st,
+            target,
+            st.current_actor.unwrap_or(target),
+            active::DisplacementType::Place,
+        ),
     };
     if !allowed {
         return StepResult::abort_if(!base.optional);

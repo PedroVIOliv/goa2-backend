@@ -1100,6 +1100,102 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
     StepResult::done()
 }
 
+/// `RetrieveCardStep(retrieve_all_discarded=True)`: todo o descarte do herói da chave volta à
+/// mão (cada carta tira o efeito ativo dela), e cada uma tem o seu `CARD_RETRIEVED`.
+pub fn retrieve_all_discarded(hero_key: Key, st: &mut State) -> StepResult {
+    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let cards = st.heroes[h as usize].discard.clone();
+    let actor = st.hero_entity(h);
+    for card in cards {
+        st.return_card_to_hand(h, card);
+        crate::engine::active::expire_by_card(st, card);
+        st.emit(|| {
+            GameEvent::new(EventType::CardRetrieved)
+                .actor(actor)
+                .meta("card_id", V::Card(card))
+                .meta("card_name", V::CardName(card))
+        });
+    }
+    StepResult::done()
+}
+
+/// `SwapItemCardStep` (`steps/cards.py`): a carta de item (`item_card_key`, em estado ITEM) e a
+/// carta `target_card_key` (com atributo de item, fora de ITEM, do mesmo nível e da mesma cor)
+/// trocam de lugar: a carta de item ocupa a vaga da outra (mão, descarte, carta da vez ou vaga
+/// jogada) com o estado, o virar e o "jogada nesta rodada" dela, e a outra vira o item. Os itens
+/// do herói passam de um atributo ao outro (`-1` no da carta de item, `+1` no da nova) e sai
+/// `ITEM_GAINED` do atributo novo. Sem herói, cartas, ou se algo não confere, nada acontece.
+pub fn swap_item_card(
+    hero_key: Key,
+    item_card_key: Key,
+    target_card_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let card = |k: Key| match st.ctx.some(k) {
+        Some(Val::Card(c)) => Some(*c),
+        _ => None,
+    };
+    let (Some(item_card), Some(target)) = (card(item_card_key), card(target_card_key)) else {
+        return StepResult::done();
+    };
+    if item_card == target {
+        return StepResult::done();
+    }
+    let (item_def, target_def) = (
+        &game.cards[item_card as usize],
+        &game.cards[target as usize],
+    );
+    let (Some(item_stat), Some(target_stat)) = (item_def.item, target_def.item) else {
+        return StepResult::done();
+    };
+    let owned = |c: CardId| game.card_owner(c) == Some(h);
+    if !owned(item_card)
+        || !owned(target)
+        || st.cards[item_card as usize].state != CardState::Item
+        || st.cards[target as usize].state == CardState::Item
+        || item_def.tier != target_def.tier
+        || item_def.color != target_def.color
+    {
+        return StepResult::done();
+    }
+    let original = st.cards[target as usize];
+    match Spot::of(&st.heroes[h as usize], target) {
+        Some(spot) => spot.put(&mut st.heroes[h as usize], item_card),
+        None if original.state != CardState::Deck => return StepResult::done(),
+        None => {}
+    }
+    st.cards[item_card as usize].state = original.state;
+    st.cards[item_card as usize].facedown = original.facedown;
+    st.cards[item_card as usize].played_this_round = original.played_this_round;
+    let swapped = &mut st.cards[target as usize];
+    swapped.state = CardState::Item;
+    swapped.facedown = false;
+    swapped.played_this_round = false;
+    // `hero.items[stat] = hero.items.get(stat, 0) + delta`: a entrada fica, mesmo em zero.
+    let hero = &mut st.heroes[h as usize];
+    for (stat, delta) in [(item_stat, -1), (target_stat, 1)] {
+        match hero.items.iter_mut().find(|(s, _)| *s == stat) {
+            Some((_, n)) => *n += delta,
+            None => hero.items.push((stat, delta)),
+        }
+    }
+    let actor = st.hero_entity(h);
+    st.emit(|| {
+        GameEvent::new(EventType::ItemGained)
+            .actor(actor)
+            .meta("stat_type", target_stat.name())
+            .meta("amount", 1)
+            .meta("source_card_id", V::Card(target))
+    });
+    StepResult::done()
+}
+
 /// `ResolvePreActionDiscardStep` (`steps/cards.py`): com um PRE_ACTION_DISCARD ativo que alcança
 /// o herói prestes a fazer uma ação primária (a família Disruptor da Trinkets), um efeito por
 /// vez, relendo o estado entre um e outro:
