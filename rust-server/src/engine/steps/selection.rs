@@ -1,8 +1,8 @@
 //! Seleção de alvo e desempate. Referência: `goa2/engine/steps/selection.py`.
 
-use crate::data::{Action, CardState};
-use crate::domain::state::{CardId, EntityId, Game, State};
-use crate::domain::wire::{Prompt, V};
+use crate::data::{Action, CardState, Color, Tier};
+use crate::domain::state::{CardGuess, CardId, EntityId, Game, GuessAttempt, State};
+use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Cand, Filter};
 use crate::engine::steps::Step;
@@ -96,8 +96,9 @@ pub fn implied_filters(
     extra
 }
 
-/// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta, só
-/// `card_action_types` está portado; os outros entram quando um efeito precisar deles.
+/// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta estão portados
+/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic` e `card_states`; os
+/// outros entram quando um efeito precisar deles.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
     pub target: TargetType,
@@ -111,8 +112,24 @@ pub struct SelectStep {
     /// cada número é ensaiado antes de ser oferecido.
     pub number_options: Vec<(i64, &'static str)>,
     pub card_container: CardContainer,
+    /// `card_containers`: junta os candidatos de vários lugares, na ordem da lista (vazia: só
+    /// `card_container`).
+    pub card_containers: &'static [CardContainer],
+    /// `include_facedown`: no descarte e na mesa, a carta virada para baixo também entra (ela
+    /// perdeu a identidade; só vale para quem apenas move a carta entre lugares).
+    pub include_facedown: bool,
     /// `card_action_types`: só cartas cuja ação primária impressa está na lista.
     pub card_action_types: Option<&'static [Action]>,
+    /// `card_colors`: só cartas destas cores (vazia: qualquer).
+    pub card_colors: Vec<Color>,
+    /// `card_color_key`: a cor guardada no contexto entra na lista de `card_colors`.
+    pub card_color_key: Option<Key>,
+    /// `card_is_basic`: só cartas básicas (`true`) ou só as que não são (`false`).
+    pub card_is_basic: Option<bool>,
+    /// `card_states`: só cartas num destes estados.
+    pub card_states: Option<&'static [CardState]>,
+    /// `selected_card_color_key`: recebe a cor da carta escolhida (`None` se ela não tem cor).
+    pub selected_card_color_key: Option<Key>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
     pub context_hero: Option<HeroRef>,
     /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
@@ -137,7 +154,14 @@ impl SelectStep {
             skip_immunity_filter: false,
             number_options: Vec::new(),
             card_container: CardContainer::Hand,
+            card_containers: &[],
+            include_facedown: false,
             card_action_types: None,
+            card_colors: Vec::new(),
+            card_color_key: None,
+            card_is_basic: None,
+            card_states: None,
+            selected_card_color_key: None,
             context_hero: None,
             override_player: None,
         }
@@ -175,6 +199,73 @@ impl SelectStep {
         }
     }
 
+    /// As cartas que a seleção de carta considera, de `hero`: os lugares na ordem, depois os
+    /// filtros de propriedade (`resolve` do Python, ramo `TargetType.CARD`). O baralho é a lista
+    /// mestra do herói (todas as cartas dele), por isso quase sempre vem com `card_states`.
+    fn card_candidates(&self, game: &Game, st: &State, hero: u8) -> Vec<Cand> {
+        let h = &st.heroes[hero as usize];
+        let containers = match self.card_containers {
+            [] => std::slice::from_ref(&self.card_container),
+            list => list,
+        };
+        let colors: Vec<Color> = self
+            .card_colors
+            .iter()
+            .copied()
+            .chain(match self.card_color_key.and_then(|k| st.ctx.some(k)) {
+                Some(Val::Color(c)) => Some(*c),
+                _ => None,
+            })
+            .collect();
+        // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade: não é oferecida
+        // (sem `include_facedown`) e nunca passa por um filtro de identidade.
+        let wants_identity =
+            self.card_action_types.is_some() || !colors.is_empty() || self.card_is_basic.is_some();
+        let drops_facedown = !self.include_facedown
+            && containers
+                .iter()
+                .any(|c| matches!(c, CardContainer::Discard | CardContainer::Played));
+        let keep = |c: CardId| {
+            let (def, inst) = (&game.cards[c as usize], st.cards[c as usize]);
+            let lost =
+                inst.facedown && matches!(inst.state, CardState::Discard | CardState::Resolved);
+            !(lost && (drops_facedown || wants_identity))
+                && self
+                    .card_action_types
+                    .is_none_or(|types| def.primary_action.is_some_and(|a| types.contains(&a)))
+                && (colors.is_empty() || def.color.is_some_and(|x| colors.contains(&x)))
+                && self
+                    .card_is_basic
+                    .is_none_or(|basic| (def.tier == Tier::Untiered) == basic)
+                && self.card_states.is_none_or(|s| s.contains(&inst.state))
+        };
+        let mut cards = Vec::new();
+        let mut offer = |c: CardId| {
+            if keep(c) {
+                cards.push(Cand::Card(c));
+            }
+        };
+        for container in containers {
+            match container {
+                CardContainer::Hand => h.hand.iter().for_each(|&c| offer(c)),
+                CardContainer::Played => h.played.iter().flatten().for_each(|&c| offer(c)),
+                CardContainer::Discard => h.discard.iter().for_each(|&c| offer(c)),
+                CardContainer::Deck => game.heroes[hero as usize].deck.clone().for_each(&mut offer),
+            }
+        }
+        cards
+    }
+
+    /// `_store_selected_card_metadata`: a cor da carta escolhida vai para `selected_card_color_key`.
+    fn store_selected_card(&self, game: &Game, st: &mut State, card: CardId) {
+        if let Some(key) = self.selected_card_color_key {
+            let v = game.cards[card as usize]
+                .color
+                .map_or(Val::None, Val::Color);
+            st.ctx.set(key, v);
+        }
+    }
+
     pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
         // Quem responde: quem age, ou o `override_player_id(_key)`.
         let actor_e = match self.override_player {
@@ -195,40 +286,7 @@ impl SelectStep {
                     .context_hero
                     .and_then(|h| h.resolve(st))
                     .unwrap_or(actor);
-                let h = &st.heroes[hero as usize];
-                let played: Vec<CardId>;
-                let list = match self.card_container {
-                    CardContainer::Hand => &h.hand,
-                    CardContainer::Discard => &h.discard,
-                    CardContainer::Played => {
-                        played = h.played.iter().flatten().copied().collect();
-                        &played
-                    }
-                    CardContainer::Deck => not_ported!("SelectStep de carta no baralho"),
-                };
-                // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade (sem
-                // `include_facedown`).
-                let in_discard = matches!(
-                    self.card_container,
-                    CardContainer::Discard | CardContainer::Played
-                );
-                list.iter()
-                    .copied()
-                    .filter(|c| {
-                        let ci = st.cards[*c as usize];
-                        !(in_discard
-                            && ci.facedown
-                            && matches!(ci.state, CardState::Discard | CardState::Resolved))
-                    })
-                    .filter(|c| {
-                        self.card_action_types.is_none_or(|types| {
-                            game.cards[*c as usize]
-                                .primary_action
-                                .is_some_and(|a| types.contains(&a))
-                        })
-                    })
-                    .map(Cand::Card)
-                    .collect()
+                self.card_candidates(game, st, hero)
             }
         };
         let implied = implied_filters(
@@ -293,6 +351,9 @@ impl SelectStep {
         };
         if self.auto_select_if_one && valid.len() == 1 && mandatory {
             st.ctx.set(self.output_key, value(valid[0]));
+            if let Cand::Card(c) = valid[0] {
+                self.store_selected_card(game, st, c);
+            }
             base.pending = None;
             return StepResult::done();
         }
@@ -311,6 +372,9 @@ impl SelectStep {
             };
             if let Some(c) = chosen.filter(|c| valid.contains(c)) {
                 st.ctx.set(self.output_key, value(c));
+                if let Cand::Card(card) = c {
+                    self.store_selected_card(game, st, card);
+                }
                 base.pending = None;
                 return StepResult::done();
             }
@@ -513,6 +577,217 @@ impl MultiSelect {
             Request::new(ReqKind::SelectUnit, Player::Hero(player), prompt, options)
                 .skippable(enough(&self.selections)),
         )
+    }
+}
+
+/// `ChooseCardColorStep` (`steps/selection.py`): um jogador nomeia uma das cinco cores. Quem
+/// responde é o herói da chave `player_key` (sem valor nela, quem age). Resposta que não é cor
+/// pede de novo.
+pub fn choose_card_color(
+    output_key: Key,
+    player_key: Option<Key>,
+    prompt: &'static str,
+    base: &mut Base,
+    st: &mut State,
+) -> StepResult {
+    let player = match player_key.and_then(|k| st.ctx.entity(k)) {
+        Some(e) => st.hero_of(e),
+        None => st.actor_hero(),
+    };
+    let Some(player) = player else {
+        return StepResult::done();
+    };
+    if let Some(Sel::Color(c)) = base.pending.take() {
+        st.ctx.set(output_key, Val::Color(c));
+        return StepResult::done();
+    }
+    st.ask(Request::new(
+        ReqKind::SelectOption,
+        Player::Hero(player),
+        Prompt::new(prompt),
+        Color::NAMEABLE.iter().map(|c| Sel::Color(*c)).collect(),
+    ))
+}
+
+/// `_record_guess_attempt` (`steps/selection.py`): grava uma tentativa no palpite público do
+/// estado. A tentativa 1, ou um palpite de outro herói, começa um palpite novo.
+fn record_guess_attempt(st: &mut State, attempt: GuessAttempt) {
+    let Some(guesser) = st.actor_hero() else {
+        return;
+    };
+    let mut guess = match st.card_guess.take() {
+        Some(g) if g.guesser == guesser && attempt.attempt != 1 => g,
+        _ => Box::new(CardGuess {
+            guesser,
+            attempts: Vec::new(),
+        }),
+    };
+    guess.attempts.retain(|a| a.attempt != attempt.attempt);
+    guess.attempts.push(attempt);
+    guess.attempts.sort_by_key(|a| a.attempt);
+    st.card_guess = Some(guess);
+}
+
+/// `GuessCardColorStep` (`steps/selection.py`): quem age palpita a cor de uma carta virada do
+/// alvo. As opções são as cores que podem estar na mão do alvo.
+#[derive(Clone, Debug)]
+pub struct GuessCardColor {
+    pub output_key: Key,
+    pub victim_key: Option<Key>,
+    pub card_key: Option<Key>,
+    pub attempt: u8,
+    /// `selection_announced`: a carta posta para o palpite já foi anunciada.
+    pub announced: bool,
+}
+
+impl GuessCardColor {
+    /// As cores que podem estar na mão do alvo, do ponto de vista de quem palpita: as da mão e
+    /// as cartas viradas para baixo fora dela (jogadas, descarte, carta da vez). O baralho
+    /// nunca conta. Sem nenhuma, as cinco.
+    fn valid_colors(&self, game: &Game, st: &State) -> Vec<Sel> {
+        let victim = self
+            .victim_key
+            .and_then(|k| st.ctx.entity(k))
+            .and_then(|e| st.hero_of(e));
+        if let Some(v) = victim {
+            let hs = &st.heroes[v as usize];
+            let facedown = |c: &CardId| st.cards[*c as usize].facedown;
+            let outside = hs
+                .played
+                .iter()
+                .flatten()
+                .chain(hs.discard.iter())
+                .chain(hs.current.iter())
+                .filter(|c| facedown(c));
+            let possible: Vec<Color> = hs
+                .hand
+                .iter()
+                .chain(outside)
+                .filter_map(|c| game.cards[*c as usize].color)
+                .collect();
+            let restricted: Vec<Sel> = Color::NAMEABLE
+                .iter()
+                .filter(|c| possible.contains(c))
+                .map(|c| Sel::Color(*c))
+                .collect();
+            if !restricted.is_empty() {
+                return restricted;
+            }
+        }
+        Color::NAMEABLE.iter().map(|c| Sel::Color(*c)).collect()
+    }
+
+    pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        if let Some(Sel::Color(c)) = base.pending.take() {
+            st.ctx.set(self.output_key, Val::Color(c));
+            return StepResult::done();
+        }
+        let Some(player) = st.actor_hero() else {
+            return StepResult::done();
+        };
+        let options = self.valid_colors(game, st);
+        let victim = self.victim_key.and_then(|k| st.ctx.entity(k));
+        let card = match self.card_key.and_then(|k| st.ctx.some(k)) {
+            Some(Val::Card(c)) => Some(*c),
+            _ => None,
+        };
+        if let (false, Some(victim_e), Some(card)) = (self.announced, victim, card) {
+            // Só o fato público de que uma carta virada foi posta para o palpite; a identidade
+            // dela continua privada até a revelação.
+            if let Some(victim) = st.hero_of(victim_e) {
+                record_guess_attempt(
+                    st,
+                    GuessAttempt {
+                        attempt: self.attempt,
+                        victim,
+                        card,
+                        guessed: None,
+                        actual: None,
+                        correct: None,
+                    },
+                );
+            }
+            let (actor, attempt) = (st.current_actor, i32::from(self.attempt));
+            st.emit(|| {
+                GameEvent::new(EventType::CardSelectedForGuess)
+                    .actor(actor)
+                    .target(victim_e)
+                    .meta("attempt", attempt)
+            });
+            self.announced = true;
+        }
+        st.ask(Request::new(
+            ReqKind::SelectOption,
+            Player::Hero(player),
+            "Guess the card's color",
+            options,
+        ))
+    }
+}
+
+/// `RevealAndResolveGuessStep` (`steps/selection.py`): vira a carta escolhida e compara a cor com
+/// o palpite. Guarda `True` em uma das duas chaves (a outra fica `None`).
+#[derive(Clone, Debug)]
+pub struct RevealAndResolveGuess {
+    pub card_key: Key,
+    pub guess_key: Key,
+    pub victim_key: Key,
+    pub correct_key: Key,
+    pub wrong_key: Key,
+    pub attempt: u8,
+}
+
+impl RevealAndResolveGuess {
+    pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
+        let card = match st.ctx.some(self.card_key) {
+            Some(Val::Card(c)) => *c,
+            _ => return StepResult::done(),
+        };
+        let guessed = match st.ctx.some(self.guess_key) {
+            Some(Val::Color(c)) => *c,
+            _ => return StepResult::done(),
+        };
+        let Some(victim_e) = st.ctx.entity(self.victim_key) else {
+            return StepResult::done();
+        };
+        let Some(victim) = st.hero_of(victim_e) else {
+            return StepResult::done();
+        };
+        if !st.heroes[victim as usize].hand.contains(&card) {
+            return StepResult::done();
+        }
+        let actual = game.cards[card as usize].color;
+        let correct = Some(guessed) == actual;
+        let flag = |on: bool| if on { Val::Bool(true) } else { Val::None };
+        st.ctx.set(self.correct_key, flag(correct));
+        st.ctx.set(self.wrong_key, flag(!correct));
+        // A revelação vaza informação da mão para quem age: voltar atrás dela deixaria palpitar
+        // de novo sabendo (uma fronteira de segmento, não um congelamento).
+        st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
+        record_guess_attempt(
+            st,
+            GuessAttempt {
+                attempt: self.attempt,
+                victim,
+                card,
+                guessed: Some(guessed),
+                actual,
+                correct: Some(correct),
+            },
+        );
+        let (actor, attempt) = (st.current_actor, i32::from(self.attempt));
+        st.emit(|| {
+            GameEvent::new(EventType::GuessedCardRevealed)
+                .actor(actor)
+                .target(victim_e)
+                .meta("attempt", attempt)
+                .meta("card_id", V::Card(card))
+                .meta("card_name", V::CardName(card))
+                .meta("card_color", V::from(actual))
+                .meta("guessed_color", V::Color(guessed))
+                .meta("guess_correct", correct)
+        });
+        StepResult::done()
     }
 }
 

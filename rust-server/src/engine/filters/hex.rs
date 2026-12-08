@@ -80,6 +80,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .any(|n| n.is_none_or(|n| rules::is_terrain_hex(game, st, n)));
             has_terrain == *is_adjacent
         }
+        Filter::Terrain { is_terrain } => match c {
+            Cand::Tile(t) => rules::is_terrain_hex(game, st, t) == *is_terrain,
+            _ => *is_terrain,
+        },
         Filter::BattleZone => {
             let Cand::Tile(t) = c else { return false };
             actor_has_tide_of_darkness(game, st)

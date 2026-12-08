@@ -2,10 +2,11 @@
 //! (`tools/conferencia/trace_games.py: snapshot`). Com eles cada trecho de uma partida gravada
 //! é conferido sozinho, sem precisar que tudo antes dele já esteja portado.
 
-use crate::data::{CardState, Stat};
+use crate::data::{CardState, Color, Stat};
 use crate::domain::board::{Hex, MinionType, Team};
 use crate::domain::state::{
-    CardId, CardInst, Entity, EntityId, EntityKind, Game, HeroState, Phase, State, TOKEN_SUPPLY,
+    CardGuess, CardId, CardInst, Entity, EntityId, EntityKind, Game, GuessAttempt, HeroState,
+    Marker, MarkerType, Phase, State, TOKEN_SUPPLY,
 };
 use crate::engine::active::{ActiveEffect, EffectScope, EffectType};
 use crate::engine::context::{Key, Val};
@@ -295,7 +296,9 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|v| active_effect(v, &entity, &card))
             .collect(),
         probe_depth: 0,
-        markers: [None; 3],
+        markers: markers(&snap["markers"], &entity),
+        marker_order: marker_order(&snap["marker_order"]),
+        card_guess: card_guess(&snap["card_guess"], &hero, &card),
         heroes_defeated_this_round: snap["defeated_this_round"]
             .as_array()
             .unwrap()
@@ -390,6 +393,65 @@ fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
         st.active_effects[i].finishing_steps = steps;
     }
     Ok(())
+}
+
+/// `markers`: os marcadores colocados, `[alvo, valor, quem colocou]` por tipo (foto sem a chave:
+/// nenhum).
+fn markers(v: &Value, entity: &dyn Fn(&Value) -> EntityId) -> [Option<Marker>; 3] {
+    let mut out = [None; 3];
+    for t in [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty] {
+        if let Some(m) = v.get(t.name()) {
+            out[t as usize] = Some(Marker {
+                target: entity(&m[0]),
+                value: int(&m[1]) as i8,
+                source: Some(entity(&m[2])),
+            });
+        }
+    }
+    out
+}
+
+/// `marker_order`: os tipos de marcador já colocados alguma vez, na ordem (foto sem a chave: nenhum).
+fn marker_order(v: &Value) -> [Option<MarkerType>; 3] {
+    let mut order = [None; 3];
+    for (slot, name) in order
+        .iter_mut()
+        .zip(v.as_array().map(Vec::as_slice).unwrap_or_default())
+    {
+        *slot = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty]
+            .into_iter()
+            .find(|m| Some(m.name()) == name.as_str());
+    }
+    order
+}
+
+/// `card_guess` (`GameState.card_guess`): quem adivinha e as tentativas.
+fn card_guess(
+    v: &Value,
+    hero: &dyn Fn(&Value) -> u8,
+    card: &dyn Fn(&Value) -> CardId,
+) -> Option<Box<CardGuess>> {
+    if v.is_null() {
+        return None;
+    }
+    let color = |v: &Value| v.as_str().and_then(Color::from_name);
+    let attempts = v["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| GuessAttempt {
+            attempt: int(&a["attempt"]) as u8,
+            victim: hero(&a["victim_id"]),
+            card: card(&a["card_id"]),
+            guessed: color(&a["guessed_color"]),
+            actual: color(&a["actual_color"]),
+            correct: a["correct"].as_bool(),
+        })
+        .collect();
+    Some(Box::new(CardGuess {
+        guesser: hero(&v["guesser_id"]),
+        attempts,
+    }))
 }
 
 fn de<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> T {

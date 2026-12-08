@@ -38,6 +38,11 @@ pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     for c in reset {
         st.cards[c as usize].passive_uses_this_turn = 0;
     }
+    // O palpite revelado fica na mesa até outro herói acabar um turno: limpar no turno de quem
+    // adivinhou tiraria a carta da visão antes de ela sair.
+    if st.card_guess.as_ref().is_some_and(|g| g.guesser != hero) {
+        st.card_guess = None;
+    }
     st.ctx.clear();
     st.current_actor = None;
     st.resolution_owner = None;

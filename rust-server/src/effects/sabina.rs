@@ -253,9 +253,15 @@ fn support_fire(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
         active_if(
             victim,
             if defeat_on_no_card {
-                Step::ForceDiscardOrDefeat { victim_key: victim }
+                Step::ForceDiscardOrDefeat {
+                    victim_key: victim,
+                    immunity_source: None,
+                }
             } else {
-                Step::ForceDiscard { victim_key: victim }
+                Step::ForceDiscard {
+                    victim_key: victim,
+                    immunity_source: None,
+                }
             },
         ),
     ]
@@ -414,6 +420,7 @@ impl HeroEffects for Sabina {
             vec![
                 Step::ForceDiscardOrDefeat {
                     victim_key: Key::PushVictimId,
+                    immunity_source: None,
                 }
                 .into(),
             ]

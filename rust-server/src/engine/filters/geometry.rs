@@ -259,6 +259,24 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 !(*blocked_by_obstacles && rules::is_obstacle_for_actor(game, st, p, Some(origin)))
             })
         }
+        Filter::SpaceBehindEmpty { origin } => {
+            let Cand::Entity(e) = c else { return false };
+            let Some(origin) = origin.resolve(st) else {
+                return false;
+            };
+            let (Some(o), Some(t)) = (st.pos[origin as usize], st.pos[e as usize]) else {
+                return false;
+            };
+            // O candidato mais a diferença para a origem, dentro do mapa e livre para a origem.
+            let (o, t) = (hex(o), hex(t));
+            let behind = |a: i8, b: i8| i8::try_from(2 * i16::from(a) - i16::from(b)).ok();
+            let (Some(q), Some(r)) = (behind(t.q, o.q), behind(t.r, o.r)) else {
+                return false;
+            };
+            game.board
+                .tile_at(Hex::new(q, r))
+                .is_some_and(|b| !rules::is_obstacle_for_actor(game, st, b, Some(origin)))
+        }
         Filter::SameDirectionFromOrigin {
             origin,
             origin_hex_key,

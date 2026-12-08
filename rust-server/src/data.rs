@@ -28,6 +28,44 @@ pub enum Color {
     Purple,
 }
 
+impl Color {
+    /// `CardColor.value`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Color::Gold => "GOLD",
+            Color::Silver => "SILVER",
+            Color::Red => "RED",
+            Color::Blue => "BLUE",
+            Color::Green => "GREEN",
+            Color::Purple => "PURPLE",
+        }
+    }
+
+    /// `VALID_COLORS` de `ChooseCardColorStep` e `GuessCardColorStep`: as cinco cores de carta
+    /// que se pode nomear, em ordem alfabética (a ultimate roxa fica de fora).
+    pub const NAMEABLE: [Color; 5] = [
+        Color::Blue,
+        Color::Gold,
+        Color::Green,
+        Color::Red,
+        Color::Silver,
+    ];
+
+    /// `CardColor(texto)`: `None` se o texto não é uma cor.
+    pub fn from_name(text: &str) -> Option<Color> {
+        [
+            Color::Gold,
+            Color::Silver,
+            Color::Red,
+            Color::Blue,
+            Color::Green,
+            Color::Purple,
+        ]
+        .into_iter()
+        .find(|c| c.name() == text)
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Action {
@@ -115,6 +153,24 @@ pub enum CardState {
     Retired,
     Spellbook,
     OutsideSpellbook,
+}
+
+impl CardState {
+    /// `CardState.value`.
+    pub fn name(self) -> &'static str {
+        match self {
+            CardState::Hand => "HAND",
+            CardState::Deck => "DECK",
+            CardState::Discard => "DISCARD",
+            CardState::Unresolved => "UNRESOLVED",
+            CardState::Resolved => "RESOLVED",
+            CardState::Item => "ITEM",
+            CardState::Passive => "PASSIVE",
+            CardState::Retired => "RETIRED",
+            CardState::Spellbook => "SPELLBOOK",
+            CardState::OutsideSpellbook => "OUTSIDE_SPELLBOOK",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

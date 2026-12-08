@@ -46,9 +46,19 @@ fn adjacent_attack_then_discard(
     or_defeat: bool,
 ) -> Vec<Frame> {
     let discard = if or_defeat {
-        Step::ForceDiscardOrDefeat { victim_key: victim }.into()
+        Step::ForceDiscardOrDefeat {
+            victim_key: victim,
+            immunity_source: None,
+        }
+        .into()
     } else {
-        active_if(victim, Step::ForceDiscard { victim_key: victim })
+        active_if(
+            victim,
+            Step::ForceDiscard {
+                victim_key: victim,
+                immunity_source: None,
+            },
+        )
     };
     vec![
         AttackSequence::new(stats.primary_value, 1).into(),
@@ -200,6 +210,7 @@ fn kinetic_push(distance: i32, distance_key: Option<Key>) -> Vec<Frame> {
                     Key::ShouldDiscard,
                     Step::ForceDiscard {
                         victim_key: Key::CurrentPushTarget,
+                        immunity_source: None,
                     },
                 ),
             ],
@@ -226,7 +237,11 @@ fn discard_on_block(
     }
     vec![
         optional(SelectStep::unit(prompt, victim, filters)),
-        Step::ForceDiscard { victim_key: victim }.into(),
+        Step::ForceDiscard {
+            victim_key: victim,
+            immunity_source: None,
+        }
+        .into(),
     ]
 }
 
@@ -464,6 +479,7 @@ impl HeroEffects for Wasp {
             ),
             Step::ForceDiscard {
                 victim_key: Key::HvHero,
+                immunity_source: None,
             }
             .into(),
         ])

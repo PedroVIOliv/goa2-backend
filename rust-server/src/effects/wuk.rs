@@ -445,6 +445,7 @@ fn trample_steps(play: &Play, range: i32, minion_keys: &[Key]) -> Vec<Frame> {
             vec![
                 Step::ForceDiscardOrDefeat {
                     victim_key: Key::TrampleHero,
+                    immunity_source: None,
                 }
                 .into(),
             ],

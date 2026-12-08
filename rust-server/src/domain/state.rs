@@ -264,6 +264,12 @@ pub struct State {
     pub heroes_defeated_this_round: Vec<u8>,
     /// `markers`: cada tipo de marcador é um só, colocado em um herói ou na reserva (`None`).
     pub markers: [Option<Marker>; 3],
+    /// A ordem em que cada tipo de marcador foi colocado pela primeira vez. No Python o
+    /// dicionário `markers` ganha a entrada na primeira colocação e a guarda (com `target_id`
+    /// nulo) depois que o marcador volta à reserva: a visão lista todas, nessa ordem.
+    pub marker_order: [Option<MarkerType>; 3],
+    /// `card_guess`: o palpite de cor em curso (público; fica até outro herói acabar um turno).
+    pub card_guess: Option<Box<CardGuess>>,
     pub winner: Option<Team>,
     /// `individual_winner_id`: o herói que venceu sozinho (A Fistful of Coins, do Cutter).
     pub individual_winner: Option<u8>,
@@ -276,6 +282,26 @@ pub struct State {
     /// Quem coleta os eventos (`GameEvent`). No Python eles ficam fora do estado; aqui a
     /// partida os guarda até alguém os levar (`take_events`). Desligado por padrão.
     pub events: Events,
+}
+
+/// `GameState.card_guess` (`_record_guess_attempt` em `steps/selection.py`): quem adivinha e as
+/// tentativas, em ordem de número. Fica no estado, e não no contexto, porque o contexto é
+/// limpo no fim do turno antes de a visão sair.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardGuess {
+    pub guesser: u8,
+    pub attempts: Vec<GuessAttempt>,
+}
+
+/// Uma tentativa do palpite. `guessed`, `actual` e `correct` só têm valor depois da revelação.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GuessAttempt {
+    pub attempt: u8,
+    pub victim: u8,
+    pub card: CardId,
+    pub guessed: Option<crate::data::Color>,
+    pub actual: Option<crate::data::Color>,
+    pub correct: Option<bool>,
 }
 
 /// `MarkerType` (`domain/models/marker.py`): o índice em `State::markers`.
@@ -589,6 +615,8 @@ pub fn create_game(
         probe_depth: 0,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
+        marker_order: [None; 3],
+        card_guess: None,
         winner: None,
         individual_winner: None,
         pending_upgrades: Vec::new(),

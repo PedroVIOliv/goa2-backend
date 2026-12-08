@@ -426,6 +426,33 @@ pub fn check_target_defeated(
     StepResult::done()
 }
 
+/// `ValidationService.can_repeat_action` de quem age: uma ação repetida não se repete, e o
+/// REPEAT_PREVENTION (só o Dodger o cria) ainda não foi portado.
+pub fn can_repeat_action(st: &State) -> bool {
+    if st.ctx.truthy(Key::RepeatedAction) {
+        return false;
+    }
+    if active::has_type(st, EffectType::RepeatPrevention) {
+        not_ported!("can_repeat_action com REPEAT_PREVENTION");
+    }
+    true
+}
+
+/// `ValidateRepeatStep` (`steps/utility.py`): `can_repeat_action` de quem age, e (`and_with_key`)
+/// o valor da chave, em `output_key`. Sem quem aja, `False`.
+pub fn validate_repeat(and_with_key: Option<Key>, output_key: Key, st: &mut State) -> StepResult {
+    let val = if st.current_actor.is_none() || !can_repeat_action(st) {
+        Val::Bool(false)
+    } else {
+        match and_with_key {
+            Some(k) => st.ctx.get(k).cloned().unwrap_or(Val::Bool(false)),
+            None => Val::Bool(true),
+        }
+    };
+    st.ctx.set(output_key, val);
+    StepResult::done()
+}
+
 /// `MayRepeatNTimesStep`/`MayRepeatOnceStep` (`steps/utility.py`).
 #[derive(Clone, Debug)]
 pub struct MayRepeat {
@@ -474,12 +501,8 @@ impl MayRepeat {
                 ..Default::default()
             };
         }
-        // `can_repeat_action`.
-        if st.ctx.truthy(Key::RepeatedAction) {
+        if !can_repeat_action(st) {
             return StepResult::done();
-        }
-        if active::has_type(st, EffectType::RepeatPrevention) {
-            not_ported!("can_repeat_action com REPEAT_PREVENTION");
         }
         if !self.ask {
             base.pending = Some(Sel::Choice(Choice::Yes));

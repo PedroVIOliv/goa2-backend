@@ -654,7 +654,13 @@ fn dead_choice(
             ],
         )),
     ));
-    steps.push(active_if(k.hero, Step::ForceDiscard { victim_key: k.hero }));
+    steps.push(active_if(
+        k.hero,
+        Step::ForceDiscard {
+            victim_key: k.hero,
+            immunity_source: None,
+        },
+    ));
     steps
 }
 

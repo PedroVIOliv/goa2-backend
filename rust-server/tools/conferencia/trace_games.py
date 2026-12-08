@@ -247,7 +247,11 @@ def snapshot(state, point, decision):
         if extra:
             unsupported.append(f"efeito ativo {e.effect_type.value}: {','.join(extra)}")
         effects.append(e.model_dump(mode="json", include=EFFECT_FIELDS))
-    unsupported += [f"marcador {m.type.value}" for m in state.markers.values() if m.is_placed]
+    unsupported += [
+        f"marcador {m.type.value}: source_id system"
+        for m in state.markers.values()
+        if m.is_placed and m.source_id == "system"
+    ]
     for name in ("pending_second_cards", "planning_done", "pending_upgrades", "acting_piece_id"):
         if getattr(state, name):
             unsupported.append(name)
@@ -308,6 +312,12 @@ def snapshot(state, point, decision):
         "defeated_this_round": [str(h) for h in state.heroes_defeated_this_round],
         "winner": state.winner and state.winner.value,
         "effects": effects,
+        # A ordem das entradas de `state.markers` (a visão lista as devolvidas também) e os
+        # marcadores colocados: [alvo, valor, quem colocou].
+        "marker_order": [t.value for t in state.markers],
+        "markers": {t.value: [m.target_id, m.value, m.source_id]
+                    for t, m in state.markers.items() if m.is_placed},
+        "card_guess": state.card_guess,
     }
 
 

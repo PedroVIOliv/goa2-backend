@@ -5,7 +5,6 @@ use crate::data::CardState;
 use crate::domain::state::{CardId, Game, State};
 use crate::engine::rules;
 use crate::engine::steps::CardContainer;
-use crate::not_ported;
 
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     match f {
@@ -27,16 +26,20 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Cand::Entity(e) = c else { return false };
             let Some(h) = st.hero_of(e) else { return false };
             let hero = &st.heroes[h as usize];
-            let cards: Vec<CardId> = match container {
-                CardContainer::Hand => hero.hand.clone(),
-                CardContainer::Discard => hero.discard.clone(),
-                CardContainer::Played => hero.played.iter().flatten().copied().collect(),
-                CardContainer::Deck => not_ported!("CardsInContainerFilter do baralho"),
+            let visible = |c: &CardId| !(*exclude_facedown && st.cards[*c as usize].facedown);
+            let count = match container {
+                CardContainer::Hand => hero.hand.iter().filter(|c| visible(c)).count(),
+                CardContainer::Discard => hero.discard.iter().filter(|c| visible(c)).count(),
+                CardContainer::Played => {
+                    hero.played.iter().flatten().filter(|c| visible(c)).count()
+                }
+                // A lista mestra do herói: todas as cartas dele, onde estiverem.
+                CardContainer::Deck => game.heroes[h as usize]
+                    .deck
+                    .clone()
+                    .filter(|c| visible(c))
+                    .count(),
             };
-            let count = cards
-                .iter()
-                .filter(|c| !(*exclude_facedown && st.cards[**c as usize].facedown))
-                .count();
             min_cards.is_none_or(|m| count >= m as usize)
                 && max_cards.is_none_or(|m| count <= m as usize)
         }

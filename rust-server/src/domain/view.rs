@@ -12,8 +12,9 @@
 //! (`time_control`, `clock`, F6), as trapaças (`cheats_enabled`, F11), os pedidos de troca de
 //! posição inicial (`starting_position.requests`, F11), `board_entities` e `hero_pieces` (heróis
 //! de várias peças e torres), a carta do Emmitt em duas fases (`extra_turn_card`,
-//! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion, `card_guess`
-//! e `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada".
+//! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion e
+//! `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada". O palpite
+//! público do Bain (`card_guess`) e os marcadores já saem do estado.
 
 use crate::data::{Action, CardState, Tier};
 use crate::domain::board::{SpawnKind, SpawnPoint, Team};
@@ -138,7 +139,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
     view.insert("tokens".into(), tokens(game, st, viewer));
     view.insert("board_entities".into(), json!([]));
     view.insert("hero_pieces".into(), json!({}));
-    view.insert("card_guess".into(), Value::Null);
+    view.insert("card_guess".into(), card_guess(game, st));
     view.insert("card_reveal".into(), Value::Null);
     let position = match viewer {
         Viewer::Hero(h) => crate::engine::starting_positions::position_view(game, st, h),
@@ -553,31 +554,67 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
     })
 }
 
-/// `_build_markers_view`. Só os marcadores colocados: o Python guarda a entrada depois de
-/// devolvida (com `target_id` nulo) e na ordem da primeira colocação; nenhum herói pronto usa
-/// marcador, então a diferença ainda não aparece.
-// ponytail: o primeiro herói pronto com marcador precisa de `State::marker_entries` (a ordem e as
-// entradas devolvidas) e da foto dele.
+/// `_build_markers_view`: uma entrada por tipo de marcador já colocado alguma vez, na ordem da
+/// primeira colocação; devolvido à reserva, fica com tudo nulo (`State::marker_order`).
 fn markers(game: &Game, st: &State) -> Value {
-    use crate::domain::state::MarkerType;
-    let names = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
-    names
+    let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
+    st.marker_order
         .iter()
-        .zip(&st.markers)
-        .filter_map(|(t, m)| {
-            let m = (*m)?;
-            let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
-            Some((
-                t.name().to_string(),
-                json!({
+        .flatten()
+        .map(|t| {
+            let entry = match st.markers[*t as usize] {
+                Some(m) => json!({
                     "target_id": id(m.target),
                     "value": m.value,
                     "source_id": m.source.map(id),
                 }),
-            ))
+                None => json!({"target_id": null, "value": 0, "source_id": null}),
+            };
+            (t.name().to_string(), entry)
         })
         .collect::<Map<_, _>>()
         .into()
+}
+
+/// `_build_card_guess_view`: o palpite em curso, público. A carta só aparece depois da revelação,
+/// com a face inteira (como `_build_revealed_card_view`), onde estiver (mão ou descarte do
+/// alvo); virada para cima mesmo que esteja virada.
+fn card_guess(game: &Game, st: &State) -> Value {
+    let Some(guess) = &st.card_guess else {
+        return Value::Null;
+    };
+    if guess.attempts.is_empty() {
+        return Value::Null;
+    }
+    let attempts: Vec<Value> = guess
+        .attempts
+        .iter()
+        .map(|a| {
+            let victim = &st.heroes[a.victim as usize];
+            let card = a
+                .correct
+                .filter(|_| victim.hand.contains(&a.card) || victim.discard.contains(&a.card))
+                .map(|_| {
+                    let mut face = card_view(game, st, a.card, true);
+                    if let Some(map) = face.as_object_mut() {
+                        map.insert("is_facedown".into(), Value::Bool(false));
+                    }
+                    face
+                });
+            obj!({
+                "attempt": a.attempt,
+                "victim_id": game.heroes[a.victim as usize].id.as_str(),
+                "card": card.unwrap_or(Value::Null),
+                "guessed_color": a.guessed.map(|c| c.name()),
+                "actual_color": a.actual.map(|c| c.name()),
+                "correct": a.correct,
+            })
+        })
+        .collect();
+    obj!({
+        "guesser_id": game.heroes[guess.guesser as usize].id.as_str(),
+        "attempts": attempts,
+    })
 }
 
 /// `TokenType.value.replace("_", " ").title()`: "mine_blast" vira "Mine Blast".

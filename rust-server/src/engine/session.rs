@@ -508,6 +508,9 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
             if let Ok(a) = serde_json::from_value::<Action>(selection.clone()) {
                 return Some(Sel::Action(a));
             }
+            if let Some(c) = crate::data::Color::from_name(text) {
+                return Some(Sel::Color(c));
+            }
             if let Some(e) = st
                 .entities
                 .iter()

@@ -296,6 +296,7 @@ fn lesser_evil(play: &Play, stats: CardStats) -> Vec<Frame> {
             Key::LeChoseDiscard,
             Step::ForceDiscard {
                 victim_key: Key::LeVictim,
+                immunity_source: None,
             },
         ),
         check(Key::LeChoice, Comparison::Eq, 2, Key::LeChoseDefeat),
@@ -336,6 +337,7 @@ fn greater_good(play: &Play, stats: CardStats) -> Vec<Frame> {
             Key::GgChoseDiscard,
             Step::ForceDiscardOrDefeat {
                 victim_key: Key::GgVictim,
+                immunity_source: None,
             },
         ),
         check(Key::GgChoice, Comparison::Eq, 2, Key::GgChoseDefeat),

@@ -34,6 +34,8 @@ pub enum V {
     CardName(CardId),
     Team(Team),
     Action(Action),
+    /// `CardColor.value`: "RED", "GOLD".
+    Color(crate::data::Color),
     Hex(Hex),
     /// O id de um efeito ativo: "eff_e_12".
     Effect(u16),
@@ -73,6 +75,18 @@ impl From<Action> for V {
     }
 }
 
+impl From<crate::data::Color> for V {
+    fn from(c: crate::data::Color) -> V {
+        V::Color(c)
+    }
+}
+
+impl From<Option<crate::data::Color>> for V {
+    fn from(c: Option<crate::data::Color>) -> V {
+        c.map_or(V::None, V::Color)
+    }
+}
+
 impl V {
     /// `str(valor)` do Python.
     fn text(self, game: &Game, st: &State, offered: &[Sel]) -> String {
@@ -94,6 +108,7 @@ impl V {
             V::CardName(c) => game.cards[c as usize].name.clone(),
             V::Team(t) => t.name().into(),
             V::Action(a) => a.name().into(),
+            V::Color(c) => c.name().into(),
             V::Hex(h) => h.to_string(),
             V::Effect(n) => format!("eff_e_{n}"),
             V::Token(t) => t.name().into(),
@@ -400,6 +415,7 @@ fn option_id(game: &Game, st: &State, s: &Sel) -> String {
         Sel::Hex(h) => format!("hex_{}_{}_{}", h.q, h.r, h.s()),
         Sel::Int(n) => n.to_string(),
         Sel::Choice(c) => c.as_str().into(),
+        Sel::Color(c) => c.name().into(),
     }
 }
 

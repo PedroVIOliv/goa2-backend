@@ -81,6 +81,9 @@ pub enum Sel {
     Hex(Hex),
     Int(i64),
     Choice(Choice),
+    /// Uma cor de carta nomeada (`SELECT_OPTION` de `ChooseCardColorStep` e `GuessCardColorStep`,
+    /// onde o `id` da opção é o nome da cor).
+    Color(crate::data::Color),
 }
 
 /// `InputRequestType` da referência.
@@ -121,6 +124,7 @@ impl ReqKind {
             Sel::Card(_) => matches!(self, SelectCard | SelectCardOrPass | UpgradePhase),
             Sel::Int(_) => self == SelectNumber,
             Sel::Choice(_) => !matches!(self, ChooseActor | UpgradePhase),
+            Sel::Color(_) => self == SelectOption,
         }
     }
 

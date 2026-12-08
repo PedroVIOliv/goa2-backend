@@ -196,6 +196,12 @@ pub enum Filter {
     /// `AdjacentToTerrainFilter` (`filters_hex.py`): o candidato (casa ou unidade) tem ou não
     /// (`is_adjacent`) terreno ao lado; a borda do mapa conta como terreno.
     AdjacentToTerrain { is_adjacent: bool },
+    /// `TerrainFilter` (`filters_hex.py`): a casa é (ou não, `is_terrain=false`) terreno, contando
+    /// o PETRIFY; candidato que não é casa passa só com `is_terrain`.
+    Terrain { is_terrain: bool },
+    /// `SpaceBehindEmptyFilter` (`filters_geometry.py`): a casa logo atrás do candidato, vista da
+    /// origem (`origin_id`, `origin_key`, quem age), existe e não é obstáculo para a origem.
+    SpaceBehindEmpty { origin: UnitRef },
     /// `ClearLineOfSightFilter` (`filters_geometry.py`): em linha reta da origem (`origin_id`,
     /// `origin_key`, quem age) e sem nada bloqueando as casas do meio.
     ClearLineOfSight {
@@ -611,6 +617,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::AdjacentSpawnPoint { .. }
         | Filter::AdjacentToObstacles { .. }
         | Filter::AdjacentToTerrain { .. }
+        | Filter::Terrain { .. }
         | Filter::BattleZone
         | Filter::SpawnPointTeam { .. } => hex::apply(f, game, st, c),
         Filter::HasMarker(..)
@@ -629,6 +636,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::BetweenHexes { .. }
         | Filter::HasStraightLineDestination { .. }
         | Filter::ClearLineOfSight { .. }
+        | Filter::SpaceBehindEmpty { .. }
         | Filter::SameDirectionFromOrigin { .. } => geometry::apply(f, game, st, c),
         Filter::PlayedCard { .. } | Filter::CardsInContainer { .. } | Filter::HasUnresolvedCard => {
             cards::apply(f, game, st, c)

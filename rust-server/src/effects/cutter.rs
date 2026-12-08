@@ -54,6 +54,7 @@ fn bombardment(repeat: bool, stats: CardStats) -> Vec<Frame> {
         bombardment_select(Key::BombardTarget1, stats.radius, None),
         Step::ForceDiscard {
             victim_key: Key::BombardTarget1,
+            immunity_source: None,
         }
         .into(),
     ];
@@ -69,6 +70,7 @@ fn bombardment(repeat: bool, stats: CardStats) -> Vec<Frame> {
                     ),
                     Step::ForceDiscard {
                         victim_key: Key::BombardTarget2,
+                        immunity_source: None,
                     }
                     .into(),
                 ])
@@ -236,6 +238,7 @@ fn brace_charge(me: EntityId, min_dist: i32, max_dist: i32) -> Vec<Frame> {
         .into(),
         Step::ForceDiscard {
             victim_key: Key::ChargeVictim,
+            immunity_source: None,
         }
         .into(),
     ]
@@ -503,6 +506,7 @@ impl HeroEffects for Cutter {
                     Key::CrossedZone,
                     Step::ForceDiscardOrDefeat {
                         victim_key: Key::PlankVictim,
+                        immunity_source: None,
                     },
                 ),
                 condition(Key::PlankChoice, 2, Key::ChoseDefeat),

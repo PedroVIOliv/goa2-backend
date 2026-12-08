@@ -758,10 +758,7 @@ fn level_up(game: &Game, st: &mut State) {
                 if let Some(u) = game.heroes[h as usize].ultimate
                     && game.effect(u).is_some_and(|e| e.on_ultimate_unlocked)
                 {
-                    not_ported!(
-                        "on_ultimate_unlocked ({})",
-                        game.cards[u as usize].effect_id
-                    );
+                    crate::effects::on_ultimate_unlocked(game, st, h, u);
                 }
             } else {
                 upgrades += 1;
