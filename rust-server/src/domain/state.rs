@@ -226,9 +226,11 @@ pub struct State {
     pub turn: u8,
     pub tie_breaker: Team,
     pub lives: [u8; 2],
-    /// Por faixa (índice em `Board::lanes`).
-    pub waves: Vec<u8>,
-    pub battle_zones: Vec<ZoneId>,
+    /// Por faixa (índice em `Board::lanes`). `waves`, `battle_zones`, `minions` e
+    /// `last_turn_positions` quase não mudam: as cópias do estado (um ensaio por opção) dividem
+    /// o bloco (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    pub waves: std::sync::Arc<[u8]>,
+    pub battle_zones: std::sync::Arc<[ZoneId]>,
     pub next_entity_id: u16,
     pub entities: Vec<Entity>,
     /// Por entidade.
@@ -239,14 +241,14 @@ pub struct State {
     pub heroes: Vec<HeroState>,
     /// Por carta (`CardId`).
     pub cards: Vec<CardInst>,
-    /// Lacaios de cada time, na ordem de criação.
-    pub minions: [Vec<EntityId>; 2],
+    /// Lacaios de cada time, na ordem de criação (a lista só cresce na criação da partida).
+    pub minions: std::sync::Arc<[Vec<EntityId>; 2]>,
     /// `token_pool`: todas as fichas de cada tipo (índice em `TOKEN_SUPPLY`), no tabuleiro ou
     /// fora dele, na ordem de criação. Não muda depois da criação da partida, então as cópias
     /// do estado (um ensaio por opção) dividem a mesma lista: eram 16 blocos por cópia.
     pub token_pool: std::sync::Arc<[Vec<EntityId>]>,
     /// Onde cada entidade estava na virada do turno.
-    pub last_turn_positions: Vec<Option<TileId>>,
+    pub last_turn_positions: std::sync::Arc<[Option<TileId>]>,
     pub stack: Vec<crate::engine::Frame>,
     pub ctx: crate::engine::context::Ctx,
     /// O pedido de decisão em aberto (o passo do topo espera a resposta).
@@ -412,7 +414,6 @@ impl State {
         };
         self.entities.push(Entity::new(kind, num));
         self.pos.push(None);
-        self.last_turn_positions.push(None);
         (self.entities.len() - 1) as EntityId
     }
 
@@ -594,17 +595,17 @@ pub fn create_game(
         turn: 1,
         tie_breaker: Team::Red,
         lives: [lives; 2],
-        waves: vec![waves; game.board.lanes.len()],
-        battle_zones,
+        waves: vec![waves; game.board.lanes.len()].into(),
+        battle_zones: battle_zones.into(),
         next_entity_id: 1,
         entities: Vec::new(),
         pos: Vec::new(),
         occupant: vec![None; tiles],
         heroes: Vec::new(),
         cards: Vec::new(),
-        minions: [Vec::new(), Vec::new()],
+        minions: std::sync::Arc::new([Vec::new(), Vec::new()]),
         token_pool: std::sync::Arc::new([]),
-        last_turn_positions: Vec::new(),
+        last_turn_positions: std::sync::Arc::new([]),
         stack: Vec::new(),
         ctx: Default::default(),
         request: None,
@@ -756,6 +757,7 @@ pub fn create_game(
     st.token_pool = token_pool.into();
 
     // Lacaios iniciais na zona de batalha de cada faixa, na ordem do conjunto do Python.
+    let mut minions = [Vec::new(), Vec::new()];
     for lane in 0..game.board.lanes.len() {
         let zone = &game.board.zones[st.battle_zones[lane] as usize];
         for &t in &zone.py_order {
@@ -770,14 +772,15 @@ pub fn create_game(
                     kind,
                     lane: lane as u8,
                 });
-                st.minions[sp.team.index()].push(e);
+                minions[sp.team.index()].push(e);
                 st.place(e, t);
             }
         }
     }
+    st.minions = std::sync::Arc::new(minions);
 
     st.tie_breaker = PyRandom::from_int(seed).choice(&[Team::Red, Team::Blue]);
-    st.last_turn_positions = st.pos.clone();
+    st.last_turn_positions = st.pos.as_slice().into();
     st.phase = Phase::Planning;
     Ok((game, st))
 }
@@ -831,8 +834,8 @@ pub fn digest(game: &Game, st: &State) -> Value {
         "loc": loc.iter().map(|(e, q, r)| json!([e, q, r])).collect::<Vec<_>>(),
         "heroes": heroes,
         "lives": {"RED": st.lives[0], "BLUE": st.lives[1]},
-        "wave": lanes.iter().zip(&st.waves).map(|(l, w)| (l.id.clone(), json!(w))).collect::<serde_json::Map<_, _>>(),
-        "bz": lanes.iter().zip(&st.battle_zones)
+        "wave": lanes.iter().zip(st.waves.iter()).map(|(l, w)| (l.id.clone(), json!(w))).collect::<serde_json::Map<_, _>>(),
+        "bz": lanes.iter().zip(st.battle_zones.iter())
             .map(|(l, z)| (l.id.clone(), json!(game.board.zones[*z as usize].id))).collect::<serde_json::Map<_, _>>(),
         "tie": st.tie_breaker.name(),
     })

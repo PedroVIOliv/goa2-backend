@@ -309,7 +309,7 @@ pub fn lane_push(
     };
     if !skip_wave_counter {
         let remaining = st.waves[lane as usize] as i32 - 1;
-        st.waves[lane as usize] = remaining.max(0) as u8;
+        std::sync::Arc::make_mut(&mut st.waves)[lane as usize] = remaining.max(0) as u8;
         if remaining <= 0 {
             return game_over(Victory::LastPush);
         }
@@ -323,7 +323,7 @@ pub fn lane_push(
         },
     };
     wipe_minions_in_zone(game, st, st.battle_zones[lane as usize]);
-    st.battle_zones[lane as usize] = next;
+    std::sync::Arc::make_mut(&mut st.battle_zones)[lane as usize] = next;
     let displacements = respawn_minions_at_spawn_points(game, st, lane, next);
     if displacements.is_empty() {
         return StepResult::done();
@@ -706,7 +706,7 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     }
     st.round += 1;
     st.turn = 1;
-    st.last_turn_positions = st.pos.clone();
+    st.last_turn_positions = st.pos.as_slice().into();
     st.phase = Phase::Planning;
     StepResult::done()
 }
@@ -932,7 +932,7 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
 pub fn round_reset(st: &mut State) -> StepResult {
     st.round += 1;
     st.turn = 1;
-    st.last_turn_positions = st.pos.clone();
+    st.last_turn_positions = st.pos.as_slice().into();
     st.phase = Phase::Planning;
     st.heroes_defeated_this_round.clear();
     StepResult::done()
