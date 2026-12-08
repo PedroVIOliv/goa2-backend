@@ -1,0 +1,162 @@
+//! `GET /games/{id}/overrides/history`: a lista de decisões do log, para a aba "Rewind" mostrar
+//! onde voltar (`goa2/server/routes_overrides.py`).
+//!
+//! O texto de cada linha (`label`) passa pelo mesmo filtro de carta virada da visão: quem vê não
+//! lê o nome de uma carta que ainda é segredo para ele. O visualizador omnisciente nunca chega
+//! aqui. `index` é a posição crua na lista de decisões (o espaço em que `to` do rewind vale).
+
+use goa2::domain::state::{Game, State};
+use goa2::domain::visibility::card_visible_to;
+use goa2::engine::replay::effective_indices;
+use goa2::engine::session::py_repr;
+use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+
+/// `repr()` de um valor JSON como o Python o escreveria (`sel!r` do rótulo de uma escolha).
+fn py_repr_value(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => py_repr(s),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(py_repr_value).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", py_repr(k), py_repr_value(v)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
+    }
+}
+
+/// `str()` de um valor JSON (o `{hero}` e o `{d.get('to')}` do f-string).
+fn py_str(value: Option<&Value>, default: &str) -> String {
+    match value {
+        None => default.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => py_repr_value(v),
+    }
+}
+
+/// `_card_label`: o nome da carta se `viewer` pode vê-la agora, senão "a card".
+fn card_label(game: &Game, st: &State, card_id: &str, viewer: Option<u8>) -> String {
+    let Some(card) = game.card_by_id(card_id) else {
+        return card_id.to_string();
+    };
+    match card_visible_to(game, st, card, viewer) {
+        Some(false) => "a card".into(),
+        Some(true) => game.cards[card as usize].name.clone(),
+        None => card_id.to_string(),
+    }
+}
+
+/// `_decision_label`. `viewer` é o herói que olha (`None`, o espectador).
+fn decision_label(game: &Game, st: &State, d: &Value, viewer: Option<u8>) -> String {
+    let kind = d.get("type").and_then(Value::as_str).unwrap_or("?");
+    let hero = py_str(d.get("hero"), "?");
+    match kind {
+        "commit" => {
+            let card = d.get("card").and_then(Value::as_str).unwrap_or("");
+            format!("{hero} committed {}", card_label(game, st, card, viewer))
+        }
+        "pass" => format!("{hero} passed"),
+        "uncommit" => format!("{hero} took back a committed card"),
+        "finish_planning" => format!("{hero} finished planning"),
+        "input" => {
+            let sel = d.get("sel").unwrap_or(&Value::Null);
+            if let Some(map) = sel.as_object()
+                && map.contains_key("card_id")
+            {
+                let mine = viewer.is_some_and(|v| {
+                    map.get("hero_id").and_then(Value::as_str)
+                        == Some(game.heroes[v as usize].id.as_str())
+                });
+                return if mine {
+                    let card = map.get("card_id").and_then(Value::as_str).unwrap_or("");
+                    format!("{hero} upgraded to {}", card_label(game, st, card, viewer))
+                } else {
+                    format!("{hero} upgraded a card")
+                };
+            }
+            let hidden = sel.as_str().is_some_and(|s| {
+                game.card_by_id(s)
+                    .is_some_and(|c| card_visible_to(game, st, c, viewer) == Some(false))
+            });
+            let shown = if hidden {
+                py_repr("a hidden card")
+            } else {
+                py_repr_value(sel)
+            };
+            format!("{hero} chose {shown}")
+        }
+        "rollback" => format!("{hero} rolled back their action"),
+        "cheat_gold" => format!(
+            "{hero} gained {} gold (cheat)",
+            py_str(d.get("amount"), "None")
+        ),
+        "timer_timeout" => format!("Automatic decision for {hero} (timer expired)"),
+        // O resumo legível de um override (`summarize_op`) chega com a F7; antes dela vale o texto
+        // que o Python usa quando não consegue resumir.
+        "ov_patch" | "ov_unstick" => format!("Override: {}", py_str(d.get("op"), "None")),
+        "ov_rewind" => format!(
+            "The table rewound the game to decision {}",
+            py_str(d.get("to"), "None")
+        ),
+        other => other.to_string(),
+    }
+}
+
+/// O corpo da resposta: `{total, decisions: [{index, type, round, turn, hero_id, label,
+/// superseded}]}`.
+pub fn build(game: &Game, st: &State, decisions: &[Value], viewer: Option<u8>) -> Value {
+    // Um log com rewind que não se resolve não tem como dizer o que é morto: nada é marcado.
+    let live: HashSet<usize> = effective_indices(decisions, decisions.len())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_else(|_| (0..decisions.len()).collect());
+    let entries: Vec<Value> = decisions
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let kind = d.get("type").and_then(Value::as_str);
+            let mut m = Map::new();
+            m.insert("index".into(), json!(i));
+            m.insert("type".into(), json!(py_str(d.get("type"), "?")));
+            m.insert("round".into(), d.get("r").cloned().unwrap_or(Value::Null));
+            m.insert("turn".into(), d.get("t").cloned().unwrap_or(Value::Null));
+            m.insert(
+                "hero_id".into(),
+                d.get("hero").cloned().unwrap_or(Value::Null),
+            );
+            m.insert("label".into(), json!(decision_label(game, st, d, viewer)));
+            m.insert(
+                "superseded".into(),
+                json!(!live.contains(&i) && kind != Some("ov_rewind")),
+            );
+            Value::Object(m)
+        })
+        .collect();
+    json!({"total": decisions.len(), "decisions": entries})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repr_follows_python() {
+        assert_eq!(py_repr_value(&json!("minion_4")), "'minion_4'");
+        assert_eq!(py_repr_value(&json!(3)), "3");
+        assert_eq!(py_repr_value(&json!(null)), "None");
+        assert_eq!(
+            py_repr_value(&json!({"q": 1, "r": -2, "s": 1})),
+            "{'q': 1, 'r': -2, 's': 1}"
+        );
+        assert_eq!(py_repr_value(&json!(["a", true])), "['a', True]");
+        assert_eq!(py_repr_value(&json!("it's")), "\"it's\"");
+    }
+}
