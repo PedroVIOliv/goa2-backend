@@ -1289,3 +1289,61 @@ fn co_directional_drag_moves_both_by_the_same_vector() {
     assert_eq!(st.pos[me as usize], Some(line[3]));
     assert_eq!(st.pos[ally as usize], Some(line[4]));
 }
+
+/// O aborto numa reação de defesa primária descarta o trabalho de reação e deixa a batalha
+/// resolver (`_clear_to_pending_combat`); com a batalha já resolvida (sem `ResolveCombat` na
+/// pilha: o aborto é de uma ação depois do ataque, como o movimento forçado da Whisper), segue o
+/// caminho comum do aborto.
+#[test]
+fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
+    let flag = |key| Step::SetContextFlag {
+        key,
+        value: Val::Bool(true),
+    };
+    let abort = || {
+        Step::Select(Box::new(SelectStep::unit(
+            "Select nobody",
+            Key::SjVictimA,
+            vec![Filter::within(0)],
+        )))
+    };
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    st.ctx.set(Key::DefenseCardId, Val::Card(0));
+    st.ctx.set(Key::IsPrimaryDefense, Val::Bool(true));
+    run(
+        &g,
+        &mut st,
+        vec![
+            abort(),
+            flag(Key::SjChoseRanged),
+            Step::SetActor {
+                actor: UnitRef::Key(Key::PreDefenseActor),
+                save_key: Some(Key::Discard),
+            },
+            Step::ResolveCombat {
+                damage: 1,
+                target_key: Key::SjVictimB,
+            },
+            flag(Key::SjChoseAdjacent),
+        ],
+    );
+    assert!(
+        st.ctx.get(Key::SjChoseRanged).is_none(),
+        "o trabalho de reação sai"
+    );
+    assert_eq!(
+        st.ctx.get(Key::BlockSucceeded),
+        Some(&Val::Bool(false)),
+        "a batalha resolve"
+    );
+    assert!(
+        st.ctx.truthy(Key::SjChoseAdjacent),
+        "e o que vem depois dela segue"
+    );
+
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    st.ctx.set(Key::DefenseCardId, Val::Card(0));
+    st.ctx.set(Key::IsPrimaryDefense, Val::Bool(true));
+    run(&g, &mut st, vec![abort(), flag(Key::SjChoseRanged)]);
+    assert!(st.ctx.get(Key::SjChoseRanged).is_none());
+}
