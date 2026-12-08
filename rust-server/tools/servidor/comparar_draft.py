@@ -123,7 +123,7 @@ def frames(entries):
     """As conexões: nome -> a lista de quadros, simplificados."""
     out = {}
     for e in entries:
-        if e["dir"] == "rest":
+        if e["dir"] in ("rest", "ext"):
             continue
         conn = e["conn"]
         if e["dir"] == "recv":
@@ -214,9 +214,25 @@ def compare_ws(py_all, rs_all):
         seen[name] += len(a)
 
 
+def compare_extensions(py_all, rs_all):
+    """A extensão negociada em cada conexão (F9): a sonda oferece `permessage-deflate` como o
+    navegador e o Rust tem de aceitar onde o Python aceita. As mensagens chegam descomprimidas."""
+    # As conexões `dif-*` são as recusadas no handshake: o Python responde HTTP 403 (não chega a
+    # ser um WebSocket, então não há extensão) e o Rust aceita o upgrade e fecha com 4001/4003/4004.
+    ext = lambda entries: [  # noqa: E731
+        (e["conn"], e["names"]) for e in entries if e["dir"] == "ext" and not e["conn"].startswith("dif-")
+    ]
+    a, b = ext(py_all), ext(rs_all)
+    if a != b:
+        differ("extensões negociadas", "ws", a[:4], b[:4], "o Rust tem de negociar o que o Python negocia")
+    elif a:
+        seen[f"extensão negociada em {len(a)} conexões: {a[0][1]}"] += len(a)
+
+
 def main():
     py_all, rs_all = load(sys.argv[1]), load(sys.argv[2])
     compare_rest(py_all, rs_all)
+    compare_extensions(py_all, rs_all)
     compare_ws(py_all, rs_all)
     print("Conferido (pedidos REST por seção; quadros do WebSocket por conexão):")
     for key, n in seen.items():

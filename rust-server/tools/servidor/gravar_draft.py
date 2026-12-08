@@ -209,6 +209,14 @@ async def open_ws(name, url_path, token, query=True):
         LOG.append({"dir": "reject", "conn": name, "section": SECTION[0], "status": e.response.status_code})
         await settle()
         return None
+    LOG.append(
+        {
+            "dir": "ext",
+            "conn": name,
+            "section": SECTION[0],
+            "names": [type(e).__name__ for e in socket.protocol.extensions],
+        }
+    )
     conns[name] = (socket, asyncio.create_task(reader(name, socket)))
     await settle()
     return socket

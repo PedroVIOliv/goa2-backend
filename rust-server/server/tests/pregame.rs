@@ -245,7 +245,7 @@ impl Rig {
                 let Out::Text(text) = item else {
                     panic!("conexão fechada: {item:?}");
                 };
-                let message: Value = serde_json::from_str(&text).unwrap();
+                let message: Value = serde_json::from_slice(&text).unwrap();
                 if message["type"] == "STATE_UPDATE" {
                     self.latest[i] = message.clone();
                 }

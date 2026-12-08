@@ -11,9 +11,15 @@
 //!   cargo build --release -p goa2-server --example envio
 //!   taskset -c 5 target/release/examples/envio [--mesa 1x1|3x3|5x5] [--espectadores N]
 //!       [--decisoes N] [--semente N] [--mapa forgotten_island] [--tipo QUICK|LONG]
-//!       [--herois A,B,C,...]
+//!       [--herois A,B,C,...] [--comprimir NIVEL]
 //!
 //! Sem `--herois` a mesa usa heróis prontos, rodando pela lista a partir da semente.
+//!
+//! `--comprimir NIVEL` (F9) manda também cada mensagem de cada conexão por um WebSocket de verdade
+//! (`socket::Socket` sobre um ralo que só conta bytes), com `permessage-deflate` no nível dado e
+//! sem janela entre mensagens, como no servidor; `0` passa pelo mesmo caminho sem comprimir. Mede à
+//! parte o tempo e as alocações desse envio por comando (o que o `handle` custa não muda) e os bytes
+//! que iriam ao fio. O `hash=` continua sendo o dos bytes de texto, igual com ou sem a opção.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -21,11 +27,16 @@ use goa2::domain::state::{GameType, Phase, create_game};
 use goa2::domain::wire::Events;
 use goa2::engine::session::GameOptions;
 use goa2_server::live::{Cmd, Live, Out, Seat};
+use goa2_server::socket::{Deflate, Socket};
 use serde_json::Map;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::task::{Context, Poll};
 use std::time::Instant;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 
 #[path = "../tests/support/drive.rs"]
@@ -79,6 +90,91 @@ impl Fnv {
     }
 }
 
+/// O fluxo de baixo do WebSocket da régua: não lê nada e só conta o que escreve.
+struct Wire(Arc<AtomicU64>);
+
+impl AsyncWrite for Wire {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.0.fetch_add(buf.len() as u64, Relaxed);
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncRead for Wire {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+/// Um WebSocket por conexão, para `--comprimir`: o `Socket` do servidor sobre o ralo.
+struct Sockets {
+    runtime: tokio::runtime::Runtime,
+    sockets: Vec<Socket<Wire>>,
+    wire: Arc<AtomicU64>,
+    /// O que o envio custou desde a última leitura (somado entre as conexões).
+    cost: Cost,
+}
+
+impl Sockets {
+    fn new(level: u32, conns: usize) -> Sockets {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let deflate = Deflate::new(level);
+        let wire = Arc::new(AtomicU64::new(0));
+        let sockets = (0..conns)
+            .map(|_| {
+                let extension = (level > 0).then_some(
+                    "permessage-deflate; server_no_context_takeover; client_no_context_takeover",
+                );
+                let ws = yawc::WebSocket::from_stream_with_extensions(
+                    Wire(Arc::clone(&wire)),
+                    yawc::Role::Server,
+                    extension,
+                    deflate.options(64 * 1024),
+                )
+                .expect("WebSocket da régua");
+                Socket::new(ws)
+            })
+            .collect();
+        Sockets {
+            runtime,
+            sockets,
+            wire,
+            cost: Cost::default(),
+        }
+    }
+
+    /// Manda `text` pela conexão `index` e soma o custo.
+    fn send(&mut self, index: usize, text: &bytes::Bytes) {
+        let (a0, b0) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
+        let start = Instant::now();
+        let sent = self
+            .runtime
+            .block_on(self.sockets[index].send_text(text.clone()));
+        assert!(sent, "o ralo nunca falha");
+        self.cost.nanos += start.elapsed().as_nanos() as u64;
+        self.cost.allocs += ALLOCS.load(Relaxed) - a0;
+        self.cost.bytes += BYTES.load(Relaxed) - b0;
+    }
+}
+
 /// O que as conexões receberam.
 struct Seen {
     hash: Fnv,
@@ -88,21 +184,25 @@ struct Seen {
 }
 
 impl Seen {
-    /// Esvazia a fila de cada conexão, contando e juntando os bytes ao hash.
-    fn drain(&mut self, conns: &mut [Seatless]) {
-        for c in conns {
+    /// Esvazia a fila de cada conexão, contando e juntando os bytes ao hash (e, com `--comprimir`,
+    /// mandando cada mensagem pelo WebSocket da conexão).
+    fn drain(&mut self, conns: &mut [Seatless], mut sockets: Option<&mut Sockets>) {
+        for (index, c) in conns.iter_mut().enumerate() {
             while let Ok(out) = c.rx.try_recv() {
                 if let Out::Text(t) = out {
+                    if let Some(sockets) = sockets.as_deref_mut() {
+                        sockets.send(index, &t);
+                    }
                     self.messages += 1;
                     self.bytes += t.len() as u64;
-                    if t.starts_with(r#"{"type":"ERROR""#) {
+                    if t.starts_with(br#"{"type":"ERROR""#) {
                         self.errors += 1;
                         if self.errors == 1 {
-                            eprintln!("primeiro erro: {t}");
+                            eprintln!("primeiro erro: {}", String::from_utf8_lossy(&t));
                         }
                     }
                     self.hash.eat(&c.conn.to_le_bytes());
-                    self.hash.eat(t.as_bytes());
+                    self.hash.eat(&t);
                 }
             }
         }
@@ -163,6 +263,7 @@ fn main() {
     let seed: u64 = arg(&args, "--semente")
         .and_then(|n| n.parse().ok())
         .unwrap_or(1);
+    let compress: Option<u32> = arg(&args, "--comprimir").and_then(|n| n.parse().ok());
     let map = arg(&args, "--mapa").unwrap_or("forgotten_island");
     let kind = match arg(&args, "--tipo").unwrap_or("QUICK") {
         "LONG" => GameType::Long,
@@ -223,8 +324,10 @@ fn main() {
         bytes: 0,
         errors: 0,
     };
-    seen.drain(&mut conns);
+    let mut sockets = compress.map(|level| Sockets::new(level, conns.len()));
+    seen.drain(&mut conns, sockets.as_mut());
 
+    let mut send_costs: Vec<Cost> = Vec::new();
     let mut rng = Rng::from_seed(seed);
     let mut costs: Vec<Cost> = Vec::new();
     let baseline_live = LIVE.load(Relaxed);
@@ -238,7 +341,13 @@ fn main() {
             eprintln!("{conn} {}", &text[..text.len().min(200)]);
         }
         costs.push(measure(&mut live, Cmd::Text { conn, text }));
-        seen.drain(&mut conns);
+        if let Some(sockets) = sockets.as_mut() {
+            sockets.cost = Cost::default();
+        }
+        seen.drain(&mut conns, sockets.as_mut());
+        if let Some(sockets) = &sockets {
+            send_costs.push(sockets.cost);
+        }
         if seen.errors > 20 {
             eprintln!("erros demais, parando na decisão {}", costs.len());
             break;
@@ -276,5 +385,20 @@ fn main() {
         PEAK.load(Relaxed),
         LIVE.load(Relaxed).saturating_sub(baseline_live),
     );
+    if let (Some(level), Some(sockets)) = (compress, &sockets) {
+        let m = send_costs.len().max(1) as u64;
+        let mut send_nanos: Vec<u64> = send_costs.iter().map(|c| c.nanos).collect();
+        let mut send_allocs: Vec<u64> = send_costs.iter().map(|c| c.allocs).collect();
+        let wire = sockets.wire.load(Relaxed);
+        println!(
+            "comprimir nivel={level} fio_por_mensagem={} ({:.1}% do texto) | envio_us media={:.1} mediana={:.1} | aloc media={} mediana={}",
+            wire / seen.messages.max(1),
+            wire as f64 * 100.0 / seen.bytes.max(1) as f64,
+            send_costs.iter().map(|c| c.nanos).sum::<u64>() as f64 / m as f64 / 1000.0,
+            median(&mut send_nanos) as f64 / 1000.0,
+            send_costs.iter().map(|c| c.allocs).sum::<u64>() / m,
+            median(&mut send_allocs),
+        );
+    }
     println!("hash={:016x}", seen.hash.0);
 }

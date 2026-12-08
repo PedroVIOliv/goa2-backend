@@ -27,7 +27,6 @@ use goa2::engine::session::GameOptions;
 use goa2_server::live::{Cmd, Live, Out, Seat};
 use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
-use std::sync::Arc;
 use tokio::sync::mpsc;
 
 struct Conn {
@@ -123,18 +122,18 @@ fn drain_and_check(
     names: &Map<String, Value>,
 ) -> usize {
     let mut checked = 0;
-    let mut spectator_text: Option<Arc<str>> = None;
+    let mut spectator_text: Option<bytes::Bytes> = None;
     for (i, conn) in conns.iter_mut().enumerate() {
         let mut result_events = None;
         while let Ok(out) = conn.rx.try_recv() {
             let Out::Text(text) = out else {
                 panic!("conexão {} fechada", conn.id);
             };
-            let value: Value = serde_json::from_str(&text).expect("JSON");
+            let value: Value = serde_json::from_slice(&text).expect("JSON");
             match value["type"].as_str() {
                 Some("ACTION_RESULT") => result_events = Some(value["events"].clone()),
                 Some("STATE_UPDATE") => {
-                    check_state_update(live, conn, &text, names);
+                    check_state_update(live, conn, std::str::from_utf8(&text).unwrap(), names);
                     checked += 1;
                     if Some(i) == author
                         && let Some(events) = &result_events
@@ -144,8 +143,8 @@ fn drain_and_check(
                     }
                     if conn.seat == Seat::Spectator {
                         match &spectator_text {
-                            Some(first) => assert_eq!(**first, *text, "espectadores iguais"),
-                            None => spectator_text = Some(Arc::from(&*text)),
+                            Some(first) => assert_eq!(*first, text, "espectadores iguais"),
+                            None => spectator_text = Some(text.clone()),
                         }
                     }
                 }

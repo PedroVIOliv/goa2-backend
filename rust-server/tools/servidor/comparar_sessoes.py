@@ -392,6 +392,18 @@ def probe_sections(path):
 
 def compare_probes(py_path, rs_path):
     py, rs = probe_sections(py_path), probe_sections(rs_path)
+
+    # A extensão negociada (F9): a biblioteca da sonda oferece `permessage-deflate` como o navegador, e
+    # o Rust tem de aceitar em todas as conexões, como o Python. A sonda lê as mensagens já
+    # descomprimidas; o que o servidor respondeu no cabeçalho está na seção 7 do desenho.
+    connected = lambda path: [  # noqa: E731
+        ln.rstrip("\n") for ln in open(path, encoding="utf-8") if ln.startswith("conectado ")
+    ]
+    ea, eb = connected(py_path), connected(rs_path)
+    if ea != eb:
+        differ("sonda extensões negociadas", ea, eb, "o Rust tem de negociar o que o Python negocia")
+    elif ea:
+        exercised[f"extensão negociada em {len(ea)} conexões: {ea[0].split('extensões:')[1].strip()}"] += len(ea)
     key = lambda s, n: next((k for k in s if k.startswith(n)), None)  # noqa: E731
 
     # REST: o mesmo status e o mesmo corpo, sem o cabeçalho `server` e sem os tokens.
@@ -501,7 +513,8 @@ def main():
     for name, n in sorted(used.items()):
         print(f"{n:6d}  {name}")
     print("        de propósito, fora do que a sonda exercita: cliente lento é desconectado; tetos de memória;")
-    print("        parâmetros da compressão")
+    print("        parâmetros da compressão na resposta do handshake (sem janela entre mensagens) e o nível do")
+    print("        deflate (seção 7, F9): a sonda confere que a extensão é negociada e lê as mensagens descomprimidas")
     print("\n== o que a comparação exercitou ==")
     for name, n in sorted(exercised.items()):
         print(f"{n:6d}  {name}")
