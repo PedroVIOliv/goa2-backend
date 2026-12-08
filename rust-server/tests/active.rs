@@ -121,13 +121,11 @@ fn effect_type_without_a_query_stops_at_creation() {
             create_effect(&game, &mut st, effect)
         }))
     };
-    for effect_type in [
-        EffectType::IllusionMinionEquivalence,
-        EffectType::Enraged,
-        EffectType::Equilibrium,
-    ] {
+    for effect_type in [EffectType::IllusionMinionEquivalence, EffectType::Enraged] {
         assert!(effect_type.has_no_query());
         assert!(create(effect_type).is_err(), "{effect_type:?} foi criado");
     }
     assert!(create(EffectType::AreaStatModifier).unwrap().is_some());
+    // A consulta do EQUILIBRIUM é a da Ignatia (`effects/ignatia.rs`).
+    assert!(create(EffectType::Equilibrium).unwrap().is_some());
 }

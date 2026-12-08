@@ -79,6 +79,9 @@ pub enum Filter {
     /// `pass_through_obstacles`.
     StraightLinePath {
         origin: Option<EntityId>,
+        /// `origin_key`: a unidade guardada no contexto (`origin_id` vale mais; sem nenhum, quem
+        /// age).
+        origin_key: Option<Key>,
         pass_through: bool,
     },
     /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
@@ -105,6 +108,9 @@ pub enum Filter {
     HasEmptyNeighbor,
     /// `CanBeMovedByActorFilter` (`filters_units.py`).
     CanBeMovedByActor,
+    /// `UnitOnSpawnPointFilter` (`filters_units.py`): a unidade está numa casa com ponto de
+    /// nascimento (de qualquer tipo).
+    UnitOnSpawnPoint,
     /// `SpawnPointFilter` (`filters_hex.py`).
     SpawnPoint {
         has_spawn_point: bool,
@@ -480,13 +486,21 @@ impl Bound {
                 }
             }
             Bound::Exclude(exclude_self, vals) => {
-                let Cand::Entity(e) = c else { return true };
-                if *exclude_self && st.current_actor == Some(e) {
-                    return false;
-                }
+                // Unidade ou casa (o Python compara `Hex` com o valor da chave); carta e
+                // número passam.
+                let candidate = match c {
+                    Cand::Entity(e) => {
+                        if *exclude_self && st.current_actor == Some(e) {
+                            return false;
+                        }
+                        Val::Entity(e)
+                    }
+                    Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
+                    _ => return true,
+                };
                 !vals.iter().any(|v| match v {
-                    Val::List(l) => l.contains(&Val::Entity(e)),
-                    v => *v == Val::Entity(e),
+                    Val::List(l) => l.contains(&candidate),
+                    v => *v == candidate,
                 })
             }
             Bound::Immunity => {
@@ -577,10 +591,16 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         }
         Filter::StraightLinePath {
             origin,
+            origin_key,
             pass_through,
         } => {
             let Cand::Tile(t) = c else { return false };
-            let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
+            // `origin_id`, depois `origin_key`, depois quem age; a unidade de origem também é
+            // quem o Python passa como ator na checagem de obstáculos.
+            let origin = origin
+                .or_else(|| origin_key.and_then(|k| st.ctx.entity(k)))
+                .or(st.current_actor);
+            let Some(o) = origin.and_then(|u| st.pos[u as usize]) else {
                 return false;
             };
             let Some(path) = hex(o).line_to(hex(t)) else {
@@ -593,7 +613,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     None => false,
                     Some(p) => {
                         *pass_through
-                            || !rules::is_obstacle_for_actor(game, st, p, *origin)
+                            || !rules::is_obstacle_for_actor(game, st, p, origin)
                             || rules::is_passable_token(st, p)
                     }
                 })
@@ -747,6 +767,12 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 rules::can_be_displaced(game, st, e, a, crate::active::DisplacementType::Move)
             })
         }
+        Filter::UnitOnSpawnPoint => match c {
+            Cand::Entity(e) => {
+                st.pos[e as usize].is_some_and(|t| game.board.tile(t).spawn.is_some())
+            }
+            _ => false,
+        },
         Filter::SpawnPoint {
             has_spawn_point,
             minion_only,
@@ -984,6 +1010,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             topology_guard(st, "HasStraightLineDestinationFilter");
             let path_clear = Filter::StraightLinePath {
                 origin: Some(e),
+                origin_key: None,
                 pass_through: *pass_through,
             };
             (0..6).any(|dir| {
@@ -1019,6 +1046,48 @@ pub fn has_tide_of_darkness(game: &Game, st: &State, hero: u8) -> bool {
         && game.heroes[hero as usize]
             .ultimate
             .is_some_and(|u| game.cards[u as usize].effect_id == "tide_of_darkness")
+}
+
+/// `_count_empty_spawn_points` (`scripts/dodger_effects.py`): os pontos de nascimento vazios (só de
+/// lacaio, com `minion_only`) de uma zona de batalha a `radius` do herói. Com a Tide of Darkness
+/// toda casa sem obstáculo conta.
+pub fn count_empty_spawn_points(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    radius: i32,
+    minion_only: bool,
+) -> i32 {
+    let me = st.hero_entity(hero);
+    let Some(from) = st.pos[me as usize] else {
+        return 0;
+    };
+    let tide = has_tide_of_darkness(game, st, hero);
+    if st.battle_zones.is_empty() && !tide {
+        return 0;
+    }
+    topology_guard(st, "TopologyService.distance");
+    let from = game.board.tile(from).hex;
+    let mut count = 0;
+    for t in 0..game.board.tiles.len() as TileId {
+        let tile = game.board.tile(t);
+        if !tide
+            && (!spawn_counts(game, t, minion_only)
+                || !tile.zone.is_some_and(|z| st.battle_zones.contains(&z)))
+        {
+            continue;
+        }
+        if tile.terrain
+            || st.occupant[t as usize].is_some()
+            || tile.hex.distance(from) as i32 > radius
+        {
+            continue;
+        }
+        if !rules::is_obstacle_for_actor(game, st, t, Some(me)) {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// A casa tem ponto de nascimento (só de lacaio, com `minion_only`).

@@ -105,6 +105,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
                 Filter::empty(),
                 Filter::StraightLinePath {
                     origin: Some(me),
+                    origin_key: None,
                     pass_through: false,
                 },
             ],

@@ -23,10 +23,13 @@ mod arien;
 mod brogan;
 mod brynn;
 mod garrus;
+mod ignatia;
 mod misa;
+mod mortimer;
 mod rowenna;
 mod sabina;
 mod wasp;
+mod whisper;
 mod wuk;
 mod xargatha;
 
@@ -46,7 +49,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::engine::{CardRef, Frame, HeroRef, UnitRef};
     pub(crate) use crate::filters::{Filter, RangeFilter, Tag, UnitKind};
     pub(crate) use crate::state::{EntityId, TokenType};
-    pub(crate) use crate::steps::markers::{MoveToken, PlaceToken};
+    pub(crate) use crate::steps::markers::{MoveToken, PlaceToken, PlaceTokenTrail};
     pub(crate) use crate::steps::movement::{MoveSequence, MoveUnit};
     pub(crate) use crate::steps::selection::MultiSelect;
     pub(crate) use crate::steps::utility::{Comparison, CountStep, ForEach, MayRepeat};
@@ -62,10 +65,13 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
     ("garrus_effects", &garrus::Garrus, true),
+    ("ignatia_effects", &ignatia::Ignatia, true),
     ("misa_effects", &misa::Misa, true),
+    ("mortimer_effects", &mortimer::Mortimer, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
     ("wasp_effects", &wasp::Wasp, true),
+    ("whisper_effects", &whisper::Whisper, true),
     ("wuk_effects", &wuk::Wuk, true),
     ("xargatha_effects", &xargatha::Xargatha, true),
 ];

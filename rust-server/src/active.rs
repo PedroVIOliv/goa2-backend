@@ -350,7 +350,7 @@ impl EffectType {
     pub fn has_no_query(self) -> bool {
         matches!(
             self,
-            EffectType::IllusionMinionEquivalence | EffectType::Enraged | EffectType::Equilibrium
+            EffectType::IllusionMinionEquivalence | EffectType::Enraged
         )
     }
 }

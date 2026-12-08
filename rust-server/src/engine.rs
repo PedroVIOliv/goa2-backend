@@ -445,6 +445,7 @@ pub fn process_stack(game: &Game, st: &mut State) {
         count += 1;
         assert!(count <= 1000, "laço infinito na pilha de passos");
         if frame.should_skip(&st.ctx) {
+            frame.step.on_skip(st);
             continue;
         }
         let result = frame.step.resolve(&mut frame.base, game, st);
@@ -470,10 +471,49 @@ pub fn process_stack(game: &Game, st: &mut State) {
     }
 }
 
+/// `_clear_to_pending_combat`: o aborto durante uma defesa primária, antes da batalha resolver,
+/// descarta o trabalho de reação e deixa o combate (e o `SetActor` que devolve a vez ao atacante,
+/// logo acima dele) para resolver com a defesa escolhida. Sem `ResolveCombat` na pilha antes de
+/// uma fronteira (a defesa já resolveu: o aborto é de uma ação depois do ataque), não faz nada.
+fn clear_to_pending_combat(st: &mut State) -> bool {
+    if !st.ctx.truthy(Key::DefenseCardId) || !st.ctx.truthy(Key::IsPrimaryDefense) {
+        return false;
+    }
+    let Some(combat) = st
+        .stack
+        .iter()
+        .rposition(|f| f.step.is_abort_boundary() || matches!(f.step, Step::ResolveCombat { .. }))
+        .filter(|&i| matches!(st.stack[i].step, Step::ResolveCombat { .. }))
+    else {
+        return false;
+    };
+    let restore = st.stack.get(combat + 1).is_some_and(|f| {
+        matches!(
+            f.step,
+            Step::SetActor {
+                actor: UnitRef::Key(Key::PreDefenseActor),
+                ..
+            }
+        )
+    });
+    let target = combat + usize::from(restore);
+    while st.stack.len() - 1 > target {
+        // `_discard_aborted_step`: a ação aninhada descartada devolve o contexto dela.
+        if let Some(Frame {
+            step: Step::RestoreActionContext { .. },
+            ..
+        }) = st.stack.pop()
+        {
+            st.ctx.restore_action_context();
+        }
+    }
+    true
+}
+
 /// `_clear_after_abort`: descarta o resto da ação até a fronteira do turno.
 fn clear_after_abort(st: &mut State) {
-    if st.ctx.truthy(Key::DefenseCardId) && st.ctx.truthy(Key::IsPrimaryDefense) {
-        not_ported!("abortar durante a defesa (_clear_to_pending_combat)");
+    if clear_to_pending_combat(st) {
+        return;
     }
     // `_clear_to_finalize` com `_discard_aborted_step`: a ação aninhada descartada devolve o
     // contexto dela; a de outro herói segura o aborto e a ação de fora continua.

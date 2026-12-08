@@ -4,7 +4,7 @@
 //! Sem a troca de tipo do Mind Grip (`effective_token_type`, de NebKher) e sem os efeitos presos
 //! à ficha (`token_id`, de Min, Tali e Trinkets): entram com esses heróis.
 
-use crate::board::TileId;
+use crate::board::{Hex, TileId};
 use crate::context::{Key, Val};
 use crate::data::Trigger;
 use crate::engine::{Frame, HeroRef, StepResult, UnitRef};
@@ -232,6 +232,7 @@ impl MoveToken {
         if self.force_straight_line
             && !(Filter::StraightLinePath {
                 origin: Some(token),
+                origin_key: None,
                 pass_through: self.pass_through,
             })
             .bind(game, st)
@@ -250,6 +251,106 @@ impl MoveToken {
                 .meta("range", range)
         });
         StepResult::done()
+    }
+}
+
+/// `_token_shortfall_removal_steps`: se o estoque livre não cobre `needed` fichas, o dono tira
+/// do tabuleiro as que faltam (uma escolha e uma remoção por ficha), antes de qualquer colocação.
+fn shortfall_removals(
+    st: &State,
+    token_type: TokenType,
+    needed: usize,
+    owner: Option<Key>,
+) -> Vec<Frame> {
+    let pool = &st.token_pool[token_type as usize];
+    let on_board = pool
+        .iter()
+        .filter(|t| st.pos[**t as usize].is_some())
+        .count();
+    let free = pool.len() - on_board;
+    let removals = needed.saturating_sub(free).min(on_board);
+    let mut steps = Vec::with_capacity(2 * removals);
+    for _ in 0..removals {
+        steps.push(overflow_select(token_type, Key::OverflowTokenToRemove, owner).into());
+        steps.push(
+            Step::RemoveToken {
+                token: UnitRef::Key(Key::OverflowTokenToRemove),
+            }
+            .into(),
+        );
+    }
+    steps
+}
+
+/// `PlaceTokenTrailStep`: uma ficha em cada casa da linha reta da origem até o destino, com a
+/// origem ("saiu de") e sem o destino ("chegou a"); nada se origem e destino são a mesma casa ou
+/// não estão em linha reta. As casas de `excluded_hexes_key` (uma lista) ficam de fora. Se o
+/// estoque não cobre, o dono tira as que faltam antes de colocar qualquer uma.
+#[derive(Clone, Debug)]
+pub struct PlaceTokenTrail {
+    pub token_type: TokenType,
+    pub origin_hex_key: Key,
+    pub dest_key: Key,
+    pub owner_key: Option<Key>,
+    pub excluded_hexes_key: Option<Key>,
+}
+
+impl PlaceTokenTrail {
+    pub fn resolve(&self, st: &mut State) -> StepResult {
+        // As chaves onde a trilha guarda as casas para os `PlaceToken` que enfileira: o
+        // `_trail_hex_{i}` do Python (a trilha mais longa, da Path of Flames, tem 4 casas).
+        const HEX_KEYS: [Key; 4] = [
+            Key::TrailHex0,
+            Key::TrailHex1,
+            Key::TrailHex2,
+            Key::TrailHex3,
+        ];
+        let (Some(origin), Some(dest)) =
+            (ctx_hex(st, self.origin_hex_key), ctx_hex(st, self.dest_key))
+        else {
+            return StepResult::done();
+        };
+        if origin == dest || !origin.is_straight_line(dest) {
+            return StepResult::done();
+        }
+        let dist = origin.distance(dest) as i8;
+        let (dq, dr) = ((dest.q - origin.q) / dist, (dest.r - origin.r) / dist);
+        let excluded: Vec<Hex> = match self.excluded_hexes_key.and_then(|k| st.ctx.get(k)) {
+            Some(Val::List(hexes)) => hexes
+                .iter()
+                .filter_map(|v| match v {
+                    Val::Hex(h) => Some(*h),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut targets = Vec::with_capacity(HEX_KEYS.len());
+        let mut current = origin;
+        for _ in 0..dist {
+            if !excluded.contains(&current) {
+                targets.push(current);
+            }
+            current = Hex::new(current.q + dq, current.r + dr);
+        }
+        let removals = shortfall_removals(st, self.token_type, targets.len(), self.owner_key);
+        if !removals.is_empty() {
+            let mut steps = removals;
+            steps.push(self.clone().into());
+            return StepResult::then(steps);
+        }
+        let mut steps = Vec::with_capacity(targets.len());
+        for (&key, hex) in HEX_KEYS.iter().zip(&targets) {
+            st.ctx.set(key, Val::Hex(*hex));
+            steps.push(
+                PlaceToken {
+                    owner_key: self.owner_key,
+                    ..PlaceToken::new(self.token_type, key)
+                }
+                .into(),
+            );
+        }
+        StepResult::then(steps)
     }
 }
 
