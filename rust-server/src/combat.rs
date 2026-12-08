@@ -655,7 +655,8 @@ pub fn defeat_unit(
     ];
     let killer_hero = killer.and_then(|k| st.hero_of(k));
     let gold_gained = |st: &mut State, hero: u8, amount: u8, reason: &'static str| {
-        st.heroes[hero as usize].gold += amount;
+        let gold = &mut st.heroes[hero as usize].gold;
+        *gold = gold.saturating_add(amount);
         let actor = st.hero_entity(hero);
         st.emit(|| {
             GameEvent::new(EventType::GoldGained)
@@ -852,7 +853,8 @@ fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     };
     if let Some(k) = killer.and_then(|k| st.hero_of(k)) {
         let reward = minion_value(kind);
-        st.heroes[k as usize].gold += reward;
+        let gold = &mut st.heroes[k as usize].gold;
+        *gold = gold.saturating_add(reward);
         st.emit(|| {
             GameEvent::new(EventType::GoldGained)
                 .actor(killer)

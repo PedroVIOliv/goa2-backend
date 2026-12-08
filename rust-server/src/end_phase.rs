@@ -766,7 +766,8 @@ fn level_up(game: &Game, st: &mut State) {
         if upgrades > 0 {
             st.pending_upgrades.push((h, upgrades));
         } else if !unlocked {
-            st.heroes[h as usize].gold += 1;
+            let gold = &mut st.heroes[h as usize].gold;
+            *gold = gold.saturating_add(1);
         }
     }
     if any {
