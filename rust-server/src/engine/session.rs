@@ -378,6 +378,32 @@ impl Session {
         &self.swaps
     }
 
+    /// O que o servidor guarda dos pedidos de troca para a partida sobreviver a um reinício:
+    /// quantos pedidos já foram feitos (o contador dos ids) e os que estão pendentes. Sem custo
+    /// quando ninguém pediu troca (`(0, [])`).
+    pub fn swap_state(&self) -> (u64, &[SwapRequest]) {
+        (self.swaps_issued, &self.swaps)
+    }
+
+    /// Devolve à sessão refeita do log os pedidos de troca que o disco guardou. Fica só o que
+    /// ainda vale: dois heróis da mesa, os dois ainda sem carta confirmada em R1T1 (o que o
+    /// `clear_requests` teria apagado). O contador dos ids volta inteiro: um id velho que um
+    /// cliente reenvie nunca pode casar com um pedido novo.
+    pub fn restore_swaps(&mut self, st: &State, issued: u64, requests: Vec<SwapRequest>) {
+        let heroes = self.hero_ids.len();
+        self.swaps_issued = issued;
+        self.swaps = requests
+            .into_iter()
+            .filter(|r| {
+                usize::from(r.from) < heroes
+                    && usize::from(r.to) < heroes
+                    && r.from != r.to
+                    && starting_positions::eligible(st, r.from)
+                    && starting_positions::eligible(st, r.to)
+            })
+            .collect();
+    }
+
     /// O id do próximo pedido de troca: da semente, do número de voltas e de um contador próprio
     /// (o dos pedidos de resposta não pode andar com um pedido que o log não guarda), com o
     /// formato do `uuid4().hex`. Só conta quando o pedido é aceito.
@@ -926,7 +952,24 @@ impl Session {
         request_id: &str,
         selection: &Value,
     ) -> Result<SessionResult, CommandError> {
+        self.submit_with(game, st, hero, Some(request_id), selection)
+    }
+
+    /// `submit` com o `request_id` como o cliente o mandou: `None` é um que não é texto, que o
+    /// Python recusa na validação do `InputResponse` **depois** de conferir de quem é a vez e antes
+    /// de qualquer outra conferência.
+    pub fn submit_with(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        request_id: Option<&str>,
+        selection: &Value,
+    ) -> Result<SessionResult, CommandError> {
         self.check_turn(game, st, hero, selection)?;
+        let Some(request_id) = request_id else {
+            return Err(CommandError::BadMessage("request_id must be a string"));
+        };
         if st.phase == Phase::Planning {
             return Err(CommandError::AdvanceInPlanning);
         }
@@ -1009,10 +1052,29 @@ fn destination_from_json(value: Option<&Value>) -> Result<Hex, CommandError> {
 pub fn py_str(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
+        other => py_value_repr(other),
+    }
+}
+
+/// `repr()` de um valor JSON lido como objeto do Python: lista e dicionário com aspas simples.
+fn py_value_repr(value: &Value) -> String {
+    match value {
+        Value::String(s) => py_repr(s),
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
-        other => other.to_string(),
+        Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(py_value_repr).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Object(map) => {
+            let items: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", py_repr(k), py_value_repr(v)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+        number => number.to_string(),
     }
 }
 
@@ -1086,5 +1148,28 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
             (coord("s")? == hex.s()).then_some(Sel::Hex(hex))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `str()` do Python para o que um cliente torto pode mandar em `type` ou `card_id`.
+    #[test]
+    fn py_str_writes_json_values_like_python() {
+        assert_eq!(py_str(&json!("x")), "x");
+        assert_eq!(py_str(&json!(null)), "None");
+        assert_eq!(py_str(&json!(true)), "True");
+        assert_eq!(py_str(&json!(5)), "5");
+        assert_eq!(py_str(&json!(1.5)), "1.5");
+        assert_eq!(
+            py_str(&json!(["a", 1, null, false])),
+            "['a', 1, None, False]"
+        );
+        assert_eq!(py_str(&json!({"a": 1, "b": ["x"]})), "{'a': 1, 'b': ['x']}");
+        assert_eq!(py_str(&json!({})), "{}");
+        assert_eq!(py_str(&json!(["it's"])), "[\"it's\"]");
     }
 }

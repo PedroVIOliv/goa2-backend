@@ -20,7 +20,7 @@ use std::fmt;
 
 /// `eligible`: R1T1 em planejamento, o herói sem carta comprometida. Os heróis de uma peça só
 /// (os de várias peças não existem no motor ainda).
-fn eligible(st: &State, hero: u8) -> bool {
+pub(crate) fn eligible(st: &State, hero: u8) -> bool {
     st.phase == Phase::Planning
         && st.round == 1
         && st.turn == 1

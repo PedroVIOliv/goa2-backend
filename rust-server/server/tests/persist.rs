@@ -6,7 +6,7 @@
 use goa2_server::config::Config;
 use goa2_server::live::{Cmd, Out, Seat};
 use goa2_server::registry::{CreateError, GameError, HistoryError, NewGame, Registry};
-use goa2_server::store::Store;
+use goa2_server::store::{self, Store};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -949,4 +949,120 @@ async fn the_pregame_moves_are_logged_and_a_restart_and_a_rewind_redo_them() {
         &essence(&rowenna.view().await),
         "segundo reinício",
     );
+}
+
+/// Os pedidos de troca pendentes de quem a visão mostra.
+fn swap_requests(update: &Value) -> Vec<Value> {
+    update["view"]["starting_position"]["requests"]
+        .as_array()
+        .expect("requests")
+        .clone()
+}
+
+impl Player {
+    /// Manda um `STARTING_POSITION` e espera a resposta (que tem de ser a de sucesso).
+    async fn position(&mut self, message: Value) {
+        self.drain();
+        self.say(&message).await;
+        self.sync().await;
+        let replies = self.drain();
+        assert_eq!(
+            replies[0]["type"], "STARTING_POSITION_UPDATED",
+            "{message}: {replies:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_swap_requests_survive_a_restart_and_ids_never_repeat() {
+    let dir = Dir::new("swaps");
+    let reg = Registry::new(dir.config()).unwrap();
+    let id = reg.create(new_game_2v2()).await.unwrap().game_id;
+    let meta_path = dir.store().meta_path(&id);
+    let mut arien = Player::join(&reg, &id, Seat::Hero(0)).await;
+    let mut rowenna = Player::join(&reg, &id, Seat::Hero(1)).await;
+    // Sem troca nenhuma o `meta.json` é o de sempre: sem custo para quem não usa.
+    assert!(
+        !fs::read_to_string(&meta_path).unwrap().contains("swaps"),
+        "a chave só aparece quando alguém pede uma troca"
+    );
+
+    // Arien pede a troca com Rowenna: o pedido vai para o disco.
+    arien
+        .position(
+            json!({"type": "STARTING_POSITION", "op": "request_swap", "target": "hero_rowenna"}),
+        )
+        .await;
+    let first = swap_requests(&rowenna.view().await);
+    assert_eq!(first.len(), 1);
+    let saved = store::Meta::read(&meta_path)
+        .unwrap()
+        .swaps
+        .expect("gravado");
+    assert_eq!(saved.issued, 1);
+    assert_eq!(saved.requests.len(), 1);
+    assert_eq!(first[0]["id"], saved.requests[0].id);
+    assert_eq!(dir.lines(&id).len(), 1, "pedir não vai para o log");
+    drop((arien, rowenna));
+
+    // Reinício (um registro novo na mesma pasta): o pedido volta, com o mesmo id, nas duas visões.
+    let reg = Registry::new(dir.config()).unwrap();
+    let mut arien = Player::join(&reg, &id, Seat::Hero(0)).await;
+    let mut rowenna = Player::join(&reg, &id, Seat::Hero(1)).await;
+    assert_eq!(swap_requests(&rowenna.view().await), first);
+    assert_eq!(swap_requests(&arien.view().await), first);
+    // Rowenna aceita com o id de antes do reinício: a troca acontece e entra no log.
+    rowenna
+        .position(json!({"type": "STARTING_POSITION", "op": "respond_swap",
+                         "request_id": first[0]["id"], "accept": true}))
+        .await;
+    assert_eq!(dir.lines(&id).last().unwrap()["type"], "starting_position");
+    assert!(swap_requests(&arien.view().await).is_empty());
+    // O contador fica: sem pedido pendente, `issued` continua em 1.
+    let saved = store::Meta::read(&meta_path)
+        .unwrap()
+        .swaps
+        .expect("gravado");
+    assert_eq!((saved.issued, saved.requests.len()), (1, 0));
+    // O pedido seguinte (depois do reinício) tem outro id: um id velho nunca casa com um novo.
+    arien
+        .position(
+            json!({"type": "STARTING_POSITION", "op": "request_swap", "target": "hero_rowenna"}),
+        )
+        .await;
+    let second = swap_requests(&rowenna.view().await);
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0]["id"], first[0]["id"]);
+    // Cancelado, o pedido some do disco.
+    arien
+        .position(json!({"type": "STARTING_POSITION", "op": "cancel"}))
+        .await;
+    let saved = store::Meta::read(&meta_path).unwrap().swaps.unwrap();
+    assert!(saved.requests.is_empty());
+    // Mais um pedido, e Rowenna confirma a carta: o pedido some (como no Python) e o disco acompanha.
+    arien
+        .position(
+            json!({"type": "STARTING_POSITION", "op": "request_swap", "target": "hero_rowenna"}),
+        )
+        .await;
+    let third = swap_requests(&rowenna.view().await);
+    assert_eq!(third.len(), 1);
+    assert_ne!(third[0]["id"], second[0]["id"]);
+    let pending = store::Meta::read(&meta_path).unwrap();
+    let card = first_card(&rowenna.view().await, "hero_rowenna");
+    rowenna
+        .say(&json!({"type": "COMMIT_CARD", "card_id": card}))
+        .await;
+    rowenna.sync().await;
+    assert!(swap_requests(&arien.view().await).is_empty());
+    let saved = store::Meta::read(&meta_path).unwrap().swaps.unwrap();
+    assert!(saved.requests.is_empty());
+    drop((arien, rowenna));
+
+    // A queda entre a jogada e a gravação do `meta.json`: o disco ainda tem o pedido de quem já
+    // confirmou a carta. Ao voltar, o pedido não vale (os dois têm de estar sem carta).
+    pending.write(&meta_path).unwrap();
+    let reg = Registry::new(dir.config()).unwrap();
+    let mut arien = Player::join(&reg, &id, Seat::Hero(0)).await;
+    assert!(swap_requests(&arien.view().await).is_empty());
 }

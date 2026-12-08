@@ -85,6 +85,24 @@ pub struct Config {
     /// `GOA2_MAX_REPLAY_LIST`: quantos replays `GET /replays` lista, os mais novos (padrão
     /// 10.000; `0` desliga). O Python lista todos.
     pub max_replay_list: Cap,
+    /// `GOA2_CREATE_LIMIT_PER_HOUR`: partidas criadas por IP por hora (padrão 5, como o Python;
+    /// zero ou negativo também dá 5, porque o Python não tem como desligar). Passou, `POST /games`
+    /// recebe 429 com `Retry-After`.
+    pub create_limit_per_hour: usize,
+    /// `FORWARDED_ALLOW_IPS` (o nome e o padrão do uvicorn: `127.0.0.1`; `*` confia em todos): de
+    /// quem o `X-Forwarded-For` vale para achar o IP do cliente do limite de criação.
+    pub forwarded_allow_ips: Vec<String>,
+    /// `GOA2_GAME_TTL_DAYS` (padrão 5, como o Python; `0` desliga): uma partida sem nenhuma jogada
+    /// há tanto tempo sai do servidor (os tokens deixam de valer). Entrar, assistir e reconectar não
+    /// contam. O log fica como replay até o `replay_ttl`.
+    pub game_ttl: Option<Duration>,
+    /// `GOA2_REPLAY_TTL_DAYS` (padrão 30, como o Python; `0` desliga): um replay sem escrita há
+    /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
+    /// link compartilhado.
+    pub replay_ttl: Option<Duration>,
+    /// Quanto uma partida terminada, sem conexão, fica parada na memória antes de sair dela
+    /// (`FINISHED_GAME_IDLE_SECONDS` do Python: 1 h). Sem variável de ambiente: só os testes mexem.
+    pub finished_idle: Duration,
 }
 
 impl Default for Config {
@@ -109,6 +127,11 @@ impl Default for Config {
             max_bug_report_bytes: 64 * 1024,
             replay_jobs: 2,
             max_replay_list: Some(10_000),
+            create_limit_per_hour: crate::rate_limit::DEFAULT_PER_HOUR,
+            forwarded_allow_ips: vec!["127.0.0.1".into()],
+            game_ttl: Some(Duration::from_secs(5 * 86_400)),
+            replay_ttl: Some(Duration::from_secs(30 * 86_400)),
+            finished_idle: Duration::from_secs(3600),
         }
     }
 }
@@ -206,6 +229,29 @@ impl Config {
             Some(0) => None,
             Some(n) => Some(n),
         };
+        // Como o Python: o que não é positivo cai no padrão.
+        if let Some(n) = number::<i64>("GOA2_CREATE_LIMIT_PER_HOUR")?
+            && let Ok(n) = usize::try_from(n)
+            && n > 0
+        {
+            c.create_limit_per_hour = n;
+        }
+        if let Some(list) = var("FORWARDED_ALLOW_IPS") {
+            c.forwarded_allow_ips = list
+                .split(',')
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+                .collect();
+        }
+        let days = |name: &str, current: Option<Duration>| -> Result<Option<Duration>, String> {
+            Ok(match number::<u64>(name)? {
+                None => current,
+                Some(0) => None,
+                Some(d) => Some(Duration::from_secs(d.saturating_mul(86_400))),
+            })
+        };
+        c.game_ttl = days("GOA2_GAME_TTL_DAYS", c.game_ttl)?;
+        c.replay_ttl = days("GOA2_REPLAY_TTL_DAYS", c.replay_ttl)?;
         // O log nasce ligado, como o resto do que o Python já tem (decisão 7).
         let replay = match var("GOA2_REPLAY") {
             None => true,
