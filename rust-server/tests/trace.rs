@@ -29,10 +29,10 @@
 
 use flate2::Crc;
 use goa2::board::Board;
-use goa2::data::HeroDef;
+use goa2::data::{CardState, HeroDef, Stat};
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
-use goa2::state::{EntityId, Game, GameType, Phase, State, create_game, digest};
-use goa2::view::{self, Viewer};
+use goa2::state::{CardId, EntityId, Game, GameType, Phase, State, create_game, digest};
+use goa2::view::{self, Pieces, Viewer};
 use goa2::visibility;
 use goa2::wire::{Events, event_json, request_json, selection_json};
 use serde_json::{Map, Value, json};
@@ -41,8 +41,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, Once};
 
 /// O CRC cru (a ordem das chaves) diferente com o canônico igual é falha, não só relatório.
-/// Vira `true` quando Arien × Brogan bater inteiro.
-const RAW_VIEW_STRICT: bool = false;
+/// Virou `true` quando Arien × Brogan bateu inteiro (07/12): a ordem das chaves é conferida.
+const RAW_VIEW_STRICT: bool = true;
 
 /// As partidas gravadas, uma por vez: (arquivo, partida). Com `TRACE=rowenna` no ambiente, só
 /// os arquivos com esse texto no nome: é o ciclo de quem porta um herói. `TRACE_DIR=pasta` lê
@@ -181,20 +181,17 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
 }
 
 /// A mensagem de um destinatário, como o servidor a monta (`view`, o pedido que ele pode ver, quem
-/// é esperado e os eventos já filtrados); `board` é o tabuleiro ou um texto no lugar dele.
+/// é esperado e os eventos já filtrados); `pieces` diz de onde vêm o tabuleiro e os heróis.
 fn message(
     game: &Game,
     st: &State,
     viewer: Viewer,
     request: Option<&Value>,
     events: &[Value],
-    board: Value,
+    pieces: &mut dyn Pieces,
 ) -> Value {
     let mut m = Map::new();
-    m.insert(
-        "view".into(),
-        view::build_with_board(game, st, viewer, board),
-    );
+    m.insert("view".into(), view::build_with(game, st, viewer, pieces));
     if let Some(mine) = request.and_then(|r| visibility::request_for(game, st, r, viewer)) {
         m.insert("input_request".into(), mine);
     }
@@ -248,29 +245,131 @@ fn quiet_not_ported() {
     });
 }
 
-/// O tabuleiro da visão é igual para todos os destinatários e quase nunca muda de uma decisão
-/// para a outra: o teste o serializa uma vez e guarda os CRC dele (cru e canônico).
-struct BoardCrc {
-    /// Do que o tabuleiro depende além do que não muda: quem está em cada casa e a ordem de
-    /// `entity_locations`.
-    key: (Vec<Option<EntityId>>, Vec<EntityId>),
+/// Uma parte da visão já serializada: dela só interessa o CRC (cru e canônico), que se junta aos
+/// das outras partes com `Crc::combine`.
+struct PieceCrc {
     raw: Crc,
     canon: Crc,
 }
 
-/// O texto que fica no lugar do tabuleiro enquanto a mensagem é serializada (como o JSON o
-/// escreve): o CRC de antes e de depois dele é combinado com o do tabuleiro.
-const BOARD_MARK: &str = "\u{1}board\u{1}";
-const BOARD_MARK_JSON: &str = "\"\\u0001board\\u0001\"";
+fn piece_crc(v: &Value) -> PieceCrc {
+    let mut raw = Crc::new();
+    raw.update(&serde_json::to_vec(v).expect("serializar"));
+    let mut bytes = Vec::new();
+    canon_into(v, &mut bytes);
+    let mut canon = Crc::new();
+    canon.update(&bytes);
+    PieceCrc { raw, canon }
+}
 
-/// O CRC-32 de `text` com `BOARD_MARK_JSON` trocado pelo trecho de CRC `board`.
-fn crc_with_board(text: &str, board: &Crc) -> u32 {
-    let at = text.find(BOARD_MARK_JSON).expect("marca do tabuleiro");
+/// Do que o tabuleiro depende além do que não muda: quem está em cada casa e a ordem de
+/// `entity_locations`.
+type BoardKey = (Vec<Option<EntityId>>, Vec<EntityId>);
+
+/// Do que a visão de um herói depende (`view::hero_view`): o estado dele, o das cartas dele, quais
+/// têm efeito ativo e os itens de antes da fase de upgrades.
+#[derive(PartialEq)]
+struct HeroKey {
+    hand: Vec<CardId>,
+    discard: Vec<CardId>,
+    played: Vec<Option<CardId>>,
+    current: Option<CardId>,
+    gold: u8,
+    level: u8,
+    items: Vec<(Stat, i8)>,
+    cards: Vec<(CardState, bool)>,
+    active: Vec<bool>,
+    reveal: Option<Vec<(Stat, i8)>>,
+}
+
+fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
+    let (hs, g) = (&st.heroes[h as usize], &game.heroes[h as usize]);
+    let ids: Vec<CardId> = g
+        .deck
+        .clone()
+        .chain(g.ultimate)
+        .chain(g.spells.clone())
+        .collect();
+    HeroKey {
+        hand: hs.hand.clone(),
+        discard: hs.discard.clone(),
+        played: hs.played.clone(),
+        current: hs.current,
+        gold: hs.gold,
+        level: hs.level,
+        items: hs.items.clone(),
+        cards: ids
+            .iter()
+            .map(|&c| (st.cards[c as usize].state, st.cards[c as usize].facedown))
+            .collect(),
+        active: ids
+            .iter()
+            .map(|&c| st.active_effects.iter().any(|e| e.source_card == Some(c)))
+            .collect(),
+        reveal: st
+            .upgrade_reveal
+            .as_ref()
+            .and_then(|r| r.0.iter().find(|(x, _)| *x == h))
+            .map(|(_, items)| items.clone()),
+    }
+}
+
+/// O herói visto pelo dono e por quem não é.
+struct HeroPieces {
+    key: HeroKey,
+    own: PieceCrc,
+    other: PieceCrc,
+}
+
+/// O texto que fica no lugar de uma parte enquanto a mensagem é serializada, como o JSON o escreve
+/// (o CRC de antes e de depois dele é combinado com o da parte).
+const BOARD_MARK: &str = "\u{1}board\u{1}";
+
+fn hero_mark(h: u8, own: bool) -> String {
+    format!("\u{1}hero{h}{}\u{1}", u8::from(own))
+}
+
+fn mark_json(mark: &str) -> String {
+    serde_json::to_string(mark).expect("serializar")
+}
+
+/// As partes trocadas por marcas.
+struct Marks;
+
+impl Pieces for Marks {
+    fn board(&mut self, _: &Game, _: &State) -> Value {
+        Value::String(BOARD_MARK.into())
+    }
+
+    fn hero(&mut self, _: &Game, _: &State, h: u8, own: bool) -> Value {
+        Value::String(hero_mark(h, own))
+    }
+}
+
+/// O CRC-32 de `text` com cada marca trocada pelo trecho de CRC dela.
+fn crc_spliced(text: &str, marks: &[(String, &Crc)]) -> u32 {
+    let mut at: Vec<(usize, usize, &Crc)> = marks
+        .iter()
+        .map(|(m, piece)| {
+            (
+                text.find(m.as_str()).expect("marca na mensagem"),
+                m.len(),
+                *piece,
+            )
+        })
+        .collect();
+    at.sort_by_key(|a| a.0);
     let mut crc = Crc::new();
-    crc.update(&text.as_bytes()[..at]);
-    crc.combine(board);
+    let mut from = 0;
+    for (pos, len, piece) in at {
+        let mut part = Crc::new();
+        part.update(&text.as_bytes()[from..pos]);
+        crc.combine(&part);
+        crc.combine(piece);
+        from = pos + len;
+    }
     let mut tail = Crc::new();
-    tail.update(&text.as_bytes()[at + BOARD_MARK_JSON.len()..]);
+    tail.update(&text.as_bytes()[from..]);
     crc.combine(&tail);
     crc.sum()
 }
@@ -278,30 +377,72 @@ fn crc_with_board(text: &str, board: &Crc) -> u32 {
 /// O `VIEW_DUMP` escreve só a primeira divergência do processo.
 static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A conferência da visão por jogador de uma partida.
+/// A conferência da visão por jogador de uma partida. O tabuleiro e a visão de cada herói são
+/// iguais para todos os destinatários e quase nunca mudam de uma decisão para a outra: o teste os
+/// serializa uma vez e guarda só o CRC (refeito quando a chave de cada um muda).
 #[derive(Default)]
 struct ViewCheck {
-    board: Option<BoardCrc>,
+    board: Option<(BoardKey, PieceCrc)>,
+    heroes: Vec<Option<HeroPieces>>,
     /// Mensagens comparadas e, entre elas, as de CRC cru diferente (canônico igual).
     compared: usize,
     raw_differ: usize,
     first_raw: Option<String>,
 }
 
-/// O CRC do tabuleiro do estado `st` (refeito só quando algo mudou de lugar).
-fn board_crc<'a>(cache: &'a mut Option<BoardCrc>, game: &Game, st: &State) -> &'a BoardCrc {
-    let key = (st.occupant.clone(), st.board_order());
-    if cache.as_ref().is_none_or(|b| b.key != key) {
-        let board = view::board(game, st);
-        let mut raw = Crc::new();
-        raw.update(&serde_json::to_vec(&board).expect("serializar"));
-        let mut bytes = Vec::new();
-        canon_into(&board, &mut bytes);
-        let mut canon = Crc::new();
-        canon.update(&bytes);
-        *cache = Some(BoardCrc { key, raw, canon });
+impl ViewCheck {
+    /// Põe em dia o tabuleiro e a visão de cada herói para o estado `st`.
+    fn refresh(&mut self, game: &Game, st: &State) {
+        let key = (st.occupant.clone(), st.board_order());
+        if self.board.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.board = Some((key, piece_crc(&view::board(game, st))));
+        }
+        self.heroes.resize_with(game.heroes.len(), || None);
+        for h in 0..game.heroes.len() as u8 {
+            let key = hero_key(game, st, h);
+            let slot = &mut self.heroes[h as usize];
+            if slot.as_ref().is_none_or(|p| p.key != key) {
+                *slot = Some(HeroPieces {
+                    own: piece_crc(&view::hero_view(game, st, h, true)),
+                    other: piece_crc(&view::hero_view(game, st, h, false)),
+                    key,
+                });
+            }
+        }
     }
-    cache.as_ref().expect("recém-calculado")
+}
+
+/// Com `VIEW_DUMP=pasta`, escreve a mensagem do Rust de cada destinatário na decisão `n`:
+/// `rust-<n>-<destinatário>.json` (chaves ordenadas, para `diff` contra `dump_view.py --out`) e
+/// `.raw.json` (na ordem em que o Rust escreve, contra `dump_view.py --raw`). Só a primeira vez
+/// do processo: a primeira divergência, ou a decisão de `VIEW_DUMP_AT`. Devolve se escreveu.
+fn dump_views(
+    game: &Game,
+    st: &State,
+    n: usize,
+    viewers: &[Viewer],
+    request: Option<&Value>,
+    events: &[Value],
+) -> bool {
+    let Ok(dir) = std::env::var("VIEW_DUMP") else {
+        return false;
+    };
+    if DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let dir = std::path::Path::new(&dir);
+    let _ = std::fs::create_dir_all(dir);
+    for viewer in viewers {
+        let msg = message(game, st, *viewer, request, events, &mut view::Full);
+        let name = viewer_name(game, *viewer);
+        let write = |suffix: &str, v: &Value| {
+            let text = serde_json::to_string_pretty(v).expect("serializar") + "\n";
+            let _ = std::fs::write(dir.join(format!("rust-{n}-{name}{suffix}.json")), text);
+        };
+        write("", &sorted(&msg));
+        write(".raw", &msg);
+    }
+    true
 }
 
 /// A conferência do contrato (eventos e pedidos) de uma partida.
@@ -340,23 +481,40 @@ impl Contract {
         }
         let events: &[Value] = d["events"].as_array().map_or(&[], Vec::as_slice);
         let request = st.request.as_ref().map(|r| request_json(game, st, r));
-        let board = board_crc(&mut self.views.board, game, st);
-        let mark = || Value::String(BOARD_MARK.into());
+        if std::env::var("VIEW_DUMP_AT").is_ok_and(|at| at == n.to_string()) {
+            dump_views(game, st, n, &viewers, request.as_ref(), events);
+        }
+        self.views.refresh(game, st);
+        let check = &mut self.views;
+        let board = &check.board.as_ref().expect("recém-calculado").1;
         let mut bad = None;
         for (i, viewer) in viewers.iter().enumerate() {
-            let msg = message(game, st, *viewer, request.as_ref(), events, mark());
-            let raw = crc_with_board(
+            let msg = message(game, st, *viewer, request.as_ref(), events, &mut Marks);
+            // As partes que a mensagem leva: o tabuleiro e, de cada herói, a visão do dono ou a
+            // de quem não é.
+            let mut parts: Vec<(String, &PieceCrc)> = vec![(mark_json(BOARD_MARK), board)];
+            for (h, pieces) in check.heroes.iter().enumerate() {
+                let pieces = pieces.as_ref().expect("recém-calculado");
+                let own = *viewer == Viewer::Hero(h as u8);
+                let piece = if own { &pieces.own } else { &pieces.other };
+                parts.push((mark_json(&hero_mark(h as u8, own)), piece));
+            }
+            let raw_parts: Vec<(String, &Crc)> =
+                parts.iter().map(|(m, p)| (m.clone(), &p.raw)).collect();
+            let canon_parts: Vec<(String, &Crc)> =
+                parts.iter().map(|(m, p)| (m.clone(), &p.canon)).collect();
+            let raw = crc_spliced(
                 &serde_json::to_string(&msg).expect("serializar"),
-                &board.raw,
+                &raw_parts,
             );
-            let canon = crc_with_board(&canon(&msg), &board.canon);
-            self.views.compared += 1;
+            let canon = crc_spliced(&canon(&msg), &canon_parts);
+            check.compared += 1;
             if u64::from(canon) != want_canon[i].as_u64().unwrap_or(u64::MAX) {
                 bad = Some((i, *viewer));
                 break;
             }
             if u64::from(raw) != want_raw[i].as_u64().unwrap_or(u64::MAX) {
-                self.views.raw_differ += 1;
+                check.raw_differ += 1;
                 let what = format!(
                     "decisão {n}, {}: mesma visão com as chaves em outra ordem (CRC cru)",
                     viewer_name(game, *viewer)
@@ -364,15 +522,14 @@ impl Contract {
                 if RAW_VIEW_STRICT {
                     return Err(what);
                 }
-                self.views.first_raw.get_or_insert(what);
+                check.first_raw.get_or_insert(what);
             }
         }
         let Some((i, viewer)) = bad else {
             return Ok(());
         };
         // Diferiu: a mensagem inteira do Rust, para comparar e para escrever.
-        let whole =
-            |v: Viewer| message(game, st, v, request.as_ref(), events, view::board(game, st));
+        let whole = |v: Viewer| message(game, st, v, request.as_ref(), events, &mut view::Full);
         let name = viewer_name(game, viewer);
         let mut why = format!("destinatário {name}: visão diferente (CRC canônico)");
         match d.get("vf").and_then(|f| f.get(i)) {
@@ -388,19 +545,8 @@ impl Contract {
                         --decision N e VIEW_DUMP=pasta mostram as duas";
             }
         }
-        // Só a primeira divergência do processo: o resto costuma ser a mesma.
-        if let Ok(dir) = std::env::var("VIEW_DUMP")
-            && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed)
-        {
-            let dir = std::path::Path::new(&dir);
-            let _ = std::fs::create_dir_all(dir);
-            for (k, v) in viewers.iter().enumerate() {
-                let text = serde_json::to_string_pretty(&sorted(&whole(*v))).expect("serializar");
-                let file = dir.join(format!("rust-{n}-{}.json", viewer_name(game, *v)));
-                if std::fs::write(&file, text + "\n").is_ok() && k == 0 {
-                    why += &format!("\n  escrito em {}", dir.display());
-                }
-            }
+        if dump_views(game, st, n, &viewers, request.as_ref(), events) {
+            why += "\n  mensagens do rust escritas em VIEW_DUMP";
         }
         Err(why)
     }
@@ -506,6 +652,9 @@ fn replay(
     contract: &mut Contract,
     mut whole: bool,
 ) -> Result<(usize, String), String> {
+    // A visão: todas as decisões do replay desde o começo; nos trechos, só a primeira, que é a
+    // que sai direto da foto carregada (as outras andam pelo motor, já conferido no replay).
+    let every_view = whole;
     for (i, d) in decisions.iter().enumerate() {
         // A decisão concordou (resumo e ofertas) e foi respondida; um "não portado" depois
         // disso ainda a conta.
@@ -521,7 +670,9 @@ fn replay(
             }
             contract.events(game, st, &d["events"], whole)?;
             whole = true;
-            contract.views(game, st, first + i, d)?;
+            if every_view || i == 0 {
+                contract.views(game, st, first + i, d)?;
+            }
             if d["kind"] == "planning" {
                 if st.phase != Phase::Planning {
                     return Err(format!("python planeja, rust está em {:?}", st.phase));

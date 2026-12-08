@@ -30,13 +30,29 @@ pub fn hex_hash(q: i8, r: i8, s: i8) -> i64 {
 const LINEAR_PROBES: usize = 9;
 const PERTURB_SHIFT: u32 = 5;
 
-/// Ordem em que o CPython percorre um `set` montado com `add` nesta ordem de inserção,
-/// sem remoções (`setobject.c`: `set_add_entry`, `set_table_resize`, `set_insert_clean`).
-pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
-    let mut table: Vec<Option<(i64, T)>> = vec![None; 8];
-    let (mut fill, mut used) = (0usize, 0usize);
-    for &(hash, key) in inserted {
-        let mask = table.len() - 1;
+/// Um `set` do CPython sem remoções, só no que decide a ordem em que ele é percorrido
+/// (`setobject.c`: `set_add_entry`, `set_table_resize`, `set_insert_clean`, `set_merge`).
+/// A tabela guarda (hash, chave); `fill` e `used` são iguais porque nada sai do conjunto.
+struct PySet<T> {
+    table: Vec<Option<(i64, T)>>,
+    used: usize,
+}
+
+impl<T: Copy + PartialEq> PySet<T> {
+    fn new() -> PySet<T> {
+        PySet {
+            table: vec![None; 8],
+            used: 0,
+        }
+    }
+
+    fn mask(&self) -> usize {
+        self.table.len() - 1
+    }
+
+    /// `set.add`.
+    fn add(&mut self, hash: i64, key: T) {
+        let mask = self.mask();
         let mut i = hash as u64 as usize & mask;
         let mut perturb = hash as u64;
         'probe: loop {
@@ -45,15 +61,14 @@ pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
             } else {
                 0
             };
-            for slot in &mut table[i..=i + probes] {
+            for slot in &mut self.table[i..=i + probes] {
                 match *slot {
                     None => {
                         *slot = Some((hash, key));
-                        fill += 1;
-                        used += 1;
+                        self.used += 1;
                         break 'probe;
                     }
-                    Some((h, k)) if h == hash && k == key => break 'probe,
+                    Some((h, k)) if h == hash && k == key => return,
                     _ => {}
                 }
             }
@@ -64,19 +79,81 @@ pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
                 .wrapping_add(perturb as usize))
                 & mask;
         }
-        if fill * 5 >= mask * 3 {
-            let minused = if used > 50000 { used * 2 } else { used * 4 };
-            let mut size = 8;
-            while size <= minused {
-                size <<= 1;
+        if self.used * 5 >= mask * 3 {
+            self.resize(if self.used > 50000 {
+                self.used * 2
+            } else {
+                self.used * 4
+            });
+        }
+    }
+
+    /// `set_table_resize`: a menor potência de 2 (a partir de 8) acima de `minused`; as entradas
+    /// vão para a tabela nova na ordem da antiga.
+    fn resize(&mut self, minused: usize) {
+        let mut size = 8;
+        while size <= minused {
+            size <<= 1;
+        }
+        let old = std::mem::replace(&mut self.table, vec![None; size]);
+        for (h, k) in old.into_iter().flatten() {
+            insert_clean(&mut self.table, h, k);
+        }
+    }
+
+    /// `set.update(other)` com `other` um `set` (`set_merge`).
+    fn merge(&mut self, other: &PySet<T>) {
+        if other.used == 0 {
+            return;
+        }
+        if (self.used + other.used) * 5 >= self.mask() * 3 {
+            self.resize((self.used + other.used) * 2);
+        }
+        if self.used == 0 && self.mask() == other.mask() {
+            self.table.clone_from(&other.table);
+            self.used = other.used;
+        } else if self.used == 0 {
+            for &(h, k) in other.table.iter().flatten() {
+                insert_clean(&mut self.table, h, k);
             }
-            let old = std::mem::replace(&mut table, vec![None; size]);
-            for (h, k) in old.into_iter().flatten() {
-                insert_clean(&mut table, h, k);
+            self.used = other.used;
+        } else {
+            for &(h, k) in other.table.iter().flatten() {
+                self.add(h, k);
             }
         }
     }
-    table.into_iter().flatten().map(|(_, k)| k).collect()
+
+    /// As chaves na ordem em que o `for` do Python as percorre.
+    fn order(&self) -> Vec<T> {
+        self.table.iter().flatten().map(|(_, k)| *k).collect()
+    }
+}
+
+/// Ordem em que o CPython percorre um `set` montado com `add` nesta ordem de inserção,
+/// sem remoções.
+pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
+    let mut set = PySet::new();
+    for &(hash, key) in inserted {
+        set.add(hash, key);
+    }
+    set.order()
+}
+
+/// Ordem em que o CPython percorre `a | b`, com `a` e `b` montados com `add` nas ordens dadas
+/// (`set_or`: uma cópia de `a`, que recebe `b` por `update`).
+pub fn union_order<T: Copy + PartialEq>(a: &[(i64, T)], b: &[(i64, T)]) -> Vec<T> {
+    let (mut first, mut second) = (PySet::new(), PySet::new());
+    for &(hash, key) in a {
+        first.add(hash, key);
+    }
+    for &(hash, key) in b {
+        second.add(hash, key);
+    }
+    let mut result = PySet::new(); // `set_copy`: um conjunto novo que recebe `a` por `update`
+    result.merge(&first);
+    result.merge(&second);
+    result.order()
 }
 
 fn insert_clean<T: Copy>(table: &mut [Option<(i64, T)>], hash: i64, key: T) {

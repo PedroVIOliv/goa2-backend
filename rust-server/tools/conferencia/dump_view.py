@@ -13,7 +13,9 @@ Uso (da raiz deste repo, com o Python da referência):
 
 `--game` é a posição da partida no arquivo (de 0). Sem `--out`, imprime os destinatários e os CRC.
 Com `--out DIR`, escreve `DIR/py-<n>-<destinatário>.json` (JSON do fio, com chaves ordenadas, dois espaços
-de indentação, para `diff`). O teste do Rust escreve o dele com `VIEW_DUMP=DIR` (`rust-<n>-...`).
+de indentação, para `diff`). O teste do Rust escreve o dele com `VIEW_DUMP=DIR` (`rust-<n>-...`): na
+primeira divergência, ou na decisão de `VIEW_DUMP_AT=n`. Com `--raw`, os dois também escrevem
+`.raw.json` (chaves na ordem em que cada lado as emite), para achar uma diferença só de ordem.
 """
 
 import argparse
@@ -42,6 +44,8 @@ def main():
     ap.add_argument("--game", type=int, default=0)
     ap.add_argument("--decision", type=int, required=True)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--raw", action="store_true",
+                    help="escreve também `py-<n>-<destinatário>.raw.json`, na ordem do Python")
     a = ap.parse_args()
 
     import goa2
@@ -68,6 +72,9 @@ def main():
             target = a.out / f"py-{a.decision}-{name}.json"
             target.write_text(json.dumps(json.loads(raw), sort_keys=True, indent=2,
                                          ensure_ascii=False) + "\n")
+            if a.raw:
+                (a.out / f"py-{a.decision}-{name}.raw.json").write_text(
+                    json.dumps(json.loads(raw), indent=2, ensure_ascii=False) + "\n")
     if a.out:
         print(f"escrito em {a.out}")
 

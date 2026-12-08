@@ -523,10 +523,54 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
+    // `_add_terrain_padding_and_holes`: o terreno fora das zonas entra em `holes | padding_hexes`
+    // (dois `set`), e a visão o lista na ordem em que o CPython percorre essa união. Margem é a
+    // casa fora do mapa de onde se chega, só por casas fora do mapa, ao lado de fora do
+    // paralelogramo; buraco, a que não chega.
+    let in_map = |h: Hex| zone_of.contains_key(&h);
+    let slot = |h: Hex| (h.q - q0) as usize * height as usize + (h.r - r0) as usize;
+    let mut outer = vec![false; all.len()];
+    let mut queue: Vec<Hex> = Vec::new();
+    for h in &all {
+        if !in_map(*h) && (0..6).any(|d| !inside(h.neighbor(d))) {
+            outer[slot(*h)] = true;
+            queue.push(*h);
+        }
+    }
+    while let Some(h) = queue.pop() {
+        for d in 0..6 {
+            let n = h.neighbor(d);
+            if inside(n) && !in_map(n) && !std::mem::replace(&mut outer[slot(n)], true) {
+                queue.push(n);
+            }
+        }
+    }
+    let (mut holes, mut padding) = (Vec::new(), Vec::new());
+    for q in q0..q0 + width as i8 {
+        for r in r0..r0 + height as i8 {
+            let h = Hex::new(q, r);
+            if !in_map(h) {
+                let entry = (crate::py::hex_hash(h.q, h.r, h.s()), h);
+                if outer[slot(h)] {
+                    padding.push(entry);
+                } else {
+                    holes.push(entry);
+                }
+            }
+        }
+    }
+    let outside_tiles: Vec<TileId> = crate::py::union_order(&holes, &padding)
+        .into_iter()
+        .filter_map(tile_at)
+        .collect();
+
     let mut listed = vec![false; tiles.len()];
     let mut py_order = Vec::with_capacity(tiles.len());
     let zone_tiles = zones.iter().flat_map(|z| z.py_order.iter().copied());
-    for t in zone_tiles.chain(0..tiles.len() as TileId) {
+    for t in zone_tiles
+        .chain(outside_tiles)
+        .chain(0..tiles.len() as TileId)
+    {
         if !std::mem::replace(&mut listed[t as usize], true) {
             py_order.push(t);
         }
