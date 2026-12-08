@@ -960,9 +960,12 @@ fn segment(
             Some(h) => Some(game.heroes[h as usize].id.as_str()),
             None => st.winner.map(|t| t.name()),
         };
-        // A partida cortada por `--max-rounds` (os cenários) para sem vencedor, no começo de uma
-        // rodada: só o resumo final conta.
-        let capped = end_of_game["reason"] == "max_rounds";
+        // A partida cortada por `--max-rounds` (os cenários) ou pelo teto de passos do Python (uma
+        // caça que não acaba) para sem vencedor: só o resumo final conta.
+        let capped = matches!(
+            end_of_game["reason"].as_str(),
+            Some("max_rounds" | "max_steps")
+        );
         if (!capped && (st.phase != Phase::GameOver || json!(winner) != end_of_game["winner"]))
             || digest(game, &st) != end_of_game["final"]
         {
@@ -978,7 +981,7 @@ fn segment(
             .events(game, &mut st, &end_of_game["events"], n > 0)
             .map_err(|e| format!("no fim da partida: {e}"))?;
         if capped {
-            return Ok(format!("{n} de {n} decisões; corte por rodadas igual"));
+            return Ok(format!("{n} de {n} decisões; corte da partida igual"));
         }
         return Ok(format!(
             "{n} de {n} decisões; fim da partida igual (vencedor {})",

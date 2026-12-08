@@ -714,6 +714,45 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert!(st.pos[trees[2] as usize].is_some());
 }
 
+/// Mind Grip da NebKher copiando uma carta que põe Totem (escrita com `is_immune_to_enemy_actions`):
+/// o Illusion posto no lugar não herda a imunidade, mas o que sai depois do descarte do excedente
+/// herda (o Python refaz o passo já com o tipo trocado, e ele deixa de contar como trocado).
+/// Achado pela caça da Tali no `across_the_river` (a ficha `immune` da foto).
+#[test]
+fn mind_grip_overflow_illusion_inherits_the_written_immunity() {
+    use goa2::domain::state::TokenType;
+    use goa2::engine::steps::markers::PlaceToken;
+    let (g, mut st) = game(&["NebKher"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    st.ctx.set(Key::SubstitutionActorId, Val::Entity(me));
+    st.ctx.set(Key::TokenTypeOverride, Val::Str("illusion"));
+    let hexes = empty_hexes(&g, &st, me, 4);
+    let place = |st: &mut State, h| {
+        st.ctx.set(Key::TargetHex, Val::Hex(h));
+        let step = PlaceToken {
+            output_key: Some(Key::TargetId),
+            immune: true,
+            ..PlaceToken::new(TokenType::Totem, Key::TargetHex)
+        };
+        run(&g, st, vec![step.into()]);
+    };
+    let illusions = st.token_pool[TokenType::Illusion as usize].clone();
+    assert_eq!(illusions.len(), 3);
+    for h in &hexes[..3] {
+        place(&mut st, *h);
+        let placed = st.ctx.entity(Key::TargetId).unwrap();
+        assert!(!st.entities[placed as usize].immune, "troca: ficha comum");
+    }
+    // Estoque esgotado: o dono tira uma, e a que entra no lugar sai imune.
+    place(&mut st, hexes[3]);
+    submit_input(&mut st, Sel::Entity(illusions[1])).unwrap();
+    process_stack(&g, &mut st);
+    let tile = g.board.tile_at(hexes[3]).unwrap();
+    assert_eq!(st.pos[illusions[1] as usize], Some(tile));
+    assert!(st.entities[illusions[1] as usize].immune);
+    assert!(!st.entities[illusions[0] as usize].immune);
+}
+
 /// MINION_BATTLE_EXCLUSION (Claim Dominance do Wuk): o lacaio inimigo ao lado dele, na zona de
 /// batalha, não conta na batalha de lacaios. As partidas gravadas criam o efeito, mas nunca com
 /// lacaio ao lado na hora da batalha (a conferência passa com a redução zerada).
