@@ -239,16 +239,20 @@ pub fn safe_zones_for_fast_travel(
     team: crate::domain::board::Team,
     zone: u8,
 ) -> Vec<u8> {
-    let has_enemy = |z: u8| {
-        st.pos.iter().zip(&st.entities).any(|(p, e)| {
-            let enemy = match e.kind {
-                EntityKind::Hero(o) => game.heroes[o as usize].team != team,
-                EntityKind::Minion { team: mt, .. } => mt != team,
-                EntityKind::Token(_) => false,
-            };
-            enemy && p.is_some_and(|p| game.board.tile(p).zone == Some(z))
-        })
-    };
+    // Uma passada pelas unidades marca as zonas com inimigo (um conjunto de 256 bits, um por
+    // `ZoneId`), em vez de uma passada por zona perguntada.
+    let mut enemy_zones = [0u64; 4];
+    for (p, e) in st.pos.iter().zip(&st.entities) {
+        let enemy = match e.kind {
+            EntityKind::Hero(o) => game.heroes[o as usize].team != team,
+            EntityKind::Minion { team: mt, .. } => mt != team,
+            EntityKind::Token(_) => false,
+        };
+        if let Some(z) = p.filter(|_| enemy).and_then(|p| game.board.tile(p).zone) {
+            enemy_zones[(z >> 6) as usize] |= 1 << (z & 63);
+        }
+    }
+    let has_enemy = |z: u8| enemy_zones[(z >> 6) as usize] >> (z & 63) & 1 == 1;
     if has_enemy(zone) {
         return Vec::new();
     }
@@ -266,7 +270,16 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     let Some(zone) = game.board.tile(t).zone else {
         return false;
     };
-    !safe_zones_for_fast_travel(game, st, game.heroes[h as usize].team, zone).is_empty()
+    // A zona de partida é sempre uma das seguras, quando não tem inimigo; sem ela, nenhuma é.
+    let team = game.heroes[h as usize].team;
+    !st.pos.iter().zip(&st.entities).any(|(p, e)| {
+        let enemy = match e.kind {
+            EntityKind::Hero(o) => game.heroes[o as usize].team != team,
+            EntityKind::Minion { team: mt, .. } => mt != team,
+            EntityKind::Token(_) => false,
+        };
+        enemy && p.is_some_and(|p| game.board.tile(p).zone == Some(zone))
+    })
 }
 
 /// `ValidationService.can_fast_travel`. Os chamadores portados não carimbam `source_card_id`,
