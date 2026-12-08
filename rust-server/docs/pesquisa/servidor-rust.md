@@ -1,12 +1,14 @@
 # Desenho do servidor Rust
 
+> Versão 4 · 07/12/2026 · F1b implementada: workspace e `server/`, sessão no motor, comparador; o que mudou na implementação está na seção 2.5.
+>
 > Versão 3 · 07/12/2026 · respostas 2 (o frontend não muda), 6 e 8 (opção A; bots de verdade e frontend `ludoroo-ai` no final).
 >
 > Versão 2 · 07/12/2026 · respostas do Jonathan na seção 9 (download, guardar, compressão, link inválido, relógio, tetos, o que nasce ligado).
 >
 > Versão 1 · 07/12/2026 · primeira versão. Como o servidor Rust troca o FastAPI do Python sem o frontend `master` notar.
 
-**Fontes.** Python de referência `ludoroo-ai` (`dc95744`, caminhos `py:` a partir de `src/goa2/`), frontend `master` (`973340e`), o motor Rust deste repo. O contrato (rotas, mensagens, visão, eventos, pedidos) está em [`contrato-frontend.md`](contrato-frontend.md) e não é repetido aqui: cito como "contrato N". **Conferido rodando** o servidor Python com os padrões do uvicorn e uma sonda (`tools/servidor/`, seção 7): tudo o que aparece como "medido". O que não conferi está marcado **não confirmado**. Nada foi baixado; nenhuma biblioteca de servidor foi compilada.
+**Fontes.** Python de referência `ludoroo-ai` (`dc95744`, caminhos `py:` a partir de `src/goa2/`), frontend `master` (`973340e`), o motor Rust deste repo. O contrato (rotas, mensagens, visão, eventos, pedidos) está em [`contrato-frontend.md`](contrato-frontend.md) e não é repetido aqui: cito como "contrato N". **Conferido rodando** o servidor Python com os padrões do uvicorn e uma sonda (`tools/servidor/`, seção 7): tudo o que aparece como "medido". O que não conferi está marcado **não confirmado**. Nas versões 1 a 3 nada foi baixado; a F1b (versão 4) baixou e compilou tokio e axum (medidas na seção 10).
 
 ## Resumo
 
@@ -52,14 +54,14 @@ O `Cargo.toml` da raiz vira também um workspace (`[workspace] members = ["serve
 
 ```
 conexão (1 tarefa de leitura + 1 de escrita)        tarefa da partida (dona de tudo)
-  lê quadro ─ valida tamanho e JSON ─ Command ──►  fila de comandos (64)
+  lê quadro ─ valida tamanho ─ Cmd::Text ───────►  fila de comandos (64)
                                                    select! { comando | prazo do relógio | prazo de proposta }
-  fila de saída (4) ◄── Bytes já montados ───────  aplica no motor, monta as mensagens, try_send
+  fila de saída (8) ◄── texto já montado ────────  aplica no motor, monta as mensagens, try_send
 ```
 
 - A tarefa é dona de `Game`, `State`, sessão (foto do desfazer, pedido em aberto), log, relógio, proposta de rewind e da lista de conexões. Ninguém mais toca neles: não há trava.
 - **A ordem do Python sai sozinha.** O Python segura `outbound_lock` e depois `lock` para garantir "`ACTION_RESULT` ao autor, depois `STATE_UPDATE` ao autor, depois aos outros, tudo do mesmo estado" (contrato 3.4; medido na sonda). Com um comando por vez, não há como intercalar.
-- **Socket lento não trava a partida.** O Python espera cada envio; aqui a tarefa faz `try_send` numa fila de 4 mensagens por conexão. Fila cheia = cliente atrasado: a conexão é fechada e o frontend reconecta e recebe o estado inteiro (ele já faz isso, contrato 3.5). É uma diferença de propósito, invisível numa rede normal.
+- **Socket lento não trava a partida.** O Python espera cada envio; aqui a tarefa faz `try_send` numa fila de 8 mensagens por conexão (era 4 no desenho; uma jogada manda até 2 mensagens a quem joga e o repasse de `PING` e `POINTER` soma outras). Fila cheia = cliente atrasado: a conexão é fechada e o frontend reconecta e recebe o estado inteiro (ele já faz isso, contrato 3.5). É uma diferença de propósito, invisível numa rede normal.
 - **Registro:** `HashMap<GameId, Slot>` atrás de um `Mutex` curto (só achar a fila da partida). Os tokens ficam num segundo mapa `token → (partida, lugar)`; o Python varre todas as partidas a cada conexão (`py:server/registry.py`, `resolve_token`).
 - **Trabalho pesado:** refazer a partida para o rewind roda dentro da própria tarefa (milissegundos; o Python usa 3 processos à parte porque leva segundos). Só o "assar" de um replay compartilhado vai para `spawn_blocking`, um por vez.
 
@@ -78,13 +80,13 @@ Os valores são propostas (decisão 5); cada um é uma constante com variável d
 
 | O quê | Teto | No estouro | Python hoje |
 |---|---|---|---|
-| Partidas na memória | 32 no Pi, 256 no PC | a parada há mais tempo e sem conexão sai da memória e volta do log no próximo acesso | sem teto |
+| Partidas na memória | **desligado** (`GOA2_MAX_GAMES`; o Pi liga o dele: 32) | até a F5 (log): `POST /games` recebe 503 com o teto cheio; depois, a parada há mais tempo e sem conexão sai da memória e volta do log no próximo acesso | sem teto |
 | Partidas em disco | `GOA2_GAME_TTL_DAYS` + teto de criação por IP | a criação recebe 429 | TTL e limite por IP, iguais |
-| Conexões por partida | 1 por jogador (a nova derruba a velha, 4002) + 16 espectadores | handshake recusado (403) | espectadores sem teto |
-| Fila de saída por conexão | 4 mensagens | fecha a conexão lenta | espera o envio |
-| Fila de comandos da partida | 64 | `ERROR` ao autor | sem fila |
-| Quadro recebido | 64 KiB | fecha com 1009 | 16 MiB (padrão do uvicorn) |
-| Mensagens por conexão | 30 por segundo | `ERROR`, depois fecha | só `PING` e `POINTER` têm limite |
+| Conexões por partida | 1 por jogador (a nova derruba a velha, 4002) + espectadores (**desligado**; `GOA2_MAX_SPECTATORS`) | o espectador a mais é aceito e fechado com 1013 | espectadores sem teto |
+| Fila de saída por conexão | 8 mensagens (`GOA2_OUT_QUEUE`) | fecha a conexão lenta (1013) | espera o envio |
+| Fila de comandos da partida | 64 (`GOA2_COMMAND_QUEUE`) | `ERROR` ao autor | sem fila |
+| Quadro recebido | 64 KiB (`GOA2_MAX_MESSAGE_BYTES`) | fecha com 1009 | 16 MiB (padrão do uvicorn) |
+| Mensagens por conexão | 100 por segundo (`GOA2_MAX_MSGS_PER_SEC`, 0 desliga) | `ERROR`; dois segundos seguidos acima, fecha com 1008 | só `PING` e `POINTER` têm limite |
 | Log de decisões por partida | 50 mil registros (~5 MB) | a partida para de aceitar lances; uma partida longa medida tem ~2.800 | sem teto |
 | Foto do desfazer | 1 por partida (~5 KB) | — | 1 por partida (53 KB no save) |
 | Eventos coletados | levados a cada comando (`take_events`) | — | idem |
@@ -103,6 +105,24 @@ Os valores são propostas (decisão 5); cada um é uma constante com variável d
 
 A conta fecha com folga abaixo de 60 MB para o servidor, mas só o teste diz: a fatia F9 joga 8 partidas ao mesmo tempo pela sonda e lê o pico (`VmHWM`). O teste falha acima do teto.
 
+### 2.5 Como ficou a F1b (versão 4)
+
+O que foi construído e o que ficou diferente do desenho acima:
+
+- **Workspace.** `[workspace] members = ["server"]` no `Cargo.toml` da raiz; o motor continua sendo o pacote `goa2`. `cargo tree -p goa2` não lista tokio, axum nem hyper, e `cargo build`/`test` com `-p goa2` não os compilam. O perfil release segue com `panic = "unwind"` (`server/tests/panic.rs` lê o `Cargo.toml` e falha se aparecer `panic = "abort"`).
+- **Bibliotecas.** `tokio` (rt-multi-thread, net, time, sync, macros, signal), `axum` 0.8 (`default-features = false`; http1, tokio, ws) e `serde_json` com `preserve_order`. Nenhuma outra biblioteca nova. O WebSocket é o do axum (tungstenite), **sem compressão**: o handshake não oferece `permessage-deflate`. `yawc` × `soketto` fica para a F9.
+- **Módulos de `server/src/`.** `config` (variáveis de ambiente), `ids` (`/dev/urandom` para tokens e semente; `ping_id` que nunca falha), `registry` (partidas, tokens, criação, tabela de estrelas), `live` (a tarefa da partida), `rest`, `ws`, `lib.rs` (`app(registry) -> Router`) e `main.rs`.
+- **A tarefa da partida** (`live::run`) é dona de `Game`, `State`, `Session` e da lista de conexões, e atende um `Cmd` por vez (`Join`, `Leave`, `Text`). `Live::handle` é pública: os testes a conduzem sem rede. Cada `COMMIT_CARD`, `PASS_TURN` e `SUBMIT_INPUT` é uma transação (`Live::mutate`): cópia de `State` e `Session`, aplicação dentro de `catch_unwind`; em erro ou pânico a cópia volta e só o autor recebe `ERROR`. Um laço só por conexão (`select!` entre a fila de saída, o socket e o ping de 20 s), em vez de uma tarefa de leitura e outra de escrita.
+- **Sessão no motor** (`src/session.rs`): `Session { last_phase, seed, issued, request_id }` com `commit_card`, `pass_turn`, `submit` e `input_request`; devolve `SessionResult` (tipo, fase, vencedor, eventos, pedido) ou `CommandError`, cujo `Display` é o texto do Python. O `request_id` é derivado da semente e de um contador (determinístico, com os bits de uuid4); fica fora do `State`, então o bot de treino não paga nada. `selection_from_json` monta o `Sel` a partir do `selection` do JSON, conferindo contra as opções que o pedido ofereceu.
+- **`PING` e `POINTER` entraram já na F1b** (a sonda os exercita): mesmas conferências do Python, o intervalo mínimo (450 ms e 60 ms) e o repasse. Ficou para a F8 o resto da sala.
+- **Mensagens ainda não atendidas** (`UNCOMMIT_CARD`, `FINISH_PLANNING`, `STARTING_POSITION`, `SET_READY`, `CHEATS_GOLD`, `PROPOSE_OVERRIDE`, `VOTE_OVERRIDE`, `CANCEL_OVERRIDE`) recebem `ERROR "Message type not supported yet: X"`. `ROLLBACK` faz as conferências do Python e responde `No rollback snapshot available`.
+- **`POST /games`.** Valida no formato do Pydantic (422 com `type`, `loc`, `msg`, `input`), depois mapa (404), `game_type` (400) e heróis (400), nesta ordem, com os textos do Python. `time_control`, `cheats_enabled` e `bots` respondem 400 `... is not supported by this server yet` (F6, F11, F13): melhor recusar do que ignorar. Herói fora da lista de prontos responde 400 `Hero 'X' is not playable on this server yet`.
+- **Listas diferentes das do Python, de propósito.** `GET /heroes` e `/heroes/metadata` trazem só os heróis prontos que estão na tabela de dificuldade (`Knight` e `Rogue`, peças de teste dos dados, ficam de fora). `GET /drafts/maps` traz os mapas de **uma faixa** (4 dos 6): `across_the_river` e `magma_and_ice` têm várias faixas e a partida pararia no `not_ported!` do empurrão de onda de várias faixas (`registry::MULTI_LANE_MAPS_PLAYABLE` vira `true` quando ele for portado). O comparador confere que cada lista do Rust é a do Python sem alguns itens, na mesma ordem.
+- **Link inválido** (decisão 3): o servidor aceita o handshake e fecha com 4001 (`Invalid token`: token ausente ou desconhecido), 4003 (`Token does not match game`) ou 4004 (`Game not found`). O texto do motivo é o do desenho do contrato. Está na lista de diferenças do comparador (seção 7).
+- **`can_rollback` não existe** nos pedidos até a F4 (o Python o põe depois de `player_id`). O comparador tem `--sem-desfazer` para isso.
+- **`GOA2_TEST_SEED`**: semente decimal (até 128 bits) de toda partida criada, só para a sonda repetir no Rust a partida que gravou no Python. Com a semente fixa o `game_id` da primeira partida é o do Python; as seguintes recebem id sorteado.
+- **Visão e filtro provisórios** (`src/view.rs`, `src/visibility.rs`): ver a seção 8, "O que a F1a precisa saber".
+
 ## 3. Rotas e mensagens, e quem atende no motor
 
 Formatos, campos e textos: contrato 2 e 3. Aqui, só a ligação. "Sessão" é a camada nova `session.rs` (seção 5.1), que embrulha as chamadas do motor.
@@ -112,8 +132,8 @@ Formatos, campos e textos: contrato 2 e 3. Aqui, só a ligação. "Sessão" é a
 | Rota | Fatia | Quem atende |
 |---|---|---|
 | `GET /heroes/metadata`, `GET /heroes` | F1 | `data::heroes()` filtrado por `effects::hero_is_ready`; `difficulty_stars` falta no `HeroDef` (seção 4.4). **Herói beta não entra** (decisão do Jonathan, 07/12: `is_playtest` do Python, hoje só a Cordelia, só é portado quando sair oficialmente): a resposta é a mesma com ou sem `?include_playtest=true` |
-| `GET /drafts/maps` | F1 | os 6 nomes de `Board::builtin`, em ordem alfabética |
-| `POST /games` | F1 | `state::create_game(Board::builtin(map)?, data::heroes(), red, blue, game_type, seed)`; semente de 128 bits do sistema; `st.events = Events::on()`; 201 com os tokens |
+| `GET /drafts/maps` | F1 | os nomes de `Board::builtin` de **uma faixa**, em ordem alfabética (4 dos 6; ver 2.5) |
+| `POST /games` | F1 | `state::create_game(Board::builtin(map)?, data::heroes(), red, blue, game_type, seed)`; semente de 128 bits do sistema (ou `GOA2_TEST_SEED`); `st.events = Events::on()`; 201 com os tokens. As recusas e os textos de erro desta fatia estão na 2.5 |
 | `GET /games/{id}/spectator-token` | F1 | registro |
 | `GET /overrides/schema` | F7 | JSON fixo exportado do Python (o `args_schema` é JSON Schema gerado pelo Pydantic; o frontend monta o formulário a partir dele) |
 | `GET /games/{id}/overrides/history` | F5 | lido do log; o `label` passa pelo filtro de carta virada |
@@ -126,7 +146,9 @@ Erros: 404 `{"detail":"Not Found"}`, 405 com `allow`, 401 e 404 de partida com o
 
 ### 3.2 WebSocket da partida
 
-Handshake: token válido → 101; inválido, de outra partida ou ausente → **HTTP 403 sem corpo** (medido). O contrato 3.1 diz que o servidor fecha com 4001/4003/4004; esses códigos não chegam ao navegador, porque o Python recusa antes de aceitar. Só o 4002 (conexão substituída) chega como código de fechamento. Ping do protocolo a cada 20 s, queda depois de 20 s sem pong (padrões do uvicorn).
+Handshake no **Python**: token válido → 101; inválido, de outra partida ou ausente → **HTTP 403 sem corpo** (medido). O contrato 3.1 diz que o servidor fecha com 4001/4003/4004; esses códigos não chegam ao navegador, porque o Python recusa antes de aceitar. Só o 4002 (conexão substituída) chega como código de fechamento. Ping do protocolo a cada 20 s, queda depois de 20 s sem pong (padrões do uvicorn).
+
+**No Rust (decisão 3, implementada na F1b):** o handshake é sempre aceito (101) e, se o link não vale, o servidor fecha em seguida com 4001 (`Invalid token`), 4003 (`Token does not match game`) ou 4004 (`Game not found`). Diferença de propósito, anotada na lista do comparador (seção 7); a sonda imprime o código recebido.
 
 | Mensagem do cliente | Fatia | Chamada | Resposta |
 |---|---|---|---|
@@ -142,8 +164,8 @@ Handshake: token válido → 101; inválido, de outra partida ou ausente → **H
 | `SET_READY` | F6 | `clock.rs` | `READY_UPDATED` ao autor + `STATE_UPDATE` a todos |
 | `STARTING_POSITION` (`op`: mover, pedir troca, responder, cancelar) | F11 | `starting_positions.rs` | `STARTING_POSITION_UPDATED` + `STATE_UPDATE` |
 | `CHEATS_GOLD` | F11 | sessão | `ACTION_RESULT` sem `awaiting_input` + `STATE_UPDATE` |
-| `PING` | F8 | nada no motor; confere se o alvo existe na mesa; descartado calado em RESOLUTION e LEVEL_UP (medido) | repassa a todos, inclusive ao autor |
-| `POINTER` | F8 | nada no motor | repassa a todos menos o autor (medido) |
+| `PING` | F1b (adiantado) | nada no motor; confere se o alvo existe na mesa; descartado calado em RESOLUTION e LEVEL_UP (medido) | repassa a todos, inclusive ao autor |
+| `POINTER` | F1b (adiantado) | nada no motor | repassa a todos menos o autor (medido) |
 | espectador mandando qualquer outra | F1 | — | `ERROR "Spectators can only GET_VIEW"` |
 
 Detalhes que a sonda mostrou e o contrato não traz:
@@ -275,7 +297,11 @@ Quatro camadas, da mais barata à mais cara:
    - `gravar_sessao.py <porta> <saída.jsonl> [decisões]` faz o que um navegador faria: erros do REST, handshakes recusados (a resposta HTTP crua), uma partida Arien × Brogan com 2 jogadores e 1 espectador jogando sempre a primeira opção, os casos de borda e a troca de socket. Grava cada quadro enviado e recebido;
    - `analisar_sessao.py <sessão.jsonl>` imprime ordem, chaves, tamanhos, pedidos, eventos e casos de borda.
 
-   **A mesma sonda roda contra o servidor Rust** e as duas gravações têm de bater, quadro a quadro, por conexão. Para isso a partida do Rust precisa da mesma semente: o servidor aceita `GOA2_TEST_SEED` (variável de ambiente, só para teste, nunca no corpo do `POST /games`), com a semente lida da primeira linha de `<dir>/replays/<id>.jsonl`. Falta o `comparar_sessoes.py`, que entra na fatia F1b (só dá para testá-lo com um servidor Rust de pé).
+   **A mesma sonda roda contra o servidor Rust** e as duas gravações têm de bater, quadro a quadro, por conexão. Para isso a partida do Rust precisa da mesma semente: o servidor aceita `GOA2_TEST_SEED` (variável de ambiente, só para teste, nunca no corpo do `POST /games`), com a semente lida da primeira linha de `<dir>/replays/<id>.jsonl`.
+
+   **`comparar_sessoes.py <python.jsonl> <rust.jsonl> [--sem-visao] [--sem-desfazer] [--sondas <python.txt> <rust.txt>]`** (F1b) compara as duas gravações quadro a quadro, **por conexão**, e termina com código 1 se houver qualquer diferença fora da lista abaixo; no fim imprime a lista com quantas vezes cada item foi usado. Os ids sorteados são traduzidos pelo primeiro aparecimento (o padrão tem de bater). `--sem-visao` ignora o conteúdo de `view` e, nos eventos que chegam por `STATE_UPDATE` a quem não jogou, o que o filtro de visibilidade apagaria (`null` dentro de `metadata`, listas de carta compactadas, `token_type: "mine"`); o resto bate exato (tipos e ordem das mensagens, `ACTION_RESULT`, pedidos de quem decide, erros, os eventos de quem jogou). `--sem-desfazer` ignora `can_rollback` até a F4. `--sondas` compara também a saída de texto das duas sondas (erros do REST, listas, handshakes, 4002). Quando a F1a chegar, rodar **sem** `--sem-visao`.
+
+   Receita (portas 8038 e 8028): subir o Python com `subir_python.py 8038 <dir>`; gravar com `gravar_sessao.py 8038 py.jsonl 60 > py.txt`; ler a semente da primeira linha de `<dir>/replays/<id>.jsonl`; subir o Rust com `GOA2_TEST_SEED=<semente> GOA2_PORT=8028 target/release/goa2-server`; gravar com `gravar_sessao.py 8028 rs.jsonl 60 > rs.txt`; comparar. O `.jsonl` do Python é o da partida da semente lida; o `.txt` do Python pode ser de outra partida, porque só o REST e os handshakes saem dele.
 3. **Log cruzado.** Como o log de decisões tem o formato do Python, uma partida jogada no servidor Rust é refeita pela verificação de replay do Python (a que ele roda no fim de cada partida, `py:server/replay.py`), e uma partida do Python é refeita pelo `replay::rebuild`. Pega o que a sonda não exercita: `rollback`, `timer_timeout`, `ov_rewind`.
 4. **O frontend de verdade.** Um teste de fumaça com Playwright: frontend `master` com `BACKEND_ORIGIN` apontando para o servidor Rust, criar Arien × Brogan, duas abas, uma rodada inteira, nenhum erro no console.
 
@@ -285,7 +311,11 @@ Quatro camadas, da mais barata à mais cara:
 - a ordem entre conexões diferentes (a ordem dentro de cada conexão tem de bater);
 - cabeçalhos HTTP `date` e `server`; o texto `msg` do 422;
 - parâmetros e nível da compressão; a forma de um número não inteiro repassado (`POINTER`);
-- de propósito: JSON que não é objeto recebe `ERROR` em vez de derrubar a conexão; cliente lento é desconectado; os tetos da 2.4.
+- de propósito: JSON que não é objeto recebe `ERROR` em vez de derrubar a conexão; cliente lento é desconectado; os tetos da 2.4;
+- **link inválido** (decisão 3): Python recusa o handshake com HTTP 403, Rust aceita e fecha com 4001, 4003 ou 4004 (o comparador confere o código certo para cada caso da sonda);
+- **listas** de `GET /heroes`, `/heroes/metadata` e `/drafts/maps`: a do Rust é a do Python sem os heróis e mapas que o motor ainda não porta, na mesma ordem (o comparador confere isso);
+- enquanto a F4 não existe: `can_rollback` ausente dos pedidos (`--sem-desfazer`); enquanto a F1a não chega: o conteúdo de `view` (`--sem-visao`);
+- o Rust não oferece `permessage-deflate` até a F9, e não manda o cabeçalho `server`.
 
 As gravações da pesquisa (423 quadros, 21 MB) ficaram em `/home/jonathan/.claude/jobs/fb16804f/tmp/servidor-rust/` e não vão para o repo: a sonda as refaz em um minuto.
 
@@ -309,6 +339,15 @@ Para devs em Sonnet, uma sessão cada. "Pronto" é o teste que fecha a fatia. A 
 | **F12** Relatórios, compartilhamento, administração | relatório de bug, `share`, `/shared`, `/replays`, rotas de ferramenta em uso | páginas `/replays` e `/reports` do frontend funcionam | F5 |
 | **F13** Bots | o encaixe da seção 6 e o `random` | partida de bots `random` até o fim pelo servidor; 100 seguidas sem erro | F5 |
 | **F14** Fecho | sonda de partida inteira (mais de 2.000 decisões), 8 partidas ao mesmo tempo, roteiro de Playwright completo | tudo igual; nenhuma diferença fora da lista da seção 7 | todas |
+
+**F1b: feita (07/12/2026, versão 4).** A sonda de 60 decisões contra o servidor Rust bate com a gravação do Python com `--sem-visao --sem-desfazer`, sem nenhuma diferença fora da lista da seção 7 (323 quadros em 3 conexões); os testes de pânico estão em `server/tests/panic.rs`. **Falta da F1b:** o teste com o frontend `master` no Playwright, que só faz sentido com a F1a junto.
+
+**O que a F1a precisa saber para ligar a visão.** O servidor só chama quatro funções do motor, todas com `Viewer` (`Hero(índice em Game::heroes)`, `Spectator`, `All`):
+- `view::build(&Game, &State, Viewer) -> Value`: hoje devolve um molde com `provisional: true`, `phase`, `round`, `turn` e `teams.{RED,BLUE}.{color, heroes[{id, name, team, level, gold, hand (só a do próprio, `[{id, is_facedown}]`), hand_size, current_turn_card}]}`. **A sonda lê `view["phase"]` e, em `view["teams"][*]["heroes"][*]`, `id`, `hand[0]["id"]` e `current_turn_card`**: a visão de verdade já tem tudo isso. Troque o corpo, mantenha a assinatura.
+- `visibility::events_for(&Game, &State, &[Value], Viewer) -> Vec<Value>`: **não filtra nada ainda**; recebe `wire::event_json` de cada evento. O filtro da 4.2 entra aqui. Quem chama manda a lista inteira, mesmo para o autor; "`events` some quando a lista é vazia" é decidido no servidor, **antes** do filtro (como no Python).
+- `visibility::request_for(&Game, &State, &Value, Viewer) -> Option<Value>` e `visibility::awaiting(&Game, &State) -> Vec<String>`: **já são os do Python** (só quem pode responder recebe o pedido; `simultaneous` corta `players` para a entrada do próprio jogador). Falta conferir contra o Python por CRC.
+- O servidor monta `STATE_UPDATE` e `ACTION_RESULT` em `server/src/live.rs` (`state_update`, `action_result`); `view::build` é chamada uma vez por conexão e por envio, e a mensagem do espectador é montada uma vez e compartilhada (`Arc<str>`). A F3 troca isso por pedaços prontos.
+- Para rodar a conferência com a visão: **tirar** `--sem-visao` do comparador. Ele passa a comparar `view` inteira e os eventos filtrados exatos.
 
 Em paralelo, com 2 devs: (F1a ‖ F1b) → (F4 ‖ F10) → (F5 ‖ F11) → (F6 ‖ F8) → (F7 ‖ F3) → (F9 ‖ F13) → F12 → F14. Para o grupo jogar no dia a dia sem relógio nem draft bastam F1, F4, F5, F8 e F11. A F7 é a maior (820 linhas no Python): se não couber, corta em `patch` (15 operações) e `unstick` (4).
 
@@ -347,7 +386,7 @@ A resposta fora das opções (ticket 10) não é decidida aqui: o servidor repet
 
 ## 10. Não confirmado
 
-- Tempo de compilação e tamanho do binário com tokio e axum; a compilação cruzada para o Pi.
+- **Medido na F1b (PC, cpus 4-7,12-15 com `nice 19`):** compilação limpa do servidor em release (71 pacotes, 53 baixados; só o primeiro `cargo build` baixa) em **24 s** de relógio (1 min 10 s de cpu somando os núcleos); o binário `goa2-server` tem **23,9 MB** com `debug = 1` (linhas de depuração) e **3,6 MB** depois de `strip`; o processo, depois da sonda de 60 decisões com 3 conexões, fica em **7,6 MB** de memória residente (pico igual). A compilação cruzada para o Pi **não foi feita**.
 - Memória do servidor e custo da compressão **no Pi** (as contas da 2.4 e da 4.1 são do PC ou estimativa).
 - Se `yawc` e `soketto` encaixam no upgrade do axum 0.8 sem código de cola grande (o `yawc` anuncia a feature `axum`; o `soketto` não).
 - Se a ordem das casas que o Rust guarda (`Board::py_order`) é a do dicionário `board.tiles` do Python. A F1a responde pelo CRC cru.
