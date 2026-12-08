@@ -82,22 +82,20 @@ pub fn base_stat(game: &Game, st: &State, c: CardId, stat: Stat) -> i32 {
 }
 
 /// `get_active_aura_effects`: a ultimate (nível 8+) e as cartas resolvidas viradas para cima.
-pub fn active_aura_cards(game: &Game, st: &State, h: u8) -> Vec<CardId> {
+pub fn active_aura_cards<'a>(
+    game: &'a Game,
+    st: &'a State,
+    h: u8,
+) -> impl Iterator<Item = CardId> + 'a {
     let hero = &st.heroes[h as usize];
-    let mut out = Vec::new();
-    if hero.level >= 8
-        && let Some(u) = game.heroes[h as usize].ultimate
-        && !st.cards[u as usize].facedown
-    {
-        out.push(u);
-    }
-    for c in hero.played.iter().flatten() {
-        let ci = st.cards[*c as usize];
-        if ci.state == CardState::Resolved && !ci.facedown {
-            out.push(*c);
-        }
-    }
-    out
+    let ultimate = game.heroes[h as usize]
+        .ultimate
+        .filter(|&u| hero.level >= 8 && !st.cards[u as usize].facedown);
+    let resolved = hero.played.iter().flatten().copied().filter(|&c| {
+        let ci = st.cards[c as usize];
+        ci.state == CardState::Resolved && !ci.facedown
+    });
+    ultimate.into_iter().chain(resolved)
 }
 
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
