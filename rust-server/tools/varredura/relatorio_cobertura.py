@@ -169,8 +169,12 @@ def analyse(data_file, rc):
         stmts = [n for n in stmts if n not in fm.excluded]
         missing = [n for n in missing if n not in fm.excluded]
         by_func = collections.defaultdict(lambda: [0, []])
+        body_lines = collections.defaultdict(list)
+        starts = {name: a for a, _, name in fm.funcs}
         for n in stmts:
             by_func[fm.func_of(n)][0] += 1
+            if n != starts.get(fm.func_of(n)):
+                body_lines[fm.func_of(n)].append(n)  # fora a linha do `def`, que roda ao importar
         for n in missing:
             by_func[fm.func_of(n)][1].append(n)
         for name, (total, miss) in by_func.items():
@@ -188,7 +192,7 @@ def analyse(data_file, rc):
             funcs.append({
                 "file": rel, "func": name, "stmts": total, "missing": len(miss), "defensive": defensive,
                 "lines": ranges(miss), "refs_goa2": refs_goa, "refs_automata": refs_aut, "decos": decos,
-                "all_missing": len(miss) == total and total > 0,
+                "all_missing": bool(body_lines[name]) and all(n in set(miss) for n in body_lines[name]),
             })
     return funcs
 
@@ -284,7 +288,7 @@ def render(rows, detail, total):
         fs = sorted(detail.get(cls, []), key=lambda f: -shown(f))
         if not fs:
             continue
-        limit = 400 if cls in ("1", "1?") else 60
+        limit = 150 if cls in ("1", "1?") else 60
         out += [f"#### {title}\n", f"{len(fs)} funções, {sum(shown(f) for f in fs)} linhas"
                 + (" (fora as linhas de defesa de cada uma, contadas na classe 3)" if cls in ("1", "1?") else "") + ".\n",
                 md_table(["Função", "Não exec./total", "Linhas", "Nota"], [

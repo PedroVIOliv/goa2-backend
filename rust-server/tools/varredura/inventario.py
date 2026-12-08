@@ -460,7 +460,8 @@ def executados(path):
     """(arquivo, função) -> linhas executadas, do JSON de `relatorio_cobertura.py`."""
     if not path:
         return {}
-    return {(f["file"], f["func"]): f["stmts"] - f["missing"] for f in json.loads(Path(path).read_text())["funcs"]}
+    # Menos 1: a linha do `def` roda ao importar o módulo, mesmo que o corpo nunca rode.
+    return {(f["file"], f["func"]): f["stmts"] - f["missing"] - 1 for f in json.loads(Path(path).read_text())["funcs"]}
 
 
 def simbolos(rust):

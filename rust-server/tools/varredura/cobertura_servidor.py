@@ -52,7 +52,7 @@ class Servidor:
                "PYTHONDONTWRITEBYTECODE": "1", "GOA2_REPLAY_API": "1", **(extra_env or {})}
         self.log = open(work / "servidor" / f"servidor-{name}.log", "w")
         self.proc = subprocess.Popen(
-            [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc", str(SONDAS / "subir_python.py"),
+            [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc-servidor", str(SONDAS / "subir_python.py"),
              str(port), str(self.dir)], env=env, cwd=REPO, stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.time() + 60
         import urllib.request
@@ -95,7 +95,7 @@ def run(work, name, cmd, env_extra=None, timeout=3600):
 
 
 def cov(work, script, *args):
-    return [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc", str(script), *map(str, args)]
+    return [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc-servidor", str(script), *map(str, args)]
 
 
 def main():
@@ -108,6 +108,10 @@ def main():
     a = ap.parse_args()
     work = a.work.resolve()
     (work / "servidor").mkdir(parents=True, exist_ok=True)
+    # O servidor Python assa os links e confere o log no fim da partida em processos filhos
+    # (`workers.py`, um `ProcessPoolExecutor`): sem `concurrency = multiprocessing` esse código some do dado.
+    rc = (work / "coveragerc").read_text()
+    (work / "coveragerc-servidor").write_text(rc.rstrip() + "\nconcurrency = multiprocessing\nsigterm = True\n")
     out = work / "servidor" / "saidas"
     out.mkdir(exist_ok=True)
     (work / "cov").mkdir(exist_ok=True)
