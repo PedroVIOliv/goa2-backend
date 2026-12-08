@@ -437,8 +437,8 @@ fn card_guess(
     let color = |v: &Value| v.as_str().and_then(Color::from_name);
     let attempts = v["attempts"]
         .as_array()
-        .unwrap()
-        .iter()
+        .into_iter()
+        .flatten()
         .map(|a| GuessAttempt {
             attempt: int(&a["attempt"]) as u8,
             victim: hero(&a["victim_id"]),

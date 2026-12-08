@@ -156,6 +156,21 @@ FIXTURES = {
         ['--red', 'Swift', '--blue', 'Takahide,Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 623 decisões
         ['--red', 'Sabina,Takahide', '--blue', 'Whisper,Xargatha', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 410 decisões
     ],
+    "tigerclaw-cobertura": [
+        ['--red', 'Tigerclaw', '--blue', 'Whisper,Rowenna', '--game-type', 'LONG', '--seeds', '304', '--agent', 'group'],  # 823 decisões
+        ['--red', 'Mortimer', '--blue', 'Tigerclaw', '--game-type', 'LONG', '--seeds', '305', '--agent', 'group'],  # 803 decisões
+        ['--red', 'Silverarrow,Ignatia', '--blue', 'Tigerclaw', '--game-type', 'QUICK', '--seeds', '305', '--agent', 'close'],  # 310 decisões
+        ['--red', 'Tigerclaw,Swift', '--blue', 'Cutter', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'close'],  # 487 decisões
+        ['--red', 'Tigerclaw,Cutter', '--blue', 'Rowenna', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'group'],  # 501 decisões
+    ],
+    "bain-cobertura": [
+        ['--red', 'Bain', '--blue', 'Cutter,Sabina', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # 684 decisões
+        ['--red', 'Brogan,Bain', '--blue', 'Rowenna', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # 319 decisões
+        ['--red', 'Bain', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # 397 decisões
+        ['--red', 'Bain', '--blue', 'Wasp,Takahide', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # 939 decisões
+        ['--red', 'Bain', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # 321 decisões
+        ['--red', 'Arien,Bain', '--blue', 'Wasp', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # 338 decisões
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }
