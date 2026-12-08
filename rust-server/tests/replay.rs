@@ -468,7 +468,11 @@ fn numbers_answered_as_text_replay_the_same() {
             }
         }
         let replayed = restored(&setup, &log, &catalog);
-        assert_eq!(look(&replayed), *table.seen.last().unwrap(), "semente {seed}");
+        assert_eq!(
+            look(&replayed),
+            *table.seen.last().unwrap(),
+            "semente {seed}"
+        );
     }
     assert!(as_text > 0, "nenhuma partida perguntou um número");
 }

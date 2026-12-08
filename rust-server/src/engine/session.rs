@@ -1118,7 +1118,10 @@ fn py_int(text: &str) -> Option<i64> {
         b'+' => (false, &t[1..]),
         _ => (false, t),
     };
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__")
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
     {
         return None;
     }
@@ -1232,7 +1235,14 @@ mod tests {
     /// `int(texto)` do Python, que a resposta de `SELECT_NUMBER` usa.
     #[test]
     fn py_int_reads_numbers_like_python() {
-        for (text, n) in [("3", 3), (" 3 ", 3), ("+3", 3), ("-2", -2), ("1_0", 10), ("007", 7)] {
+        for (text, n) in [
+            ("3", 3),
+            (" 3 ", 3),
+            ("+3", 3),
+            ("-2", -2),
+            ("1_0", 10),
+            ("007", 7),
+        ] {
             assert_eq!(py_int(text), Some(n), "{text:?}");
         }
         for text in ["", "-", "_1", "1_", "1__0", "abc", "3.0", "1e2", "SKIP"] {
