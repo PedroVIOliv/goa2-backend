@@ -793,3 +793,52 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
         90_000 - 8_000
     );
 }
+
+/// A ultimate do Emmitt joga duas cartas: confirmar a primeira não fecha o planejamento, então o
+/// prazo dele continua correndo. Vencido sem nada confirmado, o Python confirma uma carta
+/// sorteada e fecha o planejamento na sequência (`_apply_planning_timeout`); vencido com a
+/// primeira confirmada, só fecha.
+#[test]
+fn emmitt_with_the_second_card_open_keeps_the_planning_clock_running() {
+    for commits_first in [false, true] {
+        let head = json!({
+            "setup": {
+                "map": "forgotten_island", "red": ["Emmitt"], "blue": ["Brogan"],
+                "game_type": "QUICK", "cheats": false, "seed": 7, "time_control": long_clock(),
+            },
+            "heroes": ["hero_emmitt", "hero_brogan"],
+        });
+        let mut rig = Rig::new("emmitt", &head);
+        rig.live.st.heroes[0].level = 8;
+        rig.ready_all(1_000, 0);
+        if commits_first {
+            rig.commit(0, 2_000);
+            assert!(
+                !rig.player("hero_emmitt").planning_complete,
+                "a segunda carta está em aberto"
+            );
+        }
+        rig.commit(1, 3_000);
+        rig.new_log_records();
+        if !commits_first {
+            let hand = rig.live.st.heroes[0].hand.len();
+            rig.script.lock().unwrap().push_back((0, hand));
+        }
+        rig.at(1_000_000);
+        rig.live.on_deadline();
+        rig.drain();
+        let actions: Vec<String> = rig
+            .new_log_records()
+            .iter()
+            .filter(|r| r["type"] == "timer_timeout")
+            .map(|r| r["action"].as_str().unwrap().to_string())
+            .collect();
+        let expected: &[&str] = if commits_first {
+            &["finish_planning"]
+        } else {
+            &["commit", "finish_planning"]
+        };
+        assert_eq!(actions, expected, "commits_first = {commits_first}");
+        assert_ne!(rig.live.st.phase, goa2::domain::state::Phase::Planning);
+    }
+}
