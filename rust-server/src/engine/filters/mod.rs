@@ -22,6 +22,7 @@ pub mod cards;
 pub mod composite;
 pub mod geometry;
 pub mod hex;
+pub mod turn;
 pub mod units;
 
 /// Um candidato de seleção.
@@ -167,6 +168,14 @@ pub enum Filter {
     Adjacency(&'static [Tag]),
     /// `HasUnresolvedCardFilter` (`filters_cards.py`).
     HasUnresolvedCard,
+    /// `HasResolvedCardFilter` (`filters_cards.py`): o herói já resolveu uma carta neste turno.
+    HasResolvedCard,
+    /// `HasTurnStartPositionFilter` (`filters_units.py`): a unidade estava no tabuleiro na virada
+    /// do turno.
+    HasTurnStartPosition,
+    /// `RemainedInPlaceFilter` (`filters_units.py`): a unidade está na casa em que estava na virada
+    /// do turno.
+    RemainedInPlace,
     /// `NotInStraightLineFilter` (`filters_geometry.py`).
     NotInStraightLine { origin: UnitRef },
     /// `RelativeDistanceFilter` (`filters_geometry.py`): a distância da origem ao candidato
@@ -700,6 +709,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::CardIn(..)
         | Filter::CardsInContainer { .. }
         | Filter::HasUnresolvedCard => cards::apply(f, game, st, c),
+        Filter::HasResolvedCard | Filter::HasTurnStartPosition | Filter::RemainedInPlace => {
+            turn::apply(f, game, st, c)
+        }
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filtro com preparo próprio"),
     }

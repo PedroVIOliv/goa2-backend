@@ -10,7 +10,8 @@ use crate::domain::state::{EntityId, EntityKind, Game, Marker, MarkerType, State
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::geometry::farthest_empty_adjacent;
-use crate::engine::filters::{Cand, Filter, UnitKind};
+use crate::engine::filters::topology_guard;
+use crate::engine::filters::{Cand, Filter, RangeFilter, UnitKind};
 use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
 use crate::engine::steps::utility::{Comparison, ForEach};
@@ -413,20 +414,41 @@ pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
+/// O filtro de casa de cada vaga de um lote (`slot_filters` do Python).
+#[derive(Debug)]
+pub enum SlotRule {
+    /// Stone Grip (Mrak): `FarthestEmptyAdjacentFilter`, a casa vazia ao lado do herói de
+    /// `anchor_key` que fica mais longe da origem.
+    Farthest { origin: UnitRef, anchor_key: Key },
+    /// Fichas Glitch (Emmitt): a até o raio guardado em `radius_key` (a carta o deixa no contexto,
+    /// porque ele muda com os itens) de quem age e, vaga a vaga, a pelo menos `gap` casas
+    /// (distância geométrica) das casas das vagas de antes.
+    Spaced { radius_key: Key, gap: i32 },
+}
+
+/// O "você pode colocar" do lote (`opt_in_prompt`): uma pergunta de sim ou não antes de qualquer
+/// colocação. `choice` guarda a resposta e `go` o "sim", que liga o resto dos passos do lote.
+#[derive(Debug)]
+pub struct OptIn {
+    pub prompt: &'static str,
+    pub choice: Key,
+    pub go: Key,
+}
+
 /// Um lote de fichas do `PlaceTokenBatchStep`: tudo o que o Python guarda em `slot_filters`, em
-/// `key_prefix` e no tipo da ficha. O número de fichas é o de casas. O único lote portado é o da
-/// Stone Grip e o único filtro de casa dele é o `FarthestEmptyAdjacentFilter` (mais o
-/// `ObstacleFilter(is_obstacle=False)` que o passo sempre acrescenta); o lote do Emmitt traz o
-/// dele.
+/// `key_prefix` e no tipo da ficha. O número de fichas é o de casas. Os lotes portados são o da
+/// Stone Grip (Mrak) e os das fichas Glitch (Emmitt); o `ObstacleFilter(is_obstacle=False)` que o
+/// passo sempre acrescenta vale para os dois.
 #[derive(Debug)]
 pub struct TokenBatch {
     pub token_type: TokenType,
     /// `{key_prefix}_hex_{i}`: onde a casa escolhida de cada ficha fica no contexto.
     pub hex_keys: &'static [Key],
-    /// A origem do `FarthestEmptyAdjacentFilter` (`origin_id`).
-    pub origin: UnitRef,
-    /// `anchor_key` do `FarthestEmptyAdjacentFilter`.
-    pub anchor_key: Key,
+    pub rule: SlotRule,
+    /// `opt_in_prompt`: sem ele, o lote vai direto às colocações.
+    pub opt_in: Option<OptIn>,
+    /// `placed_flag_key`: vira verdadeira só quando o lote inteiro foi colocado.
+    pub placed_flag: Option<Key>,
 }
 
 /// A busca de `HexBatchCompletableFilter` (`_can_complete`): existe uma atribuição de casas
@@ -485,7 +507,7 @@ impl Search<'_> {
         freed: &[TileId],
     ) -> bool {
         let b = self.batch;
-        farthest_empty_adjacent(game, st, t, b.origin, b.anchor_key, &chosen[..slot], freed)
+        b.rule_passes(game, st, t, &chosen[..slot], freed)
             && (self.free.contains(&t)
                 || self.removable.contains(&t)
                 || !rules::is_obstacle_for_actor(game, st, t, st.current_actor))
@@ -529,13 +551,61 @@ impl Search<'_> {
 }
 
 impl TokenBatch {
-    /// O `FarthestEmptyAdjacentFilter` da vaga `slot`: as casas das vagas de antes contam como
-    /// ocupadas.
+    /// O filtro de casa da vaga `slot` (as casas das vagas de antes já têm casa no contexto).
     fn slot_filter(&'static self, slot: usize) -> Filter {
-        Filter::FarthestEmptyAdjacent {
-            origin: self.origin,
-            anchor_key: self.anchor_key,
-            occupied: &self.hex_keys[..slot],
+        match self.rule {
+            SlotRule::Farthest { origin, anchor_key } => Filter::FarthestEmptyAdjacent {
+                origin,
+                anchor_key,
+                occupied: &self.hex_keys[..slot],
+            },
+            SlotRule::Spaced { radius_key, gap } => {
+                let mut filters = vec![Filter::Range(RangeFilter {
+                    max_key: Some(radius_key),
+                    ..Default::default()
+                })];
+                filters.extend(self.hex_keys[..slot].iter().map(|key| {
+                    Filter::Range(RangeFilter {
+                        min: Some(gap),
+                        origin_hex_key: Some(*key),
+                        geometric: true,
+                        ..Default::default()
+                    })
+                }));
+                Filter::And(filters)
+            }
+        }
+    }
+
+    /// O mesmo filtro, para a busca do lote: `chosen` são as casas das vagas de antes e `freed`
+    /// as que a busca supõe livres.
+    fn rule_passes(
+        &self,
+        game: &Game,
+        st: &State,
+        t: TileId,
+        chosen: &[TileId],
+        freed: &[TileId],
+    ) -> bool {
+        match self.rule {
+            SlotRule::Farthest { origin, anchor_key } => {
+                farthest_empty_adjacent(game, st, t, origin, anchor_key, chosen, freed)
+            }
+            SlotRule::Spaced { radius_key, gap } => {
+                let Some(from) = UnitRef::Actor.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                    return false;
+                };
+                topology_guard(st, "RangeFilter");
+                let hex = |t: TileId| game.board.tile(t).hex;
+                let radius = match st.ctx.get(radius_key) {
+                    Some(Val::Int(n)) => *n as i32,
+                    _ => i32::MAX,
+                };
+                i32::from(hex(from).distance(hex(t))) <= radius
+                    && chosen
+                        .iter()
+                        .all(|c| i32::from(hex(*c).distance(hex(t))) >= gap)
+            }
         }
     }
 
@@ -621,20 +691,40 @@ impl PlaceTokenBatch {
         if !search.feasible(game, st) {
             return StepResult::abort_if(!optional);
         }
-        let mut steps: Vec<Frame> = Vec::with_capacity(2 * (removals + count));
+        let mut steps: Vec<Frame> = Vec::with_capacity(2 * (removals + count) + 3);
+        // Com o "você pode colocar", tudo o que vem depois só roda se a resposta for sim.
+        let gate = batch.opt_in.as_ref().map(|o| o.go);
+        let gated = |mut f: Frame| {
+            f.base.active_if = gate;
+            f
+        };
+        if let Some(o) = &batch.opt_in {
+            steps.push(
+                SelectStep::number(o.prompt, o.choice, &[(1, "Place tokens"), (0, "Skip")]).into(),
+            );
+            steps.push(
+                Step::CheckContextCondition {
+                    input_key: o.choice,
+                    operator: Comparison::Eq,
+                    threshold: 1,
+                    output_key: o.go,
+                }
+                .into(),
+            );
+        }
         for j in 0..removals {
             let mut select = overflow_select(batch.token_type, Key::OverflowTokenToRemove, None);
             select.filters.push(Filter::RemovalCompletable {
                 batch,
                 remaining: (removals - j) as u8,
             });
-            steps.push(select.into());
-            steps.push(
+            steps.push(gated(select.into()));
+            steps.push(gated(
                 Step::RemoveToken {
                     token: UnitRef::Key(Key::OverflowTokenToRemove),
                 }
                 .into(),
-            );
+            ));
         }
         for (i, key) in batch.hex_keys.iter().enumerate() {
             let prompt = Prompt::with(
@@ -653,8 +743,17 @@ impl PlaceTokenBatch {
                     slot: i as u8,
                 },
             ];
-            steps.push(SelectStep::hex(prompt, *key, filters).into());
-            steps.push(PlaceToken::new(batch.token_type, *key).into());
+            steps.push(gated(SelectStep::hex(prompt, *key, filters).into()));
+            steps.push(gated(PlaceToken::new(batch.token_type, *key).into()));
+        }
+        if let Some(flag) = batch.placed_flag {
+            steps.push(gated(
+                Step::SetContextFlag {
+                    key: flag,
+                    value: Val::Bool(true),
+                }
+                .into(),
+            ));
         }
         StepResult::then(steps)
     }

@@ -11,7 +11,9 @@
 
 use goa2::domain::board::Board;
 use goa2::domain::state::{Game, GameType, Phase, State, create_game};
-use goa2::engine::phases::{commit_card, pass_turn};
+use goa2::engine::phases::{
+    commit_card, finish_planning, pass_turn, planning_open_for_second_card,
+};
 use goa2::engine::{Choice, Sel, process_stack, submit_input};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -34,11 +36,18 @@ type Seen = std::collections::BTreeMap<&'static str, u32>;
 /// dele, uma das opções do pedido (ou pular, se o pedido deixa).
 fn decide(game: &Game, st: &mut State, rng: &mut Rng, seen: &mut Seen) {
     if st.phase == Phase::Planning {
+        // Quem falta confirmar a carta, ou quem joga duas (Emmitt) e ainda pode a segunda.
         let hero = (0..st.heroes.len() as u8)
-            .find(|h| !st.pending_inputs.iter().any(|(p, _)| p == h))
+            .find(|h| {
+                !st.pending_inputs.iter().any(|(p, _)| p == h)
+                    || planning_open_for_second_card(game, st, *h)
+            })
             .expect("planejamento sem herói por jogar");
         let hand = st.heroes[hero as usize].hand.clone();
-        if hand.is_empty() {
+        let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
+        if second && rng.below(3) == 0 {
+            finish_planning(game, st, hero).unwrap();
+        } else if hand.is_empty() {
             pass_turn(game, st, hero).unwrap();
         } else {
             commit_card(game, st, hero, hand[rng.below(hand.len())]).unwrap();

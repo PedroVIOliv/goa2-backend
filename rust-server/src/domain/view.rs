@@ -255,7 +255,17 @@ fn team_view(
         .iter()
         .enumerate()
         .filter(|(_, g)| g.team == team)
-        .map(|(h, _)| pieces.hero(game, st, h as u8, viewer.owns(h as u8)))
+        .map(|(h, _)| {
+            let mut v = pieces.hero(game, st, h as u8, viewer.owns(h as u8));
+            // O `reveal_all` vê tudo, mas não é um jogador: nada de "pode jogar a segunda carta".
+            if viewer == Viewer::All
+                && let Some(o) = v.as_object_mut()
+                && let Some(flag) = o.get_mut("can_commit_second_card")
+            {
+                *flag = Value::Bool(false);
+            }
+            v
+        })
         .collect();
     let minions: Vec<Value> = st.minions[team.index()]
         .iter()
@@ -341,6 +351,17 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     } else {
         obj!({"count": spellbook.len()})
     };
+    // Durante o planejamento de duas cartas, a primeira carta confirmada ocupa o lugar da extra
+    // (a carta da vez aponta para o último commit); depois da revelação, é a segunda carta.
+    let extra = if st.phase == crate::domain::state::Phase::Planning && hs.pending_second.is_some()
+    {
+        st.pending_inputs
+            .iter()
+            .find(|(x, _)| *x == h)
+            .and_then(|p| p.1)
+    } else {
+        hs.extra
+    };
     let played: Vec<Value> = hs
         .played
         .iter()
@@ -374,8 +395,10 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
         "cast_spells": cast_spells.iter().map(|&c| card_view(game, st, c, true)).collect::<Vec<_>>(),
         "played_cards": played,
         "current_turn_card": hs.current.map(|c| card_view(game, st, c, own)),
-        "extra_turn_card": Value::Null,
-        "can_commit_second_card": false,
+        "extra_turn_card": extra.map(|c| card_view(game, st, c, own)),
+        // Só o dono vê (`build_requests` apaga no `reveal_all`, que não é um jogador).
+        "can_commit_second_card": own
+            && crate::engine::phases::planning_open_for_second_card(game, st, h),
         "discard_pile": discard,
         "ultimate_card": g.ultimate.map(|c| card_view(game, st, c, own)),
     })
@@ -501,9 +524,14 @@ fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
             })
         })
         .collect();
-    // Maior iniciativa primeiro (a inversão do Emmitt não existe no motor); quem age agora,
-    // primeiro entre iguais. A ordenação é estável.
-    entries.sort_by_key(|e| (std::cmp::Reverse(e.initiative), acting != Some(e.hero)));
+    // Maior iniciativa primeiro (a menor, com o Reverse Time do Emmitt); quem age agora, primeiro
+    // entre iguais. A ordenação é estável.
+    let sign = if crate::engine::phases::initiative_is_reversed(st) {
+        1
+    } else {
+        -1
+    };
+    entries.sort_by_key(|e| (sign * e.initiative, acting != Some(e.hero)));
     // Cada empate entre times vira a moeda depois do turno do vencedor: os empates seguintes vão
     // para o outro time.
     let mut coin = st.tie_breaker;

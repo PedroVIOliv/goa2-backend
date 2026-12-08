@@ -880,7 +880,7 @@ pub fn trigger_game_over(winner: Winner, condition: Victory, st: &mut State) -> 
 }
 
 /// `DiscardCardStep` (da mão; da mesa se não estiver na mão).
-pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
+pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepResult {
     let hero = &mut st.heroes[h as usize];
     if let Some(i) = hero.hand.iter().position(|c| *c == card) {
         hero.hand.remove(i);
@@ -901,6 +901,10 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
         return StepResult::done();
     }
     hero.discard.push(card);
+    if game.tracks_turn_discards {
+        // `turn_discard_log`: lido pelas cartas que devolvem "tudo que foi descartado neste turno".
+        hero.turn_discards.push(card);
+    }
     st.cards[card as usize].set_state(CardState::Discard);
     st.cards[card as usize].facedown = false;
     crate::engine::active::expire_by_card(st, card);

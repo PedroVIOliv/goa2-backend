@@ -1098,6 +1098,61 @@ pub fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -
     )
 }
 
+/// `RetrieveUnresolvedCardStep` (`steps/cards.py`, Emmitt, Alternative Timelines): depois de
+/// revelar as duas cartas o herói devolve uma delas à mão, e a outra fica como a carta da vez.
+/// Roda no começo da resolução, antes de qualquer herói agir. Uma resposta fora das duas cartas
+/// pede de novo.
+#[inline(never)]
+pub fn retrieve_unresolved_card(
+    hero: u8,
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let (Some(first), Some(second)) = (
+        st.heroes[hero as usize].current,
+        st.heroes[hero as usize].extra,
+    ) else {
+        return StepResult::done();
+    };
+    if let Some(Sel::Card(chosen)) = base.pending.take()
+        && (chosen == first || chosen == second)
+    {
+        let kept = if chosen == first { second } else { first };
+        st.heroes[hero as usize].extra = None;
+        st.return_card_to_hand(hero, chosen);
+        // `return_card_to_hand` apaga a carta da vez quando é a devolvida: a que fica é a da vez.
+        st.heroes[hero as usize].current = Some(kept);
+        let actor = st.hero_entity(hero);
+        st.emit(|| {
+            GameEvent::new(EventType::CardRetrieved)
+                .actor(actor)
+                .meta("card_id", V::Card(chosen))
+                .meta("card_name", V::CardName(chosen))
+                .meta("kept_card_id", V::Card(kept))
+                .meta("source", "alternative_timelines")
+        });
+        return StepResult::done();
+    }
+    let option = |c: CardId| {
+        OptionInfo::new(Prompt::with(
+            "{} (initiative {})",
+            &[
+                V::CardName(c),
+                V::Int(rules::effective_initiative(game, st, c)),
+            ],
+        ))
+    };
+    let req = Request::new(
+        ReqKind::SelectCard,
+        Player::Hero(hero),
+        "Alternative Timelines: retrieve one of your unresolved cards.",
+        vec![Sel::Card(first), Sel::Card(second)],
+    )
+    .live(st, |r| r.info([first, second].into_iter().map(option)));
+    st.ask(req)
+}
+
 /// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão. Com
 /// `hero_key`, a carta é do herói guardado na chave (sem valor nela, nada acontece).
 pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> StepResult {

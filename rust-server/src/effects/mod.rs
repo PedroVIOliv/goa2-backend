@@ -27,6 +27,7 @@ mod brogan;
 mod brynn;
 mod cutter;
 mod dodger;
+mod emmitt;
 mod garrus;
 mod hanu;
 mod ignatia;
@@ -84,6 +85,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("brynn_effects", &brynn::Brynn, true),
     ("cutter_effects", &cutter::Cutter, true),
     ("dodger_effects", &dodger::Dodger, true),
+    ("emmitt_effects", &emmitt::Emmitt, true),
     ("garrus_effects", &garrus::Garrus, true),
     ("hanu_effects", &hanu::Hanu, true),
     ("ignatia_effects", &ignatia::Ignatia, true),

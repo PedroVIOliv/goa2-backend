@@ -275,6 +275,9 @@ struct HeroKey {
     discard: Vec<CardId>,
     played: Vec<Option<CardId>>,
     current: Option<CardId>,
+    /// A segunda carta (Emmitt): a revelada, a confirmada no planejamento e a primeira do par, e
+    /// se o herói ainda pode jogar a segunda.
+    extra: (Option<CardId>, Option<CardId>, Option<CardId>, bool, bool),
     gold: u16,
     level: u8,
     items: Vec<(Stat, i8)>,
@@ -297,6 +300,16 @@ fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
         discard: hs.discard.clone(),
         played: hs.played.clone(),
         current: hs.current,
+        extra: (
+            hs.extra,
+            hs.pending_second,
+            st.pending_inputs
+                .iter()
+                .find(|(x, _)| *x == h)
+                .and_then(|p| p.1),
+            st.phase == goa2::domain::state::Phase::Planning,
+            goa2::engine::phases::planning_open_for_second_card(game, st, h),
+        ),
         gold: hs.gold,
         level: hs.level,
         items: hs.items.clone(),
@@ -700,6 +713,9 @@ fn replay(
                     None => {
                         goa2::engine::phases::pass_turn(game, st, h).map_err(|e| e.to_string())?
                     }
+                    // O "terminei" de quem joga duas cartas (Emmitt com a ultimate).
+                    Some("FINISH") => goa2::engine::phases::finish_planning(game, st, h)
+                        .map_err(|e| e.to_string())?,
                     Some(cid) => {
                         let c = st.heroes[h as usize]
                             .hand
