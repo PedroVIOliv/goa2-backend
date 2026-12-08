@@ -63,13 +63,13 @@ fn choose_acting_piece_slow(hero: u8, base: &mut Base, game: &Game, st: &mut Sta
         }
     }
     if let [only] = pieces[..] {
-        st.acting_piece = Some(only);
+        st.set_acting_piece(Some(only));
         return StepResult::done();
     }
     if let Some(Sel::Entity(p)) = base.pending.take()
         && pieces.contains(&p)
     {
-        st.acting_piece = Some(p);
+        st.set_acting_piece(Some(p));
         return StepResult::done();
     }
     // "{nome} at ({q}, {r}, {s})": o texto de cada opção não vai no fio (`SELECT_UNIT`).
@@ -97,7 +97,7 @@ pub fn set_acting_piece(
     if !st.piece_ids(game, hero).contains(&piece) {
         return StepResult::abort_if(!base.optional);
     }
-    st.acting_piece = Some(piece);
+    st.set_acting_piece(Some(piece));
     StepResult::done()
 }
 
@@ -200,7 +200,7 @@ impl RemoveHeroPiece {
         let pieces = st.piece_ids(game, self.hero);
         if self.mode == RemoveMode::AllOthers {
             let keep = st
-                .acting_piece
+                .acting_piece()
                 .filter(|p| pieces.contains(p))
                 .or_else(|| pieces.first().copied());
             for &p in pieces.iter().filter(|&&p| Some(p) != keep) {
@@ -249,8 +249,8 @@ impl RemoveHeroPiece {
             }
         }
         st.remove(piece);
-        if st.acting_piece == Some(piece) {
-            st.acting_piece = None;
+        if st.acting_piece() == Some(piece) {
+            st.set_acting_piece(None);
         }
         let (hero, hero_entity) = (self.hero, st.hero_entity(self.hero));
         st.emit(|| {
@@ -324,43 +324,40 @@ impl RazzleMirroredPush {
         if legal.is_empty() {
             return StepResult::abort_if(!base.optional);
         }
-        match pending {
-            Some(Sel::Int(d)) => {
-                if let Some(l) = legal.iter().find(|l| i64::from(l.distance) == d) {
-                    let mut steps: Vec<Frame> = Vec::new();
-                    if l.distance > 0 {
-                        st.ctx.set(Key::RazzleMirrorTarget, Val::Entity(target));
-                        steps.push(
-                            Step::PushUnit {
-                                target_key: Key::RazzleMirrorTarget,
-                                distance_key: None,
-                                distance: i32::from(l.distance),
-                                collision_key: None,
-                                source_key: None,
-                                ignore_obstacles: false,
-                            }
-                            .into(),
-                        );
+        if let Some(Sel::Int(d)) = pending
+            && let Some(l) = legal.iter().find(|l| i64::from(l.distance) == d)
+        {
+            let mut steps: Vec<Frame> = Vec::new();
+            if l.distance > 0 {
+                st.ctx.set(Key::RazzleMirrorTarget, Val::Entity(target));
+                steps.push(
+                    Step::PushUnit {
+                        target_key: Key::RazzleMirrorTarget,
+                        distance_key: None,
+                        distance: i32::from(l.distance),
+                        collision_key: None,
+                        source_key: None,
+                        ignore_obstacles: false,
                     }
-                    if l.moved > 0
-                        && let Some(dest) = l.mirror
-                    {
-                        st.ctx.set(Key::RazzleMirrorDest, Val::Hex(dest));
-                        steps.push(
-                            MoveUnit {
-                                unit: crate::engine::UnitRef::Id(actor_piece),
-                                destination_key: Key::RazzleMirrorDest,
-                                range: i32::from(l.moved),
-                                is_movement_action: false,
-                                ..Default::default()
-                            }
-                            .into(),
-                        );
-                    }
-                    return StepResult::then(steps);
-                }
+                    .into(),
+                );
             }
-            _ => {}
+            if l.moved > 0
+                && let Some(dest) = l.mirror
+            {
+                st.ctx.set(Key::RazzleMirrorDest, Val::Hex(dest));
+                steps.push(
+                    MoveUnit {
+                        unit: crate::engine::UnitRef::Id(actor_piece),
+                        destination_key: Key::RazzleMirrorDest,
+                        range: i32::from(l.moved),
+                        is_movement_action: false,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            return StepResult::then(steps);
         }
         // A resposta que não é número ("int(selection)" falha) e a que não é legal pedem de novo.
         let options = legal

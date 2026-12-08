@@ -6,7 +6,7 @@ use crate::data::{CardState, Color, Stat};
 use crate::domain::board::{Hex, MinionType, Team};
 use crate::domain::state::{
     CardGuess, CardId, CardInst, Entity, EntityId, EntityKind, Game, GuessAttempt, HeroState,
-    Marker, MarkerType, Phase, State, TOKEN_SUPPLY, TokenType,
+    Marker, MarkerOrder, MarkerType, Phase, State, TOKEN_SUPPLY, TokenType,
 };
 use crate::engine::active::{ActiveEffect, Axis, EffectScope, EffectType};
 use crate::engine::context::{Key, Val};
@@ -297,7 +297,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         last_turn_positions: positions(&snap["last_loc"]).into(),
         stack: Vec::new(),
         ctx: Default::default(),
-        acting_piece: None,
+        acting: None,
         request: None,
         pending_inputs: snap["pending_inputs"]
             .as_array()
@@ -324,6 +324,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|v| active_effect(v, &entity, &card))
             .collect(),
         topology: false,
+        multi_piece: game.heroes.iter().any(|h| !h.pieces.is_empty()),
         probe_depth: 0,
         markers: markers(&snap["markers"], &entity),
         marker_order: marker_order(&snap["marker_order"]),
@@ -455,15 +456,15 @@ fn markers(v: &Value, entity: &dyn Fn(&Value) -> EntityId) -> [Option<Marker>; 3
 }
 
 /// `marker_order`: os tipos de marcador já colocados alguma vez, na ordem (foto sem a chave: nenhum).
-fn marker_order(v: &Value) -> [Option<MarkerType>; 3] {
-    let mut order = [None; 3];
-    for (slot, name) in order
-        .iter_mut()
-        .zip(v.as_array().map(Vec::as_slice).unwrap_or_default())
-    {
-        *slot = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty]
+fn marker_order(v: &Value) -> MarkerOrder {
+    let mut order = MarkerOrder::default();
+    for name in v.as_array().map(Vec::as_slice).unwrap_or_default() {
+        if let Some(marker) = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty]
             .into_iter()
-            .find(|m| Some(m.name()) == name.as_str());
+            .find(|m| Some(m.name()) == name.as_str())
+        {
+            order.insert(marker);
+        }
     }
     order
 }

@@ -1,6 +1,6 @@
 //! Efeitos da Razzle, o herói de várias peças. Referência: `goa2/scripts/razzle_effects.py`.
 //!
-//! Quem age é a peça ligada pelo `ChooseActingPieceStep` (`play.st.acting_piece`): os passos de
+//! Quem age é a peça ligada pelo `ChooseActingPieceStep` (`play.st.acting_piece()`): os passos de
 //! troca usam ela como `unit_a`. As trocas de "outra de você" ligam outra peça com
 //! `SetActingPieceStep` no meio da carta.
 

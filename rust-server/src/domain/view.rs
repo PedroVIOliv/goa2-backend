@@ -625,9 +625,8 @@ fn markers(game: &Game, st: &State) -> Value {
     let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
     st.marker_order
         .iter()
-        .flatten()
         .map(|t| {
-            let entry = match st.markers[*t as usize] {
+            let entry = match st.markers[t as usize] {
                 Some(m) => json!({
                     "target_id": id(m.target),
                     "value": m.value,

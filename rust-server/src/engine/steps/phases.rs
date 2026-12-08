@@ -27,7 +27,7 @@ pub fn hero_turn_steps(game: &Game, st: &State, hero: u8) -> Vec<Frame> {
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
 pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     // `state.acting_piece_id = None`: a peça que agia solta-se com o fim do turno.
-    st.acting_piece = None;
+    st.set_acting_piece(None);
     let card = st.heroes[hero as usize].current;
     crate::engine::phases::resolve_current_card(st, hero);
     if let Some(c) = card {

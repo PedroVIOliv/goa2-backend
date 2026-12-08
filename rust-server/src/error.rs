@@ -143,8 +143,6 @@ impl std::error::Error for DataError {
 pub enum SetupError {
     Data(DataError),
     UnknownHero(String),
-    /// Herói de várias peças: ainda não existe no Rust.
-    MultiPieceHero(String),
     NoFreeSpawn(String),
     /// O mapa tem este número de faixas; só 1 ou 2 têm configuração de partida.
     Lanes(usize),
@@ -155,9 +153,6 @@ impl fmt::Display for SetupError {
         match self {
             SetupError::Data(e) => e.fmt(f),
             SetupError::UnknownHero(name) => write!(f, "herói {name} não existe"),
-            SetupError::MultiPieceHero(name) => {
-                write!(f, "{name}: herói de várias peças ainda não existe no Rust")
-            }
             SetupError::NoFreeSpawn(name) => write!(f, "sem nascimento livre para {name}"),
             SetupError::Lanes(n) => write!(f, "mapa com {n} faixas: só 1 ou 2"),
         }

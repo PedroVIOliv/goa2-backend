@@ -14,7 +14,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let EntityKind::HeroPiece { hero } = st.entities[e as usize].kind else {
                 return false;
             };
-            st.actor_hero() == Some(hero) && !(*exclude_acting && st.acting_piece == Some(e))
+            st.actor_hero() == Some(hero) && !(*exclude_acting && st.acting_piece() == Some(e))
         }
         Filter::CanRepeat => can_repeat_action(game, st, e),
         _ => unreachable!("filtro de outro arquivo"),

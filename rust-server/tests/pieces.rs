@@ -4542,3 +4542,93 @@ fn force_discard_kind_only_offers_the_matching_hand_cards() {
     );
     assert!(st.request.is_none());
 }
+
+/// O herói de várias peças (Razzle): a partida cria as peças à parte, só a primeira entra no
+/// tabuleiro (no nascimento) e o herói nunca está nele; a posição do herói é a da peça que age.
+#[test]
+fn multi_piece_hero_starts_with_one_piece_and_acts_through_the_bound_piece() {
+    let (g, mut st) = game(&["Razzle"], &["Brogan"]);
+    let razzle = st.hero_entity(0);
+    assert_eq!(g.heroes[0].pieces.len(), 4, "piece_supply");
+    assert_eq!(
+        st.pos[razzle as usize], None,
+        "o herói nunca está no tabuleiro"
+    );
+    let on_board = st.piece_ids(&g, 0);
+    assert_eq!(on_board, vec![g.heroes[0].pieces[0]]);
+    assert!(st.has_board_presence(&g, 0));
+    assert_eq!(
+        g.entity_py_id(&st.entities[on_board[0] as usize]),
+        "hero_razzle_piece_1"
+    );
+    // Sem peça ligada o herói não tem casa; ligada, vale a casa da peça (e só a do dono).
+    assert_eq!(st.hero_pos(0), None);
+    st.set_acting_piece(Some(on_board[0]));
+    assert_eq!(st.hero_pos(0), st.pos[on_board[0] as usize]);
+    assert_eq!(st.board_actor(razzle), on_board[0]);
+    let brogan = st.hero_entity(1);
+    assert_eq!(st.board_actor(brogan), brogan);
+    assert_eq!(st.hero_pos(1), st.pos[brogan as usize]);
+}
+
+/// Derrotar qualquer peça derrota o herói: todas saem do tabuleiro.
+#[test]
+fn defeating_one_piece_removes_every_piece_of_the_hero() {
+    let (g, mut st) = game(&["Razzle"], &["Brogan"]);
+    let first = g.heroes[0].pieces[0];
+    let second = g.heroes[0].pieces[1];
+    put_next_to(&g, &mut st, second, first);
+    assert_eq!(st.piece_ids(&g, 0).len(), 2);
+    let brogan = st.hero_entity(1);
+    run(&g, &mut st, vec![Step::defeat(second, Some(brogan))]);
+    assert!(st.piece_ids(&g, 0).is_empty());
+    assert!(!st.has_board_presence(&g, 0));
+}
+
+/// As peças e o herói são o mesmo jogador: nenhuma é imune às ações dele, mesmo com o efeito
+/// de imunidade contra inimigos sobre a peça; o inimigo é barrado.
+#[test]
+fn pieces_are_never_immune_to_their_own_hero() {
+    let (g, mut st) = game(&["Razzle"], &["Brogan"]);
+    let (razzle, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let piece = g.heroes[0].pieces[0];
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(piece),
+        affects: AffectsFilter::SelfOnly,
+    };
+    let effect = ActiveEffect {
+        source: brogan,
+        subject: Some(piece),
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::ImmunityEnemyActions,
+            scope,
+            DurationType::ThisTurn,
+        )
+    };
+    create_effect(&g, &mut st, effect);
+    assert!(is_immune_to_actor(&g, &st, piece, Some(brogan)));
+    assert!(!is_immune_to_actor(&g, &st, piece, Some(razzle)));
+    assert!(!is_immune_to_actor(&g, &st, piece, Some(piece)));
+}
+
+/// Posições iniciais: o herói de várias peças só pode mudar de lugar com exatamente uma peça no
+/// tabuleiro (`len(get_piece_ids) == 1`).
+#[test]
+fn starting_positions_need_exactly_one_piece_on_the_board() {
+    let (g, mut st) = game(&["Razzle"], &["Brogan"]);
+    st.phase = goa2::domain::state::Phase::Planning;
+    st.round = 1;
+    st.turn = 1;
+    let view = |st: &State| goa2::engine::starting_positions::position_view(&g, st, 0, &[]);
+    let one = view(&st).expect("uma peça: pode mudar de lugar");
+    assert!(!one["destinations"].as_array().unwrap().is_empty());
+    let (first, second) = (g.heroes[0].pieces[0], g.heroes[0].pieces[1]);
+    put_next_to(&g, &mut st, second, first);
+    assert!(view(&st).is_none(), "duas peças: sem mudança de posição");
+    st.remove(first);
+    st.remove(second);
+    assert!(view(&st).is_none(), "nenhuma peça: sem mudança de posição");
+}

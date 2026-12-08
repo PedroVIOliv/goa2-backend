@@ -212,6 +212,16 @@ FIXTURES = {
         ['--red', 'Wuk', '--blue', 'Trinkets', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1749 decisões
         ['--red', 'Dodger', '--blue', 'Trinkets', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 390 decisões
     ],
+    "razzle-cobertura": [
+        ['--red', 'Razzle', '--blue', 'NebKher,Min', '--game-type', 'LONG', '--seeds', '303', '--agent', 'primary'],  # 724 decisões
+        ['--red', 'Razzle', '--blue', 'Takahide', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # 527 decisões
+        ['--red', 'Razzle', '--blue', 'Ignatia,Tigerclaw', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # 910 decisões
+        ['--red', 'Razzle', '--blue', 'Takahide', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # 832 decisões
+        ['--red', 'Emmitt', '--blue', 'Razzle', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # 549 decisões
+        # Acrescentada à mão (a da caça `--seed-base 1200`): a Whisper (`swift_justice`) força o movimento da carta
+        # de defesa da Razzle, e quem anda é a peça atingida, não o herói. O `gravar_cobertura.py` não a escolheria.
+        ['--red', 'Cutter,Razzle', '--blue', 'Whisper,Hanu', '--game-type', 'QUICK', '--seeds', '1200', '--agent', 'close'],  # 46 trechos
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }

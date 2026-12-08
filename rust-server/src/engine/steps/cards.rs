@@ -642,7 +642,7 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
     let defender = [defender_key, Key::DefenderId]
         .into_iter()
         .find_map(|k| st.ctx.get(k).filter(|v| v.truthy()).and_then(Val::entity));
-    let Some(h) = defender.and_then(|d| st.hero_of(d)) else {
+    let Some((raw, h)) = defender.and_then(|d| Some((d, st.hero_of(d)?))) else {
         return StepResult::done();
     };
     let me = st.hero_entity(h);
@@ -653,7 +653,9 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
     }
     // Quem defende "faz" a ação de movimento (se puder): o que proíbe movimento vale contra a
     // carta de defesa.
-    if !rules::can_perform_action(game, st, me, Action::Movement, Some(card)) {
+    // `str(defender_id)`: o id cru do defensor (a peça, no herói de várias peças) é quem anda e
+    // quem o texto das proibições confere; o dono da carta e da mão sai de `get_hero`.
+    if !rules::can_perform_action(game, st, raw, Action::Movement, Some(card)) {
         return StepResult::done();
     }
     // Virada para baixo, a carta perdeu as ações (`current_*`).
@@ -667,18 +669,23 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
     }
     st.ctx.push_action_context(Action::Movement, card, me);
     let (value, mut action_steps) = if primary {
-        let stats = crate::effects::compute_card_stats(game, st, me, card);
+        let stats = crate::effects::compute_card_stats(game, st, raw, card);
         let steps = if game.effect(card).is_some() {
             crate::effects::get_steps(game, st, h, card)
         } else {
-            vec![MoveSequence::new(h, stats.primary_value, Key::TargetHex).into()]
+            let step = MoveSequence {
+                piece: (raw != me).then_some(raw),
+                ..MoveSequence::new(h, stats.primary_value, Key::TargetHex)
+            };
+            vec![step.into()]
         };
         (stats.primary_value, steps)
     } else {
         let base = secondary.unwrap_or(0);
-        let value = rules::computed_stat(game, st, me, Stat::Movement, base);
+        let value = rules::computed_stat(game, st, raw, Stat::Movement, base);
         let step = MoveSequence {
             range_stat: true,
+            piece: (raw != me).then_some(raw),
             ..MoveSequence::new(h, base, Key::TargetHex)
         };
         (value, vec![step.into()])
@@ -705,7 +712,7 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
     // (a incapacidade dele não para o texto de quem atacou).
     let mut steps: Vec<Frame> = vec![
         Step::SetActor {
-            actor: UnitRef::Id(me),
+            actor: UnitRef::Id(raw),
             save_key: Some(Key::SjSavedActor),
         }
         .into(),

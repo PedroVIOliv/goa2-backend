@@ -268,7 +268,8 @@ pub fn is_immune_to_actor(
         return false;
     }
     // `_controller_id`: o herói de várias peças e as peças dele são o mesmo jogador.
-    if let EntityKind::HeroPiece { hero } = st.entities[target as usize].kind
+    if st.multi_piece
+        && let EntityKind::HeroPiece { hero } = st.entities[target as usize].kind
         && actor.and_then(|a| st.hero_of(a)) == Some(hero)
     {
         return false;
@@ -733,10 +734,11 @@ pub fn defeat_unit(
     // Herói de várias peças: derrotar qualquer peça derrota o herói e tira todas as peças.
     let mut pieces: Vec<EntityId> = Vec::new();
     let mut victim = victim;
-    if matches!(
-        st.entities[victim as usize].kind,
-        EntityKind::HeroPiece { .. }
-    ) || matches!(st.entities[victim as usize].kind, EntityKind::Hero(h) if !game.heroes[h as usize].pieces.is_empty())
+    if st.multi_piece
+        && (matches!(
+            st.entities[victim as usize].kind,
+            EntityKind::HeroPiece { .. }
+        ) || matches!(st.entities[victim as usize].kind, EntityKind::Hero(h) if !game.heroes[h as usize].pieces.is_empty()))
     {
         match multi_piece_victim(game, st, victim) {
             Some((owner, on_board)) => {

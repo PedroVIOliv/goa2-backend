@@ -27,6 +27,9 @@ pub struct MoveSequence {
     pub force_straight_line: bool,
     /// Só destinos a exatamente o alcance.
     pub force_full_distance: bool,
+    /// `unit_id` quando é o id cru de uma peça (o defensor de várias peças que anda à força):
+    /// anda a peça, sem passar pela peça ligada.
+    pub piece: Option<EntityId>,
 }
 
 impl MoveSequence {
@@ -40,13 +43,18 @@ impl MoveSequence {
             pass_through: false,
             force_straight_line: false,
             force_full_distance: false,
+            piece: None,
         }
     }
 
     pub fn resolve(&self, optional: bool, game: &Game, st: &mut State) -> StepResult {
         let destination_key = self.destination_key;
-        // `resolve_board_actor`: o herói de várias peças age pela peça ligada.
-        let actor = st.board_actor(st.hero_entity(self.unit));
+        // `resolve_board_actor`: o herói de várias peças age pela peça ligada; um id de peça vale
+        // por ela mesma.
+        let actor = match self.piece {
+            Some(piece) => piece,
+            None => st.board_actor(st.hero_entity(self.unit)),
+        };
         let action_range = if self.range_stat {
             rules::computed_stat(game, st, actor, Stat::Movement, self.range)
         } else {
