@@ -132,6 +132,10 @@ def cmp_value(path, py, rs, ctx):
                 allow(f"{k}: tempo")
             elif k in ID_KEYS and isinstance(py[k], str) and isinstance(rs[k], str):
                 check_id(sub, k, py[k], rs[k])
+            elif k == "id" and ".starting_position.requests[" in path and isinstance(py[k], str):
+                # O pedido de troca de posição: o mesmo namespace do `request_id` que o cliente
+                # devolve em `respond_swap`.
+                check_id(sub, "request_id", py[k], rs[k])
             elif k == "view" and ctx["sem_visao"] and ctx["top"]:
                 if isinstance(py[k], dict) and isinstance(rs[k], dict):
                     allow("view: conteúdo ignorado (--sem-visao, F1a)")
@@ -148,6 +152,15 @@ def cmp_value(path, py, rs, ctx):
             cmp_value(f"{path}[{i}]", x, y, {**ctx, "top": False})
     elif type(py) is not type(rs) and not (isinstance(py, (int, float)) and isinstance(rs, (int, float))):
         differ(path, py, rs, "tipos diferentes")
+    elif (
+        path.endswith(".ERROR.detail")
+        and isinstance(py, str)
+        and isinstance(rs, str)
+        and py.startswith("1 validation error for Hex")
+        and rs.startswith("Invalid destination")
+    ):
+        # F11: o texto do `ValidationError` do Pydantic para um `destination` que não é um hex.
+        allow("STARTING_POSITION: texto do ValidationError do Pydantic para um destino que não é hex")
     elif py != rs:
         # Um texto com ids sorteados dentro (o `ERROR` de `request_id` velho cita o pedido em
         # aberto): igual se o resto bate e cada id é o mesmo, pelo primeiro aparecimento.
@@ -244,6 +257,8 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
 
 
 HEX32 = re.compile(r"\b[0-9a-f]{32}\b")
+# O texto de um destino que não é hex: o do Pydantic (Python) e o do Rust (já permitido nos quadros).
+BAD_DESTINATION = re.compile(r"'detail': '(?:1 validation error for Hex.*?|Invalid destination: [^']*)'\}")
 
 
 def probe_sections(path):
@@ -334,8 +349,9 @@ def compare_probes(py_path, rs_path):
             differ(f"sonda '{n}'", la, lb)
     for name in ("erros:",):
         # Os ids sorteados que o texto cita já foram conferidos nos quadros (`cmp_value`).
-        la = [HEX32.sub("<id>", ln) for k in py for ln in py[k] if ln.startswith(name)]
-        lb = [HEX32.sub("<id>", ln) for k in rs for ln in rs[k] if ln.startswith(name)]
+        norm = lambda ln: BAD_DESTINATION.sub("'detail': '<destino que não é hex>'}", HEX32.sub("<id>", ln))  # noqa: E731
+        la = [norm(ln) for k in py for ln in py[k] if ln.startswith(name)]
+        lb = [norm(ln) for k in rs for ln in rs[k] if ln.startswith(name)]
         if la != lb:
             differ(f"sonda '{name}'", la, lb)
 
