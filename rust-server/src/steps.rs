@@ -291,6 +291,13 @@ pub enum Step {
     RemoveMarker {
         marker: crate::state::MarkerType,
     },
+    /// `CoDirectionalDragStep` (`steps/movement.py`): a âncora vai à casa escolhida e o parceiro
+    /// anda o mesmo vetor. As chaves: âncora, parceiro, destino da âncora, destino do parceiro.
+    CoDirectionalDrag {
+        keys: [Key; 4],
+        ignore_path_obstacles: bool,
+        anchor_is_token: bool,
+    },
     // Fim da rodada (`src/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
     EndPhase,
@@ -769,6 +776,17 @@ impl Step {
                 value,
             } => crate::steps::markers::place_marker(*marker, *target_key, *value, st),
             Step::RemoveMarker { marker } => crate::steps::markers::remove_marker(*marker, st),
+            Step::CoDirectionalDrag {
+                keys,
+                ignore_path_obstacles,
+                anchor_is_token,
+            } => crate::steps::movement::co_directional_drag(
+                *keys,
+                *ignore_path_obstacles,
+                *anchor_is_token,
+                game,
+                st,
+            ),
             Step::EndPhase => crate::end_phase::end_phase(st),
             Step::MinionBattle => crate::end_phase::minion_battle(game, st),
             Step::ChooseMinionRemoval {
