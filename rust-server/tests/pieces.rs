@@ -3021,7 +3021,7 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     }
 }
 
-/// Trinkets, a aura da Barrier: o efeito preso à ficha (`token_bound`) dá +1 de defesa a quem
+/// Trinkets, a aura da Barrier: o efeito preso à ficha (`token`) dá +1 de defesa a quem
 /// está ao lado dela, não acaba por duração nem com quem o criou, e sai quando a ficha sai.
 #[test]
 fn token_bound_effect_lives_and_dies_with_its_token() {
@@ -3066,7 +3066,8 @@ fn token_bound_effect_lives_and_dies_with_its_token() {
     let token = st.ctx.entity(Key::BarrierToken0).unwrap();
     assert_eq!(st.active_effects.len(), 1);
     let effect = &st.active_effects[0];
-    assert!(effect.token_bound && effect.source_card.is_none());
+    assert!(effect.token.is_some() && effect.source_card.is_none());
+    assert_eq!(effect.token, effect.scope.origin);
     assert_eq!(effect.scope.origin, Some(token));
     let defense =
         |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
@@ -3673,7 +3674,7 @@ fn totem_sacrifices_itself_instead_of_the_defeated_minion() {
     let protection = ActiveEffect {
         source: me,
         is_active: true,
-        token_bound: true,
+        token: Some(totem),
         sacrifice_origin_token: true,
         ..ActiveEffect::new(
             EffectType::MinionProtection,

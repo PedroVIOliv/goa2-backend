@@ -10,7 +10,6 @@ use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, State
 use crate::effects;
 use crate::engine::active::{self, DisplacementType, EffectType};
 use crate::engine::context::{Key, Val};
-use crate::not_ported;
 
 const MARKER_TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
 
@@ -131,15 +130,30 @@ pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
 }
 
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
+#[inline]
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
+    computed_stat_card(game, st, unit, stat, base, None)
+}
+
+/// `get_computed_stat(..., performing_card=card)`: o valor de uma carta que o chamador já sabe
+/// qual é (`compute_card_stats`, a defesa escolhida). Sem ela (`None`), a carta da ação é a de
+/// `State::performing_card`. Só as auras e o BASIC_ACTION_STAT_BONUS leem a carta.
+pub fn computed_stat_card(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    stat: Stat,
+    base: i32,
+    card: Option<CardId>,
+) -> i32 {
     match st.entities[unit as usize].kind {
         EntityKind::Hero(h) if !st.multi_piece || game.heroes[h as usize].pieces.is_empty() => {
-            stat_total(game, st, unit, Some(h), &[unit], stat, base)
+            stat_total(game, st, unit, Some(h), &[unit], stat, base, card)
         }
-        EntityKind::Minion { .. } => stat_total(game, st, unit, None, &[unit], stat, base),
+        EntityKind::Minion { .. } => stat_total(game, st, unit, None, &[unit], stat, base, card),
         EntityKind::Token(_) | EntityKind::Turret => base,
         EntityKind::Hero(_) | EntityKind::HeroPiece { .. } => {
-            computed_stat_multi(game, st, unit, stat, base)
+            computed_stat_multi(game, st, unit, stat, base, card)
         }
     }
 }
@@ -150,7 +164,14 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
 /// soma do dono: cada efeito entra uma vez).
 #[cold]
 #[inline(never)]
-fn computed_stat_multi(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
+fn computed_stat_multi(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    stat: Stat,
+    base: i32,
+    card: Option<CardId>,
+) -> i32 {
     let (h, owner) = match st.entities[unit as usize].kind {
         EntityKind::HeroPiece { hero } => (hero, st.hero_entity(hero)),
         EntityKind::Hero(h) => (h, unit),
@@ -158,27 +179,28 @@ fn computed_stat_multi(game: &Game, st: &State, unit: EntityId, stat: Stat, base
     };
     if unit != owner {
         if stat == Stat::Initiative {
-            return computed_stat(game, st, owner, stat, base);
+            return computed_stat_card(game, st, owner, stat, base, card);
         }
-        return stat_total(game, st, unit, Some(h), &[unit], stat, base);
+        return stat_total(game, st, unit, Some(h), &[unit], stat, base, card);
     }
     if stat != Stat::Initiative {
         let board = st.board_actor(unit);
         if board != unit {
-            return computed_stat(game, st, board, stat, base);
+            return computed_stat_card(game, st, board, stat, base, card);
         }
     }
     let pieces = st.piece_ids(game, h);
     if pieces.is_empty() {
-        stat_total(game, st, unit, Some(h), &[unit], stat, base)
+        stat_total(game, st, unit, Some(h), &[unit], stat, base, card)
     } else {
-        stat_total(game, st, unit, Some(h), &pieces, stat, base)
+        stat_total(game, st, unit, Some(h), &pieces, stat, base, card)
     }
 }
 
 /// O corpo de `get_computed_stat`. `scope` são as unidades que o escopo dos efeitos de área
-/// consulta (uma só, fora o herói de várias peças sem peça ligada).
+/// consulta (uma só, fora o herói de várias peças sem peça ligada); `card`, o `performing_card`.
 #[inline]
+#[allow(clippy::too_many_arguments)] // ponto único do caminho quente; um struct custaria a cópia
 fn stat_total(
     game: &Game,
     st: &State,
@@ -187,6 +209,7 @@ fn stat_total(
     scope: &[EntityId],
     stat: Stat,
     base: i32,
+    card: Option<CardId>,
 ) -> i32 {
     let mut total = base;
     // 1. Itens (DOUBLE_ITEMS dobra).
@@ -229,14 +252,14 @@ fn stat_total(
         }
     }
     if let Some(h) = hero {
-        // 2b. Precisa da carta da ação (`performing_card`), que só entra com quem cria o efeito.
+        // 2b. Bônus uniforme nas ações básicas (a família Broom da Cordelia, ou um override).
         if active::has_type(st, EffectType::BasicActionStatBonus) {
-            not_ported!("BASIC_ACTION_STAT_BONUS (performing_card)");
+            total += basic_action_bonus(game, st, h, scope, stat, card);
         }
         // 3. Auras de carta (só 3 cartas do jogo as têm: sem elas na mesa, nem percorre).
         if game.has_stat_auras {
             for c in active_aura_cards(game, st, h) {
-                total += effects::stat_auras(game, st, unit, h, c, stat);
+                total += effects::stat_auras(game, st, unit, h, c, stat, card);
             }
         }
         // 4. Marcadores no herói (em qualquer peça dele).
@@ -255,6 +278,44 @@ fn stat_total(
         }
     }
     total
+}
+
+/// `get_computed_stat`, item 2b: os efeitos BASIC_ACTION_STAT_BONUS somam o `stat_value` a uma
+/// ação básica (carta sem nível) de movimento, iniciativa, ataque ou defesa, para quem está no
+/// escopo (sem a conta de imunidade). `card` é o `performing_card` e, sem ele, a carta da ação.
+#[cold]
+#[inline(never)]
+fn basic_action_bonus(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    scope: &[EntityId],
+    stat: Stat,
+    card: Option<CardId>,
+) -> i32 {
+    let Some(card) = card.or_else(|| st.performing_card(hero)) else {
+        return 0;
+    };
+    if !is_basic(game, card)
+        || !matches!(
+            stat,
+            Stat::Movement | Stat::Initiative | Stat::Attack | Stat::Defense
+        )
+    {
+        return 0;
+    }
+    st.active_effects
+        .iter()
+        .filter(|e| {
+            e.effect_type == EffectType::BasicActionStatBonus && active::is_effect_active(e, st)
+        })
+        .filter(|e| {
+            scope
+                .iter()
+                .any(|&u| active::is_unit_in_effect_scope(game, st, e, u))
+        })
+        .map(|e| e.stat_value)
+        .sum()
 }
 
 /// `ValidationService.can_perform_action` (`validation_actions.py`). `card` é o

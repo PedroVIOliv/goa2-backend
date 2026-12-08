@@ -21,7 +21,8 @@ use crate::data::{CardState, Color, Stat, Tier};
 use crate::domain::board::{Hex, MinionType, Team};
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, Marker, MarkerType, Phase, State};
 use crate::engine::active::{
-    ActiveEffect, AffectsFilter, DisplacementType, DurationType, EffectScope, EffectType, Shape,
+    ActiveEffect, AffectsFilter, Axis, DisplacementType, DurationType, EffectScope, EffectType,
+    Shape,
 };
 use crate::engine::combat::{Victory, Winner};
 use crate::engine::session::{Session, SessionResult, py_repr, py_str};
@@ -1572,6 +1573,31 @@ fn payload_list<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Uma casa `{q, r, s}` (o `Hex` do Python: a soma tem de dar zero) ou `None` se falta ou é nula.
+fn payload_hex(raw: &Map<String, Value>, key: &str) -> Result<Option<Hex>, OverrideError> {
+    let object = match raw.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(o)) => o,
+        Some(_) => return Err(invalid_effect(format!("{key} must be an object"))),
+    };
+    let coord = |name: &str| -> Result<i128, OverrideError> {
+        let v = object
+            .get(name)
+            .ok_or_else(|| invalid_effect(format!("{key}.{name} is required")))?;
+        lax_int(v).map_err(|(_, msg)| invalid_effect(format!("{key}.{name}: {msg}")))
+    };
+    let (q, r, s) = (coord("q")?, coord("r")?, coord("s")?);
+    if q + r + s != 0 {
+        return Err(invalid_effect(format!(
+            "{key} ({q}, {r}, {s}) must sum to 0"
+        )));
+    }
+    let small = |n: i128| {
+        i8::try_from(n).map_err(|_| invalid_effect(format!("{key} is out of range on this server")))
+    };
+    Ok(Some(Hex::new(small(q)?, small(r)?)))
+}
+
 /// O que o modelo reduzido não guarda: um valor diferente do padrão é recusado.
 fn unsupported(raw: &Map<String, Value>, key: &str, default: &Value) -> Result<(), OverrideError> {
     match raw.get(key) {
@@ -1627,49 +1653,38 @@ fn effect_from_payload(
             ))
         })?),
     };
-    for key in [
-        "token_id",
-        "granted_passive_effect_id",
-        "marker_type",
-        "split_axis",
-        "isolated_hex",
-        "named_color",
-        "barrier_origin_id",
-    ] {
-        unsupported(raw, key, &Value::Null)?;
-    }
-    unsupported(raw, "split_value", &Value::from(0))?;
+    // A passiva concedida e o contador dela (Cordelia, beta) e os passos de encerramento (que o
+    // Rust guarda como passos de verdade, sem leitor de JSON) ficam recusados.
+    unsupported(raw, "granted_passive_effect_id", &Value::Null)?;
     unsupported(raw, "passive_uses_this_turn", &Value::from(0))?;
     unsupported(raw, "finishing_steps", &Value::Array(Vec::new()))?;
-    let effect_type: EffectType = payload_enum(required("effect_type")?, "effect_type")?;
-    // Topologia (NebKher) muda as conexões do tabuleiro; um efeito dela criado à mão não tem as
-    // casas que o Python guarda nele, então fica recusado.
-    if matches!(
-        effect_type,
-        EffectType::TopologySplit | EffectType::TopologyIsolation
-    ) {
-        return Err(invalid_effect(format!(
-            "effect_type {} is not supported by this server",
-            effect_type.name()
-        )));
+    // `marker_type` só ancora o efeito a um marcador no modelo do Python: nenhuma regra o lê.
+    match payload_str(raw, "marker_type")? {
+        None | Some("venom" | "poison" | "bounty") => {}
+        Some(_) => return Err(invalid_effect("marker_type is not valid")),
     }
+    let token = match payload_str(raw, "token_id")? {
+        None => None,
+        Some(text) => Some(entity("token_id", text)?),
+    };
+    let barrier_origin = match payload_str(raw, "barrier_origin_id")? {
+        None => None,
+        Some(text) => Some(entity("barrier_origin_id", text)?),
+    };
+    let effect_type: EffectType = payload_enum(required("effect_type")?, "effect_type")?;
     let scope = match required("scope")? {
         Value::Object(s) => s,
         _ => return Err(invalid_effect("scope must be an object")),
     };
-    unsupported(scope, "origin_hex", &Value::Null)?;
-    unsupported(scope, "direction", &Value::Null)?;
+    // `direction` (0 a 5, só a forma LINE o cita) nenhuma regra o lê: só se confere que é inteiro.
+    payload_opt_int(scope, "direction")?;
+    let origin_hex = payload_hex(scope, "origin_hex")?;
     let shape: Shape = payload_enum(
         scope
             .get("shape")
             .ok_or_else(|| invalid_effect("scope.shape is required"))?,
         "scope.shape",
     )?;
-    if shape == Shape::Line {
-        return Err(invalid_effect(
-            "scope.shape line is not supported by this server",
-        ));
-    }
     let affects: AffectsFilter = match scope.get("affects") {
         None => AffectsFilter::AllUnits,
         Some(v) => payload_enum(v, "scope.affects")?,
@@ -1707,6 +1722,27 @@ fn effect_from_payload(
         duration,
     );
     e.id = number;
+    e.token = token;
+    e.barrier_origin = barrier_origin;
+    e.origin_hex = origin_hex;
+    e.split_axis = match payload_str(raw, "split_axis")? {
+        None => None,
+        Some("q") => Some(Axis::Q),
+        Some("r") => Some(Axis::R),
+        Some("s") => Some(Axis::S),
+        Some(_) => {
+            return Err(invalid_effect(
+                "split_axis must be q, r or s on this server",
+            ));
+        }
+    };
+    e.split_value = i8::try_from(payload_int(raw, "split_value", 0)?)
+        .map_err(|_| invalid_effect("split_value is out of range on this server"))?;
+    e.isolated_hex = payload_hex(raw, "isolated_hex")?;
+    e.named_color = match raw.get("named_color") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(payload_enum::<Color>(v, "named_color")?),
+    };
     e.source = source;
     e.source_card = source_card;
     e.subject = subject;
@@ -1721,7 +1757,7 @@ fn effect_from_payload(
         .into_iter()
         .collect();
     e.except_attackers = match raw.get("except_attacker_ids") {
-        None => Vec::new(),
+        None => Box::default(),
         Some(Value::Array(items)) => items
             .iter()
             .map(|v| match v.as_str() {

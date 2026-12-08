@@ -651,7 +651,7 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
             "shape": e.scope.shape.name(),
             "range": e.scope.range,
             "origin_id": e.scope.origin.map(unit),
-            "origin": Value::Null,
+            "origin": e.origin_hex.map(|h| json!({"q": h.q, "r": h.r, "s": h.s()})),
             "affects": e.scope.affects.name(),
         },
         "stat_type": e.stat_type.map(|s| s.name()),

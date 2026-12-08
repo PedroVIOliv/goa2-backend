@@ -927,9 +927,8 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
         .flatten()
         .map(Sel::Card)
         .collect();
-    if options.is_empty() {
-        not_ported!("UPGRADE_PHASE sem opções (todo herói pendente só com nível III)");
-    }
+    // Sem opções (todo herói pendente só com cartas de nível III, o que só um override cria) o
+    // Python pergunta assim mesmo, e a resposta, qualquer que seja, o faz perguntar de novo.
     st.ask(Request::new(
         ReqKind::UpgradePhase,
         Player::Simultaneous,

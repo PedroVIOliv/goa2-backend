@@ -385,6 +385,7 @@ pub fn stat_auras(
     hero: u8,
     card: CardId,
     stat: Stat,
+    performing: Option<CardId>,
 ) -> i32 {
     let Some(info) = game.effect(card) else {
         return 0;
@@ -392,14 +393,22 @@ pub fn stat_auras(
     info.stat_auras
         .iter()
         .filter(|a| a.stat_type == stat)
-        .map(|a| aura_bonus(game, st, unit, hero, a))
+        .map(|a| aura_bonus(game, st, unit, hero, a, performing))
         .sum()
 }
 
-fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura) -> i32 {
+fn aura_bonus(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    hero: u8,
+    aura: &StatAura,
+    performing: Option<CardId>,
+) -> i32 {
     if aura.basic_only || aura.action_type_only.is_some() {
-        // `card_for_stats`: a carta da ação em curso. Numa ação aninhada é a `performing_card`.
-        let Some(card) = st.performing_card(hero) else {
+        // `card_for_stats`: a `performing_card` explícita, senão a carta da ação em curso (numa
+        // ação aninhada, a do contexto).
+        let Some(card) = performing.or_else(|| st.performing_card(hero)) else {
             return 0;
         };
         if aura.basic_only && !crate::engine::rules::is_basic(game, card) {
@@ -486,7 +495,9 @@ pub fn compute_card_stats(
 ) -> CardStats {
     let def = &game.cards[card as usize];
     let base = crate::engine::rules::current_primary_value(game, st, card).unwrap_or(0) as i32;
-    let stat = |s: Stat, v: i32| crate::engine::rules::computed_stat(game, st, unit, s, v);
+    let stat = |s: Stat, v: i32| {
+        crate::engine::rules::computed_stat_card(game, st, unit, s, v, Some(card))
+    };
     let primary_value = match crate::engine::rules::current_primary(game, st, card) {
         Some(Action::Attack) => stat(Stat::Attack, base),
         Some(Action::Movement) => stat(Stat::Movement, base),
