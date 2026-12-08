@@ -340,13 +340,15 @@ impl Live {
                     selection: json!("SKIP"),
                 },
             )),
-            (Owed::Upgrade { request_id, .. }, Choice::Upgrade { hero, card }) => {
+            // Quem decide e grava o lance é o `owner` (`decision.hero_id` do Python); a carta pode
+            // ser de outro bot que ainda deve upgrade, e vai no `hero_id` da seleção.
+            (Owed::Upgrade { owner, request_id }, Choice::Upgrade { hero, card }) => {
                 let selection = json!({
                     "hero_id": hero_id(hero),
                     "card_id": self.game.cards[card as usize].id,
                 });
                 Some((
-                    hero,
+                    *owner,
                     Mutation::Submit {
                         request_id: Some(request_id.clone()),
                         selection,

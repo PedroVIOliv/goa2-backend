@@ -1128,13 +1128,22 @@ fn choice_from(text: &str) -> Option<Choice> {
 /// mas não foi oferecida: o motor decide o que fazer (em geral o passo pergunta de novo, como o
 /// Python). `None` se não é nada que o motor conheça.
 ///
-/// No `UPGRADE_PHASE` a resposta é `{"hero_id", "card_id"}` e só vale a carta do próprio herói.
+/// No `UPGRADE_PHASE` a resposta é `{"hero_id", "card_id"}` e vale a carta do herói de `hero_id`
+/// (sem ele, de `hero`). Ao vivo o `check_turn` já recusou `hero_id` de outro jogador; no refazer
+/// do log, um bot pode ter feito o upgrade de outro bot, e o log grava quem decidiu (como o Python).
 pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value) -> Option<Sel> {
     let request = st.request.as_ref()?;
     if request.kind == ReqKind::UpgradePhase {
         let card_id = selection.get("card_id")?.as_str()?;
+        let owner = match selection.get("hero_id").filter(|t| !t.is_null()) {
+            Some(target) => {
+                let target = target.as_str()?;
+                game.heroes.iter().position(|g| g.id == target)? as u8
+            }
+            None => hero,
+        };
         return request.options.iter().copied().find(
-            |o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == card_id && game.card_owner(*c) == Some(hero)),
+            |o| matches!(o, Sel::Card(c) if game.cards[*c as usize].id == card_id && game.card_owner(*c) == Some(owner)),
         );
     }
     if let Some(offered) = request
