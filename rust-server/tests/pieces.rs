@@ -4112,3 +4112,394 @@ fn nebkher_token_and_previous_slot_filters() {
     st.heroes[1].played = Vec::new();
     assert!(!check(&st, Filter::HasPreviousSlotCard));
 }
+
+// ---------------------------------------------------------------------------------------
+// Gydion (lote 12): o livro de feitiços e as peças que ele trouxe
+// ---------------------------------------------------------------------------------------
+
+/// O feitiço do herói `hero` com este id.
+fn spell(g: &Game, hero: usize, id: &str) -> u16 {
+    g.heroes[hero]
+        .spells
+        .clone()
+        .find(|&c| g.cards[c as usize].id == id)
+        .unwrap()
+}
+
+/// Os nomes dos tipos dos eventos que saíram, na ordem, com o JSON de cada um.
+fn event_log(g: &Game, st: &mut State) -> Vec<serde_json::Value> {
+    let events = st.take_events();
+    events
+        .iter()
+        .map(|e| goa2::domain::wire::event_json(g, st, e))
+        .collect()
+}
+
+/// `PrepareSpellbookStep`: todo feitiço fora do livro volta virado para baixo, em ordem de id (o
+/// evento lista os ids ordenados e quantos há no livro depois), e o efeito de um feitiço gasto
+/// acaba junto com ele.
+#[test]
+fn prepare_spellbook_returns_every_spent_spell_facedown_in_id_order() {
+    use goa2::data::CardState;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    st.events = Events::on();
+    // Todos os feitiços começam fora do livro, virados para cima.
+    for c in g.heroes[0].spells.clone() {
+        assert_eq!(st.cards[c as usize].state, CardState::OutsideSpellbook);
+        assert!(!st.cards[c as usize].facedown);
+    }
+    // Um feitiço com efeito ativo (Shield): voltar ao livro o cancela.
+    let shield = spell(&g, 0, "shield");
+    let me = st.hero_entity(0);
+    let effect = ActiveEffect {
+        source: me,
+        source_card: Some(shield),
+        is_active: true,
+        basic_attacks_only: true,
+        ..ActiveEffect::new(
+            EffectType::AttackImmunity,
+            EffectScope {
+                shape: Shape::Global,
+                range: 0,
+                origin: None,
+                affects: AffectsFilter::AllUnits,
+            },
+            DurationType::ThisRound,
+        )
+    };
+    create_effect(&g, &mut st, effect);
+    assert_eq!(st.active_effects.len(), 1);
+
+    run(&g, &mut st, vec![Step::PrepareSpellbook]);
+    for c in g.heroes[0].spells.clone() {
+        assert_eq!(st.cards[c as usize].state, CardState::Spellbook);
+        assert!(st.cards[c as usize].facedown);
+    }
+    assert!(st.active_effects.is_empty());
+    let events = event_log(&g, &mut st);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event_type"], "SPELLBOOK_PREPARED");
+    assert_eq!(events[0]["actor_id"], g.heroes[0].id.as_str());
+    let returned: Vec<&str> = events[0]["metadata"]["returned_spell_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let mut sorted = returned.clone();
+    sorted.sort_unstable();
+    assert_eq!(returned, sorted);
+    assert_eq!(returned.len(), 22);
+    assert_eq!(events[0]["metadata"]["spellbook_count"], 22);
+
+    // Com o livro cheio, repetir não devolve nada.
+    run(&g, &mut st, vec![Step::PrepareSpellbook]);
+    let events = event_log(&g, &mut st);
+    assert_eq!(
+        events[0]["metadata"]["returned_spell_ids"],
+        serde_json::json!([])
+    );
+}
+
+/// `CastSpellStep`: só os preparados e permitidos são oferecidos, e o ensaio tira o feitiço de
+/// ataque sem alvo (a Magic Missile com o inimigo longe). Escolhido, o feitiço sai do livro virado
+/// para cima, o evento `SPELL_CAST` sai e o menu da ação do feitiço abre para quem lança.
+#[test]
+fn cast_spell_offers_only_prepared_allowed_castable_spells() {
+    use goa2::data::CardState;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    st.events = Events::on();
+    st.phase = goa2::domain::state::Phase::Resolution;
+    let allowed = vec![
+        spell(&g, 0, "magic_missile"),
+        spell(&g, 0, "expeditious_retreat"),
+        spell(&g, 0, "shocking_grasp"),
+    ];
+    let cast = || {
+        Step::CastSpell(Box::new(goa2::engine::steps::spells::CastSpell {
+            allowed: allowed.clone(),
+            caster: 0,
+        }))
+    };
+    // Sem feitiço preparado: nada a escolher, e a ação não aborta fora do ensaio.
+    run(&g, &mut st, vec![cast()]);
+    assert!(st.request.is_none() && st.stack.is_empty());
+
+    run(&g, &mut st, vec![Step::PrepareSpellbook]);
+    st.take_events();
+    run(&g, &mut st, vec![cast()]);
+    let request = st.request.clone().expect("pede o feitiço");
+    assert_eq!(request.kind, ReqKind::SelectCard);
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        "Choose a prepared spell to cast"
+    );
+    // Os dois ataques não têm alvo (o Brogan está longe): só o movimento é oferecido.
+    assert_eq!(
+        request.options,
+        vec![Sel::Card(spell(&g, 0, "expeditious_retreat"))]
+    );
+
+    let retreat = spell(&g, 0, "expeditious_retreat");
+    submit_input(&mut st, Sel::Card(retreat)).unwrap();
+    process_stack(&g, &mut st);
+    assert_eq!(
+        st.cards[retreat as usize].state,
+        CardState::OutsideSpellbook
+    );
+    assert!(!st.cards[retreat as usize].facedown);
+    let events = event_log(&g, &mut st);
+    assert_eq!(events[0]["event_type"], "SPELL_CAST");
+    assert_eq!(events[0]["metadata"]["spell_id"], "expeditious_retreat");
+    assert_eq!(events[0]["metadata"]["owner_id"], g.heroes[0].id.as_str());
+    assert_eq!(events[0]["metadata"]["caster_id"], g.heroes[0].id.as_str());
+    // O menu do feitiço lançado: a ação primária (o movimento), mais as ações comuns da carta.
+    let request = st.request.clone().expect("pede a ação do feitiço");
+    assert_eq!(request.kind, ReqKind::ChooseAction);
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        "Choose an action to perform on Expeditious Retreat"
+    );
+    assert_eq!(request.options[0], Sel::Action(Action::Movement));
+}
+
+/// `WishSequenceStep`: conta cada Wish e só o terceiro dá a vitória ao time de quem lançou, depois
+/// de o feitiço escolhido resolver. A sequência é fronteira de aborto de ação.
+#[test]
+fn wish_sequence_counts_each_cast_and_wins_on_the_third() {
+    use goa2::domain::board::Team;
+    use goa2::domain::state::Phase;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    st.events = Events::on();
+    st.phase = Phase::Resolution;
+    let wish = || Step::WishSequence {
+        caster: 0,
+        started: false,
+        required: 3,
+        perform_wish_action: false,
+    };
+    assert!(wish().is_abort_boundary());
+
+    // O primeiro: conta, não há outro feitiço preparado para escolher, e o jogo segue.
+    run(&g, &mut st, vec![wish()]);
+    assert_eq!(st.heroes[0].wish_cast_count, 1);
+    assert_eq!((st.phase, st.winner), (Phase::Resolution, None));
+    let events = event_log(&g, &mut st);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event_type"], "WISH_CAST_COUNT_CHANGED");
+    assert_eq!(events[0]["metadata"]["count"], 1);
+    assert_eq!(events[0]["metadata"]["required"], 3);
+
+    st.heroes[0].wish_cast_count = 2;
+    run(&g, &mut st, vec![wish()]);
+    assert_eq!(st.heroes[0].wish_cast_count, 3);
+    assert_eq!((st.phase, st.winner), (Phase::GameOver, Some(Team::Red)));
+    let events = event_log(&g, &mut st);
+    let names: Vec<_> = events
+        .iter()
+        .map(|e| e["event_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["WISH_CAST_COUNT_CHANGED", "GAME_OVER"]);
+    assert_eq!(events[1]["metadata"]["condition"], "WISH");
+    assert_eq!(events[1]["metadata"]["winner"], "RED");
+    assert_eq!(events[1]["metadata"]["winner_type"], "TEAM");
+}
+
+/// `RemovePreparedSpellsStep` (Find Familiar): tira até 3 feitiços preparados, um de cada vez, e
+/// pode parar. Tirar não é lançar.
+#[test]
+fn remove_prepared_spells_takes_up_to_three_and_can_stop() {
+    use goa2::data::CardState;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    st.events = Events::on();
+    run(&g, &mut st, vec![Step::PrepareSpellbook]);
+    st.take_events();
+    let remove = || Step::RemovePreparedSpells {
+        caster: 0,
+        max: 3,
+        removed: Vec::new(),
+    };
+    run(&g, &mut st, vec![remove()]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(
+        request.prompt.render(&g, &st, &request.options),
+        "Find Familiar: remove up to three other prepared spells (0/3)"
+    );
+    assert!(request.can_skip);
+    assert_eq!(request.options.len(), 22);
+    let (first, second) = (spell(&g, 0, "wish"), spell(&g, 0, "polymorph"));
+    submit_input(&mut st, Sel::Card(first)).unwrap();
+    process_stack(&g, &mut st);
+    assert_eq!(st.cards[first as usize].state, CardState::OutsideSpellbook);
+    assert!(!st.cards[first as usize].facedown);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.options.len(), 21);
+    assert!(
+        request
+            .prompt
+            .render(&g, &st, &request.options)
+            .ends_with("(1/3)")
+    );
+    submit_input(&mut st, Sel::Card(second)).unwrap();
+    process_stack(&g, &mut st);
+    // Parar na terceira pergunta: o que foi tirado fica fora do livro, o resto fica.
+    submit_input(&mut st, Sel::Choice(Choice::Skip)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none());
+    assert_eq!(
+        g.heroes[0]
+            .spells
+            .clone()
+            .filter(|&c| st.cards[c as usize].state == CardState::OutsideSpellbook)
+            .count(),
+        2
+    );
+    let events = event_log(&g, &mut st);
+    let names: Vec<_> = events
+        .iter()
+        .map(|e| e["event_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["SPELL_REMOVED_FROM_SPELLBOOK"; 2]);
+    assert_eq!(events[0]["metadata"]["spell_id"], "wish");
+}
+
+/// `RestoreSpentLifeCounterStep` (Energy Drain): devolve vidas ao time de quem lançou, nunca
+/// além das que ele tinha no começo.
+#[test]
+fn restore_spent_life_counter_stops_at_the_starting_supply() {
+    use goa2::domain::board::Team;
+    use goa2::domain::wire::Events;
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    st.events = Events::on();
+    let red = Team::Red.index();
+    let start = g.starting_lives;
+    assert_eq!(st.lives[red], start);
+    let restore = |amount| Step::RestoreSpentLifeCounter { hero: 0, amount };
+
+    // Nada gasto: nada a devolver, e nenhum evento.
+    run(&g, &mut st, vec![restore(1)]);
+    assert_eq!(st.lives[red], start);
+    assert!(st.take_events().is_empty());
+
+    st.lives[red] = start - 2;
+    run(&g, &mut st, vec![restore(1)]);
+    assert_eq!(st.lives[red], start - 1);
+    let events = event_log(&g, &mut st);
+    assert_eq!(events[0]["event_type"], "LIFE_COUNTER_CHANGED");
+    assert_eq!(events[0]["actor_id"], g.heroes[0].id.as_str());
+    assert_eq!(events[0]["metadata"]["team"], "RED");
+    assert_eq!(events[0]["metadata"]["change"], 1);
+    assert_eq!(events[0]["metadata"]["remaining"], start - 1);
+    assert_eq!(events[0]["metadata"]["reason"], "life_counter_restored");
+
+    // Pedir mais do que falta devolve só o que falta.
+    run(&g, &mut st, vec![restore(5)]);
+    assert_eq!(st.lives[red], start);
+    let events = event_log(&g, &mut st);
+    assert_eq!(events[0]["metadata"]["change"], 1);
+}
+
+/// `CanBePlacedByActorFilter` (Banishment): só a prevenção de deslocamento que bloqueia `PLACE`
+/// impede; sem ator o filtro deixa passar.
+#[test]
+fn can_be_placed_by_actor_follows_the_placement_prevention() {
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let passes = |st: &State| {
+        Filter::CanBePlacedByActor
+            .bind(&g, st)
+            .check(&g, st, Cand::Entity(brogan))
+    };
+    assert!(passes(&st));
+    let prevention = |blocks: &[goa2::engine::active::DisplacementType]| ActiveEffect {
+        source: brogan,
+        is_active: true,
+        displacement_blocks: blocks.iter().copied().collect(),
+        ..ActiveEffect::new(
+            EffectType::PlacementPrevention,
+            EffectScope {
+                shape: Shape::Global,
+                range: 0,
+                origin: None,
+                affects: AffectsFilter::AllUnits,
+            },
+            DurationType::ThisTurn,
+        )
+    };
+    // Só o MOVE bloqueado: colocar ainda pode.
+    create_effect(
+        &g,
+        &mut st,
+        prevention(&[goa2::engine::active::DisplacementType::Move]),
+    );
+    assert!(passes(&st));
+    // O PLACE bloqueado contra heróis inimigos de quem criou o efeito: o Gydion não coloca.
+    st.active_effects.clear();
+    create_effect(
+        &g,
+        &mut st,
+        prevention(&[goa2::engine::active::DisplacementType::Place]),
+    );
+    assert!(!passes(&st));
+    // Sem ninguém agindo, passa.
+    st.current_actor = None;
+    assert!(passes(&st));
+    st.current_actor = Some(me);
+    assert!(!passes(&st));
+}
+
+/// `ForceDiscardStep(card_is_basic=...)` (Energy Drain e Cloud Kill): a vítima só escolhe entre
+/// as cartas da mão que passam na restrição; sem nenhuma, está a salvo.
+#[test]
+fn force_discard_kind_only_offers_the_matching_hand_cards() {
+    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    st.ctx.set(Key::CloudKillVictim, Val::Entity(brogan));
+    let basic = |c: u16| goa2::engine::rules::is_basic(&g, c);
+    let hand = st.heroes[1].hand.clone();
+    assert!(hand.iter().any(|&c| basic(c)) && hand.iter().any(|&c| !basic(c)));
+
+    for want_basic in [true, false] {
+        run(
+            &g,
+            &mut st,
+            vec![Step::ForceDiscardKind {
+                victim_key: Key::CloudKillVictim,
+                basic: want_basic,
+            }],
+        );
+        let request = st.request.clone().expect("a vítima escolhe");
+        assert_eq!(request.player, goa2::engine::Player::Hero(1));
+        let expected: Vec<Sel> = hand
+            .iter()
+            .filter(|&&c| basic(c) == want_basic)
+            .map(|&c| Sel::Card(c))
+            .collect();
+        assert_eq!(request.options, expected);
+        // Responde e deixa a cópia seguir: a carta vai para o descarte.
+        let Sel::Card(chosen) = request.options[0] else {
+            unreachable!()
+        };
+        submit_input(&mut st, request.options[0]).unwrap();
+        process_stack(&g, &mut st);
+        assert!(st.heroes[1].discard.contains(&chosen));
+        st.heroes[1].discard.clear();
+        st.heroes[1].hand = hand.clone();
+    }
+
+    // Sem carta que passe: a vítima está a salvo.
+    st.heroes[1].hand.retain(|&c| !basic(c));
+    run(
+        &g,
+        &mut st,
+        vec![Step::ForceDiscardKind {
+            victim_key: Key::CloudKillVictim,
+            basic: true,
+        }],
+    );
+    assert!(st.request.is_none());
+}

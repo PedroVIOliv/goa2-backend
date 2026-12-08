@@ -112,6 +112,11 @@ def digest(state):
             if h.rune_slots:
                 # Só entra com runas postas (o Snorri): as fixtures dos outros heróis não mudam.
                 heroes[str(h.id)]["rune_slots"] = [h.rune_slots[i].value for i in (1, 2, 3, 4)]
+            if h.spells:
+                # Só o herói com feitiços (o Gydion): o livro, os lançados e a conta do Wish.
+                heroes[str(h.id)]["spellbook"] = sorted(c.id for c in h.spellbook)
+                heroes[str(h.id)]["cast_spells"] = sorted(c.id for c in h.cast_spells)
+                heroes[str(h.id)]["wish_cast_count"] = h.wish_cast_count
     return {
         "phase": state.phase.value,
         "round": state.round,
@@ -272,7 +277,7 @@ def snapshot(state, point, decision):
         for h in team.heroes:
             if h.rune_slots and sorted(h.rune_slots) != [1, 2, 3, 4]:
                 unsupported.append(f"{h.id}.rune_slots")
-            for name in ("extra_turn_card", "wish_cast_count", "markers"):
+            for name in ("extra_turn_card", "markers"):
                 if getattr(h, name):
                     unsupported.append(f"{h.id}.{name}")
             heroes[str(h.id)] = {
@@ -284,6 +289,7 @@ def snapshot(state, point, decision):
                 "level": h.level,
                 "items": [[k.value, v] for k, v in h.items.items()],
                 "resolved_turn_count": h.resolved_turn_count,
+                "wish_cast_count": h.wish_cast_count,
                 "rune_slots": (
                     [h.rune_slots[i].value for i in (1, 2, 3, 4)] if h.rune_slots else None
                 ),

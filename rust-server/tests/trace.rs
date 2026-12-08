@@ -282,6 +282,7 @@ struct HeroKey {
     level: u8,
     items: Vec<(Stat, i8)>,
     runes: Option<[goa2::data::Rune; 4]>,
+    wish: u8,
     cards: Vec<(CardState, bool, u8)>,
     active: Vec<bool>,
     reveal: Option<Vec<(Stat, i8)>>,
@@ -314,6 +315,7 @@ fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
         level: hs.level,
         items: hs.items.clone(),
         runes: hs.rune_slots,
+        wish: hs.wish_cast_count,
         cards: ids
             .iter()
             .map(|&c| {

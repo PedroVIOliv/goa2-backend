@@ -18,6 +18,7 @@ pub mod passives;
 pub mod phases;
 pub mod runes;
 pub mod selection;
+pub mod spells;
 pub mod utility;
 
 pub use selection::{CardContainer, SelectStep, TargetType};
@@ -299,6 +300,11 @@ pub enum Step {
         victim_key: Key,
         immunity_source: Option<EntityId>,
     },
+    /// `ForceDiscardStep(card_is_basic=...)`: só as cartas básicas (`basic`) ou só as que não são.
+    ForceDiscardKind {
+        victim_key: Key,
+        basic: bool,
+    },
     /// `ForceDiscardByColorStep`: a vítima descarta uma carta da cor, se tiver. A cor é `color`
     /// ou a guardada em `color_key`.
     ForceDiscardByColor {
@@ -462,9 +468,34 @@ pub enum Step {
     ForceDefenseCardMovement {
         defender_key: Key,
     },
-    /// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher). Caixa: os campos não
-    /// cabem nos 32 bytes do `Step`, e o passo é raro.
+    /// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher e os feitiços do Gydion).
+    /// Caixa: os campos não cabem nos 32 bytes do `Step`, e o passo é raro.
     PerformCardAction(Box<cards::PerformCardAction>),
+    // steps/spells.py (Gydion)
+    /// `CastSpellStep`: gasta um feitiço preparado dos permitidos e faz a ação dele.
+    CastSpell(Box<spells::CastSpell>),
+    /// `WishSequenceStep`: conta o Wish, resolve outro feitiço e confere a vitória. Fronteira de
+    /// aborto de ação.
+    WishSequence {
+        caster: u8,
+        started: bool,
+        required: u8,
+        perform_wish_action: bool,
+    },
+    /// `PrepareSpellbookStep`: os feitiços gastos voltam ao livro do dono.
+    PrepareSpellbook,
+    /// `RemovePreparedSpellsStep`: tira até `max` feitiços preparados do livro (Find Familiar).
+    RemovePreparedSpells {
+        caster: u8,
+        max: u8,
+        removed: Vec<CardId>,
+    },
+    // steps/combat.py (Gydion)
+    /// `RestoreSpentLifeCounterStep`: o time de `hero` recupera até `amount` vidas gastas.
+    RestoreSpentLifeCounter {
+        hero: u8,
+        amount: u8,
+    },
     /// `SwapResolvedCardsStep` (`steps/cards.py`, NebKher): duas cartas resolvidas de um herói
     /// trocam de vaga, sem acabar com os efeitos delas.
     SwapResolvedCards {
@@ -677,6 +708,7 @@ impl Step {
             Step::ConfirmResolution { .. }
                 | Step::FinalizeHeroTurn { .. }
                 | Step::FinishedExpiringEffect
+                | Step::WishSequence { .. }
         )
     }
 
@@ -1041,6 +1073,9 @@ impl Step {
                 victim_key,
                 immunity_source,
             } => cards::force_discard_or_defeat(*victim_key, *immunity_source, game, st),
+            Step::ForceDiscardKind { victim_key, basic } => {
+                cards::force_discard_kind(*victim_key, *basic, game, st)
+            }
             Step::ForceDiscardByColor {
                 victim_key,
                 color,
@@ -1182,6 +1217,22 @@ impl Step {
                 cards::force_defense_card_movement(*defender_key, game, st)
             }
             Step::PerformCardAction(p) => p.resolve(base, game, st),
+            Step::CastSpell(c) => c.resolve(base, game, st),
+            Step::WishSequence {
+                caster,
+                started,
+                required,
+                perform_wish_action,
+            } => spells::wish_sequence(*caster, started, *required, *perform_wish_action, game, st),
+            Step::PrepareSpellbook => spells::prepare_spellbook(game, st),
+            Step::RemovePreparedSpells {
+                caster,
+                max,
+                removed,
+            } => spells::remove_prepared_spells(*caster, *max, removed, base, game, st),
+            Step::RestoreSpentLifeCounter { hero, amount } => {
+                crate::engine::combat::restore_spent_life_counter(*hero, *amount, game, st)
+            }
             Step::SwapResolvedCards {
                 hero_key,
                 card_a_key,
