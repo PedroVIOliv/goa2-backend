@@ -1,4 +1,4 @@
-//! Passos de carta: descarte forçado, moedas, limpar. Referência:
+//! Passos de carta: o menu de ação e o ciclo da ação, descarte forçado, moedas, limpar. Referência:
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};

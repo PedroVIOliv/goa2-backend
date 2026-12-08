@@ -1,6 +1,6 @@
-//! Passivas de carta. Referência: `goa2/engine/steps/effects.py` (`OfferPassiveStep`,
-//! `MarkPassiveUsedStep`). O arquivo não se chama `effects` porque esse nome já é das cartas
-//! (`crate::effects`).
+//! Passivas de carta. Referência: `goa2/engine/steps/effects.py` (`CheckPassiveAbilitiesStep`,
+//! `OfferPassiveStep`, `MarkPassiveUsedStep`). O arquivo não se chama `effects` porque esse nome
+//! já é das cartas (`crate::effects`).
 
 use crate::data::{CardState, Trigger};
 use crate::domain::state::{CardId, Game, State};

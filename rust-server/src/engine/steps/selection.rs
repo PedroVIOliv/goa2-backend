@@ -1,4 +1,4 @@
-//! Seleção de alvo. Referência: `goa2/engine/steps/selection.py`.
+//! Seleção de alvo e desempate. Referência: `goa2/engine/steps/selection.py`.
 
 use crate::data::{Action, CardState};
 use crate::domain::state::{CardId, EntityId, Game, State};
