@@ -156,6 +156,15 @@ def cmp_value(path, py, rs, ctx):
         path.endswith(".ERROR.detail")
         and isinstance(py, str)
         and isinstance(rs, str)
+        and py.startswith("1 validation error for InputResponse")
+        and rs == "request_id must be a string"
+    ):
+        # F8: o texto do `ValidationError` do Pydantic para um `request_id` que não é texto.
+        allow("SUBMIT_INPUT: texto do ValidationError do Pydantic para um request_id que não é texto")
+    elif (
+        path.endswith(".ERROR.detail")
+        and isinstance(py, str)
+        and isinstance(rs, str)
         and py.startswith("1 validation error for Hex")
         and rs.startswith("Invalid destination")
     ):
@@ -195,7 +204,9 @@ def signature(fr):
         return f"{fr['dir']}:RAW"
     m = fr["msg"]
     extra = f":{m['result_type']}" if m.get("type") == "ACTION_RESULT" else ""
-    return f"{fr['dir']}:{m.get('type')}{extra}"
+    kind = m.get("type")
+    # A sonda da sala manda `type` que não é texto (número, lista, objeto): a assinatura só mostra o texto.
+    return f"{fr['dir']}:{kind if isinstance(kind, str) or kind is None else 'RAW'}{extra}"
 
 
 NO_CTX = {"sem_visao": False, "sem_desfazer": False, "tolerant_events": False, "top": False}
@@ -234,10 +245,12 @@ SALA_DIF = {
     "sala-dif-nao-objeto-numero": ("ERROR", "Message must be a JSON object"),
     "sala-dif-nao-objeto-texto": ("ERROR", "Message must be a JSON object"),
     "sala-dif-espectador-nao-objeto": ("ERROR", "Message must be a JSON object"),
-    # O Python aceita `NaN` (fora do JSON) e estoura a recursão num texto aninhado fundo demais; o
-    # Rust os recusa como qualquer texto que não é JSON.
+    # O Python aceita `NaN` (fora do JSON) e um texto aninhado além de 128 níveis; o Rust os recusa
+    # como qualquer texto que não é JSON.
+    "sala-dif-tipo-lista": ("ERROR", "Unknown message type: ['a']"),
+    "sala-dif-tipo-objeto": ("ERROR", "Unknown message type: {'a': 1}"),
     "sala-dif-nan": ("ERROR", "Invalid JSON"),
-    "sala-dif-aninhado-fundo": ("ERROR", "Invalid JSON"),
+    "sala-dif-aninhado-fechado": ("ERROR", "Invalid JSON"),
     # Quadro binário com JSON válido: o Rust lê como texto, o Python derruba a conexão.
     "sala-dif-binario": ("STATE_UPDATE", None),
 }
@@ -290,6 +303,7 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
 HEX32 = re.compile(r"\b[0-9a-f]{32}\b")
 # O texto de um destino que não é hex: o do Pydantic (Python) e o do Rust (já permitido nos quadros).
 BAD_DESTINATION = re.compile(r"'detail': '(?:1 validation error for Hex.*?|Invalid destination: [^']*)'\}")
+BAD_REQUEST_ID = re.compile(r"'detail': '(?:1 validation error for InputResponse.*?|request_id must be a string)'\}")
 
 
 def probe_sections(path):
@@ -380,7 +394,10 @@ def compare_probes(py_path, rs_path):
             differ(f"sonda '{n}'", la, lb)
     for name in ("erros:",):
         # Os ids sorteados que o texto cita já foram conferidos nos quadros (`cmp_value`).
-        norm = lambda ln: BAD_DESTINATION.sub("'detail': '<destino que não é hex>'}", HEX32.sub("<id>", ln))  # noqa: E731
+        norm = lambda ln: BAD_REQUEST_ID.sub(  # noqa: E731
+            "'detail': '<request_id que não é texto>'}",
+            BAD_DESTINATION.sub("'detail': '<destino que não é hex>'}", HEX32.sub("<id>", ln)),
+        )
         la = [norm(ln) for k in py for ln in py[k] if ln.startswith(name)]
         lb = [norm(ln) for k in rs for ln in rs[k] if ln.startswith(name)]
         if la != lb:

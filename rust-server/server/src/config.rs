@@ -100,6 +100,9 @@ pub struct Config {
     /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
     /// link compartilhado.
     pub replay_ttl: Option<Duration>,
+    /// Quanto uma partida terminada, sem conexão, fica parada na memória antes de sair dela
+    /// (`FINISHED_GAME_IDLE_SECONDS` do Python: 1 h). Sem variável de ambiente: só os testes mexem.
+    pub finished_idle: Duration,
 }
 
 impl Default for Config {
@@ -128,6 +131,7 @@ impl Default for Config {
             forwarded_allow_ips: vec!["127.0.0.1".into()],
             game_ttl: Some(Duration::from_secs(5 * 86_400)),
             replay_ttl: Some(Duration::from_secs(30 * 86_400)),
+            finished_idle: Duration::from_secs(3600),
         }
     }
 }

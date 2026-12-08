@@ -127,7 +127,7 @@ impl Stats {
         self.finished.load(Ordering::Relaxed)
     }
 
-    fn touch(&self, connections: usize, finished: bool) {
+    pub(crate) fn touch(&self, connections: usize, finished: bool) {
         self.connections.store(connections, Ordering::Relaxed);
         self.finished.store(finished, Ordering::Relaxed);
         let now = u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -284,7 +284,7 @@ enum Mutation {
     Uncommit,
     FinishPlanning,
     Submit {
-        request_id: String,
+        request_id: Option<String>,
         selection: Value,
     },
     Rollback,
@@ -786,10 +786,11 @@ impl Live {
             "STARTING_POSITION" => self.mutate(ci, Mutation::StartingPosition(data), action_id),
             "CHEATS_GOLD" => self.mutate(ci, Mutation::CheatsGold(data), action_id),
             "SUBMIT_INPUT" => {
+                // Um `request_id` que não é texto é recusado pela sessão, depois da conferência da vez.
                 let request_id = match data.get("request_id") {
-                    None => String::new(),
-                    Some(Value::String(s)) => s.clone(),
-                    Some(_) => return self.error(ci, "request_id must be a string"),
+                    None => Some(String::new()),
+                    Some(Value::String(s)) => Some(s.clone()),
+                    Some(_) => None,
                 };
                 let selection = data.get("selection").cloned().unwrap_or(Value::Null);
                 self.mutate(
@@ -853,7 +854,13 @@ impl Live {
                 Mutation::Submit {
                     request_id,
                     selection,
-                } => Applied::action(session.submit(game, st, hero, request_id, selection)?),
+                } => Applied::action(session.submit_with(
+                    game,
+                    st,
+                    hero,
+                    request_id.as_deref(),
+                    selection,
+                )?),
                 Mutation::Rollback => Applied::action(session.rollback(game, st, hero)?),
                 Mutation::StartingPosition(data) => Applied {
                     reply: Reply::PositionUpdated,

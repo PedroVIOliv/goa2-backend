@@ -233,6 +233,14 @@ async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
         (String::new(), "Invalid JSON"),
         (r#"{"type":"GET_VIEW"} lixo"#.into(), "Invalid JSON"),
         (deep, "Invalid JSON"),
+        (
+            format!(
+                r#"{{"type":"GET_VIEW","x":{}{}}}"#,
+                "[".repeat(200),
+                "]".repeat(200)
+            ),
+            "Invalid JSON",
+        ),
         ("[1,2]".into(), "Message must be a JSON object"),
         ("null".into(), "Message must be a JSON object"),
         ("5".into(), "Message must be a JSON object"),
