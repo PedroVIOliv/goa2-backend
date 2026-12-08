@@ -32,8 +32,10 @@ REPO = Path(__file__).resolve().parents[2]
 REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
 
 
+TEMAS_SITUACOES = ("protecao", "movimento", "acao", "ultimatos", "respawn")
+
 # Sem `--views`: só criações (não há decisão para conferir) e as fixtures que não vão a lugar nenhum.
-SEM_VISAO = {"setups", "empurrao-faixas", "situacoes-protecao", "situacoes-movimento"}
+SEM_VISAO = {"setups", "empurrao-faixas"} | {f"situacoes-{t}" for t in TEMAS_SITUACOES}
 VIEWS_ARGS = ["--views", "--views-full", "600", "--views-full-games", "1"]
 
 
@@ -61,8 +63,10 @@ FIXTURES = {
     # Situações raras que o sorteio quase nunca monta (`gravar_situacoes.py`: o Python arruma o
     # estado no começo de um turno e um jogador dirigido faz as escolhas; já grava as visões):
     # o Totem da Tali salvando um lacaio; o empurrão por casas de mina.
-    "situacoes-protecao": [["--situacoes", "protecao"]],
-    "situacoes-movimento": [["--situacoes", "movimento"]],
+    # o Totem da Tali salvando um lacaio, o empurrão por casas de mina, a repetição de ação proibida
+    # (Enfeeblement) e a defesa forçada sem poder andar, as passivas de ultimate (nível 8) e o respawn
+    # com resposta torta.
+    **{f"situacoes-{t}": [["--situacoes", t]] for t in TEMAS_SITUACOES},
     # Uma partida inteira e pequena em cada mapa que não é o forgotten_island (que tem as dos
     # heróis): as casas, as zonas, as faixas e o nascimento de cada mapa, com as visões. As de duas
     # faixas são partidas de caça que acabaram em empurrão (`LANE_PUSH`) logo nas primeiras rodadas.
