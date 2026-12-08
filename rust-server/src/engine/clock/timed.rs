@@ -13,6 +13,7 @@ use crate::data::Action;
 use crate::domain::state::{Game, Phase, State};
 use crate::domain::wire::{player_id, selection_json};
 use crate::engine::end_phase::upgrade_options;
+use crate::engine::phases::planning_open_for_second_card;
 use crate::engine::session::{CommandError, Session, SessionResult, py_repr};
 use crate::engine::{Choice, Player, ReqKind, Request, Sel};
 use serde_json::{Map, Value, json};
@@ -147,10 +148,14 @@ impl Timed<'_> {
         }));
     }
 
-    /// `_planning_complete`: o herói já fechou o planejamento (confirmou carta ou passou). No
-    /// Rust nenhum herói abre uma segunda carta, então confirmar já fecha.
-    fn planning_complete(&self, hero: u8) -> bool {
+    /// `hid in state.pending_inputs`: o herói confirmou carta ou passou.
+    fn committed(&self, hero: u8) -> bool {
         self.st.pending_inputs.iter().any(|(h, _)| *h == hero)
+    }
+
+    /// `_planning_complete`: confirmou e não tem a segunda carta em aberto (ultimate do Emmitt).
+    fn planning_complete(&self, hero: u8) -> bool {
+        self.committed(hero) && !planning_open_for_second_card(self.game, self.st, hero)
     }
 
     /// `set_player_ready`: atualiza a conferência de prontos e começa (ou retoma) quando todos
@@ -472,7 +477,7 @@ impl Timed<'_> {
         if let Some(player) = self.clock.player_mut(hero_id) {
             player.planning_locked_by_timeout = true;
         }
-        let result = if self.planning_complete(hero) {
+        let result = if self.committed(hero) {
             let action = "finish_planning";
             self.record_timeout(action, hero_id, None, None, None, None);
             self.out.events.push(Self::timer_event(
@@ -514,8 +519,19 @@ impl Timed<'_> {
                     Some(&card_id),
                     None,
                 ));
-                self.session
-                    .commit_card(self.game, self.st, hero, &card_id)?
+                let committed = self
+                    .session
+                    .commit_card(self.game, self.st, hero, &card_id)?;
+                // Com a segunda carta em aberto, o Python fecha o planejamento na sequência e
+                // fica só com o resultado do fechamento.
+                if self.st.phase == Phase::Planning
+                    && planning_open_for_second_card(self.game, self.st, hero)
+                {
+                    self.record_timeout("finish_planning", hero_id, None, None, None, None);
+                    self.session.finish_planning(self.game, self.st, hero)?
+                } else {
+                    committed
+                }
             }
         };
         self.store(result);
