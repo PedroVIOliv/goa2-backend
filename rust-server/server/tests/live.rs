@@ -39,7 +39,7 @@ fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Result<Value, (u16, &'static str)>
     let mut out = Vec::new();
     while let Ok(item) = rx.try_recv() {
         out.push(match item {
-            Out::Text(t) => Ok(serde_json::from_str(&t).unwrap()),
+            Out::Text(t) => Ok(serde_json::from_slice(&t).unwrap()),
             Out::Close(code, reason) => Err((code, reason)),
         });
     }
@@ -98,12 +98,12 @@ fn spectators_share_one_message_and_a_seat_frees_when_one_leaves() {
         1,
         &json!({"type": "COMMIT_CARD", "card_id": card}).to_string(),
     );
-    // A `STATE_UPDATE` da arquibancada é montada uma vez: a mesma `Arc` vai a todos.
+    // A `STATE_UPDATE` da arquibancada é montada uma vez: a mesma alocação vai a todos.
     let (Ok(Out::Text(for_a)), Ok(Out::Text(for_b))) = (a.try_recv(), b.try_recv()) else {
         panic!("cada espectador recebe a `STATE_UPDATE` da jogada");
     };
-    assert!(std::sync::Arc::ptr_eq(&for_a, &for_b));
-    assert!(for_a.contains(r#""type":"STATE_UPDATE""#));
+    assert_eq!(for_a.as_ptr(), for_b.as_ptr());
+    assert!(String::from_utf8_lossy(&for_a).contains(r#""type":"STATE_UPDATE""#));
     // Quem sai deixa a vaga: o próximo entra, e quem ficou segue recebendo.
     live.handle(Cmd::Leave { conn: 3 });
     assert_eq!(live.connections(), 2);

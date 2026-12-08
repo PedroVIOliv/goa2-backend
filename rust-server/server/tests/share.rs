@@ -202,7 +202,7 @@ impl Player {
         let mut out = Vec::new();
         while let Ok(item) = self.rx.try_recv() {
             if let Out::Text(t) = item {
-                out.push(serde_json::from_str(&t).unwrap());
+                out.push(serde_json::from_slice(&t).unwrap());
             }
         }
         out

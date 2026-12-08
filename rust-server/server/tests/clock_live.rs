@@ -129,7 +129,7 @@ impl Player {
     fn drain(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         while let Ok(Out::Text(t)) = self.rx.try_recv() {
-            out.push(serde_json::from_str(&t).unwrap());
+            out.push(serde_json::from_slice(&t).unwrap());
         }
         out
     }
