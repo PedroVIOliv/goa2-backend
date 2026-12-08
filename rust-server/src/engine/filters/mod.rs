@@ -550,17 +550,20 @@ impl Bound {
     /// As casas que este filtro deixa passar, fora de ordem, quando as lista sem varrer o mapa
     /// (uma casa fora da lista não passa). `None`: o filtro não sabe, ou a lista não seria menor
     /// que varrer. Só vale para a seleção de casa (candidatos `Cand::Tile`).
-    pub fn tiles(&self, game: &Game) -> Option<Vec<TileId>> {
+    pub fn tiles(&self, game: &Game) -> Option<std::borrow::Cow<'_, [TileId]>> {
+        use std::borrow::Cow;
         match self {
-            Bound::Reach(reach) => Some(reach.clone()),
-            Bound::FastTravel(Some((_, _, _, safe)), _) => Some(
+            // Emprestada: a lista do alcance é lida, e só a ordenação (mapa de mais de 1024 casas)
+            // a copia.
+            Bound::Reach(reach) => Some(Cow::Borrowed(reach)),
+            Bound::FastTravel(Some((_, _, _, safe)), _) => Some(Cow::Owned(
                 safe.iter()
                     .flat_map(|&z| game.board.zones[z as usize].tiles.iter().copied())
                     .collect(),
-            ),
-            Bound::FastTravel(None, _) | Bound::Range(None) => Some(Vec::new()),
+            )),
+            Bound::FastTravel(None, _) | Bound::Range(None) => Some(Cow::Borrowed(&[])),
             Bound::Range(Some((origin, _, Some(max), _, _))) => {
-                game.board.tiles_within(*origin, *max)
+                game.board.tiles_within(*origin, *max).map(Cow::Owned)
             }
             _ => None,
         }

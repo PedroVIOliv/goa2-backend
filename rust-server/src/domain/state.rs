@@ -226,6 +226,12 @@ pub struct Game {
     /// Alguma carta da mesa lê o `turn_discard_log` (Time Capsule, Future Proof, do Emmitt): só
     /// então o descarte do turno vai para `HeroState::turn_discards`.
     pub tracks_turn_discards: bool,
+    /// Alguma carta da mesa tem aura de valor (`EffectInfo::stat_auras`): sem ela o cálculo de
+    /// um atributo não percorre as cartas ativas dos heróis (só 3 cartas do jogo têm).
+    pub has_stat_auras: bool,
+    /// Alguma carta da mesa proíbe ações (`EffectInfo::prevents_action`, só a ultimate da
+    /// Cordelia): sem ela a consulta de ação permitida não percorre as cartas ativas dos heróis.
+    pub has_action_preventer: bool,
     /// Id da carta (o texto do Python) para o `CardId`; só a visibilidade dos eventos usa, e só
     /// a primeira vez que alguém pede (`card_by_id`): o treino não paga nada.
     card_index: std::sync::OnceLock<std::collections::HashMap<String, CardId>>,
@@ -894,6 +900,8 @@ pub fn create_game(
         starting_lives: lives,
         cheats_enabled: false,
         tracks_turn_discards: false,
+        has_stat_auras: false,
+        has_action_preventer: false,
         card_index: std::sync::OnceLock::new(),
     };
     let tiles = game.board.tiles.len();
@@ -1077,6 +1085,12 @@ pub fn create_game(
         .cards
         .iter()
         .any(|c| matches!(c.effect_id.as_str(), "time_capsule" | "future_proof"));
+    game.has_stat_auras = game
+        .effects
+        .iter()
+        .flatten()
+        .any(|e| !e.stat_auras.is_empty());
+    game.has_action_preventer = game.effects.iter().flatten().any(|e| e.prevents_action);
 
     // A Turret da Trinkets: logo depois dos heróis, fora do tabuleiro até a primeira colocação.
     if game.has_turret() {
