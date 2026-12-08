@@ -228,6 +228,13 @@ impl Rig {
         let hero_ids = names(head, "heroes");
         let table: Vec<String> = game.heroes.iter().map(|h| h.id.to_string()).collect();
         assert_eq!(table, hero_ids, "a ordem da mesa é a do gravador");
+        // O nível de saída (o Emmitt no 8 joga duas cartas): o gravador o põe do mesmo jeito.
+        if let Some(levels) = setup.get("levels").and_then(Value::as_object) {
+            for (hero, level) in levels {
+                let at = table.iter().position(|h| h == hero).expect("herói da mesa");
+                st.heroes[at].level = level.as_u64().expect("nível") as u8;
+            }
+        }
         let config = TimeControl::validate(&setup["time_control"]).expect("time_control válido");
 
         let dir = Dir::new(name);
@@ -551,6 +558,13 @@ fn an_advisory_clock_decides_nothing_and_matches_python() {
 #[test]
 fn a_zero_time_match_matches_python() {
     replay_fixture("tempo-zero");
+}
+
+/// O Emmitt no nível 8 (duas cartas por turno) contra o Brogan: prazo vencido na primeira e na
+/// segunda carta, `FINISH_PLANNING` e `UNCOMMIT_CARD`, passo a passo contra o Python.
+#[test]
+fn emmitt_with_two_cards_matches_python() {
+    replay_fixture("emmitt-contra-brogan");
 }
 
 // ---- O que o Python não tem como gravar ---------------------------------------------------------
