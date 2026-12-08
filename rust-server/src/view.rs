@@ -19,9 +19,20 @@ use crate::active::ActiveEffect;
 use crate::board::{SpawnKind, SpawnPoint, Team};
 use crate::data::{Action, CardState, Tier};
 use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, GameHero, Phase, State, TokenType};
+use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State, TokenType};
 use crate::wire::hex_json;
 use serde_json::{Map, Value, json};
+
+/// Um objeto JSON montado direto. O `json!` serializa de novo cada valor que não é literal
+/// (copia fundo cada `Value` que recebe), e a visão põe cartas, heróis e o tabuleiro dentro de
+/// outros objetos: aqui cada valor entra por `Value::from`, sem cópia.
+macro_rules! obj {
+    ({ $($key:literal : $value:expr),* $(,)? }) => {{
+        let mut map = Map::with_capacity([$($key),*].len());
+        $( map.insert($key.into(), Value::from($value)); )*
+        Value::Object(map)
+    }};
+}
 
 /// Para quem a visão é montada.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -40,14 +51,35 @@ impl Viewer {
     }
 }
 
-/// O `view` de uma `STATE_UPDATE`.
-pub fn build(game: &Game, st: &State, viewer: Viewer) -> Value {
-    build_with_board(game, st, viewer, board(game, st))
+/// As duas partes grandes da visão: o tabuleiro, igual para todos os destinatários, e cada herói,
+/// que só muda com o destinatário ser ou não o dono (`own`). O servidor monta as duas inteiras
+/// (`Full`); a conferência troca cada uma por uma marca e junta o CRC das partes que já tem,
+/// em vez de montar e serializar tudo a cada destinatário (`tests/trace.rs`).
+pub trait Pieces {
+    fn board(&mut self, game: &Game, st: &State) -> Value;
+    fn hero(&mut self, game: &Game, st: &State, h: u8, own: bool) -> Value;
 }
 
-/// O mesmo com o tabuleiro já montado: ele é igual para todos os destinatários (o Python o monta
-/// uma vez por envio e o reaproveita).
-pub fn build_with_board(game: &Game, st: &State, viewer: Viewer, board: Value) -> Value {
+/// As partes montadas de verdade.
+pub struct Full;
+
+impl Pieces for Full {
+    fn board(&mut self, game: &Game, st: &State) -> Value {
+        board(game, st)
+    }
+
+    fn hero(&mut self, game: &Game, st: &State, h: u8, own: bool) -> Value {
+        hero_view(game, st, h, own)
+    }
+}
+
+/// O `view` de uma `STATE_UPDATE`.
+pub fn build(game: &Game, st: &State, viewer: Viewer) -> Value {
+    build_with(game, st, viewer, &mut Full)
+}
+
+/// O mesmo com as partes grandes vindas de `pieces`.
+pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Pieces) -> Value {
     let mut view = Map::new();
     let lanes = &game.board.lanes;
     let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
@@ -97,10 +129,10 @@ pub fn build_with_board(game: &Game, st: &State, viewer: Viewer, board: Value) -
     view.insert("tie_breaker_team".into(), json!(st.tie_breaker.name()));
     let teams: Map<String, Value> = [Team::Red, Team::Blue]
         .into_iter()
-        .map(|t| (t.name().to_string(), team_view(game, st, t, viewer)))
+        .map(|t| (t.name().to_string(), team_view(game, st, t, viewer, pieces)))
         .collect();
     view.insert("teams".into(), Value::Object(teams));
-    view.insert("board".into(), board);
+    view.insert("board".into(), pieces.board(game, st));
     view.insert("effects".into(), effects(game, st));
     view.insert("markers".into(), markers(game, st));
     view.insert("tokens".into(), tokens(game, st, viewer));
@@ -127,7 +159,7 @@ pub fn board(game: &Game, st: &State) -> Value {
         let h = tile.hex;
         tiles.insert(
             format!("{}_{}_{}", h.q, h.r, h.s()),
-            json!({
+            obj!({
                 "hex": hex_json(h),
                 "zone_id": tile.zone.map(|z| b.zones[z as usize].id.as_str()),
                 "is_terrain": tile.terrain,
@@ -143,8 +175,8 @@ pub fn board(game: &Game, st: &State) -> Value {
         .map(|z| {
             (
                 z.id.clone(),
-                json!({
-                    "id": z.id,
+                obj!({
+                    "id": z.id.as_str(),
                     "neighbors": z.py_neighbors.iter()
                         .map(|n| b.zones[*n as usize].id.as_str())
                         .collect::<Vec<_>>(),
@@ -166,8 +198,8 @@ pub fn board(game: &Game, st: &State) -> Value {
             )
         })
         .collect();
-    json!({
-        "map": b.map_id,
+    obj!({
+        "map": b.map_id.as_str(),
         "tiles": tiles,
         "zones": zones,
         "entity_locations": locations,
@@ -179,7 +211,7 @@ fn spawn_point(sp: &SpawnPoint) -> Value {
         SpawnKind::Hero => ("HERO", None),
         SpawnKind::Minion(m) => ("MINION", Some(m.name())),
     };
-    json!({
+    obj!({
         "location": hex_json(sp.hex),
         "team": sp.team.name(),
         "type": kind,
@@ -188,7 +220,13 @@ fn spawn_point(sp: &SpawnPoint) -> Value {
 }
 
 /// `_build_team_view`.
-fn team_view(game: &Game, st: &State, team: Team, viewer: Viewer) -> Value {
+fn team_view(
+    game: &Game,
+    st: &State,
+    team: Team,
+    viewer: Viewer,
+    pieces: &mut dyn Pieces,
+) -> Value {
     let (_, starting) =
         crate::state::game_config(game.game_type, game.heroes.len(), game.board.lanes.len())
             .unwrap_or_default();
@@ -197,13 +235,13 @@ fn team_view(game: &Game, st: &State, team: Team, viewer: Viewer) -> Value {
         .iter()
         .enumerate()
         .filter(|(_, g)| g.team == team)
-        .map(|(h, g)| hero_view(game, st, h as u8, g, viewer))
+        .map(|(h, _)| pieces.hero(game, st, h as u8, viewer.owns(h as u8)))
         .collect();
     let minions: Vec<Value> = st.minions[team.index()]
         .iter()
         .map(|&m| minion_view(game, st, m))
         .collect();
-    json!({
+    obj!({
         "color": team.name(),
         "life_counters": st.lives[team.index()],
         "starting_life_counters": starting,
@@ -219,7 +257,7 @@ fn minion_view(game: &Game, st: &State, m: EntityId) -> Value {
         return Value::Null;
     };
     let heavy = kind == crate::board::MinionType::Heavy;
-    json!({
+    obj!({
         "id": game.entity_py_id(e),
         "type": kind.name(),
         "team": team.name(),
@@ -229,9 +267,9 @@ fn minion_view(game: &Game, st: &State, m: EntityId) -> Value {
 }
 
 /// `_build_hero_view`.
-fn hero_view(game: &Game, st: &State, h: u8, g: &GameHero, viewer: Viewer) -> Value {
+pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     let hs = &st.heroes[h as usize];
-    let own = viewer.owns(h);
+    let g = &game.heroes[h as usize];
     // Até o fim da fase de upgrades, os itens dos outros são os de antes dela.
     let reveal = if own {
         None
@@ -271,7 +309,7 @@ fn hero_view(game: &Game, st: &State, h: u8, g: &GameHero, viewer: Viewer) -> Va
             .map(|c| card_view(game, st, c, true))
             .collect()
     } else {
-        json!({"count": g.deck.len()})
+        obj!({"count": g.deck.len()})
     };
     let spellbook_view: Value = if g.spells.is_empty() {
         Value::Null
@@ -281,7 +319,7 @@ fn hero_view(game: &Game, st: &State, h: u8, g: &GameHero, viewer: Viewer) -> Va
             .map(|&c| card_view(game, st, c, true))
             .collect()
     } else {
-        json!({"count": spellbook.len()})
+        obj!({"count": spellbook.len()})
     };
     let played: Vec<Value> = hs
         .played
@@ -293,16 +331,16 @@ fn hero_view(game: &Game, st: &State, h: u8, g: &GameHero, viewer: Viewer) -> Va
         .iter()
         .map(|&c| card_outside_hand(game, st, c, true))
         .collect();
-    json!({
-        "id": g.id,
-        "name": g.name,
-        "title": g.title,
+    obj!({
+        "id": g.id.as_str(),
+        "name": g.name.as_str(),
+        "title": g.title.as_deref(),
         "team": g.team.name(),
         "level": hs.level,
         "gold": hs.gold,
         "items": items,
         "wish_cast_count": 0,
-        "rune_slots": {},
+        "rune_slots": Map::new(),
         "hand": hand,
         "hand_size": hs.hand.len(),
         "deck": deck,
@@ -383,16 +421,16 @@ pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
             .secondary_actions
             .iter()
             .any(|(a, _)| *a == Action::Hold);
-        json!({
-            "tier": Tier::Untiered,
+        obj!({
+            "tier": json!(Tier::Untiered),
             "color": Value::Null,
             "primary_action": Value::Null,
             "primary_action_value": Value::Null,
-            "secondary_actions": if hold { json!({"HOLD": 0}) } else { json!({}) },
+            "secondary_actions": if hold { obj!({"HOLD": 0}) } else { Value::Object(Map::new()) },
             "effect_id": Value::Null,
             "effect_text": "",
             "initiative": 0,
-            "state": inst.state,
+            "state": json!(inst.state),
             "is_facedown": inst.facedown,
             "item": Value::Null,
             "is_active": active,
@@ -472,8 +510,8 @@ fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
     ordered
         .into_iter()
         .map(|e| {
-            json!({
-                "hero_id": game.heroes[e.hero as usize].id,
+            obj!({
+                "hero_id": game.heroes[e.hero as usize].id.as_str(),
                 "initiative": e.initiative,
                 "card": e.card,
             })
@@ -574,7 +612,7 @@ fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
             let owner_is_viewer = matches!(viewer, Viewer::Hero(me) if ent.owner == Some(me));
             let hidden = t.is_mine() && viewer != Viewer::All && !owner_is_viewer;
             let hex = st.pos[e as usize].map(|p| game.board.tile(p).hex);
-            json!({
+            obj!({
                 "id": id,
                 "name": if hidden { "Mine".to_string() } else { token_name(t) },
                 "token_type": if hidden { "mine" } else { t.name() },
