@@ -12,17 +12,28 @@
 //! **O log** (`GameLog`, opcional): cada jogada aceita vira uma linha do log de decisões, no
 //! formato do Python, **antes** do envio. O log é o save: o rewind e a volta depois de um reinício
 //! refazem a partida dele (`goa2::engine::replay`). Sem log (`log: None`) nada disso existe, e a
-//! partida não custa nada a mais. O relógio (F6) vai morar aqui, ao lado do `State`, e não dentro
+//! partida não custa nada a mais.
+//!
+//! **O relógio** (F6, só em partida com `time_control`) mora aqui, ao lado do `State`, e não dentro
 //! dele: o rewind troca `game`, `st` e `session` e deixa o resto como está, então não há como
-//! perder o relógio (o defeito 2 do Python, `docs/defeitos-do-python.md`).
+//! perder o relógio (o defeito 2 do Python, `docs/defeitos-do-python.md`). A conta e o
+//! coordenador são do motor (`goa2::engine::clock`); aqui só se decide **quando** chamá-los: antes
+//! de aceitar cada jogada (cobra o tempo e aplica o que venceu), depois dela (reconcilia, grava o
+//! relógio no `meta.json` e arma o prazo) e quando o prazo único do `select!` vence.
 
 use crate::history;
 use crate::overrides::{self, FAMILIES, Proposal};
 use crate::store::{self, Meta, Store, SwapMeta};
+use crate::textlog::TextLog;
+use crate::timed::{NowMs, Pick, TimedGame, wall_ms};
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
+use goa2::engine::clock::timed::{
+    Emitted, Timed, client_decision_timed_out, mark_human_action, stop_clock_for_accepted_decision,
+};
+use goa2::engine::clock::{Clock, ClockStatus, TimeControl};
 use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
 use goa2::engine::starting_positions::SwapRequest;
@@ -237,6 +248,22 @@ impl GameLog {
         }
     }
 
+    /// Grava o estado do relógio no `meta.json`, se mudou. É estado de partida com tempo, fora do
+    /// log (que só leva as escolhas automáticas): sem isto um reinício não saberia quanto cada
+    /// jogador já gastou.
+    fn save_clock(&mut self, clock: Value) {
+        if self.meta.clock.as_ref() == Some(&clock) {
+            return;
+        }
+        self.meta.clock = Some(clock);
+        if let Err(e) = self.meta.write(&self.meta_path) {
+            log(&format!(
+                "não consegui gravar {}: {e}",
+                self.meta_path.display()
+            ));
+        }
+    }
+
     /// Marca a primeira entrada de um jogador no `meta.json`.
     fn mark_joined(&mut self) {
         if self.meta.joined {
@@ -292,6 +319,22 @@ enum Mutation {
     StartingPosition(Map<String, Value>),
     /// `CHEATS_GOLD`: a mensagem inteira (`hero_id`, `amount`).
     CheatsGold(Map<String, Value>),
+}
+
+impl Mutation {
+    /// O `type` da mensagem do cliente (a linha `TIMING` do log de texto leva).
+    fn name(&self) -> &'static str {
+        match self {
+            Mutation::Commit(_) => "COMMIT_CARD",
+            Mutation::Pass => "PASS_TURN",
+            Mutation::Uncommit => "UNCOMMIT_CARD",
+            Mutation::FinishPlanning => "FINISH_PLANNING",
+            Mutation::Submit { .. } => "SUBMIT_INPUT",
+            Mutation::Rollback => "ROLLBACK",
+            Mutation::StartingPosition(_) => "STARTING_POSITION",
+            Mutation::CheatsGold(_) => "CHEATS_GOLD",
+        }
+    }
 }
 
 /// O que o autor recebe de uma jogada aceita.
@@ -350,9 +393,42 @@ pub struct Live {
     /// O log em disco; `None` com o log desligado (sem rewind, sem histórico, sem volta).
     log: Option<GameLog>,
     stats: Arc<Stats>,
-    /// A proposta de rewind aberta, se houver (uma por vez).
+    /// A proposta aberta (rewind ou pausa), se houver (uma por vez).
     proposal: Option<Proposal>,
     override_timeout: Duration,
+    /// O relógio da partida com tempo; `None` numa partida sem tempo (que não paga nada por ele).
+    timed: Option<TimedGame>,
+    /// A hora, em ms desde 1970. Os testes a trocam por uma que anda quando eles mandam.
+    now: NowMs,
+    /// O log de texto (`logs/games/<id>.log`); `None` desligado.
+    text: Option<TextLog>,
+}
+
+/// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
+struct Snapshot {
+    st: State,
+    session: Session,
+    clock: Option<Clock>,
+}
+
+/// `stop_clock_for_accepted_decision` quando a partida tem relógio.
+fn stop_clock(
+    clock: &mut Option<&mut Clock>,
+    hero_id: &str,
+    request_id: Option<&str>,
+    completes_planning: bool,
+    at: i64,
+) {
+    if let Some(c) = clock.as_deref_mut() {
+        stop_clock_for_accepted_decision(c, hero_id, request_id, completes_planning, at);
+    }
+}
+
+/// `mark_human_action` quando a partida tem relógio.
+fn mark_action(clock: &mut Option<&mut Clock>) {
+    if let Some(c) = clock.as_deref_mut() {
+        mark_human_action(c);
+    }
 }
 
 /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta (padrão 120 s).
@@ -423,6 +499,9 @@ impl Live {
             stats: Arc::new(Stats::new()),
             proposal: None,
             override_timeout: OVERRIDE_TIMEOUT,
+            timed: None,
+            now: Arc::new(wall_ms),
+            text: None,
         }
     }
 
@@ -437,18 +516,80 @@ impl Live {
         self
     }
 
+    /// Liga o relógio (`time_control` da partida). `saved` é o relógio que veio do disco (a
+    /// partida voltou de um reinício); sem ele nasce um novo, esperando os jogadores.
+    pub fn with_clock(mut self, config: TimeControl, saved: Option<Clock>) -> Live {
+        let clock = saved.unwrap_or_else(|| {
+            Clock::new(
+                &config,
+                self.game.heroes.iter().map(|h| h.id.clone()),
+                u32::from(self.st.round),
+                u32::from(self.st.turn),
+            )
+        });
+        self.timed = Some(TimedGame::new(config, clock));
+        self
+    }
+
+    /// Troca a fonte de hora (os testes do relógio).
+    pub fn with_time_source(mut self, now: NowMs) -> Live {
+        self.now = now;
+        self
+    }
+
+    /// Troca o sorteio das escolhas automáticas (os testes do relógio).
+    pub fn with_chooser(mut self, pick: Pick) -> Live {
+        if let Some(t) = &mut self.timed {
+            t.pick = pick;
+        }
+        self
+    }
+
+    /// Liga o log de texto.
+    pub fn with_text_log(mut self, text: TextLog) -> Live {
+        self.text = Some(text);
+        self
+    }
+
+    /// O relógio de uma partida que voltou do log (reinício ou volta à memória): o tempo em que
+    /// ela esteve parada não é cobrado de ninguém, e o prazo é armado de novo.
+    pub fn resume_clock(&mut self) {
+        let at = (self.now)();
+        if let Some(((), out)) = self.clock_op(|t, _| t.resume_after_restart(at)) {
+            let _ = self.absorb(out);
+        }
+        self.persist_clock();
+        self.arm_clock(at);
+    }
+
+    /// O relógio, para os testes olharem.
+    pub fn clock(&self) -> Option<&Clock> {
+        self.timed.as_ref().map(|t| &t.clock)
+    }
+
+    /// O instante (ms) em que o prazo único do relógio vence, se há um armado.
+    pub fn clock_due_at(&self) -> Option<i64> {
+        self.timed.as_ref().and_then(|t| t.due_at_ms)
+    }
+
     /// O que o registro enxerga desta partida.
     pub fn stats(&self) -> Arc<Stats> {
         Arc::clone(&self.stats)
     }
 
-    /// Quando a tarefa precisa acordar sem comando nenhum: o fim da votação aberta (o relógio da
-    /// F6 entra aqui, num prazo só: o menor dos dois).
+    /// Quando a tarefa precisa acordar sem comando nenhum: o fim da votação aberta ou o fim do
+    /// tempo do próximo jogador ativo. É **um prazo só** no `select!`: o menor dos dois.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.proposal.as_ref().map(|p| p.deadline)
+        let proposal = self.proposal.as_ref().map(|p| p.deadline);
+        let clock = self.timed.as_ref().and_then(|t| t.deadline);
+        match (proposal, clock) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
-    /// Acordou pelo prazo: a proposta que venceu expira (uma recusa por falta de votos).
+    /// Acordou pelo prazo: a proposta que venceu expira (uma recusa por falta de votos) e o
+    /// relógio aplica a decisão automática de quem ficou sem tempo.
     pub fn on_deadline(&mut self) {
         if self
             .proposal
@@ -457,12 +598,18 @@ impl Live {
         {
             self.resolve_override("expired");
         }
+        self.clock_deadline();
+        self.flush_text();
         self.sync_stats();
     }
 
-    /// Pode sair da memória: ninguém conectado, nenhuma votação aberta, e há log de onde voltar.
+    /// Pode sair da memória: ninguém conectado, nenhuma votação aberta, o relógio não está
+    /// andando (um prazo armado se perderia) e há log de onde voltar.
     fn can_evict(&self) -> bool {
-        self.conns.is_empty() && self.proposal.is_none() && self.log.is_some()
+        self.conns.is_empty()
+            && self.proposal.is_none()
+            && self.timed.as_ref().is_none_or(|t| t.deadline.is_none())
+            && self.log.is_some()
     }
 
     fn sync_stats(&self) {
@@ -486,7 +633,15 @@ impl Live {
     pub fn handle(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Join { seat, conn, tx } => self.join(seat, conn, tx),
-            Cmd::Leave { conn } => self.conns.retain(|c| c.id != conn),
+            Cmd::Leave { conn } => {
+                if let Some(c) = self.conns.iter().find(|c| c.id == conn) {
+                    let hero = self.seat_hero_id(c.seat);
+                    if let Some(text) = &mut self.text {
+                        text.ws_disconnect(hero.as_deref());
+                    }
+                }
+                self.conns.retain(|c| c.id != conn);
+            }
             Cmd::Text { conn, text } => self.on_text(conn, &text),
             Cmd::History { seat, reply } => {
                 let _ = reply.send(self.history(seat));
@@ -507,7 +662,23 @@ impl Live {
                 let _ = reply.send(false);
             }
         }
+        self.flush_text();
         self.sync_stats();
+    }
+
+    /// O id do herói de um assento (`None` para a arquibancada).
+    fn seat_hero_id(&self, seat: Seat) -> Option<String> {
+        match seat {
+            Seat::Hero(h) => Some(self.game.heroes[h as usize].id.clone()),
+            Seat::Spectator => None,
+        }
+    }
+
+    /// Escreve o que o log de texto juntou neste comando.
+    fn flush_text(&mut self) {
+        if let Some(text) = &mut self.text {
+            text.flush();
+        }
     }
 
     // ---- Envio ---------------------------------------------------------------------------------
@@ -527,6 +698,12 @@ impl Live {
         if dead.is_empty() {
             return;
         }
+        let seats: Vec<Seat> = self
+            .conns
+            .iter()
+            .filter(|c| dead.contains(&c.id))
+            .map(|c| c.seat)
+            .collect();
         for c in self.conns.iter().filter(|c| dead.contains(&c.id)) {
             log(&format!(
                 "partida {}: conexão {} fechada (fila cheia ou fechada)",
@@ -534,6 +711,12 @@ impl Live {
             ));
         }
         self.conns.retain(|c| !dead.contains(&c.id));
+        for seat in seats {
+            let hero = self.seat_hero_id(seat);
+            if let Some(text) = &mut self.text {
+                text.ws_disconnect(hero.as_deref());
+            }
+        }
     }
 
     fn reply(&mut self, conn: usize, value: &Value) {
@@ -557,6 +740,10 @@ impl Live {
             request,
             awaiting: visibility::awaiting(&self.game, &self.st),
             winner: self.session.winner(&self.st),
+            clock: self
+                .timed
+                .as_ref()
+                .map(|t| t.clock.public_view((self.now)())),
         }
     }
 
@@ -570,10 +757,14 @@ impl Live {
     ) -> Value {
         let mut m = Map::new();
         m.insert("type".into(), json!("STATE_UPDATE"));
-        m.insert(
-            "view".into(),
-            view::build_live(&self.game, &self.st, viewer, self.session.swap_requests()),
-        );
+        let mut body = view::build_live(&self.game, &self.st, viewer, self.session.swap_requests());
+        // `time_control` e `clock` moram fora do `State`: a visão do motor leva `null` e o servidor
+        // põe o que é dele no mesmo lugar (a ordem das chaves não muda).
+        if let (Some(t), Some(fields)) = (&self.timed, body.as_object_mut()) {
+            fields.insert("time_control".into(), t.config_json.clone());
+            fields.insert("clock".into(), shared.clock.clone().unwrap_or(Value::Null));
+        }
+        m.insert("view".into(), body);
         if let Some(request) = &shared.request
             && let Some(mine) = visibility::request_for(&self.game, &self.st, request, viewer)
         {
@@ -723,6 +914,7 @@ impl Live {
             Seat::Hero(_) => self.conns.iter().position(|c| c.seat == seat),
             Seat::Spectator => None,
         };
+        let superseded = previous.is_some();
         let at = match previous {
             Some(p) => {
                 let old = std::mem::replace(&mut self.conns[p], conn);
@@ -741,6 +933,16 @@ impl Live {
             && let Some(log) = &mut self.log
         {
             log.mark_joined();
+        }
+        // O aviso de conexão vem antes do envio: se a conexão já morreu, a desconexão que
+        // `reply` registra fica depois dele, como no Python.
+        let hero = self.seat_hero_id(seat);
+        if let Some(text) = &mut self.text {
+            text.ws_connect(hero.as_deref());
+            // A conexão velha acaba logo depois (o `finally` do tratador dela, no Python).
+            if superseded {
+                text.ws_disconnect(hero.as_deref());
+            }
         }
         let shared = self.shared();
         let update = self.state_update(&shared, Self::viewer(seat), &[], None);
@@ -806,13 +1008,11 @@ impl Live {
             // A votação não muda o jogo por si só (não é uma jogada): só o resultado muda.
             "PROPOSE_OVERRIDE" | "VOTE_OVERRIDE" | "CANCEL_OVERRIDE" => {
                 if let Err(text) = self.override_message(ci, &msg_type, &data) {
-                    self.error(ci, &text);
+                    let hero = self.seat_hero_id(seat).unwrap_or_default();
+                    self.raised(ci, &hero, &text);
                 }
             }
-            // Existe no Python; entra com o relógio (F6).
-            "SET_READY" => {
-                self.error(ci, &format!("Message type not supported yet: {msg_type}"));
-            }
+            "SET_READY" => self.set_ready(ci, &data, action_id),
             _ => {
                 // Erro devolvido pelo tratador (não levantado): leva o eco do `client_action_id`.
                 let mut reply = error_message(&format!("Unknown message type: {msg_type}"));
@@ -826,6 +1026,11 @@ impl Live {
 
     /// As jogadas de mesa (`COMMIT_CARD`, `PASS_TURN`, `UNCOMMIT_CARD`, `FINISH_PLANNING`,
     /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`): a transação do comando.
+    ///
+    /// Numa partida com tempo, na ordem do `ws.py`: o relógio cobra o tempo e aplica o que já
+    /// venceu (os `TIMER_EXPIRED` vão na frente dos eventos da jogada); se a decisão perdeu a
+    /// corrida contra o prazo, ela é recusada; senão o relógio para de cobrar enquanto o servidor
+    /// trabalha, a jogada roda, e o relógio é reconciliado e gravado antes do envio.
     fn mutate(&mut self, ci: usize, mutation: Mutation, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
@@ -835,43 +1040,138 @@ impl Live {
         if self.log.as_ref().is_some_and(GameLog::is_full) {
             return self.error(ci, "Game log is full; no more moves are accepted");
         }
+        let started = Instant::now();
+        let hero_id = self.game.heroes[hero as usize].id.clone();
+        let at = (self.now)();
+
+        // O relógio cobra o tempo e aplica as decisões vencidas antes da jogada.
+        let mut before = self.snapshot();
+        let timer_events = match self.prepare_clock(at) {
+            Ok(events) => events,
+            Err(why) => {
+                self.restore(before);
+                return self.raised(ci, &hero_id, &why);
+            }
+        };
+        if !timer_events.is_empty() {
+            // As decisões automáticas já valem: o que a jogada desfizer não as desfaz.
+            before = self.snapshot();
+        }
+
+        // A decisão chegou depois de o prazo vencer: perdeu a corrida (resposta, não erro levantado).
+        let request_id = match &mutation {
+            Mutation::Submit { request_id, .. } => Some(request_id.clone().unwrap_or_default()),
+            _ => None,
+        };
+        let races = matches!(
+            mutation,
+            Mutation::Commit(_)
+                | Mutation::Pass
+                | Mutation::Uncommit
+                | Mutation::FinishPlanning
+                | Mutation::Submit { .. }
+        );
+        if races && client_decision_timed_out(&timer_events, &hero_id, request_id.as_deref()) {
+            let id = action_id.as_deref();
+            let shared = self.shared();
+            let message = echo_action_id(error_message("Decision already timed out"), id);
+            self.deliver(ci, &shared, message, &timer_events, id);
+            return self.text_timing(&mutation, started, id);
+        }
+
         // A rodada e o turno de **antes** da jogada, como o Python grava.
         let (round, turn) = (self.st.round, self.st.turn);
-        let before = (self.st.clone(), self.session.clone());
+        // A carta que um `UNCOMMIT_CARD` devolve, para o log de texto.
+        let taken_back = matches!(mutation, Mutation::Uncommit)
+            .then(|| {
+                self.st
+                    .pending_inputs
+                    .iter()
+                    .find(|(h, _)| *h == hero)
+                    .and_then(|(_, card)| *card)
+                    .map(|card| self.game.cards[card as usize].id.clone())
+            })
+            .flatten();
         let Live {
-            game, st, session, ..
+            game,
+            st,
+            session,
+            timed,
+            ..
         } = self;
+        let hero_name = hero_id.as_str();
+        let mut clock = timed.as_mut().map(|t| &mut t.clock);
         let applied = catch_unwind(AssertUnwindSafe(|| {
             Ok(match &mutation {
                 Mutation::Commit(card_id) => {
-                    Applied::action(session.commit_card(game, st, hero, card_id)?)
+                    stop_clock(&mut clock, hero_name, None, true, at);
+                    let result = session.commit_card(game, st, hero, card_id)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
                 }
-                Mutation::Pass => Applied::action(session.pass_turn(game, st, hero)?),
-                Mutation::Uncommit => Applied::action(session.uncommit_card(game, st, hero)?),
+                Mutation::Pass => {
+                    stop_clock(&mut clock, hero_name, None, true, at);
+                    let result = session.pass_turn(game, st, hero)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
+                }
+                Mutation::Uncommit => {
+                    // Depois de uma decisão automática por tempo o planejamento não se desfaz
+                    // (a fase vem antes: `InvalidPhaseError` é o primeiro erro do Python).
+                    if st.phase == Phase::Planning
+                        && clock
+                            .as_deref()
+                            .and_then(|c| c.player(hero_name))
+                            .is_some_and(|p| p.planning_locked_by_timeout)
+                    {
+                        return Err(CommandError::BadMessage(
+                            "Planning is locked after an automatic timeout decision",
+                        ));
+                    }
+                    stop_clock(&mut clock, hero_name, None, true, at);
+                    let result = session.uncommit_card(game, st, hero)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
+                }
                 Mutation::FinishPlanning => {
-                    Applied::action(session.finish_planning(game, st, hero)?)
+                    stop_clock(&mut clock, hero_name, None, true, at);
+                    let result = session.finish_planning(game, st, hero)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
                 }
                 Mutation::Submit {
                     request_id,
                     selection,
-                } => Applied::action(session.submit_with(
-                    game,
-                    st,
-                    hero,
-                    request_id.as_deref(),
-                    selection,
-                )?),
-                Mutation::Rollback => Applied::action(session.rollback(game, st, hero)?),
-                Mutation::StartingPosition(data) => Applied {
-                    reply: Reply::PositionUpdated,
+                } => {
+                    stop_clock(&mut clock, hero_name, request_id.as_deref(), false, at);
+                    let result =
+                        session.submit_with(game, st, hero, request_id.as_deref(), selection)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
+                }
+                Mutation::Rollback => {
+                    let open = session.request_id();
+                    stop_clock(&mut clock, hero_name, open.as_deref(), false, at);
+                    let result = session.rollback(game, st, hero)?;
+                    mark_action(&mut clock);
+                    Applied::action(result)
+                }
+                Mutation::StartingPosition(data) => {
                     // Só a mudança aceita vai para o log: pedir e cancelar não.
-                    logged: match session.starting_position(game, st, hero, data)? {
+                    let logged = match session.starting_position(game, st, hero, data)? {
                         Some(change) => Logged::Custom(change.to_record(game)),
                         None => Logged::Nothing,
-                    },
-                },
+                    };
+                    mark_action(&mut clock);
+                    Applied {
+                        reply: Reply::PositionUpdated,
+                        logged,
+                    }
+                }
                 Mutation::CheatsGold(data) => {
+                    stop_clock(&mut clock, hero_name, None, true, at);
                     let cheat = session.cheats_gold(game, st, data)?;
+                    mark_action(&mut clock);
                     let mut record = Map::new();
                     record.insert("type".into(), json!("cheat_gold"));
                     record.insert("r".into(), json!(round));
@@ -896,10 +1196,18 @@ impl Live {
                     Logged::Custom(record) => self.append_record(record),
                     Logged::Nothing => {}
                 }
+                self.text_accepted(&mutation, &hero_id, taken_back.as_deref(), &reply);
+                // O relógio depois da jogada, antes do envio: a visão leva o relógio de agora.
+                self.finalize_clock();
                 let id = action_id.as_deref();
                 match reply {
-                    Reply::Action(result) => self.fan_out(ci, &result, id),
-                    Reply::Gold(result) => {
+                    Reply::Action(mut result) => {
+                        // `merge_timer_events`: os avisos do relógio na frente dos da jogada.
+                        result.events.splice(0..0, timer_events);
+                        self.fan_out(ci, &result, id);
+                    }
+                    Reply::Gold(mut result) => {
+                        result.events.splice(0..0, timer_events);
                         let shared = self.shared();
                         let viewer = Self::viewer(self.conns[ci].seat);
                         let message = self.gold_result(&result, viewer, id);
@@ -909,27 +1217,52 @@ impl Live {
                         let shared = self.shared();
                         let message =
                             echo_action_id(json!({"type": "STARTING_POSITION_UPDATED"}), id);
-                        self.deliver(ci, &shared, message, &[], id);
+                        self.deliver(ci, &shared, message, &timer_events, id);
                     }
                 }
+                self.text_timing(&mutation, started, id);
             }
             Ok(Err::<Applied, CommandError>(e)) => {
                 // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
-                // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica.
-                self.st = before.0;
+                // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica. O
+                // relógio volta com o estado: o `stop_clock` da jogada recusada não vale.
+                self.st = before.st;
+                self.restore_clock(before.clock);
+                self.finalize_clock();
+                let id = action_id.as_deref();
                 if e.is_returned() {
                     // O Python devolve este erro como resposta (não o levanta): como toda mutação,
-                    // ele ainda manda a `STATE_UPDATE` a todos, sem eventos.
-                    let id = action_id.as_deref();
+                    // ele ainda manda a `STATE_UPDATE` a todos, com os avisos do relógio, se houver.
                     let shared = self.shared();
                     let message = echo_action_id(error_message(&e.to_string()), id);
-                    self.deliver(ci, &shared, message, &[], id);
+                    self.deliver(ci, &shared, message, &timer_events, id);
+                    self.text_timing(&mutation, started, id);
                 } else {
-                    self.error(ci, &e.to_string());
+                    // O Python registra a resposta antes de o motor a recusar (a vez e o
+                    // `request_id` do tipo errado saem antes; o resto, não).
+                    if let Mutation::Submit { selection, .. } = &mutation
+                        && matches!(
+                            e,
+                            CommandError::AdvanceInPlanning
+                                | CommandError::NoPendingStep
+                                | CommandError::NoIssuedRequest
+                                | CommandError::RequestIdMismatch { .. }
+                                | CommandError::InvalidSelection
+                        )
+                        && let Some(text) = &mut self.text
+                    {
+                        text.input_response(&hero_id, selection);
+                    }
+                    self.raised(ci, &hero_id, &e.to_string());
+                    // Os avisos do relógio já valeram: todos os veem, inclusive quem errou.
+                    if !timer_events.is_empty() {
+                        self.broadcast_events(&timer_events);
+                    }
                 }
             }
             Err(payload) => {
-                (self.st, self.session) = before;
+                self.restore(before);
+                self.finalize_clock();
                 log(&format!(
                     "partida {}: pânico num comando, estado restaurado: {}",
                     self.id,
@@ -940,6 +1273,336 @@ impl Live {
                     "Internal error while processing the command; the game state was not changed",
                 );
             }
+        }
+    }
+
+    // ---- Relógio -------------------------------------------------------------------------------
+
+    /// Uma foto do que um comando pode mexer.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            st: self.st.clone(),
+            session: self.session.clone(),
+            clock: self.timed.as_ref().map(|t| t.clock.clone()),
+        }
+    }
+
+    /// Desfaz tudo o que um comando mexeu (pânico, ou o relógio que recusou a jogada).
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.st = snapshot.st;
+        self.session = snapshot.session;
+        self.restore_clock(snapshot.clock);
+    }
+
+    fn restore_clock(&mut self, clock: Option<Clock>) {
+        if let (Some(t), Some(clock)) = (&mut self.timed, clock) {
+            t.clock = clock;
+        }
+    }
+
+    /// Roda uma operação do coordenador do relógio sobre a partida. `None` sem relógio.
+    fn clock_op<R>(
+        &mut self,
+        f: impl FnOnce(&mut Timed<'_>, &mut dyn FnMut(usize) -> usize) -> R,
+    ) -> Option<(R, Emitted)> {
+        let override_pending = self.proposal.is_some();
+        let Live {
+            game,
+            st,
+            session,
+            timed,
+            ..
+        } = self;
+        let TimedGame {
+            config,
+            clock,
+            pick,
+            ..
+        } = timed.as_mut()?;
+        let mut out = Emitted::default();
+        let result = {
+            let mut t = Timed {
+                game,
+                st,
+                session,
+                clock,
+                config,
+                override_pending,
+                out: &mut out,
+            };
+            f(&mut t, &mut **pick)
+        };
+        Some((result, out))
+    }
+
+    /// Grava o que a operação do relógio produziu: as linhas do log de decisões (`timer_timeout`,
+    /// `clock`, `clock_turn`) e os lances automáticos no log de texto. Devolve os eventos
+    /// (`TIMER_EXPIRED` e os dos lances), que vão na frente dos da jogada.
+    fn absorb(&mut self, out: Emitted) -> Vec<Value> {
+        // Cada `clock` do log de decisões é também uma linha `CLOCK:` do log de texto.
+        let clock_events: Vec<String> = out
+            .records
+            .iter()
+            .filter(|r| r["type"] == "clock")
+            .filter_map(|r| r["event"].as_str().map(str::to_string))
+            .collect();
+        for record in out.records {
+            if let Value::Object(record) = record {
+                self.append_record(record);
+            }
+        }
+        if let Some(text) = &mut self.text {
+            for (result, round, turn) in &out.results {
+                text.session_result(result, *round, *turn);
+            }
+            for event in &clock_events {
+                text.clock(event);
+            }
+        }
+        out.events
+    }
+
+    /// `prepare_timed_mutation`: cobra o tempo e aplica as decisões vencidas. O erro é o texto do
+    /// `ERROR` (partida pausada, suspensa ou esperando os jogadores). Quem chama restaura a foto.
+    fn prepare_clock(&mut self, at: i64) -> Result<Vec<Value>, String> {
+        if self.timed.is_none() {
+            return Ok(Vec::new());
+        }
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            self.clock_op(|t, pick| t.prepare_timed_mutation(at, pick))
+        }));
+        match ran {
+            Ok(Some((Ok(()), out))) => {
+                let events = self.absorb(out);
+                if !events.is_empty() {
+                    // Um erro de validação da jogada, depois, não pode deixar a decisão automática
+                    // sem gravar nem sem prazo novo.
+                    self.persist_clock();
+                    self.arm_clock(at);
+                }
+                Ok(events)
+            }
+            Ok(Some((Err(e), _))) => Err(e.to_string()),
+            Ok(None) => Ok(Vec::new()),
+            Err(payload) => {
+                log(&format!(
+                    "partida {}: pânico ao cobrar o tempo, estado restaurado: {}",
+                    self.id,
+                    panic_message(payload.as_ref())
+                ));
+                Err(
+                    "Internal error while processing the command; the game state was not changed"
+                        .into(),
+                )
+            }
+        }
+    }
+
+    /// `finalize_timed_mutation`: reconcilia o relógio com o que a partida está pedindo agora,
+    /// grava o relógio e arma o prazo seguinte.
+    fn finalize_clock(&mut self) {
+        if self.timed.is_none() {
+            return;
+        }
+        let at = (self.now)();
+        let ran = catch_unwind(AssertUnwindSafe(|| self.clock_op(|t, _| t.reconcile(at))));
+        match ran {
+            Ok(Some(((), out))) => {
+                let _ = self.absorb(out);
+            }
+            Ok(None) => {}
+            Err(payload) => log(&format!(
+                "partida {}: pânico ao reconciliar o relógio: {}",
+                self.id,
+                panic_message(payload.as_ref())
+            )),
+        }
+        self.persist_clock();
+        self.arm_clock(at);
+    }
+
+    /// Guarda o relógio no `meta.json` (só numa partida com tempo e com log).
+    fn persist_clock(&mut self) {
+        if let (Some(t), Some(gl)) = (&self.timed, &mut self.log) {
+            gl.save_clock(t.clock.to_json());
+        }
+    }
+
+    /// O prazo do próximo jogador ativo sem tempo. Com o teto de registros atingido não há como
+    /// gravar a decisão automática, então não se arma.
+    fn arm_clock(&mut self, at: i64) {
+        let full = self.log.as_ref().is_some_and(GameLog::is_full);
+        if let Some(t) = &mut self.timed {
+            t.arm(at);
+            if full {
+                t.deadline = None;
+                t.due_at_ms = None;
+            }
+        }
+    }
+
+    /// O prazo único do relógio venceu (`_deadline_worker`): aplica a decisão automática de quem
+    /// ficou sem tempo, não cobra o tempo da própria máquina, grava e avisa todos.
+    fn clock_deadline(&mut self) {
+        let now = (self.now)();
+        let Some(due) = self
+            .timed
+            .as_ref()
+            .filter(|t| t.is_due(now))
+            .and_then(|t| t.due_at_ms)
+        else {
+            return;
+        };
+        let at = now.max(due);
+        let before = self.snapshot();
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            self.clock_op(|t, pick| t.apply_due_timeouts(at, pick))
+        }));
+        match ran {
+            Ok(Some((Ok(()), out))) => {
+                let events = self.absorb(out);
+                // O trabalho do servidor aqui não é de ninguém: o relógio recomeça de agora.
+                let after = (self.now)();
+                if let Some(t) = &mut self.timed {
+                    t.clock.last_settled_at_ms = Some(after);
+                }
+                self.persist_clock();
+                self.broadcast_events(&events);
+                self.arm_clock(after);
+            }
+            failed => {
+                let why = match failed {
+                    Ok(Some((Err(e), _))) => e.to_string(),
+                    Err(payload) => panic_message(payload.as_ref()),
+                    _ => String::new(),
+                };
+                log(&format!(
+                    "partida {}: o prazo do relógio falhou, estado restaurado: {why}",
+                    self.id
+                ));
+                self.restore(before);
+                // Sem prazo até o próximo comando: tentar de novo já falharia do mesmo jeito.
+                if let Some(t) = &mut self.timed {
+                    t.deadline = None;
+                    t.due_at_ms = None;
+                }
+            }
+        }
+    }
+
+    /// `SET_READY` (`_handle_set_ready`): a conferência de prontos antes de a partida com tempo
+    /// começar (ou voltar de uma pausa ou suspensão). A resposta é `READY_UPDATED`.
+    fn set_ready(&mut self, ci: usize, data: &Map<String, Value>, action_id: Option<String>) {
+        let Seat::Hero(hero) = self.conns[ci].seat else {
+            return;
+        };
+        let started = Instant::now();
+        let hero_id = self.game.heroes[hero as usize].id.clone();
+        // Todo erro levantado pelo tratador passa pelo `finalize_timed_mutation` antes de ir ao autor.
+        let Some(Value::Bool(ready)) = data.get("ready") else {
+            self.finalize_clock();
+            return self.raised(ci, &hero_id, "ready must be a boolean");
+        };
+        let ready = *ready;
+        if self.timed.is_none() {
+            return self.raised(ci, &hero_id, "This match does not use time controls");
+        }
+        let at = (self.now)();
+        let before = self.snapshot();
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            self.clock_op(|t, _| t.set_player_ready(&hero_id, ready, at))
+        }));
+        match ran {
+            Ok(Some((Ok(_), out))) => {
+                let events = self.absorb(out);
+                self.finalize_clock();
+                let id = action_id.as_deref();
+                let shared = self.shared();
+                let message = echo_action_id(
+                    json!({"type": "READY_UPDATED", "hero_id": hero_id, "ready": ready}),
+                    id,
+                );
+                self.deliver(ci, &shared, message, &events, id);
+                if let Some(text) = &mut self.text {
+                    let clients = self.conns.len();
+                    text.timing(
+                        "SET_READY",
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        clients,
+                        id,
+                    );
+                }
+            }
+            Ok(Some((Err(e), _))) => {
+                self.restore(before);
+                self.finalize_clock();
+                self.raised(ci, &hero_id, &e.to_string());
+            }
+            Ok(None) => {}
+            Err(payload) => {
+                self.restore(before);
+                log(&format!(
+                    "partida {}: pânico em SET_READY, estado restaurado: {}",
+                    self.id,
+                    panic_message(payload.as_ref())
+                ));
+                self.error(
+                    ci,
+                    "Internal error while processing the command; the game state was not changed",
+                );
+            }
+        }
+    }
+
+    // ---- Log de texto --------------------------------------------------------------------------
+
+    /// Um erro **levantado** pelo tratador (`log_error` e o `ERROR` só ao autor).
+    fn raised(&mut self, ci: usize, hero_id: &str, detail: &str) {
+        if let Some(text) = &mut self.text {
+            text.error(detail, Some(hero_id));
+        }
+        self.error(ci, detail);
+    }
+
+    /// O que o tratador escreve no log de texto de uma jogada aceita, na ordem do Python.
+    fn text_accepted(
+        &mut self,
+        mutation: &Mutation,
+        hero_id: &str,
+        taken_back: Option<&str>,
+        reply: &Reply,
+    ) {
+        let Some(text) = &mut self.text else {
+            return;
+        };
+        match mutation {
+            Mutation::Submit { selection, .. } => text.input_response(hero_id, selection),
+            Mutation::Commit(card) => text.card_commit(hero_id, card),
+            Mutation::Uncommit => {
+                if let Some(card) = taken_back {
+                    text.card_uncommit(hero_id, card);
+                }
+            }
+            Mutation::Pass => text.pass_turn(hero_id),
+            _ => {}
+        }
+        match reply {
+            Reply::Action(result) => text.session_result(result, self.st.round, self.st.turn),
+            Reply::Gold(result) => text.events(&result.events),
+            Reply::PositionUpdated => {}
+        }
+    }
+
+    /// `log_timing`: uma linha por jogada que chegou ao envio.
+    fn text_timing(&mut self, mutation: &Mutation, started: Instant, action_id: Option<&str>) {
+        let clients = self.conns.len();
+        if let Some(text) = &mut self.text {
+            text.timing(
+                mutation.name(),
+                started.elapsed().as_secs_f64() * 1000.0,
+                clients,
+                action_id,
+            );
         }
     }
 
@@ -1039,24 +1702,47 @@ impl Live {
         Ok(())
     }
 
-    /// `PROPOSE_OVERRIDE` (`create_proposal` e a conferência do alvo). Só o rewind existe.
+    /// `PROPOSE_OVERRIDE` (`create_proposal` e a conferência do alvo). Existem o rewind e a pausa.
     fn propose(&mut self, hero: &str, data: &Map<String, Value>) -> Result<(), String> {
+        let family = data.get("family").and_then(Value::as_str);
+        // O relógio vem antes de tudo (`_handle_override_message`): uma partida pausada só volta
+        // por consenso de prontos, não por proposta.
+        let status = self.timed.as_ref().map(|t| t.clock.status);
+        if status == Some(ClockStatus::Paused) && family != Some("reveal_player") {
+            return Err("The match is paused; every player must ready up to resume".into());
+        }
+        if family == Some("pause") {
+            match status {
+                None => return Err("This match does not use time control".into()),
+                Some(s) if s != ClockStatus::Running => {
+                    return Err("Only a running timed match can be paused".into());
+                }
+                Some(_) => {}
+            }
+        }
         if self.proposal.is_some() {
             return Err("Another override proposal is already open".into());
         }
-        let family = data.get("family").and_then(Value::as_str);
         if !family.is_some_and(|f| FAMILIES.contains(&f)) {
             return Err(format!("family must be one of: {}", FAMILIES.join(", ")));
         }
-        if family != Some("rewind") {
-            // As outras famílias chegam com a F7 (overrides) e a F6 (pausa).
+        if !matches!(family, Some("rewind" | "pause")) {
+            // As outras famílias chegam com a F7 (overrides).
             return Err(format!(
                 "Override family '{}' is not supported by this server yet",
                 family.unwrap_or_default()
             ));
         }
-        let Some(to) = overrides::rewind_target(data) else {
-            return Err("rewind requires a non-negative integer 'to'".into());
+        let to = if family == Some("pause") {
+            if overrides::py_truthy(data.get("op")) || overrides::py_truthy(data.get("args")) {
+                return Err("pause proposals take no op or args".into());
+            }
+            None
+        } else {
+            let Some(to) = overrides::rewind_target(data) else {
+                return Err("rewind requires a non-negative integer 'to'".into());
+            };
+            Some(to)
         };
         let eligible = self.connected_heroes();
         if !eligible.iter().any(|h| h == hero) {
@@ -1064,7 +1750,7 @@ impl Live {
         }
         // Com o log ligado o alvo tem de existir; sem ele a proposta segue e é recusada na hora de
         // aplicar, com `no_replay` (como no Python).
-        if let Some(log) = &self.log
+        if let (Some(log), Some(to)) = (&self.log, to)
             && to > log.decisions
         {
             return Err(format!(
@@ -1073,17 +1759,28 @@ impl Live {
             ));
         }
         let id: String = crate::ids::ping_id().chars().take(12).collect();
-        let proposal = Proposal::new(
-            id,
-            hero.to_string(),
-            to,
-            eligible,
-            store::now_secs(),
-            self.override_timeout,
-        );
+        let proposal = match to {
+            Some(to) => Proposal::new(
+                id,
+                hero.to_string(),
+                to,
+                eligible,
+                store::now_secs(),
+                self.override_timeout,
+            ),
+            None => Proposal::pause(
+                id,
+                hero.to_string(),
+                eligible,
+                store::now_secs(),
+                self.override_timeout,
+            ),
+        };
         let proposed = proposal.proposed_msg();
         let decided = proposal.outcome();
         self.proposal = Some(proposal);
+        // Enquanto a mesa decide, nenhum relógio anda (a negociação não é obra de quem joga).
+        self.finalize_clock();
         self.relay(&proposed, None);
         // Com um só jogador conectado, o "sim" do proponente já é a maioria.
         if decided == Some("applied") {
@@ -1092,25 +1789,73 @@ impl Live {
         Ok(())
     }
 
-    /// `_resolve_override`: fecha a proposta aberta. Aprovada, refaz do log e troca a partida; se
-    /// não der (sem log, log danificado, regra que mudou), a recusa leva o motivo e a partida
-    /// fica como estava.
+    /// `_resolve_override`: fecha a proposta aberta. Aprovada, aplica (o rewind refaz do log e
+    /// troca a partida; a pausa congela o relógio); se não der (sem log, log danificado, regra que
+    /// mudou), a recusa leva o motivo e a partida fica como estava. Em qualquer desfecho os
+    /// relógios que a proposta parou voltam a andar (a menos que a pausa os tenha congelado).
     fn resolve_override(&mut self, outcome: &str) {
         let Some(proposal) = self.proposal.take() else {
             return;
         };
         let mut outcome = outcome;
         let mut reason = None;
-        if outcome == "applied"
-            && let Err((code, message)) = self.apply_rewind(&proposal)
-        {
-            outcome = "rejected";
-            reason = Some(json!({"code": code, "message": message}));
+        if outcome == "applied" {
+            // O que já venceu vale antes de a decisão da mesa (`prepare_timed_mutation`). Com o
+            // relógio parado (esperando, suspenso, pausado) não há o que cobrar e a proposta
+            // segue: o Python recusa aí com um `ERROR` ao último voto e perde a proposta.
+            let running = self
+                .timed
+                .as_ref()
+                .is_some_and(|t| t.clock.status == ClockStatus::Running);
+            let at = (self.now)();
+            let before = self.snapshot();
+            let prepared = if running {
+                self.prepare_clock(at)
+            } else {
+                Ok(Vec::new())
+            };
+            let applied = match prepared {
+                Err(why) => {
+                    self.restore(before);
+                    Err(("invalid_op", why))
+                }
+                Ok(_) if proposal.family == "pause" => self.apply_pause(&proposal, at),
+                Ok(_) => self.apply_rewind(&proposal),
+            };
+            if let Err((code, message)) = applied {
+                outcome = "rejected";
+                reason = Some(json!({"code": code, "message": message}));
+            }
         }
+        // Os relógios voltam a andar (ou ficam pausados, se a pausa foi aplicada).
+        self.finalize_clock();
         // O resultado primeiro, depois o estado novo.
         self.relay(&proposal.resolved_msg(outcome, reason), None);
         if outcome == "applied" {
-            self.broadcast_state();
+            self.broadcast_events(&[]);
+        }
+    }
+
+    /// `pause_game_for_consensus`: a mesa votou a pausa. O relógio congela e só volta quando
+    /// todos marcarem pronto de novo.
+    fn apply_pause(&mut self, proposal: &Proposal, at: i64) -> Result<(), (&'static str, String)> {
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            self.clock_op(|t, _| t.pause_for_consensus(&proposal.proposer, at))
+        }));
+        match ran {
+            Ok(Some((Ok(()), out))) => {
+                let _ = self.absorb(out);
+                Ok(())
+            }
+            Ok(Some((Err(e), _))) => Err(("invalid_op", e.to_string())),
+            Ok(None) => Err((
+                "invalid_op",
+                "This match does not use time controls".to_string(),
+            )),
+            Err(_) => Err((
+                "invalid_op",
+                "Internal error while pausing the match; the game was not changed".into(),
+            )),
         }
     }
 
@@ -1127,17 +1872,13 @@ impl Live {
                 "The replay log of this game could not be written; it cannot be rewound".into(),
             ));
         }
+        let Some(to) = proposal.to else {
+            return Err(("invalid_op", "rewind requires a target".into()));
+        };
         let decisions = gl.read().map_err(|m| ("invalid_op", m))?;
         let board = self.game.board.clone();
         let rebuilt = catch_unwind(AssertUnwindSafe(|| {
-            replay::rewind(
-                &gl.setup,
-                &decisions,
-                proposal.to,
-                board,
-                &gl.heroes,
-                gl.options,
-            )
+            replay::rewind(&gl.setup, &decisions, to, board, &gl.heroes, gl.options)
         }));
         let rebuilt = match rebuilt {
             Ok(Ok(rebuilt)) => rebuilt,
@@ -1160,16 +1901,20 @@ impl Live {
         record.insert("t".into(), json!(self.st.turn));
         record.insert("hero".into(), json!(proposal.proposer));
         record.insert("voters".into(), json!(proposal.voters()));
-        record.insert("to".into(), json!(proposal.to));
+        record.insert("to".into(), json!(to));
         gl.append(record).map_err(|m| ("invalid_op", m))?;
-        // Só estes três são trocados. O relógio (F6) é um campo de `Live`, fora do `State`, e
-        // **continua como está**: o defeito 2 do Python (`docs/defeitos-do-python.md`) nasce de o
-        // relógio morar dentro da sessão refeita. A F6 põe aqui só a reconciliação (pausar na
-        // proposta e retomar depois), nunca recriar o relógio.
+        // Só estes três são trocados. O relógio é um campo de `Live`, fora do `State`, e **continua
+        // o mesmo**, com o que cada jogador já gastou: o defeito 2 do Python
+        // (`docs/defeitos-do-python.md`) nasce de o relógio morar dentro da sessão refeita. O
+        // que o rewind muda é o turno em que a mesa está (`after_rewind`).
         self.game = rebuilt.game;
         self.st = rebuilt.st;
         self.session = rebuilt.session;
         self.save_swaps();
+        let at = (self.now)();
+        if let Some(((), out)) = self.clock_op(|t, _| t.after_rewind(at)) {
+            let _ = self.absorb(out);
+        }
         Ok(())
     }
 
@@ -1182,18 +1927,20 @@ impl Live {
         }
     }
 
-    /// A `STATE_UPDATE` de cada conexão, sem eventos (depois de um rewind). A arquibancada recebe
-    /// uma mensagem só.
-    fn broadcast_state(&mut self) {
+    /// A `STATE_UPDATE` de cada conexão, com `events` (vazios: a chave some). É o envio depois de um
+    /// rewind, de uma pausa e de um prazo do relógio. A arquibancada recebe uma mensagem só.
+    fn broadcast_events(&mut self, events: &[Value]) {
         let shared = self.shared();
         let mut spectators: Option<Arc<str>> = None;
         let mut dead = Vec::new();
         for i in 0..self.conns.len() {
             let seat = self.conns[i].seat;
             let msg = match seat {
-                Seat::Hero(_) => encode(&self.state_update(&shared, Self::viewer(seat), &[], None)),
+                Seat::Hero(_) => {
+                    encode(&self.state_update(&shared, Self::viewer(seat), events, None))
+                }
                 Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
-                    encode(&self.state_update(&shared, Viewer::Spectator, &[], None))
+                    encode(&self.state_update(&shared, Viewer::Spectator, events, None))
                 })),
             };
             if !self.push(i, &msg) {
@@ -1401,6 +2148,8 @@ struct Shared {
     request: Option<Value>,
     awaiting: Vec<String>,
     winner: Option<&'static str>,
+    /// A foto pública do relógio, extrapolada até agora (uma vez por envio, igual para todos).
+    clock: Option<Value>,
 }
 
 /// Dorme até `deadline`; sem prazo, nunca acorda.
