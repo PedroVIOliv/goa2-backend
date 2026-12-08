@@ -1,0 +1,617 @@
+//! Filtros de candidatos das seleções.
+//!
+//! Referência: `goa2/engine/filters_*.py`. Cada variante de `Filter` é uma classe `*Filter`
+//! do Python, com o mesmo nome. `bind` prepara o filtro uma vez por seleção (como o `bind`
+//! do Python) e `Bound::check` responde por candidato.
+//!
+//! O `apply` dos filtros sem preparo fica um arquivo por arquivo do Python: `hex`, `units`,
+//! `geometry`, `cards` e `composite`. Aqui ficam a variante, o preparo e o teste por candidato
+//! (`filters_base.py`).
+
+use crate::domain::board::{Hex, TileId};
+use crate::domain::state::{CardId, EntityId, Game, State};
+use crate::engine::UnitRef;
+use crate::engine::context::{Key, Val};
+use crate::engine::rules;
+use crate::engine::steps::CardContainer;
+use crate::engine::steps::utility::Comparison;
+use crate::not_ported;
+
+pub mod cards;
+pub mod composite;
+pub mod geometry;
+pub mod hex;
+pub mod units;
+
+/// Um candidato de seleção.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Cand {
+    Entity(EntityId),
+    Tile(TileId),
+    Card(CardId),
+    Num(i64),
+}
+
+/// `RangeFilter` (`filters_hex.py`): a distância até uma origem. Os padrões são os do Python:
+/// sem limites, a partir de quem age.
+#[derive(Clone, Debug, Default)]
+pub struct RangeFilter {
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    /// `origin_id`/`origin_key`.
+    pub origin: UnitRef,
+    pub origin_hex_key: Option<Key>,
+    /// `max_range_key`/`min_range_key`: um número do contexto que, se existir, vale no lugar.
+    pub max_key: Option<Key>,
+    pub min_key: Option<Key>,
+    /// `distance_mode="geometric"`.
+    pub geometric: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Filter {
+    /// `ObstacleFilter` (`filters_hex.py`).
+    Obstacle {
+        is_obstacle: bool,
+        exclude: Option<EntityId>,
+        exclude_key: Option<Key>,
+    },
+    /// `RangeFilter` (`filters_hex.py`).
+    Range(RangeFilter),
+    /// `MovementPathFilter` (`filters_hex.py`).
+    MovementPath {
+        range: i32,
+        unit: UnitRef,
+        pass_through: bool,
+    },
+    /// `FastTravelDestinationFilter` (`filters_hex.py`).
+    FastTravelDestination {
+        unit: Option<EntityId>,
+        require_zone_change: bool,
+    },
+    /// `TeamFilter` (`filters_units.py`).
+    Team {
+        relation: crate::engine::combat::Relation,
+    },
+    /// `UnitTypeFilter` (`filters_units.py`).
+    UnitType(UnitKind),
+    /// `ExcludeIdentityFilter` (`filters_units.py`).
+    ExcludeIdentity {
+        exclude_self: bool,
+        exclude_keys: Vec<Key>,
+    },
+    /// `ImmunityFilter` (`filters_units.py`).
+    Immunity,
+    /// `OrFilter` (`filters_composite.py`).
+    Or(Vec<Filter>),
+    /// `InStraightLineFilter` (`filters_geometry.py`).
+    InStraightLine { origin: Option<EntityId> },
+    /// `StraightLinePathFilter` (`filters_geometry.py`). `pass_through` é o
+    /// `pass_through_obstacles`.
+    StraightLinePath {
+        origin: Option<EntityId>,
+        /// `origin_key`: a unidade guardada no contexto (`origin_id` vale mais; sem nenhum, quem
+        /// age).
+        origin_key: Option<Key>,
+        pass_through: bool,
+    },
+    /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
+    /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
+    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter` (e
+    /// `UnitTypeFilter(HERO)` com `heroes_only`).
+    ChargeAnchor { heroes_only: bool },
+    /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
+    PlayedCard { action: crate::data::Action },
+    /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
+    HasMarker(crate::domain::state::MarkerType),
+    /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
+    /// parceiro andando o mesmo tanto na mesma direção.
+    CoMoverValidHex {
+        anchor_key: Key,
+        partner_key: Key,
+        ignore_path_obstacles: bool,
+    },
+    /// `LineBehindTargetFilter` (`filters_geometry.py`).
+    LineBehindTarget { target_key: Key, length: i32 },
+    /// `AdjacencyToContextFilter` (`filters_units.py`).
+    AdjacencyToContext { target_key: Key },
+    /// `HasEmptyNeighborFilter` (`filters_hex.py`).
+    HasEmptyNeighbor,
+    /// `CanBeMovedByActorFilter` (`filters_units.py`).
+    CanBeMovedByActor,
+    /// `UnitOnSpawnPointFilter` (`filters_units.py`): a unidade está numa casa com ponto de
+    /// nascimento (de qualquer tipo).
+    UnitOnSpawnPoint,
+    /// `SpawnPointFilter` (`filters_hex.py`).
+    SpawnPoint {
+        has_spawn_point: bool,
+        minion_only: bool,
+    },
+    /// `AdjacentSpawnPointFilter` (`filters_hex.py`).
+    AdjacentSpawnPoint {
+        is_empty: bool,
+        must_not_have: bool,
+        battle_zone_only: bool,
+        minion_only: bool,
+    },
+    /// `AndFilter` (`filters_composite.py`).
+    And(Vec<Filter>),
+    /// `CountMatchFilter` (`filters_composite.py`): quantas unidades passam nos `sub_filters`
+    /// medidos a partir do candidato. O sub-filtro que mede a distância até o candidato é o
+    /// `RangeFilter` com `origin_hex_key: Some(Key::CmfOriginHex)` (`Filter::near_candidate`).
+    CountMatch {
+        sub_filters: Vec<Filter>,
+        min_count: u8,
+        max_count: Option<u8>,
+        include_tokens: bool,
+    },
+    /// `CardsInContainerFilter` (`filters_cards.py`): heróis com tantas cartas na mão, no
+    /// descarte ou jogadas.
+    CardsInContainer {
+        container: CardContainer,
+        min_cards: Option<u8>,
+        max_cards: Option<u8>,
+        exclude_facedown: bool,
+    },
+    /// `AdjacencyFilter` (`filters_units.py`): ao lado de uma unidade com todas estas marcas
+    /// (`target_tags`). É presença, não mira: o imune conta.
+    Adjacency(&'static [Tag]),
+    /// `HasUnresolvedCardFilter` (`filters_cards.py`).
+    HasUnresolvedCard,
+    /// `NotInStraightLineFilter` (`filters_geometry.py`).
+    NotInStraightLine { origin: UnitRef },
+    /// `RelativeDistanceFilter` (`filters_geometry.py`): a distância da origem ao candidato
+    /// comparada (`operator`) com a distância da origem à unidade de `reference_key`.
+    RelativeDistance {
+        reference_key: Key,
+        origin: UnitRef,
+        operator: Comparison,
+    },
+    /// `BetweenHexesFilter` (`filters_geometry.py`): na linha reta entre duas casas do contexto,
+    /// sem contar as pontas.
+    BetweenHexes { from_hex_key: Key, to_hex_key: Key },
+    /// `AdjacentToObstaclesFilter` (`filters_hex.py`): `min_count` ou mais das 6 casas vizinhas
+    /// são obstáculos (terreno, unidade, ficha, ou a borda do mapa). A ultimate da Brynn faz todo
+    /// herói inimigo passar.
+    AdjacentToObstacles { min_count: u8 },
+    /// `TokenTypeFilter` (`filters_units.py`): uma ficha deste tipo; `None`, de qualquer tipo.
+    TokenType(Option<crate::domain::state::TokenType>),
+    /// `MinionTypesFilter` (`filters_units.py`): um lacaio de um destes tipos.
+    MinionTypes(&'static [crate::domain::board::MinionType]),
+    /// `BattleZoneFilter` (`filters_hex.py`): casa de uma zona de batalha. Com a ultimate do
+    /// Dodger (Tide of Darkness), toda casa conta para ele.
+    BattleZone,
+    /// `SpawnPointTeamFilter` (`filters_hex.py`): casa com nascimento de lacaio do time de quem
+    /// age (`friendly`) ou do outro. Com a Tide of Darkness, toda casa sem terreno é nascimento
+    /// amigo para o Dodger.
+    SpawnPointTeam { friendly: bool },
+    /// `HasStraightLineDestinationFilter` (`filters_geometry.py`): a unidade pode andar de
+    /// `distance` a `max_distance` casas (sem ele, exatamente `distance`) em alguma linha reta
+    /// e pousar numa casa livre.
+    HasStraightLineDestination {
+        distance: i32,
+        max_distance: Option<i32>,
+        pass_through: bool,
+    },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UnitKind {
+    Hero,
+    Minion,
+    Token,
+}
+
+/// As marcas do `AdjacencyFilter` (`target_tags`), relativas a quem age.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Tag {
+    Friendly,
+    Enemy,
+    Hero,
+    Minion,
+}
+
+impl Filter {
+    pub fn range(min: Option<i32>, max: Option<i32>) -> Filter {
+        Filter::Range(RangeFilter {
+            max,
+            min,
+            ..Default::default()
+        })
+    }
+
+    /// `RangeFilter(max_range=max)`: a até `max` casas de quem age.
+    pub fn within(max: i32) -> Filter {
+        Filter::range(None, Some(max))
+    }
+
+    /// `TeamFilter(relation="ENEMY")`.
+    pub fn enemy() -> Filter {
+        Filter::Team {
+            relation: crate::engine::combat::Relation::Enemy,
+        }
+    }
+
+    /// `TeamFilter(relation="FRIENDLY")`.
+    pub fn friendly() -> Filter {
+        Filter::Team {
+            relation: crate::engine::combat::Relation::Friendly,
+        }
+    }
+
+    /// `ObstacleFilter(is_obstacle=False)`: casa vazia.
+    pub fn empty() -> Filter {
+        Filter::Obstacle {
+            is_obstacle: false,
+            exclude: None,
+            exclude_key: None,
+        }
+    }
+
+    /// `RangeFilter(max_range=max, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY)`: a até `max`
+    /// casas do candidato de um `CountMatchFilter`.
+    pub fn near_candidate(max: i32) -> Filter {
+        Filter::Range(RangeFilter {
+            max: Some(max),
+            origin_hex_key: Some(Key::CmfOriginHex),
+            ..Default::default()
+        })
+    }
+
+    /// `CountMatchFilter(sub_filters=[...], min_count=n)`, com os padrões do Python.
+    pub fn count_match(sub_filters: Vec<Filter>, min_count: u8) -> Filter {
+        Filter::CountMatch {
+            sub_filters,
+            min_count,
+            max_count: None,
+            include_tokens: false,
+        }
+    }
+
+    /// `CardsInContainerFilter(container=..., min_cards=..., max_cards=...)`.
+    pub fn cards_in(
+        container: CardContainer,
+        min_cards: Option<u8>,
+        max_cards: Option<u8>,
+    ) -> Filter {
+        Filter::CardsInContainer {
+            container,
+            min_cards,
+            max_cards,
+            exclude_facedown: false,
+        }
+    }
+}
+
+pub enum Bound {
+    Obstacle {
+        is_obstacle: bool,
+        exclude: Option<EntityId>,
+    },
+    Team(crate::engine::combat::Relation),
+    UnitType(UnitKind),
+    Exclude(bool, Vec<Val>),
+    Immunity,
+    /// (origem, mín., máx.); sem origem, nada passa.
+    Range(Option<(Hex, i32, Option<i32>)>),
+    Reach(Vec<bool>),
+    FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
+    Or(Vec<Bound>),
+    And(Vec<Bound>),
+    /// Filtro sem preparo: o `bind` padrão do Python (`apply` por candidato).
+    Apply(Filter),
+}
+
+fn is_illusion(st: &State, e: EntityId) -> bool {
+    matches!(
+        st.entities[e as usize].kind,
+        crate::domain::state::EntityKind::Token(crate::domain::state::TokenType::Illusion)
+    )
+}
+
+fn actor_entity(st: &State) -> Option<EntityId> {
+    st.current_actor
+}
+
+fn ctx_entity(st: &State, k: Key) -> Option<EntityId> {
+    match st.ctx.get(k) {
+        Some(Val::Entity(e)) => Some(*e),
+        Some(v) if v.truthy() => {
+            not_ported!("chave de contexto {k} com valor {v:?} no lugar de entidade")
+        }
+        _ => None,
+    }
+}
+
+fn ctx_int(st: &State, k: Option<Key>) -> Option<i32> {
+    match k.and_then(|k| st.ctx.get(k)) {
+        Some(Val::Int(n)) => Some(*n as i32),
+        _ => None,
+    }
+}
+
+impl Filter {
+    pub fn is_range(&self) -> bool {
+        matches!(self, Filter::Range(_))
+    }
+
+    pub fn bind(&self, game: &Game, st: &State) -> Bound {
+        self.bind_at(game, st, None)
+    }
+
+    /// `bind` dentro de um `CountMatchFilter`: `cmf_origin` é a casa do candidato dele, que o
+    /// Python publica no contexto em `_cmf_origin_hex` enquanto conta.
+    fn bind_at(&self, game: &Game, st: &State, cmf_origin: Option<Hex>) -> Bound {
+        match self {
+            Filter::Obstacle {
+                is_obstacle,
+                exclude,
+                exclude_key,
+            } => {
+                let exclude = exclude.or_else(|| exclude_key.and_then(|k| ctx_entity(st, k)));
+                Bound::Obstacle {
+                    is_obstacle: *is_obstacle,
+                    exclude,
+                }
+            }
+            Filter::Range(r) => {
+                if !r.geometric && crate::engine::active::topology_active(st) {
+                    not_ported!("RangeFilter com topologia");
+                }
+                let max_r = ctx_int(st, r.max_key).or(r.max);
+                let min_r = ctx_int(st, r.min_key).or(r.min).unwrap_or(i32::MIN);
+                // A origem, por prioridade: a casa de `origin_hex_key`; senão a unidade
+                // (`origin_id`, `origin_key`, quem age).
+                let from_hex = match r.origin_hex_key {
+                    Some(Key::CmfOriginHex) => cmf_origin,
+                    Some(k) => match st.ctx.get(k) {
+                        Some(Val::Hex(h)) => Some(*h),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let origin = from_hex.or_else(|| {
+                    let unit = r.origin.resolve(st)?;
+                    Some(game.board.tile(st.pos[unit as usize]?).hex)
+                });
+                Bound::Range(origin.map(|h| (h, min_r, max_r)))
+            }
+            Filter::MovementPath {
+                range,
+                unit,
+                pass_through,
+            } => {
+                let uid = unit.resolve(st);
+                let mut reach = vec![false; game.board.tiles.len()];
+                if let Some(start) = uid.and_then(|u| st.pos[u as usize]) {
+                    for t in rules::find_reachable(game, st, start, *range, *pass_through, uid) {
+                        reach[t as usize] = true;
+                    }
+                }
+                Bound::Reach(reach)
+            }
+            Filter::FastTravelDestination {
+                unit,
+                require_zone_change,
+            } => {
+                let uid = unit.or_else(|| actor_entity(st));
+                let origin = uid.and_then(|u| {
+                    let crate::domain::state::EntityKind::Hero(h) = st.entities[u as usize].kind
+                    else {
+                        not_ported!("viagem rápida de quem não é herói");
+                    };
+                    if !rules::can_fast_travel(game, st, u) {
+                        return None;
+                    }
+                    let t = st.pos[u as usize]?;
+                    let zone = game.board.tile(t).zone?;
+                    let safe = rules::safe_zones_for_fast_travel(
+                        game,
+                        st,
+                        game.heroes[h as usize].team,
+                        zone,
+                    );
+                    (!safe.is_empty()).then_some((u, t, zone, safe))
+                });
+                Bound::FastTravel(origin, *require_zone_change)
+            }
+            Filter::Team { relation } => Bound::Team(*relation),
+            Filter::UnitType(k) => Bound::UnitType(*k),
+            Filter::ExcludeIdentity {
+                exclude_self,
+                exclude_keys,
+            } => Bound::Exclude(
+                *exclude_self,
+                exclude_keys
+                    .iter()
+                    .filter_map(|k| st.ctx.some(*k).cloned())
+                    .collect(),
+            ),
+            Filter::Immunity => Bound::Immunity,
+            Filter::Or(fs) => {
+                Bound::Or(fs.iter().map(|f| f.bind_at(game, st, cmf_origin)).collect())
+            }
+            Filter::And(fs) => {
+                Bound::And(fs.iter().map(|f| f.bind_at(game, st, cmf_origin)).collect())
+            }
+            f => Bound::Apply(f.clone()),
+        }
+    }
+}
+
+impl Bound {
+    pub fn check(&self, game: &Game, st: &State, c: Cand) -> bool {
+        match self {
+            Bound::Obstacle {
+                is_obstacle,
+                exclude,
+            } => match c {
+                Cand::Tile(t) => {
+                    let is_obs = rules::is_obstacle_for_actor(game, st, t, actor_entity(st));
+                    if exclude.is_some() && st.occupant[t as usize] == *exclude {
+                        return true;
+                    }
+                    is_obs == *is_obstacle
+                }
+                _ => *is_obstacle,
+            },
+            Bound::Range(None) => false,
+            Bound::Range(Some((origin, min, max))) => {
+                let target = match c {
+                    Cand::Tile(t) => Some(t),
+                    Cand::Entity(e) => st.pos[e as usize],
+                    _ => None,
+                };
+                let Some(target) = target else { return false };
+                let d = origin.distance(game.board.tile(target).hex) as i32;
+                d >= *min && max.is_none_or(|m| d <= m)
+            }
+            Bound::Team(relation) => {
+                let (Some(actor), Cand::Entity(target)) = (actor_entity(st), c) else {
+                    return false;
+                };
+                if is_illusion(st, target) {
+                    not_ported!("TeamFilter com ilusão");
+                }
+                let (Some(at), Some(tt)) = (st.team_of(game, actor), st.team_of(game, target))
+                else {
+                    return false;
+                };
+                match relation {
+                    crate::engine::combat::Relation::SelfOnly => actor == target,
+                    crate::engine::combat::Relation::Friendly => at == tt && actor != target,
+                    crate::engine::combat::Relation::Enemy => at != tt,
+                }
+            }
+            Bound::UnitType(k) => {
+                let Cand::Entity(e) = c else { return false };
+                match (k, st.entities[e as usize].kind) {
+                    (UnitKind::Hero, crate::domain::state::EntityKind::Hero(_)) => true,
+                    (UnitKind::Minion, crate::domain::state::EntityKind::Minion { .. }) => true,
+                    (UnitKind::Token, crate::domain::state::EntityKind::Token(_)) => true,
+                    (UnitKind::Minion, crate::domain::state::EntityKind::Token(_))
+                        if is_illusion(st, e) =>
+                    {
+                        not_ported!("UnitTypeFilter com ilusão")
+                    }
+                    _ => false,
+                }
+            }
+            Bound::Exclude(exclude_self, vals) => {
+                // Unidade ou casa (o Python compara `Hex` com o valor da chave); carta e
+                // número passam.
+                let candidate = match c {
+                    Cand::Entity(e) => {
+                        if *exclude_self && st.current_actor == Some(e) {
+                            return false;
+                        }
+                        Val::Entity(e)
+                    }
+                    Cand::Tile(t) => Val::Hex(game.board.tile(t).hex),
+                    _ => return true,
+                };
+                !vals.iter().any(|v| match v {
+                    Val::List(l) => l.contains(&candidate),
+                    v => *v == candidate,
+                })
+            }
+            Bound::Immunity => {
+                let Cand::Entity(e) = c else { return false };
+                // Ficha: só a imune a ações inimigas (`is_immune_to_enemy_actions`) sai, e só
+                // para quem é de outro time que o dono. Nenhuma ficha cria ATTACK_IMMUNITY.
+                let entity = st.entities[e as usize];
+                if let crate::domain::state::EntityKind::Token(_) = entity.kind {
+                    let actor_team = st.current_actor.and_then(|a| st.team_of(game, a));
+                    let owner_team = entity.owner.map(|h| game.heroes[h as usize].team);
+                    return !(entity.immune
+                        && actor_team.is_some()
+                        && owner_team.is_some()
+                        && actor_team != owner_team);
+                }
+                if crate::engine::combat::is_immune_to_actor(game, st, e, st.current_actor) {
+                    return false;
+                }
+                if st.ctx.some(Key::CurrentActionType)
+                    == Some(&Val::Action(crate::data::Action::Attack))
+                {
+                    let actor = st.current_actor;
+                    let basic = crate::engine::combat::attack_is_basic(game, st, actor);
+                    if crate::engine::active::is_immune_to_attack(st, e, actor, basic) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Bound::Reach(reach) => matches!(c, Cand::Tile(t) if reach[t as usize]),
+            Bound::FastTravel(None, _) => false,
+            Bound::FastTravel(Some((u, from, zone, safe)), require_zone_change) => {
+                let Cand::Tile(t) = c else { return false };
+                let Some(cz) = game.board.tile(t).zone else {
+                    return false;
+                };
+                if !safe.contains(&cz) || (*require_zone_change && cz == *zone) {
+                    return false;
+                }
+                let _ = (u, from);
+                if crate::engine::active::topology_active(st) {
+                    not_ported!("FastTravelDestinationFilter com topologia");
+                }
+                if rules::is_obstacle_for_actor(game, st, t, Some(*u)) {
+                    return false;
+                }
+                st.occupant[t as usize].is_none()
+            }
+            Bound::Or(bs) => bs.iter().any(|b| b.check(game, st, c)),
+            Bound::And(bs) => bs.iter().all(|b| b.check(game, st, c)),
+            Bound::Apply(f) => apply(f, game, st, c),
+        }
+    }
+}
+
+/// Topologia (`engine/topology.py`): sem restrição de topologia, tudo está conectado.
+fn topology_guard(st: &State, what: &str) {
+    if crate::engine::active::topology_active(st) {
+        not_ported!("topologia ({what})");
+    }
+}
+
+/// A casa do candidato: a própria casa ou onde a unidade está.
+fn cand_tile(st: &State, c: Cand) -> Option<TileId> {
+    match c {
+        Cand::Tile(t) => Some(t),
+        Cand::Entity(e) => st.pos[e as usize],
+        _ => None,
+    }
+}
+
+/// `FilterCondition.apply` dos filtros sem preparo.
+fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
+    match f {
+        Filter::HasEmptyNeighbor
+        | Filter::SpawnPoint { .. }
+        | Filter::AdjacentSpawnPoint { .. }
+        | Filter::AdjacentToObstacles { .. }
+        | Filter::BattleZone
+        | Filter::SpawnPointTeam { .. } => hex::apply(f, game, st, c),
+        Filter::HasMarker(..)
+        | Filter::AdjacencyToContext { .. }
+        | Filter::CanBeMovedByActor
+        | Filter::UnitOnSpawnPoint
+        | Filter::Adjacency(..)
+        | Filter::TokenType(..)
+        | Filter::MinionTypes(..) => units::apply(f, game, st, c),
+        Filter::InStraightLine { .. }
+        | Filter::StraightLinePath { .. }
+        | Filter::CoMoverValidHex { .. }
+        | Filter::LineBehindTarget { .. }
+        | Filter::NotInStraightLine { .. }
+        | Filter::RelativeDistance { .. }
+        | Filter::BetweenHexes { .. }
+        | Filter::HasStraightLineDestination { .. } => geometry::apply(f, game, st, c),
+        Filter::PlayedCard { .. } | Filter::CardsInContainer { .. } | Filter::HasUnresolvedCard => {
+            cards::apply(f, game, st, c)
+        }
+        Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
+        _ => unreachable!("filtro com preparo próprio"),
+    }
+}
