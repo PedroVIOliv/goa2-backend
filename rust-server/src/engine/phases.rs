@@ -179,7 +179,7 @@ pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
     crate::engine::active::remove_effects(st, expire);
     if st.turn < 4 {
         st.turn += 1;
-        st.last_turn_positions = st.pos.as_slice().into();
+        st.last_turn_positions = st.pos.clone();
         st.phase = Phase::Planning;
         let mut auto_passed = false;
         // Na ordem dos times (vermelho, azul) e dos heróis em cada time.

@@ -12,6 +12,7 @@ use crate::error::SetupError;
 use crate::py::PyRandom;
 use serde_json::{Value, json};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub type CardId = u16;
 
@@ -232,11 +233,14 @@ pub struct State {
     pub waves: std::sync::Arc<[u8]>,
     pub battle_zones: std::sync::Arc<[ZoneId]>,
     pub next_entity_id: u16,
-    pub entities: Vec<Entity>,
+    /// `entities`, `pos` e `occupant` têm o tamanho fixo depois da criação e quase não mudam
+    /// numa decisão (só `place` e `remove` os escrevem): as cópias do estado dividem o bloco
+    /// (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    pub entities: std::sync::Arc<[Entity]>,
     /// Por entidade.
-    pub pos: Vec<Option<TileId>>,
+    pub pos: std::sync::Arc<[Option<TileId>]>,
     /// Por casa.
-    pub occupant: Vec<Option<EntityId>>,
+    pub occupant: std::sync::Arc<[Option<EntityId>]>,
     /// Mesmo índice de `Game::heroes`.
     pub heroes: Vec<HeroState>,
     /// Por carta (`CardId`).
@@ -412,8 +416,13 @@ impl State {
                 self.next_entity_id - 1
             }
         };
-        self.entities.push(Entity::new(kind, num));
-        self.pos.push(None);
+        // Só a criação da partida chama: o custo de refazer o bloco é de uma vez só.
+        let mut entities = self.entities.to_vec();
+        entities.push(Entity::new(kind, num));
+        self.entities = entities.into();
+        let mut pos = self.pos.to_vec();
+        pos.push(None);
+        self.pos = pos.into();
         (self.entities.len() - 1) as EntityId
     }
 
@@ -477,15 +486,17 @@ impl State {
 
     /// `remove_entity`: sai do tabuleiro (continua registrada).
     pub fn remove(&mut self, e: EntityId) {
-        let Some(t) = self.pos[e as usize].take() else {
+        let Some(t) = self.pos[e as usize] else {
             return;
         };
+        Arc::make_mut(&mut self.pos)[e as usize] = None;
         if self.occupant[t as usize] == Some(e) {
-            self.occupant[t as usize] = None;
+            Arc::make_mut(&mut self.occupant)[t as usize] = None;
         }
         // Como o `del` num dicionário: quem vinha depois sobe uma posição.
-        let rank = std::mem::take(&mut self.entities[e as usize].rank);
-        for (other, pos) in self.entities.iter_mut().zip(&self.pos) {
+        let entities = Arc::make_mut(&mut self.entities);
+        let rank = std::mem::take(&mut entities[e as usize].rank);
+        for (other, pos) in entities.iter_mut().zip(self.pos.iter()) {
             if pos.is_some() && other.rank > rank {
                 other.rank -= 1;
             }
@@ -510,12 +521,16 @@ impl State {
             self.occupant[t as usize].is_none_or(|o| o == e),
             "casa ocupada"
         );
+        let occupant = Arc::make_mut(&mut self.occupant);
         match self.pos[e as usize] {
-            Some(old) => self.occupant[old as usize] = None,
-            None => self.entities[e as usize].rank = self.pos.iter().flatten().count() as u16,
+            Some(old) => occupant[old as usize] = None,
+            None => {
+                let rank = self.pos.iter().flatten().count() as u16;
+                Arc::make_mut(&mut self.entities)[e as usize].rank = rank;
+            }
         }
-        self.pos[e as usize] = Some(t);
-        self.occupant[t as usize] = Some(e);
+        occupant[t as usize] = Some(e);
+        Arc::make_mut(&mut self.pos)[e as usize] = Some(t);
     }
 
     /// Emite um evento (o `events=[GameEvent(...)]` de um `StepResult` do Python). O evento só
@@ -598,9 +613,9 @@ pub fn create_game(
         waves: vec![waves; game.board.lanes.len()].into(),
         battle_zones: battle_zones.into(),
         next_entity_id: 1,
-        entities: Vec::new(),
-        pos: Vec::new(),
-        occupant: vec![None; tiles],
+        entities: std::sync::Arc::new([]),
+        pos: std::sync::Arc::new([]),
+        occupant: vec![None; tiles].into(),
         heroes: Vec::new(),
         cards: Vec::new(),
         minions: std::sync::Arc::new([Vec::new(), Vec::new()]),
@@ -780,7 +795,7 @@ pub fn create_game(
     st.minions = std::sync::Arc::new(minions);
 
     st.tie_breaker = PyRandom::from_int(seed).choice(&[Team::Red, Team::Blue]);
-    st.last_turn_positions = st.pos.as_slice().into();
+    st.last_turn_positions = st.pos.clone();
     st.phase = Phase::Planning;
     Ok((game, st))
 }
@@ -814,7 +829,7 @@ pub fn digest(game: &Game, st: &State) -> Value {
     let mut loc: Vec<(String, i8, i8)> = st
         .entities
         .iter()
-        .zip(&st.pos)
+        .zip(st.pos.iter())
         .filter_map(|(e, p)| {
             p.map(|t| {
                 (
