@@ -6,6 +6,17 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
+      [--rollback-a-cada N] [--varia] [--silencio S]
+
+`--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
+`can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
+escolhe a **última** opção (e não a primeira): é o uso real, desfazer para escolher outra coisa.
+`--varia`: em vez de sempre a primeira opção, uma opção que anda com o número da decisão (a mesma
+nos dois servidores), para a partida passar por ataque e defesa, pedidos a outro jogador (fronteira
+do desfazer) e a fase de upgrade; e, em pedidos de quem decide **sem** `can_rollback`, tenta um
+`ROLLBACK` (que tem de ser recusado) uma vez por pedido.
+`--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
+um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
 1. Formatos de erro do REST (404 de rota, 422 de validação, 405).
 2. Handshake de WebSocket recusado (token inválido, token de outra partida, sem token): a
@@ -20,6 +31,7 @@ Uso (o Python da referência tem o `websockets`):
 O padrão são 60 decisões; uma partida inteira passa de 2.000.
 """
 
+import argparse
 import asyncio
 import json
 import socket
@@ -32,9 +44,20 @@ import zlib
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-PORT = int(sys.argv[1])
-OUT = sys.argv[2]
-MAX_DECISIONS = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+_args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+_args.add_argument("port", type=int)
+_args.add_argument("saida")
+_args.add_argument("decisoes", type=int, nargs="?", default=60)
+_args.add_argument("--rollback-a-cada", type=int, default=0, metavar="N")
+_args.add_argument("--varia", action="store_true")
+_args.add_argument("--silencio", type=float, default=0.15, metavar="S")
+_opts = _args.parse_args()
+PORT = _opts.port
+OUT = _opts.saida
+MAX_DECISIONS = _opts.decisoes
+ROLLBACK_EVERY = _opts.rollback_a_cada
+VARIA = _opts.varia
+QUIET = _opts.silencio
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -78,23 +101,27 @@ def raw_handshake(path):
     return buf.decode(errors="replace")
 
 
-def pick(req, hero_id):
+def pick(req, hero_id, i=0):
+    """A opção `i` do pedido (módulo o número de opções: 0 é a primeira, -1 a última)."""
     t = req["type"]
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
-        return req["valid_options"][0]
+        options = req["valid_options"]
+        return options[i % len(options)]
     if t in ("CHOOSE_ACTION", "SELECT_OPTION", "SELECT_CARD_OR_PASS"):
-        return req["options"][0]["id"]
+        options = req["options"]
+        return options[i % len(options)]["id"]
     if t == "CONFIRM_PASSIVE":
-        return req["options"][0]
+        return req["options"][i % len(req["options"])]
     if t == "CHOOSE_ACTOR":
-        return req["player_ids"][0]
+        return req["player_ids"][i % len(req["player_ids"])]
     if t == "CHOOSE_RESPAWN":
-        return (req.get("options") or req.get("valid_hexes"))[0]
+        options = req.get("options") or req.get("valid_hexes")
+        return options[i % len(options)]
     if t == "CHOOSE_RESPAWN_HEX":
-        return req["valid_hexes"][0]
+        return req["valid_hexes"][i % len(req["valid_hexes"])]
     if t == "UPGRADE_PHASE":
         mine = req["players"][hero_id]
-        return {"hero_id": hero_id, "card_id": mine["options"][0]["pair"][0]}
+        return {"hero_id": hero_id, "card_id": mine["options"][i % len(mine["options"])]["pair"][0]}
     raise ValueError(f"tipo de pedido sem regra: {t}")
 
 
@@ -184,7 +211,7 @@ async def main():
         await ws.send(json.dumps(msg))
 
     async def quiet():
-        while time.monotonic() - last_rx[0] < 0.15:
+        while time.monotonic() - last_rx[0] < QUIET:
             await asyncio.sleep(0.02)
 
     conns = {}
@@ -199,6 +226,10 @@ async def main():
 
     decisions = 0
     n = 0
+    rollbacks = 0
+    next_rollback = ROLLBACK_EVERY
+    other_choice = set()  # quem acabou de desfazer escolhe outra coisa
+    refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
     while decisions < MAX_DECISIONS:
         acted = False
         for hero_id in tokens:
@@ -208,9 +239,23 @@ async def main():
             req = st.get("input_request")
             view = st["view"]
             n += 1
-            if req is not None:
-                msg = {"type": "SUBMIT_INPUT", "request_id": req["request_id"], "selection": pick(req, hero_id),
-                       "client_action_id": f"a{n}"}
+            undo = False
+            refusal = False  # um ROLLBACK que tem de ser recusado: só chega `ERROR`, o estado fica
+            if req is not None and ROLLBACK_EVERY and decisions >= next_rollback and req.get("can_rollback"):
+                msg = {"type": "ROLLBACK", "client_action_id": f"a{n}"}
+                undo = True
+                rollbacks += 1
+                next_rollback = decisions + ROLLBACK_EVERY
+                other_choice.add(hero_id)
+            elif VARIA and req is not None and not req.get("can_rollback") and req["request_id"] not in refused_ids:
+                msg = {"type": "ROLLBACK", "client_action_id": f"a{n}"}
+                undo = refusal = True
+                refused_ids.add(req["request_id"])
+            elif req is not None:
+                i = -1 if hero_id in other_choice else (decisions * 5 + 3 if VARIA else 0)
+                msg = {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
+                       "selection": pick(req, hero_id, i), "client_action_id": f"a{n}"}
+                other_choice.discard(hero_id)
             elif view["phase"] == "PLANNING":
                 me = own_hero(view, hero_id)
                 if me["current_turn_card"] is not None or not me["hand"]:
@@ -218,16 +263,18 @@ async def main():
                 msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
             else:
                 continue
-            latest.pop(hero_id, None)
+            if not refusal:
+                latest.pop(hero_id, None)
             last_rx[0] = time.monotonic()
             await send(hero_id, conns[hero_id], msg)
             await quiet()
-            decisions += 1
+            decisions += 0 if undo else 1
             acted = True
             break
         if not acted:
             break
     print("decisões jogadas:", decisions)
+    print("desfazeres pedidos:", rollbacks)
 
     # Casos de borda do protocolo, gravados na mesma sessão.
     first = next(iter(tokens))

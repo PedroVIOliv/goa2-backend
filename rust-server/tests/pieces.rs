@@ -1361,7 +1361,7 @@ fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
 fn solo_win_ends_the_game_for_one_hero() {
     use goa2::domain::state::Phase;
     use goa2::domain::wire::{Events, event_json};
-    use goa2::engine::session::Session;
+    use goa2::engine::session::{GameOptions, Session};
     let (g, mut st) = game(&["Cutter"], &["Brogan"]);
     st.events = Events::on();
     st.phase = Phase::Resolution;
@@ -1386,7 +1386,7 @@ fn solo_win_ends_the_game_for_one_hero() {
     assert_eq!(json["metadata"]["winner_type"], "HERO");
     assert_eq!(json["metadata"]["winner"], g.heroes[0].id.as_str());
     assert_eq!(json["metadata"]["condition"], "A_FISTFUL_OF_COINS");
-    let session = Session::new(&g, &st);
+    let session = Session::new(&g, &st, GameOptions::default());
     assert_eq!(session.winner(&st), Some(g.heroes[0].id.as_str()));
 }
 

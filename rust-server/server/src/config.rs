@@ -33,6 +33,9 @@ pub struct Config {
     /// `GOA2_TEST_SEED`: a semente (decimal, até 128 bits) de toda partida criada. **Só para
     /// teste**: serve para a sonda repetir no Rust a partida que gravou no Python.
     pub test_seed: Option<u128>,
+    /// `GOA2_UNDO`: o desfazer (`ROLLBACK`) nas partidas criadas. Padrão ligado, como no Python;
+    /// `0`, `false` ou `off` desliga: nenhuma foto é guardada e `can_rollback` não aparece.
+    pub undo: bool,
 }
 
 impl Default for Config {
@@ -46,6 +49,7 @@ impl Default for Config {
             command_queue: 64,
             max_msgs_per_sec: 100,
             test_seed: None,
+            undo: true,
         }
     }
 }
@@ -91,6 +95,13 @@ impl Config {
         c.command_queue = positive("GOA2_COMMAND_QUEUE", c.command_queue)?;
         c.max_msgs_per_sec = number("GOA2_MAX_MSGS_PER_SEC")?.unwrap_or(c.max_msgs_per_sec);
         c.test_seed = number("GOA2_TEST_SEED")?;
+        if let Some(v) = var("GOA2_UNDO") {
+            c.undo = match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
+                _ => return Err(format!("GOA2_UNDO={v:?} deve ser 0 ou 1")),
+            };
+        }
         Ok(c)
     }
 }
