@@ -39,7 +39,7 @@ macro_rules! set_member {
         }
     )*};
 }
-set_member!(Action, Color, DisplacementType, MinionType);
+set_member!(Action, CardState, Color, DisplacementType, MinionType);
 
 impl<T: SetMember> EnumSet<T> {
     pub fn contains(&self, t: &T) -> bool {

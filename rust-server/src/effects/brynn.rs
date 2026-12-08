@@ -251,7 +251,7 @@ fn trap(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
 fn retrieve_move(me: EntityId, radius: Option<i32>, distance: i32) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         optional(SelectStep {
-            card_action_types: Some(&[Action::Attack]),
+            card_action_types: [Action::Attack].into(),
             ..SelectStep::card(
                 "You may retrieve a discarded attack card",
                 Key::RetrievedCard,

@@ -163,7 +163,7 @@ pub fn force_discard_by_color(
     let select = SelectStep {
         context_hero: Some(HeroRef::Key(victim_key)),
         override_player: Some(HeroRef::Key(victim_key)),
-        card_colors: vec![color],
+        card_colors: [color].into(),
         ..card_select(prompt, output_key)
     };
     StepResult::then(vec![

@@ -526,13 +526,13 @@ impl HeroEffects for Tigerclaw {
                     Gate::Always,
                 );
                 steps.push(optional(SelectStep {
-                    card_containers: &[CardContainer::Played, CardContainer::Discard],
+                    card_then: Some(CardContainer::Discard),
                     card_is_basic: Some(true),
-                    card_action_types: Some(&[Action::Skill]),
+                    card_action_types: [Action::Skill].into(),
                     ..SelectStep::card(
                         "Select a basic skill card to retrieve (optional)",
                         Key::RetrievedCard,
-                        CardContainer::Hand,
+                        CardContainer::Played,
                     )
                 }));
                 steps.push(active_if(
