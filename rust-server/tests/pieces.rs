@@ -2894,8 +2894,7 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
         goa2::engine::active::create_effect(&g, &mut st, effect).unwrap();
         (g, st)
     };
-    let step =
-        || Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(HeroRef::Id(1), true)));
+    let step = || Step::ResolvePreActionDiscard(PreActionDiscard::new(HeroRef::Id(1), true));
 
     // Com cartas: descarta uma e o efeito sai (não dispara de novo).
     let (g, mut st) = setup(false);
@@ -2936,10 +2935,10 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     // O caminho do defensor (`combat.rs`) acha o herói pela chave e, derrotado, segue sem abortar
     // a ação do atacante.
     let defender_step = |abort_on_defeat: bool| {
-        Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(
+        Step::ResolvePreActionDiscard(PreActionDiscard::new(
             HeroRef::Key(Key::DefenderId),
             abort_on_defeat,
-        )))
+        ))
     };
     let (g, mut st) = setup(false);
     let victim = st.hero_entity(1);

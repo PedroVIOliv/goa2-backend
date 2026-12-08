@@ -35,7 +35,7 @@ pub enum Step {
         card: CardId,
         hero: u8,
     },
-    ResolvePreActionDiscard(Box<cards::PreActionDiscard>),
+    ResolvePreActionDiscard(cards::PreActionDiscard),
     /// `DiscardCardStep`: a carta e o herói fixos ou vindos do contexto.
     DiscardCard {
         card: CardRef,

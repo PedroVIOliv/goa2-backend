@@ -955,8 +955,7 @@ pub fn lifecycle_without_piece(
             .into(),
         );
         steps.push(
-            Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(HeroRef::Id(hero), true)))
-                .into(),
+            Step::ResolvePreActionDiscard(PreActionDiscard::new(HeroRef::Id(hero), true)).into(),
         );
     }
     let restrictions = move_restrictions(&action_steps);
@@ -1115,8 +1114,10 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
 pub struct PreActionDiscard {
     pub hero: HeroRef,
     pub abort_on_defeat: bool,
-    /// `processed_effect_ids`: os efeitos que já agiram neste passo.
-    pub processed: Vec<u16>,
+    /// `processed_effect_ids`: os efeitos que já agiram neste passo. Só se aloca no primeiro (um
+    /// `Vec` inline engordaria o `Step` de 32 para 40 bytes; um `Box` por passo custaria uma
+    /// alocação em toda ação primária).
+    pub processed: Option<Box<Vec<u16>>>,
 }
 
 impl PreActionDiscard {
@@ -1124,7 +1125,7 @@ impl PreActionDiscard {
         PreActionDiscard {
             hero,
             abort_on_defeat,
-            processed: Vec::new(),
+            processed: None,
         }
     }
 
@@ -1140,7 +1141,7 @@ impl PreActionDiscard {
         for i in 0..st.active_effects.len() {
             let e = &st.active_effects[i];
             if e.effect_type != active::EffectType::PreActionDiscard
-                || self.processed.contains(&e.id)
+                || self.processed.as_ref().is_some_and(|p| p.contains(&e.id))
                 || !active::is_effect_active(e, st)
                 || !active::is_unit_in_effect_scope(game, st, e, unit)
                 || active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
@@ -1148,7 +1149,7 @@ impl PreActionDiscard {
                 continue;
             }
             let (id, source, defeat) = (e.id, e.source, e.discard_or_defeat);
-            self.processed.push(id);
+            self.processed.get_or_insert_with(Default::default).push(id);
             if !hand_empty {
                 // `EffectManager.expire_effect_by_id`: a carta só fica virada enquanto existe efeito.
                 st.active_effects.retain(|x| x.id != id);
