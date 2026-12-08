@@ -1,14 +1,26 @@
-//! A visão da partida para um destinatário (`build_view` do Python).
+//! A visão da partida para um destinatário (`build_view` do Python, `goa2/domain/views.py`).
 //!
-//! **PROVISÓRIO (fatia F1b).** A visão de verdade é a fatia F1a (`docs/pesquisa/servidor-rust.md`,
-//! seção 4): 23 chaves, tabuleiro, cartas completas e mascaradas, conferida contra o Python por
-//! CRC. Aqui só existe a assinatura combinada, `build(game, st, viewer) -> Value`, com o mínimo
-//! para a sonda jogar (fase, rodada, turno, e por herói a mão e a carta do turno). O que o
-//! frontend precisa para desenhar a mesa **não está aqui**.
+//! 23 chaves, na ordem do Python. A visibilidade só depende de a carta estar virada e de o herói
+//! ser ou não o destinatário, não de time: o dono vê a mão, o baralho e as cartas viradas dele;
+//! os outros veem só `{count}`, a mão como `[]` e as cartas viradas com a face mascarada.
 //!
-//! Quem implementar a F1a troca o corpo de `build` e mantém `Viewer` e a assinatura.
+//! Montada direto com `json!`, certo antes de rápido (fatia F1a); a F3 troca o tabuleiro e os
+//! pedaços iguais para todos por moldes prontos. Conferida contra o Python por CRC em cada
+//! decisão das partidas gravadas (`tests/trace.rs`).
+//!
+//! O que a visão ainda não mostra, porque o motor não tem: o relógio e o controle de tempo
+//! (`time_control`, `clock`, F6), as trapaças (`cheats_enabled`, F11), os pedidos de troca de
+//! posição inicial (`starting_position.requests`, F11), `board_entities` e `hero_pieces` (heróis
+//! de várias peças e torres), a carta do Emmitt em duas fases (`extra_turn_card`,
+//! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion, `card_guess`
+//! e `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada".
 
-use crate::state::{CardId, Game, State};
+use crate::active::ActiveEffect;
+use crate::board::{SpawnKind, SpawnPoint, Team};
+use crate::data::{Action, CardState, Tier};
+use crate::rules;
+use crate::state::{CardId, EntityId, EntityKind, Game, GameHero, Phase, State, TokenType};
+use crate::wire::hex_json;
 use serde_json::{Map, Value, json};
 
 /// Para quem a visão é montada.
@@ -21,57 +33,556 @@ pub enum Viewer {
     All,
 }
 
-/// O `view` de uma `STATE_UPDATE`. PROVISÓRIO: veja o topo do arquivo.
+impl Viewer {
+    /// O destinatário é o herói `h` (ou vê tudo, no `reveal_all`).
+    fn owns(self, h: u8) -> bool {
+        self == Viewer::All || self == Viewer::Hero(h)
+    }
+}
+
+/// O `view` de uma `STATE_UPDATE`.
 pub fn build(game: &Game, st: &State, viewer: Viewer) -> Value {
-    let card = |c: CardId| -> Value {
-        let inst = &st.cards[c as usize];
-        json!({"id": game.cards[c as usize].id, "is_facedown": inst.facedown})
-    };
-    let mut teams = Map::new();
-    for team in [crate::board::Team::Red, crate::board::Team::Blue] {
-        let heroes: Vec<Value> = game
-            .heroes
+    build_with_board(game, st, viewer, board(game, st))
+}
+
+/// O mesmo com o tabuleiro já montado: ele é igual para todos os destinatários (o Python o monta
+/// uma vez por envio e o reaproveita).
+pub fn build_with_board(game: &Game, st: &State, viewer: Viewer, board: Value) -> Value {
+    let mut view = Map::new();
+    let lanes = &game.board.lanes;
+    let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
+    let actor = st
+        .current_actor
+        .map(|e| game.entity_py_id(&st.entities[e as usize]));
+    let hero_id = |h: &u8| game.heroes[*h as usize].id.as_str();
+    view.insert("phase".into(), json!(st.phase.name()));
+    view.insert("round".into(), json!(st.round));
+    view.insert("turn".into(), json!(st.turn));
+    view.insert("current_actor_id".into(), json!(actor));
+    view.insert(
+        "unresolved_hero_ids".into(),
+        json!(st.unresolved.iter().map(hero_id).collect::<Vec<_>>()),
+    );
+    view.insert(
+        "unresolved_cards".into(),
+        Value::Array(unresolved_cards(game, st, viewer)),
+    );
+    // Campo antigo, de uma faixa só: com mais de uma, `null`.
+    view.insert(
+        "active_zone_id".into(),
+        match st.battle_zones.as_slice() {
+            [z] => json!(zone_id(*z)),
+            _ => Value::Null,
+        },
+    );
+    view.insert(
+        "battle_zones".into(),
+        lanes
             .iter()
-            .zip(&st.heroes)
-            .enumerate()
-            .filter(|(_, (g, _))| g.team == team)
-            .map(|(i, (g, h))| {
-                let own =
-                    matches!(viewer, Viewer::Hero(v) if v as usize == i) || viewer == Viewer::All;
-                let hand: Vec<Value> = if own {
-                    h.hand.iter().map(|c| card(*c)).collect()
-                } else {
-                    Vec::new()
-                };
-                let current = h.current.map(|c| {
-                    if own || !st.cards[c as usize].facedown {
-                        card(c)
-                    } else {
-                        json!({"is_facedown": true})
-                    }
-                });
-                json!({
-                    "id": g.id,
-                    "name": g.name,
-                    "team": team.name(),
-                    "level": h.level,
-                    "gold": h.gold,
-                    "hand": hand,
-                    "hand_size": h.hand.len(),
-                    "current_turn_card": current,
-                })
-            })
-            .collect();
-        teams.insert(
-            team.name().into(),
-            json!({"color": team.name(), "heroes": heroes}),
+            .zip(&st.battle_zones)
+            .map(|(l, z)| (l.id.clone(), json!(zone_id(*z))))
+            .collect::<Map<_, _>>()
+            .into(),
+    );
+    view.insert(
+        "wave_counters".into(),
+        lanes
+            .iter()
+            .zip(&st.waves)
+            .map(|(l, w)| (l.id.clone(), json!(w)))
+            .collect::<Map<_, _>>()
+            .into(),
+    );
+    view.insert("cheats_enabled".into(), json!(false));
+    view.insert("tie_breaker_team".into(), json!(st.tie_breaker.name()));
+    let teams: Map<String, Value> = [Team::Red, Team::Blue]
+        .into_iter()
+        .map(|t| (t.name().to_string(), team_view(game, st, t, viewer)))
+        .collect();
+    view.insert("teams".into(), Value::Object(teams));
+    view.insert("board".into(), board);
+    view.insert("effects".into(), effects(game, st));
+    view.insert("markers".into(), markers(game, st));
+    view.insert("tokens".into(), tokens(game, st, viewer));
+    view.insert("board_entities".into(), json!([]));
+    view.insert("hero_pieces".into(), json!({}));
+    view.insert("card_guess".into(), Value::Null);
+    view.insert("card_reveal".into(), Value::Null);
+    let position = match viewer {
+        Viewer::Hero(h) => crate::starting_positions::position_view(game, st, h),
+        _ => None,
+    };
+    view.insert("starting_position".into(), position.unwrap_or(Value::Null));
+    view.insert("time_control".into(), Value::Null);
+    view.insert("clock".into(), Value::Null);
+    Value::Object(view)
+}
+
+/// `_build_board_view`: o tabuleiro, público e igual para todos.
+pub fn board(game: &Game, st: &State) -> Value {
+    let b = &game.board;
+    let mut tiles = Map::with_capacity(b.tiles.len());
+    for &t in &b.py_order {
+        let tile = b.tile(t);
+        let h = tile.hex;
+        tiles.insert(
+            format!("{}_{}_{}", h.q, h.r, h.s()),
+            json!({
+                "hex": hex_json(h),
+                "zone_id": tile.zone.map(|z| b.zones[z as usize].id.as_str()),
+                "is_terrain": tile.terrain,
+                "occupant_id": st.occupant[t as usize]
+                    .map(|e| game.entity_py_id(&st.entities[e as usize])),
+                "spawn_point": tile.spawn.map(|i| spawn_point(&b.spawn_points[i as usize])),
+            }),
         );
     }
+    let zones: Map<String, Value> = b
+        .zones
+        .iter()
+        .map(|z| {
+            (
+                z.id.clone(),
+                json!({
+                    "id": z.id,
+                    "neighbors": z.py_neighbors.iter()
+                        .map(|n| b.zones[*n as usize].id.as_str())
+                        .collect::<Vec<_>>(),
+                    "spawn_points": z.spawn_points.iter()
+                        .map(|i| spawn_point(&b.spawn_points[*i as usize]))
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        })
+        .collect();
+    let locations: Map<String, Value> = st
+        .board_order()
+        .into_iter()
+        .map(|e| {
+            let at = st.pos[e as usize].map(|t| b.tile(t).hex);
+            (
+                game.entity_py_id(&st.entities[e as usize]),
+                at.map_or(Value::Null, hex_json),
+            )
+        })
+        .collect();
     json!({
-        "provisional": true,
-        "phase": st.phase.name(),
-        "round": st.round,
-        "turn": st.turn,
-        "teams": teams,
+        "map": b.map_id,
+        "tiles": tiles,
+        "zones": zones,
+        "entity_locations": locations,
     })
+}
+
+fn spawn_point(sp: &SpawnPoint) -> Value {
+    let (kind, minion) = match sp.kind {
+        SpawnKind::Hero => ("HERO", None),
+        SpawnKind::Minion(m) => ("MINION", Some(m.name())),
+    };
+    json!({
+        "location": hex_json(sp.hex),
+        "team": sp.team.name(),
+        "type": kind,
+        "minion_type": minion,
+    })
+}
+
+/// `_build_team_view`.
+fn team_view(game: &Game, st: &State, team: Team, viewer: Viewer) -> Value {
+    let (_, starting) =
+        crate::state::game_config(game.game_type, game.heroes.len(), game.board.lanes.len())
+            .unwrap_or_default();
+    let heroes: Vec<Value> = game
+        .heroes
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.team == team)
+        .map(|(h, g)| hero_view(game, st, h as u8, g, viewer))
+        .collect();
+    let minions: Vec<Value> = st.minions[team.index()]
+        .iter()
+        .map(|&m| minion_view(game, st, m))
+        .collect();
+    json!({
+        "color": team.name(),
+        "life_counters": st.lives[team.index()],
+        "starting_life_counters": starting,
+        "heroes": heroes,
+        "minions": minions,
+    })
+}
+
+/// `_build_minion_view`.
+fn minion_view(game: &Game, st: &State, m: EntityId) -> Value {
+    let e = &st.entities[m as usize];
+    let EntityKind::Minion { team, kind, .. } = e.kind else {
+        return Value::Null;
+    };
+    let heavy = kind == crate::board::MinionType::Heavy;
+    json!({
+        "id": game.entity_py_id(e),
+        "type": kind.name(),
+        "team": team.name(),
+        "value": if heavy { 4 } else { 2 },
+        "is_heavy": heavy,
+    })
+}
+
+/// `_build_hero_view`.
+fn hero_view(game: &Game, st: &State, h: u8, g: &GameHero, viewer: Viewer) -> Value {
+    let hs = &st.heroes[h as usize];
+    let own = viewer.owns(h);
+    // Até o fim da fase de upgrades, os itens dos outros são os de antes dela.
+    let reveal = if own {
+        None
+    } else {
+        st.upgrade_reveal
+            .as_ref()
+            .and_then(|r| r.0.iter().find(|(x, _)| *x == h))
+    };
+    let items = reveal.map_or(&hs.items, |(_, items)| items);
+    let items: Map<String, Value> = items
+        .iter()
+        .map(|(s, v)| (s.name().to_string(), json!(v)))
+        .collect();
+    let spells = || {
+        g.spells
+            .clone()
+            .filter(|&c| game.cards.get(c as usize).is_some())
+    };
+    let in_state = |s: CardState| -> Vec<CardId> {
+        spells()
+            .filter(|&c| st.cards[c as usize].state == s)
+            .collect()
+    };
+    let spellbook = in_state(CardState::Spellbook);
+    let cast_spells = in_state(CardState::OutsideSpellbook);
+    let hand: Vec<Value> = if own {
+        hs.hand
+            .iter()
+            .map(|&c| card_view(game, st, c, true))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let deck: Value = if own {
+        g.deck
+            .clone()
+            .map(|c| card_view(game, st, c, true))
+            .collect()
+    } else {
+        json!({"count": g.deck.len()})
+    };
+    let spellbook_view: Value = if g.spells.is_empty() {
+        Value::Null
+    } else if own {
+        spellbook
+            .iter()
+            .map(|&c| card_view(game, st, c, true))
+            .collect()
+    } else {
+        json!({"count": spellbook.len()})
+    };
+    let played: Vec<Value> = hs
+        .played
+        .iter()
+        .map(|c| c.map_or(Value::Null, |c| card_outside_hand(game, st, c, own)))
+        .collect();
+    let discard: Vec<Value> = hs
+        .discard
+        .iter()
+        .map(|&c| card_outside_hand(game, st, c, true))
+        .collect();
+    json!({
+        "id": g.id,
+        "name": g.name,
+        "title": g.title,
+        "team": g.team.name(),
+        "level": hs.level,
+        "gold": hs.gold,
+        "items": items,
+        "wish_cast_count": 0,
+        "rune_slots": {},
+        "hand": hand,
+        "hand_size": hs.hand.len(),
+        "deck": deck,
+        "spellbook": spellbook_view,
+        "cast_spells": cast_spells.iter().map(|&c| card_view(game, st, c, true)).collect::<Vec<_>>(),
+        "played_cards": played,
+        "current_turn_card": hs.current.map(|c| card_view(game, st, c, own)),
+        "extra_turn_card": Value::Null,
+        "can_commit_second_card": false,
+        "discard_pile": discard,
+        "ultimate_card": g.ultimate.map(|c| card_view(game, st, c, own)),
+    })
+}
+
+/// `Card.is_active`: a carta tem efeito ativo (o `EffectManager` liga a marca ao criar e a
+/// desliga quando o último efeito dela sai).
+fn is_active(st: &State, c: CardId) -> bool {
+    st.active_effects.iter().any(|e| e.source_card == Some(c))
+}
+
+/// `_build_card_view_outside_hand`: no descarte e nas vagas já resolvidas, carta virada para
+/// baixo é segredo para todos, o dono também.
+fn card_outside_hand(game: &Game, st: &State, c: CardId, own: bool) -> Value {
+    card_view(game, st, c, own && !st.cards[c as usize].facedown)
+}
+
+/// `_build_card_view`: a carta inteira (dono ou carta virada para cima) ou a face mascarada (a
+/// carta virada de outro herói: sem id, nome, imagem, alcance nem raio).
+pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
+    let def = &game.cards[c as usize];
+    let inst = &st.cards[c as usize];
+    let active = is_active(st, c);
+    if own || !inst.facedown {
+        let print = crate::data::card_print(&def.id);
+        let secondary: Map<String, Value> = def
+            .secondary_actions
+            .iter()
+            .map(|(a, v)| (a.name().to_string(), json!(v)))
+            .collect();
+        let mut card = Map::new();
+        card.insert("id".into(), json!(def.id));
+        card.insert("name".into(), json!(def.name));
+        card.insert(
+            "image_id".into(),
+            json!(print.and_then(|p| p.image_id.as_deref()).unwrap_or("")),
+        );
+        card.insert("tier".into(), json!(def.tier));
+        card.insert("color".into(), json!(def.color));
+        card.insert(
+            "primary_action".into(),
+            json!(def.primary_action.map(Action::name)),
+        );
+        card.insert(
+            "primary_action_value".into(),
+            json!(def.primary_action_value),
+        );
+        card.insert("secondary_actions".into(), Value::Object(secondary));
+        card.insert("effect_id".into(), json!(def.effect_id));
+        card.insert(
+            "effect_text".into(),
+            json!(print.and_then(|p| p.effect_text.as_deref()).unwrap_or("")),
+        );
+        card.insert("initiative".into(), json!(def.initiative));
+        card.insert("state".into(), json!(inst.state));
+        card.insert("is_facedown".into(), json!(inst.facedown));
+        card.insert("is_ranged".into(), json!(def.is_ranged));
+        card.insert("range_value".into(), json!(def.range_value));
+        card.insert("radius_value".into(), json!(def.radius_value));
+        card.insert("item".into(), json!(def.item.map(|s| s.name())));
+        card.insert("is_active".into(), json!(active));
+        if let Some(rank) = print.and_then(|p| p.spell_rank) {
+            card.insert("spell_rank".into(), json!(rank));
+        }
+        Value::Object(card)
+    } else {
+        // `current_*`: o que a carta virada mostra. O HOLD nunca é segredo.
+        let hold = def
+            .secondary_actions
+            .iter()
+            .any(|(a, _)| *a == Action::Hold);
+        json!({
+            "tier": Tier::Untiered,
+            "color": Value::Null,
+            "primary_action": Value::Null,
+            "primary_action_value": Value::Null,
+            "secondary_actions": if hold { json!({"HOLD": 0}) } else { json!({}) },
+            "effect_id": Value::Null,
+            "effect_text": "",
+            "initiative": 0,
+            "state": inst.state,
+            "is_facedown": inst.facedown,
+            "item": Value::Null,
+            "is_active": active,
+        })
+    }
+}
+
+/// `_build_unresolved_cards_view`: na resolução, as cartas na ordem em que os heróis agem.
+fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
+    if st.phase != Phase::Resolution {
+        return Vec::new();
+    }
+    // Quem está resolvendo a carta (e não `current_actor`: a defesa põe o defensor no lugar, que
+    // ainda está pendente e apareceria duas vezes).
+    let acting = st.resolution_owner.or_else(|| st.actor_hero());
+    let mut heroes = st.unresolved.clone();
+    if let Some(a) = acting
+        && !heroes.contains(&a)
+    {
+        heroes.insert(0, a);
+    }
+    struct Entry {
+        hero: u8,
+        initiative: i32,
+        team: Team,
+        card: Value,
+    }
+    let mut entries: Vec<Entry> = heroes
+        .iter()
+        .filter_map(|&h| {
+            let card = st.heroes[h as usize].current?;
+            let base = rules::base_stat(game, st, card, crate::data::Stat::Initiative);
+            let initiative = rules::computed_stat(
+                game,
+                st,
+                st.hero_entity(h),
+                crate::data::Stat::Initiative,
+                base,
+            );
+            Some(Entry {
+                hero: h,
+                initiative,
+                team: game.heroes[h as usize].team,
+                card: card_view(game, st, card, viewer.owns(h)),
+            })
+        })
+        .collect();
+    // Maior iniciativa primeiro (a inversão do Emmitt não existe no motor); quem age agora,
+    // primeiro entre iguais. A ordenação é estável.
+    entries.sort_by_key(|e| (std::cmp::Reverse(e.initiative), acting != Some(e.hero)));
+    // Cada empate entre times vira a moeda depois do turno do vencedor: os empates seguintes vão
+    // para o outro time.
+    let mut coin = st.tie_breaker;
+    let mut ordered: Vec<Entry> = Vec::with_capacity(entries.len());
+    let mut rest = entries.into_iter().peekable();
+    while let Some(first) = rest.next() {
+        let mut group = vec![first];
+        while let Some(next) = rest.next_if(|e| e.initiative == group[0].initiative) {
+            group.push(next);
+        }
+        while !group.is_empty() {
+            let mixed = group.iter().any(|e| e.team != group[0].team);
+            let pick = if mixed {
+                let at = if Some(group[0].hero) == acting {
+                    0
+                } else {
+                    group.iter().position(|e| e.team == coin).unwrap_or(0)
+                };
+                coin = coin.other();
+                at
+            } else {
+                0
+            };
+            ordered.push(group.remove(pick));
+        }
+    }
+    ordered
+        .into_iter()
+        .map(|e| {
+            json!({
+                "hero_id": game.heroes[e.hero as usize].id,
+                "initiative": e.initiative,
+                "card": e.card,
+            })
+        })
+        .collect()
+}
+
+/// `_build_effects_view`.
+fn effects(game: &Game, st: &State) -> Value {
+    st.active_effects
+        .iter()
+        .map(|e| effect_view(game, st, e))
+        .collect()
+}
+
+fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
+    let unit = |u: EntityId| game.entity_py_id(&st.entities[u as usize]);
+    json!({
+        "id": format!("eff_e_{}", e.id),
+        "type": e.effect_type.name(),
+        "source_card_id": e.source_card.map(|c| game.cards[c as usize].id.as_str()),
+        "duration": e.duration.name(),
+        "is_active": e.is_active,
+        "scope": {
+            "shape": e.scope.shape.name(),
+            "range": e.scope.range,
+            "origin_id": e.scope.origin.map(unit),
+            "origin": Value::Null,
+            "affects": e.scope.affects.name(),
+        },
+        "stat_type": e.stat_type.map(|s| s.name()),
+        "stat_value": e.stat_value,
+        "split_axis": Value::Null,
+        "split_value": 0,
+        "named_color": Value::Null,
+    })
+}
+
+/// `_build_markers_view`. Só os marcadores colocados: o Python guarda a entrada depois de
+/// devolvida (com `target_id` nulo) e na ordem da primeira colocação; nenhum herói pronto usa
+/// marcador, então a diferença ainda não aparece.
+// ponytail: o primeiro herói pronto com marcador precisa de `State::marker_entries` (a ordem e as
+// entradas devolvidas) e da foto dele.
+fn markers(game: &Game, st: &State) -> Value {
+    use crate::state::MarkerType;
+    let names = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
+    names
+        .iter()
+        .zip(&st.markers)
+        .filter_map(|(t, m)| {
+            let m = (*m)?;
+            let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
+            Some((
+                t.name().to_string(),
+                json!({
+                    "target_id": id(m.target),
+                    "value": m.value,
+                    "source_id": m.source.map(id),
+                }),
+            ))
+        })
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+/// `TokenType.value.replace("_", " ").title()`: "mine_blast" vira "Mine Blast".
+fn token_name(t: TokenType) -> String {
+    t.name()
+        .split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `_build_tokens_view`: as fichas no tabuleiro, por id (em ordem de texto); a mina virada de
+/// outro herói aparece como "mine".
+fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
+    let mut placed: Vec<(String, EntityId, TokenType)> = st
+        .token_pool
+        .iter()
+        .flatten()
+        .filter(|&&e| st.pos[e as usize].is_some())
+        .filter_map(|&e| match st.entities[e as usize].kind {
+            EntityKind::Token(t) => Some((game.entity_py_id(&st.entities[e as usize]), e, t)),
+            _ => None,
+        })
+        .collect();
+    placed.sort_by(|a, b| a.0.cmp(&b.0));
+    placed
+        .into_iter()
+        .map(|(id, e, t)| {
+            let ent = &st.entities[e as usize];
+            let owner_is_viewer = matches!(viewer, Viewer::Hero(me) if ent.owner == Some(me));
+            let hidden = t.is_mine() && viewer != Viewer::All && !owner_is_viewer;
+            let hex = st.pos[e as usize].map(|p| game.board.tile(p).hex);
+            json!({
+                "id": id,
+                "name": if hidden { "Mine".to_string() } else { token_name(t) },
+                "token_type": if hidden { "mine" } else { t.name() },
+                "owner_id": ent.owner.map(|h| game.heroes[h as usize].id.as_str()),
+                "is_facedown": t.is_mine(),
+                "is_passable": t.is_mine(),
+                "hex": hex.map_or(Value::Null, hex_json),
+            })
+        })
+        .collect()
 }

@@ -765,6 +765,12 @@ fn level_up(game: &Game, st: &mut State) {
         }
         if upgrades > 0 {
             st.pending_upgrades.push((h, upgrades));
+            // `upgrade_reveal_snapshot[hero.id] = dict(hero.items)`
+            let items = st.heroes[h as usize].items.clone();
+            st.upgrade_reveal
+                .get_or_insert_with(Default::default)
+                .0
+                .push((h, items));
         } else if !unlocked {
             st.heroes[h as usize].gold += 1;
         }
@@ -899,6 +905,7 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
         }
     }
     if st.pending_upgrades.is_empty() {
+        st.upgrade_reveal = None;
         return StepResult::then(vec![Step::RoundReset.into()]);
     }
     let options: Vec<Sel> = st

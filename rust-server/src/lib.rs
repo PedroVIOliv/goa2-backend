@@ -16,6 +16,7 @@ pub mod py;
 pub mod rules;
 pub mod session;
 pub mod snapshot;
+pub mod starting_positions;
 pub mod state;
 pub mod steps;
 pub mod view;

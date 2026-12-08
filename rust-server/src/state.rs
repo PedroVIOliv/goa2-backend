@@ -14,6 +14,13 @@ use serde_json::{Value, json};
 use std::ops::Range;
 
 pub type CardId = u16;
+
+/// Os itens de um herói (`hero.items`, na ordem do dicionário do Python).
+pub type Items = Vec<(Stat, i8)>;
+
+/// `upgrade_reveal_snapshot`: (herói, itens dele de antes da fase de upgrades).
+#[derive(Clone, Debug, Default)]
+pub struct UpgradeReveal(pub Vec<(u8, Items)>);
 pub type EntityId = u16;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -91,6 +98,12 @@ impl TokenType {
         TOKEN_SUPPLY[self as usize].2
     }
 
+    /// Mina (`MINE_BLAST` ou `MINE_DUD`): a única ficha que nasce virada para baixo e que se
+    /// atravessa (`Token.is_facedown` e `is_passable`, que nenhum passo muda depois).
+    pub fn is_mine(self) -> bool {
+        matches!(self, TokenType::MineBlast | TokenType::MineDud)
+    }
+
     /// `Token.persists_end_of_round` (`GameSetup`): só estas fichas ficam no fim da rodada.
     pub fn persists_end_of_round(self) -> bool {
         matches!(self, TokenType::Zombie | TokenType::Pyro | TokenType::Tree)
@@ -160,6 +173,8 @@ impl Entity {
 pub struct GameHero {
     pub id: String,
     pub name: String,
+    /// `Hero.title`.
+    pub title: Option<String>,
     pub team: Team,
     pub deck: Range<CardId>,
     pub ultimate: Option<CardId>,
@@ -176,6 +191,9 @@ pub struct Game {
     pub heroes: Vec<GameHero>,
     pub game_type: GameType,
     pub seed: u128,
+    /// Id da carta (o texto do Python) para o `CardId`; só a visibilidade dos eventos usa, e só
+    /// a primeira vez que alguém pede (`card_by_id`): o treino não paga nada.
+    card_index: std::sync::OnceLock<std::collections::HashMap<String, CardId>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -249,6 +267,10 @@ pub struct State {
     pub winner: Option<Team>,
     /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
     pub pending_upgrades: Vec<(u8, u8)>,
+    /// `upgrade_reveal_snapshot`: os itens de cada herói que subiu de nível, de antes da fase
+    /// de upgrades, para a visão dos outros não revelar o que ele escolheu. Vazio (`None`) fora
+    /// da fase; guardado numa caixa para não pesar no `State`.
+    pub upgrade_reveal: Option<Box<UpgradeReveal>>,
     /// Quem coleta os eventos (`GameEvent`). No Python eles ficam fora do estado; aqui a
     /// partida os guarda até alguém os levar (`take_events`). Desligado por padrão.
     pub events: Events,
@@ -304,6 +326,20 @@ impl Game {
             .map(|h| h as u8)
     }
 
+    /// A carta pelo id de texto (`Card.id`), ou `None` se o texto não é de carta.
+    pub fn card_by_id(&self, id: &str) -> Option<CardId> {
+        self.card_index
+            .get_or_init(|| {
+                self.cards
+                    .iter()
+                    .enumerate()
+                    .map(|(c, def)| (def.id.clone(), c as CardId))
+                    .collect()
+            })
+            .get(id)
+            .copied()
+    }
+
     pub fn entity_py_id(&self, e: &Entity) -> String {
         match e.kind {
             EntityKind::Hero(h) => self.heroes[h as usize].id.clone(),
@@ -317,7 +353,11 @@ impl Game {
 }
 
 /// (ondas por faixa, vidas): `GameSetup.get_game_config`.
-fn game_config(game_type: GameType, players: usize, lanes: usize) -> Result<(u8, u8), SetupError> {
+pub(crate) fn game_config(
+    game_type: GameType,
+    players: usize,
+    lanes: usize,
+) -> Result<(u8, u8), SetupError> {
     let (table, waves): (&[(usize, u8)], u8) = match (lanes, game_type) {
         (2, _) => (&[(8, 6), (10, 7)], 7),
         (1, GameType::Quick) => (&[(2, 3), (4, 4), (5, 4), (6, 5)], 3),
@@ -516,6 +556,7 @@ pub fn create_game(
         heroes: Vec::new(),
         game_type,
         seed,
+        card_index: std::sync::OnceLock::new(),
     };
     let tiles = game.board.tiles.len();
     let mut st = State {
@@ -548,6 +589,7 @@ pub fn create_game(
         markers: [None; 3],
         winner: None,
         pending_upgrades: Vec::new(),
+        upgrade_reveal: None,
         events: Events::default(),
     };
 
@@ -604,6 +646,7 @@ pub fn create_game(
             game.heroes.push(GameHero {
                 id: def.id.clone(),
                 name: def.name.clone(),
+                title: def.title.clone(),
                 team,
                 deck,
                 ultimate,

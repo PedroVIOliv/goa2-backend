@@ -188,6 +188,23 @@ pub enum AffectsFilter {
     AllMinions,
 }
 
+impl AffectsFilter {
+    /// O valor do enum no Python.
+    pub fn name(self) -> &'static str {
+        match self {
+            AffectsFilter::SelfOnly => "self",
+            AffectsFilter::FriendlyUnits => "friendly_units",
+            AffectsFilter::FriendlyHeroes => "friendly_heroes",
+            AffectsFilter::SelfAndFriendlyHeroes => "self_and_friendly_heroes",
+            AffectsFilter::EnemyUnits => "enemy_units",
+            AffectsFilter::EnemyHeroes => "enemy_heroes",
+            AffectsFilter::AllUnits => "all_units",
+            AffectsFilter::AllHeroes => "all_heroes",
+            AffectsFilter::AllMinions => "all_minions",
+        }
+    }
+}
+
 /// `Shape`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +215,20 @@ pub enum Shape {
     Line,
     Zone,
     Global,
+}
+
+impl Shape {
+    /// O valor do enum no Python.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Point => "point",
+            Shape::Radius => "radius",
+            Shape::Adjacent => "adjacent",
+            Shape::Line => "line",
+            Shape::Zone => "zone",
+            Shape::Global => "global",
+        }
+    }
 }
 
 /// `DisplacementType` (`domain/models/enums.py`).

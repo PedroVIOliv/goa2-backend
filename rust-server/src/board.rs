@@ -100,8 +100,13 @@ pub struct Zone {
     pub id: String,
     pub label: Option<String>,
     pub tiles: Vec<TileId>,
-    /// Em ordem de zona. A referência guarda na ordem em que encontrou; ninguém depende dela.
+    /// Em ordem de zona. A referência guarda na ordem em que encontrou; ninguém depende dela
+    /// (`py_neighbors` é a ordem dela, para a visão).
     pub neighbors: Vec<ZoneId>,
+    /// `Zone.neighbors` do Python, na ordem em que o `map_loader` as achou: percorrendo as casas
+    /// na ordem de `Board::py_order` e, de cada uma, as 6 vizinhas, cada par de zonas entra nas
+    /// duas listas na primeira vez que aparece. É a ordem que a visão (`board.zones`) mostra.
+    pub py_neighbors: Vec<ZoneId>,
     /// Índices em `Board::spawn_points`, na ordem do arquivo.
     pub spawn_points: Vec<u8>,
     /// As casas na ordem em que o Python percorre o conjunto `Zone.hexes` (os lacaios
@@ -425,6 +430,7 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
                 neighbors: Vec::new(),
                 spawn_points: Vec::new(),
                 py_order,
+                py_neighbors: Vec::new(),
             }
         })
         .collect();
@@ -523,6 +529,27 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     for t in zone_tiles.chain(0..tiles.len() as TileId) {
         if !std::mem::replace(&mut listed[t as usize], true) {
             py_order.push(t);
+        }
+    }
+
+    // `Zone.neighbors` do Python: a ordem em que o `map_loader` achou cada par de zonas.
+    for &t in &py_order {
+        let Some(z) = tiles[t as usize].zone else {
+            continue;
+        };
+        for n in neighbors[t as usize].iter().flatten() {
+            let Some(nz) = tiles[*n as usize].zone else {
+                continue;
+            };
+            if nz == z {
+                continue;
+            }
+            if !zones[z as usize].py_neighbors.contains(&nz) {
+                zones[z as usize].py_neighbors.push(nz);
+            }
+            if !zones[nz as usize].py_neighbors.contains(&z) {
+                zones[nz as usize].py_neighbors.push(z);
+            }
         }
     }
 

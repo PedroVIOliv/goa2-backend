@@ -12,8 +12,8 @@ Uso (da raiz deste repo, com o Python da referência):
       --trace tests/fixtures/traces/arien-brogan.jsonl.gz --game 0 --decision 120 --out /tmp/visoes
 
 `--game` é a posição da partida no arquivo (de 0). Sem `--out`, imprime os destinatários e os CRC.
-Com `--out DIR`, escreve `DIR/py-<n>-<destinatário>.json` (JSON do fio, com chaves ordenadas, uma
-indentação, para `diff`). O teste do Rust escreve o dele com `VIEW_DUMP=DIR` (`rust-<n>-...`).
+Com `--out DIR`, escreve `DIR/py-<n>-<destinatário>.json` (JSON do fio, com chaves ordenadas, dois espaços
+de indentação, para `diff`). O teste do Rust escreve o dele com `VIEW_DUMP=DIR` (`rust-<n>-...`).
 """
 
 import argparse
@@ -66,7 +66,7 @@ def main():
         if a.out:
             a.out.mkdir(parents=True, exist_ok=True)
             target = a.out / f"py-{a.decision}-{name}.json"
-            target.write_text(json.dumps(json.loads(raw), sort_keys=True, indent=1,
+            target.write_text(json.dumps(json.loads(raw), sort_keys=True, indent=2,
                                          ensure_ascii=False) + "\n")
     if a.out:
         print(f"escrito em {a.out}")
