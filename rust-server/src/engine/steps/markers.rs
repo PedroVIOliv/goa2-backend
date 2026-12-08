@@ -420,11 +420,7 @@ pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut Sta
         source: Some(source),
     });
     // `get_marker`: a primeira colocação cria a entrada, que a visão lista depois.
-    if !st.marker_order.contains(&Some(marker))
-        && let Some(slot) = st.marker_order.iter_mut().find(|s| s.is_none())
-    {
-        *slot = Some(marker);
-    }
+    st.marker_order.insert(marker);
     st.ctx.set(Key::MarkerTargetId, Val::Entity(target));
     st.emit(|| {
         GameEvent::new(EventType::MarkerPlaced)
@@ -446,7 +442,7 @@ pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut Sta
 /// existiu (a entrada fica depois da primeira colocação), mesmo na reserva.
 pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
     st.markers[marker as usize] = None;
-    if st.marker_order.contains(&Some(marker)) {
+    if st.marker_order.contains(marker) {
         st.emit(|| GameEvent::new(EventType::MarkerRemoved).meta("marker_type", marker.name()));
     }
     StepResult::done()

@@ -1182,11 +1182,7 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
                 source: Some(source),
             });
             // `get_marker`: a primeira colocação cria a entrada, que a visão lista depois.
-            if !st.marker_order.contains(&Some(*marker_type))
-                && let Some(slot) = st.marker_order.iter_mut().find(|s| s.is_none())
-            {
-                *slot = Some(*marker_type);
-            }
+            st.marker_order.insert(*marker_type);
             Ok(())
         }
         Args::RemoveMarker { marker_type } => {

@@ -133,7 +133,7 @@ pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
     match st.entities[unit as usize].kind {
-        EntityKind::Hero(h) if game.heroes[h as usize].pieces.is_empty() => {
+        EntityKind::Hero(h) if !st.multi_piece || game.heroes[h as usize].pieces.is_empty() => {
             stat_total(game, st, unit, Some(h), &[unit], stat, base)
         }
         EntityKind::Minion { .. } => stat_total(game, st, unit, None, &[unit], stat, base),
@@ -289,13 +289,14 @@ pub fn can_perform_action(
 
 /// `blocking_result(check_id, check_hex)` de `can_perform_action`: algum efeito ativo, ou carta
 /// ativa de algum herói, proíbe a ação a `check` parado em `loc`.
-fn action_blocked_at(
+#[inline]
+fn action_blocked_at<F: Fn(&active::EnumSet<Color>) -> bool + ?Sized>(
     game: &Game,
     st: &State,
     check: EntityId,
     loc: TileId,
     required: &[Action],
-    matches_exception: &dyn Fn(&active::EnumSet<Color>) -> bool,
+    matches_exception: &F,
     card: Option<CardId>,
 ) -> bool {
     for &req in required {
@@ -346,6 +347,9 @@ fn unbound_pieces_can_perform(
     let EntityKind::Hero(h) = st.entities[actor as usize].kind else {
         return true;
     };
+    if !st.multi_piece {
+        return true;
+    }
     let mut blocked_any = false;
     for p in st.piece_ids(game, h) {
         let Some(at) = st.pos[p as usize] else {
@@ -394,7 +398,7 @@ pub fn safe_zones_for_fast_travel(
 
 /// `_fast_travel_has_safe_zone` (`steps/cards.py`).
 pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
-    if !game.heroes[h as usize].pieces.is_empty() {
+    if st.multi_piece && !game.heroes[h as usize].pieces.is_empty() {
         return pieces_have_safe_zone(game, st, h);
     }
     let Some(t) = st.hero_pos(h) else {

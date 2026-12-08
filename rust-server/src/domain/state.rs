@@ -367,14 +367,19 @@ pub struct State {
     /// `current_actor_id`: em geral um herói, mas a defesa põe o defensor (até lacaio).
     pub current_actor: Option<EntityId>,
     /// `acting_piece_id`: a peça do herói de várias peças que age agora (ligada pelo
-    /// `ChooseActingPieceStep`, solta no fim do turno do herói).
-    pub acting_piece: Option<EntityId>,
+    /// `ChooseActingPieceStep`, solta no fim do turno do herói). Guarda o id mais um, para o
+    /// `Option` caber em 2 bytes (o `State` fica nos 552): use `acting_piece` e `set_acting_piece`.
+    pub acting: Option<std::num::NonZeroU16>,
     pub resolution_owner: Option<u8>,
     pub active_effects: Vec<ActiveEffect>,
     /// Há um efeito de topologia (TOPOLOGY_SPLIT ou TOPOLOGY_ISOLATION) em `active_effects`? Cache
     /// de `active::topology_active`, que o caminho quente consulta a cada vizinha: quem mexe na
     /// lista de efeitos o atualiza (`active::sync_topology`).
     pub topology: bool,
+    /// Algum herói da partida é de várias peças (a Razzle). Os outros 31 heróis não pagam pelo
+    /// suporte a peças: o caminho quente confere este byte, que já está no cache, antes de olhar
+    /// as peças.
+    pub multi_piece: bool,
     /// Quantos ensaios envolvem o código agora (0 no jogo de verdade). No Python fica fora
     /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
     pub probe_depth: u8,
@@ -384,7 +389,7 @@ pub struct State {
     /// A ordem em que cada tipo de marcador foi colocado pela primeira vez. No Python o
     /// dicionário `markers` ganha a entrada na primeira colocação e a guarda (com `target_id`
     /// nulo) depois que o marcador volta à reserva: a visão lista todas, nessa ordem.
-    pub marker_order: [Option<MarkerType>; 3],
+    pub marker_order: MarkerOrder,
     /// `card_guess`: o palpite de cor em curso (público; fica até outro herói acabar um turno).
     pub card_guess: Option<Box<CardGuess>>,
     pub winner: Option<Team>,
@@ -421,6 +426,36 @@ pub struct GuessAttempt {
     pub guessed: Option<crate::data::Color>,
     pub actual: Option<crate::data::Color>,
     pub correct: Option<bool>,
+}
+
+/// `State::marker_order`: os tipos de marcador já colocados alguma vez, na ordem da primeira
+/// colocação. Cada vaga ocupa 2 bits de um byte (0 = vazia, senão o tipo mais um): são só três,
+/// e assim o `State` não passa dos 552 bytes.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarkerOrder(u8);
+
+impl MarkerOrder {
+    const TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
+
+    /// Os tipos já colocados, na ordem.
+    pub fn iter(self) -> impl Iterator<Item = MarkerType> {
+        (0..3).map_while(move |slot| match (self.0 >> (2 * slot)) & 3 {
+            0 => None,
+            kind => Some(Self::TYPES[usize::from(kind) - 1]),
+        })
+    }
+
+    pub fn contains(self, marker: MarkerType) -> bool {
+        self.iter().any(|m| m == marker)
+    }
+
+    /// A primeira colocação cria a entrada; as seguintes não mudam nada.
+    pub fn insert(&mut self, marker: MarkerType) {
+        let used = self.iter().count();
+        if used < 3 && !self.contains(marker) {
+            self.0 |= (marker as u8 + 1) << (2 * used);
+        }
+    }
 }
 
 /// `MarkerType` (`domain/models/marker.py`): o índice em `State::markers`.
@@ -562,10 +597,11 @@ impl State {
     #[inline]
     pub fn has_board_presence(&self, game: &Game, h: u8) -> bool {
         self.pos[self.hero_entity(h) as usize].is_some()
-            || game.heroes[h as usize]
-                .pieces
-                .iter()
-                .any(|&p| self.pos[p as usize].is_some())
+            || (self.multi_piece
+                && game.heroes[h as usize]
+                    .pieces
+                    .iter()
+                    .any(|&p| self.pos[p as usize].is_some()))
     }
 
     /// `get_position(hero_id)`: a casa do herói; o de várias peças responde pela peça que age.
@@ -580,7 +616,7 @@ impl State {
     pub fn position(&self, e: EntityId) -> Option<TileId> {
         match self.pos[e as usize] {
             Some(t) => Some(t),
-            None if self.acting_piece.is_some() => self.acting_position(e),
+            None if self.acting.is_some() => self.acting_position(e),
             None => None,
         }
     }
@@ -596,10 +632,20 @@ impl State {
     /// peça ligada (`acting_piece`) que é dele, age pela peça; o resto, por si mesmo.
     #[inline]
     pub fn board_actor(&self, e: EntityId) -> EntityId {
-        match self.acting_piece {
+        match self.acting_piece() {
             None => e,
             Some(p) => self.board_actor_of(e, p),
         }
+    }
+
+    /// `acting_piece_id`.
+    #[inline]
+    pub fn acting_piece(&self) -> Option<EntityId> {
+        self.acting.map(|p| p.get() - 1)
+    }
+
+    pub fn set_acting_piece(&mut self, piece: Option<EntityId>) {
+        self.acting = piece.and_then(|p| std::num::NonZeroU16::new(p + 1));
     }
 
     #[cold]
@@ -652,7 +698,7 @@ impl State {
     /// age "é você", não "outro herói".
     #[inline]
     pub fn is_acting_piece_of(&self, e: EntityId, actor: EntityId) -> bool {
-        self.acting_piece == Some(e)
+        self.acting_piece() == Some(e)
             && matches!(
                 (self.entities[e as usize].kind, self.entities[actor as usize].kind),
                 (EntityKind::HeroPiece { hero }, EntityKind::Hero(h)) if hero == h
@@ -663,6 +709,9 @@ impl State {
     /// resto, por si.
     #[inline]
     pub fn owner_entity(&self, e: EntityId) -> EntityId {
+        if !self.multi_piece {
+            return e;
+        }
         match self.entities[e as usize].kind {
             EntityKind::HeroPiece { hero } => self.hero_entity(hero),
             _ => e,
@@ -871,14 +920,15 @@ pub fn create_game(
         pending_inputs: Vec::new(),
         unresolved: Vec::new(),
         current_actor: None,
-        acting_piece: None,
+        acting: None,
         resolution_owner: None,
         active_effects: Vec::new(),
         topology: false,
+        multi_piece: false,
         probe_depth: 0,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
-        marker_order: [None; 3],
+        marker_order: MarkerOrder::default(),
         card_guess: None,
         winner: None,
         individual_winner: None,
@@ -1009,6 +1059,7 @@ pub fn create_game(
         }
     }
     st.heroes = hero_states.into();
+    st.multi_piece = game.heroes.iter().any(|h| !h.pieces.is_empty());
 
     game.effects = game
         .cards
