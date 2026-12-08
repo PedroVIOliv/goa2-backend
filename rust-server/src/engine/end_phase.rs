@@ -1394,7 +1394,9 @@ pub fn return_minion_to_zone(
         let end = game.board.tile_at(target).unwrap();
         let tiles = game.board.tiles.len() as i32;
         let range = (1..=tiles)
-            .find(|d| crate::engine::rules::validate_movement_path(game, st, loc, end, *d, false))
+            .find(|d| {
+                crate::engine::rules::validate_movement_path(game, st, loc, end, *d, false, None)
+            })
             .unwrap_or(tiles);
         Frame {
             base: optional,

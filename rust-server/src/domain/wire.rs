@@ -43,6 +43,15 @@ pub enum V {
     Token(crate::domain::state::TokenType),
     /// As opções do pedido, como o Python escreve uma lista num texto: "['a', 'b']".
     Offered,
+    /// O `metadata` de uma opção do `MinePathChoiceStep` (`mine_count`, `mine_hexes`, `path`): a
+    /// `option`-ésima de `rules::mine_paths` de `unit` até `dest` (a busca roda de novo na hora
+    /// de escrever; o estado não muda enquanto o pedido espera).
+    MinePath {
+        unit: EntityId,
+        dest: crate::domain::board::TileId,
+        range: u8,
+        option: u8,
+    },
 }
 
 impl From<i32> for V {
@@ -113,6 +122,7 @@ impl V {
             V::Hex(h) => h.to_string(),
             V::Effect(n) => format!("eff_e_{n}"),
             V::Token(t) => t.name().into(),
+            V::MinePath { .. } => "MinePath".into(),
             V::Offered => {
                 let ids: Vec<String> = offered
                     .iter()
@@ -133,9 +143,42 @@ impl V {
                 .iter()
                 .map(|o| selection_json(game, st, o))
                 .collect(),
+            V::MinePath {
+                unit,
+                dest,
+                range,
+                option,
+            } => mine_path_json(game, st, unit, dest, range, option),
             v => json!(v.text(game, st, offered)),
         }
     }
+}
+
+/// `{"mine_count", "mine_hexes", "path"}` de uma opção do `MinePathChoiceStep`.
+fn mine_path_json(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    dest: crate::domain::board::TileId,
+    range: u8,
+    option: u8,
+) -> Value {
+    let team = st.hero_of(unit).map(|h| game.heroes[h as usize].team);
+    let found = match (team, st.pos[unit as usize]) {
+        (Some(team), Some(start)) => {
+            crate::engine::rules::mine_paths(game, st, start, dest, i32::from(range), team)
+        }
+        _ => Vec::new(),
+    };
+    let Some(path) = found.get(option as usize) else {
+        return Value::Null;
+    };
+    let tile_json = |t: crate::domain::board::TileId| hex_json(game.board.tile(t).hex);
+    json!({
+        "mine_count": path.mines.len(),
+        "mine_hexes": path.mines.iter().filter_map(|m| st.pos[*m as usize]).map(tile_json).collect::<Vec<_>>(),
+        "path": path.path.iter().copied().map(tile_json).collect::<Vec<_>>(),
+    })
 }
 
 /// O valor de uma chave de `GameEvent.metadata` ou de `InputRequest.context`.

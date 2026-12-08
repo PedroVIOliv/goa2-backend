@@ -299,6 +299,9 @@ pub struct ActiveEffect {
     /// aura da Barrier da Trinkets). Sobrevive a quem o criou, não tem carta que saia de jogo,
     /// nenhuma varredura por duração o toca e só acaba quando a ficha sai do tabuleiro.
     pub token_bound: bool,
+    /// `sacrifice_origin_token` (MINION_PROTECTION, o Totem da Tali): a proteção gasta a ficha
+    /// de origem em vez de uma carta, e vem antes das que descartam carta.
+    pub sacrifice_origin_token: bool,
 }
 
 impl ActiveEffect {
@@ -342,6 +345,7 @@ impl ActiveEffect {
             grants_pass_through_obstacles: false,
             discard_or_defeat: false,
             token_bound: false,
+            sacrifice_origin_token: false,
         }
     }
 
@@ -540,6 +544,34 @@ pub fn unit_ignores_effect_due_to_immunity(
         return true;
     }
     crate::engine::combat::is_immune_to_actor(game, st, unit, Some(e.source))
+}
+
+/// `can_be_targeted` (`validation_targeting.py`), a parte do LOS_BLOCKER (a ficha Smoke Bomb da
+/// Min): algum bloqueador de visão, de uma ficha entre `actor` e `target` na mesma linha reta
+/// (a casa dela estritamente no meio), que vale contra `actor`? Só se chama com um LOS_BLOCKER em
+/// jogo; a consulta fica fora do caminho quente.
+#[inline(never)]
+pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: EntityId) -> bool {
+    let (Some(a), Some(t)) = (st.pos[actor as usize], st.pos[target as usize]) else {
+        return false;
+    };
+    let (a, t) = (game.board.tile(a).hex, game.board.tile(t).hex);
+    st.active_effects.iter().any(|e| {
+        if e.effect_type != EffectType::LosBlocker || !is_effect_active(e, st) {
+            return false;
+        }
+        let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
+            return false;
+        };
+        let b = game.board.tile(origin).hex;
+        // `Hex.is_on_segment(a, t, exclusive=True)`.
+        a.is_straight_line(t)
+            && a.distance(b) + b.distance(t) == a.distance(t)
+            && b != a
+            && b != t
+            && !unit_ignores_effect_due_to_immunity(game, st, e, actor)
+            && actor_blocked_by_effect(game, st, e, Some(actor))
+    })
 }
 
 /// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?

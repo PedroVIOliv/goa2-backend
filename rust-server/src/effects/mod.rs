@@ -27,6 +27,7 @@ mod cutter;
 mod dodger;
 mod garrus;
 mod ignatia;
+mod min;
 mod misa;
 mod mortimer;
 mod mrak;
@@ -36,6 +37,7 @@ mod silverarrow;
 mod snorri;
 mod swift;
 mod takahide;
+mod tali;
 mod tigerclaw;
 mod trinkets;
 mod ursafar;
@@ -81,6 +83,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("dodger_effects", &dodger::Dodger, true),
     ("garrus_effects", &garrus::Garrus, true),
     ("ignatia_effects", &ignatia::Ignatia, true),
+    ("min_effects", &min::Min, true),
     ("misa_effects", &misa::Misa, true),
     ("mortimer_effects", &mortimer::Mortimer, true),
     ("mrak_effects", &mrak::Mrak, true),
@@ -90,6 +93,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("snorri_effects", &snorri::Snorri, true),
     ("swift_effects", &swift::Swift, true),
     ("takahide_effects", &takahide::Takahide, true),
+    ("tali_effects", &tali::Tali, true),
     ("tigerclaw_effects", &tigerclaw::Tigerclaw, true),
     ("trinkets_effects", &trinkets::Trinkets, true),
     ("ursafar_effects", &ursafar::Ursafar, true),
