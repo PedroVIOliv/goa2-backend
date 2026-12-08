@@ -103,6 +103,7 @@ O Python é o juiz das regras; a forma é Rust (regra fundamental do `CLAUDE.md`
 | `src/domain/state.rs` | O estado da partida (`State`), os dados fixos (`Game`) e a criação (`create_game`) |
 | `src/domain/wire.rs` | O que o frontend recebe: os eventos (`GameEvent`, `EventType`, `Events`), o texto dos pedidos (`Prompt`, `V`) e os JSON iguais aos do Python (`event_json`, `request_json`, `card_json`) (o `domain/events.py` e o `domain/input.py`) |
 | `src/domain/view.rs`, `src/domain/visibility.rs`, `src/engine/starting_positions.rs` | A visão por jogador (`view::build`, igual à do Python, o `domain/views.py`), o filtro de pedidos e eventos (no Python, `server/visibility.py`) e as posições iniciais que a visão lê. O treino não usa nenhum dos três |
+| `src/domain/view_bytes.rs` | **A visão em pedaços de bytes (F3):** o `ViewCache` (molde do tabuleiro por mapa, tabuleiro montado, cada herói em duas versões) e o `ViewParts` de um envio. É da **partida ao vivo**: mora em `Live::view` (`server/src/live.rs`), não no `State`; o treino nunca o cria e não paga nada. O caminho de `Value` (`view::build_live`) continua como a referência dos testes |
 | `src/engine/context.rs` | O contexto de execução: as chaves (`Key`), os valores (`Val`) e o `Ctx` |
 | `src/engine/mod.rs` | A pilha de passos (`Frame`, `Base`, `StepResult`, `process_stack`), os pedidos (`Request`, `ReqKind`, `Sel`, `Choice`), a porta de entrada (`submit_input`), `UnitRef`/`HeroRef`/`CardRef` e o `not_ported!` |
 | `src/engine/steps/mod.rs` | O enum `Step` com o despacho (`Step::resolve`) |
@@ -680,6 +681,14 @@ Régua e `--diag` no fim do "Régua de velocidade": o caminho de uma faixa não 
 - A visão **não** roda no treino: o `State` só ganhou `upgrade_reveal` (8 bytes, preenchido quando um herói sobe de nível) e a régua não mudou (ver abaixo).
 - Fora do que os heróis prontos exercitam: marcadores na visão e `card_reveal` (sempre `null`, Cordelia). O primeiro herói que precisar confere pelo CRC. O `split_axis`, o `split_value` e o `named_color` do efeito deixaram de ser constantes com a NebKher (lote 11) e passam pelo CRC das 2 partidas contra o Brogan.
 
+### O que a F3 entregou (visão em pedaços, 08/12)
+
+- `src/domain/view_bytes.rs`: o texto de cada `STATE_UPDATE` montado por pedaços guardados, **com os mesmos bytes** de `serde_json::to_string(view::build_live(..))`. O molde do tabuleiro (um por mapa, num registro do processo, até 8) tem `null` em cada `occupant_id`; o tabuleiro montado fica guardado enquanto `st.occupant` e `st.board_order()` não mudam; cada herói tem duas versões (a do dono e a dos outros), guardadas pela chave de tudo o que `view::hero_view` lê (`hero_key`); o resto da visão se monta uma vez por envio, com os mesmos auxiliares de `view.rs` que o caminho de `Value` usa (`head_fields`, `mid_fields`, `team_head`, `team_minions`, `tile_entry`, `zones`, `entity_locations`), e só `unresolved_cards`, `tokens`, `starting_position`, `input_request` e `events` saem por destinatário.
+- **Onde mora:** `Live::view` (por partida, no servidor). Sai da memória quando a partida fica sem conexão (`release_view`) e quando o rewind refaz a partida; o `Live` morre com a partida. Nada disso existe no treino (`State` e `view::build` não mudaram de forma).
+- **Provas de bytes iguais:** `tests/view_bytes.rs` (a cada decisão de partidas aleatórias, todos os destinatários, três caches por decisão, os heróis de peças, topologia e duas cartas por turno, mapas de uma e de duas faixas; ~2 min de cpu em release) e `server/tests/send.rs` (a mensagem inteira por `Live::handle`, com `server/tests/support/drive.rs`, o cliente que joga sorteando as escolhas, também usado por `server/examples/envio.rs`). As sondas do Python e o `tests/trace.rs` seguem valendo.
+- **A régua do envio:** `server/examples/envio.rs` (ver `docs/pesquisa/servidor-rust.md`, seções 7 e 4.6): o tempo e as alocações por comando de uma partida inteira pelo `Live::handle`, e o `hash=` dos bytes emitidos para comparar dois binários. 5x5 (10 conexões): 16,7 → 1,56 ms por comando e 121 mil → 3,5 mil alocações.
+- **Para mexer na visão do herói:** se `view::hero_view` (ou o que ele chama) passar a ler algo novo do estado, **`hero_key` tem de ler o mesmo** (a armadilha abaixo). O teste de bytes a cada decisão é o que pega, e só se alguma partida aleatória exercitar o campo: um herói novo com um estado novo na visão precisa de uma partida dele no `the_pieces_hold_for_every_ready_hero_on_every_map` (que já joga cada herói pronto).
+
 ### Como escrever um passo
 
 - Uma variante em `steps::Step` com o nome da classe do Python sem o `Step`, e um comentário com o arquivo da referência. A função do passo mora em `src/engine/steps/<arquivo do Python>.rs`.
@@ -768,6 +777,9 @@ A partida guarda, por carta, o que a tabela de efeitos diz dela (`Game::effect(c
 O ensaio (`src/engine/probe.rs`) roda numa cópia do estado com `probe_depth + 1` (no Python a profundidade fica fora do estado).
 
 ## Armadilhas já encontradas
+
+- **Chave do herói da visão em pedaços (F3):** o `HeroKey` de `tests/trace.rs` serve ao CRC, mas **não serve de chave de cache de bytes**: não leva `has_unbound_fury` nem o `is_active` de cada carta (o CRC só perdoa porque as partidas gravadas não passam por aí). `view_bytes::hero_key` usa `rules::card_is_active` direto, e uma chave que esquece um campo deixa a visão **velha sem erro nenhum**. Mutação conferida: tirar o ouro, tirar o `is_active` ou comparar só o tamanho da ordem do tabuleiro faz `tests/view_bytes.rs` falhar apontando o byte.
+- **`Arc::from(String)` copia:** a mensagem de ~98 KB vai do tabuleiro guardado para uma `String` e dela para o `Arc<str>` da fila; a segunda cópia é a metade do custo que sobra por comando no 5x5 (4.6 do desenho). Só some quando a mensagem sair em pedaços (F9).
 
 - **Números dos lacaios:** o Python os cria percorrendo o conjunto `Zone.hexes`, e a ordem de um `set` vem do hash e da tabela interna do CPython. `py::set_order` imita essa ordem exatamente.
 - **Números das fichas:** as 35 fichas ganham número antes dos lacaios, na ordem do `TokenType`. As 4 minas recebem números juntas, com os tipos embaralhados por `random.Random("goa2:mine-supply:<semente>")`.
