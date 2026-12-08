@@ -935,7 +935,10 @@ fn segment(
         ));
     }
     let Some(next) = next else {
-        let winner = st.winner.map(|t| t.name());
+        let winner = match st.individual_winner {
+            Some(h) => Some(game.heroes[h as usize].id.as_str()),
+            None => st.winner.map(|t| t.name()),
+        };
         if st.phase != Phase::GameOver
             || json!(winner) != end_of_game["winner"]
             || digest(game, &st) != end_of_game["final"]

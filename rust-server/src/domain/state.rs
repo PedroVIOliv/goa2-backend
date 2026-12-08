@@ -265,6 +265,8 @@ pub struct State {
     /// `markers`: cada tipo de marcador é um só, colocado em um herói ou na reserva (`None`).
     pub markers: [Option<Marker>; 3],
     pub winner: Option<Team>,
+    /// `individual_winner_id`: o herói que venceu sozinho (A Fistful of Coins, do Cutter).
+    pub individual_winner: Option<u8>,
     /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
     pub pending_upgrades: Vec<(u8, u8)>,
     /// `upgrade_reveal_snapshot`: os itens de cada herói que subiu de nível, de antes da fase
@@ -588,6 +590,7 @@ pub fn create_game(
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
         winner: None,
+        individual_winner: None,
         pending_upgrades: Vec::new(),
         upgrade_reveal: None,
         events: Events::default(),

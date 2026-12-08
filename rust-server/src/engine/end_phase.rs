@@ -301,7 +301,7 @@ pub fn lane_push(
     let game_over = |condition: Victory| {
         StepResult::then(vec![
             Step::TriggerGameOver {
-                winner: losing_team.other(),
+                winner: crate::engine::combat::Winner::Team(losing_team.other()),
                 condition,
             }
             .into(),

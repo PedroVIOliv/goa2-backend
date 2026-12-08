@@ -69,6 +69,17 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .count();
             count >= *min_count as usize
         }
+        Filter::AdjacentToTerrain { is_adjacent } => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            topology_guard(st, "AdjacentToTerrainFilter");
+            // Fora do mapa é a borda, que conta como terreno.
+            let has_terrain = game.board.neighbors[t as usize]
+                .iter()
+                .any(|n| n.is_none_or(|n| rules::is_terrain_hex(game, st, n)));
+            has_terrain == *is_adjacent
+        }
         Filter::BattleZone => {
             let Cand::Tile(t) = c else { return false };
             actor_has_tide_of_darkness(game, st)

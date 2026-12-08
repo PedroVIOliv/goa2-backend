@@ -120,6 +120,26 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
+/// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (sem
+/// valor nela, quem age) vence sozinho.
+pub fn check_solo_win(hero_key: Key, threshold: u16, st: &State) -> StepResult {
+    let hero = st
+        .ctx
+        .entity(hero_key)
+        .or(st.current_actor)
+        .and_then(|e| st.hero_of(e));
+    match hero {
+        Some(h) if st.heroes[h as usize].gold >= threshold => StepResult::then(vec![
+            Step::TriggerGameOver {
+                winner: crate::engine::combat::Winner::Hero(h),
+                condition: crate::engine::combat::Victory::AFistfulOfCoins,
+            }
+            .into(),
+        ]),
+        _ => StepResult::done(),
+    }
+}
+
 /// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
 /// `ForEachStep` de `RemoveTokenStep`.
 pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
@@ -205,7 +225,10 @@ pub fn perform_primary_action(
             Some(Sel::Action(a)) if a == replacement => {
                 st.ctx.push_action_context(replacement, card, unit);
                 let step = match replacement {
-                    Action::FastTravel => Step::FastTravelSequence { unit: h, card },
+                    Action::FastTravel => Step::FastTravelSequence {
+                        unit: h,
+                        require_zone_change: false,
+                    },
                     _ => Step::Clear { hero: h },
                 };
                 return StepResult::then(vec![step.into(), restore_action_context()]);
@@ -559,7 +582,13 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                     .into(),
                 ],
                 Action::FastTravel => {
-                    vec![Step::FastTravelSequence { unit: hero, card }.into()]
+                    vec![
+                        Step::FastTravelSequence {
+                            unit: hero,
+                            require_zone_change: false,
+                        }
+                        .into(),
+                    ]
                 }
                 Action::Attack => {
                     let mut range = rules::base_stat(game, st, card, Stat::Range);

@@ -216,13 +216,13 @@ EFFECT_FIELDS = {
     "max_value", "limit_actions_only", "duration", "created_at_turn", "created_at_round",
     "is_active", "blocks_enemy_actors", "blocks_friendly_actors", "blocks_self",
     "origin_action_type", "origin_attack_is_basic", "allowed_discard_colors",
-    "protected_minion_types",
+    "protected_minion_types", "grants_pass_through_obstacles",
 }
 EFFECT_UNMODELED = (
     "token_id", "subject_id", "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
     "split_axis", "split_value", "isolated_hex", "named_color", "barrier_radius",
     "barrier_origin_id", "sacrifice_origin_token", "discard_or_defeat", "finishing_steps",
-    "grants_pass_through_obstacles", "controlled_card_id",
+    "controlled_card_id",
 )
 
 

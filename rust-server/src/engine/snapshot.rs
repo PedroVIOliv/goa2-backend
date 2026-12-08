@@ -303,6 +303,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(hero)
             .collect(),
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
+        individual_winner: None,
         entities: Vec::new(),
         pending_upgrades: Vec::new(),
         upgrade_reveal: None,
@@ -462,5 +463,8 @@ fn active_effect(
         barrier_radius: 0,
         barrier_origin: None,
         finishing_steps: Vec::new(),
+        grants_pass_through_obstacles: v["grants_pass_through_obstacles"]
+            .as_bool()
+            .unwrap_or(false),
     }
 }
