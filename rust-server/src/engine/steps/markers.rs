@@ -1,21 +1,23 @@
 //! Fichas no tabuleiro (colocar, tirar e mover) e marcadores. Referência:
 //! `goa2/engine/steps/markers.py`.
 //!
-//! Sem a troca de tipo do Mind Grip (`effective_token_type`, de NebKher) e sem os efeitos presos
-//! à ficha (`token_id`, de Min, Tali e Trinkets): entram com esses heróis.
+//! A troca de tipo do Mind Grip (`effective_token_type`, de NebKher) vale para as quatro formas de
+//! colocar ficha (uma, lote, trilha e fileira) e para os marcadores (`skip_markers`).
 
 use crate::data::Trigger;
 use crate::domain::board::{Hex, TileId};
-use crate::domain::state::{EntityId, EntityKind, Game, Marker, MarkerType, State, TokenType};
+use crate::domain::state::{
+    EntityId, EntityKind, Game, Marker, MarkerType, State, TOKEN_SUPPLY, TokenType,
+};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::geometry::farthest_empty_adjacent;
-use crate::engine::filters::topology_guard;
 use crate::engine::filters::{Cand, Filter, RangeFilter, UnitKind};
 use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
 use crate::engine::steps::utility::{Comparison, ForEach};
 use crate::engine::steps::{SelectStep, Step, TargetType};
+use crate::engine::topology;
 use crate::engine::{Base, Frame, HeroRef, StepResult, UnitRef};
 use crate::not_ported;
 
@@ -24,6 +26,29 @@ pub fn token_type(st: &State, e: EntityId) -> Option<TokenType> {
     match st.entities[e as usize].kind {
         EntityKind::Token(t) => Some(t),
         _ => None,
+    }
+}
+
+/// `substitution_applies` (`steps/markers.py`): a troca do Mind Grip é de quem copia a ação, não
+/// de quem reage a ela (a unidade que age é a dele).
+pub fn substitution_applies(st: &State) -> bool {
+    matches!(
+        (st.current_actor, st.ctx.some(Key::SubstitutionActorId)),
+        (Some(actor), Some(Val::Entity(sub))) if *sub == actor
+    )
+}
+
+/// `effective_token_type`: o tipo que a ação copiada põe no lugar do escrito no passo.
+pub fn effective_token_type(st: &State, default: TokenType) -> TokenType {
+    if !substitution_applies(st) {
+        return default;
+    }
+    match st.ctx.some(Key::TokenTypeOverride) {
+        Some(Val::Str(name)) => TOKEN_SUPPLY
+            .iter()
+            .find(|(_, _, n)| n == name)
+            .map_or(default, |(t, _, _)| *t),
+        _ => default,
     }
 }
 
@@ -36,6 +61,7 @@ pub fn remove_token_from_board(st: &mut State, token: EntityId) -> Option<(TileI
     let before = st.active_effects.len();
     st.active_effects
         .retain(|e| e.source != token && e.scope.origin != Some(token));
+    crate::engine::active::sync_topology(st);
     Some((from, (before - st.active_effects.len()) as i32))
 }
 
@@ -124,11 +150,13 @@ impl PlaceToken {
             .and_then(|k| st.ctx.entity(k))
             .or(st.current_actor);
         let hex = |t: TileId| game.board.tile(t).hex;
-        let name = self.token_type.name();
+        // A ficha que o Mind Grip põe no lugar não herda as propriedades da escrita no passo.
+        let tt = effective_token_type(st, self.token_type);
+        let name = tt.name();
 
         if let Some(existing) = self.existing_token_key.and_then(|k| st.ctx.entity(k)) {
-            let Some(from) = st.pos[existing as usize]
-                .filter(|_| token_type(st, existing) == Some(self.token_type))
+            let Some(from) =
+                st.pos[existing as usize].filter(|_| token_type(st, existing) == Some(tt))
             else {
                 return StepResult::done();
             };
@@ -150,7 +178,7 @@ impl PlaceToken {
             return StepResult::done();
         }
 
-        let pool = &st.token_pool[self.token_type as usize];
+        let pool = &st.token_pool[tt as usize];
         let Some(available) = pool.iter().copied().find(|t| st.pos[*t as usize].is_none()) else {
             if pool.is_empty() {
                 return StepResult::done();
@@ -161,7 +189,7 @@ impl PlaceToken {
             }
             .into();
             return StepResult::then(vec![
-                overflow_select(self.token_type, Key::OverflowTokenToRemove, self.owner_key).into(),
+                overflow_select(tt, Key::OverflowTokenToRemove, self.owner_key).into(),
                 remove,
                 self.clone().into(),
             ]);
@@ -173,7 +201,8 @@ impl PlaceToken {
             };
             std::sync::Arc::make_mut(&mut st.entities)[available as usize].owner = Some(h);
         }
-        std::sync::Arc::make_mut(&mut st.entities)[available as usize].immune = self.immune;
+        std::sync::Arc::make_mut(&mut st.entities)[available as usize].immune =
+            tt == self.token_type && self.immune;
         st.place(available, dest);
         if let Some(k) = self.output_key {
             st.ctx.set(k, Val::Entity(available));
@@ -236,6 +265,7 @@ impl MoveToken {
                 self.range,
                 self.pass_through,
                 Some(token),
+                None,
             )
         {
             return StepResult::done();
@@ -344,7 +374,8 @@ impl PlaceTokenTrail {
             }
             current = Hex::new(current.q + dq, current.r + dr);
         }
-        let removals = shortfall_removals(st, self.token_type, targets.len(), self.owner_key);
+        let tt = effective_token_type(st, self.token_type);
+        let removals = shortfall_removals(st, tt, targets.len(), self.owner_key);
         if !removals.is_empty() {
             let mut steps = removals;
             steps.push(self.clone().into());
@@ -356,7 +387,7 @@ impl PlaceTokenTrail {
             steps.push(
                 PlaceToken {
                     owner_key: self.owner_key,
-                    ..PlaceToken::new(self.token_type, key)
+                    ..PlaceToken::new(tt, key)
                 }
                 .into(),
             );
@@ -367,8 +398,9 @@ impl PlaceTokenTrail {
 
 /// `PlaceMarkerStep`: o marcador vai para o alvo e sai de quem o tinha (cada tipo é um só).
 pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut State) -> StepResult {
-    if st.ctx.truthy(Key::SkipMarkers) {
-        not_ported!("PlaceMarkerStep com skip_markers (Mind Grip)");
+    // Ação copiada que pula os marcadores (Mind Grip): o resto do efeito segue.
+    if st.ctx.truthy(Key::SkipMarkers) && substitution_applies(st) {
+        return StepResult::done();
     }
     let Some(target) = target.given(st) else {
         return StepResult::done();
@@ -592,16 +624,19 @@ impl TokenBatch {
                 farthest_empty_adjacent(game, st, t, origin, anchor_key, chosen, freed)
             }
             SlotRule::Spaced { radius_key, gap } => {
-                let Some(from) = UnitRef::Actor.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                let Some(actor) = UnitRef::Actor.resolve(st) else {
                     return false;
                 };
-                topology_guard(st, "RangeFilter");
+                let Some(from) = st.pos[actor as usize] else {
+                    return false;
+                };
                 let hex = |t: TileId| game.board.tile(t).hex;
                 let radius = match st.ctx.get(radius_key) {
                     Some(Val::Int(n)) => *n as i32,
                     _ => i32::MAX,
                 };
                 i32::from(hex(from).distance(hex(t))) <= radius
+                    && topology::are_connected(game, st, hex(from), hex(t), &[actor])
                     && chosen
                         .iter()
                         .all(|c| i32::from(hex(*c).distance(hex(t))) >= gap)
@@ -645,7 +680,7 @@ impl TokenBatch {
         let Some(freed) = st.pos[token as usize] else {
             return false;
         };
-        let others: Vec<TileId> = st.token_pool[self.token_type as usize]
+        let others: Vec<TileId> = st.token_pool[effective_token_type(st, self.token_type) as usize]
             .iter()
             .filter(|t| **t != token)
             .filter_map(|t| st.pos[*t as usize])
@@ -676,7 +711,8 @@ impl PlaceTokenBatch {
     pub fn resolve(&self, optional: bool, game: &Game, st: &State) -> StepResult {
         let batch = self.batch;
         let count = batch.hex_keys.len();
-        let pool = &st.token_pool[batch.token_type as usize];
+        let tt = effective_token_type(st, batch.token_type);
+        let pool = &st.token_pool[tt as usize];
         if count > pool.len() {
             return StepResult::abort_if(!optional);
         }
@@ -713,7 +749,7 @@ impl PlaceTokenBatch {
             );
         }
         for j in 0..removals {
-            let mut select = overflow_select(batch.token_type, Key::OverflowTokenToRemove, None);
+            let mut select = overflow_select(tt, Key::OverflowTokenToRemove, None);
             select.filters.push(Filter::RemovalCompletable {
                 batch,
                 remaining: (removals - j) as u8,
@@ -729,11 +765,7 @@ impl PlaceTokenBatch {
         for (i, key) in batch.hex_keys.iter().enumerate() {
             let prompt = Prompt::with(
                 "Place {} token {}/{}",
-                &[
-                    V::Token(batch.token_type),
-                    V::Int(i as i32 + 1),
-                    V::Int(count as i32),
-                ],
+                &[V::Token(tt), V::Int(i as i32 + 1), V::Int(count as i32)],
             );
             let filters = vec![
                 batch.slot_filter(i),
@@ -744,7 +776,7 @@ impl PlaceTokenBatch {
                 },
             ];
             steps.push(gated(SelectStep::hex(prompt, *key, filters).into()));
-            steps.push(gated(PlaceToken::new(batch.token_type, *key).into()));
+            steps.push(gated(PlaceToken::new(tt, *key).into()));
         }
         if let Some(flag) = batch.placed_flag {
             steps.push(gated(
@@ -805,7 +837,8 @@ impl PlaceTokensInLine {
                 }
             }
         }
-        let removals = shortfall_removals(st, self.token_type, targets.len(), None);
+        let tt = effective_token_type(st, self.token_type);
+        let removals = shortfall_removals(st, tt, targets.len(), None);
         if !removals.is_empty() {
             let mut steps = removals;
             steps.push(self.clone().into());
@@ -814,7 +847,7 @@ impl PlaceTokensInLine {
         let mut steps = Vec::with_capacity(targets.len());
         for (key, hex) in HEX_KEYS.iter().zip(&targets) {
             st.ctx.set(*key, Val::Hex(*hex));
-            steps.push(PlaceToken::new(self.token_type, *key).into());
+            steps.push(PlaceToken::new(tt, *key).into());
         }
         if let Some(k) = self.output_key {
             let hexes = targets.iter().map(|h| Val::Hex(*h)).collect();
@@ -876,7 +909,9 @@ impl OfferRockUltimate {
                 continue;
             };
             let at = game.board.tile(at).hex;
-            if hexes.iter().any(|rock| at.distance(*rock) == 1)
+            if hexes
+                .iter()
+                .any(|rock| topology::distance(game, st, at, *rock, &[]) == 1)
                 && !crate::engine::combat::is_immune_to_actor(game, st, e, Some(actor))
             {
                 affected.push(Val::Entity(e));

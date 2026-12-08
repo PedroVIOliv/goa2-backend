@@ -166,7 +166,7 @@ fn mine_path_json(
     let team = st.hero_of(unit).map(|h| game.heroes[h as usize].team);
     let found = match (team, st.pos[unit as usize]) {
         (Some(team), Some(start)) => {
-            crate::engine::rules::mine_paths(game, st, start, dest, i32::from(range), team)
+            crate::engine::rules::mine_paths(game, st, start, dest, i32::from(range), team, unit)
         }
         _ => Vec::new(),
     };

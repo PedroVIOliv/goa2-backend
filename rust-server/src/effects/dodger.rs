@@ -143,7 +143,6 @@ fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
     let Some(from) = st.pos[play.me as usize] else {
         return Vec::new();
     };
-    crate::engine::filters::topology_guard(st, "TopologyService.distance");
     let my_team = game.heroes[play.hero as usize].team;
     let from_hex = game.board.tile(from).hex;
     let (mut valid, mut excluded) = (false, Vec::new());
@@ -155,7 +154,9 @@ fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
         let Some(at) = st.pos[entity as usize] else {
             continue;
         };
-        let near = game.board.tile(at).hex.distance(from_hex) as i32 <= radius;
+        let near =
+            crate::engine::topology::distance(game, st, from_hex, game.board.tile(at).hex, &[])
+                <= radius;
         if near && adjacent_to_empty_spawn_in_battle_zone(game, st, at, play.hero) {
             valid = true;
         } else {

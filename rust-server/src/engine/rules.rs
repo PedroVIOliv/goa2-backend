@@ -352,7 +352,7 @@ pub fn can_move(
         if e.limit_actions_only && !is_movement_action {
             continue;
         }
-        if let Some(m) = e.max_value.filter(|m| *m < max_allowed) {
+        if let Some(m) = e.max_value.map(i32::from).filter(|m| *m < max_allowed) {
             max_allowed = m;
         }
     }
@@ -462,10 +462,13 @@ fn is_denied_empty_hex(
             let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
                 return false;
             };
-            if active::topology_active(st) {
-                not_ported!("EMPTY_HEX_OBSTACLE com topologia");
-            }
-            i32::from(game.board.tile(origin).hex.distance(game.board.tile(t).hex)) <= e.scope.range
+            crate::engine::topology::distance(
+                game,
+                st,
+                game.board.tile(origin).hex,
+                game.board.tile(t).hex,
+                &[],
+            ) <= e.scope.range
         })
 }
 
@@ -496,11 +499,15 @@ fn static_barrier_blocks(
             else {
                 return false;
             };
-            if active::topology_active(st) {
-                not_ported!("STATIC_BARRIER com topologia");
-            }
+            // A distância da topologia: infinita entre realidades separadas (fora do raio).
             let dist = |a: crate::domain::board::TileId, b: crate::domain::board::TileId| {
-                i32::from(game.board.tile(a).hex.distance(game.board.tile(b).hex))
+                crate::engine::topology::distance(
+                    game,
+                    st,
+                    game.board.tile(a).hex,
+                    game.board.tile(b).hex,
+                    &[],
+                )
             };
             let inside = |d: i32| d <= i32::from(e.barrier_radius);
             inside(dist(origin_t, actor_t)) != inside(dist(origin_t, t))
@@ -538,9 +545,12 @@ pub fn find_reachable(
     moved: Option<EntityId>,
 ) -> Vec<crate::domain::board::TileId> {
     let actor = st.current_actor;
-    if active::topology_active(st) {
-        not_ported!("find_reachable_hexes com topologia");
-    }
+    // Com topologia, `get_traversable_neighbors`: conectada à casa de agora e à de partida, para
+    // quem anda (`topology_unit_ids`, ou quem age).
+    let topo = active::topology_active(st);
+    let ids = moved.or(actor);
+    let ids = ids.as_slice();
+    let start_hex = game.board.tile(start).hex;
     let mut reachable = vec![start];
     if max_steps <= 0 {
         return reachable;
@@ -553,8 +563,23 @@ pub fn find_reachable(
         if dist >= max_steps {
             continue;
         }
-        for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
+        for nb in crate::engine::topology::neighbor_slots_for(game, st, cur, ids)
+            .iter()
+            .flatten()
+            .copied()
+        {
             if visited[nb as usize] {
+                continue;
+            }
+            if topo
+                && !crate::engine::topology::are_connected(
+                    game,
+                    st,
+                    start_hex,
+                    game.board.tile(nb).hex,
+                    ids,
+                )
+            {
                 continue;
             }
             let obstacle = !pass_through && is_obstacle_for_actor(game, st, nb, actor);
@@ -618,13 +643,11 @@ pub fn mine_paths(
     dest: crate::domain::board::TileId,
     max_steps: i32,
     moving_team: crate::domain::board::Team,
+    unit: EntityId,
 ) -> Vec<MinePath> {
     use crate::domain::state::TokenType;
     if max_steps <= 0 {
         return Vec::new();
-    }
-    if active::topology_active(st) {
-        not_ported!("find_reachable_with_mines com topologia");
     }
     let actor = st.current_actor;
     // Cada mina no tabuleiro é um bit do conjunto de minas.
@@ -663,7 +686,7 @@ pub fn mine_paths(
         if dist >= max_steps {
             continue;
         }
-        for nb in game.board.neighbors[tile as usize]
+        for nb in crate::engine::topology::neighbor_slots_for(game, st, tile, &[unit])
             .iter()
             .flatten()
             .copied()
@@ -721,7 +744,9 @@ pub fn mine_paths(
         .collect()
 }
 
-/// `validate_movement_path`: existe caminho de até `max_steps` passos até `end`.
+/// `validate_movement_path`: existe caminho de até `max_steps` passos até `end`. `moved` é a ficha
+/// que anda (ela atravessa fichas atravessáveis) e `topo_unit` a unidade da consulta de topologia.
+#[allow(clippy::too_many_arguments)]
 pub fn validate_movement_path(
     game: &Game,
     st: &State,
@@ -730,11 +755,15 @@ pub fn validate_movement_path(
     max_steps: i32,
     pass_through: bool,
     moved: Option<EntityId>,
+    topo_unit: Option<EntityId>,
 ) -> bool {
     let actor = st.current_actor;
-    if active::topology_active(st) {
-        not_ported!("validate_movement_path com topologia");
-    }
+    // Com topologia, `get_traversable_neighbors`: conectada à casa de agora e à de partida, para
+    // quem anda (`topology_unit_ids`, ou quem age).
+    let topo = active::topology_active(st);
+    let ids = topo_unit.or(actor);
+    let ids = ids.as_slice();
+    let start_hex = game.board.tile(start).hex;
     if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
         return false;
     }
@@ -748,8 +777,23 @@ pub fn validate_movement_path(
         if dist >= max_steps {
             continue;
         }
-        for nb in game.board.neighbors[cur as usize].iter().flatten().copied() {
+        for nb in crate::engine::topology::neighbor_slots_for(game, st, cur, ids)
+            .iter()
+            .flatten()
+            .copied()
+        {
             if visited[nb as usize] {
+                continue;
+            }
+            if topo
+                && !crate::engine::topology::are_connected(
+                    game,
+                    st,
+                    start_hex,
+                    game.board.tile(nb).hex,
+                    ids,
+                )
+            {
                 continue;
             }
             if !pass_through

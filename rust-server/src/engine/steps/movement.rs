@@ -154,7 +154,7 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
             continue;
         }
         if let Some(m) = e.max_value {
-            max_range = max_range.min(m);
+            max_range = max_range.min(i32::from(m));
         }
     }
     max_range
@@ -257,7 +257,16 @@ impl MoveUnit {
         let mut valid = if start == end {
             self.range >= 0
         } else {
-            rules::validate_movement_path(game, st, start, end, self.range, self.pass_through, None)
+            rules::validate_movement_path(
+                game,
+                st,
+                start,
+                end,
+                self.range,
+                self.pass_through,
+                None,
+                Some(unit),
+            )
         };
         if valid && self.force_straight_line {
             valid = [
@@ -284,7 +293,7 @@ impl MoveUnit {
             && mines_on_board(st)
             && rules::enemy_mine_on_board(game, st, team)
         {
-            match self.mine_hits(game, st, (start, end), team) {
+            match self.mine_hits(game, st, (start, end), team, unit) {
                 MineHits::Choose => {
                     let choice = Step::MinePathChoice {
                         destination_key: self.destination_key,
@@ -352,6 +361,7 @@ impl MoveUnit {
         st: &State,
         (start, end): (crate::domain::board::TileId, crate::domain::board::TileId),
         team: crate::domain::board::Team,
+        unit: EntityId,
     ) -> MineHits {
         if self.force_straight_line {
             let hex = |t: crate::domain::board::TileId| game.board.tile(t).hex;
@@ -368,7 +378,7 @@ impl MoveUnit {
                 .collect();
             return MineHits::Hit(hit);
         }
-        let mut options = rules::mine_paths(game, st, start, end, self.range, team);
+        let mut options = rules::mine_paths(game, st, start, end, self.range, team, unit);
         match options.len() {
             0 => MineHits::Hit(Vec::new()),
             1 => MineHits::Hit(options.swap_remove(0).mines),
@@ -433,7 +443,7 @@ pub fn mine_path_choice(
     let (Some(team), Some(start)) = (hero_team(game, st, unit), st.pos[unit as usize]) else {
         return none(st);
     };
-    let options = rules::mine_paths(game, st, start, dest, range, team);
+    let options = rules::mine_paths(game, st, start, dest, range, team, unit);
     if options.len() <= 1 {
         let mines = options.into_iter().next().map(|o| o.mines);
         st.ctx.set(
@@ -553,8 +563,9 @@ pub fn move_toward_target(
     let Some(path) = origin.line_to(target) else {
         return StepResult::done();
     };
-    if active::topology_active(st) {
-        not_ported!("MoveTowardTargetStep com topologia");
+    // A mesma realidade (a divisão bloquearia o puxão).
+    if !crate::engine::topology::are_connected(game, st, origin, target, &[mover]) {
+        return StepResult::done();
     }
     if path.len() < 2 {
         return StepResult::done();
@@ -595,6 +606,10 @@ fn push_path_with_mines(
             stopped = true;
             break;
         };
+        if !push_connected(game, st, (target, target_loc), prev, next) {
+            stopped = true;
+            break;
+        }
         if blocked(next) {
             if rules::is_passable_token(st, next) || ignore_obstacles {
                 path.push(next);
@@ -618,6 +633,21 @@ fn push_path_with_mines(
         stopped |= path.len() != len;
     }
     (path, stopped)
+}
+
+/// Cada casa do empurrão tem de estar na realidade da casa de partida e da anterior: a linha
+/// da divisão faz ponte, mas nenhum deslocamento a atravessa (`are_connected` do
+/// `PushUnitStep`, com a unidade empurrada na consulta).
+fn push_connected(
+    game: &Game,
+    st: &State,
+    (target, start): (EntityId, crate::domain::board::TileId),
+    prev: crate::domain::board::TileId,
+    next: crate::domain::board::TileId,
+) -> bool {
+    let hex = |t: crate::domain::board::TileId| game.board.tile(t).hex;
+    crate::engine::topology::are_connected(game, st, hex(start), hex(next), &[target])
+        && crate::engine::topology::are_connected(game, st, hex(prev), hex(next), &[target])
 }
 
 /// As minas inimigas que o empurrão atravessou (as casas do meio do caminho, sem a de partida e a
@@ -691,9 +721,6 @@ pub fn push_unit(
     let Some(dir) = hex(src).direction_to(hex(target_loc)) else {
         return StepResult::done();
     };
-    if active::topology_active(st) {
-        not_ported!("PushUnitStep com topologia");
-    }
     let blocked = |t| rules::is_obstacle_for_actor(game, st, t, st.current_actor.or(Some(target)));
     // `end`: a última casa livre do caminho, onde a unidade para (com `ignore_obstacles`, os
     // obstáculos do fim do caminho saem dele). `was_stopped_by_obstacle`: parou na borda, num
@@ -718,6 +745,10 @@ pub fn push_unit(
                 collision = true;
                 break;
             };
+            if !push_connected(game, st, (target, target_loc), path_end, next) {
+                collision = true;
+                break;
+            }
             if !blocked(next) {
                 end = next;
                 pushed = step;
@@ -783,7 +814,7 @@ pub fn resolve_pre_action_movement(hero: HeroRef, st: &mut State) -> StepResult 
         return StepResult::done();
     };
     // `effect.max_value or 1`.
-    let range = effect.max_value.filter(|m| *m != 0).unwrap_or(1);
+    let range = effect.max_value.filter(|m| *m != 0).map_or(1, i32::from);
     let prompt = if range > 1 {
         "Pre-action movement (up to {} spaces)"
     } else {
@@ -988,9 +1019,6 @@ pub fn directional_move_units(
     else {
         return StepResult::done();
     };
-    if active::topology_active(st) {
-        not_ported!("DirectionalMoveUnitsStep com topologia");
-    }
     let hex = |t: TileId| game.board.tile(t).hex;
     let origin_hex = hex(origin_tile);
     // `starts`: quem pode andar uma casa, na ordem das chaves de `entity_locations`.
@@ -1000,7 +1028,8 @@ pub fn directional_move_units(
             continue;
         };
         if team == origin_team
-            || origin_hex.distance(hex(at)) as i32 > radius
+            || crate::engine::topology::distance(game, st, origin_hex, hex(at), &[origin, unit])
+                > radius
             || !Filter::Immunity
                 .bind(game, st)
                 .check(game, st, Cand::Entity(unit))
@@ -1019,6 +1048,9 @@ pub fn directional_move_units(
         let Some(dest) = game.board.tile_at(hex(at).neighbor(direction)) else {
             continue;
         };
+        if !crate::engine::topology::are_connected(game, st, hex(at), hex(dest), &[unit]) {
+            continue;
+        }
         if game.board.tile(dest).terrain {
             continue;
         }

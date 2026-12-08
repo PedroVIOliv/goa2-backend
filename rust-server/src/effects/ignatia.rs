@@ -164,8 +164,13 @@ fn coin_face(st: &State) -> Face {
 
 /// `_ultimate_active`: Chaos Incarnate vale no nível 8.
 fn ultimate_active(play: &Play) -> bool {
-    play.game.heroes[play.hero as usize].ultimate.is_some()
-        && play.st.heroes[play.hero as usize].level >= 8
+    // A ultimate é a desta carta (`ultimate_card.id`): quem copia a carta (a Mind Grip da NebKher)
+    // não ganha a passiva do dono.
+    let hero = play.hero as usize;
+    play.st.heroes[hero].level >= 8
+        && play.game.heroes[hero]
+            .ultimate
+            .is_some_and(|c| play.game.cards[c as usize].effect_id == "chaos_incarnate")
 }
 
 /// `_equilibrium_active`: um Equilibrium que ela criou ainda está em jogo.

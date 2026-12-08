@@ -144,8 +144,8 @@ fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> 
         let Some(at) = st.hero_pos(h) else {
             continue;
         };
-        crate::engine::filters::topology_guard(st, "TopologyService.distance");
-        if i32::from(game.board.tile(me).hex.distance(game.board.tile(at).hex)) <= radius {
+        let (me_hex, at_hex) = (game.board.tile(me).hex, game.board.tile(at).hex);
+        if crate::engine::topology::distance(game, st, me_hex, at_hex, &[]) <= radius {
             eligible.push(h);
         }
     }

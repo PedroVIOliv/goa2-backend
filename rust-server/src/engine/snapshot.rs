@@ -8,7 +8,7 @@ use crate::domain::state::{
     CardGuess, CardId, CardInst, Entity, EntityId, EntityKind, Game, GuessAttempt, HeroState,
     Marker, MarkerType, Phase, State, TOKEN_SUPPLY, TokenType,
 };
-use crate::engine::active::{ActiveEffect, EffectScope, EffectType};
+use crate::engine::active::{ActiveEffect, Axis, EffectScope, EffectType};
 use crate::engine::context::{Key, Val};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -75,7 +75,9 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                 .all(|k| matches!(k, "saved_actor_id" | "rollback_reanchor_pending"))
         {
             reanchor = keys.split(',').any(|k| k == "rollback_reanchor_pending");
-        } else if u == "efeito ativo delayed_trigger: finishing_steps" {
+        } else if u == "efeito ativo delayed_trigger: finishing_steps"
+            || u == "efeito ativo after_cards_played_trigger: finishing_steps"
+        {
             finishing = true;
         } else {
             unsupported.push(u);
@@ -309,6 +311,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .iter()
             .map(|v| active_effect(v, &entity, &card))
             .collect(),
+        topology: false,
         probe_depth: 0,
         markers: markers(&snap["markers"], &entity),
         marker_order: marker_order(&snap["marker_order"]),
@@ -326,17 +329,6 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         upgrade_reveal: None,
         events: Default::default(),
     };
-    // Efeito de um tipo que o Rust ainda não consulta: o ponto é pulado, não jogado sem ele.
-    if let Some(e) = st
-        .active_effects
-        .iter()
-        .find(|e| e.effect_type.has_no_query())
-    {
-        return Err(format!(
-            "efeito ativo {} sem consulta no Rust",
-            e.effect_type.name()
-        ));
-    }
     // Na ordem do dicionário `entity_locations` do Python (`State::board_order`).
     let placed: Vec<(EntityId, crate::domain::board::TileId)> = snap["loc"]
         .as_object()
@@ -344,6 +336,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         .iter()
         .map(|(id, h)| (entity(&Value::String(id.clone())), tile(h)))
         .collect();
+    crate::engine::active::sync_topology(&mut st);
     st.pos = vec![None; entities.len()].into();
     st.entities = entities.into();
     for (e, t) in placed {
@@ -410,14 +403,24 @@ fn load_tokens(
 fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
     for i in 0..st.active_effects.len() {
         let e = &st.active_effects[i];
-        if e.effect_type != EffectType::DelayedTrigger {
+        let (effect_type, named, source) = (e.effect_type, e.named_color, e.source);
+        if !matches!(
+            effect_type,
+            EffectType::DelayedTrigger | EffectType::AfterCardsPlayedTrigger
+        ) {
             continue;
         }
-        let steps = e
+        let mut steps = e
             .source_card
-            .and_then(|c| Some((game.card_owner(c)?, c)))
-            .and_then(|(h, c)| crate::effects::finishing_steps_of(game, st, h, c))
+            // Os passos levam o herói que jogou a carta (`hero` do `build_steps`): quem copiou,
+            // se a Mind Grip da NebKher a fez, e não o dono dela.
+            .and_then(|c| Some((st.hero_of(source).or_else(|| game.card_owner(c))?, c)))
+            .and_then(|(h, c)| crate::effects::finishing_steps_of(game, st, h, c, effect_type))
             .ok_or("efeito ativo delayed_trigger: finishing_steps")?;
+        // A cor nomeada entra nos passos como na criação (`CreateEffectStep`).
+        if let Some(color) = named {
+            crate::engine::active::resolve_named_color(&mut steps, color);
+        }
         st.active_effects[i].finishing_steps = steps;
     }
     Ok(())
@@ -561,5 +564,30 @@ fn active_effect(
         sacrifice_origin_token: v["sacrifice_origin_token"].as_bool().unwrap_or(false),
         subject: opt(&v["subject_id"], entity),
         controlled_card: opt(&v["controlled_card_id"], card),
+        // As fotos gravadas antes da NebKher não trazem os quatro campos: o padrão do Python.
+        split_axis: v["split_axis"].as_str().map(|a| match a {
+            "q" => Axis::Q,
+            "r" => Axis::R,
+            _ => Axis::S,
+        }),
+        split_value: v["split_value"]
+            .as_i64()
+            .and_then(|n| i8::try_from(n).ok())
+            .unwrap_or(0),
+        isolated_hex: v["isolated_hex"].as_object().map(|h| Hex {
+            q: h["q"]
+                .as_i64()
+                .and_then(|n| i8::try_from(n).ok())
+                .unwrap_or(0),
+            r: h["r"]
+                .as_i64()
+                .and_then(|n| i8::try_from(n).ok())
+                .unwrap_or(0),
+        }),
+        named_color: if v["named_color"].is_null() {
+            None
+        } else {
+            de(v, "named_color")
+        },
     }
 }

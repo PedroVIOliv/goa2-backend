@@ -1,13 +1,13 @@
 //! Filtros de `filters_geometry.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
 
-use super::{Cand, Filter, cand_tile, ctx_entity, topology_guard};
+use super::{Cand, Filter, cand_tile, ctx_entity};
 use crate::domain::board::{Hex, TileId};
-use crate::domain::state::{EntityId, EntityKind, Game, State, TokenType};
+use crate::domain::state::{EntityId, EntityKind, Game, State};
 use crate::engine::UnitRef;
 use crate::engine::context::{Key, Val};
 use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
-use crate::not_ported;
+use crate::engine::topology;
 
 /// `InStraightLineFilter.apply`: a origem dada, ou quem age.
 fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) -> bool {
@@ -18,11 +18,8 @@ fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) 
     let Some(t) = cand_tile(st, c) else {
         return false;
     };
-    if !hex(o).is_straight_line(hex(t)) {
-        return false;
-    }
-    topology_guard(st, "InStraightLineFilter");
-    true
+    // Em linha reta e na mesma realidade (`TopologyService.is_straight_line`).
+    hex(o).is_straight_line(hex(t)) && topology::are_connected(game, st, hex(o), hex(t), &[])
 }
 
 /// `FarthestEmptyAdjacentFilter.apply` da casa `t`. `occupied` são as casas já escolhidas do
@@ -43,21 +40,24 @@ pub(crate) fn farthest_empty_adjacent(
     let (Some(origin), Some(anchor)) = (origin, anchor) else {
         return false;
     };
-    topology_guard(st, "FarthestEmptyAdjacentFilter");
     // As casas vazias ao lado da âncora, no mapa: `Tile.is_obstacle` (terreno ou ocupada), sem
-    // o PETRIFY nem as barreiras.
+    // o PETRIFY nem as barreiras. Só as conectadas à âncora (`get_connected_ring`), e a distância
+    // até a origem é a da topologia (infinita entre realidades separadas).
     let mut farthest = None;
     let mut candidate_is_empty = false;
-    for n in game.board.neighbors[anchor as usize].iter().flatten() {
-        let blocked = game.board.tile(*n).terrain || st.occupant[*n as usize].is_some();
-        if occupied.contains(n) || (blocked && !freed.contains(n)) {
+    for n in topology::connected_slots(game, st, anchor, &[])
+        .into_iter()
+        .flatten()
+    {
+        let blocked = game.board.tile(n).terrain || st.occupant[n as usize].is_some();
+        if occupied.contains(&n) || (blocked && !freed.contains(&n)) {
             continue;
         }
-        candidate_is_empty |= *n == t;
-        let d = hex(origin).distance(hex(*n));
-        farthest = Some(farthest.map_or(d, |m: u8| m.max(d)));
+        candidate_is_empty |= n == t;
+        let d = topology::distance(game, st, hex(origin), hex(n), &[]);
+        farthest = Some(farthest.map_or(d, |m: i32| m.max(d)));
     }
-    candidate_is_empty && farthest == Some(hex(origin).distance(hex(t)))
+    candidate_is_empty && farthest == Some(topology::distance(game, st, hex(origin), hex(t), &[]))
 }
 
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
@@ -88,7 +88,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
-            topology_guard(st, "MaxEmptySpacesInLineFilter");
             // Só as casas do meio contam (a de chegada fica de fora), no mapa e vazias para
             // quem anda: obstáculo atravessado não gasta o limite.
             let empties = path[..path.len().saturating_sub(1)]
@@ -149,7 +148,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             if at == pt || ch == ah || !ah.is_straight_line(ch) {
                 return false;
             }
-            topology_guard(st, "CoMoverValidHexFilter");
             let pd = Hex::new(
                 ph.q.wrapping_add(ch.q.wrapping_sub(ah.q)),
                 ph.r.wrapping_add(ch.r.wrapping_sub(ah.r)),
@@ -208,8 +206,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             if t == target || hex(target).direction_to(hex(t)) != Some(dir) {
                 return false;
             }
-            topology_guard(st, "LineBehindTargetFilter");
-            hex(target).distance(hex(t)) as i32 <= *length
+            topology::distance(game, st, hex(target), hex(t), &[]) <= *length
         }
         Filter::NotInStraightLine { origin } => {
             let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
@@ -218,8 +215,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            topology_guard(st, "NotInStraightLineFilter");
-            !hex(o).is_straight_line(hex(t))
+            !(hex(o).is_straight_line(hex(t))
+                && topology::are_connected(game, st, hex(o), hex(t), &[]))
         }
         Filter::RelativeDistance {
             reference_key,
@@ -236,9 +233,9 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            topology_guard(st, "RelativeDistanceFilter");
-            let (new, current) = (hex(o).distance(hex(t)), hex(o).distance(hex(reference)));
-            operator.holds(new as i64, current as i64)
+            let new = topology::distance(game, st, hex(o), hex(t), &[]);
+            let current = topology::distance(game, st, hex(o), hex(reference), &[]);
+            operator.holds(i64::from(new), i64::from(current))
         }
         Filter::BetweenHexes {
             from_hex_key,
@@ -269,7 +266,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(origin) = st.pos[e as usize] else {
                 return false;
             };
-            topology_guard(st, "HasStraightLineDestinationFilter");
             let path_clear = Filter::StraightLinePath {
                 origin: Some(e),
                 origin_key: None,
@@ -284,6 +280,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                         return false;
                     };
                     if step < *distance {
+                        continue;
+                    }
+                    // `in_range`: o `RangeFilter` com topologia; fora da realidade, só pula.
+                    if !topology::are_connected(game, st, hex(origin), h, &[e]) {
                         continue;
                     }
                     if !apply(&path_clear, game, st, Cand::Tile(dest)) {
@@ -315,7 +315,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
-            topology_guard(st, "ClearLineOfSightFilter");
             // Só as casas do meio: a de chegada nunca bloqueia.
             path[..path.len().saturating_sub(1)].iter().all(|h| {
                 let Some(p) = game.board.tile_at(*h) else {
@@ -328,9 +327,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     // `get_unit`: herói e lacaio; ficha não bloqueia por aqui.
                     match st.entities[occupant as usize].kind {
                         EntityKind::Hero(_) | EntityKind::Minion { .. } => return false,
-                        EntityKind::Token(TokenType::Illusion) => {
-                            not_ported!("ClearLineOfSightFilter com ilusão no caminho")
-                        }
+                        // `get_unit`: a ficha (a ilusão também) não bloqueia a visão.
                         EntityKind::Token(_) | EntityKind::Turret => {}
                     }
                 }
@@ -376,7 +373,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(reference) = ctx_hex(st, *reference_key) else {
                 return false;
             };
-            topology_guard(st, "SameDirectionFromOriginFilter");
+            // A mesma realidade da origem: a divisão bloqueia "a direção do movimento".
+            if !topology::are_connected(game, st, origin_hex, hex(t), &[]) {
+                return false;
+            }
             let dir = origin_hex.direction_to(reference);
             dir.is_some() && origin_hex.direction_to(hex(t)) == dir
         }

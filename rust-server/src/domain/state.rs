@@ -343,6 +343,10 @@ pub struct State {
     pub current_actor: Option<EntityId>,
     pub resolution_owner: Option<u8>,
     pub active_effects: Vec<ActiveEffect>,
+    /// Há um efeito de topologia (TOPOLOGY_SPLIT ou TOPOLOGY_ISOLATION) em `active_effects`? Cache
+    /// de `active::topology_active`, que o caminho quente consulta a cada vizinha: quem mexe na
+    /// lista de efeitos o atualiza (`active::sync_topology`).
+    pub topology: bool,
     /// Quantos ensaios envolvem o código agora (0 no jogo de verdade). No Python fica fora
     /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
     pub probe_depth: u8,
@@ -724,6 +728,7 @@ pub fn create_game(
         current_actor: None,
         resolution_owner: None,
         active_effects: Vec::new(),
+        topology: false,
         probe_depth: 0,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],

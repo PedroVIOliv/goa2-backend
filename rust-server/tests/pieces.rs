@@ -3941,3 +3941,174 @@ fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
     };
     assert_eq!(g.board.tile_at(*h), emmitt_at);
 }
+
+/// NebKher, a topologia: a divisão separa os dois lados e deixa a linha passar; o isolamento é de
+/// mão única (quem conjurou alcança todos, a linha alcança quem conjurou, os outros não).
+#[test]
+fn nebkher_topology_split_and_isolation_are_directional() {
+    use goa2::domain::board::Hex;
+    use goa2::engine::active::Axis;
+    use goa2::engine::topology::{INF, are_connected, distance};
+
+    let (g, mut st) = game(&["NebKher"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let at = |q, r| Hex { q, r };
+    let effect = |effect_type: EffectType, value: i8, isolated: Option<Hex>| {
+        let scope = EffectScope {
+            shape: Shape::Global,
+            range: 0,
+            origin: Some(me),
+            affects: AffectsFilter::AllUnits,
+        };
+        ActiveEffect {
+            source: me,
+            is_active: true,
+            split_axis: Some(Axis::Q),
+            split_value: value,
+            isolated_hex: isolated,
+            ..ActiveEffect::new(effect_type, scope, DurationType::ThisTurn)
+        }
+    };
+
+    // Sem efeito, tudo se enxerga.
+    assert!(are_connected(&g, &st, at(-3, 0), at(2, 0), &[]));
+
+    // Divisão pela linha q = 0: os dois lados não se alcançam (nos dois sentidos), a linha alcança
+    // os dois, e a distância entre lados é o infinito do Python.
+    create_effect(&g, &mut st, effect(EffectType::TopologySplit, 0, None));
+    assert!(!are_connected(&g, &st, at(-3, 0), at(2, 0), &[]));
+    assert!(!are_connected(&g, &st, at(2, 0), at(-3, 0), &[]));
+    assert!(are_connected(&g, &st, at(-3, 0), at(-1, 4), &[]));
+    assert!(are_connected(&g, &st, at(0, 1), at(2, 0), &[]));
+    assert!(are_connected(&g, &st, at(-3, 0), at(0, -2), &[]));
+    assert_eq!(distance(&g, &st, at(-3, 0), at(2, 0), &[]), INF);
+    assert_eq!(distance(&g, &st, at(-3, 0), at(0, 0), &[]), 3);
+
+    // Isolamento de quem está em `home`, com a linha logo ao lado dele: quem conjurou ignora o
+    // efeito.
+    st.active_effects.clear();
+    goa2::engine::active::sync_topology(&mut st);
+    let home = g.board.tile(st.pos[me as usize].unwrap()).hex;
+    let value = home.q + 1;
+    create_effect(
+        &g,
+        &mut st,
+        effect(EffectType::TopologyIsolation, value, Some(home)),
+    );
+    assert!(are_connected(&g, &st, home, at(value + 2, 0), &[]));
+    // Ninguém alcança quem conjurou: nem do outro lado, nem do mesmo lado dele (a casa é a ilha)...
+    assert!(!are_connected(&g, &st, at(value + 2, 0), home, &[]));
+    assert!(!are_connected(&g, &st, at(home.q - 1, home.r), home, &[]));
+    // ...só a linha da divisão alcança.
+    assert!(are_connected(&g, &st, at(value, 0), home, &[]));
+    // E a divisão continua valendo entre as outras casas.
+    assert!(!are_connected(
+        &g,
+        &st,
+        at(value + 2, 0),
+        at(home.q - 2, 0),
+        &[]
+    ));
+}
+
+/// NebKher, Illusionary Force e Army: enquanto quem criou o efeito age, toda ficha de Illusion
+/// conta como lacaio amigo corpo a corpo; para outro agindo, ou sem o efeito, não.
+#[test]
+fn nebkher_illusion_counts_as_a_friendly_minion_only_for_the_effect_owner() {
+    use goa2::domain::state::TokenType;
+    use goa2::engine::filters::UnitKind;
+
+    let (g, mut st) = game(&["NebKher"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let token = (0..st.entities.len())
+        .find(|&e| matches!(st.entities[e].kind, EntityKind::Token(TokenType::Illusion)))
+        .unwrap() as EntityId;
+    put_next_to(&g, &mut st, token, me);
+    let is_friendly_minion = |st: &State| {
+        [Filter::UnitType(UnitKind::Minion), Filter::friendly()]
+            .into_iter()
+            .all(|f| f.bind(&g, st).check(&g, st, Cand::Entity(token)))
+    };
+    assert!(!is_friendly_minion(&st), "sem o efeito é só uma ficha");
+
+    let scope = EffectScope {
+        shape: Shape::Global,
+        range: 0,
+        origin: Some(me),
+        affects: AffectsFilter::AllUnits,
+    };
+    let illusion = ActiveEffect {
+        source: me,
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::IllusionMinionEquivalence,
+            scope,
+            DurationType::ThisRound,
+        )
+    };
+    create_effect(&g, &mut st, illusion);
+    assert!(is_friendly_minion(&st), "quem criou o efeito age");
+    st.current_actor = Some(brogan);
+    assert!(
+        !is_friendly_minion(&st),
+        "o outro herói age: é só uma ficha"
+    );
+}
+
+/// NebKher, Mind Grip: quem copia a carta é o `hero` do `build_steps`, e a passiva da ultimate
+/// vale só se a ultimate dele é a da carta (`ultimate_card.id`), não qualquer ultimate. A caça em
+/// escala achou a Mortimer: a NebKher no nível 8 copiava o `crowd_surf` com 5 voltas em vez de 3.
+#[test]
+fn copied_card_checks_the_performers_ultimate_by_id() {
+    let (g, mut st) = game(&["Mortimer", "Ignatia"], &["NebKher"]);
+    for h in 0..3 {
+        st.heroes[h].level = 8;
+    }
+    let steps = |performer: u8, owner: usize, id: &str| {
+        let card = card_by_effect(&g, owner, id);
+        goa2::effects::get_steps(&g, &st, performer, card).len()
+    };
+    // Mortimer, Master of Puppets: o dono ganha as 5 voltas; a NebKher (ultimate diferente) não.
+    assert!(steps(0, 0, "crowd_surf") > steps(2, 0, "crowd_surf"));
+    // Ignatia, Chaos Incarnate: o dono ganha a repetição; a NebKher não.
+    assert!(steps(1, 1, "playing_with_fire") > steps(2, 1, "playing_with_fire"));
+}
+
+/// NebKher, os dois filtros da Phantasmal Sentry e da Mind Grip: `AdjacentToToken` só vale com a
+/// ficha a até `max_range` de quem age, e `HasPreviousSlotCard` só com carta na vaga anterior
+/// (a mutação que ignora o alcance e a que conta uma vaga sem carta passam nas fixtures).
+#[test]
+fn nebkher_token_and_previous_slot_filters() {
+    use goa2::domain::state::TokenType;
+
+    let (g, mut st) = game(&["NebKher"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let token = (0..st.entities.len())
+        .find(|&e| matches!(st.entities[e].kind, EntityKind::Token(TokenType::Illusion)))
+        .unwrap() as EntityId;
+    put_next_to(&g, &mut st, token, brogan);
+    let check = |st: &State, f: Filter| f.bind(&g, st).check(&g, st, Cand::Entity(brogan));
+    let adjacent = |max_range| Filter::AdjacentToToken {
+        token_type: TokenType::Illusion,
+        max_range,
+    };
+    // O Brogan está longe da NebKher: a ficha ao lado dele só vale com alcance de sobra.
+    assert!(!check(&st, adjacent(1)));
+    assert!(check(&st, adjacent(100)));
+    // Sem ficha ao lado, não vale com alcance nenhum.
+    st.remove(token);
+    assert!(!check(&st, adjacent(100)));
+    let _ = me;
+
+    // A vaga anterior é a do turno `turn - 2` (de zero): sem vaga, ou com a vaga sem carta, não.
+    let card = st.heroes[1].hand[0];
+    st.turn = 1;
+    st.heroes[1].played = vec![Some(card)];
+    assert!(!check(&st, Filter::HasPreviousSlotCard));
+    st.turn = 2;
+    assert!(check(&st, Filter::HasPreviousSlotCard));
+    st.heroes[1].played = vec![None];
+    assert!(!check(&st, Filter::HasPreviousSlotCard));
+    st.heroes[1].played = Vec::new();
+    assert!(!check(&st, Filter::HasPreviousSlotCard));
+}

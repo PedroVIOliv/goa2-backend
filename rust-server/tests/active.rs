@@ -100,10 +100,10 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     assert!(st.heroes[brogan as usize].discard.contains(&bulwark));
 }
 
-/// Tipo de efeito ativo que nenhuma consulta do Rust lê para na criação ("não portado"), em vez
-/// de ser criado e ignorado; os outros são criados.
+/// Todo tipo de efeito ativo tem consulta no Rust (a ilusão da NebKher foi a última a ganhar a
+/// dela, no lote 11): criar um de qualquer tipo não para o jogo.
 #[test]
-fn effect_type_without_a_query_stops_at_creation() {
+fn effect_types_are_created() {
     let heroes = goa2::data::heroes().unwrap();
     let board = Board::builtin("forgotten_island").unwrap();
     let (game, st) =
@@ -121,12 +121,14 @@ fn effect_type_without_a_query_stops_at_creation() {
             create_effect(&game, &mut st, effect)
         }))
     };
-    // A única sem consulta é a ilusão da NebKher (lote 11): criar um efeito dela não é portado.
-    let no_query = EffectType::IllusionMinionEquivalence;
-    assert!(no_query.has_no_query());
-    assert!(create(no_query).is_err(), "{no_query:?} foi criado");
+    assert!(
+        create(EffectType::IllusionMinionEquivalence)
+            .unwrap()
+            .is_some()
+    );
     assert!(create(EffectType::AreaStatModifier).unwrap().is_some());
     // A consulta do EQUILIBRIUM é a da Ignatia (`effects/ignatia.rs`), a do ENRAGED a do Ursafar.
     assert!(create(EffectType::Equilibrium).unwrap().is_some());
     assert!(create(EffectType::Enraged).unwrap().is_some());
+    assert!(create(EffectType::TopologySplit).unwrap().is_some());
 }

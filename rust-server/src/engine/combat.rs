@@ -224,12 +224,19 @@ pub fn snapshot_adjacent_heroes(
         else {
             continue;
         };
+        // `are_adjacent`: ao lado e na mesma realidade.
         if game.heroes[h as usize].team == actor_team
             || game.board.tile(tile).hex.distance(target_hex) != 1
+            || !crate::engine::topology::are_connected(
+                game,
+                st,
+                target_hex,
+                game.board.tile(tile).hex,
+                &[],
+            )
         {
             continue;
         }
-        crate::engine::filters::topology_guard(st, "SnapshotAdjacentHeroesStep");
         if immunity.check(game, st, crate::engine::filters::Cand::Entity(e)) {
             heroes.push(Val::Entity(e));
         }
@@ -304,17 +311,11 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
     let Some(team) = st.team_of(game, target) else {
         return 0;
     };
-    if st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
-        p.is_some()
-            && matches!(
-                e.kind,
-                EntityKind::Token(crate::domain::state::TokenType::Illusion)
-            )
-    }) {
-        not_ported!("modificador de defesa com ilusão no tabuleiro");
-    }
-    if crate::engine::active::topology_active(st) {
-        not_ported!("modificador de defesa com topologia");
+    // Com topologia ou com a equivalência das ilusões, a conta é outra (anéis conectados e as
+    // ilusões como lacaios corpo a corpo).
+    let equivalence = crate::engine::active::illusion_minion_team(game, st);
+    if equivalence.is_some() || crate::engine::active::topology_active(st) {
+        return minion_defense_modifier_connected(game, st, target, team, equivalence);
     }
     let center = game.board.tile(t).hex;
     let mut total = 0;
@@ -328,6 +329,55 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
             1 if mt != team => total -= 1,
             2 if mt != team && kind == MinionType::Ranged => total -= 1,
             _ => {}
+        }
+    }
+    total
+}
+
+/// `calculate_minion_defense_modifier` com topologia (`get_connected_ring`) e as ilusões da
+/// equivalência: uma ilusão no anel 1 vale +1 para o time dela e -1 contra o outro.
+#[inline(never)]
+fn minion_defense_modifier_connected(
+    game: &Game,
+    st: &State,
+    target: EntityId,
+    team: Team,
+    equivalence: Option<Team>,
+) -> i32 {
+    let Some(t) = st.pos[target as usize] else {
+        return 0;
+    };
+    let center = game.board.tile(t).hex;
+    let at = |h: crate::domain::board::Hex| {
+        game.board
+            .tile_at(h)
+            .and_then(|tile| st.occupant[tile as usize])
+    };
+    let mut total = 0;
+    for h in crate::engine::topology::connected_ring(game, st, center, 1, &[]) {
+        match at(h).map(|o| st.entities[o as usize].kind) {
+            Some(EntityKind::Minion { team: mt, kind, .. }) => {
+                if mt == team {
+                    total += i32::from(matches!(kind, MinionType::Melee | MinionType::Heavy));
+                } else {
+                    total -= 1;
+                }
+            }
+            Some(EntityKind::Token(crate::domain::state::TokenType::Illusion)) => {
+                if let Some(eq) = equivalence {
+                    total += if eq == team { 1 } else { -1 };
+                }
+            }
+            _ => {}
+        }
+    }
+    for h in crate::engine::topology::connected_ring(game, st, center, 2, &[]) {
+        if let Some(EntityKind::Minion { team: mt, kind, .. }) =
+            at(h).map(|o| st.entities[o as usize].kind)
+            && mt != team
+            && kind == MinionType::Ranged
+        {
+            total -= 1;
         }
     }
     total
@@ -1023,15 +1073,14 @@ fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: Entity
         if st.team_of(game, minion) == st.team_of(game, beneficiary) {
             continue;
         }
-        if crate::engine::active::topology_active(st) {
-            not_ported!("recompensa por lacaio com topologia");
-        }
-        let distance = game
-            .board
-            .tile(bene_tile)
-            .hex
-            .distance(game.board.tile(minion_tile).hex);
-        if distance as i32 > e.scope.range {
+        let distance = crate::engine::topology::distance(
+            game,
+            st,
+            game.board.tile(bene_tile).hex,
+            game.board.tile(minion_tile).hex,
+            &[],
+        );
+        if distance > e.scope.range {
             continue;
         }
         let gold = &mut st.heroes[hero as usize].gold;
