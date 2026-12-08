@@ -1283,7 +1283,7 @@ mod tests {
         ));
         // Herói que existe no Python mas ainda não no Rust.
         assert!(matches!(
-            reg.create(new_game("Arien", "Emmitt")).await,
+            reg.create(new_game("Arien", "Gydion")).await,
             Err(CreateError::Invalid(m)) if m.contains("not playable")
         ));
         let created = reg.create(new_game("Arien", "Brogan")).await.expect("cria");
