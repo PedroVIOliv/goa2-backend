@@ -205,7 +205,7 @@ fn bounce_move(me: EntityId) -> Vec<Frame> {
 fn minion_defeat_bounty(play: &Play, radius: i32, count: i32) -> Frame {
     let effect = ActiveEffect {
         is_active: true,
-        max_value: Some(count),
+        max_value: Some(count as i16),
         ..ActiveEffect::new(
             EffectType::MinionDefeatBounty,
             EffectScope {

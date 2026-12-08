@@ -99,6 +99,7 @@ fn only_checked_heroes_are_ready() {
             "Misa",
             "Mortimer",
             "Mrak",
+            "NebKher",
             "Rowenna",
             "Sabina",
             "Silverarrow",

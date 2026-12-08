@@ -123,7 +123,7 @@ fn dominance_steps(play: &Play, cap: i32) -> Vec<Frame> {
         affects: AffectsFilter::AllUnits, // o padrão do `EffectScope` (a visão mostra)
     };
     let effect = ActiveEffect {
-        max_value: Some(cap),
+        max_value: Some(cap as i16),
         is_active: true,
         ..ActiveEffect::new(
             EffectType::MinionBattleExclusion,

@@ -9,7 +9,6 @@ use crate::engine::rules;
 use crate::engine::steps::Step;
 use crate::engine::steps::phases::hero_turn_steps;
 use crate::error::InputError;
-use crate::not_ported;
 
 /// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
 fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
@@ -231,17 +230,22 @@ fn start_resolution_phase(game: &Game, st: &mut State) {
         .copied()
         .filter(|h| st.heroes[*h as usize].extra.is_some())
         .collect();
-    if crate::engine::active::has_type(
+    // "Next turn, after playing cards:" (a família Imbue Doubt da NebKher): depois da devolução
+    // da segunda carta, antes do primeiro ator.
+    let triggers = if crate::engine::active::has_type(
         st,
         crate::engine::active::EffectType::AfterCardsPlayedTrigger,
     ) {
-        not_ported!("gatilhos AFTER_CARDS_PLAYED na resolução");
-    }
-    if !dual.is_empty() {
+        crate::engine::active::take_after_cards_played(st)
+    } else {
+        Vec::new()
+    };
+    if !dual.is_empty() || !triggers.is_empty() {
         let mut steps: Vec<crate::engine::Frame> = dual
             .into_iter()
             .map(|hero| Step::RetrieveUnresolvedCard { hero }.into())
             .collect();
+        steps.extend(triggers);
         steps.push(Step::FindNextActor.into());
         push_steps(st, steps);
         return;

@@ -1,8 +1,9 @@
 //! Filtros de `filters_composite.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
 
-use super::{Bound, Cand, Filter, cand_tile, topology_guard};
+use super::{Bound, Cand, Filter, cand_tile};
 use crate::domain::board::TileId;
 use crate::domain::state::{EntityId, EntityKind, Game, State};
+use crate::engine::topology;
 
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
@@ -28,10 +29,13 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 let Some(p) = st.pos[e as usize] else {
                     return false;
                 };
-                if hex(o).distance(hex(p)) > 1 {
+                // `RangeFilter(max_range=1, origin_hex_key=...)`: ao lado e na mesma realidade
+                // (a unidade candidata conta na consulta da topologia).
+                if hex(o).distance(hex(p)) > 1
+                    || !topology::are_connected(game, st, hex(o), hex(p), &[e])
+                {
                     return false;
                 }
-                topology_guard(st, "charge_anchor_filter");
                 (!*heroes_only || st.hero_of(e).is_some())
                     && team.check(game, st, Cand::Entity(e))
                     && immunity.check(game, st, Cand::Entity(e))
