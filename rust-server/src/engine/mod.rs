@@ -11,6 +11,7 @@ pub mod end_phase;
 pub mod filters;
 pub mod phases;
 pub mod probe;
+pub mod replay;
 pub mod rules;
 pub mod session;
 pub mod snapshot;

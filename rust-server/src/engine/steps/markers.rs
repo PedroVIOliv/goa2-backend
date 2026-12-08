@@ -170,9 +170,9 @@ impl PlaceToken {
             let Some(h) = st.hero_of(owner) else {
                 not_ported!("ficha de quem não é herói")
             };
-            st.entities[available as usize].owner = Some(h);
+            std::sync::Arc::make_mut(&mut st.entities)[available as usize].owner = Some(h);
         }
-        st.entities[available as usize].immune = self.immune;
+        std::sync::Arc::make_mut(&mut st.entities)[available as usize].immune = self.immune;
         st.place(available, dest);
         if let Some(k) = self.output_key {
             st.ctx.set(k, Val::Entity(available));
@@ -843,7 +843,7 @@ pub fn place_turret(
     }
     let owner = owner.or_else(|| st.actor_hero());
     let old = st.pos[turret as usize].map(|t| game.board.tile(t).hex);
-    st.entities[turret as usize].owner = owner;
+    std::sync::Arc::make_mut(&mut st.entities)[turret as usize].owner = owner;
     st.place(turret, tile);
     if let Some(key) = output_key {
         st.ctx.set(key, Val::Entity(turret));

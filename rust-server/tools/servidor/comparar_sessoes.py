@@ -310,6 +310,22 @@ def compare_probes(py_path, rs_path):
     if strip(py[sa]) != strip(rs[sb]):
         differ("sonda 4002", py[sa], rs[sb])
 
+    # O histórico de decisões (`--rewind-em`): sem ids nem tempos, tem de ser idêntico.
+    hist = lambda s: [ln for k in s for ln in s[k] if ln.startswith("histórico ")]  # noqa: E731
+    ha, hb = hist(py), hist(rs)
+    if len(ha) != len(hb):
+        differ("sonda histórico", len(ha), len(hb), "número de históricos")
+    for x, y in zip(ha, hb):
+        if x == y:
+            exercised["históricos de decisões iguais (rótulos, índices, superseded)"] += 1
+        else:
+            differ(f"sonda {x.split(' -> ')[0]}", x[:300], y[:300])
+    for n in ("rewind: decisões no log", "rewind: decisões no log depois"):
+        la = [ln for k in py for ln in py[k] if ln.startswith(n)]
+        lb = [ln for k in rs for ln in rs[k] if ln.startswith(n)]
+        if la != lb:
+            differ(f"sonda '{n}'", la, lb)
+
     # Erros recebidos pela sonda e quantas decisões foram jogadas.
     for n in ("decisões jogadas", "desfazeres pedidos"):
         la = [ln for k in py for ln in py[k] if ln.startswith(n)]

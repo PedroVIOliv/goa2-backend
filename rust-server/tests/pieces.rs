@@ -2775,7 +2775,8 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<Filter>(), 32);
     assert_eq!(size_of::<Frame>(), 56);
     assert_eq!(size_of::<SelectStep>(), 128);
-    assert_eq!(size_of::<State>(), 656);
+    assert_eq!(size_of::<State>(), 552);
+    assert_eq!(size_of::<ActiveEffect>(), 128);
 }
 
 /// Uma casa livre (sem terreno nem ocupante) a `distance` casas de `from`.

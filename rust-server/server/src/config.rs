@@ -4,7 +4,10 @@
 //! a memória contra um cliente defeituoso (tamanho do quadro, filas, mensagens por segundo)
 //! nascem ligados com folga. Todos mudam por variável (decisão 5 do Jonathan, 07/12/2026).
 
+use crate::store::Store;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
 
 /// Teto de produto: `None` é desligado.
 pub type Cap = Option<usize>;
@@ -13,8 +16,9 @@ pub type Cap = Option<usize>;
 pub struct Config {
     /// `GOA2_HOST` e `GOA2_PORT` (padrão `0.0.0.0:8000`).
     pub bind: SocketAddr,
-    /// `GOA2_MAX_GAMES`: partidas na memória ao mesmo tempo. Desligado. Cheio, a criação recebe
-    /// 503 (a fatia F5 troca isto por "a parada há mais tempo sai da memória").
+    /// `GOA2_MAX_GAMES`: partidas na memória ao mesmo tempo. Desligado. Cheio, a partida parada há
+    /// mais tempo e sem conexão sai da memória e volta do log no próximo acesso; se nenhuma pode
+    /// sair (todas com conexão, ou sem log), a criação recebe 503 e a volta de uma partida, 1013.
     pub max_games: Cap,
     /// `GOA2_MAX_SPECTATORS`: espectadores por partida. Desligado. Cheio, o WebSocket fecha com
     /// 1013 (tente de novo mais tarde).
@@ -36,6 +40,16 @@ pub struct Config {
     /// `GOA2_UNDO`: o desfazer (`ROLLBACK`) nas partidas criadas. Padrão ligado, como no Python;
     /// `0`, `false` ou `off` desliga: nenhuma foto é guardada e `can_rollback` não aparece.
     pub undo: bool,
+    /// O disco: o log de decisões e o `meta.json` de cada partida. `None` é o log desligado
+    /// (`GOA2_REPLAY=0`): nada vai para arquivo nem para a memória, e não há rewind, histórico nem
+    /// volta depois de um reinício. O padrão do **processo** é ligado (`from_env`); o `Default`
+    /// desta estrutura é desligado, para os testes não escreverem na pasta de trabalho.
+    pub store: Option<Store>,
+    /// `GOA2_MAX_LOG_RECORDS`: registros de decisão por partida (padrão 50 mil, ~5 MB; 0 desliga).
+    /// Cheio, a partida para de aceitar jogadas (o que já está no log continua se refazendo).
+    pub max_log_records: Cap,
+    /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta de rewind. Padrão 120 s.
+    pub override_timeout: Duration,
 }
 
 impl Default for Config {
@@ -50,6 +64,9 @@ impl Default for Config {
             max_msgs_per_sec: 100,
             test_seed: None,
             undo: true,
+            store: None,
+            max_log_records: Some(50_000),
+            override_timeout: crate::live::OVERRIDE_TIMEOUT,
         }
     }
 }
@@ -101,6 +118,34 @@ impl Config {
                 "0" | "false" | "off" => false,
                 _ => return Err(format!("GOA2_UNDO={v:?} deve ser 0 ou 1")),
             };
+        }
+        c.max_log_records = match number::<usize>("GOA2_MAX_LOG_RECORDS")? {
+            None => c.max_log_records,
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
+        if let Some(secs) = number::<u64>("GOA2_OVERRIDE_TIMEOUT_SECONDS")? {
+            if secs == 0 {
+                return Err("GOA2_OVERRIDE_TIMEOUT_SECONDS precisa ser maior que zero".into());
+            }
+            c.override_timeout = Duration::from_secs(secs);
+        }
+        // O log nasce ligado, como o resto do que o Python já tem (decisão 7).
+        let replay = match var("GOA2_REPLAY") {
+            None => true,
+            Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
+                _ => return Err(format!("GOA2_REPLAY={v:?} deve ser 0 ou 1")),
+            },
+        };
+        if replay {
+            c.store = Some(Store {
+                replays: PathBuf::from(
+                    var("GOA2_REPLAY_DIR").unwrap_or_else(|| "data/replays".into()),
+                ),
+                games: PathBuf::from(var("GOA2_SAVE_DIR").unwrap_or_else(|| "data/games".into())),
+            });
         }
         Ok(c)
     }

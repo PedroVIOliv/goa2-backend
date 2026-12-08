@@ -309,7 +309,7 @@ pub fn lane_push(
     };
     if !skip_wave_counter {
         let remaining = st.waves[lane as usize] as i32 - 1;
-        st.waves[lane as usize] = remaining.max(0) as u8;
+        std::sync::Arc::make_mut(&mut st.waves)[lane as usize] = remaining.max(0) as u8;
         if remaining <= 0 {
             return game_over(Victory::LastPush);
         }
@@ -323,7 +323,7 @@ pub fn lane_push(
         },
     };
     wipe_minions_in_zone(game, st, st.battle_zones[lane as usize]);
-    st.battle_zones[lane as usize] = next;
+    std::sync::Arc::make_mut(&mut st.battle_zones)[lane as usize] = next;
     let displacements = respawn_minions_at_spawn_points(game, st, lane, next);
     if displacements.is_empty() {
         return StepResult::done();

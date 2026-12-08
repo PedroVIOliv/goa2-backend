@@ -1,5 +1,7 @@
 # Defeitos do servidor Python a corrigir
 
+> Versão 2 · 08/12/2026 · defeito 3: o histórico de decisões aceita o token de outra partida (achado na F5 do servidor Rust).
+>
 > Versão 1 · 07/12/2026 · primeira versão: link inválido e relógio depois do rewind, achados no desenho do servidor Rust.
 
 Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/servidor-rust.md`). O Jonathan corrige no Python (decisão de 07/12/2026); o Rust já nasce com o comportamento certo. Lidos na `ludoroo-ai` (`f6e69c6`, `src/goa2` igual ao `dc95744`); falta conferir se a `main` do Python original tem o mesmo código.
@@ -23,3 +25,14 @@ Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/se
 **Correção provável.** No caminho do rewind, depois de refazer, recriar o relógio a partir do `time_control` da partida, com o tempo que cada jogador tinha no ponto de volta, ou ao menos com o tempo que tinha antes do rewind. Escolher qual é regra de produto.
 
 **No Rust:** o relógio continua depois do rewind (decisão 4 do desenho do servidor).
+
+## 3. Histórico de decisões aceita o token de outra partida
+
+**O que acontece.** `GET /games/{game_id}/overrides/history` (`src/goa2/server/routes_overrides.py:100-138`) recebe o jogador pelo `PlayerDep`, que só confere se o token existe; a rota não confere se o token é **desta** partida. Ela responde o histórico inteiro e usa `player.hero_id` do token como quem está olhando para mascarar as cartas viradas. Com o token de outra partida em que o herói tenha o mesmo id de um herói desta (ex.: os dois jogos têm o Arien), o rótulo mostra as cartas viradas desse herói como se fosse ele olhando.
+
+**Lido no código, não reproduzido.** Para reproduzir: criar duas partidas com um herói em comum, comprometer uma carta virada na primeira e pedir o histórico dela com o token desse herói na segunda.
+
+**Correção provável.** Conferir `player.game_id == game_id` (ou o equivalente do `PlayerDep`) e responder 403 caso contrário.
+
+**No Rust:** responde 403 (F5; a diferença está na lista do comparador, seção 7 do desenho do servidor).
+

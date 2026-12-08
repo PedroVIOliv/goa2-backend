@@ -174,7 +174,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|m| entity(&m[0]))
             .collect();
     }
-    let token_pool = TOKEN_SUPPLY
+    let token_pool: Vec<Vec<EntityId>> = TOKEN_SUPPLY
         .iter()
         .map(|(_, _, name)| {
             snap["tokens"][*name]
@@ -186,7 +186,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         })
         .collect();
 
-    let heroes = game
+    let heroes: Vec<HeroState> = game
         .heroes
         .iter()
         .enumerate()
@@ -265,13 +265,13 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             })
             .collect(),
         next_entity_id: int(&snap["next_entity_id"]) as u16,
-        pos: Vec::new(),
-        occupant: vec![None; game.board.tiles.len()],
-        heroes,
+        pos: std::sync::Arc::new([]),
+        occupant: vec![None; game.board.tiles.len()].into(),
+        heroes: heroes.into(),
         cards: card_states,
-        minions,
-        token_pool,
-        last_turn_positions: positions(&snap["last_loc"]),
+        minions: std::sync::Arc::new(minions),
+        token_pool: token_pool.into(),
+        last_turn_positions: positions(&snap["last_loc"]).into(),
         stack: Vec::new(),
         ctx: Default::default(),
         request: None,
@@ -311,7 +311,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .collect(),
         winner: snap["winner"].as_str().map(|_| team(&snap["winner"])),
         individual_winner: None,
-        entities: Vec::new(),
+        entities: std::sync::Arc::new([]),
         pending_upgrades: Vec::new(),
         upgrade_reveal: None,
         events: Default::default(),
@@ -334,8 +334,8 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         .iter()
         .map(|(id, h)| (entity(&Value::String(id.clone())), tile(h)))
         .collect();
-    st.entities = entities;
-    st.pos = vec![None; st.entities.len()];
+    st.pos = vec![None; entities.len()].into();
+    st.entities = entities.into();
     for (e, t) in placed {
         st.place(e, t);
     }
@@ -347,7 +347,8 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     if let Some(turret) = snap["turret"].as_object().and_then(|t| t.iter().next())
         && let Some(e) = st.turret()
     {
-        st.entities[e as usize].owner = turret.1.as_str().map(|_| hero(turret.1));
+        std::sync::Arc::make_mut(&mut st.entities)[e as usize].owner =
+            turret.1.as_str().map(|_| hero(turret.1));
     }
     if finishing {
         rebuild_finishing_steps(game, &mut st)?;
@@ -378,7 +379,7 @@ fn load_tokens(
         if st.pos[e].is_some() && (v[2].as_bool().unwrap() || v[3].as_bool().unwrap()) {
             return Err(format!("ficha {id} virada ou atravessável"));
         }
-        let e = &mut st.entities[e];
+        let e = &mut std::sync::Arc::make_mut(&mut st.entities)[e];
         e.owner = v[0].as_str().map(|_| hero(&v[0]));
         e.immune = v[1].as_bool().unwrap();
     }
