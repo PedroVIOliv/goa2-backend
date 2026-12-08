@@ -207,6 +207,45 @@ pub struct CardInst {
 
 pub use crate::engine::active::ActiveEffect;
 
+/// Lista dividida entre as cópias do estado e copiada só ao escrever. Ler é de graça (`Deref`);
+/// escrever (`DerefMut`) refaz o bloco se alguma cópia ainda o divide (`Arc::make_mut`). Serve
+/// ao que o ensaio de uma opção quase nunca escreve: copiar o estado fica sem esse bloco.
+#[derive(Clone, Debug)]
+pub struct CowList<T: Clone>(std::sync::Arc<[T]>);
+
+impl<T: Clone> Default for CowList<T> {
+    fn default() -> Self {
+        CowList(std::sync::Arc::new([]))
+    }
+}
+
+impl<T: Clone> From<Vec<T>> for CowList<T> {
+    fn from(v: Vec<T>) -> Self {
+        CowList(v.into())
+    }
+}
+
+impl<T: Clone> std::ops::Deref for CowList<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for CowList<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a CowList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HeroState {
     pub entity: EntityId,
@@ -241,8 +280,9 @@ pub struct State {
     pub pos: std::sync::Arc<[Option<TileId>]>,
     /// Por casa.
     pub occupant: std::sync::Arc<[Option<EntityId>]>,
-    /// Mesmo índice de `Game::heroes`.
-    pub heroes: Vec<HeroState>,
+    /// Mesmo índice de `Game::heroes`. Também dividido entre as cópias do estado: o ensaio de
+    /// uma opção quase nunca escreve num herói.
+    pub heroes: CowList<HeroState>,
     /// Por carta (`CardId`).
     pub cards: Vec<CardInst>,
     /// Lacaios de cada time, na ordem de criação (a lista só cresce na criação da partida).
@@ -616,7 +656,7 @@ pub fn create_game(
         entities: std::sync::Arc::new([]),
         pos: std::sync::Arc::new([]),
         occupant: vec![None; tiles].into(),
-        heroes: Vec::new(),
+        heroes: CowList::default(),
         cards: Vec::new(),
         minions: std::sync::Arc::new([Vec::new(), Vec::new()]),
         token_pool: std::sync::Arc::new([]),
@@ -642,6 +682,7 @@ pub fn create_game(
     };
 
     // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
+    let mut hero_states = Vec::new();
     for (team, names) in [(Team::Red, red), (Team::Blue, blue)] {
         let spawns: Vec<TileId> = game
             .board
@@ -701,7 +742,7 @@ pub fn create_game(
                 spells,
             });
             let entity = st.new_entity(EntityKind::Hero(hi as u8));
-            st.heroes.push(HeroState {
+            hero_states.push(HeroState {
                 entity,
                 hand,
                 discard: Vec::new(),
@@ -736,6 +777,7 @@ pub fn create_game(
             st.place(entity, spot);
         }
     }
+    st.heroes = hero_states.into();
 
     game.effects = game
         .cards
