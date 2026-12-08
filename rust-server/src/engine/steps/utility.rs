@@ -409,14 +409,9 @@ pub fn record_target(input_key: Key, output_list_key: Key, st: &mut State) -> St
     StepResult::done()
 }
 
-/// `CheckTargetDefeatedStep` (`steps/combat.py`, `target_defeated_in_attack`): o alvo da chave
-/// foi derrotado desde que o ataque dele começou? Com `by_actor`, só conta a derrota por quem age.
-pub fn check_target_defeated(
-    target_key: Key,
-    output_key: Key,
-    by_actor: bool,
-    st: &mut State,
-) -> StepResult {
+/// `target_defeated_in_attack` (`steps/combat.py`): o alvo da chave foi derrotado desde que o
+/// ataque dele começou? Com `by_actor`, só conta a derrota por quem age.
+pub fn target_defeated_in_attack(st: &State, target_key: Key, by_actor: bool) -> bool {
     let target = st.ctx.entity(target_key);
     // `DEFEAT_MARKS_KEY`: onde o registro de derrotas estava quando o ataque desta chave começou.
     let mark = match st.ctx.get(Key::DefeatMarks) {
@@ -426,7 +421,7 @@ pub fn check_target_defeated(
         }),
         _ => None,
     };
-    let defeated = match (target, mark, st.ctx.get(Key::DefeatLog)) {
+    match (target, mark, st.ctx.get(Key::DefeatLog)) {
         (Some(target), Some(mark), Some(Val::List(log))) => {
             log.iter().skip(mark as usize).any(|entry| {
                 let Val::List(pair) = entry else { return false };
@@ -435,7 +430,18 @@ pub fn check_target_defeated(
             })
         }
         _ => false,
-    };
+    }
+}
+
+/// `CheckTargetDefeatedStep` (`steps/combat.py`): guarda `target_defeated_in_attack` em
+/// `output_key`.
+pub fn check_target_defeated(
+    target_key: Key,
+    output_key: Key,
+    by_actor: bool,
+    st: &mut State,
+) -> StepResult {
+    let defeated = target_defeated_in_attack(st, target_key, by_actor);
     st.ctx.set(output_key, Val::Bool(defeated));
     StepResult::done()
 }

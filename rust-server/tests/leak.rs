@@ -203,10 +203,19 @@ fn find_leak(text: &str, keys: &HashSet<&str>, needles: &[&Needle]) -> Option<St
 }
 
 /// Os `Needle` das cartas `cards`.
+///
+/// O tipo de uma ficha (`smoke_bomb`) pode ser também o id de uma carta (a Smoke Bomb da Min) e
+/// está no tabuleiro e nos eventos de ficha: esse texto é a ficha, então o id da carta fica fora
+/// da busca (o nome dela, "Smoke Bomb", continua nela).
 fn needles(table: &[[Needle; 2]], cards: impl IntoIterator<Item = CardId>) -> Vec<&Needle> {
     cards
         .into_iter()
         .flat_map(|c| table[c as usize].iter())
+        .filter(|n| {
+            !goa2::domain::state::TOKEN_SUPPLY
+                .iter()
+                .any(|(_, _, name)| *name == n.text)
+        })
         .collect()
 }
 

@@ -397,14 +397,14 @@ impl SelectStep {
                         crate::domain::state::EntityKind::Token(_)
                     ) =>
                 {
-                    if crate::engine::active::has_type(
-                        st,
-                        crate::engine::active::EffectType::LosBlocker,
-                    ) {
-                        not_ported!("can_be_targeted com LOS_BLOCKER");
-                    }
-                    actor_e.is_some_and(|a| st.pos[a as usize].is_some())
-                        && st.pos[*e as usize].is_some()
+                    actor_e.is_some_and(|a| {
+                        st.pos[a as usize].is_some()
+                            && st.pos[*e as usize].is_some()
+                            && !(crate::engine::active::has_type(
+                                st,
+                                crate::engine::active::EffectType::LosBlocker,
+                            ) && crate::engine::active::line_of_sight_blocked(game, st, a, *e))
+                    })
                 }
                 _ => true,
             })
@@ -597,10 +597,12 @@ impl MultiSelect {
         };
         // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
         let targetable = |e: EntityId| {
-            if crate::engine::active::has_type(st, crate::engine::active::EffectType::LosBlocker) {
-                not_ported!("can_be_targeted com LOS_BLOCKER");
-            }
-            st.pos[actor as usize].is_some() && st.pos[e as usize].is_some()
+            st.pos[actor as usize].is_some()
+                && st.pos[e as usize].is_some()
+                && !(crate::engine::active::has_type(
+                    st,
+                    crate::engine::active::EffectType::LosBlocker,
+                ) && crate::engine::active::line_of_sight_blocked(game, st, actor, e))
         };
         board_candidates(self.target, game, st)
             .into_iter()

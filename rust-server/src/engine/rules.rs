@@ -508,6 +508,17 @@ pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
     )
 }
 
+/// `is_passable_token(state, hex, moved_ids)` com a peça movida: a mina deixa passar unidades,
+/// não uma ficha movida (`TOKENS_CANNOT_CROSS_MINES`, o Pyro do Widget).
+pub fn is_passable_token_for(
+    st: &State,
+    t: crate::domain::board::TileId,
+    moved: Option<EntityId>,
+) -> bool {
+    is_passable_token(st, t)
+        && !moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_)))
+}
+
 /// `find_reachable_hexes` (BFS; casas de obstáculo atravessáveis só por mina).
 pub fn find_reachable(
     game: &Game,
@@ -515,7 +526,7 @@ pub fn find_reachable(
     start: crate::domain::board::TileId,
     max_steps: i32,
     pass_through: bool,
-    _moved: Option<EntityId>,
+    moved: Option<EntityId>,
 ) -> Vec<crate::domain::board::TileId> {
     let actor = st.current_actor;
     if active::topology_active(st) {
@@ -541,7 +552,7 @@ pub fn find_reachable(
             if obstacle {
                 // `get_traversable_neighbors` já descarta obstáculo que não é mina.
                 visited[nb as usize] = true;
-                if is_passable_token(st, nb) {
+                if is_passable_token_for(st, nb, moved) {
                     queue.push_back((nb, dist + 1));
                 }
                 continue;
@@ -554,6 +565,153 @@ pub fn find_reachable(
     reachable
 }
 
+/// Há uma mina inimiga de `team` no tabuleiro (`has_enemy_mines` de `MoveUnitStep`)? Mina sem
+/// dono conta como de ninguém (o Python exige `owner_id`).
+pub fn enemy_mine_on_board(game: &Game, st: &State, team: crate::domain::board::Team) -> bool {
+    use crate::domain::state::TokenType;
+    [TokenType::MineBlast, TokenType::MineDud]
+        .into_iter()
+        .flat_map(|t| st.token_pool[t as usize].iter().copied())
+        .any(|m| st.pos[m as usize].is_some() && mine_is_enemy(game, st, m, team, false))
+}
+
+/// A mina é inimiga de `team`? Sem dono, `none_is_enemy` (o `find_reachable_with_mines` conta a
+/// mina sem dono como inimiga; as outras consultas a ignoram).
+pub fn mine_is_enemy(
+    game: &Game,
+    st: &State,
+    mine: EntityId,
+    team: crate::domain::board::Team,
+    none_is_enemy: bool,
+) -> bool {
+    match st.entities[mine as usize].owner {
+        Some(h) => game.heroes[h as usize].team != team,
+        None => none_is_enemy,
+    }
+}
+
+/// `MinePathOption`: um caminho até a casa e as minas inimigas que ele dispara. `mines` na ordem
+/// em que o `for` do Python percorre o `set` (hash do id de texto, `PYTHONHASHSEED=0`).
+#[derive(Clone, Debug)]
+pub struct MinePath {
+    pub mines: Vec<EntityId>,
+    pub path: Vec<crate::domain::board::TileId>,
+}
+
+/// `find_reachable_with_mines` (`rules.py`), só o que chega a `dest`: uma busca em largura sobre
+/// (casa, minas já atravessadas), que guarda um caminho por conjunto de minas, na ordem em que a
+/// busca os encontra. `moving_team`: o time de quem anda (a mina dele não dispara).
+#[inline(never)]
+pub fn mine_paths(
+    game: &Game,
+    st: &State,
+    start: crate::domain::board::TileId,
+    dest: crate::domain::board::TileId,
+    max_steps: i32,
+    moving_team: crate::domain::board::Team,
+) -> Vec<MinePath> {
+    use crate::domain::state::TokenType;
+    if max_steps <= 0 {
+        return Vec::new();
+    }
+    if active::topology_active(st) {
+        not_ported!("find_reachable_with_mines com topologia");
+    }
+    let actor = st.current_actor;
+    // Cada mina no tabuleiro é um bit do conjunto de minas.
+    let placed: Vec<EntityId> = [TokenType::MineBlast, TokenType::MineDud]
+        .into_iter()
+        .flat_map(|t| st.token_pool[t as usize].iter().copied())
+        .filter(|m| st.pos[*m as usize].is_some())
+        .collect();
+    struct Node {
+        tile: crate::domain::board::TileId,
+        dist: i32,
+        mask: u32,
+        parent: usize,
+        /// A mina que este passo acrescentou ao conjunto (primeira vez).
+        added: Option<EntityId>,
+    }
+    let mut nodes = vec![Node {
+        tile: start,
+        dist: 0,
+        mask: 0,
+        parent: usize::MAX,
+        added: None,
+    }];
+    let mut visited: Vec<(crate::domain::board::TileId, u32)> = vec![(start, 0)];
+    let mut queue = std::collections::VecDeque::from([0usize]);
+    let mut found: Vec<(u32, usize)> = Vec::new();
+    while let Some(i) = queue.pop_front() {
+        let (tile, dist, mask) = (nodes[i].tile, nodes[i].dist, nodes[i].mask);
+        if tile == dest
+            && tile != start
+            && !is_passable_token(st, tile)
+            && !found.iter().any(|(m, _)| *m == mask)
+        {
+            found.push((mask, i));
+        }
+        if dist >= max_steps {
+            continue;
+        }
+        for nb in game.board.neighbors[tile as usize]
+            .iter()
+            .flatten()
+            .copied()
+        {
+            let passable = is_passable_token(st, nb);
+            if is_obstacle_for_actor(game, st, nb, actor) && !passable {
+                continue;
+            }
+            let (mut new_mask, mut added) = (mask, None);
+            if passable && let Some(mine) = st.occupant[nb as usize] {
+                let enemy = mine_is_enemy(game, st, mine, moving_team, true);
+                if enemy && let Some(bit) = placed.iter().position(|m| *m == mine) {
+                    if mask & (1 << bit) == 0 {
+                        added = Some(mine);
+                    }
+                    new_mask |= 1 << bit;
+                }
+            }
+            if visited.contains(&(nb, new_mask)) {
+                continue;
+            }
+            visited.push((nb, new_mask));
+            nodes.push(Node {
+                tile: nb,
+                dist: dist + 1,
+                mask: new_mask,
+                parent: i,
+                added,
+            });
+            queue.push_back(nodes.len() - 1);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(_, leaf)| {
+            let (mut path, mut inserted) = (Vec::new(), Vec::new());
+            let mut at = leaf;
+            while at != usize::MAX {
+                path.push(nodes[at].tile);
+                inserted.extend(nodes[at].added);
+                at = nodes[at].parent;
+            }
+            path.reverse();
+            inserted.reverse();
+            let mut set = crate::py::PySet::new();
+            for m in inserted {
+                let id = game.entity_py_id(&st.entities[m as usize]);
+                set.add(crate::py::str_hash(&id), m);
+            }
+            MinePath {
+                mines: set.order(),
+                path,
+            }
+        })
+        .collect()
+}
+
 /// `validate_movement_path`: existe caminho de até `max_steps` passos até `end`.
 pub fn validate_movement_path(
     game: &Game,
@@ -562,6 +720,7 @@ pub fn validate_movement_path(
     end: crate::domain::board::TileId,
     max_steps: i32,
     pass_through: bool,
+    moved: Option<EntityId>,
 ) -> bool {
     let actor = st.current_actor;
     if active::topology_active(st) {
@@ -587,7 +746,7 @@ pub fn validate_movement_path(
             if !pass_through
                 && nb != end
                 && is_obstacle_for_actor(game, st, nb, actor)
-                && !is_passable_token(st, nb)
+                && !is_passable_token_for(st, nb, moved)
             {
                 continue;
             }
