@@ -19,7 +19,7 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 
   Para herói pronto (`effects::hero_is_ready`), qualquer diferença falha o teste. Para os outros, sai no relatório ("contrato igual em N comparações; M diferentes, a primeira: ...") sem falhar. Partida gravada sem `events` nem `request` (as dos heróis ainda não regravados) não tem o que comparar. Num trecho que começa de uma foto, a primeira comparação de eventos só exige o fim da lista: o Python gravou ali também o que veio antes da foto.
 - **A visão por jogador** (desde 07/12, F1a): cada decisão gravada guarda `vh = [[CRC cru por destinatário], [CRC canônico por destinatário]]`, o CRC-32 da mensagem que cada um receberia (cada herói na ordem da mesa, depois o espectador): `view`, `input_request` filtrado, `awaiting_input` e `events` filtrados, com o relógio fixo. "Cru" é o JSON como vai no fio; "canônico" tem as chaves ordenadas. O teste monta as mesmas mensagens (`view::build_with`, `visibility::*`) e compara: o canônico diferente falha, o cru também (`RAW_VIEW_STRICT`). De vez em quando a decisão guarda a visão inteira (`vf`) para o teste mostrar a primeira diferença campo a campo; nas outras, `VIEW_DUMP=pasta` (e `VIEW_DUMP_AT=n`) escreve a do Rust e `dump_view.py` a do Python, para `diff`. Heróis ainda não prontos entram no relatório como o contrato. Partida gravada sem `vh` pula a visão. O tabuleiro e a visão de cada herói são serializados uma vez e o CRC deles combinado com `Crc::combine`, só refeitos quando mudam: sem isso o teste custava 4 vezes mais.
-- **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
+- **Pontos de retomada** (`points` em cada partida gravada; carregador em `src/engine/snapshot.rs`): fotos completas do estado, com a pilha de passos vazia, em dois momentos:
   - **começo de turno**: a primeira decisão de planejamento de cada turno (`round_start` no turno 1, `turn_start` nos outros; na rodada 1, a criação). Quem está sem carta já pode ter passado;
   - **fim do turno 4**: a entrada de `start_end_phase` no Python, quando o `FindNextActorStep` já saiu da pilha, os efeitos do turno já expiraram e o `EndPhaseStep` ainda não entrou. O Rust carrega a foto e chama o seu `phases::start_end_phase`.
 
@@ -36,23 +36,23 @@ Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem
 
 | Peça | Arquivo | Conferência |
 |---|---|---|
-| Tabuleiro: casas numeradas, vizinhas, zonas, nascimentos, faixas | `src/board.rs` | os 6 mapas, casa a casa |
+| Tabuleiro: casas numeradas, vizinhas, zonas, nascimentos, faixas | `src/domain/board.rs` | os 6 mapas, casa a casa |
 | Ordem de `set` do CPython e `random.Random` (moeda, minas) | `src/py.rs` | valores do CPython 3.14 |
 | Dados dos heróis, embutidos no binário | `src/data.rs` | lidos do JSON exportado |
 | O que cada efeito implementa (ganchos, passivas, auras) | `src/effects/mod.rs`, `data/effects.json` | exportado do Python |
-| Estado e criação da partida | `src/state.rs` | 23 criações: 1v1 a 5v5, 5 mapas, 2 faixas |
-| Pilha de passos, contexto, pedidos, aborto | `src/engine.rs`, `src/context.rs` | partidas gravadas |
-| Entrada de jogador inválida como `Err`, sem mudar o estado; herói pronto para jogar | `src/error.rs`, `src/engine.rs`, `src/phases.rs` | `tests/input.rs` |
-| Planejamento, revelação, iniciativa, desempate, fim do turno | `src/phases.rs`, `src/steps.rs` | partidas gravadas |
-| Menu de ação (`ResolveCardStep`) com o ensaio | `src/steps.rs`, `src/probe.rs` | partidas gravadas |
-| Movimento e viagem rápida: casas alcançáveis, filtros de casa, seleção de casa | `src/rules.rs`, `src/filters.rs`, `src/steps.rs` | partidas gravadas |
-| Pontos de retomada: `State` a partir da foto do Python | `src/snapshot.rs` | foto da criação = `create_game`; resumo de cada foto |
-| Fim da rodada: batalha de lacaios com escolha do time, empurrão de onda (uma faixa) com deslocamento dos que não nascem, cartas voltando, subir de nível, moeda de consolo, upgrades | `src/end_phase.rs` | 129 trechos "fim do turno 4 → turno seguinte" com o `State` inteiro igual, 2 deles até o fim da partida |
-| Renascimento (`RespawnHeroStep`) | `src/end_phase.rs` | ofertas de `CHOOSE_RESPAWN` e `CHOOSE_RESPAWN_HEX` (1 caso) |
-| Contrato com o frontend: eventos como dado, pedido completo (texto, campos do tipo, contexto) e opções na ordem do Python | `src/wire.rs` e os passos | eventos e pedidos das partidas gravadas, a cada decisão |
-| Visão por jogador, filtro de eventos e de pedidos | `src/view.rs`, `src/visibility.rs` | CRC cru e canônico de cada destinatário, a cada decisão, em todas as partidas dos heróis prontos (inclusive 2 de 2 contra 2); `tests/leak.rs`; a sonda do servidor sem `--sem-visao` |
+| Estado e criação da partida | `src/domain/state.rs` | 23 criações: 1v1 a 5v5, 5 mapas, 2 faixas |
+| Pilha de passos, contexto, pedidos, aborto | `src/engine/mod.rs`, `src/engine/context.rs` | partidas gravadas |
+| Entrada de jogador inválida como `Err`, sem mudar o estado; herói pronto para jogar | `src/error.rs`, `src/engine/mod.rs`, `src/engine/phases.rs` | `tests/input.rs` |
+| Planejamento, revelação, iniciativa, desempate, fim do turno | `src/engine/phases.rs`, `src/engine/steps/phases.rs`, `src/engine/steps/selection.rs` | partidas gravadas |
+| Menu de ação (`ResolveCardStep`) com o ensaio | `src/engine/steps/cards.rs`, `src/engine/probe.rs` | partidas gravadas |
+| Movimento e viagem rápida: casas alcançáveis, filtros de casa, seleção de casa | `src/engine/rules.rs`, `src/engine/filters/mod.rs`, `src/engine/steps/mod.rs` | partidas gravadas |
+| Pontos de retomada: `State` a partir da foto do Python | `src/engine/snapshot.rs` | foto da criação = `create_game`; resumo de cada foto |
+| Fim da rodada: batalha de lacaios com escolha do time, empurrão de onda (uma faixa) com deslocamento dos que não nascem, cartas voltando, subir de nível, moeda de consolo, upgrades | `src/engine/end_phase.rs` | 129 trechos "fim do turno 4 → turno seguinte" com o `State` inteiro igual, 2 deles até o fim da partida |
+| Renascimento (`RespawnHeroStep`) | `src/engine/end_phase.rs` | ofertas de `CHOOSE_RESPAWN` e `CHOOSE_RESPAWN_HEX` (1 caso) |
+| Contrato com o frontend: eventos como dado, pedido completo (texto, campos do tipo, contexto) e opções na ordem do Python | `src/domain/wire.rs` e os passos | eventos e pedidos das partidas gravadas, a cada decisão |
+| Visão por jogador, filtro de eventos e de pedidos | `src/domain/view.rs`, `src/domain/visibility.rs` | CRC cru e canônico de cada destinatário, a cada decisão, em todas as partidas dos heróis prontos (inclusive 2 de 2 contra 2); `tests/leak.rs`; a sonda do servidor sem `--sem-visao` |
 
-Também conferidos pelas partidas gravadas: combate (ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo), efeitos ativos (`src/active.rs`), as 36 cartas de Arien e Brogan e as 18 da Rowenna (`src/effects/`, com os passos em `src/steps/`), a passiva da Living Tsunami e a volta do lacaio à zona.
+Também conferidos pelas partidas gravadas: combate (ataque, reação com carta de defesa, modificador dos lacaios, imunidade do lacaio pesado, derrota com moedas e vidas, fim de jogo), efeitos ativos (`src/engine/active.rs`), as 36 cartas de Arien e Brogan e as 18 da Rowenna (`src/effects/`, com os passos em `src/engine/steps/`), a passiva da Living Tsunami e a volta do lacaio à zona.
 
 **Até onde a conferência chega (07/12):** Arien × Brogan está completo. As 18 partidas gravadas batem inteiras, decisão a decisão, até o fim: 13 longas (sementes 1-13) e 5 rápidas com os lados trocados. São 4.236 trechos, todos chegam ao ponto seguinte com o estado igual, nenhum pulado, e nenhum "não portado" é atingido. O contrato também: 41.202 comparações iguais no replay desde o começo (os eventos nos 24.000 pontos, 18 deles o fim da partida, e 17.202 pedidos), e de novo em cada trecho.
 
@@ -70,27 +70,33 @@ O Python é o juiz das regras; a forma é Rust (regra fundamental do `CLAUDE.md`
 
 ### Onde fica cada coisa
 
+`src/` espelha as pastas do Python (`src/goa2/`): `domain/` (os dados da partida, o que o frontend recebe e vê), `engine/` (as regras e o laço) e `engine/steps/` (os passos). Os heróis ficam em `effects/` (os `scripts/*_effects.py`). Na raiz ficam `lib.rs`, `error.rs`, `py.rs` e `data.rs`.
+
 | Arquivo | O que tem |
 |---|---|
-| `src/context.rs` | O contexto de execução: as chaves (`Key`), os valores (`Val`) e o `Ctx` |
-| `src/engine.rs` | A pilha de passos (`Frame`, `Base`, `StepResult`, `process_stack`), os pedidos (`Request`, `ReqKind`, `Sel`, `Choice`), a porta de entrada (`submit_input`), `UnitRef`/`HeroRef`/`CardRef` e o `not_ported!` |
-| `src/steps.rs` | O enum `Step` com o despacho (`Step::resolve`), o turno e o menu de ação |
-| `src/steps/<assunto>.rs` | As funções dos passos, um arquivo por arquivo de `engine/steps/` do Python: `selection.rs` (`SelectStep`, `MultiSelect`), `movement.rs` (`MoveSequence`, `MoveUnit`, empurrar, trocar), `utility.rs` (contar, repetir, percorrer, checagens de contexto), `cards.rs` (descarte forçado, moedas, contar cartas, limpar), `passives.rs` (o `steps/effects.py`: o nome `effects` já é das cartas). Passo novo vai para o arquivo do assunto dele; se o assunto ainda não tem arquivo (`markers.rs`, `pieces.rs`, `spells.rs`...), crie |
-| `src/combat.rs`, `src/end_phase.rs`, `src/phases.rs` | Ataque e defesa; fim da rodada e renascimento; planejamento e ordem dos turnos |
-| `src/active.rs` | Efeitos ativos |
-| `src/filters.rs`, `src/rules.rs`, `src/probe.rs` | Filtros de candidatos; regras soltas (valores, movimento, proibições); o ensaio |
+| `src/domain/board.rs`, `src/data.rs` | Mapas e heróis, embutidos no binário |
+| `src/domain/state.rs` | O estado da partida (`State`), os dados fixos (`Game`) e a criação (`create_game`) |
+| `src/domain/wire.rs` | O que o frontend recebe: os eventos (`GameEvent`, `EventType`, `Events`), o texto dos pedidos (`Prompt`, `V`) e os JSON iguais aos do Python (`event_json`, `request_json`, `card_json`) (o `domain/events.py` e o `domain/input.py`) |
+| `src/domain/view.rs`, `src/domain/visibility.rs`, `src/engine/starting_positions.rs` | A visão por jogador (`view::build`, igual à do Python, o `domain/views.py`), o filtro de pedidos e eventos (no Python, `server/visibility.py`) e as posições iniciais que a visão lê. O treino não usa nenhum dos três |
+| `src/engine/context.rs` | O contexto de execução: as chaves (`Key`), os valores (`Val`) e o `Ctx` |
+| `src/engine/mod.rs` | A pilha de passos (`Frame`, `Base`, `StepResult`, `process_stack`), os pedidos (`Request`, `ReqKind`, `Sel`, `Choice`), a porta de entrada (`submit_input`), `UnitRef`/`HeroRef`/`CardRef` e o `not_ported!` |
+| `src/engine/steps/mod.rs` | O enum `Step` com o despacho (`Step::resolve`) |
+| `src/engine/steps/<assunto>.rs` | As funções dos passos, um arquivo por arquivo de `engine/steps/` do Python: `selection.rs` (`SelectStep`, `MultiSelect`, o desempate), `movement.rs` (`MoveSequence`, `MoveUnit`, empurrar, trocar), `utility.rs` (contar, repetir, percorrer, checagens de contexto), `cards.rs` (o menu de ação e o ciclo da ação, descarte forçado, moedas, contar cartas, limpar), `passives.rs` (o `steps/effects.py`: o nome `effects` já é das cartas), `phases.rs` (o turno do herói e o fim dele), `markers.rs` (fichas e marcadores). Passo novo vai para o arquivo do assunto dele; se o assunto ainda não tem arquivo (`pieces.rs`, `spells.rs`...), crie |
+| `src/engine/combat.rs`, `src/engine/end_phase.rs`, `src/engine/phases.rs` | Ataque e defesa (o `steps/combat.py` e o `steps/reactions.py`); fim da rodada e renascimento; planejamento e ordem dos turnos |
+| `src/engine/active.rs` | Efeitos ativos |
+| `src/engine/filters/mod.rs` | Os filtros de candidatos: a variante `Filter`, o preparo (`bind`) e o teste por candidato (`Bound::check`), o `filters_base.py` |
+| `src/engine/filters/<arquivo do Python>.rs` | O `apply` dos filtros sem preparo, um arquivo por `filters_*.py`: `hex.rs`, `units.rs`, `geometry.rs`, `cards.rs`, `composite.rs`. Filtro novo: a variante em `mod.rs` e o braço no `apply` do arquivo do assunto dele |
+| `src/engine/rules.rs`, `src/engine/probe.rs` | Regras soltas (valores, movimento, proibições); o ensaio |
 | `src/effects/mod.rs` | A tabela de efeitos, o trait `HeroEffects`, a lista `HEROES`, o prelúdio e os atalhos das cartas |
 | `src/effects/<herói>.rs` | As cartas de um herói |
-| `src/data.rs`, `src/board.rs` | Heróis e mapas, embutidos no binário |
-| `src/wire.rs` | O que o frontend recebe: os eventos (`GameEvent`, `EventType`, `Events`), o texto dos pedidos (`Prompt`, `V`) e os JSON iguais aos do Python (`event_json`, `request_json`, `card_json`) |
 | `src/error.rs` | `InputError`, `DataError`, `SetupError` |
-| `src/snapshot.rs`, `src/py.rs` | Ferramentas da conferência (fotos do Python) e as imitações do CPython |
-| `src/session.rs`, `src/view.rs`, `src/visibility.rs` | O jogo ao vivo, sem rede: a sessão (jogada de jogador, resultado, `request_id`, textos de erro do Python), a visão por jogador (`view::build`, igual à do Python) e o filtro de pedidos e eventos. O treino não usa nenhum dos três |
+| `src/engine/snapshot.rs`, `src/py.rs` | Ferramentas da conferência (fotos do Python) e as imitações do CPython |
+| `src/engine/session.rs` | O jogo ao vivo, sem rede: a sessão (jogada de jogador, resultado, `request_id`, textos de erro do Python). O treino não a usa |
 | `server/` | O servidor REST e WebSocket (pacote `goa2-server`, membro do workspace; tokio e axum só existem aqui). Desenho em `docs/pesquisa/servidor-rust.md`; sonda e comparador em `tools/servidor/` |
 
 ### Tipos em vez de texto
 
-- **Chave do contexto:** `Key` (enum de um byte). Chave nova, do motor ou de uma carta, é uma linha em `keys!` (`src/context.rs`) com o nome do Python ao lado: `PushTargetId = "push_target_id",`. `Key::as_str()` devolve o nome do Python, para mensagens.
+- **Chave do contexto:** `Key` (enum de um byte). Chave nova, do motor ou de uma carta, é uma linha em `keys!` (`src/engine/context.rs`) com o nome do Python ao lado: `PushTargetId = "push_target_id",`. `Key::as_str()` devolve o nome do Python, para mensagens.
 - **Valor do contexto:** `Val` continua dinâmico, porque a mesma chave de carta guarda unidade, casa, carta ou número. `Val::None` é a chave presente com `None`.
 - **O par `x_id`/`x_key` do Python** é um tipo só:
   - `UnitRef::Actor` (nenhum dos dois: quem age), `UnitRef::Id(e)` (`unit_id`), `UnitRef::Key(k)` (`unit_key`; sem valor no contexto, quem age);
@@ -157,7 +163,7 @@ O exemplo é a Rowenna (`src/effects/rowenna.rs`), o primeiro herói portado sob
 
 1. **A ficha.** `python3 tools/conferencia/catalogar_herois.py --ref /var/www/html/goa2/goa2-backend.wt/ludoroo-ai --hero Rowenna` lista, por carta, os passos e filtros que ela usa e quais o Rust ainda não tem. Leia também o `goa2/scripts/<herói>_effects.py` inteiro: a ficha lê nomes, não argumentos.
 2. **O que falta no motor.** Peça que só o seu herói usa: escreva-a (ver "Como escrever um passo" e "Como escrever um filtro"). Peça que outro herói também usa e não está na lista da etapa (abaixo): avise antes de escrever, para não nascerem duas. Argumento que um passo existente ainda não aceita: acrescente o campo, com o padrão do Python.
-3. **O arquivo do herói.** `src/effects/<herói>.rs`, na forma de "Como escrever uma carta"; uma linha em `HEROES` com `false`; as chaves de contexto novas em `keys!` (`src/context.rs`), num bloco com o nome do herói. Traduza bloco a bloco, com os textos copiados letra a letra. Carta que herda de outra no Python (`class FairShareEffect(TokenOfGratitudeEffect)`) divide o braço do `match`: `"token_of_gratitude" | "fair_share" => ...`. Níveis da mesma carta dividem uma função.
+3. **O arquivo do herói.** `src/effects/<herói>.rs`, na forma de "Como escrever uma carta"; uma linha em `HEROES` com `false`; as chaves de contexto novas em `keys!` (`src/engine/context.rs`), num bloco com o nome do herói. Traduza bloco a bloco, com os textos copiados letra a letra. Carta que herda de outra no Python (`class FairShareEffect(TokenOfGratitudeEffect)`) divide o braço do `match`: `"token_of_gratitude" | "fair_share" => ...`. Níveis da mesma carta dividem uma função.
 4. **A conferência.** `TRACE=rowenna cargo test --release --test trace -- --nocapture` roda só as 2 partidas do herói (meio segundo). Cada partida diz até onde foi: "N de M decisões; não portado: ..." é o próximo efeito a escrever; "decisão K: pedido diferente" ou "estado diferente" mostra o que o Rust deu e o que o Python gravou. Corrija e rode de novo, até as duas darem "fim da partida", todos os trechos "chegaram ao ponto seguinte" e o contrato vir sem "diferentes".
 5. **Cobertura.** Bater as 2 partidas `<herói>-brogan` não quer dizer que todo efeito rodou: são 1 contra 1, de um jogador aleatório, que joga muita ação secundária. Rode `python3 tools/conferencia/gravar_cobertura.py <Herói>` (uns 3 minutos, 8 processos; só Python): ele gera 576 partidas candidatas (de 1 contra 1 a 2 contra 2, com os heróis prontos de companhia e 4 estilos de jogador), mede o que cada uma executou e grava `tests/fixtures/traces/<herói>-cobertura.jsonl.gz` com as até 6 partidas (até ~1 MB) que cobrem mais. No fim ele lista o que nenhuma candidata cobriu, e o que alguma cobriu e o teto cortou. `python3 tools/conferencia/cobertura.py <Herói>` mostra, por carta, quantas vezes cada gancho, passo e filtro rodou nas fixtures do repo (`--faltas` só o que falta, `--fixture <arquivo>` uma fixture). Depois confira: `TRACE=<herói>-cobertura cargo test --release --test trace -- --nocapture`. Aqui aparecem as divergências que as 2 partidas não pegam (na Brynn, o texto do pedido de repetir o ataque, sem o " (0/1 done)"): cada uma o Python decide; corrija o Rust até as partidas baterem inteiras.
 6. **Pronto.** Cada efeito do herói rodou numa partida gravada que o Rust refaz inteira, ou está na lista "Não coberto" abaixo com o motivo; a fixture `<herói>-cobertura` é commitada. Aí a linha em `HEROES` vira `true` e o herói entra em `only_checked_heroes_are_ready` (`tests/input.rs`). A partir daí o contrato dele é comparado em modo estrito, e uma partida de heróis prontos que para num "não portado" falha o teste. As partidas aleatórias (`HEROES=<herói>,Rowenna,Brogan SEEDS=600 PROMPTS=1 cargo test --release --test random_games -- --nocapture`) seguem valendo como checagem de estabilidade (nenhum `not_ported!`, nenhum pânico), não de regra. Para caçar divergência em escala, `gravar_cobertura.py <Herói> --dry-run --seed-base <outra> --salvar-todas <pasta>` e `TRACE_DIR=<pasta> TRACE=<herói> cargo test --release --test trace`: refaz as 576 candidatas, uma por vez na memória (de 1,5 a 3 min e 150 MB por herói).
@@ -195,7 +201,7 @@ As 35 partidas de cobertura batem inteiras no Rust (35.964 comparações de cont
 - **Dentro de um passo:** a unidade é o gancho, o passo e o filtro, não o ramo. Um `CheckDistance` que só deu "sim", ou um `Comparison::Gt` trocado por `Ge` num caso de borda que nenhuma partida visita (testado com a `thunder_shot` da Misa), passa. Quem precisa do ramo escreve o teste dele em `tests/`.
 - **Mutação:** trocar no Rust um filtro (`Filter::enemy()` por `friendly()` no `blue_discard` da Misa) ou um campo (`RetrieveCard` sem a chave do herói na Rowenna) é pego pela fixture de cobertura do herói e por mais nenhuma fixture.
 
-A mecânica própria da Misa, o movimento antes da ação (`PRE_ACTION_MOVEMENT`, `ResolvePreActionMovementStep`), está em `steps/movement.rs`.
+A mecânica própria da Misa, o movimento antes da ação (`PRE_ACTION_MOVEMENT`, `ResolvePreActionMovementStep`), está em `engine/steps/movement.rs`.
 
 ### O que a etapa 1 da fundação entregou
 
@@ -246,7 +252,7 @@ Peças prontas para os lotes 3, 4 e 12 (fichas, passos de encerramento, lacaios 
 | `MoveTokenStep(token_key, destination_key, range_val)` | `MoveToken::new(Key::T, Key::D, n)` | teste |
 | `TokenTypeFilter(token_type=T)` | `Filter::TokenType(Some(TokenType::T))` | partida (Wuk) |
 | fim da rodada: saem as fichas que não persistem (Zombie, Pyro e Tree ficam) | `end_phase::clear_tokens`, `TokenType::persists_end_of_round` | árvore que fica: partida (Wuk); a que sai: teste |
-| ação de limpar com ficha ao lado | `steps/cards.rs` (`clear`: `MultiSelect` e `RemoveToken`) | partida (Wuk, 10 pedidos) |
+| ação de limpar com ficha ao lado | `engine/steps/cards.rs` (`clear`: `MultiSelect` e `RemoveToken`) | partida (Wuk, 10 pedidos) |
 | lacaio ou herói que nasce em casa com ficha (a ficha sai) | `end_phase.rs` | sem teste |
 | ficha imune a ações inimigas | `Entity::immune`, `Bound::Immunity` | sem teste |
 | `MoveSequenceStep(pass_through_obstacles, force_straight_line, force_full_distance)` | `MoveSequence { pass_through: true, force_straight_line: true, ..MoveSequence::new(herói, n, Key::D) }` | linha reta atravessando: partida (Wuk, Trample); `force_full_distance`: sem teste |
@@ -268,7 +274,7 @@ Peças prontas para os lotes 3, 4 e 12 (fichas, passos de encerramento, lacaios 
 | `EQUILIBRIUM` | só a Ignatia o lê (`equilibrium_active` em `effects/ignatia.rs`); saiu de `EffectType::has_no_query` | partida (Ignatia, 51 escolhas de face e 2 da repetição nas gravadas) |
 | `UnitOnSpawnPointFilter` | `Filter::UnitOnSpawnPoint` | partida (Whisper, Seeds of Fear) |
 | `_count_empty_spawn_points(state, hero_id, radius, minion_only=...)` (Dodger) | `filters::count_empty_spawn_points`; com a Tide of Darkness conta toda casa livre; sem zona de batalha, 0 | partida (Whisper, Crimson Trail); Tide of Darkness: sem teste |
-| `ForceDefenseCardMovementStep(defender_key=k)` | `Step::ForceDefenseCardMovement { defender_key: Key::K }` (`steps/cards.rs`): o defensor, se puder, faz a ação de movimento da carta com que defendeu (descarte ou jogada), em linha reta e a distância toda: `lifecycle_without_piece` (o `build_card_action_lifecycle` sem `ChooseActingPiece` e sem `AFTER_RESOLVE_CARD`) dentro de `SetActor` e de `RestoreActionContext { other_hero_action: true }` | partida (Whisper, Swift Justice contra o Brogan; mutação: com o passo desligado a conferência acusa) |
+| `ForceDefenseCardMovementStep(defender_key=k)` | `Step::ForceDefenseCardMovement { defender_key: Key::K }` (`engine/steps/cards.rs`): o defensor, se puder, faz a ação de movimento da carta com que defendeu (descarte ou jogada), em linha reta e a distância toda: `lifecycle_without_piece` (o `build_card_action_lifecycle` sem `ChooseActingPiece` e sem `AFTER_RESOLVE_CARD`) dentro de `SetActor` e de `RestoreActionContext { other_hero_action: true }` | partida (Whisper, Swift Justice contra o Brogan; mutação: com o passo desligado a conferência acusa) |
 | `_clear_to_pending_combat` (aborto numa ação com `defense_card_id` e `is_primary_defense` no contexto) | `engine::clear_to_pending_combat`: com `ResolveCombat` na pilha antes de uma fronteira, descarta a reação até ele (e o `SetActor` logo acima, que devolve a vez ao atacante) e deixa a batalha resolver; sem `ResolveCombat` (a defesa já resolveu: o movimento forçado da Whisper, por exemplo, aborta sem destino), segue o caminho comum. Antes era `not_ported!` sempre que as duas chaves estavam no contexto | teste (`abort_during_a_primary_defense_keeps_only_the_pending_combat`); partida: o caminho sem batalha (1 das 576 candidatas da Whisper parava ali), o com batalha só no teste |
 | `move_restrictions(steps)` | `steps::move_restrictions`: os pares [campo, verdadeiro] no lugar do dicionário; vai para `basic_action_move_restrictions` de uma ação básica, também na repetição | sem teste (só importa para o Tigerclaw e para movimento forçado com carta básica) |
 
@@ -277,7 +283,7 @@ O que os lotes 3, 4 e 12 ainda não encontram:
 - **Lote 4:** Dodger: `RespawnMinionAtHexStep` (291 linhas, dois modos, suprimento por faixa), `GainItemStep` e a consulta de `REPEAT_PREVENTION`. A Whisper está pronta.
 - **Lote 12:** Gydion: as magias (`CastSpellStep`, `PrepareSpellbookStep`, `RemovePreparedSpellsStep`, `WishSequenceStep`, gatilho `BEFORE_PREPARE_SPELLBOOK`), `RespawnMinionAtHexStep`, `RestoreSpentLifeCounterStep`, `CanBePlacedByActorFilter`, a consulta de `ATTACK_IMMUNITY` e a ficha Familiar.
 - **Fichas, para lotes de depois:** `PlaceTokenBatchStep` (Emmitt, Mrak), `PlaceTokensInLineStep` (Mrak), `effective_token_type` (NebKher, Mind Grip), efeito preso a ficha (`token_id`: Min, Tali, Trinkets) e minas no `MoveUnit` e no `PushUnit`. Os `finishing_steps` não resolvem `color_key` na criação (`resolve_steps`): nenhum herói portado usa.
-- **Conferência com fichas:** o lado Rust da foto (`src/snapshot.rs`) já lê o estado das fichas (`token_state`: dono, imune, virada, atravessável), as chaves de contexto que ninguém lê (`saved_actor_id`, `rollback_reanchor_pending`) e refaz os `finishing_steps` do DELAYED_TRIGGER pela carta. Com as fixtures de hoje, a Xargatha chega a 440 de 440 trechos; com uma foto regravada com `token_state`, o Wuk chega a 595 de 595. Falta o gravador (`tools/conferencia/trace_games.py`, `snapshot`): gravar `token_state` = `{id: [dono ou null, is_immune_to_enemy_actions, is_facedown, is_passable]}` de cada ficha do `token_pool`, deixar de marcar "ficha no tabuleiro" e regravar as fixtures. Ainda pulam a foto: os outros valores de contexto, os marcadores colocados ("marcador X") e os `finishing_steps` que dependem de valores da carta na criação.
+- **Conferência com fichas:** o lado Rust da foto (`src/engine/snapshot.rs`) já lê o estado das fichas (`token_state`: dono, imune, virada, atravessável), as chaves de contexto que ninguém lê (`saved_actor_id`, `rollback_reanchor_pending`) e refaz os `finishing_steps` do DELAYED_TRIGGER pela carta. Com as fixtures de hoje, a Xargatha chega a 440 de 440 trechos; com uma foto regravada com `token_state`, o Wuk chega a 595 de 595. Falta o gravador (`tools/conferencia/trace_games.py`, `snapshot`): gravar `token_state` = `{id: [dono ou null, is_immune_to_enemy_actions, is_facedown, is_passable]}` de cada ficha do `token_pool`, deixar de marcar "ficha no tabuleiro" e regravar as fixtures. Ainda pulam a foto: os outros valores de contexto, os marcadores colocados ("marcador X") e os `finishing_steps` que dependem de valores da carta na criação.
 
 ### O que a etapa 3 da fundação entregou
 
@@ -288,8 +294,8 @@ Peças para os lotes 5 a 11 (ação aninhada, cartas na mesa, marcadores, desloc
 | `PerformPrimaryActionStep(card_key=k, hero_id=h)` | `Step::PerformPrimaryAction { card_key: Key::K, hero: Some(h), exclude_target_key: None }`; os valores da carta saem depois de trocar o contexto (o `performing_card=card` do Python) | partida (Garrus, Battle Fury: 13 ofertas; mutação: sem os passos aninhados a conferência quebra) |
 | `push_action_context`, `restore_action_context`, `RestoreActionContextStep` | `Ctx::push_action_context`, `Ctx::restore_action_context` (pares [chave, valor] das presentes), `Step::RestoreActionContext` | teste; as partidas passam sem trocar o contexto (mutação), porque nada da Garrus lê essas chaves |
 | aborto dentro da ação aninhada (`_clear_to_finalize`, `_discard_aborted_step`, `other_hero_action`) | `engine::clear_after_abort` | teste |
-| viagem rápida ou limpar no lugar da primária (`REPERFORM_OFFERS_REPLACEMENT`) | `steps/cards.rs` (`replacement_action`), pedido "Choose an action to perform on {}" | aleatórias (10 pedidos em 100 partidas Garrus × Wuk); sem partida gravada |
-| `exclude_target_key` (`_inject_exclusion_filter`) | `steps/cards.rs` (`inject_exclusion`) | sem teste (Swift, Widget) |
+| viagem rápida ou limpar no lugar da primária (`REPERFORM_OFFERS_REPLACEMENT`) | `engine/steps/cards.rs` (`replacement_action`), pedido "Choose an action to perform on {}" | aleatórias (10 pedidos em 100 partidas Garrus × Wuk); sem partida gravada |
+| `exclude_target_key` (`_inject_exclusion_filter`) | `engine/steps/cards.rs` (`inject_exclusion`) | sem teste (Swift, Widget) |
 | `get_performing_card` (ataque básico, auras de carta) | `State::performing_card` | teste (ataque básico) |
 | `SelectStep(card_container=PLAYED)` | `SelectStep::card(.., CardContainer::Played)` | partida (Garrus, Chilling Howl) |
 | `DiscardCardStep(source=PLAYED)`; `discard_source` "PLAYED" só para carta resolvida | `combat::discard_card` | partida (a Battle Fury só vale com "PLAYED") |
@@ -315,15 +321,15 @@ O que os lotes 5 a 11 ainda não encontram (pela ficha de `catalogar_herois.py`,
 
 ### O que a F1a entregou (visão por jogador)
 
-- `src/view.rs`: a visão inteira de `views.py` (`view::build`), com a carta completa e a mascarada (o que os outros veem de uma carta virada ou na mão), `effective_initiative`, `is_active` (um efeito ativo com `source_card` igual à carta), `spell_rank`, `difficulty_stars`, `title` e os itens de antes do upgrade (`State::upgrade_reveal`). A construção é por `Pieces` (tabuleiro e herói à parte, ver `docs/pesquisa/servidor-rust.md` 4.5).
-- `src/visibility.rs`: `events_for` (o filtro de eventos do Python), `request_for` e `awaiting`.
-- `src/starting_positions.rs`: só a parte que a visão lê das posições iniciais (`position_view`: as casas e os aliados possíveis em R1T1, até o herói comprometer carta). Aplicar a troca e os pedidos pendentes são da F11; `requests` sai sempre vazio.
+- `src/domain/view.rs`: a visão inteira de `views.py` (`view::build`), com a carta completa e a mascarada (o que os outros veem de uma carta virada ou na mão), `effective_initiative`, `is_active` (um efeito ativo com `source_card` igual à carta), `spell_rank`, `difficulty_stars`, `title` e os itens de antes do upgrade (`State::upgrade_reveal`). A construção é por `Pieces` (tabuleiro e herói à parte, ver `docs/pesquisa/servidor-rust.md` 4.5).
+- `src/domain/visibility.rs`: `events_for` (o filtro de eventos do Python), `request_for` e `awaiting`.
+- `src/engine/starting_positions.rs`: só a parte que a visão lê das posições iniciais (`position_view`: as casas e os aliados possíveis em R1T1, até o herói comprometer carta). Aplicar a troca e os pedidos pendentes são da F11; `requests` sai sempre vazio.
 - A visão **não** roda no treino: o `State` só ganhou `upgrade_reveal` (8 bytes, preenchido quando um herói sobe de nível) e a régua não mudou (ver abaixo).
 - Fora do que os heróis prontos exercitam: marcadores na visão, `split_axis`/`split_value`/`named_color` do efeito (constantes) e `card_reveal` (sempre `null`, Cordelia). O primeiro herói que precisar confere pelo CRC.
 
 ### Como escrever um passo
 
-- Uma variante em `steps::Step` com o nome da classe do Python sem o `Step`, e um comentário com o arquivo da referência. A função do passo mora em `src/steps/<arquivo do Python>.rs`.
+- Uma variante em `steps::Step` com o nome da classe do Python sem o `Step`, e um comentário com o arquivo da referência. A função do passo mora em `src/engine/steps/<arquivo do Python>.rs`.
 - Poucos campos: variante com campos nomeados (`Step::PushUnit { .. }`). Muitos campos opcionais: um `struct` próprio com `Default` igual aos padrões do Python (`MoveUnit`) ou um `new(obrigatórios)` (`AttackSequence`, `SelectStep`), mais um `impl From<...> for Step`.
 - Duas formas de chamar o mesmo passo do Python (id fixo ou chave) são uma variante só, com `UnitRef`/`HeroRef`/`CardRef`.
 - Os campos de `GameStep` ficam em `engine::Base`: `pending` (`pending_input`), `optional` (`not is_mandatory`), `active_if` e `skip_if`.
@@ -401,7 +407,7 @@ A partida guarda, por carta, o que a tabela de efeitos diz dela (`Game::effect(c
 
 ### O ensaio
 
-O ensaio (`src/probe.rs`) roda numa cópia do estado com `probe_depth + 1` (no Python a profundidade fica fora do estado).
+O ensaio (`src/engine/probe.rs`) roda numa cópia do estado com `probe_depth + 1` (no Python a profundidade fica fora do estado).
 
 ## Armadilhas já encontradas
 
