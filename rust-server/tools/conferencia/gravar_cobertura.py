@@ -90,7 +90,15 @@ def run_group(group, ref, work):
            "--red", ",".join(group["red"]), "--blue", ",".join(group["blue"]),
            "--game-type", group["game_type"], "--agent", group["agent"],
            "--seeds", group["seeds"], "--map", group["map"], "--out", out]
-    subprocess.run(cmd, env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    try:
+        subprocess.run(cmd, env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError as e:
+        # O Python da referência pode estourar numa mesa (a NebKher com a topologia, por exemplo,
+        # dá `RecursionError` no `topology.py`): a mesa fica de fora e a caça segue.
+        last = (e.stderr or "").strip().splitlines()[-1:] or ["?"]
+        print(f"\nmesa {group['id']} pulada (o Python falhou): {last[0][:160]}", file=sys.stderr, flush=True)
+        return None
     return out
 
 
@@ -208,16 +216,21 @@ def main():
           f"{a.jobs} processos", flush=True)
 
     t0 = time.perf_counter()
-    cands = []
+    cands, skipped = [], 0
     with tempfile.TemporaryDirectory(prefix="cobertura-") as tmp, \
             concurrent.futures.ThreadPoolExecutor(a.jobs) as pool_:
         work = Path(tmp)
         futures = {pool_.submit(run_group, g, a.ref, work): g for g in groups}
         for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
             group = futures[future]
-            cands += load_candidates(future.result(), hero, group)
+            path = future.result()
+            if path is None:
+                skipped += 1
+            else:
+                cands += load_candidates(path, hero, group)
             print(f"\r{done}/{len(groups)} mesas, {len(cands)} partidas", end="", flush=True)
-    print(f"\n{len(cands)} candidatas em {time.perf_counter() - t0:.0f}s")
+    print(f"\n{len(cands)} candidatas em {time.perf_counter() - t0:.0f}s"
+          + (f" ({skipped} mesas puladas)" if skipped else ""))
 
     cands.sort(key=lambda c: c["name"])  # a escolha não depende da ordem de chegada
     if a.salvar_todas:
