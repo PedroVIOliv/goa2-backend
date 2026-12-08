@@ -1,29 +1,42 @@
 //! Um comando que entra em pânico não derruba a partida, nem as outras.
 //!
-//! O pânico de teste é real e vem do motor: com o herói em nível 8 e a ultimate do Emmitt (joga
-//! duas cartas, ainda não portada), fechar o planejamento cai num `not_ported!`. O Emmitt não é
-//! herói pronto, então a partida é montada direto com o motor, sem passar pelo `POST /games`.
+//! O pânico de teste é real e vem do motor: com um gatilho AFTER_CARDS_PLAYED ativo (o do NebKher,
+//! ainda não portado), fechar o planejamento cai num `not_ported!` no começo da resolução. A partida
+//! é montada direto com o motor, sem passar pelo `POST /games`. Quando o NebKher for portado, este
+//! caminho deixa de entrar em pânico e o teste precisa de outro.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
+use goa2::engine::active::{
+    ActiveEffect, AffectsFilter, DurationType, EffectScope, EffectType, Shape,
+};
 use goa2::engine::session::GameOptions;
 use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-/// Uma partida Emmitt (nível 8) x Brogan, com duas conexões já dentro.
-fn emmitt_game(
-    id: &str,
-    emmitt_level: u8,
-) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
+/// Uma partida Arien x Brogan, com duas conexões já dentro; `broken` põe o gatilho que entra em
+/// pânico ao fechar o planejamento.
+fn table(id: &str, broken: bool) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
     let heroes = heroes().expect("dados embutidos");
     let board = Board::builtin("forgotten_island").expect("mapa embutido");
     let (game, mut st) =
-        create_game(board, &heroes, &["Emmitt"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
     st.events = Events::on();
-    st.heroes[0].level = emmitt_level;
+    if broken {
+        st.active_effects.push(ActiveEffect::new(
+            EffectType::AfterCardsPlayedTrigger,
+            EffectScope {
+                shape: Shape::Global,
+                range: 0,
+                origin: None,
+                affects: AffectsFilter::AllUnits,
+            },
+            DurationType::NextTurn,
+        ));
+    }
     let ids = [game.heroes[0].id.clone(), game.heroes[1].id.clone()];
     let mut live = Live::new(
         id.into(),
@@ -93,7 +106,7 @@ fn release_profile_keeps_unwinding() {
 
 #[test]
 fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
-    let (mut live, mut rx0, mut rx1, ids) = emmitt_game("a", 8);
+    let (mut live, mut rx0, mut rx1, ids) = table("a", true);
     let first0 = drain(&mut rx0);
     let first1 = drain(&mut rx1);
     let card0 = first_card(&first0, &ids[0]);
@@ -167,8 +180,8 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
 
 #[test]
 fn other_games_do_not_notice() {
-    let (mut broken, mut b0, mut b1, bids) = emmitt_game("quebrada", 8);
-    let (mut healthy, mut h0, mut h1, hids) = emmitt_game("sadia", 1);
+    let (mut broken, mut b0, mut b1, bids) = table("quebrada", true);
+    let (mut healthy, mut h0, mut h1, hids) = table("sadia", false);
     let broken_cards = [
         first_card(&drain(&mut b0), &bids[0]),
         first_card(&drain(&mut b1), &bids[1]),
@@ -189,7 +202,7 @@ fn other_games_do_not_notice() {
     });
     assert_eq!(drain(&mut b1).last().unwrap()["type"], "ERROR");
 
-    // A partida saudável (Emmitt em nível 1) fecha o planejamento sem problema.
+    // A partida saudável (sem o gatilho) fecha o planejamento sem problema.
     healthy.handle(Cmd::Text {
         conn: 1,
         text: commit(&healthy_cards[0]),
@@ -208,7 +221,7 @@ fn other_games_do_not_notice() {
 
 #[tokio::test]
 async fn game_task_survives_a_panicking_command() {
-    let (live, mut rx0, mut rx1, ids) = emmitt_game("tarefa", 8);
+    let (live, mut rx0, mut rx1, ids) = table("tarefa", true);
     let card0 = first_card(&drain(&mut rx0), &ids[0]);
     let card1 = first_card(&drain(&mut rx1), &ids[1]);
     let (cmd_tx, cmd_rx) = mpsc::channel(8);

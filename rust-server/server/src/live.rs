@@ -1295,8 +1295,18 @@ impl Live {
                 let mut normalized = json!({"kind": "CARD", "hero_id": hero_id, "zone": zone});
                 let exists = match zone {
                     "CURRENT" => hero.current.is_some(),
-                    // A segunda carta do turno (Emmitt) ainda não existe no motor.
-                    "EXTRA" => false,
+                    // A segunda carta (Emmitt): no planejamento, a confirmada que espera a
+                    // segunda; depois, a revelada (`ws.py`, `_normalize_ping_target`).
+                    "EXTRA" => {
+                        if self.st.phase == Phase::Planning && hero.pending_second.is_some() {
+                            self.st
+                                .pending_inputs
+                                .iter()
+                                .any(|(x, c)| usize::from(*x) == h && c.is_some())
+                        } else {
+                            hero.extra.is_some()
+                        }
+                    }
                     "ULTIMATE" => self.game.heroes[h].ultimate.is_some() && hero.level >= 8,
                     _ => {
                         let index = target
