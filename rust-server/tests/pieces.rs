@@ -1353,3 +1353,247 @@ fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
     run(&g, &mut st, vec![abort(), flag(Key::SjChoseRanged)]);
     assert!(st.ctx.get(Key::SjChoseRanged).is_none());
 }
+
+/// Cutter, A Fistful of Coins (`CheckSoloWinStep`): com 13 moedas o herói vence sozinho. O
+/// vencedor individual não é time: o evento diz `winner_type` HERO e a sessão devolve o id do
+/// herói.
+#[test]
+fn solo_win_ends_the_game_for_one_hero() {
+    use goa2::domain::state::Phase;
+    use goa2::domain::wire::{Events, event_json};
+    use goa2::engine::session::Session;
+    let (g, mut st) = game(&["Cutter"], &["Brogan"]);
+    st.events = Events::on();
+    st.phase = Phase::Resolution;
+    let me = st.hero_entity(0);
+    st.ctx.set(Key::SelfHero, Val::Entity(me));
+    let check = Step::CheckSoloWin {
+        hero_key: Key::SelfHero,
+        threshold: 13,
+    };
+    st.heroes[0].gold = 12;
+    run(&g, &mut st, vec![check.clone()]);
+    assert_eq!(st.phase, Phase::Resolution, "12 moedas não bastam");
+    assert_eq!(st.individual_winner, None);
+    st.heroes[0].gold = 13;
+    run(&g, &mut st, vec![check]);
+    assert_eq!(st.phase, Phase::GameOver);
+    assert_eq!(st.individual_winner, Some(0));
+    assert_eq!(st.winner, None, "não é vitória de time");
+    let over = st.take_events();
+    let json = event_json(&g, &st, over.last().unwrap());
+    assert_eq!(json["event_type"], "GAME_OVER");
+    assert_eq!(json["metadata"]["winner_type"], "HERO");
+    assert_eq!(json["metadata"]["winner"], g.heroes[0].id.as_str());
+    assert_eq!(json["metadata"]["condition"], "A_FISTFUL_OF_COINS");
+    let session = Session::new(&g, &st);
+    assert_eq!(session.winner(&st), Some(g.heroes[0].id.as_str()));
+}
+
+/// Cutter e Silverarrow: `CheckZoneChangeStep`, `ComputeDistanceStep` e `MoveTowardTargetStep`.
+#[test]
+fn zone_change_distance_and_move_toward_target() {
+    let (g, mut st) = game(&["Cutter"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let hex = |t: u16| g.board.tile(t).hex;
+    // Três casas livres: `a` e `c` na mesma zona, `b` noutra.
+    let free: Vec<u16> = (0..g.board.tiles.len() as u16)
+        .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+        .collect();
+    let a = free[0];
+    let zone = |t: u16| g.board.tile(t).zone;
+    let b = *free.iter().find(|t| zone(**t) != zone(a)).unwrap();
+    let c = *free
+        .iter()
+        .find(|t| **t != a && zone(**t) == zone(a))
+        .unwrap();
+    st.place(brogan, a);
+    st.ctx.set(Key::PlankVictim, Val::Entity(brogan));
+    let record = Step::RecordHex {
+        unit: UnitRef::Key(Key::PlankVictim),
+        output_key: Key::PlankBefore,
+    };
+    let check = Step::CheckZoneChange {
+        unit_key: Key::PlankVictim,
+        before_hex_key: Key::PlankBefore,
+        output_key: Key::CrossedZone,
+    };
+    run(&g, &mut st, vec![record, check.clone()]);
+    assert_eq!(st.ctx.get(Key::CrossedZone), Some(&Val::None));
+    st.place(brogan, c);
+    run(&g, &mut st, vec![check.clone()]);
+    assert_eq!(st.ctx.get(Key::CrossedZone), Some(&Val::None), "mesma zona");
+    st.place(brogan, b);
+    run(&g, &mut st, vec![check]);
+    assert_eq!(
+        st.ctx.get(Key::CrossedZone),
+        Some(&Val::Bool(true)),
+        "zona diferente"
+    );
+
+    // Distância até a casa guardada, e até outra unidade; sem a casa, 0.
+    let distance = |st: &mut State, hex_key: Option<Key>, other: UnitRef| {
+        run(
+            &g,
+            st,
+            vec![Step::ComputeDistance {
+                unit: UnitRef::Key(Key::PlankVictim),
+                other,
+                hex_key,
+                output_key: Key::PushDist,
+            }],
+        );
+        st.ctx.get(Key::PushDist).cloned()
+    };
+    assert_eq!(
+        distance(&mut st, Some(Key::PlankBefore), UnitRef::Actor),
+        Some(Val::Int(hex(a).distance(hex(b)) as i64))
+    );
+    st.place(me, c);
+    assert_eq!(
+        distance(&mut st, None, UnitRef::Id(me)),
+        Some(Val::Int(hex(b).distance(hex(c)) as i64))
+    );
+    assert_eq!(
+        distance(&mut st, Some(Key::DragStartHex), UnitRef::Actor),
+        Some(Val::Int(0))
+    );
+
+    // Anda em linha reta até a casa ao lado do alvo.
+    let (g, mut st) = game(&["Cutter"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let line = free_line(&g, &st, 5);
+    st.place(me, line[0]);
+    st.ctx
+        .set(Key::GrappleTarget, Val::Hex(g.board.tile(line[4]).hex));
+    let toward = Step::MoveTowardTarget {
+        target_hex_key: Key::GrappleTarget,
+        unit: UnitRef::Actor,
+    };
+    run(&g, &mut st, vec![toward.clone()]);
+    assert_eq!(st.pos[me as usize], Some(line[3]), "para ao lado do alvo");
+    run(&g, &mut st, vec![toward]);
+    assert_eq!(st.pos[me as usize], Some(line[3]), "já ao lado: não anda");
+}
+
+/// Swift e Cutter: `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` e
+/// `SameDirectionFromOriginFilter`.
+#[test]
+fn terrain_line_of_sight_and_direction_filters() {
+    let (g, mut st) = game(&["Cutter"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let check = |st: &State, f: Filter, c: Cand| f.bind(&g, st).check(&g, st, c);
+
+    // Ao lado de terreno: a borda do mapa conta como terreno.
+    for t in 0..g.board.tiles.len() as u16 {
+        let expected = g.board.neighbors[t as usize]
+            .iter()
+            .any(|n| n.is_none_or(|n| g.board.tile(n).terrain));
+        let got = check(
+            &st,
+            Filter::AdjacentToTerrain { is_adjacent: true },
+            Cand::Tile(t),
+        );
+        assert_eq!(got, expected, "casa {t}");
+    }
+
+    // Linha de visão limpa: a unidade no meio bloqueia.
+    let line = free_line(&g, &st, 4);
+    st.place(me, line[0]);
+    let clear = |st: &State, to: u16| {
+        check(
+            st,
+            Filter::ClearLineOfSight {
+                blocked_by_units: true,
+                blocked_by_terrain: true,
+                blocked_by_obstacles: true,
+                origin: UnitRef::Id(me),
+            },
+            Cand::Tile(to),
+        )
+    };
+    assert!(clear(&st, line[3]));
+    st.place(brogan, line[2]);
+    assert!(!clear(&st, line[3]), "o herói no meio bloqueia");
+    assert!(clear(&st, line[1]), "antes dele a linha segue limpa");
+
+    // Mesma direção a partir da origem: a candidata na mesma reta que a casa escolhida.
+    st.ctx
+        .set(Key::ChargeOrigin, Val::Hex(g.board.tile(line[0]).hex));
+    st.ctx
+        .set(Key::ChargeDest, Val::Hex(g.board.tile(line[1]).hex));
+    let same = |st: &State, to: u16| {
+        check(
+            st,
+            Filter::SameDirectionFromOrigin {
+                origin: UnitRef::Actor,
+                origin_hex_key: Some(Key::ChargeOrigin),
+                reference_key: Key::ChargeDest,
+            },
+            Cand::Tile(to),
+        )
+    };
+    assert!(same(&st, line[3]));
+    let off = g.board.neighbors[line[0] as usize]
+        .iter()
+        .flatten()
+        .copied()
+        .find(|n| *n != line[1])
+        .unwrap();
+    assert!(!same(&st, off), "outra direção");
+}
+
+/// Swift (`MINION_DEFEAT_BOUNTY`): o herói protegido ganha 1 moeda por lacaio inimigo derrotado
+/// no raio, até o `max_value`.
+#[test]
+fn minion_defeat_bounty_pays_the_beneficiary_in_radius() {
+    // As moedas que cada derrota rende a Swift, sem e com o efeito (o lacaio já paga o seu).
+    let gains = |bounty: bool| {
+        let (g, mut st) = game(&["Swift"], &["Brogan"]);
+        let me = st.hero_entity(0);
+        let enemy_minions: Vec<EntityId> = (0..st.entities.len() as EntityId)
+            .filter(|e| {
+                st.pos[*e as usize].is_some()
+                    && matches!(st.entities[*e as usize].kind, EntityKind::Minion { .. })
+                    && st.team_of(&g, *e) != st.team_of(&g, me)
+            })
+            .collect();
+        assert!(enemy_minions.len() >= 3);
+        if bounty {
+            let scope = EffectScope {
+                shape: Shape::Radius,
+                range: 100,
+                origin: Some(me),
+                affects: AffectsFilter::AllUnits,
+            };
+            let effect = ActiveEffect {
+                source: me,
+                is_active: true,
+                max_value: Some(2),
+                ..ActiveEffect::new(
+                    EffectType::MinionDefeatBounty,
+                    scope,
+                    DurationType::NextTurn,
+                )
+            };
+            create_effect(&g, &mut st, effect);
+            // Vale no turno seguinte ao da carta.
+            st.turn += 1;
+        }
+        enemy_minions
+            .iter()
+            .take(3)
+            .map(|m| {
+                let before = st.heroes[0].gold;
+                run(&g, &mut st, vec![Step::defeat(*m, Some(me))]);
+                st.heroes[0].gold - before
+            })
+            .collect::<Vec<_>>()
+    };
+    let (plain, with) = (gains(false), gains(true));
+    assert_eq!(
+        with,
+        [plain[0] + 1, plain[1] + 1, plain[2]],
+        "1 moeda a mais nas duas primeiras derrotas, nenhuma depois do teto"
+    );
+}

@@ -884,14 +884,20 @@ fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     }
 }
 
+/// `EffectManager.award_minion_defeat_bounties`: sem nenhum MINION_DEFEAT_BOUNTY no jogo (quase
+/// sempre) não há o que pagar, e a conta fica fora do caminho quente.
+fn award_minion_defeat_bounties(game: &Game, st: &mut State, minion: EntityId) {
+    if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
+        award_minion_defeat_bounties_slow(game, st, minion);
+    }
+}
+
 /// `EffectManager.award_minion_defeat_bounties` (Mark for Death, Hunting Season): cada efeito
 /// MINION_DEFEAT_BOUNTY ativo paga 1 moeda a quem o criou quando um lacaio inimigo dele, ainda
 /// no tabuleiro, é derrotado no raio. Vale a derrota de qualquer jogador; o raio sai da casa
 /// atual de quem tem o efeito e cada efeito paga no máximo `max_value` vezes.
-fn award_minion_defeat_bounties(game: &Game, st: &mut State, minion: EntityId) {
-    if !crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
-        return;
-    }
+#[inline(never)]
+fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: EntityId) {
     let Some(minion_tile) = st.pos[minion as usize] else {
         return;
     };

@@ -85,8 +85,22 @@ fn only_checked_heroes_are_ready() {
     assert_eq!(
         ready,
         [
-            "Arien", "Brogan", "Brynn", "Garrus", "Ignatia", "Misa", "Mortimer", "Rowenna",
-            "Sabina", "Swift", "Wasp", "Whisper", "Wuk", "Xargatha"
+            "Arien",
+            "Brogan",
+            "Brynn",
+            "Cutter",
+            "Garrus",
+            "Ignatia",
+            "Misa",
+            "Mortimer",
+            "Rowenna",
+            "Sabina",
+            "Silverarrow",
+            "Swift",
+            "Wasp",
+            "Whisper",
+            "Wuk",
+            "Xargatha"
         ]
     );
 }
