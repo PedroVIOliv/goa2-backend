@@ -10,14 +10,14 @@ use super::prelude::*;
 use crate::domain::state::CardId;
 use crate::engine::rules;
 
-/// `_pyro_selection_step`: escolhe o Pyro no raio (sozinho, se for o único e a escolha for
-/// obrigatória).
-fn pyro_selection(output_key: Key, range: i32, mandatory: bool) -> Frame {
+/// A escolha do Pyro no raio (`auto_select_if_one`: sozinho, se for o único e a escolha for
+/// obrigatória), com o texto de cada uso.
+fn pyro_choice(prompt: &'static str, output_key: Key, range: i32, mandatory: bool) -> Frame {
     let step = SelectStep {
         auto_select_if_one: true,
         ..SelectStep::new(
             TargetType::UnitOrToken,
-            "Select Pyro",
+            prompt,
             output_key,
             vec![
                 Filter::UnitType(UnitKind::Token),
@@ -31,6 +31,11 @@ fn pyro_selection(output_key: Key, range: i32, mandatory: bool) -> Frame {
     } else {
         optional(step)
     }
+}
+
+/// `_pyro_selection_step`.
+fn pyro_selection(output_key: Key, range: i32, mandatory: bool) -> Frame {
+    pyro_choice("Select Pyro", output_key, range, mandatory)
 }
 
 /// `SelectStep(HEX, "Select ... destination (up to N)")`: casa livre a até `distance` casas de
@@ -82,7 +87,12 @@ fn move_selected_pyro(
 
 /// `_move_pyro_steps`: escolhe o Pyro (no raio) e o move até `distance` casas.
 fn move_pyro(range: i32, distance: i32, mandatory: bool) -> Vec<Frame> {
-    let mut steps = vec![pyro_selection(Key::PyroId, range, mandatory)];
+    let mut steps = vec![pyro_choice(
+        "Select Pyro to move",
+        Key::PyroId,
+        range,
+        mandatory,
+    )];
     steps.extend(move_selected_pyro(
         Key::PyroId,
         Key::PyroDest,

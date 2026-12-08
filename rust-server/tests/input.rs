@@ -103,6 +103,7 @@ fn only_checked_heroes_are_ready() {
             "Tigerclaw",
             "Wasp",
             "Whisper",
+            "Widget",
             "Wuk",
             "Xargatha"
         ]

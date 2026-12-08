@@ -87,7 +87,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("tigerclaw_effects", &tigerclaw::Tigerclaw, true),
     ("wasp_effects", &wasp::Wasp, true),
     ("whisper_effects", &whisper::Whisper, true),
-    ("widget_effects", &widget::Widget, false),
+    ("widget_effects", &widget::Widget, true),
     ("wuk_effects", &wuk::Wuk, true),
     ("xargatha_effects", &xargatha::Xargatha, true),
 ];

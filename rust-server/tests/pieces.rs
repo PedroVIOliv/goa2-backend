@@ -2198,3 +2198,149 @@ fn dodger_area_modifier_and_spawn_point_defense() {
         );
     }
 }
+
+/// Widget, Drag Off: o Pyro (uma ficha) é a âncora do `CoDirectionalDrag` e o inimigo ao lado
+/// dele anda o mesmo vetor; quem está no caminho da âncora anda primeiro. O filtro de destino
+/// (`CoMoverValidHex`) vale para a ficha como para a unidade.
+#[test]
+fn co_directional_drag_with_a_token_anchor_moves_the_enemy_with_it() {
+    use goa2::engine::steps::markers::PlaceToken;
+    let (g, mut st) = game(&["Widget"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 6);
+    st.place(me, line[5]);
+    st.place(brogan, line[1]);
+    st.ctx
+        .set(Key::PyroPlaceHex, Val::Hex(g.board.tile(line[0]).hex));
+    let place = PlaceToken {
+        output_key: Some(Key::DragPyroId),
+        ..PlaceToken::new(goa2::domain::state::TokenType::Pyro, Key::PyroPlaceHex)
+    };
+    run(&g, &mut st, vec![place.into()]);
+    let Some(Val::Entity(pyro)) = st.ctx.get(Key::DragPyroId).cloned() else {
+        panic!("sem Pyro")
+    };
+    assert_eq!(st.pos[pyro as usize], Some(line[0]));
+    st.ctx.set(Key::DragEnemyId, Val::Entity(brogan));
+    let valid = Filter::CoMoverValidHex {
+        anchor_key: Key::DragPyroId,
+        partner_key: Key::DragEnemyId,
+        ignore_path_obstacles: false,
+    }
+    .bind(&g, &st);
+    let ok = |t: u16| valid.check(&g, &st, Cand::Tile(t));
+    assert!(
+        ok(line[2]),
+        "o parceiro anda junto, para a casa livre depois"
+    );
+    assert!(!ok(line[0]), "sem sair do lugar");
+    st.ctx
+        .set(Key::DragPyroDest, Val::Hex(g.board.tile(line[2]).hex));
+    run(
+        &g,
+        &mut st,
+        vec![Step::CoDirectionalDrag {
+            keys: [
+                Key::DragPyroId,
+                Key::DragEnemyId,
+                Key::DragPyroDest,
+                Key::CoDragPartnerDest,
+            ],
+            ignore_path_obstacles: false,
+            anchor_is_token: true,
+        }],
+    );
+    assert_eq!(st.pos[pyro as usize], Some(line[2]), "a ficha chegou");
+    assert_eq!(
+        st.pos[brogan as usize],
+        Some(line[3]),
+        "o inimigo andou o mesmo vetor"
+    );
+}
+
+/// `InStraightLineFilter(origin_key=...)` (as respirações do Widget): a origem é a unidade do
+/// contexto, não quem age. `allowed_card_ids` do `SelectStep` (`Filter::CardIn`): só as cartas da
+/// lista, e nenhum candidato que não seja carta.
+#[test]
+fn in_straight_line_from_a_context_unit_and_the_allowed_cards_filter() {
+    let (g, mut st) = game(&["Widget"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 4);
+    st.place(me, line[0]);
+    st.place(brogan, line[3]);
+    // Um herói fora da reta de quem age, mas na reta da unidade guardada no contexto.
+    let hex = |t: u16| g.board.tile(t).hex;
+    let off_line = (0..g.board.tiles.len() as u16)
+        .find(|t| {
+            st.occupant[*t as usize].is_none()
+                && !g.board.tile(*t).terrain
+                && hex(line[0]).is_straight_line(hex(*t)) != hex(line[3]).is_straight_line(hex(*t))
+        })
+        .unwrap();
+    st.ctx.set(Key::PyroBreathId, Val::Entity(brogan));
+    let from_key = Filter::InStraightLineFrom {
+        origin_key: Key::PyroBreathId,
+    }
+    .bind(&g, &st);
+    let from_actor = Filter::InStraightLine { origin: None }.bind(&g, &st);
+    let (a, k) = (
+        from_actor.check(&g, &st, Cand::Tile(off_line)),
+        from_key.check(&g, &st, Cand::Tile(off_line)),
+    );
+    assert_ne!(
+        a, k,
+        "origens diferentes dão respostas diferentes nessa casa"
+    );
+    assert_eq!(a, hex(line[0]).is_straight_line(hex(off_line)));
+    assert_eq!(k, hex(line[3]).is_straight_line(hex(off_line)));
+    // Sem valor na chave, quem age.
+    st.ctx.remove(Key::PyroBreathId);
+    let fallback = Filter::InStraightLineFrom {
+        origin_key: Key::PyroBreathId,
+    }
+    .bind(&g, &st);
+    assert_eq!(fallback.check(&g, &st, Cand::Tile(off_line)), a);
+
+    let allowed = Filter::CardIn(vec![3, 5].into()).bind(&g, &st);
+    assert!(allowed.check(&g, &st, Cand::Card(3)));
+    assert!(!allowed.check(&g, &st, Cand::Card(4)));
+    assert!(!allowed.check(&g, &st, Cand::Entity(me)));
+}
+
+/// Widget, Dragon Knight (`should_offer_passive`): só se oferece com uma carta de habilidade
+/// resolvida, virada para cima, que o herói pode fazer (o `can_perform_card_primary` do Python).
+#[test]
+fn dragon_knight_is_offered_only_with_a_performable_faceup_skill_card() {
+    use goa2::data::{CardState, Trigger};
+    let (g, mut st) = game(&["Widget"], &["Brogan"]);
+    st.heroes[0].level = 8;
+    let me = st.hero_entity(0);
+    let board = free_line(&g, &st, 1);
+    st.place(me, board[0]);
+    let ultimate = g.heroes[0].ultimate.unwrap();
+    let offered = |st: &State| {
+        goa2::effects::should_offer_passive(&g, st, 0, ultimate, Trigger::AfterMovement)
+    };
+    assert!(!offered(&st), "sem carta jogada");
+    let skill = g.heroes[0]
+        .deck
+        .clone()
+        .find(|c| g.cards[*c as usize].primary_action == Some(Action::Skill))
+        .unwrap();
+    st.heroes[0].played = vec![Some(skill)];
+    st.cards[skill as usize].state = CardState::Resolved;
+    st.cards[skill as usize].facedown = false;
+    assert!(offered(&st), "habilidade resolvida e virada para cima");
+    st.cards[skill as usize].facedown = true;
+    assert!(!offered(&st), "virada para baixo perdeu a ação");
+    // O que a passiva monta: a escolha da carta (só as da lista) e a ação aninhada.
+    st.cards[skill as usize].facedown = false;
+    let steps = goa2::effects::get_passive_steps(&g, &st, 0, ultimate, Trigger::AfterMovement);
+    assert!(matches!(&steps[0].step, Step::Select(s)
+        if s.filters.iter().any(|f| matches!(f, Filter::CardIn(l) if l.as_ref() == [skill]))));
+    assert!(matches!(&steps[1].step, Step::PerformPrimaryAction { .. }));
+    // Outro gatilho não monta nada.
+    assert!(
+        goa2::effects::get_passive_steps(&g, &st, 0, ultimate, Trigger::AfterAttack).is_empty()
+    );
+}
