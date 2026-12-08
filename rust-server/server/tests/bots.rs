@@ -656,3 +656,57 @@ async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
             .any(|r| r["type"] == "clock")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_spectator_slows_the_bots_instead_of_being_dropped() {
+    let registry = Registry::new(Config::default()).expect("registro");
+    let created = registry
+        .create(NewGame {
+            map_name: "forgotten_island".into(),
+            red: vec!["Arien".into()],
+            blue: vec!["Brogan".into()],
+            game_type: GameType::Quick,
+            cheats_enabled: false,
+            player_names: vec![],
+            time_control: None,
+            bots: vec![
+                ("hero_arien".into(), random_bot()),
+                ("hero_brogan".into(), random_bot()),
+            ],
+        })
+        .await
+        .expect("cria");
+    let tx = registry.game(&created.game_id).await.expect("sobe");
+    // A fila de saída do servidor (8 mensagens) e um leitor que leva 3 ms por mensagem: os bots
+    // jogam centenas de vezes por segundo, e sem esperar o cliente a fila encheria e a conexão
+    // seria fechada.
+    let (out, mut out_rx) = mpsc::channel(8);
+    tx.send(Cmd::Join {
+        seat: Seat::Spectator,
+        conn: registry.next_conn_id(),
+        tx: out,
+    })
+    .await
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut updates = 0;
+    let mut over = false;
+    while Instant::now() < deadline && !over {
+        match tokio::time::timeout(Duration::from_secs(5), out_rx.recv()).await {
+            Ok(Some(Out::Text(text))) => {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["type"] == "STATE_UPDATE" {
+                    updates += 1;
+                    over = phase(&message) == Some("GAME_OVER");
+                }
+                tokio::time::sleep(Duration::from_millis(3)).await;
+            }
+            Ok(Some(Out::Close(code, why))) => panic!("a conexão lenta foi fechada: {code} {why}"),
+            Ok(None) => {
+                panic!("o servidor soltou a conexão lenta depois de {updates} atualizações")
+            }
+            Err(_) => panic!("a partida parou depois de {updates} atualizações"),
+        }
+    }
+    assert!(over, "a partida não acabou ({updates} atualizações)");
+}

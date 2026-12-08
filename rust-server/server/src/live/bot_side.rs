@@ -32,6 +32,11 @@ use goa2::py::PyRandom;
 use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 
+/// Quanto o bot espera por um cliente que não acompanha as jogadas antes de seguir sem ele.
+const SLOW_CLIENT_WAIT: Duration = Duration::from_secs(30);
+/// De quanto em quanto o bot olha de novo a fila do cliente lento.
+const SLOW_CLIENT_RETRY: Duration = Duration::from_millis(5);
+
 /// O que a partida guarda dos seus bots.
 pub struct BotSide {
     /// Os heróis de bot (índice na mesa), na ordem da mesa.
@@ -55,6 +60,8 @@ pub struct BotSide {
     epoch: u64,
     /// Parados depois de uma falha, até o próximo comando de fora.
     halted: bool,
+    /// Desde quando uma conexão com a fila cheia faz o bot esperar.
+    congested_since: Option<Instant>,
     policy: Policy,
 }
 
@@ -100,6 +107,7 @@ impl BotSide {
             ticket: 0,
             epoch: 0,
             halted: false,
+            congested_since: None,
             policy: bots::random,
         }
     }
@@ -172,6 +180,11 @@ impl Live {
             return;
         }
         let may_play = self.bots_may_play() && !self.log.as_ref().is_some_and(GameLog::is_full);
+        // Uma conexão com a fila pela metade é um cliente que não acompanha as jogadas.
+        let congested = self
+            .conns
+            .iter()
+            .any(|c| c.tx.capacity() * 2 < c.tx.max_capacity());
         let Live {
             bot,
             game,
@@ -203,6 +216,20 @@ impl Live {
         let Some(slot) = bot.heroes.iter().position(|h| *h == owed.hero()) else {
             return;
         };
+        // Como o Python, que só joga de novo depois de o envio da jogada acabar: o bot espera o
+        // cliente lento em vez de vê-lo fechado (a fila de 8 mensagens enche em milissegundos
+        // numa partida só de bots). Passados `SLOW_CLIENT_WAIT`, segue sem ele e a regra de
+        // sempre vale: a conexão de fila cheia é fechada.
+        if congested {
+            let now = Instant::now();
+            let since = *bot.congested_since.get_or_insert(now);
+            if now.duration_since(since) < SLOW_CLIENT_WAIT {
+                bot.not_before = Some(now + SLOW_CLIENT_RETRY);
+                return;
+            }
+        } else {
+            bot.congested_since = None;
+        }
         let rng = bot.rngs[slot]
             .take()
             .unwrap_or_else(|| Box::new(PyRandom::from_int(bot.seeds[slot])));
