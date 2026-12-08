@@ -180,6 +180,7 @@ fn kinetic_push(distance: i32, distance_key: Option<Key>) -> Vec<Frame> {
                     distance,
                     collision_key: Some(Key::PushCollision),
                     source_key: None,
+                    ignore_obstacles: false,
                 }
                 .into(),
                 Step::CheckUnitType {
@@ -246,7 +247,7 @@ impl HeroEffects for Wasp {
                     affects: AffectsFilter::EnemyUnits,
                 };
                 let effect = ActiveEffect {
-                    displacement_blocks: vec![DisplacementType::Place, DisplacementType::Swap],
+                    displacement_blocks: [DisplacementType::Place, DisplacementType::Swap].into(),
                     blocks_enemy_actors: true,
                     blocks_friendly_actors: false,
                     blocks_self: false,

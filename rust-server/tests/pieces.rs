@@ -136,7 +136,7 @@ fn count_match_agrees_with_the_charge_anchor() {
         1,
     )
     .bind(&g, &st);
-    let direct = Filter::ChargeAnchor.bind(&g, &st);
+    let direct = Filter::ChargeAnchor { heroes_only: false }.bind(&g, &st);
     let tiles = 0..g.board.tiles.len() as u16;
     let passing = tiles
         .filter(|t| {
@@ -302,6 +302,7 @@ fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
                 distance: 1,
                 collision_key: None,
                 source_key: None,
+                ignore_obstacles: false,
             }],
         );
         st.request.map(|r| (r.kind, r.player))
@@ -557,6 +558,7 @@ fn push_reports_whether_it_collided() {
                 distance,
                 collision_key: Some(Key::PushCollision),
                 source_key: None,
+                ignore_obstacles: false,
             }],
         );
         st.ctx.get(Key::PushCollision).cloned()
@@ -802,7 +804,6 @@ fn delayed_trigger_runs_its_finishing_steps_before_the_minion_battle() {
     run(&g, &mut st, vec![Step::EndPhase]);
     let request = st.request.clone().expect("o gatilho pede a vítima");
     assert_eq!(st.current_actor, Some(me), "age quem criou o efeito");
-    assert_eq!(st.ctx.entity(Key::SavedActorId), Some(brogan));
     assert!(request.options.contains(&Sel::Entity(minion)));
     assert!(
         st.active_effects.is_empty(),
@@ -879,7 +880,7 @@ fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     let statues = ActiveEffect {
         source: me,
         is_active: true,
-        restrictions: vec![Action::Movement, Action::FastTravel],
+        restrictions: [Action::Movement, Action::FastTravel].into(),
         ..ActiveEffect::new(
             EffectType::Petrify,
             EffectScope {
@@ -990,4 +991,301 @@ fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
         .unwrap();
     assert!(check(next_to(true, false), outside));
     assert!(!check(next_to(true, true), outside));
+}
+
+/// Uma reta de `n` casas livres e sem terreno no tabuleiro: as casas, da primeira à última.
+fn free_line(g: &Game, st: &State, n: usize) -> Vec<u16> {
+    let free = |t: u16| st.occupant[t as usize].is_none() && !g.board.tile(t).terrain;
+    (0..g.board.tiles.len() as u16)
+        .flat_map(|t0| (0..6).map(move |dir| (t0, dir)))
+        .find_map(|(t0, dir)| {
+            let mut line = vec![t0];
+            while line.len() < n {
+                let next = g
+                    .board
+                    .tile_at(g.board.tile(*line.last()?).hex.neighbor(dir))?;
+                line.push(next);
+            }
+            line.iter().all(|t| free(*t)).then_some(line)
+        })
+        .unwrap()
+}
+
+/// `PushUnitStep(ignore_obstacles=True)` (Blunt Force, Send Flying): passa por cima do
+/// obstáculo e para na última casa livre; sem a opção, para nele.
+#[test]
+fn push_ignoring_obstacles_lands_on_the_last_free_space() {
+    let push = |distance: i32, ignore_obstacles: bool| {
+        let (g, mut st) = game(&["Garrus"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 5);
+        st.place(me, line[0]);
+        st.place(brogan, line[1]);
+        st.place(st.minions[0][0], line[2]);
+        st.ctx.set(Key::VictimId, Val::Entity(brogan));
+        run(
+            &g,
+            &mut st,
+            vec![Step::PushUnit {
+                target_key: Key::VictimId,
+                distance_key: None,
+                distance,
+                collision_key: Some(Key::PushCollision),
+                source_key: None,
+                ignore_obstacles,
+            }],
+        );
+        let at = line
+            .iter()
+            .position(|t| st.pos[brogan as usize] == Some(*t));
+        (at, st.ctx.get(Key::PushCollision).cloned())
+    };
+    assert_eq!(push(3, true), (Some(4), Some(Val::Bool(false))));
+    assert_eq!(push(3, false), (Some(1), Some(Val::Bool(true))));
+    // O caminho acaba no obstáculo: volta para a última casa livre, e conta como colisão.
+    assert_eq!(push(1, true), (Some(1), Some(Val::Bool(true))));
+}
+
+/// `charge_anchor_filter(heroes_only=True)` (dash da Garrus): só herói inimigo serve de âncora.
+#[test]
+fn charge_anchor_for_heroes_ignores_enemy_minions() {
+    let (g, mut st) = game(&["Garrus"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 4);
+    st.place(me, line[0]);
+    st.place(st.minions[1][1], line[2]);
+    st.place(brogan, line[3]);
+    let any = Filter::ChargeAnchor { heroes_only: false }.bind(&g, &st);
+    let heroes = Filter::ChargeAnchor { heroes_only: true }.bind(&g, &st);
+    let tiles: Vec<u16> = (0..g.board.tiles.len() as u16).collect();
+    // Toda casa ao lado do Brogan serve às duas; alguma ao lado só do lacaio, só à geral.
+    assert!(
+        tiles
+            .iter()
+            .all(|t| !heroes.check(&g, &st, Cand::Tile(*t)) || any.check(&g, &st, Cand::Tile(*t)))
+    );
+    assert!(heroes.check(&g, &st, Cand::Tile(line[2])));
+    let minion_only = tiles
+        .iter()
+        .filter(|t| any.check(&g, &st, Cand::Tile(**t)) && !heroes.check(&g, &st, Cand::Tile(**t)));
+    assert!(minion_only.count() > 0);
+}
+
+/// `push_action_context`/`restore_action_context`: a ação aninhada troca as chaves da carta e
+/// devolve as de fora, inclusive a ausência delas.
+#[test]
+fn nested_action_context_is_saved_and_restored() {
+    let (_, mut st) = game(&["Garrus"], &["Brogan"]);
+    let owner = st.hero_entity(0);
+    st.ctx
+        .set(Key::CurrentActionType, Val::Action(Action::Skill));
+    st.ctx.set(Key::CurrentCardId, Val::Card(3));
+    st.ctx.set(Key::RepeatedAction, Val::Bool(true));
+    st.ctx.push_action_context(Action::Attack, 7, owner);
+    assert_eq!(st.ctx.get(Key::CurrentCardId), Some(&Val::Card(7)));
+    assert_eq!(st.ctx.get(Key::PerformingCardId), Some(&Val::Card(7)));
+    assert_eq!(
+        st.ctx.get(Key::RepeatedAction),
+        Some(&Val::Bool(true)),
+        "fica"
+    );
+    st.ctx.remove(Key::RepeatedAction);
+    st.ctx.push_action_context(Action::Movement, 9, owner);
+    assert_eq!(st.performing_card(0), Some(9));
+    st.ctx.restore_action_context();
+    assert_eq!(st.performing_card(0), Some(7));
+    assert!(
+        st.ctx.get(Key::RepeatedAction).is_none(),
+        "a ausência também volta"
+    );
+    st.ctx.restore_action_context();
+    let mut back = st.ctx.clone();
+    assert_eq!(
+        back.remove(Key::CurrentActionType),
+        Some(Val::Action(Action::Skill))
+    );
+    assert_eq!(back.remove(Key::CurrentCardId), Some(Val::Card(3)));
+    assert_eq!(back.remove(Key::RepeatedAction), Some(Val::Bool(true)));
+    assert!(
+        back.is_empty(),
+        "sem pilha e sem chaves da aninhada: {back:?}"
+    );
+}
+
+/// Aborto dentro de uma ação aninhada (`_clear_to_finalize`): a do próprio herói para a ação
+/// inteira e devolve o contexto; a de outro herói (`other_hero_action`) para só ela, e a ação de
+/// fora continua.
+#[test]
+fn abort_inside_a_nested_action_unwinds_its_context() {
+    let abort = |other_hero_action: bool| {
+        let (g, mut st) = game(&["Garrus"], &["Brogan"]);
+        st.ctx.set(Key::CurrentCardId, Val::Card(3));
+        st.ctx
+            .push_action_context(Action::Attack, 7, st.hero_entity(0));
+        // Seleção obrigatória sem candidato nenhum: aborta.
+        let nobody = SelectStep::unit("x", Key::VictimId, vec![Filter::within(0)]);
+        run(
+            &g,
+            &mut st,
+            vec![
+                Step::Select(Box::new(nobody)),
+                Step::RestoreActionContext { other_hero_action },
+                Step::SetContextFlag {
+                    key: Key::ChoseCharge,
+                    value: Val::Bool(true),
+                },
+                Step::ConfirmResolution { hero: 0 },
+            ],
+        );
+        (
+            st.ctx.get(Key::CurrentCardId).cloned(),
+            st.ctx.get(Key::ActionContextStack).is_some(),
+            st.ctx.truthy(Key::ChoseCharge),
+        )
+    };
+    assert_eq!(abort(false), (Some(Val::Card(3)), false, false));
+    assert_eq!(abort(true), (Some(Val::Card(3)), false, true));
+}
+
+/// `PerformPrimaryActionStep`: a ação primária da carta roda com ela como carta da ação (mira,
+/// imunidade, ataque básico) e volta à de fora no fim.
+#[test]
+fn perform_primary_action_runs_the_card_as_a_nested_action() {
+    let (g, mut st) = game(&["Garrus"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    put_next_to(&g, &mut st, brogan, me);
+    let angry = (g.heroes[0].deck.clone())
+        .find(|c| g.cards[*c as usize].effect_id == "angry_strike")
+        .unwrap();
+    st.cards[angry as usize].state = goa2::data::CardState::Discard;
+    st.heroes[0].discard.push(angry);
+    st.ctx.set(Key::CurrentCardId, Val::Card(3));
+    st.ctx.set(Key::DiscardedCardId, Val::Card(angry));
+    run(
+        &g,
+        &mut st,
+        vec![Step::PerformPrimaryAction {
+            card_key: Key::DiscardedCardId,
+            hero: Some(0),
+            exclude_target_key: None,
+        }],
+    );
+    // Para no alvo do ataque, com a carta aninhada valendo.
+    assert!(st.request.is_some());
+    assert_eq!(st.ctx.get(Key::CurrentCardId), Some(&Val::Card(angry)));
+    assert_eq!(
+        st.ctx.get(Key::CurrentActionType),
+        Some(&Val::Action(Action::Attack))
+    );
+    assert!(
+        goa2::combat::attack_is_basic(&g, &st, Some(me)),
+        "Angry Strike é ouro"
+    );
+    assert!(matches!(
+        st.stack.first().map(|f| &f.step),
+        Some(Step::RestoreActionContext {
+            other_hero_action: false
+        })
+    ));
+}
+
+/// Marcadores (F8): um de cada tipo, que muda de dono ao ser colocado de novo; Venom e Poison
+/// somam o valor no ataque, na defesa e na iniciativa de quem os tem; o Bounty custa uma vida a
+/// mais na derrota; todos voltam à reserva na derrota de quem os tem e no fim da rodada.
+#[test]
+fn markers_move_between_heroes_change_stats_and_return_to_supply() {
+    use goa2::state::MarkerType;
+    let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
+    let (me, brogan, wuk) = (st.hero_entity(0), st.hero_entity(2), st.hero_entity(3));
+    let attack = |st: &State, e| goa2::rules::computed_stat(&g, st, e, Stat::Attack, 4);
+    let place = |st: &mut State, marker, target, value| {
+        st.ctx.set(Key::VictimId, Val::Entity(target));
+        run(
+            &g,
+            st,
+            vec![Step::PlaceMarker {
+                marker,
+                target_key: Key::VictimId,
+                value,
+            }],
+        );
+    };
+    place(&mut st, MarkerType::Poison, brogan, -2);
+    assert_eq!(attack(&st, brogan), 2);
+    assert_eq!(st.ctx.entity(Key::MarkerTargetId), Some(brogan));
+    let has = Filter::HasMarker(MarkerType::Poison).bind(&g, &st);
+    assert!(has.check(&g, &st, Cand::Entity(brogan)) && !has.check(&g, &st, Cand::Entity(wuk)));
+    place(&mut st, MarkerType::Poison, wuk, -1);
+    assert_eq!(
+        (attack(&st, brogan), attack(&st, wuk)),
+        (4, 3),
+        "um só marcador"
+    );
+    place(&mut st, MarkerType::Bounty, brogan, 0);
+    assert_eq!(attack(&st, brogan), 4, "o Bounty não mexe em valor");
+    let lives = st.lives[1];
+    run(
+        &g,
+        &mut st,
+        vec![Step::DefeatUnit {
+            victim: UnitRef::Id(brogan),
+            killer: Some(me),
+            assist_multiplier: 1,
+        }],
+    );
+    assert_eq!(st.lives[1], lives - 2, "nível 1: 1 vida, +1 do Bounty");
+    assert!(st.markers[MarkerType::Bounty as usize].is_none());
+    assert!(
+        st.markers[MarkerType::Poison as usize].is_some(),
+        "o do Wuk fica"
+    );
+    run(
+        &g,
+        &mut st,
+        vec![Step::RemoveMarker {
+            marker: MarkerType::Poison,
+        }],
+    );
+    assert_eq!(attack(&st, wuk), 4);
+    place(&mut st, MarkerType::Venom, wuk, -1);
+    goa2::end_phase::end_phase_cleanup(&g, &mut st);
+    assert_eq!(st.markers, [None; 3]);
+}
+
+/// Deslocamento em dupla (F11, This Way! do Hanu e o Pyro do Widget): a casa da âncora vale se
+/// as duas chegadas e os dois caminhos estão livres; o parceiro anda o mesmo vetor, e anda
+/// primeiro quando está no caminho da âncora.
+#[test]
+fn co_directional_drag_moves_both_by_the_same_vector() {
+    let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
+    let (me, ally) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 6);
+    st.place(me, line[0]);
+    st.place(ally, line[1]);
+    st.place(st.minions[0][0], line[5]);
+    st.ctx.set(Key::VictimId, Val::Entity(me));
+    st.ctx.set(Key::PushTarget, Val::Entity(ally));
+    let valid = Filter::CoMoverValidHex {
+        anchor_key: Key::VictimId,
+        partner_key: Key::PushTarget,
+        ignore_path_obstacles: false,
+    }
+    .bind(&g, &st);
+    let ok = |t: u16| valid.check(&g, &st, Cand::Tile(t));
+    assert!(ok(line[2]) && ok(line[3]));
+    assert!(!ok(line[4]), "o parceiro cairia no lacaio");
+    assert!(!ok(line[0]), "sem sair do lugar");
+    st.ctx
+        .set(Key::PushDest, Val::Hex(g.board.tile(line[3]).hex));
+    run(
+        &g,
+        &mut st,
+        vec![Step::CoDirectionalDrag {
+            keys: [Key::VictimId, Key::PushTarget, Key::PushDest, Key::PullDest],
+            ignore_path_obstacles: false,
+            anchor_is_token: false,
+        }],
+    );
+    assert_eq!(st.pos[me as usize], Some(line[3]));
+    assert_eq!(st.pos[ally as usize], Some(line[4]));
 }

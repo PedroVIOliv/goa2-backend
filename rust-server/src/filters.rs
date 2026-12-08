@@ -83,10 +83,20 @@ pub enum Filter {
     },
     /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
     /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
-    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter`.
-    ChargeAnchor,
+    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter` (e
+    /// `UnitTypeFilter(HERO)` com `heroes_only`).
+    ChargeAnchor { heroes_only: bool },
     /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
     PlayedCard { action: crate::data::Action },
+    /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
+    HasMarker(crate::state::MarkerType),
+    /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
+    /// parceiro andando o mesmo tanto na mesma direção.
+    CoMoverValidHex {
+        anchor_key: Key,
+        partner_key: Key,
+        ignore_path_obstacles: bool,
+    },
     /// `LineBehindTargetFilter` (`filters_geometry.py`).
     LineBehindTarget { target_key: Key, length: i32 },
     /// `AdjacencyToContextFilter` (`filters_units.py`).
@@ -588,7 +598,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     }
                 })
         }
-        Filter::ChargeAnchor => {
+        Filter::ChargeAnchor { heroes_only } => {
             let Some(o) = cand_tile(st, c) else {
                 return false;
             };
@@ -611,8 +621,74 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     return false;
                 }
                 topology_guard(st, "charge_anchor_filter");
-                team.check(game, st, Cand::Entity(e)) && immunity.check(game, st, Cand::Entity(e))
+                (!*heroes_only || st.hero_of(e).is_some())
+                    && team.check(game, st, Cand::Entity(e))
+                    && immunity.check(game, st, Cand::Entity(e))
             })
+        }
+        Filter::CoMoverValidHex {
+            anchor_key,
+            partner_key,
+            ignore_path_obstacles,
+        } => {
+            let Cand::Tile(c) = c else { return false };
+            let (Some(a), Some(p)) = (st.ctx.entity(*anchor_key), st.ctx.entity(*partner_key))
+            else {
+                return false;
+            };
+            let (Some(at), Some(pt)) = (st.pos[a as usize], st.pos[p as usize]) else {
+                return false;
+            };
+            let hex = |t: TileId| game.board.tile(t).hex;
+            let (ah, ph, ch) = (hex(at), hex(pt), hex(c));
+            if at == pt || ch == ah || !ah.is_straight_line(ch) {
+                return false;
+            }
+            topology_guard(st, "CoMoverValidHexFilter");
+            let pd = Hex::new(
+                ph.q.wrapping_add(ch.q.wrapping_sub(ah.q)),
+                ph.r.wrapping_add(ch.r.wrapping_sub(ah.r)),
+            );
+            let actor = st.current_actor;
+            // `_landing_ok`: no tabuleiro, sem outro ocupante, não terreno e, vazia, não obstáculo.
+            let landing_ok = |t: Option<TileId>| {
+                t.is_some_and(|t| match st.occupant[t as usize] {
+                    Some(o) if o != a && o != p => false,
+                    occupant => {
+                        !rules::is_terrain_hex(game, st, t)
+                            && (occupant.is_some()
+                                || !rules::is_obstacle_for_actor(game, st, t, actor))
+                    }
+                })
+            };
+            // `_path_clear`: as casas do caminho (sem a última) livres, contando a casa de onde
+            // o outro sai como vazia; mina deixa passar unidade, não ficha.
+            let path_clear = |from: Hex, to: Hex, moved: EntityId, other: EntityId| {
+                let Some(path) = from.line_to(to) else {
+                    return false;
+                };
+                let moved_is_token = matches!(
+                    st.entities[moved as usize].kind,
+                    crate::state::EntityKind::Token(_)
+                );
+                path[..path.len().saturating_sub(1)]
+                    .iter()
+                    .all(|h| match game.board.tile_at(*h) {
+                        None => false,
+                        Some(t) => {
+                            st.occupant[t as usize] == Some(other)
+                                || !rules::is_obstacle_for_actor(game, st, t, actor)
+                                || (!moved_is_token && rules::is_passable_token(st, t))
+                        }
+                    })
+            };
+            landing_ok(Some(c))
+                && landing_ok(game.board.tile_at(pd))
+                && (*ignore_path_obstacles
+                    || (path_clear(ah, ch, a, p) && path_clear(ph, pd, p, a)))
+        }
+        Filter::HasMarker(m) => {
+            matches!(c, Cand::Entity(e) if st.markers[*m as usize].is_some_and(|x| x.target == e))
         }
         Filter::PlayedCard { action } => {
             let Cand::Entity(e) = c else { return false };

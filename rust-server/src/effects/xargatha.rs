@@ -205,7 +205,7 @@ fn adjacent_retrieve(mut filters: Vec<Filter>, count: Key, has: Key) -> Vec<Fram
 /// raio contam como terreno e não podem se mover.
 fn petrify(play: &Play, stats: CardStats) -> Vec<Frame> {
     let effect = ActiveEffect {
-        restrictions: vec![Action::Movement, Action::FastTravel],
+        restrictions: [Action::Movement, Action::FastTravel].into(),
         is_active: true,
         ..ActiveEffect::new(
             EffectType::Petrify,

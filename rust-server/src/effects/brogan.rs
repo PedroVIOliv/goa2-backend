@@ -3,7 +3,7 @@
 use super::prelude::*;
 
 /// `ShieldEffect`/`FortifyEffect`: MINION_PROTECTION nesta rodada para os lacaios aliados no raio.
-fn minion_protection(play: &Play, range: i32, colors: Vec<Color>) -> Frame {
+fn minion_protection(play: &Play, range: i32, colors: EnumSet<Color>) -> Frame {
     let scope = EffectScope {
         shape: Shape::Radius,
         range,
@@ -27,12 +27,13 @@ fn bulwark_effect(play: &Play, range: i32, affects: AffectsFilter) -> Frame {
         affects,
     };
     let effect = ActiveEffect {
-        displacement_blocks: vec![
+        displacement_blocks: [
             DisplacementType::Move,
             DisplacementType::Push,
             DisplacementType::Swap,
             DisplacementType::Place,
-        ],
+        ]
+        .into(),
         ..ActiveEffect::new(
             EffectType::PlacementPrevention,
             scope,
@@ -84,6 +85,7 @@ fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
                 distance: 1,
                 collision_key: None,
                 source_key: None,
+                ignore_obstacles: false,
             },
         ),
     ]
@@ -99,7 +101,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
             vec![
                 Filter::range(Some(2), Some(max)),
                 Filter::InStraightLine { origin: Some(me) },
-                Filter::ChargeAnchor,
+                Filter::ChargeAnchor { heroes_only: false },
                 Filter::empty(),
                 Filter::StraightLinePath {
                     origin: Some(me),
@@ -339,12 +341,16 @@ impl HeroEffects for Brogan {
             }
             // `BolsterEffect` herda de `ShieldEffect`.
             "shield" | "bolster" => {
-                vec![minion_protection(play, radius_or(1), vec![Color::Silver])]
+                vec![minion_protection(
+                    play,
+                    radius_or(1),
+                    [Color::Silver].into(),
+                )]
             }
             "fortify" => vec![minion_protection(
                 play,
                 radius_or(2),
-                vec![Color::Gold, Color::Silver],
+                [Color::Gold, Color::Silver].into(),
             )],
             "war_drummer" => coins(stats.range, 3, 1),
             "master_skald" => coins(stats.range, 4, 2),

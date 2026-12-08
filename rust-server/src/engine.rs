@@ -475,17 +475,21 @@ fn clear_after_abort(st: &mut State) {
     if st.ctx.truthy(Key::DefenseCardId) && st.ctx.truthy(Key::IsPrimaryDefense) {
         not_ported!("abortar durante a defesa (_clear_to_pending_combat)");
     }
+    // `_clear_to_finalize` com `_discard_aborted_step`: a ação aninhada descartada devolve o
+    // contexto dela; a de outro herói segura o aborto e a ação de fora continua.
     while let Some(top) = st.stack.last() {
-        if top.step.is_abort_boundary() {
-            break;
-        }
-        if top.step.is_restore_action_context() {
-            not_ported!("abortar com ação aninhada (RestoreActionContextStep)");
+        match top.step {
+            Step::RestoreActionContext {
+                other_hero_action: true,
+            } => return,
+            Step::RestoreActionContext { .. } => st.ctx.restore_action_context(),
+            ref s if s.is_abort_boundary() => break,
+            _ => {}
         }
         st.stack.pop();
     }
-    if st.ctx.get(Key::ActionContextStack).is_some() {
-        not_ported!("abortar com pilha de contextos de ação");
+    while st.ctx.get(Key::ActionContextStack).is_some() {
+        st.ctx.restore_action_context();
     }
     st.ctx.remove(Key::RepeatedAction);
 }

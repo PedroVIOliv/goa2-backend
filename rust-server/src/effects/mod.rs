@@ -22,6 +22,7 @@ use std::sync::OnceLock;
 mod arien;
 mod brogan;
 mod brynn;
+mod garrus;
 mod misa;
 mod rowenna;
 mod sabina;
@@ -36,7 +37,7 @@ pub(crate) mod prelude {
     pub(crate) use super::{CardStats, HeroEffects, Play, active_if, optional, skip_if};
     pub(crate) use crate::active::{
         ActiveEffect, AffectsFilter, CreateEffectStep, DisplacementType, DurationType, EffectScope,
-        EffectType, Shape, create_effect_step,
+        EffectType, EnumSet, Shape, create_effect_step,
     };
     pub(crate) use crate::board::MinionType;
     pub(crate) use crate::combat::{AttackSequence, Relation};
@@ -60,6 +61,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
+    ("garrus_effects", &garrus::Garrus, true),
     ("misa_effects", &misa::Misa, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
@@ -324,10 +326,7 @@ pub fn stat_auras(
 fn aura_bonus(game: &Game, st: &State, unit: EntityId, hero: u8, aura: &StatAura) -> i32 {
     if aura.basic_only || aura.action_type_only.is_some() {
         // `card_for_stats`: a carta da ação em curso. Numa ação aninhada é a `performing_card`.
-        if st.ctx.some(Key::PerformingCardId).is_some() {
-            not_ported!("aura de valor com performing_card_id (ação aninhada)");
-        }
-        let Some(card) = st.heroes[hero as usize].current else {
+        let Some(card) = st.performing_card(hero) else {
             return 0;
         };
         if aura.basic_only && !crate::rules::is_basic(game, card) {
@@ -444,6 +443,24 @@ pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> 
     hero_effects(game, card)
         .and_then(|h| h.steps(id, &play, stats))
         .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
+}
+
+/// Os `finishing_steps` do DELAYED_TRIGGER que a carta cria; `None` se o herói não tem a carta
+/// portada ou ela não cria um (a foto do ponto de retomada não traz os passos).
+pub fn finishing_steps_of(game: &Game, st: &State, hero: u8, card: CardId) -> Option<Vec<Frame>> {
+    let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
+    hero_effects(game, card)?
+        .steps(id, &play, stats)?
+        .into_iter()
+        .find_map(|f| match f.step {
+            crate::steps::Step::CreateEffect(c)
+                if c.effect.effect_type == crate::active::EffectType::DelayedTrigger =>
+            {
+                Some(c.effect.finishing_steps)
+            }
+            _ => None,
+        })
 }
 
 /// `CardEffect.get_defense_steps`. Os valores são os de quem defende (`_defense_stats_unit_id`:

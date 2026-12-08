@@ -694,7 +694,7 @@ fn retrieve_cards(st: &mut State, h: u8) {
 pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     // O que nasceu na batalha acaba sem os passos de encerramento (como no Python).
     active::expire_effects(st, DurationType::ThisRound);
-    // Marcadores: nenhum herói portado coloca marcador ainda.
+    st.markers = [None; 3];
     active::cleanup_stale_effects(st);
     for h in 0..st.heroes.len() as u8 {
         retrieve_cards(st, h);

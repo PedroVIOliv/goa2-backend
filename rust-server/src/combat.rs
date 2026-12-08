@@ -16,7 +16,7 @@ use crate::engine::{
 use crate::filters::Filter;
 use crate::not_ported;
 use crate::rules;
-use crate::state::{CardId, EntityId, EntityKind, Game, Phase, State};
+use crate::state::{CardId, EntityId, EntityKind, Game, MarkerType, Phase, State};
 use crate::steps::{SelectStep, Step};
 use crate::wire::{EventType, GameEvent, Prompt, V};
 
@@ -154,7 +154,7 @@ impl AttackSequence {
             Step::ReactionWindow { target_key: key }.into(),
             Step::SetActor {
                 actor: UnitRef::Key(Key::DefenderId),
-                save_key: Key::PrePamActor,
+                save_key: Some(Key::PrePamActor),
             }
             .into(),
             Step::CheckPassiveAbilities {
@@ -171,7 +171,7 @@ impl AttackSequence {
             }),
             Step::SetActor {
                 actor: UnitRef::Key(Key::PrePamActor),
-                save_key: Key::DiscardPam,
+                save_key: Some(Key::DiscardPam),
             }
             .into(),
             Step::ResolveDefenseText.into(),
@@ -199,11 +199,7 @@ pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> b
     let Some(h) = attacker.and_then(|a| st.hero_of(a)) else {
         return false;
     };
-    if st.ctx.some(Key::PerformingCardId).is_some() {
-        not_ported!("attack_is_basic com performing_card_id");
-    }
-    st.heroes[h as usize]
-        .current
+    st.performing_card(h)
         .is_some_and(|c| rules::is_basic(game, c))
 }
 
@@ -438,9 +434,12 @@ pub fn reaction_window(
 }
 
 /// `SetActorStep`: guarda quem agia em `save_key` e passa a vez a `actor` (sem ele, nada muda).
-pub fn set_actor(actor: UnitRef, save_key: Key, st: &mut State) -> StepResult {
-    let saved = st.current_actor.map_or(Val::None, Val::Entity);
-    st.ctx.set(save_key, saved);
+/// `save_key: None` é o padrão do Python (`saved_actor_id`), que nenhum passo lê: não guarda.
+pub fn set_actor(actor: UnitRef, save_key: Option<Key>, st: &mut State) -> StepResult {
+    if let Some(key) = save_key {
+        let saved = st.current_actor.map_or(Val::None, Val::Entity);
+        st.ctx.set(key, saved);
+    }
     if let Some(e) = actor.resolve(st) {
         st.current_actor = Some(e);
     }
@@ -487,7 +486,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     let mut wrapped = vec![
         Step::SetActor {
             actor: UnitRef::Key(Key::DefenderId),
-            save_key: Key::PreDefenseActor,
+            save_key: Some(Key::PreDefenseActor),
         }
         .into(),
     ];
@@ -495,7 +494,7 @@ pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     wrapped.push(
         Step::SetActor {
             actor: UnitRef::Key(Key::PreDefenseActor),
-            save_key: Key::Discard,
+            save_key: Some(Key::Discard),
         }
         .into(),
     );
@@ -528,7 +527,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     let mut wrapped = vec![
         Step::SetActor {
             actor: UnitRef::Key(Key::DefenderId),
-            save_key: Key::PreOnblockActor,
+            save_key: Some(Key::PreOnblockActor),
         }
         .into(),
     ];
@@ -536,7 +535,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     wrapped.push(
         Step::SetActor {
             actor: UnitRef::Key(Key::PreOnblockActor),
-            save_key: Key::Discard,
+            save_key: Some(Key::Discard),
         }
         .into(),
     );
@@ -635,6 +634,18 @@ pub fn defeat_unit(
             .actor(killer)
             .target(victim)
     });
+    // O Bounty conta antes de os marcadores do derrotado voltarem à reserva. Os que ele colocou
+    // ficam com quem os tem.
+    let victim_hero = st.hero_of(victim);
+    let mut has_bounty = false;
+    for i in 0..st.markers.len() {
+        if victim_hero.is_some()
+            && st.markers[i].is_some_and(|m| st.hero_of(m.target) == victim_hero)
+        {
+            has_bounty |= i == MarkerType::Bounty as usize;
+            st.markers[i] = None;
+        }
+    }
     crate::active::expire_by_source(game, st, victim);
     let remove = vec![
         Step::RemoveUnit {
@@ -667,6 +678,7 @@ pub fn defeat_unit(
                 7 | 8 => (level, 3, 3),
                 _ => (level, 1, 1),
             };
+            let penalty = penalty + has_bounty as u8;
             if let Some(k) = killer_hero {
                 gold_gained(st, k, kill_gold, "kill");
             }
@@ -759,7 +771,13 @@ pub fn discard_card(card: CardId, h: u8, st: &mut State) -> StepResult {
         st.ctx.set(Key::DiscardSource, Val::Str("current_turn"));
     } else if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
         *slot = None;
-        st.ctx.set(Key::DiscardSource, Val::Str("PLAYED"));
+        // Carta jogada que ainda não resolveu conta como a do turno (a Battle Fury só vale
+        // para carta resolvida).
+        let resolved = st.cards[card as usize].state == CardState::Resolved;
+        st.ctx.set(
+            Key::DiscardSource,
+            Val::Str(if resolved { "PLAYED" } else { "current_turn" }),
+        );
     } else {
         return StepResult::done();
     }
