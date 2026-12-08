@@ -21,6 +21,7 @@ use crate::domain::board::{Board, Hex, Team};
 use crate::domain::state::{Game, GameType, Phase, State, create_game};
 use crate::domain::wire::Events;
 use crate::effects::hero_is_ready;
+use crate::engine::clock::TimeControl;
 use crate::engine::session::{CommandError, GameOptions, Session};
 use serde::Deserialize;
 use serde_json::Value;
@@ -93,8 +94,9 @@ pub struct Setup {
     /// A moeda do desempate vinda de fora (o draft). Sem ela, sai da semente.
     pub tie_breaker: Option<Team>,
     pub rules_version: u32,
-    /// `time_control` não vazio: partida com relógio (fatia F6).
-    pub timed: bool,
+    /// `time_control` do cabeçalho: a partida tem relógio (o relógio em si mora no servidor e
+    /// não se refaz do log: o log só guarda as escolhas que ele tomou, `timer_timeout`).
+    pub time_control: Option<TimeControl>,
 }
 
 #[derive(Deserialize)]
@@ -151,7 +153,15 @@ impl Setup {
             seed: raw.seed,
             tie_breaker,
             rules_version: raw.rules_version.unwrap_or(0),
-            timed: raw.time_control.is_some_and(|v| !v.is_null()),
+            time_control: match raw.time_control {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(TimeControl::validate(&v).map_err(|issues| {
+                    let why = issues
+                        .first()
+                        .map_or_else(String::new, |i| format!(": {}", i.msg));
+                    ReplayError::Setup(format!("time_control is not valid{why}"))
+                })?),
+            },
         })
     }
 }
@@ -175,11 +185,6 @@ pub fn build(
 ) -> Result<Replayed, ReplayError> {
     if setup.rules_version != RULES_VERSION {
         return Err(ReplayError::Rules(setup.rules_version));
-    }
-    if setup.timed {
-        return Err(ReplayError::Unsupported(
-            "a game with time control (clock slice)".into(),
-        ));
     }
     for name in setup.red.iter().chain(&setup.blue) {
         let ready = heroes
@@ -269,7 +274,14 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .map(drop)
                 .map_err(|e| command_error(kind, e))
         };
-    match kind {
+    // `timer_timeout`: o Python traduz a escolha automática para a decisão que ela foi
+    // (`{**decision, "type": action}`) e a aplica como qualquer outra.
+    let action = record.get("action").and_then(Value::as_str);
+    let effective = match (kind, action) {
+        ("timer_timeout", Some(action)) => action,
+        _ => kind,
+    };
+    match effective {
         "commit" => {
             let card = record
                 .get("card")
@@ -289,8 +301,23 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .map_err(|e| command_error(kind, e))
         }
         "input" => {
-            let h = hero(kind)?;
-            input(kind, truthy(record.get("automatic")), game, st, session, h)
+            // A escolha automática do relógio é final, e o desfazer ao vivo foi congelado antes
+            // dela. O `hero` de um pedido de time sem dono de resolução é `team:COR`: ninguém na
+            // mesa, e a resposta não depende de herói (só o upgrade lê o herói, e esse é sempre
+            // de um herói).
+            let automatic = kind == "timer_timeout" || truthy(record.get("automatic"));
+            let h = if kind == "timer_timeout" {
+                hero(kind).or_else(|e| {
+                    if hero_id.is_some_and(|id| id.starts_with("team:")) {
+                        Ok(0)
+                    } else {
+                        Err(e)
+                    }
+                })?
+            } else {
+                hero(kind)?
+            };
+            input(kind, automatic, game, st, session, h)
         }
         "rollback" => {
             let h = hero(kind)?;
@@ -299,15 +326,6 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .map(drop)
                 .map_err(|e| command_error(kind, e))
         }
-        "timer_timeout" => match record.get("action").and_then(Value::as_str) {
-            Some("input") => {
-                let h = hero(kind)?;
-                input(kind, true, game, st, session, h)
-            }
-            other => Err(ReplayError::Unsupported(format!(
-                "timer_timeout with action {other:?}"
-            ))),
-        },
         "ov_rewind" => Err(ReplayError::Rewind(
             "ov_rewind must be handled by the replay driver".into(),
         )),

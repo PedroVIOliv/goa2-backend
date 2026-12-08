@@ -8,6 +8,7 @@
 //! Escreve-se abrindo o arquivo a cada linha (como o Python): uma partida parada não segura
 //! descritor de arquivo, então o número de partidas no disco não esbarra no limite do processo.
 
+use goa2::engine::clock::TimeControl;
 use goa2::engine::replay::{RULES_VERSION, Setup, is_decision};
 use goa2::engine::session::GameOptions;
 use goa2::engine::starting_positions::{SwapRequest, id_hex};
@@ -62,7 +63,7 @@ struct SetupLine<'a> {
     tie_breaker_team: Option<&'a str>,
     player_names: &'a Map<String, Value>,
     rules_version: u32,
-    time_control: Option<()>,
+    time_control: Option<Value>,
     engine: String,
     created_at: f64,
     ts: f64,
@@ -94,7 +95,7 @@ pub fn setup_line(
         }),
         player_names,
         rules_version: RULES_VERSION,
-        time_control: None,
+        time_control: setup.time_control.as_ref().map(TimeControl::to_json),
         engine: format!("goa2-rust-{}", env!("CARGO_PKG_VERSION")),
         created_at,
         ts: created_at,
@@ -206,6 +207,11 @@ pub struct Meta {
     /// arquivo da partida comum é o de sempre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swaps: Option<SwapMeta>,
+    /// O estado do relógio de uma partida com tempo (`Clock::to_json`): fica fora do log, que só
+    /// guarda as escolhas automáticas, e precisa sobreviver a um reinício. Ausente numa partida
+    /// sem tempo, então o arquivo dela é o de sempre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Value>,
 }
 
 /// `Meta::swaps`: o contador dos ids de pedido já emitidos e os pedidos ainda pendentes.
@@ -322,7 +328,7 @@ mod tests {
             seed: u128::MAX - 12345,
             tie_breaker: None,
             rules_version: RULES_VERSION,
-            timed: false,
+            time_control: None,
         }
     }
 
@@ -398,6 +404,7 @@ mod tests {
             joined: false,
             undo: true,
             swaps: None,
+            clock: None,
         };
         meta.write(&path).unwrap();
         // Sem pedido de troca o arquivo é o de sempre: a chave nem aparece.

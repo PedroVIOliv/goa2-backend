@@ -511,6 +511,7 @@ fn game() -> NewGame {
         game_type: GameType::Long,
         cheats_enabled: false,
         player_names: vec![],
+        time_control: None,
     }
 }
 
@@ -592,10 +593,19 @@ async fn a_stale_game_leaves_the_server_but_its_replay_outlives_it_until_the_rep
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
     let dir = Dir::new("unjoined");
-    let reg = Registry::new(dir.config()).expect("registro");
+    let text = goa2_server::textlog::TextLogConfig {
+        dir: dir.0.join("text"),
+        max_bytes: Some(1 << 20),
+    };
+    let reg = Registry::new(Config {
+        text_log: Some(text.clone()),
+        ..dir.config()
+    })
+    .expect("registro");
     let store = dir.store();
     let unopened = reg.create(game()).await.expect("cria");
     let opened = reg.create(game()).await.expect("cria");
+    assert!(text.path(&unopened.game_id).exists() && text.path(&opened.game_id).exists());
     // Nenhum jogador entrou na primeira; na segunda entrou (`joined`).
     let _player = {
         let tx = reg.game(&opened.game_id).await.unwrap();
@@ -628,9 +638,14 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
     assert!(reg.resolve_token(&unopened.player_tokens[0].1).is_none());
     assert!(!store.meta_path(&unopened.game_id).exists());
     assert!(!store.log_path(&unopened.game_id).exists());
+    assert!(
+        !text.path(&unopened.game_id).exists(),
+        "o log de texto sai junto"
+    );
     // A aberta, com conexão, fica.
     assert!(reg.resolve_token(&opened.player_tokens[0].1).is_some());
     assert!(store.log_path(&opened.game_id).exists());
+    assert!(text.path(&opened.game_id).exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -3,8 +3,8 @@
 //! estado de jogo: não se grava, não aparece na visão e some num reinício. Só o resultado entra no
 //! log (`ov_rewind`).
 //!
-//! Na fatia F5 só a família `rewind` existe; `patch`, `unstick`, `pause` e `reveal_player` (F7)
-//! recebem um `ERROR` que diz isso.
+//! Existem as famílias `rewind` (F5) e `pause` (F6, o consenso que congela o relógio); `patch`,
+//! `unstick` e `reveal_player` (F7) recebem um `ERROR` que diz isso.
 
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -12,14 +12,16 @@ use std::time::{Duration, Instant};
 /// `FAMILIES`.
 pub const FAMILIES: [&str; 5] = ["patch", "unstick", "rewind", "pause", "reveal_player"];
 
-/// Uma proposta de rewind aberta.
+/// Uma proposta aberta: `rewind` ou `pause`.
 #[derive(Clone, Debug)]
 pub struct Proposal {
     /// 12 dígitos hexadecimais (`uuid4().hex[:12]`).
     pub id: String,
     pub proposer: String,
-    /// Posição (no log) antes da qual a partida volta.
-    pub to: usize,
+    /// `"rewind"` ou `"pause"`.
+    pub family: &'static str,
+    /// Posição (no log) antes da qual a partida volta; só o rewind tem.
+    pub to: Option<usize>,
     pub summary: String,
     /// Os jogadores conectados no momento da proposta, em ordem.
     pub eligible: Vec<String>,
@@ -32,7 +34,7 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    /// A proposta nova, com o voto "sim" do proponente.
+    /// A proposta de rewind nova, com o voto "sim" do proponente.
     pub fn new(
         id: String,
         proposer: String,
@@ -43,10 +45,32 @@ impl Proposal {
     ) -> Proposal {
         Proposal {
             id,
+            family: "rewind",
             summary: format!("Rewind the game to decision {to}"),
             votes: vec![(proposer.clone(), true)],
             proposer,
-            to,
+            to: Some(to),
+            eligible,
+            expires_at: now + timeout.as_secs_f64(),
+            deadline: Instant::now() + timeout,
+        }
+    }
+
+    /// A proposta de pausa (`family: "pause"`): sem `to`, sem `op`, sem `args`.
+    pub fn pause(
+        id: String,
+        proposer: String,
+        eligible: Vec<String>,
+        now: f64,
+        timeout: Duration,
+    ) -> Proposal {
+        Proposal {
+            id,
+            family: "pause",
+            summary: "Pause the match".to_string(),
+            votes: vec![(proposer.clone(), true)],
+            proposer,
+            to: None,
             eligible,
             expires_at: now + timeout.as_secs_f64(),
             deadline: Instant::now() + timeout,
@@ -120,7 +144,7 @@ impl Proposal {
             "type": "OVERRIDE_PROPOSED",
             "proposal_id": self.id,
             "proposer_hero_id": self.proposer,
-            "family": "rewind",
+            "family": self.family,
             "op": null,
             "args": Map::new(),
             "to": self.to,
