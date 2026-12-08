@@ -1822,3 +1822,153 @@ fn validate_repeat_combines_the_repeat_rule_with_a_flag() {
     run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
     assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(false)));
 }
+
+/// O palpite do Bain (F6): `GuessCardColorStep` pergunta a quem age as cores que podem estar na
+/// mão do alvo, e `RevealAndResolveGuessStep` revela, guarda o resultado, registra a tentativa no
+/// palpite público e marca a fronteira do desfazer (`rollback_reanchor_pending`), como no Python.
+#[test]
+fn guess_card_color_and_reveal_mark_the_undo_boundary() {
+    use goa2::data::Color;
+    use goa2::engine::Player;
+    use goa2::engine::steps::selection::{GuessCardColor, RevealAndResolveGuess};
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    let card = st.heroes[1].hand[0];
+    let actual = g.cards[card as usize].color.unwrap();
+    st.ctx.set(Key::VictimId, Val::Entity(brogan));
+    st.ctx.set(Key::ChosenCard, Val::Card(card));
+    let guess = || {
+        vec![
+            Step::GuessCardColor(GuessCardColor {
+                output_key: Key::GuessedColor,
+                victim_key: Some(Key::VictimId),
+                card_key: Some(Key::ChosenCard),
+                attempt: 1,
+                announced: false,
+            }),
+            Step::RevealAndResolveGuess(RevealAndResolveGuess {
+                card_key: Key::ChosenCard,
+                guess_key: Key::GuessedColor,
+                victim_key: Key::VictimId,
+                correct_key: Key::GuessCorrect,
+                wrong_key: Key::GuessWrong,
+                attempt: 1,
+            }),
+        ]
+    };
+    run(&g, &mut st, guess());
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.player, Player::Hero(0), "quem age palpita");
+    assert!(request.options.contains(&Sel::Color(actual)));
+    assert!(
+        request
+            .options
+            .iter()
+            .all(|o| matches!(o, Sel::Color(c) if *c != Color::Purple)),
+        "só cores de carta nomeáveis"
+    );
+    // Só o fato de a carta ter sido posta para o palpite é público; a cor ainda não.
+    let announced = st.card_guess.as_ref().unwrap();
+    assert_eq!(announced.attempts.len(), 1);
+    assert_eq!(announced.attempts[0].actual, None);
+    assert!(!st.ctx.truthy(Key::RollbackReanchorPending));
+
+    submit_input(&mut st, Sel::Color(actual)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none());
+    assert_eq!(st.ctx.get(Key::GuessCorrect), Some(&Val::Bool(true)));
+    assert_eq!(st.ctx.get(Key::GuessWrong), Some(&Val::None));
+    assert!(
+        st.ctx.truthy(Key::RollbackReanchorPending),
+        "a revelação vaza a mão"
+    );
+    let attempt = st.card_guess.as_ref().unwrap().attempts[0];
+    assert_eq!(
+        (attempt.guessed, attempt.actual, attempt.correct),
+        (Some(actual), Some(actual), Some(true))
+    );
+
+    // Errar: as chaves trocam, e uma tentativa 1 nova recomeça o palpite.
+    let wrong = Color::NAMEABLE.into_iter().find(|c| *c != actual).unwrap();
+    st.ctx.remove(Key::RollbackReanchorPending);
+    run(&g, &mut st, guess());
+    submit_input(&mut st, Sel::Color(wrong)).unwrap();
+    process_stack(&g, &mut st);
+    assert_eq!(st.ctx.get(Key::GuessCorrect), Some(&Val::None));
+    assert_eq!(st.ctx.get(Key::GuessWrong), Some(&Val::Bool(true)));
+    assert!(st.ctx.truthy(Key::RollbackReanchorPending));
+    let guess = st.card_guess.as_ref().unwrap();
+    assert_eq!(guess.attempts.len(), 1);
+    assert_eq!(guess.attempts[0].correct, Some(false));
+}
+
+/// Tigerclaw, Cloak and Daggers (`get_passive_steps`): repetir o ataque básico de uma carta com
+/// efeito (a `blink_strike`) refaz os passos dela e proíbe o alvo do último combate na seleção e
+/// no ataque; sem o efeito (ataque secundário), o ataque comum leva a mesma proibição; a ação
+/// repetida não se repete. Nenhuma partida gravada repete a `blink_strike` ou a
+/// `blend_into_shadows` (ver "Não coberto" em `docs/construcao.md`).
+#[test]
+fn cloak_and_daggers_repeats_the_basic_attack_without_the_last_target() {
+    use goa2::data::Trigger;
+    use goa2::engine::Frame;
+    let (g, mut st) = game(&["Tigerclaw"], &["Brogan"]);
+    st.heroes[0].level = 8;
+    let card_of = |id: &str| {
+        g.heroes[0]
+            .deck
+            .clone()
+            .find(|c| g.cards[*c as usize].effect_id == id)
+            .unwrap()
+    };
+    let (blink, blend) = (card_of("blink_strike"), card_of("blend_into_shadows"));
+    let ultimate = g.heroes[0].ultimate.unwrap();
+    let passive = |st: &State| {
+        goa2::effects::get_passive_steps(&g, st, 0, ultimate, Trigger::AfterBasicAction)
+    };
+    let excludes_last_target = |f: &Filter| {
+        matches!(f, Filter::ExcludeIdentity { exclude_self: false, exclude_keys }
+            if exclude_keys == &[Key::LastCombatTarget])
+    };
+    let attacks = |steps: &[Frame]| {
+        steps
+            .iter()
+            .filter(|f| matches!(&f.step, Step::AttackSequence(a) if a.target_filters.iter().any(excludes_last_target)))
+            .count()
+    };
+
+    st.ctx
+        .set(Key::BasicActionType, Val::Action(Action::Attack));
+    st.ctx.set(Key::BasicActionValue, Val::Int(4));
+    st.ctx.set(Key::BasicActionRange, Val::Int(1));
+    st.heroes[0].current = Some(blink);
+    st.ctx.set(Key::BasicActionEffectId, Val::Card(blink));
+    let rebuilt = passive(&st);
+    assert!(matches!(rebuilt[0].step, Step::CheckLanePush));
+    let selects = rebuilt
+        .iter()
+        .any(|f| matches!(&f.step, Step::Select(s) if s.filters.iter().any(excludes_last_target)));
+    assert!(
+        selects,
+        "a seleção do alvo da piscada também exclui o último alvo"
+    );
+    assert_eq!(
+        attacks(&rebuilt),
+        0,
+        "o ataque da piscada já tem o alvo guardado"
+    );
+
+    st.ctx.remove(Key::BasicActionEffectId);
+    let plain = passive(&st);
+    assert_eq!(plain.len(), 2);
+    assert_eq!(attacks(&plain), 1);
+
+    // Perícia básica com efeito (a `blend_into_shadows`): os passos dela, sem filtro novo.
+    st.ctx.set(Key::BasicActionType, Val::Action(Action::Skill));
+    st.heroes[0].current = Some(blend);
+    st.ctx.set(Key::BasicActionEffectId, Val::Card(blend));
+    assert!(passive(&st).len() > 2);
+
+    // Uma ação já repetida não se repete.
+    st.ctx.set(Key::RepeatedAction, Val::Bool(true));
+    assert!(passive(&st).is_empty());
+}
