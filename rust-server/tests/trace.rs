@@ -962,8 +962,13 @@ fn segment(
             Some(h) => Some(game.heroes[h as usize].id.as_str()),
             None => st.winner.map(|t| t.name()),
         };
-        if st.phase != Phase::GameOver
-            || json!(winner) != end_of_game["winner"]
+        // A partida cortada por `--max-rounds` (os cenários) ou pelo teto de passos do Python (uma
+        // caça que não acaba) para sem vencedor: só o resumo final conta.
+        let capped = matches!(
+            end_of_game["reason"].as_str(),
+            Some("max_rounds" | "max_steps")
+        );
+        if (!capped && (st.phase != Phase::GameOver || json!(winner) != end_of_game["winner"]))
             || digest(game, &st) != end_of_game["final"]
         {
             return Err(format!(
@@ -977,6 +982,9 @@ fn segment(
         contract
             .events(game, &mut st, &end_of_game["events"], n > 0)
             .map_err(|e| format!("no fim da partida: {e}"))?;
+        if capped {
+            return Ok(format!("{n} de {n} decisões; corte da partida igual"));
+        }
         return Ok(format!(
             "{n} de {n} decisões; fim da partida igual (vencedor {})",
             end_of_game["winner"]
@@ -1088,35 +1096,39 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
             views: ViewCheck::default(),
         };
         st.events = Events::on();
-        match replay(&game, &mut st, decisions, 0, &mut contract, true) {
-            Ok((n, stop)) => {
-                // Herói pronto não chega a um `not_ported!`: parar antes do fim é falha.
-                if contract.strict && stop != "fim da partida" {
-                    failures.push(format!(
-                        "{file} semente {seed}: partida de heróis prontos parou em {n} de {} decisões: {stop}",
-                        decisions.len()
-                    ));
-                }
-                let mut line = format!(
-                    "{file} semente {seed}: {n} de {} decisões; {stop}",
-                    decisions.len()
-                );
-                // A partida inteira: os eventos de depois da última decisão.
-                if stop == "fim da partida" {
-                    let end = finish(&game, &mut st).and_then(|stopped| match stopped {
-                        Some(msg) => Ok(format!("; {msg}")),
-                        None => contract
-                            .events(&game, &mut st, &g["end"]["events"], true)
-                            .map(|()| String::new()),
-                    });
-                    match end {
-                        Ok(more) => line += &more,
-                        Err(e) => failures.push(format!("{file} semente {seed}: no fim: {e}")),
+        // Cenário (`gravar_empurrao.py`): o Python arrumou o estado no meio da partida, sem
+        // decisão, então o replay desde o começo não vale; só os trechos a partir das fotos.
+        if head["scenario"].is_null() {
+            match replay(&game, &mut st, decisions, 0, &mut contract, true) {
+                Ok((n, stop)) => {
+                    // Herói pronto não chega a um `not_ported!`: parar antes do fim é falha.
+                    if contract.strict && stop != "fim da partida" {
+                        failures.push(format!(
+                            "{file} semente {seed}: partida de heróis prontos parou em {n} de {} decisões: {stop}",
+                            decisions.len()
+                        ));
                     }
+                    let mut line = format!(
+                        "{file} semente {seed}: {n} de {} decisões; {stop}",
+                        decisions.len()
+                    );
+                    // A partida inteira: os eventos de depois da última decisão.
+                    if stop == "fim da partida" {
+                        let end = finish(&game, &mut st).and_then(|stopped| match stopped {
+                            Some(msg) => Ok(format!("; {msg}")),
+                            None => contract
+                                .events(&game, &mut st, &g["end"]["events"], true)
+                                .map(|()| String::new()),
+                        });
+                        match end {
+                            Ok(more) => line += &more,
+                            Err(e) => failures.push(format!("{file} semente {seed}: no fim: {e}")),
+                        }
+                    }
+                    report.push(format!("{line}; {}", contract.summary()));
                 }
-                report.push(format!("{line}; {}", contract.summary()));
+                Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
             }
-            Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
         }
         compared += contract.same;
         // Trecho a trecho, a partir de cada ponto de retomada.

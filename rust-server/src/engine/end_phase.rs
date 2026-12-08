@@ -238,7 +238,7 @@ pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
         return StepResult::done();
     }
     if game.board.lanes.len() > 1 {
-        not_ported!("CheckLanePushStep com várias faixas (_resolve_multi_lane)");
+        return resolve_multi_lane(game, st, &triggered);
     }
     StepResult::then(
         triggered
@@ -1473,5 +1473,118 @@ pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::domai
         Some(crate::domain::board::Team::Blue)
     } else {
         None
+    }
+}
+
+/// `CheckLanePushStep._resolve_multi_lane`: com várias faixas o empurrão é simultâneo e o fim
+/// da partida se decide antes de mexer em qualquer zona. Os resultados saem todos antes da
+/// primeira mudança; depois: trono dos dois lados, empate; trono de um lado, vitória
+/// (`LANE_PUSH`); alguma onda em 0, comparação das zonas entre cada trono e as zonas de
+/// batalha já empurradas (`LAST_PUSH`, ou empate); senão, só a mecânica de cada empurrão.
+/// Fora do caminho quente (só mapa de várias faixas, no fim da rodada).
+#[cold]
+#[inline(never)]
+fn resolve_multi_lane(game: &Game, st: &mut State, triggered: &[(u8, Team)]) -> StepResult {
+    let outcomes: Vec<(u8, Team, Option<ZoneId>, bool)> = triggered
+        .iter()
+        .map(|&(lane, loser)| {
+            let (target, throne) = push_target_zone(game, st, loser, lane);
+            (lane, loser, target, throne)
+        })
+        .collect();
+    // As ondas das faixas disparadas viram, mesmo no empate.
+    let waves = std::sync::Arc::make_mut(&mut st.waves);
+    for o in &outcomes {
+        waves[o.0 as usize] = waves[o.0 as usize].saturating_sub(1);
+    }
+    let game_over = |winner: Team, condition| {
+        StepResult::then(vec![
+            Step::TriggerGameOver {
+                winner: crate::engine::combat::Winner::Team(winner),
+                condition,
+            }
+            .into(),
+        ])
+    };
+    let mut throne_winners = [false; 2];
+    for o in outcomes.iter().filter(|o| o.3) {
+        throne_winners[o.1.other().index()] = true;
+    }
+    match throne_winners {
+        [true, true] => return tie_remedy(game, st, &outcomes),
+        [true, false] => return game_over(Team::Red, Victory::LanePush),
+        [false, true] => return game_over(Team::Blue, Victory::LanePush),
+        [false, false] => {}
+    }
+    if st.waves.contains(&0) {
+        let mut totals = [0i32; 2];
+        for lane in 0..st.battle_zones.len() {
+            let zone = outcomes
+                .iter()
+                .find(|o| o.0 as usize == lane)
+                .and_then(|o| o.2)
+                .unwrap_or(st.battle_zones[lane]);
+            for team in [Team::Red, Team::Blue] {
+                totals[team.index()] += zones_between(game, team, lane, zone);
+            }
+        }
+        if totals[0] != totals[1] {
+            let winner = if totals[0] > totals[1] {
+                Team::Red
+            } else {
+                Team::Blue
+            };
+            return game_over(winner, Victory::LastPush);
+        }
+        return tie_remedy(game, st, &outcomes);
+    }
+    StepResult::then(
+        outcomes
+            .iter()
+            .filter_map(|&(lane, losing_team, target, _)| {
+                Some(
+                    Step::LanePush {
+                        lane,
+                        losing_team,
+                        target_zone: Some(target?),
+                        skip_wave_counter: true,
+                    }
+                    .into(),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// `CheckLanePushStep._tie_remedy`: as zonas não mudam; cada faixa disparada varre os lacaios
+/// da própria zona de batalha e os faz nascer de novo.
+fn tie_remedy(
+    game: &Game,
+    st: &mut State,
+    outcomes: &[(u8, Team, Option<ZoneId>, bool)],
+) -> StepResult {
+    let mut displacements = Vec::new();
+    for o in outcomes {
+        let zone = st.battle_zones[o.0 as usize];
+        wipe_minions_in_zone(game, st, zone);
+        displacements.extend(respawn_minions_at_spawn_points(game, st, o.0, zone));
+    }
+    if displacements.is_empty() {
+        return StepResult::done();
+    }
+    StepResult::then(vec![Step::ResolveDisplacement { displacements }.into()])
+}
+
+/// `zones_between`: as zonas entre o trono do time e a zona dada, na faixa (0 se a zona não
+/// está nela).
+fn zones_between(game: &Game, team: Team, lane: usize, zone: ZoneId) -> i32 {
+    let zones = &game.board.lanes[lane].zones;
+    let Some(idx) = zones.iter().position(|z| *z == zone) else {
+        return 0;
+    };
+    let idx = idx as i32;
+    match team {
+        Team::Red => (idx - 1).max(0),
+        Team::Blue => (zones.len() as i32 - 2 - idx).max(0),
     }
 }

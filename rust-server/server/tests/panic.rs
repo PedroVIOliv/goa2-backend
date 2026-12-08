@@ -5,7 +5,7 @@
 //! carta do primeiro a agir; por isso ela joga a carta de maior iniciativa e o adversário a de menor.
 //! A partida é montada direto com o motor, sem passar pelo `POST /games` (que não aceita esse
 //! herói). Quando a Cordelia for portada, este caminho deixa de entrar em pânico e o teste precisa
-//! de outro (hoje o que resta é o `CheckLanePushStep` de várias faixas).
+//! de outro.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;

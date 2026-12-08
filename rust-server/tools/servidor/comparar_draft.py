@@ -20,14 +20,8 @@ used = Counter()  # quantas vezes cada diferença permitida foi usada
 seen = Counter()  # o que bateu, por seção (a cobertura)
 diffs = []
 
-MAP_TEXT = "Map 'across_the_river' is not playable on this server yet"
-
 # Diferenças de propósito do REST: marca da sonda -> (o que o Python faz, o que o Rust faz).
 DIF_REST = {
-    "mapa-multifaixa": (
-        lambda e: e["status"] in (200, 201),
-        lambda e: e["status"] == 400 and e["resp"] == {"detail": MAP_TEXT},
-    ),
     "barra-final": (
         lambda e: e["status"] == 200,
         lambda e: e["status"] == 404 and e["resp"] == {"detail": "Not Found"},
@@ -117,16 +111,11 @@ def compare_rest(py_all, rs_all):
 
 
 def compare_maps(where, py, rs):
-    """`GET /drafts/maps`: a lista do Rust é a do Python sem os mapas de várias faixas, na mesma
-    ordem (a diferença permitida das listas, seção 7)."""
+    """`GET /drafts/maps`: a lista do Rust é a do Python, na mesma ordem."""
     if py["status"] != 200 or rs["status"] != 200:
         differ(where, "status", py["status"], rs["status"])
         return
-    kept = [m for m in py["resp"] if m in rs["resp"]]
-    dropped = [m for m in py["resp"] if m not in rs["resp"]]
-    if kept == rs["resp"] and dropped == ["across_the_river", "magma_and_ice"]:
-        used["GET /drafts/maps: o Rust não lista os mapas de várias faixas (a lista do Python na mesma ordem)"] += 1
-    else:
+    if py["resp"] != rs["resp"]:
         differ(where, "resp", py["resp"], rs["resp"], "lista de mapas")
 
 
