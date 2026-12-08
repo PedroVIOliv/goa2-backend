@@ -327,6 +327,11 @@ impl TextLog {
         ));
     }
 
+    /// `log_clock`: um aviso do relógio (`STARTED`, `PAUSED`, `RESUMED`, `SUSPENDED`...).
+    pub fn clock(&mut self, event: &str) {
+        self.info(&format!("CLOCK: {event}"));
+    }
+
     pub fn ws_connect(&mut self, hero: Option<&str>) {
         self.info(&format!("WS_CONNECT: {}", hero.unwrap_or("spectator")));
     }

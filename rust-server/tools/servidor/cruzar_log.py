@@ -138,7 +138,10 @@ def log_lines(path):
         if line.strip():
             # `parse_int` mantém a semente de 128 bits inteira.
             record = json.loads(line)
-            lines.append({k: v for k, v in record.items() if k not in RUN_KEYS})
+            # O `request_id` de um `timer_timeout` é sorteado em cada motor (uuid4 no Python, derivado
+            # da semente no Rust): não é decisão de jogo.
+            skip = RUN_KEYS + (("request_id",) if record.get("type") == "timer_timeout" else ())
+            lines.append({k: v for k, v in record.items() if k not in skip})
     return lines
 
 
