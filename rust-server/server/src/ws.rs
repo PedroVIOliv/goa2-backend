@@ -9,19 +9,18 @@
 use crate::live::{Cmd, Out};
 use crate::registry::{GameError, Registry};
 use crate::rest::{Reg, query_param};
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use crate::socket::{Incoming, Socket, Upgrade};
 use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::response::Response;
+use bytes::Bytes;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, interval, timeout};
+use tokio::time::{Instant, interval};
 
 /// Ping do protocolo a cada 20 s e queda sem resposta no ping seguinte (os padrões do uvicorn).
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(20);
-/// Quanto esperar o `Close` do outro lado depois de mandar o nosso.
-pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// O ritmo de mensagens de uma conexão (`GOA2_MAX_MSGS_PER_SEC`; zero desliga): uma janela de 1 s.
 /// Passou do teto, o autor recebe um `ERROR` (uma vez por janela) e o resto da janela é
@@ -90,45 +89,21 @@ pub async fn game_ws(
     State(reg): Reg,
     Path(game_id): Path<String>,
     uri: Uri,
-    upgrade: WebSocketUpgrade,
+    upgrade: Upgrade,
 ) -> Response {
     let token = query_param(&uri, "token").unwrap_or_default();
-    let config = &reg.config;
-    // Buffers pequenos: o padrão do tungstenite é 128 KiB de leitura e de escrita por conexão.
-    upgrade
-        .max_message_size(config.max_message_bytes)
-        .max_frame_size(config.max_message_bytes)
-        .read_buffer_size(16 * 1024)
-        .write_buffer_size(0)
-        .on_upgrade(move |socket| serve(socket, reg, game_id, token))
-}
-
-pub(crate) async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
-    close_with(socket, code, reason.into()).await;
-}
-
-pub(crate) async fn close_with(socket: &mut WebSocket, code: u16, reason: String) {
-    let frame = CloseFrame {
-        code,
-        reason: reason.into(),
-    };
-    if socket.send(Message::Close(Some(frame))).await.is_err() {
-        return;
-    }
-    // Espera o `Close` do cliente (ou o fim da conexão): sair logo pode derrubar o TCP antes de
-    // ele ler o nosso.
-    let _ = timeout(CLOSE_WAIT, async {
-        while let Some(Ok(_)) = socket.recv().await {}
+    let (deflate, ceiling) = (reg.deflate.clone(), reg.config.max_message_bytes);
+    upgrade.accept(&deflate, ceiling, move |socket| {
+        serve(socket, reg, game_id, token)
     })
-    .await;
 }
 
-async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token: String) {
+async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: String) {
     let Some((token_game, seat)) = reg.resolve_token(&token) else {
-        return close(&mut socket, 4001, "Invalid token").await;
+        return socket.close(4001, "Invalid token").await;
     };
     if token_game != game_id {
-        return close(&mut socket, 4003, "Token does not match game").await;
+        return socket.close(4003, "Token does not match game").await;
     }
     let conn = reg.next_conn_id();
     let (out_tx, mut out_rx) = mpsc::channel::<Out>(reg.config.out_queue);
@@ -143,16 +118,16 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
     let commands = loop {
         let commands = match reg.game(&game_id).await {
             Ok(commands) => commands,
-            Err(GameError::NotFound) => return close(&mut socket, 4004, "Game not found").await,
-            Err(GameError::Busy) => return close(&mut socket, 1013, "Try again later").await,
+            Err(GameError::NotFound) => return socket.close(4004, "Game not found").await,
+            Err(GameError::Busy) => return socket.close(1013, "Try again later").await,
             Err(GameError::Unrecoverable(why)) => {
                 // A mesa lê o motivo no `ERROR` e o fechamento diz que não adianta reconectar.
                 let error = serde_json::json!({
                     "type": "ERROR",
                     "detail": format!("The game could not be restored from its log: {why}"),
                 });
-                let _ = socket.send(Message::Text(error.to_string().into())).await;
-                return close(&mut socket, 1011, "Game could not be restored").await;
+                socket.send_text(Bytes::from(error.to_string())).await;
+                return socket.close(1011, "Game could not be restored").await;
             }
         };
         match commands.send(join).await {
@@ -161,7 +136,7 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
                 join = back;
                 tries += 1;
             }
-            Err(_) => return close(&mut socket, 1011, "Game is gone").await,
+            Err(_) => return socket.close(1011, "Game is gone").await,
         }
     };
 
@@ -174,62 +149,55 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
         tokio::select! {
             out = out_rx.recv() => match out {
                 Some(Out::Text(text)) => {
-                    if socket.send(Message::Text(text.as_ref().into())).await.is_err() {
+                    if !socket.send_text(text).await {
                         break;
                     }
                 }
                 Some(Out::Close(code, reason)) => {
-                    close(&mut socket, code, reason).await;
+                    socket.close(code, reason).await;
                     break;
                 }
                 // A partida soltou esta conexão (fila cheia) ou morreu.
                 None => {
-                    close(&mut socket, 1013, "Try again later").await;
+                    socket.close(1013, "Try again later").await;
                     break;
                 }
             },
             incoming = socket.recv() => {
                 let text = match incoming {
-                    Some(Ok(Message::Text(text))) => text.as_str().to_string(),
-                    Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned(),
-                    Some(Ok(Message::Pong(_))) => {
+                    Some(Ok(Incoming::Text(text))) => text,
+                    Some(Ok(Incoming::Pong)) => {
                         waiting_pong = false;
                         continue;
                     }
-                    Some(Ok(Message::Ping(_))) => continue,
-                    Some(Ok(Message::Close(_))) => {
-                        // O tungstenite só manda a resposta ao `Close` do cliente na próxima leitura.
-                        let _ = timeout(CLOSE_WAIT, socket.recv()).await;
+                    Some(Ok(Incoming::Other)) => continue,
+                    // A resposta ao `Close` do cliente (ou o `Close` do erro: 1009 se a mensagem
+                    // passou do teto) só sai na próxima leitura.
+                    Some(Ok(Incoming::Close) | Err(_)) => {
+                        socket.settle().await;
                         break;
                     }
                     None => break,
-                    Some(Err(e)) => {
-                        // Quadro acima do teto (`Capacity`) fecha com 1009; o resto é conexão caída.
-                        if e.to_string().contains("too long") || e.to_string().contains("Space limit") {
-                            close(&mut socket, 1009, "Message too big").await;
-                        }
-                        break;
-                    }
                 };
                 match gate.admit(Instant::now()) {
                     Gate::Pass => {}
                     Gate::Warn => {
                         let error = r#"{"type":"ERROR","detail":"Rate limit exceeded"}"#;
-                        if socket.send(Message::Text(error.into())).await.is_err() {
+                        if !socket.send_text(Bytes::from_static(error.as_bytes())).await {
                             break;
                         }
                         continue;
                     }
                     Gate::Drop => continue,
                     Gate::Close => {
-                        close(&mut socket, 1008, "Rate limit exceeded").await;
+                        socket.close(1008, "Rate limit exceeded").await;
                         break;
                     }
                 }
                 // Fila de comandos cheia: o autor recebe `ERROR`, a partida não espera por ele.
                 if commands.try_send(Cmd::Text { conn, text }).is_err() {
                     let error = r#"{"type":"ERROR","detail":"Server busy, try again"}"#;
-                    if socket.send(Message::Text(error.into())).await.is_err() {
+                    if !socket.send_text(Bytes::from_static(error.as_bytes())).await {
                         break;
                     }
                 }
@@ -239,7 +207,7 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
                     break;
                 }
                 waiting_pong = true;
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if !socket.ping().await {
                     break;
                 }
             }

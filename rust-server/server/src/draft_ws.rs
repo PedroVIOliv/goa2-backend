@@ -12,31 +12,29 @@
 use crate::draft_registry::ConnectFault;
 use crate::live::Out;
 use crate::rest::{Reg, query_param};
+use crate::socket::{Incoming, Socket, Upgrade};
 use crate::store;
-use crate::ws::{CLOSE_WAIT, Gate, PING_EVERY, RateGate, close};
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use crate::ws::{Gate, PING_EVERY, RateGate};
 use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::response::Response;
+use bytes::Bytes;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, interval, timeout};
+use tokio::time::{Instant, interval};
 
 pub async fn draft_ws(
     State(reg): Reg,
     Path(draft_id): Path<String>,
     uri: Uri,
-    upgrade: WebSocketUpgrade,
+    upgrade: Upgrade,
 ) -> Response {
     let token = query_param(&uri, "token").unwrap_or_default();
-    let config = &reg.config;
-    upgrade
-        .max_message_size(config.max_message_bytes)
-        .max_frame_size(config.max_message_bytes)
-        .read_buffer_size(16 * 1024)
-        .write_buffer_size(0)
-        .on_upgrade(move |socket| serve(socket, reg, draft_id, token))
+    let (deflate, ceiling) = (reg.deflate.clone(), reg.config.max_message_bytes);
+    upgrade.accept(&deflate, ceiling, move |socket| {
+        serve(socket, reg, draft_id, token)
+    })
 }
 
 /// A resposta a uma mensagem do cliente: `GET_VIEW` pede o estado; o resto é erro.
@@ -57,7 +55,7 @@ fn answer(text: &str) -> Reply {
 }
 
 async fn serve(
-    mut socket: WebSocket,
+    mut socket: Socket,
     reg: Arc<crate::registry::Registry>,
     draft_id: String,
     token: String,
@@ -69,12 +67,12 @@ async fn serve(
         .connect(&draft_id, &token, conn, out_tx, store::now_secs())
     {
         Ok(who) => who,
-        Err(ConnectFault::InvalidToken) => return close(&mut socket, 4001, "Invalid token").await,
+        Err(ConnectFault::InvalidToken) => return socket.close(4001, "Invalid token").await,
         Err(ConnectFault::TokenMismatch) => {
-            return close(&mut socket, 4003, "Token does not match draft").await;
+            return socket.close(4003, "Token does not match draft").await;
         }
         Err(ConnectFault::TooManySpectators) => {
-            return close(&mut socket, 1013, "Try again later").await;
+            return socket.close(1013, "Try again later").await;
         }
     };
 
@@ -87,68 +85,62 @@ async fn serve(
         tokio::select! {
             out = out_rx.recv() => match out {
                 Some(Out::Text(text)) => {
-                    if socket.send(Message::Text(text.as_ref().into())).await.is_err() {
+                    if !socket.send_text(text).await {
                         break;
                     }
                 }
                 Some(Out::Close(code, reason)) => {
-                    close(&mut socket, code, reason).await;
+                    socket.close(code, reason).await;
                     break;
                 }
                 // O rascunho soltou este socket (fila cheia) ou saiu da memória.
                 None => {
-                    close(&mut socket, 1013, "Try again later").await;
+                    socket.close(1013, "Try again later").await;
                     break;
                 }
             },
             incoming = socket.recv() => {
                 let text = match incoming {
-                    Some(Ok(Message::Text(text))) => text.as_str().to_string(),
-                    Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned(),
-                    Some(Ok(Message::Pong(_))) => {
+                    Some(Ok(Incoming::Text(text))) => text,
+                    Some(Ok(Incoming::Pong)) => {
                         waiting_pong = false;
                         continue;
                     }
-                    Some(Ok(Message::Ping(_))) => continue,
-                    Some(Ok(Message::Close(_))) => {
-                        // O tungstenite só manda a resposta ao `Close` do cliente na próxima leitura.
-                        let _ = timeout(CLOSE_WAIT, socket.recv()).await;
+                    Some(Ok(Incoming::Other)) => continue,
+                    // A resposta ao `Close` do cliente (ou o `Close` do erro: 1009 se a mensagem
+                    // passou do teto) só sai na próxima leitura.
+                    Some(Ok(Incoming::Close) | Err(_)) => {
+                        socket.settle().await;
                         break;
                     }
                     None => break,
-                    Some(Err(e)) => {
-                        if e.to_string().contains("too long") || e.to_string().contains("Space limit") {
-                            close(&mut socket, 1009, "Message too big").await;
-                        }
-                        break;
-                    }
                 };
                 match gate.admit(Instant::now()) {
                     Gate::Pass => {}
                     Gate::Warn => {
                         let error = r#"{"type":"ERROR","detail":"Rate limit exceeded"}"#;
-                        if socket.send(Message::Text(error.into())).await.is_err() {
+                        if !socket.send_text(Bytes::from_static(error.as_bytes())).await {
                             break;
                         }
                         continue;
                     }
                     Gate::Drop => continue,
                     Gate::Close => {
-                        close(&mut socket, 1008, "Rate limit exceeded").await;
+                        socket.close(1008, "Rate limit exceeded").await;
                         break;
                     }
                 }
                 let reply = match answer(&text) {
                     Reply::Error(error) => error,
                     Reply::View => match reg.drafts.state_message(&who, store::now_secs()) {
-                        Ok(message) => message.to_string(),
+                        Ok(message) => message,
                         Err(_) => {
-                            close(&mut socket, 4004, "Draft not found").await;
+                            socket.close(4004, "Draft not found").await;
                             break;
                         }
                     },
                 };
-                if socket.send(Message::Text(reply.into())).await.is_err() {
+                if !socket.send_text(Bytes::from(reply)).await {
                     break;
                 }
             }
@@ -157,7 +149,7 @@ async fn serve(
                     break;
                 }
                 waiting_pong = true;
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if !socket.ping().await {
                     break;
                 }
             }

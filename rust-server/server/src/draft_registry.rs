@@ -21,6 +21,7 @@ use crate::config::{Cap, Config};
 use crate::draft::{Draft, DraftError, Fault, NewDraft, Player, Status};
 use crate::ids;
 use crate::live::Out;
+use bytes::Bytes;
 use goa2::domain::board::Team;
 use goa2::domain::state::GameType;
 use goa2::engine::clock::TimeControl;
@@ -185,13 +186,13 @@ fn broadcast(m: &mut Managed) {
         return;
     }
     let text = draft_text(m);
-    let spectators: Arc<str> = compose(m, &text, &Who::Spectator, true).into();
+    let spectators = Bytes::from(compose(m, &text, &Who::Spectator, true));
     let sends: Vec<Out> = m
         .conns
         .iter()
         .map(|c| match &c.who {
-            Who::Spectator => Out::Text(Arc::clone(&spectators)),
-            who => Out::Text(compose(m, &text, who, true).into()),
+            Who::Spectator => Out::Text(spectators.clone()),
+            who => Out::Text(Bytes::from(compose(m, &text, who, true))),
         })
         .collect();
     let mut sends = sends.into_iter();
@@ -376,12 +377,12 @@ impl Drafts {
     }
 
     /// A `STATE_UPDATE` de quem pergunta (`GET_VIEW` do WebSocket).
-    pub fn state_message(&self, id: &Identity, now: f64) -> Result<Arc<str>, DraftError> {
+    pub fn state_message(&self, id: &Identity, now: f64) -> Result<String, DraftError> {
         let mut inner = self.lock();
         let m = self
             .live(&mut inner, &id.draft_id, now)
             .ok_or_else(|| not_found(&id.draft_id))?;
-        Ok(compose(m, &draft_text(m), &id.who(), true).into())
+        Ok(compose(m, &draft_text(m), &id.who(), true))
     }
 
     /// Uma mudança do rascunho de `id`: roda `change`, e se ela deu certo manda a `STATE_UPDATE` a
@@ -554,7 +555,7 @@ impl Drafts {
         };
         let first = compose(m, &draft_text(m), &who, true);
         // Uma fila nova está vazia: a primeira mensagem sempre cabe.
-        let _ = tx.try_send(Out::Text(first.into()));
+        let _ = tx.try_send(Out::Text(Bytes::from(first)));
         m.conns.push(Conn {
             id: conn,
             token: token.to_string(),
@@ -678,7 +679,9 @@ mod tests {
         // O fim do socket velho não tira o novo.
         reg.disconnect(&c.draft_id, 1);
         let (_, token) = reg.join(&c.draft_id, "Bia".into(), 3.0).unwrap();
-        assert!(matches!(new.try_recv(), Ok(Out::Text(t)) if t.contains("Bia")));
+        assert!(
+            matches!(new.try_recv(), Ok(Out::Text(t)) if String::from_utf8_lossy(&t).contains("Bia"))
+        );
         let (s1, _r1) = mpsc::channel(8);
         let (s2, _r2) = mpsc::channel(8);
         assert!(
@@ -736,7 +739,7 @@ mod tests {
         reg.connect(&c.draft_id, &c.player_token, 1, tx, 1.0)
             .unwrap();
         let first = match rx.try_recv() {
-            Ok(Out::Text(t)) => t,
+            Ok(Out::Text(t)) => String::from_utf8(t.to_vec()).unwrap(),
             other => panic!("{other:?}"),
         };
         assert!(first.starts_with(r#"{"type":"STATE_UPDATE","draft":{"draft_id":""#));

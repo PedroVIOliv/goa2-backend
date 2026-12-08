@@ -2,6 +2,7 @@
 //! WebSocket só com a biblioteca padrão. Incluído com `#[path]` por `http.rs` e `room.rs`.
 #![allow(dead_code)]
 
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use goa2_server::app;
 use goa2_server::config::Config;
 use goa2_server::registry::Registry;
@@ -101,15 +102,78 @@ fn frame_with(first: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
+/// Uma mensagem comprimida como o `permessage-deflate` pede (RFC 7692, 7.2.1): deflate cru, esvaziado
+/// com `Z_SYNC_FLUSH`, sem os quatro bytes finais `00 00 ff ff`. Sem janela entre mensagens.
+pub fn deflate(data: &[u8]) -> Vec<u8> {
+    let mut compress = Compress::new(Compression::new(6), false);
+    // Folga de sobra para o pior caso (dado que não comprime): uma chamada consome tudo.
+    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1024);
+    compress
+        .compress_vec(data, &mut out, FlushCompress::Sync)
+        .expect("deflate");
+    assert_eq!(compress.total_in(), data.len() as u64);
+    assert!(out.ends_with(&[0, 0, 0xff, 0xff]));
+    out.truncate(out.len() - 4);
+    out
+}
+
+/// O contrário: devolve os quatro bytes e descomprime. `None` se o fluxo está quebrado.
+pub fn inflate(data: &[u8]) -> Option<Vec<u8>> {
+    let mut input = data.to_vec();
+    input.extend_from_slice(&[0, 0, 0xff, 0xff]);
+    let mut decompress = Decompress::new(false);
+    let mut out = Vec::with_capacity(data.len() * 8 + 64);
+    loop {
+        let (in_before, out_before) = (decompress.total_in(), decompress.total_out());
+        out.reserve(64 * 1024);
+        decompress
+            .decompress_vec(
+                &input[in_before as usize..],
+                &mut out,
+                FlushDecompress::Sync,
+            )
+            .ok()?;
+        if decompress.total_in() as usize >= input.len() && out.capacity() > out.len() {
+            return Some(out);
+        }
+        if decompress.total_in() == in_before && decompress.total_out() == out_before {
+            return None;
+        }
+    }
+}
+
+/// Um quadro do servidor, já sem a compressão: o opcode, se veio comprimido (RSV1) e o conteúdo.
+pub struct Received {
+    pub opcode: u8,
+    pub compressed: bool,
+    pub payload: Vec<u8>,
+}
+
+impl Received {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.payload.clone()).expect("UTF-8")
+    }
+}
+
 /// Um cliente de WebSocket mínimo: quadros de texto mascarados, quadros do servidor sem máscara.
+/// Mensagens com RSV1 são descomprimidas (a extensão só vem se `connect_with` a ofereceu).
 pub struct Ws(pub TcpStream);
 
 impl Ws {
     pub fn connect(addr: SocketAddr, path: &str) -> Ws {
+        Ws::connect_with(addr, path, None).0
+    }
+
+    /// Conecta oferecendo `extensions` (o valor de `Sec-WebSocket-Extensions`); devolve também o
+    /// cabeçalho da resposta, para ver o que o servidor aceitou.
+    pub fn connect_with(addr: SocketAddr, path: &str, extensions: Option<&str>) -> (Ws, String) {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let offer = extensions
+            .map(|e| format!("Sec-WebSocket-Extensions: {e}\r\n"))
+            .unwrap_or_default();
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{offer}\r\n"
         );
         s.write_all(request.as_bytes()).unwrap();
         let mut head = Vec::new();
@@ -118,8 +182,9 @@ impl Ws {
             s.read_exact(&mut byte).unwrap();
             head.push(byte[0]);
         }
-        assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"));
-        Ws(s)
+        let head = String::from_utf8_lossy(&head).into_owned();
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        (Ws(s), head)
     }
 
     pub fn send(&mut self, value: &Value) {
@@ -129,6 +194,11 @@ impl Ws {
     /// Um quadro de texto com o texto dado, de qualquer tamanho (a máscara é fixa).
     pub fn send_text(&mut self, text: &str) {
         self.send_frame(0x81, text.as_bytes());
+    }
+
+    /// Um quadro de texto comprimido (RSV1): só vale se a extensão foi negociada.
+    pub fn send_deflated(&mut self, text: &str) {
+        self.send_frame(0xc1, &deflate(text.as_bytes()));
     }
 
     /// Um quadro mascarado com este primeiro byte (`0x81` texto, `0x82` binário).
@@ -166,8 +236,9 @@ impl Ws {
         ready.then(|| self.recv())
     }
 
-    /// O próximo quadro: `Ok(JSON)` de texto ou `Err((código, motivo))` de fechamento.
-    pub fn recv(&mut self) -> Result<Value, (u16, String)> {
+    /// O próximo quadro de dados ou de fechamento, com os bytes que ele ocupou no fio (só o
+    /// conteúdo, sem o cabeçalho do quadro). O ping do protocolo é respondido e pulado, o pong só é pulado.
+    pub fn recv_raw(&mut self) -> (Received, usize) {
         loop {
             let mut head = [0u8; 2];
             self.0.read_exact(&mut head).unwrap();
@@ -183,14 +254,44 @@ impl Ws {
             }
             let mut payload = vec![0u8; len as usize];
             self.0.read_exact(&mut payload).unwrap();
-            match head[0] & 0x0f {
-                1 => return Ok(json_of(std::str::from_utf8(&payload).unwrap())),
-                8 => {
-                    let code = u16::from_be_bytes([payload[0], payload[1]]);
-                    return Err((code, String::from_utf8_lossy(&payload[2..]).into_owned()));
-                }
-                _ => continue, // ping do protocolo
+            let opcode = head[0] & 0x0f;
+            if opcode == 9 {
+                // O servidor derruba quem não responde ao ping do protocolo (20 s, depois 20 s).
+                self.send_frame(0x8a, &payload);
+                continue;
             }
+            if opcode == 10 {
+                continue;
+            }
+            let compressed = head[0] & 0x40 != 0;
+            let on_wire = payload.len();
+            if compressed {
+                payload = inflate(&payload).expect("mensagem comprimida do servidor");
+            }
+            return (
+                Received {
+                    opcode,
+                    compressed,
+                    payload,
+                },
+                on_wire,
+            );
+        }
+    }
+
+    /// O próximo quadro: `Ok(JSON)` de texto ou `Err((código, motivo))` de fechamento.
+    pub fn recv(&mut self) -> Result<Value, (u16, String)> {
+        let (frame, _) = self.recv_raw();
+        match frame.opcode {
+            1 => Ok(json_of(&frame.text())),
+            8 => {
+                let code = u16::from_be_bytes([frame.payload[0], frame.payload[1]]);
+                Err((
+                    code,
+                    String::from_utf8_lossy(&frame.payload[2..]).into_owned(),
+                ))
+            }
+            other => panic!("quadro inesperado (opcode {other})"),
         }
     }
 }

@@ -11,7 +11,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 # Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+# Sem a feature `ws` desde a F9: o WebSocket é o do `yawc` (abaixo), que comprime.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# F9 (compressão do WebSocket): `yawc` negocia `permessage-deflate` e entra no upgrade do axum
+# (feature `axum`); `zlib` troca o deflate em Rust (miniz_oxide) pelo `zlib-rs`, também Rust puro
+# (sem C para cruzar) e 2 a 3 vezes mais rápido no mesmo nível (docs/pesquisa/servidor-rust.md,
+# seção 1). `bytes` é a mensagem que vai à fila de cada conexão (a mesma alocação, sem copiar);
+# `futures` traz o `SinkExt::send` do WebSocket. Só do servidor: o motor não depende delas.
+yawc = { version = "0.5", default-features = false, features = ["axum", "zlib"] }
+bytes = "1"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 # F12 (replays compartilhados): os grupos assados saem em brotli; quem não aceita brotli recebe
 # gzip; o índice partida -> link usa o SHA-256 do id, como o Python (`shares.py`). Só do servidor:
 # o motor `goa2` não depende de nenhuma delas.

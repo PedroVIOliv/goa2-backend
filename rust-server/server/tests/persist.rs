@@ -129,7 +129,7 @@ impl Player {
         let mut out = Vec::new();
         while let Ok(item) = self.rx.try_recv() {
             match item {
-                Out::Text(t) => out.push(serde_json::from_str(&t).unwrap()),
+                Out::Text(t) => out.push(serde_json::from_slice(&t).unwrap()),
                 Out::Close(code, reason) => out.push(json!({"closed": code, "reason": reason})),
             }
         }
