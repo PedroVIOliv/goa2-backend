@@ -203,6 +203,10 @@ pub struct Session {
     /// `_last_phase`: só o `PHASE_CHANGED` e o planejamento o atualizam, como no Python.
     last_phase: Phase,
     seed: u128,
+    /// Quantas vezes a partida voltou por rewind (`ov_rewind`): entra na conta do `request_id`, para
+    /// que depois do rewind os ids sejam todos novos, como os `uuid4` do Python. Refazer o log
+    /// reconta o mesmo número.
+    epoch: u64,
     /// Pedidos já emitidos: gera o `request_id` seguinte.
     issued: u64,
     /// O `request_id` do pedido em aberto (`pending_request_id` do passo do topo).
@@ -245,6 +249,7 @@ impl Session {
         Session {
             last_phase: st.phase,
             seed: game.seed,
+            epoch: 0,
             issued: 0,
             request_id: None,
             hero_ids: game.heroes.iter().map(|h| intern(&h.id)).collect(),
@@ -253,12 +258,22 @@ impl Session {
         }
     }
 
-    /// O próximo `request_id`. Sai da semente da partida e de um contador: igual para a mesma
-    /// partida e único nela. O servidor não depende de o id ser imprevisível (ele só confere o eco).
+    /// A sessão de uma partida refeita depois de `epoch` voltas por rewind (o log conta quantas).
+    pub fn with_epoch(mut self, epoch: u64) -> Session {
+        self.epoch = epoch;
+        self
+    }
+
+    /// O próximo `request_id`. Sai da semente da partida, do número de voltas e de um contador:
+    /// igual para a mesma partida e único nela. O servidor não depende de o id ser imprevisível
+    /// (ele só confere o eco). Sem rewind (`epoch` 0) a conta é a de antes.
     fn next_request_id(&mut self) -> u128 {
         self.issued += 1;
-        let a = (self.seed as u64) ^ self.issued.wrapping_mul(0xd1b5_4a32_d192_ed03);
-        let b = ((self.seed >> 64) as u64) ^ self.issued.wrapping_mul(0x8cb9_2ba7_2f3d_8dd7);
+        let lap = self.epoch.wrapping_mul(0xa24b_aed4_963e_e407);
+        let a = (self.seed as u64) ^ self.issued.wrapping_mul(0xd1b5_4a32_d192_ed03) ^ lap;
+        let b = ((self.seed >> 64) as u64)
+            ^ self.issued.wrapping_mul(0x8cb9_2ba7_2f3d_8dd7)
+            ^ lap.rotate_left(32);
         let id = (u128::from(splitmix(a)) << 64) | u128::from(splitmix(b ^ 0x5851_f42d_4c95_7f2d));
         (id & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
     }
@@ -614,6 +629,36 @@ impl Session {
                 expected: id_hex(expected),
             });
         }
+        self.answer(game, st, hero, selection)
+    }
+
+    /// `GameSession.advance({"selection": ...})`: a resposta do log (o refazer). Já foi aceita ao
+    /// vivo, então é de confiança: não confere a vez nem o `request_id`, só que há um pedido em
+    /// aberto e que a resposta é algo que o motor lê.
+    pub fn advance(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        selection: &Value,
+    ) -> Result<SessionResult, CommandError> {
+        if st.phase == Phase::Planning {
+            return Err(CommandError::AdvanceInPlanning);
+        }
+        if st.stack.is_empty() {
+            return Err(CommandError::NoPendingStep);
+        }
+        self.answer(game, st, hero, selection)
+    }
+
+    /// O fim comum de `submit` e `advance`: lê a resposta, entrega ao passo e roda a pilha.
+    fn answer(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        selection: &Value,
+    ) -> Result<SessionResult, CommandError> {
         let answer =
             selection_from_json(game, st, hero, selection).ok_or(CommandError::InvalidSelection)?;
         submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;

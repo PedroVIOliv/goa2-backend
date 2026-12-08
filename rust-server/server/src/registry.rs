@@ -1,22 +1,34 @@
 //! O registro de partidas: quem existe, que token abre que partida, e a criação.
 //!
-//! Só memória (a fatia F5 acrescenta o log e a volta depois de reinício). O `Mutex` é curto e
-//! nunca fica preso durante um `await`: serve só para achar a fila de comandos de uma partida.
+//! **Quem sabe de cada partida é o disco** (`games/<id>.meta.json` + `replays/<id>.jsonl`, F5). Na
+//! memória fica um índice (id, tokens, token de espectador) de todas as partidas conhecidas e,
+//! para as que estão **carregadas**, a fila de comandos da tarefa. Partida descarregada (o teto
+//! `GOA2_MAX_GAMES`, ou o processo recomeçou) é refeita do log no primeiro acesso.
+//!
+//! Três estados por partida (`Slot`): `Live` (tarefa no ar), `Unloaded` (só no disco) e `Broken`
+//! (o log não se refaz: regra que mudou, arquivo danificado; a partida fica marcada com o motivo e
+//! as outras seguem). Subir e descer de partida passa pela porta `admission`, um mutex assíncrono:
+//! duas voltas da mesma partida não correm juntas, e a saída da memória não corre com a volta.
+//! O `Mutex` do índice é curto e nunca fica preso durante um `await`.
 
 use crate::config::Config;
 use crate::ids;
-use crate::live::{self, Cmd, Live, Seat};
+use crate::live::{self, Cmd, GameLog, Live, Seat, Stats};
+use crate::store::{self, Meta};
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
-use goa2::engine::session::GameOptions;
+use goa2::engine::replay::{self, RULES_VERSION, Setup};
+use goa2::engine::session::{GameOptions, Session};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
 
 /// A tabela de dificuldade do Python (`HERO_DIFFICULTY_STARS`), na ordem dela: é a ordem de
 /// `GET /heroes/metadata`. Um herói que não está aqui sai com 0 estrelas, no fim.
@@ -97,27 +109,73 @@ impl CreateError {
     }
 }
 
-#[derive(Clone)]
+/// Por que uma partida não está disponível.
+#[derive(Debug, PartialEq)]
+pub enum GameError {
+    /// Não existe (nem no disco).
+    NotFound,
+    /// Existe, mas o log não se refaz (o texto diz por quê). Fica assim até o servidor reiniciar.
+    Unrecoverable(String),
+    /// Teto de partidas na memória e nenhuma pode sair agora: tente de novo.
+    Busy,
+}
+
+/// Por que o histórico não saiu.
+#[derive(Debug, PartialEq)]
+pub enum HistoryError {
+    Game(GameError),
+    /// O log não se lê (arquivo danificado).
+    Log(String),
+}
+
+/// Onde a partida está.
+enum Slot {
+    /// Com tarefa. `generation` distingue esta subida das outras da mesma partida: o aviso de queda
+    /// de uma tarefa velha não desfaz a tarefa nova.
+    Live {
+        commands: mpsc::Sender<Cmd>,
+        stats: Arc<Stats>,
+        generation: u64,
+    },
+    /// Só no disco.
+    Unloaded,
+    /// O log não se refaz.
+    Broken(String),
+}
+
 struct Entry {
-    commands: mpsc::Sender<Cmd>,
     spectator_token: String,
+    slot: Slot,
 }
 
 #[derive(Default)]
 struct Inner {
     games: HashMap<String, Entry>,
-    /// token → (partida, lugar).
+    /// token → (partida, lugar). Vale também para as partidas descarregadas.
     tokens: HashMap<String, (String, Seat)>,
+    next_generation: u64,
+}
+
+/// Quanto esperar a tarefa de uma partida aceitar sair da memória.
+const EVICT_WAIT: Duration = Duration::from_secs(2);
+/// Quantas partidas tentar tirar da memória por vez, da parada há mais tempo para a mais recente.
+const EVICT_TRIES: usize = 4;
+
+/// Um id de partida que serve de nome de arquivo (nunca sai de fora do disco).
+fn plausible_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 pub struct Registry {
     pub config: Config,
-    heroes: Vec<HeroDef>,
+    heroes: Arc<Vec<HeroDef>>,
     /// Nomes dos heróis prontos, na ordem do arquivo de dados. Só os da tabela de dificuldade, que
     /// são os heróis de verdade: `Knight` e `Rogue` (peças de teste dos dados) não são oferecidos.
     ready: Vec<String>,
     boards: Vec<(String, Board)>,
     inner: Mutex<Inner>,
+    /// A porta de subir e descer partidas (ver o topo do arquivo).
+    admission: tokio::sync::Mutex<()>,
     next_conn: AtomicU64,
 }
 
@@ -140,14 +198,80 @@ impl Registry {
             boards.push((name.to_string(), Board::builtin(name).map_err(text_pt)?));
         }
         boards.sort_by(|a, b| a.0.cmp(&b.0));
+        let inner = Self::scan_disk(&config);
         Ok(Arc::new(Registry {
             config,
-            heroes,
+            heroes: Arc::new(heroes),
             ready,
             boards,
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(inner),
+            admission: tokio::sync::Mutex::new(()),
             next_conn: AtomicU64::new(1),
         }))
+    }
+
+    /// O índice das partidas que estão no disco (tokens e token de espectador), todas descarregadas.
+    /// O log só é lido quando alguém acessa a partida. `meta.json` que não se lê é avisado e
+    /// pulado: nunca apagado.
+    fn scan_disk(config: &Config) -> Inner {
+        let mut inner = Inner::default();
+        let Some(disk) = &config.store else {
+            return inner;
+        };
+        for (path, meta) in store::read_metas(&disk.games) {
+            let meta = match meta {
+                Ok(m) => m,
+                Err(e) => {
+                    live::log(&format!("ignorando {}: {e}", path.display()));
+                    continue;
+                }
+            };
+            let id = meta.game_id.clone();
+            let named =
+                path.file_name().and_then(|n| n.to_str()) == Some(&format!("{id}.meta.json"));
+            if !plausible_id(&id) || !named || !disk.log_path(&id).is_file() {
+                live::log(&format!(
+                    "ignorando {}: o id não confere ou falta o log da partida",
+                    path.display()
+                ));
+                continue;
+            }
+            let mut seats = Vec::new();
+            for (token, hero) in &meta.player_tokens {
+                let seat = hero
+                    .as_str()
+                    .and_then(|h| meta.heroes.iter().position(|id| id == h))
+                    .and_then(|i| u8::try_from(i).ok());
+                match seat {
+                    Some(i) => seats.push((token.clone(), Seat::Hero(i))),
+                    None => {
+                        live::log(&format!(
+                            "ignorando {}: token de herói que não existe",
+                            path.display()
+                        ));
+                        seats.clear();
+                        break;
+                    }
+                }
+            }
+            if seats.is_empty() {
+                continue;
+            }
+            for (token, seat) in seats {
+                inner.tokens.insert(token, (id.clone(), seat));
+            }
+            inner
+                .tokens
+                .insert(meta.spectator_token.clone(), (id.clone(), Seat::Spectator));
+            inner.games.insert(
+                id,
+                Entry {
+                    spectator_token: meta.spectator_token,
+                    slot: Slot::Unloaded,
+                },
+            );
+        }
+        inner
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -204,9 +328,31 @@ impl Registry {
         self.lock().tokens.get(token).cloned()
     }
 
-    /// A fila de comandos de uma partida.
-    pub fn game(&self, game_id: &str) -> Option<mpsc::Sender<Cmd>> {
-        self.lock().games.get(game_id).map(|e| e.commands.clone())
+    /// A fila de comandos de uma partida; se ela está só no disco, refaz do log primeiro (e, no
+    /// teto de partidas, tira outra da memória).
+    pub async fn game(self: &Arc<Self>, game_id: &str) -> Result<mpsc::Sender<Cmd>, GameError> {
+        if let Some(answer) = self.resident(game_id) {
+            return answer;
+        }
+        let _gate = self.admission.lock().await;
+        // Quem passou antes pode ter subido a partida.
+        if let Some(answer) = self.resident(game_id) {
+            return answer;
+        }
+        self.load(game_id).await
+    }
+
+    /// A resposta sem esperar nada, ou `None` se a partida precisa subir. Uma fila fechada é de
+    /// uma tarefa que está saindo da memória: conta como descarregada.
+    fn resident(&self, game_id: &str) -> Option<Result<mpsc::Sender<Cmd>, GameError>> {
+        match self.lock().games.get(game_id).map(|e| &e.slot) {
+            None => Some(Err(GameError::NotFound)),
+            Some(Slot::Live { commands, .. }) if !commands.is_closed() => {
+                Some(Ok(commands.clone()))
+            }
+            Some(Slot::Broken(why)) => Some(Err(GameError::Unrecoverable(why.clone()))),
+            Some(Slot::Live { .. } | Slot::Unloaded) => None,
+        }
     }
 
     /// O token de espectador da partida.
@@ -217,15 +363,252 @@ impl Registry {
             .map(|e| e.spectator_token.clone())
     }
 
-    fn remove(&self, game_id: &str) {
+    /// `GET /games/{id}/overrides/history`: o log lido pela tarefa da partida, com os rótulos do
+    /// ponto de vista de `seat`.
+    pub async fn history(
+        self: &Arc<Self>,
+        game_id: &str,
+        seat: Seat,
+    ) -> Result<Value, HistoryError> {
+        for _ in 0..3 {
+            let commands = self.game(game_id).await.map_err(HistoryError::Game)?;
+            let (reply, answer) = oneshot::channel();
+            if commands.send(Cmd::History { seat, reply }).await.is_err() {
+                continue;
+            }
+            return match answer.await {
+                Ok(Ok(body)) => Ok(body),
+                Ok(Err(why)) => Err(HistoryError::Log(why)),
+                Err(_) => continue,
+            };
+        }
+        Err(HistoryError::Game(GameError::Busy))
+    }
+
+    /// A tarefa caiu por pânico fora da transação de um comando. Com log, a partida volta do disco
+    /// no próximo acesso; sem log, não há de onde voltar e ela sai do registro.
+    fn crashed(&self, game_id: &str, generation: u64) {
         let mut inner = self.lock();
-        inner.games.remove(game_id);
-        inner.tokens.retain(|_, (g, _)| g != game_id);
+        let mine = matches!(
+            inner.games.get(game_id).map(|e| &e.slot),
+            Some(Slot::Live { generation: g, .. }) if *g == generation
+        );
+        if !mine {
+            return;
+        }
+        if self.config.store.is_some() {
+            if let Some(entry) = inner.games.get_mut(game_id) {
+                entry.slot = Slot::Unloaded;
+            }
+        } else {
+            inner.games.remove(game_id);
+            inner.tokens.retain(|_, (g, _)| g != game_id);
+        }
+    }
+
+    /// Sobe a tarefa de uma partida pronta e a põe no índice.
+    fn spawn_game(self: &Arc<Self>, live: Live) -> mpsc::Sender<Cmd> {
+        let (tx, rx) = mpsc::channel(self.config.command_queue);
+        let id = live.id.clone();
+        let stats = live.stats();
+        let generation = {
+            let mut inner = self.lock();
+            inner.next_generation += 1;
+            let generation = inner.next_generation;
+            if let Some(entry) = inner.games.get_mut(&id) {
+                entry.slot = Slot::Live {
+                    commands: tx.clone(),
+                    stats,
+                    generation,
+                };
+            }
+            generation
+        };
+        // Se a tarefa da partida morrer por um pânico fora da transação do comando, só ela cai: as
+        // conexões fecham e as outras partidas nem ficam sabendo.
+        let registry = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(e) = tokio::spawn(live::run(live, rx)).await {
+                live::log(&format!("a tarefa da partida {id} caiu: {e}"));
+                registry.crashed(&id, generation);
+            }
+        });
+        tx
+    }
+
+    /// Refaz a partida do disco e sobe a tarefa. Chamada com a porta `admission` na mão.
+    async fn load(self: &Arc<Self>, game_id: &str) -> Result<mpsc::Sender<Cmd>, GameError> {
+        if self.config.store.is_none() {
+            return Err(GameError::NotFound);
+        }
+        self.make_room().await?;
+        let me = Arc::clone(self);
+        let id = game_id.to_string();
+        // Refazer é CPU e disco: fora das tarefas do runtime. Pânico no meio não passa daqui.
+        let built = tokio::task::spawn_blocking(move || {
+            catch_unwind(AssertUnwindSafe(|| me.build_live(&id)))
+        })
+        .await;
+        let outcome = match built {
+            Ok(Ok(result)) => result,
+            Ok(Err(payload)) => Err(format!(
+                "internal error while rebuilding the game: {}",
+                live::panic_message(payload.as_ref())
+            )),
+            Err(e) => Err(format!("internal error while rebuilding the game: {e}")),
+        };
+        match outcome {
+            Ok(live) => Ok(self.spawn_game(live)),
+            Err(why) => {
+                live::log(&format!("partida {game_id} não volta do log: {why}"));
+                if let Some(entry) = self.lock().games.get_mut(game_id) {
+                    entry.slot = Slot::Broken(why.clone());
+                }
+                Err(GameError::Unrecoverable(why))
+            }
+        }
+    }
+
+    /// A parte pesada da volta: lê `meta.json` e o log, corta uma linha pela metade no fim e refaz
+    /// o jogo decisão por decisão (`goa2::engine::replay`).
+    fn build_live(&self, game_id: &str) -> Result<Live, String> {
+        let disk = self.config.store.as_ref().ok_or("the replay log is off")?;
+        let meta = Meta::read(&disk.meta_path(game_id))
+            .map_err(|e| format!("cannot read the game metadata: {e}"))?;
+        let path = disk.log_path(game_id);
+        let log = store::read_log(&path)?;
+        if log.valid_len < log.file_len {
+            // Uma queda no meio da escrita: a linha pela metade sai, e a partida volta ao último
+            // lance inteiro.
+            store::truncate_log(&path, log.valid_len)
+                .map_err(|e| format!("cannot trim the replay log: {e}"))?;
+            live::log(&format!(
+                "partida {game_id}: linha pela metade no fim do log descartada ({} bytes)",
+                log.file_len - log.valid_len
+            ));
+        }
+        let board = self
+            .boards
+            .iter()
+            .find(|(n, _)| *n == log.setup.map)
+            .map(|(_, b)| b.clone())
+            .ok_or_else(|| format!("map '{}' does not exist on this server", log.setup.map))?;
+        let replayed = replay::restore(
+            &log.setup,
+            &log.decisions,
+            board,
+            &self.heroes,
+            meta.options(),
+        )
+        .map_err(|e| e.to_string())?;
+        let ids: Vec<&String> = replayed.game.heroes.iter().map(|h| &h.id).collect();
+        if ids.len() != meta.heroes.len() || ids.iter().zip(&meta.heroes).any(|(a, b)| *a != b) {
+            return Err("the heroes in the game metadata do not match the replay log".into());
+        }
+        let decisions = log.decisions.len();
+        let hero_names = meta.hero_names.clone();
+        let gamelog = GameLog::new(
+            disk,
+            meta,
+            log.setup,
+            Arc::clone(&self.heroes),
+            decisions,
+            self.config.max_log_records,
+        );
+        Ok(Live::resumed(
+            game_id.to_string(),
+            replayed.game,
+            replayed.st,
+            replayed.session,
+            hero_names,
+            self.config.max_spectators,
+        )
+        .with_log(gamelog)
+        .with_override_timeout(self.config.override_timeout))
+    }
+
+    /// Há lugar para mais uma partida na memória? No teto, a parada há mais tempo e sem conexão sai
+    /// (precisa de log: sem ele não teria como voltar). Chamada com a porta `admission` na mão.
+    async fn make_room(&self) -> Result<(), GameError> {
+        let Some(max) = self.config.max_games else {
+            return Ok(());
+        };
+        loop {
+            // (id, fila, geração, parada há quanto tempo); `None` se há conexão aberta.
+            let resident: Vec<(String, mpsc::Sender<Cmd>, u64, Option<Duration>)> = {
+                let inner = self.lock();
+                inner
+                    .games
+                    .iter()
+                    .filter_map(|(id, e)| match &e.slot {
+                        Slot::Live {
+                            commands,
+                            stats,
+                            generation,
+                        } if !commands.is_closed() => {
+                            let idle = (stats.connections() == 0).then(|| stats.idle());
+                            Some((id.clone(), commands.clone(), *generation, idle))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            if resident.len() < max {
+                return Ok(());
+            }
+            if self.config.store.is_none() {
+                return Err(GameError::Busy);
+            }
+            // Só as sem conexão, a parada há mais tempo primeiro.
+            let mut idle: Vec<_> = resident
+                .into_iter()
+                .filter_map(|(id, commands, generation, idle)| {
+                    idle.map(|idle| (id, commands, generation, idle))
+                })
+                .collect();
+            idle.sort_by_key(|a| std::cmp::Reverse(a.3));
+            let mut freed = false;
+            for (id, commands, generation, _) in idle.into_iter().take(EVICT_TRIES) {
+                if self.evict(&id, &commands, generation).await {
+                    freed = true;
+                    break;
+                }
+            }
+            if !freed {
+                return Err(GameError::Busy);
+            }
+        }
+    }
+
+    /// Pede à tarefa para sair da memória. `true` se saiu (a partida passa a descarregada).
+    async fn evict(&self, game_id: &str, commands: &mpsc::Sender<Cmd>, generation: u64) -> bool {
+        let (reply, answer) = oneshot::channel();
+        match commands.try_send(Cmd::Evict(reply)) {
+            Ok(()) => {}
+            // A fila está cheia: a partida está ocupada, não é a candidata.
+            Err(mpsc::error::TrySendError::Full(_)) => return false,
+            // A tarefa já saiu.
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+        let gone = match tokio::time::timeout(EVICT_WAIT, answer).await {
+            Ok(Ok(accepted)) => accepted,
+            Ok(Err(_)) => commands.is_closed(),
+            Err(_) => false,
+        };
+        if gone {
+            let mut inner = self.lock();
+            if let Some(entry) = inner.games.get_mut(game_id)
+                && matches!(&entry.slot, Slot::Live { generation: g, .. } if *g == generation)
+            {
+                entry.slot = Slot::Unloaded;
+            }
+        }
+        gone
     }
 
     /// `POST /games`: cria a partida e põe a tarefa dela no ar. Tem de rodar dentro de um runtime
     /// do tokio.
-    pub fn create(self: &Arc<Self>, new: NewGame) -> Result<Created, CreateError> {
+    pub async fn create(self: &Arc<Self>, new: NewGame) -> Result<Created, CreateError> {
         let board = self
             .boards
             .iter()
@@ -292,61 +675,112 @@ impl Registry {
         }
         let spectator_token = ids::hex(ids::uuid4().map_err(CreateError::internal)?);
 
-        let (tx, rx) = mpsc::channel(self.config.command_queue);
-        let mut inner = self.lock();
-        if self
-            .config
-            .max_games
-            .is_some_and(|max| inner.games.len() >= max)
-        {
-            return Err(CreateError::Full);
-        }
+        // Uma criação por vez passa daqui (a mesma porta da volta de uma partida).
+        let _gate = self.admission.lock().await;
+        self.make_room().await.map_err(|_| CreateError::Full)?;
         // O `game_id` são os 12 primeiros dígitos da semente, como no Python; com semente de
         // teste (a mesma em toda partida) sai sorteado.
+        let taken = |id: &str| {
+            self.lock().games.contains_key(id)
+                || self
+                    .config
+                    .store
+                    .as_ref()
+                    .is_some_and(|d| d.log_path(id).exists())
+        };
         let mut game_id = ids::hex(seed)[..12].to_string();
-        while self.config.test_seed.is_some() && inner.games.contains_key(&game_id) {
+        while self.config.test_seed.is_some() && taken(&game_id) {
             game_id = ids::hex(ids::uuid4().map_err(CreateError::internal)?)[..12].to_string();
         }
-        if inner.games.contains_key(&game_id) {
+        if taken(&game_id) {
             return Err(CreateError::Invalid("game id already in use".into()));
         }
-        for (i, (_, token)) in player_tokens.iter().enumerate() {
+
+        let options = GameOptions {
+            undo: self.config.undo,
+        };
+        let gamelog = match &self.config.store {
+            None => None,
+            Some(disk) => {
+                let setup = Setup {
+                    map: new.map_name.clone(),
+                    red: new.red.clone(),
+                    blue: new.blue.clone(),
+                    game_type: new.game_type,
+                    cheats: false,
+                    seed,
+                    tie_breaker: Some(st.tie_breaker),
+                    rules_version: RULES_VERSION,
+                    timed: false,
+                };
+                let created_at = store::now_secs();
+                let meta = Meta {
+                    version: 1,
+                    game_id: game_id.clone(),
+                    heroes: game.heroes.iter().map(|h| h.id.clone()).collect(),
+                    player_tokens: player_tokens
+                        .iter()
+                        .map(|(hero, token)| (token.clone(), Value::String(hero.clone())))
+                        .collect(),
+                    spectator_token: spectator_token.clone(),
+                    hero_names: hero_names.clone(),
+                    created_at,
+                    joined: false,
+                    undo: options.undo,
+                };
+                let header = store::setup_line(&game_id, &setup, &hero_names, created_at)
+                    .map_err(CreateError::internal)?;
+                // O log primeiro: sem ele `meta.json` aponta para nada.
+                store::create_log(&disk.log_path(&game_id), &header)
+                    .and_then(|()| meta.write(&disk.meta_path(&game_id)))
+                    .map_err(|e| {
+                        let _ = std::fs::remove_file(disk.log_path(&game_id));
+                        CreateError::internal(format!("cannot write the game to disk: {e}"))
+                    })?;
+                Some(GameLog::new(
+                    disk,
+                    meta,
+                    setup,
+                    Arc::clone(&self.heroes),
+                    0,
+                    self.config.max_log_records,
+                ))
+            }
+        };
+
+        {
+            let mut inner = self.lock();
+            for (i, (_, token)) in player_tokens.iter().enumerate() {
+                inner
+                    .tokens
+                    .insert(token.clone(), (game_id.clone(), Seat::Hero(i as u8)));
+            }
             inner
                 .tokens
-                .insert(token.clone(), (game_id.clone(), Seat::Hero(i as u8)));
+                .insert(spectator_token.clone(), (game_id.clone(), Seat::Spectator));
+            inner.games.insert(
+                game_id.clone(),
+                Entry {
+                    spectator_token: spectator_token.clone(),
+                    slot: Slot::Unloaded,
+                },
+            );
         }
-        inner
-            .tokens
-            .insert(spectator_token.clone(), (game_id.clone(), Seat::Spectator));
-        inner.games.insert(
-            game_id.clone(),
-            Entry {
-                commands: tx,
-                spectator_token: spectator_token.clone(),
-            },
-        );
-        drop(inner);
 
-        let live = Live::new(
+        let session = Session::new(&game, &st, options);
+        let mut live = Live::resumed(
             game_id.clone(),
             game,
             st,
+            session,
             hero_names,
             self.config.max_spectators,
-            GameOptions {
-                undo: self.config.undo,
-            },
-        );
-        // Se a tarefa da partida morrer por um pânico fora da transação do comando, a partida sai
-        // do registro e as conexões fecham; as outras partidas nem ficam sabendo.
-        let registry = Arc::clone(self);
-        let id = game_id.clone();
-        tokio::spawn(async move {
-            if let Err(e) = tokio::spawn(live::run(live, rx)).await {
-                live::log(&format!("a tarefa da partida {id} caiu: {e}"));
-            }
-            registry.remove(&id);
-        });
+        )
+        .with_override_timeout(self.config.override_timeout);
+        if let Some(gamelog) = gamelog {
+            live = live.with_log(gamelog);
+        }
+        self.spawn_game(live);
         Ok(Created {
             game_id,
             player_tokens,
@@ -432,26 +866,26 @@ mod tests {
             ..new_game("Arien", "Brogan")
         };
         assert_eq!(
-            reg.create(bad_map).err(),
+            reg.create(bad_map).await.err(),
             Some(CreateError::UnknownMap("nao_existe".into()))
         );
         assert!(matches!(
-            reg.create(new_game("Arien", "Arien")),
+            reg.create(new_game("Arien", "Arien")).await,
             Err(CreateError::Invalid(m)) if m.contains("ID Collision")
         ));
         // Herói que existe no Python mas ainda não no Rust.
         assert!(matches!(
-            reg.create(new_game("Arien", "Emmitt")),
+            reg.create(new_game("Arien", "Emmitt")).await,
             Err(CreateError::Invalid(m)) if m.contains("not playable")
         ));
-        let created = reg.create(new_game("Arien", "Brogan")).expect("cria");
+        let created = reg.create(new_game("Arien", "Brogan")).await.expect("cria");
         assert_eq!(created.player_tokens.len(), 2);
         assert_eq!(
             reg.resolve_token(&created.spectator_token),
             Some((created.game_id.clone(), Seat::Spectator))
         );
         assert_eq!(
-            reg.create(new_game("Arien", "Brogan")).err(),
+            reg.create(new_game("Arien", "Brogan")).await.err(),
             Some(CreateError::Full)
         );
     }

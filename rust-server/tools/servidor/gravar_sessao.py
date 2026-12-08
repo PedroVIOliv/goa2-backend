@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -15,6 +15,10 @@ escolhe a **última** opção (e não a primeira): é o uso real, desfazer para 
 nos dois servidores), para a partida passar por ataque e defesa, pedidos a outro jogador (fronteira
 do desfazer) e a fase de upgrade; e, em pedidos de quem decide **sem** `can_rollback`, tenta um
 `ROLLBACK` (que tem de ser recusado) uma vez por pedido.
+`--rewind-em N`: depois de N decisões, o cenário do rewind por votação (F5): o histórico
+(`GET /games/{id}/overrides/history`) dos três pontos de vista, propostas recusadas na entrada
+(alvo fora da faixa, espectador), uma proposta reprovada, uma cancelada, um cancelamento de quem não
+propôs, e uma aprovada que volta a partida 3 decisões; o histórico de novo; e a partida continua.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -51,6 +55,7 @@ _args.add_argument("decisoes", type=int, nargs="?", default=60)
 _args.add_argument("--rollback-a-cada", type=int, default=0, metavar="N")
 _args.add_argument("--varia", action="store_true")
 _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
+_args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -58,6 +63,7 @@ MAX_DECISIONS = _opts.decisoes
 ROLLBACK_EVERY = _opts.rollback_a_cada
 VARIA = _opts.varia
 QUIET = _opts.silencio
+REWIND_AT = _opts.rewind_em
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -192,6 +198,7 @@ async def main():
 
     frames = []
     latest = {}
+    proposals = {}  # a última proposta de override vista por conexão
     last_rx = [time.monotonic()]
 
     async def reader(name, ws):
@@ -202,6 +209,8 @@ async def main():
                 last_rx[0] = time.monotonic()
                 if msg.get("type") == "STATE_UPDATE":
                     latest[name] = msg
+                elif msg.get("type") == "OVERRIDE_PROPOSED":
+                    proposals[name] = msg["proposal_id"]
         except ConnectionClosed as e:
             frames.append({"t": time.time(), "dir": "close", "conn": name, "code": e.rcvd.code if e.rcvd else None,
                            "reason": e.rcvd.reason if e.rcvd else None})
@@ -213,6 +222,55 @@ async def main():
     async def quiet():
         while time.monotonic() - last_rx[0] < QUIET:
             await asyncio.sleep(0.02)
+
+    def history(label, token):
+        status, _, text = http("GET", f"/games/{game_id}/overrides/history",
+                               headers={"Authorization": f"Bearer {token}"})
+        body = json.loads(text)
+        print(f"histórico {label} -> {status} {json.dumps(body, separators=(',', ':'), ensure_ascii=False)}")
+        return body
+
+    async def say(name, msg):
+        last_rx[0] = time.monotonic()
+        await send(name, conns[name], msg)
+        await quiet()
+
+    async def rewind_scenario():
+        print("== rewind por votação (F5) ==")
+        first, second = list(tokens)
+        before = history("antes/jogador", tokens[first])
+        history("antes/outro jogador", tokens[second])
+        history("antes/espectador", spectator)
+        total = before["total"]
+        target = max(0, total - 3)
+        print("rewind: decisões no log", total, "alvo", target)
+        propose = lambda to: {"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": to}  # noqa: E731
+        # Recusadas na entrada: alvo fora da faixa e espectador.
+        await say(first, propose(total + 1000))
+        await say("spectator", propose(target))
+        # Reprovada: o outro jogador vota contra.
+        await say(first, propose(target))
+        await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[second], "approve": False})
+        # Cancelada por quem propôs; cancelar de novo e votar na que já fechou dão erro.
+        await say(first, propose(target))
+        stale = proposals[second]
+        await say(first, {"type": "CANCEL_OVERRIDE", "proposal_id": stale})
+        await say(second, {"type": "CANCEL_OVERRIDE", "proposal_id": stale})
+        await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": stale, "approve": True})
+        # Aprovada: o outro jogador propõe, quem não propôs não cancela, e o primeiro vota a favor.
+        await say(second, propose(target))
+        await say(first, {"type": "CANCEL_OVERRIDE", "proposal_id": proposals[first]})
+        await say(first, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
+        await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
+        after = history("depois/jogador", tokens[first])
+        history("depois/outro jogador", tokens[second])
+        history("depois/espectador", spectator)
+        print("rewind: decisões no log depois", after["total"])
+        # Os pedidos que a partida tem agora são novos: o laço recomeça deles.
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
 
     conns = {}
     tasks = []
@@ -230,7 +288,11 @@ async def main():
     next_rollback = ROLLBACK_EVERY
     other_choice = set()  # quem acabou de desfazer escolhe outra coisa
     refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
+    rewound = False
     while decisions < MAX_DECISIONS:
+        if REWIND_AT and decisions >= REWIND_AT and not rewound:
+            rewound = True
+            await rewind_scenario()
         acted = False
         for hero_id in tokens:
             st = latest.get(hero_id)
