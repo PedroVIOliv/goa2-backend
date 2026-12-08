@@ -260,7 +260,7 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
     let Some(team) = st.team_of(game, target) else {
         return 0;
     };
-    if st.entities.iter().zip(&st.pos).any(|(e, p)| {
+    if st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
         p.is_some()
             && matches!(
                 e.kind,

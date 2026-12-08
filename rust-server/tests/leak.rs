@@ -224,7 +224,7 @@ fn check_board(
     table: &[[Needle; 2]],
     last: &mut Option<BoardKey>,
 ) -> Result<(), String> {
-    let key = (st.occupant.clone(), st.board_order());
+    let key = (st.occupant.to_vec(), st.board_order());
     if last.as_ref() == Some(&key) {
         return Ok(());
     }

@@ -394,7 +394,7 @@ struct ViewCheck {
 impl ViewCheck {
     /// Põe em dia o tabuleiro e a visão de cada herói para o estado `st`.
     fn refresh(&mut self, game: &Game, st: &State) {
-        let key = (st.occupant.clone(), st.board_order());
+        let key = (st.occupant.to_vec(), st.board_order());
         if self.board.as_ref().is_none_or(|(k, _)| *k != key) {
             self.board = Some((key, piece_crc(&view::board(game, st))));
         }

@@ -706,7 +706,7 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     }
     st.round += 1;
     st.turn = 1;
-    st.last_turn_positions = st.pos.as_slice().into();
+    st.last_turn_positions = st.pos.clone();
     st.phase = Phase::Planning;
     StepResult::done()
 }
@@ -932,7 +932,7 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
 pub fn round_reset(st: &mut State) -> StepResult {
     st.round += 1;
     st.turn = 1;
-    st.last_turn_positions = st.pos.as_slice().into();
+    st.last_turn_positions = st.pos.clone();
     st.phase = Phase::Planning;
     st.heroes_defeated_this_round.clear();
     StepResult::done()

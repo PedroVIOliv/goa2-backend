@@ -159,7 +159,7 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
 }
 
 fn mines_on_board(st: &State) -> bool {
-    st.entities.iter().zip(&st.pos).any(|(e, p)| {
+    st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
         p.is_some()
             && matches!(
                 e.kind,

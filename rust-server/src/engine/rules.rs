@@ -242,7 +242,7 @@ pub fn safe_zones_for_fast_travel(
     // Uma passada pelas unidades marca as zonas com inimigo (um conjunto de 256 bits, um por
     // `ZoneId`), em vez de uma passada por zona perguntada.
     let mut enemy_zones = [0u64; 4];
-    for (p, e) in st.pos.iter().zip(&st.entities) {
+    for (p, e) in st.pos.iter().zip(st.entities.iter()) {
         let enemy = match e.kind {
             EntityKind::Hero(o) => game.heroes[o as usize].team != team,
             EntityKind::Minion { team: mt, .. } => mt != team,
@@ -272,7 +272,7 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     };
     // A zona de partida é sempre uma das seguras, quando não tem inimigo; sem ela, nenhuma é.
     let team = game.heroes[h as usize].team;
-    !st.pos.iter().zip(&st.entities).any(|(p, e)| {
+    !st.pos.iter().zip(st.entities.iter()).any(|(p, e)| {
         let enemy = match e.kind {
             EntityKind::Hero(o) => game.heroes[o as usize].team != team,
             EntityKind::Minion { team: mt, .. } => mt != team,
