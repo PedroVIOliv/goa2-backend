@@ -1,5 +1,7 @@
 # Defeitos do servidor Python a corrigir
 
+> Versão 4 · 08/12/2026 · defeitos 5 e 6: o WebSocket aceita JSON que não é objeto e a conexão cai, e os rascunhos de draft nunca saem da memória (achados na F10 do servidor Rust).
+>
 > Versão 3 · 08/12/2026 · defeito 4: `reveal_player` com `args` que não é objeto derruba a conexão (achado na F7 do servidor Rust).
 >
 > Versão 2 · 08/12/2026 · defeito 3: o histórico de decisões aceita o token de outra partida (achado na F5 do servidor Rust).
@@ -47,3 +49,23 @@ Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/se
 **Correção provável.** Tratar `args` que não é `dict` como vazio (ou recusar com `ValueError("reveal_player requires a hero_id from this match")`), como já se faz com `args` ausente.
 
 **No Rust:** responde `ERROR "reveal_player requires a hero_id from this match"` e a conexão segue (F7; diferença (h) dos overrides na seção 7 do desenho do servidor).
+
+## 5. WebSocket com JSON que não é objeto derruba a conexão (partida e draft)
+
+**O que acontece.** Os dois laços de leitura fazem `data = json.loads(raw)` e logo `data.get("type")` (`src/goa2/server/ws.py:976` na partida e `src/goa2/server/draft_ws.py:124` no draft) e só capturam `json.JSONDecodeError`. Um texto que é JSON válido mas não é objeto (`[]`, `null`, `7`, `"GET_VIEW"`) não tem `.get`: sai um `AttributeError`, a exceção sobe pelo laço e a conexão cai sem quadro de fechamento (o cliente vê 1006). Todas as outras entradas malformadas do mesmo laço voltam um `ERROR` e a conexão segue.
+
+**Reproduzido no draft** (F10, `tools/servidor/gravar_draft.py`, conexões `dif-json-*`): mandar `[]`, `null`, `"GET_VIEW"` ou `7` pelo WebSocket de um rascunho fecha o socket com 1006. Na partida a F8 já tinha visto o mesmo na sonda `--sala`.
+
+**Correção provável.** Depois do `json.loads`, `if not isinstance(data, dict)`: responder `{"type": "ERROR", ...}` e seguir.
+
+**No Rust:** responde `ERROR` e a conexão segue (draft: o `ERROR` de somente leitura; partida: `"Message must be a JSON object"`; seção 7 do desenho do servidor).
+
+## 6. Rascunhos de draft nunca saem da memória
+
+**O que acontece.** `DraftRegistry.remove` (`src/goa2/server/draft_registry.py`) existe, mas nada o chama: nem a limpeza, nem o fim do draft, nem um tempo de validade. Cada `POST /drafts` guarda um `ManagedDraft` (estado, tokens e a lista de sockets) até o processo cair. O limite de criação por IP (5 por hora) só atrasa; um servidor que fica no ar semanas acumula todos os rascunhos, inclusive os que ninguém abriu de novo.
+
+**Lido no código, não reproduzido.** Para conferir: `grep -rn "draft_registry.remove\|registry.remove" src/goa2` só acha o comentário de `bots.py`.
+
+**Correção provável.** Um teto de rascunhos e uma validade (o Rust usa 64 e 24 h, `GOA2_MAX_DRAFTS` e `GOA2_DRAFT_TTL_HOURS`), com a limpeza periódica que as partidas já têm.
+
+**No Rust:** o mais velho sai no teto e o vencido deixa de existir (F10; teste de cada teto em `server/tests/draft.rs`).

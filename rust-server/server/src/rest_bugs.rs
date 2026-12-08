@@ -21,15 +21,8 @@ fn unprocessable(errors: Vec<Value>) -> Response {
 
 /// O corpo lido como JSON; o erro é o `json_invalid` do FastAPI.
 fn parse_body(bytes: &[u8]) -> Result<Value, Response> {
-    serde_json::from_slice(bytes).map_err(|e| {
-        unprocessable(vec![json!({
-            "type": "json_invalid",
-            "loc": ["body", e.column().saturating_sub(1)],
-            "msg": "JSON decode error",
-            "input": {},
-            "ctx": {"error": e.to_string()},
-        })])
-    })
+    serde_json::from_slice(bytes)
+        .map_err(|e| unprocessable(vec![crate::rest::json_invalid(bytes, &e)]))
 }
 
 fn pydantic(kind: &str, loc: &[&str], msg: &str, input: &Value) -> Value {
