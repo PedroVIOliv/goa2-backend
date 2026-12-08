@@ -2,9 +2,11 @@
 
 use super::{Cand, Filter, cand_tile, ctx_entity, topology_guard};
 use crate::domain::board::{Hex, TileId};
-use crate::domain::state::{EntityId, Game, State};
+use crate::domain::state::{EntityId, EntityKind, Game, State, TokenType};
 use crate::engine::context::{Key, Val};
 use crate::engine::rules;
+use crate::engine::steps::movement::ctx_hex;
+use crate::not_ported;
 
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
@@ -215,6 +217,72 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 }
                 false
             })
+        }
+        Filter::ClearLineOfSight {
+            blocked_by_units,
+            blocked_by_terrain,
+            blocked_by_obstacles,
+            origin,
+        } => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            let Some(origin) = origin.resolve(st) else {
+                return false;
+            };
+            let Some(o) = st.pos[origin as usize] else {
+                return false;
+            };
+            // Fora de linha reta, `line_to` falha (o `ValueError`): não passa.
+            let Some(path) = hex(o).line_to(hex(t)) else {
+                return false;
+            };
+            topology_guard(st, "ClearLineOfSightFilter");
+            // Só as casas do meio: a de chegada nunca bloqueia.
+            path[..path.len().saturating_sub(1)].iter().all(|h| {
+                let Some(p) = game.board.tile_at(*h) else {
+                    return false;
+                };
+                if *blocked_by_terrain && rules::is_terrain_hex(game, st, p) {
+                    return false;
+                }
+                if *blocked_by_units && let Some(occupant) = st.occupant[p as usize] {
+                    // `get_unit`: herói e lacaio; ficha não bloqueia por aqui.
+                    match st.entities[occupant as usize].kind {
+                        EntityKind::Hero(_) | EntityKind::Minion { .. } => return false,
+                        EntityKind::Token(TokenType::Illusion) => {
+                            not_ported!("ClearLineOfSightFilter com ilusão no caminho")
+                        }
+                        EntityKind::Token(_) => {}
+                    }
+                }
+                !(*blocked_by_obstacles && rules::is_obstacle_for_actor(game, st, p, Some(origin)))
+            })
+        }
+        Filter::SameDirectionFromOrigin {
+            origin,
+            origin_hex_key,
+            reference_key,
+        } => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            let origin_hex = match origin_hex_key {
+                Some(k) => ctx_hex(st, *k),
+                None => origin
+                    .resolve(st)
+                    .and_then(|u| st.pos[u as usize])
+                    .map(&hex),
+            };
+            let Some(origin_hex) = origin_hex else {
+                return false;
+            };
+            let Some(reference) = ctx_hex(st, *reference_key) else {
+                return false;
+            };
+            topology_guard(st, "SameDirectionFromOriginFilter");
+            let dir = origin_hex.direction_to(reference);
+            dir.is_some() && origin_hex.direction_to(hex(t)) == dir
         }
         _ => unreachable!("filtro de outro arquivo"),
     }

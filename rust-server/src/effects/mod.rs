@@ -22,12 +22,15 @@ use std::sync::OnceLock;
 mod arien;
 mod brogan;
 mod brynn;
+mod cutter;
 mod garrus;
 mod ignatia;
 mod misa;
 mod mortimer;
 mod rowenna;
 mod sabina;
+mod silverarrow;
+mod swift;
 mod wasp;
 mod whisper;
 mod wuk;
@@ -64,12 +67,15 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
+    ("cutter_effects", &cutter::Cutter, false),
     ("garrus_effects", &garrus::Garrus, true),
     ("ignatia_effects", &ignatia::Ignatia, true),
     ("misa_effects", &misa::Misa, true),
     ("mortimer_effects", &mortimer::Mortimer, true),
     ("rowenna_effects", &rowenna::Rowenna, true),
     ("sabina_effects", &sabina::Sabina, true),
+    ("silverarrow_effects", &silverarrow::Silverarrow, false),
+    ("swift_effects", &swift::Swift, true),
     ("wasp_effects", &wasp::Wasp, true),
     ("whisper_effects", &whisper::Whisper, true),
     ("wuk_effects", &wuk::Wuk, true),

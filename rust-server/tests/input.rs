@@ -86,7 +86,7 @@ fn only_checked_heroes_are_ready() {
         ready,
         [
             "Arien", "Brogan", "Brynn", "Garrus", "Ignatia", "Misa", "Mortimer", "Rowenna",
-            "Sabina", "Wasp", "Whisper", "Wuk", "Xargatha"
+            "Sabina", "Swift", "Wasp", "Whisper", "Wuk", "Xargatha"
         ]
     );
 }

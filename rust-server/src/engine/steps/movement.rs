@@ -56,14 +56,9 @@ impl MoveSequence {
             || rules::active_aura_cards(game, st, self.unit)
                 .iter()
                 .any(|c| game.effect(*c).is_some_and(|e| e.moves_through_obstacles));
-        if !pass_through
-            && crate::engine::active::has_type(
-                st,
-                crate::engine::active::EffectType::MovementAuraZone,
-            )
-        {
-            not_ported!("MoveSequenceStep com MOVEMENT_AURA_ZONE");
-        }
+        // MOVEMENT_AURA_ZONE (Trailblazer): medida no começo do movimento, em quem está no
+        // escopo e não ignora o efeito por imunidade.
+        let pass_through = pass_through || movement_aura_zone_grants(game, st, actor);
         let base = Base {
             optional,
             ..Default::default()
@@ -120,6 +115,23 @@ impl MoveSequence {
             mv,
         ])
     }
+}
+
+/// Algum MOVEMENT_AURA_ZONE ativo que dá `grants_pass_through_obstacles` cobre `actor`?
+fn movement_aura_zone_grants(game: &Game, st: &State, actor: EntityId) -> bool {
+    if !active::has_type(st, active::EffectType::MovementAuraZone) {
+        return false;
+    }
+    let Some(at) = st.pos[actor as usize] else {
+        return false;
+    };
+    st.active_effects.iter().any(|e| {
+        e.effect_type == active::EffectType::MovementAuraZone
+            && e.grants_pass_through_obstacles
+            && active::is_effect_active(e, st)
+            && active::is_in_scope(game, st, e, actor, at)
+            && !active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
+    })
 }
 
 /// `MoveSequenceStep._get_effective_range`: o teto de MOVEMENT_ZONE (é sempre ação de movimento).
@@ -290,6 +302,46 @@ impl MoveUnit {
         });
         StepResult::done()
     }
+}
+
+/// `MoveTowardTargetStep` (`steps/movement.py`): puxa a unidade em linha reta para a casa de
+/// `target_hex_key` até ficar ao lado dela (a casa mais perto do alvo não é o alvo). Sem linha
+/// reta, ou já ao lado, não faz nada. As seleções da carta é que checam o caminho livre.
+pub fn move_toward_target(
+    target_hex_key: Key,
+    unit: UnitRef,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(mover) = unit.resolve(st) else {
+        return StepResult::done();
+    };
+    let (Some(from), Some(target)) = (st.pos[mover as usize], ctx_hex(st, target_hex_key)) else {
+        return StepResult::done();
+    };
+    let origin = game.board.tile(from).hex;
+    // Fora de linha reta, `line_to` falha: nada acontece. A linha vai da origem (fora) ao alvo.
+    let Some(path) = origin.line_to(target) else {
+        return StepResult::done();
+    };
+    if active::topology_active(st) {
+        not_ported!("MoveTowardTargetStep com topologia");
+    }
+    if path.len() < 2 {
+        return StepResult::done();
+    }
+    let dest = path[path.len() - 2];
+    st.ctx.set(Key::TowardDest, Val::Hex(dest));
+    StepResult::then(vec![
+        MoveUnit {
+            unit: UnitRef::Id(mover),
+            destination_key: Key::TowardDest,
+            range: origin.distance(dest) as i32,
+            force_straight_line: true,
+            ..Default::default()
+        }
+        .into(),
+    ])
 }
 
 /// `PushUnitStep` (`steps/movement.py`), sem `source_hex`.

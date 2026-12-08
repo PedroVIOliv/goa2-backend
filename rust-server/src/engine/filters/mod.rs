@@ -193,6 +193,25 @@ pub enum Filter {
         max_distance: Option<i32>,
         pass_through: bool,
     },
+    /// `AdjacentToTerrainFilter` (`filters_hex.py`): o candidato (casa ou unidade) tem ou não
+    /// (`is_adjacent`) terreno ao lado; a borda do mapa conta como terreno.
+    AdjacentToTerrain { is_adjacent: bool },
+    /// `ClearLineOfSightFilter` (`filters_geometry.py`): em linha reta da origem (`origin_id`,
+    /// `origin_key`, quem age) e sem nada bloqueando as casas do meio.
+    ClearLineOfSight {
+        blocked_by_units: bool,
+        blocked_by_terrain: bool,
+        blocked_by_obstacles: bool,
+        origin: UnitRef,
+    },
+    /// `SameDirectionFromOriginFilter` (`filters_geometry.py`): o candidato está, a partir da
+    /// origem, na mesma direção (uma das 6) da casa de `reference_key`. A origem é a casa de
+    /// `origin_hex_key` ou a unidade de `origin`.
+    SameDirectionFromOrigin {
+        origin: UnitRef,
+        origin_hex_key: Option<Key>,
+        reference_key: Key,
+    },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -591,6 +610,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::SpawnPoint { .. }
         | Filter::AdjacentSpawnPoint { .. }
         | Filter::AdjacentToObstacles { .. }
+        | Filter::AdjacentToTerrain { .. }
         | Filter::BattleZone
         | Filter::SpawnPointTeam { .. } => hex::apply(f, game, st, c),
         Filter::HasMarker(..)
@@ -607,7 +627,9 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::NotInStraightLine { .. }
         | Filter::RelativeDistance { .. }
         | Filter::BetweenHexes { .. }
-        | Filter::HasStraightLineDestination { .. } => geometry::apply(f, game, st, c),
+        | Filter::HasStraightLineDestination { .. }
+        | Filter::ClearLineOfSight { .. }
+        | Filter::SameDirectionFromOrigin { .. } => geometry::apply(f, game, st, c),
         Filter::PlayedCard { .. } | Filter::CardsInContainer { .. } | Filter::HasUnresolvedCard => {
             cards::apply(f, game, st, c)
         }

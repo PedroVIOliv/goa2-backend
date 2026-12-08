@@ -708,7 +708,7 @@ pub fn defeat_unit(
                 let mut steps = remove;
                 steps.push(
                     Step::TriggerGameOver {
-                        winner: team.other(),
+                        winner: Winner::Team(team.other()),
                         condition: Victory::Annihilation,
                     }
                     .into(),
@@ -721,9 +721,7 @@ pub fn defeat_unit(
             if let Some(k) = killer_hero {
                 gold_gained(st, k, minion_value(kind), "minion_kill");
             }
-            if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
-                not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
-            }
+            award_minion_defeat_bounties(game, st, victim);
         }
         EntityKind::Token(_) => panic!("derrota de ficha"),
     }
@@ -739,6 +737,8 @@ pub enum Victory {
     LanePush,
     /// A última onda foi empurrada.
     LastPush,
+    /// O Cutter chegou a 13 moedas com a A Fistful of Coins.
+    AFistfulOfCoins,
 }
 
 impl Victory {
@@ -747,20 +747,36 @@ impl Victory {
             Victory::Annihilation => "ANNIHILATION",
             Victory::LanePush => "LANE_PUSH",
             Victory::LastPush => "LAST_PUSH",
+            Victory::AFistfulOfCoins => "A_FISTFUL_OF_COINS",
         }
     }
 }
 
-/// `TriggerGameOverStep` (vitória de um time).
-pub fn trigger_game_over(winner: Team, condition: Victory, st: &mut State) -> StepResult {
-    st.winner = Some(winner);
+/// Quem venceu (`winner` ou `individual_winner_id` do `TriggerGameOverStep`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Winner {
+    Team(Team),
+    /// Um herói sozinho: o índice em `Game::heroes`.
+    Hero(u8),
+}
+
+/// `TriggerGameOverStep`: para a partida e esvazia a pilha.
+pub fn trigger_game_over(winner: Winner, condition: Victory, st: &mut State) -> StepResult {
+    match winner {
+        Winner::Team(team) => st.winner = Some(team),
+        Winner::Hero(hero) => st.individual_winner = Some(hero),
+    }
     st.phase = Phase::GameOver;
     st.stack.clear();
     st.emit(|| {
-        GameEvent::new(EventType::GameOver)
-            .meta("winner", winner)
-            .meta("winner_type", "TEAM")
-            .meta("condition", condition.name())
+        let event = GameEvent::new(EventType::GameOver);
+        match winner {
+            Winner::Team(team) => event.meta("winner", team).meta("winner_type", "TEAM"),
+            Winner::Hero(hero) => event
+                .meta("winner", V::Hero(hero))
+                .meta("winner_type", "HERO"),
+        }
+        .meta("condition", condition.name())
     });
     StepResult::done()
 }
@@ -868,6 +884,58 @@ fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     }
 }
 
+/// `EffectManager.award_minion_defeat_bounties` (Mark for Death, Hunting Season): cada efeito
+/// MINION_DEFEAT_BOUNTY ativo paga 1 moeda a quem o criou quando um lacaio inimigo dele, ainda
+/// no tabuleiro, é derrotado no raio. Vale a derrota de qualquer jogador; o raio sai da casa
+/// atual de quem tem o efeito e cada efeito paga no máximo `max_value` vezes.
+fn award_minion_defeat_bounties(game: &Game, st: &mut State, minion: EntityId) {
+    if !crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
+        return;
+    }
+    let Some(minion_tile) = st.pos[minion as usize] else {
+        return;
+    };
+    for i in 0..st.active_effects.len() {
+        let e = &st.active_effects[i];
+        if e.effect_type != EffectType::MinionDefeatBounty
+            || !crate::engine::active::is_effect_active(e, st)
+            || e.max_value.unwrap_or(0) <= 0
+        {
+            continue;
+        }
+        let beneficiary = e.protected_unit();
+        let (Some(hero), Some(bene_tile)) = (st.hero_of(beneficiary), st.pos[beneficiary as usize])
+        else {
+            continue;
+        };
+        // Só o lacaio inimigo de quem tem o efeito conta.
+        if st.team_of(game, minion) == st.team_of(game, beneficiary) {
+            continue;
+        }
+        if crate::engine::active::topology_active(st) {
+            not_ported!("recompensa por lacaio com topologia");
+        }
+        let distance = game
+            .board
+            .tile(bene_tile)
+            .hex
+            .distance(game.board.tile(minion_tile).hex);
+        if distance as i32 > e.scope.range {
+            continue;
+        }
+        let gold = &mut st.heroes[hero as usize].gold;
+        *gold = gold.saturating_add(1);
+        st.active_effects[i].max_value = e.max_value.map(|m| m - 1);
+        st.emit(|| {
+            GameEvent::new(EventType::GoldGained)
+                .actor(beneficiary)
+                .target(minion)
+                .meta("amount", 1)
+                .meta("reason", "minion_defeat_bounty")
+        });
+    }
+}
+
 /// `CheckMinionProtectionStep` (`steps/combat.py`): quem protege pode descartar uma carta da
 /// cor pedida para o lacaio não sair do tabuleiro. Sem totem (Tali): `sacrifice_origin_token`
 /// não existe, então a ordem dos candidatos é a da lista.
@@ -896,9 +964,7 @@ pub fn check_minion_protection(
         .cloned();
     let Some(protection) = protection else {
         minion_defeat(st, minion, killer);
-        if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
-            not_ported!("recompensa por lacaio (MINION_DEFEAT_BOUNTY)");
-        }
+        award_minion_defeat_bounties(game, st, minion);
         return StepResult::then(vec![
             Step::RemoveUnit {
                 unit: UnitRef::Id(minion),

@@ -89,7 +89,7 @@ pub enum Step {
         unit: UnitRef,
     },
     TriggerGameOver {
-        winner: crate::domain::board::Team,
+        winner: crate::engine::combat::Winner,
         condition: crate::engine::combat::Victory,
     },
     // steps/reactions.py
@@ -136,13 +136,16 @@ pub enum Step {
     },
     MoveSequence(MoveSequence),
     MoveUnit(MoveUnit),
+    /// `FastTravelSequenceStep`. `require_zone_change`: o destino tem de ser de outra zona
+    /// ("viaje para uma zona adjacente").
     FastTravelSequence {
         unit: u8,
-        card: CardId,
+        require_zone_change: bool,
     },
     FastTravelUnit {
         unit: EntityId,
         destination_key: Key,
+        require_zone_change: bool,
     },
     /// As ações de limpar (`_clear_steps`).
     Clear {
@@ -167,6 +170,21 @@ pub enum Step {
         output_key: Key,
     },
     CheckHeroDefeatedThisRound {
+        output_key: Key,
+    },
+    /// `CheckZoneChangeStep` (`steps/utility.py`): `True` se a unidade da chave está agora numa
+    /// zona diferente da casa guardada antes, senão `None`.
+    CheckZoneChange {
+        unit_key: Key,
+        before_hex_key: Key,
+        output_key: Key,
+    },
+    /// `ComputeDistanceStep` (`steps/utility.py`): a distância da unidade até outra unidade ou
+    /// até a casa guardada em `hex_key`; 0 se faltar algo.
+    ComputeDistance {
+        unit: UnitRef,
+        other: UnitRef,
+        hex_key: Option<Key>,
         output_key: Key,
     },
     MayRepeatOnce(Box<crate::engine::steps::utility::MayRepeat>),
@@ -233,6 +251,12 @@ pub enum Step {
         unit_a: UnitRef,
         unit_b_key: Key,
     },
+    /// `MoveTowardTargetStep` (`steps/movement.py`): anda em linha reta até a casa ao lado da
+    /// casa de `target_hex_key`. `unit`: quem anda (sem `unit_id`, quem age).
+    MoveTowardTarget {
+        target_hex_key: Key,
+        unit: UnitRef,
+    },
     // steps/cards.py
     ForceDiscard {
         victim_key: Key,
@@ -249,6 +273,12 @@ pub enum Step {
     GainCoins {
         hero_key: Key,
         amount: u8,
+    },
+    /// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (ou
+    /// quem age) vence sozinho. Só a A Fistful of Coins do Cutter.
+    CheckSoloWin {
+        hero_key: Key,
+        threshold: u16,
     },
     // steps/effects.py
     OfferPassive(crate::engine::steps::passives::OfferPassive),
@@ -601,8 +631,11 @@ impl Step {
             Step::Select(s) => s.resolve(base, game, st),
             Step::MoveSequence(m) => m.resolve(base.optional, game, st),
             Step::MoveUnit(m) => m.resolve(base, game, st),
-            Step::FastTravelSequence { unit, .. } => {
-                let actor = st.hero_entity(*unit);
+            Step::FastTravelSequence {
+                unit,
+                require_zone_change,
+            } => {
+                let (actor, require_zone_change) = (st.hero_entity(*unit), *require_zone_change);
                 if !rules::can_fast_travel(game, st, actor) {
                     return StepResult::done();
                 }
@@ -614,6 +647,7 @@ impl Step {
                     step: Step::FastTravelUnit {
                         unit: actor,
                         destination_key: Key::TargetHex,
+                        require_zone_change,
                     },
                 };
                 if st.ctx.get(Key::TargetHex).is_some_and(Val::truthy) {
@@ -624,7 +658,7 @@ impl Step {
                     Key::TargetHex,
                     vec![Filter::FastTravelDestination {
                         unit: Some(actor),
-                        require_zone_change: false,
+                        require_zone_change,
                     }],
                 );
                 StepResult::then(vec![
@@ -641,6 +675,7 @@ impl Step {
             Step::FastTravelUnit {
                 unit,
                 destination_key,
+                require_zone_change,
             } => {
                 let Some(Val::Hex(dest)) = st.ctx.get(*destination_key).cloned() else {
                     return StepResult::done();
@@ -650,7 +685,7 @@ impl Step {
                 };
                 let bound = Filter::FastTravelDestination {
                     unit: Some(*unit),
-                    require_zone_change: false,
+                    require_zone_change: *require_zone_change,
                 }
                 .bind(game, st);
                 if !bound.check(game, st, Cand::Tile(t)) {
@@ -694,6 +729,17 @@ impl Step {
                 *output_key,
                 st,
             ),
+            Step::CheckZoneChange {
+                unit_key,
+                before_hex_key,
+                output_key,
+            } => utility::check_zone_change(*unit_key, *before_hex_key, *output_key, game, st),
+            Step::ComputeDistance {
+                unit,
+                other,
+                hex_key,
+                output_key,
+            } => utility::compute_distance((*unit, *other), *hex_key, *output_key, game, st),
             Step::CheckHeroDefeatedThisRound { output_key } => {
                 let v = if st.heroes_defeated_this_round.is_empty() {
                     Val::None
@@ -772,6 +818,10 @@ impl Step {
                 game,
                 st,
             ),
+            Step::MoveTowardTarget {
+                target_hex_key,
+                unit,
+            } => movement::move_toward_target(*target_hex_key, *unit, game, st),
             Step::SwapUnits { unit_a, unit_b_key } => crate::engine::steps::movement::swap_units(
                 *unit_a,
                 *unit_b_key,
@@ -793,6 +843,10 @@ impl Step {
             Step::GainCoins { hero_key, amount } => {
                 crate::engine::steps::cards::gain_coins(*hero_key, *amount, st)
             }
+            Step::CheckSoloWin {
+                hero_key,
+                threshold,
+            } => cards::check_solo_win(*hero_key, *threshold, st),
             Step::OfferPassive(offer) => offer.resolve(base, game, st),
             Step::MarkPassiveUsed { card } => {
                 if let Some(c) = st

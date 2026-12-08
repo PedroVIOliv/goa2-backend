@@ -275,6 +275,58 @@ pub fn check_distance(
     StepResult::done()
 }
 
+/// `CheckZoneChangeStep` (`steps/utility.py`): `True` ou `None`, como o `active_if_key` lê.
+pub fn check_zone_change(
+    unit_key: Key,
+    before_hex_key: Key,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let zone = |h: Hex| game.board.tile_at(h).and_then(|t| game.board.tile(t).zone);
+    let before = crate::engine::steps::movement::ctx_hex(st, before_hex_key);
+    let after = st
+        .ctx
+        .entity(unit_key)
+        .zip(before)
+        .and_then(|(u, b)| Some((b, game.board.tile(st.pos[u as usize]?).hex)));
+    let changed = after.is_some_and(|(before, after)| zone(before) != zone(after));
+    st.ctx.set(output_key, flag(changed));
+    StepResult::done()
+}
+
+/// `ComputeDistanceStep` (`steps/utility.py`): a distância da unidade (`unit`) até outra unidade
+/// (`other`) ou até a casa de `hex_key`; 0 se faltar a unidade, a casa ou a posição.
+pub fn compute_distance(
+    (unit, other): (UnitRef, UnitRef),
+    hex_key: Option<Key>,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let tile_of = |u: UnitRef| {
+        u.given(st)
+            .and_then(|e| st.pos[e as usize])
+            .map(|t| game.board.tile(t).hex)
+    };
+    let a = tile_of(unit);
+    let b = match hex_key {
+        Some(k) => crate::engine::steps::movement::ctx_hex(st, k),
+        None => tile_of(other),
+    };
+    let distance = match a.zip(b) {
+        Some((a, b)) => {
+            if active::topology_active(st) {
+                not_ported!("ComputeDistanceStep com topologia");
+            }
+            a.distance(b) as i64
+        }
+        None => 0,
+    };
+    st.ctx.set(output_key, Val::Int(distance));
+    StepResult::done()
+}
+
 /// `ComputeHexStep` (`steps/utility.py`): a casa a `scale` passos atrás do alvo, na direção de
 /// quem está na origem (`None`: quem age).
 pub fn compute_hex(

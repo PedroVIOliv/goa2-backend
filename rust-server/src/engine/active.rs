@@ -289,6 +289,9 @@ pub struct ActiveEffect {
     /// `finishing_steps` (DELAYED_TRIGGER): rodam quando o efeito acaba pela duração, nunca
     /// quando acaba antes (carta sai de jogo, dono derrotado).
     pub finishing_steps: Vec<Frame>,
+    /// `grants_pass_through_obstacles` (MOVEMENT_AURA_ZONE, Trailblazer): quem está no escopo ao
+    /// começar uma ação de movimento atravessa obstáculos.
+    pub grants_pass_through_obstacles: bool,
 }
 
 impl ActiveEffect {
@@ -329,6 +332,7 @@ impl ActiveEffect {
             barrier_radius: 0,
             barrier_origin: None,
             finishing_steps: Vec::new(),
+            grants_pass_through_obstacles: false,
         }
     }
 

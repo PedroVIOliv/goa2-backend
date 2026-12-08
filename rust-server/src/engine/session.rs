@@ -170,6 +170,21 @@ pub struct Session {
     issued: u64,
     /// O `request_id` do pedido em aberto (`pending_request_id` do passo do topo).
     request_id: Option<u128>,
+    /// O id de cada herói da mesa (o `individual_winner_id` é um deles).
+    hero_ids: Vec<&'static str>,
+}
+
+/// O id do herói como `&'static str`, para o `winner` do resultado sair sem alocar. Cada id é
+/// guardado uma vez para o processo inteiro: o total é o dos heróis do pool, sem teto novo.
+fn intern(id: &str) -> &'static str {
+    static IDS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut ids = IDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = ids.iter().find(|k| **k == id) {
+        return known;
+    }
+    let leaked: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    ids.push(leaked);
+    leaked
 }
 
 fn splitmix(mut z: u64) -> u64 {
@@ -191,6 +206,7 @@ impl Session {
             seed: game.seed,
             issued: 0,
             request_id: None,
+            hero_ids: game.heroes.iter().map(|h| intern(&h.id)).collect(),
         }
     }
 
@@ -228,6 +244,9 @@ impl Session {
     pub fn winner(&self, st: &State) -> Option<&'static str> {
         if st.phase != Phase::GameOver {
             return None;
+        }
+        if let Some(hero) = st.individual_winner {
+            return self.hero_ids.get(hero as usize).copied();
         }
         if let Some(team) = st.winner {
             return Some(team.name());
