@@ -52,12 +52,14 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
             .map(Cand::Tile)
             .collect(),
         TargetType::Unit | TargetType::UnitOrToken => {
-            let mut out: Vec<Cand> = st
-                .board_order()
-                .into_iter()
-                .filter(on_board_kind)
-                .map(Cand::Entity)
-                .collect();
+            // `board_order` escrito direto na lista dos candidatos (uma alocação, não duas).
+            let mut out = vec![Cand::Entity(0); st.pos.iter().flatten().count()];
+            for (e, pos) in st.pos.iter().enumerate() {
+                if pos.is_some() {
+                    out[st.entities[e].rank as usize] = Cand::Entity(e as EntityId);
+                }
+            }
+            out.retain(|c| matches!(c, Cand::Entity(e) if on_board_kind(e)));
             // As ilusões que contam como lacaios amigos também são oferecidas como unidade, no
             // fim da lista (o Python as acrescenta depois das unidades).
             if !tokens && crate::engine::active::illusion_minion_team(game, st).is_some() {
@@ -85,18 +87,19 @@ fn hex_candidates<'a>(
     let shortest = bound
         .filter_map(|b| b.tiles(game))
         .min_by_key(|tiles| tiles.len());
-    let Some(mut tiles) = shortest else {
+    let Some(tiles) = shortest else {
         return game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect();
     };
     // Em ordem de `py_order` sem ordenar: um bit por posição (os mapas têm até 806 casas), lido
     // do menor para o maior. Passou de 1024 casas, ordena.
     let board = &game.board;
     if board.py_order.len() > 1024 {
+        let mut tiles = tiles.into_owned();
         tiles.sort_unstable_by_key(|&t| board.py_rank[t as usize]);
         return tiles.into_iter().map(Cand::Tile).collect();
     }
     let mut bits = [0u64; 16];
-    for &t in &tiles {
+    for &t in tiles.iter() {
         let rank = board.py_rank[t as usize] as usize;
         bits[rank >> 6] |= 1 << (rank & 63);
     }
@@ -118,8 +121,9 @@ pub fn implied_filters(
     filters: &[Filter],
     skip_self: bool,
     skip_immunity: bool,
-) -> Vec<Filter> {
-    let mut extra = Vec::new();
+) -> [Option<Filter>; 2] {
+    // No máximo dois, e a lista era um `Vec` por seleção: cada vaga é um `Option` na pilha.
+    let mut extra = [None, None];
     if matches!(target, TargetType::Unit | TargetType::UnitOrToken) {
         let has = |pred: fn(&Filter) -> bool| filters.iter().any(pred);
         let excludes_self = |f: &Filter| {
@@ -132,13 +136,13 @@ pub fn implied_filters(
             )
         };
         if !skip_self && !has(excludes_self) {
-            extra.push(Filter::ExcludeIdentity {
+            extra[0] = Some(Filter::ExcludeIdentity {
                 exclude_self: true,
                 exclude_keys: Vec::new(),
             });
         }
         if !skip_immunity && !has(|f| matches!(f, Filter::Immunity)) {
-            extra.push(Filter::Immunity);
+            extra[1] = Some(Filter::Immunity);
         }
     }
     extra
@@ -383,14 +387,18 @@ impl SelectStep {
             self.skip_self_filter,
             self.skip_immunity_filter,
         );
-        let bound: Vec<(bool, crate::engine::filters::Bound)> = self
-            .filters
-            .iter()
-            .chain(&implied)
-            .map(|f| (f.is_range(), f.bind(game, st)))
+        // Os filtros de alcance primeiro, os outros depois, cada grupo na ordem de antes: a
+        // seleção roda os de alcance, depois `can_be_targeted`, depois os outros, e assim não
+        // pergunta a cada candidato de que grupo cada filtro é.
+        let all = || self.filters.iter().chain(implied.iter().flatten());
+        let bound: Vec<crate::engine::filters::Bound> = all()
+            .filter(|f| f.is_range())
+            .chain(all().filter(|f| !f.is_range()))
+            .map(|f| f.bind(game, st))
             .collect();
+        let (ranged, others) = bound.split_at(all().filter(|f| f.is_range()).count());
         let candidates: Vec<Cand> = match self.target {
-            TargetType::Hex => hex_candidates(game, bound.iter().map(|b| &b.1)),
+            TargetType::Hex => hex_candidates(game, bound.iter()),
             TargetType::Unit | TargetType::UnitOrToken => board_candidates(self.target, game, st),
             TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
             TargetType::Card => {
@@ -403,12 +411,7 @@ impl SelectStep {
         };
         let valid: Vec<Cand> = candidates
             .into_iter()
-            .filter(|c| {
-                bound
-                    .iter()
-                    .filter(|b| b.0)
-                    .all(|b| b.1.check(game, st, *c))
-            })
+            .filter(|c| ranged.iter().all(|b| b.check(game, st, *c)))
             .filter(|c| match c {
                 // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
                 Cand::Entity(e)
@@ -421,12 +424,7 @@ impl SelectStep {
                 }
                 _ => true,
             })
-            .filter(|c| {
-                bound
-                    .iter()
-                    .filter(|b| !b.0)
-                    .all(|b| b.1.check(game, st, *c))
-            })
+            .filter(|c| others.iter().all(|b| b.check(game, st, *c)))
             .collect();
         let mandatory = !base.optional;
         if valid.is_empty() {
@@ -472,10 +470,10 @@ impl SelectStep {
                 return StepResult::done();
             }
         }
-        let mut offered = valid.clone();
+        let mut offered = valid;
         let labelled = self.target == TargetType::Number
             && self.number_options.iter().any(|n| !n.1.is_empty());
-        if labelled && valid.len() > 1 && st.probe_depth <= 2 {
+        if labelled && offered.len() > 1 && st.probe_depth <= 2 {
             // "Escolha um": modo que pararia por falta de alvo antes de qualquer coisa não é
             // oferecido; dentro de um ensaio basta saber se algum modo faz algo.
             let frame = Frame {
@@ -493,14 +491,14 @@ impl SelectStep {
                 )
             };
             let useful: Vec<Cand> = if st.probe_depth > 0 {
-                valid
+                offered
                     .iter()
                     .find(|c| does(c))
                     .into_iter()
                     .copied()
                     .collect()
             } else {
-                valid.iter().filter(|c| does(c)).copied().collect()
+                offered.iter().filter(|c| does(c)).copied().collect()
             };
             if useful.is_empty() && st.probe_depth > 0 {
                 return StepResult::abort();
@@ -599,7 +597,7 @@ impl MultiSelect {
         let bound: Vec<crate::engine::filters::Bound> = self
             .filters
             .iter()
-            .chain(&implied)
+            .chain(implied.iter().flatten())
             .map(|f| f.bind(game, st))
             .collect();
         let is_token = |e: EntityId| {

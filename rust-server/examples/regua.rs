@@ -16,6 +16,14 @@
 //!
 //! `--diag` mede, em vez da régua, o custo de copiar o estado, de listar as opções e de aplicar
 //! uma decisão, em cada ponto de decisão das partidas.
+//!
+//! `--mesa` troca as partidas gravadas por mesas 2v2 e 3v3 de heróis sorteados por semente (os
+//! prontos), em 4 mapas (2 de uma faixa, 2 de duas), jogadas com respostas aleatórias de
+//! semente fixa: são as mesmas em toda execução, enquanto o motor não mudar de comportamento
+//! (a linha de cada mesa traz um resumo do estado final para conferir isso). A régua de sempre
+//! só joga Arien contra Brogan; o treino joga mesas com todos os heróis, e é aqui que
+//! aparecem os custos de topologia, de várias peças, do livro de feitiços etc. Não confere nada
+//! contra o Python (as mesas não têm gravação). `--diag` e `--events` valem nos dois modos.
 
 use goa2::domain::board::Board;
 use goa2::domain::state::{CardId, Game, GameType, Phase, State, create_game, digest};
@@ -37,6 +45,8 @@ const DEFAULT_FILE: &str = "tests/fixtures/regua/arien-brogan.jsonl.gz";
 enum Answer {
     Commit(u8, CardId),
     Pass(u8),
+    /// Terminar o planejamento depois da primeira carta (só as mesas sorteiam, para o Emmitt).
+    Finish(u8),
     Input(Sel),
 }
 
@@ -94,6 +104,7 @@ fn apply(game: &Game, st: &mut State, a: &Answer) -> Result<(), String> {
         Answer::Input(sel) => submit_input(st, *sel).map(|()| false),
         Answer::Commit(h, c) => goa2::engine::phases::commit_card(game, st, *h, *c).map(|()| true),
         Answer::Pass(h) => goa2::engine::phases::pass_turn(game, st, *h).map(|()| true),
+        Answer::Finish(h) => goa2::engine::phases::finish_planning(game, st, *h).map(|()| true),
     }
     .map_err(|e| e.to_string())?;
     if !planning || st.phase != Phase::Planning {
@@ -272,6 +283,158 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
         py_rounds,
         stop,
     })
+}
+
+/// xorshift64*: o sorteio das mesas, sem dependência (o mesmo de `tests/random_games.rs`).
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
+    }
+}
+
+/// Os mapas da régua de mesa: dois de uma faixa e dois de duas.
+const TABLE_MAPS: [&str; 4] = [
+    "forgotten_island",
+    "vexing_cliffs_v2",
+    "magma_and_ice",
+    "across_the_river",
+];
+/// Heróis por time.
+const TABLE_SIZES: [usize; 2] = [2, 3];
+/// Mesas por mapa e tamanho (3 sementes: 24 partidas, ~100 mil decisões).
+const TABLES_PER_KIND: u64 = 3;
+/// Teto de decisões de uma mesa: uma partida longa tem alguns milhares.
+const TABLE_CAP: usize = 100_000;
+
+/// Uma decisão aleatória: no planejamento, o primeiro herói que falta joga uma carta da mão (ou
+/// passa, ou termina, se é a segunda); fora dele, uma das opções do pedido (ou pular).
+fn pick_answer(game: &Game, st: &State, rng: &mut Rng) -> Result<Answer, String> {
+    if st.phase == Phase::Planning {
+        let hero = (0..st.heroes.len() as u8)
+            .find(|h| {
+                !st.pending_inputs.iter().any(|(p, _)| p == h)
+                    || goa2::engine::phases::planning_open_for_second_card(game, st, *h)
+            })
+            .ok_or("planejamento sem herói por jogar")?;
+        let hand = &st.heroes[hero as usize].hand;
+        let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
+        return Ok(if second && rng.below(3) == 0 {
+            Answer::Finish(hero)
+        } else if hand.is_empty() {
+            Answer::Pass(hero)
+        } else {
+            Answer::Commit(hero, hand[rng.below(hand.len())])
+        });
+    }
+    let req = st
+        .request
+        .as_ref()
+        .ok_or("sem pedido fora do planejamento")?;
+    let n = req.options.len() + usize::from(req.can_skip);
+    if n == 0 {
+        return Err(format!("pedido sem opção: {:?}", req.kind));
+    }
+    Ok(Answer::Input(
+        req.options
+            .get(rng.below(n))
+            .copied()
+            .unwrap_or(Sel::Choice(Choice::Skip)),
+    ))
+}
+
+/// Uma mesa: sorteia os heróis da semente, joga a partida com respostas aleatórias até o fim e
+/// guarda as respostas, como `prepare` faz com as gravadas. A segunda parte é a linha da mesa.
+fn prepare_table(
+    heroes: &[goa2::data::HeroDef],
+    pool: &[&str],
+    map: &str,
+    size: usize,
+    seed: u64,
+) -> Result<(Prepared, String), String> {
+    let mut rng = Rng::new(seed);
+    let mut drawn = pool.to_vec();
+    for i in 0..2 * size {
+        let j = i + rng.below(drawn.len() - i);
+        drawn.swap(i, j);
+    }
+    let (red, blue) = drawn[..2 * size].split_at(size);
+    let board = Board::builtin(map).map_err(|e| e.to_string())?;
+    let (game, start) = create_game(board, heroes, red, blue, GameType::Long, seed as u128)
+        .map_err(|e| format!("mesa {map} {red:?} x {blue:?}: {e}"))?;
+    let mut st = start.clone();
+    let mut answers = Vec::new();
+    let played = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        loop {
+            advance(&game, &mut st)?;
+            if st.phase == Phase::GameOver {
+                return Ok(());
+            }
+            if answers.len() >= TABLE_CAP {
+                return Err(format!("mais de {TABLE_CAP} decisões"));
+            }
+            let a = pick_answer(&game, &st, &mut rng)?;
+            apply(&game, &mut st, &a)?;
+            answers.push(a);
+        }
+    }));
+    let at = format!("mesa {map} {size}x{size} semente {seed} {red:?} x {blue:?}");
+    match played {
+        Ok(r) => r.map_err(|e| format!("{at}: {e}"))?,
+        Err(panic) => return Err(format!("{at}: pânico: {}", panic_message(panic))),
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&digest(&game, &st).to_string(), &mut hasher);
+    let line = format!(
+        "{at}: {} decisões, rodada {}, vencedor {:?}, resumo {:016x}",
+        answers.len(),
+        st.round,
+        st.winner.map(|t| t.name()),
+        std::hash::Hasher::finish(&hasher)
+    );
+    let total = answers.len();
+    Ok((
+        Prepared {
+            seed,
+            game,
+            start,
+            answers,
+            total,
+            complete: true,
+            round: st.round,
+            py_rounds: 0,
+            stop: String::new(),
+        },
+        line,
+    ))
+}
+
+/// As mesas da régua de mesa (`--mesa`), com a linha de cada uma.
+fn prepare_tables(heroes: &[goa2::data::HeroDef]) -> Result<Vec<(Prepared, String)>, String> {
+    let mut pool = Vec::new();
+    for h in heroes {
+        if goa2::effects::hero_is_ready(h).map_err(|e| e.to_string())? {
+            pool.push(h.name.as_str());
+        }
+    }
+    let mut tables = Vec::new();
+    for map in TABLE_MAPS {
+        for size in TABLE_SIZES {
+            for _ in 0..TABLES_PER_KIND {
+                let seed = 1_000 + tables.len() as u64;
+                tables.push(prepare_table(heroes, &pool, map, size, seed)?);
+            }
+        }
+    }
+    Ok(tables)
 }
 
 /// O caminho medido: só o motor, aplicando as respostas preparadas. Com a coleta ligada, os
@@ -570,10 +733,11 @@ fn quiet_not_ported() {
 fn main_inner() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut secs, mut diag, mut file) = (5.0, false, DEFAULT_FILE.to_string());
-    let mut events = false;
+    let (mut events, mut mesa) = (false, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--diag" => diag = true,
+            "--mesa" => mesa = true,
             "--events" => events = true,
             "--secs" => {
                 secs = args
@@ -588,29 +752,41 @@ fn main_inner() -> Result<(), String> {
     quiet_not_ported();
     let heroes = goa2::data::heroes().map_err(|e| e.to_string())?;
     let mut games = Vec::new();
-    for rec in read_records(Path::new(&file))? {
-        games.push(prepare(&heroes, &rec?)?);
-    }
-    let (covered, total): (usize, usize) = games
-        .iter()
-        .fold((0, 0), |(c, t), p| (c + p.answers.len(), t + p.total));
-    for p in &games {
+    if mesa {
+        for (p, line) in prepare_tables(&heroes)? {
+            println!("{line}");
+            games.push(p);
+        }
+        let decisions: usize = games.iter().map(|p| p.answers.len()).sum();
         println!(
-            "semente {}: {} de {} decisões, rodada {} de {}; {}",
-            p.seed,
-            p.answers.len(),
-            p.total,
-            p.round,
-            p.py_rounds,
-            p.stop
+            "mesas: {} partidas completas, {decisions} decisões",
+            games.len()
+        );
+    } else {
+        for rec in read_records(Path::new(&file))? {
+            games.push(prepare(&heroes, &rec?)?);
+        }
+        let (covered, total): (usize, usize) = games
+            .iter()
+            .fold((0, 0), |(c, t), p| (c + p.answers.len(), t + p.total));
+        for p in &games {
+            println!(
+                "semente {}: {} de {} decisões, rodada {} de {}; {}",
+                p.seed,
+                p.answers.len(),
+                p.total,
+                p.round,
+                p.py_rounds,
+                p.stop
+            );
+        }
+        println!(
+            "cobertura: {covered} de {total} decisões ({:.1}%), {} de {} partidas completas",
+            100.0 * covered as f64 / total.max(1) as f64,
+            games.iter().filter(|p| p.complete).count(),
+            games.len()
         );
     }
-    println!(
-        "cobertura: {covered} de {total} decisões ({:.1}%), {} de {} partidas completas",
-        100.0 * covered as f64 / total.max(1) as f64,
-        games.iter().filter(|p| p.complete).count(),
-        games.len()
-    );
     if diag {
         diagnose(&games)
     } else {

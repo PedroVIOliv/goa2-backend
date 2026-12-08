@@ -145,7 +145,7 @@ impl CountStep {
         let bound: Vec<Bound> = self
             .filters
             .iter()
-            .chain(&implied)
+            .chain(implied.iter().flatten())
             .map(|f| f.bind(game, st))
             .collect();
         let mut found = selection::board_candidates(self.target, game, st);
