@@ -286,6 +286,7 @@ impl Table {
                 cheats_enabled: false,
                 player_names: vec![],
                 time_control: None,
+                bots: Vec::new(),
             })
             .await
             .expect("cria");

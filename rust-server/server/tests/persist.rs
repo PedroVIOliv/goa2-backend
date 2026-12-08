@@ -68,6 +68,7 @@ fn new_game() -> NewGame {
         cheats_enabled: false,
         player_names: vec![],
         time_control: None,
+        bots: Vec::new(),
     }
 }
 
@@ -790,6 +791,7 @@ fn new_game_2v2() -> NewGame {
         cheats_enabled: true,
         player_names: vec![],
         time_control: None,
+        bots: Vec::new(),
     }
 }
 

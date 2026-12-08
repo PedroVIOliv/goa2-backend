@@ -119,6 +119,13 @@ pub struct Config {
     /// Quanto uma partida terminada, sem conexão, fica parada na memória antes de sair dela
     /// (`FINISHED_GAME_IDLE_SECONDS` do Python: 1 h). Sem variável de ambiente: só os testes mexem.
     pub finished_idle: Duration,
+    /// `GOA2_BOT_PACE_MS` (padrão 500, o `BOT_ACTION_PACING_SECONDS` do Python): a pausa entre duas
+    /// jogadas de bot numa mesa com humano, para a tela acompanhar. Mesa só de bots não espera.
+    /// `0` desliga a pausa (os testes).
+    pub bot_pace: Duration,
+    /// `GOA2_BOT_SEARCHES` (padrão 2, o `PROD_SEARCH_CONCURRENCY` do Python): quantas decisões de
+    /// bot são calculadas ao mesmo tempo no processo todo. As outras esperam a vez.
+    pub bot_searches: usize,
 }
 
 impl Default for Config {
@@ -152,6 +159,8 @@ impl Default for Config {
             max_drafts: None,
             draft_ttl: None,
             test_draft_seed: None,
+            bot_pace: Duration::from_millis(500),
+            bot_searches: 2,
         }
     }
 }
@@ -244,6 +253,10 @@ impl Config {
         };
         c.max_bug_report_bytes = positive("GOA2_MAX_BUG_REPORT_BYTES", c.max_bug_report_bytes)?;
         c.replay_jobs = positive("GOA2_REPLAY_JOBS", c.replay_jobs)?;
+        c.bot_searches = positive("GOA2_BOT_SEARCHES", c.bot_searches)?;
+        if let Some(ms) = number::<u64>("GOA2_BOT_PACE_MS")? {
+            c.bot_pace = Duration::from_millis(ms);
+        }
         c.max_replay_list = match number::<usize>("GOA2_MAX_REPLAY_LIST")? {
             None => c.max_replay_list,
             Some(0) => None,

@@ -230,6 +230,7 @@ impl Rig {
             undo: true,
             swaps: None,
             clock: None,
+            bot_specs: serde_json::Map::new(),
         };
         let log_setup = Setup {
             map: setup["map"].as_str().unwrap().into(),
