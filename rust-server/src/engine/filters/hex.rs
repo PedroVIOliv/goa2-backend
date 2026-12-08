@@ -110,6 +110,14 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             };
             (sp.team == team) == *friendly
         }
+        Filter::BatchCompletable { batch, slot } => {
+            let Cand::Tile(t) = c else { return false };
+            batch.completes_with(game, st, t, *slot as usize)
+        }
+        Filter::RemovalCompletable { batch, remaining } => {
+            let Cand::Entity(token) = c else { return false };
+            batch.completes_without(game, st, token, *remaining as usize)
+        }
         _ => unreachable!("filtro de outro arquivo"),
     }
 }

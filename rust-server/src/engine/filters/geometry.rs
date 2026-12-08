@@ -3,6 +3,7 @@
 use super::{Cand, Filter, cand_tile, ctx_entity, topology_guard};
 use crate::domain::board::{Hex, TileId};
 use crate::domain::state::{EntityId, EntityKind, Game, State, TokenType};
+use crate::engine::UnitRef;
 use crate::engine::context::{Key, Val};
 use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
@@ -24,9 +25,79 @@ fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) 
     true
 }
 
+/// `FarthestEmptyAdjacentFilter.apply` da casa `t`. `occupied` são as casas já escolhidas do
+/// lote (contam como ocupadas) e `freed` as que a busca do lote supõe livres (contam como
+/// vazias); fora da busca, `freed` é vazio.
+pub(crate) fn farthest_empty_adjacent(
+    game: &Game,
+    st: &State,
+    t: TileId,
+    origin: UnitRef,
+    anchor_key: Key,
+    occupied: &[TileId],
+    freed: &[TileId],
+) -> bool {
+    let hex = |t: TileId| game.board.tile(t).hex;
+    let origin = origin.resolve(st).and_then(|u| st.pos[u as usize]);
+    let anchor = ctx_entity(st, anchor_key).and_then(|u| st.pos[u as usize]);
+    let (Some(origin), Some(anchor)) = (origin, anchor) else {
+        return false;
+    };
+    topology_guard(st, "FarthestEmptyAdjacentFilter");
+    // As casas vazias ao lado da âncora, no mapa: `Tile.is_obstacle` (terreno ou ocupada), sem
+    // o PETRIFY nem as barreiras.
+    let mut farthest = None;
+    let mut candidate_is_empty = false;
+    for n in game.board.neighbors[anchor as usize].iter().flatten() {
+        let blocked = game.board.tile(*n).terrain || st.occupant[*n as usize].is_some();
+        if occupied.contains(n) || (blocked && !freed.contains(n)) {
+            continue;
+        }
+        candidate_is_empty |= *n == t;
+        let d = hex(origin).distance(hex(*n));
+        farthest = Some(farthest.map_or(d, |m: u8| m.max(d)));
+    }
+    candidate_is_empty && farthest == Some(hex(origin).distance(hex(t)))
+}
+
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
     match f {
+        Filter::FarthestEmptyAdjacent {
+            origin,
+            anchor_key,
+            occupied,
+        } => {
+            let Cand::Tile(t) = c else { return false };
+            // As casas das vagas de antes, guardadas no contexto pelas seleções do lote.
+            let occupied: Vec<TileId> = occupied
+                .iter()
+                .filter_map(|k| ctx_hex(st, *k).and_then(|h| game.board.tile_at(h)))
+                .collect();
+            farthest_empty_adjacent(game, st, t, *origin, *anchor_key, &occupied, &[])
+        }
+        Filter::MaxEmptySpacesInLine { origin, max_empty } => {
+            let Cand::Tile(t) = c else { return false };
+            let Some(origin) = origin.resolve(st) else {
+                return false;
+            };
+            let Some(o) = st.pos[origin as usize] else {
+                return false;
+            };
+            // Fora de linha reta, `line_to` falha: não passa.
+            let Some(path) = hex(o).line_to(hex(t)) else {
+                return false;
+            };
+            topology_guard(st, "MaxEmptySpacesInLineFilter");
+            // Só as casas do meio contam (a de chegada fica de fora), no mapa e vazias para
+            // quem anda: obstáculo atravessado não gasta o limite.
+            let empties = path[..path.len().saturating_sub(1)]
+                .iter()
+                .filter_map(|h| game.board.tile_at(*h))
+                .filter(|p| !rules::is_obstacle_for_actor(game, st, *p, Some(origin)))
+                .count();
+            empties <= *max_empty as usize
+        }
         Filter::InStraightLine { origin } => in_straight_line(game, st, c, *origin),
         Filter::InStraightLineFrom { origin_key } => {
             in_straight_line(game, st, c, st.ctx.entity(*origin_key))

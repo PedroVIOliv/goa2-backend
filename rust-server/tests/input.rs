@@ -95,6 +95,7 @@ fn only_checked_heroes_are_ready() {
             "Ignatia",
             "Misa",
             "Mortimer",
+            "Mrak",
             "Rowenna",
             "Sabina",
             "Silverarrow",

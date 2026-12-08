@@ -9,11 +9,13 @@ use crate::domain::board::{Hex, TileId};
 use crate::domain::state::{EntityId, EntityKind, Game, Marker, MarkerType, State, TokenType};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::engine::context::{Key, Val};
+use crate::engine::filters::geometry::farthest_empty_adjacent;
 use crate::engine::filters::{Cand, Filter, UnitKind};
 use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
+use crate::engine::steps::utility::{Comparison, ForEach};
 use crate::engine::steps::{SelectStep, Step, TargetType};
-use crate::engine::{Frame, HeroRef, StepResult, UnitRef};
+use crate::engine::{Base, Frame, HeroRef, StepResult, UnitRef};
 use crate::not_ported;
 
 /// O tipo da ficha, se a entidade for uma.
@@ -401,4 +403,416 @@ pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
         st.emit(|| GameEvent::new(EventType::MarkerRemoved).meta("marker_type", marker.name()));
     }
     StepResult::done()
+}
+
+/// Um lote de fichas do `PlaceTokenBatchStep`: tudo o que o Python guarda em `slot_filters`, em
+/// `key_prefix` e no tipo da ficha. O número de fichas é o de casas. O único lote portado é o da
+/// Stone Grip e o único filtro de casa dele é o `FarthestEmptyAdjacentFilter` (mais o
+/// `ObstacleFilter(is_obstacle=False)` que o passo sempre acrescenta); o lote do Emmitt traz o
+/// dele.
+#[derive(Debug)]
+pub struct TokenBatch {
+    pub token_type: TokenType,
+    /// `{key_prefix}_hex_{i}`: onde a casa escolhida de cada ficha fica no contexto.
+    pub hex_keys: &'static [Key],
+    /// A origem do `FarthestEmptyAdjacentFilter` (`origin_id`).
+    pub origin: UnitRef,
+    /// `anchor_key` do `FarthestEmptyAdjacentFilter`.
+    pub anchor_key: Key,
+}
+
+/// A busca de `HexBatchCompletableFilter` (`_can_complete`): existe uma atribuição de casas
+/// distintas às vagas que faltam, vaga por vaga, contando as casas das fichas que ainda podem
+/// sair (`removable`, cada uma gasta uma unidade de `budget`) e as que já vão sair (`free`)?
+struct Search<'a> {
+    batch: &'a TokenBatch,
+    free: &'a [TileId],
+    removable: &'a [TileId],
+    budget: usize,
+}
+
+impl Search<'_> {
+    /// `_hex_cost`.
+    fn cost(&self, t: TileId) -> usize {
+        usize::from(!self.free.contains(&t) && self.removable.contains(&t))
+    }
+
+    /// `_extend_freed`: as casas que a hipótese esvazia, mais as de `hexes` que custam remoção.
+    fn extend_freed(&self, freed: &[TileId], hexes: &[TileId]) -> Vec<TileId> {
+        let mut out = freed.to_vec();
+        out.extend(
+            hexes
+                .iter()
+                .copied()
+                .filter(|h| self.cost(*h) > 0 && !freed.contains(h)),
+        );
+        out
+    }
+
+    /// `_definitely_freed`: as remoções já decididas e, se o orçamento cobre todas as fichas
+    /// removíveis, as casas delas (todas as remoções são então obrigatórias).
+    fn definitely_freed(&self) -> Vec<TileId> {
+        if self.budget >= self.removable.len() {
+            self.extend_freed(self.free, self.removable)
+        } else {
+            self.free.to_vec()
+        }
+    }
+
+    /// `feasible`: existe alguma atribuição completa, a partir da vaga 0?
+    fn feasible(&self, game: &Game, st: &State) -> bool {
+        let freed = self.definitely_freed();
+        self.can_complete(game, st, 0, &mut Vec::new(), self.budget, &freed)
+    }
+
+    /// `_passes_slot_filters`: o `FarthestEmptyAdjacentFilter` da vaga e, para a casa que não
+    /// vai ficar vazia por remoção, o `ObstacleFilter(is_obstacle=False)`.
+    fn passes(
+        &self,
+        game: &Game,
+        st: &State,
+        t: TileId,
+        slot: usize,
+        chosen: &[TileId],
+        freed: &[TileId],
+    ) -> bool {
+        let b = self.batch;
+        farthest_empty_adjacent(game, st, t, b.origin, b.anchor_key, &chosen[..slot], freed)
+            && (self.free.contains(&t)
+                || self.removable.contains(&t)
+                || !rules::is_obstacle_for_actor(game, st, t, st.current_actor))
+    }
+
+    fn can_complete(
+        &self,
+        game: &Game,
+        st: &State,
+        slot: usize,
+        chosen: &mut Vec<TileId>,
+        budget_left: usize,
+        freed: &[TileId],
+    ) -> bool {
+        if slot >= self.batch.hex_keys.len() {
+            return true;
+        }
+        for t in 0..game.board.tiles.len() as TileId {
+            let cost = self.cost(t);
+            if chosen.contains(&t) || cost > budget_left {
+                continue;
+            }
+            let freed_here = if cost > 0 {
+                self.extend_freed(freed, &[t])
+            } else {
+                freed.to_vec()
+            };
+            if !self.passes(game, st, t, slot, chosen, &freed_here) {
+                continue;
+            }
+            chosen.push(t);
+            let done =
+                self.can_complete(game, st, slot + 1, chosen, budget_left - cost, &freed_here);
+            chosen.pop();
+            if done {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl TokenBatch {
+    /// O `FarthestEmptyAdjacentFilter` da vaga `slot`: as casas das vagas de antes contam como
+    /// ocupadas.
+    fn slot_filter(&'static self, slot: usize) -> Filter {
+        Filter::FarthestEmptyAdjacent {
+            origin: self.origin,
+            anchor_key: self.anchor_key,
+            occupied: &self.hex_keys[..slot],
+        }
+    }
+
+    /// `HexBatchCompletableFilter.apply`, na hora de escolher a casa da vaga `slot`: as vagas de
+    /// antes já têm casa (distinta) no contexto, `t` é a desta, e as que faltam ainda precisam
+    /// caber.
+    pub fn completes_with(&self, game: &Game, st: &State, t: TileId, slot: usize) -> bool {
+        let mut chosen = Vec::with_capacity(self.hex_keys.len());
+        for key in &self.hex_keys[..slot] {
+            match ctx_hex(st, *key).and_then(|h| game.board.tile_at(h)) {
+                Some(c) if !chosen.contains(&c) => chosen.push(c),
+                _ => return false,
+            }
+        }
+        if chosen.contains(&t) {
+            return false;
+        }
+        chosen.push(t);
+        let search = Search {
+            batch: self,
+            free: &[],
+            removable: &[],
+            budget: 0,
+        };
+        search.can_complete(game, st, slot + 1, &mut chosen, 0, &[])
+    }
+
+    /// `TokenRemovalCompletableFilter.apply`: tirar `token` e mais `remaining - 1` das outras
+    /// fichas do tipo ainda deixa o lote caber?
+    pub fn completes_without(
+        &self,
+        game: &Game,
+        st: &State,
+        token: EntityId,
+        remaining: usize,
+    ) -> bool {
+        let Some(freed) = st.pos[token as usize] else {
+            return false;
+        };
+        let others: Vec<TileId> = st.token_pool[self.token_type as usize]
+            .iter()
+            .filter(|t| **t != token)
+            .filter_map(|t| st.pos[*t as usize])
+            .collect();
+        let search = Search {
+            batch: self,
+            free: &[freed],
+            removable: &others,
+            budget: remaining.saturating_sub(1),
+        };
+        search.feasible(game, st)
+    }
+}
+
+/// `PlaceTokenBatchStep`: todas as fichas do lote de uma vez, ou nenhuma. O lote não cabe (mais
+/// fichas que o estoque, ou nenhuma atribuição de casas, contando as que as remoções liberariam):
+/// o passo termina sem colocar nada (aborta a ação se for obrigatório). Se o estoque livre não
+/// cobre, o dono tira do tabuleiro as fichas que faltam antes de qualquer colocação (só fichas
+/// que já estavam lá, nunca as do lote), cada remoção só entre as que deixam o lote caber; depois
+/// uma escolha de casa e uma colocação por ficha, cada escolha só entre as casas de onde as vagas
+/// seguintes ainda cabem.
+#[derive(Clone, Debug)]
+pub struct PlaceTokenBatch {
+    pub batch: &'static TokenBatch,
+}
+
+impl PlaceTokenBatch {
+    pub fn resolve(&self, optional: bool, game: &Game, st: &State) -> StepResult {
+        let batch = self.batch;
+        let count = batch.hex_keys.len();
+        let pool = &st.token_pool[batch.token_type as usize];
+        if count > pool.len() {
+            return StepResult::abort_if(!optional);
+        }
+        let on_board: Vec<TileId> = pool.iter().filter_map(|t| st.pos[*t as usize]).collect();
+        let removals = count.saturating_sub(pool.len() - on_board.len());
+        let search = Search {
+            batch,
+            free: &[],
+            removable: &on_board,
+            budget: removals,
+        };
+        if !search.feasible(game, st) {
+            return StepResult::abort_if(!optional);
+        }
+        let mut steps: Vec<Frame> = Vec::with_capacity(2 * (removals + count));
+        for j in 0..removals {
+            let mut select = overflow_select(batch.token_type, Key::OverflowTokenToRemove, None);
+            select.filters.push(Filter::RemovalCompletable {
+                batch,
+                remaining: (removals - j) as u8,
+            });
+            steps.push(select.into());
+            steps.push(
+                Step::RemoveToken {
+                    token: UnitRef::Key(Key::OverflowTokenToRemove),
+                }
+                .into(),
+            );
+        }
+        for (i, key) in batch.hex_keys.iter().enumerate() {
+            let prompt = Prompt::with(
+                "Place {} token {}/{}",
+                &[
+                    V::Token(batch.token_type),
+                    V::Int(i as i32 + 1),
+                    V::Int(count as i32),
+                ],
+            );
+            let filters = vec![
+                batch.slot_filter(i),
+                Filter::empty(),
+                Filter::BatchCompletable {
+                    batch,
+                    slot: i as u8,
+                },
+            ];
+            steps.push(SelectStep::hex(prompt, *key, filters).into());
+            steps.push(PlaceToken::new(batch.token_type, *key).into());
+        }
+        StepResult::then(steps)
+    }
+}
+
+/// `PlaceTokensInLineStep` da Fissure: uma ficha em cada uma das 3 primeiras casas livres da
+/// linha reta que sai da origem na direção da casa de `direction_ref_key` (as casas com
+/// obstáculo são puladas, e a busca só para na borda do mapa). Se o estoque não cobre, o dono
+/// tira as que faltam e o passo roda de novo: a ficha tirada pode ter ocupado uma das casas.
+#[derive(Clone, Debug)]
+pub struct PlaceTokensInLine {
+    pub token_type: TokenType,
+    pub origin: UnitRef,
+    pub direction_ref_key: Key,
+    /// Guarda a lista das casas que recebem ficha.
+    pub output_key: Option<Key>,
+}
+
+impl PlaceTokensInLine {
+    pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
+        // `count=3` (o único uso), com as chaves `_line_rock_hex_{i}`.
+        const HEX_KEYS: [Key; 3] = [Key::LineRockHex0, Key::LineRockHex1, Key::LineRockHex2];
+        let origin = self.origin.resolve(st).and_then(|u| st.pos[u as usize]);
+        let (Some(origin), Some(reference)) = (origin, ctx_hex(st, self.direction_ref_key)) else {
+            return StepResult::done();
+        };
+        let origin = game.board.tile(origin).hex;
+        if origin == reference || !origin.is_straight_line(reference) {
+            return StepResult::done();
+        }
+        let dist = origin.distance(reference) as i8;
+        let (dq, dr) = (
+            (reference.q - origin.q) / dist,
+            (reference.r - origin.r) / dist,
+        );
+        let mut targets: Vec<Hex> = Vec::with_capacity(HEX_KEYS.len());
+        let mut current = origin;
+        // Até a borda do mapa (o Python limita a 50 passos); `Tile.is_obstacle` é terreno ou
+        // casa ocupada.
+        for _ in 0..50 {
+            current = Hex::new(current.q + dq, current.r + dr);
+            let Some(t) = game.board.tile_at(current) else {
+                break;
+            };
+            if !(game.board.tile(t).terrain || st.occupant[t as usize].is_some()) {
+                targets.push(current);
+                if targets.len() >= HEX_KEYS.len() {
+                    break;
+                }
+            }
+        }
+        let removals = shortfall_removals(st, self.token_type, targets.len(), None);
+        if !removals.is_empty() {
+            let mut steps = removals;
+            steps.push(self.clone().into());
+            return StepResult::then(steps);
+        }
+        let mut steps = Vec::with_capacity(targets.len());
+        for (key, hex) in HEX_KEYS.iter().zip(&targets) {
+            st.ctx.set(*key, Val::Hex(*hex));
+            steps.push(PlaceToken::new(self.token_type, *key).into());
+        }
+        if let Some(k) = self.output_key {
+            let hexes = targets.iter().map(|h| Val::Hex(*h)).collect();
+            st.ctx.set(k, Val::List(hexes));
+        }
+        StepResult::then(steps)
+    }
+}
+
+/// `OfferRockUltimateStep`: a ultimate do Mrak (Rock and a Hard Place, do nível 8), oferecida
+/// depois de cada grupo de fichas Rock colocadas: cada herói inimigo ao lado de uma delas
+/// descarta uma carta, se puder. É opcional e uma vez por turno. As casas do grupo vêm de
+/// `hex_keys` (uma casa em cada chave) e de `hexes_key` (uma lista de casas).
+#[derive(Clone, Debug)]
+pub struct OfferRockUltimate {
+    pub hex_keys: &'static [Key],
+    pub hexes_key: Option<Key>,
+}
+
+impl OfferRockUltimate {
+    pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
+        let Some(actor) = st.current_actor else {
+            return StepResult::done();
+        };
+        let Some(hero) = st.hero_of(actor) else {
+            return StepResult::done();
+        };
+        if st.heroes[hero as usize].level < 8
+            || game.heroes[hero as usize].ultimate.is_none()
+            || st.ctx.truthy(Key::RockUltimateUsed)
+        {
+            return StepResult::done();
+        }
+        let mut hexes: Vec<Hex> = Vec::new();
+        for key in self.hex_keys {
+            if let Some(Val::Hex(h)) = st.ctx.get(*key) {
+                hexes.push(*h);
+            }
+        }
+        if let Some(Val::List(list)) = self.hexes_key.and_then(|k| st.ctx.get(k)) {
+            hexes.extend(list.iter().filter_map(|v| match v {
+                Val::Hex(h) => Some(*h),
+                _ => None,
+            }));
+        }
+        if hexes.is_empty() {
+            return StepResult::done();
+        }
+        // Os heróis inimigos ao lado de alguma casa do grupo, cada um uma vez, que não são
+        // imunes a quem age.
+        let team = game.heroes[hero as usize].team;
+        let mut affected = Vec::new();
+        for (h, enemy) in game.heroes.iter().enumerate() {
+            if enemy.team == team {
+                continue;
+            }
+            let e = st.hero_entity(h as u8);
+            let Some(at) = st.pos[e as usize] else {
+                continue;
+            };
+            let at = game.board.tile(at).hex;
+            if hexes.iter().any(|rock| at.distance(*rock) == 1)
+                && !crate::engine::combat::is_immune_to_actor(game, st, e, Some(actor))
+            {
+                affected.push(Val::Entity(e));
+            }
+        }
+        if affected.is_empty() {
+            return StepResult::done();
+        }
+        st.ctx.set(Key::RockUltAffected, Val::List(affected));
+        let if_yes = |step: Step| Frame {
+            base: Base {
+                active_if: Some(Key::RockUltYes),
+                ..Default::default()
+            },
+            step,
+        };
+        let discard = Step::ForceDiscard {
+            victim_key: Key::RockUltVictim,
+            immunity_source: None,
+        };
+        StepResult::then(vec![
+            SelectStep::number(
+                "Rock and a Hard Place: each enemy hero adjacent to a placed Rock discards a card. Apply?",
+                Key::RockUltChoice,
+                &[(1, "Apply"), (0, "Skip")],
+            )
+            .into(),
+            Step::CheckContextCondition {
+                input_key: Key::RockUltChoice,
+                operator: Comparison::Eq,
+                threshold: 1,
+                output_key: Key::RockUltYes,
+            }
+            .into(),
+            if_yes(Step::SetContextFlag {
+                key: Key::RockUltimateUsed,
+                value: Val::Bool(true),
+            }),
+            if_yes(Step::ForEach(Box::new(ForEach::new(
+                Key::RockUltAffected,
+                Key::RockUltVictim,
+                vec![discard.into()],
+            )))),
+        ])
+    }
 }

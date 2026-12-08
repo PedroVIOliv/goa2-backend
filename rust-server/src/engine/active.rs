@@ -346,6 +346,31 @@ pub fn has_type(st: &State, t: EffectType) -> bool {
     st.active_effects.iter().any(|e| e.effect_type == t)
 }
 
+/// `get_active_shield_cards`: as cartas jogadas (da mesa, depois a da vez) do herói que carregam
+/// um DISCARD_SHIELD ativo dele (Stone Carapace e Rock Solid, do Mrak). Elas podem ser descartadas
+/// nesta rodada como se estivessem na mão: para absorver um descarte forçado da mão ou para fazer
+/// a defesa.
+pub fn active_shield_cards(st: &State, hero: u8) -> Vec<CardId> {
+    let me = st.hero_entity(hero);
+    let shields: Vec<CardId> = st
+        .active_effects
+        .iter()
+        .filter(|e| e.effect_type == EffectType::DiscardShield && e.source == me && e.is_active)
+        .filter_map(|e| e.source_card)
+        .collect();
+    let mut cards = Vec::with_capacity(shields.len());
+    if shields.is_empty() {
+        return cards;
+    }
+    let h = &st.heroes[hero as usize];
+    for card in h.played.iter().flatten().chain(&h.current) {
+        if shields.contains(card) && !cards.contains(card) {
+            cards.push(*card);
+        }
+    }
+    cards
+}
+
 impl EffectType {
     /// Tipos que nenhuma consulta do Rust lê ainda (`docs/pesquisa/catalogo-dos-herois.md`,
     /// seção 4.4). Um efeito assim seria criado e ignorado em silêncio; por isso a criação para
