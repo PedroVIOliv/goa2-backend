@@ -227,7 +227,15 @@ impl MoveToken {
         };
         if from == dest
             || st.occupant[dest as usize].is_some()
-            || !rules::validate_movement_path(game, st, from, dest, self.range, self.pass_through)
+            || !rules::validate_movement_path(
+                game,
+                st,
+                from,
+                dest,
+                self.range,
+                self.pass_through,
+                Some(token),
+            )
         {
             return StepResult::done();
         }

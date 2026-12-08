@@ -3472,3 +3472,188 @@ fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
     assert_eq!(st.heroes[0].items.len(), 2);
     assert!(st.take_events().is_empty());
 }
+
+/// Uma mina de `owner` (índice do herói) na casa `tile`: a primeira do estoque do tipo.
+fn put_mine(st: &mut State, blast: bool, owner: u8, tile: u16) -> EntityId {
+    use goa2::domain::state::TokenType;
+    let kind = if blast {
+        TokenType::MineBlast
+    } else {
+        TokenType::MineDud
+    };
+    let mine = st.token_pool[kind as usize]
+        .iter()
+        .copied()
+        .find(|m| st.pos[*m as usize].is_none())
+        .unwrap();
+    st.place(mine, tile);
+    std::sync::Arc::make_mut(&mut st.entities)[mine as usize].owner = Some(owner);
+    mine
+}
+
+/// `MoveUnitStep` com minas inimigas (`steps/movement.py`): num caminho só, a mina é disparada
+/// e sai do tabuleiro; havendo outro caminho, o ator escolhe (`MinePathChoiceStep`) entre passar
+/// pela mina ou desviar; a mina do próprio time não dispara.
+#[test]
+fn enemy_mines_trigger_on_the_path_and_the_actor_chooses_between_paths() {
+    let walk = |range: i32, mine_owner: u8, pick: Option<i64>| {
+        let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 3);
+        st.place(me, line[0]);
+        st.place(brogan, g.board.py_order[0]);
+        let mine = put_mine(&mut st, false, mine_owner, line[1]);
+        st.ctx
+            .set(Key::TargetHex, Val::Hex(g.board.tile(line[2]).hex));
+        run(
+            &g,
+            &mut st,
+            vec![Step::MoveUnit(goa2::engine::steps::movement::MoveUnit {
+                range,
+                ..Default::default()
+            })],
+        );
+        let asked = st.request.as_ref().map(|r| (r.kind, r.options.len()));
+        if let Some(i) = pick {
+            submit_input(&mut st, Sel::Int(i)).unwrap();
+            process_stack(&g, &mut st);
+        }
+        let on_board = st.pos[mine as usize].is_some();
+        (asked, st.pos[me as usize] == Some(line[2]), on_board)
+    };
+    // Um caminho só (distância 2 em linha reta): a mina inimiga dispara e sai.
+    assert_eq!(walk(2, 1, None), (None, true, false));
+    // A mina de quem anda não dispara.
+    assert_eq!(walk(2, 0, None), (None, true, true));
+    // Com folga para desviar, o ator escolhe: uma opção passa pela mina, a outra não.
+    let (asked, ..) = walk(4, 1, None);
+    assert_eq!(asked, Some((ReqKind::SelectOption, 2)));
+    let outcomes: Vec<bool> = (0..2).map(|i| walk(4, 1, Some(i)).2).collect();
+    assert!(outcomes.contains(&true) && outcomes.contains(&false));
+}
+
+/// `PushUnitStep` com minas: o herói empurrado dispara as minas inimigas do meio do caminho; as
+/// do fim saem dele (o empurrão pára antes e conta como colisão).
+#[test]
+fn push_triggers_mines_in_the_middle_and_stops_before_the_ones_at_the_end() {
+    let push = |mine_at: usize| {
+        let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 5);
+        st.place(me, line[0]);
+        st.place(brogan, line[1]);
+        let mine = put_mine(&mut st, false, 0, line[mine_at]);
+        st.ctx.set(Key::VictimId, Val::Entity(brogan));
+        run(
+            &g,
+            &mut st,
+            vec![Step::PushUnit {
+                target_key: Key::VictimId,
+                distance_key: None,
+                distance: 3,
+                collision_key: Some(Key::PushCollision),
+                source_key: None,
+                ignore_obstacles: false,
+            }],
+        );
+        let at = line
+            .iter()
+            .position(|t| st.pos[brogan as usize] == Some(*t));
+        (
+            at,
+            st.ctx.get(Key::PushCollision).cloned(),
+            st.pos[mine as usize].is_none(),
+        )
+    };
+    assert_eq!(push(2), (Some(4), Some(Val::Bool(false)), true));
+    assert_eq!(push(4), (Some(3), Some(Val::Bool(true)), false));
+}
+
+/// `DirectionalMoveUnitsStep` (Cold Snap, Snowstorm, Blizzard): os inimigos no raio andam uma casa
+/// na direção, todos de uma vez (quem anda não bloqueia quem vem atrás); quem não pode andar
+/// continua bloqueando e leva consigo quem está na frente dele.
+#[test]
+fn directional_move_units_shifts_the_enemies_together_and_blockers_hold() {
+    let shift = |blocker: bool| {
+        let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+        let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+        // Um lacaio inimigo que não é pesado (o pesado com apoio é imune).
+        let minion = st.minions[1]
+            .iter()
+            .copied()
+            .find(|m| {
+                matches!(
+                    st.entities[*m as usize].kind,
+                    EntityKind::Minion {
+                        kind: MinionType::Melee,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert_ne!(st.team_of(&g, minion), st.team_of(&g, me));
+        let line = free_line(&g, &st, 5);
+        let hex = |t: u16| g.board.tile(t).hex;
+        let dir = hex(line[1]).direction_to(hex(line[2])).unwrap();
+        st.place(me, if blocker { line[3] } else { line[0] });
+        st.place(brogan, line[1]);
+        st.place(minion, line[2]);
+        st.ctx.set(Key::ColdSnapDirection, Val::Int(dir as i64));
+        run(
+            &g,
+            &mut st,
+            vec![Step::DirectionalMoveUnits {
+                direction_key: Key::ColdSnapDirection,
+                radius: 9,
+            }],
+        );
+        let at = |e| line.iter().position(|t| st.pos[e as usize] == Some(*t));
+        (at(brogan), at(minion))
+    };
+    // Os dois andam uma casa na direção, mesmo com um na frente do outro.
+    assert_eq!(shift(false), (Some(2), Some(3)));
+    // Com um aliado de quem age parado no destino do da frente, nenhum dos dois anda.
+    assert_eq!(shift(true), (Some(1), Some(2)));
+}
+
+/// O Totem da Tali (`MINION_PROTECTION` com `sacrifice_origin_token`): o lacaio aliado ao lado
+/// dele derrotado não sai do tabuleiro, e a ficha sai no lugar dele (com o efeito que ela leva).
+#[test]
+fn totem_sacrifices_itself_instead_of_the_defeated_minion() {
+    use goa2::domain::state::TokenType;
+    let (g, mut st) = game(&["Wasp"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 3);
+    let (minion, totem) = (
+        st.minions[0][0],
+        st.token_pool[TokenType::Totem as usize][0],
+    );
+    st.place(me, line[0]);
+    st.place(totem, line[1]);
+    st.place(minion, line[2]);
+    let protection = ActiveEffect {
+        source: me,
+        is_active: true,
+        token_bound: true,
+        sacrifice_origin_token: true,
+        ..ActiveEffect::new(
+            EffectType::MinionProtection,
+            EffectScope {
+                shape: Shape::Adjacent,
+                range: 0,
+                origin: Some(totem),
+                affects: AffectsFilter::FriendlyUnits,
+            },
+            DurationType::Passive,
+        )
+    };
+    create_effect(&g, &mut st, protection);
+    assert_eq!(st.active_effects.len(), 1);
+    run(&g, &mut st, vec![Step::defeat(minion, Some(brogan))]);
+    assert!(st.pos[minion as usize].is_some(), "o lacaio fica");
+    assert!(st.pos[totem as usize].is_none(), "o Totem sai");
+    assert!(st.active_effects.is_empty(), "e leva o efeito");
+    // Sem o Totem, a derrota vale.
+    run(&g, &mut st, vec![Step::defeat(minion, Some(brogan))]);
+    assert!(st.pos[minion as usize].is_none());
+}

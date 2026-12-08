@@ -126,7 +126,7 @@ impl ReqKind {
                 SelectHex | SelectUnit | ChooseRespawn | ChooseRespawnHex
             ),
             Sel::Card(_) => matches!(self, SelectCard | SelectCardOrPass | UpgradePhase),
-            Sel::Int(_) => self == SelectNumber,
+            Sel::Int(_) => matches!(self, SelectNumber | SelectOption),
             Sel::Choice(_) => !matches!(self, ChooseActor | UpgradePhase),
             Sel::Color(_) | Sel::Rune(_) => self == SelectOption,
         }

@@ -6,7 +6,7 @@ use crate::data::{CardState, Color, Stat};
 use crate::domain::board::{Hex, MinionType, Team};
 use crate::domain::state::{
     CardGuess, CardId, CardInst, Entity, EntityId, EntityKind, Game, GuessAttempt, HeroState,
-    Marker, MarkerType, Phase, State, TOKEN_SUPPLY,
+    Marker, MarkerType, Phase, State, TOKEN_SUPPLY, TokenType,
 };
 use crate::engine::active::{ActiveEffect, EffectScope, EffectType};
 use crate::engine::context::{Key, Val};
@@ -363,7 +363,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
 
 /// `token_state`: por ficha, `[dono, imune, virada, atravessável]` (`owner_id`,
 /// `is_immune_to_enemy_actions`, `is_facedown`, `is_passable`). Sem ele, a foto com ficha no
-/// tabuleiro é pulada; ficha virada ou atravessável (mina) o `State` não representa.
+/// tabuleiro é pulada. A mina é sempre virada e atravessável (o tipo diz); nenhuma outra ficha é.
 fn load_tokens(
     snap: &Value,
     st: &mut State,
@@ -381,7 +381,14 @@ fn load_tokens(
     };
     for (id, v) in tokens {
         let e = entity(&Value::String(id.clone())) as usize;
-        if st.pos[e].is_some() && (v[2].as_bool().unwrap() || v[3].as_bool().unwrap()) {
+        // Só a mina é virada e atravessável (`setup.py`), e sempre: o tipo diz.
+        let mine = matches!(
+            st.entities[e].kind,
+            EntityKind::Token(TokenType::MineBlast | TokenType::MineDud)
+        );
+        if st.pos[e].is_some()
+            && (v[2].as_bool().unwrap() != mine || v[3].as_bool().unwrap() != mine)
+        {
             return Err(format!("ficha {id} virada ou atravessável"));
         }
         let e = &mut std::sync::Arc::make_mut(&mut st.entities)[e];
@@ -546,5 +553,6 @@ fn active_effect(
             .unwrap_or(false),
         discard_or_defeat: v["discard_or_defeat"].as_bool().unwrap_or(false),
         token_bound: !v["token_id"].is_null(),
+        sacrifice_origin_token: v["sacrifice_origin_token"].as_bool().unwrap_or(false),
     }
 }

@@ -1196,6 +1196,83 @@ pub fn swap_item_card(
     StepResult::done()
 }
 
+/// `ConvertCardToItemStep` (`steps/cards.py`): a carta do baralho de `hero` guardada em
+/// `card_key` vira item permanente (`hero.items[stat] += 1`, a carta em `ITEM`) e o evento
+/// `ITEM_GAINED`. Sem carta na chave, carta de outro herói ou sem atributo de item, nada acontece.
+pub fn convert_card_to_item(card_key: Key, hero: u8, st: &mut State, game: &Game) -> StepResult {
+    let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else {
+        return StepResult::done();
+    };
+    if !game.heroes[hero as usize].deck.contains(&card) {
+        return StepResult::done();
+    }
+    let Some(stat) = game.cards[card as usize].item else {
+        return StepResult::done();
+    };
+    let items = &mut st.heroes[hero as usize].items;
+    match items.iter_mut().find(|(s, _)| *s == stat) {
+        Some(slot) => slot.1 += 1,
+        None => items.push((stat, 1)),
+    }
+    st.cards[card as usize].state = CardState::Item;
+    let actor = st.hero_entity(hero);
+    st.emit(|| {
+        GameEvent::new(EventType::ItemGained)
+            .actor(actor)
+            .meta("stat_type", stat.name())
+            .meta("amount", 1)
+            .meta("source_card_id", V::Card(card))
+    });
+    StepResult::done()
+}
+
+/// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): procura a primeira carta vermelha de
+/// `hero` virada para cima na mesa e, se não houver, no descarte (a busca é na hora, para achar a
+/// carta que um efeito de defesa descartou durante o ataque); refaz os passos dela e devolve os
+/// que vêm depois do primeiro ataque. Se esse ataque tem uma chave de alvo, o defensor do contexto
+/// vai para ela.
+pub fn apply_after_attack_card_text(hero: u8, game: &Game, st: &mut State) -> StepResult {
+    let h = &st.heroes[hero as usize];
+    let red = |c: &CardId| {
+        !st.cards[*c as usize].facedown && game.cards[*c as usize].color == Some(Color::Red)
+    };
+    let found = h
+        .played
+        .iter()
+        .flatten()
+        .find(|c| red(c))
+        .or_else(|| h.discard.iter().find(|c| red(c)))
+        .copied();
+    let Some(card) = found else {
+        return StepResult::done();
+    };
+    if game.effect(card).is_none() {
+        return StepResult::done();
+    }
+    let rebuilt = effects::get_steps(game, st, hero, card);
+    for step in rebuilt.iter().map(|f| &f.step) {
+        let Step::AttackSequence(a) = step else {
+            continue;
+        };
+        let keys = [a.target_id_key, a.target_output_key];
+        if keys.iter().all(Option::is_none) {
+            continue;
+        }
+        if let Some(defender) = st.ctx.entity(Key::DefenderId) {
+            for key in keys.into_iter().flatten() {
+                st.ctx.set(key, Val::Entity(defender));
+            }
+        }
+        break;
+    }
+    let after = rebuilt
+        .into_iter()
+        .skip_while(|f| !matches!(f.step, Step::AttackSequence(_)))
+        .skip(1)
+        .collect::<Vec<_>>();
+    StepResult::then(after)
+}
+
 /// `ResolvePreActionDiscardStep` (`steps/cards.py`): com um PRE_ACTION_DISCARD ativo que alcança
 /// o herói prestes a fazer uma ação primária (a família Disruptor da Trinkets), um efeito por
 /// vez, relendo o estado entre um e outro:

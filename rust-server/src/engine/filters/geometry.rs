@@ -127,7 +127,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     Some(p) => {
                         *pass_through
                             || !rules::is_obstacle_for_actor(game, st, p, origin)
-                            || rules::is_passable_token(st, p)
+                            || rules::is_passable_token_for(st, p, origin)
                     }
                 })
         }
