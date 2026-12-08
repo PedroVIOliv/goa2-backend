@@ -8,7 +8,7 @@
 use super::prelude::*;
 use crate::data::CardState;
 use crate::engine::active::Axis;
-use crate::engine::steps::cards::PerformCardAction;
+use crate::engine::steps::cards::{CardSource, PerformCardAction};
 use crate::engine::steps::markers::PlaceToken;
 
 fn check(input_key: Key, threshold: i64, output_key: Key) -> Frame {
@@ -135,6 +135,8 @@ fn mind_grip(play: &Play, stats: CardStats) -> Vec<Frame> {
         active_if(
             Key::MgTargetHero,
             Step::PerformCardAction(Box::new(PerformCardAction {
+                suppress_after_resolve_card: false,
+                card: CardSource::PreviousSlot,
                 card_owner_key: Key::MgTargetHero,
                 performer: play.hero,
                 token_type_override: Some(TokenType::Illusion),

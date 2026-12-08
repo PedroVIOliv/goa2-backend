@@ -1,10 +1,11 @@
 //! Um comando que entra em pânico não derruba a partida, nem as outras.
 //!
-//! O pânico de teste é real e vem do motor: com heróis ainda não portados (Gydion e Cordelia), fechar
-//! o planejamento cai num `not_ported!` ao montar as ações da carta do primeiro a agir. A partida
-//! é montada direto com o motor, sem passar pelo `POST /games` (que não aceita esses heróis).
-//! Quando os dois forem portados, este caminho deixa de entrar em pânico e o teste precisa de
-//! outro (hoje o que resta é o `CheckLanePushStep` de várias faixas e as magias).
+//! O pânico de teste é real e vem do motor: com um herói ainda não portado (a Cordelia, beta, que só
+//! sai no lançamento oficial), fechar o planejamento cai num `not_ported!` ao montar as ações da
+//! carta do primeiro a agir; por isso ela joga a carta de maior iniciativa e o adversário a de menor.
+//! A partida é montada direto com o motor, sem passar pelo `POST /games` (que não aceita esse
+//! herói). Quando a Cordelia for portada, este caminho deixa de entrar em pânico e o teste precisa
+//! de outro (hoje o que resta é o `CheckLanePushStep` de várias faixas).
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -15,13 +16,13 @@ use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-/// Uma partida com duas conexões já dentro: Arien x Brogan, ou (`broken`) Gydion x Cordelia, que
-/// entra em pânico ao fechar o planejamento.
+/// Uma partida com duas conexões já dentro: Arien x Brogan, ou (`broken`) Cordelia x Gydion, que
+/// entra em pânico ao fechar o planejamento (quem joga a carta mais forte age primeiro).
 fn table(id: &str, broken: bool) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
     let heroes = heroes().expect("dados embutidos");
     let board = Board::builtin("forgotten_island").expect("mapa embutido");
     let (red, blue) = if broken {
-        ("Gydion", "Cordelia")
+        ("Cordelia", "Gydion")
     } else {
         ("Arien", "Brogan")
     };
@@ -66,13 +67,21 @@ fn text(value: Value) -> String {
     serde_json::to_string(&value).unwrap()
 }
 
-/// O id da primeira carta da mão do herói, lido da `STATE_UPDATE` que a conexão recebeu.
-fn first_card(updates: &[Value], hero_id: &str) -> String {
+/// O id da carta da mão do herói de maior (`strongest`) ou menor iniciativa, lido da
+/// `STATE_UPDATE` que a conexão recebeu.
+fn pick_card(updates: &[Value], hero_id: &str, strongest: bool) -> String {
     let view = &updates[0]["view"];
     for team in view["teams"].as_object().unwrap().values() {
         for hero in team["heroes"].as_array().unwrap() {
             if hero["id"] == hero_id {
-                return hero["hand"][0]["id"].as_str().unwrap().to_string();
+                let hand = hero["hand"].as_array().unwrap();
+                let initiative = |c: &Value| c["initiative"].as_i64().unwrap();
+                let card = if strongest {
+                    hand.iter().max_by_key(|c| initiative(c))
+                } else {
+                    hand.iter().min_by_key(|c| initiative(c))
+                };
+                return card.unwrap()["id"].as_str().unwrap().to_string();
             }
         }
     }
@@ -100,8 +109,8 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
     let (mut live, mut rx0, mut rx1, ids) = table("a", true);
     let first0 = drain(&mut rx0);
     let first1 = drain(&mut rx1);
-    let card0 = first_card(&first0, &ids[0]);
-    let card1 = first_card(&first1, &ids[1]);
+    let card0 = pick_card(&first0, &ids[0], true);
+    let card1 = pick_card(&first1, &ids[1], false);
 
     // O primeiro comando é comum e passa.
     live.handle(Cmd::Text {
@@ -174,12 +183,12 @@ fn other_games_do_not_notice() {
     let (mut broken, mut b0, mut b1, bids) = table("quebrada", true);
     let (mut healthy, mut h0, mut h1, hids) = table("sadia", false);
     let broken_cards = [
-        first_card(&drain(&mut b0), &bids[0]),
-        first_card(&drain(&mut b1), &bids[1]),
+        pick_card(&drain(&mut b0), &bids[0], true),
+        pick_card(&drain(&mut b1), &bids[1], false),
     ];
     let healthy_cards = [
-        first_card(&drain(&mut h0), &hids[0]),
-        first_card(&drain(&mut h1), &hids[1]),
+        pick_card(&drain(&mut h0), &hids[0], true),
+        pick_card(&drain(&mut h1), &hids[1], false),
     ];
 
     // Na partida quebrada o segundo comando fecha o planejamento e entra em pânico.
@@ -213,8 +222,8 @@ fn other_games_do_not_notice() {
 #[tokio::test]
 async fn game_task_survives_a_panicking_command() {
     let (live, mut rx0, mut rx1, ids) = table("tarefa", true);
-    let card0 = first_card(&drain(&mut rx0), &ids[0]);
-    let card1 = first_card(&drain(&mut rx1), &ids[1]);
+    let card0 = pick_card(&drain(&mut rx0), &ids[0], true);
+    let card1 = pick_card(&drain(&mut rx1), &ids[1], false);
     let (cmd_tx, cmd_rx) = mpsc::channel(8);
     let task = tokio::spawn(live::run(live, cmd_rx));
 

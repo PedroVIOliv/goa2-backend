@@ -380,7 +380,7 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
         "level": hs.level,
         "gold": hs.gold,
         "items": items,
-        "wish_cast_count": 0,
+        "wish_cast_count": hs.wish_cast_count,
         "rune_slots": hs.rune_slots.map_or_else(Map::new, |slots| {
             slots
                 .iter()

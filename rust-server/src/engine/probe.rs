@@ -6,7 +6,7 @@
 
 use crate::domain::state::{Game, State};
 use crate::domain::wire::Events;
-use crate::engine::{Frame, Sel, StepResult};
+use crate::engine::{Frame, Request, Sel, StepResult};
 
 const STEP_BUDGET: usize = 500;
 
@@ -24,6 +24,19 @@ pub fn choice_does_something_from(
     selection: Sel,
     floor: Option<usize>,
 ) -> bool {
+    choice_does_something_asking(game, st, frame, selection, floor, None)
+}
+
+/// `choice_does_something` com `worth_asking`: decide se a próxima decisão conta; uma que ele
+/// rejeita conta como nada a escolher (o Gydion não lança um feitiço só para segurar ou limpar).
+pub fn choice_does_something_asking(
+    game: &Game,
+    st: &State,
+    frame: &Frame,
+    selection: Sel,
+    floor: Option<usize>,
+    worth_asking: Option<fn(&Request) -> bool>,
+) -> bool {
     let mut trial_state = st.clone();
     trial_state.probe_depth += 1;
     // Na cópia ninguém coleta eventos: basta saber se saiu algum.
@@ -40,7 +53,10 @@ pub fn choice_does_something_from(
             return false;
         }
         if result.asked {
-            return true;
+            return match (worth_asking, trial_state.request.as_ref()) {
+                (Some(worth), Some(request)) => worth(request),
+                _ => true,
+            };
         }
         let new_steps = std::mem::take(&mut result.new_steps);
         trial_state.stack.extend(new_steps.into_iter().rev());

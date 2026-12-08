@@ -197,6 +197,9 @@ pub struct Game {
     pub heroes: Vec<GameHero>,
     pub game_type: GameType,
     pub seed: u128,
+    /// `Team.starting_life_counters`: as vidas de cada time no começo (a Energy Drain, do Gydion,
+    /// devolve vidas só até aqui).
+    pub starting_lives: u8,
     /// `cheats_enabled`: a mesa liga as trapaças na criação (`CHEATS_GOLD`). Só o jogo ao vivo
     /// lê; o treino a deixa desligada.
     pub cheats_enabled: bool,
@@ -295,6 +298,8 @@ pub struct HeroState {
     /// `turn_discard_log[hero]`: as cartas que ele descartou neste turno (qualquer origem). Só se
     /// escreve com `Game::tracks_turn_discards`: o treino sem Emmitt não paga nada.
     pub turn_discards: Vec<CardId>,
+    /// `wish_cast_count` (Gydion): quantas vezes ele lançou o Wish; no terceiro o time vence.
+    pub wish_cast_count: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -698,6 +703,7 @@ pub fn create_game(
         heroes: Vec::new(),
         game_type,
         seed,
+        starting_lives: lives,
         cheats_enabled: false,
         tracks_turn_discards: false,
         card_index: std::sync::OnceLock::new(),
@@ -818,6 +824,7 @@ pub fn create_game(
                 pending_second: None,
                 planning_done: false,
                 turn_discards: Vec::new(),
+                wish_cast_count: 0,
             });
             let spot = spawns
                 .iter()
@@ -850,6 +857,13 @@ pub fn create_game(
         .iter()
         .map(|c| crate::effects::info(&c.effect_id))
         .collect::<Result<_, _>>()?;
+    // Os feitiços têm registro próprio (`get_for_card`): o do feitiço vale antes do da carta.
+    for gh in &game.heroes {
+        for c in gh.spells.clone() {
+            game.effects[c as usize] =
+                crate::effects::spell_info(&game.cards[c as usize].effect_id)?;
+        }
+    }
     game.tracks_turn_discards = game
         .cards
         .iter()
@@ -942,6 +956,22 @@ pub fn digest(game: &Game, st: &State) -> Value {
         // Só com runas postas (o Snorri): o resumo dos outros heróis não muda.
         if let Some(slots) = h.rune_slots {
             hero["rune_slots"] = json!(slots.map(|r| r.name()));
+        }
+        // Só o herói com feitiços (o Gydion): o livro, os lançados e a conta do Wish.
+        if !gh.spells.is_empty() {
+            let in_state = |s: CardState| {
+                let mut ids: Vec<String> = gh
+                    .spells
+                    .clone()
+                    .filter(|&c| st.cards[c as usize].state == s)
+                    .map(card)
+                    .collect();
+                ids.sort();
+                ids
+            };
+            hero["spellbook"] = json!(in_state(CardState::Spellbook));
+            hero["cast_spells"] = json!(in_state(CardState::OutsideSpellbook));
+            hero["wish_cast_count"] = json!(h.wish_cast_count);
         }
         heroes.insert(gh.id.clone(), hero);
     }
