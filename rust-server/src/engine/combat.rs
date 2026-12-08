@@ -165,12 +165,12 @@ impl AttackSequence {
             primary_def(Step::ResolvePreActionMovement {
                 hero: HeroRef::Key(Key::DefenderId),
             }),
-            primary_def(Step::ResolvePreActionDiscard(Box::new(
+            primary_def(Step::ResolvePreActionDiscard(
                 crate::engine::steps::cards::PreActionDiscard::new(
                     HeroRef::Key(Key::DefenderId),
                     false,
                 ),
-            ))),
+            )),
             Step::SetActor {
                 actor: UnitRef::Key(Key::PrePamActor),
                 save_key: Some(Key::DiscardPam),
