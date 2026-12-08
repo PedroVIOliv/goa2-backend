@@ -101,11 +101,12 @@ pub struct Config {
     /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
     /// link compartilhado.
     pub replay_ttl: Option<Duration>,
-    /// `GOA2_MAX_DRAFTS`: rascunhos de draft na memória (padrão 64; `0` desliga). No teto o mais
-    /// velho sai para o novo caber (o Python nunca tirava nenhum).
+    /// `GOA2_MAX_DRAFTS`: rascunhos de draft na memória (desligado por padrão, como no Python, que
+    /// nunca tira nenhum: decisão 5; o Pi liga o dele, sugestão 64). No teto o mais velho sai para
+    /// o novo caber.
     pub max_drafts: Cap,
-    /// `GOA2_DRAFT_TTL_HOURS`: quanto vale um rascunho desde a criação (padrão 24; `0` desliga).
-    /// Passou, é como se não existisse.
+    /// `GOA2_DRAFT_TTL_HOURS`: quanto vale um rascunho desde a criação (desligado por padrão,
+    /// decisão 5; sugestão para o Pi: 24). Passou, é como se não existisse.
     pub draft_ttl: Option<Duration>,
     /// `GOA2_TEST_DRAFT_SEED`: a semente (decimal, até 128 bits) de todo sorteio do draft (sortear
     /// os times, a moeda do primeiro time, os heróis do modo caos). **Só para teste**: a sonda
@@ -148,8 +149,8 @@ impl Default for Config {
             game_ttl: Some(Duration::from_secs(5 * 86_400)),
             replay_ttl: Some(Duration::from_secs(30 * 86_400)),
             finished_idle: Duration::from_secs(3600),
-            max_drafts: Some(64),
-            draft_ttl: Some(Duration::from_secs(24 * 3600)),
+            max_drafts: None,
+            draft_ttl: None,
             test_draft_seed: None,
         }
     }

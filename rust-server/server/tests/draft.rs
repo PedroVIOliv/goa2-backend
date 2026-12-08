@@ -281,10 +281,11 @@ async fn drafts_and_games_spend_the_same_creation_budget_and_only_when_created()
 // ---- Os tetos --------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_default_ceiling_keeps_64_drafts_and_drops_the_oldest() {
+async fn by_default_no_draft_leaves_as_in_python() {
+    // Decisão 5: os tetos de produto nascem desligados; o Pi liga os dele.
     let cfg = Config::default();
-    assert_eq!(cfg.max_drafts, Some(64));
-    assert_eq!(cfg.draft_ttl, Some(Duration::from_secs(24 * 3600)));
+    assert_eq!(cfg.max_drafts, None);
+    assert_eq!(cfg.draft_ttl, None);
     let addr = start(Config {
         create_limit_per_hour: 10_000,
         ..cfg
@@ -302,9 +303,9 @@ async fn the_default_ceiling_keeps_64_drafts_and_drops_the_oldest() {
         }
     }
     let (id, token) = first.unwrap();
-    // O primeiro saiu (e os tokens dele com ele); o último está lá.
-    let (status, gone) = get(addr, &format!("/drafts/{id}"), Some(&token));
-    assert_eq!((status, gone), (401, json!({"detail": "Invalid token"})));
+    // Depois de 70, o primeiro continua lá.
+    let (status, _) = get(addr, &format!("/drafts/{id}"), Some(&token));
+    assert_eq!(status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
