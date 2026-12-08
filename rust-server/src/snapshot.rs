@@ -205,7 +205,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                     .map(opt_card)
                     .collect(),
                 current: opt_card(&h["current"]),
-                gold: int(&h["gold"]) as u8,
+                gold: int(&h["gold"]) as u16,
                 level: int(&h["level"]) as u8,
                 items: h["items"]
                     .as_array()

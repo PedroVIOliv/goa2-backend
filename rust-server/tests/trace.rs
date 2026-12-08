@@ -275,7 +275,7 @@ struct HeroKey {
     discard: Vec<CardId>,
     played: Vec<Option<CardId>>,
     current: Option<CardId>,
-    gold: u8,
+    gold: u16,
     level: u8,
     items: Vec<(Stat, i8)>,
     cards: Vec<(CardState, bool)>,

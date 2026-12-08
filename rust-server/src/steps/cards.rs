@@ -108,7 +108,7 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
         return StepResult::done();
     };
     let gold = &mut st.heroes[h as usize].gold;
-    *gold = gold.saturating_add(amount);
+    *gold = gold.saturating_add(u16::from(amount));
     let actor = st.hero_entity(h);
     st.emit(|| {
         GameEvent::new(EventType::GoldGained)
