@@ -141,9 +141,17 @@ fn sentinel(play: &Play, stats: CardStats, defeat_on_fail: bool) -> Vec<Frame> {
             ],
         )),
         if defeat_on_fail {
-            Step::ForceDiscardOrDefeat { victim_key: victim }.into()
+            Step::ForceDiscardOrDefeat {
+                victim_key: victim,
+                immunity_source: None,
+            }
+            .into()
         } else {
-            Step::ForceDiscard { victim_key: victim }.into()
+            Step::ForceDiscard {
+                victim_key: victim,
+                immunity_source: None,
+            }
+            .into()
         },
     ];
     let effect = ActiveEffect {

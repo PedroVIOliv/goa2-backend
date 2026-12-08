@@ -214,6 +214,7 @@ fn opening_shot_steps(radius: Option<i32>) -> Vec<Frame> {
             Key::DiscardVictim,
             Step::ForceDiscard {
                 victim_key: Key::DiscardVictim,
+                immunity_source: None,
             },
         ),
     ]

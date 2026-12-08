@@ -279,6 +279,7 @@ impl HeroEffects for Brogan {
                 attacker_select(Key::BashVictim),
                 Step::ForceDiscard {
                     victim_key: Key::BashVictim,
+                    immunity_source: None,
                 }
                 .into(),
             ],
@@ -286,6 +287,7 @@ impl HeroEffects for Brogan {
                 attacker_select(Key::CounterVictim),
                 Step::ForceDiscardOrDefeat {
                     victim_key: Key::CounterVictim,
+                    immunity_source: None,
                 }
                 .into(),
             ],

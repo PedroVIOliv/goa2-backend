@@ -26,7 +26,13 @@ fn ultimate_post_placement_steps(victim: Key, active: Option<Key>) -> Vec<Frame>
             Some(key) => active_if(key, select),
             None => select,
         },
-        active_if(victim, Step::ForceDiscard { victim_key: victim }),
+        active_if(
+            victim,
+            Step::ForceDiscard {
+                victim_key: victim,
+                immunity_source: None,
+            },
+        ),
     ]
 }
 
@@ -158,6 +164,7 @@ fn blue_discard(me: EntityId, max_range: i32) -> Vec<Frame> {
     steps.push(
         Step::ForceDiscard {
             victim_key: Key::CrossedEnemy,
+            immunity_source: None,
         }
         .into(),
     );

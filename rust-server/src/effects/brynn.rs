@@ -234,10 +234,12 @@ fn trap(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
         if defeat_on_no_card {
             Step::ForceDiscardOrDefeat {
                 victim_key: Key::TrapVictim,
+                immunity_source: None,
             }
         } else {
             Step::ForceDiscard {
                 victim_key: Key::TrapVictim,
+                immunity_source: None,
             }
         }
         .into(),

@@ -260,9 +260,61 @@ pub enum Step {
     // steps/cards.py
     ForceDiscard {
         victim_key: Key,
+        /// `immunity_source_id`: a vítima imune às ações dele não descarta.
+        immunity_source: Option<EntityId>,
     },
     ForceDiscardOrDefeat {
         victim_key: Key,
+        immunity_source: Option<EntityId>,
+    },
+    /// `ForceDiscardByColorStep`: a vítima descarta uma carta da cor, se tiver. A cor é `color`
+    /// ou a guardada em `color_key`.
+    ForceDiscardByColor {
+        victim_key: Key,
+        color: Option<crate::data::Color>,
+        color_key: Option<Key>,
+        output_key: Key,
+    },
+    /// `SwapCardStep`: troca a carta da vez (a de `source_key`, se houver) com a carta alvo, no
+    /// herói que age ou no de `hero_key`.
+    SwapCard {
+        target: CardRef,
+        source_key: Option<Key>,
+        hero_key: Option<Key>,
+    },
+    /// `SwapWithDeckCardStep`: a carta em jogo `outgoing` volta ao baralho e a carta do
+    /// baralho guardada em `incoming_key` ocupa o lugar dela.
+    SwapWithDeckCard {
+        hero: UnitRef,
+        outgoing: CardRef,
+        incoming_key: Key,
+        facedown_if_from_discard_or_resolved: bool,
+    },
+    /// `StealCoinsStep`: tira moedas de um herói e dá a quem age.
+    StealCoins {
+        victim_key: Key,
+        amount: u8,
+        /// `amount_key`: o número guardado na chave vale no lugar de `amount`.
+        amount_key: Option<Key>,
+        /// `output_key`: recebe `True` se alguma moeda foi tirada.
+        output_key: Option<Key>,
+    },
+    // steps/selection.py
+    /// `ChooseCardColorStep`: um jogador nomeia uma das cinco cores de carta.
+    ChooseCardColor {
+        output_key: Key,
+        /// `player_id_key`: quem responde (sem ele, quem age).
+        player_key: Option<Key>,
+        prompt: &'static str,
+    },
+    GuessCardColor(selection::GuessCardColor),
+    RevealAndResolveGuess(selection::RevealAndResolveGuess),
+    // steps/utility.py
+    /// `ValidateRepeatStep`: `can_repeat_action` de quem age em `output_key`, combinado com
+    /// `and_with_key` (`validação and valor da chave`).
+    ValidateRepeat {
+        and_with_key: Option<Key>,
+        output_key: Key,
     },
     CountCards {
         /// `hero_id`/`hero_key`: sem eles (ou sem valor na chave), quem age.
@@ -319,7 +371,8 @@ pub enum Step {
     /// `PlaceMarkerStep` (`steps/markers.py`).
     PlaceMarker {
         marker: crate::domain::state::MarkerType,
-        target_key: Key,
+        /// `target_id` ou `target_key`: sem alvo, nada acontece (não cai em quem age).
+        target: UnitRef,
         value: i8,
     },
     /// `RemoveMarkerStep` (`steps/markers.py`).
@@ -458,6 +511,7 @@ impl Step {
             Step::Count(c) => st.ctx.set(c.output_key, Val::Int(0)),
             Step::CollectUnits(c) => st.ctx.set(c.output_key, Val::List(Vec::new())),
             Step::MultiSelect(m) => st.ctx.set(m.output_key, Val::List(Vec::new())),
+            Step::CountCards { output_key, .. } => st.ctx.set(*output_key, Val::Int(0)),
             Step::MoveUnit(m) => {
                 if let Some(k) = m.success_key {
                     st.ctx.remove(k);
@@ -829,17 +883,67 @@ impl Step {
                 game,
                 st,
             ),
-            Step::ForceDiscard { victim_key } => {
-                crate::engine::steps::cards::force_discard(*victim_key, st)
-            }
-            Step::ForceDiscardOrDefeat { victim_key } => {
-                crate::engine::steps::cards::force_discard_or_defeat(*victim_key, st)
-            }
+            Step::ForceDiscard {
+                victim_key,
+                immunity_source,
+            } => cards::force_discard(*victim_key, *immunity_source, game, st),
+            Step::ForceDiscardOrDefeat {
+                victim_key,
+                immunity_source,
+            } => cards::force_discard_or_defeat(*victim_key, *immunity_source, game, st),
+            Step::ForceDiscardByColor {
+                victim_key,
+                color,
+                color_key,
+                output_key,
+            } => cards::force_discard_by_color(
+                *victim_key,
+                *color,
+                *color_key,
+                *output_key,
+                game,
+                st,
+            ),
+            Step::SwapCard {
+                target,
+                source_key,
+                hero_key,
+            } => cards::swap_card(*target, *source_key, *hero_key, st),
+            Step::SwapWithDeckCard {
+                hero,
+                outgoing,
+                incoming_key,
+                facedown_if_from_discard_or_resolved,
+            } => cards::swap_with_deck_card(
+                *hero,
+                *outgoing,
+                *incoming_key,
+                *facedown_if_from_discard_or_resolved,
+                game,
+                st,
+            ),
+            Step::StealCoins {
+                victim_key,
+                amount,
+                amount_key,
+                output_key,
+            } => cards::steal_coins(*victim_key, *amount, *amount_key, *output_key, st),
+            Step::ChooseCardColor {
+                output_key,
+                player_key,
+                prompt,
+            } => selection::choose_card_color(*output_key, *player_key, prompt, base, st),
+            Step::GuessCardColor(g) => g.resolve(base, game, st),
+            Step::RevealAndResolveGuess(r) => r.resolve(game, st),
+            Step::ValidateRepeat {
+                and_with_key,
+                output_key,
+            } => utility::validate_repeat(*and_with_key, *output_key, st),
             Step::CountCards {
                 hero,
                 card_container,
                 output_key,
-            } => cards::count_cards(*hero, *card_container, *output_key, st),
+            } => cards::count_cards(*hero, *card_container, *output_key, game, st),
             Step::GainCoins { hero_key, amount } => {
                 crate::engine::steps::cards::gain_coins(*hero_key, *amount, st)
             }
@@ -884,9 +988,9 @@ impl Step {
             }
             Step::PlaceMarker {
                 marker,
-                target_key,
+                target,
                 value,
-            } => crate::engine::steps::markers::place_marker(*marker, *target_key, *value, st),
+            } => crate::engine::steps::markers::place_marker(*marker, *target, *value, st),
             Step::RemoveMarker { marker } => {
                 crate::engine::steps::markers::remove_marker(*marker, st)
             }

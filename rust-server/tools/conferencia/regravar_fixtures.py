@@ -149,6 +149,13 @@ FIXTURES = {
         ['--red', 'Rowenna,Brogan', '--blue', 'Wasp,Brynn', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 426 decisões
         ['--red', 'Rowenna,Arien', '--blue', 'Brynn,Wasp', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 280 decisões
     ],
+    "takahide-cobertura": [
+        ['--red', 'Sabina', '--blue', 'Takahide,Cutter', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 1113 decisões
+        ['--red', 'Takahide,Whisper', '--blue', 'Mortimer', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 342 decisões
+        ['--red', 'Garrus,Takahide', '--blue', 'Silverarrow', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'close'],  # game_over, 464 decisões
+        ['--red', 'Swift', '--blue', 'Takahide,Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 623 decisões
+        ['--red', 'Sabina,Takahide', '--blue', 'Whisper,Xargatha', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 410 decisões
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }

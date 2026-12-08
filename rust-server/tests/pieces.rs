@@ -1211,7 +1211,7 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
             st,
             vec![Step::PlaceMarker {
                 marker,
-                target_key: Key::VictimId,
+                target: UnitRef::Key(Key::VictimId),
                 value,
             }],
         );
@@ -1596,4 +1596,229 @@ fn minion_defeat_bounty_pays_the_beneficiary_in_radius() {
         [plain[0] + 1, plain[1] + 1, plain[2]],
         "1 moeda a mais nas duas primeiras derrotas, nenhuma depois do teto"
     );
+}
+
+/// `ChooseCardColorStep` (F6): o jogador da chave nomeia uma das cinco cores (a roxa da ultimate
+/// fica de fora), e a resposta em texto (`"GOLD"`) vira a cor. Nenhum herói do lote 6 usa o passo.
+#[test]
+fn choose_card_color_asks_the_five_colors_of_the_named_player() {
+    use goa2::data::Color;
+    use goa2::engine::Player;
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    st.ctx.set(Key::VictimId, Val::Entity(brogan));
+    let ask = |player_key| Step::ChooseCardColor {
+        output_key: Key::TkColor,
+        player_key,
+        prompt: "Name a color",
+    };
+    run(&g, &mut st, vec![ask(Some(Key::VictimId))]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.kind, ReqKind::SelectOption);
+    assert_eq!(request.player, Player::Hero(1));
+    let five: Vec<Sel> = Color::NAMEABLE.iter().map(|c| Sel::Color(*c)).collect();
+    assert_eq!(request.options, five);
+    let gold = goa2::engine::session::selection_from_json(&g, &st, 1, &serde_json::json!("GOLD"));
+    assert_eq!(gold, Some(Sel::Color(Color::Gold)));
+    submit_input(&mut st, Sel::Color(Color::Gold)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.request.is_none());
+    assert_eq!(st.ctx.get(Key::TkColor), Some(&Val::Color(Color::Gold)));
+
+    // Sem a chave, quem age responde.
+    st.ctx.remove(Key::TkColor);
+    run(&g, &mut st, vec![ask(None)]);
+    assert_eq!(st.request.as_ref().unwrap().player, Player::Hero(0));
+}
+
+/// `StealCoinsStep` (F6): quem age leva só o que a vítima tem, o número da chave vale no lugar do
+/// fixo, e a chave de saída só recebe `True` se alguma moeda saiu.
+#[test]
+fn steal_coins_takes_only_what_the_victim_has() {
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    st.ctx.set(Key::VictimId, Val::Entity(brogan));
+    let steal = |amount, amount_key| Step::StealCoins {
+        victim_key: Key::VictimId,
+        amount,
+        amount_key,
+        output_key: Some(Key::StoleCoins),
+    };
+    st.heroes[0].gold = 0;
+    st.heroes[1].gold = 1;
+    run(&g, &mut st, vec![steal(2, None)]);
+    assert_eq!((st.heroes[0].gold, st.heroes[1].gold), (1, 0));
+    assert_eq!(st.ctx.get(Key::StoleCoins), Some(&Val::Bool(true)));
+    st.ctx.remove(Key::StoleCoins);
+    run(&g, &mut st, vec![steal(2, None)]);
+    assert!(
+        st.ctx.get(Key::StoleCoins).is_none(),
+        "sem moedas, nada sai"
+    );
+    st.heroes[1].gold = 5;
+    st.ctx.set(Key::StealAmount, Val::Int(2));
+    run(&g, &mut st, vec![steal(1, Some(Key::StealAmount))]);
+    assert_eq!((st.heroes[0].gold, st.heroes[1].gold), (3, 3));
+}
+
+/// `SwapCardStep` (F6): as duas cartas trocam de lugar, de estado e de face (a carta da chave com
+/// a alvo); trocar uma carta com ela mesma, ou com uma que não é do herói, não faz nada.
+#[test]
+fn swap_card_exchanges_places_state_and_face() {
+    use goa2::data::CardState;
+    use goa2::engine::CardRef;
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let (x, y) = (st.heroes[0].hand[0], st.heroes[0].hand[1]);
+    let hand_state = st.cards[x as usize].state;
+    st.heroes[0].hand.remove(1);
+    st.heroes[0].discard = vec![y];
+    st.cards[y as usize].state = CardState::Discard;
+    st.cards[y as usize].facedown = true;
+    st.ctx.set(Key::TkSwapCard, Val::Card(x));
+    let swap = |target| Step::SwapCard {
+        target,
+        source_key: Some(Key::TkSwapCard),
+        hero_key: None,
+    };
+    run(&g, &mut st, vec![swap(CardRef::Id(y))]);
+    assert_eq!(st.heroes[0].hand[0], y);
+    assert_eq!(st.heroes[0].discard, vec![x]);
+    let (cx, cy) = (st.cards[x as usize], st.cards[y as usize]);
+    assert_eq!((cx.state, cx.facedown), (CardState::Discard, true));
+    assert_eq!((cy.state, cy.facedown), (hand_state, false));
+    let before = (st.heroes[0].hand.clone(), st.heroes[0].discard.clone());
+    st.ctx.set(Key::TkSwapCard, Val::Card(y));
+    run(&g, &mut st, vec![swap(CardRef::Id(y))]);
+    let other = g.heroes[1].deck.start;
+    run(&g, &mut st, vec![swap(CardRef::Id(other))]);
+    let after = (st.heroes[0].hand.clone(), st.heroes[0].discard.clone());
+    assert_eq!(before, after);
+}
+
+/// `SwapWithDeckCardStep` (F6): a carta do baralho ocupa o lugar exato da carta em jogo, que volta
+/// ao baralho. `CountCardsStep` e `CardsInContainerFilter` contam o baralho como a lista mestra do
+/// herói, e `exclude_facedown` tira as viradas para baixo.
+#[test]
+fn deck_swap_and_deck_counts() {
+    use goa2::data::CardState;
+    use goa2::engine::CardRef;
+    use goa2::engine::steps::CardContainer;
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let deck = g.heroes[0].deck.clone();
+    let master = deck.len();
+    let x = st.heroes[0].hand[0];
+    let incoming = deck
+        .clone()
+        .find(|c| st.cards[*c as usize].state == CardState::Deck)
+        .unwrap();
+    st.ctx.set(Key::DeckSwapCard, Val::Card(incoming));
+    run(
+        &g,
+        &mut st,
+        vec![
+            Step::SwapWithDeckCard {
+                hero: UnitRef::Actor,
+                outgoing: CardRef::Id(x),
+                incoming_key: Key::DeckSwapCard,
+                facedown_if_from_discard_or_resolved: false,
+            },
+            Step::CountCards {
+                hero: UnitRef::Actor,
+                card_container: CardContainer::Deck,
+                output_key: Key::TkAllyDiscardCount,
+            },
+        ],
+    );
+    assert_eq!(st.heroes[0].hand[0], incoming);
+    assert_eq!(st.cards[x as usize].state, CardState::Deck);
+    assert_eq!(st.cards[incoming as usize].state, CardState::Hand);
+    assert_eq!(
+        st.ctx.get(Key::TkAllyDiscardCount),
+        Some(&Val::Int(master as i64))
+    );
+    // No começo, parte do baralho já está virada para baixo (as cartas ainda fechadas).
+    let visible = |st: &State| {
+        deck.clone()
+            .filter(|c| !st.cards[*c as usize].facedown)
+            .count()
+    };
+    let at_least_visible = Filter::CardsInContainer {
+        container: CardContainer::Deck,
+        min_cards: Some(visible(&st) as u8),
+        max_cards: None,
+        exclude_facedown: true,
+    };
+    assert!(visible(&st) < master);
+    assert!(
+        at_least_visible
+            .bind(&g, &st)
+            .check(&g, &st, Cand::Entity(me))
+    );
+    st.cards[x as usize].facedown = true;
+    assert!(
+        !at_least_visible
+            .bind(&g, &st)
+            .check(&g, &st, Cand::Entity(me))
+    );
+}
+
+/// `ForceDiscardByColorStep` (F6): a vítima escolhe entre as cartas da cor (a da chave ou a fixa);
+/// sem carta da cor, o passo não pergunta nada.
+#[test]
+fn force_discard_by_color_asks_only_for_cards_of_that_color() {
+    use goa2::engine::Player;
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let hand = st.heroes[0].hand.clone();
+    let color = g.cards[hand[0] as usize].color.unwrap();
+    let me = st.hero_entity(0);
+    st.ctx.set(Key::VictimId, Val::Entity(me));
+    st.ctx.set(Key::TkColor, Val::Color(color));
+    let step = || Step::ForceDiscardByColor {
+        victim_key: Key::VictimId,
+        color: None,
+        color_key: Some(Key::TkColor),
+        output_key: Key::TkColorCard,
+    };
+    run(&g, &mut st, vec![step()]);
+    let request = st.request.clone().unwrap();
+    assert_eq!(request.player, Player::Hero(0));
+    let of_color: Vec<Sel> = hand
+        .iter()
+        .filter(|c| g.cards[**c as usize].color == Some(color))
+        .map(|c| Sel::Card(*c))
+        .collect();
+    assert_eq!(request.options, of_color);
+    submit_input(&mut st, of_color[0]).unwrap();
+    process_stack(&g, &mut st);
+    let Sel::Card(chosen) = of_color[0] else {
+        panic!()
+    };
+    assert!(!st.heroes[0].hand.contains(&chosen) && st.heroes[0].discard.contains(&chosen));
+    st.heroes[0]
+        .hand
+        .retain(|c| g.cards[*c as usize].color != Some(color));
+    run(&g, &mut st, vec![step()]);
+    assert!(st.request.is_none(), "sem carta da cor, nada a descartar");
+}
+
+/// `ValidateRepeatStep` (F6): a regra de repetir da ação, combinada com o valor da chave.
+#[test]
+fn validate_repeat_combines_the_repeat_rule_with_a_flag() {
+    let (g, mut st) = game(&["Arien"], &["Brogan"]);
+    let validate = |and_with_key| Step::ValidateRepeat {
+        and_with_key,
+        output_key: Key::WndyCanRepeat,
+    };
+    run(&g, &mut st, vec![validate(None)]);
+    assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(true)));
+    run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
+    assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(false)));
+    st.ctx.set(Key::GuessWrong, Val::Bool(true));
+    run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
+    assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(true)));
+    // Uma ação repetida não se repete.
+    st.ctx.set(Key::RepeatedAction, Val::Bool(true));
+    run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
+    assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(false)));
 }

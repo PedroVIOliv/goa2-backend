@@ -360,8 +360,7 @@ pub fn is_terrain_hex(game: &Game, st: &State, t: crate::domain::board::TileId) 
 }
 
 /// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
-/// STATIC_BARRIER (Wasp) ou EMPTY_HEX_OBSTACLE (Takahide, ainda não portado). Sem `actor`, vale
-/// quem age.
+/// STATIC_BARRIER (Wasp) ou EMPTY_HEX_OBSTACLE (Takahide). Sem `actor`, vale quem age.
 pub fn is_obstacle_for_actor(
     game: &Game,
     st: &State,
@@ -383,14 +382,49 @@ pub fn is_obstacle_for_actor(
     let Some(actor) = actor.or(st.current_actor) else {
         return false;
     };
-    if active::has_type(st, EffectType::EmptyHexObstacle) {
-        not_ported!("is_obstacle_for_actor com EMPTY_HEX_OBSTACLE");
+    // O EMPTY_HEX_OBSTACLE vale contra qualquer unidade inimiga (herói e lacaio).
+    if is_denied_empty_hex(game, st, t, actor) {
+        return true;
     }
     // A barreira só vale contra herói que age.
     if st.hero_of(actor).is_none() {
         return false;
     }
     static_barrier_blocks(game, st, t, actor)
+}
+
+/// `_is_denied_empty_hex`: a casa vazia está a até `range` da posição atual de quem criou o
+/// EMPTY_HEX_OBSTACLE (Takahide) e quem age é do time contrário. A distância é a de cubo.
+fn is_denied_empty_hex(
+    game: &Game,
+    st: &State,
+    t: crate::domain::board::TileId,
+    actor: EntityId,
+) -> bool {
+    let Some(actor_team) = st.team_of(game, actor) else {
+        return false;
+    };
+    st.active_effects
+        .iter()
+        .filter(|e| {
+            e.effect_type == EffectType::EmptyHexObstacle && active::is_effect_active(e, st)
+        })
+        .any(|e| {
+            match st.team_of(game, e.source) {
+                Some(source_team) if source_team != actor_team => {}
+                _ => return false,
+            }
+            if active::unit_ignores_effect_due_to_immunity(game, st, e, actor) {
+                return false;
+            }
+            let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
+                return false;
+            };
+            if active::topology_active(st) {
+                not_ported!("EMPTY_HEX_OBSTACLE com topologia");
+            }
+            i32::from(game.board.tile(origin).hex.distance(game.board.tile(t).hex)) <= e.scope.range
+        })
 }
 
 /// O trecho de STATIC_BARRIER de `is_obstacle_for_actor`: herói inimigo fora do raio vê as

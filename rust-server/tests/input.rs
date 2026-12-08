@@ -97,6 +97,7 @@ fn only_checked_heroes_are_ready() {
             "Sabina",
             "Silverarrow",
             "Swift",
+            "Takahide",
             "Wasp",
             "Whisper",
             "Wuk",

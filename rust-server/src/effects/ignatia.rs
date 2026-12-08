@@ -547,9 +547,15 @@ fn blue(kind: Kind, b: &Build) -> Vec<Frame> {
             ];
             filters.extend(b.excl());
             let resolve = if strong {
-                Step::ForceDiscardOrDefeat { victim_key: victim }
+                Step::ForceDiscardOrDefeat {
+                    victim_key: victim,
+                    immunity_source: None,
+                }
             } else {
-                Step::ForceDiscard { victim_key: victim }
+                Step::ForceDiscard {
+                    victim_key: victim,
+                    immunity_source: None,
+                }
             };
             vec![
                 SelectStep::unit(

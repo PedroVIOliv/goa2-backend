@@ -38,6 +38,7 @@ fn backstab(
         )),
         Step::ForceDiscardOrDefeat {
             victim_key: backstab_key,
+            immunity_source: None,
         }
         .into(),
         AttackSequence {

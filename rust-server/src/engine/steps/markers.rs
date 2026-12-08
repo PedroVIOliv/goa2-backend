@@ -355,11 +355,11 @@ impl PlaceTokenTrail {
 }
 
 /// `PlaceMarkerStep`: o marcador vai para o alvo e sai de quem o tinha (cada tipo é um só).
-pub fn place_marker(marker: MarkerType, target_key: Key, value: i8, st: &mut State) -> StepResult {
+pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut State) -> StepResult {
     if st.ctx.truthy(Key::SkipMarkers) {
         not_ported!("PlaceMarkerStep com skip_markers (Mind Grip)");
     }
-    let Some(target) = st.ctx.entity(target_key) else {
+    let Some(target) = target.given(st) else {
         return StepResult::done();
     };
     let Some(source) = st.current_actor else {
@@ -370,6 +370,12 @@ pub fn place_marker(marker: MarkerType, target_key: Key, value: i8, st: &mut Sta
         value,
         source: Some(source),
     });
+    // `get_marker`: a primeira colocação cria a entrada, que a visão lista depois.
+    if !st.marker_order.contains(&Some(marker))
+        && let Some(slot) = st.marker_order.iter_mut().find(|s| s.is_none())
+    {
+        *slot = Some(marker);
+    }
     st.ctx.set(Key::MarkerTargetId, Val::Entity(target));
     st.emit(|| {
         GameEvent::new(EventType::MarkerPlaced)
@@ -387,10 +393,11 @@ pub fn place_marker(marker: MarkerType, target_key: Key, value: i8, st: &mut Sta
     ])
 }
 
-/// `RemoveMarkerStep`: o marcador volta à reserva. O Python avisa também quando o marcador já
-/// existiu e está na reserva; o único uso (Bain) só tira o Bounty colocado.
+/// `RemoveMarkerStep`: o marcador volta à reserva. O Python avisa sempre que o marcador já
+/// existiu (a entrada fica depois da primeira colocação), mesmo na reserva.
 pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
-    if st.markers[marker as usize].take().is_some() {
+    st.markers[marker as usize] = None;
+    if st.marker_order.contains(&Some(marker)) {
         st.emit(|| GameEvent::new(EventType::MarkerRemoved).meta("marker_type", marker.name()));
     }
     StepResult::done()

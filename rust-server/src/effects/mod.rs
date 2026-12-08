@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod arien;
+mod bain;
 mod brogan;
 mod brynn;
 mod cutter;
@@ -31,6 +32,8 @@ mod rowenna;
 mod sabina;
 mod silverarrow;
 mod swift;
+mod takahide;
+mod tigerclaw;
 mod wasp;
 mod whisper;
 mod wuk;
@@ -65,6 +68,7 @@ pub(crate) mod prelude {
 /// oferecido para jogar (`hero_is_ready`).
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
+    ("bain_effects", &bain::Bain, false),
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
     ("cutter_effects", &cutter::Cutter, true),
@@ -76,6 +80,8 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("sabina_effects", &sabina::Sabina, true),
     ("silverarrow_effects", &silverarrow::Silverarrow, true),
     ("swift_effects", &swift::Swift, true),
+    ("takahide_effects", &takahide::Takahide, true),
+    ("tigerclaw_effects", &tigerclaw::Tigerclaw, false),
     ("wasp_effects", &wasp::Wasp, true),
     ("whisper_effects", &whisper::Whisper, true),
     ("wuk_effects", &wuk::Wuk, true),
@@ -120,6 +126,12 @@ pub trait HeroEffects: std::fmt::Debug + Sync {
     /// se este caso é o dele (o contexto está em `play.st.ctx`).
     fn should_offer_passive(&self, _id: &str, _play: &Play, _trigger: Trigger) -> Option<bool> {
         None
+    }
+
+    /// `on_ultimate_unlocked` (fora da interface de `CardEffect`): o que a ultimate faz ao abrir
+    /// no nível 8. Muda o estado e emite os eventos; `false` se o herói não tem o efeito.
+    fn on_ultimate_unlocked(&self, _id: &str, _game: &Game, _st: &mut State, _hero: u8) -> bool {
+        false
     }
 
     /// `get_action_prevention_reason`: este efeito, ativo como aura do herói de `source`,
@@ -508,6 +520,16 @@ pub fn should_offer_passive(
     hero_effects(game, card)
         .and_then(|h| h.should_offer_passive(id, &play, trigger))
         .unwrap_or_else(|| not_ported!("efeito {id}: should_offer_passive"))
+}
+
+/// `on_ultimate_unlocked` da ultimate `card` do herói `hero`, que o nível 8 acabou de abrir.
+pub fn on_ultimate_unlocked(game: &Game, st: &mut State, hero: u8, card: CardId) {
+    let id = game.cards[card as usize].effect_id.as_str();
+    let handled =
+        hero_effects(game, card).is_some_and(|h| h.on_ultimate_unlocked(id, game, st, hero));
+    if !handled {
+        not_ported!("efeito {id}: on_ultimate_unlocked");
+    }
 }
 
 /// `CardEffect.get_passive_steps`.

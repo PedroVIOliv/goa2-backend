@@ -49,10 +49,12 @@ fn shotgun(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     let bystander = if defeat_on_fail {
         Step::ForceDiscardOrDefeat {
             victim_key: Key::ShotgunBystander,
+            immunity_source: None,
         }
     } else {
         Step::ForceDiscard {
             victim_key: Key::ShotgunBystander,
+            immunity_source: None,
         }
     };
     vec![
@@ -137,10 +139,12 @@ fn suppress(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     let outcome = if defeat_on_fail {
         Step::ForceDiscardOrDefeat {
             victim_key: Key::SuppressVictim,
+            immunity_source: None,
         }
     } else {
         Step::ForceDiscard {
             victim_key: Key::SuppressVictim,
+            immunity_source: None,
         }
     };
     vec![

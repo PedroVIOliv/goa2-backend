@@ -2,10 +2,11 @@
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
-use crate::domain::state::{CardId, EntityKind, Game, State};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
 use crate::engine::active::{self, EffectType};
+use crate::engine::combat;
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Filter, UnitKind};
 use crate::engine::rules;
@@ -23,11 +24,13 @@ fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
 }
 
 /// `CountCardsStep` (`steps/cards.py`): quantas cartas o herói tem no lugar pedido. Quem não é
-/// herói conta 0.
+/// herói conta 0. O baralho é a lista mestra do herói (todas as cartas dele, onde estiverem),
+/// como no Python.
 pub fn count_cards(
     hero: UnitRef,
     card_container: CardContainer,
     output_key: Key,
+    game: &Game,
     st: &mut State,
 ) -> StepResult {
     let count = hero.resolve(st).and_then(|e| st.hero_of(e)).map_or(0, |h| {
@@ -36,18 +39,31 @@ pub fn count_cards(
             CardContainer::Hand => hero.hand.len(),
             CardContainer::Discard => hero.discard.len(),
             CardContainer::Played => hero.played.iter().flatten().count(),
-            CardContainer::Deck => not_ported!("CountCardsStep do baralho"),
+            CardContainer::Deck => game.heroes[h as usize].deck.len(),
         }
     });
     st.ctx.set(output_key, Val::Int(count as i64));
     StepResult::done()
 }
 
-/// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic` nem `immunity_source_id`.
-pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
-    let Some(victim) = st.ctx.entity(victim_key).and_then(|e| st.hero_of(e)) else {
+/// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic`. Com `immunity_source`, a vítima
+/// imune às ações dele não descarta.
+pub fn force_discard(
+    victim_key: Key,
+    immunity_source: Option<EntityId>,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(victim_e) = st.ctx.entity(victim_key) else {
         return StepResult::done();
     };
+    let Some(victim) = st.hero_of(victim_e) else {
+        return StepResult::done();
+    };
+    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, victim_e, immunity_source)
+    {
+        return StepResult::done();
+    }
     if st.heroes[victim as usize].hand.is_empty() {
         return StepResult::done();
     }
@@ -70,14 +86,23 @@ pub fn force_discard(victim_key: Key, st: &mut State) -> StepResult {
     ])
 }
 
-/// `ForceDiscardOrDefeatStep` (`steps/cards.py`) sem `killer_id` nem `immunity_source_id`.
-pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
+/// `ForceDiscardOrDefeatStep` (`steps/cards.py`) sem `killer_id`.
+pub fn force_discard_or_defeat(
+    victim_key: Key,
+    immunity_source: Option<EntityId>,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     let Some(victim_e) = st.ctx.entity(victim_key) else {
         return StepResult::done();
     };
     let Some(victim) = st.hero_of(victim_e) else {
         return StepResult::done();
     };
+    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, victim_e, immunity_source)
+    {
+        return StepResult::done();
+    }
     if st.pos[victim_e as usize].is_none() {
         return StepResult::done();
     }
@@ -101,6 +126,246 @@ pub fn force_discard_or_defeat(victim_key: Key, st: &mut State) -> StepResult {
         }
         .into(),
     ])
+}
+
+/// `ForceDiscardByColorStep` (`steps/cards.py`): a vítima escolhe e descarta uma carta da mão da
+/// cor pedida; sem carta dessa cor (ou sem cor), nada acontece. A cor é `color` ou a guardada
+/// em `color_key`.
+pub fn force_discard_by_color(
+    victim_key: Key,
+    color: Option<Color>,
+    color_key: Option<Key>,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(victim) = st.ctx.entity(victim_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let color = color.or_else(|| match color_key.and_then(|k| st.ctx.some(k)) {
+        Some(Val::Color(c)) => Some(*c),
+        _ => None,
+    });
+    let Some(color) = color else {
+        return StepResult::done();
+    };
+    let has_color = st.heroes[victim as usize]
+        .hand
+        .iter()
+        .any(|c| game.cards[*c as usize].color == Some(color));
+    if !has_color {
+        return StepResult::done();
+    }
+    let prompt = Prompt::with(
+        "{}, select a {} card to discard.",
+        &[V::Hero(victim), V::Color(color)],
+    );
+    let select = SelectStep {
+        context_hero: Some(HeroRef::Key(victim_key)),
+        override_player: Some(HeroRef::Key(victim_key)),
+        card_colors: vec![color],
+        ..card_select(prompt, output_key)
+    };
+    StepResult::then(vec![
+        Step::Select(Box::new(select)).into(),
+        Step::DiscardCard {
+            card: CardRef::Key(output_key),
+            hero: HeroRef::Key(victim_key),
+        }
+        .into(),
+    ])
+}
+
+/// Onde uma carta está: a mão, o descarte, a carta da vez ou uma vaga resolvida do herói.
+#[derive(Copy, Clone)]
+enum Spot {
+    Hand(usize),
+    Discard(usize),
+    Current,
+    Played(usize),
+}
+
+impl Spot {
+    /// A busca de `Hero.swap_cards` e de `SwapWithDeckCardStep._install_in_place`, na mesma
+    /// ordem: mão, descarte, carta da vez, vagas.
+    fn of(hs: &HeroState, card: CardId) -> Option<Spot> {
+        if let Some(i) = hs.hand.iter().position(|c| *c == card) {
+            return Some(Spot::Hand(i));
+        }
+        if let Some(i) = hs.discard.iter().position(|c| *c == card) {
+            return Some(Spot::Discard(i));
+        }
+        if hs.current == Some(card) {
+            return Some(Spot::Current);
+        }
+        hs.played
+            .iter()
+            .position(|c| *c == Some(card))
+            .map(Spot::Played)
+    }
+
+    fn put(self, hs: &mut HeroState, card: CardId) {
+        match self {
+            Spot::Hand(i) => hs.hand[i] = card,
+            Spot::Discard(i) => hs.discard[i] = card,
+            Spot::Current => hs.current = Some(card),
+            Spot::Played(i) => hs.played[i] = Some(card),
+        }
+    }
+}
+
+/// `SwapCardStep` (`steps/cards.py`): `Hero.swap_cards` (as cartas trocam de lugar, e de estado,
+/// face e marca de jogada) e os efeitos das duas acabam, sem os passos de encerramento.
+pub fn swap_card(
+    target: CardRef,
+    source_key: Option<Key>,
+    hero_key: Option<Key>,
+    st: &mut State,
+) -> StepResult {
+    let hero_e = hero_key.and_then(|k| st.ctx.entity(k)).or(st.current_actor);
+    let Some(h) = hero_e.and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let Some(target) = target.resolve(st) else {
+        return StepResult::done();
+    };
+    let hs = &st.heroes[h as usize];
+    let owned = |c: CardId| Spot::of(hs, c).is_some();
+    let source = match source_key {
+        None => hs.current,
+        Some(k) => match st.ctx.some(k) {
+            Some(Val::Card(c)) => Some(*c).filter(|c| owned(*c)),
+            _ => None,
+        },
+    };
+    let Some(source) = source else {
+        return StepResult::done();
+    };
+    if source == target {
+        return StepResult::done();
+    }
+    let (Some(a), Some(b)) = (Spot::of(hs, source), Spot::of(hs, target)) else {
+        return StepResult::done();
+    };
+    let hs = &mut st.heroes[h as usize];
+    a.put(hs, target);
+    b.put(hs, source);
+    let (ci, cj) = (st.cards[source as usize], st.cards[target as usize]);
+    for (card, from) in [(source, cj), (target, ci)] {
+        let inst = &mut st.cards[card as usize];
+        inst.state = from.state;
+        inst.facedown = from.facedown;
+        inst.played_this_round = from.played_this_round;
+    }
+    active::expire_by_card(st, source);
+    active::expire_by_card(st, target);
+    StepResult::done()
+}
+
+/// `SwapWithDeckCardStep` (`steps/cards.py`): a carta do baralho ocupa o lugar exato da carta em
+/// jogo (mão, descarte, carta da vez ou vaga resolvida), com o estado, a face e a marca de
+/// jogada dela; a carta em jogo volta ao baralho, virada para cima. Com `facedown_rider` (o
+/// Bushido), a carta nova fica virada para baixo se cair no descarte ou numa vaga resolvida.
+pub fn swap_with_deck_card(
+    hero: UnitRef,
+    outgoing: CardRef,
+    incoming_key: Key,
+    facedown_rider: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = hero.resolve(st).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let (Some(outgoing), Some(Val::Card(incoming))) =
+        (outgoing.resolve(st), st.ctx.some(incoming_key).cloned())
+    else {
+        return StepResult::done();
+    };
+    if outgoing == incoming {
+        return StepResult::done();
+    }
+    let deck = &game.heroes[h as usize].deck;
+    if !deck.contains(&incoming)
+        || st.cards[incoming as usize].state != CardState::Deck
+        || !deck.contains(&outgoing)
+    {
+        return StepResult::done();
+    }
+    let hs = &mut st.heroes[h as usize];
+    let Some(spot) = Spot::of(hs, outgoing) else {
+        return StepResult::done();
+    };
+    spot.put(hs, incoming);
+    let from = st.cards[outgoing as usize];
+    let facedown =
+        from.facedown || (facedown_rider && matches!(spot, Spot::Discard(_) | Spot::Played(_)));
+    let inst = &mut st.cards[incoming as usize];
+    inst.state = from.state;
+    inst.facedown = facedown;
+    inst.played_this_round = from.played_this_round;
+    let inst = &mut st.cards[outgoing as usize];
+    inst.state = CardState::Deck;
+    inst.facedown = false;
+    inst.played_this_round = false;
+    active::expire_by_card(st, outgoing);
+    active::expire_by_card(st, incoming);
+    let (actor, state) = (st.hero_entity(h), from.state);
+    st.emit(|| {
+        GameEvent::new(EventType::DeckCardSwapped)
+            .actor(actor)
+            .meta("outgoing_card_id", V::Card(outgoing))
+            .meta("incoming_card_id", V::Card(incoming))
+            .meta("incoming_card_state", state.name())
+            .meta("incoming_is_facedown", facedown)
+    });
+    StepResult::done()
+}
+
+/// `StealCoinsStep` (`steps/cards.py`): quem age leva até `amount` moedas (o número de
+/// `amount_key`, se ele tiver valor) do herói da chave.
+pub fn steal_coins(
+    victim_key: Key,
+    amount: u8,
+    amount_key: Option<Key>,
+    output_key: Option<Key>,
+    st: &mut State,
+) -> StepResult {
+    let Some(victim_e) = st.ctx.entity(victim_key) else {
+        return StepResult::done();
+    };
+    let Some(victim) = st.hero_of(victim_e) else {
+        return StepResult::done();
+    };
+    let Some(actor_e) = st.current_actor else {
+        return StepResult::done();
+    };
+    let Some(actor) = st.hero_of(actor_e) else {
+        return StepResult::done();
+    };
+    let requested = match amount_key.and_then(|k| st.ctx.get(k)) {
+        Some(Val::Int(n)) => *n,
+        _ => i64::from(amount),
+    };
+    let stolen = requested.min(i64::from(st.heroes[victim as usize].gold));
+    if stolen <= 0 {
+        return StepResult::done();
+    }
+    let stolen = stolen as u16;
+    st.heroes[victim as usize].gold -= stolen;
+    let gold = &mut st.heroes[actor as usize].gold;
+    *gold = gold.saturating_add(stolen);
+    if let Some(k) = output_key {
+        st.ctx.set(k, Val::Bool(true));
+    }
+    st.emit(|| {
+        GameEvent::new(EventType::GoldGained)
+            .actor(actor_e)
+            .target(victim_e)
+            .meta("amount", i32::from(stolen))
+            .meta("reason", "steal")
+    });
+    StepResult::done()
 }
 
 /// `GainCoinsStep` (`steps/cards.py`) com valor fixo.

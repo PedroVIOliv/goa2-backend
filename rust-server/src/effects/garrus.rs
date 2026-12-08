@@ -279,6 +279,7 @@ fn pilum(me: EntityId, heavy: bool, stats: CardStats) -> Vec<Frame> {
         (
             Step::ForceDiscardOrDefeat {
                 victim_key: Key::PilumVictim,
+                immunity_source: None,
             },
             2,
             "Move up to 2 spaces",
@@ -287,6 +288,7 @@ fn pilum(me: EntityId, heavy: bool, stats: CardStats) -> Vec<Frame> {
         (
             Step::ForceDiscard {
                 victim_key: Key::PilumVictim,
+                immunity_source: None,
             },
             1,
             "Move 1 space",
