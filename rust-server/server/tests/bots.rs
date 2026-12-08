@@ -309,7 +309,7 @@ fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
     let mut out = Vec::new();
     while let Ok(item) = rx.try_recv() {
         if let Out::Text(text) = item {
-            out.push(serde_json::from_str(&text).expect("JSON do servidor"));
+            out.push(serde_json::from_slice(&text).expect("JSON do servidor"));
         }
     }
     out
@@ -694,7 +694,7 @@ async fn a_slow_spectator_slows_the_bots_instead_of_being_dropped() {
     while Instant::now() < deadline && !over {
         match tokio::time::timeout(Duration::from_secs(5), out_rx.recv()).await {
             Ok(Some(Out::Text(text))) => {
-                let message: Value = serde_json::from_str(&text).unwrap();
+                let message: Value = serde_json::from_slice(&text).unwrap();
                 if message["type"] == "STATE_UPDATE" {
                     updates += 1;
                     over = phase(&message) == Some("GAME_OVER");

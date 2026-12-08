@@ -335,7 +335,7 @@ async fn a_message_over_the_ceiling_closes_with_1009_and_one_at_the_ceiling_pass
     let mut big = Ws::connect(addr, &ws_path(&game, &arien));
     big.recv().unwrap();
     big.send_text(&get_view_of_size(2049));
-    assert_eq!(big.recv(), Err((1009, "Message too big".into())));
+    assert_eq!(big.recv(), Err((1009, "Frame too large".into())));
     // O socket novo de Arien derrubou o antigo (4002); o espectador segue vivo e bem servido.
     other.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(other.recv().unwrap()["type"], "STATE_UPDATE");
@@ -346,7 +346,7 @@ async fn a_message_over_the_ceiling_closes_with_1009_and_one_at_the_ceiling_pass
     // O servidor para de ler no primeiro quadro grande demais: a escrita pode falhar no meio, e é o
     // fechamento que importa.
     let _ = std::io::Write::write_all(&mut huge.0, &net::frame(&vec![b'y'; 1 << 20]));
-    assert_eq!(huge.recv(), Err((1009, "Message too big".into())));
+    assert_eq!(huge.recv(), Err((1009, "Frame too large".into())));
 }
 
 // ---- Mensagens por segundo (1008) -----------------------------------------------------------------
