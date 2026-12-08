@@ -546,3 +546,27 @@ pub fn co_directional_drag(
         vec![anchor_move, partner_move]
     })
 }
+
+/// `move_restrictions` (`steps/movement.py`): o que o movimento dos `steps` restringe, para uma
+/// repetição da ação manter. O dicionário do Python vai como lista de pares [campo, verdadeiro].
+pub fn move_restrictions(steps: &[Frame]) -> Val {
+    let mut found: Vec<&'static str> = Vec::new();
+    for f in steps {
+        if let Step::MoveSequence(m) = &f.step {
+            for (name, on) in [
+                ("force_straight_line", m.force_straight_line),
+                ("force_full_distance", m.force_full_distance),
+            ] {
+                if on && !found.contains(&name) {
+                    found.push(name);
+                }
+            }
+        }
+    }
+    Val::List(
+        found
+            .into_iter()
+            .map(|n| Val::List(vec![Val::Str(n), Val::Bool(true)]))
+            .collect(),
+    )
+}

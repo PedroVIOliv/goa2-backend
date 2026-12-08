@@ -6,7 +6,8 @@ use crate::data::{CardState, Stat};
 use crate::domain::state::{CardId, Game, Phase, State};
 use crate::engine::push_steps;
 use crate::engine::rules;
-use crate::engine::steps::{Step, hero_turn_steps};
+use crate::engine::steps::Step;
+use crate::engine::steps::phases::hero_turn_steps;
 use crate::error::InputError;
 use crate::not_ported;
 
