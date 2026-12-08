@@ -1,6 +1,6 @@
 //! Os passos de `steps/phases.py`: o turno do herói em resolução.
 
-use crate::domain::state::{CardId, Game, State};
+use crate::domain::state::{Game, State};
 use crate::domain::wire::{EventType, GameEvent};
 use crate::engine::steps::Step;
 use crate::engine::{Frame, StepResult};
@@ -35,9 +35,13 @@ pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     }
     // `effect.passive_uses_this_turn`: só efeito com passiva concedida usa; nenhum portado.
     let h = &st.heroes[hero as usize];
-    let mut reset: Vec<CardId> = h.played.iter().flatten().copied().collect();
-    reset.extend(game.heroes[hero as usize].ultimate);
-    for c in reset {
+    for c in h
+        .played
+        .iter()
+        .flatten()
+        .copied()
+        .chain(game.heroes[hero as usize].ultimate)
+    {
         st.cards[c as usize].passive_uses_this_turn = 0;
     }
     // O palpite revelado fica na mesa até outro herói acabar um turno: limpar no turno de quem
