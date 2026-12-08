@@ -90,6 +90,7 @@ fn only_checked_heroes_are_ready() {
             "Brogan",
             "Brynn",
             "Cutter",
+            "Dodger",
             "Garrus",
             "Ignatia",
             "Misa",

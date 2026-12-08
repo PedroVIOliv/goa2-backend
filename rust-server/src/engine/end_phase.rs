@@ -1035,6 +1035,270 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     }
 }
 
+/// `RespawnMinionAtHexStep` (`steps/combat.py`): um lacaio nasce numa casa escolhida entre as
+/// que passam nos filtros.
+///
+/// Dois modos. Com `unit_key` (modo antigo) o lacaio já foi escolhido antes e o passo só
+/// pergunta a casa. Com `lane_bound` (Necromancy e Necromastery do Dodger) a casa vem primeiro e
+/// o lacaio sai da reserva da faixa dela, um por tipo e só dos tipos que a zona ainda comporta;
+/// com mais de um tipo possível o passo pergunta qual (`Key::LaneRespawnHex` guarda a casa
+/// enquanto isso). Casas fora de qualquer faixa (Tide of Darkness) usam a reserva toda.
+#[derive(Clone, Debug)]
+pub struct RespawnMinionAtHex {
+    pub team: Team,
+    pub unit_key: Option<Key>,
+    pub lane_bound: bool,
+    pub hex_filters: Vec<crate::engine::filters::Filter>,
+}
+
+impl RespawnMinionAtHex {
+    /// `RespawnMinionAtHexStep(team=..., lane_bound=True, hex_filters=[...])`.
+    pub fn lane_bound(team: Team, hex_filters: Vec<crate::engine::filters::Filter>) -> Self {
+        RespawnMinionAtHex {
+            team,
+            unit_key: None,
+            lane_bound: true,
+            hex_filters,
+        }
+    }
+
+    pub fn resolve(&self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        if self.lane_bound {
+            self.resolve_lane_bound(base, game, st)
+        } else {
+            self.resolve_legacy(base, game, st)
+        }
+    }
+
+    /// `_hex_passes_filters` e a lista de casas oferecidas: casa livre que passa em todos os
+    /// filtros, na ordem de `board.tiles` do Python.
+    fn offered_hexes(&self, game: &Game, st: &State) -> Vec<TileId> {
+        let bound: Vec<_> = self.hex_filters.iter().map(|f| f.bind(game, st)).collect();
+        game.board
+            .py_order
+            .iter()
+            .copied()
+            .filter(|&t| {
+                st.occupant[t as usize].is_none()
+                    && bound
+                        .iter()
+                        .all(|b| b.check(game, st, crate::engine::filters::Cand::Tile(t)))
+            })
+            .collect()
+    }
+
+    /// `_hex_passes_filters` de uma casa que o jogador mandou: no tabuleiro, livre e dentro dos
+    /// filtros.
+    fn passes_filters(&self, game: &Game, st: &State, hex: Hex) -> Option<TileId> {
+        let t = game.board.tile_at(hex)?;
+        let bound: Vec<_> = self.hex_filters.iter().map(|f| f.bind(game, st)).collect();
+        (st.occupant[t as usize].is_none()
+            && bound
+                .iter()
+                .all(|b| b.check(game, st, crate::engine::filters::Cand::Tile(t))))
+        .then_some(t)
+    }
+
+    /// `_zone_type_headroom`: por tipo de lacaio, os nascimentos do time na zona menos os
+    /// lacaios dele que já estão lá. `None` fora de zona (sem teto).
+    fn zone_headroom(&self, game: &Game, st: &State, zone: Option<ZoneId>) -> Option<[i32; 3]> {
+        let zone = zone?;
+        let mut room = [0i32; 3];
+        for &spi in &game.board.zones[zone as usize].spawn_points {
+            let sp = game.board.spawn_points[spi as usize];
+            if let SpawnKind::Minion(kind) = sp.kind
+                && sp.team == self.team
+            {
+                room[kind as usize] += 1;
+            }
+        }
+        for &m in &st.minions[self.team.index()] {
+            if let EntityKind::Minion { kind, .. } = st.entities[m as usize].kind
+                && st.pos[m as usize].is_some_and(|p| game.board.tile(p).zone == Some(zone))
+            {
+                room[kind as usize] -= 1;
+            }
+        }
+        Some(room)
+    }
+
+    /// `_limbo_minions_for_hex`: os lacaios da reserva que podem nascer na casa, um por tipo.
+    fn limbo_minions(&self, game: &Game, st: &State, tile: TileId) -> Vec<EntityId> {
+        let zone = game.board.tile(tile).zone;
+        // `state.lane_of_zone`: a faixa cuja zona de batalha é esta, senão a do mapa.
+        let lane = zone.and_then(|z| {
+            st.battle_zones
+                .iter()
+                .position(|&b| b == z)
+                .or_else(|| game.board.lanes.iter().position(|l| l.zones.contains(&z)))
+        });
+        let room = self.zone_headroom(game, st, zone);
+        let mut seen = [false; 3];
+        let mut result = Vec::new();
+        for &m in &st.minions[self.team.index()] {
+            let EntityKind::Minion { kind, lane: l, .. } = st.entities[m as usize].kind else {
+                continue;
+            };
+            if st.pos[m as usize].is_some()
+                || lane.is_some_and(|lane| lane != l as usize)
+                || seen[kind as usize]
+                || room.is_some_and(|r| r[kind as usize] <= 0)
+            {
+                continue;
+            }
+            seen[kind as usize] = true;
+            result.push(m);
+        }
+        result
+    }
+
+    /// `_place_minion`: a casa ocupada só termina o passo; senão o lacaio entra (`UNIT_PLACED`).
+    fn place(minion: EntityId, tile: TileId, game: &Game, st: &mut State) -> StepResult {
+        if st.occupant[tile as usize].is_some() {
+            return StepResult::done();
+        }
+        st.place(minion, tile);
+        let to = game.board.tile(tile).hex;
+        st.emit(|| GameEvent::new(EventType::UnitPlaced).actor(minion).to(to));
+        StepResult::done()
+    }
+
+    /// Quem responde: quem age (o `current_actor_id` do Python; o passo é de carta de herói).
+    fn player(st: &State) -> Player {
+        match st.actor_hero() {
+            Some(h) => Player::Hero(h),
+            None => not_ported!("RespawnMinionAtHexStep de quem não é herói"),
+        }
+    }
+
+    fn ask_minion(st: &mut State, candidates: Vec<EntityId>) -> StepResult {
+        let player = Self::player(st);
+        // `f"{m.type.value} Minion"`.
+        let text = |m: EntityId| match st.entities[m as usize].kind {
+            EntityKind::Minion {
+                kind: MinionType::Melee,
+                ..
+            } => "MELEE Minion",
+            EntityKind::Minion {
+                kind: MinionType::Ranged,
+                ..
+            } => "RANGED Minion",
+            _ => "HEAVY Minion",
+        };
+        let request = Request::new(
+            ReqKind::SelectOption,
+            player,
+            "Choose a minion to respawn.",
+            candidates.iter().copied().map(Sel::Entity).collect(),
+        )
+        .live(st, |r| {
+            r.info(
+                candidates
+                    .iter()
+                    .map(|&m| crate::engine::OptionInfo::new(text(m))),
+            )
+        });
+        st.ask(request)
+    }
+
+    fn resolve_lane_bound(&self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let stored = match st.ctx.get(Key::LaneRespawnHex) {
+            Some(Val::Hex(h)) => Some(*h),
+            _ => None,
+        };
+        match (base.pending.take(), stored) {
+            // Rodada 1: a casa. Só vale uma casa que passa nos filtros; outra, pergunta de novo.
+            (Some(Sel::Hex(hex)), None) => {
+                if let Some(t) = self.passes_filters(game, st, hex) {
+                    let candidates = self.limbo_minions(game, st, t);
+                    match candidates[..] {
+                        [] => return StepResult::done(),
+                        [only] => return Self::place(only, t, game, st),
+                        _ => {
+                            st.ctx.set(Key::LaneRespawnHex, Val::Hex(hex));
+                            return Self::ask_minion(st, candidates);
+                        }
+                    }
+                }
+            }
+            // Rodada 2: o lacaio.
+            (Some(Sel::Entity(chosen)), Some(hex)) => {
+                st.ctx.remove(Key::LaneRespawnHex);
+                let Some(t) = game.board.tile_at(hex) else {
+                    return StepResult::done();
+                };
+                return match self.limbo_minions(game, st, t).contains(&chosen) {
+                    true => Self::place(chosen, t, game, st),
+                    false => StepResult::done(),
+                };
+            }
+            _ => {}
+        }
+        // A casa já escolhida e o lacaio não: refazer o passo (desfazer, ou uma busca que
+        // reabre o pedido) pergunta de novo o lacaio, não a casa.
+        if let Some(hex) = stored {
+            let candidates = game
+                .board
+                .tile_at(hex)
+                .map(|t| self.limbo_minions(game, st, t))
+                .unwrap_or_default();
+            if candidates.len() > 1 {
+                return Self::ask_minion(st, candidates);
+            }
+            st.ctx.remove(Key::LaneRespawnHex);
+        }
+        // Rodada 0: as casas livres que passam nos filtros e cuja faixa tem lacaio na reserva.
+        let valid: Vec<Sel> = self
+            .offered_hexes(game, st)
+            .into_iter()
+            .filter(|&t| !self.limbo_minions(game, st, t).is_empty())
+            .map(|t| Sel::Hex(game.board.tile(t).hex))
+            .collect();
+        if valid.is_empty() {
+            return StepResult::done();
+        }
+        let player = Self::player(st);
+        st.ask(Request::new(
+            ReqKind::SelectHex,
+            player,
+            "Select space to respawn a minion.",
+            valid,
+        ))
+    }
+
+    fn resolve_legacy(&self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
+        let Some(minion) = self.unit_key.and_then(|k| st.ctx.entity(k)) else {
+            return StepResult::done();
+        };
+        // O lacaio tem de ser do time e estar fora do tabuleiro.
+        let in_limbo =
+            st.minions[self.team.index()].contains(&minion) && st.pos[minion as usize].is_none();
+        if !in_limbo {
+            return StepResult::done();
+        }
+        if let Some(Sel::Hex(hex)) = base.pending.take()
+            && let Some(t) = self.passes_filters(game, st, hex)
+        {
+            return Self::place(minion, t, game, st);
+        }
+        let valid: Vec<Sel> = self
+            .offered_hexes(game, st)
+            .into_iter()
+            .map(|t| Sel::Hex(game.board.tile(t).hex))
+            .collect();
+        if valid.is_empty() {
+            return StepResult::done();
+        }
+        let player = Self::player(st);
+        st.ask(Request::new(
+            ReqKind::SelectHex,
+            player,
+            Prompt::with("Select space to respawn {}.", &[V::Unit(minion)]),
+            valid,
+        ))
+    }
+}
+
 /// `ReturnMinionToZoneStep`: depois de cada ação, o lacaio fora da zona de batalha da sua faixa
 /// volta pelo caminho mais curto de casas vazias (ou, sem caminho, é posto na casa vazia mais
 /// perto). Um lacaio por vez, os do time favorecido pela moeda primeiro; empate de casa, o

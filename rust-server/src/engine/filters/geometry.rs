@@ -8,21 +8,28 @@ use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
 use crate::not_ported;
 
+/// `InStraightLineFilter.apply`: a origem dada, ou quem age.
+fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) -> bool {
+    let hex = |t: TileId| game.board.tile(t).hex;
+    let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
+        return false;
+    };
+    let Some(t) = cand_tile(st, c) else {
+        return false;
+    };
+    if !hex(o).is_straight_line(hex(t)) {
+        return false;
+    }
+    topology_guard(st, "InStraightLineFilter");
+    true
+}
+
 pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
     match f {
-        Filter::InStraightLine { origin } => {
-            let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
-                return false;
-            };
-            let Some(t) = cand_tile(st, c) else {
-                return false;
-            };
-            if !hex(o).is_straight_line(hex(t)) {
-                return false;
-            }
-            topology_guard(st, "InStraightLineFilter");
-            true
+        Filter::InStraightLine { origin } => in_straight_line(game, st, c, *origin),
+        Filter::InStraightLineFrom { origin_key } => {
+            in_straight_line(game, st, c, st.ctx.entity(*origin_key))
         }
         Filter::StraightLinePath {
             origin,

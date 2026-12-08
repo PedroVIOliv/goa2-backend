@@ -171,6 +171,14 @@ FIXTURES = {
         ['--red', 'Bain', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # 321 decisões
         ['--red', 'Arien,Bain', '--blue', 'Wasp', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # 338 decisões
     ],
+    "dodger-cobertura": [
+        ['--red', 'Dodger', '--blue', 'Swift', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 495 decisões
+        ['--red', 'Dodger', '--blue', 'Garrus', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 483 decisões
+        ['--red', 'Dodger', '--blue', 'Brogan', '--game-type', 'LONG', '--seeds', '303', '--agent', 'primary'],  # game_over, 486 decisões
+        ['--red', 'Xargatha,Wuk', '--blue', 'Dodger', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'group'],  # game_over, 385 decisões
+        ['--red', 'Dodger', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 443 decisões
+        ['--red', 'Dodger,Sabina', '--blue', 'Mortimer,Arien', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 722 decisões
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }

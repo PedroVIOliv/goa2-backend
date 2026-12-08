@@ -1972,3 +1972,229 @@ fn cloak_and_daggers_repeats_the_basic_attack_without_the_last_target() {
     st.ctx.set(Key::RepeatedAction, Val::Bool(true));
     assert!(passive(&st).is_empty());
 }
+
+/// A carta do herói `hero` pelo id do efeito.
+fn card_by_effect(g: &Game, hero: usize, id: &str) -> u16 {
+    g.heroes[hero]
+        .deck
+        .clone()
+        .find(|c| g.cards[*c as usize].effect_id == id)
+        .unwrap()
+}
+
+/// Dodger, Enfeeblement: REPEAT_PREVENTION no escopo (heróis inimigos no raio da carta) proíbe
+/// `can_repeat_action`; quem está fora do raio, e a ação já repetida, seguem a regra comum.
+#[test]
+fn repeat_prevention_blocks_the_enemy_heroes_in_scope() {
+    use goa2::engine::steps::utility::can_repeat_action;
+    let (g, mut st) = game(&["Dodger"], &["Brogan"]);
+    let (dodger, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 8);
+    st.place(dodger, line[0]);
+    st.place(brogan, line[1]);
+    assert!(can_repeat_action(&g, &st, brogan), "sem o efeito");
+    let card = card_by_effect(&g, 0, "enfeeblement");
+    let steps = goa2::effects::get_steps(&g, &st, 0, card);
+    run(&g, &mut st, steps.into_iter().map(|f| f.step).collect());
+    assert!(
+        st.active_effects
+            .iter()
+            .any(|e| e.effect_type == EffectType::RepeatPrevention)
+    );
+    assert!(!can_repeat_action(&g, &st, brogan), "no raio do efeito");
+    assert!(
+        can_repeat_action(&g, &st, dodger),
+        "o efeito é contra inimigos"
+    );
+    st.remove(brogan);
+    st.place(brogan, line[7]);
+    assert!(can_repeat_action(&g, &st, brogan), "fora do raio");
+    st.remove(brogan);
+    st.place(brogan, line[1]);
+    st.ctx.set(Key::RepeatedAction, Val::Bool(true));
+    assert!(
+        !can_repeat_action(&g, &st, dodger),
+        "ação repetida não se repete"
+    );
+}
+
+/// Dodger, Darkest Ritual: `GainItemStep` soma o bônus ao item do atributo (na ordem em que o
+/// atributo entrou) e conta no cálculo do valor.
+#[test]
+fn gain_item_stacks_by_stat_and_counts_in_the_computed_value() {
+    use goa2::domain::wire::{Events, event_json};
+    let (g, mut st) = game(&["Dodger"], &["Brogan"]);
+    st.events = Events::on();
+    let me = st.hero_entity(0);
+    st.ctx.set(Key::SelfHero, Val::Entity(me));
+    let gain = |stat| Step::GainItem {
+        hero_key: Key::SelfHero,
+        stat,
+        amount: 1,
+    };
+    run(
+        &g,
+        &mut st,
+        vec![gain(Stat::Attack), gain(Stat::Defense), gain(Stat::Attack)],
+    );
+    assert_eq!(
+        st.heroes[0].items,
+        vec![(Stat::Attack, 2), (Stat::Defense, 1)]
+    );
+    assert_eq!(
+        goa2::engine::rules::computed_stat(&g, &st, me, Stat::Attack, 3),
+        5
+    );
+    let events = st.take_events();
+    assert_eq!(events.len(), 3);
+    let json = event_json(&g, &st, &events[0]);
+    assert_eq!(json["event_type"], "ITEM_GAINED");
+    assert_eq!(json["metadata"]["stat_type"], "ATTACK");
+    assert_eq!(json["metadata"]["amount"], 1);
+}
+
+/// `RespawnMinionAtHexStep` com `lane_bound` (Necromancy do Dodger): a casa vem primeiro e o
+/// lacaio sai da reserva da faixa dela (com mais de um tipo possível, o passo pergunta qual).
+/// No modo antigo (`unit_key`) o lacaio já está escolhido e só a casa é perguntada.
+#[test]
+fn respawn_minion_at_hex_places_the_minion_in_both_modes() {
+    use goa2::domain::board::Team;
+    use goa2::engine::end_phase::RespawnMinionAtHex;
+    let filters = || {
+        vec![
+            Filter::SpawnPointTeam { friendly: true },
+            Filter::BattleZone,
+            Filter::empty(),
+        ]
+    };
+    let on_board = |st: &State| {
+        st.minions[0]
+            .iter()
+            .filter(|m| st.pos[**m as usize].is_some())
+            .count()
+    };
+    let (g, mut st) = game(&["Dodger"], &["Brogan"]);
+    for m in st.minions[0].clone() {
+        if st.pos[m as usize].is_some() {
+            st.remove(m);
+        }
+    }
+    assert_eq!(on_board(&st), 0);
+    run(
+        &g,
+        &mut st,
+        vec![RespawnMinionAtHex::lane_bound(Team::Red, filters()).into()],
+    );
+    let request = st.request.clone().expect("pergunta a casa");
+    assert_eq!(request.kind, ReqKind::SelectHex);
+    assert!(!request.options.is_empty());
+    let first = request.options[0];
+    submit_input(&mut st, first).unwrap();
+    process_stack(&g, &mut st);
+    // Mais de um tipo de lacaio na reserva da faixa: o passo pergunta qual.
+    if let Some(ask) = st.request.clone() {
+        assert_eq!(ask.kind, ReqKind::SelectOption);
+        assert!(ask.options.len() > 1);
+        submit_input(&mut st, ask.options[0]).unwrap();
+        process_stack(&g, &mut st);
+    }
+    assert!(st.request.is_none());
+    assert_eq!(on_board(&st), 1);
+    let Sel::Hex(hex) = first else { panic!("casa") };
+    let tile = g.board.tile_at(hex).unwrap();
+    assert!(st.occupant[tile as usize].is_some_and(|m| st.minions[0].contains(&m)));
+
+    // Modo antigo: o lacaio vem do contexto.
+    let (g, mut st) = game(&["Dodger"], &["Brogan"]);
+    let minion = st.minions[0][0];
+    st.remove(minion);
+    st.ctx.set(Key::VictimId, Val::Entity(minion));
+    let legacy = RespawnMinionAtHex {
+        team: Team::Red,
+        unit_key: Some(Key::VictimId),
+        lane_bound: false,
+        hex_filters: filters(),
+    };
+    run(&g, &mut st, vec![legacy.into()]);
+    let request = st.request.clone().expect("pergunta a casa");
+    assert_eq!(request.kind, ReqKind::SelectHex);
+    submit_input(&mut st, request.options[0]).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.pos[minion as usize].is_some());
+}
+
+/// Dodger, Weakness: AREA_STAT_MODIFIER de −4 de ataque nos heróis inimigos no raio, só neste
+/// turno; e a defesa Shield of Decay: +2 só com 2 pontos de nascimento vazios no raio (a Tide
+/// of Darkness, a ultimate, faz toda casa livre contar).
+#[test]
+fn dodger_area_modifier_and_spawn_point_defense() {
+    let (g, mut st) = game(&["Dodger"], &["Brogan"]);
+    let (dodger, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 12);
+    st.place(dodger, line[0]);
+    st.place(brogan, line[1]);
+    let weakness = card_by_effect(&g, 0, "weakness");
+    let steps = goa2::effects::get_steps(&g, &st, 0, weakness);
+    run(&g, &mut st, steps.into_iter().map(|f| f.step).collect());
+    let attack =
+        |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Attack, 5);
+    assert_eq!(attack(&st, brogan), 1);
+    assert_eq!(attack(&st, dodger), 5);
+    st.remove(brogan);
+    st.place(brogan, line[11]);
+    assert_eq!(attack(&st, brogan), 5, "fora do raio");
+
+    // Shield of Decay: algumas casas dão o bônus e outras não; com a Tide, todas as livres.
+    let shield = card_by_effect(&g, 0, "shield_of_decay");
+    let bonus = |st: &State| {
+        let steps = goa2::effects::get_defense_steps(&g, st, 0, shield);
+        match steps.as_slice() {
+            [] => 0,
+            [f] => match &f.step {
+                Step::SetContextFlag {
+                    key: Key::DefenseBonus,
+                    value: Val::Int(n),
+                } => *n,
+                other => panic!("passo inesperado {other:?}"),
+            },
+            _ => panic!("mais de um passo"),
+        }
+    };
+    let free_tiles = |st: &State| -> Vec<u16> {
+        (0..g.board.tiles.len() as u16)
+            .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
+            .collect()
+    };
+    // Com os lacaios no tabuleiro os nascimentos estão ocupados: manda todos para a reserva.
+    for m in st.minions.iter().flatten().copied().collect::<Vec<_>>() {
+        if st.pos[m as usize].is_some() {
+            st.remove(m);
+        }
+    }
+    let mut seen = [false; 2];
+    for t in free_tiles(&st) {
+        st.remove(dodger);
+        st.place(dodger, t);
+        match bonus(&st) {
+            0 => seen[0] = true,
+            2 => seen[1] = true,
+            n => panic!("bônus {n}"),
+        }
+    }
+    assert_eq!(
+        seen,
+        [true, true],
+        "há casas com e sem os 2 nascimentos vazios no raio"
+    );
+    st.heroes[0].level = 8;
+    for t in free_tiles(&st) {
+        st.remove(dodger);
+        st.place(dodger, t);
+        assert!(goa2::engine::filters::hex::has_tide_of_darkness(&g, &st, 0));
+        assert_eq!(
+            bonus(&st),
+            2,
+            "com a Tide of Darkness toda casa livre conta"
+        );
+    }
+}

@@ -426,28 +426,42 @@ pub fn check_target_defeated(
     StepResult::done()
 }
 
-/// `ValidationService.can_repeat_action` de quem age: uma ação repetida não se repete, e o
-/// REPEAT_PREVENTION (só o Dodger o cria) ainda não foi portado.
-pub fn can_repeat_action(st: &State) -> bool {
+/// `ValidationService.can_repeat_action` (`validation_actions.py`) de `actor`: uma ação repetida
+/// não se repete, e um REPEAT_PREVENTION no escopo do ator (Enfeeblement do Dodger) proíbe. Só
+/// heróis de uma peça: o ator fora do tabuleiro não é barrado.
+pub fn can_repeat_action(game: &Game, st: &State, actor: EntityId) -> bool {
     if st.ctx.truthy(Key::RepeatedAction) {
         return false;
     }
-    if active::has_type(st, EffectType::RepeatPrevention) {
-        not_ported!("can_repeat_action com REPEAT_PREVENTION");
+    if !active::has_type(st, EffectType::RepeatPrevention) {
+        return true;
     }
-    true
+    let Some(at) = st.pos[actor as usize] else {
+        return true;
+    };
+    !st.active_effects.iter().any(|e| {
+        e.effect_type == EffectType::RepeatPrevention
+            && active::is_effect_active(e, st)
+            && active::is_in_scope(game, st, e, actor, at)
+            && !active::unit_ignores_effect_due_to_immunity(game, st, e, actor)
+            && active::actor_blocked_by_effect(game, st, e, Some(actor))
+    })
 }
 
 /// `ValidateRepeatStep` (`steps/utility.py`): `can_repeat_action` de quem age, e (`and_with_key`)
 /// o valor da chave, em `output_key`. Sem quem aja, `False`.
-pub fn validate_repeat(and_with_key: Option<Key>, output_key: Key, st: &mut State) -> StepResult {
-    let val = if st.current_actor.is_none() || !can_repeat_action(st) {
-        Val::Bool(false)
-    } else {
-        match and_with_key {
+pub fn validate_repeat(
+    and_with_key: Option<Key>,
+    output_key: Key,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let val = match st.current_actor {
+        Some(actor) if can_repeat_action(game, st, actor) => match and_with_key {
             Some(k) => st.ctx.get(k).cloned().unwrap_or(Val::Bool(false)),
             None => Val::Bool(true),
-        }
+        },
+        _ => Val::Bool(false),
     };
     st.ctx.set(output_key, val);
     StepResult::done()
@@ -501,7 +515,7 @@ impl MayRepeat {
                 ..Default::default()
             };
         }
-        if !can_repeat_action(st) {
+        if !can_repeat_action(game, st, actor) {
             return StepResult::done();
         }
         if !self.ask {
