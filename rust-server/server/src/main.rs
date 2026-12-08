@@ -45,10 +45,15 @@ fn main() -> ExitCode {
             }
         };
         eprintln!("goa2-server: ouvindo em {}", config.bind);
+        // A limpeza do disco (partidas paradas, não abertas, replays vencidos).
+        registry.spawn_sweeper(goa2_server::registry::SWEEP_EVERY);
         let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
         };
-        match axum::serve(listener, goa2_server::app(registry))
+        // Com o endereço de quem conectou: o limite de criação é por IP.
+        let service = goa2_server::app(registry)
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        match axum::serve(listener, service)
             .with_graceful_shutdown(shutdown)
             .await
         {

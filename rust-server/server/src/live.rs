@@ -18,13 +18,14 @@
 
 use crate::history;
 use crate::overrides::{self, FAMILIES, Proposal};
-use crate::store::{self, Meta, Store};
+use crate::store::{self, Meta, Store, SwapMeta};
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
 use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
+use goa2::engine::starting_positions::SwapRequest;
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -212,6 +213,27 @@ impl GameLog {
         match std::fs::metadata(&self.path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             _ => store::read_log(&self.path).map(|l| l.decisions),
+        }
+    }
+
+    /// Grava no `meta.json` os pedidos de troca de posição pendentes, se mudaram desde a última
+    /// gravação (F11): são estado de tela, fora do log, e têm de sobreviver a um reinício. Só custa
+    /// escrita quando alguém pede, aceita ou cancela uma troca; sem troca, nada é montado nem
+    /// gravado.
+    fn save_swaps(&mut self, issued: u64, requests: &[SwapRequest]) {
+        let same = match &self.meta.swaps {
+            Some(saved) => saved.is(issued, requests),
+            None => issued == 0 && requests.is_empty(),
+        };
+        if same {
+            return;
+        }
+        self.meta.swaps = SwapMeta::of(issued, requests);
+        if let Err(e) = self.meta.write(&self.meta_path) {
+            log(&format!(
+                "não consegui gravar {}: {e}",
+                self.meta_path.display()
+            ));
         }
     }
 
@@ -858,6 +880,10 @@ impl Live {
         }));
         match applied {
             Ok(Ok(Applied { reply, logged })) => {
+                // Os pedidos de troca antes do log: se a queda vier entre os dois, o pedido que a
+                // jogada apagou não volta como pendente (o contrário deixaria uma troca já feita
+                // pedir de novo).
+                self.save_swaps();
                 match logged {
                     Logged::Standard => self.record(&mutation, hero, round, turn),
                     Logged::Custom(record) => self.append_record(record),
@@ -1136,7 +1162,17 @@ impl Live {
         self.game = rebuilt.game;
         self.st = rebuilt.st;
         self.session = rebuilt.session;
+        self.save_swaps();
         Ok(())
+    }
+
+    /// Guarda no disco os pedidos de troca da sessão (ver `GameLog::save_swaps`). Sem log, nada.
+    fn save_swaps(&mut self) {
+        let Live { session, log, .. } = self;
+        if let Some(gl) = log {
+            let (issued, requests) = session.swap_state();
+            gl.save_swaps(issued, requests);
+        }
     }
 
     /// A `STATE_UPDATE` de cada conexão, sem eventos (depois de um rewind). A arquibancada recebe

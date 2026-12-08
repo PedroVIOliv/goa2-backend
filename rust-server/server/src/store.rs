@@ -10,6 +10,7 @@
 
 use goa2::engine::replay::{RULES_VERSION, Setup, is_decision};
 use goa2::engine::session::GameOptions;
+use goa2::engine::starting_positions::{SwapRequest, id_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs::{self, File, OpenOptions};
@@ -200,6 +201,69 @@ pub struct Meta {
     pub joined: bool,
     /// As opções da partida que mudam como ela se refaz (`GameOptions`).
     pub undo: bool,
+    /// Os pedidos de troca de posição inicial pendentes: estado de tela que o log não guarda e que
+    /// precisa sobreviver a um reinício (F11). Ausente até alguém pedir a primeira troca, então o
+    /// arquivo da partida comum é o de sempre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swaps: Option<SwapMeta>,
+}
+
+/// `Meta::swaps`: o contador dos ids de pedido já emitidos e os pedidos ainda pendentes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwapMeta {
+    pub issued: u64,
+    pub requests: Vec<PendingSwap>,
+}
+
+/// Um pedido de troca pendente: o id em hexadecimal (32 dígitos, como na tela), quem pediu e quem
+/// foi pedido (índices da mesa).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSwap {
+    pub id: String,
+    pub from: u8,
+    pub to: u8,
+}
+
+impl SwapMeta {
+    /// O que a sessão tem agora, em formato de disco; `None` se ninguém nunca pediu troca.
+    pub fn of(issued: u64, requests: &[SwapRequest]) -> Option<SwapMeta> {
+        (issued != 0 || !requests.is_empty()).then(|| SwapMeta {
+            issued,
+            requests: requests
+                .iter()
+                .map(|r| PendingSwap {
+                    id: id_hex(r.id),
+                    from: r.from,
+                    to: r.to,
+                })
+                .collect(),
+        })
+    }
+
+    /// `of(..) == Some(self)`, sem montar nada.
+    pub fn is(&self, issued: u64, requests: &[SwapRequest]) -> bool {
+        self.issued == issued
+            && self.requests.len() == requests.len()
+            && self
+                .requests
+                .iter()
+                .zip(requests)
+                .all(|(a, b)| a.from == b.from && a.to == b.to && a.id == id_hex(b.id))
+    }
+
+    /// Os pedidos como o motor os guarda; um id que não é hexadecimal vira pedido que não existe.
+    pub fn requests(&self) -> Vec<SwapRequest> {
+        self.requests
+            .iter()
+            .filter_map(|p| {
+                Some(SwapRequest {
+                    id: u128::from_str_radix(&p.id, 16).ok()?,
+                    from: p.from,
+                    to: p.to,
+                })
+            })
+            .collect()
+    }
 }
 
 impl Meta {
@@ -333,12 +397,25 @@ mod tests {
             created_at: 1.0,
             joined: false,
             undo: true,
+            swaps: None,
         };
         meta.write(&path).unwrap();
+        // Sem pedido de troca o arquivo é o de sempre: a chave nem aparece.
+        assert!(!fs::read_to_string(&path).unwrap().contains("swaps"));
         meta.joined = true;
+        let asked = [SwapRequest {
+            id: 0x1234_u128 << 100 | 0xabc,
+            from: 0,
+            to: 1,
+        }];
+        meta.swaps = SwapMeta::of(3, &asked);
         meta.write(&path).unwrap();
         let back = Meta::read(&path).unwrap();
         assert!(back.joined && back.undo);
+        let swaps = back.swaps.as_ref().unwrap();
+        assert!(swaps.is(3, &asked) && !swaps.is(2, &asked) && !swaps.is(3, &[]));
+        assert_eq!(swaps.requests(), asked);
+        assert_eq!(SwapMeta::of(0, &[]), None);
         assert_eq!(back.heroes, meta.heroes);
         assert_eq!(read_metas(&dir).len(), 1);
         assert!(!dir.join("g.meta.json.tmp").exists());

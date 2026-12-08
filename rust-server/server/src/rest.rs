@@ -1,13 +1,16 @@
 //! As rotas REST. Erros saem como `{"detail": ...}`, com os status e os textos do Python.
 
 use crate::config::Admin;
+use crate::rate_limit;
 use crate::registry::{CreateError, GameError, HistoryError, NewGame, Registry};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use goa2::domain::state::GameType;
 use serde_json::{Map, Value, json};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 pub type Reg = State<Arc<Registry>>;
@@ -273,11 +276,40 @@ fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
     }
 }
 
-/// `POST /games`.
-pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
+/// 429 do limite de criação: o texto do Python e `Retry-After` em segundos.
+fn too_many_games(wait: u64) -> Response {
+    let body = json!({"detail": rate_limit::too_many_text(wait)});
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (header::RETRY_AFTER, wait.to_string()),
+        ],
+        serde_json::to_string(&body).unwrap_or_default(),
+    )
+        .into_response()
+}
+
+/// `POST /games`. A ordem é a do Python: o corpo (422), o limite de criação do IP (429), e só
+/// então o mapa, o tipo e os heróis; o limite só gasta quando a partida é criada.
+pub async fn create_game(
+    State(reg): Reg,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let body = match parse_create(&body) {
         Ok(b) => b,
         Err(detail) => return json_response(StatusCode::UNPROCESSABLE_ENTITY, &detail),
+    };
+    let ip = rate_limit::client_ip(
+        peer.map(|Extension(ConnectInfo(addr))| addr),
+        &headers,
+        &reg.config.forwarded_allow_ips,
+    );
+    let budget = match reg.creation.begin(&ip).await {
+        Ok(budget) => budget,
+        Err(wait) => return too_many_games(wait),
     };
     // A ordem do Python: mapa (404), tipo de partida (400), depois os heróis (400).
     if !reg.has_map(&body.map_name) {
@@ -317,6 +349,7 @@ pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
     };
     match reg.create(new).await {
         Ok(created) => {
+            budget.spend();
             let tokens: Vec<Value> = created
                 .player_tokens
                 .iter()
