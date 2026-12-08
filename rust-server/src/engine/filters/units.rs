@@ -1,0 +1,94 @@
+//! Filtros de `filters_units.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+
+use super::{Cand, Filter, Tag, cand_tile, ctx_entity, topology_guard};
+use crate::domain::board::TileId;
+use crate::domain::state::{EntityKind, Game, State};
+use crate::engine::rules;
+use crate::not_ported;
+
+pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
+    let hex = |t: TileId| game.board.tile(t).hex;
+    match f {
+        Filter::HasMarker(m) => {
+            matches!(c, Cand::Entity(e) if st.markers[*m as usize].is_some_and(|x| x.target == e))
+        }
+        Filter::AdjacencyToContext { target_key } => {
+            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            if hex(t).distance(hex(target)) != 1 {
+                return false;
+            }
+            topology_guard(st, "AdjacencyToContextFilter");
+            true
+        }
+        Filter::CanBeMovedByActor => {
+            let Cand::Entity(e) = c else { return false };
+            st.current_actor.is_none_or(|a| {
+                rules::can_be_displaced(
+                    game,
+                    st,
+                    e,
+                    a,
+                    crate::engine::active::DisplacementType::Move,
+                )
+            })
+        }
+        Filter::UnitOnSpawnPoint => match c {
+            Cand::Entity(e) => {
+                st.pos[e as usize].is_some_and(|t| game.board.tile(t).spawn.is_some())
+            }
+            _ => false,
+        },
+        Filter::Adjacency(tags) => {
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            let Some(actor) = st.current_actor else {
+                return false;
+            };
+            topology_guard(st, "AdjacencyFilter");
+            let actor_team = st.team_of(game, actor);
+            game.board.neighbors[t as usize].iter().flatten().any(|n| {
+                let Some(occupant) = st.occupant[*n as usize] else {
+                    return false;
+                };
+                let team = st.team_of(game, occupant);
+                let teams = team.is_some() && actor_team.is_some();
+                tags.iter().all(|tag| match tag {
+                    Tag::Friendly => teams && team == actor_team && occupant != actor,
+                    Tag::Enemy => teams && team != actor_team,
+                    Tag::Hero => matches!(st.entities[occupant as usize].kind, EntityKind::Hero(_)),
+                    Tag::Minion => matches!(
+                        st.entities[occupant as usize].kind,
+                        EntityKind::Minion { .. }
+                    ),
+                })
+            })
+        }
+        Filter::TokenType(token_type) => {
+            let Cand::Entity(e) = c else { return false };
+            match st.entities[e as usize].kind {
+                EntityKind::Token(t) => token_type.is_none_or(|want| want == t),
+                _ => false,
+            }
+        }
+        Filter::MinionTypes(types) => {
+            let Cand::Entity(e) = c else { return false };
+            match st.entities[e as usize].kind {
+                EntityKind::Minion { kind, .. } => types.contains(&kind),
+                // A ilusão conta como lacaio corpo a corpo com ILLUSION_MINION_EQUIVALENCE.
+                EntityKind::Token(crate::domain::state::TokenType::Illusion)
+                    if types.contains(&crate::domain::board::MinionType::Melee) =>
+                {
+                    not_ported!("MinionTypesFilter com ilusão")
+                }
+                _ => false,
+            }
+        }
+        _ => unreachable!("filtro de outro arquivo"),
+    }
+}

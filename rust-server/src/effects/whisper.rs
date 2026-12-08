@@ -1,7 +1,7 @@
 //! Efeitos de Whisper. Referência: `goa2/scripts/whisper_effects.py`.
 
 use super::prelude::*;
-use crate::engine::filters::count_empty_spawn_points;
+use crate::engine::filters::hex::count_empty_spawn_points;
 
 fn check(input_key: Key, operator: Comparison, threshold: i64, output_key: Key) -> Frame {
     Step::CheckContextCondition {

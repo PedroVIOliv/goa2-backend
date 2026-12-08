@@ -298,7 +298,7 @@ def rust_pieces(repo):
     steps = set()
     for v in variants:
         steps |= set(STEP_ALIAS.get(v, [v + "Step"]))
-    filt = (repo / "src/engine/filters.rs").read_text()
+    filt = (repo / "src/engine/filters/mod.rs").read_text()
     fbody = filt.split("pub enum Filter {", 1)[1].split("\n}\n", 1)[0]
     filters = {v + "Filter" for v in re.findall(r"^    ([A-Z]\w*)\b", fbody, re.M)}
     filters |= {"ObstacleFilter", "TeamFilter", "UnitTypeFilter", "RangeFilter", "OrFilter", "ImmunityFilter"}

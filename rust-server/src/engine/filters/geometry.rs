@@ -1,0 +1,221 @@
+//! Filtros de `filters_geometry.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+
+use super::{Cand, Filter, cand_tile, ctx_entity, topology_guard};
+use crate::domain::board::{Hex, TileId};
+use crate::domain::state::{EntityId, Game, State};
+use crate::engine::context::{Key, Val};
+use crate::engine::rules;
+
+pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
+    let hex = |t: TileId| game.board.tile(t).hex;
+    match f {
+        Filter::InStraightLine { origin } => {
+            let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            if !hex(o).is_straight_line(hex(t)) {
+                return false;
+            }
+            topology_guard(st, "InStraightLineFilter");
+            true
+        }
+        Filter::StraightLinePath {
+            origin,
+            origin_key,
+            pass_through,
+        } => {
+            let Cand::Tile(t) = c else { return false };
+            // `origin_id`, depois `origin_key`, depois quem age; a unidade de origem também é
+            // quem o Python passa como ator na checagem de obstáculos.
+            let origin = origin
+                .or_else(|| origin_key.and_then(|k| st.ctx.entity(k)))
+                .or(st.current_actor);
+            let Some(o) = origin.and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(path) = hex(o).line_to(hex(t)) else {
+                return false;
+            };
+            // As casas do meio têm de existir; atravessando obstáculos, é só isso.
+            path[..path.len().saturating_sub(1)]
+                .iter()
+                .all(|h| match game.board.tile_at(*h) {
+                    None => false,
+                    Some(p) => {
+                        *pass_through
+                            || !rules::is_obstacle_for_actor(game, st, p, origin)
+                            || rules::is_passable_token(st, p)
+                    }
+                })
+        }
+        Filter::CoMoverValidHex {
+            anchor_key,
+            partner_key,
+            ignore_path_obstacles,
+        } => {
+            let Cand::Tile(c) = c else { return false };
+            let (Some(a), Some(p)) = (st.ctx.entity(*anchor_key), st.ctx.entity(*partner_key))
+            else {
+                return false;
+            };
+            let (Some(at), Some(pt)) = (st.pos[a as usize], st.pos[p as usize]) else {
+                return false;
+            };
+            let hex = |t: TileId| game.board.tile(t).hex;
+            let (ah, ph, ch) = (hex(at), hex(pt), hex(c));
+            if at == pt || ch == ah || !ah.is_straight_line(ch) {
+                return false;
+            }
+            topology_guard(st, "CoMoverValidHexFilter");
+            let pd = Hex::new(
+                ph.q.wrapping_add(ch.q.wrapping_sub(ah.q)),
+                ph.r.wrapping_add(ch.r.wrapping_sub(ah.r)),
+            );
+            let actor = st.current_actor;
+            // `_landing_ok`: no tabuleiro, sem outro ocupante, não terreno e, vazia, não obstáculo.
+            let landing_ok = |t: Option<TileId>| {
+                t.is_some_and(|t| match st.occupant[t as usize] {
+                    Some(o) if o != a && o != p => false,
+                    occupant => {
+                        !rules::is_terrain_hex(game, st, t)
+                            && (occupant.is_some()
+                                || !rules::is_obstacle_for_actor(game, st, t, actor))
+                    }
+                })
+            };
+            // `_path_clear`: as casas do caminho (sem a última) livres, contando a casa de onde
+            // o outro sai como vazia; mina deixa passar unidade, não ficha.
+            let path_clear = |from: Hex, to: Hex, moved: EntityId, other: EntityId| {
+                let Some(path) = from.line_to(to) else {
+                    return false;
+                };
+                let moved_is_token = matches!(
+                    st.entities[moved as usize].kind,
+                    crate::domain::state::EntityKind::Token(_)
+                );
+                path[..path.len().saturating_sub(1)]
+                    .iter()
+                    .all(|h| match game.board.tile_at(*h) {
+                        None => false,
+                        Some(t) => {
+                            st.occupant[t as usize] == Some(other)
+                                || !rules::is_obstacle_for_actor(game, st, t, actor)
+                                || (!moved_is_token && rules::is_passable_token(st, t))
+                        }
+                    })
+            };
+            landing_ok(Some(c))
+                && landing_ok(game.board.tile_at(pd))
+                && (*ignore_path_obstacles
+                    || (path_clear(ah, ch, a, p) && path_clear(ph, pd, p, a)))
+        }
+        Filter::LineBehindTarget { target_key, length } => {
+            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
+                return false;
+            };
+            let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            let Some(dir) = hex(o).direction_to(hex(target)) else {
+                return false;
+            };
+            if t == target || hex(target).direction_to(hex(t)) != Some(dir) {
+                return false;
+            }
+            topology_guard(st, "LineBehindTargetFilter");
+            hex(target).distance(hex(t)) as i32 <= *length
+        }
+        Filter::NotInStraightLine { origin } => {
+            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            topology_guard(st, "NotInStraightLineFilter");
+            !hex(o).is_straight_line(hex(t))
+        }
+        Filter::RelativeDistance {
+            reference_key,
+            origin,
+            operator,
+        } => {
+            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+                return false;
+            };
+            let Some(reference) = ctx_entity(st, *reference_key).and_then(|e| st.pos[e as usize])
+            else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            topology_guard(st, "RelativeDistanceFilter");
+            let (new, current) = (hex(o).distance(hex(t)), hex(o).distance(hex(reference)));
+            operator.holds(new as i64, current as i64)
+        }
+        Filter::BetweenHexes {
+            from_hex_key,
+            to_hex_key,
+        } => {
+            let ctx_hex = |k: Key| match st.ctx.get(k) {
+                Some(Val::Hex(h)) => Some(*h),
+                _ => None,
+            };
+            let (Some(from), Some(to)) = (ctx_hex(*from_hex_key), ctx_hex(*to_hex_key)) else {
+                return false;
+            };
+            let Some(t) = cand_tile(st, c) else {
+                return false;
+            };
+            // `line_to` vai até a casa de chegada, que não conta; fora de linha reta, nada passa.
+            from != to
+                && from
+                    .line_to(to)
+                    .is_some_and(|path| path[..path.len() - 1].contains(&hex(t)))
+        }
+        Filter::HasStraightLineDestination {
+            distance,
+            max_distance,
+            pass_through,
+        } => {
+            let Cand::Entity(e) = c else { return false };
+            let Some(origin) = st.pos[e as usize] else {
+                return false;
+            };
+            topology_guard(st, "HasStraightLineDestinationFilter");
+            let path_clear = Filter::StraightLinePath {
+                origin: Some(e),
+                origin_key: None,
+                pass_through: *pass_through,
+            };
+            (0..6).any(|dir| {
+                let mut h = hex(origin);
+                for step in 1..=max_distance.unwrap_or(*distance) {
+                    h = h.neighbor(dir);
+                    // Fora do mapa, o resto do raio também não existe.
+                    let Some(dest) = game.board.tile_at(h) else {
+                        return false;
+                    };
+                    if step < *distance {
+                        continue;
+                    }
+                    if !apply(&path_clear, game, st, Cand::Tile(dest)) {
+                        return false;
+                    }
+                    if !rules::is_obstacle_for_actor(game, st, dest, st.current_actor) {
+                        return true;
+                    }
+                }
+                false
+            })
+        }
+        _ => unreachable!("filtro de outro arquivo"),
+    }
+}
