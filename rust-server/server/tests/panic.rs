@@ -57,7 +57,7 @@ fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
     let mut out = Vec::new();
     while let Ok(item) = rx.try_recv() {
         if let Out::Text(text) = item {
-            out.push(serde_json::from_str(&text).expect("JSON do servidor"));
+            out.push(serde_json::from_slice(&text).expect("JSON do servidor"));
         }
     }
     out
@@ -252,7 +252,7 @@ async fn game_task_survives_a_panicking_command() {
     let mut got = Vec::new();
     while got.len() < 3 {
         match rx1.recv().await {
-            Some(Out::Text(t)) => got.push(serde_json::from_str::<Value>(&t).unwrap()),
+            Some(Out::Text(t)) => got.push(serde_json::from_slice::<Value>(&t).unwrap()),
             other => panic!("fila fechada antes da hora: {other:?}"),
         }
     }

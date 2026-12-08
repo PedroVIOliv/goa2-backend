@@ -95,14 +95,14 @@ impl Seen {
                 if let Out::Text(t) = out {
                     self.messages += 1;
                     self.bytes += t.len() as u64;
-                    if t.starts_with(r#"{"type":"ERROR""#) {
+                    if t.starts_with(br#"{"type":"ERROR""#) {
                         self.errors += 1;
                         if self.errors == 1 {
-                            eprintln!("primeiro erro: {t}");
+                            eprintln!("primeiro erro: {}", String::from_utf8_lossy(&t));
                         }
                     }
                     self.hash.eat(&c.conn.to_le_bytes());
-                    self.hash.eat(t.as_bytes());
+                    self.hash.eat(&t);
                 }
             }
         }

@@ -286,6 +286,7 @@ async def main():
         token = spectator if name == "spectator" else tokens[name]
         ws = await connect(f"{WS}/games/{game_id}/ws?token={token}", max_size=None)
         conns[name] = ws
+        print("conectado", name, "extensões:", [type(e).__name__ for e in ws.protocol.extensions])
         tasks.append(asyncio.create_task(reader(name, ws)))
     await asyncio.sleep(0.3)
     await quiet()
