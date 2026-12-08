@@ -36,6 +36,8 @@ As partidas:
 - `dois-contra-dois`: quatro heróis, suspensão por inatividade depois de 1 turno automático,
   pedidos de time e trapaça de ouro;
 - `so-aviso`: relógio que só avisa (`enforce_timeouts` falso): ninguém decide por ninguém;
+- `emmitt-contra-brogan`: Emmitt no nível 8 (ultimate ligada: duas cartas por turno) contra
+  Brogan, prazo vencido na primeira e na segunda carta, `FINISH_PLANNING` e `UNCOMMIT_CARD`;
 - `tempo-zero`: alocações zeradas, a partida cai toda em decisões automáticas em cadeia.
 """
 
@@ -120,7 +122,8 @@ def blank_records(records):
 
 
 class Rig:
-    def __init__(self, ref, name, red, blue, game_type, cheats, seed, config, workdir, full):
+    def __init__(self, ref, name, red, blue, game_type, cheats, seed, config, workdir, full,
+                 levels=None):
         self.name = name
         self.config = config
         self.setup = {"map": "forgotten_island", "red": red, "blue": blue,
@@ -129,6 +132,14 @@ class Rig:
         state = GameSetup.create_game(
             f"{ref}/{gp.REF_MAPS}/forgotten_island.json", red, blue, cheats, game_type,
             seed=seed, time_control=TimeControlConfig(**config))
+        if levels:
+            # O nível entra nos dois lados do mesmo jeito: a fixture o grava em `setup.levels` e o
+            # teste do Rust o põe em `HeroState::level` logo depois de criar a partida.
+            self.setup["levels"] = levels
+            for team in state.teams.values():
+                for hero in team.heroes:
+                    if str(hero.id) in levels:
+                        hero.level = levels[str(hero.id)]
         self.session = GameSession(state)
         self.heroes = [str(h.id) for t in state.teams.values() for h in t.heroes]
         tokens = {f"token_{h}": h for h in self.heroes}
@@ -291,14 +302,17 @@ def upgrade_selection(request, state, walker):
 
 
 def planning_pending(state):
-    """Heróis que ainda não fecharam o planejamento."""
+    """Heróis que ainda não fecharam o planejamento (inclusive o de duas cartas, com a segunda
+    em aberto)."""
     from goa2.domain.models.enums import GamePhase
+    from goa2.engine.phases import planning_open_for_second_card
 
     if state.phase != GamePhase.PLANNING:
         return []
     done = {str(h) for h in state.pending_inputs}
     return [str(h.id) for t in state.teams.values() for h in t.heroes
-            if str(h.id) not in done and h.hand]
+            if (str(h.id) not in done and h.hand)
+            or planning_open_for_second_card(state, h.id)]
 
 
 async def walk(rig, steps, idle=()):
@@ -362,7 +376,19 @@ async def walk(rig, steps, idle=()):
                 hero = pending[walker.randrange(len(pending))]
                 hand = next(h for team in state.teams.values() for h in team.heroes
                             if str(h.id) == hero).hand
-                if walker.random() < 0.15 and len(pending) > 0:
+                second_open = hero in {str(h) for h in state.pending_inputs}
+                if second_open:
+                    # A primeira carta já está confirmada (herói de duas cartas): terminar,
+                    # desconfirmar ou confirmar a segunda.
+                    roll = walker.random()
+                    if roll < 0.4 or not hand:
+                        step = await rig.say(hero, {"type": "FINISH_PLANNING"}, t)
+                    elif roll < 0.55:
+                        step = await rig.say(hero, {"type": "UNCOMMIT_CARD"}, t)
+                    else:
+                        card = hand[walker.randrange(len(hand))].id
+                        step = await rig.say(hero, {"type": "COMMIT_CARD", "card_id": card}, t)
+                elif walker.random() < 0.15 and len(pending) > 0:
                     step = await rig.say(hero, {"type": "UNCOMMIT_CARD"}, t)
                 else:
                     card = hand[walker.randrange(len(hand))].id
@@ -454,6 +480,14 @@ SCENARIOS = {
                     initial_time_bank_seconds=2, time_bank_increment_seconds=1,
                     max_time_bank_seconds=5, upgrade_allowance_seconds=3,
                     automatic_turn_limit=2, enforce_timeouts=False)),
+    "emmitt-contra-brogan": dict(
+        red=["Emmitt"], blue=["Brogan"], game_type="QUICK", cheats=False, seed=20261205,
+        steps=420, levels={"hero_emmitt": 8},
+        config=dict(planning_allowance_seconds=6, resolution_allowance_seconds=8,
+                    initiative_bonus_seconds=2, response_grant_seconds=4,
+                    initial_time_bank_seconds=8, time_bank_increment_seconds=3,
+                    max_time_bank_seconds=20, upgrade_allowance_seconds=10,
+                    automatic_turn_limit=0, enforce_timeouts=True)),
     "tempo-zero": dict(
         red=["Arien", "Rowenna"], blue=["Brogan", "Misa"], game_type="QUICK", cheats=False,
         seed=20261204, steps=360,
@@ -482,7 +516,7 @@ async def main():
             continue
         with tempfile.TemporaryDirectory() as workdir:
             rig = Rig(ref, name, sc["red"], sc["blue"], sc["game_type"], sc["cheats"],
-                      sc["seed"], sc["config"], workdir, args.full)
+                      sc["seed"], sc["config"], workdir, args.full, sc.get("levels"))
             covered = await walk(rig, sc["steps"], sc.get("idle", ()))
             path = rig.write(args.out)
         kinds = {}
