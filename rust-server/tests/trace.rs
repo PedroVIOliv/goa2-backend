@@ -25,7 +25,8 @@
 //! não portado na rodada 1 não esconde o resto da partida.
 //!
 //! As partidas são lidas por uma fila e refeitas em paralelo (uma por fio, no máximo 8): só
-//! as que estão em andamento ficam na memória, e o relatório sai na ordem dos arquivos.
+//! as que estão em andamento ficam na memória (~130 MB cada; `TRACE_JOBS=n` limita), e o relatório
+//! sai na ordem dos arquivos.
 
 use flate2::Crc;
 use goa2::board::Board;
@@ -970,7 +971,12 @@ fn segment(
 fn games_follow_the_reference() {
     quiet_not_ported();
     let heroes = goa2::data::heroes().unwrap();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    // Cada partida em andamento ocupa ~130 MB: 8 ao mesmo tempo chegam a ~930 MB. `TRACE_JOBS=n`
+    // limita (1 é uma por vez, ~140 MB).
+    let workers = std::env::var("TRACE_JOBS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)));
     let queue = Mutex::new(traces().enumerate());
     let done = Mutex::new(Vec::new());
     std::thread::scope(|scope| {

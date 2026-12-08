@@ -1,5 +1,7 @@
 # Desenho do servidor Rust
 
+> Versão 5 · 07/12/2026 · F1a implementada: visão por jogador e filtro de eventos conferidos contra o Python (CRC canônico e cru iguais, sonda sem `--sem-visao` sem diferença); o que mudou está na seção 4.5.
+>
 > Versão 4 · 07/12/2026 · F1b implementada: workspace e `server/`, sessão no motor, comparador; o que mudou na implementação está na seção 2.5.
 >
 > Versão 3 · 07/12/2026 · respostas 2 (o frontend não muda), 6 e 8 (opção A; bots de verdade e frontend `ludoroo-ai` no final).
@@ -121,7 +123,7 @@ O que foi construído e o que ficou diferente do desenho acima:
 - **Link inválido** (decisão 3): o servidor aceita o handshake e fecha com 4001 (`Invalid token`: token ausente ou desconhecido), 4003 (`Token does not match game`) ou 4004 (`Game not found`). O texto do motivo é o do desenho do contrato. Está na lista de diferenças do comparador (seção 7).
 - **`can_rollback` não existe** nos pedidos até a F4 (o Python o põe depois de `player_id`). O comparador tem `--sem-desfazer` para isso.
 - **`GOA2_TEST_SEED`**: semente decimal (até 128 bits) de toda partida criada, só para a sonda repetir no Rust a partida que gravou no Python. Com a semente fixa o `game_id` da primeira partida é o do Python; as seguintes recebem id sorteado.
-- **Visão e filtro provisórios** (`src/view.rs`, `src/visibility.rs`): ver a seção 8, "O que a F1a precisa saber".
+- **Visão e filtro** (`src/view.rs`, `src/visibility.rs`): eram provisórios na F1b e a F1a os completou; ver a seção 4.5.
 
 ## 3. Rotas e mensagens, e quem atende no motor
 
@@ -192,7 +194,7 @@ A visão ainda não existe no Rust. Ela vai para o motor (`src/view.rs`), porque
 
 A mensagem de cada destinatário é a concatenação dos pedaços; a do espectador é uma só para todos (`Bytes` compartilhado, como no Python). Entre duas visões seguidas do mesmo jogador (244 pares medidos) o tabuleiro só mudou em 13,5% das vezes: guardar o último tabuleiro montado é um ganho barato a mais.
 
-**Em duas etapas, com medição entre elas.** A F1a monta tudo direto com `json!` (certo antes de rápido) e confere. A F3 troca pelos pedaços e mede antes e depois. Custo que sobra, medido no PC com zlib: comprimir uma mensagem de 89 KB leva 1,16 ms no nível 6 (9,6 KB) e 0,29 ms no nível 1 (12,0 KB). A compressão roda na tarefa de escrita de cada conexão, fora da tarefa da partida. No Pi: **não medido** (fatia F9, que escolhe o nível).
+**Em duas etapas, com medição entre elas.** A F1a montou tudo direto, com `json!` e `obj!` (certo antes de rápido), e conferiu. A F3 troca pelos pedaços e mede antes e depois. Custo que sobra, medido no PC com zlib: comprimir uma mensagem de 89 KB leva 1,16 ms no nível 6 (9,6 KB) e 0,29 ms no nível 1 (12,0 KB). A compressão roda na tarefa de escrita de cada conexão, fora da tarefa da partida. No Pi: **não medido** (fatia F9, que escolhe o nível).
 
 ### 4.2 O que esconder
 
@@ -209,10 +211,10 @@ O `label` do histórico de overrides passa pelo mesmo filtro. **Teste de vazamen
 Pega carona nas partidas gravadas, que já comparam eventos e pedidos a cada decisão (`docs/construcao.md`, "Como conferimos"). A visão tem ~90 KB por jogador por decisão, então não dá para gravá-la inteira (uma partida daria ~750 MB):
 
 - `tools/conferencia/trace_games.py --views` grava, a cada decisão, **dois números**: `"vh": [cru, canônico]`. É o CRC-32 dos bytes que cada destinatário receberia (cada herói na ordem da mesa, depois o espectador): `view`, `input_request` filtrado, `awaiting_input` e os eventos filtrados, com `now_ms` fixo. "Cru" é o JSON como vai no fio; "canônico" é o mesmo com as chaves ordenadas. `zlib.crc32` no Python e `flate2::Crc` no Rust (já é dependência de teste): nenhuma biblioteca nova. Custa ~20 bytes por decisão.
-- A cada 200 decisões vai também a visão inteira de cada destinatário, para o `cargo test` mostrar a diferença campo a campo sem precisar do Python.
-- `tools/conferencia/dump_view.py --trace X --game N --decision D` (novo) refaz a partida no Python até a decisão D e imprime as visões, para qualquer outro ponto.
-- **Regra do teste:** o canônico diferente falha (é o que o frontend lê). O cru diferente com o canônico igual é só ordem de chaves: sai no relatório e passa a falhar quando Arien × Brogan bater inteiro.
-- As gravadas são 1v1. Entram 2 partidas 2v2 (Arien e Rowenna × Brogan e Misa), para o `{count}` de aliado, o pedido de time e o `CHOOSE_ACTOR`.
+- A cada 600 decisões da primeira partida de cada execução (`--views-full 600`, `--views-full-games 1`) vai também a visão inteira de cada destinatário (`vf`), para o `cargo test` mostrar a diferença campo a campo sem precisar do Python. Todas as fixtures juntas ficam abaixo de 20 MB (16,2 MB em 42 arquivos; eram 10,2 MB em 41).
+- `tools/conferencia/dump_view.py --trace X --game N --decision D` refaz a partida no Python até a decisão D e imprime as visões, para qualquer outro ponto (`--out` escreve uma por destinatário, `--raw` também na ordem de chaves do Python). O teste do Rust escreve as dele com `VIEW_DUMP=pasta`, na primeira divergência ou na decisão de `VIEW_DUMP_AT=n`.
+- **Regra do teste:** o canônico diferente falha (é o que o frontend lê). O cru diferente com o canônico igual é só ordem de chaves. Arien × Brogan bateu inteiro nos dois, então `RAW_VIEW_STRICT` está ligada em `tests/trace.rs` e a ordem das chaves também falha.
+- As gravadas são 1v1. Entraram 2 partidas 2v2 (`arien-rowenna-brogan-misa`, sementes 1 e 2: Arien e Rowenna × Brogan e Misa), para o `{count}` de aliado, o pedido de time e o `CHOOSE_ACTOR`.
 
 Onde o byte pode sair diferente: ordem das chaves (o `serde_json` já está com `preserve_order`: sai como escrita), número não inteiro (na sessão medida, **nenhum** na visão, nos eventos ou nos pedidos; só o `x` do `POINTER`, que é repasse) e o relógio (instante fixo no teste). O resto das armadilhas está no contrato 11.2.
 
@@ -222,18 +224,32 @@ O motor já entrega eventos, pedidos, erros como `Result` e os dados embutidos. 
 
 | O quê | Fatia |
 |---|---|
-| `view.rs` e `visibility.rs` inteiros (4.1 e 4.2) | F1a |
-| Carta na visão: a versão completa e a mascarada (`current_*`), com `effective_initiative`, `is_active`, `spell_rank`; `wire::card_json` hoje devolve `is_active_base`, `enraged_active_override` e `metadata` com valor padrão | F1a |
-| `difficulty_stars` e `title` no `HeroDef` (existem em `data/heroes.json`) | F1a |
+| `view.rs` e `visibility.rs` inteiros (4.1 e 4.2) | F1a (feito) |
+| Carta na visão: a versão completa e a mascarada (`current_*`), com `effective_initiative`, `is_active`, `spell_rank`; `wire::card_json` hoje devolve `is_active_base`, `enraged_active_override` e `metadata` com valor padrão | F1a (feito) |
+| `difficulty_stars` e `title` no `HeroDef` (existem em `data/heroes.json`) | F1a (feito) |
 | `Sel` a partir do JSON da `selection` (hoje só em `examples/regua.rs` e nos testes) | F1b |
 | `session.rs`: tipo do resultado (`INPUT_NEEDED`...), vencedor, `request_id` e `can_rollback` na ordem das chaves do Python, foto e `rollback()` | F1b (resultado), F4 (desfazer) |
 | Congelar o desfazer por fora (lance automático) | F4 |
 | `replay.rs`: aplicar um registro do log | F5 |
 | `uncommit_card`, `finish_planning`, posições iniciais, trapaças (`cheats_enabled`, moedas) | F11 |
 | As 19 operações de override e o resumo delas | F7 |
-| `upgrade_reveal_snapshot` (itens na visão durante o upgrade) | F1a |
+| `upgrade_reveal_snapshot` (itens na visão durante o upgrade) | F1a (feito) |
 
 Fora do desenho por enquanto: `controlled_hero_id` (Hanu, não portado) e tudo o que é só da Cordelia (`card_reveal` vai sempre `null`).
+
+### 4.5 O que a F1a entregou e o que a F3 precisa saber
+
+**Feito (07/12/2026).** `view.rs` e `visibility.rs` inteiros, a carta completa e a mascarada, `difficulty_stars` e `title` no `HeroDef`, `upgrade_reveal` no `State` (a foto dos itens de antes do upgrade, numa caixa de 8 bytes: o `State` foi de 640 para 648 bytes). A conferência: o CRC canônico e o cru batem em todas as decisões das partidas gravadas dos heróis prontos (as 42 fixtures, inclusive as 2 de 2 contra 2), `tests/leak.rs` passa, e a sonda de 300 decisões (3 conexões, 1.520 quadros do Python) bate **sem** `--sem-visao`, com 0 diferenças fora da lista da seção 7. A visão só roda no servidor e na conferência: o treino não a chama.
+
+**Para a F3 (visão em pedaços):**
+- **A forma pronta.** `view::build_with(game, st, viewer, &mut dyn Pieces)` monta a visão pedindo o tabuleiro e cada herói a um `Pieces` (`board`, `hero(h, own)`). `Full` os monta de verdade (é o que `build` usa); `tests/trace.rs` põe uma marca no lugar e junta o CRC de pedaços já prontos com `Crc::combine`. A F3 pode trocar `Full` por um `Pieces` que devolve bytes guardados.
+- **Do que cada pedaço depende.** O tabuleiro só muda com quem está em cada casa (`st.occupant`) e a ordem de `st.board_order()`; é igual para todos os destinatários. A visão de um herói depende de `own` (dono ou não) e só dele: a lista de cartas com o estado e a face (`CardInst`), a mão, o descarte, o que foi jogado, a carta do turno, ouro, nível, itens, quais cartas têm efeito ativo (`ActiveEffect::source_card`) e os itens de `upgrade_reveal`. A chave exata está em `HeroKey` (`tests/trace.rs`); com ela o cache do teste dá o CRC igual ao do Python em todas as mensagens. Metade das consultas por herói refaz o pedaço (Arien × Brogan: 4.675 refeitos em ~9.600 consultas, porque a mão, o descarte ou a carta do turno mudam quase a cada decisão). O ganho do teste veio do tabuleiro (igual para todos) e de montar o herói uma vez por `own`, e não uma vez por destinatário: Arien × Brogan foi de 6,0 s para 4,4 s de cpu, contra 1,15 s sem visão nenhuma.
+- **O resto da visão** (fase, rodada, efeitos, `unresolved_cards`, fichas, `starting_position`) é pequeno (~3 KB) e vai montado a cada vez.
+- **Armadilha do `json!`.** Um valor que não é literal passa de novo por `to_value`: uma cópia profunda. `view.rs` usa a macro `obj!` (mapa com capacidade certa e `Value::from`, sem cópia). Trocar `obj!` por `json!` num pedaço grande volta a custar caro: foi o que mais pesou na primeira versão da visão.
+- **A ordem das casas do tabuleiro** (`board.tiles`) fora das zonas não é a de `py_order`: o Python itera `holes | padding_hexes`, um `set` do CPython 3.14. `py::union_order` imita a inserção, o redimensionamento e a união (`set_merge`) do CPython, e `board.rs` o usa. Sem isso o CRC canônico bate mas o cru, não.
+- **Filtro de eventos** (`visibility::events_for`): só `metadata` é mexido; todo texto igual ao id de uma carta escondida do destinatário vira `null`; embaixo de uma chave com `card` ou `spell` no caminho, o nome de carta escondida também; os `None` saem das listas dessas chaves. `TOKEN_PLACED` de mina virada que o destinatário não pôs (o espectador não pôs nenhuma) ganha `token_type: "mine"`. Vale o estado **depois** do comando, como no Python.
+- **Modelado como constante** (não há herói pronto que o use): `split_axis`, `split_value` e `named_color` do efeito (`null`, `0`, `null`) e os marcadores na visão (comentário `ponytail` em `view.rs`). `card_reveal` vai sempre `null` (Cordelia, beta). O primeiro herói que precisar disso confere pelo CRC: a falha aponta o campo.
+- **Teste de vazamento** (`tests/leak.rs`, de 7 a 12 s conforme a carga): 12 partidas aleatórias (metade 2 contra 2), todos os destinatários a cada decisão, 14 mil decisões e 58 mil mensagens, nenhuma com o id ou o nome de uma carta escondida. Um id que só aparece dentro do texto de outra carta (`melee`, `control`) e as chaves (`time_control`) não contam; o tabuleiro é conferido uma vez contra todas as cartas. Mutação conferida: mostrar a mão do herói 0 aos outros faz o teste falhar na primeira decisão. Desligar o filtro de eventos **não** faz falhar: nas partidas aleatórias nenhum evento leva, no instante do envio, o id de uma carta ainda escondida; esse filtro é conferido pelo CRC contra o Python (os eventos entram na mensagem).
 
 ## 5. O que é só do jogo ao vivo
 
@@ -299,7 +315,9 @@ Quatro camadas, da mais barata à mais cara:
 
    **A mesma sonda roda contra o servidor Rust** e as duas gravações têm de bater, quadro a quadro, por conexão. Para isso a partida do Rust precisa da mesma semente: o servidor aceita `GOA2_TEST_SEED` (variável de ambiente, só para teste, nunca no corpo do `POST /games`), com a semente lida da primeira linha de `<dir>/replays/<id>.jsonl`.
 
-   **`comparar_sessoes.py <python.jsonl> <rust.jsonl> [--sem-visao] [--sem-desfazer] [--sondas <python.txt> <rust.txt>]`** (F1b) compara as duas gravações quadro a quadro, **por conexão**, e termina com código 1 se houver qualquer diferença fora da lista abaixo; no fim imprime a lista com quantas vezes cada item foi usado. Os ids sorteados são traduzidos pelo primeiro aparecimento (o padrão tem de bater). `--sem-visao` ignora o conteúdo de `view` e, nos eventos que chegam por `STATE_UPDATE` a quem não jogou, o que o filtro de visibilidade apagaria (`null` dentro de `metadata`, listas de carta compactadas, `token_type: "mine"`); o resto bate exato (tipos e ordem das mensagens, `ACTION_RESULT`, pedidos de quem decide, erros, os eventos de quem jogou). `--sem-desfazer` ignora `can_rollback` até a F4. `--sondas` compara também a saída de texto das duas sondas (erros do REST, listas, handshakes, 4002). Quando a F1a chegar, rodar **sem** `--sem-visao`.
+   **`comparar_sessoes.py <python.jsonl> <rust.jsonl> [--sem-visao] [--sem-desfazer] [--sondas <python.txt> <rust.txt>]`** (F1b) compara as duas gravações quadro a quadro, **por conexão**, e termina com código 1 se houver qualquer diferença fora da lista abaixo; no fim imprime a lista com quantas vezes cada item foi usado. Os ids sorteados são traduzidos pelo primeiro aparecimento (o padrão tem de bater). `--sem-visao` ignora o conteúdo de `view` e, nos eventos que chegam por `STATE_UPDATE` a quem não jogou, o que o filtro de visibilidade apagaria (`null` dentro de `metadata`, listas de carta compactadas, `token_type: "mine"`); o resto bate exato (tipos e ordem das mensagens, `ACTION_RESULT`, pedidos de quem decide, erros, os eventos de quem jogou). `--sem-desfazer` ignora `can_rollback` até a F4. `--sondas` compara também a saída de texto das duas sondas (erros do REST, listas, handshakes, 4002). A F1a chegou: rodar **sem** `--sem-visao` (a opção continua no script). Resultado de 07/12/2026, 300 decisões, 3 conexões, 1.520 quadros: 0 diferenças fora da lista; usadas `can_rollback` (364), `clock` (904) e `request_id` (224), mais os casos de link inválido e as listas. O comparador compara `view` inteira (não só o CRC) e os eventos filtrados exatos.
+
+   **Cuidado com a pausa da sonda.** `gravar_sessao.py` espera 0,15 s de silêncio depois de cada jogada antes da próxima. Com o Python lento (máquina com a geração do bot, carga ~20) a sessão parou sozinha em 91 de 300 decisões, e a do Rust fez as 300: as duas têm de fazer o mesmo número. Para a conferência da F1a foi usada uma cópia do script com 0,7 s (`last_rx[0] < 0.7`).
 
    Receita (portas 8038 e 8028): subir o Python com `subir_python.py 8038 <dir>`; gravar com `gravar_sessao.py 8038 py.jsonl 60 > py.txt`; ler a semente da primeira linha de `<dir>/replays/<id>.jsonl`; subir o Rust com `GOA2_TEST_SEED=<semente> GOA2_PORT=8028 target/release/goa2-server`; gravar com `gravar_sessao.py 8028 rs.jsonl 60 > rs.txt`; comparar. O `.jsonl` do Python é o da partida da semente lida; o `.txt` do Python pode ser de outra partida, porque só o REST e os handshakes saem dele.
 3. **Log cruzado.** Como o log de decisões tem o formato do Python, uma partida jogada no servidor Rust é refeita pela verificação de replay do Python (a que ele roda no fim de cada partida, `py:server/replay.py`), e uma partida do Python é refeita pelo `replay::rebuild`. Pega o que a sonda não exercita: `rollback`, `timer_timeout`, `ov_rewind`.
@@ -314,7 +332,7 @@ Quatro camadas, da mais barata à mais cara:
 - de propósito: JSON que não é objeto recebe `ERROR` em vez de derrubar a conexão; cliente lento é desconectado; os tetos da 2.4;
 - **link inválido** (decisão 3): Python recusa o handshake com HTTP 403, Rust aceita e fecha com 4001, 4003 ou 4004 (o comparador confere o código certo para cada caso da sonda);
 - **listas** de `GET /heroes`, `/heroes/metadata` e `/drafts/maps`: a do Rust é a do Python sem os heróis e mapas que o motor ainda não porta, na mesma ordem (o comparador confere isso);
-- enquanto a F4 não existe: `can_rollback` ausente dos pedidos (`--sem-desfazer`); enquanto a F1a não chega: o conteúdo de `view` (`--sem-visao`);
+- enquanto a F4 não existe: `can_rollback` ausente dos pedidos (`--sem-desfazer`); o conteúdo de `view` já é conferido (a F1a chegou);
 - o Rust não oferece `permessage-deflate` até a F9, e não manda o cabeçalho `server`.
 
 As gravações da pesquisa (423 quadros, 21 MB) ficaram em `/home/jonathan/.claude/jobs/fb16804f/tmp/servidor-rust/` e não vão para o repo: a sonda as refaz em um minuto.
@@ -342,12 +360,13 @@ Para devs em Sonnet, uma sessão cada. "Pronto" é o teste que fecha a fatia. A 
 
 **F1b: feita (07/12/2026, versão 4).** A sonda de 60 decisões contra o servidor Rust bate com a gravação do Python com `--sem-visao --sem-desfazer`, sem nenhuma diferença fora da lista da seção 7 (323 quadros em 3 conexões); os testes de pânico estão em `server/tests/panic.rs`. **Falta da F1b:** o teste com o frontend `master` no Playwright, que só faz sentido com a F1a junto.
 
-**O que a F1a precisa saber para ligar a visão.** O servidor só chama quatro funções do motor, todas com `Viewer` (`Hero(índice em Game::heroes)`, `Spectator`, `All`):
-- `view::build(&Game, &State, Viewer) -> Value`: hoje devolve um molde com `provisional: true`, `phase`, `round`, `turn` e `teams.{RED,BLUE}.{color, heroes[{id, name, team, level, gold, hand (só a do próprio, `[{id, is_facedown}]`), hand_size, current_turn_card}]}`. **A sonda lê `view["phase"]` e, em `view["teams"][*]["heroes"][*]`, `id`, `hand[0]["id"]` e `current_turn_card`**: a visão de verdade já tem tudo isso. Troque o corpo, mantenha a assinatura.
-- `visibility::events_for(&Game, &State, &[Value], Viewer) -> Vec<Value>`: **não filtra nada ainda**; recebe `wire::event_json` de cada evento. O filtro da 4.2 entra aqui. Quem chama manda a lista inteira, mesmo para o autor; "`events` some quando a lista é vazia" é decidido no servidor, **antes** do filtro (como no Python).
-- `visibility::request_for(&Game, &State, &Value, Viewer) -> Option<Value>` e `visibility::awaiting(&Game, &State) -> Vec<String>`: **já são os do Python** (só quem pode responder recebe o pedido; `simultaneous` corta `players` para a entrada do próprio jogador). Falta conferir contra o Python por CRC.
-- O servidor monta `STATE_UPDATE` e `ACTION_RESULT` em `server/src/live.rs` (`state_update`, `action_result`); `view::build` é chamada uma vez por conexão e por envio, e a mensagem do espectador é montada uma vez e compartilhada (`Arc<str>`). A F3 troca isso por pedaços prontos.
-- Para rodar a conferência com a visão: **tirar** `--sem-visao` do comparador. Ele passa a comparar `view` inteira e os eventos filtrados exatos.
+**F1a: feita (07/12/2026, versão 5).** Ver a seção 4.5. As quatro funções abaixo, que a F1b deixou provisórias, agora fazem o que o Python faz; o que segue é o que a F1b entregou e a F1a encontrou:
+
+**As quatro funções que o servidor chama.** O servidor só chama quatro funções do motor, todas com `Viewer` (`Hero(índice em Game::heroes)`, `Spectator`, `All`):
+- `view::build(&Game, &State, Viewer) -> Value`: a visão inteira do Python (`views.py`). **A sonda lê `view["phase"]` e, em `view["teams"][*]["heroes"][*]`, `id`, `hand[0]["id"]` e `current_turn_card`**.
+- `visibility::events_for(&Game, &State, &[Value], Viewer) -> Vec<Value>`: o filtro da 4.2; recebe `wire::event_json` de cada evento. Quem chama manda a lista inteira, mesmo para o autor; "`events` some quando a lista é vazia" é decidido no servidor, **antes** do filtro (como no Python).
+- `visibility::request_for(&Game, &State, &Value, Viewer) -> Option<Value>` e `visibility::awaiting(&Game, &State) -> Vec<String>`: são os do Python (só quem pode responder recebe o pedido; `simultaneous` corta `players` para a entrada do próprio jogador), conferidos por CRC na F1a.
+- O servidor monta `STATE_UPDATE` e `ACTION_RESULT` em `server/src/live.rs` (`state_update`, `action_result`); `view::build` é chamada uma vez por conexão e por envio, e a mensagem do espectador é montada uma vez e compartilhada (`Arc<str>`). A F3 troca isso por pedaços prontos (4.5).
 
 Em paralelo, com 2 devs: (F1a ‖ F1b) → (F4 ‖ F10) → (F5 ‖ F11) → (F6 ‖ F8) → (F7 ‖ F3) → (F9 ‖ F13) → F12 → F14. Para o grupo jogar no dia a dia sem relógio nem draft bastam F1, F4, F5, F8 e F11. A F7 é a maior (820 linhas no Python): se não couber, corta em `patch` (15 operações) e `unstick` (4).
 
@@ -389,7 +408,7 @@ A resposta fora das opções (ticket 10) não é decidida aqui: o servidor repet
 - **Medido na F1b (PC, cpus 4-7,12-15 com `nice 19`):** compilação limpa do servidor em release (71 pacotes, 53 baixados; só o primeiro `cargo build` baixa) em **24 s** de relógio (1 min 10 s de cpu somando os núcleos); o binário `goa2-server` tem **23,9 MB** com `debug = 1` (linhas de depuração) e **3,6 MB** depois de `strip`; o processo, depois da sonda de 60 decisões com 3 conexões, fica em **7,6 MB** de memória residente (pico igual). A compilação cruzada para o Pi **não foi feita**.
 - Memória do servidor e custo da compressão **no Pi** (as contas da 2.4 e da 4.1 são do PC ou estimativa).
 - Se `yawc` e `soketto` encaixam no upgrade do axum 0.8 sem código de cola grande (o `yawc` anuncia a feature `axum`; o `soketto` não).
-- Se a ordem das casas que o Rust guarda (`Board::py_order`) é a do dicionário `board.tiles` do Python. A F1a responde pelo CRC cru.
+- ~~Se a ordem das casas que o Rust guarda (`Board::py_order`) é a do dicionário `board.tiles` do Python.~~ Respondido pela F1a (CRC cru): dentro das zonas sim; as casas fora delas (buracos e margem) vêm de um `set` e saem na ordem de `py::union_order` (4.5).
 - Se o `serde_json` lê e escreve a semente de 128 bits como número num campo `u128` sem a feature `arbitrary_precision`. A F5 confere; o plano B é escrever o número à mão.
 - Se o escape de caracteres de controle é idêntico entre `json.dumps` e `serde_json`. O CRC cru pega.
 - Se o Python dá `request_id` novo ao pedido pendente depois de um reinício.
