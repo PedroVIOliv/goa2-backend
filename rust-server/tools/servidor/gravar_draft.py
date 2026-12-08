@@ -62,7 +62,7 @@ QUIET = _opts.silencio
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
-# Duas faixas: o Rust recusa o mapa no draft (jogável só com uma), o Python aceita.
+# Duas faixas: os dois servidores aceitam o mapa no draft (desde o empurrão de várias faixas).
 MULTI_LANE_MAP = "across_the_river"
 TIME_CONTROL = {
     "planning_allowance_seconds": 30,
@@ -87,17 +87,10 @@ class Lobby:
     """Um rascunho: o número, o id e o token de cada um (`p1`, `p2`..., `spec`)."""
 
     count = 0
-    extra = 0
 
-    def __init__(self, response, only_python=False):
-        """`only_python`: o rascunho que só o Python cria (o mapa de várias faixas); tem rótulo à
-        parte (`X1`) para não deslocar a numeração dos outros."""
-        if only_python:
-            Lobby.extra += 1
-            self.n = f"X{Lobby.extra}"
-        else:
-            Lobby.count += 1
-            self.n = Lobby.count
+    def __init__(self, response):
+        Lobby.count += 1
+        self.n = Lobby.count
         self.id = response["draft_id"]
         self.tok = {"p1": response["player_token"], "spec": response["spectator_token"]}
         learn(self.id, f"D{self.n}")
@@ -176,7 +169,7 @@ async def call(lobby, who, method, sub, body=None, raw=None, ctype="application/
 async def create(body=None, **kw):
     """`POST /drafts`; guarda o rascunho se ele nasceu."""
     status, resp = await call(None, "none", "POST", "", body, **kw)
-    return Lobby(resp, only_python="dif" in kw) if status == 201 else None
+    return Lobby(resp) if status == 201 else None
 
 
 async def join(lobby, name):
@@ -321,11 +314,10 @@ async def section_criar():
     ]
     for kw in accepted:
         await create(**kw)
-    # O mapa de várias faixas: o Python o aceita; o Rust o recusa já aqui (diferença de propósito).
-    await create({**base, "map_name": MULTI_LANE_MAP}, dif="mapa-multifaixa")
-    # E o mesmo mapa pelo `PATCH`, num rascunho só para isso (no Python o mapa muda).
+    # O mapa de várias faixas, na criação e pelo `PATCH` (num rascunho só para isso).
+    await create({**base, "map_name": MULTI_LANE_MAP})
     spare = await create(base)
-    await call(spare, "p1", "PATCH", "/settings", {"map_name": MULTI_LANE_MAP}, dif="mapa-multifaixa")
+    await call(spare, "p1", "PATCH", "/settings", {"map_name": MULTI_LANE_MAP})
 
 
 async def section_saguao():
