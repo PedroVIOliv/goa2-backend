@@ -28,6 +28,21 @@ O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) t
   False`), e o servidor ao vivo liga a marca nos pedidos do dono do turno. As `options`
   canônicas ao lado continuam como sempre foram.
 
+`token_state` (em cada ponto de retomada): `{id: [dono ou null, is_immune_to_enemy_actions, is_facedown,
+is_passable]}` de cada ficha do `token_pool`. Com ele o Rust carrega a foto com ficha no tabuleiro
+(`src/snapshot.rs: load_tokens`); sem ele o ponto era pulado.
+
+`--views` grava a visão por jogador (`docs/pesquisa/servidor-rust.md`, seção 4.3). A cada decisão,
+`vh: [cru, canônico]`: cada um é a lista de CRC-32, um por destinatário (cada herói na ordem da
+mesa e depois o espectador), da mensagem que ele receberia: `{view, input_request (se recebe),
+awaiting_input, events (se houve, já filtrados)}`, montada como o servidor a monta
+(`goa2/server/ws.py: _build_state_update`), com o relógio num instante fixo e sem `request_id`.
+"Cru" é o JSON como vai no fio (`pydantic_core.to_json`); "canônico" é o mesmo com as chaves
+ordenadas (`json.dumps(sort_keys=True)`). `--views-full N` grava também, a cada N decisões
+(a 0, a N, a 2N...), `vf`: a mensagem inteira de cada destinatário, para o `cargo test` mostrar
+a diferença campo a campo sem o Python; `--views-full-games K` limita isso às K primeiras
+partidas da execução. `dump_view.py` imprime as visões de uma decisão qualquer.
+
 Cada partida leva ainda `coverage`: o que o Python executou nela (ganchos e passos de cada
 efeito de carta, classes de passo e de filtro; ver `medir_cobertura.py`), para
 `cobertura.py` e `gravar_cobertura.py`. O Rust não lê esse campo. `--no-coverage` o desliga.
@@ -57,6 +72,7 @@ import argparse
 import json
 import random
 import time
+import zlib
 
 import medir_cobertura  # ao lado deste arquivo
 from automata.harness.game_runner import continue_game
@@ -65,7 +81,7 @@ from automata.runtime.effects import register_all_effects
 from goa2.domain.input import selection_value
 from goa2.engine.session import GameSession
 from goa2.engine.setup import GameSetup
-from pydantic_core import to_jsonable_python
+from pydantic_core import to_json, to_jsonable_python
 
 REF_MAPS = "src/goa2/data/maps"
 
@@ -116,6 +132,81 @@ def wire_request(request):
     return to_jsonable_python(wire)
 
 
+FIXED_NOW_MS = 1_000_000_000  # o relógio fica num instante fixo: ele não entra na conferência
+
+
+class Stop(BaseException):
+    """Para a partida (de dentro de um agente) sem que o `continue_game` a trate como erro."""
+
+
+def payloads(state, request, events):
+    """A mensagem de cada destinatário, como o servidor a montaria (`ws.py: _build_state_update`).
+
+    Cada herói na ordem da mesa e depois o espectador. `request` é o `InputRequest` em aberto
+    (ou `None`); `events`, a lista de eventos (JSON) emitidos desde a decisão anterior.
+    """
+    from goa2.domain.types import HeroID
+    from goa2.domain.views import _build_board_view, build_view
+    from goa2.server.visibility import (awaiting_input_hero_ids, events_for_viewer,
+                                        input_request_for_viewer)
+    board = _build_board_view(state)
+    heroes = [str(h.id) for t in state.teams.values() for h in t.heroes]
+    out = []
+    for hero in [*heroes, None]:
+        msg = {"view": build_view(state, HeroID(hero) if hero else None, now_ms=FIXED_NOW_MS,
+                                  prebuilt_board_view=board)}
+        asked = input_request_for_viewer(request, state, hero)
+        if asked:
+            asked.pop("request_id", None)  # é do harness, não da regra
+            msg["input_request"] = asked
+        msg["awaiting_input"] = awaiting_input_hero_ids(request, state)
+        if events:
+            msg["events"] = events_for_viewer(events, state, hero)
+        out.append(msg)
+    return out
+
+
+def crc(data):
+    return zlib.crc32(data)
+
+
+def canonical_bytes(data):
+    """Os bytes do JSON `data` com as chaves ordenadas em todos os níveis."""
+    return json.dumps(json.loads(data), sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
+
+
+def view_record(state, request, events, full):
+    """Os campos `vh` (e `vf`, se `full`) de uma decisão."""
+    msgs = payloads(state, request, events)
+    raw = [to_json(m) for m in msgs]
+    rec = {"vh": [[crc(r) for r in raw], [crc(canonical_bytes(r)) for r in raw]]}
+    if full:
+        rec["vf"] = [json.loads(r) for r in raw]
+    return rec
+
+
+class Views:
+    """O que `--views` pede: os CRC a cada decisão e a visão inteira a cada `full_every`."""
+
+    def __init__(self, full_every=0, full=True, stop_at=None):
+        self.full_every, self.full, self.stop_at = full_every, full, stop_at
+        self.cov = None  # o medidor de cobertura: montar a visão não é jogar, não conta
+
+    def add(self, rec, state, request, index):
+        full = self.full and self.full_every > 0 and index % self.full_every == 0
+        live = self.cov and self.cov.live_state
+        if self.cov:
+            self.cov.live_state = None
+        try:
+            rec.update(view_record(state, request, rec["events"], full))
+        finally:
+            if self.cov:
+                self.cov.live_state = live
+        if self.stop_at is not None and index == self.stop_at:
+            raise Stop(payloads(state, request, rec["events"]))
+
+
 # Campos de `ActiveEffect` que o Rust representa (`src/active.rs`); os de EFFECT_UNMODELED
 # com valor diferente do padrão fazem o ponto ser pulado.
 EFFECT_FIELDS = {
@@ -163,7 +254,6 @@ def snapshot(state, point, decision):
     tokens = {t.value: [str(k.id) for k in ks] for t, ks in state.token_pool.items()}
     token_ids = {i for ks in tokens.values() for i in ks}
     unsupported += [f"entidade {e}" for e in state.misc_entities if str(e) not in token_ids]
-    unsupported += [f"ficha no tabuleiro {e}" for e in state.entity_locations if str(e) in token_ids]
     heroes, cards = {}, {}
     for team in state.teams.values():
         for h in team.heroes:
@@ -204,6 +294,9 @@ def snapshot(state, point, decision):
         "minions": {c.value: [[str(m.id), m.type.value, m.lane_id] for m in t.minions]
                     for c, t in state.teams.items()},
         "tokens": tokens,
+        "token_state": {str(k.id): [k.owner_id and str(k.owner_id), k.is_immune_to_enemy_actions,
+                                    k.is_facedown, k.is_passable]
+                        for ks in state.token_pool.values() for k in ks},
         "loc": {str(e): hex_list(h) for e, h in state.entity_locations.items()},
         "last_loc": {str(e): hex_list(h) for e, h in state.last_turn_positions.items()},
         "heroes": heroes,
@@ -239,7 +332,8 @@ class TraceAgent:
     inimigo ou aliado.
     """
 
-    def __init__(self, seed, log, points, events, primary=False, approach=None):
+    def __init__(self, seed, log, points, events, primary=False, approach=None, views=None):
+        self.views = views
         self.primary = primary or approach is not None
         self.approach = approach
         self.skip_chance = PRIMARY_SKIP if self.primary else 0.1
@@ -263,6 +357,8 @@ class TraceAgent:
         hand = sorted(hero.hand, key=lambda c: str(c.id))
         rec = {"kind": "planning", "hero": str(hero.id), "options": [card_id(c) for c in hand],
                "state": digest(state), "events": self.take_events()}
+        if self.views:
+            self.views.add(rec, state, None, len(self.log))
         if not hand:
             rec["answer"] = None
             self.log.append(rec)
@@ -291,6 +387,8 @@ class TraceAgent:
         rec = {"kind": "input", "type": request.request_type.value, "player": request.player_id,
                "can_skip": request.can_skip, "state": digest(state),
                "events": self.take_events(), "request": wire_request(request)}
+        if self.views:
+            self.views.add(rec, state, request, len(self.log))
         if request.request_type.value == "UPGRADE_PHASE":
             players = request.context.get("players", {})
             cands = sorted((hid, info) for hid, info in players.items()
@@ -332,26 +430,10 @@ def seeds(spec):
     return range(int(a), int(b or a) + 1)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--red", required=True)
-    ap.add_argument("--blue", required=True)
-    ap.add_argument("--map", default="forgotten_island")
-    ap.add_argument("--game-type", default="LONG")
-    ap.add_argument("--seeds", default="1-10")
-    ap.add_argument("--max-rounds", type=int, default=None)
-    ap.add_argument("--agent", choices=("random", "primary", "close", "group"),
-                    default="random")
-    ap.add_argument("--no-coverage", action="store_true")
-    ap.add_argument("--out", required=True)
-    a = ap.parse_args()
-
-    import goa2
+def install_hooks():
+    """Liga os ganchos que espiam o motor (sem mudá-lo) e devolve o estado compartilhado, `live`."""
     import goa2.engine.phases as phases
-    ref = goa2.__file__.rsplit("/src/", 1)[0]
     register_all_effects()
-    cov = None if a.no_coverage else medir_cobertura.install()
-    red, blue = a.red.split(","), a.blue.split(",")
 
     # Ponto de retomada no fim do turno 4: `start_end_phase` roda com a pilha vazia (o
     # FindNextActorStep já saiu), os efeitos do turno já expiraram e o EndPhaseStep ainda
@@ -377,42 +459,80 @@ def main():
         return result
 
     GameSession._build_result = build_result
+    return live
+
+
+def play(live, ref, map_name, red, blue, game_type, seed, agent_name, max_rounds, cov=None,
+         views=None):
+    """Joga uma partida; devolve o registro dela (o que vai numa linha do arquivo)."""
+    state = GameSetup.create_game(map_path=f"{ref}/{REF_MAPS}/{map_name}.json", red_heroes=red,
+                                  blue_heroes=blue, game_type=game_type, seed=seed)
+    log = []
+    points = [snapshot(state, "round_start", 0)]
+    events = []
+    live.update(state=state, log=log, points=points, events=events)
+    agent = TraceAgent(seed, log, points, events, primary=agent_name == "primary",
+                       approach={"close": "enemy", "group": "ally"}.get(agent_name), views=views)
+    if cov:
+        cov.start(state)
+        if views:
+            views.cov = cov
+    agents = {str(h.id): agent for t in state.teams.values() for h in t.heroes}
+    head = {"map": map_name, "red": red, "blue": blue, "game_type": game_type, "seed": seed,
+            "rules_version": state.rules_version, "initial": digest(state)}
+    if agent_name != "random":
+        head["agent"] = agent_name
+    t0 = time.perf_counter()
+    result = continue_game(state, agents, max_rounds=max_rounds)
+    secs = time.perf_counter() - t0
+    record = {"game": head, "decisions": log, "points": points,
+              "end": {"winner": result.winner, "reason": result.reason,
+                      "rounds": result.rounds, "final": digest(state),
+                      "events": agent.take_events()},
+              "seconds": round(secs, 3)}
+    if cov:
+        record["coverage"] = {
+            **cov.export(),
+            "levels": {str(h.id): h.level for t in state.teams.values() for h in t.heroes},
+        }
+        cov.start(None)
+    return record, result
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--red", required=True)
+    ap.add_argument("--blue", required=True)
+    ap.add_argument("--map", default="forgotten_island")
+    ap.add_argument("--game-type", default="LONG")
+    ap.add_argument("--seeds", default="1-10")
+    ap.add_argument("--max-rounds", type=int, default=None)
+    ap.add_argument("--agent", choices=("random", "primary", "close", "group"),
+                    default="random")
+    ap.add_argument("--no-coverage", action="store_true")
+    ap.add_argument("--views", action="store_true",
+                    help="grava a visão de cada destinatário (vh) a cada decisão")
+    ap.add_argument("--views-full", type=int, default=0, metavar="N",
+                    help="com --views, grava também a visão inteira (vf) a cada N decisões")
+    ap.add_argument("--views-full-games", type=int, default=1, metavar="K",
+                    help="com --views-full, só nas K primeiras partidas da execução (1)")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+
+    import goa2
+    ref = goa2.__file__.rsplit("/src/", 1)[0]
+    live = install_hooks()
+    cov = None if a.no_coverage else medir_cobertura.install()
+    red, blue = a.red.split(","), a.blue.split(",")
 
     with open(a.out, "w") as f:
-        for seed in seeds(a.seeds):
-            state = GameSetup.create_game(map_path=f"{ref}/{REF_MAPS}/{a.map}.json", red_heroes=red,
-                                          blue_heroes=blue, game_type=a.game_type, seed=seed)
-            log = []
-            points = [snapshot(state, "round_start", 0)]
-            events = []
-            live.update(state=state, log=log, points=points, events=events)
-            agent = TraceAgent(seed, log, points, events, primary=a.agent == "primary",
-                               approach={"close": "enemy", "group": "ally"}.get(a.agent))
-            if cov:
-                cov.start(state)
-            agents = {str(h.id): agent for t in state.teams.values() for h in t.heroes}
-            head = {"map": a.map, "red": red, "blue": blue, "game_type": a.game_type, "seed": seed,
-                    "rules_version": state.rules_version, "initial": digest(state)}
-            if a.agent != "random":
-                head["agent"] = a.agent
-            t0 = time.perf_counter()
-            result = continue_game(state, agents, max_rounds=a.max_rounds)
-            secs = time.perf_counter() - t0
-            record = {"game": head, "decisions": log, "points": points,
-                      "end": {"winner": result.winner, "reason": result.reason,
-                              "rounds": result.rounds, "final": digest(state),
-                              "events": agent.take_events()},
-                      "seconds": round(secs, 3)}
-            if cov:
-                record["coverage"] = {
-                    **cov.export(),
-                    "levels": {str(h.id): h.level for t in state.teams.values()
-                               for h in t.heroes},
-                }
-                cov.start(None)
+        for n, seed in enumerate(seeds(a.seeds)):
+            views = Views(a.views_full, full=n < a.views_full_games) if a.views else None
+            record, result = play(live, ref, a.map, red, blue, a.game_type, seed, a.agent,
+                                  a.max_rounds, cov, views)
             f.write(json.dumps(record, separators=(",", ":")) + "\n")
             print(f"seed {seed}: {result.reason} {result.winner} r{result.rounds} "
-                  f"{len(log)} decisões {secs:.2f}s")
+                  f"{len(record['decisions'])} decisões {record['seconds']:.2f}s")
 
 
 if __name__ == "__main__":
