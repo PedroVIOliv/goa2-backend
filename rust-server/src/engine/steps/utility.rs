@@ -217,6 +217,20 @@ impl ForEach {
     }
 }
 
+/// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` se a unidade da chave ainda está no
+/// tabuleiro, senão `None`.
+pub fn check_unit_on_board(unit_key: Key, output_key: Key, st: &mut State) -> StepResult {
+    let on_board = st
+        .ctx
+        .entity(unit_key)
+        .is_some_and(|u| st.pos[u as usize].is_some());
+    st.ctx.set(
+        output_key,
+        if on_board { Val::Bool(true) } else { Val::None },
+    );
+    StepResult::done()
+}
+
 /// `CheckUnitTypeStep` (`steps/utility.py`): guarda `True` ou `False`. `MINION` quer dizer "não
 /// é herói", como no Python. Sem unidade na chave, `False`.
 pub fn check_unit_type(

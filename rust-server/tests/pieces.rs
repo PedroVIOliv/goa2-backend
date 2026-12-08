@@ -3087,3 +3087,127 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     let beside_brogan = free_tile_at(&g, &st, brogan, 1);
     assert!(anchor(&st, beside_brogan), "o inimigo ao lado ancora");
 }
+
+/// Ursafar, `CheckUnitOnBoardStep`: `True` com a unidade da chave no tabuleiro; sem a chave ou
+/// com a unidade já removida, `None` (a chave existe com `None`, como no Python).
+#[test]
+fn check_unit_on_board_tells_a_removed_unit_from_a_present_one() {
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    let brogan = st.hero_entity(1);
+    let check = || Step::CheckUnitOnBoard {
+        unit_key: Key::VictimId,
+        output_key: Key::TargetNotRemoved,
+    };
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::None));
+    st.ctx.set(Key::VictimId, Val::Entity(brogan));
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::Bool(true)));
+    st.remove(brogan);
+    run(&g, &mut st, vec![check()]);
+    assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::None));
+}
+
+/// Ursafar, Tear: `SpendAdditionalLifeCounterStep` tira a vida do time da vítima (nunca abaixo de
+/// 0) e avisa com o alvo e o motivo; sem vidas, o time perde (o evento de fim sai do passo, e o
+/// `TriggerGameOverStep` repete o evento ao encerrar). Sem herói na chave, nada acontece.
+#[test]
+fn spend_additional_life_counter_takes_a_life_and_can_end_the_game() {
+    use goa2::domain::board::Team;
+    use goa2::domain::state::Phase;
+    use goa2::domain::wire::{Events, event_json};
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    st.events = Events::on();
+    st.phase = Phase::Resolution;
+    let brogan = st.hero_entity(1);
+    let spend = || Step::SpendAdditionalLifeCounter {
+        victim_key: Key::TearVictim,
+        amount: 1,
+    };
+    let lives = st.lives[Team::Blue.index()];
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], lives, "sem herói na chave");
+    assert!(st.take_events().is_empty());
+    st.ctx.set(Key::TearVictim, Val::Entity(brogan));
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], lives - 1);
+    let events = st.take_events();
+    assert_eq!(events.len(), 1);
+    let json = event_json(&g, &st, &events[0]);
+    assert_eq!(json["event_type"], "LIFE_COUNTER_CHANGED");
+    assert_eq!(json["target_id"], g.heroes[1].id.as_str());
+    assert_eq!(json["metadata"]["team"], "BLUE");
+    assert_eq!(json["metadata"]["change"], -1);
+    assert_eq!(json["metadata"]["remaining"], lives - 1);
+    assert_eq!(json["metadata"]["reason"], "additional_life_counter");
+    assert_eq!(st.phase, Phase::Resolution);
+
+    st.lives[Team::Blue.index()] = 1;
+    run(&g, &mut st, vec![spend()]);
+    assert_eq!(st.lives[Team::Blue.index()], 0);
+    assert_eq!((st.phase, st.winner), (Phase::GameOver, Some(Team::Red)));
+    let events: Vec<_> = st
+        .take_events()
+        .iter()
+        .map(|e| event_json(&g, &st, e))
+        .collect();
+    let names: Vec<_> = events
+        .iter()
+        .map(|j| j["event_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["LIFE_COUNTER_CHANGED", "GAME_OVER", "GAME_OVER"]);
+    assert_eq!(events[1]["metadata"]["reason"], "annihilation");
+    assert_eq!(events[1]["metadata"]["winning_team"], "RED");
+    assert_eq!(events[2]["metadata"]["condition"], "ANNIHILATION");
+}
+
+/// Ursafar, Unbound Fury: toda carta resolvida do herói conta como ativa no nível 8 (e só dele),
+/// e a carta com efeito ativo conta sempre (`Card.is_active`).
+#[test]
+fn unbound_fury_makes_every_resolved_card_active() {
+    use goa2::data::CardState;
+    use goa2::engine::rules::{card_is_active, has_unbound_fury};
+    let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
+    let card = st.heroes[0].hand[0];
+    let other = st.heroes[1].hand[0];
+    st.cards[card as usize].state = CardState::Resolved;
+    st.cards[other as usize].state = CardState::Resolved;
+    assert!(!has_unbound_fury(&g, &st, 0) && !card_is_active(&g, &st, card));
+    st.heroes[0].level = 8;
+    assert!(has_unbound_fury(&g, &st, 0));
+    assert!(card_is_active(&g, &st, card), "resolvida, no nível 8");
+    assert!(!card_is_active(&g, &st, other), "carta de outro herói");
+    st.cards[card as usize].state = CardState::Hand;
+    assert!(!card_is_active(&g, &st, card), "só resolvida");
+    st.heroes[0].level = 7;
+    st.cards[card as usize].state = CardState::Resolved;
+    st.heroes[1].level = 8;
+    assert!(
+        !has_unbound_fury(&g, &st, 1),
+        "a ultimate do Brogan não é a do Ursafar"
+    );
+    assert!(!card_is_active(&g, &st, card));
+    // O pedido de upgrade leva a carta inteira (`Card.model_dump`): o campo segue a conta.
+    let flag = |st: &State, c| {
+        goa2::domain::wire::card_json(&g, st, c)["enraged_active_override"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!flag(&st, card));
+    st.heroes[0].level = 8;
+    assert!(flag(&st, card));
+    assert!(!flag(&st, other), "carta de outro herói");
+    st.heroes[0].level = 7;
+    // Efeito ativo da própria carta.
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::SelfOnly,
+    };
+    let mut effect = ActiveEffect::new(EffectType::Enraged, scope, DurationType::ThisRound);
+    effect.source_card = Some(card);
+    effect.is_active = true;
+    create_effect(&g, &mut st, effect).unwrap();
+    assert!(card_is_active(&g, &st, card));
+}

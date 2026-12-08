@@ -280,10 +280,15 @@ def snapshot(state, point, decision):
                 "resolved_turn_count": h.resolved_turn_count,
             }
             all_cards = [*h.deck, *([h.ultimate_card] if h.ultimate_card else []), *h.spells]
+            # `enraged_active_override` não tem campo no Rust: é a conta "o herói tem a Unbound
+            # Fury e está no nível 8" (`rules::card_is_active`). Só pula o ponto se o Python
+            # discordar da conta.
+            ult = h.ultimate_card
+            override = h.level >= 8 and ult is not None and ult.id == "unbound_fury"
             for c in all_cards:
-                # `is_active_base` (carta "virada" por ter efeito) não é representado: só a
-                # seleção de carta do Ursafar o lê.
-                if c.initiative_override is not None or c.enraged_active_override or c.metadata:
+                # `is_active_base` (carta "virada" por ter efeito) vem dos efeitos ativos.
+                if (c.initiative_override is not None or c.enraged_active_override != override
+                        or c.metadata):
                     unsupported.append(f"carta {c.id}: estado de efeito")
                 cards[str(c.id)] = [c.state.value, c.is_facedown, c.played_this_round,
                                     c.passive_uses_this_turn]

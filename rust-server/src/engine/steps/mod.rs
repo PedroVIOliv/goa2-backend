@@ -80,6 +80,11 @@ pub enum Step {
         output_key: Key,
         by_actor: bool,
     },
+    /// `SpendAdditionalLifeCounterStep`: o herói da chave gasta mais `amount` vidas do time.
+    SpendAdditionalLifeCounter {
+        victim_key: Key,
+        amount: u8,
+    },
     RemoveUnit {
         /// `unit_id`/`unit_key`: sem unidade na chave, nada acontece.
         unit: UnitRef,
@@ -166,6 +171,12 @@ pub enum Step {
         output_key: Key,
     },
     CheckHeroDefeatedThisRound {
+        output_key: Key,
+    },
+    /// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` se a unidade da chave ainda está no
+    /// tabuleiro, senão `None`.
+    CheckUnitOnBoard {
+        unit_key: Key,
         output_key: Key,
     },
     /// `CheckZoneChangeStep` (`steps/utility.py`): `True` se a unidade da chave está agora numa
@@ -606,6 +617,9 @@ impl Step {
                 output_key,
                 by_actor,
             } => utility::check_target_defeated(*target_key, *output_key, *by_actor, st),
+            Step::SpendAdditionalLifeCounter { victim_key, amount } => {
+                crate::engine::combat::spend_additional_life_counter(*victim_key, *amount, game, st)
+            }
             Step::RemoveUnit { unit } => {
                 let Some(unit) = unit.given(st) else {
                     return StepResult::done();
@@ -825,6 +839,10 @@ impl Step {
                 st.ctx.set(*output_key, v);
                 StepResult::done()
             }
+            Step::CheckUnitOnBoard {
+                unit_key,
+                output_key,
+            } => utility::check_unit_on_board(*unit_key, *output_key, st),
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
             Step::Count(c) => c.count(game, st),
             Step::CountAdjacentEnemies {

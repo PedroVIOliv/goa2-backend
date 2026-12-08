@@ -555,9 +555,10 @@ fn upgrade_players(game: &Game, st: &State) -> Value {
     Value::Object(players)
 }
 
-/// `Card.model_dump(mode="json")`: a carta inteira, como o frontend a recebe. `is_active_base`,
-/// `enraged_active_override` e `metadata` não são representados no `State` (nenhum herói
-/// portado os muda) e saem no padrão.
+/// `Card.model_dump(mode="json")`: a carta inteira, como o frontend a recebe. `is_active_base` e
+/// `metadata` não são representados no `State` (nenhum herói portado os muda) e saem no padrão.
+/// `enraged_active_override` é a conta da Unbound Fury (`rules::has_unbound_fury`): o Python o
+/// liga em todas as cartas do herói ao abrir a ultimate, e ele nunca desliga.
 pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
@@ -588,7 +589,9 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "item": def.item.map(|s| s.name()),
         "passive_uses_this_turn": inst.passive_uses_this_turn,
         "is_active_base": false,
-        "enraged_active_override": false,
+        "enraged_active_override": game
+            .card_owner(c)
+            .is_some_and(|h| crate::engine::rules::has_unbound_fury(game, st, h)),
         "image_id": print.and_then(|p| p.image_id.as_deref()),
         "metadata": {},
     })
