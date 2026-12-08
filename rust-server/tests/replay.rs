@@ -445,6 +445,34 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
     }
 }
 
+/// O frontend responde a um pedido de número com o `id` da opção, que é texto ("3"); o bot e o
+/// log do Rust, com o número. As duas formas levam à mesma partida.
+#[test]
+fn numbers_answered_as_text_replay_the_same() {
+    let catalog = catalog();
+    let mut as_text = 0;
+    for (seed, red, blue) in [
+        (11, ["Dodger", "Mrak"], ["Hanu", "Rowenna"]),
+        (12, ["Cutter", "Trinkets"], ["Razzle", "Min"]),
+        // (O Emmitt fica de fora: a `Table` não joga a segunda carta do planejamento dele.)
+        (13, ["Cutter", "Mortimer"], ["Ignatia", "Dodger"]),
+    ] {
+        let setup = setup(&red, &blue, seed);
+        let mut table = Table::new(&setup, &catalog, seed as u64);
+        table.play(3000);
+        let mut log = table.records.clone();
+        for record in &mut log {
+            if let Some(n) = record.get("sel").and_then(Value::as_i64) {
+                record["sel"] = json!(n.to_string());
+                as_text += 1;
+            }
+        }
+        let replayed = restored(&setup, &log, &catalog);
+        assert_eq!(look(&replayed), *table.seen.last().unwrap(), "semente {seed}");
+    }
+    assert!(as_text > 0, "nenhuma partida perguntou um número");
+}
+
 /// Um upgrade de bot decidido por outro bot: o Python grava no `hero` quem decidiu
 /// (`decision.hero_id`) e a carta vem pelo `sel.hero_id`. O log tem de se refazer igual.
 #[test]
