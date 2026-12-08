@@ -18,9 +18,11 @@
 //! nunca aparece.
 
 use crate::data::Action;
+use crate::domain::board::Hex;
 use crate::domain::state::{CardId, EntityId, Game, Phase, State};
 use crate::engine::context::{Key, Val};
 use crate::engine::phases;
+use crate::engine::starting_positions::{self, PositionError, SwapRequest};
 use crate::engine::steps::Step;
 use crate::engine::{
     Choice, Player, ReqKind, Sel, process_stack, process_stack_anchored, rollback_owner,
@@ -28,8 +30,10 @@ use crate::engine::{
 };
 use crate::error::InputError;
 
-use crate::domain::wire::{event_json, player_id, request_json, selection_json};
-use serde_json::{Map, Value};
+use crate::domain::wire::{
+    EventType, GameEvent, event_json, player_id, request_json, selection_json,
+};
+use serde_json::{Map, Value, json};
 use std::fmt;
 use std::sync::Arc;
 
@@ -99,6 +103,55 @@ pub enum CommandError {
     /// A resposta não é nada que o motor saiba ler: o Python (que aceita qualquer JSON e deixa o
     /// passo pedir de novo) não tem este erro.
     InvalidSelection,
+    /// `phases.uncommit_card`: sem carta confirmada neste turno.
+    NothingToTakeBack { hero_id: String },
+    /// `phases.uncommit_card`: o herói passou (mão vazia).
+    PassedNothingToTakeBack { hero_id: String },
+    /// `phases.finish_planning` antes de confirmar uma carta.
+    FinishBeforeCommit { hero_id: String },
+    /// `starting_positions`: a mudança foi recusada.
+    Position(PositionError),
+    /// A mensagem não tem o que o tratador do `ws.py` exige dela (`ValueError` do tratador).
+    BadMessage(&'static str),
+    /// `CHEATS_GOLD` recusado. O Python **devolve** estes (`{"type": "ERROR"}` como resposta) em
+    /// vez de levantá-los: o servidor ainda manda a `STATE_UPDATE` a todos (`is_returned`).
+    Cheats(CheatsError),
+}
+
+/// Por que um `CHEATS_GOLD` foi recusado. `Display` é o texto do Python, menos `AmountTooLarge`:
+/// o ouro do Rust cabe em 16 bits e o Python não tem teto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheatsError {
+    Disabled,
+    /// O texto do `hero_id` pedido, como o Python o escreveria.
+    UnknownHero(String),
+    BadAmount,
+    AmountTooLarge,
+}
+
+impl fmt::Display for CheatsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CheatsError::Disabled => write!(f, "Cheats are not enabled for this game"),
+            CheatsError::UnknownHero(id) => write!(f, "Hero '{id}' not found"),
+            CheatsError::BadAmount => write!(f, "Amount must be a positive integer"),
+            CheatsError::AmountTooLarge => write!(f, "Amount is too large"),
+        }
+    }
+}
+
+impl CommandError {
+    /// O tratador do Python **devolveu** este erro em vez de levantá-lo: o autor recebe o `ERROR`
+    /// e, como a jogada é uma mutação, todos recebem a `STATE_UPDATE` (sem eventos).
+    pub fn is_returned(&self) -> bool {
+        matches!(self, CommandError::Cheats(_))
+    }
+}
+
+impl From<PositionError> for CommandError {
+    fn from(e: PositionError) -> CommandError {
+        CommandError::Position(e)
+    }
 }
 
 impl fmt::Display for CommandError {
@@ -142,6 +195,18 @@ impl fmt::Display for CommandError {
             ),
             CommandError::NoRollbackSnapshot => write!(f, "No rollback snapshot available"),
             CommandError::InvalidSelection => write!(f, "Invalid selection"),
+            CommandError::NothingToTakeBack { hero_id } => {
+                write!(f, "{hero_id} has no committed card to take back")
+            }
+            CommandError::PassedNothingToTakeBack { hero_id } => {
+                write!(f, "{hero_id} passed (empty hand); nothing to take back")
+            }
+            CommandError::FinishBeforeCommit { hero_id } => {
+                write!(f, "{hero_id} must commit a card before finishing planning")
+            }
+            CommandError::Position(e) => e.fmt(f),
+            CommandError::BadMessage(text) => f.write_str(text),
+            CommandError::Cheats(e) => e.fmt(f),
         }
     }
 }
@@ -217,6 +282,54 @@ pub struct Session {
     undo: bool,
     /// Uma foto no máximo: a âncora do trecho atual.
     photo: Option<Arc<Photo>>,
+    /// Os pedidos de troca de posição inicial pendentes (`starting_position_requests`): estado de
+    /// tela, fora do `State` e fora do log (`starting_positions`). No máximo um por herói que
+    /// pede, então a lista é curta.
+    swaps: Vec<SwapRequest>,
+    /// Pedidos de troca já feitos: gera o id seguinte (`swap_id`).
+    swaps_issued: u64,
+}
+
+/// O que o log guarda de uma mudança de posição inicial aceita (`record_starting_position`): só a
+/// mudança, nunca o pedido.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PositionRecord {
+    /// O herói foi para `to`.
+    Move { hero: u8, to: Hex },
+    /// `requester` trocou de lugar com `with` (quem respondeu).
+    Swap { requester: u8, with: u8 },
+}
+
+impl PositionRecord {
+    /// A linha do log, sem o `ts`: `{"type", "r": 1, "t": 1, "hero", "sel"}`, como o Python.
+    pub fn to_record(self, game: &Game) -> Map<String, Value> {
+        let (hero, sel) = match self {
+            PositionRecord::Move { hero, to } => (
+                hero,
+                json!({"destination": {"q": to.q, "r": to.r, "s": to.s()}}),
+            ),
+            PositionRecord::Swap { requester, with } => (
+                requester,
+                json!({"swap_with": game.heroes[with as usize].id}),
+            ),
+        };
+        let mut record = Map::new();
+        record.insert("type".into(), json!("starting_position"));
+        record.insert("r".into(), json!(1));
+        record.insert("t".into(), json!(1));
+        record.insert("hero".into(), json!(game.heroes[hero as usize].id));
+        record.insert("sel".into(), sel);
+        record
+    }
+}
+
+/// Uma trapaça de ouro aceita: quem recebeu e quanto, para o log (`record_cheat_gold`), e o
+/// resultado do comando.
+#[derive(Clone, Debug)]
+pub struct GoldCheat {
+    pub target: u8,
+    pub amount: u16,
+    pub result: SessionResult,
 }
 
 /// O id do herói como `&'static str`, para o `winner` do resultado sair sem alocar. Cada id é
@@ -255,7 +368,29 @@ impl Session {
             hero_ids: game.heroes.iter().map(|h| intern(&h.id)).collect(),
             undo: options.undo,
             photo: None,
+            swaps: Vec::new(),
+            swaps_issued: 0,
         }
+    }
+
+    /// Os pedidos de troca de posição pendentes, para a visão.
+    pub fn swap_requests(&self) -> &[SwapRequest] {
+        &self.swaps
+    }
+
+    /// O id do próximo pedido de troca: da semente, do número de voltas e de um contador próprio
+    /// (o dos pedidos de resposta não pode andar com um pedido que o log não guarda), com o
+    /// formato do `uuid4().hex`. Só conta quando o pedido é aceito.
+    fn swap_id(&self) -> u128 {
+        let n = self.swaps_issued + 1;
+        let lap = self.epoch.wrapping_mul(0xa24b_aed4_963e_e407);
+        let a = (self.seed as u64) ^ n.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ lap ^ 0x5bd1_e995;
+        let b = ((self.seed >> 64) as u64)
+            ^ n.wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ lap.rotate_left(32)
+            ^ 0x27d4_eb2f_1656_67c5;
+        let id = (u128::from(splitmix(a)) << 64) | u128::from(splitmix(b));
+        (id & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
     }
 
     /// A sessão de uma partida refeita depois de `epoch` voltas por rewind (o log conta quantas).
@@ -535,6 +670,7 @@ impl Session {
             // Fase e carta já foram conferidas acima; o resto não é entrada de jogador.
             _ => CommandError::InvalidSelection,
         })?;
+        starting_positions::clear_requests(&mut self.swaps, hero);
         Ok(self.after_planning(game, st))
     }
 
@@ -557,7 +693,184 @@ impl Session {
                 _ => CommandError::InvalidSelection,
             }
         })?;
+        starting_positions::clear_requests(&mut self.swaps, hero);
         Ok(self.after_planning(game, st))
+    }
+
+    /// `UNCOMMIT_CARD`: a carta confirmada volta para a mão (`GameSession.uncommit_card`). O
+    /// resultado é o de qualquer jogada de planejamento que não muda a fase (`ACTION_COMPLETE`,
+    /// sem eventos). O Python também recusa quando o relógio travou o planejamento por uma
+    /// escolha automática (`planning_locked_by_timeout`): isso é da fatia do relógio (F6).
+    pub fn uncommit_card(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+    ) -> Result<SessionResult, CommandError> {
+        Self::require_planning(st)?;
+        phases::uncommit_card(st, hero).map_err(|e| {
+            let hero_id = game.heroes[hero as usize].id.clone();
+            match e {
+                InputError::PassedNothingToTakeBack(_) => {
+                    CommandError::PassedNothingToTakeBack { hero_id }
+                }
+                InputError::NothingCommitted(_) => CommandError::NothingToTakeBack { hero_id },
+                _ => CommandError::InvalidSelection,
+            }
+        })?;
+        Ok(self.after_planning(game, st))
+    }
+
+    /// `FINISH_PLANNING` (`GameSession.finish_planning`).
+    pub fn finish_planning(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+    ) -> Result<SessionResult, CommandError> {
+        Self::require_planning(st)?;
+        phases::finish_planning(game, st, hero).map_err(|e| match e {
+            InputError::FinishBeforeCommit(h) => CommandError::FinishBeforeCommit {
+                hero_id: game.heroes[h as usize].id.clone(),
+            },
+            _ => CommandError::InvalidSelection,
+        })?;
+        Ok(self.after_planning(game, st))
+    }
+
+    /// `STARTING_POSITION` (`_handle_starting_position`): `op` é `move`, `request_swap`,
+    /// `respond_swap` ou `cancel`. Devolve o que o log deve guardar (só a mudança aceita; pedir,
+    /// recusar e cancelar não vão para o log). Em erro nada muda, nem os pedidos pendentes.
+    pub fn starting_position(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        data: &Map<String, Value>,
+    ) -> Result<Option<PositionRecord>, CommandError> {
+        let hero_by_id = |id: &str| game.heroes.iter().position(|h| h.id == id).map(|h| h as u8);
+        match data.get("op").and_then(Value::as_str) {
+            Some("move") => {
+                let to = destination_from_json(data.get("destination"))?;
+                starting_positions::apply_position(game, st, hero, Some(to), None)?;
+                starting_positions::clear_requests(&mut self.swaps, hero);
+                Ok(Some(PositionRecord::Move { hero, to }))
+            }
+            Some("request_swap") => {
+                let Some(target) = data.get("target").and_then(Value::as_str) else {
+                    return Err(CommandError::BadMessage("A teammate is required"));
+                };
+                let id = self.swap_id();
+                starting_positions::request_swap(
+                    game,
+                    st,
+                    &mut self.swaps,
+                    hero,
+                    hero_by_id(target),
+                    id,
+                )?;
+                self.swaps_issued += 1;
+                Ok(None)
+            }
+            Some("respond_swap") => {
+                let (Some(request_id), Some(Value::Bool(accept))) = (
+                    data.get("request_id").and_then(Value::as_str),
+                    data.get("accept"),
+                ) else {
+                    return Err(CommandError::BadMessage(
+                        "A request ID and boolean acceptance are required",
+                    ));
+                };
+                let requester = starting_positions::respond_swap(
+                    game,
+                    st,
+                    &mut self.swaps,
+                    hero,
+                    request_id,
+                    *accept,
+                )?;
+                Ok(requester.map(|requester| PositionRecord::Swap {
+                    requester,
+                    with: hero,
+                }))
+            }
+            Some("cancel") => {
+                starting_positions::clear_requests(&mut self.swaps, hero);
+                Ok(None)
+            }
+            _ => Err(CommandError::BadMessage(
+                "Unknown starting-position operation",
+            )),
+        }
+    }
+
+    /// A mudança de posição de um registro do log (`starting_position`): de confiança, não toca
+    /// nos pedidos (o log nunca os guarda).
+    pub fn replay_position(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+        destination: Option<Hex>,
+        swap_with: Option<u8>,
+    ) -> Result<(), CommandError> {
+        starting_positions::apply_position(game, st, hero, destination, swap_with)?;
+        starting_positions::clear_requests(&mut self.swaps, hero);
+        if let Some(other) = swap_with {
+            starting_positions::clear_requests(&mut self.swaps, other);
+        }
+        Ok(())
+    }
+
+    /// `CHEATS_GOLD` (`_handle_cheats_gold`): `hero_id` (quem recebe, qualquer herói da mesa) e
+    /// `amount` (inteiro de 1 a 65535: o ouro do motor tem 16 bits, e o Python não tem teto). As
+    /// recusas do Python que são **devolvidas** (`CommandError::is_returned`) vêm antes da fase.
+    pub fn cheats_gold(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        data: &Map<String, Value>,
+    ) -> Result<GoldCheat, CommandError> {
+        if !game.cheats_enabled {
+            return Err(CommandError::Cheats(CheatsError::Disabled));
+        }
+        Self::require_planning(st)?;
+        // `data.get("hero_id", "")`: ausente é o texto vazio.
+        let wanted = data.get("hero_id").map(py_str).unwrap_or_default();
+        let target =
+            data.get("hero_id")
+                .and_then(Value::as_str)
+                .and_then(|id| game.heroes.iter().position(|h| h.id == id))
+                .ok_or(CommandError::Cheats(CheatsError::UnknownHero(wanted)))? as u8;
+        let amount = match data.get("amount") {
+            None => Some(0),
+            Some(Value::Number(n)) => n.as_i64(),
+            Some(_) => None,
+        };
+        let amount = match amount {
+            Some(n) if n > 0 => {
+                u16::try_from(n).map_err(|_| CommandError::Cheats(CheatsError::AmountTooLarge))?
+            }
+            _ => return Err(CommandError::Cheats(CheatsError::BadAmount)),
+        };
+        let gold = &mut st.heroes[target as usize].gold;
+        *gold = gold.saturating_add(amount);
+        let event = GameEvent::new(EventType::GoldGained)
+            .actor(st.hero_entity(target))
+            .meta("amount", i32::from(amount))
+            .meta("reason", "cheat");
+        let result = SessionResult {
+            result_type: ResultType::ActionComplete,
+            phase: st.phase,
+            winner: None,
+            events: vec![event_json(game, st, &event)],
+            input_request: None,
+        };
+        Ok(GoldCheat {
+            target,
+            amount,
+            result,
+        })
     }
 
     /// `validate_input_turn`, `validate_tie_breaker_scope` e `validate_simultaneous_input_scope`:
@@ -664,6 +977,31 @@ impl Session {
         submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;
         let boundary = process_stack_anchored(game, st);
         Ok(self.build_result(game, st, boundary))
+    }
+}
+
+/// `Hex.model_validate(destination)`: `{q, r, s}` inteiros com soma zero. O texto do erro não é o
+/// do pydantic (que é longo e muda com a versão). Coordenada que não cabe em nenhum tabuleiro vira
+/// uma casa fora dele (`InvalidSpace`, como o Python, que a aceita como `Hex` e a recusa depois).
+fn destination_from_json(value: Option<&Value>) -> Result<Hex, CommandError> {
+    const BAD: CommandError = CommandError::BadMessage(
+        "Invalid destination: q, r and s must be integers that sum to zero",
+    );
+    let Some(Value::Object(o)) = value else {
+        return Err(BAD);
+    };
+    let coord = |k: &str| o.get(k).and_then(Value::as_i64);
+    let (Some(q), Some(r), Some(s)) = (coord("q"), coord("r"), coord("s")) else {
+        return Err(BAD);
+    };
+    if q.checked_add(r).and_then(|t| t.checked_add(s)) != Some(0) {
+        return Err(BAD);
+    }
+    // `s` de um `Hex` cabe em `i8` com folga, e nenhum mapa chega perto de 60 casas do centro.
+    const OFF_BOARD: Hex = Hex::new(60, 60);
+    match (i8::try_from(q), i8::try_from(r)) {
+        (Ok(q), Ok(r)) if q.abs() <= 60 && r.abs() <= 60 => Ok(Hex::new(q, r)),
+        _ => Ok(OFF_BOARD),
     }
 }
 

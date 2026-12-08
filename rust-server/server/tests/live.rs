@@ -125,7 +125,15 @@ fn bad_input_gets_an_error_and_the_game_goes_on() {
         ),
         (
             r#"{"type":"UNCOMMIT_CARD"}"#,
-            "Message type not supported yet: UNCOMMIT_CARD",
+            "hero_arien has no committed card to take back",
+        ),
+        (
+            r#"{"type":"FINISH_PLANNING"}"#,
+            "hero_arien must commit a card before finishing planning",
+        ),
+        (
+            r#"{"type":"SET_READY","ready":true}"#,
+            "Message type not supported yet: SET_READY",
         ),
     ];
     for (text, expected) in cases {

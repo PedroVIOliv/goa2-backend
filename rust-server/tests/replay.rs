@@ -411,11 +411,7 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
     );
     assert!(err.to_string().contains(&format!("decision {at}")), "{err}");
     // Registro de um tipo que o Rust ainda não refaz, e de um que ninguém conhece.
-    for (kind, unsupported) in [
-        ("finish_planning", true),
-        ("ov_patch", true),
-        ("xyz", false),
-    ] {
+    for (kind, unsupported) in [("ov_unstick", true), ("ov_patch", true), ("xyz", false)] {
         let mut log = table.records.clone();
         log.push(json!({"type": kind, "hero": "hero_arien"}));
         let err = restore(&setup, &log, board(), &catalog, OPTIONS)
@@ -424,6 +420,19 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
         assert_eq!(
             matches!(err, ReplayError::Unsupported(_)),
             unsupported,
+            "{err}"
+        );
+    }
+    // `finish_planning` e `uncommit` se refazem (F11): fora do planejamento são registros que o
+    // motor recusa, como qualquer outro.
+    for kind in ["finish_planning", "uncommit"] {
+        let mut log = table.records.clone();
+        log.push(json!({"type": kind, "hero": "hero_arien"}));
+        let err = restore(&setup, &log, board(), &catalog, OPTIONS)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, ReplayError::Record { kind: k, .. } if k == kind),
             "{err}"
         );
     }
