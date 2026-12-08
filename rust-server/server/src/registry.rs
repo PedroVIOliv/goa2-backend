@@ -1368,9 +1368,9 @@ mod tests {
             reg.create(new_game("Arien", "Arien")).await,
             Err(CreateError::Invalid(m)) if m.contains("ID Collision")
         ));
-        // Herói que existe no Python mas ainda não no Rust.
+        // Herói beta: existe no Python mas não é portado até sair oficialmente.
         assert!(matches!(
-            reg.create(new_game("Arien", "Razzle")).await,
+            reg.create(new_game("Arien", "Cordelia")).await,
             Err(CreateError::Invalid(m)) if m.contains("not playable")
         ));
         let created = reg.create(new_game("Arien", "Brogan")).await.expect("cria");

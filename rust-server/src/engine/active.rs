@@ -543,8 +543,9 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
     }
 }
 
+/// `is_hero_unit`: o herói ou uma peça dele.
 fn is_hero(st: &State, e: EntityId) -> bool {
-    matches!(st.entities[e as usize].kind, EntityKind::Hero(_))
+    st.is_hero_unit(e)
 }
 
 fn is_minion(st: &State, e: EntityId) -> bool {
@@ -559,7 +560,8 @@ fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: Enti
     }
     let (source_team, target_team) = (st.team_of(game, e.source), st.team_of(game, target));
     let hero = is_hero(st, target);
-    let is_self = target == e.source;
+    // A identidade de jogador: o herói de várias peças e as peças dele são o mesmo "você".
+    let is_self = st.owner_entity(target) == st.owner_entity(e.source);
     match affects {
         AffectsFilter::SelfOnly => is_self,
         AffectsFilter::FriendlyUnits => source_team == target_team,
@@ -586,7 +588,7 @@ fn validator_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: 
         return false;
     };
     let same = source_team == target_team;
-    let is_self = target == e.source;
+    let is_self = st.owner_entity(target) == st.owner_entity(e.source);
     let hero = is_hero(st, target);
     match affects {
         AffectsFilter::SelfOnly => is_self,
@@ -645,7 +647,7 @@ pub fn unit_ignores_effect_due_to_immunity(
 /// jogo; a consulta fica fora do caminho quente.
 #[inline(never)]
 pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: EntityId) -> bool {
-    let (Some(a), Some(t)) = (st.pos[actor as usize], st.pos[target as usize]) else {
+    let (Some(a), Some(t)) = (st.position(actor), st.position(target)) else {
         return false;
     };
     let (a, t) = (game.board.tile(a).hex, game.board.tile(t).hex);
@@ -665,6 +667,14 @@ pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: E
             && !unit_ignores_effect_due_to_immunity(game, st, e, actor)
             && actor_blocked_by_effect(game, st, e, Some(actor))
     })
+}
+
+/// `can_be_targeted` (`validation_targeting.py`): `actor` e `target` estão no tabuleiro (o herói
+/// de várias peças, pela peça que age) e nenhuma ficha bloqueia a visão entre eles.
+pub fn can_be_targeted(game: &Game, st: &State, actor: EntityId, target: EntityId) -> bool {
+    st.position(actor).is_some()
+        && st.position(target).is_some()
+        && !(has_type(st, EffectType::LosBlocker) && line_of_sight_blocked(game, st, actor, target))
 }
 
 /// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?

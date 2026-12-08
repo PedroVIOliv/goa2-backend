@@ -417,14 +417,7 @@ impl SelectStep {
                         crate::domain::state::EntityKind::Token(_)
                     ) =>
                 {
-                    actor_e.is_some_and(|a| {
-                        st.pos[a as usize].is_some()
-                            && st.pos[*e as usize].is_some()
-                            && !(crate::engine::active::has_type(
-                                st,
-                                crate::engine::active::EffectType::LosBlocker,
-                            ) && crate::engine::active::line_of_sight_blocked(game, st, a, *e))
-                    })
+                    actor_e.is_some_and(|a| crate::engine::active::can_be_targeted(game, st, a, *e))
                 }
                 _ => true,
             })
@@ -796,19 +789,17 @@ impl GuessCardColor {
         if let (false, Some(victim_e), Some(card)) = (self.announced, victim, card) {
             // Só o fato público de que uma carta virada foi posta para o palpite; a identidade
             // dela continua privada até a revelação.
-            if let Some(victim) = st.hero_of(victim_e) {
-                record_guess_attempt(
-                    st,
-                    GuessAttempt {
-                        attempt: self.attempt,
-                        victim,
-                        card,
-                        guessed: None,
-                        actual: None,
-                        correct: None,
-                    },
-                );
-            }
+            record_guess_attempt(
+                st,
+                GuessAttempt {
+                    attempt: self.attempt,
+                    victim: victim_e,
+                    card,
+                    guessed: None,
+                    actual: None,
+                    correct: None,
+                },
+            );
             let (actor, attempt) = (st.current_actor, i32::from(self.attempt));
             st.emit(|| {
                 GameEvent::new(EventType::CardSelectedForGuess)
@@ -870,7 +861,7 @@ impl RevealAndResolveGuess {
             st,
             GuessAttempt {
                 attempt: self.attempt,
-                victim,
+                victim: victim_e,
                 card,
                 guessed: Some(guessed),
                 actual,
@@ -954,5 +945,5 @@ pub fn resolve_tie_breaker(
     st.unresolved.retain(|h| *h != w);
     st.current_actor = Some(st.hero_entity(w));
     st.resolution_owner = Some(w);
-    StepResult::then(turn_steps(st, w, flip_after))
+    StepResult::then(turn_steps(game, st, w, flip_after))
 }

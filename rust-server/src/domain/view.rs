@@ -154,7 +154,7 @@ fn build_requests(
     view.insert("markers".into(), markers(game, st));
     view.insert("tokens".into(), tokens(game, st, viewer));
     view.insert("board_entities".into(), board_entities(game, st));
-    view.insert("hero_pieces".into(), json!({}));
+    view.insert("hero_pieces".into(), hero_pieces(game, st));
     view.insert("card_guess".into(), card_guess(game, st));
     view.insert("card_reveal".into(), Value::Null);
     let position = match viewer {
@@ -165,6 +165,24 @@ fn build_requests(
     view.insert("time_control".into(), Value::Null);
     view.insert("clock".into(), Value::Null);
     Value::Object(view)
+}
+
+/// `_build_hero_pieces_view`: as peças do herói de várias peças, no tabuleiro ou na reserva.
+fn hero_pieces(game: &Game, st: &State) -> Value {
+    let mut out = Map::new();
+    for gh in &game.heroes {
+        for &p in &gh.pieces {
+            out.insert(
+                game.entity_py_id(&st.entities[p as usize]),
+                obj!({
+                    "owner_hero_id": gh.id.as_str(),
+                    "team": gh.team.name(),
+                    "position": st.pos[p as usize].map_or(Value::Null, |t| hex_json(game.board.tile(t).hex)),
+                }),
+            );
+        }
+    }
+    Value::Object(out)
 }
 
 /// `_build_board_view`: o tabuleiro, público e igual para todos.
@@ -637,10 +655,15 @@ fn card_guess(game: &Game, st: &State) -> Value {
         .attempts
         .iter()
         .map(|a| {
-            let victim = &st.heroes[a.victim as usize];
+            // `get_hero(victim_id)`: o dono da mão (o alvo pode ser a peça de um herói de várias
+            // peças).
+            let hand_owner = st.hero_of(a.victim);
+            let victim = hand_owner.map(|h| &st.heroes[h as usize]);
             let card = a
                 .correct
-                .filter(|_| victim.hand.contains(&a.card) || victim.discard.contains(&a.card))
+                .filter(|_| {
+                    victim.is_some_and(|v| v.hand.contains(&a.card) || v.discard.contains(&a.card))
+                })
                 .map(|_| {
                     let mut face = card_view(game, st, a.card, true);
                     if let Some(map) = face.as_object_mut() {
@@ -650,7 +673,7 @@ fn card_guess(game: &Game, st: &State) -> Value {
                 });
             obj!({
                 "attempt": a.attempt,
-                "victim_id": game.heroes[a.victim as usize].id.as_str(),
+                "victim_id": game.entity_py_id(&st.entities[a.victim as usize]),
                 "card": card.unwrap_or(Value::Null),
                 "guessed_color": a.guessed.map(|c| c.name()),
                 "actual_color": a.actual.map(|c| c.name()),

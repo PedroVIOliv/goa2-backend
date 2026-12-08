@@ -5,9 +5,9 @@ use crate::domain::wire::{EventType, GameEvent};
 use crate::engine::steps::Step;
 use crate::engine::{Frame, StepResult};
 
-pub fn turn_steps(st: &State, hero: u8, flip_after: bool) -> Vec<Frame> {
+pub fn turn_steps(game: &Game, st: &State, hero: u8, flip_after: bool) -> Vec<Frame> {
     let mut steps: Vec<Frame> = Vec::new();
-    if !st.has_board_presence(hero) {
+    if !st.has_board_presence(game, hero) {
         steps.push(Step::RespawnHero { hero }.into());
     }
     steps.push(Step::ResolveCard { hero }.into());
@@ -20,12 +20,14 @@ pub fn turn_steps(st: &State, hero: u8, flip_after: bool) -> Vec<Frame> {
 }
 
 /// `resolve_next_action` empilha isto para um vencedor único.
-pub fn hero_turn_steps(st: &State, hero: u8) -> Vec<Frame> {
-    turn_steps(st, hero, false)
+pub fn hero_turn_steps(game: &Game, st: &State, hero: u8) -> Vec<Frame> {
+    turn_steps(game, st, hero, false)
 }
 
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
 pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
+    // `state.acting_piece_id = None`: a peça que agia solta-se com o fim do turno.
+    st.acting_piece = None;
     let card = st.heroes[hero as usize].current;
     crate::engine::phases::resolve_current_card(st, hero);
     if let Some(c) = card {

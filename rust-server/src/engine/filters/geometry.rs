@@ -12,7 +12,7 @@ use crate::engine::topology;
 /// `InStraightLineFilter.apply`: a origem dada, ou quem age.
 fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
-    let Some(o) = origin.or(st.current_actor).and_then(|u| st.pos[u as usize]) else {
+    let Some(o) = origin.or(st.current_actor).and_then(|u| st.position(u)) else {
         return false;
     };
     let Some(t) = cand_tile(st, c) else {
@@ -35,8 +35,8 @@ pub(crate) fn farthest_empty_adjacent(
     freed: &[TileId],
 ) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
-    let origin = origin.resolve(st).and_then(|u| st.pos[u as usize]);
-    let anchor = ctx_entity(st, anchor_key).and_then(|u| st.pos[u as usize]);
+    let origin = origin.resolve(st).and_then(|u| st.position(u));
+    let anchor = ctx_entity(st, anchor_key).and_then(|u| st.position(u));
     let (Some(origin), Some(anchor)) = (origin, anchor) else {
         return false;
     };
@@ -81,7 +81,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(origin) = origin.resolve(st) else {
                 return false;
             };
-            let Some(o) = st.pos[origin as usize] else {
+            let Some(o) = st.position(origin) else {
                 return false;
             };
             // Fora de linha reta, `line_to` falha: não passa.
@@ -112,7 +112,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let origin = origin
                 .or_else(|| origin_key.and_then(|k| st.ctx.entity(k)))
                 .or(st.current_actor);
-            let Some(o) = origin.and_then(|u| st.pos[u as usize]) else {
+            let Some(o) = origin.and_then(|u| st.position(u)) else {
                 return false;
             };
             let Some(path) = hex(o).line_to(hex(t)) else {
@@ -191,10 +191,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     || (path_clear(ah, ch, a, p) && path_clear(ph, pd, p, a)))
         }
         Filter::LineBehindTarget { target_key, length } => {
-            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
+            let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.position(e)) else {
                 return false;
             };
-            let Some(o) = st.current_actor.and_then(|a| st.pos[a as usize]) else {
+            let Some(o) = st.current_actor.and_then(|a| st.position(a)) else {
                 return false;
             };
             let Some(t) = cand_tile(st, c) else {
@@ -209,7 +209,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             topology::distance(game, st, hex(target), hex(t), &[]) <= *length
         }
         Filter::NotInStraightLine { origin } => {
-            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+            let Some(o) = origin.resolve(st).and_then(|u| st.position(u)) else {
                 return false;
             };
             let Some(t) = cand_tile(st, c) else {
@@ -223,10 +223,10 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             origin,
             operator,
         } => {
-            let Some(o) = origin.resolve(st).and_then(|u| st.pos[u as usize]) else {
+            let Some(o) = origin.resolve(st).and_then(|u| st.position(u)) else {
                 return false;
             };
-            let Some(reference) = ctx_entity(st, *reference_key).and_then(|e| st.pos[e as usize])
+            let Some(reference) = ctx_entity(st, *reference_key).and_then(|e| st.position(e))
             else {
                 return false;
             };
@@ -308,7 +308,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(origin) = origin.resolve(st) else {
                 return false;
             };
-            let Some(o) = st.pos[origin as usize] else {
+            let Some(o) = st.position(origin) else {
                 return false;
             };
             // Fora de linha reta, `line_to` falha (o `ValueError`): não passa.
@@ -326,7 +326,11 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 if *blocked_by_units && let Some(occupant) = st.occupant[p as usize] {
                     // `get_unit`: herói e lacaio; ficha não bloqueia por aqui.
                     match st.entities[occupant as usize].kind {
-                        EntityKind::Hero(_) | EntityKind::Minion { .. } => return false,
+                        EntityKind::Hero(_)
+                        | EntityKind::HeroPiece { .. }
+                        | EntityKind::Minion { .. } => {
+                            return false;
+                        }
                         // `get_unit`: a ficha (a ilusão também) não bloqueia a visão.
                         EntityKind::Token(_) | EntityKind::Turret => {}
                     }
@@ -339,7 +343,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(origin) = origin.resolve(st) else {
                 return false;
             };
-            let (Some(o), Some(t)) = (st.pos[origin as usize], st.pos[e as usize]) else {
+            let (Some(o), Some(t)) = (st.position(origin), st.pos[e as usize]) else {
                 return false;
             };
             // O candidato mais a diferença para a origem, dentro do mapa e livre para a origem.
@@ -362,10 +366,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             };
             let origin_hex = match origin_hex_key {
                 Some(k) => ctx_hex(st, *k),
-                None => origin
-                    .resolve(st)
-                    .and_then(|u| st.pos[u as usize])
-                    .map(&hex),
+                None => origin.resolve(st).and_then(|u| st.position(u)).map(&hex),
             };
             let Some(origin_hex) = origin_hex else {
                 return false;

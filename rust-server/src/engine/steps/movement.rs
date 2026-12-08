@@ -45,7 +45,8 @@ impl MoveSequence {
 
     pub fn resolve(&self, optional: bool, game: &Game, st: &mut State) -> StepResult {
         let destination_key = self.destination_key;
-        let actor = st.hero_entity(self.unit);
+        // `resolve_board_actor`: o herói de várias peças age pela peça ligada.
+        let actor = st.board_actor(st.hero_entity(self.unit));
         let action_range = if self.range_stat {
             rules::computed_stat(game, st, actor, Stat::Movement, self.range)
         } else {
@@ -552,7 +553,7 @@ pub fn move_toward_target(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    let Some(mover) = unit.resolve(st) else {
+    let Some(mover) = unit.resolve(st).map(|u| st.board_actor(u)) else {
         return StepResult::done();
     };
     let (Some(from), Some(target)) = (st.pos[mover as usize], ctx_hex(st, target_hex_key)) else {
@@ -701,8 +702,8 @@ pub fn push_unit(
     };
     let source = source_key
         .and_then(|k| st.ctx.entity(k))
-        .and_then(|s| st.pos[s as usize]);
-    let Some(src) = source.or_else(|| st.current_actor.and_then(|a| st.pos[a as usize])) else {
+        .and_then(|s| st.position(s));
+    let Some(src) = source.or_else(|| st.current_actor.and_then(|a| st.position(a))) else {
         return StepResult::done();
     };
     if src == target_loc {

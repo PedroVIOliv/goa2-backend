@@ -144,7 +144,7 @@ pub fn count_empty_spawn_points(
     minion_only: bool,
 ) -> i32 {
     let me = st.hero_entity(hero);
-    let Some(from) = st.pos[me as usize] else {
+    let Some(from) = st.hero_pos(hero) else {
         return 0;
     };
     let tide = has_tide_of_darkness(game, st, hero);

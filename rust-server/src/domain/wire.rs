@@ -106,7 +106,9 @@ impl V {
             V::Signed(n) => format!("{n:+}"),
             V::Unit(e) => game.entity_py_id(&st.entities[e as usize]),
             V::UnitName(e) => match st.entities[e as usize].kind {
-                EntityKind::Hero(h) => game.heroes[h as usize].name.clone(),
+                EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
+                    game.heroes[h as usize].name.clone()
+                }
                 EntityKind::Minion { team, kind, .. } => {
                     format!("{} {} Minion", team.name(), kind.name())
                 }

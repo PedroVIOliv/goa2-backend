@@ -80,6 +80,7 @@ from automata.agents.contracts import PlanningDecision
 from automata.runtime.effects import register_all_effects
 from goa2.domain.input import selection_value
 from goa2.domain.models.base import Turret
+from goa2.domain.models.unit import HeroPiece
 from goa2.engine.session import GameSession
 from goa2.engine.setup import GameSetup
 from pydantic_core import to_json, to_jsonable_python
@@ -269,8 +270,12 @@ def snapshot(state, point, decision):
     token_ids = {i for ks in tokens.values() for i in ks}
     # A Turret da Trinkets (registrada na primeira colocação) vai à parte: só o dono.
     turret_ids = {str(e.id) for e in state.misc_entities.values() if isinstance(e, Turret)}
+    # As peças do herói de várias peças (Razzle) o Rust cria com o jogo: a foto só diz onde estão.
+    piece_ids = {str(e.id) for e in state.misc_entities.values() if isinstance(e, HeroPiece)}
     unsupported += [
-        f"entidade {e}" for e in state.misc_entities if str(e) not in token_ids | turret_ids
+        f"entidade {e}"
+        for e in state.misc_entities
+        if str(e) not in token_ids | turret_ids | piece_ids
     ]
     heroes, cards = {}, {}
     for team in state.teams.values():
