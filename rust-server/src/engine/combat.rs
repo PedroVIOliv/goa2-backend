@@ -411,7 +411,11 @@ pub fn reaction_window(
                     );
                 st.ctx.set(Key::DefenseValue, Val::Int(total as i64));
                 st.ctx.set(Key::DefenseCardId, Val::Card(c));
-                st.ctx.set(Key::DefenseCardColor, Val::Card(c));
+                // `selected_card.color.value`: a cor da carta (sem cor, `None`).
+                st.ctx.set(
+                    Key::DefenseCardColor,
+                    game.cards[c as usize].color.map_or(Val::None, Val::Color),
+                );
                 st.ctx.set(Key::DefenderId, Val::Entity(target));
                 st.ctx.set(Key::IsPrimaryDefense, Val::Bool(primary));
                 let mut stack = match st.ctx.remove(Key::ActionTypeStack) {
@@ -1036,9 +1040,43 @@ fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: Entity
     }
 }
 
+/// O ramo `sacrifice_origin_token` do `CheckMinionProtectionStep`: a ficha de origem (o Totem)
+/// sai do tabuleiro e o lacaio não é derrotado (sem moedas, sem registro de derrota). `None`
+/// se a origem não é uma ficha no tabuleiro: a próxima proteção tenta.
+#[inline(never)]
+fn sacrifice_totem(
+    protection: &crate::engine::active::ActiveEffect,
+    protector: u8,
+    minion: EntityId,
+    game: &Game,
+    st: &mut State,
+) -> Option<StepResult> {
+    let token = protection.scope.origin?;
+    if !matches!(st.entities[token as usize].kind, EntityKind::Token(_)) {
+        return None;
+    }
+    let (from, removed) = crate::engine::steps::markers::remove_token_from_board(st, token)?;
+    let actor = st.hero_entity(protector);
+    st.emit(|| {
+        GameEvent::new(EventType::TokenRemoved)
+            .actor(actor)
+            .target(token)
+            .from(game.board.tile(from).hex)
+            .meta("effects_removed", removed)
+    });
+    let effect = protection.id;
+    st.emit(|| {
+        GameEvent::new(EventType::MinionProtected)
+            .actor(actor)
+            .target(minion)
+            .meta("sacrificed_token_id", V::Unit(token))
+            .meta("effect_id", V::Effect(effect))
+    });
+    Some(StepResult::done())
+}
+
 /// `CheckMinionProtectionStep` (`steps/combat.py`): quem protege pode descartar uma carta da
-/// cor pedida para o lacaio não sair do tabuleiro. Sem totem (Tali): `sacrifice_origin_token`
-/// não existe, então a ordem dos candidatos é a da lista.
+/// cor pedida para o lacaio não sair do tabuleiro; o Totem (Tali) gasta a ficha em vez da carta.
 pub fn check_minion_protection(
     minion: EntityId,
     killer: Option<EntityId>,
@@ -1059,9 +1097,18 @@ pub fn check_minion_protection(
             .into(),
         ])
     };
-    let protection = minion_protections(game, st, minion)
-        .find(|e| !tried.contains(&e.id))
-        .cloned();
+    // O sacrifício do Totem substitui a derrota antes de qualquer proteção que descarta carta
+    // (`candidates.sort(key=lambda e: not e.sacrifice_origin_token)`, estável).
+    let protection = {
+        let mut untried = minion_protections(game, st, minion).filter(|e| !tried.contains(&e.id));
+        match untried.next() {
+            Some(f) if !f.sacrifice_origin_token => untried
+                .find(|e| e.sacrifice_origin_token)
+                .or(Some(f))
+                .cloned(),
+            other => other.cloned(),
+        }
+    };
     let Some(protection) = protection else {
         minion_defeat(st, minion, killer);
         award_minion_defeat_bounties(game, st, minion);
@@ -1075,6 +1122,10 @@ pub fn check_minion_protection(
     let Some(protector) = st.hero_of(protection.source) else {
         return try_next(protection.id);
     };
+    if protection.sacrifice_origin_token {
+        return sacrifice_totem(&protection, protector, minion, game, st)
+            .unwrap_or_else(|| try_next(protection.id));
+    }
     let qualifying: Vec<CardId> = st.heroes[protector as usize]
         .hand
         .iter()

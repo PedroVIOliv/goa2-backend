@@ -138,6 +138,23 @@ pub enum Step {
     },
     MoveSequence(MoveSequence),
     MoveUnit(MoveUnit),
+    /// `MinePathChoiceStep`: o ator escolhe quais minas atravessar (`unit` é quem anda).
+    MinePathChoice {
+        destination_key: Key,
+        range: i32,
+        unit: EntityId,
+    },
+    /// `DirectionalMoveUnitsStep`: os inimigos de quem age no raio andam uma casa na direção
+    /// escolhida (em `direction_key`), todos de uma vez.
+    DirectionalMoveUnits {
+        direction_key: Key,
+        radius: i32,
+    },
+    /// `TriggerMineStep`: as minas disparadas saem do tabuleiro; `victim` é quem as pisou.
+    TriggerMine {
+        mines: Vec<EntityId>,
+        victim: EntityId,
+    },
     /// `FastTravelSequenceStep`. `require_zone_change`: o destino tem de ser de outra zona
     /// ("viaje para uma zona adjacente").
     FastTravelSequence {
@@ -376,6 +393,17 @@ pub enum Step {
         hero_key: Key,
         item_card_key: Key,
         target_card_key: Key,
+    },
+    /// `ConvertCardToItemStep` (`steps/cards.py`): a carta do baralho de `hero` guardada em
+    /// `card_key` vira item permanente (Perfect Self, da Min).
+    ConvertCardToItem {
+        card_key: Key,
+        hero: u8,
+    },
+    /// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): o texto "depois do ataque" da carta
+    /// vermelha resolvida ou descartada de `hero` (Fast as Lightning, da Min).
+    ApplyAfterAttackCardText {
+        hero: u8,
     },
     /// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), só com a relação `ENEMY` (o padrão e o
     /// único uso): guarda na `output_key` os heróis inimigos de quem age ao lado do alvo
@@ -748,6 +776,16 @@ impl Step {
             Step::Select(s) => s.resolve(base, game, st),
             Step::MoveSequence(m) => m.resolve(base.optional, game, st),
             Step::MoveUnit(m) => m.resolve(base, game, st),
+            Step::MinePathChoice {
+                destination_key,
+                range,
+                unit,
+            } => movement::mine_path_choice(*destination_key, *range, *unit, base, game, st),
+            Step::TriggerMine { mines, .. } => movement::trigger_mine(mines, game, st),
+            Step::DirectionalMoveUnits {
+                direction_key,
+                radius,
+            } => movement::directional_move_units(*direction_key, *radius, game, st),
             Step::FastTravelSequence {
                 unit,
                 require_zone_change,
@@ -1050,6 +1088,12 @@ impl Step {
                 item_card_key,
                 target_card_key,
             } => cards::swap_item_card(*hero_key, *item_card_key, *target_card_key, game, st),
+            Step::ConvertCardToItem { card_key, hero } => {
+                cards::convert_card_to_item(*card_key, *hero, st, game)
+            }
+            Step::ApplyAfterAttackCardText { hero } => {
+                cards::apply_after_attack_card_text(*hero, game, st)
+            }
             Step::SnapshotAdjacentHeroes {
                 target_key,
                 output_key,

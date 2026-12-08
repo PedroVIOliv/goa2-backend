@@ -3,6 +3,55 @@
 //! - a ordem em que um `set` é percorrido (os lacaios iniciais são numerados nela);
 //! - o gerador `random.Random` (Mersenne Twister), usado só na criação da partida.
 
+/// `hash(str)` do CPython 3.14 com `PYTHONHASHSEED=0` (a conferência roda assim): SipHash-1-3 com
+/// a chave zerada. Só serve a ids de texto curtos; a ordem de um `set` de ids das minas depende
+/// disto (`find_reachable_with_mines`).
+pub fn str_hash(s: &str) -> i64 {
+    fn round(v: &mut [u64; 4]) {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(13);
+        v[1] ^= v[0];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(16);
+        v[3] ^= v[2];
+        v[0] = v[0].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(21);
+        v[3] ^= v[0];
+        v[2] = v[2].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(17);
+        v[1] ^= v[2];
+        v[2] = v[2].rotate_left(32);
+    }
+    let bytes = s.as_bytes();
+    let mut v = [
+        0x736f6d6570736575,
+        0x646f72616e646f6d,
+        0x6c7967656e657261,
+        0x7465646279746573,
+    ];
+    let (chunks, rest) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let m = u64::from_le_bytes(*chunk);
+        v[3] ^= m;
+        round(&mut v);
+        v[0] ^= m;
+    }
+    let mut last = (bytes.len() as u64) << 56;
+    for (i, b) in rest.iter().enumerate() {
+        last |= u64::from(*b) << (8 * i);
+    }
+    v[3] ^= last;
+    round(&mut v);
+    v[0] ^= last;
+    v[2] ^= 0xff;
+    for _ in 0..3 {
+        round(&mut v);
+    }
+    let h = (v[0] ^ v[1] ^ v[2] ^ v[3]) as i64;
+    if h == -1 { -2 } else { h }
+}
+
 /// `hash(n)` de um inteiro pequeno no CPython: o próprio valor, exceto -1, que vira -2.
 fn int_hash(n: i64) -> u64 {
     (if n == -1 { -2 } else { n }) as u64
@@ -33,13 +82,20 @@ const PERTURB_SHIFT: u32 = 5;
 /// Um `set` do CPython sem remoções, só no que decide a ordem em que ele é percorrido
 /// (`setobject.c`: `set_add_entry`, `set_table_resize`, `set_insert_clean`, `set_merge`).
 /// A tabela guarda (hash, chave); `fill` e `used` são iguais porque nada sai do conjunto.
-struct PySet<T> {
+#[derive(Clone)]
+pub struct PySet<T> {
     table: Vec<Option<(i64, T)>>,
     used: usize,
 }
 
+impl<T: Copy + PartialEq> Default for PySet<T> {
+    fn default() -> PySet<T> {
+        PySet::new()
+    }
+}
+
 impl<T: Copy + PartialEq> PySet<T> {
-    fn new() -> PySet<T> {
+    pub fn new() -> PySet<T> {
         PySet {
             table: vec![None; 8],
             used: 0,
@@ -51,7 +107,7 @@ impl<T: Copy + PartialEq> PySet<T> {
     }
 
     /// `set.add`.
-    fn add(&mut self, hash: i64, key: T) {
+    pub fn add(&mut self, hash: i64, key: T) {
         let mask = self.mask();
         let mut i = hash as u64 as usize & mask;
         let mut perturb = hash as u64;
@@ -125,7 +181,7 @@ impl<T: Copy + PartialEq> PySet<T> {
     }
 
     /// As chaves na ordem em que o `for` do Python as percorre.
-    fn order(&self) -> Vec<T> {
+    pub fn order(&self) -> Vec<T> {
         self.table.iter().flatten().map(|(_, k)| *k).collect()
     }
 }
@@ -454,6 +510,16 @@ fn sha512(data: &[u8]) -> [u8; 64] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // `hash(str)` com PYTHONHASHSEED=0, lido do CPython 3.14.
+    #[test]
+    fn str_hash_matches_cpython_with_seed_zero() {
+        assert_eq!(str_hash("mine_1"), -2299353883016060811);
+        assert_eq!(str_hash("mine_2"), 5983425770405209398);
+        assert_eq!(str_hash("mine_17"), -2695825858721253966);
+        assert_eq!(str_hash("mine_40"), -2314409044300731549);
+        assert_eq!(str_hash("hero_arien"), -8510292273803004414);
+    }
 
     // Valores conferidos no CPython 3.14 (ver tools/conferencia/py_values.py).
     #[test]
