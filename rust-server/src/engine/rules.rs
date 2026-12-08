@@ -105,7 +105,7 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
     let hero = match st.entities[unit as usize].kind {
         EntityKind::Hero(h) => Some(h),
         EntityKind::Minion { .. } => None,
-        EntityKind::Token(_) => return base,
+        EntityKind::Token(_) | EntityKind::Turret => return base,
     };
     let mut total = base;
     // 1. Itens (DOUBLE_ITEMS dobra).
@@ -246,7 +246,7 @@ pub fn safe_zones_for_fast_travel(
             let enemy = match e.kind {
                 EntityKind::Hero(o) => game.heroes[o as usize].team != team,
                 EntityKind::Minion { team: mt, .. } => mt != team,
-                EntityKind::Token(_) => false,
+                EntityKind::Token(_) | EntityKind::Turret => false,
             };
             enemy && p.is_some_and(|p| game.board.tile(p).zone == Some(z))
         })

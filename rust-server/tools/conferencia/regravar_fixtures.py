@@ -189,6 +189,11 @@ FIXTURES = {
         ['--red', 'Mrak', '--blue', 'Takahide,Widget', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 634 decisões
         ['--red', 'Mrak', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '303', '--agent', 'primary'],  # game_over, 1101 decisões
     ],
+    "trinkets-cobertura": [
+        ['--red', 'Misa', '--blue', 'Trinkets', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 639 decisões
+        ['--red', 'Wuk', '--blue', 'Trinkets', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1749 decisões
+        ['--red', 'Dodger', '--blue', 'Trinkets', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 390 decisões
+    ],
     # ACRESCENTAR AQUI as fixtures dos heróis novos, uma linha por arquivo, por exemplo:
     # "<heroi>-brogan": [["--red", "<Heroi>", "--blue", "Brogan", "--seeds", "1-2"]],
 }

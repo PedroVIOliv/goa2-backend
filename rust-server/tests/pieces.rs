@@ -2777,3 +2777,313 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<SelectStep>(), 128);
     assert_eq!(size_of::<State>(), 656);
 }
+
+/// Uma casa livre (sem terreno nem ocupante) a `distance` casas de `from`.
+fn free_tile_at(game: &Game, st: &State, from: EntityId, distance: u8) -> u16 {
+    let origin = game.board.tile(st.pos[from as usize].unwrap()).hex;
+    (0..game.board.tiles.len() as u16)
+        .find(|t| {
+            game.board.tile(*t).hex.distance(origin) == distance
+                && !game.board.tile(*t).terrain
+                && st.occupant[*t as usize].is_none()
+        })
+        .unwrap()
+}
+
+/// O `board_entities` da visão de quem joga.
+fn board_entities(game: &Game, st: &State) -> serde_json::Value {
+    goa2::domain::view::build(game, st, goa2::domain::view::Viewer::All)["board_entities"].clone()
+}
+
+/// Trinkets, `PlaceTurretStep` e `RemoveTurretStep`: a Turret é uma só, obstáculo, só muda de lugar
+/// ou sai; a visão a lista depois da primeira colocação, e sem casa quando sai. Ocupada por outra
+/// coisa, ou fora do tabuleiro ao tirar, o passo obrigatório aborta (o opcional, não).
+#[test]
+fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
+    let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let turret = st.turret().expect("a partida da Trinkets tem a Turret");
+    assert_eq!(st.pos[turret as usize], None);
+    assert_eq!(board_entities(&g, &st), serde_json::json!([]));
+    let (a, b) = (free_tile_at(&g, &st, me, 1), free_tile_at(&g, &st, me, 2));
+    let place = |hex_key: Key| Step::PlaceTurret {
+        hex_key,
+        owner: Some(0),
+        output_key: Some(Key::SalvageTurretId),
+    };
+    st.ctx
+        .set(Key::SalvageTurretHex, Val::Hex(g.board.tile(a).hex));
+    run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
+    assert_eq!(st.pos[turret as usize], Some(a));
+    assert_eq!(st.occupant[a as usize], Some(turret));
+    assert!(
+        goa2::engine::rules::is_obstacle_for_actor(&g, &st, a, Some(me)),
+        "a Turret ocupa a casa e conta como obstáculo"
+    );
+    assert_eq!(st.ctx.entity(Key::SalvageTurretId), Some(turret));
+    let listed = board_entities(&g, &st);
+    assert_eq!(listed[0]["entity_kind"], "turret");
+    assert_eq!(listed[0]["owner_id"], g.heroes[0].id.as_str());
+    assert_eq!(listed[0]["hex"]["q"], g.board.tile(a).hex.q);
+
+    // Recolocar muda de lugar (a de antes fica livre) e a Turret continua uma só.
+    st.ctx
+        .set(Key::SalvageTurretHex, Val::Hex(g.board.tile(b).hex));
+    run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
+    assert_eq!(st.pos[turret as usize], Some(b));
+    assert_eq!(st.occupant[a as usize], None);
+    assert_eq!(board_entities(&g, &st).as_array().unwrap().len(), 1);
+
+    // Casa de outra unidade: o passo obrigatório aborta e a Turret fica onde estava.
+    let onto_brogan = st.pos[brogan as usize].unwrap();
+    st.ctx.set(
+        Key::SalvageTurretHex,
+        Val::Hex(g.board.tile(onto_brogan).hex),
+    );
+    run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
+    assert_eq!(st.pos[turret as usize], Some(b));
+
+    // Sai do tabuleiro: a visão a mantém, sem casa. Tirar de novo aborta, sem pânico.
+    run(&g, &mut st, vec![Step::RemoveTurret { output_key: None }]);
+    assert_eq!(st.pos[turret as usize], None);
+    assert_eq!(st.occupant[b as usize], None);
+    assert_eq!(board_entities(&g, &st)[0]["hex"], serde_json::Value::Null);
+    run(&g, &mut st, vec![Step::RemoveTurret { output_key: None }]);
+    assert_eq!(st.pos[turret as usize], None);
+
+    // A Turret não é unidade nem ficha: nenhuma seleção a oferece.
+    st.ctx
+        .set(Key::SalvageTurretHex, Val::Hex(g.board.tile(a).hex));
+    run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
+    for target in [
+        goa2::engine::steps::TargetType::Unit,
+        goa2::engine::steps::TargetType::UnitOrToken,
+    ] {
+        let offered = goa2::engine::steps::selection::board_candidates(target, &g, &st);
+        assert!(!offered.contains(&Cand::Entity(turret)), "{target:?}");
+    }
+}
+
+/// Trinkets, `ResolvePreActionDiscardStep`: com o Disruptor ativo no herói inimigo no raio da
+/// Turret, ele descarta antes da ação primária e o efeito é gasto; sem carta, só o `Grid`
+/// (`discard_or_defeat`) o derrota e o efeito fica; fora do raio, nada.
+#[test]
+fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
+    use goa2::engine::HeroRef;
+    use goa2::engine::steps::cards::PreActionDiscard;
+    let setup = |discard_or_defeat: bool| {
+        let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
+        let (me, victim) = (st.hero_entity(0), st.hero_entity(1));
+        let turret = st.turret().unwrap();
+        st.place(turret, free_tile_at(&g, &st, victim, 1));
+        let effect = ActiveEffect {
+            source: me,
+            discard_or_defeat,
+            ..ActiveEffect::new(
+                EffectType::PreActionDiscard,
+                EffectScope {
+                    shape: Shape::Radius,
+                    range: 2,
+                    origin: Some(turret),
+                    affects: AffectsFilter::EnemyHeroes,
+                },
+                DurationType::ThisTurn,
+            )
+        };
+        goa2::engine::active::create_effect(&g, &mut st, effect).unwrap();
+        (g, st)
+    };
+    let step =
+        || Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(HeroRef::Id(1), true)));
+
+    // Com cartas: descarta uma e o efeito sai (não dispara de novo).
+    let (g, mut st) = setup(false);
+    let hand = st.heroes[1].hand.len();
+    run(&g, &mut st, vec![step()]);
+    assert!(st.request.is_some(), "o herói escolhe a carta a descartar");
+    answer_first_each(&g, &mut st);
+    assert_eq!(st.heroes[1].hand.len(), hand - 1);
+    assert!(st.active_effects.is_empty(), "o descarte gasta o efeito");
+    run(&g, &mut st, vec![step()]);
+    assert_eq!(st.heroes[1].hand.len(), hand - 1);
+
+    // Sem cartas: o Jolt e o Pulse ("se puder") não fazem nada e o efeito fica.
+    let (g, mut st) = setup(false);
+    st.heroes[1].hand.clear();
+    run(&g, &mut st, vec![step()]);
+    assert!(st.has_board_presence(1));
+    assert_eq!(st.active_effects.len(), 1);
+
+    // Sem cartas, o Grid derrota o herói e o efeito fica (só descarte gasta).
+    let (g, mut st) = setup(true);
+    st.heroes[1].hand.clear();
+    run(&g, &mut st, vec![step()]);
+    assert!(!st.has_board_presence(1), "derrotado");
+    assert_eq!(st.active_effects.len(), 1);
+
+    // Fora do raio da Turret, nada acontece.
+    let (g, mut st) = setup(false);
+    let far = free_tile_at(&g, &st, st.turret().unwrap(), 4);
+    let victim = st.hero_entity(1);
+    st.remove(victim);
+    st.place(victim, far);
+    let hand = st.heroes[1].hand.len();
+    run(&g, &mut st, vec![step()]);
+    assert!(st.request.is_none());
+    assert_eq!(st.heroes[1].hand.len(), hand);
+
+    // O caminho do defensor (`combat.rs`) acha o herói pela chave e, derrotado, segue sem abortar
+    // a ação do atacante.
+    let defender_step = |abort_on_defeat: bool| {
+        Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(
+            HeroRef::Key(Key::DefenderId),
+            abort_on_defeat,
+        )))
+    };
+    let (g, mut st) = setup(false);
+    let victim = st.hero_entity(1);
+    st.ctx.set(Key::DefenderId, Val::Entity(victim));
+    let hand = st.heroes[1].hand.len();
+    run(&g, &mut st, vec![defender_step(false)]);
+    assert!(st.request.is_some(), "o defensor também descarta");
+    answer_first_each(&g, &mut st);
+    assert_eq!(st.heroes[1].hand.len(), hand - 1);
+    // Derrotado: o passo do defensor termina e o resto segue; o da vez do herói aborta.
+    for (abort_on_defeat, follows) in [(false, true), (true, false)] {
+        let (g, mut st) = setup(false);
+        let victim = st.hero_entity(1);
+        st.ctx.set(Key::DefenderId, Val::Entity(victim));
+        st.remove(victim);
+        let after = Step::SetContextFlag {
+            key: Key::SalvageChoice,
+            value: Val::Int(7),
+        };
+        run(&g, &mut st, vec![defender_step(abort_on_defeat), after]);
+        assert_eq!(st.ctx.some(Key::SalvageChoice).is_some(), follows);
+    }
+}
+
+/// Trinkets, a aura da Barrier: o efeito preso à ficha (`token_bound`) dá +1 de defesa a quem
+/// está ao lado dela, não acaba por duração nem com quem o criou, e sai quando a ficha sai.
+#[test]
+fn token_bound_effect_lives_and_dies_with_its_token() {
+    use goa2::engine::active::{
+        collect_turn_expiry, create_token_effect_step, expire_by_source, expire_effects,
+    };
+    let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let beside = free_tile_at(&g, &st, me, 1);
+    st.ctx
+        .set(Key::BarrierHex0, Val::Hex(g.board.tile(beside).hex));
+    let aura = ActiveEffect::new(
+        EffectType::AreaStatModifier,
+        EffectScope {
+            shape: Shape::Adjacent,
+            range: 0,
+            origin: None,
+            affects: AffectsFilter::SelfAndFriendlyHeroes,
+        },
+        DurationType::Passive,
+    );
+    let aura = ActiveEffect {
+        stat_type: Some(Stat::Defense),
+        stat_value: 1,
+        ..aura
+    };
+    run_frames(
+        &g,
+        &mut st,
+        vec![
+            Step::PlaceToken(goa2::engine::steps::markers::PlaceToken {
+                output_key: Some(Key::BarrierToken0),
+                ..goa2::engine::steps::markers::PlaceToken::new(
+                    goa2::domain::state::TokenType::Barrier,
+                    Key::BarrierHex0,
+                )
+            })
+            .into(),
+            create_token_effect_step(Key::BarrierToken0, aura),
+        ],
+    );
+    let token = st.ctx.entity(Key::BarrierToken0).unwrap();
+    assert_eq!(st.active_effects.len(), 1);
+    let effect = &st.active_effects[0];
+    assert!(effect.token_bound && effect.source_card.is_none());
+    assert_eq!(effect.scope.origin, Some(token));
+    let defense =
+        |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
+    assert_eq!(defense(&st, me), 4, "ao lado da Barrier: +1 de defesa");
+    st.remove(me);
+    st.place(me, free_tile_at(&g, &st, token, 3));
+    assert_eq!(defense(&st, me), 3, "longe da Barrier, sem o bônus");
+    st.remove(me);
+    st.place(me, free_tile_at(&g, &st, token, 1));
+    assert_eq!(defense(&st, me), 4);
+
+    // Nenhuma varredura por duração a toca, nem a derrota de quem a criou.
+    assert!(collect_turn_expiry(&st).1.is_empty());
+    for duration in [
+        DurationType::Passive,
+        DurationType::ThisTurn,
+        DurationType::ThisRound,
+    ] {
+        expire_effects(&mut st, duration);
+    }
+    expire_by_source(&g, &mut st, me);
+    assert_eq!(st.active_effects.len(), 1);
+
+    // Sai com a ficha.
+    run(
+        &g,
+        &mut st,
+        vec![Step::RemoveToken {
+            token: UnitRef::Id(token),
+        }],
+    );
+    assert!(st.active_effects.is_empty());
+    assert_eq!(defense(&st, me), 3);
+}
+
+/// Silverarrow contra a Trinkets (achado na caça em escala): o `CountMatchFilter` e o filtro de
+/// casa da carga contam só unidades (`get_unit`), nunca a Turret ao lado do alvo.
+#[test]
+fn count_match_and_charge_anchor_ignore_the_turret() {
+    let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
+    let (trinkets, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let turret = st.turret().unwrap();
+    st.current_actor = Some(trinkets);
+
+    // "O alvo está isolado": nenhuma outra unidade ao lado dele (o `min` 1 tira ele mesmo).
+    let isolated = Filter::CountMatch {
+        sub_filters: vec![Filter::Range(goa2::engine::filters::RangeFilter {
+            min: Some(1),
+            max: Some(1),
+            origin_hex_key: Some(Key::CmfOriginHex),
+            ..Default::default()
+        })],
+        min_count: 0,
+        max_count: Some(0),
+        include_tokens: false,
+    };
+    let is_isolated = |st: &State| isolated.bind(&g, st).check(&g, st, Cand::Entity(brogan));
+    st.place(turret, free_tile_at(&g, &st, brogan, 1));
+    assert!(is_isolated(&st), "a Turret ao lado não conta como unidade");
+    st.remove(trinkets);
+    st.place(trinkets, free_tile_at(&g, &st, brogan, 1));
+    assert!(!is_isolated(&st), "um herói ao lado conta");
+
+    // A carga ancora em inimigo ao lado da casa: a Turret não serve de âncora.
+    st.remove(trinkets);
+    st.place(trinkets, free_tile_at(&g, &st, brogan, 5));
+    st.remove(turret);
+    st.place(turret, free_tile_at(&g, &st, brogan, 4));
+    let beside_turret = free_tile_at(&g, &st, turret, 1);
+    let anchor = |st: &State, t: u16| {
+        Filter::ChargeAnchor { heroes_only: false }
+            .bind(&g, st)
+            .check(&g, st, Cand::Tile(t))
+    };
+    assert!(!anchor(&st, beside_turret));
+    let beside_brogan = free_tile_at(&g, &st, brogan, 1);
+    assert!(anchor(&st, beside_brogan), "o inimigo ao lado ancora");
+}

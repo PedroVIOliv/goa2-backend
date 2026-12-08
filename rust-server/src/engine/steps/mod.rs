@@ -11,8 +11,6 @@ use crate::engine::steps::movement::{MoveSequence, MoveUnit};
 use crate::engine::{
     Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
 };
-use crate::not_ported;
-
 pub mod cards;
 pub mod markers;
 pub mod movement;
@@ -37,10 +35,7 @@ pub enum Step {
         card: CardId,
         hero: u8,
     },
-    ResolvePreActionDiscard {
-        hero: HeroRef,
-        abort_on_defeat: bool,
-    },
+    ResolvePreActionDiscard(Box<cards::PreActionDiscard>),
     /// `DiscardCardStep`: a carta e o herói fixos ou vindos do contexto.
     DiscardCard {
         card: CardRef,
@@ -429,6 +424,15 @@ pub enum Step {
         /// `token_id`/`token_key`: sem ficha na chave, nada acontece.
         token: UnitRef,
     },
+    /// `PlaceTurretStep`: `owner` é o `owner_id` (sem ele, quem age).
+    PlaceTurret {
+        hex_key: Key,
+        owner: Option<u8>,
+        output_key: Option<Key>,
+    },
+    RemoveTurret {
+        output_key: Option<Key>,
+    },
     MoveToken(markers::MoveToken),
 }
 
@@ -574,24 +578,7 @@ impl Step {
             Step::ResolveCardText { card, hero } => {
                 cards::resolve_card_text(*card, *hero, game, st)
             }
-            Step::ResolvePreActionDiscard {
-                hero,
-                abort_on_defeat,
-            } => {
-                let Some(h) = hero.resolve(st) else {
-                    return StepResult::done();
-                };
-                if !st.has_board_presence(h) {
-                    return StepResult::abort_if(*abort_on_defeat);
-                }
-                if crate::engine::active::has_type(
-                    st,
-                    crate::engine::active::EffectType::PreActionDiscard,
-                ) {
-                    not_ported!("ResolvePreActionDiscardStep com PRE_ACTION_DISCARD");
-                }
-                StepResult::done()
-            }
+            Step::ResolvePreActionDiscard(p) => p.resolve(game, st),
             Step::DiscardCard { card, hero } => match (card.resolve(st), hero.resolve(st)) {
                 (Some(c), Some(h)) => crate::engine::combat::discard_card(c, h, st),
                 _ => StepResult::done(),
@@ -1096,6 +1083,14 @@ impl Step {
             Step::PlaceTokensInLine(p) => p.resolve(game, st),
             Step::OfferRockUltimate(o) => o.resolve(game, st),
             Step::RemoveToken { token } => markers::remove_token(*token, game, st),
+            Step::PlaceTurret {
+                hex_key,
+                owner,
+                output_key,
+            } => markers::place_turret(*hex_key, *owner, *output_key, base.optional, game, st),
+            Step::RemoveTurret { output_key } => {
+                markers::remove_turret(*output_key, base.optional, game, st)
+            }
             Step::MoveToken(m) => m.resolve(game, st),
         }
     }

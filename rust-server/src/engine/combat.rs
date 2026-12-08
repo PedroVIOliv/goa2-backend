@@ -165,10 +165,12 @@ impl AttackSequence {
             primary_def(Step::ResolvePreActionMovement {
                 hero: HeroRef::Key(Key::DefenderId),
             }),
-            primary_def(Step::ResolvePreActionDiscard {
-                hero: HeroRef::Key(Key::DefenderId),
-                abort_on_defeat: false,
-            }),
+            primary_def(Step::ResolvePreActionDiscard(Box::new(
+                crate::engine::steps::cards::PreActionDiscard::new(
+                    HeroRef::Key(Key::DefenderId),
+                    false,
+                ),
+            ))),
             Step::SetActor {
                 actor: UnitRef::Key(Key::PrePamActor),
                 save_key: Some(Key::DiscardPam),
@@ -728,7 +730,8 @@ pub fn defeat_unit(
             }
             award_minion_defeat_bounties(game, st, victim);
         }
-        EntityKind::Token(_) => panic!("derrota de ficha"),
+        // Nenhuma seleção oferece ficha nem Turret como vítima.
+        EntityKind::Token(_) | EntityKind::Turret => panic!("derrota de ficha"),
     }
     StepResult::then(remove)
 }
