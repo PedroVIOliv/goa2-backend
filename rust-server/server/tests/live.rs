@@ -4,17 +4,22 @@ use goa2::data::heroes;
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
+use goa2::engine::session::GameOptions;
 use goa2_server::live::{Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 fn game(max_spectators: Option<usize>) -> Live {
+    game_with(max_spectators, GameOptions::default())
+}
+
+fn game_with(max_spectators: Option<usize>, options: GameOptions) -> Live {
     let heroes = heroes().expect("dados embutidos");
     let board = Board::builtin("forgotten_island").expect("mapa embutido");
     let (game, mut st) =
         create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 3).expect("partida");
     st.events = Events::on();
-    Live::new("g".into(), game, st, Map::new(), max_spectators)
+    Live::new("g".into(), game, st, Map::new(), max_spectators, options)
 }
 
 fn join(live: &mut Live, seat: Seat, conn: u64, queue: usize) -> mpsc::Receiver<Out> {
@@ -146,4 +151,153 @@ fn spectators_may_only_get_the_view() {
         drain(&mut rx)[0].as_ref().unwrap(),
         &json!({"type": "ERROR", "detail": "Spectators can only GET_VIEW"})
     );
+}
+
+/// O último `input_request` (não nulo) de uma lista de mensagens.
+fn last_request(msgs: &[Result<Value, (u16, &'static str)>]) -> Option<Value> {
+    msgs.iter()
+        .filter_map(|m| m.as_ref().ok())
+        .filter_map(|m| m.get("input_request").filter(|r| !r.is_null()))
+        .next_back()
+        .cloned()
+}
+
+/// O `id` da primeira carta da mão do herói, na visão de uma `STATE_UPDATE`.
+fn first_card(update: &Value, hero: &str) -> String {
+    update["view"]["teams"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|t| t["heroes"].as_array().unwrap())
+        .find(|h| h["id"] == hero)
+        .unwrap()["hand"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Joga o planejamento (cada herói a primeira carta) e devolve quem responde primeiro, o pedido
+/// dele e a conexão do outro.
+fn plan_both(
+    live: &mut Live,
+    a: &mut mpsc::Receiver<Out>,
+    b: &mut mpsc::Receiver<Out>,
+) -> (u64, Value, u64) {
+    let first = drain(a);
+    let second = drain(b);
+    for (conn, hero, msgs) in [(1, "hero_arien", &first), (2, "hero_brogan", &second)] {
+        let card = first_card(msgs[0].as_ref().unwrap(), hero);
+        say(
+            live,
+            conn,
+            &json!({"type": "COMMIT_CARD", "card_id": card}).to_string(),
+        );
+    }
+    let (ma, mb) = (drain(a), drain(b));
+    match (last_request(&ma), last_request(&mb)) {
+        (Some(r), None) => (1, r, 2),
+        (None, Some(r)) => (2, r, 1),
+        other => panic!("um herói responde primeiro: {other:?}"),
+    }
+}
+
+/// Qual dos dois canais é da conexão.
+fn slot(conn: u64) -> usize {
+    usize::from(conn == 2)
+}
+
+fn submit(live: &mut Live, conn: u64, request: &Value, selection: &Value) {
+    let msg = json!({"type": "SUBMIT_INPUT", "request_id": request["request_id"], "selection": selection});
+    say(live, conn, &msg.to_string());
+}
+
+#[test]
+fn rollback_over_the_wire_returns_to_the_anchor() {
+    let mut live = game_with(None, GameOptions { undo: true });
+    let a = join(&mut live, Seat::Hero(0), 1, 64);
+    let b = join(&mut live, Seat::Hero(1), 2, 64);
+    let mut spectator = join(&mut live, Seat::Spectator, 3, 64);
+    let mut chans = [a, b];
+    let (first, rest) = chans.split_at_mut(1);
+    let (owner, anchor, other) = plan_both(&mut live, &mut first[0], &mut rest[0]);
+    assert_eq!(anchor["can_rollback"], true);
+    assert_eq!(
+        anchor
+            .as_object()
+            .unwrap()
+            .keys()
+            .take(5)
+            .collect::<Vec<_>>(),
+        ["request_id", "type", "prompt", "player_id", "can_rollback"],
+        "`can_rollback` vem logo depois de `player_id`, como no Python"
+    );
+    drain(&mut spectator);
+
+    // Joga a primeira opção: o estado anda e o pedido seguinte do dono ainda oferece desfazer.
+    let pick = anchor["options"][0]["id"].clone();
+    submit(&mut live, owner, &anchor, &pick);
+    let moved = drain(&mut chans[slot(owner)]);
+    let next = last_request(&moved).expect("o dono tem outro pedido");
+    assert_ne!(next["request_id"], anchor["request_id"]);
+    assert_eq!(next["can_rollback"], true);
+    drain(&mut chans[slot(other)]);
+    drain(&mut spectator);
+
+    // Quem não responde não desfaz; o espectador só olha.
+    say(&mut live, other, r#"{"type":"ROLLBACK"}"#);
+    let refused = drain(&mut chans[slot(other)]);
+    let detail = refused[0].as_ref().unwrap()["detail"].as_str().unwrap();
+    assert!(detail.starts_with("Input expected from"), "{detail}");
+    assert!(drain(&mut chans[slot(owner)]).is_empty());
+    say(&mut live, 3, r#"{"type":"ROLLBACK"}"#);
+    assert_eq!(
+        drain(&mut spectator)[0].as_ref().unwrap()["detail"],
+        "Spectators can only GET_VIEW"
+    );
+
+    // O dono desfaz: `ACTION_RESULT` e `STATE_UPDATE` a ele, `STATE_UPDATE` ao outro e à
+    // arquibancada, e o pedido volta com o id da âncora.
+    say(
+        &mut live,
+        owner,
+        r#"{"type":"ROLLBACK","client_action_id":"u1"}"#,
+    );
+    let mine = drain(&mut chans[slot(owner)]);
+    assert_eq!(mine.len(), 2, "{mine:?}");
+    let result = mine[0].as_ref().unwrap();
+    assert_eq!(result["type"], "ACTION_RESULT");
+    assert_eq!(result["result_type"], "INPUT_NEEDED");
+    assert_eq!(result["client_action_id"], "u1");
+    assert_eq!(result["input_request"], anchor);
+    assert_eq!(mine[1].as_ref().unwrap()["type"], "STATE_UPDATE");
+    let others = drain(&mut chans[slot(other)]);
+    assert_eq!(others[0].as_ref().unwrap()["type"], "STATE_UPDATE");
+    let watchers = drain(&mut spectator);
+    assert_eq!(watchers[0].as_ref().unwrap()["type"], "STATE_UPDATE");
+
+    // A foto fica: dá para jogar a mesma coisa e desfazer de novo.
+    submit(&mut live, owner, &anchor, &pick);
+    drain(&mut chans[slot(owner)]);
+    say(&mut live, owner, r#"{"type":"ROLLBACK"}"#);
+    let again = drain(&mut chans[slot(owner)]);
+    assert_eq!(again[0].as_ref().unwrap()["input_request"], anchor);
+}
+
+#[test]
+fn without_the_option_nothing_is_offered_and_rollback_says_no_snapshot() {
+    let mut live = game_with(None, GameOptions::default());
+    let a = join(&mut live, Seat::Hero(0), 1, 64);
+    let b = join(&mut live, Seat::Hero(1), 2, 64);
+    let mut chans = [a, b];
+    let (first, rest) = chans.split_at_mut(1);
+    let (owner, anchor, other) = plan_both(&mut live, &mut first[0], &mut rest[0]);
+    assert!(anchor.get("can_rollback").is_none());
+    say(&mut live, owner, r#"{"type":"ROLLBACK"}"#);
+    assert_eq!(
+        drain(&mut chans[slot(owner)]),
+        [Ok(
+            json!({"type": "ERROR", "detail": "No rollback snapshot available"})
+        )]
+    );
+    assert!(drain(&mut chans[slot(other)]).is_empty());
 }

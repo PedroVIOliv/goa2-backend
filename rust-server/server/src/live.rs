@@ -12,7 +12,7 @@
 use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::{self, Viewer};
 use goa2::domain::visibility;
-use goa2::engine::session::{CommandError, Session, SessionResult, py_str};
+use goa2::engine::session::{GameOptions, Session, SessionResult, py_str};
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -83,6 +83,7 @@ enum Mutation {
         request_id: String,
         selection: Value,
     },
+    Rollback,
 }
 
 /// A partida ao vivo. Pública para os testes a conduzirem sem rede (`handle`).
@@ -135,8 +136,9 @@ impl Live {
         st: State,
         hero_names: Map<String, Value>,
         max_spectators: Option<usize>,
+        options: GameOptions,
     ) -> Live {
-        let session = Session::new(&game, &st);
+        let session = Session::new(&game, &st, options);
         Live {
             id,
             game,
@@ -412,7 +414,7 @@ impl Live {
                     action_id,
                 );
             }
-            "ROLLBACK" => self.rollback(ci),
+            "ROLLBACK" => self.mutate(ci, Mutation::Rollback, action_id),
             // Existem no Python; entram nas fatias F4 a F11 do desenho.
             "UNCOMMIT_CARD" | "FINISH_PLANNING" | "STARTING_POSITION" | "SET_READY"
             | "CHEATS_GOLD" | "PROPOSE_OVERRIDE" | "VOTE_OVERRIDE" | "CANCEL_OVERRIDE" => {
@@ -429,39 +431,7 @@ impl Live {
         }
     }
 
-    /// `ROLLBACK` sem desfazer (F4): só as conferências do Python e o erro de "sem foto".
-    fn rollback(&mut self, ci: usize) {
-        let Seat::Hero(h) = self.conns[ci].seat else {
-            return;
-        };
-        let me = self.game.heroes[h as usize].id.clone();
-        let detail = if self.st.current_actor.is_none() {
-            CommandError::NotYourTurn {
-                actual: me,
-                expected: "(no active actor)".into(),
-            }
-            .to_string()
-        } else {
-            let responder = match &self.st.request {
-                Some(r) => Some(goa2::domain::wire::player_id(&self.game, r.player)),
-                None => self
-                    .st
-                    .current_actor
-                    .map(|e| self.game.entity_py_id(&self.st.entities[e as usize])),
-            };
-            match responder {
-                Some(r) if r != me => CommandError::NotYourTurn {
-                    actual: me,
-                    expected: r,
-                }
-                .to_string(),
-                _ => "No rollback snapshot available".to_string(),
-            }
-        };
-        self.error(ci, &detail);
-    }
-
-    /// `COMMIT_CARD`, `PASS_TURN` e `SUBMIT_INPUT`: a transação do comando.
+    /// `COMMIT_CARD`, `PASS_TURN`, `SUBMIT_INPUT` e `ROLLBACK`: a transação do comando.
     fn mutate(&mut self, ci: usize, mutation: Mutation, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
@@ -477,11 +447,14 @@ impl Live {
                 request_id,
                 selection,
             } => session.submit(game, st, hero, request_id, selection),
+            Mutation::Rollback => session.rollback(game, st, hero),
         }));
         match applied {
             Ok(Ok(result)) => self.fan_out(ci, &result, action_id.as_deref()),
             Ok(Err(e)) => {
-                (self.st, self.session) = before;
+                // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
+                // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica.
+                self.st = before.0;
                 self.error(ci, &e.to_string());
             }
             Err(payload) => {

@@ -8,6 +8,7 @@ use goa2::data::heroes;
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
+use goa2::engine::session::GameOptions;
 use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -24,7 +25,14 @@ fn emmitt_game(
     st.events = Events::on();
     st.heroes[0].level = emmitt_level;
     let ids = [game.heroes[0].id.clone(), game.heroes[1].id.clone()];
-    let mut live = Live::new(id.into(), game, st, Map::new(), None);
+    let mut live = Live::new(
+        id.into(),
+        game,
+        st,
+        Map::new(),
+        None,
+        GameOptions::default(),
+    );
     let (tx0, rx0) = mpsc::channel(32);
     let (tx1, rx1) = mpsc::channel(32);
     live.handle(Cmd::Join {
