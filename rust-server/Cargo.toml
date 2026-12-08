@@ -22,5 +22,9 @@ debug = 1
 # One unit: with the default 16, where the compiler splits the crate decides what gets inlined,
 # and an unrelated change moved the speed ruler by 5%. One unit is faster and steadier.
 codegen-units = 1
+# Fat LTO: the engine is a lib called from the server and the bot, and across that boundary (and
+# into std/alloc) nothing is inlined without it. Measured on the speed ruler (08/12/2026, alternate
+# runs, cpu 5): +2.4% over the same code without LTO. A clean server build goes from 32 s to 43 s.
+lto = "fat"
 # `panic` fica no padrão ("unwind"): o servidor roda cada comando dentro de `catch_unwind`
 # (`server/tests/panic.rs` confere). Com "abort" um pânico derrubaria o processo inteiro.
