@@ -19,9 +19,9 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, timeout};
 
 /// Ping do protocolo a cada 20 s e queda sem resposta no ping seguinte (os padrões do uvicorn).
-const PING_EVERY: Duration = Duration::from_secs(20);
+pub(crate) const PING_EVERY: Duration = Duration::from_secs(20);
 /// Quanto esperar o `Close` do outro lado depois de mandar o nosso.
-const CLOSE_WAIT: Duration = Duration::from_secs(2);
+pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// O ritmo de mensagens de uma conexão (`GOA2_MAX_MSGS_PER_SEC`; zero desliga): uma janela de 1 s.
 /// Passou do teto, o autor recebe um `ERROR` (uma vez por janela) e o resto da janela é
@@ -103,11 +103,11 @@ pub async fn game_ws(
         .on_upgrade(move |socket| serve(socket, reg, game_id, token))
 }
 
-async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+pub(crate) async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
     close_with(socket, code, reason.into()).await;
 }
 
-async fn close_with(socket: &mut WebSocket, code: u16, reason: String) {
+pub(crate) async fn close_with(socket: &mut WebSocket, code: u16, reason: String) {
     let frame = CloseFrame {
         code,
         reason: reason.into(),

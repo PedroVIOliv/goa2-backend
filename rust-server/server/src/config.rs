@@ -101,6 +101,16 @@ pub struct Config {
     /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
     /// link compartilhado.
     pub replay_ttl: Option<Duration>,
+    /// `GOA2_MAX_DRAFTS`: rascunhos de draft na memória (padrão 64; `0` desliga). No teto o mais
+    /// velho sai para o novo caber (o Python nunca tirava nenhum).
+    pub max_drafts: Cap,
+    /// `GOA2_DRAFT_TTL_HOURS`: quanto vale um rascunho desde a criação (padrão 24; `0` desliga).
+    /// Passou, é como se não existisse.
+    pub draft_ttl: Option<Duration>,
+    /// `GOA2_TEST_DRAFT_SEED`: a semente (decimal, até 128 bits) de todo sorteio do draft (sortear
+    /// os times, a moeda do primeiro time, os heróis do modo caos). **Só para teste**: a sonda
+    /// repete no Rust o que o Python sorteou com a mesma semente.
+    pub test_draft_seed: Option<u128>,
     /// O log de texto de cada partida (`logs/games/<id>.log`, como o Python). `None` é desligado
     /// (`GOA2_TEXT_LOG=0`). O processo nasce com ele ligado (`from_env`); o `Default` da estrutura
     /// é desligado, para os testes não escreverem na pasta de trabalho.
@@ -138,6 +148,9 @@ impl Default for Config {
             game_ttl: Some(Duration::from_secs(5 * 86_400)),
             replay_ttl: Some(Duration::from_secs(30 * 86_400)),
             finished_idle: Duration::from_secs(3600),
+            max_drafts: Some(64),
+            draft_ttl: Some(Duration::from_secs(24 * 3600)),
+            test_draft_seed: None,
         }
     }
 }
@@ -256,6 +269,17 @@ impl Config {
                 Some(d) => Some(Duration::from_secs(d.saturating_mul(86_400))),
             })
         };
+        c.max_drafts = match number::<usize>("GOA2_MAX_DRAFTS")? {
+            None => c.max_drafts,
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
+        c.draft_ttl = match number::<u64>("GOA2_DRAFT_TTL_HOURS")? {
+            None => c.draft_ttl,
+            Some(0) => None,
+            Some(h) => Some(Duration::from_secs(h.saturating_mul(3600))),
+        };
+        c.test_draft_seed = number("GOA2_TEST_DRAFT_SEED")?;
         c.game_ttl = days("GOA2_GAME_TTL_DAYS", c.game_ttl)?;
         c.replay_ttl = days("GOA2_REPLAY_TTL_DAYS", c.replay_ttl)?;
         // O log nasce ligado, como o resto do que o Python já tem (decisão 7).
