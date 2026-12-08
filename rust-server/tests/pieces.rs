@@ -1251,3 +1251,41 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
     goa2::end_phase::end_phase_cleanup(&g, &mut st);
     assert_eq!(st.markers, [None; 3]);
 }
+
+/// Deslocamento em dupla (F11, This Way! do Hanu e o Pyro do Widget): a casa da âncora vale se
+/// as duas chegadas e os dois caminhos estão livres; o parceiro anda o mesmo vetor, e anda
+/// primeiro quando está no caminho da âncora.
+#[test]
+fn co_directional_drag_moves_both_by_the_same_vector() {
+    let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
+    let (me, ally) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 6);
+    st.place(me, line[0]);
+    st.place(ally, line[1]);
+    st.place(st.minions[0][0], line[5]);
+    st.ctx.set(Key::VictimId, Val::Entity(me));
+    st.ctx.set(Key::PushTarget, Val::Entity(ally));
+    let valid = Filter::CoMoverValidHex {
+        anchor_key: Key::VictimId,
+        partner_key: Key::PushTarget,
+        ignore_path_obstacles: false,
+    }
+    .bind(&g, &st);
+    let ok = |t: u16| valid.check(&g, &st, Cand::Tile(t));
+    assert!(ok(line[2]) && ok(line[3]));
+    assert!(!ok(line[4]), "o parceiro cairia no lacaio");
+    assert!(!ok(line[0]), "sem sair do lugar");
+    st.ctx
+        .set(Key::PushDest, Val::Hex(g.board.tile(line[3]).hex));
+    run(
+        &g,
+        &mut st,
+        vec![Step::CoDirectionalDrag {
+            keys: [Key::VictimId, Key::PushTarget, Key::PushDest, Key::PullDest],
+            ignore_path_obstacles: false,
+            anchor_is_token: false,
+        }],
+    );
+    assert_eq!(st.pos[me as usize], Some(line[3]));
+    assert_eq!(st.pos[ally as usize], Some(line[4]));
+}

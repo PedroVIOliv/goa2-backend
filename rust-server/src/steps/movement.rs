@@ -450,3 +450,61 @@ pub fn swap_units(
     });
     StepResult::done()
 }
+
+/// `CoDirectionalDragStep`: o destino do parceiro é o dele mais o vetor da âncora. Quem está no
+/// caminho da âncora anda primeiro, para abrir passagem. A casa da âncora já foi validada pelo
+/// `CoMoverValidHex` da seleção.
+pub fn co_directional_drag(
+    keys: [Key; 4],
+    ignore_path_obstacles: bool,
+    anchor_is_token: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let [anchor_key, partner_key, anchor_dest_key, partner_dest_key] = keys;
+    let (Some(a), Some(p), Some(dest)) = (
+        st.ctx.entity(anchor_key),
+        st.ctx.entity(partner_key),
+        ctx_hex(st, anchor_dest_key),
+    ) else {
+        return StepResult::done();
+    };
+    let (Some(at), Some(pt)) = (st.pos[a as usize], st.pos[p as usize]) else {
+        return StepResult::done();
+    };
+    let (ah, ph) = (game.board.tile(at).hex, game.board.tile(pt).hex);
+    let partner_dest = crate::board::Hex::new(
+        ph.q.wrapping_add(dest.q.wrapping_sub(ah.q)),
+        ph.r.wrapping_add(dest.r.wrapping_sub(ah.r)),
+    );
+    let range = ah.distance(dest) as i32;
+    st.ctx.set(partner_dest_key, Val::Hex(partner_dest));
+    let unit_move = |unit: Key, destination_key: Key| -> Frame {
+        MoveUnit {
+            unit: UnitRef::Key(unit),
+            destination_key,
+            range,
+            pass_through: ignore_path_obstacles,
+            force_straight_line: true,
+            ..Default::default()
+        }
+        .into()
+    };
+    let anchor_move = if anchor_is_token {
+        crate::steps::markers::MoveToken {
+            pass_through: ignore_path_obstacles,
+            force_straight_line: true,
+            ..crate::steps::markers::MoveToken::new(anchor_key, anchor_dest_key, range)
+        }
+        .into()
+    } else {
+        unit_move(anchor_key, anchor_dest_key)
+    };
+    let partner_move = unit_move(partner_key, partner_dest_key);
+    let partner_first = ah.line_to(dest).is_some_and(|line| line.contains(&ph));
+    StepResult::then(if partner_first {
+        vec![partner_move, anchor_move]
+    } else {
+        vec![anchor_move, partner_move]
+    })
+}
