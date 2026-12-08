@@ -84,6 +84,39 @@ fn spectator_ceiling_is_a_setting_that_starts_off() {
 }
 
 #[test]
+fn spectators_share_one_message_and_a_seat_frees_when_one_leaves() {
+    let mut live = game(Some(2));
+    let mut player = join(&mut live, Seat::Hero(0), 1, 32);
+    let mut a = join(&mut live, Seat::Spectator, 2, 32);
+    let mut b = join(&mut live, Seat::Spectator, 3, 32);
+    drain(&mut a);
+    drain(&mut b);
+    let first = drain(&mut player);
+    let card = first_card(first[0].as_ref().unwrap(), "hero_arien");
+    say(
+        &mut live,
+        1,
+        &json!({"type": "COMMIT_CARD", "card_id": card}).to_string(),
+    );
+    // A `STATE_UPDATE` da arquibancada é montada uma vez: a mesma `Arc` vai a todos.
+    let (Ok(Out::Text(for_a)), Ok(Out::Text(for_b))) = (a.try_recv(), b.try_recv()) else {
+        panic!("cada espectador recebe a `STATE_UPDATE` da jogada");
+    };
+    assert!(std::sync::Arc::ptr_eq(&for_a, &for_b));
+    assert!(for_a.contains(r#""type":"STATE_UPDATE""#));
+    // Quem sai deixa a vaga: o próximo entra, e quem ficou segue recebendo.
+    live.handle(Cmd::Leave { conn: 3 });
+    assert_eq!(live.connections(), 2);
+    let mut c = join(&mut live, Seat::Spectator, 4, 8);
+    assert_eq!(drain(&mut c)[0].as_ref().unwrap()["type"], "STATE_UPDATE");
+    assert_eq!(live.connections(), 3);
+    let mut d = join(&mut live, Seat::Spectator, 5, 8);
+    assert_eq!(drain(&mut d), [Err((1013, "Too many spectators"))]);
+    say(&mut live, 2, r#"{"type":"GET_VIEW"}"#);
+    assert_eq!(drain(&mut a)[0].as_ref().unwrap()["type"], "STATE_UPDATE");
+}
+
+#[test]
 fn slow_client_is_dropped_and_the_others_keep_receiving() {
     let mut live = game(None);
     let mut fast = join(&mut live, Seat::Hero(0), 1, 64);

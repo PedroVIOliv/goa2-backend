@@ -183,6 +183,7 @@ impl Rig {
             created_at: 0.0,
             joined: false,
             undo: true,
+            swaps: None,
         };
         let log_setup = Setup {
             map: setup["map"].as_str().unwrap().into(),

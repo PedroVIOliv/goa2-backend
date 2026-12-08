@@ -8,6 +8,9 @@ mesma pasta. Confere, com os mesmos tokens:
   - depois de um rewind aprovado por votação, matar de novo devolve o estado do rewind;
   - com `GOA2_MAX_GAMES=1`, a partida parada sai da memória quando outra é criada e volta, igual,
     no próximo acesso;
+  - um pedido de troca de posição inicial pendente (2 x 2, estado de tela que o log não guarda)
+    sobrevive à morte: volta nas duas visões com o mesmo id, a resposta ao id de antes vale, o pedido
+    seguinte tem id novo, e quem já confirmou a carta não deixa pedido para trás;
   - com `GOA2_REPLAY=0`, nenhum arquivo é escrito.
 
 Uso (da raiz do repo; `websockets` vem do Python da referência):
@@ -242,6 +245,70 @@ async def scenario_kill():
     kill(server)
 
 
+async def scenario_swaps():
+    print("== pedido de troca pendente, depois SIGKILL (2 x 2) ==")
+    server = start()
+    game = {"map_name": "forgotten_island", "red_heroes": ["Arien", "Rowenna"],
+            "blue_heroes": ["Brogan", "Misa"], "game_type": "LONG", "cheats_enabled": True}
+    status, created = http("POST", "/games", game)
+    check(status == 201, "partida 2 x 2 criada")
+    game_id = created["game_id"]
+    tokens = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
+    arien, rowenna = "hero_arien", "hero_rowenna"
+
+    def requests(table, hero):
+        return table.latest[hero]["view"]["starting_position"]["requests"]
+
+    async def swap(table, hero, **kw):
+        await table.say(hero, {"type": "STARTING_POSITION", **kw})
+
+    table = Table(game_id, tokens)
+    await table.open()
+    await swap(table, arien, op="request_swap", target=rowenna)
+    await table.say(rowenna, {"type": "GET_VIEW"})
+    asked = requests(table, rowenna)
+    check(len(asked) == 1, "o pedido aparece para quem foi pedido")
+    check(len(log_lines(game_id)) == 1, "pedir não vai para o log")
+    await table.close()
+    kill(server)
+
+    server = start()
+    table = Table(game_id, tokens)
+    await table.open()
+    for hero in (arien, rowenna):
+        await table.say(hero, {"type": "GET_VIEW"}, 0.3)
+    check(requests(table, rowenna) == asked and requests(table, arien) == asked,
+          "depois do SIGKILL o pedido volta nas duas visões, com o mesmo id")
+    await swap(table, rowenna, op="respond_swap", request_id=asked[0]["id"], accept=True)
+    check(log_lines(game_id)[-1]["type"] == "starting_position", "a resposta ao id de antes da morte vale (a troca entra no log)")
+    await swap(table, arien, op="request_swap", target=rowenna)
+    await table.say(rowenna, {"type": "GET_VIEW"}, 0.3)
+    again = requests(table, rowenna)
+    check(len(again) == 1 and again[0]["id"] != asked[0]["id"], "o pedido seguinte tem id novo")
+    await table.close()
+    kill(server)
+
+    server = start()
+    table = Table(game_id, tokens)
+    await table.open()
+    await table.say(rowenna, {"type": "GET_VIEW"}, 0.3)
+    check(requests(table, rowenna) == again, "o segundo pedido também volta")
+    me = next(h for t in table.latest[rowenna]["view"]["teams"].values() for h in t["heroes"] if h["id"] == rowenna)
+    await table.say(rowenna, {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"]})
+    await table.say(arien, {"type": "GET_VIEW"}, 0.3)
+    check(requests(table, arien) == [], "quem confirma a carta apaga o pedido")
+    await table.close()
+    kill(server)
+
+    server = start()
+    table = Table(game_id, tokens)
+    await table.open()
+    await table.say(arien, {"type": "GET_VIEW"}, 0.3)
+    check(requests(table, arien) == [], "e o pedido apagado não volta depois de outra morte")
+    await table.close()
+    kill(server)
+
+
 async def scenario_off():
     print("== GOA2_REPLAY=0: nada em disco ==")
     off = os.path.join(DIR, "off")
@@ -271,6 +338,7 @@ async def main():
     shutil.rmtree(DIR, ignore_errors=True)
     os.makedirs(DIR)
     await scenario_kill()
+    await scenario_swaps()
     await scenario_off()
     print("FALHAS:" if failures else "tudo certo", *failures, sep="\n  " if failures else " ")
     sys.exit(1 if failures else 0)

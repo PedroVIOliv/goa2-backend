@@ -14,6 +14,7 @@
 use crate::config::Config;
 use crate::ids;
 use crate::live::{self, Cmd, GameLog, GamePosition, Live, Seat, Stats};
+use crate::rate_limit::Limiter;
 use crate::store::{self, Meta};
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::Board;
@@ -185,6 +186,8 @@ pub struct Registry {
     jobs: Arc<tokio::sync::Semaphore>,
     /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
     pub bake_gate: tokio::sync::Mutex<()>,
+    /// O limite de criação por IP (`POST /games`; o `POST /drafts` da F10 usa o mesmo).
+    pub creation: Limiter,
 }
 
 fn text_pt(e: impl std::fmt::Display) -> String {
@@ -208,6 +211,7 @@ impl Registry {
         boards.sort_by(|a, b| a.0.cmp(&b.0));
         let inner = Self::scan_disk(&config);
         let jobs = Arc::new(tokio::sync::Semaphore::new(config.replay_jobs.max(1)));
+        let create_limit = config.create_limit_per_hour;
         Ok(Arc::new(Registry {
             config,
             heroes: Arc::new(heroes),
@@ -218,6 +222,7 @@ impl Registry {
             next_conn: AtomicU64::new(1),
             jobs,
             bake_gate: tokio::sync::Mutex::new(()),
+            creation: Limiter::new(create_limit),
         }))
     }
 
@@ -566,7 +571,7 @@ impl Registry {
             .find(|(n, _)| *n == log.setup.map)
             .map(|(_, b)| b.clone())
             .ok_or_else(|| format!("map '{}' does not exist on this server", log.setup.map))?;
-        let replayed = replay::restore(
+        let mut replayed = replay::restore(
             &log.setup,
             &log.decisions,
             board,
@@ -574,6 +579,12 @@ impl Registry {
             meta.options(),
         )
         .map_err(|e| e.to_string())?;
+        // Os pedidos de troca de posição pendentes não estão no log: voltam do `meta.json`.
+        if let Some(swaps) = &meta.swaps {
+            replayed
+                .session
+                .restore_swaps(&replayed.st, swaps.issued, swaps.requests());
+        }
         let ids: Vec<&String> = replayed.game.heroes.iter().map(|h| &h.id).collect();
         if ids.len() != meta.heroes.len() || ids.iter().zip(&meta.heroes).any(|(a, b)| *a != b) {
             return Err("the heroes in the game metadata do not match the replay log".into());
@@ -802,6 +813,7 @@ impl Registry {
                     created_at,
                     joined: false,
                     undo: options.undo,
+                    swaps: None,
                 };
                 let header = store::setup_line(&game_id, &setup, &hero_names, created_at)
                     .map_err(CreateError::internal)?;
@@ -860,6 +872,267 @@ impl Registry {
             game_id,
             player_tokens,
             spectator_token,
+        })
+    }
+}
+
+/// Quanto uma partida que ninguém abriu espera antes de ser apagada (`UNJOINED_GAME_TTL_SECONDS`).
+pub const UNJOINED_TTL: Duration = Duration::from_secs(24 * 3600);
+/// De quanto em quanto a limpeza roda (no Python: 5 min para as não abertas, 1 h para o resto).
+pub const SWEEP_EVERY: Duration = Duration::from_secs(300);
+
+/// O que uma limpeza fez.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Partidas sem jogada há mais que `GOA2_GAME_TTL_DAYS`: os tokens deixaram de valer e o
+    /// `meta.json` foi apagado (o log fica como replay).
+    pub stale: usize,
+    /// Partidas que nenhum jogador abriu em 24 h: `meta.json` e log apagados (o log fica se há
+    /// relatório de bug aberto ou link compartilhado).
+    pub unjoined: usize,
+    /// Logs de replay sem escrita há mais que `GOA2_REPLAY_TTL_DAYS`.
+    pub replays: usize,
+    /// Partidas terminadas e paradas há uma hora que saíram da memória (voltam do log).
+    pub unloaded: usize,
+}
+
+/// Segundos desde 1970 de um instante de arquivo.
+fn secs_of(time: std::time::SystemTime) -> f64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn mtime(path: &std::path::Path) -> Option<f64> {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .map(secs_of)
+}
+
+/// O que a limpeza vê de uma partida do índice.
+struct Seen {
+    id: String,
+    connections: usize,
+    finished: bool,
+    idle: Duration,
+    /// A fila e a geração, só das carregadas (para pedir a saída da memória).
+    live: Option<(mpsc::Sender<Cmd>, u64)>,
+}
+
+impl Registry {
+    /// A limpeza do disco, no relógio de parede. Ver `sweep_at`.
+    pub async fn sweep(self: &Arc<Self>) -> Swept {
+        self.sweep_at(store::now_secs()).await
+    }
+
+    /// A limpeza (`cleanup_stale_games`, `expire_unjoined_games`, `unload_idle_finished_games` e
+    /// `cleanup_old_replays` do Python), com a hora dada em segundos desde 1970:
+    ///
+    /// 1. partida sem jogada (a hora do arquivo do log e do `meta.json`) há mais que
+    ///    `game_ttl`: sai do índice e perde o `meta.json`; entrar, assistir e reconectar não contam;
+    /// 2. partida que nenhum jogador abriu em 24 h, sem conexão e sem nenhuma jogada: sai do índice
+    ///    e perde o `meta.json` e o log (o log fica se está preso por relatório aberto ou link);
+    /// 3. log de replay sem escrita há mais que `replay_ttl`, de partida que já não existe e que não
+    ///    está presa por relatório aberto ou link;
+    /// 4. partida terminada e parada há uma hora: sai da memória (o log a traz de volta).
+    ///
+    /// Tudo o que mexe em arquivo roda fora das tarefas do runtime. Sem log (`store: None`) não há o
+    /// que limpar.
+    pub async fn sweep_at(self: &Arc<Self>, now: f64) -> Swept {
+        let Some(disk) = self.config.store.clone() else {
+            return Swept::default();
+        };
+        // A mesma porta de subir e descer partidas: nenhuma volta corre junto com a limpeza.
+        let _gate = self.admission.lock().await;
+        let seen: Vec<Seen> = self
+            .lock()
+            .games
+            .iter()
+            .map(|(id, entry)| match &entry.slot {
+                Slot::Live {
+                    commands,
+                    stats,
+                    generation,
+                } => Seen {
+                    id: id.clone(),
+                    connections: stats.connections(),
+                    finished: stats.finished(),
+                    idle: stats.idle(),
+                    live: (!commands.is_closed()).then(|| (commands.clone(), *generation)),
+                },
+                _ => Seen {
+                    id: id.clone(),
+                    connections: 0,
+                    finished: false,
+                    idle: Duration::ZERO,
+                    live: None,
+                },
+            })
+            .collect();
+
+        let (game_ttl, replay_ttl) = (self.config.game_ttl, self.config.replay_ttl);
+        let pinned = self.pinned_games();
+        let ids: Vec<(String, usize, bool)> = seen
+            .iter()
+            .map(|s| (s.id.clone(), s.connections, s.finished))
+            .collect();
+        let disk_for_scan = disk.clone();
+        let scanned = Registry::blocking(move || {
+            let mut stale = Vec::new();
+            let mut unjoined = Vec::new();
+            for (id, connections, finished) in ids {
+                let meta_path = disk_for_scan.meta_path(&id);
+                let log_path = disk_for_scan.log_path(&id);
+                let last = match (mtime(&meta_path), mtime(&log_path)) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+                // Sem arquivo é sem jogo (o Python também larga a partida sem save).
+                if last.is_none_or(|t| game_ttl.is_some_and(|ttl| now - t > ttl.as_secs_f64())) {
+                    stale.push(id);
+                    continue;
+                }
+                let Ok(meta) = Meta::read(&meta_path) else {
+                    continue;
+                };
+                if !meta.joined
+                    && connections == 0
+                    && !finished
+                    && meta.created_at <= now - UNJOINED_TTL.as_secs_f64()
+                    // Uma jogada no log prova que alguém jogou: aí a partida não é "não aberta".
+                    && store::read_log(&log_path).is_ok_and(|log| log.decisions.is_empty())
+                {
+                    unjoined.push(id);
+                }
+            }
+            (stale, unjoined)
+        })
+        .await;
+        let (stale, unjoined) = match scanned {
+            Ok(found) => found,
+            Err(why) => {
+                live::log(&format!("limpeza: não consegui varrer o disco: {why}"));
+                return Swept::default();
+            }
+        };
+
+        // Primeiro o índice (os tokens deixam de valer), depois os arquivos.
+        let gone: HashSet<String> = stale.iter().chain(&unjoined).cloned().collect();
+        if !gone.is_empty() {
+            let mut inner = self.lock();
+            inner.games.retain(|id, _| !gone.contains(id));
+            inner.tokens.retain(|_, (game, _)| !gone.contains(game));
+        }
+        let remaining: HashSet<String> = self.lock().games.keys().cloned().collect();
+        let (stale_n, unjoined_n) = (stale.len(), unjoined.len());
+        let deleted = Registry::blocking(move || {
+            for id in &stale {
+                if let Err(e) = std::fs::remove_file(disk.meta_path(id))
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    live::log(&format!("limpeza: {id}: não apaguei o meta.json: {e}"));
+                }
+            }
+            for id in &unjoined {
+                let _ = std::fs::remove_file(disk.meta_path(id));
+                if !pinned.contains(id) {
+                    let _ = std::fs::remove_file(disk.log_path(id));
+                }
+            }
+            // Replays vencidos: por hora de escrita, fora os de partidas que ainda existem e os
+            // presos por relatório aberto ou link.
+            let mut replays = 0;
+            if let Some(ttl) = replay_ttl
+                && let Ok(entries) = std::fs::read_dir(&disk.replays)
+            {
+                for entry in entries.filter_map(Result::ok) {
+                    let path = entry.path();
+                    let Some(id) = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(|n| n.strip_suffix(".jsonl"))
+                    else {
+                        continue;
+                    };
+                    if pinned.contains(id) || remaining.contains(id) {
+                        continue;
+                    }
+                    if mtime(&path).is_some_and(|t| now - t > ttl.as_secs_f64())
+                        && std::fs::remove_file(&path).is_ok()
+                    {
+                        replays += 1;
+                    }
+                }
+            }
+            replays
+        })
+        .await
+        .unwrap_or_else(|why| {
+            live::log(&format!("limpeza: não consegui apagar os arquivos: {why}"));
+            0
+        });
+
+        // As terminadas e paradas saem da memória.
+        let mut unloaded = 0;
+        for seen in seen {
+            if gone.contains(&seen.id)
+                || !seen.finished
+                || seen.connections > 0
+                || seen.idle < self.config.finished_idle
+            {
+                continue;
+            }
+            if let Some((commands, generation)) = &seen.live
+                && self.evict(&seen.id, commands, *generation).await
+            {
+                unloaded += 1;
+            }
+        }
+        let swept = Swept {
+            stale: stale_n,
+            unjoined: unjoined_n,
+            replays: deleted,
+            unloaded,
+        };
+        if swept != Swept::default() {
+            live::log(&format!("limpeza: {swept:?}"));
+        }
+        swept
+    }
+
+    /// As partidas presas: com relatório de bug aberto ou link compartilhado (`open_report_game_ids`
+    /// e `shared_game_ids` do Python). O log delas não é apagado.
+    fn pinned_games(&self) -> HashSet<String> {
+        let mut pinned = HashSet::new();
+        if let Some(dir) = &self.config.bug_report_dir {
+            pinned.extend(
+                crate::bugs::list(dir)
+                    .into_iter()
+                    .filter(|r| r.status == "open")
+                    .map(|r| r.game_id),
+            );
+        }
+        if let Some(root) = &self.config.share_dir {
+            pinned.extend(
+                crate::shares::list(root)
+                    .iter()
+                    .filter_map(|s| s["game_id"].as_str().map(str::to_string)),
+            );
+        }
+        pinned
+    }
+
+    /// A limpeza periódica, numa tarefa só. Um pânico numa rodada não derruba a seguinte.
+    pub fn spawn_sweeper(self: &Arc<Self>, every: Duration) -> tokio::task::JoinHandle<()> {
+        let registry = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let round = Arc::clone(&registry);
+                if let Err(e) = tokio::spawn(async move { round.sweep().await }).await {
+                    live::log(&format!("limpeza: a rodada caiu: {e}"));
+                }
+            }
         })
     }
 }
@@ -927,6 +1200,65 @@ mod tests {
             !maps.contains(&"across_the_river"),
             "mapa de várias faixas ainda não joga"
         );
+    }
+
+    /// A limpeza solta da memória a partida terminada e parada (e só ela): a que ainda tem conexão,
+    /// a que não terminou e a que está parada há menos que o limite ficam.
+    #[tokio::test]
+    async fn the_sweep_unloads_only_finished_games_with_nobody_connected() {
+        let config = Config {
+            store: Some(crate::store::Store {
+                replays: std::env::temp_dir().join(format!("goa2-sweep-r-{}", std::process::id())),
+                games: std::env::temp_dir().join(format!("goa2-sweep-g-{}", std::process::id())),
+            }),
+            finished_idle: Duration::ZERO,
+            test_seed: Some(3),
+            ..Config::default()
+        };
+        let dirs = config.store.clone().expect("store");
+        let reg = Registry::new(config).expect("registro");
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(
+                reg.create(new_game("Arien", "Brogan"))
+                    .await
+                    .expect("cria")
+                    .game_id,
+            );
+        }
+        let stats = |id: &str| match &reg.lock().games[id].slot {
+            Slot::Live { stats, .. } => Arc::clone(stats),
+            _ => panic!("a partida devia estar na memória"),
+        };
+        // Terminada e sem conexão; terminada com uma conexão; sem terminar.
+        stats(&ids[0]).touch(0, true);
+        stats(&ids[1]).touch(1, true);
+        stats(&ids[2]).touch(0, false);
+        assert_eq!(reg.sweep().await.unloaded, 1);
+        let slots: Vec<bool> = ids
+            .iter()
+            .map(|id| matches!(reg.lock().games[id].slot, Slot::Unloaded))
+            .collect();
+        assert_eq!(slots, [true, false, false]);
+        // Quem foi solto volta do log no próximo acesso.
+        assert!(reg.game(&ids[0]).await.is_ok());
+        // Com o limite padrão (1 h), uma partida recém-terminada fica.
+        let slow = Registry::new(Config {
+            store: Some(dirs.clone()),
+            ..Config::default()
+        })
+        .expect("registro");
+        let id = slow
+            .create(new_game("Arien", "Brogan"))
+            .await
+            .expect("cria")
+            .game_id;
+        if let Slot::Live { stats, .. } = &slow.lock().games[&id].slot {
+            stats.touch(0, true);
+        }
+        assert_eq!(slow.sweep().await.unloaded, 0);
+        let _ = std::fs::remove_dir_all(&dirs.replays);
+        let _ = std::fs::remove_dir_all(&dirs.games);
     }
 
     #[tokio::test]

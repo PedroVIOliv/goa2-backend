@@ -31,7 +31,7 @@ os.environ.update(
         "GOA2_BUG_REPORT_DIR": os.path.join(OUT, "bug_reports"),
         "GOA2_SHARE_DIR": os.path.join(OUT, "shares"),
         "GOA2_PREWARM_WORKERS": "0",
-        "GOA2_CREATE_LIMIT_PER_HOUR": "1000",
+        "GOA2_CREATE_LIMIT_PER_HOUR": os.environ.get("GOA2_CREATE_LIMIT_PER_HOUR", "1000"),
     }
 )
 

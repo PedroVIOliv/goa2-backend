@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -26,6 +26,15 @@ companheiro (e com o inimigo, consigo mesmo, sem alvo), um pedido que some quand
 carta, `CHEATS_GOLD` (certo, herói que não existe, quantia zero e negativa, sem quantia),
 `UNCOMMIT_CARD` e `FINISH_PLANNING` (certos e recusados), `PASS_TURN` recusado e mover depois de
 confirmar. Os ids dos pedidos de troca vão como os do Python (o comparador os traduz).
+`--sala` (F8): dois espectadores a mais além do primeiro (um deles sai na decisão 5 e um novo entra
+no lugar; todos recebem as mesmas mensagens que o espectador de sempre) e, no fim, o cenário da
+entrada inválida: uma conexão nova (de jogador ou de espectador) para cada mensagem torta (texto que
+não é JSON, tipo ausente, de outro tipo ou desconhecido, campos do tipo errado, `PING`, `POINTER` e
+votação malformados, o que o espectador não pode mandar). Cada conexão se chama `sala-<caso>` e é
+comparada quadro a quadro. As poucas entradas em que o Rust responde diferente do Python de
+propósito (JSON que não é objeto, `type` que é lista ou objeto, `NaN`, aninhamento acima de 128
+níveis, quadro binário) ficam em conexões `sala-dif-*`, e o que o Rust tem de responder está numa tabela em
+`comparar_sessoes.py` (seção 7 do desenho). `--silencio` vale para a espera depois de cada mensagem.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -64,6 +73,7 @@ _args.add_argument("--varia", action="store_true")
 _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _args.add_argument("--prejogo", action="store_true")
+_args.add_argument("--sala", action="store_true")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -73,6 +83,7 @@ VARIA = _opts.varia
 QUIET = _opts.silencio
 REWIND_AT = _opts.rewind_em
 PREJOGO = _opts.prejogo
+SALA = _opts.sala
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -380,9 +391,109 @@ async def main():
         for name in tokens:
             await say(name, {"type": "GET_VIEW"})
 
+    async def sala_scenario():
+        print("== sala: entrada inválida (F8) ==")
+        arien = next(iter(tokens))
+        # (rótulo, quem, mensagens): uma conexão nova para cada caso; texto puro vai como veio, o que
+        # é objeto vai como JSON.
+        same = [
+            ("json-quebrado", arien, ["isto não é json"]),
+            ("vazio", arien, [""]),
+            ("lixo-no-fim", arien, ['{"type":"GET_VIEW"} lixo']),
+            ("aninhado-fundo-aberto", arien, ["[" * 60000]),
+            ("sem-tipo", arien, [{}]),
+            ("tipo-numero", arien, [{"type": 5}]),
+            ("tipo-nulo", arien, [{"type": None}]),
+            ("tipo-booleano", arien, [{"type": True}]),
+            ("tipo-minusculo", arien, [{"type": "get_view"}]),
+            ("get-view-extras", arien, [{"type": "GET_VIEW", "client_action_id": "s1", "lixo": [1, 2]}]),
+            ("client-action-id-torto", arien, [{"type": "GET_VIEW", "client_action_id": "com espaço"}]),
+            ("commit-sem-carta", arien, [{"type": "COMMIT_CARD"}]),
+            ("commit-carta-nula", arien, [{"type": "COMMIT_CARD", "card_id": None}]),
+            ("commit-carta-lista", arien, [{"type": "COMMIT_CARD", "card_id": ["x"]}]),
+            ("commit-carta-que-nao-existe", arien, [{"type": "COMMIT_CARD", "card_id": "nao_existe"}]),
+            ("submit-sem-pedido", arien, [{"type": "SUBMIT_INPUT"}]),
+            ("submit-pedido-numero", arien, [{"type": "SUBMIT_INPUT", "request_id": 5}]),
+            ("submit-pedido-velho", arien, [{"type": "SUBMIT_INPUT", "request_id": "velho", "selection": 1}]),
+            ("uncommit", arien, [{"type": "UNCOMMIT_CARD"}]),
+            ("pass-turn", arien, [{"type": "PASS_TURN"}]),
+            ("finish-planning", arien, [{"type": "FINISH_PLANNING"}]),
+            ("cheats-sem-campos", arien, [{"type": "CHEATS_GOLD"}]),
+            ("starting-position-vazio", arien, [{"type": "STARTING_POSITION"}]),
+            ("ping-sem-alvo", arien, [{"type": "PING"}]),
+            ("ping-alvo-nao-objeto", arien, [{"type": "PING", "target": 5}]),
+            ("ping-tipo-ruim", arien, [{"type": "PING", "target": {"kind": "X"}}]),
+            ("ping-hex-ruim", arien, [{"type": "PING", "target": {"kind": "HEX", "hex": {"q": "a"}}}]),
+            ("ping-carta-ruim", arien, [{"type": "PING", "target": {"kind": "CARD"}}]),
+            ("pointer-x-texto", arien, [{"type": "POINTER", "x": "1", "z": 2}]),
+            ("pointer-fora-da-mesa", arien, [{"type": "POINTER", "x": 1000, "z": 0}]),
+            ("pointer-sem-nada", arien, [{"type": "POINTER"}]),
+            ("pointer-zona-ruim", arien, [{"type": "POINTER", "target_hero_id": "hero_arien", "zone": "nao"}]),
+            ("propose-sem-familia", arien, [{"type": "PROPOSE_OVERRIDE"}]),
+            ("propose-familia-ruim", arien, [{"type": "PROPOSE_OVERRIDE", "family": "nao", "to": 0}]),
+            ("propose-alvo-texto", arien, [{"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": "a"}]),
+            ("vote-sem-proposta", arien, [{"type": "VOTE_OVERRIDE", "proposal_id": "x", "approve": True}]),
+            ("cancel-sem-proposta", arien, [{"type": "CANCEL_OVERRIDE"}]),
+            ("rollback-sem-pedido", arien, [{"type": "ROLLBACK"}]),
+            ("duas-mensagens-tortas", arien, ["{", "[", {"type": "GET_VIEW"}]),
+            ("espectador-json-quebrado", "spectator", ["isto não é json"]),
+            ("espectador-get-view", "spectator", [{"type": "GET_VIEW"}]),
+            ("espectador-get-view-id", "spectator", [{"type": "GET_VIEW", "client_action_id": "e1"}]),
+            ("espectador-sem-tipo", "spectator", [{}]),
+            ("espectador-comita", "spectator", [{"type": "COMMIT_CARD", "card_id": "x"}]),
+            ("espectador-ping", "spectator", [{"type": "PING"}]),
+            ("espectador-pointer", "spectator", [{"type": "POINTER", "x": 1, "z": 1}]),
+            ("espectador-propoe", "spectator", [{"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0}]),
+            ("espectador-tipo-numero", "spectator", [{"type": 5}]),
+        ]
+        # Onde o Rust responde diferente do Python de propósito (seção 7 do desenho).
+        differ = [
+            ("dif-nao-objeto-lista", arien, ["[1,2]"]),
+            ("dif-nao-objeto-nulo", arien, ["null"]),
+            ("dif-nao-objeto-numero", arien, ["5"]),
+            ("dif-nao-objeto-texto", arien, ['"oi"']),
+            ("dif-espectador-nao-objeto", "spectator", ["[1,2]"]),
+            # `type` que não se pode pôr num conjunto: o Python estoura no `in` e derruba a conexão.
+            ("dif-tipo-lista", arien, [{"type": ["a"]}]),
+            ("dif-tipo-objeto", arien, [{"type": {"a": 1}}]),
+            ("dif-nan", arien, ['{"type":"GET_VIEW","x":NaN}']),
+            # Mais fundo que o limite de recursão do `serde_json` (128): o Python aceita.
+            ("dif-aninhado-fechado", arien, ['{"type":"GET_VIEW","x":' + "[" * 200 + "]" * 200 + "}"]),
+            ("dif-binario", arien, [b'{"type":"GET_VIEW"}']),
+        ]
+        index = 0
+        for label, who, messages in [*same, *differ]:
+            index += 1
+            name = f"sala-{label}"
+            token = spectator if who == "spectator" else tokens[who]
+            ws = await connect(f"{WS}/games/{game_id}/ws?token={token}", max_size=None)
+            task = asyncio.create_task(reader(name, ws))
+            await asyncio.sleep(0.2)
+            await quiet()
+            for m in messages:
+                last_rx[0] = time.monotonic()
+                if isinstance(m, bytes):
+                    frames.append({"t": time.time(), "dir": "send", "conn": name, "raw": m.decode()})
+                    await ws.send(m)
+                elif isinstance(m, str):
+                    frames.append({"t": time.time(), "dir": "send", "conn": name, "raw": m[:80]})
+                    await ws.send(m)
+                else:
+                    await send(name, ws, m)
+                await quiet()
+                await asyncio.sleep(0.1)
+            # O Python derruba a conexão em alguns casos: o `reader` já gravou o fechamento.
+            try:
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.gather(task, return_exceptions=True)
+            print(f"caso {index}: {label}")
+
     conns = {}
     tasks = []
-    for name, token in [*tokens.items(), ("spectator", spectator)]:
+    extra_spectators = ["espectador2", "espectador3"] if SALA else []
+    for name, token in [*tokens.items(), ("spectator", spectator), *[(n, spectator) for n in extra_spectators]]:
         ws = await connect(f"{WS}/games/{game_id}/ws?token={token}", max_size=None)
         conns[name] = ws
         print("conectado", name, "extensões:", [type(e).__name__ for e in ws.protocol.extensions])
@@ -403,6 +514,15 @@ async def main():
         if REWIND_AT and decisions >= REWIND_AT and not rewound:
             rewound = True
             await rewind_scenario()
+        if SALA and decisions >= 5 and "espectador3" in conns:
+            # Um espectador sai no meio da partida; outro entra logo depois e vê o estado de então.
+            await conns.pop("espectador3").close()
+            await asyncio.sleep(0.3)
+            ws = await connect(f"{WS}/games/{game_id}/ws?token={spectator}", max_size=None)
+            conns["espectador4"] = ws
+            tasks.append(asyncio.create_task(reader("espectador4", ws)))
+            await asyncio.sleep(0.3)
+            await quiet()
         acted = False
         for hero_id in tokens:
             st = latest.get(hero_id)
@@ -473,6 +593,9 @@ async def main():
     print("fechamentos vistos:", closes)
     await ws2.close()
 
+    if SALA:
+        await sala_scenario()
+
     for ws in conns.values():
         await ws.close()
     for t in tasks:
@@ -502,7 +625,10 @@ async def main():
         if fr["dir"] == "recv":
             types[fr["msg"]["type"]] = types.get(fr["msg"]["type"], 0) + 1
     print("tipos recebidos:", types)
-    errors = [fr["msg"] for fr in frames if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR"]
+    # As conexões `sala-dif-*` são as de entrada que o Rust responde diferente de propósito: o
+    # comparador as confere à parte.
+    errors = [fr["msg"] for fr in frames
+              if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR" and not fr["conn"].startswith("sala-dif-")]
     print("erros:", errors)
 
 

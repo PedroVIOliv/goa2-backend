@@ -10,6 +10,7 @@ pub mod history;
 pub mod ids;
 pub mod live;
 pub mod overrides;
+pub mod rate_limit;
 pub mod registry;
 pub mod replays;
 pub mod rest;
