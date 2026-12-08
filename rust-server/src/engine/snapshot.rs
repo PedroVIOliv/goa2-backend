@@ -170,7 +170,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|m| entity(&m[0]))
             .collect();
     }
-    let token_pool = TOKEN_SUPPLY
+    let token_pool: Vec<Vec<EntityId>> = TOKEN_SUPPLY
         .iter()
         .map(|(_, _, name)| {
             snap["tokens"][*name]
@@ -266,7 +266,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         heroes,
         cards: card_states,
         minions,
-        token_pool,
+        token_pool: token_pool.into(),
         last_turn_positions: positions(&snap["last_loc"]),
         stack: Vec::new(),
         ctx: Default::default(),
