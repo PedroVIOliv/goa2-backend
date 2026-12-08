@@ -47,20 +47,32 @@ pub struct Issue {
 }
 
 impl Issue {
-    /// O erro como o FastAPI o devolve, com `prefix` na frente do `loc`.
+    /// O erro como o FastAPI o devolve, com `prefix` na frente do `loc`. Dois formatos mudam no
+    /// corpo de uma requisição (conferido contra o Python): um valor que não é objeto vira
+    /// `model_attributes_type` (o campo é validado a partir de atributos), e o `ctx.error` de um
+    /// `ValueError` sai como `{}` (o FastAPI serializa a exceção, não o texto dela).
     pub fn to_json(&self, prefix: &[&str]) -> Value {
         let loc: Vec<Value> = prefix
             .iter()
             .map(|p| json!(p))
             .chain(self.loc.iter().map(|p| json!(p)))
             .collect();
+        let (kind, msg, ctx) = match self.kind {
+            "model_type" => (
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from".to_string(),
+                None,
+            ),
+            "value_error" => ("value_error", self.msg.clone(), Some(json!({"error": {}}))),
+            kind => (kind, self.msg.clone(), self.ctx.clone()),
+        };
         let mut m = Map::new();
-        m.insert("type".into(), json!(self.kind));
+        m.insert("type".into(), json!(kind));
         m.insert("loc".into(), Value::Array(loc));
-        m.insert("msg".into(), json!(self.msg));
+        m.insert("msg".into(), json!(msg));
         m.insert("input".into(), self.input.clone());
-        if let Some(ctx) = &self.ctx {
-            m.insert("ctx".into(), ctx.clone());
+        if let Some(ctx) = ctx {
+            m.insert("ctx".into(), ctx);
         }
         Value::Object(m)
     }

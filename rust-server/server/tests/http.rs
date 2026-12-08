@@ -271,6 +271,11 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
     assert_eq!(status, 422, "{body}");
     assert_eq!(json_of(&body)["detail"][0]["type"], "value_error");
 
+    // Valor que não é objeto: o tipo do corpo de uma requisição (conferido contra o Python).
+    let (status, body) = http(addr, "POST", "/games", Some(&timed("7")), None);
+    assert_eq!(status, 422);
+    assert_eq!(json_of(&body)["detail"][0]["type"], "model_attributes_type");
+
     // Válido: 201, e a visão traz o `time_control` e o relógio esperando os jogadores.
     let (status, body) = http(addr, "POST", "/games", Some(&timed(&base(30, 0, 0))), None);
     assert_eq!(status, 201, "{body}");

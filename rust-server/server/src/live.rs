@@ -698,6 +698,12 @@ impl Live {
         if dead.is_empty() {
             return;
         }
+        let seats: Vec<Seat> = self
+            .conns
+            .iter()
+            .filter(|c| dead.contains(&c.id))
+            .map(|c| c.seat)
+            .collect();
         for c in self.conns.iter().filter(|c| dead.contains(&c.id)) {
             log(&format!(
                 "partida {}: conexão {} fechada (fila cheia ou fechada)",
@@ -705,6 +711,12 @@ impl Live {
             ));
         }
         self.conns.retain(|c| !dead.contains(&c.id));
+        for seat in seats {
+            let hero = self.seat_hero_id(seat);
+            if let Some(text) = &mut self.text {
+                text.ws_disconnect(hero.as_deref());
+            }
+        }
     }
 
     fn reply(&mut self, conn: usize, value: &Value) {
@@ -902,6 +914,7 @@ impl Live {
             Seat::Hero(_) => self.conns.iter().position(|c| c.seat == seat),
             Seat::Spectator => None,
         };
+        let superseded = previous.is_some();
         let at = match previous {
             Some(p) => {
                 let old = std::mem::replace(&mut self.conns[p], conn);
@@ -921,13 +934,19 @@ impl Live {
         {
             log.mark_joined();
         }
-        let shared = self.shared();
-        let update = self.state_update(&shared, Self::viewer(seat), &[], None);
-        self.reply(at, &update);
+        // O aviso de conexão vem antes do envio: se a conexão já morreu, a desconexão que
+        // `reply` registra fica depois dele, como no Python.
         let hero = self.seat_hero_id(seat);
         if let Some(text) = &mut self.text {
             text.ws_connect(hero.as_deref());
+            // A conexão velha acaba logo depois (o `finally` do tratador dela, no Python).
+            if superseded {
+                text.ws_disconnect(hero.as_deref());
+            }
         }
+        let shared = self.shared();
+        let update = self.state_update(&shared, Self::viewer(seat), &[], None);
+        self.reply(at, &update);
     }
 
     // ---- Mensagens do cliente --------------------------------------------------------------------
@@ -1219,6 +1238,21 @@ impl Live {
                     self.deliver(ci, &shared, message, &timer_events, id);
                     self.text_timing(&mutation, started, id);
                 } else {
+                    // O Python registra a resposta antes de o motor a recusar (a vez e o
+                    // `request_id` do tipo errado saem antes; o resto, não).
+                    if let Mutation::Submit { selection, .. } = &mutation
+                        && matches!(
+                            e,
+                            CommandError::AdvanceInPlanning
+                                | CommandError::NoPendingStep
+                                | CommandError::NoIssuedRequest
+                                | CommandError::RequestIdMismatch { .. }
+                                | CommandError::InvalidSelection
+                        )
+                        && let Some(text) = &mut self.text
+                    {
+                        text.input_response(&hero_id, selection);
+                    }
                     self.raised(ci, &hero_id, &e.to_string());
                     // Os avisos do relógio já valeram: todos os veem, inclusive quem errou.
                     if !timer_events.is_empty() {
@@ -1305,6 +1339,13 @@ impl Live {
     /// `clock`, `clock_turn`) e os lances automáticos no log de texto. Devolve os eventos
     /// (`TIMER_EXPIRED` e os dos lances), que vão na frente dos da jogada.
     fn absorb(&mut self, out: Emitted) -> Vec<Value> {
+        // Cada `clock` do log de decisões é também uma linha `CLOCK:` do log de texto.
+        let clock_events: Vec<String> = out
+            .records
+            .iter()
+            .filter(|r| r["type"] == "clock")
+            .filter_map(|r| r["event"].as_str().map(str::to_string))
+            .collect();
         for record in out.records {
             if let Value::Object(record) = record {
                 self.append_record(record);
@@ -1313,6 +1354,9 @@ impl Live {
         if let Some(text) = &mut self.text {
             for (result, round, turn) in &out.results {
                 text.session_result(result, *round, *turn);
+            }
+            for event in &clock_events {
+                text.clock(event);
             }
         }
         out.events
