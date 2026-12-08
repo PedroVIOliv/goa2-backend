@@ -16,8 +16,9 @@ dentro de `metadata` dos eventos que chegam por `STATE_UPDATE` sem `client_actio
 tem de bater: tipos e ordem das mensagens, padrão dos `request_id`, `ACTION_RESULT`, pedidos para
 quem decide, erros e os eventos de quem jogou.
 
-`--sem-desfazer`: enquanto o desfazer não existe no Rust (fatia F4), ignora a chave `can_rollback`
-dos pedidos. A resposta ao `ROLLBACK` não é ignorada: tem de bater.
+`--sem-desfazer`: ignora a chave `can_rollback` dos pedidos (serve a um servidor com o desfazer
+desligado). Sem ela, `can_rollback` é comparado como qualquer chave (presença e posição), e a
+resposta ao `ROLLBACK` também.
 
 `--sondas`: compara também a saída de texto das duas sondas (erros do REST, listas, handshakes).
 """
@@ -35,6 +36,7 @@ ID_KEYS = ("request_id", "ping_id", "proposal_id")
 TIME_KEYS = ("clock", "expires_at", "ts", "created_at")
 
 used = Counter()  # quantas vezes cada diferença permitida foi usada
+exercised = Counter()  # o que a comparação viu e bateu (não é diferença: mostra a cobertura)
 diffs = []  # diferenças fora da lista
 translate = {k: ({}, {}) for k in ID_KEYS}  # chave -> (python->rust, rust->python)
 
@@ -112,9 +114,11 @@ def cmp_silent(py, rs):
 def cmp_value(path, py, rs, ctx):
     if isinstance(py, dict) and isinstance(rs, dict):
         if ctx["sem_desfazer"] and ("can_rollback" in py or "can_rollback" in rs):
-            allow("can_rollback: o desfazer entra na F4")
+            allow("can_rollback: ignorado (--sem-desfazer)")
             py = {k: v for k, v in py.items() if k != "can_rollback"}
             rs = {k: v for k, v in rs.items() if k != "can_rollback"}
+        elif "can_rollback" in py and "type" in py and "prompt" in py:
+            exercised["pedidos com can_rollback comparados (chave e posição)"] += 1
         if list(py.keys()) != list(rs.keys()):
             if set(py) == set(rs):
                 differ(path, list(py), list(rs), "mesmas chaves, ordem diferente")
@@ -145,7 +149,14 @@ def cmp_value(path, py, rs, ctx):
     elif type(py) is not type(rs) and not (isinstance(py, (int, float)) and isinstance(rs, (int, float))):
         differ(path, py, rs, "tipos diferentes")
     elif py != rs:
-        differ(path, py, rs)
+        # Um texto com ids sorteados dentro (o `ERROR` de `request_id` velho cita o pedido em
+        # aberto): igual se o resto bate e cada id é o mesmo, pelo primeiro aparecimento.
+        a, b = HEX32.findall(py) if isinstance(py, str) else [], HEX32.findall(rs) if isinstance(rs, str) else []
+        if a and len(a) == len(b) and HEX32.sub("<id>", py) == HEX32.sub("<id>", rs):
+            for x, y in zip(a, b):
+                check_id(path, "request_id", x, y)
+        else:
+            differ(path, py, rs)
 
 
 def cmp_events(path, py, rs):
@@ -187,6 +198,8 @@ def cmp_frame(where, py, rs, sem_visao, sem_desfazer):
             differ(where, py.get("raw"), rs.get("raw"), "texto enviado")
         return
     msg_py, msg_rs = py["msg"], rs["msg"]
+    if py["dir"] == "send" and msg_py.get("type") == "ROLLBACK":
+        exercised["ROLLBACK enviados"] += 1
     # Quem jogou recebe os próprios eventos inteiros (`client_action_id`); os outros, o que o
     # filtro deixa passar. O `ACTION_RESULT` é sempre do autor.
     mine = msg_py.get("type") == "ACTION_RESULT" or "client_action_id" in msg_py
@@ -298,14 +311,15 @@ def compare_probes(py_path, rs_path):
         differ("sonda 4002", py[sa], rs[sb])
 
     # Erros recebidos pela sonda e quantas decisões foram jogadas.
-    for n in ("decisões jogadas",):
+    for n in ("decisões jogadas", "desfazeres pedidos"):
         la = [ln for k in py for ln in py[k] if ln.startswith(n)]
         lb = [ln for k in rs for ln in rs[k] if ln.startswith(n)]
         if la != lb:
             differ(f"sonda '{n}'", la, lb)
     for name in ("erros:",):
-        la = [ln for k in py for ln in py[k] if ln.startswith(name)]
-        lb = [ln for k in rs for ln in rs[k] if ln.startswith(name)]
+        # Os ids sorteados que o texto cita já foram conferidos nos quadros (`cmp_value`).
+        la = [HEX32.sub("<id>", ln) for k in py for ln in py[k] if ln.startswith(name)]
+        lb = [HEX32.sub("<id>", ln) for k in rs for ln in rs[k] if ln.startswith(name)]
         if la != lb:
             differ(f"sonda '{name}'", la, lb)
 
@@ -329,6 +343,9 @@ def main():
         print(f"{n:6d}  {name}")
     print("        de propósito, fora do que a sonda exercita: JSON que não é objeto recebe ERROR em vez de derrubar")
     print("        a conexão; cliente lento é desconectado; tetos de memória; parâmetros da compressão")
+    print("\n== o que a comparação exercitou ==")
+    for name, n in sorted(exercised.items()):
+        print(f"{n:6d}  {name}")
 
     print(f"\n== diferenças fora da lista: {len(diffs)} ==")
     for path, a, b, note in diffs[:40]:

@@ -6,19 +6,32 @@
 //! validações de `goa2/server/errors.py`. Sem rede e sem relógio: o servidor só entrega a jogada.
 //!
 //! O treino não usa a sessão: chama `phases` e `engine` direto, e por isso não paga nada por ela.
-//! Fora do `State` fica o que só o jogo ao vivo precisa (`last_phase`, o id do pedido em aberto).
+//! Fora do `State` fica o que só o jogo ao vivo precisa (`last_phase`, o id do pedido em aberto
+//! e a foto do desfazer).
 //!
-//! Ainda sem desfazer (F4): `can_rollback` nunca aparece no pedido.
+//! **Desfazer** (`GameSession._manage_rollback` e `rollback`): com `GameOptions::undo`, a sessão
+//! guarda **uma** foto (`State` clonado, ~5 KB) tirada no primeiro pedido acionável do dono do
+//! turno (a âncora), com o `request_id` dele; `rollback` devolve a foto e roda a pilha de novo,
+//! e o pedido volta com o id da âncora. As marcas de fronteira e de congelamento
+//! (`rollback_reanchor_pending`, `rollback_frozen`) são do motor (`engine::manage_rollback`);
+//! aqui só se decide quando a foto cai. Desligado (o padrão), nada é copiado e `can_rollback`
+//! nunca aparece.
 
 use crate::data::Action;
-use crate::domain::state::{CardId, Game, Phase, State};
+use crate::domain::state::{CardId, EntityId, Game, Phase, State};
+use crate::engine::context::{Key, Val};
 use crate::engine::phases;
-use crate::engine::{Choice, Player, ReqKind, Sel, process_stack, submit_input};
+use crate::engine::steps::Step;
+use crate::engine::{
+    Choice, Player, ReqKind, Sel, process_stack, process_stack_anchored, rollback_owner,
+    submit_input,
+};
 use crate::error::InputError;
 
 use crate::domain::wire::{event_json, player_id, request_json, selection_json};
 use serde_json::{Map, Value};
 use std::fmt;
+use std::sync::Arc;
 
 /// `SessionResultType`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -80,6 +93,9 @@ pub enum CommandError {
     NoIssuedRequest,
     /// `handler.submit_input`: o `request_id` não é o do pedido em aberto.
     RequestIdMismatch { got: String, expected: String },
+    /// `GameSession.rollback`: sem foto, foto de outro dono, desfazer congelado ou fronteira
+    /// depois da âncora.
+    NoRollbackSnapshot,
     /// A resposta não é nada que o motor saiba ler: o Python (que aceita qualquer JSON e deixa o
     /// passo pedir de novo) não tem este erro.
     InvalidSelection,
@@ -124,6 +140,7 @@ impl fmt::Display for CommandError {
                 py_repr(got),
                 py_repr(expected)
             ),
+            CommandError::NoRollbackSnapshot => write!(f, "No rollback snapshot available"),
             CommandError::InvalidSelection => write!(f, "Invalid selection"),
         }
     }
@@ -160,6 +177,26 @@ pub fn py_repr(text: &str) -> String {
     out
 }
 
+/// O que só o jogo ao vivo escolhe na criação da partida. O padrão é tudo desligado (o treino e
+/// qualquer partida sem a opção); o servidor liga o que o Python já tem.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct GameOptions {
+    /// Foto e âncora do desfazer (`create_rollback_snapshots`).
+    pub undo: bool,
+}
+
+/// A foto do desfazer (`_rollback_snapshot` e `_rollback_actor_id`). Fica numa `Arc` porque não
+/// muda depois de tirada: copiar a sessão (a transação de cada comando) não copia o estado.
+#[derive(Debug)]
+struct Photo {
+    /// O estado no momento da âncora, com o pedido da âncora em aberto e sem eventos.
+    state: State,
+    /// O `request_id` da âncora: é o que o pedido leva de volta depois do desfazer.
+    request_id: u128,
+    /// De quem é a foto (`rollback_owner` no momento dela).
+    owner: EntityId,
+}
+
 /// `GameSession`: o que o jogo ao vivo guarda ao lado do `State`.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -172,6 +209,10 @@ pub struct Session {
     request_id: Option<u128>,
     /// O id de cada herói da mesa (o `individual_winner_id` é um deles).
     hero_ids: Vec<&'static str>,
+    /// `_create_rollback_snapshots`.
+    undo: bool,
+    /// Uma foto no máximo: a âncora do trecho atual.
+    photo: Option<Arc<Photo>>,
 }
 
 /// O id do herói como `&'static str`, para o `winner` do resultado sair sem alocar. Cada id é
@@ -200,13 +241,15 @@ fn id_hex(id: u128) -> String {
 }
 
 impl Session {
-    pub fn new(game: &Game, st: &State) -> Session {
+    pub fn new(game: &Game, st: &State, options: GameOptions) -> Session {
         Session {
             last_phase: st.phase,
             seed: game.seed,
             issued: 0,
             request_id: None,
             hero_ids: game.heroes.iter().map(|h| intern(&h.id)).collect(),
+            undo: options.undo,
+            photo: None,
         }
     }
 
@@ -258,14 +301,140 @@ impl Session {
         }
     }
 
-    /// `_build_result`.
-    fn build_result(&mut self, game: &Game, st: &mut State) -> SessionResult {
+    /// `GameSession._manage_rollback`: tira ou derruba a foto e liga o `can_rollback` do pedido em
+    /// aberto. `boundary` diz se a marca de fronteira estava de pé no pedido
+    /// (`process_stack_anchored`). Desligado, a foto nunca existe e `can_rollback` nunca liga: não
+    /// há nada a fazer.
+    fn manage_rollback(&mut self, st: &mut State, boundary: bool) {
+        if !self.undo {
+            return;
+        }
+        let Some(owner) = rollback_owner(st) else {
+            self.photo = None;
+            return;
+        };
+        let Some(request) = &st.request else {
+            return;
+        };
+        if st.ctx.truthy(Key::RollbackFrozen) {
+            self.photo = None;
+            return;
+        }
+        // Uma fronteira dentro de um passo (mina, palpite) invalida a foto de antes dela.
+        if boundary {
+            self.photo = None;
+        }
+        // Pedido de outro jogador: fronteira do trecho (a marca é posta pelo motor).
+        if !matches!(request.player, Player::Hero(h) if st.hero_entity(h) == owner) {
+            self.photo = None;
+            return;
+        }
+        // O dono do turno mudou.
+        if self.photo.as_ref().is_some_and(|p| p.owner != owner) {
+            self.photo = None;
+        }
+        if self.photo.is_none() {
+            // O `ConfirmResolutionStep` herda a foto de um pedido anterior, nunca cria uma.
+            let confirm_only = matches!(
+                st.stack.last(),
+                Some(f) if matches!(f.step, Step::ConfirmResolution { .. })
+            );
+            if confirm_only {
+                return;
+            }
+            let Some(request_id) = self.request_id else {
+                return;
+            };
+            self.photo = Some(Arc::new(Photo {
+                state: st.clone(),
+                request_id,
+                owner,
+            }));
+        }
+        if let Some(request) = &mut st.request {
+            request.can_rollback = true;
+        }
+    }
+
+    /// Congela o desfazer até o fim da resolução (escolha automática por fim de tempo ou por bot:
+    /// `rollback_frozen` e a foto descartada). O motor pula o `ConfirmResolutionStep`.
+    pub fn freeze_rollback(&mut self, st: &mut State) {
+        st.ctx.set(Key::RollbackFrozen, Val::Bool(true));
+        self.photo = None;
+    }
+
+    /// `_build_result` depois de rodar a pilha; `boundary` vem de `process_stack_anchored`.
+    fn build_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
         let events: Vec<Value> = st
             .take_events()
             .iter()
             .map(|e| event_json(game, st, e))
             .collect();
         self.request_id = st.request.as_ref().map(|_| self.next_request_id());
+        self.manage_rollback(st, boundary);
+        self.result(game, st, events)
+    }
+
+    /// `ROLLBACK`: confere quem pode (`_handle_rollback`) e devolve a foto (`GameSession.rollback`).
+    /// O pedido volta com o `request_id` e o `can_rollback` da âncora. O relógio não entra aqui:
+    /// ele não está no `State`, então voltar não devolve tempo.
+    pub fn rollback(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        hero: u8,
+    ) -> Result<SessionResult, CommandError> {
+        let me = game.heroes[hero as usize].id.clone();
+        let Some(actor) = st.current_actor else {
+            return Err(CommandError::NotYourTurn {
+                actual: me,
+                expected: "(no active actor)".into(),
+            });
+        };
+        // Quem responde ao pedido em aberto (`ManagedGame.current_responder`).
+        let responder = match &st.request {
+            Some(r) => player_id(game, r.player),
+            None => game.entity_py_id(&st.entities[actor as usize]),
+        };
+        if responder != me {
+            return Err(CommandError::NotYourTurn {
+                actual: me,
+                expected: responder,
+            });
+        }
+        if st.ctx.truthy(Key::RollbackFrozen) {
+            return Err(CommandError::NoRollbackSnapshot);
+        }
+        if st.ctx.truthy(Key::RollbackReanchorPending) {
+            self.photo = None;
+            return Err(CommandError::NoRollbackSnapshot);
+        }
+        let Some(photo) = self
+            .photo
+            .clone()
+            .filter(|p| rollback_owner(st) == Some(p.owner))
+        else {
+            self.photo = None;
+            return Err(CommandError::NoRollbackSnapshot);
+        };
+        // A foto continua: o jogador pode voltar de novo depois de escolher outra vez. Os eventos
+        // são só os da pilha rodando de novo.
+        *st = photo.state.clone();
+        process_stack(game, st);
+        let events: Vec<Value> = st
+            .take_events()
+            .iter()
+            .map(|e| event_json(game, st, e))
+            .collect();
+        self.request_id = st.request.as_ref().map(|_| photo.request_id);
+        if let Some(request) = &mut st.request {
+            request.can_rollback = true;
+        }
+        Ok(self.result(game, st, events))
+    }
+
+    /// `_build_result`.
+    fn result(&mut self, game: &Game, st: &State, events: Vec<Value>) -> SessionResult {
         let (result_type, input_request) = if st.phase == Phase::GameOver {
             (ResultType::GameOver, None)
         } else if st.request.is_some() {
@@ -297,8 +466,8 @@ impl Session {
                 input_request: None,
             };
         }
-        process_stack(game, st);
-        let result = self.build_result(game, st);
+        let boundary = process_stack_anchored(game, st);
+        let result = self.build_result(game, st, boundary);
         self.last_phase = st.phase;
         result
     }
@@ -448,8 +617,8 @@ impl Session {
         let answer =
             selection_from_json(game, st, hero, selection).ok_or(CommandError::InvalidSelection)?;
         submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;
-        process_stack(game, st);
-        Ok(self.build_result(game, st))
+        let boundary = process_stack_anchored(game, st);
+        Ok(self.build_result(game, st, boundary))
     }
 }
 

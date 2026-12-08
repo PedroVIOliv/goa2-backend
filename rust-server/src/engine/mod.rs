@@ -186,6 +186,9 @@ pub struct Request {
     /// As opções, na ordem do Python (o bot desempata pela primeira).
     pub options: Vec<Sel>,
     pub can_skip: bool,
+    /// `can_rollback`: quem responde pode desfazer até a âncora. Só a sessão do jogo ao vivo liga
+    /// (`session.rs`); sem ela fica sempre falso.
+    pub can_rollback: bool,
     /// O texto e os números de cada opção, na ordem de `options`. Vazio quando o texto de cada
     /// opção é o padrão (o id; "Yes", "No" e "Confirm" nas respostas fixas) e com a partida fora
     /// do ar (`Request::live`).
@@ -209,6 +212,7 @@ impl Request {
             prompt: prompt.into(),
             options,
             can_skip: false,
+            can_rollback: false,
             option_info: Vec::new(),
             context: Vec::new(),
         }
@@ -450,8 +454,20 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
 
 /// `process_stack`: roda a pilha até pedir decisão ou esvaziar.
 pub fn process_stack(game: &Game, st: &mut State) {
+    run_stack::<false>(game, st);
+}
+
+/// `process_stack` para a sessão do jogo ao vivo: diz se a marca de fronteira
+/// (`rollback_reanchor_pending`) estava de pé quando o pedido em aberto foi feito, antes de
+/// `manage_rollback` apagá-la. É o que a sessão precisa para saber se a foto de desfazer ficou
+/// antes de uma fronteira (mina disparada, palpite revelado). O treino chama `process_stack`.
+pub fn process_stack_anchored(game: &Game, st: &mut State) -> bool {
+    run_stack::<true>(game, st)
+}
+
+fn run_stack<const ANCHORED: bool>(game: &Game, st: &mut State) -> bool {
     if st.phase == crate::domain::state::Phase::GameOver {
-        return;
+        return false;
     }
     let mut count = 0;
     while let Some(mut frame) = st.stack.pop() {
@@ -474,14 +490,16 @@ pub fn process_stack(game: &Game, st: &mut State) {
             }
             let confirm_only = matches!(frame.step, Step::ConfirmResolution { .. });
             st.stack.push(frame);
+            let boundary = ANCHORED && st.ctx.truthy(Key::RollbackReanchorPending);
             manage_rollback(st, player, confirm_only);
-            return;
+            return boundary;
         }
         if result.unfinished {
             st.stack.push(frame);
         }
         st.stack.extend(result.new_steps.into_iter().rev());
     }
+    false
 }
 
 /// `_clear_to_pending_combat`: o aborto durante uma defesa primária, antes da batalha resolver,
@@ -547,18 +565,24 @@ fn clear_after_abort(st: &mut State) {
     st.ctx.remove(Key::RepeatedAction);
 }
 
+/// `GameSession._resolution_owner_id`: a unidade dona da resolução (o herói de
+/// `resolution_owner`, senão quem age); `None` sem ninguém agindo.
+pub fn rollback_owner(st: &State) -> Option<EntityId> {
+    let actor = st.current_actor?;
+    Some(st.resolution_owner.map_or(actor, |h| st.hero_entity(h)))
+}
+
 /// A parte de `GameSession._manage_rollback` (`engine/session.py`) que muda o jogo: um pedido a
 /// outro jogador no turno de alguém é fronteira (`rollback_reanchor_pending`), e então o
 /// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
-/// só confirmar) desfaz a marca. As fotos para desfazer não importam ao motor.
+/// só confirmar) desfaz a marca. A foto e o `can_rollback` são da sessão (`session.rs`).
 fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
-    let Some(actor) = st.current_actor else {
+    let Some(owner) = rollback_owner(st) else {
         return;
     };
     if st.ctx.truthy(Key::RollbackFrozen) {
         return;
     }
-    let owner = st.resolution_owner.map_or(actor, |h| st.hero_entity(h));
     if !matches!(player, Player::Hero(h) if st.hero_entity(h) == owner) {
         st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
     } else if !confirm_only {

@@ -443,6 +443,9 @@ pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
     if r.can_skip {
         out.insert("can_skip".into(), json!(true));
     }
+    if r.can_rollback {
+        out.insert("can_rollback".into(), json!(true));
+    }
     let n = r.options.len();
     let id = |i: usize| option_id(game, st, &r.options[i]);
     let text = |i: usize| option_text(game, st, r, i);
