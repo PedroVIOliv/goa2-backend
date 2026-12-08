@@ -12,3 +12,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+
+[dev-dependencies]
+flate2 = "1"

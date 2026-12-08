@@ -1,18 +1,22 @@
-//! As posições iniciais: a parte que a visão mostra (`position_view` do Python).
+//! As posições iniciais: mudar a casa de partida, pedir e responder troca de lugar.
 //!
 //! Referência: `goa2/engine/starting_positions.py`. Em R1T1, enquanto o herói não comprometeu
 //! carta, ele pode mudar de casa ou trocar de lugar com um aliado; a visão dele lista as casas e
-//! os aliados possíveis. Aqui só existe o que a visão lê (`position_view`, `eligible`,
-//! `destinations`, a checagem de arranjo legal). Aplicar a mudança, pedir e responder troca
-//! (`apply_position`, `request_swap`, `respond_swap`) é a fatia F11, que também traz os pedidos de
-//! troca pendentes: eles são estado do servidor e não existem no `State`, então `requests` sai
-//! sempre vazio.
+//! os aliados possíveis (`position_view`), e `apply_position` aplica a mudança, a mesma função do
+//! jogo ao vivo e do refazer do log.
+//!
+//! Os **pedidos de troca pendentes** (`starting_position_requests`) são estado de tela, não decisão
+//! de jogo: no Python ficam no `GameState`, aqui ficam na `Session` (fora do `State`, para o treino
+//! não pagar nada) e chegam à visão por parâmetro. Só a troca aceita vai para o log
+//! (`starting_position` com `swap_with`); o pedido em si não, e por isso não sobrevive a um
+//! reinício nem a um rewind (o Python também o perde no rewind, que refaz do log).
 
 use crate::domain::board::{Hex, SpawnKind, Team, ZoneId};
 use crate::domain::state::{EntityId, Game, Phase, State};
 use crate::domain::wire::hex_json;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::fmt;
 
 /// `eligible`: R1T1 em planejamento, o herói sem carta comprometida. Os heróis de uma peça só
 /// (os de várias peças não existem no motor ainda).
@@ -133,8 +137,10 @@ fn can_swap(game: &Game, st: &State, hero: u8, target: u8) -> bool {
     legal_arrangement(game, st, hero, &changes)
 }
 
-/// `position_view`: o que o herói vê das posições iniciais, ou `None` fora da janela.
-pub fn position_view(game: &Game, st: &State, hero: u8) -> Option<Value> {
+/// `position_view`: o que o herói vê das posições iniciais, ou `None` fora da janela. `requests`
+/// são os pedidos de troca pendentes da mesa; saem os do herói (de quem pediu ou de quem foi
+/// pedido), na ordem em que foram feitos.
+pub fn position_view(game: &Game, st: &State, hero: u8, requests: &[SwapRequest]) -> Option<Value> {
     if !eligible(st, hero) {
         return None;
     }
@@ -150,9 +156,202 @@ pub fn position_view(game: &Game, st: &State, hero: u8) -> Option<Value> {
         .into_iter()
         .map(hex_json)
         .collect();
+    let requests: Vec<Value> = requests
+        .iter()
+        .filter(|r| r.from == hero || r.to == hero)
+        .map(|r| {
+            json!({
+                "id": id_hex(r.id),
+                "from": game.heroes[r.from as usize].id,
+                "to": game.heroes[r.to as usize].id,
+            })
+        })
+        .collect();
     Some(json!({
         "destinations": destinations,
         "swap_targets": targets,
-        "requests": [],
+        "requests": requests,
     }))
+}
+
+/// O id de um pedido como o `uuid4().hex` do Python: 32 dígitos hexadecimais.
+pub fn id_hex(id: u128) -> String {
+    format!("{id:032x}")
+}
+
+/// Um pedido de troca de lugar pendente (`starting_position_requests[id] = {from, to}`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct SwapRequest {
+    pub id: u128,
+    /// Quem pediu.
+    pub from: u8,
+    /// Quem foi pedido (só ele responde).
+    pub to: u8,
+}
+
+/// Por que uma mudança de posição foi recusada. `Display` é o texto do Python.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PositionError {
+    /// Fora de R1T1, ou o herói já confirmou carta (ou o herói não existe).
+    NotEligible,
+    /// Trocar com quem não é do mesmo time, ou consigo mesmo.
+    NotTeammate,
+    /// A troca deixaria o arranjo ilegal.
+    InvalidSwap,
+    /// Mover para a casa em que já está.
+    SameSpace,
+    /// A casa não é um nascimento do time nem um transbordo legal no trono.
+    InvalidSpace,
+    /// O pedido não existe mais, ou não foi feito a este herói.
+    NoLongerAvailable,
+}
+
+impl fmt::Display for PositionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PositionError::NotEligible => {
+                "Starting positions can only change during R1T1 planning with no committed card"
+            }
+            PositionError::NotTeammate => "Starting positions may only be swapped with a teammate",
+            PositionError::InvalidSwap => "Invalid starting-position swap",
+            PositionError::SameSpace => "Choose a different starting space",
+            PositionError::InvalidSpace => {
+                "Invalid starting space: use your team's spawn or legal throne overflow"
+            }
+            PositionError::NoLongerAvailable => "Starting-position request is no longer available",
+        })
+    }
+}
+
+impl std::error::Error for PositionError {}
+
+/// `_swap_changes`: as duas peças trocam de casa; erro se algum dos dois não pode mudar, se não
+/// são do mesmo time ou se o arranjo fica ilegal. A ordem é a do Python: elegibilidade dos dois,
+/// depois time, depois arranjo.
+fn swap_changes(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    target: u8,
+) -> Result<[(EntityId, Hex); 2], PositionError> {
+    if !eligible(st, hero) || !eligible(st, target) {
+        return Err(PositionError::NotEligible);
+    }
+    if hero == target || game.heroes[hero as usize].team != game.heroes[target as usize].team {
+        return Err(PositionError::NotTeammate);
+    }
+    let (Some(mine), Some(theirs)) = (st.hero_pos(hero), st.hero_pos(target)) else {
+        return Err(PositionError::InvalidSwap);
+    };
+    let changes = [
+        (st.hero_entity(hero), game.board.tile(theirs).hex),
+        (st.hero_entity(target), game.board.tile(mine).hex),
+    ];
+    if legal_arrangement(game, st, hero, &changes) {
+        Ok(changes)
+    } else {
+        Err(PositionError::InvalidSwap)
+    }
+}
+
+/// `apply_position`: uma mudança atômica, validada antes de levantar qualquer peça. É também a
+/// que o refazer do log usa (`starting_position`). `swap_with` ganha de `destination`. Não mexe
+/// nos pedidos pendentes: quem tem a lista (a `Session`) os limpa depois de uma mudança aceita.
+pub fn apply_position(
+    game: &Game,
+    st: &mut State,
+    hero: u8,
+    destination: Option<Hex>,
+    swap_with: Option<u8>,
+) -> Result<(), PositionError> {
+    if !eligible(st, hero) {
+        return Err(PositionError::NotEligible);
+    }
+    let changes: Vec<(EntityId, Hex)> = match swap_with {
+        Some(target) => swap_changes(game, st, hero, target)?.to_vec(),
+        None => {
+            let at = st.hero_pos(hero).map(|t| game.board.tile(t).hex);
+            let Some(dest) = destination.filter(|d| Some(*d) != at) else {
+                return Err(PositionError::SameSpace);
+            };
+            let changes = vec![(st.hero_entity(hero), dest)];
+            if !legal_arrangement(game, st, hero, &changes) {
+                return Err(PositionError::InvalidSpace);
+            }
+            changes
+        }
+    };
+    // As casas já foram conferidas (estão no tabuleiro, livres): todas as peças saem e depois
+    // todas entram, na ordem das mudanças, como o Python.
+    let tiles: Vec<_> = changes
+        .iter()
+        .map(|(_, h)| game.board.tile_at(*h))
+        .collect::<Option<_>>()
+        .ok_or(PositionError::InvalidSpace)?;
+    for (e, _) in &changes {
+        st.remove(*e);
+    }
+    for ((e, _), t) in changes.iter().zip(tiles) {
+        st.place(*e, t);
+    }
+    // `record_position_snapshot`: depois de mexer nas posições, o turno "começa" de novo.
+    st.last_turn_positions = st.pos.clone();
+    Ok(())
+}
+
+/// `request_swap`: confere a troca e **só então** limpa os pedidos do herói (um por quem pede) e
+/// guarda o novo. Em erro nada muda. `target` é `None` para um id que não é herói da mesa (nunca
+/// elegível).
+pub fn request_swap(
+    game: &Game,
+    st: &State,
+    requests: &mut Vec<SwapRequest>,
+    hero: u8,
+    target: Option<u8>,
+    id: u128,
+) -> Result<(), PositionError> {
+    let Some(target) = target else {
+        return Err(PositionError::NotEligible);
+    };
+    swap_changes(game, st, hero, target)?;
+    clear_requests(requests, hero);
+    requests.push(SwapRequest {
+        id,
+        from: hero,
+        to: target,
+    });
+    Ok(())
+}
+
+/// `respond_swap`: devolve quem pediu quando a troca foi aceita (é ele quem vai para o log) ou
+/// `None` quando foi recusada. Só o herói pedido responde. Aceitar aplica a troca (que o arranjo
+/// pode recusar: o pedido fica) e limpa os pedidos dos dois.
+pub fn respond_swap(
+    game: &Game,
+    st: &mut State,
+    requests: &mut Vec<SwapRequest>,
+    hero: u8,
+    request_id: &str,
+    accept: bool,
+) -> Result<Option<u8>, PositionError> {
+    let Some(at) = requests
+        .iter()
+        .position(|r| r.to == hero && id_hex(r.id) == request_id)
+    else {
+        return Err(PositionError::NoLongerAvailable);
+    };
+    if !accept {
+        requests.remove(at);
+        return Ok(None);
+    }
+    let from = requests[at].from;
+    apply_position(game, st, from, None, Some(hero))?;
+    clear_requests(requests, from);
+    clear_requests(requests, hero);
+    Ok(Some(from))
+}
+
+/// `clear_requests`: some com todo pedido em que o herói pediu ou foi pedido.
+pub fn clear_requests(requests: &mut Vec<SwapRequest>, hero: u8) {
+    requests.retain(|r| r.from != hero && r.to != hero);
 }

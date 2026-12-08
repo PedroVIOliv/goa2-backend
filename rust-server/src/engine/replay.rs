@@ -17,7 +17,7 @@
 //! `ReplayError::Rules`, e não refeito com um palpite.
 
 use crate::data::HeroDef;
-use crate::domain::board::{Board, Team};
+use crate::domain::board::{Board, Hex, Team};
 use crate::domain::state::{Game, GameType, Phase, State, create_game};
 use crate::domain::wire::Events;
 use crate::effects::hero_is_ready;
@@ -194,8 +194,9 @@ pub fn build(
     }
     let red: Vec<&str> = setup.red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = setup.blue.iter().map(String::as_str).collect();
-    let (game, mut st) = create_game(board, heroes, &red, &blue, setup.game_type, setup.seed)
+    let (mut game, mut st) = create_game(board, heroes, &red, &blue, setup.game_type, setup.seed)
         .map_err(|e| ReplayError::Setup(e.to_string()))?;
+    game.cheats_enabled = setup.cheats;
     if let Some(team) = setup.tie_breaker {
         st.tie_breaker = team;
     }
@@ -310,11 +311,71 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
         "ov_rewind" => Err(ReplayError::Rewind(
             "ov_rewind must be handled by the replay driver".into(),
         )),
-        // Existem no Python; entram com as fatias que os criam (F7 overrides, F11 pré-jogo).
-        "uncommit" | "finish_planning" | "starting_position" | "cheat_gold" | "ov_patch"
-        | "ov_unstick" => Err(ReplayError::Unsupported(format!("decision type {kind:?}"))),
+        "uncommit" => {
+            let h = hero(kind)?;
+            session
+                .uncommit_card(game, st, h)
+                .map(drop)
+                .map_err(|e| command_error(kind, e))
+        }
+        "finish_planning" => {
+            let h = hero(kind)?;
+            session
+                .finish_planning(game, st, h)
+                .map(drop)
+                .map_err(|e| command_error(kind, e))
+        }
+        "starting_position" => {
+            let h = hero(kind)?;
+            let sel = record.get("sel").unwrap_or(&Value::Null);
+            let destination = match sel.get("destination") {
+                None | Some(Value::Null) => None,
+                Some(d) => Some(
+                    hex_from_record(d)
+                        .ok_or_else(|| record_error(kind, "destination is not a hex"))?,
+                ),
+            };
+            let swap_with = match sel.get("swap_with") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(id)) => Some(
+                    game.heroes
+                        .iter()
+                        .position(|g| g.id == *id)
+                        .map(|g| g as u8)
+                        .ok_or_else(|| record_error(kind, format!("hero {id} not found")))?,
+                ),
+                Some(_) => return Err(record_error(kind, "swap_with is not a hero id")),
+            };
+            session
+                .replay_position(game, st, h, destination, swap_with)
+                .map_err(|e| command_error(kind, e))
+        }
+        // `hero.gold += int(amount)`: o registro é de confiança (ao vivo só entra 1..=65535 com a
+        // trapaça ligada), então não confere a trapaça nem a fase, e não emite evento.
+        "cheat_gold" => {
+            let h = hero(kind)?;
+            let amount = record
+                .get("amount")
+                .and_then(Value::as_i64)
+                .and_then(|n| u16::try_from(n).ok())
+                .ok_or_else(|| record_error(kind, "amount is not an integer from 0 to 65535"))?;
+            let gold = &mut st.heroes[h as usize].gold;
+            *gold = gold.saturating_add(amount);
+            Ok(())
+        }
+        // Existem no Python; entram com a F7 (overrides).
+        "ov_patch" | "ov_unstick" => {
+            Err(ReplayError::Unsupported(format!("decision type {kind:?}")))
+        }
         other => Err(record_error(other, "unknown decision type")),
     }
+}
+
+/// `Hex.model_validate` de um registro de confiança: `{q, r, s}` inteiros que cabem no `Hex`.
+fn hex_from_record(value: &Value) -> Option<Hex> {
+    let coord = |k: &str| value.get(k)?.as_i64().and_then(|v| i8::try_from(v).ok());
+    let (q, r) = (coord("q")?, coord("r")?);
+    (q.abs() <= 60 && r.abs() <= 60 && coord("s")? == Hex::new(q, r).s()).then(|| Hex::new(q, r))
 }
 
 /// `to` de um `ov_rewind`.
