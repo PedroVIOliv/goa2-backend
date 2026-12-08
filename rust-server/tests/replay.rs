@@ -416,8 +416,9 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
         "{err}"
     );
     assert!(err.to_string().contains(&format!("decision {at}")), "{err}");
-    // Registro de um tipo que o Rust ainda não refaz, e de um que ninguém conhece.
-    for (kind, unsupported) in [("ov_unstick", true), ("ov_patch", true), ("xyz", false)] {
+    // Um override sem `op` (se refaz, F7) e um tipo que ninguém conhece são registros que o motor
+    // recusa, não um tipo que falta portar.
+    for (kind, unsupported) in [("ov_unstick", false), ("ov_patch", false), ("xyz", false)] {
         let mut log = table.records.clone();
         log.push(json!({"type": kind, "hero": "hero_arien"}));
         let err = restore(&setup, &log, board(), &catalog, OPTIONS)

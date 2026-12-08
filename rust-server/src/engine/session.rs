@@ -549,6 +549,17 @@ impl Session {
         self.photo = None;
     }
 
+    /// Um override trocou o tabuleiro sob o pedido em aberto: o id que o cliente tem deixa de valer
+    /// (o Python zera o `pending_request_id` do passo do topo). O pedido refeito ganha outro.
+    pub fn forget_request(&mut self) {
+        self.request_id = None;
+    }
+
+    /// O resultado de uma pilha que um override refez (`advance(None)`): o mesmo `_build_result`.
+    pub fn finish_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
+        self.build_result(game, st, boundary)
+    }
+
     /// `_build_result` depois de rodar a pilha; `boundary` vem de `process_stack_anchored`.
     fn build_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
         let events: Vec<Value> = st

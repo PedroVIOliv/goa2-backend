@@ -18,13 +18,15 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// `eligible`: R1T1 em planejamento, o herói sem carta comprometida. Os heróis de uma peça só
-/// (os de várias peças não existem no motor ainda).
+/// `eligible`: R1T1 em planejamento, o herói sem carta comprometida e com a peça no tabuleiro
+/// (`len(get_piece_ids) == 1`: um override pode tirá-la). Os heróis de uma peça só (os de várias
+/// peças não existem no motor ainda).
 pub(crate) fn eligible(st: &State, hero: u8) -> bool {
     st.phase == Phase::Planning
         && st.round == 1
         && st.turn == 1
         && !st.pending_inputs.iter().any(|(h, _)| *h == hero)
+        && st.hero_pos(hero).is_some()
 }
 
 /// `_legal_arrangement`: a organização que sai de pôr cada entidade de `changes` na casa ao lado.

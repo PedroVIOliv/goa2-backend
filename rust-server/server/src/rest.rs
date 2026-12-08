@@ -78,6 +78,16 @@ pub async fn heroes_metadata(State(reg): Reg) -> Response {
     json_response(StatusCode::OK, &Value::Array(list))
 }
 
+/// O catálogo de overrides que o FastAPI serve (`tools/conferencia/export_overrides_schema.py`),
+/// embutido byte a byte: é estático e não depende da partida.
+const OVERRIDES_SCHEMA: &str = include_str!("../../data/overrides_schema.json");
+
+/// `GET /overrides/schema`: as 19 operações, ordenadas por `(family, name)`, com o JSON Schema dos
+/// argumentos de cada uma.
+pub async fn overrides_schema() -> Response {
+    text_response(StatusCode::OK, OVERRIDES_SCHEMA.to_string())
+}
+
 /// `GET /drafts/maps`.
 pub async fn draft_maps(State(reg): Reg) -> Response {
     json_response(StatusCode::OK, &json!(reg.map_names()))

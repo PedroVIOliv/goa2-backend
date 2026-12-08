@@ -34,6 +34,25 @@ async fn rest_routes() {
             .contains(&json!("forgotten_island"))
     );
 
+    // O catálogo de overrides: o corpo do Python, 19 operações ordenadas por (família, nome).
+    let (status, body) = http(addr, "GET", "/overrides/schema", None, None);
+    assert_eq!(status, 200);
+    let schema = json_of(&body);
+    let ops = schema["ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 19);
+    let keys: Vec<(&str, &str)> = ops
+        .iter()
+        .map(|o| (o["family"].as_str().unwrap(), o["name"].as_str().unwrap()))
+        .collect();
+    assert!(keys.windows(2).all(|w| w[0] < w[1]), "{keys:?}");
+    assert_eq!(ops[0]["name"], "add_effect");
+    assert_eq!(ops[0]["args_schema"]["required"], json!(["effect"]));
+    assert_eq!(
+        http(addr, "POST", "/overrides/schema", None, None).0,
+        405,
+        "só GET"
+    );
+
     assert_eq!(
         http(addr, "GET", "/nao-existe", None, None),
         (404, r#"{"detail":"Not Found"}"#.into())

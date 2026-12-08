@@ -22,9 +22,10 @@ use crate::domain::state::{Game, GameType, Phase, State, create_game};
 use crate::domain::wire::Events;
 use crate::effects::hero_is_ready;
 use crate::engine::clock::TimeControl;
+use crate::engine::overrides;
 use crate::engine::session::{CommandError, GameOptions, Session};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fmt;
 
 /// `CURRENT_RULES_VERSION` da referência (`goa2/domain/rules_version.py`): a única versão que o
@@ -381,9 +382,17 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
             *gold = gold.saturating_add(amount);
             Ok(())
         }
-        // Existem no Python; entram com a F7 (overrides).
+        // Um override aprovado pela mesa: o mesmo caminho do jogo ao vivo. `decision["op"]` e
+        // `decision.get("args", {})`: sem `op` o registro está danificado.
         "ov_patch" | "ov_unstick" => {
-            Err(ReplayError::Unsupported(format!("decision type {kind:?}")))
+            let name = record
+                .get("op")
+                .and_then(Value::as_str)
+                .ok_or_else(|| record_error(kind, "no op"))?;
+            let args = record.get("args").cloned().unwrap_or_else(|| json!({}));
+            overrides::apply_override_decision(session, game, st, name, &args)
+                .map(drop)
+                .map_err(|e| record_error(kind, e.to_string()))
         }
         other => Err(record_error(other, "unknown decision type")),
     }

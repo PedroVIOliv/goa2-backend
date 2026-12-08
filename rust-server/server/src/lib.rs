@@ -37,6 +37,7 @@ pub fn app(registry: Arc<Registry>) -> Router {
         .route("/drafts/maps", get(rest::draft_maps))
         .route("/games", post(rest::create_game))
         .route("/games/{id}/spectator-token", get(rest::spectator_token))
+        .route("/overrides/schema", get(rest::overrides_schema))
         .route(
             "/games/{id}/overrides/history",
             get(rest::overrides_history),

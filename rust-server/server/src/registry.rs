@@ -595,6 +595,11 @@ impl Registry {
         }
         let decisions = log.decisions.len();
         let hero_names = meta.hero_names.clone();
+        let tokens: Vec<(String, String)> = meta
+            .player_tokens
+            .iter()
+            .filter_map(|(token, hero)| Some((hero.as_str()?.to_string(), token.clone())))
+            .collect();
         let saved_clock = meta.clock.as_ref().and_then(Clock::from_json);
         let time_control = log.setup.time_control.clone();
         let gamelog = GameLog::new(
@@ -614,6 +619,7 @@ impl Registry {
             self.config.max_spectators,
         )
         .with_log(gamelog)
+        .with_player_tokens(tokens)
         .with_override_timeout(self.config.override_timeout);
         if let Some(config) = time_control {
             if saved_clock.is_none() {
@@ -883,6 +889,12 @@ impl Registry {
             session,
             hero_names,
             self.config.max_spectators,
+        )
+        .with_player_tokens(
+            player_tokens
+                .iter()
+                .map(|(hero, token)| (hero.clone(), token.clone()))
+                .collect(),
         )
         .with_override_timeout(self.config.override_timeout);
         if let Some(gamelog) = gamelog {

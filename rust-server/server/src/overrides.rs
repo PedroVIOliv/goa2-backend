@@ -3,8 +3,9 @@
 //! estado de jogo: não se grava, não aparece na visão e some num reinício. Só o resultado entra no
 //! log (`ov_rewind`).
 //!
-//! Existem as famílias `rewind` (F5) e `pause` (F6, o consenso que congela o relógio); `patch`,
-//! `unstick` e `reveal_player` (F7) recebem um `ERROR` que diz isso.
+//! Existem as cinco famílias: `rewind` (F5), `pause` (F6, o consenso que congela o relógio) e as da
+//! F7: `patch` e `unstick` (as 19 operações do motor, `goa2::engine::overrides`) e `reveal_player`
+//! (a mesa entrega o link de um lugar; não muda a partida).
 
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -12,14 +13,29 @@ use std::time::{Duration, Instant};
 /// `FAMILIES`.
 pub const FAMILIES: [&str; 5] = ["patch", "unstick", "rewind", "pause", "reveal_player"];
 
-/// Uma proposta aberta: `rewind` ou `pause`.
+/// O que muda de uma proposta para outra: a família e o que ela leva.
+#[derive(Clone, Debug)]
+pub struct Draft {
+    pub family: &'static str,
+    /// A operação (`patch` e `unstick`).
+    pub op: Option<String>,
+    /// Os argumentos **como o cliente os mandou** (`patch`, `unstick`) ou `{"hero_id"}`
+    /// (`reveal_player`); um objeto vazio nas outras.
+    pub args: Value,
+    pub to: Option<usize>,
+    pub summary: String,
+}
+
+/// Uma proposta aberta, de qualquer das cinco famílias.
 #[derive(Clone, Debug)]
 pub struct Proposal {
     /// 12 dígitos hexadecimais (`uuid4().hex[:12]`).
     pub id: String,
     pub proposer: String,
-    /// `"rewind"` ou `"pause"`.
+    /// `"patch"`, `"unstick"`, `"rewind"`, `"pause"` ou `"reveal_player"`.
     pub family: &'static str,
+    pub op: Option<String>,
+    pub args: Value,
     /// Posição (no log) antes da qual a partida volta; só o rewind tem.
     pub to: Option<usize>,
     pub summary: String,
@@ -34,7 +50,31 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    /// A proposta de rewind nova, com o voto "sim" do proponente.
+    /// A proposta nova, com o voto "sim" do proponente.
+    pub fn open(
+        id: String,
+        proposer: String,
+        draft: Draft,
+        eligible: Vec<String>,
+        now: f64,
+        timeout: Duration,
+    ) -> Proposal {
+        Proposal {
+            id,
+            family: draft.family,
+            op: draft.op,
+            args: draft.args,
+            summary: draft.summary,
+            votes: vec![(proposer.clone(), true)],
+            proposer,
+            to: draft.to,
+            eligible,
+            expires_at: now + timeout.as_secs_f64(),
+            deadline: Instant::now() + timeout,
+        }
+    }
+
+    /// A proposta de rewind nova.
     pub fn new(
         id: String,
         proposer: String,
@@ -43,17 +83,14 @@ impl Proposal {
         now: f64,
         timeout: Duration,
     ) -> Proposal {
-        Proposal {
-            id,
+        let draft = Draft {
             family: "rewind",
-            summary: format!("Rewind the game to decision {to}"),
-            votes: vec![(proposer.clone(), true)],
-            proposer,
+            op: None,
+            args: json!({}),
             to: Some(to),
-            eligible,
-            expires_at: now + timeout.as_secs_f64(),
-            deadline: Instant::now() + timeout,
-        }
+            summary: format!("Rewind the game to decision {to}"),
+        };
+        Proposal::open(id, proposer, draft, eligible, now, timeout)
     }
 
     /// A proposta de pausa (`family: "pause"`): sem `to`, sem `op`, sem `args`.
@@ -64,17 +101,14 @@ impl Proposal {
         now: f64,
         timeout: Duration,
     ) -> Proposal {
-        Proposal {
-            id,
+        let draft = Draft {
             family: "pause",
-            summary: "Pause the match".to_string(),
-            votes: vec![(proposer.clone(), true)],
-            proposer,
+            op: None,
+            args: json!({}),
             to: None,
-            eligible,
-            expires_at: now + timeout.as_secs_f64(),
-            deadline: Instant::now() + timeout,
-        }
+            summary: "Pause the match".to_string(),
+        };
+        Proposal::open(id, proposer, draft, eligible, now, timeout)
     }
 
     /// Mais da metade dos eleitores.
@@ -145,8 +179,8 @@ impl Proposal {
             "proposal_id": self.id,
             "proposer_hero_id": self.proposer,
             "family": self.family,
-            "op": null,
-            "args": Map::new(),
+            "op": self.op,
+            "args": self.args,
             "to": self.to,
             "summary": self.summary,
             "eligible_voters": self.eligible,

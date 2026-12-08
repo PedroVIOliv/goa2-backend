@@ -37,7 +37,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 # Ids sorteados: o comparador traduz pelo primeiro aparecimento, então o padrão tem de bater.
-ID_KEYS = ("request_id", "ping_id", "proposal_id")
+ID_KEYS = ("request_id", "ping_id", "proposal_id", "token")
 # Tempos.
 TIME_KEYS = ("expires_at", "ts", "created_at")
 # Quanto dois relógios de parede (o do Python e o do Rust) podem destoar num tempo do relógio de

@@ -1229,15 +1229,22 @@ pub fn swap_item_card(
     let (Some(item_card), Some(target)) = (card(item_card_key), card(target_card_key)) else {
         return StepResult::done();
     };
+    swap_item_cards(h, item_card, target, game, st);
+    StepResult::done()
+}
+
+/// O miolo do `SwapItemCardStep` com as cartas já escolhidas (o override `swap_item_card` as
+/// escolhe sem passar pelo contexto). Se algo não confere, nada acontece.
+pub fn swap_item_cards(h: u8, item_card: CardId, target: CardId, game: &Game, st: &mut State) {
     if item_card == target {
-        return StepResult::done();
+        return;
     }
     let (item_def, target_def) = (
         &game.cards[item_card as usize],
         &game.cards[target as usize],
     );
     let (Some(item_stat), Some(target_stat)) = (item_def.item, target_def.item) else {
-        return StepResult::done();
+        return;
     };
     let owned = |c: CardId| game.card_owner(c) == Some(h);
     if !owned(item_card)
@@ -1247,12 +1254,12 @@ pub fn swap_item_card(
         || item_def.tier != target_def.tier
         || item_def.color != target_def.color
     {
-        return StepResult::done();
+        return;
     }
     let original = st.cards[target as usize];
     match Spot::of(&st.heroes[h as usize], target) {
         Some(spot) => spot.put(&mut st.heroes[h as usize], item_card),
-        None if original.state != CardState::Deck => return StepResult::done(),
+        None if original.state != CardState::Deck => return,
         None => {}
     }
     st.cards[item_card as usize].set_state(original.state);
@@ -1278,7 +1285,6 @@ pub fn swap_item_card(
             .meta("amount", 1)
             .meta("source_card_id", V::Card(target))
     });
-    StepResult::done()
 }
 
 /// `ConvertCardToItemStep` (`steps/cards.py`): a carta do baralho de `hero` guardada em

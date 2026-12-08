@@ -656,7 +656,7 @@ async fn a_rewind_can_be_rejected_cancelled_or_expire() {
     let msgs = table.brogan.drain();
     let ov = overrides(&msgs);
     assert_eq!(ov.last().unwrap()["outcome"], "expired", "{msgs:?}");
-    // Nada disso mexeu no log, e outras famílias ainda não existem.
+    // Nada disso mexeu no log; e uma operação que não existe é recusada com o texto do Python.
     assert_eq!(dir.lines(&id).len(), raw);
     table
         .arien
@@ -665,7 +665,7 @@ async fn a_rewind_can_be_rejected_cancelled_or_expire() {
     table.arien.sync().await;
     let refused = table.arien.drain();
     let error = refused.iter().find(|m| m["type"] == "ERROR").unwrap();
-    assert!(error["detail"].as_str().unwrap().contains("not supported"));
+    assert_eq!(error["detail"], "Unknown override op 'x'");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
