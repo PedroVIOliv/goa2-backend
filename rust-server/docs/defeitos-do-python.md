@@ -68,4 +68,14 @@ Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/se
 
 **Correção provável.** Um teto de rascunhos e uma validade (o Rust usa 64 e 24 h, `GOA2_MAX_DRAFTS` e `GOA2_DRAFT_TTL_HOURS`), com a limpeza periódica que as partidas já têm.
 
-**No Rust:** o mais velho sai no teto e o vencido deixa de existir (F10; teste de cada teto em `server/tests/draft.rs`).
+**No Rust:** igual ao Python por padrão (decisão 5: tetos de produto nascem desligados). Com `GOA2_MAX_DRAFTS` ou `GOA2_DRAFT_TTL_HOURS` ligados (sugestão para o Pi: 64 e 24 h), o mais velho sai no teto e o vencido deixa de existir (F10; teste de cada teto em `server/tests/draft.rs`).
+
+## 7. Recursão sem fim na topologia com a NebKher (`RecursionError`)
+
+**O que acontece.** Numa mesa com a NebKher no `narrow_passages` o Python estoura a pilha em `topology.py`: `hex_in_scope` → `distance` → `are_connected` → `_ignored_for_units` → `unit_ignores_effect_due_to_immunity`, que volta a consultar a topologia.
+
+**Reproduzido** pelos mapas (caça do Takahide, `gravar_cobertura.py`): Widget, NebKher e Hanu contra Takahide, Emmitt e Bain, jogador `group`, sementes 900 e 901; 1 das 96 mesas. O gravador agora pula a mesa e conta as puladas.
+
+**Correção provável.** Calcular a imunidade sem passar pela distância topológica (ou guardar o resultado durante a consulta), para que `are_connected` não dependa de si mesma.
+
+**No Rust:** não trava (as aleatórias com a NebKher nos 6 mapas rodam até o fim). Sem partida de referência, o comportamento nessa situação não está conferido; ver "Não coberto" em `docs/construcao.md`.

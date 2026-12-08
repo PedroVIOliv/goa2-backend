@@ -65,6 +65,7 @@ Uso (da raiz deste repo, com o Python da referência; `regravar_fixtures.py` rod
   --map magma_and_ice --red Arien,Wasp,Garrus,Bain,Gydion
                       --blue Tigerclaw,Brogan,Silverarrow,Whisper,Takahide
   --map narrow_passages --red Bain,Whisper --blue Min,Misa --game-type QUICK
+  --map vexing_cliffs --red Arien,Wuk --blue Brogan,Tali --game-type QUICK
   --map vexing_cliffs_v2 --red Snorri --blue Ursafar --game-type QUICK
 """
 

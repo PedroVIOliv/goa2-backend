@@ -188,10 +188,16 @@ impl PlaceToken {
                 token: UnitRef::Key(Key::OverflowTokenToRemove),
             }
             .into();
+            // O passo refeito leva o tipo já trocado (`token_type=token_type` no Python): quando o
+            // Mind Grip trocou o tipo, a ficha nova deixa de contar como trocada e herda o
+            // `is_immune_to_enemy_actions` da escrita original (o Illusion no lugar do Totem sai
+            // imune depois do descarte do excedente, como lá).
+            let mut again = self.clone();
+            again.token_type = tt;
             return StepResult::then(vec![
                 overflow_select(tt, Key::OverflowTokenToRemove, self.owner_key).into(),
                 remove,
-                self.clone().into(),
+                again.into(),
             ]);
         };
 
