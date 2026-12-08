@@ -5,6 +5,7 @@
 //! nascem ligados com folga. Todos mudam por variável (decisão 5 do Jonathan, 07/12/2026).
 
 use crate::store::Store;
+use crate::textlog::{self, TextLogConfig};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -100,6 +101,10 @@ pub struct Config {
     /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
     /// link compartilhado.
     pub replay_ttl: Option<Duration>,
+    /// O log de texto de cada partida (`logs/games/<id>.log`, como o Python). `None` é desligado
+    /// (`GOA2_TEXT_LOG=0`). O processo nasce com ele ligado (`from_env`); o `Default` da estrutura
+    /// é desligado, para os testes não escreverem na pasta de trabalho.
+    pub text_log: Option<TextLogConfig>,
     /// Quanto uma partida terminada, sem conexão, fica parada na memória antes de sair dela
     /// (`FINISHED_GAME_IDLE_SECONDS` do Python: 1 h). Sem variável de ambiente: só os testes mexem.
     pub finished_idle: Duration,
@@ -121,6 +126,7 @@ impl Default for Config {
             max_log_records: Some(50_000),
             override_timeout: crate::live::OVERRIDE_TIMEOUT,
             admin: Admin::Off,
+            text_log: None,
             share_dir: None,
             bug_report_dir: None,
             max_bug_reports: Some(5_000),
@@ -267,6 +273,25 @@ impl Config {
                     var("GOA2_REPLAY_DIR").unwrap_or_else(|| "data/replays".into()),
                 ),
                 games: PathBuf::from(var("GOA2_SAVE_DIR").unwrap_or_else(|| "data/games".into())),
+            });
+        }
+        // O log de texto nasce ligado, como o do Python, mas com teto de 1 MiB por partida.
+        let text = match var("GOA2_TEXT_LOG") {
+            None => true,
+            Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
+                _ => return Err(format!("GOA2_TEXT_LOG={v:?} deve ser 0 ou 1")),
+            },
+        };
+        if text {
+            c.text_log = Some(TextLogConfig {
+                dir: PathBuf::from(var("GOA2_LOG_DIR").unwrap_or_else(|| "logs/games".into())),
+                max_bytes: match number::<u64>("GOA2_TEXT_LOG_MAX_BYTES")? {
+                    None => Some(textlog::DEFAULT_MAX_BYTES),
+                    Some(0) => None,
+                    Some(n) => Some(n),
+                },
             });
         }
         Ok(c)

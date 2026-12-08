@@ -184,6 +184,7 @@ impl Rig {
             joined: false,
             undo: true,
             swaps: None,
+            clock: None,
         };
         let log_setup = Setup {
             map: setup["map"].as_str().unwrap().into(),
@@ -194,7 +195,7 @@ impl Rig {
             seed,
             tie_breaker: None,
             rules_version: RULES_VERSION,
-            timed: false,
+            time_control: None,
         };
         let gamelog = GameLog::new(&store, meta, log_setup, Arc::new(all), 0, None);
         let live = Live::new(

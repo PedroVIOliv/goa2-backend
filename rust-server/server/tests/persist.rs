@@ -67,6 +67,7 @@ fn new_game() -> NewGame {
         game_type: goa2::domain::state::GameType::Long,
         cheats_enabled: false,
         player_names: vec![],
+        time_control: None,
     }
 }
 
@@ -788,6 +789,7 @@ fn new_game_2v2() -> NewGame {
         game_type: goa2::domain::state::GameType::Long,
         cheats_enabled: true,
         player_names: vec![],
+        time_control: None,
     }
 }
 

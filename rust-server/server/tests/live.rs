@@ -166,7 +166,7 @@ fn bad_input_gets_an_error_and_the_game_goes_on() {
         ),
         (
             r#"{"type":"SET_READY","ready":true}"#,
-            "Message type not supported yet: SET_READY",
+            "This match does not use time controls",
         ),
     ];
     for (text, expected) in cases {

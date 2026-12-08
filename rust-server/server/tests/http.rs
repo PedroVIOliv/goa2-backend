@@ -239,3 +239,67 @@ async fn overrides_history_needs_a_token_of_this_game() {
     let stranger = other["spectator_token"].as_str().unwrap();
     assert_eq!(http(addr, "GET", &path, None, Some(stranger)).0, 403);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn time_control_is_validated_and_shows_up_in_the_view() {
+    let addr = start(Config::default()).await;
+    let timed = |config: &str| {
+        NEW_GAME.replace(
+            r#""game_type""#,
+            &format!(r#""time_control":{config},"game_type""#),
+        )
+    };
+
+    // Campo obrigatório que falta, negativo e banco máximo menor que o inicial: 422 no formato do Pydantic.
+    let (status, body) = http(addr, "POST", "/games", Some(&timed("{}")), None);
+    assert_eq!(status, 422);
+    let detail = json_of(&body)["detail"].clone();
+    assert_eq!(
+        detail[0]["loc"],
+        json!(["body", "time_control", "planning_allowance_seconds"])
+    );
+    assert_eq!(detail[0]["type"], "missing");
+    let base = |planning: i64, initial: i64, max: i64| {
+        format!(
+            r#"{{"planning_allowance_seconds":{planning},"resolution_allowance_seconds":1,"response_grant_seconds":1,"initial_time_bank_seconds":{initial},"time_bank_increment_seconds":0,"max_time_bank_seconds":{max},"upgrade_allowance_seconds":1}}"#
+        )
+    };
+    let (status, body) = http(addr, "POST", "/games", Some(&timed(&base(-1, 0, 0))), None);
+    assert_eq!(status, 422);
+    assert_eq!(json_of(&body)["detail"][0]["type"], "greater_than_equal");
+    let (status, body) = http(addr, "POST", "/games", Some(&timed(&base(5, 9, 1))), None);
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(json_of(&body)["detail"][0]["type"], "value_error");
+
+    // Valor que não é objeto: o tipo do corpo de uma requisição (conferido contra o Python).
+    let (status, body) = http(addr, "POST", "/games", Some(&timed("7")), None);
+    assert_eq!(status, 422);
+    assert_eq!(json_of(&body)["detail"][0]["type"], "model_attributes_type");
+
+    // Válido: 201, e a visão traz o `time_control` e o relógio esperando os jogadores.
+    let (status, body) = http(addr, "POST", "/games", Some(&timed(&base(30, 0, 0))), None);
+    assert_eq!(status, 201, "{body}");
+    let created = json_of(&body);
+    let game = created["game_id"].as_str().unwrap();
+    let arien = created["player_tokens"][0]["token"].as_str().unwrap();
+    let first = Ws::connect(addr, &ws_path(game, arien)).recv().unwrap();
+    assert_eq!(
+        first["view"]["time_control"]["planning_allowance_seconds"],
+        30
+    );
+    assert_eq!(first["view"]["time_control"]["automatic_turn_limit"], 2);
+    assert_eq!(first["view"]["clock"]["status"], "WAITING_FOR_PLAYERS");
+
+    // Sem `time_control`: os dois campos continuam `null` e `SET_READY` é recusado.
+    let plain = create(addr);
+    let game = plain["game_id"].as_str().unwrap();
+    let token = plain["player_tokens"][0]["token"].as_str().unwrap();
+    let mut ws = Ws::connect(addr, &ws_path(game, token));
+    let first = ws.recv().unwrap();
+    assert!(first["view"]["time_control"].is_null() && first["view"]["clock"].is_null());
+    ws.send(&json!({"type": "SET_READY", "ready": true}));
+    assert_eq!(
+        ws.recv().unwrap(),
+        json!({"type": "ERROR", "detail": "This match does not use time controls"})
+    );
+}

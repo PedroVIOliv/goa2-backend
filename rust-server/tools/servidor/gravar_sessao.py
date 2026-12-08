@@ -35,6 +35,15 @@ comparada quadro a quadro. As poucas entradas em que o Rust responde diferente d
 propósito (JSON que não é objeto, `type` que é lista ou objeto, `NaN`, aninhamento acima de 128
 níveis, quadro binário) ficam em conexões `sala-dif-*`, e o que o Rust tem de responder está numa tabela em
 `comparar_sessoes.py` (seção 7 do desenho). `--silencio` vale para a espera depois de cada mensagem.
+`--relogio` (F6): a partida nasce com `time_control` curto (30 s de planejamento, 3 s de resolução e de
+resposta, banco zero) e antes do laço de jogadas vem o cenário do relógio: a mesa espera todos ficarem
+prontos (jogar antes, `SET_READY` de espectador, torto, repetido, desmarcado), a partida começa, uma
+proposta `pause` aprovada congela o relógio (jogar e propor de novo são recusados) até todos marcarem
+pronto, e na primeira vez que alguém decide um `CHOOSE_ACTION` com `HOLD` a sonda **deixa o prazo
+vencer** (a decisão automática é a única que não depende de sorteio). Com `--rewind-em` o rewind
+acontece com o relógio andando: o Python perde o relógio depois dele (defeito 2) e o Rust não. O REST
+ganha os 422 de `time_control` inválido. Os tempos que o relógio mostra saem do relógio de parede de
+cada servidor: o comparador os confere com tolerância.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -74,6 +83,7 @@ _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _args.add_argument("--prejogo", action="store_true")
 _args.add_argument("--sala", action="store_true")
+_args.add_argument("--relogio", action="store_true")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -84,6 +94,26 @@ QUIET = _opts.silencio
 REWIND_AT = _opts.rewind_em
 PREJOGO = _opts.prejogo
 SALA = _opts.sala
+RELOGIO = _opts.relogio
+# Curto de propósito: o prazo vence durante a sonda. Planejamento folgado (a sonda joga rápido) e
+# resolução curta (é onde ela deixa o tempo acabar).
+TIME_CONTROL = (
+    {
+        "planning_allowance_seconds": 30,
+        "resolution_allowance_seconds": 3,
+        "initiative_bonus_seconds": 0,
+        "response_grant_seconds": 3,
+        "initial_time_bank_seconds": 0,
+        "time_bank_increment_seconds": 0,
+        "max_time_bank_seconds": 0,
+        "upgrade_allowance_seconds": 30,
+        "automatic_turn_limit": 0,
+        "enforce_timeouts": True,
+    }
+    if RELOGIO
+    else None
+)
+EXPIRE_WAIT = 3 + 2.5  # a resolução de 3 s e uma folga
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -159,6 +189,9 @@ def own_hero(view, hero_id):
     raise KeyError(hero_id)
 
 
+NEW = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"]}
+
+
 async def main():
     print("== REST: formatos de erro ==")
     for method, path, body in [
@@ -169,6 +202,19 @@ async def main():
         ("GET", "/games/abc/spectator-token", None),
         ("GET", "/heroes/metadata", None),
         ("GET", "/drafts/maps", None),
+        *(
+            [
+                ("POST", "/games", {**NEW, "time_control": {}}),
+                ("POST", "/games", {**NEW, "time_control": {**TIME_CONTROL, "planning_allowance_seconds": -1}}),
+                ("POST", "/games", {**NEW, "time_control": {**TIME_CONTROL, "max_time_bank_seconds": 0,
+                                                            "initial_time_bank_seconds": 5}}),
+                ("POST", "/games", {**NEW, "time_control": {**TIME_CONTROL, "automatic_turn_limit": "x",
+                                                            "enforce_timeouts": "talvez"}}),
+                ("POST", "/games", {**NEW, "time_control": 7}),
+            ]
+            if RELOGIO
+            else []
+        ),
     ]:
         status, headers, text = http(method, path, body)
         keep = {k: v for k, v in headers.items() if k.lower() in ("content-type", "allow", "retry-after", "server")}
@@ -183,7 +229,7 @@ async def main():
             "blue_heroes": ["Brogan", "Misa"] if PREJOGO else ["Brogan"],
             "cheats_enabled": PREJOGO,
             "game_type": "LONG",
-            "time_control": None,
+            "time_control": TIME_CONTROL,
             "player_names": {},
         },
     )
@@ -391,6 +437,49 @@ async def main():
         for name in tokens:
             await say(name, {"type": "GET_VIEW"})
 
+    async def relogio_scenario():
+        print("== relógio: prontos e início (F6) ==")
+        first, second, *_ = list(tokens)
+        card = own_hero(latest[first]["view"], first)["hand"][0]["id"]
+        print("relógio ao entrar:", json.dumps(latest[first]["view"].get("clock", {}).get("status")))
+        # Antes de todos estarem prontos a partida espera: jogar é recusado.
+        await say(first, {"type": "COMMIT_CARD", "card_id": card, "client_action_id": "r1"})
+        await say(first, {"type": "SUBMIT_INPUT", "request_id": "x", "selection": 1, "client_action_id": "r2"})
+        await say("spectator", {"type": "SET_READY", "ready": True})
+        await say(first, {"type": "SET_READY", "client_action_id": "r3"})
+        await say(first, {"type": "SET_READY", "ready": "sim", "client_action_id": "r4"})
+        await say(first, {"type": "SET_READY", "ready": 1, "client_action_id": "r5"})
+        await say(first, {"type": "SET_READY", "ready": True, "client_action_id": "r6"})
+        await say(first, {"type": "SET_READY", "ready": True, "client_action_id": "r7"})
+        await say(first, {"type": "SET_READY", "ready": False, "client_action_id": "r8"})
+        await say(first, {"type": "SET_READY", "ready": True, "client_action_id": "r9"})
+        await say(second, {"type": "SET_READY", "ready": True, "client_action_id": "r10"})
+        # Com o relógio andando, marcar pronto de novo é um aviso sem efeito.
+        await say(second, {"type": "SET_READY", "ready": True, "client_action_id": "r11"})
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
+
+    async def pause_scenario():
+        print("== relógio: pausa por consenso (F6) ==")
+        first, second, *_ = list(tokens)
+        await say(first, {"type": "PROPOSE_OVERRIDE", "family": "pause", "to": 1, "client_action_id": "q1"})
+        await say(first, {"type": "PROPOSE_OVERRIDE", "family": "pause", "client_action_id": "q2"})
+        await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[second], "approve": True})
+        await asyncio.sleep(0.3)
+        await quiet()
+        # Pausada: uma proposta nova e uma jogada são recusadas; só marcar pronto volta.
+        await say(first, {"type": "PROPOSE_OVERRIDE", "family": "pause", "client_action_id": "q3"})
+        await say(second, {"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0, "client_action_id": "q4"})
+        await say(first, {"type": "ROLLBACK", "client_action_id": "q5"})
+        await say(first, {"type": "SET_READY", "ready": True, "client_action_id": "q6"})
+        await say(second, {"type": "SET_READY", "ready": True, "client_action_id": "q7"})
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
+
     async def sala_scenario():
         print("== sala: entrada inválida (F8) ==")
         arien = next(iter(tokens))
@@ -502,6 +591,8 @@ async def main():
     await quiet()
     if PREJOGO:
         await prejogo_scenario()
+    if RELOGIO:
+        await relogio_scenario()
 
     decisions = 0
     n = 0
@@ -510,7 +601,26 @@ async def main():
     other_choice = set()  # quem acabou de desfazer escolhe outra coisa
     refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
     rewound = False
+    paused = expired = False
     while decisions < MAX_DECISIONS:
+        if RELOGIO and decisions >= 4 and not paused:
+            paused = True
+            await pause_scenario()
+        if RELOGIO and decisions >= 8 and not expired:
+            # Quem decide um `CHOOSE_ACTION` com `HOLD` deixa o prazo vencer: a decisão automática
+            # (HOLD) não depende de sorteio, e as duas sondas esperam o mesmo tempo.
+            for hero_id in tokens:
+                req = (latest.get(hero_id) or {}).get("input_request")
+                if req and req["type"] == "CHOOSE_ACTION" and any(o["id"].upper() == "HOLD" for o in req["options"]):
+                    expired = True
+                    print(f"relógio: {hero_id} deixa o prazo vencer ({req['type']})")
+                    await asyncio.sleep(EXPIRE_WAIT)
+                    await quiet()
+                    for name in tokens:
+                        latest.pop(name, None)
+                    for name in tokens:
+                        await say(name, {"type": "GET_VIEW"})
+                    break
         if REWIND_AT and decisions >= REWIND_AT and not rewound:
             rewound = True
             await rewind_scenario()
@@ -567,6 +677,14 @@ async def main():
             break
     print("decisões jogadas:", decisions)
     print("desfazeres pedidos:", rollbacks)
+    if RELOGIO and not REWIND_AT:
+        # Os casos de borda abaixo levam alguns segundos: com o relógio andando, uma decisão
+        # automática cairia no meio deles, em horas diferentes nos dois servidores. Congelado, não.
+        # (Com `--rewind-em` o Python já perdeu o relógio: ver `docs/defeitos-do-python.md`.)
+        print("== relógio: pausa antes dos casos de borda (F6) ==")
+        first, second, *_ = list(tokens)
+        await say(first, {"type": "PROPOSE_OVERRIDE", "family": "pause", "client_action_id": "z1"})
+        await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[second], "approve": True})
 
     # Casos de borda do protocolo, gravados na mesma sessão.
     first = next(iter(tokens))

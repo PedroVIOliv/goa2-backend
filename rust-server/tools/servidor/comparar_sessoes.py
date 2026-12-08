@@ -21,6 +21,12 @@ desligado). Sem ela, `can_rollback` é comparado como qualquer chave (presença 
 resposta ao `ROLLBACK` também.
 
 `--sondas`: compara também a saída de texto das duas sondas (erros do REST, listas, handshakes).
+
+Partida com relógio (`gravar_sessao.py --relogio`, F6): o `clock` da visão é conferido campo a campo
+(estado, quem está ativo, prontos, pausa, as marcas de cada jogador); só os tempos saem do relógio de
+parede de cada servidor e valem com tolerância (`CLOCK_TOLERANCE_MS`). Depois de um rewind aprovado o
+Python fica sem relógio (defeito 2 de `docs/defeitos-do-python.md`) e o Rust o mantém: é a diferença
+permitida "clock depois do rewind".
 """
 
 import argparse
@@ -33,12 +39,18 @@ from difflib import SequenceMatcher
 # Ids sorteados: o comparador traduz pelo primeiro aparecimento, então o padrão tem de bater.
 ID_KEYS = ("request_id", "ping_id", "proposal_id")
 # Tempos.
-TIME_KEYS = ("clock", "expires_at", "ts", "created_at")
+TIME_KEYS = ("expires_at", "ts", "created_at")
+# Quanto dois relógios de parede (o do Python e o do Rust) podem destoar num tempo do relógio de
+# partida, em ms: a sonda espera o mesmo em cada um, mas cada servidor responde na sua hora.
+CLOCK_TOLERANCE_MS = 1500
 
 used = Counter()  # quantas vezes cada diferença permitida foi usada
 exercised = Counter()  # o que a comparação viu e bateu (não é diferença: mostra a cobertura)
 diffs = []  # diferenças fora da lista
 translate = {k: ({}, {}) for k in ID_KEYS}  # chave -> (python->rust, rust->python)
+
+
+state = {"rewound": False}  # nesta conexão já houve um rewind aprovado
 
 
 def allow(name):
@@ -111,6 +123,56 @@ def cmp_silent(py, rs):
     return py == rs
 
 
+def cmp_clock(path, py, rs):
+    """O `clock` da visão: tudo igual, menos os tempos (tolerância) e os ids sorteados."""
+    if py is None and rs is None:
+        return
+    if py is None and isinstance(rs, dict) and state["rewound"]:
+        allow("clock depois do rewind: o Python perde o relógio (defeito 2), o Rust o mantém")
+        return
+    if not (isinstance(py, dict) and isinstance(rs, dict)):
+        differ(path, short(py, 80), short(rs, 80), "relógio de um lado só")
+        return
+    exercised["relógios da visão comparados (estado, ativo, prontos, pausa, jogadores)"] += 1
+    if list(py) != list(rs):
+        differ(path, list(py), list(rs), "chaves do relógio")
+    for k in py:
+        if k not in rs:
+            continue
+        sub, a, b = f"{path}.{k}", py[k], rs[k]
+        if k == "server_now_ms":
+            allow("clock.server_now_ms: hora do servidor")
+        elif k == "pause":
+            if (a is None) != (b is None) or (a and a.get("requested_by") != b.get("requested_by")):
+                differ(sub, a, b)
+            elif a:
+                allow("clock.pause.since_ms: hora do servidor")
+        elif k == "active" and isinstance(a, dict) and isinstance(b, dict):
+            for key in a.keys() | b.keys():
+                if key == "request_id":
+                    if isinstance(a.get(key), str) and isinstance(b.get(key), str):
+                        check_id(f"{sub}.{key}", "request_id", a[key], b[key])
+                    elif a.get(key) != b.get(key):
+                        differ(f"{sub}.{key}", a.get(key), b.get(key))
+                elif a.get(key) != b.get(key):
+                    differ(f"{sub}.{key}", a.get(key), b.get(key))
+        elif k == "players" and isinstance(a, dict) and isinstance(b, dict):
+            if list(a) != list(b):
+                differ(sub, list(a), list(b), "jogadores do relógio")
+            for hero in a.keys() & b.keys():
+                for key in a[hero].keys() | b[hero].keys():
+                    x, y = a[hero].get(key), b[hero].get(key)
+                    if key.endswith("_ms") and isinstance(x, int) and isinstance(y, int):
+                        if abs(x - y) > CLOCK_TOLERANCE_MS:
+                            differ(f"{sub}.{hero}.{key}", x, y, f"mais de {CLOCK_TOLERANCE_MS} ms de diferença")
+                        else:
+                            allow(f"clock: tempos dos jogadores dentro de {CLOCK_TOLERANCE_MS} ms (relógio de parede)")
+                    elif x != y:
+                        differ(f"{sub}.{hero}.{key}", x, y)
+        elif a != b:
+            differ(sub, a, b)
+
+
 def cmp_value(path, py, rs, ctx):
     if isinstance(py, dict) and isinstance(rs, dict):
         if ctx["sem_desfazer"] and ("can_rollback" in py or "can_rollback" in rs):
@@ -128,7 +190,9 @@ def cmp_value(path, py, rs, ctx):
             if k not in rs:
                 continue
             sub = f"{path}.{k}"
-            if k in TIME_KEYS:
+            if k == "clock" and sub.endswith(".view.clock"):
+                cmp_clock(sub, py[k], rs[k])
+            elif k in TIME_KEYS:
                 allow(f"{k}: tempo")
             elif k in ID_KEYS and isinstance(py[k], str) and isinstance(rs[k], str):
                 check_id(sub, k, py[k], rs[k])
@@ -280,6 +344,8 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
     for conn in sorted(py.keys() | rs.keys()):
         a, b = py.get(conn, []), rs.get(conn, [])
         total += len(a)
+        state["rewound"] = False
+        family = None
         if conn in SALA_DIF:
             check_sala_dif(conn, a, b)
             continue
@@ -296,6 +362,11 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
                            "sequência de mensagens diferente")
         for i, j in pairs:
             cmp_frame(f"{conn}#{i}", a[i], b[j], sem_visao, sem_desfazer)
+            msg = a[i].get("msg") or {}
+            if a[i]["dir"] == "recv" and msg.get("type") == "OVERRIDE_PROPOSED":
+                family = msg.get("family")
+            elif a[i]["dir"] == "recv" and msg.get("type") == "OVERRIDE_RESOLVED" and msg.get("outcome") == "applied":
+                state["rewound"] = state["rewound"] or family == "rewind"
     allow("ordem entre conexões diferentes: ignorada (cada conexão é comparada à parte)")
     return len(py), total
 
@@ -385,6 +456,14 @@ def compare_probes(py_path, rs_path):
         lb = [ln for k in rs for ln in rs[k] if ln.startswith(n)]
         if la != lb:
             differ(f"sonda '{n}'", la, lb)
+
+    # `--relogio`: o que a sonda fez com o relógio (quem deixou o prazo vencer) tem de ser igual.
+    clock_lines = lambda s: [ln for k in s for ln in s[k] if ln.startswith("relógio")]  # noqa: E731
+    ca, cb = clock_lines(py), clock_lines(rs)
+    if ca != cb:
+        differ("sonda relógio", ca, cb)
+    elif ca:
+        exercised["linhas da sonda do relógio iguais"] += len(ca)
 
     # Erros recebidos pela sonda e quantas decisões foram jogadas.
     for n in ("decisões jogadas", "desfazeres pedidos"):

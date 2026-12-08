@@ -5,6 +5,7 @@
 //! e a partida para; a resposta é gravada no próprio passo, que roda de novo do começo.
 
 pub mod active;
+pub mod clock;
 pub mod combat;
 pub mod context;
 pub mod end_phase;

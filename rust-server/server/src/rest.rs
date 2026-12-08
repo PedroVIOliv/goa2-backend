@@ -9,6 +9,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use goa2::domain::state::GameType;
+use goa2::engine::clock::TimeControl;
 use serde_json::{Map, Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -189,7 +190,7 @@ struct CreateBody {
     blue: Vec<String>,
     cheats_enabled: bool,
     game_type: String,
-    time_control: bool,
+    time_control: Option<TimeControl>,
     player_names: Vec<(String, String)>,
     bots: bool,
 }
@@ -231,7 +232,16 @@ fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
         }),
     };
     let game_type = string_field(body, "game_type", "LONG", &mut errors);
-    let time_control = body.get("time_control").is_some_and(|v| !v.is_null());
+    let time_control = match body.get("time_control") {
+        None | Some(Value::Null) => None,
+        Some(v) => match TimeControl::validate(v) {
+            Ok(config) => Some(config),
+            Err(issues) => {
+                errors.extend(issues.iter().map(|i| i.to_json(&["body", "time_control"])));
+                None
+            }
+        },
+    };
     let mut player_names = Vec::new();
     match body.get("player_names") {
         None => {}
@@ -328,16 +338,12 @@ pub async fn create_game(
             );
         }
     };
-    // Ainda não atendidos aqui (fatias F6 e F13 do desenho): melhor recusar do que ignorar.
-    let unsupported = if body.time_control {
-        Some("time_control is not supported by this server yet")
-    } else if body.bots {
-        Some("bots are not supported by this server yet")
-    } else {
-        None
-    };
-    if let Some(text) = unsupported {
-        return detail(StatusCode::BAD_REQUEST, text);
+    // Ainda não atendidos aqui (fatia F13 do desenho): melhor recusar do que ignorar.
+    if body.bots {
+        return detail(
+            StatusCode::BAD_REQUEST,
+            "bots are not supported by this server yet",
+        );
     }
     let new = NewGame {
         map_name: body.map_name,
@@ -346,6 +352,7 @@ pub async fn create_game(
         game_type,
         cheats_enabled: body.cheats_enabled,
         player_names: body.player_names,
+        time_control: body.time_control,
     };
     match reg.create(new).await {
         Ok(created) => {

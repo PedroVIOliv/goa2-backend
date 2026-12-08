@@ -33,7 +33,7 @@ fn setup(red: &[&str], blue: &[&str], seed: u128) -> Setup {
         seed,
         tie_breaker: None,
         rules_version: 12,
-        timed: false,
+        time_control: None,
     }
 }
 
@@ -208,7 +208,7 @@ fn a_128_bit_seed_survives_the_header() {
     assert_eq!(parsed.seed, seed);
     assert_eq!(parsed.game_type, GameType::Long);
     assert_eq!(parsed.rules_version, 12);
-    assert!(!parsed.timed);
+    assert!(parsed.time_control.is_none());
     // O que o servidor escreve é lido de volta igual (a escrita é do servidor; aqui, o `to_string`
     // do número, que é o que o Python grava).
     assert_eq!(seed.to_string().parse::<u128>().unwrap(), seed);
@@ -235,11 +235,17 @@ fn headers_that_are_unusable_say_why() {
             .to_string()
             .contains("rules version 9")
     );
-    // Relógio: ainda não se refaz.
-    let timed = Setup::parse(&base(r#","rules_version":12,"time_control":{"x":1}"#)).unwrap();
+    // Relógio: o cabeçalho com `time_control` válido se refaz (o relógio mora no servidor); um
+    // que não valida é cabeçalho inutilizável.
+    let timed = Setup::parse(&base(
+        r#","rules_version":12,"time_control":{"planning_allowance_seconds":30,"resolution_allowance_seconds":20,"response_grant_seconds":10,"initial_time_bank_seconds":60,"time_bank_increment_seconds":5,"max_time_bank_seconds":120,"upgrade_allowance_seconds":30}"#,
+    ))
+    .unwrap();
+    assert!(timed.time_control.is_some());
+    assert!(build(&timed, board(), &catalog(), OPTIONS, 0).is_ok());
     assert!(matches!(
-        build(&timed, board(), &catalog(), OPTIONS, 0),
-        Err(ReplayError::Unsupported(_))
+        Setup::parse(&base(r#","rules_version":12,"time_control":{"x":1}"#)),
+        Err(ReplayError::Setup(_))
     ));
     // Não é cabeçalho, e semente em texto.
     assert!(Setup::parse(r#"{"type":"commit"}"#).is_err());

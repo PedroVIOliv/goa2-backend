@@ -285,6 +285,7 @@ impl Table {
                 game_type: GameType::Quick,
                 cheats_enabled: false,
                 player_names: vec![],
+                time_control: None,
             })
             .await
             .expect("cria");
