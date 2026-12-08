@@ -16,11 +16,13 @@ use crate::ids;
 use crate::live::{self, Cmd, GameLog, GamePosition, Live, Seat, Stats};
 use crate::rate_limit::Limiter;
 use crate::store::{self, Meta};
+use crate::textlog::TextLog;
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
+use goa2::engine::clock::{Clock, TimeControl};
 use goa2::engine::replay::{self, RULES_VERSION, Setup};
 use goa2::engine::session::{GameOptions, Session};
 use serde_json::{Map, Value};
@@ -84,6 +86,8 @@ pub struct NewGame {
     pub cheats_enabled: bool,
     /// `{nome do herói: nome do jogador}`, como veio.
     pub player_names: Vec<(String, String)>,
+    /// O controle de tempo da partida (`time_control` do `POST /games`); `None` é sem relógio.
+    pub time_control: Option<TimeControl>,
 }
 
 pub struct Created {
@@ -591,6 +595,8 @@ impl Registry {
         }
         let decisions = log.decisions.len();
         let hero_names = meta.hero_names.clone();
+        let saved_clock = meta.clock.as_ref().and_then(Clock::from_json);
+        let time_control = log.setup.time_control.clone();
         let gamelog = GameLog::new(
             disk,
             meta,
@@ -599,7 +605,7 @@ impl Registry {
             decisions,
             self.config.max_log_records,
         );
-        Ok(Live::resumed(
+        let mut live = Live::resumed(
             game_id.to_string(),
             replayed.game,
             replayed.st,
@@ -608,7 +614,21 @@ impl Registry {
             self.config.max_spectators,
         )
         .with_log(gamelog)
-        .with_override_timeout(self.config.override_timeout))
+        .with_override_timeout(self.config.override_timeout);
+        if let Some(config) = time_control {
+            if saved_clock.is_none() {
+                live::log(&format!(
+                    "partida {game_id}: o relógio não estava no disco; recomeça esperando os jogadores"
+                ));
+            }
+            live = live.with_clock(config, saved_clock);
+            // O tempo parado (servidor fora do ar, partida fora da memória) não é cobrado.
+            live.resume_clock();
+        }
+        if let Some(text) = &self.config.text_log {
+            live = live.with_text_log(TextLog::open(text, game_id));
+        }
+        Ok(live)
     }
 
     /// Há lugar para mais uma partida na memória? No teto, a parada há mais tempo e sem conexão sai
@@ -797,7 +817,7 @@ impl Registry {
                     // Como o Python: sem draft, a moeda sai da semente e o cabeçalho leva `null`.
                     tie_breaker: None,
                     rules_version: RULES_VERSION,
-                    timed: false,
+                    time_control: new.time_control.clone(),
                 };
                 let created_at = store::now_secs();
                 let meta = Meta {
@@ -814,6 +834,7 @@ impl Registry {
                     joined: false,
                     undo: options.undo,
                     swaps: None,
+                    clock: None,
                 };
                 let header = store::setup_line(&game_id, &setup, &hero_names, created_at)
                     .map_err(CreateError::internal)?;
@@ -866,6 +887,15 @@ impl Registry {
         .with_override_timeout(self.config.override_timeout);
         if let Some(gamelog) = gamelog {
             live = live.with_log(gamelog);
+        }
+        if let Some(config) = new.time_control {
+            live = live.with_clock(config, None);
+        }
+        if let Some(text) = &self.config.text_log {
+            let mut log = TextLog::open(text, &game_id);
+            log.game_created(&new.red, &new.blue, &new.map_name);
+            log.flush();
+            live = live.with_text_log(log);
         }
         self.spawn_game(live);
         Ok(Created {
@@ -1025,7 +1055,14 @@ impl Registry {
         }
         let remaining: HashSet<String> = self.lock().games.keys().cloned().collect();
         let (stale_n, unjoined_n) = (stale.len(), unjoined.len());
+        let text_log = self.config.text_log.clone();
         let deleted = Registry::blocking(move || {
+            // O log de texto sai junto com a partida (o Python o apaga no reinício, como órfão).
+            for id in stale.iter().chain(&unjoined) {
+                if let Some(text) = &text_log {
+                    text.delete(id);
+                }
+            }
             for id in &stale {
                 if let Err(e) = std::fs::remove_file(disk.meta_path(id))
                     && e.kind() != std::io::ErrorKind::NotFound
@@ -1149,6 +1186,7 @@ mod tests {
             game_type: GameType::Long,
             cheats_enabled: false,
             player_names: vec![("Arien".into(), "  Maria da Silva Sauro Pereira  ".into())],
+            time_control: None,
         }
     }
 

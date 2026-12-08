@@ -18,6 +18,8 @@ pub mod rest_bugs;
 pub mod rest_replay;
 pub mod shares;
 pub mod store;
+pub mod textlog;
+pub mod timed;
 pub mod ws;
 
 use axum::Router;
