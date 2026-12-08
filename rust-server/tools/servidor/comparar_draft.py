@@ -217,7 +217,11 @@ def compare_ws(py_all, rs_all):
 def compare_extensions(py_all, rs_all):
     """A extensão negociada em cada conexão (F9): a sonda oferece `permessage-deflate` como o
     navegador e o Rust tem de aceitar onde o Python aceita. As mensagens chegam descomprimidas."""
-    ext = lambda entries: [(e["conn"], e["names"]) for e in entries if e["dir"] == "ext"]  # noqa: E731
+    # As conexões `dif-*` são as recusadas no handshake: o Python responde HTTP 403 (não chega a
+    # ser um WebSocket, então não há extensão) e o Rust aceita o upgrade e fecha com 4001/4003/4004.
+    ext = lambda entries: [  # noqa: E731
+        (e["conn"], e["names"]) for e in entries if e["dir"] == "ext" and not e["conn"].startswith("dif-")
+    ]
     a, b = ext(py_all), ext(rs_all)
     if a != b:
         differ("extensões negociadas", "ws", a[:4], b[:4], "o Rust tem de negociar o que o Python negocia")
