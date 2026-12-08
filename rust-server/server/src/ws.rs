@@ -23,6 +23,69 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 /// Quanto esperar o `Close` do outro lado depois de mandar o nosso.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
+/// O ritmo de mensagens de uma conexão (`GOA2_MAX_MSGS_PER_SEC`; zero desliga): uma janela de 1 s.
+/// Passou do teto, o autor recebe um `ERROR` (uma vez por janela) e o resto da janela é
+/// descartado; dois segundos seguidos acima, a conexão fecha (1008). Um silêncio de uma janela
+/// inteira zera a conta: duas rajadas separadas não são "dois segundos seguidos".
+pub struct RateGate {
+    limit: u32,
+    window_start: Instant,
+    in_window: u32,
+    windows_over: u32,
+}
+
+/// O que fazer com a mensagem que chegou.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gate {
+    /// Segue para a partida.
+    Pass,
+    /// A primeira acima do teto da janela: responde `ERROR` e descarta.
+    Warn,
+    /// Acima do teto: descarta calado.
+    Drop,
+    /// Dois segundos seguidos acima: fecha com 1008.
+    Close,
+}
+
+impl RateGate {
+    pub fn new(limit: u32, now: Instant) -> RateGate {
+        RateGate {
+            limit,
+            window_start: now,
+            in_window: 0,
+            windows_over: 0,
+        }
+    }
+
+    pub fn admit(&mut self, now: Instant) -> Gate {
+        if self.limit == 0 {
+            return Gate::Pass;
+        }
+        let elapsed = now.saturating_duration_since(self.window_start);
+        if elapsed >= Duration::from_secs(1) {
+            // Só a janela imediatamente anterior conta para "seguidos".
+            let consecutive = elapsed < Duration::from_secs(2) && self.in_window > self.limit;
+            self.windows_over = if consecutive {
+                self.windows_over + 1
+            } else {
+                0
+            };
+            self.window_start = now;
+            self.in_window = 0;
+        }
+        self.in_window = self.in_window.saturating_add(1);
+        if self.in_window <= self.limit {
+            Gate::Pass
+        } else if self.windows_over >= 1 {
+            Gate::Close
+        } else if self.in_window == self.limit + 1 {
+            Gate::Warn
+        } else {
+            Gate::Drop
+        }
+    }
+}
+
 pub async fn game_ws(
     State(reg): Reg,
     Path(game_id): Path<String>,
@@ -102,10 +165,7 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
         }
     };
 
-    let limit = reg.config.max_msgs_per_sec;
-    let mut window_start = Instant::now();
-    let mut in_window = 0u32;
-    let mut windows_over = 0u32;
+    let mut gate = RateGate::new(reg.config.max_msgs_per_sec, Instant::now());
     let mut ticker = interval(PING_EVERY);
     ticker.tick().await;
     let mut waiting_pong = false;
@@ -151,25 +211,19 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
                         break;
                     }
                 };
-                if limit > 0 {
-                    if window_start.elapsed() >= Duration::from_secs(1) {
-                        windows_over = if in_window > limit { windows_over + 1 } else { 0 };
-                        window_start = Instant::now();
-                        in_window = 0;
-                    }
-                    in_window += 1;
-                    if in_window > limit {
-                        if windows_over >= 1 {
-                            close(&mut socket, 1008, "Rate limit exceeded").await;
+                match gate.admit(Instant::now()) {
+                    Gate::Pass => {}
+                    Gate::Warn => {
+                        let error = r#"{"type":"ERROR","detail":"Rate limit exceeded"}"#;
+                        if socket.send(Message::Text(error.into())).await.is_err() {
                             break;
                         }
-                        if in_window == limit + 1 {
-                            let error = r#"{"type":"ERROR","detail":"Rate limit exceeded"}"#;
-                            if socket.send(Message::Text(error.into())).await.is_err() {
-                                break;
-                            }
-                        }
                         continue;
+                    }
+                    Gate::Drop => continue,
+                    Gate::Close => {
+                        close(&mut socket, 1008, "Rate limit exceeded").await;
+                        break;
                     }
                 }
                 // Fila de comandos cheia: o autor recebe `ERROR`, a partida não espera por ele.
@@ -194,4 +248,64 @@ async fn serve(mut socket: WebSocket, reg: Arc<Registry>, game_id: String, token
     // Se a fila de comandos estiver cheia por muito tempo, esperar aqui é o certo: sair sem avisar
     // deixaria a conexão na lista da partida.
     let _ = commands.send(Cmd::Leave { conn }).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn burst(gate: &mut RateGate, at: Instant, n: u32) -> Vec<Gate> {
+        (0..n).map(|_| gate.admit(at)).collect()
+    }
+
+    #[test]
+    fn over_the_ceiling_warns_once_then_drops_and_two_seconds_in_a_row_close() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut gate = RateGate::new(3, t0);
+        let first = burst(&mut gate, t0, 6);
+        assert_eq!(
+            first,
+            [
+                Gate::Pass,
+                Gate::Pass,
+                Gate::Pass,
+                Gate::Warn,
+                Gate::Drop,
+                Gate::Drop
+            ]
+        );
+        // A janela seguinte, também acima: fecha na primeira mensagem de sobra.
+        let second = burst(&mut gate, t0 + s(1), 5);
+        assert_eq!(
+            second,
+            [Gate::Pass, Gate::Pass, Gate::Pass, Gate::Close, Gate::Close]
+        );
+    }
+
+    #[test]
+    fn a_quiet_second_resets_the_count_and_a_polite_client_never_hits_it() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut gate = RateGate::new(3, t0);
+        burst(&mut gate, t0, 6);
+        // Uma janela inteira de silêncio: a rajada seguinte avisa de novo, não fecha.
+        let later = burst(&mut gate, t0 + s(2), 5);
+        assert_eq!(
+            later,
+            [Gate::Pass, Gate::Pass, Gate::Pass, Gate::Warn, Gate::Drop]
+        );
+        // Dentro do teto em todas as janelas: sempre passa.
+        let mut polite = RateGate::new(3, t0);
+        for second in 0..10 {
+            assert!(
+                burst(&mut polite, t0 + s(second), 3)
+                    .iter()
+                    .all(|g| *g == Gate::Pass)
+            );
+        }
+        // Teto zero desliga.
+        let mut off = RateGate::new(0, t0);
+        assert!(burst(&mut off, t0, 1000).iter().all(|g| *g == Gate::Pass));
+    }
 }

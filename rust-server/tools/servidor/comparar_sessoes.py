@@ -225,6 +225,34 @@ def cmp_frame(where, py, rs, sem_visao, sem_desfazer):
     cmp_value(f"{where}.{msg_py.get('type')}", msg_py, msg_rs, ctx)
 
 
+# F8, `gravar_sessao.py --sala`: onde o Rust responde diferente do Python **de propósito** (seção 7 do
+# desenho). Cada conexão `sala-dif-*` não é comparada quadro a quadro: o que o Rust tem de responder
+# está aqui, e o que o Python fez fica registrado na contagem das diferenças usadas.
+SALA_DIF = {
+    "sala-dif-nao-objeto-lista": ("ERROR", "Message must be a JSON object"),
+    "sala-dif-nao-objeto-nulo": ("ERROR", "Message must be a JSON object"),
+    "sala-dif-nao-objeto-numero": ("ERROR", "Message must be a JSON object"),
+    "sala-dif-nao-objeto-texto": ("ERROR", "Message must be a JSON object"),
+    "sala-dif-espectador-nao-objeto": ("ERROR", "Message must be a JSON object"),
+    # O Python aceita `NaN` (fora do JSON) e estoura a recursão num texto aninhado fundo demais; o
+    # Rust os recusa como qualquer texto que não é JSON.
+    "sala-dif-nan": ("ERROR", "Invalid JSON"),
+    "sala-dif-aninhado-fundo": ("ERROR", "Invalid JSON"),
+    # Quadro binário com JSON válido: o Rust lê como texto, o Python derruba a conexão.
+    "sala-dif-binario": ("STATE_UPDATE", None),
+}
+
+
+def check_sala_dif(conn, py, rs):
+    kind, detail = SALA_DIF[conn]
+    got = [(f["msg"].get("type"), f["msg"].get("detail")) for f in rs if f["dir"] == "recv"]
+    if got[1:] != [(kind, detail)]:
+        differ(conn, f"{kind}: {detail}", got[1:], "o Rust devia responder isto à entrada inválida")
+        return
+    what = " ".join(signature(f) for f in py[1:]) or "nada"
+    allow(f"entrada inválida (F8) {conn[len('sala-dif-'):]}: Rust responde {kind}; Python: {what}")
+
+
 def load(path):
     by_conn = {}
     for line in open(path, encoding="utf-8"):
@@ -239,6 +267,9 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
     for conn in sorted(py.keys() | rs.keys()):
         a, b = py.get(conn, []), rs.get(conn, [])
         total += len(a)
+        if conn in SALA_DIF:
+            check_sala_dif(conn, a, b)
+            continue
         sig_a, sig_b = [signature(f) for f in a], [signature(f) for f in b]
         if sig_a == sig_b:
             pairs = list(zip(range(len(a)), range(len(b))))
@@ -373,8 +404,8 @@ def main():
     print("\n== diferenças permitidas usadas (lista da seção 7) ==")
     for name, n in sorted(used.items()):
         print(f"{n:6d}  {name}")
-    print("        de propósito, fora do que a sonda exercita: JSON que não é objeto recebe ERROR em vez de derrubar")
-    print("        a conexão; cliente lento é desconectado; tetos de memória; parâmetros da compressão")
+    print("        de propósito, fora do que a sonda exercita: cliente lento é desconectado; tetos de memória;")
+    print("        parâmetros da compressão")
     print("\n== o que a comparação exercitou ==")
     for name, n in sorted(exercised.items()):
         print(f"{n:6d}  {name}")
