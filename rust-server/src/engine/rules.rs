@@ -98,6 +98,28 @@ pub fn active_aura_cards<'a>(
     ultimate.into_iter().chain(resolved)
 }
 
+/// `_has_ultimate` (`ursafar_effects.py`): a Unbound Fury está em jogo? É a ultimate do herói
+/// (a carta, não "qualquer ultimate": a Mind Grip da NebKher joga carta do Ursafar com ela de
+/// `hero`) e ele chegou ao nível 8.
+pub fn has_unbound_fury(game: &Game, st: &State, hero: u8) -> bool {
+    st.heroes[hero as usize].level >= 8
+        && game.heroes[hero as usize]
+            .ultimate
+            .is_some_and(|u| game.cards[u as usize].id == "unbound_fury")
+}
+
+/// `Card.is_active`: a carta tem efeito ativo (o `EffectManager` liga a marca ao criar e a
+/// desliga quando o último efeito dela sai), ou `enraged_active_override` (a ultimate do Ursafar,
+/// ligado em todas as cartas do herói ao abrir no nível 8, nunca desligado: por isso é a conta
+/// de `has_unbound_fury` sobre o dono da carta) e a carta está resolvida.
+pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
+    st.active_effects.iter().any(|e| e.source_card == Some(c))
+        || (st.cards[c as usize].state == CardState::Resolved
+            && game
+                .card_owner(c)
+                .is_some_and(|h| has_unbound_fury(game, st, h)))
+}
+
 /// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
     let hero = match st.entities[unit as usize].kind {

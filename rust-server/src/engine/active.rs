@@ -386,10 +386,7 @@ impl EffectType {
     /// (`create_effect`) e a foto do Python que o traz é pulada (`snapshot::load`). Quem portar a
     /// consulta de um tipo tira o tipo desta lista.
     pub fn has_no_query(self) -> bool {
-        matches!(
-            self,
-            EffectType::IllusionMinionEquivalence | EffectType::Enraged
-        )
+        matches!(self, EffectType::IllusionMinionEquivalence)
     }
 }
 

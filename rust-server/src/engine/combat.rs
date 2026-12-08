@@ -736,6 +736,50 @@ pub fn defeat_unit(
     StepResult::then(remove)
 }
 
+/// `SpendAdditionalLifeCounterStep`: a vítima (um herói) gasta mais `amount` vidas do time dela
+/// (a Tear do Ursafar). Sem herói na chave ou no jogo, nada acontece; sem vidas, o time perde:
+/// o evento de fim sai aqui e o `TriggerGameOverStep` encerra a partida.
+pub fn spend_additional_life_counter(
+    victim_key: Key,
+    amount: u8,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(victim) = st.ctx.entity(victim_key) else {
+        return StepResult::done();
+    };
+    let Some(hero) = st.hero_of(victim) else {
+        return StepResult::done();
+    };
+    let team = game.heroes[hero as usize].team;
+    let remaining = st.lives[team.index()].saturating_sub(amount);
+    st.lives[team.index()] = remaining;
+    st.emit(|| {
+        GameEvent::new(EventType::LifeCounterChanged)
+            .target(victim)
+            .meta("team", team)
+            .meta("change", -(amount as i32))
+            .meta("remaining", remaining as i32)
+            .meta("reason", "additional_life_counter")
+    });
+    if remaining > 0 {
+        return StepResult::done();
+    }
+    let winner = team.other();
+    st.emit(|| {
+        GameEvent::new(EventType::GameOver)
+            .meta("reason", "annihilation")
+            .meta("winning_team", winner)
+    });
+    StepResult::then(vec![
+        Step::TriggerGameOver {
+            winner: Winner::Team(winner),
+            condition: Victory::Annihilation,
+        }
+        .into(),
+    ])
+}
+
 /// A `condition` do `TriggerGameOverStep`: como a partida acabou.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Victory {

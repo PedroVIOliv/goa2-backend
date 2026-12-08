@@ -103,6 +103,7 @@ fn only_checked_heroes_are_ready() {
             "Takahide",
             "Tigerclaw",
             "Trinkets",
+            "Ursafar",
             "Wasp",
             "Whisper",
             "Widget",

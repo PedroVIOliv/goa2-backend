@@ -137,7 +137,8 @@ pub fn implied_filters(
 }
 
 /// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta estão portados
-/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic` e `card_states`; os
+/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic`, `card_states` e
+/// `card_is_active`; os
 /// outros entram quando um efeito precisar deles.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
@@ -171,6 +172,8 @@ pub struct SelectStep {
     pub card_is_basic: Option<bool>,
     /// `card_states`: só cartas num destes estados (vazio: qualquer).
     pub card_states: EnumSet<CardState>,
+    /// `card_is_active`: só cartas com efeito ativo (`true`) ou só as sem (`false`).
+    pub card_is_active: Option<bool>,
     /// `selected_card_color_key`: recebe a cor da carta escolhida (`None` se ela não tem cor).
     pub selected_card_color_key: Option<Key>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
@@ -205,6 +208,7 @@ impl SelectStep {
             card_color_key: None,
             card_is_basic: None,
             card_states: EnumSet::default(),
+            card_is_active: None,
             selected_card_color_key: None,
             context_hero: None,
             override_player: None,
@@ -280,6 +284,9 @@ impl SelectStep {
                     .card_is_basic
                     .is_none_or(|basic| (def.tier == Tier::Untiered) == basic)
                 && (self.card_states.is_empty() || self.card_states.contains(&inst.state))
+                && self
+                    .card_is_active
+                    .is_none_or(|a| crate::engine::rules::card_is_active(game, st, c) == a)
         };
         let mut cards = Vec::new();
         let mut offer = |c: CardId| {
