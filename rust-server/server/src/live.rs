@@ -674,9 +674,17 @@ struct Shared {
     winner: Option<&'static str>,
 }
 
-/// A tarefa da partida: um comando por vez, até todos os remetentes sumirem.
+/// A tarefa da partida: um comando por vez, até todos os remetentes sumirem. O que muda a partida
+/// já está numa transação (`Live::mutate`); esta rede de segurança cobre o resto (montar uma
+/// mensagem, entrar uma conexão): um pânico ali perde aquele comando e a partida segue.
 pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
     while let Some(cmd) = commands.recv().await {
-        live.handle(cmd);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.handle(cmd))) {
+            log(&format!(
+                "partida {}: pânico fora da transação, comando perdido: {}",
+                live.id,
+                panic_message(payload.as_ref())
+            ));
+        }
     }
 }
