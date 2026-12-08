@@ -9,7 +9,9 @@ use crate::context::{Key, Val};
 use crate::data::{Action, CardState, Color, Stat, Tier};
 use crate::effects;
 use crate::not_ported;
-use crate::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::state::{CardId, EntityId, EntityKind, Game, MarkerType, State};
+
+const MARKER_TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
 
 /// `Card.current_*`: virada para baixo, a carta não mostra nada.
 pub fn current_primary(game: &Game, st: &State, c: CardId) -> Option<Action> {
@@ -153,7 +155,15 @@ pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: 
         for c in active_aura_cards(game, st, h) {
             total += effects::stat_auras(game, st, unit, h, c, stat);
         }
-        // 4. Marcadores: nenhum herói portado coloca marcador ainda.
+        // 4. Marcadores no herói (em qualquer peça dele).
+        for (i, m) in st.markers.iter().enumerate() {
+            if let Some(m) = m
+                && MARKER_TYPES[i].affects(stat)
+                && st.hero_of(m.target) == Some(h)
+            {
+                total += m.value as i32;
+            }
+        }
     }
     for (value, min) in conditional {
         if total + value >= min {
@@ -185,7 +195,8 @@ pub fn can_perform_action(
             game.cards[c as usize].color
         }
     });
-    let matches_exception = |colors: &[Color]| color.is_some_and(|c| colors.contains(&c));
+    let matches_exception =
+        |colors: &active::EnumSet<Color>| color.is_some_and(|c| colors.contains(&c));
     // Fora do tabuleiro (e sem peças), nada proíbe.
     let Some(loc) = st.pos[actor as usize] else {
         return true;

@@ -1,15 +1,17 @@
-//! Fichas no tabuleiro: colocar, tirar e mover. Referência: `goa2/engine/steps/markers.py`.
+//! Fichas no tabuleiro (colocar, tirar e mover) e marcadores. Referência:
+//! `goa2/engine/steps/markers.py`.
 //!
 //! Sem a troca de tipo do Mind Grip (`effective_token_type`, de NebKher) e sem os efeitos presos
 //! à ficha (`token_id`, de Min, Tali e Trinkets): entram com esses heróis.
 
 use crate::board::TileId;
 use crate::context::{Key, Val};
+use crate::data::Trigger;
 use crate::engine::{Frame, HeroRef, StepResult, UnitRef};
 use crate::filters::{Cand, Filter, UnitKind};
 use crate::not_ported;
 use crate::rules;
-use crate::state::{EntityId, EntityKind, Game, State, TokenType};
+use crate::state::{EntityId, EntityKind, Game, Marker, MarkerType, State, TokenType};
 use crate::steps::movement::ctx_hex;
 use crate::steps::{SelectStep, Step, TargetType};
 use crate::wire::{EventType, GameEvent, Prompt, V};
@@ -249,4 +251,46 @@ impl MoveToken {
         });
         StepResult::done()
     }
+}
+
+/// `PlaceMarkerStep`: o marcador vai para o alvo e sai de quem o tinha (cada tipo é um só).
+pub fn place_marker(marker: MarkerType, target_key: Key, value: i8, st: &mut State) -> StepResult {
+    if st.ctx.truthy(Key::SkipMarkers) {
+        not_ported!("PlaceMarkerStep com skip_markers (Mind Grip)");
+    }
+    let Some(target) = st.ctx.entity(target_key) else {
+        return StepResult::done();
+    };
+    let Some(source) = st.current_actor else {
+        not_ported!("PlaceMarkerStep sem quem age (\"system\")")
+    };
+    st.markers[marker as usize] = Some(Marker {
+        target,
+        value,
+        source: Some(source),
+    });
+    st.ctx.set(Key::MarkerTargetId, Val::Entity(target));
+    st.emit(|| {
+        GameEvent::new(EventType::MarkerPlaced)
+            .actor(source)
+            .target(target)
+            .meta("marker_type", marker.name())
+            .meta("value", value as i32)
+    });
+    StepResult::then(vec![
+        Step::CheckPassiveAbilities {
+            trigger: Trigger::AfterPlaceMarker,
+            hero: None,
+        }
+        .into(),
+    ])
+}
+
+/// `RemoveMarkerStep`: o marcador volta à reserva. O Python avisa também quando o marcador já
+/// existiu e está na reserva; o único uso (Bain) só tira o Bounty colocado.
+pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
+    if st.markers[marker as usize].take().is_some() {
+        st.emit(|| GameEvent::new(EventType::MarkerRemoved).meta("marker_type", marker.name()));
+    }
+    StepResult::done()
 }

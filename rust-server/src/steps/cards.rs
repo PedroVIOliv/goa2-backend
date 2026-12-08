@@ -3,10 +3,14 @@
 
 use crate::active::{self, EffectType};
 use crate::context::{Key, Val};
-use crate::engine::{CardRef, HeroRef, StepResult, UnitRef};
+use crate::data::{Action, CardState};
+use crate::engine::{
+    Base, CardRef, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+};
 use crate::filters::{Filter, UnitKind};
 use crate::not_ported;
-use crate::state::{EntityKind, Game, State};
+use crate::rules;
+use crate::state::{CardId, EntityKind, Game, State};
 use crate::steps::selection::MultiSelect;
 use crate::steps::utility::ForEach;
 use crate::steps::{CardContainer, SelectStep, Step, TargetType};
@@ -132,7 +136,18 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
         st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
         return StepResult::done();
     }
-    let select = MultiSelect {
+    let remove = Step::RemoveToken {
+        token: UnitRef::Key(Key::TargetId),
+    };
+    StepResult::then(vec![
+        clear_select().into(),
+        ForEach::new(Key::ClearTargets, Key::TargetId, vec![remove.into()]).into(),
+    ])
+}
+
+/// `_clear_selection` (`steps/cards.py`).
+fn clear_select() -> MultiSelect {
+    MultiSelect {
         target: TargetType::UnitOrToken,
         ..MultiSelect::units(
             "Select tokens to clear. ({}/{})",
@@ -144,12 +159,160 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
                 Filter::Immunity,
             ],
         )
+    }
+}
+
+/// `PerformPrimaryActionStep` (`steps/cards.py`): a ação primária de outra carta do herói, como
+/// ação aninhada. A carta vale para mira, imunidade e efeitos até o `RestoreActionContext`.
+pub fn perform_primary_action(
+    card_key: Key,
+    hero: Option<u8>,
+    exclude_target_key: Option<Key>,
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(&Val::Card(card)) = st.ctx.some(card_key) else {
+        return StepResult::done();
     };
-    let remove = Step::RemoveToken {
-        token: UnitRef::Key(Key::TargetId),
+    let Some(h) = hero.or_else(|| st.actor_hero()) else {
+        return StepResult::done();
     };
-    StepResult::then(vec![
-        select.into(),
-        ForEach::new(Key::ClearTargets, Key::TargetId, vec![remove.into()]).into(),
-    ])
+    let gh = &game.heroes[h as usize];
+    let on_hero = (gh.deck.contains(&card) || gh.spells.contains(&card))
+        && !matches!(
+            st.cards[card as usize].state,
+            CardState::Item | CardState::Passive | CardState::Retired
+        );
+    // Virada para baixo, a carta não tem efeito (`current_effect_id`) nem ação primária.
+    let primary = rules::current_primary(game, st, card);
+    let (Some(primary), true, Some(_)) = (primary, on_hero, game.effect(card)) else {
+        return StepResult::done();
+    };
+    let action = if primary == Action::DefenseSkill {
+        Action::Skill
+    } else {
+        primary
+    };
+    let unit = st.hero_entity(h);
+    if !rules::can_perform_action(game, st, unit, action, Some(card)) {
+        return StepResult::done();
+    }
+    if let Some(replacement) = replacement_action(game, st, h, card, action) {
+        match base.pending.take() {
+            Some(Sel::Action(a)) if a == replacement => {
+                st.ctx.push_action_context(replacement, card, unit);
+                let step = match replacement {
+                    Action::FastTravel => Step::FastTravelSequence { unit: h, card },
+                    _ => Step::Clear { hero: h },
+                };
+                return StepResult::then(vec![step.into(), restore_action_context()]);
+            }
+            Some(Sel::Action(a)) if a == action => {}
+            _ => {
+                let mut options = vec![action, replacement];
+                if action == Action::Attack && st.probe_depth == 0 {
+                    // Regra: sem ataque sem alvo para escolher (`goa2.engine.probe`).
+                    let frame = Frame {
+                        base: base.clone(),
+                        step: Step::PerformPrimaryAction {
+                            card_key,
+                            hero,
+                            exclude_target_key,
+                        },
+                    };
+                    if !crate::probe::choice_does_something(game, st, &frame, Sel::Action(action)) {
+                        options.remove(0);
+                    }
+                }
+                let info = |a: Action| {
+                    let text = if a == action {
+                        "Primary: {}"
+                    } else {
+                        "Replacement: {}"
+                    };
+                    OptionInfo::new(Prompt::with(text, &[V::Action(a)])).meta("type", a)
+                };
+                let req = Request::new(
+                    ReqKind::ChooseAction,
+                    Player::Hero(h),
+                    Prompt::with("Choose an action to perform on {}", &[V::CardName(card)]),
+                    options.iter().map(|a| Sel::Action(*a)).collect(),
+                )
+                .live(st, |r| r.info(options.iter().map(|a| info(*a))));
+                return st.ask(req);
+            }
+        }
+    }
+    st.ctx.push_action_context(action, card, unit);
+    // Os valores saem depois de trocar o contexto: a carta das auras é a aninhada, como o
+    // `performing_card=card` do Python.
+    let mut steps = crate::effects::get_steps(game, st, h, card);
+    if let Some(key) = exclude_target_key {
+        inject_exclusion(&mut steps, key);
+    }
+    steps.push(restore_action_context());
+    StepResult::then(steps)
+}
+
+fn restore_action_context() -> Frame {
+    Step::RestoreActionContext {
+        other_hero_action: false,
+    }
+    .into()
+}
+
+/// `_replacement_action`: viagem rápida no lugar de movimento, limpar no lugar de ataque, só
+/// quando fariam alguma coisa.
+fn replacement_action(
+    game: &Game,
+    st: &State,
+    h: u8,
+    card: CardId,
+    action: Action,
+) -> Option<Action> {
+    let replacement = match action {
+        Action::Movement => Action::FastTravel,
+        Action::Attack => Action::Clear,
+        _ => return None,
+    };
+    if !rules::can_perform_action(game, st, st.hero_entity(h), replacement, Some(card)) {
+        return None;
+    }
+    let available = match replacement {
+        Action::FastTravel => rules::fast_travel_has_safe_zone(game, st, h),
+        _ => st
+            .current_actor
+            .is_some_and(|a| !clear_select().candidates(game, st, a).is_empty()),
+    };
+    available.then_some(replacement)
+}
+
+/// `_inject_exclusion_filter`: tira das escolhas de unidade da ação aninhada o que está na chave.
+fn inject_exclusion(steps: &mut [Frame], key: Key) {
+    let exclusion = || Filter::ExcludeIdentity {
+        exclude_self: false,
+        exclude_keys: vec![key],
+    };
+    for f in steps {
+        match &mut f.step {
+            Step::Select(s) if matches!(s.target, TargetType::Unit | TargetType::UnitOrToken) => {
+                s.filters.push(exclusion())
+            }
+            Step::MultiSelect(m)
+                if matches!(m.target, TargetType::Unit | TargetType::UnitOrToken) =>
+            {
+                m.filters.push(exclusion())
+            }
+            Step::AttackSequence(a) => a.target_filters.push(exclusion()),
+            Step::MayRepeatOnce(m) => inject_exclusion(&mut m.steps_template, key),
+            Step::ForEach(e) => inject_exclusion(&mut e.steps_template, key),
+            Step::CreateEffect(c) => inject_exclusion(&mut c.effect.finishing_steps, key),
+            Step::PerformPrimaryAction {
+                exclude_target_key: inner @ None,
+                ..
+            } => *inner = Some(key),
+            _ => {}
+        }
+    }
 }

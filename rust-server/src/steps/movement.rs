@@ -254,7 +254,7 @@ impl MoveUnit {
     }
 }
 
-/// `PushUnitStep` (`steps/movement.py`), sem `source_hex` e sem `ignore_obstacles`.
+/// `PushUnitStep` (`steps/movement.py`), sem `source_hex`.
 #[allow(clippy::too_many_arguments)]
 pub fn push_unit(
     target_key: Key,
@@ -262,6 +262,7 @@ pub fn push_unit(
     distance: i32,
     collision_key: Option<Key>,
     source_key: Option<Key>,
+    ignore_obstacles: bool,
     optional: bool,
     game: &Game,
     st: &mut State,
@@ -305,21 +306,26 @@ pub fn push_unit(
     if active::topology_active(st) {
         not_ported!("PushUnitStep com topologia");
     }
-    let mut end = target_loc;
-    // `was_stopped_by_obstacle`: parou na borda do tabuleiro ou num obstáculo.
-    let (mut pushed, mut collision) = (0, false);
-    for _ in 0..distance {
-        let next = game.board.tile_at(hex(end).neighbor(dir));
-        let free = next.filter(|n| {
-            !rules::is_obstacle_for_actor(game, st, *n, st.current_actor.or(Some(target)))
-        });
-        let Some(next) = free else {
+    let blocked = |t| rules::is_obstacle_for_actor(game, st, t, st.current_actor.or(Some(target)));
+    // `end`: a última casa livre do caminho, onde a unidade para (com `ignore_obstacles`, os
+    // obstáculos do fim do caminho saem dele). `was_stopped_by_obstacle`: parou na borda, num
+    // obstáculo, ou voltou de obstáculos no fim.
+    let (mut path_end, mut end, mut pushed, mut collision) = (target_loc, target_loc, 0, false);
+    for step in 1..=distance {
+        let Some(next) = game.board.tile_at(hex(path_end).neighbor(dir)) else {
             collision = true;
             break;
         };
-        end = next;
-        pushed += 1;
+        if !blocked(next) {
+            end = next;
+            pushed = step;
+        } else if !ignore_obstacles {
+            collision = true;
+            break;
+        }
+        path_end = next;
     }
+    collision |= end != path_end;
     if end != target_loc {
         st.place(target, end);
     }
@@ -443,4 +449,62 @@ pub fn swap_units(
             .to(game.board.tile(loc_b).hex)
     });
     StepResult::done()
+}
+
+/// `CoDirectionalDragStep`: o destino do parceiro é o dele mais o vetor da âncora. Quem está no
+/// caminho da âncora anda primeiro, para abrir passagem. A casa da âncora já foi validada pelo
+/// `CoMoverValidHex` da seleção.
+pub fn co_directional_drag(
+    keys: [Key; 4],
+    ignore_path_obstacles: bool,
+    anchor_is_token: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let [anchor_key, partner_key, anchor_dest_key, partner_dest_key] = keys;
+    let (Some(a), Some(p), Some(dest)) = (
+        st.ctx.entity(anchor_key),
+        st.ctx.entity(partner_key),
+        ctx_hex(st, anchor_dest_key),
+    ) else {
+        return StepResult::done();
+    };
+    let (Some(at), Some(pt)) = (st.pos[a as usize], st.pos[p as usize]) else {
+        return StepResult::done();
+    };
+    let (ah, ph) = (game.board.tile(at).hex, game.board.tile(pt).hex);
+    let partner_dest = crate::board::Hex::new(
+        ph.q.wrapping_add(dest.q.wrapping_sub(ah.q)),
+        ph.r.wrapping_add(dest.r.wrapping_sub(ah.r)),
+    );
+    let range = ah.distance(dest) as i32;
+    st.ctx.set(partner_dest_key, Val::Hex(partner_dest));
+    let unit_move = |unit: Key, destination_key: Key| -> Frame {
+        MoveUnit {
+            unit: UnitRef::Key(unit),
+            destination_key,
+            range,
+            pass_through: ignore_path_obstacles,
+            force_straight_line: true,
+            ..Default::default()
+        }
+        .into()
+    };
+    let anchor_move = if anchor_is_token {
+        crate::steps::markers::MoveToken {
+            pass_through: ignore_path_obstacles,
+            force_straight_line: true,
+            ..crate::steps::markers::MoveToken::new(anchor_key, anchor_dest_key, range)
+        }
+        .into()
+    } else {
+        unit_move(anchor_key, anchor_dest_key)
+    };
+    let partner_move = unit_move(partner_key, partner_dest_key);
+    let partner_first = ah.line_to(dest).is_some_and(|line| line.contains(&ph));
+    StepResult::then(if partner_first {
+        vec![partner_move, anchor_move]
+    } else {
+        vec![anchor_move, partner_move]
+    })
 }
