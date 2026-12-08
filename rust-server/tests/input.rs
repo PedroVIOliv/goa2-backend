@@ -86,6 +86,7 @@ fn only_checked_heroes_are_ready() {
         ready,
         [
             "Arien",
+            "Bain",
             "Brogan",
             "Brynn",
             "Cutter",

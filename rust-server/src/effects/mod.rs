@@ -68,7 +68,7 @@ pub(crate) mod prelude {
 /// oferecido para jogar (`hero_is_ready`).
 static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("arien_effects", &arien::Arien, true),
-    ("bain_effects", &bain::Bain, false),
+    ("bain_effects", &bain::Bain, true),
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
     ("cutter_effects", &cutter::Cutter, true),

@@ -19,9 +19,9 @@ fn ally_discard_gate(distance: i32, attack_cards_only: bool) -> Vec<Frame> {
         context_hero: Some(HeroRef::Key(Key::TkAlly)),
         override_player: Some(HeroRef::Key(Key::TkAlly)),
         card_action_types: if attack_cards_only {
-            Some(&[Action::Attack])
+            [Action::Attack].into()
         } else {
-            None
+            EnumSet::default()
         },
         ..SelectStep::card(prompt, Key::TkAllyDiscard, CardContainer::Hand)
     };
@@ -262,14 +262,8 @@ fn discard_punish(stats: CardStats, max_victims: usize) -> Vec<Frame> {
 /// descarte). O complemento roda qualquer que seja o resultado do ataque, mas não quando a
 /// escolha obrigatória aborta a ação.
 fn unresolved_swap(stats: CardStats, allow_discard_source: bool) -> Vec<Frame> {
-    const HAND: &[CardContainer] = &[CardContainer::Hand];
-    const HAND_AND_DISCARD: &[CardContainer] = &[CardContainer::Hand, CardContainer::Discard];
     let swap = SelectStep {
-        card_containers: if allow_discard_source {
-            HAND_AND_DISCARD
-        } else {
-            HAND
-        },
+        card_then: allow_discard_source.then_some(CardContainer::Discard),
         context_hero: Some(HeroRef::Key(Key::TkSwapHero)),
         override_player: Some(HeroRef::Key(Key::TkSwapHero)),
         ..SelectStep::card(
@@ -342,8 +336,8 @@ fn gold_swap_steps(play: &Play, outgoing: CardId, facedown_rider: bool) -> Vec<F
     }
     vec![
         SelectStep {
-            card_colors: vec![Color::Gold],
-            card_states: Some(&[CardState::Deck]),
+            card_colors: [Color::Gold].into(),
+            card_states: [CardState::Deck].into(),
             ..SelectStep::card(
                 "Choose a gold card in your deck",
                 Key::DeckSwapCard,

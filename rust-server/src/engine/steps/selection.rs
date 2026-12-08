@@ -3,6 +3,7 @@
 use crate::data::{Action, CardState, Color, Tier};
 use crate::domain::state::{CardGuess, CardId, EntityId, Game, GuessAttempt, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
+use crate::engine::active::EnumSet;
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Cand, Filter};
 use crate::engine::steps::Step;
@@ -112,22 +113,22 @@ pub struct SelectStep {
     /// cada número é ensaiado antes de ser oferecido.
     pub number_options: Vec<(i64, &'static str)>,
     pub card_container: CardContainer,
-    /// `card_containers`: junta os candidatos de vários lugares, na ordem da lista (vazia: só
-    /// `card_container`).
-    pub card_containers: &'static [CardContainer],
+    /// `card_containers=[card_container, card_then]`: junta os candidatos de um segundo lugar,
+    /// depois dos do primeiro (nenhum efeito usa mais de dois).
+    pub card_then: Option<CardContainer>,
     /// `include_facedown`: no descarte e na mesa, a carta virada para baixo também entra (ela
     /// perdeu a identidade; só vale para quem apenas move a carta entre lugares).
     pub include_facedown: bool,
-    /// `card_action_types`: só cartas cuja ação primária impressa está na lista.
-    pub card_action_types: Option<&'static [Action]>,
+    /// `card_action_types`: só cartas cuja ação primária impressa está na lista (vazia: qualquer).
+    pub card_action_types: EnumSet<Action>,
     /// `card_colors`: só cartas destas cores (vazia: qualquer).
-    pub card_colors: Vec<Color>,
+    pub card_colors: EnumSet<Color>,
     /// `card_color_key`: a cor guardada no contexto entra na lista de `card_colors`.
     pub card_color_key: Option<Key>,
     /// `card_is_basic`: só cartas básicas (`true`) ou só as que não são (`false`).
     pub card_is_basic: Option<bool>,
-    /// `card_states`: só cartas num destes estados.
-    pub card_states: Option<&'static [CardState]>,
+    /// `card_states`: só cartas num destes estados (vazio: qualquer).
+    pub card_states: EnumSet<CardState>,
     /// `selected_card_color_key`: recebe a cor da carta escolhida (`None` se ela não tem cor).
     pub selected_card_color_key: Option<Key>,
     /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
@@ -154,13 +155,13 @@ impl SelectStep {
             skip_immunity_filter: false,
             number_options: Vec::new(),
             card_container: CardContainer::Hand,
-            card_containers: &[],
+            card_then: None,
             include_facedown: false,
-            card_action_types: None,
-            card_colors: Vec::new(),
+            card_action_types: EnumSet::default(),
+            card_colors: EnumSet::default(),
             card_color_key: None,
             card_is_basic: None,
-            card_states: None,
+            card_states: EnumSet::default(),
             selected_card_color_key: None,
             context_hero: None,
             override_player: None,
@@ -204,40 +205,38 @@ impl SelectStep {
     /// mestra do herói (todas as cartas dele), por isso quase sempre vem com `card_states`.
     fn card_candidates(&self, game: &Game, st: &State, hero: u8) -> Vec<Cand> {
         let h = &st.heroes[hero as usize];
-        let containers = match self.card_containers {
-            [] => std::slice::from_ref(&self.card_container),
-            list => list,
+        let containers = [Some(self.card_container), self.card_then];
+        let key_color = match self.card_color_key.and_then(|k| st.ctx.some(k)) {
+            Some(Val::Color(c)) => Some(*c),
+            _ => None,
         };
-        let colors: Vec<Color> = self
-            .card_colors
-            .iter()
-            .copied()
-            .chain(match self.card_color_key.and_then(|k| st.ctx.some(k)) {
-                Some(Val::Color(c)) => Some(*c),
-                _ => None,
-            })
-            .collect();
+        let filters_color = !self.card_colors.is_empty() || key_color.is_some();
         // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade: não é oferecida
         // (sem `include_facedown`) e nunca passa por um filtro de identidade.
         let wants_identity =
-            self.card_action_types.is_some() || !colors.is_empty() || self.card_is_basic.is_some();
+            !self.card_action_types.is_empty() || filters_color || self.card_is_basic.is_some();
         let drops_facedown = !self.include_facedown
             && containers
                 .iter()
+                .flatten()
                 .any(|c| matches!(c, CardContainer::Discard | CardContainer::Played));
         let keep = |c: CardId| {
             let (def, inst) = (&game.cards[c as usize], st.cards[c as usize]);
             let lost =
                 inst.facedown && matches!(inst.state, CardState::Discard | CardState::Resolved);
             !(lost && (drops_facedown || wants_identity))
-                && self
-                    .card_action_types
-                    .is_none_or(|types| def.primary_action.is_some_and(|a| types.contains(&a)))
-                && (colors.is_empty() || def.color.is_some_and(|x| colors.contains(&x)))
+                && (self.card_action_types.is_empty()
+                    || def
+                        .primary_action
+                        .is_some_and(|a| self.card_action_types.contains(&a)))
+                && (!filters_color
+                    || def
+                        .color
+                        .is_some_and(|x| self.card_colors.contains(&x) || key_color == Some(x)))
                 && self
                     .card_is_basic
                     .is_none_or(|basic| (def.tier == Tier::Untiered) == basic)
-                && self.card_states.is_none_or(|s| s.contains(&inst.state))
+                && (self.card_states.is_empty() || self.card_states.contains(&inst.state))
         };
         let mut cards = Vec::new();
         let mut offer = |c: CardId| {
@@ -245,7 +244,7 @@ impl SelectStep {
                 cards.push(Cand::Card(c));
             }
         };
-        for container in containers {
+        for container in containers.into_iter().flatten() {
             match container {
                 CardContainer::Hand => h.hand.iter().for_each(|&c| offer(c)),
                 CardContainer::Played => h.played.iter().flatten().for_each(|&c| offer(c)),
