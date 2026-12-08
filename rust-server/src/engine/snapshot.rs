@@ -235,6 +235,8 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                 pending_second: None,
                 planning_done: false,
                 turn_discards: Vec::new(),
+                // Fotos de antes do Gydion não têm o campo: zero.
+                wish_cast_count: h["wish_cast_count"].as_u64().unwrap_or(0) as u8,
             }
         })
         .collect();

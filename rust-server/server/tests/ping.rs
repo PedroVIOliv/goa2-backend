@@ -1,7 +1,7 @@
 //! `PING` na segunda carta do Emmitt (zona `EXTRA`), como o `_normalize_ping_target` do Python: no
 //! planejamento, ela existe depois que a segunda carta foi confirmada.
 
-use goa2::data::heroes;
+use goa2::data::{CardState, heroes};
 use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::engine::session::GameOptions;
@@ -87,4 +87,55 @@ fn the_second_card_of_emmitt_can_be_pinged_once_committed() {
     send(&mut live, 2, ping);
     let after = drain(&mut rx0);
     assert!(after.iter().any(|m| m["type"] == "PING"), "{after:?}");
+}
+
+/// Uma magia lançada do Gydion (zona `CAST`) é apontada pela posição entre as que estão fora do
+/// livro (`len(hero.cast_spells)` no Python).
+#[test]
+fn a_cast_spell_can_be_pinged_by_its_position() {
+    let heroes = heroes().expect("dados embutidos");
+    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (game, mut st) =
+        create_game(board, &heroes, &["Gydion"], &["Brogan"], GameType::Quick, 7).expect("partida");
+    // Todas começam fora do livro; só as duas primeiras ficam lá, as outras voltam para ele.
+    for c in game.heroes[0].spells.clone().skip(2) {
+        st.cards[c as usize].set_state(CardState::Spellbook);
+        st.cards[c as usize].facedown = true;
+    }
+    let gydion = game.heroes[0].id.clone();
+    let mut live = Live::new(
+        "p".into(),
+        game,
+        st,
+        Map::new(),
+        None,
+        GameOptions::default(),
+    );
+    let (tx0, mut rx0) = mpsc::channel(32);
+    let (tx1, mut rx1) = mpsc::channel(32);
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(0),
+        conn: 1,
+        tx: tx0,
+    });
+    live.handle(Cmd::Join {
+        seat: Seat::Hero(1),
+        conn: 2,
+        tx: tx1,
+    });
+    drain(&mut rx0);
+    drain(&mut rx1);
+    let ping = |index: u64| {
+        json!({"type": "PING", "target": {
+            "kind": "CARD", "hero_id": gydion, "zone": "CAST", "index": index}})
+    };
+
+    send(&mut live, 1, ping(1));
+    let inside = drain(&mut rx0);
+    assert!(inside.iter().any(|m| m["type"] == "PING"), "{inside:?}");
+    drain(&mut rx1); // o outro jogador também recebeu o PING
+    send(&mut live, 2, ping(2));
+    let outside = drain(&mut rx1);
+    assert_eq!(outside.len(), 1, "{outside:?}");
+    assert_eq!(outside[0]["type"], "ERROR");
 }

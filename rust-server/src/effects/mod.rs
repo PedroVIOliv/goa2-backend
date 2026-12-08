@@ -29,6 +29,7 @@ mod cutter;
 mod dodger;
 mod emmitt;
 mod garrus;
+mod gydion;
 mod hanu;
 mod ignatia;
 mod min;
@@ -88,6 +89,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("dodger_effects", &dodger::Dodger, true),
     ("emmitt_effects", &emmitt::Emmitt, true),
     ("garrus_effects", &garrus::Garrus, true),
+    ("gydion_effects", &gydion::Gydion, true),
     ("hanu_effects", &hanu::Hanu, true),
     ("ignatia_effects", &ignatia::Ignatia, true),
     ("min_effects", &min::Min, true),
@@ -315,6 +317,9 @@ impl From<RawEffect> for EffectInfo {
 #[derive(Deserialize)]
 struct EffectsFile {
     effects: HashMap<String, EffectInfo>,
+    /// `CardEffectRegistry._spell_effects`: os feitiços do Gydion, à parte porque o id de um
+    /// feitiço pode repetir o de uma carta comum (`shield`).
+    spells: HashMap<String, EffectInfo>,
 }
 
 /// A tabela de efeitos, lida uma vez do JSON embutido.
@@ -339,15 +344,33 @@ pub fn info(effect_id: &str) -> Result<Option<&'static EffectInfo>, DataError> {
     Ok(table()?.effects.get(effect_id))
 }
 
+/// `CardEffectRegistry.get` de uma carta de feitiço (`SpellCard`): o registro dos feitiços vale
+/// primeiro e o das cartas comuns é o reserva (`get_for_card`).
+pub fn spell_info(effect_id: &str) -> Result<Option<&'static EffectInfo>, DataError> {
+    let table = table()?;
+    Ok(table
+        .spells
+        .get(effect_id)
+        .or_else(|| table.effects.get(effect_id)))
+}
+
 /// O herói pode ser oferecido para jogar: todas as cartas dele têm efeito num arquivo Rust com
 /// a conferência completa. Nenhum caminho de um herói assim chega a um `not_ported!`.
 pub fn hero_is_ready(hero: &HeroDef) -> Result<bool, DataError> {
     let table = table()?;
     let ready = |c: &crate::data::CardDef| table.effects.get(&c.effect_id).is_some_and(|e| e.ready);
+    let spell_ready = |c: &crate::data::CardDef| {
+        table
+            .spells
+            .get(&c.effect_id)
+            .or_else(|| table.effects.get(&c.effect_id))
+            .is_some_and(|e| e.ready)
+    };
     // Uma ultimate sem efeito registrado (a Over the Top da Brynn) não tem passos: quem a lê é
     // outra peça (um filtro), e essa peça é do herói que a porta.
     let ultimate = |c: &crate::data::CardDef| !table.effects.contains_key(&c.effect_id) || ready(c);
-    Ok(hero.deck.iter().chain(&hero.spells).all(ready)
+    Ok(hero.deck.iter().all(ready)
+        && hero.spells.iter().all(spell_ready)
         && hero.ultimate_card.as_ref().is_none_or(ultimate))
 }
 

@@ -876,6 +876,30 @@ pub fn spend_additional_life_counter(
     ])
 }
 
+/// `RestoreSpentLifeCounterStep` (Energy Drain, do Gydion): o time do herói recupera até `amount`
+/// vidas, sem passar das que tinha no começo da partida.
+#[inline(never)]
+pub fn restore_spent_life_counter(hero: u8, amount: u8, game: &Game, st: &mut State) -> StepResult {
+    let team = game.heroes[hero as usize].team;
+    let missing = i32::from(game.starting_lives) - i32::from(st.lives[team.index()]);
+    let restored = i32::from(amount).min(missing);
+    if restored <= 0 {
+        return StepResult::done();
+    }
+    let remaining = st.lives[team.index()].saturating_add(restored as u8);
+    st.lives[team.index()] = remaining;
+    let actor = st.hero_entity(hero);
+    st.emit(|| {
+        GameEvent::new(EventType::LifeCounterChanged)
+            .actor(actor)
+            .meta("team", team)
+            .meta("change", restored)
+            .meta("remaining", i32::from(remaining))
+            .meta("reason", "life_counter_restored")
+    });
+    StepResult::done()
+}
+
 /// A `condition` do `TriggerGameOverStep`: como a partida acabou.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Victory {
@@ -889,6 +913,8 @@ pub enum Victory {
     AFistfulOfCoins,
     /// A mesa zerou as vidas de um time por override (`set_life_counters`).
     OverrideLifeCounters,
+    /// O Gydion lançou o terceiro Wish.
+    Wish,
 }
 
 impl Victory {
@@ -899,6 +925,7 @@ impl Victory {
             Victory::LastPush => "LAST_PUSH",
             Victory::AFistfulOfCoins => "A_FISTFUL_OF_COINS",
             Victory::OverrideLifeCounters => "override_life_counters",
+            Victory::Wish => "WISH",
         }
     }
 }
