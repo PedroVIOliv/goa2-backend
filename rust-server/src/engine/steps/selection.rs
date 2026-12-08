@@ -78,8 +78,27 @@ fn hex_candidates<'a>(
     let Some(mut tiles) = shortest else {
         return game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect();
     };
-    tiles.sort_unstable_by_key(|&t| game.board.py_rank[t as usize]);
-    tiles.into_iter().map(Cand::Tile).collect()
+    // Em ordem de `py_order` sem ordenar: um bit por posição (os mapas têm até 806 casas), lido
+    // do menor para o maior. Passou de 1024 casas, ordena.
+    let board = &game.board;
+    if board.py_order.len() > 1024 {
+        tiles.sort_unstable_by_key(|&t| board.py_rank[t as usize]);
+        return tiles.into_iter().map(Cand::Tile).collect();
+    }
+    let mut bits = [0u64; 16];
+    for &t in &tiles {
+        let rank = board.py_rank[t as usize] as usize;
+        bits[rank >> 6] |= 1 << (rank & 63);
+    }
+    let mut out = Vec::with_capacity(tiles.len());
+    for (w, mut word) in bits.into_iter().enumerate() {
+        while word != 0 {
+            let rank = w * 64 + word.trailing_zeros() as usize;
+            out.push(Cand::Tile(board.py_order[rank]));
+            word &= word - 1;
+        }
+    }
+    out
 }
 
 /// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
