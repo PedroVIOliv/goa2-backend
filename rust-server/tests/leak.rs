@@ -29,7 +29,7 @@ use goa2::domain::wire::{Events, event_json, request_json};
 use goa2::engine::phases::{
     commit_card, finish_planning, pass_turn, planning_open_for_second_card,
 };
-use goa2::engine::{Choice, Sel, process_stack, submit_input};
+use goa2::engine::{Choice, Player, Sel, process_stack, submit_input};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -155,6 +155,20 @@ struct Needle {
     inside: Vec<(String, usize)>,
 }
 
+/// Textos públicos que trazem o id de uma carta como palavra comum: "melee" nos pedidos do Gydion
+/// (Disintegrate) e da Xargatha (Control, Constrict e Final Embrace), e "control" no tipo de efeito
+/// `control_next_action` e no `effect` `action_control` do Hanu. O texto é público; ele não mostra
+/// a carta `melee` nem a `control`.
+const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
+    "Remove an adjacent token or enemy melee/ranged minion",
+    "Select an enemy ranged or melee minion in radius (or skip to select after movement instead)",
+    "Select an enemy ranged or melee minion in radius",
+    "Select enemy melee minion to defeat (Constrict)",
+    "Select enemy melee or ranged minion to defeat (Final Embrace)",
+    "control_next_action",
+    "action_control",
+];
+
 /// Os dois `Needle` (id e nome) de cada carta do jogo, na ordem de `game.cards`.
 fn needle_table(game: &Game) -> Vec<[Needle; 2]> {
     // Os textos de cartas que podem trazer um id ou nome como pedaço: ids, nomes e o texto
@@ -167,6 +181,7 @@ fn needle_table(game: &Game) -> Vec<[Needle; 2]> {
             [Some(c.id.as_str()), Some(c.name.as_str()), text]
         })
         .flatten()
+        .chain(PUBLIC_TEXTS_WITH_CARD_WORDS.iter().copied())
         .collect();
     let make = |text: &str, card: &str| Needle {
         text: text.to_string(),
@@ -315,11 +330,34 @@ fn check(
         let (mut text, mut keys) = (String::new(), HashSet::new());
         texts(&msg, &mut text, &mut keys);
         let hidden_cards = hidden_from(game, st, me);
+        // Os feitiços do livro que o pedido ao destinatário oferece: quem escolhe o feitiço a
+        // lançar ou a tirar os vê, mesmo sendo de outro herói (a NebKher copiando uma carta do
+        // Gydion; `_revealed_spell_options`). Só nesse pedido e só para quem responde.
+        let offered: Vec<CardId> = match (&st.request, viewer) {
+            (Some(r), Viewer::Hero(h)) if r.player == Player::Hero(h) => r
+                .options
+                .iter()
+                .filter_map(|o| match o {
+                    Sel::Card(c) if game.heroes.iter().any(|g| g.spells.contains(c)) => Some(*c),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let hidden_cards: Vec<CardId> = hidden_cards
+            .into_iter()
+            .filter(|c| !offered.contains(c))
+            .collect();
         // Duas cartas de heróis diferentes podem ter o mesmo nome (a "High Ground" do Bain e a da
-        // Brynn): o nome de uma escondida não vale se o destinatário vê outra carta com ele.
+        // Brynn) ou o texto de um id e de um `effect_id` (o feitiço `shield` do Gydion e a
+        // `brogan_shield`): o id ou o nome de uma escondida não vale se o destinatário vê outra
+        // carta com esse texto como nome ou `effect_id`.
         let visible_names: HashSet<&str> = (0..game.cards.len() as CardId)
             .filter(|c| !hidden_cards.contains(c))
-            .map(|c| game.cards[c as usize].name.as_str())
+            .flat_map(|c| {
+                let card = &game.cards[c as usize];
+                [card.name.as_str(), card.effect_id.as_str()]
+            })
             .collect();
         let hidden: Vec<&Needle> = needles(table, hidden_cards.iter().copied())
             .into_iter()

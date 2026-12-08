@@ -2198,8 +2198,18 @@ impl Live {
                         match zone {
                             "PLAYED" => hero.played.get(index).is_some_and(Option::is_some),
                             "DISCARD" => index < hero.discard.len(),
-                            // Magias lançadas (`CAST`): sem herói de magias no motor ainda.
-                            _ => false,
+                            // Magias lançadas (`CAST`): as do herói fora do livro (`cast_spells`).
+                            _ => {
+                                self.game.heroes[h]
+                                    .spells
+                                    .clone()
+                                    .filter(|&c| {
+                                        self.st.cards[c as usize].state
+                                            == goa2::data::CardState::OutsideSpellbook
+                                    })
+                                    .count()
+                                    > index
+                            }
                         }
                     }
                 };

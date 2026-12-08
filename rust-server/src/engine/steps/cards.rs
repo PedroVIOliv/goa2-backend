@@ -54,6 +54,23 @@ pub fn force_discard(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
+    force_discard_of(victim_key, immunity_source, None, game, st)
+}
+
+/// `ForceDiscardStep(card_is_basic=...)` (Energy Drain e Cloud Kill do Gydion): só a mão que
+/// passa na restrição conta; sem carta assim, a vítima está a salvo.
+#[inline(never)]
+pub fn force_discard_kind(victim_key: Key, basic: bool, game: &Game, st: &mut State) -> StepResult {
+    force_discard_of(victim_key, None, Some(basic), game, st)
+}
+
+fn force_discard_of(
+    victim_key: Key,
+    immunity_source: Option<EntityId>,
+    card_is_basic: Option<bool>,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     let Some(victim_e) = st.ctx.entity(victim_key) else {
         return StepResult::done();
     };
@@ -64,7 +81,10 @@ pub fn force_discard(
     {
         return StepResult::done();
     }
-    if st.heroes[victim as usize].hand.is_empty() {
+    let hand = &st.heroes[victim as usize].hand;
+    if card_is_basic.map_or(hand.is_empty(), |basic| {
+        !hand.iter().any(|&c| rules::is_basic(game, c) == basic)
+    }) {
         return StepResult::done();
     }
     // A carta-escudo do Mrak (DISCARD_SHIELD) recebe o descarte no lugar de uma da mão: a
@@ -76,6 +96,7 @@ pub fn force_discard(
         override_player: Some(HeroRef::Id(victim)),
         card_then: shield.then_some(CardContainer::Played),
         restrict_played_to_shields: shield,
+        card_is_basic,
         ..card_select(prompt, Key::CardToDiscard)
     };
     StepResult::then(vec![
@@ -893,19 +914,33 @@ fn secondary_steps(
     }
 }
 
-/// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher): faz uma ação da carta que
-/// está na vaga do turno anterior de outro herói, como quem copia: o menu de ação da carta sem a
-/// defesa, os valores da carta com quem copia como ator. Só a forma `previous_slot=True`, o único
-/// uso. `token_type_override` e `skip_markers` valem para quem copia e para tudo o que a ação
-/// monta, até o `RestoreActionContext`.
+/// De onde a `PerformCardActionStep` tira a carta.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardSource {
+    /// `previous_slot=True`: a carta da vaga do turno anterior do dono (a Mind Grip da NebKher).
+    PreviousSlot,
+    /// `card_key`: a carta guardada no contexto, uma do baralho ou dos feitiços do dono (o
+    /// feitiço lançado do Gydion).
+    Key(Key),
+}
+
+/// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher e os feitiços do Gydion): faz
+/// uma ação de uma carta que não é a do turno de quem age, como quem copia: o menu de ação da
+/// carta sem a defesa, os valores da carta com quem copia como ator. `token_type_override` e
+/// `skip_markers` valem para quem copia e para tudo o que a ação monta, até o
+/// `RestoreActionContext`.
 #[derive(Clone, Debug)]
 pub struct PerformCardAction {
+    pub card: CardSource,
     /// `card_owner_key`: a chave com o herói dono da carta.
     pub card_owner_key: Key,
     /// `hero_id`: quem copia a ação.
     pub performer: u8,
     pub token_type_override: Option<crate::domain::state::TokenType>,
     pub skip_markers: bool,
+    /// `suppress_after_resolve_card`: sem a passiva `AFTER_RESOLVE_CARD` no fim (um feitiço não
+    /// resolve carta).
+    pub suppress_after_resolve_card: bool,
 }
 
 impl PerformCardAction {
@@ -917,14 +952,27 @@ impl PerformCardAction {
             .entity(self.card_owner_key)
             .and_then(|e| st.hero_of(e))
             .unwrap_or(performer);
-        // `card_in_turn_slot(turn - 1)`: a vaga é `turn - 2` (de zero), e sem carta nela nada.
-        let Some(card) = (st.turn as usize).checked_sub(2).and_then(|slot| {
-            st.heroes[owner as usize]
-                .played
-                .get(slot)
-                .copied()
-                .flatten()
-        }) else {
+        let card = match self.card {
+            // `card_in_turn_slot(turn - 1)`: a vaga é `turn - 2` (de zero), e sem carta nela nada.
+            CardSource::PreviousSlot => (st.turn as usize).checked_sub(2).and_then(|slot| {
+                st.heroes[owner as usize]
+                    .played
+                    .get(slot)
+                    .copied()
+                    .flatten()
+            }),
+            // A carta do contexto, se for do dono (o baralho e os feitiços; a ultimate não entra).
+            CardSource::Key(key) => match st.ctx.some(key) {
+                Some(&Val::Card(c))
+                    if game.heroes[owner as usize].deck.contains(&c)
+                        || game.heroes[owner as usize].spells.contains(&c) =>
+                {
+                    Some(c)
+                }
+                _ => None,
+            },
+        };
+        let Some(card) = card else {
             return StepResult::done();
         };
         let mut options = action_options(performer, game, st, card);
@@ -998,7 +1046,7 @@ impl PerformCardAction {
             } else {
                 secondary_steps(performer, game, st, card, act, val)
             };
-            let mut steps = card_action_lifecycle(
+            let mut steps = card_action_lifecycle_with(
                 game,
                 st,
                 CardAction {
@@ -1009,6 +1057,7 @@ impl PerformCardAction {
                     is_primary,
                 },
                 action_steps,
+                !self.suppress_after_resolve_card,
             );
             steps.push(restore_action_context());
             return StepResult::then(steps);
@@ -1153,7 +1202,19 @@ pub fn card_action_lifecycle(
     action: CardAction,
     action_steps: Vec<Frame>,
 ) -> Vec<Frame> {
-    let mut steps = lifecycle_without_piece(game, st, action, action_steps, true);
+    card_action_lifecycle_with(game, st, action, action_steps, true)
+}
+
+/// `build_card_action_lifecycle(after_resolve_card=...)`: com `false`, sem a passiva
+/// `AFTER_RESOLVE_CARD` no fim.
+pub fn card_action_lifecycle_with(
+    game: &Game,
+    st: &State,
+    action: CardAction,
+    action_steps: Vec<Frame>,
+    after_resolve_card: bool,
+) -> Vec<Frame> {
+    let mut steps = lifecycle_without_piece(game, st, action, action_steps, after_resolve_card);
     steps.insert(0, Step::ChooseActingPiece { hero: action.hero }.into());
     steps
 }

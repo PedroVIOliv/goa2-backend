@@ -93,6 +93,7 @@ fn only_checked_heroes_are_ready() {
             "Dodger",
             "Emmitt",
             "Garrus",
+            "Gydion",
             "Hanu",
             "Ignatia",
             "Min",

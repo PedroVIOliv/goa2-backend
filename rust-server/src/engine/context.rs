@@ -1199,6 +1199,33 @@ keys! {
     TfVictim = "tf_victim",
     TfSwapEnemy = "tf_swap_enemy",
     TfSwapToken = "tf_swap_token",
+    // Gydion (`engine/steps/spells.py` e `scripts/gydion_effects.py`). `spell_caster_id` não tem
+    // chave aqui: ninguém a lê.
+    SpellOwnerId = "spell_owner_id",
+    CastSpellId = "cast_spell_id",
+    WishCastCountedCaster = "wish_cast_counted_caster_id",
+    ArchwizardReplacedPrepare = "archwizard_replaced_prepare",
+    ShockingGraspTarget = "shocking_grasp_target",
+    ShockingGraspDestination = "shocking_grasp_destination",
+    BurningHandsTarget = "burning_hands_target",
+    BurningHandsDiscardVictim = "burning_hands_discard_victim",
+    SuggestionTarget = "suggestion_target",
+    SuggestionDestination = "suggestion_destination",
+    VampiricTouchRetrieval = "vampiric_touch_retrieval",
+    MidasTouchCaster = "midas_touch_caster",
+    DisintegrateTarget = "disintegrate_target",
+    DisintegrateIsToken = "disintegrate_is_token",
+    DominatePersonHero = "dominate_person_hero",
+    DominatePersonMinion = "dominate_person_minion",
+    FindFamiliarDestination = "find_familiar_destination",
+    DimensionDoorDestination = "dimension_door_destination",
+    BanishmentTarget = "banishment_target",
+    BanishmentDestination = "banishment_destination",
+    EnergyDrainVictim = "energy_drain_victim",
+    CloudKillVictim = "cloud_kill_victim",
+    PowerWordKillVictim = "power_word_kill_victim",
+    PolymorphHero = "polymorph_hero",
+    PolymorphSwapTarget = "polymorph_swap_target",
 }
 
 impl std::fmt::Display for Key {

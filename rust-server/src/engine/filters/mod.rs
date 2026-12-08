@@ -21,6 +21,7 @@ use crate::not_ported;
 pub mod cards;
 pub mod composite;
 pub mod geometry;
+pub mod gydion;
 pub mod hex;
 pub mod nebkher;
 pub mod turn;
@@ -140,6 +141,9 @@ pub enum Filter {
     HasEmptyNeighbor,
     /// `CanBeMovedByActorFilter` (`filters_units.py`).
     CanBeMovedByActor,
+    /// `CanBePlacedByActorFilter` (`filters_units.py`, Gydion): a prevenção de deslocamento não
+    /// impede quem age de colocar o candidato em outro lugar.
+    CanBePlacedByActor,
     /// `UnitOnSpawnPointFilter` (`filters_units.py`): a unidade está numa casa com ponto de
     /// nascimento (de qualquer tipo).
     UnitOnSpawnPoint,
@@ -757,6 +761,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         Filter::AdjacentToToken { .. } | Filter::HasPreviousSlotCard => {
             nebkher::apply(f, game, st, c)
         }
+        Filter::CanBePlacedByActor => gydion::apply(f, game, st, c),
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filtro com preparo próprio"),
     }

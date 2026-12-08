@@ -253,7 +253,7 @@ fn headers_that_are_unusable_say_why() {
     assert!(Setup::parse("isto não é json").is_err());
     // Herói que o servidor não joga.
     let mut unknown = Setup::parse(&base(r#","rules_version":12"#)).unwrap();
-    unknown.red = vec!["Gydion".into()];
+    unknown.red = vec!["Razzle".into()];
     assert!(matches!(
         build(&unknown, board(), &catalog(), OPTIONS, 0),
         Err(ReplayError::Unsupported(_))

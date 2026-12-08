@@ -317,9 +317,12 @@ impl SelectStep {
                         .color
                         .is_some_and(|x| self.card_colors.contains(&x) || key_color == Some(x)))
                 && key_tier.is_none_or(|t| def.tier == t)
-                && self
-                    .card_is_basic
-                    .is_none_or(|basic| (def.tier == Tier::Untiered) == basic)
+                // Com `allowed_card_ids` do `ForceDiscardStep`, as cartas-escudo da mesa entram
+                // quer sejam básicas ou não: a restrição é só da mão.
+                && self.card_is_basic.is_none_or(|basic| {
+                    (def.tier == Tier::Untiered) == basic
+                        || (self.restrict_played_to_shields && inst.state != CardState::Hand)
+                })
                 && self
                     .card_has_item
                     .is_none_or(|item| def.item.is_some() == item)
