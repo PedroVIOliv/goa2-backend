@@ -21,6 +21,11 @@
 //! de aceitar cada jogada (cobra o tempo e aplica o que venceu), depois dela (reconcilia, grava o
 //! relógio no `meta.json` e arma o prazo) e quando o prazo único do `select!` vence.
 
+mod bot_side;
+
+pub use bot_side::BotSide;
+
+use crate::bots::Answer;
 use crate::history;
 use crate::overrides::{self, Draft, FAMILIES, Proposal};
 use crate::store::{self, Meta, Store, SwapMeta};
@@ -89,6 +94,11 @@ pub enum Cmd {
     /// O registro quer tirar a partida da memória (o teto de partidas): `true` se ela aceitou
     /// (parada, sem conexão, sem votação aberta); aceitando, a tarefa fecha a fila e termina.
     Evict(oneshot::Sender<bool>),
+    /// A resposta de um bot (F13), que decidiu fora da tarefa. Só existe em partida com bot.
+    Bot(Answer),
+    /// Ao subir a tarefa de uma partida com bot (criada ou voltada do disco): os bots marcam
+    /// "pronto" e olham se devem jogar.
+    Poke,
 }
 
 /// Onde a partida está, para o relatório de bug (`routes_bug_reports.py`).
@@ -406,6 +416,8 @@ pub struct Live {
     /// O token de cada lugar, `(id do herói, token)`, para a mesa entregar o link de um jogador
     /// (`reveal_player`). Vazio quando ninguém os deu (os testes sem rede).
     player_tokens: Vec<(String, String)>,
+    /// Os bots da partida (F13); `None` numa partida sem bot, que não paga nada por eles.
+    bot: Option<Box<BotSide>>,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -507,6 +519,7 @@ impl Live {
             now: Arc::new(wall_ms),
             text: None,
             player_tokens: Vec::new(),
+            bot: None,
         }
     }
 
@@ -593,7 +606,12 @@ impl Live {
     pub fn next_deadline(&self) -> Option<Instant> {
         let proposal = self.proposal.as_ref().map(|p| p.deadline);
         let clock = self.timed.as_ref().and_then(|t| t.deadline);
-        match (proposal, clock) {
+        let base = match (proposal, clock) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        // A pausa do bot entre duas jogadas (F13) divide o mesmo prazo único.
+        match (base, self.bot_wake()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
@@ -612,14 +630,18 @@ impl Live {
         self.clock_deadline();
         self.flush_text();
         self.sync_stats();
+        // A pausa do bot venceu, ou o relógio decidiu por alguém: quem deve jogar pode ter mudado.
+        self.poke_bots();
     }
 
     /// Pode sair da memória: ninguém conectado, nenhuma votação aberta, o relógio não está
-    /// andando (um prazo armado se perderia) e há log de onde voltar.
+    /// andando (um prazo armado se perderia), nenhum bot está pensando (a resposta dele se
+    /// perderia) e há log de onde voltar.
     fn can_evict(&self) -> bool {
         self.conns.is_empty()
             && self.proposal.is_none()
             && self.timed.as_ref().is_none_or(|t| t.deadline.is_none())
+            && !self.bot_busy()
             && self.log.is_some()
     }
 
@@ -642,6 +664,12 @@ impl Live {
 
     /// Atende um comando. Não espera nada: o envio é `try_send` na fila de cada conexão.
     pub fn handle(&mut self, cmd: Cmd) {
+        // Um comando de fora volta a dar a vez aos bots que pararam numa falha (F13).
+        if let Some(bot) = &mut self.bot
+            && !matches!(cmd, Cmd::Bot(_))
+        {
+            bot.resume();
+        }
         match cmd {
             Cmd::Join { seat, conn, tx } => self.join(seat, conn, tx),
             Cmd::Leave { conn } => {
@@ -672,9 +700,13 @@ impl Live {
             Cmd::Evict(reply) => {
                 let _ = reply.send(false);
             }
+            Cmd::Bot(answer) => self.bot_answer(answer),
+            Cmd::Poke => self.bot_lifecycle(),
         }
         self.flush_text();
         self.sync_stats();
+        // Partida com bot: quem deve jogar agora? Sem bot, `None` e nada mais.
+        self.poke_bots();
     }
 
     /// O id do herói de um assento (`None` para a arquibancada).
@@ -1525,7 +1557,12 @@ impl Live {
         }));
         match ran {
             Ok(Some((Ok(_), out))) => {
-                let events = self.absorb(out);
+                let mut events = self.absorb(out);
+                // Os bots da mesa marcam "pronto" junto (F13): sem isso a partida com humano e
+                // bot esperaria para sempre quem não tem como clicar.
+                if ready && let Some(more) = self.auto_ready_bots(at) {
+                    events.extend(more);
+                }
                 self.finalize_clock();
                 let id = action_id.as_deref();
                 let shared = self.shared();
@@ -1622,6 +1659,11 @@ impl Live {
     /// faz nada. Erro de disco não derruba a partida (como no Python): o log para e o servidor
     /// avisa.
     fn record(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8) {
+        self.record_as(mutation, hero, round, turn, false);
+    }
+
+    /// `record`; `automatic` marca a resposta de pedido que um bot deu (`"automatic": true`).
+    fn record_as(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8, automatic: bool) {
         let mut record = Map::new();
         let (kind, extra) = match mutation {
             Mutation::Commit(card) => ("commit", Some(("card", json!(card)))),
@@ -1639,6 +1681,9 @@ impl Live {
         record.insert("hero".into(), json!(self.game.heroes[hero as usize].id));
         if let Some((key, value)) = extra {
             record.insert(key.into(), value);
+        }
+        if automatic {
+            record.insert("automatic".into(), json!(true));
         }
         self.append_record(record);
     }
@@ -2043,6 +2088,8 @@ impl Live {
         self.game = rebuilt.game;
         self.st = rebuilt.st;
         self.session = rebuilt.session;
+        // A partida voltou no tempo: a decisão que um bot ainda calculava era sobre o futuro.
+        self.reset_bots();
         self.save_swaps();
         let at = (self.now)();
         if let Some(((), out)) = self.clock_op(|t, _| t.after_rewind(at)) {

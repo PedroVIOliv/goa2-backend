@@ -11,10 +11,12 @@
 //! duas voltas da mesma partida não correm juntas, e a saída da memória não corre com a volta.
 //! O `Mutex` do índice é curto e nunca fica preso durante um `await`.
 
+use crate::bot_spec::BotSpec;
+use crate::bots;
 use crate::config::Config;
 use crate::draft_registry::Drafts;
 use crate::ids;
-use crate::live::{self, Cmd, GameLog, GamePosition, Live, Seat, Stats};
+use crate::live::{self, BotSide, Cmd, GameLog, GamePosition, Live, Seat, Stats};
 use crate::rate_limit::Limiter;
 use crate::store::{self, Meta};
 use crate::textlog::TextLog;
@@ -25,9 +27,9 @@ use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
 use goa2::engine::clock::{Clock, TimeControl};
 use goa2::engine::replay::{self, RULES_VERSION, Setup};
-use goa2::engine::session::{GameOptions, Session};
+use goa2::engine::session::{GameOptions, Session, py_repr};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -84,6 +86,9 @@ pub struct NewGame {
     pub player_names: Vec<(String, String)>,
     /// O controle de tempo da partida (`time_control` do `POST /games`); `None` é sem relógio.
     pub time_control: Option<TimeControl>,
+    /// Os heróis de bot (`bots` do `POST /games`): `(id do herói, declaração)`. Vazio é a partida
+    /// de sempre, sem bot nenhum.
+    pub bots: Vec<(String, BotSpec)>,
 }
 
 pub struct Created {
@@ -184,6 +189,9 @@ pub struct Registry {
     /// onisciente, assar um compartilhamento, os relatórios. Cada um roda numa thread à parte, e
     /// só estes permits podem estar ocupados ao mesmo tempo: a memória e a cpu deles têm teto.
     jobs: Arc<tokio::sync::Semaphore>,
+    /// As decisões de bot que podem ser calculadas ao mesmo tempo no processo todo
+    /// (`GOA2_BOT_SEARCHES`); as outras esperam a vez.
+    bot_permits: Arc<tokio::sync::Semaphore>,
     /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
     pub bake_gate: tokio::sync::Mutex<()>,
     /// O limite de criação por IP (`POST /games`; o `POST /drafts` usa o mesmo).
@@ -214,6 +222,7 @@ impl Registry {
         boards.sort_by(|a, b| a.0.cmp(&b.0));
         let inner = Self::scan_disk(&config);
         let jobs = Arc::new(tokio::sync::Semaphore::new(config.replay_jobs.max(1)));
+        let bot_permits = bots::permits(config.bot_searches);
         let create_limit = config.create_limit_per_hour;
         let drafts = Drafts::new(&config);
         Ok(Arc::new(Registry {
@@ -225,6 +234,7 @@ impl Registry {
             admission: tokio::sync::Mutex::new(()),
             next_conn: AtomicU64::new(1),
             jobs,
+            bot_permits,
             bake_gate: tokio::sync::Mutex::new(()),
             creation: Limiter::new(create_limit),
             drafts,
@@ -502,8 +512,14 @@ impl Registry {
     }
 
     /// Sobe a tarefa de uma partida pronta e a põe no índice.
-    fn spawn_game(self: &Arc<Self>, live: Live) -> mpsc::Sender<Cmd> {
+    fn spawn_game(self: &Arc<Self>, mut live: Live) -> mpsc::Sender<Cmd> {
         let (tx, rx) = mpsc::channel(self.config.command_queue);
+        if live.has_bots() {
+            // Os bots respondem pela fila da partida, sem segurá-la aberta; o primeiro comando
+            // manda marcar "pronto" e ver se algum deve jogar.
+            live.bind_bots(tx.downgrade());
+            let _ = tx.try_send(Cmd::Poke);
+        }
         let id = live.id.clone();
         let stats = live.stats();
         let generation = {
@@ -606,6 +622,29 @@ impl Registry {
         if ids.len() != meta.heroes.len() || ids.iter().zip(&meta.heroes).any(|(a, b)| *a != b) {
             return Err("the heroes in the game metadata do not match the replay log".into());
         }
+        // Os bots voltam como foram declarados; o gerador de cada um recomeça da semente.
+        let bot_heroes: Vec<u8> = replayed
+            .game
+            .heroes
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| {
+                meta.bot_specs
+                    .get(&h.id)
+                    .and_then(BotSpec::from_json)
+                    .is_some_and(|s| s.kind.plays())
+            })
+            .map(|(i, _)| i as u8)
+            .collect();
+        let bot_side = (!bot_heroes.is_empty()).then(|| {
+            BotSide::new(
+                &replayed.game,
+                game_id,
+                &bot_heroes,
+                self.config.bot_pace,
+                Arc::clone(&self.bot_permits),
+            )
+        });
         let decisions = log.decisions.len();
         let hero_names = meta.hero_names.clone();
         let tokens: Vec<(String, String)> = meta
@@ -634,6 +673,9 @@ impl Registry {
         .with_log(gamelog)
         .with_player_tokens(tokens)
         .with_override_timeout(self.config.override_timeout);
+        if let Some(side) = bot_side {
+            live = live.with_bots(side);
+        }
         if let Some(config) = time_control {
             if saved_clock.is_none() {
                 live::log(&format!(
@@ -786,6 +828,34 @@ impl Registry {
         }
         st.events = Events::on();
 
+        // `bots`: o herói tem de estar na mesa (o texto e a ordem são os do `create_game` do
+        // Python, depois do `GameSetup.create_game`), e o tipo tem de ser um que este servidor joga.
+        let bot_specs: BTreeMap<String, BotSpec> = new.bots.iter().cloned().collect();
+        let unknown: Vec<String> = bot_specs
+            .keys()
+            .filter(|id| !game.heroes.iter().any(|h| h.id == **id))
+            .map(|id| py_repr(id))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(CreateError::Invalid(format!(
+                "bot_specs references hero(s) not in the game roster: [{}]",
+                unknown.join(", ")
+            )));
+        }
+        if let Some((id, spec)) = bot_specs.iter().find(|(_, s)| !s.kind.plays()) {
+            return Err(CreateError::Invalid(format!(
+                "Bot kind '{}' (hero '{id}') is not supported by this server yet; only 'random' bots can be played",
+                spec.kind.name()
+            )));
+        }
+        let bot_heroes: Vec<u8> = game
+            .heroes
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| bot_specs.contains_key(&h.id))
+            .map(|(i, _)| i as u8)
+            .collect();
+
         // `{nome do herói: nome do jogador}` para `{hero_id: nome}`: nome de herói que não está na
         // partida é descartado, e nome comprido é cortado em 20 caracteres.
         let mut hero_names = Map::new();
@@ -861,6 +931,10 @@ impl Registry {
                     undo: options.undo,
                     swaps: None,
                     clock: None,
+                    bot_specs: bot_specs
+                        .iter()
+                        .map(|(id, spec)| (id.clone(), spec.to_json()))
+                        .collect(),
                 };
                 let header = store::setup_line(&game_id, &setup, &hero_names, created_at)
                     .map_err(CreateError::internal)?;
@@ -902,6 +976,15 @@ impl Registry {
         }
 
         let session = Session::new(&game, &st, options);
+        let bot_side = (!bot_heroes.is_empty()).then(|| {
+            BotSide::new(
+                &game,
+                &game_id,
+                &bot_heroes,
+                self.config.bot_pace,
+                Arc::clone(&self.bot_permits),
+            )
+        });
         let mut live = Live::resumed(
             game_id.clone(),
             game,
@@ -919,6 +1002,9 @@ impl Registry {
         .with_override_timeout(self.config.override_timeout);
         if let Some(gamelog) = gamelog {
             live = live.with_log(gamelog);
+        }
+        if let Some(side) = bot_side {
+            live = live.with_bots(side);
         }
         if let Some(config) = new.time_control {
             live = live.with_clock(config, None);
@@ -1221,6 +1307,7 @@ mod tests {
             cheats_enabled: false,
             player_names: vec![("Arien".into(), "  Maria da Silva Sauro Pereira  ".into())],
             time_control: None,
+            bots: Vec::new(),
         }
     }
 

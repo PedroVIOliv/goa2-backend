@@ -76,6 +76,7 @@ fn new_game(time_control: TimeControl) -> NewGame {
         cheats_enabled: false,
         player_names: vec![],
         time_control: Some(time_control),
+        bots: Vec::new(),
     }
 }
 

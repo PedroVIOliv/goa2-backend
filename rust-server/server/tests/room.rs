@@ -512,6 +512,7 @@ fn game() -> NewGame {
         cheats_enabled: false,
         player_names: vec![],
         time_control: None,
+        bots: Vec::new(),
     }
 }
 

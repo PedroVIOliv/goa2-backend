@@ -256,6 +256,7 @@ impl Rig {
             undo: true,
             swaps: None,
             clock: None,
+            bot_specs: Map::new(),
         };
         let log_setup = Setup {
             map: setup["map"].as_str().unwrap().into(),

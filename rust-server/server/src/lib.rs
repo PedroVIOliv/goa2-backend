@@ -4,6 +4,8 @@
 //! do jogo, a sessão (`session`), a visão (`view`) e o filtro de visibilidade (`visibility`) são
 //! do motor. O desenho está em `docs/pesquisa/servidor-rust.md`.
 
+pub mod bot_spec;
+pub mod bots;
 pub mod bugs;
 pub mod config;
 pub mod draft;
