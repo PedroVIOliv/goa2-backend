@@ -265,11 +265,9 @@ pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
             );
         }
     };
-    // Ainda não atendidos aqui (fatias F6, F11 e F13 do desenho): melhor recusar do que ignorar.
+    // Ainda não atendidos aqui (fatias F6 e F13 do desenho): melhor recusar do que ignorar.
     let unsupported = if body.time_control {
         Some("time_control is not supported by this server yet")
-    } else if body.cheats_enabled {
-        Some("cheats_enabled is not supported by this server yet")
     } else if body.bots {
         Some("bots are not supported by this server yet")
     } else {
@@ -283,6 +281,7 @@ pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
         red: body.red,
         blue: body.blue,
         game_type,
+        cheats_enabled: body.cheats_enabled,
         player_names: body.player_names,
     };
     match reg.create(new).await {

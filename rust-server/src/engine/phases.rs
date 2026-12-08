@@ -66,6 +66,56 @@ pub fn pass_turn(game: &Game, st: &mut State, hero: u8) -> Result<(), InputError
     Ok(())
 }
 
+/// `uncommit_card`: a carta confirmada volta para a mão (no fim dela, como o `hand.append` do
+/// Python) e o herói sai de `pending_inputs`, sem mexer na ordem dos outros. Vale até o último
+/// herói confirmar: esse último `commit_card` já revelou as cartas e a fase mudou.
+/// O Python também devolve a carta de um herói de duas cartas na ordem inversa (Emmitt); esse
+/// herói não existe no motor (o `commit_card` dele pára em `not_ported!`), então aqui só há a
+/// primeira carta.
+pub fn uncommit_card(st: &mut State, hero: u8) -> Result<CardId, InputError> {
+    if st.phase != Phase::Planning {
+        return Err(InputError::NotPlanning(st.phase));
+    }
+    if hero as usize >= st.heroes.len() {
+        return Err(InputError::UnknownHero(hero));
+    }
+    let Some(at) = st.pending_inputs.iter().position(|(h, _)| *h == hero) else {
+        return Err(InputError::NothingCommitted(hero));
+    };
+    let Some(card) = st.pending_inputs[at].1 else {
+        return Err(InputError::PassedNothingToTakeBack(hero));
+    };
+    st.pending_inputs.remove(at);
+    let h = &mut st.heroes[hero as usize];
+    h.hand.push(card);
+    h.current = None;
+    let ci = &mut st.cards[card as usize];
+    ci.state = CardState::Hand;
+    ci.facedown = false;
+    ci.played_this_round = false;
+    Ok(card)
+}
+
+/// `finish_planning`: o sinal de "terminei" de um herói de duas cartas (Emmitt) que joga só uma.
+/// Para os outros heróis só confere que já confirmaram: o Python guarda o herói em
+/// `planning_done`, que só `planning_open_for_second_card` lê, e ele só responde `true` para quem
+/// joga duas cartas. Esse herói não existe no motor, então não há `planning_done` no `State`.
+pub fn finish_planning(game: &Game, st: &State, hero: u8) -> Result<(), InputError> {
+    if st.phase != Phase::Planning {
+        return Err(InputError::NotPlanning(st.phase));
+    }
+    if hero as usize >= st.heroes.len() {
+        return Err(InputError::UnknownHero(hero));
+    }
+    if !st.pending_inputs.iter().any(|(h, _)| *h == hero) {
+        return Err(InputError::FinishBeforeCommit(hero));
+    }
+    if can_play_two_cards(game, st, hero) {
+        not_ported!("terminar o planejamento de um herói de duas cartas (ultimate do Emmitt)");
+    }
+    Ok(())
+}
+
 fn check_phase_transition(game: &Game, st: &mut State) {
     if st.pending_inputs.len() < st.heroes.len() {
         return;

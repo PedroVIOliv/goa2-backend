@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -19,6 +19,13 @@ do desfazer) e a fase de upgrade; e, em pedidos de quem decide **sem** `can_roll
 (`GET /games/{id}/overrides/history`) dos três pontos de vista, propostas recusadas na entrada
 (alvo fora da faixa, espectador), uma proposta reprovada, uma cancelada, um cancelamento de quem não
 propôs, e uma aprovada que volta a partida 3 decisões; o histórico de novo; e a partida continua.
+`--prejogo` (F11): a partida passa a ser Arien e Rowenna contra Brogan e Misa, com trapaças, e antes
+do laço de jogadas vem o cenário do pré-jogo e do planejamento: mover a posição inicial (certo,
+repetido, fora do mapa, `op` inválida), pedir, recusar, cancelar e aceitar a troca com o
+companheiro (e com o inimigo, consigo mesmo, sem alvo), um pedido que some quando o herói confirma a
+carta, `CHEATS_GOLD` (certo, herói que não existe, quantia zero e negativa, sem quantia),
+`UNCOMMIT_CARD` e `FINISH_PLANNING` (certos e recusados), `PASS_TURN` recusado e mover depois de
+confirmar. Os ids dos pedidos de troca vão como os do Python (o comparador os traduz).
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -56,6 +63,7 @@ _args.add_argument("--rollback-a-cada", type=int, default=0, metavar="N")
 _args.add_argument("--varia", action="store_true")
 _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
+_args.add_argument("--prejogo", action="store_true")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -64,6 +72,7 @@ ROLLBACK_EVERY = _opts.rollback_a_cada
 VARIA = _opts.varia
 QUIET = _opts.silencio
 REWIND_AT = _opts.rewind_em
+PREJOGO = _opts.prejogo
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -159,9 +168,9 @@ async def main():
         "/games",
         {
             "map_name": "forgotten_island",
-            "red_heroes": ["Arien"],
-            "blue_heroes": ["Brogan"],
-            "cheats_enabled": False,
+            "red_heroes": ["Arien", "Rowenna"] if PREJOGO else ["Arien"],
+            "blue_heroes": ["Brogan", "Misa"] if PREJOGO else ["Brogan"],
+            "cheats_enabled": PREJOGO,
             "game_type": "LONG",
             "time_control": None,
             "player_names": {},
@@ -240,7 +249,7 @@ async def main():
 
     async def rewind_scenario():
         print("== rewind por votação (F5) ==")
-        first, second = list(tokens)
+        first, second, *rest = list(tokens)  # com `--prejogo` são 4 jogadores
         before = history("antes/jogador", tokens[first])
         history("antes/outro jogador", tokens[second])
         history("antes/espectador", spectator)
@@ -254,6 +263,8 @@ async def main():
         # Reprovada: o outro jogador vota contra.
         await say(first, propose(target))
         await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[second], "approve": False})
+        for name in rest[:1]:  # 4 eleitores: a reprovação precisa de dois votos contra
+            await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[name], "approve": False})
         # Cancelada por quem propôs; cancelar de novo e votar na que já fechou dão erro.
         await say(first, propose(target))
         stale = proposals[second]
@@ -265,9 +276,11 @@ async def main():
         await say(first, {"type": "CANCEL_OVERRIDE", "proposal_id": proposals[first]})
         seen = resolved[0]
         await say(first, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
-        # O Python refaz a partida num processo à parte: espera o resultado chegar às 3 conexões.
+        for name in rest[: len(tokens) // 2 + 1 - 2]:  # 4 eleitores: a aprovação precisa de 3 votos
+            await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[name], "approve": True})
+        # O Python refaz a partida num processo à parte: espera o resultado chegar a todas as conexões.
         deadline = time.monotonic() + 60
-        while resolved[0] < seen + 3 and time.monotonic() < deadline:
+        while resolved[0] < seen + len(tokens) + 1 and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
         await quiet()
         await say(second, {"type": "VOTE_OVERRIDE", "proposal_id": proposals[first], "approve": True})
@@ -276,6 +289,92 @@ async def main():
         history("depois/espectador", spectator)
         print("rewind: decisões no log depois", after["total"])
         # Os pedidos que a partida tem agora são novos: o laço recomeça deles.
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
+
+    async def prejogo_scenario():
+        print("== pré-jogo e planejamento (F11) ==")
+        arien, rowenna, brogan, misa = "hero_arien", "hero_rowenna", "hero_brogan", "hero_misa"
+        count = [0]
+
+        async def tell(name, msg):
+            count[0] += 1
+            await say(name, {**msg, "client_action_id": f"p{count[0]}"})
+
+        def place(name, **kw):
+            return tell(name, {"type": "STARTING_POSITION", **kw})
+
+        def starting(name):
+            return latest[name]["view"]["starting_position"]
+
+        def asked(name, i=0):
+            return starting(name)["requests"][i]["id"]
+
+        def card(name, i=0):
+            return own_hero(latest[name]["view"], name)["hand"][i]["id"]
+
+        def cheat(name, **kw):
+            return tell(name, {"type": "CHEATS_GOLD", **kw})
+
+        dest = starting(arien)["destinations"]
+        # Mover a posição inicial: certo, o mesmo lugar, fora do mapa, na origem, coordenada que
+        # não fecha, `op` inválida.
+        await place(arien, op="move", destination=dest[0])
+        await place(arien, op="move", destination=dest[0])
+        await place(arien, op="move", destination={"q": 50, "r": 50, "s": -100})
+        await place(arien, op="move", destination={"q": 1, "r": 1, "s": 1})
+        await place(arien, op="move")
+        await place(arien, op="move", destination=dest[-1])
+        await place(arien, op="bogus")
+        # Pedir a troca: sem alvo, com o inimigo, com um herói que não existe, consigo mesmo.
+        await place(arien, op="request_swap")
+        await place(arien, op="request_swap", target=brogan)
+        await place(arien, op="request_swap", target="hero_ninguem")
+        await place(arien, op="request_swap", target=arien)
+        await place(arien, op="request_swap", target=rowenna)
+        # Responder: sem id, id que não existe, quem pediu não responde, recusar, cancelar, aceitar.
+        await place(rowenna, op="respond_swap")
+        await place(rowenna, op="respond_swap", request_id="0" * 32, accept=True)
+        await place(arien, op="respond_swap", request_id=asked(arien), accept=True)
+        await place(rowenna, op="respond_swap", request_id=asked(rowenna), accept=False)
+        await place(arien, op="request_swap", target=rowenna)
+        await place(arien, op="cancel")
+        await place(arien, op="request_swap", target=rowenna)
+        await place(rowenna, op="respond_swap", request_id=asked(rowenna), accept=True)
+        # Um pedido some quando quem foi pedido confirma a carta; a resposta tardia é recusada.
+        await place(rowenna, op="request_swap", target=arien)
+        stale = asked(arien)
+        await tell(rowenna, {"type": "COMMIT_CARD", "card_id": card(rowenna)})
+        await place(arien, op="respond_swap", request_id=stale, accept=True)
+        await place(rowenna, op="move", destination=starting(misa)["destinations"][0])
+        # O azul: a Misa muda de casa e o Brogan troca com ela.
+        await place(misa, op="move", destination=starting(misa)["destinations"][-1])
+        await place(brogan, op="request_swap", target=misa)
+        await place(misa, op="respond_swap", request_id=asked(misa), accept=True)
+        # Trapaça de ouro: para si, para outro, e as recusas.
+        await cheat(arien, hero_id=arien, amount=5)
+        await cheat(arien, hero_id=brogan, amount=3)
+        await cheat(arien, hero_id="hero_ninguem", amount=3)
+        await cheat(arien, hero_id=arien, amount=0)
+        await cheat(arien, hero_id=arien, amount=-2)
+        await cheat(arien, amount=2)
+        await cheat(brogan, hero_id=misa, amount=1)
+        # Desconfirmar e terminar o planejamento: recusados antes de confirmar, certos depois.
+        await tell(arien, {"type": "UNCOMMIT_CARD"})
+        await tell(arien, {"type": "FINISH_PLANNING"})
+        await tell(arien, {"type": "PASS_TURN"})
+        await tell(arien, {"type": "COMMIT_CARD", "card_id": card(arien)})
+        await tell(arien, {"type": "FINISH_PLANNING"})
+        await tell(arien, {"type": "FINISH_PLANNING"})
+        await place(arien, op="move", destination=dest[0])
+        await tell(arien, {"type": "UNCOMMIT_CARD"})
+        await tell(arien, {"type": "UNCOMMIT_CARD"})
+        await tell(arien, {"type": "COMMIT_CARD", "card_id": card(arien, 1)})
+        await tell(rowenna, {"type": "UNCOMMIT_CARD"})
+        await tell(rowenna, {"type": "COMMIT_CARD", "card_id": card(rowenna, 2)})
+        # O que sobra (as outras duas confirmações e o resto do turno) é do laço de jogadas.
         for name in tokens:
             latest.pop(name, None)
         for name in tokens:
@@ -290,6 +389,8 @@ async def main():
         tasks.append(asyncio.create_task(reader(name, ws)))
     await asyncio.sleep(0.3)
     await quiet()
+    if PREJOGO:
+        await prejogo_scenario()
 
     decisions = 0
     n = 0

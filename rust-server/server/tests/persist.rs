@@ -65,6 +65,7 @@ fn new_game() -> NewGame {
         red: vec!["Arien".into()],
         blue: vec!["Brogan".into()],
         game_type: goa2::domain::state::GameType::Long,
+        cheats_enabled: false,
         player_names: vec![],
     }
 }
@@ -776,4 +777,176 @@ async fn a_full_log_stops_taking_moves_but_the_game_still_comes_back() {
     let mut table = Table::open(&reg2, &id).await;
     let after = table.views().await;
     assert!(after.iter().any(|v| essence(v) == before));
+}
+
+/// Dois contra dois, com trapaças: o pré-jogo precisa de companheiro de time e de `cheats_enabled`.
+fn new_game_2v2() -> NewGame {
+    NewGame {
+        map_name: "forgotten_island".into(),
+        red: vec!["Arien".into(), "Rowenna".into()],
+        blue: vec!["Brogan".into(), "Misa".into()],
+        game_type: goa2::domain::state::GameType::Long,
+        cheats_enabled: true,
+        player_names: vec![],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pregame_moves_are_logged_and_a_restart_and_a_rewind_redo_them() {
+    let dir = Dir::new("pregame");
+    let reg = Registry::new(dir.config()).unwrap();
+    let id = reg.create(new_game_2v2()).await.unwrap().game_id;
+    let mut arien = Player::join(&reg, &id, Seat::Hero(0)).await;
+    let mut rowenna = Player::join(&reg, &id, Seat::Hero(1)).await;
+    assert_eq!(arien.view().await["view"]["cheats_enabled"], true);
+
+    // Decisão 1: Arien muda de casa.
+    let first = arien.view().await;
+    let destination = first["view"]["starting_position"]["destinations"][0].clone();
+    arien
+        .say(&json!({"type": "STARTING_POSITION", "op": "move", "destination": destination}))
+        .await;
+    arien.sync().await;
+    assert_eq!(arien.drain()[0]["type"], "STARTING_POSITION_UPDATED");
+    let after_move = arien.view().await;
+    assert_ne!(first["view"], after_move["view"]);
+
+    // Pedir a troca não é decisão: o pedido aparece para os dois e não entra no log.
+    arien
+        .say(&json!({"type": "STARTING_POSITION", "op": "request_swap", "target": "hero_rowenna"}))
+        .await;
+    arien.sync().await;
+    let asked = rowenna.view().await;
+    let requests = asked["view"]["starting_position"]["requests"]
+        .as_array()
+        .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["from"], "hero_arien");
+    assert_eq!(requests[0]["to"], "hero_rowenna");
+    assert_eq!(dir.lines(&id).len(), 2, "o setup e o movimento, nada mais");
+
+    // Decisão 2: Rowenna aceita, e a troca vai para o log com o formato do Python.
+    let request_id = requests[0]["id"].clone();
+    rowenna
+        .say(&json!({"type": "STARTING_POSITION", "op": "respond_swap",
+                     "request_id": request_id, "accept": true}))
+        .await;
+    rowenna.sync().await;
+    assert_eq!(rowenna.drain()[0]["type"], "STARTING_POSITION_UPDATED");
+    let after_swap = arien.view().await;
+    assert!(
+        after_swap["view"]["starting_position"]["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Decisão 3: a trapaça; 4 a 7: confirmar, desconfirmar, confirmar de novo e terminar.
+    arien.drain();
+    arien
+        .say(&json!({"type": "CHEATS_GOLD", "hero_id": "hero_brogan", "amount": 3}))
+        .await;
+    arien.sync().await;
+    let cheated = arien.drain();
+    assert_eq!(cheated[0]["type"], "ACTION_RESULT");
+    assert!(cheated[0].get("awaiting_input").is_none());
+    let card = first_card(&arien.view().await, "hero_arien");
+    for message in [
+        json!({"type": "COMMIT_CARD", "card_id": card}),
+        json!({"type": "UNCOMMIT_CARD"}),
+        json!({"type": "COMMIT_CARD", "card_id": card}),
+        json!({"type": "FINISH_PLANNING"}),
+    ] {
+        arien.say(&message).await;
+        arien.sync().await;
+        let replies = arien.drain();
+        assert_eq!(
+            replies[0]["type"], "ACTION_RESULT",
+            "{message}: {replies:?}"
+        );
+    }
+    let lines = dir.lines(&id);
+    let types: Vec<&str> = lines.iter().map(|l| l["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        types,
+        [
+            "setup",
+            "starting_position",
+            "starting_position",
+            "cheat_gold",
+            "commit",
+            "uncommit",
+            "commit",
+            "finish_planning"
+        ]
+    );
+    assert_eq!(lines[1]["sel"], json!({"destination": destination}));
+    assert_eq!(lines[2]["sel"], json!({"swap_with": "hero_rowenna"}));
+    assert_eq!(lines[2]["hero"], "hero_arien", "quem pediu a troca");
+    assert_eq!(lines[3]["hero"], "hero_brogan");
+    assert_eq!(lines[3]["amount"], 3);
+    let last = arien.view().await;
+    drop((arien, rowenna));
+
+    // Reinício: o log refaz a partida igual (posições, ouro, carta jogada).
+    let reg2 = Registry::new(dir.config()).unwrap();
+    let mut arien = Player::join(&reg2, &id, Seat::Hero(0)).await;
+    let mut rowenna = Player::join(&reg2, &id, Seat::Hero(1)).await;
+    assert_same(&essence(&last), &essence(&arien.view().await), "reinício");
+
+    // Rewind para depois da troca (decisão 2): a visão volta ao que era, sem a trapaça nem a carta.
+    arien.drain();
+    rowenna.drain();
+    arien
+        .say(&json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 2}))
+        .await;
+    arien.sync().await;
+    let proposal = rowenna
+        .drain()
+        .iter()
+        .find(|m| m["type"] == "OVERRIDE_PROPOSED")
+        .cloned()
+        .unwrap();
+    rowenna
+        .say(
+            &json!({"type": "VOTE_OVERRIDE", "proposal_id": proposal["proposal_id"],
+                     "approve": true}),
+        )
+        .await;
+    rowenna.sync().await;
+    let rewound = arien.view().await;
+    assert_same(
+        &rewound["view"],
+        &after_swap["view"],
+        "a visão voltou ao ponto do log",
+    );
+
+    // E o pré-jogo volta a valer: Arien não confirmou, então ainda pode mudar de casa.
+    let again = rewound["view"]["starting_position"]["destinations"][0].clone();
+    arien.drain();
+    arien
+        .say(&json!({"type": "STARTING_POSITION", "op": "move", "destination": again}))
+        .await;
+    arien.sync().await;
+    assert_eq!(arien.drain()[0]["type"], "STARTING_POSITION_UPDATED");
+    let lines = dir.lines(&id);
+    assert_eq!(lines.last().unwrap()["type"], "starting_position");
+    assert_eq!(lines[lines.len() - 2]["type"], "ov_rewind");
+
+    // Mais um reinício, agora com o rewind no log: a mesma partida.
+    let (a, b) = (arien.view().await, rowenna.view().await);
+    drop((arien, rowenna));
+    let reg3 = Registry::new(dir.config()).unwrap();
+    let mut arien = Player::join(&reg3, &id, Seat::Hero(0)).await;
+    let mut rowenna = Player::join(&reg3, &id, Seat::Hero(1)).await;
+    assert_same(
+        &essence(&a),
+        &essence(&arien.view().await),
+        "segundo reinício",
+    );
+    assert_same(
+        &essence(&b),
+        &essence(&rowenna.view().await),
+        "segundo reinício",
+    );
 }

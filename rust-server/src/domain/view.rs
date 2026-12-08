@@ -9,8 +9,7 @@
 //! decisão das partidas gravadas (`tests/trace.rs`).
 //!
 //! O que a visão ainda não mostra, porque o motor não tem: o relógio e o controle de tempo
-//! (`time_control`, `clock`, F6), as trapaças (`cheats_enabled`, F11), os pedidos de troca de
-//! posição inicial (`starting_position.requests`, F11), `board_entities` e `hero_pieces` (heróis
+//! (`time_control`, `clock`, F6), `board_entities` e `hero_pieces` (heróis
 //! de várias peças e torres), a carta do Emmitt em duas fases (`extra_turn_card`,
 //! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion e
 //! `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada". O palpite
@@ -22,6 +21,7 @@ use crate::domain::state::{CardId, EntityId, EntityKind, Game, Phase, State, Tok
 use crate::domain::wire::hex_json;
 use crate::engine::active::ActiveEffect;
 use crate::engine::rules;
+use crate::engine::starting_positions::{self, SwapRequest};
 use serde_json::{Map, Value, json};
 
 /// Um objeto JSON montado direto. O `json!` serializa de novo cada valor que não é literal
@@ -81,6 +81,22 @@ pub fn build(game: &Game, st: &State, viewer: Viewer) -> Value {
 
 /// O mesmo com as partes grandes vindas de `pieces`.
 pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Pieces) -> Value {
+    build_requests(game, st, viewer, pieces, &[])
+}
+
+/// A visão do jogo ao vivo: `requests` são os pedidos de troca de posição inicial pendentes
+/// (`starting_position.requests`), que moram na `Session` e não no `State`.
+pub fn build_live(game: &Game, st: &State, viewer: Viewer, requests: &[SwapRequest]) -> Value {
+    build_requests(game, st, viewer, &mut Full, requests)
+}
+
+fn build_requests(
+    game: &Game,
+    st: &State,
+    viewer: Viewer,
+    pieces: &mut dyn Pieces,
+    requests: &[SwapRequest],
+) -> Value {
     let mut view = Map::new();
     let lanes = &game.board.lanes;
     let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
@@ -126,7 +142,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
             .collect::<Map<_, _>>()
             .into(),
     );
-    view.insert("cheats_enabled".into(), json!(false));
+    view.insert("cheats_enabled".into(), json!(game.cheats_enabled));
     view.insert("tie_breaker_team".into(), json!(st.tie_breaker.name()));
     let teams: Map<String, Value> = [Team::Red, Team::Blue]
         .into_iter()
@@ -142,7 +158,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
     view.insert("card_guess".into(), card_guess(game, st));
     view.insert("card_reveal".into(), Value::Null);
     let position = match viewer {
-        Viewer::Hero(h) => crate::engine::starting_positions::position_view(game, st, h),
+        Viewer::Hero(h) => starting_positions::position_view(game, st, h, requests),
         _ => None,
     };
     view.insert("starting_position".into(), position.unwrap_or(Value::Null));

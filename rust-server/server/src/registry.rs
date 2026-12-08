@@ -79,6 +79,8 @@ pub struct NewGame {
     pub red: Vec<String>,
     pub blue: Vec<String>,
     pub game_type: GameType,
+    /// `cheats_enabled`: liga `CHEATS_GOLD` na partida.
+    pub cheats_enabled: bool,
     /// `{nome do herói: nome do jogador}`, como veio.
     pub player_names: Vec<(String, String)>,
 }
@@ -651,8 +653,9 @@ impl Registry {
         };
         let red: Vec<&str> = new.red.iter().map(String::as_str).collect();
         let blue: Vec<&str> = new.blue.iter().map(String::as_str).collect();
-        let (game, mut st) = create_game(board, &self.heroes, &red, &blue, new.game_type, seed)
+        let (mut game, mut st) = create_game(board, &self.heroes, &red, &blue, new.game_type, seed)
             .map_err(|e| CreateError::Invalid(e.to_string()))?;
+        game.cheats_enabled = new.cheats_enabled;
         st.events = Events::on();
 
         // `{nome do herói: nome do jogador}` para `{hero_id: nome}`: nome de herói que não está na
@@ -707,7 +710,7 @@ impl Registry {
                     red: new.red.clone(),
                     blue: new.blue.clone(),
                     game_type: new.game_type,
-                    cheats: false,
+                    cheats: new.cheats_enabled,
                     seed,
                     // Como o Python: sem draft, a moeda sai da semente e o cabeçalho leva `null`.
                     tie_breaker: None,
@@ -800,6 +803,7 @@ mod tests {
             red: vec![red.into()],
             blue: vec![blue.into()],
             game_type: GameType::Long,
+            cheats_enabled: false,
             player_names: vec![("Arien".into(), "  Maria da Silva Sauro Pereira  ".into())],
         }
     }
