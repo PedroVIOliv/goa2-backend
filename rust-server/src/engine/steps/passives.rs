@@ -3,7 +3,7 @@
 //! já é das cartas (`crate::effects`).
 
 use crate::data::{CardState, Trigger};
-use crate::domain::state::{CardId, Game, State};
+use crate::domain::state::{Game, State};
 use crate::domain::wire::{Prompt, V};
 use crate::effects;
 use crate::engine::steps::Step;
@@ -107,7 +107,11 @@ pub fn check_passive_abilities(
     let Some(h) = hero.or_else(|| st.actor_hero()) else {
         return StepResult::done();
     };
-    let mut cards: Vec<CardId> = st.heroes[h as usize]
+    let st: &State = st;
+    let ultimate = (st.heroes[h as usize].level >= 8)
+        .then(|| game.heroes[h as usize].ultimate)
+        .flatten();
+    let cards = st.heroes[h as usize]
         .played
         .iter()
         .flatten()
@@ -115,10 +119,7 @@ pub fn check_passive_abilities(
         .filter(|c| {
             st.cards[*c as usize].state == CardState::Resolved && !st.cards[*c as usize].facedown
         })
-        .collect();
-    if st.heroes[h as usize].level >= 8 {
-        cards.extend(game.heroes[h as usize].ultimate);
-    }
+        .chain(ultimate);
     // 3. Passiva concedida por efeito ativo (`granted_passive_effect_id`): nenhum efeito portado concede.
     let mut offers: Vec<Frame> = Vec::new();
     for c in cards {
