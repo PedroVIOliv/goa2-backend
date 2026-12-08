@@ -242,8 +242,9 @@ pub struct State {
     /// Lacaios de cada time, na ordem de criação.
     pub minions: [Vec<EntityId>; 2],
     /// `token_pool`: todas as fichas de cada tipo (índice em `TOKEN_SUPPLY`), no tabuleiro ou
-    /// fora dele, na ordem de criação.
-    pub token_pool: Vec<Vec<EntityId>>,
+    /// fora dele, na ordem de criação. Não muda depois da criação da partida, então as cópias
+    /// do estado (um ensaio por opção) dividem a mesma lista: eram 16 blocos por cópia.
+    pub token_pool: std::sync::Arc<[Vec<EntityId>]>,
     /// Onde cada entidade estava na virada do turno.
     pub last_turn_positions: Vec<Option<TileId>>,
     pub stack: Vec<crate::engine::Frame>,
@@ -602,7 +603,7 @@ pub fn create_game(
         heroes: Vec::new(),
         cards: Vec::new(),
         minions: [Vec::new(), Vec::new()],
-        token_pool: vec![Vec::new(); TOKEN_SUPPLY.len()],
+        token_pool: std::sync::Arc::new([]),
         last_turn_positions: Vec::new(),
         stack: Vec::new(),
         ctx: Default::default(),
@@ -727,6 +728,7 @@ pub fn create_game(
         .collect::<Result<_, _>>()?;
 
     // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
+    let mut token_pool = vec![Vec::new(); TOKEN_SUPPLY.len()];
     for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {
         match tt {
             TokenType::MineDud => {}
@@ -739,17 +741,19 @@ pub fn create_game(
                 PyRandom::from_text(&format!("goa2:mine-supply:{seed}")).shuffle(&mut types);
                 for t in types {
                     let e = st.new_entity(EntityKind::Token(t));
-                    st.token_pool[t as usize].push(e);
+                    token_pool[t as usize].push(e);
                 }
             }
             _ => {
                 for _ in 0..*supply {
                     let e = st.new_entity(EntityKind::Token(*tt));
-                    st.token_pool[ti].push(e);
+                    token_pool[ti].push(e);
                 }
             }
         }
     }
+
+    st.token_pool = token_pool.into();
 
     // Lacaios iniciais na zona de batalha de cada faixa, na ordem do conjunto do Python.
     for lane in 0..game.board.lanes.len() {
