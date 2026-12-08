@@ -439,6 +439,7 @@ Para devs em Sonnet, uma sessão cada. "Pronto" é o teste que fecha a fatia. A 
 | **F12** Relatórios, compartilhamento, administração (feita, versão 9) | relatório de bug, `share`, `/shared`, `/replays`, rotas de ferramenta em uso | páginas `/replays` e `/reports` do frontend funcionam | F5 |
 | **F13** Bots | o encaixe da seção 6 e o `random` | partida de bots `random` até o fim pelo servidor; 100 seguidas sem erro | F5 |
 | **F14** Fecho | sonda de partida inteira (mais de 2.000 decisões), 8 partidas ao mesmo tempo, roteiro de Playwright completo | tudo igual; nenhuma diferença fora da lista da seção 7 | todas |
+| **F15** Varredura do Python | (1) inventário: todo módulo, classe, função, rota, mensagem de WebSocket, tipo de evento e de pedido do Python (por `ast` e pelo OpenAPI do FastAPI), cada um ligado ao equivalente no Rust ou à lista do que ficou de fora de propósito; (2) cobertura: `coverage.py` no Python rodando todas as fixtures e caças, e as linhas que nenhuma partida conferida passou viram teste novo ou entrada justificada na lista | nenhum item do inventário sem dono; toda linha de regra sem cobertura tem teste ou motivo escrito | F14 |
 
 **F1b: feita (07/12/2026, versão 4).** A sonda de 60 decisões contra o servidor Rust bate com a gravação do Python com `--sem-visao --sem-desfazer`, sem nenhuma diferença fora da lista da seção 7 (323 quadros em 3 conexões); os testes de pânico estão em `server/tests/panic.rs`. **Falta da F1b:** o teste com o frontend `master` no Playwright, que só faz sentido com a F1a junto.
 
