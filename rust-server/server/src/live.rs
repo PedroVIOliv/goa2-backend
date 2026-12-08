@@ -31,6 +31,7 @@ use crate::overrides::{self, Draft, FAMILIES, Proposal};
 use crate::store::{self, Meta, Store, SwapMeta};
 use crate::textlog::TextLog;
 use crate::timed::{NowMs, Pick, TimedGame, wall_ms};
+use bytes::Bytes;
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
 use goa2::domain::view::Viewer;
@@ -45,7 +46,7 @@ use goa2::engine::replay::{self, Setup, is_decision};
 use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, py_str};
 use goa2::engine::starting_positions::SwapRequest;
 use serde_json::{Map, Value, json};
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,8 +64,9 @@ pub enum Seat {
 /// O que a tarefa da partida manda para a tarefa de uma conexão.
 #[derive(Debug)]
 pub enum Out {
-    /// Uma mensagem já em JSON (a mesma `Arc` vai a todos os espectadores).
-    Text(Arc<str>),
+    /// Uma mensagem já em JSON. A mesma alocação vai a todos os espectadores (`Bytes::clone` só
+    /// conta mais uma referência), e é a que o WebSocket escreve ou comprime: ninguém a copia.
+    Text(Bytes),
     /// Fechar com este código e motivo.
     Close(u16, &'static str),
 }
@@ -423,10 +425,8 @@ pub struct Live {
     /// Os pedaços da visão que valem de um envio para o outro (o tabuleiro e os heróis, F3). Nasce
     /// vazio; sem conexão nenhuma a partida o solta.
     view: ViewCache,
-    /// O texto da mensagem em montagem: reaproveitado de um envio para o outro (a alocação nova de
-    /// ~100 KB a cada destinatário custava a metade do tempo do envio). Uma mensagem só, solto
-    /// junto com `view` e nunca acima de `SCRATCH_MAX`.
-    scratch: RefCell<String>,
+    /// O tamanho da última mensagem montada (a reserva da próxima, em `state_update`).
+    last_message: Cell<usize>,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -471,9 +471,9 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "pânico sem mensagem".into())
 }
 
-fn encode(value: &Value) -> Arc<str> {
+fn encode(value: &Value) -> Bytes {
     // `Value` não falha ao virar texto (chaves são sempre texto).
-    Arc::from(serde_json::to_string(value).unwrap_or_default())
+    Bytes::from(serde_json::to_string(value).unwrap_or_default())
 }
 
 fn error_message(detail: &str) -> Value {
@@ -530,7 +530,7 @@ impl Live {
             player_tokens: Vec::new(),
             bot: None,
             view: ViewCache::new(),
-            scratch: RefCell::new(String::new()),
+            last_message: Cell::new(0),
         }
     }
 
@@ -727,7 +727,6 @@ impl Live {
     fn release_view(&mut self) {
         if self.conns.is_empty() {
             self.view.clear();
-            *self.scratch.get_mut() = String::new();
         }
     }
 
@@ -749,11 +748,8 @@ impl Live {
     // ---- Envio ---------------------------------------------------------------------------------
 
     /// Manda à conexão `i`. `false` se a fila dela estava cheia ou fechada (ela sai da partida).
-    fn push(&self, i: usize, msg: &Arc<str>) -> bool {
-        self.conns[i]
-            .tx
-            .try_send(Out::Text(Arc::clone(msg)))
-            .is_ok()
+    fn push(&self, i: usize, msg: &Bytes) -> bool {
+        self.conns[i].tx.try_send(Out::Text(msg.clone())).is_ok()
     }
 
     /// Tira da partida as conexões que não aceitaram a mensagem. A fila cheia é um cliente
@@ -789,7 +785,7 @@ impl Live {
     }
 
     /// Manda uma mensagem pronta a uma conexão; se a fila dela não a aceita, ela sai.
-    fn send(&mut self, conn: usize, msg: &Arc<str>) {
+    fn send(&mut self, conn: usize, msg: &Bytes) {
         if !self.push(conn, msg) {
             let id = self.conns[conn].id;
             self.drop_conns(&[id]);
@@ -850,10 +846,16 @@ impl Live {
         viewer: Viewer,
         events: &[Value],
         action_id: Option<&str>,
-    ) -> Arc<str> {
-        let mut out = self.scratch.take();
-        out.clear();
-        out.reserve(shared.parts.size_hint() + 512 * events.len());
+    ) -> Bytes {
+        // A alocação em que a mensagem é escrita é a que vai à fila e ao WebSocket (F9): nada de
+        // copiá-la para outra, então a reserva tem de ser justa (a que sobra fica presa na fila). A
+        // estimativa do molde erra para os dois lados (de 10% a menos a 40% a mais); mensagens
+        // seguidas da mesma partida têm quase o mesmo tamanho, então vale a última, com 1/8 de folga.
+        let reserve = match self.last_message.get() {
+            0 => shared.parts.size_hint(),
+            last => last + last / 8,
+        };
+        let mut out = String::with_capacity(reserve + 512 * events.len());
         out.push_str(r#"{"type":"STATE_UPDATE","view":"#);
         shared.parts.write(
             &self.game,
@@ -880,11 +882,8 @@ impl Live {
             json_into(&mut out, id);
         }
         out.push('}');
-        let msg: Arc<str> = Arc::from(out.as_str());
-        if out.capacity() <= SCRATCH_MAX {
-            *self.scratch.borrow_mut() = out;
-        }
-        msg
+        self.last_message.set(out.len());
+        Bytes::from(out)
     }
 
     /// `_action_result_message`, só para o autor.
@@ -967,7 +966,7 @@ impl Live {
             dead.push(author_conn);
         }
 
-        let mut spectators: Option<Arc<str>> = None;
+        let mut spectators: Option<Bytes> = None;
         for i in 0..self.conns.len() {
             if i == author {
                 continue;
@@ -975,7 +974,7 @@ impl Live {
             let seat = self.conns[i].seat;
             let msg = match seat {
                 Seat::Hero(_) => self.state_update(shared, Self::viewer(seat), events, None),
-                Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
+                Seat::Spectator => Bytes::clone(spectators.get_or_insert_with(|| {
                     self.state_update(shared, Viewer::Spectator, events, None)
                 })),
             };
@@ -2167,13 +2166,13 @@ impl Live {
     /// rewind, de uma pausa e de um prazo do relógio. A arquibancada recebe uma mensagem só.
     fn broadcast_events(&mut self, events: &[Value]) {
         let shared = self.shared();
-        let mut spectators: Option<Arc<str>> = None;
+        let mut spectators: Option<Bytes> = None;
         let mut dead = Vec::new();
         for i in 0..self.conns.len() {
             let seat = self.conns[i].seat;
             let msg = match seat {
                 Seat::Hero(_) => self.state_update(&shared, Self::viewer(seat), events, None),
-                Seat::Spectator => Arc::clone(spectators.get_or_insert_with(|| {
+                Seat::Spectator => Bytes::clone(spectators.get_or_insert_with(|| {
                     self.state_update(&shared, Viewer::Spectator, events, None)
                 })),
             };
@@ -2435,10 +2434,6 @@ fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, St
         to: None,
     })
 }
-
-/// O maior texto de mensagem que `Live::scratch` guarda para o envio seguinte (uma mensagem de
-/// duas faixas já tem 90 KB no começo da partida; acima do teto a alocação é solta).
-const SCRATCH_MAX: usize = 512 * 1024;
 
 /// O que é igual para todos os destinatários de um envio.
 struct Shared {

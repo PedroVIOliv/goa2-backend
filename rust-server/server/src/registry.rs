@@ -199,6 +199,8 @@ pub struct Registry {
     /// Os rascunhos de draft (F10): na memória, com teto e validade; só o último `claim` toca nas
     /// partidas (`create_with`).
     pub drafts: Drafts,
+    /// O nível do deflate do WebSocket e a reserva de estados dele (F9), uma para o processo todo.
+    pub deflate: crate::socket::Deflate,
 }
 
 fn text_pt(e: impl std::fmt::Display) -> String {
@@ -225,6 +227,7 @@ impl Registry {
         let bot_permits = bots::permits(config.bot_searches);
         let create_limit = config.create_limit_per_hour;
         let drafts = Drafts::new(&config);
+        let deflate = crate::socket::Deflate::new(config.ws_deflate_level);
         Ok(Arc::new(Registry {
             config,
             heroes: Arc::new(heroes),
@@ -238,6 +241,7 @@ impl Registry {
             bake_gate: tokio::sync::Mutex::new(()),
             creation: Limiter::new(create_limit),
             drafts,
+            deflate,
         }))
     }
 

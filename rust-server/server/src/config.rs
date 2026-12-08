@@ -126,6 +126,10 @@ pub struct Config {
     /// `GOA2_BOT_SEARCHES` (padrão 2, o `PROD_SEARCH_CONCURRENCY` do Python): quantas decisões de
     /// bot são calculadas ao mesmo tempo no processo todo. As outras esperam a vez.
     pub bot_searches: usize,
+    /// `GOA2_WS_DEFLATE_LEVEL` (padrão 2): o nível do deflate das mensagens do WebSocket, de 1 (o
+    /// mais rápido) a 9; `0` não aceita a compressão (o servidor responde sem a extensão). O
+    /// uvicorn usa o nível 6; o 2 custa 1/3 do tempo e 18% a mais de bytes (seção 4.1 do desenho).
+    pub ws_deflate_level: u32,
 }
 
 impl Default for Config {
@@ -161,6 +165,7 @@ impl Default for Config {
             test_draft_seed: None,
             bot_pace: Duration::from_millis(500),
             bot_searches: 2,
+            ws_deflate_level: 2,
         }
     }
 }
@@ -254,6 +259,14 @@ impl Config {
         c.max_bug_report_bytes = positive("GOA2_MAX_BUG_REPORT_BYTES", c.max_bug_report_bytes)?;
         c.replay_jobs = positive("GOA2_REPLAY_JOBS", c.replay_jobs)?;
         c.bot_searches = positive("GOA2_BOT_SEARCHES", c.bot_searches)?;
+        if let Some(level) = number::<u32>("GOA2_WS_DEFLATE_LEVEL")? {
+            if level > 9 {
+                return Err(format!(
+                    "GOA2_WS_DEFLATE_LEVEL={level} precisa estar entre 0 e 9"
+                ));
+            }
+            c.ws_deflate_level = level;
+        }
         if let Some(ms) = number::<u64>("GOA2_BOT_PACE_MS")? {
             c.bot_pace = Duration::from_millis(ms);
         }

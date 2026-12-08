@@ -13,7 +13,7 @@ fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
     let mut out = Vec::new();
     while let Ok(item) = rx.try_recv() {
         if let Out::Text(text) = item {
-            out.push(serde_json::from_str(&text).expect("JSON do servidor"));
+            out.push(serde_json::from_slice(&text).expect("JSON do servidor"));
         }
     }
     out
