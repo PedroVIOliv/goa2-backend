@@ -444,3 +444,48 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
         );
     }
 }
+
+/// Um upgrade de bot decidido por outro bot: o Python grava no `hero` quem decidiu
+/// (`decision.hero_id`) e a carta vem pelo `sel.hero_id`. O log tem de se refazer igual.
+#[test]
+fn an_upgrade_logged_by_another_hero_replays() {
+    let catalog = catalog();
+    let setup = setup(&["Arien", "Wasp"], &["Brogan", "Garrus"], 7);
+    let mut table = Table::new(&setup, &catalog, 3);
+    let mut upgrade = None;
+    for _ in 0..5000 {
+        let asked = table
+            .rep
+            .st
+            .request
+            .as_ref()
+            .is_some_and(|r| r.kind == ReqKind::UpgradePhase);
+        let before = table.records.len();
+        if !table.step() {
+            break;
+        }
+        if asked && upgrade.is_none() && table.records.len() > before {
+            upgrade = Some(before);
+        }
+        if upgrade.is_some_and(|i| table.records.len() > i + 20) {
+            break;
+        }
+    }
+    let i = upgrade.expect("a partida não chegou a um upgrade");
+    let owner = table.records[i]["sel"]["hero_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let decider = table
+        .rep
+        .game
+        .heroes
+        .iter()
+        .find(|h| h.id != owner)
+        .unwrap()
+        .id
+        .clone();
+    table.records[i]["hero"] = json!(decider);
+    let replayed = restored(&setup, &table.records, &catalog);
+    assert_eq!(look(&replayed), *table.seen.last().unwrap());
+}
