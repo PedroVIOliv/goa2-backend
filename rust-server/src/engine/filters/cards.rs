@@ -17,6 +17,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .chain(hero.current)
                 .any(|card| rules::current_primary(game, st, card) == Some(*action))
         }
+        Filter::CardIn(allowed) => matches!(c, Cand::Card(card) if allowed.contains(&card)),
         Filter::CardsInContainer {
             container,
             min_cards,

@@ -115,7 +115,7 @@ impl ReqKind {
             Sel::Action(_) => self == ChooseAction,
             Sel::Entity(_) => matches!(
                 self,
-                ChooseActor | SelectUnit | SelectUnitOrToken | SelectHex
+                ChooseActor | SelectUnit | SelectUnitOrToken | SelectHex | SelectOption
             ),
             Sel::Hex(_) => matches!(
                 self,

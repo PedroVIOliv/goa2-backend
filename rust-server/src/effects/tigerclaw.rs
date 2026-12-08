@@ -252,7 +252,7 @@ fn restrict_move(mut m: MoveSequence, restrictions: Option<&Val>) -> MoveSequenc
 /// Cloak and Daggers: refaz a ação básica que acabou de resolver.
 fn cloak_and_daggers(play: &Play) -> Vec<Frame> {
     let ctx = &play.st.ctx;
-    if !can_repeat_action(play.st) {
+    if !can_repeat_action(play.game, play.st, play.me) {
         return Vec::new();
     }
     let (Some(Val::Action(action)), Some(Val::Int(value))) = (
@@ -552,7 +552,7 @@ impl HeroEffects for Tigerclaw {
     /// Cloak and Daggers: depois de uma ação básica, pode repeti-la uma vez (se nada impede a
     /// repetição).
     fn should_offer_passive(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<bool> {
-        (id == "cloak_and_daggers").then(|| can_repeat_action(play.st))
+        (id == "cloak_and_daggers").then(|| can_repeat_action(play.game, play.st, play.me))
     }
 
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {

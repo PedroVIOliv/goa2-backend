@@ -385,6 +385,27 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
+/// `GainItemStep` (`steps/cards.py`): `hero.items[stat] += amount` (o dicionário guarda a ordem em
+/// que cada item entrou) e o evento `ITEM_GAINED`.
+pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepResult {
+    let Some(h) = st.ctx.entity(hero_key).and_then(|e| st.hero_of(e)) else {
+        return StepResult::done();
+    };
+    let items = &mut st.heroes[h as usize].items;
+    match items.iter_mut().find(|(s, _)| *s == stat) {
+        Some(slot) => slot.1 += amount,
+        None => items.push((stat, amount)),
+    }
+    let actor = st.hero_entity(h);
+    st.emit(|| {
+        GameEvent::new(EventType::ItemGained)
+            .actor(actor)
+            .meta("stat_type", stat.name())
+            .meta("amount", i32::from(amount))
+    });
+    StepResult::done()
+}
+
 /// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (sem
 /// valor nela, quem age) vence sozinho.
 pub fn check_solo_win(hero_key: Key, threshold: u16, st: &State) -> StepResult {

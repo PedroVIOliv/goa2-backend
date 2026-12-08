@@ -86,6 +86,9 @@ pub enum Filter {
     Or(Vec<Filter>),
     /// `InStraightLineFilter` (`filters_geometry.py`).
     InStraightLine { origin: Option<EntityId> },
+    /// `InStraightLineFilter(origin_key=...)`: a origem é a unidade guardada no contexto (sem
+    /// valor nela, quem age).
+    InStraightLineFrom { origin_key: Key },
     /// `StraightLinePathFilter` (`filters_geometry.py`). `pass_through` é o
     /// `pass_through_obstacles`.
     StraightLinePath {
@@ -102,6 +105,8 @@ pub enum Filter {
     ChargeAnchor { heroes_only: bool },
     /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
     PlayedCard { action: crate::data::Action },
+    /// `allowed_card_ids` do `SelectStep`: só estas cartas passam (outro candidato nunca).
+    CardIn(Box<[CardId]>),
     /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
     HasMarker(crate::domain::state::MarkerType),
     /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
@@ -594,7 +599,7 @@ impl Bound {
 }
 
 /// Topologia (`engine/topology.py`): sem restrição de topologia, tudo está conectado.
-fn topology_guard(st: &State, what: &str) {
+pub(crate) fn topology_guard(st: &State, what: &str) {
     if crate::engine::active::topology_active(st) {
         not_ported!("topologia ({what})");
     }
@@ -628,6 +633,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::TokenType(..)
         | Filter::MinionTypes(..) => units::apply(f, game, st, c),
         Filter::InStraightLine { .. }
+        | Filter::InStraightLineFrom { .. }
         | Filter::StraightLinePath { .. }
         | Filter::CoMoverValidHex { .. }
         | Filter::LineBehindTarget { .. }
@@ -638,9 +644,10 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         | Filter::ClearLineOfSight { .. }
         | Filter::SpaceBehindEmpty { .. }
         | Filter::SameDirectionFromOrigin { .. } => geometry::apply(f, game, st, c),
-        Filter::PlayedCard { .. } | Filter::CardsInContainer { .. } | Filter::HasUnresolvedCard => {
-            cards::apply(f, game, st, c)
-        }
+        Filter::PlayedCard { .. }
+        | Filter::CardIn(..)
+        | Filter::CardsInContainer { .. }
+        | Filter::HasUnresolvedCard => cards::apply(f, game, st, c),
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filtro com preparo próprio"),
     }

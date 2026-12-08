@@ -24,6 +24,7 @@ mod bain;
 mod brogan;
 mod brynn;
 mod cutter;
+mod dodger;
 mod garrus;
 mod ignatia;
 mod misa;
@@ -36,6 +37,7 @@ mod takahide;
 mod tigerclaw;
 mod wasp;
 mod whisper;
+mod widget;
 mod wuk;
 mod xargatha;
 
@@ -72,6 +74,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("brogan_effects", &brogan::Brogan, true),
     ("brynn_effects", &brynn::Brynn, true),
     ("cutter_effects", &cutter::Cutter, true),
+    ("dodger_effects", &dodger::Dodger, true),
     ("garrus_effects", &garrus::Garrus, true),
     ("ignatia_effects", &ignatia::Ignatia, true),
     ("misa_effects", &misa::Misa, true),
@@ -84,6 +87,7 @@ static HEROES: &[(&str, &dyn HeroEffects, bool)] = &[
     ("tigerclaw_effects", &tigerclaw::Tigerclaw, true),
     ("wasp_effects", &wasp::Wasp, true),
     ("whisper_effects", &whisper::Whisper, true),
+    ("widget_effects", &widget::Widget, false),
     ("wuk_effects", &wuk::Wuk, true),
     ("xargatha_effects", &xargatha::Xargatha, true),
 ];

@@ -66,6 +66,7 @@ pub enum Step {
     ReturnMinionToZone {
         processed: Vec<EntityId>,
     },
+    RespawnMinionAtHex(Box<crate::engine::end_phase::RespawnMinionAtHex>),
     CheckLanePush,
     AttackSequence(Box<crate::engine::combat::AttackSequence>),
     ResolveCombat {
@@ -326,6 +327,12 @@ pub enum Step {
         hero_key: Key,
         amount: u8,
     },
+    /// `GainItemStep` (`steps/cards.py`): um item de `stat` para o herói da chave.
+    GainItem {
+        hero_key: Key,
+        stat: crate::data::Stat,
+        amount: i8,
+    },
     /// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (ou
     /// quem age) vence sozinho. Só a A Fistful of Coins do Cutter.
     CheckSoloWin {
@@ -420,6 +427,12 @@ pub enum Step {
         token: UnitRef,
     },
     MoveToken(markers::MoveToken),
+}
+
+impl From<crate::engine::end_phase::RespawnMinionAtHex> for Step {
+    fn from(r: crate::engine::end_phase::RespawnMinionAtHex) -> Step {
+        Step::RespawnMinionAtHex(Box::new(r))
+    }
 }
 
 impl From<markers::PlaceToken> for Step {
@@ -651,6 +664,7 @@ impl Step {
             Step::RespawnHero { hero } => {
                 crate::engine::end_phase::respawn_hero(*hero, base, game, st)
             }
+            Step::RespawnMinionAtHex(r) => r.resolve(base, game, st),
             Step::ReturnMinionToZone { processed } => {
                 crate::engine::end_phase::return_minion_to_zone(processed, base, game, st)
             }
@@ -938,7 +952,7 @@ impl Step {
             Step::ValidateRepeat {
                 and_with_key,
                 output_key,
-            } => utility::validate_repeat(*and_with_key, *output_key, st),
+            } => utility::validate_repeat(*and_with_key, *output_key, game, st),
             Step::CountCards {
                 hero,
                 card_container,
@@ -947,6 +961,11 @@ impl Step {
             Step::GainCoins { hero_key, amount } => {
                 crate::engine::steps::cards::gain_coins(*hero_key, *amount, st)
             }
+            Step::GainItem {
+                hero_key,
+                stat,
+                amount,
+            } => cards::gain_item(*hero_key, *stat, *amount, st),
             Step::CheckSoloWin {
                 hero_key,
                 threshold,

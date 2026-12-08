@@ -166,6 +166,30 @@ pub fn count_empty_spawn_points(
     count
 }
 
+/// `_is_adjacent_to_empty_spawn_in_battle_zone` (`scripts/dodger_effects.py`): a casa `at` (de um
+/// inimigo, se for o caso) tem ao lado um nascimento vazio de zona de batalha. Com a Tide of
+/// Darkness de `hero`, qualquer vizinha vazia serve.
+pub fn adjacent_to_empty_spawn_in_battle_zone(
+    game: &Game,
+    st: &State,
+    at: TileId,
+    hero: u8,
+) -> bool {
+    topology_guard(st, "TopologyService.get_connected_neighbors");
+    let me = st.hero_entity(hero);
+    let tide = has_tide_of_darkness(game, st, hero);
+    game.board.neighbors[at as usize]
+        .iter()
+        .flatten()
+        .any(|&n| {
+            let tile = game.board.tile(n);
+            (tide
+                || (tile.spawn.is_some()
+                    && tile.zone.is_some_and(|z| st.battle_zones.contains(&z))))
+                && !rules::is_obstacle_for_actor(game, st, n, Some(me))
+        })
+}
+
 /// A casa tem ponto de nascimento (só de lacaio, com `minion_only`).
 fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
     game.board.tile(t).spawn.is_some_and(|i| {
