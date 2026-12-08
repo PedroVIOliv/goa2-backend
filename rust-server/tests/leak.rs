@@ -155,12 +155,16 @@ struct Needle {
     inside: Vec<(String, usize)>,
 }
 
-/// Textos públicos que trazem o id de uma carta como palavra comum: "melee" na Disintegrate do
-/// Gydion ("Remove an adjacent token or enemy melee/ranged minion", um pedido) e "control" no tipo
-/// de efeito `control_next_action` e no `effect` `action_control` do Hanu. O texto é público; ele
-/// não mostra a carta `melee` nem a `control`.
+/// Textos públicos que trazem o id de uma carta como palavra comum: "melee" nos pedidos do Gydion
+/// (Disintegrate) e da Xargatha (Control, Constrict e Final Embrace), e "control" no tipo de efeito
+/// `control_next_action` e no `effect` `action_control` do Hanu. O texto é público; ele não mostra
+/// a carta `melee` nem a `control`.
 const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
     "Remove an adjacent token or enemy melee/ranged minion",
+    "Select an enemy ranged or melee minion in radius (or skip to select after movement instead)",
+    "Select an enemy ranged or melee minion in radius",
+    "Select enemy melee minion to defeat (Constrict)",
+    "Select enemy melee or ranged minion to defeat (Final Embrace)",
     "control_next_action",
     "action_control",
 ];
