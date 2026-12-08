@@ -12,6 +12,19 @@ use std::time::Duration;
 /// Teto de produto: `None` é desligado.
 pub type Cap = Option<usize>;
 
+/// Quem pode usar as rotas de administração (`/replays`, `/shares`, `/bug-reports`), que mostram
+/// as mãos e as cartas viradas de todos (`server/admin.py`). Sem nenhuma das duas variáveis as
+/// rotas nem existem (404), e a visão onisciente fica fora de alcance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Admin {
+    /// As rotas não são registradas (o padrão).
+    Off,
+    /// `GOA2_REPLAY_API` ligada (desenvolvimento): sem autenticação.
+    Open,
+    /// `GOA2_ADMIN_TOKEN`: `Authorization: Bearer <token>` em todo pedido.
+    Token(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// `GOA2_HOST` e `GOA2_PORT` (padrão `0.0.0.0:8000`).
@@ -50,6 +63,28 @@ pub struct Config {
     pub max_log_records: Cap,
     /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta de rewind. Padrão 120 s.
     pub override_timeout: Duration,
+    /// `GOA2_REPLAY_API` e `GOA2_ADMIN_TOKEN` (ver `Admin`).
+    pub admin: Admin,
+    /// `GOA2_SHARE_DIR` (padrão `data/shares`): os replays compartilhados já assados. `None` (o
+    /// `Default` da estrutura, para os testes não escreverem na pasta de trabalho) desliga o
+    /// compartilhamento: nenhum link nasce e todo `/shared/...` é 404.
+    pub share_dir: Option<PathBuf>,
+    /// `GOA2_BUG_REPORT_DIR` (padrão `data/bug_reports`): um arquivo por relatório. `None` desliga
+    /// o envio (`POST .../bug-reports` responde 503).
+    pub bug_report_dir: Option<PathBuf>,
+    /// `GOA2_MAX_BUG_REPORTS`: relatórios no disco, no servidor todo (padrão 5.000, ~4 MB; `0`
+    /// desliga o teto). Cheio, o envio recebe 429. O Python só limita 10 por partida.
+    pub max_bug_reports: Cap,
+    /// `GOA2_MAX_BUG_REPORT_BYTES`: tamanho do corpo de um relatório (padrão 64 KiB, que cobre o
+    /// título de 120 e a descrição de 4.000 caracteres até escritos como `\uXXXX`); acima, 413.
+    pub max_bug_report_bytes: usize,
+    /// `GOA2_REPLAY_JOBS`: quantos trabalhos pesados de replay correm juntos (refazer uma partida
+    /// para a visão onisciente, assar um compartilhamento, os relatórios). Padrão 2; cada um é uma
+    /// thread à parte com um `State` e uma visão na memória, fora da tarefa de qualquer partida.
+    pub replay_jobs: usize,
+    /// `GOA2_MAX_REPLAY_LIST`: quantos replays `GET /replays` lista, os mais novos (padrão
+    /// 10.000; `0` desliga). O Python lista todos.
+    pub max_replay_list: Cap,
 }
 
 impl Default for Config {
@@ -67,6 +102,13 @@ impl Default for Config {
             store: None,
             max_log_records: Some(50_000),
             override_timeout: crate::live::OVERRIDE_TIMEOUT,
+            admin: Admin::Off,
+            share_dir: None,
+            bug_report_dir: None,
+            max_bug_reports: Some(5_000),
+            max_bug_report_bytes: 64 * 1024,
+            replay_jobs: 2,
+            max_replay_list: Some(10_000),
         }
     }
 }
@@ -84,6 +126,17 @@ fn number<T: std::str::FromStr>(name: &str) -> Result<Option<T>, String> {
             .map(Some)
             .map_err(|_| format!("{name}={v:?} não é um número válido")),
     }
+}
+
+/// Uma chave liga/desliga que o Python lê como `("1", "true", "yes", "on")`; vazia é desligada, e o
+/// que não se reconhece também (`GOA2_REPLAY_API=banana` não abre a visão onisciente).
+fn flag(name: &str) -> bool {
+    var(name).is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
 }
 
 impl Config {
@@ -130,6 +183,29 @@ impl Config {
             }
             c.override_timeout = Duration::from_secs(secs);
         }
+        c.admin = match (flag("GOA2_REPLAY_API"), var("GOA2_ADMIN_TOKEN")) {
+            (true, _) => Admin::Open,
+            (false, Some(token)) => Admin::Token(token.trim().to_string()),
+            (false, None) => Admin::Off,
+        };
+        c.share_dir = Some(PathBuf::from(
+            var("GOA2_SHARE_DIR").unwrap_or_else(|| "data/shares".into()),
+        ));
+        c.bug_report_dir = Some(PathBuf::from(
+            var("GOA2_BUG_REPORT_DIR").unwrap_or_else(|| "data/bug_reports".into()),
+        ));
+        c.max_bug_reports = match number::<usize>("GOA2_MAX_BUG_REPORTS")? {
+            None => c.max_bug_reports,
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
+        c.max_bug_report_bytes = positive("GOA2_MAX_BUG_REPORT_BYTES", c.max_bug_report_bytes)?;
+        c.replay_jobs = positive("GOA2_REPLAY_JOBS", c.replay_jobs)?;
+        c.max_replay_list = match number::<usize>("GOA2_MAX_REPLAY_LIST")? {
+            None => c.max_replay_list,
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
         // O log nasce ligado, como o resto do que o Python já tem (decisão 7).
         let replay = match var("GOA2_REPLAY") {
             None => true,

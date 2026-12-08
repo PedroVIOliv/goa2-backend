@@ -4,24 +4,31 @@
 //! do jogo, a sessão (`session`), a visão (`view`) e o filtro de visibilidade (`visibility`) são
 //! do motor. O desenho está em `docs/pesquisa/servidor-rust.md`.
 
+pub mod bugs;
 pub mod config;
 pub mod history;
 pub mod ids;
 pub mod live;
 pub mod overrides;
 pub mod registry;
+pub mod replays;
 pub mod rest;
+pub mod rest_bugs;
+pub mod rest_replay;
+pub mod shares;
 pub mod store;
 pub mod ws;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
 use registry::Registry;
 use std::sync::Arc;
 
-/// As rotas do servidor.
+/// As rotas do servidor. As de administração (`/replays`, `/shares`, `/bug-reports`) só são
+/// registradas com `GOA2_REPLAY_API` ou `GOA2_ADMIN_TOKEN`: sem elas a visão onisciente não existe.
 pub fn app(registry: Arc<Registry>) -> Router {
-    Router::new()
+    let admin = registry.config.admin != config::Admin::Off;
+    let router = Router::new()
         .route("/heroes", get(rest::heroes))
         .route("/heroes/metadata", get(rest::heroes_metadata))
         .route("/drafts/maps", get(rest::draft_maps))
@@ -32,6 +39,31 @@ pub fn app(registry: Arc<Registry>) -> Router {
             get(rest::overrides_history),
         )
         .route("/games/{id}/ws", get(ws::game_ws))
+        .route("/games/{id}/share", post(rest_replay::create_player_share))
+        .route("/games/{id}/bug-reports", post(rest_bugs::submit))
+        // O token do link é a credencial: quem recebe o link não é administrador.
+        .route("/shared/{token}", get(rest_replay::shared_meta))
+        .route("/shared/{token}/state", get(rest_replay::shared_state));
+    let router = if admin {
+        router
+            .route("/replays", get(rest_replay::list_replays))
+            .route("/replays/{id}", get(rest_replay::replay_meta))
+            .route("/replays/{id}/state", get(rest_replay::replay_state))
+            .route(
+                "/replays/{id}/share",
+                post(rest_replay::create_replay_share),
+            )
+            .route("/shares", get(rest_replay::list_shares))
+            .route("/shares/{token}", delete(rest_replay::revoke_share))
+            .route("/bug-reports", get(rest_bugs::list))
+            .route(
+                "/bug-reports/{id}",
+                patch(rest_bugs::update).delete(rest_bugs::delete),
+            )
+    } else {
+        router
+    };
+    router
         .fallback(rest::not_found)
         .method_not_allowed_fallback(rest::method_not_allowed)
         .with_state(registry)

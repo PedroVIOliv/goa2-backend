@@ -1,5 +1,6 @@
 //! As rotas REST. Erros saem como `{"detail": ...}`, com os status e os textos do Python.
 
+use crate::config::Admin;
 use crate::registry::{CreateError, GameError, HistoryError, NewGame, Registry};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -16,6 +17,11 @@ pub fn json_response(status: StatusCode, body: &Value) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], text).into_response()
 }
 
+/// Um corpo JSON que já é texto (os que carregam número de 128 bits ou valores crus).
+pub fn text_response(status: StatusCode, text: String) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json")], text).into_response()
+}
+
 pub fn detail(status: StatusCode, text: impl Into<String>) -> Response {
     json_response(status, &json!({"detail": text.into()}))
 }
@@ -26,6 +32,31 @@ pub async fn not_found() -> Response {
 
 pub async fn method_not_allowed() -> Response {
     detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
+}
+
+/// `require_admin`: sem as variáveis as rotas nem existem; com o token, `Bearer` igual em tempo
+/// constante.
+pub fn require_admin(reg: &Registry, headers: &HeaderMap) -> Result<(), Response> {
+    match &reg.config.admin {
+        Admin::Open => Ok(()),
+        Admin::Off => Err(detail(StatusCode::NOT_FOUND, "Not found")),
+        Admin::Token(token) => {
+            let auth = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let supplied = auth.strip_prefix("Bearer ").unwrap_or("");
+            if !supplied.is_empty() && constant_time_eq(supplied.as_bytes(), token.as_bytes()) {
+                Ok(())
+            } else {
+                Err(detail(StatusCode::UNAUTHORIZED, "Invalid admin token"))
+            }
+        }
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 /// `GET /heroes`. `include_playtest` não muda nada: herói beta não é oferecido.
@@ -316,7 +347,10 @@ pub async fn create_game(State(reg): Reg, body: Bytes) -> Response {
 }
 
 /// `get_current_player`: o token do `Authorization: Bearer`.
-fn bearer(reg: &Registry, headers: &HeaderMap) -> Result<(String, crate::live::Seat), Response> {
+pub fn bearer(
+    reg: &Registry,
+    headers: &HeaderMap,
+) -> Result<(String, crate::live::Seat), Response> {
     let auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -379,7 +413,7 @@ pub async fn overrides_history(
 }
 
 /// A resposta de uma partida que não está disponível.
-fn game_error(game_id: &str, error: GameError) -> Response {
+pub fn game_error(game_id: &str, error: GameError) -> Response {
     match error {
         GameError::NotFound => detail(StatusCode::NOT_FOUND, "Game not found"),
         GameError::Unrecoverable(why) => detail(
