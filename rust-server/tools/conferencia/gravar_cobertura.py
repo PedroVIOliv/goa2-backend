@@ -35,6 +35,7 @@ import concurrent.futures
 import gzip
 import itertools
 import json
+import math
 import os
 import random
 import subprocess
@@ -60,12 +61,21 @@ def formats(hero, others, count, rng, layouts=LAYOUTS):
         if need > len(others):
             continue
         tables = []
-        for rest in itertools.permutations(others, need):
+
+        def table(rest):
             for side, mine, theirs in (("red", reds, blues), ("blue", blues, reds)):
                 allies, enemies = list(rest[:mine - 1]), list(rest[mine - 1:])
                 for pos in range(mine):
                     team = allies[:pos] + [hero] + allies[pos:]
                     tables.append((team, enemies) if side == "red" else (enemies, team))
+
+        if math.perm(len(others), need) <= 20_000:
+            for rest in itertools.permutations(others, need):
+                table(rest)
+        else:
+            # Times de 4 e 5 (os mapas de 2 faixas): sorteio, as permutações não cabem na memória.
+            for _ in range(count):
+                table(rng.sample(others, need))
         rng.shuffle(tables)
         per_layout.append(tables)
     mixed = [t for round_ in itertools.zip_longest(*per_layout) for t in round_ if t]

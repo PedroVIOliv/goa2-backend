@@ -72,11 +72,6 @@ pub const HERO_STARS: [(&str, u8); 33] = [
     ("Takahide", 4),
 ];
 
-/// Mapas com mais de uma faixa só dão para jogar quando o empurrão de onda de várias faixas
-/// (`CheckLanePushStep`) for portado: antes disso a partida pararia num `not_ported!` no fim da
-/// primeira rodada. Troque para `true` quando entrar.
-pub const MULTI_LANE_MAPS_PLAYABLE: bool = false;
-
 /// O que o `POST /games` pede, já validado quanto ao formato.
 pub struct NewGame {
     pub map_name: String,
@@ -346,16 +341,12 @@ impl Registry {
         listed
     }
 
-    /// `GET /drafts/maps`: os mapas jogáveis, em ordem alfabética.
+    /// `GET /drafts/maps`: os mapas, em ordem alfabética (os 6 do Python, de uma e de duas faixas).
     pub fn map_names(&self) -> Vec<&str> {
-        self.boards
-            .iter()
-            .filter(|(_, b)| MULTI_LANE_MAPS_PLAYABLE || b.lanes.len() == 1)
-            .map(|(n, _)| n.as_str())
-            .collect()
+        self.boards.iter().map(|(n, _)| n.as_str()).collect()
     }
 
-    /// O mapa existe (jogável ou não): `POST /games` responde 404 se não.
+    /// O mapa existe: `POST /games` responde 404 se não.
     pub fn has_map(&self, name: &str) -> bool {
         self.boards.iter().any(|(n, _)| n == name)
     }
@@ -757,12 +748,6 @@ impl Registry {
             .find(|(n, _)| *n == new.map_name)
             .map(|(_, b)| b.clone())
             .ok_or_else(|| CreateError::UnknownMap(new.map_name.clone()))?;
-        if board.lanes.len() > 1 && !MULTI_LANE_MAPS_PLAYABLE {
-            return Err(CreateError::Invalid(format!(
-                "Map '{}' is not playable on this server yet",
-                new.map_name
-            )));
-        }
 
         // Herói por herói, vermelhos e depois azuis, como o `create_game` do Python.
         let mut seen: HashSet<&str> = HashSet::new();
@@ -1278,14 +1263,21 @@ mod tests {
     }
 
     #[test]
-    fn maps_are_sorted_and_single_lane_only() {
+    fn maps_are_sorted_and_include_the_two_lane_ones() {
         let reg = Registry::new(Config::default()).expect("registro");
         let maps = reg.map_names();
         assert!(maps.windows(2).all(|w| w[0] < w[1]));
-        assert!(maps.contains(&"forgotten_island"));
-        assert!(
-            !maps.contains(&"across_the_river"),
-            "mapa de várias faixas ainda não joga"
+        // A lista do Python: os `.json` do diretório de mapas, em ordem.
+        assert_eq!(
+            maps,
+            [
+                "across_the_river",
+                "forgotten_island",
+                "magma_and_ice",
+                "narrow_passages",
+                "vexing_cliffs",
+                "vexing_cliffs_v2"
+            ]
         );
     }
 
@@ -1383,5 +1375,36 @@ mod tests {
             reg.create(new_game("Arien", "Brogan")).await.err(),
             Some(CreateError::Full)
         );
+    }
+
+    /// Os mapas de duas faixas existem para 4 contra 4 e 5 contra 5: a criação os aceita.
+    #[tokio::test]
+    async fn two_lane_maps_take_four_and_five_heroes_a_side() {
+        let reg = Registry::new(Config::default()).expect("registro");
+        let team = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let big = |map: &str, red: &[&str], blue: &[&str]| NewGame {
+            map_name: map.into(),
+            red: team(red),
+            blue: team(blue),
+            ..new_game("Arien", "Brogan")
+        };
+        let five = reg
+            .create(big(
+                "magma_and_ice",
+                &["Arien", "Wuk", "Tali", "Dodger", "Swift"],
+                &["Brogan", "Mortimer", "Hanu", "Ignatia", "Emmitt"],
+            ))
+            .await
+            .expect("5 contra 5 no Magma and Ice");
+        assert_eq!(five.player_tokens.len(), 10);
+        let four = reg
+            .create(big(
+                "across_the_river",
+                &["Rowenna", "Misa", "Garrus", "Bain"],
+                &["Tigerclaw", "Silverarrow", "Snorri", "Ursafar"],
+            ))
+            .await
+            .expect("4 contra 4 no Across the River");
+        assert_eq!(four.player_tokens.len(), 8);
     }
 }
