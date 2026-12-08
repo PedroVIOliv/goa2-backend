@@ -46,7 +46,10 @@ pub const SHARE_FORMAT: u32 = 2;
 
 /// Qualidade 9: a 11 cada grupo custa 1,7 s contra 47 ms no Raspberry, por 15% de ganho.
 const BROTLI_QUALITY: i32 = 9;
-const BROTLI_WINDOW: i32 = 22;
+/// Janela de 1 MiB (o Python usa 4 MiB, o padrão): um grupo tem algumas centenas de KB, então o
+/// tamanho sai igual (medido em 1.648 decisões: 356.323 contra 356.324 bytes) e o pico do bake cai
+/// 6 MB (42 para 36 MB).
+const BROTLI_WINDOW: i32 = 20;
 const GZIP_FALLBACK_LEVEL: u32 = 6;
 /// O grupo fecha quando os patches comprimidos passam de duas vezes a foto comprimida.
 const BUDGET_MULTIPLE: u64 = 2;
