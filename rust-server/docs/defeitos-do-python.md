@@ -1,5 +1,7 @@
 # Defeitos do servidor Python a corrigir
 
+> Versão 3 · 08/12/2026 · defeito 4: `reveal_player` com `args` que não é objeto derruba a conexão (achado na F7 do servidor Rust).
+>
 > Versão 2 · 08/12/2026 · defeito 3: o histórico de decisões aceita o token de outra partida (achado na F5 do servidor Rust).
 >
 > Versão 1 · 07/12/2026 · primeira versão: link inválido e relógio depois do rewind, achados no desenho do servidor Rust.
@@ -36,3 +38,12 @@ Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/se
 
 **No Rust:** responde 403 (F5; a diferença está na lista do comparador, seção 7 do desenho do servidor).
 
+## 4. `reveal_player` com `args` que não é objeto derruba a conexão
+
+**O que acontece.** Em `create_proposal` (`src/goa2/server/overrides.py:96-100`) a família `reveal_player` faz `raw_args = data.get("args") or {}` e depois `raw_args.get("hero_id", "")`. Com `args` verdadeiro e que não é objeto (um texto, um número, uma lista com itens), `raw_args` não tem `.get` e sai um `AttributeError`. O tratador (`_handle_override_message`, `src/goa2/server/ws.py`) só captura `ValueError`, então a exceção sobe para o laço do WebSocket e a conexão do jogador cai, em vez de voltar um `ERROR` como todas as outras entradas malformadas da proposta.
+
+**Lido no código, não reproduzido.** Para reproduzir: mandar `{"type": "PROPOSE_OVERRIDE", "family": "reveal_player", "args": "hero_arien"}` por um jogador.
+
+**Correção provável.** Tratar `args` que não é `dict` como vazio (ou recusar com `ValueError("reveal_player requires a hero_id from this match")`), como já se faz com `args` ausente.
+
+**No Rust:** responde `ERROR "reveal_player requires a hero_id from this match"` e a conexão segue (F7; diferença (h) dos overrides na seção 7 do desenho do servidor).

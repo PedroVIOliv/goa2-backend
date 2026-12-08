@@ -1068,3 +1068,115 @@ async fn pending_swap_requests_survive_a_restart_and_ids_never_repeat() {
     let mut arien = Player::join(&reg, &id, Seat::Hero(0)).await;
     assert!(swap_requests(&arien.view().await).is_empty());
 }
+
+fn gold(update: &Value, hero: &str) -> i64 {
+    update["view"]["teams"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|t| t["heroes"].as_array().unwrap())
+        .find(|h| h["id"] == hero)
+        .unwrap()["gold"]
+        .as_i64()
+        .unwrap()
+}
+
+/// A proposta de Arien que Brogan aprova; devolve o que Arien recebeu depois do voto.
+async fn approved(table: &mut Table, proposal: &Value) -> Vec<Value> {
+    table.arien.say(proposal).await;
+    table.arien.sync().await;
+    let proposed = table.brogan.drain();
+    let pid = overrides(&proposed)[0]["proposal_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("sem proposta: {proposed:?}"))
+        .to_string();
+    table.arien.drain();
+    table
+        .brogan
+        .say(&json!({"type": "VOTE_OVERRIDE", "proposal_id": pid, "approve": true}))
+        .await;
+    table.brogan.sync().await;
+    table.brogan.drain();
+    table.arien.drain()
+}
+
+/// F7: um `patch` aprovado vai para o log como `ov_patch` (com a operação e os argumentos de como
+/// vieram), e um reinício e dois rewinds o refazem: o que o rewind deixa antes dele o mantém, o
+/// que o corta o desfaz, e a linha continua no log (só marcada como substituída no histórico).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_patch_is_logged_and_a_restart_and_a_rewind_redo_it() {
+    let dir = Dir::new("patch");
+    let reg = Registry::new(dir.config()).unwrap();
+    let mut table = Table::create(&reg).await;
+    let id = table.id.clone();
+    table.plan().await;
+    let initial = gold(&table.arien.view().await, "hero_brogan");
+    let seen = approved(
+        &mut table,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_gold",
+                "args": {"hero_id": "hero_brogan", "value": "13"}}),
+    )
+    .await;
+    assert_eq!(overrides(&seen)[0]["outcome"], "applied", "{seen:?}");
+    let patched = table.arien.view().await;
+    assert_eq!(gold(&patched, "hero_brogan"), 13);
+    assert_ne!(initial, 13);
+    let line = dir.lines(&id).pop().unwrap();
+    assert_eq!(line["type"], "ov_patch");
+    assert_eq!(line["op"], "set_gold");
+    assert_eq!(
+        line["args"],
+        json!({"hero_id": "hero_brogan", "value": "13"})
+    );
+    assert_eq!(line["hero"], "hero_arien");
+    assert_eq!(line["voters"], json!(["hero_arien", "hero_brogan"]));
+    let history = reg.history(&id, Seat::Hero(0)).await.unwrap();
+    let last = history["decisions"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["type"], "ov_patch");
+    assert_eq!(last["label"], "Override: Set hero_brogan gold to 13");
+
+    // Uma jogada depois, e um reinício: a mesma partida.
+    assert!(table.answer().await);
+    let (a, b) = (table.arien.view().await, table.brogan.view().await);
+    drop(table);
+    let reg2 = Registry::new(dir.config()).unwrap();
+    let mut table = Table::open(&reg2, &id).await;
+    let [a2, b2] = table.views().await;
+    assert_eq!(essence(&a), essence(&a2));
+    assert_eq!(essence(&b), essence(&b2));
+    assert_eq!(gold(&a2, "hero_brogan"), 13);
+
+    // Rewind para depois do patch (3 decisões: duas cartas e o patch): o ouro fica.
+    approved(
+        &mut table,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 3}),
+    )
+    .await;
+    assert_eq!(gold(&table.arien.view().await, "hero_brogan"), 13);
+    // Rewind para antes dele: o ouro volta, e o `ov_patch` segue no log.
+    approved(
+        &mut table,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 2}),
+    )
+    .await;
+    let rewound = table.arien.view().await;
+    assert_eq!(gold(&rewound, "hero_brogan"), initial);
+    assert!(
+        dir.lines(&id).iter().any(|l| l["type"] == "ov_patch"),
+        "o log nunca é cortado"
+    );
+    let history = reg2.history(&id, Seat::Hero(0)).await.unwrap();
+    let entries = history["decisions"].as_array().unwrap();
+    assert_eq!(entries[2]["type"], "ov_patch");
+    assert_eq!(entries[2]["superseded"], true, "{history}");
+
+    // E um reinício depois dos rewinds refaz a partida igual.
+    drop(table);
+    let reg3 = Registry::new(dir.config()).unwrap();
+    let mut table = Table::open(&reg3, &id).await;
+    assert_eq!(
+        essence(&table.arien.view().await),
+        essence(&rewound),
+        "o reinício refaz os rewinds depois do patch"
+    );
+}
