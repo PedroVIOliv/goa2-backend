@@ -292,6 +292,13 @@ pub struct ActiveEffect {
     /// `grants_pass_through_obstacles` (MOVEMENT_AURA_ZONE, Trailblazer): quem está no escopo ao
     /// começar uma ação de movimento atravessa obstáculos.
     pub grants_pass_through_obstacles: bool,
+    /// `discard_or_defeat` (PRE_ACTION_DISCARD, Disruptor): sem carta para descartar, o herói é
+    /// derrotado.
+    pub discard_or_defeat: bool,
+    /// `token_id is not None` (`_is_token_bound`): o efeito é da ficha em `scope.origin` (o
+    /// aura da Barrier da Trinkets). Sobrevive a quem o criou, não tem carta que saia de jogo,
+    /// nenhuma varredura por duração o toca e só acaba quando a ficha sai do tabuleiro.
+    pub token_bound: bool,
 }
 
 impl ActiveEffect {
@@ -333,6 +340,8 @@ impl ActiveEffect {
             barrier_origin: None,
             finishing_steps: Vec::new(),
             grants_pass_through_obstacles: false,
+            discard_or_defeat: false,
+            token_bound: false,
         }
     }
 
@@ -657,13 +666,18 @@ pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
 }
 
 /// `EffectManager.collect_turn_expiry`: os passos de encerramento e os ids dos efeitos que
-/// acabam com este turno, sem removê-los. Nenhum efeito portado é preso a ficha.
+/// acabam com este turno, sem removê-los. O efeito preso a ficha não tem duração.
 pub fn collect_turn_expiry(st: &State) -> (Finishing, Vec<u16>) {
     let expiring = || {
-        st.active_effects.iter().filter(|e| match e.duration {
-            DurationType::ThisTurn => true,
-            DurationType::NextTurn => st.round != e.created_at_round || st.turn > e.created_at_turn,
-            _ => false,
+        st.active_effects.iter().filter(|e| {
+            !e.token_bound
+                && match e.duration {
+                    DurationType::ThisTurn => true,
+                    DurationType::NextTurn => {
+                        st.round != e.created_at_round || st.turn > e.created_at_turn
+                    }
+                    _ => false,
+                }
         })
     };
     (finishing_of(expiring()), expiring().map(|e| e.id).collect())
@@ -677,8 +691,10 @@ pub fn remove_effects(st: &mut State, ids: &[u16]) {
 /// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND)
 /// e devolve os passos de encerramento deles.
 pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
-    let finishing = finishing_of(st.active_effects.iter().filter(|e| e.duration == duration));
-    st.active_effects.retain(|e| e.duration != duration);
+    let expiring = |e: &&ActiveEffect| e.duration == duration && !e.token_bound;
+    let finishing = finishing_of(st.active_effects.iter().filter(expiring));
+    st.active_effects
+        .retain(|e| e.duration != duration || e.token_bound);
     finishing
 }
 
@@ -686,6 +702,7 @@ pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
 /// o dono da carta; sem carta, quem criou.
 pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
     let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| game.card_owner(c)) {
+        _ if e.token_bound => false,
         Some(owner) => st.hero_entity(owner) == source,
         None => e.source == source,
     };
@@ -727,6 +744,11 @@ pub struct CreateEffectStep {
     pub effect: ActiveEffect,
     /// `except_attacker_key`: chave do contexto com o atacante que fica de fora.
     pub except_attacker_key: Option<Key>,
+    /// `origin_id_key`: a chave do contexto com a unidade ou ficha que vira `scope.origin_id`.
+    pub origin_key: Option<Key>,
+    /// `is_token_effect`: o efeito é da ficha da origem, e não de uma carta (ver
+    /// `ActiveEffect::token_bound`).
+    pub token_effect: bool,
 }
 
 /// O passo de uma carta (`get_steps`/`get_defense_steps` carimbam a carta).
@@ -735,6 +757,20 @@ pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
     crate::engine::steps::Step::CreateEffect(Box::new(CreateEffectStep {
         effect,
         except_attacker_key: None,
+        origin_key: None,
+        token_effect: false,
+    }))
+    .into()
+}
+
+/// `CreateEffectStep(is_token_effect=True, origin_id_key=token_key)`: o efeito de uma ficha
+/// (sem carta), que dura até a ficha sair do tabuleiro.
+pub fn create_token_effect_step(token_key: Key, effect: ActiveEffect) -> Frame {
+    crate::engine::steps::Step::CreateEffect(Box::new(CreateEffectStep {
+        effect,
+        except_attacker_key: None,
+        origin_key: Some(token_key),
+        token_effect: true,
     }))
     .into()
 }
@@ -746,11 +782,17 @@ impl CreateEffectStep {
         };
         let mut e = self.effect.clone();
         e.source = source;
-        if e.source_card.is_none()
+        if !self.token_effect
+            && e.source_card.is_none()
             && let Some(Val::Card(c)) = st.ctx.some(Key::CurrentCardId)
         {
             e.source_card = Some(*c);
         }
+        // `origin_id_key`: sem valor no contexto, a origem fica a do modelo.
+        if let Some(origin) = self.origin_key.and_then(|k| st.ctx.entity(k)) {
+            e.scope.origin = Some(origin);
+        }
+        e.token_bound = self.token_effect && e.scope.origin.is_some();
         if e.origin_action_type.is_none()
             && let Some(Val::Action(a)) = st.ctx.some(Key::CurrentActionType)
         {

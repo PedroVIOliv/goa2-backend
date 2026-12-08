@@ -955,11 +955,8 @@ pub fn lifecycle_without_piece(
             .into(),
         );
         steps.push(
-            Step::ResolvePreActionDiscard {
-                hero: HeroRef::Id(hero),
-                abort_on_defeat: true,
-            }
-            .into(),
+            Step::ResolvePreActionDiscard(Box::new(PreActionDiscard::new(HeroRef::Id(hero), true)))
+                .into(),
         );
     }
     let restrictions = move_restrictions(&action_steps);
@@ -1102,4 +1099,81 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
             .meta("card_name", V::CardName(card))
     });
     StepResult::done()
+}
+
+/// `ResolvePreActionDiscardStep` (`steps/cards.py`): com um PRE_ACTION_DISCARD ativo que alcança
+/// o herói prestes a fazer uma ação primária (a família Disruptor da Trinkets), um efeito por
+/// vez, relendo o estado entre um e outro:
+/// - com carta na mão: o efeito é gasto (sai do estado, que desvira a carta dele) e o herói
+///   descarta;
+/// - sem carta e com `discard_or_defeat`: o herói é derrotado (o efeito fica; só descarte gasta);
+/// - senão ("se puder"): nada acontece e o efeito fica.
+///
+/// Se o herói saiu do tabuleiro no meio (derrotado por um Disruptor), o resto da ação aborta,
+/// salvo no defensor (`abort_on_defeat` falso: abortar cancelaria o turno do atacante).
+#[derive(Clone, Debug)]
+pub struct PreActionDiscard {
+    pub hero: HeroRef,
+    pub abort_on_defeat: bool,
+    /// `processed_effect_ids`: os efeitos que já agiram neste passo.
+    pub processed: Vec<u16>,
+}
+
+impl PreActionDiscard {
+    pub fn new(hero: HeroRef, abort_on_defeat: bool) -> PreActionDiscard {
+        PreActionDiscard {
+            hero,
+            abort_on_defeat,
+            processed: Vec::new(),
+        }
+    }
+
+    pub fn resolve(&mut self, game: &Game, st: &mut State) -> StepResult {
+        let Some(h) = self.hero.resolve(st) else {
+            return StepResult::done();
+        };
+        if !st.has_board_presence(h) {
+            return StepResult::abort_if(self.abort_on_defeat);
+        }
+        let unit = st.hero_entity(h);
+        let hand_empty = st.heroes[h as usize].hand.is_empty();
+        for i in 0..st.active_effects.len() {
+            let e = &st.active_effects[i];
+            if e.effect_type != active::EffectType::PreActionDiscard
+                || self.processed.contains(&e.id)
+                || !active::is_effect_active(e, st)
+                || !active::is_unit_in_effect_scope(game, st, e, unit)
+                || active::unit_ignores_effect_due_to_immunity(game, st, e, unit)
+            {
+                continue;
+            }
+            let (id, source, defeat) = (e.id, e.source, e.discard_or_defeat);
+            self.processed.push(id);
+            if !hand_empty {
+                // `EffectManager.expire_effect_by_id`: a carta só fica virada enquanto existe efeito.
+                st.active_effects.retain(|x| x.id != id);
+                st.ctx.set(Key::PreActionDiscardVictim, Val::Entity(unit));
+                return StepResult {
+                    unfinished: true,
+                    new_steps: vec![
+                        Step::ForceDiscard {
+                            victim_key: Key::PreActionDiscardVictim,
+                            immunity_source: None,
+                        }
+                        .into(),
+                    ],
+                    ..Default::default()
+                };
+            }
+            if defeat {
+                // A derrota é de quem criou o Disruptor, não de quem age (a própria vítima).
+                return StepResult {
+                    unfinished: true,
+                    new_steps: vec![Step::defeat(unit, Some(source)).into()],
+                    ..Default::default()
+                };
+            }
+        }
+        StepResult::done()
+    }
 }

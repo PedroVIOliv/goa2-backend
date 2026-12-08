@@ -90,6 +90,10 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     let mut entities: Vec<Entity> = (0..game.heroes.len())
         .map(|h| Entity::new(EntityKind::Hero(h as u8), 0))
         .collect();
+    // A Turret, fora do tabuleiro (a foto com ela registrada é pulada: `entidade trinkets_turret`).
+    if game.has_turret() {
+        entities.push(Entity::new(EntityKind::Turret, 0));
+    }
     let mut others: Vec<(u16, EntityKind)> = Vec::new();
     for (ti, (_, _, name)) in TOKEN_SUPPLY.iter().enumerate() {
         for id in snap["tokens"][*name].as_array().unwrap() {
@@ -339,6 +343,12 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
     }
     load_tokens(snap, &mut st, &entity, &hero)?;
+    // A Turret registrada: o dono (`Turret.owner_id`); sem registro, fica como veio, sem dono.
+    if let Some(turret) = snap["turret"].as_object().and_then(|t| t.iter().next())
+        && let Some(e) = st.turret()
+    {
+        st.entities[e as usize].owner = turret.1.as_str().map(|_| hero(turret.1));
+    }
     if finishing {
         rebuild_finishing_steps(game, &mut st)?;
     }
@@ -528,5 +538,7 @@ fn active_effect(
         grants_pass_through_obstacles: v["grants_pass_through_obstacles"]
             .as_bool()
             .unwrap_or(false),
+        discard_or_defeat: v["discard_or_defeat"].as_bool().unwrap_or(false),
+        token_bound: !v["token_id"].is_null(),
     }
 }

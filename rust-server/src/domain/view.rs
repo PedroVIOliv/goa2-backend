@@ -137,7 +137,7 @@ pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Piec
     view.insert("effects".into(), effects(game, st));
     view.insert("markers".into(), markers(game, st));
     view.insert("tokens".into(), tokens(game, st, viewer));
-    view.insert("board_entities".into(), json!([]));
+    view.insert("board_entities".into(), board_entities(game, st));
     view.insert("hero_pieces".into(), json!({}));
     view.insert("card_guess".into(), card_guess(game, st));
     view.insert("card_reveal".into(), Value::Null);
@@ -629,6 +629,27 @@ fn token_name(t: TokenType) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `_build_board_entities_view`: a Turret da Trinkets, depois da primeira colocação (o Python a
+/// registra nesse momento e a mantém, sem casa, quando ela sai do tabuleiro).
+fn board_entities(game: &Game, st: &State) -> Value {
+    let Some(turret) = st.turret() else {
+        return json!([]);
+    };
+    let ent = &st.entities[turret as usize];
+    let Some(owner) = ent.owner else {
+        return json!([]);
+    };
+    let hex = st.pos[turret as usize].map(|p| game.board.tile(p).hex);
+    Value::Array(vec![obj!({
+        "id": game.entity_py_id(ent),
+        "name": "Turret",
+        "entity_kind": "turret",
+        "owner_id": game.heroes[owner as usize].id.as_str(),
+        "is_obstacle": true,
+        "hex": hex.map_or(Value::Null, hex_json),
+    })])
 }
 
 /// `_build_tokens_view`: as fichas no tabuleiro, por id (em ordem de texto); a mina virada de

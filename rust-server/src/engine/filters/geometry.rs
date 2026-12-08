@@ -331,7 +331,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                         EntityKind::Token(TokenType::Illusion) => {
                             not_ported!("ClearLineOfSightFilter com ilusão no caminho")
                         }
-                        EntityKind::Token(_) => {}
+                        EntityKind::Token(_) | EntityKind::Turret => {}
                     }
                 }
                 !(*blocked_by_obstacles && rules::is_obstacle_for_actor(game, st, p, Some(origin)))

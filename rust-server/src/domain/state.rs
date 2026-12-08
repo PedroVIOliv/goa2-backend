@@ -139,6 +139,10 @@ pub enum EntityKind {
         lane: u8,
     },
     Token(TokenType),
+    /// `Turret` (`domain/models/base.py`): a Turret da Trinkets, uma só, que não é unidade nem
+    /// ficha e conta como obstáculo. Fora do tabuleiro quando está removida (o Python a mantém
+    /// registrada); só existe nas partidas com a Trinkets (`Game::has_turret`).
+    Turret,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -151,7 +155,8 @@ pub struct Entity {
     /// de casa fica onde está. Fora do tabuleiro: 0. Ver `State::board_order`.
     pub rank: u16,
     /// Só fichas: `Token.owner_id`, o herói que a colocou por último (fica depois de a ficha
-    /// sair do tabuleiro, como no Python).
+    /// sair do tabuleiro, como no Python). Na Turret: `Turret.owner_id`, e só depois da primeira
+    /// colocação (o Python registra a Turret nesse momento, e a visão só a lista a partir daí).
     pub owner: Option<u8>,
     /// Só fichas: `Token.is_immune_to_enemy_actions`, decidido a cada colocação.
     pub immune: bool,
@@ -376,7 +381,13 @@ impl Game {
                 format!("mine_{}", e.num)
             }
             EntityKind::Token(t) => format!("{}_{}", TOKEN_SUPPLY[t as usize].2, e.num),
+            EntityKind::Turret => "trinkets_turret".to_string(),
         }
+    }
+
+    /// A partida tem a Trinkets, logo a Turret.
+    pub fn has_turret(&self) -> bool {
+        self.heroes.iter().any(|h| h.name == "Trinkets")
     }
 }
 
@@ -403,7 +414,7 @@ pub(crate) fn game_config(
 impl State {
     fn new_entity(&mut self, kind: EntityKind) -> EntityId {
         let num = match kind {
-            EntityKind::Hero(_) => 0,
+            EntityKind::Hero(_) | EntityKind::Turret => 0,
             _ => {
                 self.next_entity_id += 1;
                 self.next_entity_id - 1
@@ -453,8 +464,16 @@ impl State {
         match self.entities[e as usize].kind {
             EntityKind::Hero(h) => Some(game.heroes[h as usize].team),
             EntityKind::Minion { team, .. } => Some(team),
-            EntityKind::Token(_) => None,
+            EntityKind::Token(_) | EntityKind::Turret => None,
         }
+    }
+
+    /// A Turret da Trinkets (`TURRET_ID`), se a partida a tem: no tabuleiro ou não.
+    pub fn turret(&self) -> Option<EntityId> {
+        self.entities
+            .iter()
+            .position(|e| e.kind == EntityKind::Turret)
+            .map(|e| e as EntityId)
     }
 
     /// `Hero.return_card_to_hand`: da mesa, do descarte ou do turno de volta à mão.
@@ -725,6 +744,11 @@ pub fn create_game(
         .iter()
         .map(|c| crate::effects::info(&c.effect_id))
         .collect::<Result<_, _>>()?;
+
+    // A Turret da Trinkets: logo depois dos heróis, fora do tabuleiro até a primeira colocação.
+    if game.has_turret() {
+        st.new_entity(EntityKind::Turret);
+    }
 
     // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
     for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {

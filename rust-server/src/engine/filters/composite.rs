@@ -17,9 +17,11 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             .bind(game, st);
             let immunity = Filter::Immunity.bind(game, st);
             (0..st.entities.len() as EntityId).any(|e| {
+                // Só unidades: nem ficha nem a Turret (`get_unit`).
                 if matches!(
                     st.entities[e as usize].kind,
                     crate::domain::state::EntityKind::Token(_)
+                        | crate::domain::state::EntityKind::Turret
                 ) {
                     return false;
                 }
@@ -51,9 +53,11 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .collect();
             let count = (0..st.entities.len() as EntityId)
                 .filter(|e| st.pos[*e as usize].is_some())
-                .filter(|e| {
-                    *include_tokens
-                        || !matches!(st.entities[*e as usize].kind, EntityKind::Token(_))
+                // `get_unit` ou `get_units_and_tokens`: a Turret não é unidade nem ficha.
+                .filter(|e| match st.entities[*e as usize].kind {
+                    EntityKind::Turret => false,
+                    EntityKind::Token(_) => *include_tokens,
+                    _ => true,
                 })
                 .filter(|e| bound.iter().all(|b| b.check(game, st, Cand::Entity(*e))))
                 .count();

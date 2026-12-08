@@ -79,6 +79,7 @@ from automata.harness.game_runner import continue_game
 from automata.agents.contracts import PlanningDecision
 from automata.runtime.effects import register_all_effects
 from goa2.domain.input import selection_value
+from goa2.domain.models.base import Turret
 from goa2.engine.session import GameSession
 from goa2.engine.setup import GameSetup
 from pydantic_core import to_json, to_jsonable_python
@@ -216,12 +217,12 @@ EFFECT_FIELDS = {
     "max_value", "limit_actions_only", "duration", "created_at_turn", "created_at_round",
     "is_active", "blocks_enemy_actors", "blocks_friendly_actors", "blocks_self",
     "origin_action_type", "origin_attack_is_basic", "allowed_discard_colors",
-    "protected_minion_types", "grants_pass_through_obstacles",
+    "protected_minion_types", "grants_pass_through_obstacles", "token_id", "discard_or_defeat",
 }
 EFFECT_UNMODELED = (
-    "token_id", "subject_id", "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
+    "subject_id", "granted_passive_effect_id", "passive_uses_this_turn", "marker_type",
     "split_axis", "split_value", "isolated_hex", "named_color", "barrier_radius",
-    "barrier_origin_id", "sacrifice_origin_token", "discard_or_defeat", "finishing_steps",
+    "barrier_origin_id", "sacrifice_origin_token", "finishing_steps",
     "controlled_card_id",
 )
 
@@ -257,7 +258,11 @@ def snapshot(state, point, decision):
             unsupported.append(name)
     tokens = {t.value: [str(k.id) for k in ks] for t, ks in state.token_pool.items()}
     token_ids = {i for ks in tokens.values() for i in ks}
-    unsupported += [f"entidade {e}" for e in state.misc_entities if str(e) not in token_ids]
+    # A Turret da Trinkets (registrada na primeira colocação) vai à parte: só o dono.
+    turret_ids = {str(e.id) for e in state.misc_entities.values() if isinstance(e, Turret)}
+    unsupported += [
+        f"entidade {e}" for e in state.misc_entities if str(e) not in token_ids | turret_ids
+    ]
     heroes, cards = {}, {}
     for team in state.teams.values():
         for h in team.heroes:
@@ -298,6 +303,8 @@ def snapshot(state, point, decision):
         "minions": {c.value: [[str(m.id), m.type.value, m.lane_id] for m in t.minions]
                     for c, t in state.teams.items()},
         "tokens": tokens,
+        "turret": {str(e.id): e.owner_id for e in state.misc_entities.values()
+                   if isinstance(e, Turret)},
         "token_state": {str(k.id): [k.owner_id and str(k.owner_id), k.is_immune_to_enemy_actions,
                                     k.is_facedown, k.is_passable]
                         for ks in state.token_pool.values() for k in ks},

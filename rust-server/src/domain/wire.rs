@@ -102,6 +102,7 @@ impl V {
                     format!("{} {} Minion", team.name(), kind.name())
                 }
                 EntityKind::Token(_) => game.entity_py_id(&st.entities[e as usize]),
+                EntityKind::Turret => "Turret".into(),
             },
             V::Hero(h) => game.heroes[h as usize].id.clone(),
             V::Card(c) => game.cards[c as usize].id.clone(),

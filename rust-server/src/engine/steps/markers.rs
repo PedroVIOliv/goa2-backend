@@ -816,3 +816,74 @@ impl OfferRockUltimate {
         ])
     }
 }
+
+/// `PlaceTurretStep` (`steps/markers.py`): põe a Turret (ou a muda de lugar) na casa de
+/// `hex_key`. `owner`: o herói dono (`owner_id`); sem ele, quem age. Ocupada por outra coisa, a
+/// ação aborta se o passo era obrigatório. A primeira colocação "registra" a Turret (o `owner`
+/// do `Entity`), e a visão só a lista a partir daí.
+pub fn place_turret(
+    hex_key: Key,
+    owner: Option<u8>,
+    output_key: Option<Key>,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(dest) = ctx_hex(st, hex_key) else {
+        return StepResult::abort_if(!optional);
+    };
+    let Some(tile) = game.board.tile_at(dest) else {
+        return StepResult::abort_if(!optional);
+    };
+    let Some(turret) = st.turret() else {
+        not_ported!("PlaceTurretStep sem a Trinkets na partida");
+    };
+    if st.occupant[tile as usize].is_some_and(|o| o != turret) {
+        return StepResult::abort_if(!optional);
+    }
+    let owner = owner.or_else(|| st.actor_hero());
+    let old = st.pos[turret as usize].map(|t| game.board.tile(t).hex);
+    st.entities[turret as usize].owner = owner;
+    st.place(turret, tile);
+    if let Some(key) = output_key {
+        st.ctx.set(key, Val::Entity(turret));
+    }
+    let owner_entity = owner.map(|h| st.hero_entity(h));
+    st.emit(|| {
+        GameEvent::new(EventType::BoardEntityPlaced)
+            .actor(owner_entity)
+            .target(turret)
+            .from(old)
+            .to(dest)
+            .meta("entity_kind", "turret")
+            .meta("is_obstacle", true)
+    });
+    StepResult::done()
+}
+
+/// `RemoveTurretStep` (`steps/markers.py`): tira a Turret do tabuleiro. Sem ela no tabuleiro, a
+/// ação aborta se o passo era obrigatório.
+pub fn remove_turret(
+    output_key: Option<Key>,
+    optional: bool,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(turret) = st.turret().filter(|t| st.pos[*t as usize].is_some()) else {
+        return StepResult::abort_if(!optional);
+    };
+    let from = st.pos[turret as usize].map(|t| game.board.tile(t).hex);
+    st.remove(turret);
+    if let Some(key) = output_key {
+        st.ctx.set(key, Val::Entity(turret));
+    }
+    let actor = st.current_actor;
+    st.emit(|| {
+        GameEvent::new(EventType::BoardEntityRemoved)
+            .actor(actor)
+            .target(turret)
+            .from(from)
+            .meta("entity_kind", "turret")
+    });
+    StepResult::done()
+}

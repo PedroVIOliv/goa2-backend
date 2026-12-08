@@ -295,7 +295,17 @@ fn check(
         let msg = Value::Object(msg);
         let (mut text, mut keys) = (String::new(), HashSet::new());
         texts(&msg, &mut text, &mut keys);
-        let hidden = needles(table, hidden_from(game, st, me));
+        let hidden_cards = hidden_from(game, st, me);
+        // Duas cartas de heróis diferentes podem ter o mesmo nome (a "High Ground" do Bain e a da
+        // Brynn): o nome de uma escondida não vale se o destinatário vê outra carta com ele.
+        let visible_names: HashSet<&str> = (0..game.cards.len() as CardId)
+            .filter(|c| !hidden_cards.contains(c))
+            .map(|c| game.cards[c as usize].name.as_str())
+            .collect();
+        let hidden: Vec<&Needle> = needles(table, hidden_cards.iter().copied())
+            .into_iter()
+            .filter(|n| !visible_names.contains(n.text.as_str()))
+            .collect();
         if let Some(why) = find_leak(&text, &keys, &hidden) {
             return Err(format!("a mensagem para {viewer:?} {why}"));
         }

@@ -44,6 +44,8 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
             not_ported!("seleção de unidade com ilusão")
         }
         crate::domain::state::EntityKind::Token(_) => tokens,
+        // `get_units_and_tokens`: a Turret não é unidade nem ficha.
+        crate::domain::state::EntityKind::Turret => false,
         _ => true,
     };
     match target {

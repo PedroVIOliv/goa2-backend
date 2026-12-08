@@ -168,6 +168,8 @@ fn duelist(play: &Play, duration: DurationType) -> Vec<Frame> {
         Step::CreateEffect(Box::new(CreateEffectStep {
             effect,
             except_attacker_key: Some(Key::AttackerId),
+            origin_key: None,
+            token_effect: false,
         }))
         .into(),
     ]
