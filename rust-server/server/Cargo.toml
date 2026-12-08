@@ -7,6 +7,7 @@ description = "Servidor REST e WebSocket do Guards of Atlantis II sobre o motor 
 
 [dependencies]
 goa2 = { path = ".." }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }

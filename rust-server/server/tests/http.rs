@@ -290,3 +290,29 @@ async fn play_over_websocket_and_replace_the_socket() {
         Err((4002, "Connection superseded by a newer session".into()))
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn overrides_history_needs_a_token_of_this_game() {
+    let addr = start(Config::default()).await;
+    let created = create(addr);
+    let game = created["game_id"].as_str().unwrap();
+    let player = created["player_tokens"][0]["token"].as_str().unwrap();
+    let spectator = created["spectator_token"].as_str().unwrap();
+    let path = format!("/games/{game}/overrides/history");
+
+    assert_eq!(http(addr, "GET", &path, None, None).0, 401);
+    assert_eq!(
+        http(addr, "GET", &path, None, Some("nada")),
+        (401, r#"{"detail":"Invalid token"}"#.into())
+    );
+    // Sem log (a configuração da biblioteca deixa o disco desligado): lista vazia, para todos.
+    for token in [player, spectator] {
+        let (status, body) = http(addr, "GET", &path, None, Some(token));
+        assert_eq!(status, 200);
+        assert_eq!(json_of(&body), json!({"total": 0, "decisions": []}));
+    }
+    // Um token de outra partida não lê esta (o Python deixa; é uma diferença de propósito).
+    let other = create(addr);
+    let stranger = other["spectator_token"].as_str().unwrap();
+    assert_eq!(http(addr, "GET", &path, None, Some(stranger)).0, 403);
+}
