@@ -1109,6 +1109,29 @@ fn py_value_repr(value: &Value) -> String {
     }
 }
 
+/// `int(texto)` do Python em base 10: espaços nas pontas, sinal opcional, `_` só entre dígitos.
+/// ponytail: só dígitos ASCII (o Python aceita qualquer dígito Unicode) e nada além de `i64`.
+fn py_int(text: &str) -> Option<i64> {
+    let t = text.trim();
+    let (negative, digits) = match t.as_bytes().first()? {
+        b'-' => (true, &t[1..]),
+        b'+' => (false, &t[1..]),
+        _ => (false, t),
+    };
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
+        return None;
+    }
+    let mut n: i64 = 0;
+    for c in digits.chars().filter(|&c| c != '_') {
+        n = n.checked_mul(10)?.checked_add(i64::from(c.to_digit(10)?))?;
+    }
+    Some(if negative { -n } else { n })
+}
+
 fn choice_from(text: &str) -> Option<Choice> {
     [
         Choice::Confirm,
@@ -1156,6 +1179,19 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
     }
     match selection {
         Value::String(text) => {
+            // Número como texto: o frontend responde com o `id` da opção ("3"), o bot com o número.
+            // `SELECT_NUMBER` (a seleção e o espelho da Razzle) faz `int(selection)` no Python; o
+            // caminho de minas (`SELECT_OPTION`) compara `str(selection) == str(índice)`.
+            if request.options.iter().any(|o| matches!(o, Sel::Int(_))) {
+                let n = if request.kind == ReqKind::SelectNumber {
+                    py_int(text)
+                } else {
+                    text.parse::<i64>().ok().filter(|n| n.to_string() == *text)
+                };
+                if let Some(n) = n {
+                    return Some(Sel::Int(n));
+                }
+            }
             if let Some(c) = choice_from(text) {
                 return Some(Sel::Choice(c));
             }
@@ -1195,6 +1231,24 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `int(texto)` do Python, que a resposta de `SELECT_NUMBER` usa.
+    #[test]
+    fn py_int_reads_numbers_like_python() {
+        for (text, n) in [
+            ("3", 3),
+            (" 3 ", 3),
+            ("+3", 3),
+            ("-2", -2),
+            ("1_0", 10),
+            ("007", 7),
+        ] {
+            assert_eq!(py_int(text), Some(n), "{text:?}");
+        }
+        for text in ["", "-", "_1", "1_", "1__0", "abc", "3.0", "1e2", "SKIP"] {
+            assert_eq!(py_int(text), None, "{text:?}");
+        }
+    }
 
     /// `str()` do Python para o que um cliente torto pode mandar em `type` ou `card_id`.
     #[test]
