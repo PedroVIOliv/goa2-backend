@@ -11,20 +11,28 @@ Com `--iguais A B` compara também os dois logs entre si, linha a linha, menos o
 execução (`ts`, `created_at`, `engine`, `game_id`): partida jogada pela mesma sonda com a mesma
 semente tem de gravar o mesmo log nos dois servidores.
 
+Com `--hero-do-upgrade` (logs de partidas com bots): um `input` de upgrade de bot grava no Python o
+`hero` de quem decidiu (o primeiro bot com upgrade a fazer), e a escolha pode ser a carta de outro
+bot (`sel.hero_id`); o Rust grava o dono da carta, que é o que o `Session::advance` aceita (só vale a
+carta do herói que responde). A opção troca o `hero` do registro por `sel.hero_id` nos dois logs, nas
+cópias que o Rust refaz e na comparação das linhas, e diz quantos registros trocou.
+
 Uso (da raiz do repo, com o Python da referência):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   cargo build --release --example refazer_log
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/cruzar_log.py \\
       --rust target/release/examples/refazer_log py/replays/<id>.jsonl rs/replays/<id>.jsonl \\
-      [--iguais]
+      [--iguais] [--hero-do-upgrade]
 
 Sai com código 1 se algum log não se refaz igual.
 """
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 
 from goa2.bootstrap import register_all_effects
 from goa2.domain.models import GamePhase
@@ -99,7 +107,33 @@ def python_state(path):
     }
 
 
-def rust_state(binary, path):
+def is_upgrade_input(record):
+    sel = record.get("sel")
+    return record.get("type") == "input" and isinstance(sel, dict) and "hero_id" in sel and "card_id" in sel
+
+
+def hero_of_upgrade(record):
+    """O registro com o `hero` trocado por `sel.hero_id` (o dono da carta escolhida)."""
+    if is_upgrade_input(record) and record.get("hero") != record["sel"]["hero_id"]:
+        return {**record, "hero": record["sel"]["hero_id"]}
+    return record
+
+
+def rust_state(binary, path, normalize=False):
+    if normalize:
+        with open(path, encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        swapped = sum(1 for r in records if hero_of_upgrade(r) is not r)
+        if swapped:
+            print(f"       (hero do upgrade trocado em {swapped} registros de {path})")
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
+        with tmp:
+            for r in records:
+                tmp.write(json.dumps(hero_of_upgrade(r), separators=(",", ":"), ensure_ascii=False) + "\n")
+        try:
+            return rust_state(binary, tmp.name)
+        finally:
+            os.unlink(tmp.name)
     out = subprocess.run([binary, path], capture_output=True, text=True, check=False)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or f"código {out.returncode}")
@@ -132,12 +166,14 @@ def first_difference(a, b, path=""):
 RUN_KEYS = ("ts", "created_at", "engine", "game_id")
 
 
-def log_lines(path):
+def log_lines(path, normalize=False):
     lines = []
     for line in open(path, encoding="utf-8"):
         if line.strip():
             # `parse_int` mantém a semente de 128 bits inteira.
             record = json.loads(line)
+            if normalize:
+                record = hero_of_upgrade(record)
             # O `request_id` de um `timer_timeout` é sorteado em cada motor (uuid4 no Python, derivado
             # da semente no Rust): não é decisão de jogo.
             skip = RUN_KEYS + (("request_id",) if record.get("type") == "timer_timeout" else ())
@@ -150,12 +186,13 @@ def main():
     ap.add_argument("logs", nargs="+")
     ap.add_argument("--rust", required=True, metavar="BINARIO")
     ap.add_argument("--iguais", action="store_true", help="compara os dois primeiros logs entre si")
+    ap.add_argument("--hero-do-upgrade", action="store_true", help="o `hero` do upgrade de bot vale `sel.hero_id`")
     args = ap.parse_args()
 
     bad = 0
     for path in args.logs:
         try:
-            py, rs = python_state(path), rust_state(args.rust, path)
+            py, rs = python_state(path), rust_state(args.rust, path, args.hero_do_upgrade)
         except Exception as e:  # noqa: BLE001
             print(f"FALHOU {path}: {e}")
             bad += 1
@@ -168,7 +205,7 @@ def main():
         else:
             print(f"IGUAL  {path} ({extra}): estado e pedido em aberto iguais no Python e no Rust")
     if args.iguais:
-        a, b = log_lines(args.logs[0]), log_lines(args.logs[1])
+        a, b = log_lines(args.logs[0], args.hero_do_upgrade), log_lines(args.logs[1], args.hero_do_upgrade)
         diff = first_difference(a, b)
         if diff:
             print(f"LOGS DIFEREM: {diff}")

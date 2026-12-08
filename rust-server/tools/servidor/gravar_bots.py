@@ -15,7 +15,9 @@ Cenários (a partida criada é sempre a **primeira** do servidor: a semente fixa
   mesa o bot espera 0,5 s entre uma jogada e a seguinte: use `--silencio 0.7` ou mais.
 - `2x2`: o humano é a Arien e os outros três (Rowenna, Brogan, Misa) são bots: pedidos de time com
   um companheiro humano e um bot (o humano tem a vez), um bot por herói, cada um com o seu gerador.
-- `bots`: só bots (a Arien e o Brogan) e um espectador, até alguém ganhar: nenhuma pausa.
+- `bots`: só bots (a Arien e o Brogan) e um espectador, até alguém ganhar: nenhuma pausa. O Rust joga
+  mais depressa do que o espectador conecta (perde as primeiras jogadas), então só o vencedor e o
+  log (`cruzar_log.py --iguais`) valem; a sessão quadro a quadro não se compara (`SEM_SESSAO=1`).
 
 `--varia` e `--rollback-a-cada N` são os de `gravar_sessao.py` (a partida passa por ataque, defesa,
 upgrade e pelo desfazer: o desfazer congela depois da resposta automática de um bot na resolução).
@@ -352,7 +354,10 @@ async def main():
                 break
             await asyncio.sleep(1.0)
             await quiet()
-    print("decisões jogadas:", decisions)
+    # Numa partida só de bots o servidor Rust joga mais depressa do que o espectador conecta: quantos
+    # quadros ele pega depende da corrida, então a contagem não é comparável (o log é).
+    race = SCENARIO == "bots"
+    print("decisões jogadas:", "(não conta: depende da corrida)" if race else decisions)
     print("desfazeres pedidos:", rollbacks)
 
     # Casos de borda, gravados na mesma sessão.
@@ -377,7 +382,7 @@ async def main():
     for fr in frames:
         if fr["dir"] == "recv":
             types[fr["msg"]["type"]] = types.get(fr["msg"]["type"], 0) + 1
-    print("tipos recebidos:", types)
+    print("tipos recebidos:", {k: v for k, v in types.items() if k != "STATE_UPDATE"} if race else types)
     print("erros:", [fr["msg"] for fr in frames if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR"])
     last = latest.get("spectator") or {}
     print("vencedor:", last.get("winner"))

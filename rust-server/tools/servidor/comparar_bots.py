@@ -35,6 +35,28 @@ def parse(line):
     return name, body, int(status), text
 
 
+def big_int_only(py_text, rs_text):
+    """O corpo é lido como `serde_json::Value`, que não guarda inteiro acima de 64 bits: o Python
+    (inteiro de qualquer tamanho) responde o limite violado, o Rust `int_parsing_size`, no mesmo
+    campo."""
+    try:
+        py, rs = json.loads(py_text)["detail"], json.loads(rs_text)["detail"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if len(py) != len(rs):
+        return False
+    for a, b in zip(py, rs):
+        if a == b:
+            continue
+        if not (
+            a["loc"] == b["loc"]
+            and b["type"] == "int_parsing_size"
+            and a["type"] in ("less_than_equal", "greater_than_equal")
+        ):
+            return False
+    return True
+
+
 def main():
     py_head, py_table = read(sys.argv[1])
     rs_head, rs_table = read(sys.argv[2])
@@ -69,6 +91,9 @@ def main():
         }
         if pstatus == 201 and rstatus == 400 and UNSUPPORTED in rtext and kinds & {"heuristic", "ismcts"}:
             allowed["heuristic/ismcts válido: o Python cria a partida, o Rust responde 400 com o texto claro"] += 1
+            continue
+        if pstatus == rstatus == 422 and big_int_only(ptext, rtext):
+            allowed["inteiro além de 64 bits: o Python mede a faixa (less_than_equal), o Rust diz int_parsing_size"] += 1
             continue
         diffs.append((pname, f"{pstatus} {ptext[:300]}", f"{rstatus} {rtext[:300]}"))
 
