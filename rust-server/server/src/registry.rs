@@ -11,6 +11,7 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
+use goa2::engine::session::GameOptions;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -332,6 +333,9 @@ impl Registry {
             st,
             hero_names,
             self.config.max_spectators,
+            GameOptions {
+                undo: self.config.undo,
+            },
         );
         // Se a tarefa da partida morrer por um pânico fora da transação do comando, a partida sai
         // do registro e as conexões fecham; as outras partidas nem ficam sabendo.
