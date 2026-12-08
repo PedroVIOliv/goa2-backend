@@ -3,6 +3,7 @@
 use super::{Cand, Filter, Tag, cand_tile, ctx_entity, topology_guard};
 use crate::domain::board::TileId;
 use crate::domain::state::{EntityKind, Game, State};
+use crate::engine::context::{Key, Val};
 use crate::engine::rules;
 use crate::not_ported;
 
@@ -12,6 +13,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         Filter::HasMarker(m) => {
             matches!(c, Cand::Entity(e) if st.markers[*m as usize].is_some_and(|x| x.target == e))
         }
+        Filter::ContextIds { ids_key } => context_ids(st, *ids_key, c),
         Filter::AdjacencyToContext { target_key } => {
             let Some(target) = ctx_entity(st, *target_key).and_then(|e| st.pos[e as usize]) else {
                 return false;
@@ -90,5 +92,16 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             }
         }
         _ => unreachable!("filtro de outro arquivo"),
+    }
+}
+
+/// `ContextIdsFilter`: a unidade está na lista guardada na chave (a foto do
+/// `SnapshotAdjacentHeroesStep`). Fora de linha: dentro do `apply`, o braço custava 3% na régua
+/// (a função é a mais quente dos filtros de unidade e o compilador a embute de outro jeito).
+#[inline(never)]
+fn context_ids(st: &State, ids_key: Key, c: Cand) -> bool {
+    match (c, st.ctx.some(ids_key)) {
+        (Cand::Entity(e), Some(Val::List(ids))) => ids.contains(&Val::Entity(e)),
+        _ => false,
     }
 }

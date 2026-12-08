@@ -121,11 +121,12 @@ fn effect_type_without_a_query_stops_at_creation() {
             create_effect(&game, &mut st, effect)
         }))
     };
-    for effect_type in [EffectType::IllusionMinionEquivalence, EffectType::Enraged] {
-        assert!(effect_type.has_no_query());
-        assert!(create(effect_type).is_err(), "{effect_type:?} foi criado");
-    }
+    // A única sem consulta é a ilusão da NebKher (lote 11): criar um efeito dela não é portado.
+    let no_query = EffectType::IllusionMinionEquivalence;
+    assert!(no_query.has_no_query());
+    assert!(create(no_query).is_err(), "{no_query:?} foi criado");
     assert!(create(EffectType::AreaStatModifier).unwrap().is_some());
-    // A consulta do EQUILIBRIUM é a da Ignatia (`effects/ignatia.rs`).
+    // A consulta do EQUILIBRIUM é a da Ignatia (`effects/ignatia.rs`), a do ENRAGED a do Ursafar.
     assert!(create(EffectType::Equilibrium).unwrap().is_some());
+    assert!(create(EffectType::Enraged).unwrap().is_some());
 }

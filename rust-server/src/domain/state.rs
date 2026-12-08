@@ -265,6 +265,9 @@ pub struct HeroState {
     pub level: u8,
     pub items: Vec<(Stat, i8)>,
     pub resolved_turn_count: u8,
+    /// `rune_slots` (Snorri): a runa de cada vez, da 1 à 4. Vazio até a Inscribe the Runes; o
+    /// Python só o escreve inteiro (as 4 de uma vez).
+    pub rune_slots: Option<[crate::data::Rune; 4]>,
 }
 
 #[derive(Clone, Debug)]
@@ -776,6 +779,7 @@ pub fn create_game(
                 level: 1,
                 items: Vec::new(),
                 resolved_turn_count: 0,
+                rune_slots: None,
             });
             let spot = spawns
                 .iter()
@@ -884,18 +888,20 @@ pub fn digest(game: &Game, st: &State) -> Value {
         // O Python ordena os pares (`StatType` é texto): por nome, não pela ordem do enum.
         let mut items = h.items.clone();
         items.sort_by_key(|(s, _)| s.name());
-        heroes.insert(
-            gh.id.clone(),
-            json!({
-                "hand": sorted(&h.hand),
-                "discard": sorted(&h.discard),
-                "played": h.played.iter().map(|c| c.map(card)).collect::<Vec<_>>(),
-                "current": h.current.map(card),
-                "gold": h.gold,
-                "level": h.level,
-                "items": items.iter().map(|(s, v)| (s.name().to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
-            }),
-        );
+        let mut hero = json!({
+            "hand": sorted(&h.hand),
+            "discard": sorted(&h.discard),
+            "played": h.played.iter().map(|c| c.map(card)).collect::<Vec<_>>(),
+            "current": h.current.map(card),
+            "gold": h.gold,
+            "level": h.level,
+            "items": items.iter().map(|(s, v)| (s.name().to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
+        });
+        // Só com runas postas (o Snorri): o resumo dos outros heróis não muda.
+        if let Some(slots) = h.rune_slots {
+            hero["rune_slots"] = json!(slots.map(|r| r.name()));
+        }
+        heroes.insert(gh.id.clone(), hero);
     }
     let mut loc: Vec<(String, i8, i8)> = st
         .entities

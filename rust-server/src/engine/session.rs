@@ -1063,6 +1063,9 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
             if let Some(c) = crate::data::Color::from_name(text) {
                 return Some(Sel::Color(c));
             }
+            if let Some(r) = crate::data::Rune::from_name(text) {
+                return Some(Sel::Rune(r));
+            }
             if let Some(e) = st
                 .entities
                 .iter()

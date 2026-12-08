@@ -16,6 +16,7 @@ pub mod markers;
 pub mod movement;
 pub mod passives;
 pub mod phases;
+pub mod runes;
 pub mod selection;
 pub mod utility;
 
@@ -79,6 +80,11 @@ pub enum Step {
         target_key: Key,
         output_key: Key,
         by_actor: bool,
+    },
+    /// `SpendAdditionalLifeCounterStep`: o herói da chave gasta mais `amount` vidas do time.
+    SpendAdditionalLifeCounter {
+        victim_key: Key,
+        amount: u8,
     },
     RemoveUnit {
         /// `unit_id`/`unit_key`: sem unidade na chave, nada acontece.
@@ -166,6 +172,12 @@ pub enum Step {
         output_key: Key,
     },
     CheckHeroDefeatedThisRound {
+        output_key: Key,
+    },
+    /// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` se a unidade da chave ainda está no
+    /// tabuleiro, senão `None`.
+    CheckUnitOnBoard {
+        unit_key: Key,
         output_key: Key,
     },
     /// `CheckZoneChangeStep` (`steps/utility.py`): `True` se a unidade da chave está agora numa
@@ -353,6 +365,32 @@ pub enum Step {
         /// `hero_key`: de quem é a carta; sem a chave, de quem age.
         hero_key: Option<Key>,
     },
+    /// `RetrieveCardStep(hero_key=..., retrieve_all_discarded=True)`: o herói da chave pega de
+    /// volta todo o descarte, uma carta de cada vez, com `CARD_RETRIEVED` para cada uma.
+    RetrieveAllDiscarded {
+        hero_key: Key,
+    },
+    /// `SwapItemCardStep` (`steps/cards.py`): a carta de item do herói troca de lugar com uma
+    /// carta de mesmo nível e cor que tem atributo de item (Ancestral Grace, runa Bird).
+    SwapItemCard {
+        hero_key: Key,
+        item_card_key: Key,
+        target_card_key: Key,
+    },
+    /// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), só com a relação `ENEMY` (o padrão e o
+    /// único uso): guarda na `output_key` os heróis inimigos de quem age ao lado do alvo
+    /// (`target_key`) agora e que não são imunes a ele.
+    SnapshotAdjacentHeroes {
+        target_key: Key,
+        output_key: Key,
+    },
+    /// `PlaceRunesStep` (`steps/markers.py`): as 4 runas do Snorri, uma abaixo de cada vez.
+    PlaceRunes {
+        hero: u8,
+        placed: [Option<crate::data::Rune>; 4],
+    },
+    /// `ChooseRuneStep` (`steps/selection.py`).
+    ChooseRune(Box<runes::ChooseRune>),
     /// `PerformPrimaryActionStep` (`steps/cards.py`): a ação primária de outra carta, aninhada.
     PerformPrimaryAction {
         card_key: Key,
@@ -606,6 +644,9 @@ impl Step {
                 output_key,
                 by_actor,
             } => utility::check_target_defeated(*target_key, *output_key, *by_actor, st),
+            Step::SpendAdditionalLifeCounter { victim_key, amount } => {
+                crate::engine::combat::spend_additional_life_counter(*victim_key, *amount, game, st)
+            }
             Step::RemoveUnit { unit } => {
                 let Some(unit) = unit.given(st) else {
                     return StepResult::done();
@@ -825,6 +866,10 @@ impl Step {
                 st.ctx.set(*output_key, v);
                 StepResult::done()
             }
+            Step::CheckUnitOnBoard {
+                unit_key,
+                output_key,
+            } => utility::check_unit_on_board(*unit_key, *output_key, st),
             Step::MayRepeatOnce(m) => m.resolve(base, game, st),
             Step::Count(c) => c.count(game, st),
             Step::CountAdjacentEnemies {
@@ -999,6 +1044,20 @@ impl Step {
             Step::RetrieveCard { card_key, hero_key } => {
                 cards::retrieve_card(*card_key, *hero_key, st)
             }
+            Step::RetrieveAllDiscarded { hero_key } => cards::retrieve_all_discarded(*hero_key, st),
+            Step::SwapItemCard {
+                hero_key,
+                item_card_key,
+                target_card_key,
+            } => cards::swap_item_card(*hero_key, *item_card_key, *target_card_key, game, st),
+            Step::SnapshotAdjacentHeroes {
+                target_key,
+                output_key,
+            } => {
+                crate::engine::combat::snapshot_adjacent_heroes(*target_key, *output_key, game, st)
+            }
+            Step::PlaceRunes { hero, placed } => runes::place_runes(*hero, placed, base, st),
+            Step::ChooseRune(c) => c.resolve(base, st),
             Step::PerformPrimaryAction {
                 card_key,
                 hero,
