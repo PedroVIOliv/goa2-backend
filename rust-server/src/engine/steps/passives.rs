@@ -2,11 +2,12 @@
 //! `MarkPassiveUsedStep`). O arquivo não se chama `effects` porque esse nome já é das cartas
 //! (`crate::effects`).
 
-use crate::data::Trigger;
-use crate::domain::state::{Game, State};
+use crate::data::{CardState, Trigger};
+use crate::domain::state::{CardId, Game, State};
 use crate::domain::wire::{Prompt, V};
+use crate::effects;
 use crate::engine::steps::Step;
-use crate::engine::{Base, Choice, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
 
 /// A carta da passiva: jogada pelo herói ou a ultimate dele (`OfferPassiveStep`,
 /// `MarkPassiveUsedStep`).
@@ -94,4 +95,63 @@ impl OfferPassive {
             }),
         )
     }
+}
+
+/// `CheckPassiveAbilitiesStep` (`steps/effects.py`).
+pub fn check_passive_abilities(
+    trigger: Trigger,
+    hero: Option<u8>,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    let Some(h) = hero.or_else(|| st.actor_hero()) else {
+        return StepResult::done();
+    };
+    let mut cards: Vec<CardId> = st.heroes[h as usize]
+        .played
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|c| {
+            st.cards[*c as usize].state == CardState::Resolved && !st.cards[*c as usize].facedown
+        })
+        .collect();
+    if st.heroes[h as usize].level >= 8 {
+        cards.extend(game.heroes[h as usize].ultimate);
+    }
+    // 3. Passiva concedida por efeito ativo (`granted_passive_effect_id`): nenhum efeito portado concede.
+    let mut offers: Vec<Frame> = Vec::new();
+    for c in cards {
+        if st.cards[c as usize].facedown {
+            continue;
+        }
+        let Some(info) = game.effect(c) else {
+            continue;
+        };
+        for (i, config) in info.passives.iter().enumerate() {
+            if config.trigger != trigger {
+                continue;
+            }
+            if config.uses_per_turn > 0
+                && st.cards[c as usize].passive_uses_this_turn as i8 >= config.uses_per_turn
+            {
+                continue;
+            }
+            if info.should_offer_passive && !effects::should_offer_passive(game, st, h, c, trigger)
+            {
+                continue;
+            }
+            offers.push(
+                Step::OfferPassive(crate::engine::steps::passives::OfferPassive {
+                    card: c,
+                    trigger,
+                    is_optional: config.is_optional,
+                    config: i as u8,
+                    hero,
+                })
+                .into(),
+            );
+        }
+    }
+    StepResult::then(offers)
 }

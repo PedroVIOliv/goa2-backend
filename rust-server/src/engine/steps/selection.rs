@@ -6,6 +6,7 @@ use crate::domain::wire::{Prompt, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::filters::{Cand, Filter};
 use crate::engine::steps::Step;
+use crate::engine::steps::phases::turn_steps;
 use crate::engine::{
     Base, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
 };
@@ -513,4 +514,68 @@ impl MultiSelect {
                 .skippable(enough(&self.selections)),
         )
     }
+}
+
+/// `ResolveTieBreakerStep` (`steps/selection.py`).
+pub fn resolve_tie_breaker(
+    tied: &[u8],
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    if tied.is_empty() {
+        return StepResult::done();
+    }
+    // Times na ordem em que aparecem entre os empatados.
+    let mut teams: Vec<(crate::domain::board::Team, Vec<u8>)> = Vec::new();
+    for &h in tied {
+        let t = game.heroes[h as usize].team;
+        match teams.iter_mut().find(|(tt, _)| *tt == t) {
+            Some((_, v)) => v.push(h),
+            None => teams.push((t, vec![h])),
+        }
+    }
+    let multiple = teams.len() > 1;
+    let (target, candidates) = if multiple {
+        teams
+            .iter()
+            .find(|(t, _)| *t == st.tie_breaker)
+            .cloned()
+            .unwrap_or_else(|| teams[0].clone())
+    } else {
+        teams[0].clone()
+    };
+    let mut winner = None;
+    let mut flip_after = false;
+    if candidates.len() > 1 {
+        if let Some(sel) = base.pending.take()
+            && let Sel::Entity(e) = sel
+            && let Some(&h) = candidates.iter().find(|h| st.hero_entity(**h) == e)
+        {
+            winner = Some(h);
+            flip_after = multiple;
+        }
+        if winner.is_none() {
+            let options = candidates
+                .iter()
+                .map(|h| Sel::Entity(st.hero_entity(*h)))
+                .collect();
+            let prompt = Prompt::with(
+                "Team {}, choose who acts first between {}.",
+                &[V::Team(target), V::Offered],
+            );
+            return st.ask(
+                Request::new(ReqKind::ChooseActor, Player::Team(target), prompt, options)
+                    .live(st, |r| r.context("team", target)),
+            );
+        }
+    } else {
+        winner = Some(candidates[0]);
+        flip_after = multiple;
+    }
+    let w = winner.unwrap();
+    st.unresolved.retain(|h| *h != w);
+    st.current_actor = Some(st.hero_entity(w));
+    st.resolution_owner = Some(w);
+    StepResult::then(turn_steps(st, w, flip_after))
 }

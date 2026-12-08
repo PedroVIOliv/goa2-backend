@@ -488,7 +488,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         Some(Val::Action(a)) => Some(*a),
         _ => None,
     };
-    let mut out = crate::engine::steps::action_checks_before(act);
+    let mut out = crate::engine::steps::cards::action_checks_before(act);
     let hero = st.actor_hero();
     let card = match (hero, st.ctx.some(Key::CurrentCardId)) {
         (Some(h), Some(Val::Card(c))) => {
@@ -513,7 +513,7 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     } else {
         0
     };
-    let restrictions = crate::engine::steps::move_restrictions(&steps);
+    let restrictions = crate::engine::steps::movement::move_restrictions(&steps);
     out.extend(steps);
     out.push(
         Step::SetContextFlag {
@@ -522,14 +522,14 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
         }
         .into(),
     );
-    let action = crate::engine::steps::CardAction {
+    let action = crate::engine::steps::cards::CardAction {
         hero: h,
         card,
         action: act,
         value: val,
         is_primary,
     };
-    out.extend(crate::engine::steps::action_checks_after(
+    out.extend(crate::engine::steps::cards::action_checks_after(
         game,
         st,
         action,

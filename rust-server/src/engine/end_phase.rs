@@ -233,8 +233,7 @@ pub fn choose_minion_removal(
 pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
     let mut triggered = Vec::new();
     for lane in 0..st.battle_zones.len() {
-        if let Some(loser) = crate::engine::steps::lane_push_loser(game, st, st.battle_zones[lane])
-        {
+        if let Some(loser) = lane_push_loser(game, st, st.battle_zones[lane]) {
             triggered.push((lane as u8, loser));
         }
     }
@@ -1169,4 +1168,22 @@ pub fn return_minion_to_zone(
         ),
         candidates.into_iter().map(Sel::Hex).collect(),
     ))
+}
+
+/// `check_lane_push_trigger`: o time sem lacaios na zona de batalha (com o outro tendo) perde.
+pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::domain::board::Team> {
+    let count = |t: usize| {
+        st.minions[t]
+            .iter()
+            .filter(|m| st.pos[**m as usize].is_some_and(|p| game.board.tile(p).zone == Some(zone)))
+            .count()
+    };
+    let (red, blue) = (count(0), count(1));
+    if red == 0 && blue > 0 {
+        Some(crate::domain::board::Team::Red)
+    } else if blue == 0 && red > 0 {
+        Some(crate::domain::board::Team::Blue)
+    } else {
+        None
+    }
 }
