@@ -13,7 +13,10 @@
 //! prompt "Select tokens to clear."), aqui o motor entrega um tipo (`Step`, `Key`): a leitura do
 //! texto das cartas está em `text.rs`. Os três caches por efeito do Python (`_TARGET_RULE_EFFECTS`,
 //! `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, que crescem sem teto) são tabelas de tamanho fixo, uma
-//! entrada por carta, preenchidas na primeira pergunta.
+//! entrada por carta, preenchidas na primeira pergunta. No Python eles são globais do processo,
+//! dos quais todos os agentes bebem (e `_PLAIN_TEXT_EFFECTS` não é puro: guarda o que o primeiro
+//! passo da carta era na primeira vez, e o da Crimson Trail muda com os pontos de nascimento
+//! vazios); aqui `Memos` é uma tabela compartilhada pelas regras de bolso de uma partida.
 
 use crate::agent::Plan;
 use crate::dodge::{self, DodgeContext};
@@ -24,6 +27,8 @@ use goa2::effects::compute_card_stats;
 use goa2::engine::combat::is_immune_to_actor;
 use goa2::engine::{rules, topology};
 use goa2::py::PyRandom;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// `CHOOSE_ACTION` priority: o que cada ação vale quando nenhuma regra própria a pontua.
 pub(crate) fn action_priority(action: Action) -> f64 {
@@ -125,16 +130,77 @@ impl Config {
     }
 }
 
-/// O que o texto de um efeito já mostrou, por carta (os caches por efeito do Python): `None` é
-/// "ainda não perguntado".
+/// O que o texto de um efeito já mostrou, por carta (os caches por efeito do Python). Cada célula
+/// guarda "ainda não perguntado", "falso" ou "verdadeiro".
+///
+/// O Python guarda esses caches em dicionários globais do processo: o agente da partida, o da
+/// folha, o da decisão e os dos ensaios leem e escrevem os mesmos. Por isso `Clone` **compartilha**
+/// a tabela: as regras de bolso de uma partida (os dois times, as três de cada um e os ensaios)
+/// usam a mesma, e a resposta de uma vale para as outras. Células atômicas porque a regra de
+/// bolso da folha viaja com a busca entre threads; o acesso é `Relaxed` (cada célula é
+/// independente e só cresce de "não perguntado" para uma resposta).
 #[derive(Clone, Debug)]
-pub(crate) struct Memos {
+pub struct Memos(Arc<MemoTables>);
+
+#[derive(Debug)]
+struct MemoTables {
     /// `_TARGET_RULE_EFFECTS`: a carta tem regras de mira de ataque.
-    pub(crate) target_rules: Vec<Option<bool>>,
+    target_rules: Box<[AtomicU8]>,
     /// `_COPY_EFFECTS`: a carta executa a ação primária de outra.
-    pub(crate) copies: Vec<Option<bool>>,
+    copies: Box<[AtomicU8]>,
     /// `_PLAIN_TEXT_EFFECTS`: o texto abre com um ataque simples ou uma ação sem escolha.
-    pub(crate) plain: Vec<Option<bool>>,
+    plain: Box<[AtomicU8]>,
+}
+
+fn cells(n: usize) -> Box<[AtomicU8]> {
+    (0..n).map(|_| AtomicU8::new(0)).collect()
+}
+
+fn load(cell: &AtomicU8) -> Option<bool> {
+    match cell.load(Ordering::Relaxed) {
+        0 => None,
+        v => Some(v == 2),
+    }
+}
+
+fn store(cell: &AtomicU8, value: bool) {
+    cell.store(1 + u8::from(value), Ordering::Relaxed);
+}
+
+impl Memos {
+    /// Uma tabela vazia, uma célula por carta do jogo.
+    pub fn new(game: &Game) -> Memos {
+        let n = game.cards.len();
+        Memos(Arc::new(MemoTables {
+            target_rules: cells(n),
+            copies: cells(n),
+            plain: cells(n),
+        }))
+    }
+
+    pub(crate) fn target_rules(&self, card: CardId) -> Option<bool> {
+        load(&self.0.target_rules[card as usize])
+    }
+
+    pub(crate) fn set_target_rules(&self, card: CardId, value: bool) {
+        store(&self.0.target_rules[card as usize], value);
+    }
+
+    pub(crate) fn copies(&self, card: CardId) -> Option<bool> {
+        load(&self.0.copies[card as usize])
+    }
+
+    pub(crate) fn set_copies(&self, card: CardId, value: bool) {
+        store(&self.0.copies[card as usize], value);
+    }
+
+    pub(crate) fn plain(&self, card: CardId) -> Option<bool> {
+        load(&self.0.plain[card as usize])
+    }
+
+    pub(crate) fn set_plain(&self, card: CardId, value: bool) {
+        store(&self.0.plain[card as usize], value);
+    }
 }
 
 /// `_battle_zone_distances`: a distância, em zonas, entre cada par de zonas do mapa (passos pelos
@@ -246,18 +312,19 @@ impl Coverage {
 impl Thumb {
     /// Um gerador por herói da mesa, com as sementes da produção.
     pub fn new(game: &Game, world_seed: u64, config: Config) -> Thumb {
-        let cards = game.cards.len();
+        Thumb::sharing(game, world_seed, config, Memos::new(game))
+    }
+
+    /// `new`, bebendo dos cadernos de texto (`memos`) dados em vez de uns vazios: a regra de bolso
+    /// de outro agente da mesma partida.
+    pub fn sharing(game: &Game, world_seed: u64, config: Config, memos: Memos) -> Thumb {
         Thumb {
             rngs: (0..game.heroes.len())
                 .map(|i| PyRandom::from_int(u128::from(world_seed) * 16 + i as u128))
                 .collect(),
             slots: (0..game.heroes.len() as u8).collect(),
             config,
-            memos: Memos {
-                target_rules: vec![None; cards],
-                copies: vec![None; cards],
-                plain: vec![None; cards],
-            },
+            memos,
             zones: ZoneTable::new(game),
             pristine: PyRandom::from_int(0),
             depth: 0,
@@ -273,7 +340,12 @@ impl Thumb {
     /// por todos os heróis da mesa. É o `HeuristicAgent(environment_seed, ...)` que a geração
     /// hybrid cria por time e entrega à busca como ambiente, continuação e prior.
     pub fn for_team(game: &Game, magnitude: &[u8], config: Config) -> Thumb {
-        let mut thumb = Thumb::new(game, 0, config);
+        Thumb::for_team_sharing(game, magnitude, config, Memos::new(game))
+    }
+
+    /// `for_team`, bebendo dos cadernos de texto dados (ver `Thumb::sharing`).
+    pub fn for_team_sharing(game: &Game, magnitude: &[u8], config: Config, memos: Memos) -> Thumb {
+        let mut thumb = Thumb::sharing(game, 0, config, memos);
         thumb.rngs = vec![PyRandom::from_magnitude_be(magnitude)];
         thumb.slots = vec![0; game.heroes.len()];
         thumb
@@ -282,11 +354,16 @@ impl Thumb {
     /// Recomeça o gerador de uma regra de bolso de time (`for_team`) da semente dada: o que o
     /// `HeuristicAgent(seed=...)` novo de cada trabalhador da busca paralela faz a cada decisão
     /// (`root_parallel._search_root`). Só o gerador volta ao começo; os cadernos de texto (`memos`)
-    /// são puros e ficam.
+    /// são do processo no Python e ficam.
     pub fn reseed_team(&mut self, magnitude: &[u8]) {
         self.rngs.truncate(1);
         self.rngs[0] = PyRandom::from_magnitude_be(magnitude);
         self.slots.iter_mut().for_each(|s| *s = 0);
+    }
+
+    /// Os cadernos de texto desta regra de bolso (compartilhados: ver `Memos`).
+    pub fn memos(&self) -> Memos {
+        self.memos.clone()
     }
 
     /// Liga a gravação das respostas de `text_open` e dos ensaios de defesa (para a conferência
@@ -1032,5 +1109,38 @@ mod tests {
             piece_card("salvage_parts"),
             Some((Piece::Turret, Reach::Adjacent))
         ));
+    }
+
+    /// Os cadernos de texto são globais do processo no Python (`_PLAIN_TEXT_EFFECTS` e outros dois):
+    /// todas as regras de bolso de uma partida leem e escrevem os mesmos, e uma partida nova
+    /// começa com eles vazios.
+    #[test]
+    fn the_text_notebooks_are_one_per_game_shared_by_every_rule_of_thumb() {
+        let heroes = goa2::data::heroes().expect("heróis");
+        let (game, _) = crate::create(
+            &heroes,
+            "forgotten_island",
+            &["Whisper"],
+            &["Brogan"],
+            goa2::domain::state::GameType::Long,
+            7,
+        )
+        .expect("partida");
+        let config = Config::production();
+        let policy = Thumb::for_team(&game, &[1], config);
+        let leaf = Thumb::for_team_sharing(&game, &[1], config, policy.memos());
+        let rehearsal = Thumb::sharing(&game, 0, config, leaf.memos());
+        let other_game = Thumb::new(&game, 0, config);
+        policy.memos.set_plain(3, true);
+        leaf.memos.set_copies(4, false);
+        rehearsal.memos.set_target_rules(5, true);
+        for thumb in [&policy, &leaf, &rehearsal] {
+            assert_eq!(thumb.memos.plain(3), Some(true));
+            assert_eq!(thumb.memos.copies(4), Some(false));
+            assert_eq!(thumb.memos.target_rules(5), Some(true));
+            assert_eq!(thumb.memos.plain(4), None);
+        }
+        assert_eq!(other_game.memos.plain(3), None);
+        assert_eq!(other_game.memos.copies(4), None);
     }
 }

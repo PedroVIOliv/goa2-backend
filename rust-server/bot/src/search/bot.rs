@@ -199,6 +199,32 @@ impl<L: Leaf + Clone + Send> SearchBot<L> {
 }
 
 impl<L: Leaf + Send> SearchBot<L> {
+    /// `build` de uma thread só (`workers == 1`, a busca na thread de quem pergunta), para a folha
+    /// que não se copia e não precisa de uma por trabalhador: é o agente do gerador (B10).
+    pub fn single(
+        cfg: SearchBotConfig,
+        policy: Thumb,
+        root_prior: Option<Thumb>,
+        decision: Thumb,
+        leaf: L,
+    ) -> SearchBot<L> {
+        SearchBot::assemble(
+            SearchBotConfig { workers: 1, ..cfg },
+            policy,
+            root_prior,
+            decision,
+            leaf,
+            Vec::new(),
+        )
+    }
+
+    /// As notas do último upgrade ensaiado pela regra de bolso de `decision` (o herói e as vidas à
+    /// frente de cada carta oferecida), ou `None` se o último foi sorteado: o gerador as grava no
+    /// lance e como alvo da linha de jogada (`_record_upgrade`).
+    pub fn upgrade_scores(&self) -> Option<&(u8, Vec<(goa2::domain::state::CardId, f64)>)> {
+        self.decision.upgrade_scores()
+    }
+
     /// `new` para a folha que não se copia (uma rede que carrega pesos, por exemplo): `worker_leaf`
     /// dá a folha de cada trabalhador, chamada uma vez por trabalhador (nenhuma com `workers == 1`).
     pub fn build(
@@ -225,6 +251,17 @@ impl<L: Leaf + Send> SearchBot<L> {
         } else {
             Vec::new()
         };
+        SearchBot::assemble(cfg, policy, root_prior, decision, leaf, workers)
+    }
+
+    fn assemble(
+        cfg: SearchBotConfig,
+        policy: Thumb,
+        root_prior: Option<Thumb>,
+        decision: Thumb,
+        leaf: L,
+        workers: Vec<Worker<L>>,
+    ) -> SearchBot<L> {
         SearchBot {
             seeds: PyRandom::from_magnitude_be(&cfg.seed),
             cfg,

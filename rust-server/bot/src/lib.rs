@@ -7,6 +7,8 @@
 //!   foi sorteado entre as hipóteses que o público sustenta, com o sorteio do Python;
 //! - `agent`: o que um agente decide (`Plan`, `Answer`, `Move`) e o `trait Agent`;
 //! - `driver`: o laço da partida e o condutor (`play`), com os tetos, o observador e o resultado;
+//! - `generate`: o gerador de partidas (B10): o agente de produção (a busca hybrid), as sementes, o
+//!   plano, a gravação, as threads e a retomada (o binário `gerar`);
 //! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
 //! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
 //! - `moves`: a lista de lances no formato do `meta.json`;
@@ -27,6 +29,7 @@ mod answer;
 pub mod determinize;
 mod dodge;
 pub mod driver;
+pub mod generate;
 mod knowledge;
 pub mod moves;
 pub mod net;
@@ -44,7 +47,7 @@ pub use agent::{Agent, Answer, Ask, Move, Plan};
 pub use determinize::determinize;
 pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
 pub use random::RandomBot;
-pub use thumb::{Config, Coverage, Scored, Thumb};
+pub use thumb::{Config, Coverage, Memos, Scored, Thumb};
 
 use goa2::data::HeroDef;
 use goa2::domain::board::Board;
