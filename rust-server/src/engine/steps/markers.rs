@@ -60,7 +60,7 @@ pub fn remove_token_from_board(st: &mut State, token: EntityId) -> Option<(TileI
     st.remove(token);
     let before = st.active_effects.len();
     st.active_effects
-        .retain(|e| e.source != token && e.scope.origin != Some(token));
+        .retain(|e| e.token != Some(token) && e.source != token && e.scope.origin != Some(token));
     crate::engine::active::sync_topology(st);
     Some((from, (before - st.active_effects.len()) as i32))
 }
