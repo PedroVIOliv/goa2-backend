@@ -1,9 +1,9 @@
-//! `portao`: o portão do gerador (B10), o agente de produção contra a regra de bolso pura.
+//! `portao`: the generator's gate (B10), the production agent against the pure rule of thumb.
 //!
-//! 30 pares de semente (`--first-seed`, 50000 no `d2_vs_heuristic.py`), cada um jogado duas vezes
-//! com os mesmos heróis e os lados trocados: 60 partidas 3 contra 3. O gerador passa se o agente
-//! ganha 30 ou mais. Opções: `portao --help`. Com `--compare ARQUIVO.json` confere partida a
-//! partida o resultado do Python (`gate-hybrid-h3b.json`, mesmas sementes).
+//! 30 seed pairs (`--first-seed`, 50000 in `d2_vs_heuristic.py`), each played twice
+//! with the same heroes and the sides swapped: 60 3v3 games. The generator passes if the agent
+//! wins 30 or more. Options: `portao --help`. With `--compare FILE.json` it checks game by
+//! game against Python's result (`gate-hybrid-h3b.json`, same seeds).
 
 use goa2::domain::state::GameType;
 use goa2_bot::generate::arena::{ArenaGame, Opponent, Pairing, Variant, play_pairing};
@@ -18,20 +18,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const HELP: &str = "\
-portao --model ARQUIVO.goa2net [opções]
+portao --model FILE.goa2net [options]
 
-  --model ARQUIVO       a rede (goa2-net-v1)
-  --schemas PASTA       os esquemas (padrão: a pasta da rede)
-  --pairs N             pares de semente (30)
-  --first-seed N        a primeira semente (50000)
-  --iterations N        simulações por decisão (9)
-  --format NvN          o tamanho do time, 3v3 por padrão
-  --threads N           partidas ao mesmo tempo (1)
-  --max-rounds N        teto de rodadas (40)
-  --variant NOME        production (a busca do gerador, padrão) ou script (a do d2_vs_heuristic.py)
-  --opponent NAME       thumb (the plain rule of thumb, default) or classic (the classic material search with the same simulations: the pairwise strength ruler)
-  --pool A,B,...        os heróis sorteáveis (os 32 oficiais)
-  --compare ARQUIVO     o JSON do Python para conferir partida a partida
+  --model FILE          the network (goa2-net-v1)
+  --schemas FOLDER      the schemas (default: the network's folder)
+  --pairs N             seed pairs (30)
+  --first-seed N        the first seed (50000)
+  --iterations N        simulations per decision (9)
+  --format NvN          the team size, 3v3 by default
+  --threads N           games at the same time (1)
+  --max-rounds N        round cap (40)
+  --variant NAME        production (the generator's search, default) or script (the one from d2_vs_heuristic.py)
+  --opponent NAME       thumb (the plain rule of thumb, default) or classic (the classic material search with the same simulations: the pairwise strength yardstick)
+  --pool A,B,...        the heroes to draw from (the 32 official ones)
+  --compare FILE        Python's JSON to check game by game
 ";
 
 struct Args {
@@ -52,7 +52,7 @@ struct Args {
 fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, GenerateError> {
     value
         .parse()
-        .map_err(|_| GenerateError::Option(format!("{flag}: {value:?} não é um número válido")))
+        .map_err(|_| GenerateError::Option(format!("{flag}: {value:?} is not a valid number")))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateError> {
@@ -77,7 +77,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
         }
         let value = args
             .next()
-            .ok_or_else(|| GenerateError::Option(format!("{arg} pede um valor")))?;
+            .ok_or_else(|| GenerateError::Option(format!("{arg} takes a value")))?;
         match arg.as_str() {
             "--model" => a.model = Some(value.into()),
             "--schemas" => a.schemas = Some(value.into()),
@@ -117,22 +117,20 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
             "--pool" => a.pool = value,
             "--compare" => a.compare = Some(value.into()),
             other => {
-                return Err(GenerateError::Option(format!(
-                    "opção desconhecida: {other}"
-                )));
+                return Err(GenerateError::Option(format!("unknown option: {other}")));
             }
         }
     }
     Ok(Some(a))
 }
 
-/// O JSON do Python: `(semente, agente no vermelho)` para o vencedor e se o modelo ganhou.
+/// Python's JSON: `(seed, agent on red)` for the winner and whether the model won.
 fn python_results(path: &Path) -> Result<Vec<(u64, bool, Option<String>)>, GenerateError> {
     let text = std::fs::read_to_string(path)?;
     let v: Value = serde_json::from_str(&text).map_err(|e| GenerateError::Option(e.to_string()))?;
     let list = v
         .as_array()
-        .ok_or_else(|| GenerateError::Option("o JSON do Python não é uma lista".into()))?;
+        .ok_or_else(|| GenerateError::Option("Python's JSON is not a list".into()))?;
     Ok(list
         .iter()
         .filter_map(|r| {
@@ -167,7 +165,7 @@ fn real_main() -> Result<(), GenerateError> {
     let model = a
         .model
         .clone()
-        .ok_or_else(|| GenerateError::Option("falta --model".into()))?;
+        .ok_or_else(|| GenerateError::Option("missing --model".into()))?;
     let net = Net::load(&model)?;
     let schema_dir = a
         .schemas
@@ -211,7 +209,7 @@ fn real_main() -> Result<(), GenerateError> {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         play_pairing(&shared, &pool, a.size, a.variant, a.opponent, pairing)
                     }))
-                    .unwrap_or_else(|_| Err(GenerateError::Game("pânico".into())))
+                    .unwrap_or_else(|_| Err(GenerateError::Game("panic".into())))
                     .map_err(|e| (pairing, e));
                     let mut all = match done.lock() {
                         Ok(all) => all,
@@ -255,7 +253,7 @@ fn real_main() -> Result<(), GenerateError> {
             all.len(),
             if won >= 30 { "PASSED" } else { "NOT PASSED" }
         ),
-        // The strength ruler: no pass mark, only the score and the 95% (Wilson) interval.
+        // The strength yardstick: no pass mark, only the score and the 95% (Wilson) interval.
         Opponent::Classic => {
             let (low, high) = wilson(won, decided);
             println!(

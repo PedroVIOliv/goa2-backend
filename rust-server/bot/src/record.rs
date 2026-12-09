@@ -1,16 +1,16 @@
-//! A gravação de uma partida para o treino (B6): `policy-NNNNN.npz`, `value-NNNNN.npz` e `meta.json`.
+//! The recording of a game for training (B6): `policy-NNNNN.npz`, `value-NNNNN.npz` and `meta.json`.
 //!
-//! Referência: `NpzGameRecorder` em `automata/training/native_npz.py` e o `meta.json` do gerador
-//! de produção (`gen1_selfplay_npz.py`, `native_generation.py`). O treino (`train_gen1_npz.py`)
-//! lê só os tensores e, do `meta.json`, `format`, os dois digests de esquema, `winner` e as
-//! contagens de linhas e pedaços.
+//! Reference: `NpzGameRecorder` in `automata/training/native_npz.py` and the production generator's
+//! `meta.json` (`gen1_selfplay_npz.py`, `native_generation.py`). Training (`train_gen1_npz.py`)
+//! reads only the tensors and, from `meta.json`, `format`, the two schema digests, `winner` and the
+//! row and chunk counts.
 //!
-//! Uma linha é a lista de tensores de uma posição, com a primeira dimensão 1 (`[1, R, ...]`; os
-//! de uma dimensão só, `[1]`), na ordem das chaves do gerador do Python. O gravador junta até
-//! `CHUNK_ROWS` (64) linhas por tipo, completa até o maior `R` de cada chave (-1 nos campos de
-//! índice, 0 no resto) e grava o pedaço. **Memória:** no máximo `2 × CHUNK_ROWS` linhas de até
-//! `MAX_ROW_BYTES` ficam na memória, e cada pedaço sai chave a chave (o pico a mais é um tensor
-//! empilhado, uns poucos MB); a pasta só aparece (renomeada) com a partida terminada.
+//! A row is the list of tensors of a position, with the first dimension 1 (`[1, R, ...]`; the
+//! single-dimension ones, `[1]`), in the order of the Python generator's keys. The recorder gathers up to
+//! `CHUNK_ROWS` (64) rows per type, pads up to the largest `R` of each key (-1 in the index
+//! fields, 0 in the rest) and writes the chunk. **Memory:** at most `2 × CHUNK_ROWS` rows of up to
+//! `MAX_ROW_BYTES` stay in memory, and each chunk goes out key by key (the extra peak is one stacked
+//! tensor, a few MB); the folder only appears (renamed) with the game finished.
 
 use crate::npz::{Array, Data, NpzError, ZipWriter, read_npz};
 use serde::Serialize;
@@ -19,15 +19,15 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-/// Linhas por pedaço. Não mude: cada pedaço pesa igual num passo de treino.
+/// Rows per chunk. Do not change: each chunk weighs the same in a training step.
 pub const CHUNK_ROWS: usize = 64;
-/// O teto de uma linha na memória (uma posição de 3×3 tem uns 230 KB). Acima disso é defeito de
-/// quem traduziu a posição, e a gravação recusa em vez de crescer.
+/// The cap of a row in memory (a 3×3 position has about 230 KB). Above that it is a defect of
+/// whoever translated the position, and the recording refuses instead of growing.
 pub const MAX_ROW_BYTES: usize = 1 << 20;
 /// O `format` do `meta.json`.
 pub const FORMAT: &str = "goa2-gen1-npz-v1";
 
-/// Os campos que guardam índices: o enchimento deles é -1 (`_INDEX_FIELDS` do Python).
+/// The fields that hold indices: their padding is -1 (Python's `_INDEX_FIELDS`).
 const INDEX_FIELDS: [&str; 7] = [
     "references",
     "reference_kind_indices",
@@ -38,15 +38,15 @@ const INDEX_FIELDS: [&str; 7] = [
     "kind_indices",
 ];
 
-/// Uma linha: os tensores de uma posição, na ordem das chaves.
+/// A row: the tensors of a position, in the order of the keys.
 pub type Row = Vec<(String, Array)>;
 
-/// Qual das duas cabeças a linha alimenta.
+/// Which of the two heads the row feeds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Head {
-    /// `policy-NNNNN.npz`: uma linha por decisão, com o alvo `policy_targets`.
+    /// `policy-NNNNN.npz`: one row per decision, with the target `policy_targets`.
     Policy,
-    /// `value-NNNNN.npz`: uma linha por fronteira estável e por espectador, com `red`.
+    /// `value-NNNNN.npz`: one row per stable boundary and per spectator, with `red`.
     Value,
 }
 
@@ -59,20 +59,20 @@ impl Head {
     }
 }
 
-/// O fim da partida, como o `record_outcome` do Python o recebe.
+/// The end of the game, as Python's `record_outcome` receives it.
 #[derive(Clone, Debug)]
 pub struct Finish<'a> {
-    /// `"RED"` ou `"BLUE"`. O gerador só publica partida com vencedor (`None` é de quem grava
-    /// partida cortada, como o material do B0).
+    /// `"RED"` or `"BLUE"`. The generator only publishes a game with a winner (`None` is for whoever records
+    /// a cut game, like B0's material).
     pub winner: Option<&'a str>,
     pub rounds: u32,
-    /// A identidade da partida (`game`, com `game_id` dentro): texto próprio do gerador Rust.
+    /// The game's identity (`game`, with `game_id` inside): the Rust generator's own text.
     pub game: Value,
-    /// Chaves que vão depois das contagens e dos digests (o `partial` do material do B0).
+    /// Keys that go after the counts and the digests (B0's material `partial`).
     pub trailing: Vec<(String, Value)>,
 }
 
-/// Grava uma partida. Em qualquer saída sem `finish` a pasta escondida é apagada.
+/// Records a game. On any exit without `finish` the hidden folder is deleted.
 pub struct GameRecorder {
     target: PathBuf,
     pending: PathBuf,
@@ -86,9 +86,9 @@ pub struct GameRecorder {
 }
 
 impl GameRecorder {
-    /// `directory` não pode existir. `meta` são as chaves que vêm antes de `format` (`red`, `blue`,
-    /// `split`, `world_seed`, `agent`, `moves`...), na ordem; `digests` são os dos dois esquemas
-    /// (`decision_schema_digest`, `value_schema_digest`, que o arquivo da rede traz).
+    /// `directory` must not exist. `meta` are the keys that come before `format` (`red`, `blue`,
+    /// `split`, `world_seed`, `agent`, `moves`...), in order; `digests` are those of the two schemas
+    /// (`decision_schema_digest`, `value_schema_digest`, which the network file carries).
     pub fn new(
         directory: &Path,
         meta: Vec<(String, Value)>,
@@ -96,12 +96,12 @@ impl GameRecorder {
     ) -> Result<Self, NpzError> {
         if directory.exists() {
             return Err(NpzError::Format(format!(
-                "a partida já existe: {}",
+                "the game already exists: {}",
                 directory.display()
             )));
         }
         let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
-            return Err(NpzError::Format("pasta sem nome".into()));
+            return Err(NpzError::Format("folder without a name".into()));
         };
         fs::create_dir_all(parent)?;
         let mut pending = None;
@@ -122,7 +122,7 @@ impl GameRecorder {
         }
         let Some(pending) = pending else {
             return Err(NpzError::Format(
-                "sem nome livre para a pasta escondida".into(),
+                "no free name for the hidden folder".into(),
             ));
         };
         Ok(Self {
@@ -141,7 +141,7 @@ impl GameRecorder {
         })
     }
 
-    /// Mais uma chave do `meta.json` (antes de `format`), como o `add_meta` do Python.
+    /// One more `meta.json` key (before `format`), like Python's `add_meta`.
     pub fn add_meta(&mut self, key: &str, value: Value) {
         match self.meta.iter_mut().find(|(k, _)| k == key) {
             Some(slot) => slot.1 = value,
@@ -149,18 +149,18 @@ impl GameRecorder {
         }
     }
 
-    /// Uma fronteira estável (o `boundaries` do `meta.json`); as linhas dela entram por `push`.
+    /// A stable boundary (`meta.json`'s `boundaries`); its rows enter through `push`.
     pub fn boundary(&mut self) {
         self.boundaries += 1;
     }
 
-    /// Guarda uma linha; ao chegar a 64, grava o pedaço.
+    /// Stores a row; on reaching 64, writes the chunk.
     pub fn push(&mut self, head: Head, row: Row) -> Result<(), NpzError> {
         let mut bytes = 0;
         for (key, array) in &row {
             if array.has_non_finite() {
                 return Err(NpzError::Format(format!(
-                    "tensor {key} com valor não finito ({})",
+                    "tensor {key} with a non-finite value ({})",
                     head.name()
                 )));
             }
@@ -168,7 +168,7 @@ impl GameRecorder {
         }
         if bytes > MAX_ROW_BYTES {
             return Err(NpzError::Format(format!(
-                "linha de {bytes} bytes passa do teto de {MAX_ROW_BYTES}"
+                "row of {bytes} bytes exceeds the cap of {MAX_ROW_BYTES}"
             )));
         }
         let h = head as usize;
@@ -180,12 +180,12 @@ impl GameRecorder {
         Ok(())
     }
 
-    /// O que está esperando para virar pedaço (para o teste do teto de memória).
+    /// What is waiting to become a chunk (for the memory-cap test).
     pub fn pending_rows(&self) -> usize {
         self.rows[0].len() + self.rows[1].len()
     }
 
-    /// Grava o que falta, escreve o `meta.json` e publica a pasta (renomeia a escondida).
+    /// Writes what is left, writes the `meta.json` and publishes the folder (renames the hidden one).
     pub fn finish(mut self, fin: Finish<'_>) -> Result<(), NpzError> {
         self.flush(Head::Policy)?;
         self.flush(Head::Value)?;
@@ -216,7 +216,7 @@ impl GameRecorder {
         for (k, v) in fin.trailing {
             meta.insert(k, v);
         }
-        // `json.dumps(meta, indent=1)` do Python: um espaço por nível.
+        // Python's `json.dumps(meta, indent=1)`: one space per level.
         let mut text = Vec::new();
         let mut ser = serde_json::Serializer::with_formatter(
             &mut text,
@@ -256,14 +256,14 @@ impl GameRecorder {
 impl Drop for GameRecorder {
     fn drop(&mut self) {
         if !self.done {
-            // Só a pasta escondida que este gravador criou.
+            // Only the hidden folder that this recorder created.
             let _ = fs::remove_dir_all(&self.pending);
         }
     }
 }
 
-/// `stack_rows` do Python para uma chave: as linhas empilhadas na primeira dimensão, a segunda
-/// completada até a maior (-1 nos campos de índice, 0 no resto); as de uma dimensão só, juntadas.
+/// Python's `stack_rows` for a key: the rows stacked in the first dimension, the second
+/// padded up to the largest (-1 in the index fields, 0 in the rest); the single-dimension ones, joined.
 fn stack(key: &str, rows: &[Row], position: usize) -> Result<Array, NpzError> {
     let mut parts = Vec::with_capacity(rows.len());
     for row in rows {
@@ -271,7 +271,7 @@ fn stack(key: &str, rows: &[Row], position: usize) -> Result<Array, NpzError> {
             Some((k, array)) if k == key => parts.push(array),
             _ => {
                 return Err(NpzError::Format(format!(
-                    "as linhas do pedaço não têm as mesmas chaves ({key})"
+                    "the chunk's rows do not have the same keys ({key})"
                 )));
             }
         }
@@ -284,7 +284,7 @@ fn stack(key: &str, rows: &[Row], position: usize) -> Result<Array, NpzError> {
         .any(|a| a.shape.len() != first.len() || !same_kind(a))
     {
         return Err(NpzError::Format(format!(
-            "{key}: as linhas diferem no tipo ou no número de dimensões"
+            "{key}: the rows differ in type or number of dimensions"
         )));
     }
     if first.len() <= 1 {
@@ -308,7 +308,7 @@ fn stack(key: &str, rows: &[Row], position: usize) -> Result<Array, NpzError> {
     let rest = &first[2..];
     if parts.iter().any(|a| &a.shape[2..] != rest) {
         return Err(NpzError::Format(format!(
-            "{key}: as linhas diferem nas últimas dimensões"
+            "{key}: the rows differ in the last dimensions"
         )));
     }
     let size = parts.iter().map(|a| a.shape[1]).max().unwrap_or(0);
@@ -359,7 +359,7 @@ fn collect<T: Copy>(parts: &[&Array], total: usize, get: fn(&Data) -> Option<&Ve
     out
 }
 
-/// Copia cada linha para o seu lugar numa grade de `stride` elementos por item, enchendo o resto.
+/// Copies each row to its place in a grid of `stride` elements per item, filling the rest.
 fn pad<T: Copy>(
     parts: &[&Array],
     total: usize,
@@ -381,10 +381,10 @@ fn pad<T: Copy>(
     out
 }
 
-/// O inverso do empilhamento, para ler um pedaço linha a linha: corta cada tensor na primeira
-/// dimensão e tira o enchimento da segunda pela máscara da linha (`<grupo>/mask`; `policy_targets`
-/// usa `c/mask`; `red` é de uma dimensão e vai inteiro). A máscara é um prefixo (o enchimento só
-/// vem no fim).
+/// The inverse of stacking, to read a chunk row by row: cuts each tensor in the first
+/// dimension and removes the second's padding by the row's mask (`<group>/mask`; `policy_targets`
+/// uses `c/mask`; `red` is single-dimension and goes whole). The mask is a prefix (the padding only
+/// comes at the end).
 pub fn split_rows(arrays: &[(String, Array)]) -> Result<Vec<Row>, NpzError> {
     let find = |k: &str| arrays.iter().find(|(name, _)| name == k).map(|(_, a)| a);
     let Some(n) = arrays.first().and_then(|(_, a)| a.shape.first().copied()) else {
@@ -394,7 +394,7 @@ pub fn split_rows(arrays: &[(String, Array)]) -> Result<Vec<Row>, NpzError> {
     for (key, array) in arrays {
         if array.shape.first() != Some(&n) {
             return Err(NpzError::Format(format!(
-                "{key}: primeira dimensão diferente das outras"
+                "{key}: first dimension differs from the others"
             )));
         }
         let group = if key == "policy_targets" {
@@ -434,36 +434,36 @@ pub fn split_rows(arrays: &[(String, Array)]) -> Result<Vec<Row>, NpzError> {
     Ok(rows)
 }
 
-/// Lê uma partida gravada (pelo Python ou por este gravador) e a grava de novo com o
-/// `GameRecorder`: as linhas voltam sem o enchimento, os pedaços de 64 e o enchimento são refeitos
-/// e o `meta.json` sai com as mesmas chaves, na mesma ordem. É a ida e volta que o teste e o
-/// `examples/regravar_npz.rs` conferem. Devolve o número de linhas. Para os decimais do
-/// `meta.json` não perderem 1 ULP, quem chama compila o `serde_json` com `float_roundtrip` (o
-/// teste e o exemplo compilam, pelas `dev-dependencies`).
+/// Reads a recorded game (by Python or by this recorder) and records it again with the
+/// `GameRecorder`: the rows come back without the padding, the chunks of 64 and the padding are redone
+/// and the `meta.json` comes out with the same keys, in the same order. It is the round trip that the test and
+/// `examples/regravar_npz.rs` check. Returns the number of rows. So that `meta.json`'s decimals
+/// do not lose 1 ULP, whoever calls builds `serde_json` with `float_roundtrip` (the
+/// test and the example do, through the `dev-dependencies`).
 pub fn rewrite_game(src: &Path, dst: &Path) -> Result<usize, NpzError> {
     let bad = |m: &str| NpzError::Format(format!("{}: {m}", src.display()));
     let meta: Value = serde_json::from_str(&fs::read_to_string(src.join("meta.json"))?)
         .map_err(|e| bad(&e.to_string()))?;
     let object = meta
         .as_object()
-        .ok_or_else(|| bad("meta.json não é um objeto"))?;
+        .ok_or_else(|| bad("meta.json is not an object"))?;
     let text = |k: &str| {
         object
             .get(k)
             .and_then(Value::as_str)
-            .ok_or_else(|| bad(&format!("sem {k}")))
+            .ok_or_else(|| bad(&format!("no {k}")))
     };
     let count = |k: &str| {
         object
             .get(k)
             .and_then(Value::as_u64)
-            .ok_or_else(|| bad(&format!("sem {k}")))
+            .ok_or_else(|| bad(&format!("no {k}")))
     };
     let position = |k: &str| {
         object
             .keys()
             .position(|x| x == k)
-            .ok_or_else(|| bad(&format!("sem {k}")))
+            .ok_or_else(|| bad(&format!("no {k}")))
     };
     let take = |from: usize, to: usize| -> Vec<(String, Value)> {
         object

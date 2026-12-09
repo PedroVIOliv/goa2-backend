@@ -1,32 +1,32 @@
-"""Compara duas sessões gravadas por `gravar_sessao.py`: a do Python (referência) e a do Rust.
+"""Compares two sessions recorded by `gravar_sessao.py`: Python's (reference) and Rust's.
 
-Quadro a quadro, **por conexão** (a ordem entre conexões diferentes não conta; a de dentro de cada
-conexão tem de bater). Só passa o que está na lista de diferenças permitidas
-(`docs/pesquisa/servidor-rust.md`, seção 7); a lista é impressa no fim, com a contagem de quantas
-vezes cada uma foi usada. Qualquer outra diferença sai com o caminho e os dois valores, e o
-comando termina com código 1.
+Frame by frame, **per connection** (the order between different connections does not count; the one inside each
+connection has to match). Only what is in the list of allowed differences passes
+(`docs/pesquisa/servidor-rust.md`, section 7); the list is printed at the end, with the count of how many
+times each one was used. Any other difference comes out with the path and the two values, and the
+command ends with code 1.
 
 Uso:
   python3 tools/servidor/comparar_sessoes.py <python.jsonl> <rust.jsonl> [--sem-visao]
       [--sem-desfazer] [--sondas <python.txt> <rust.txt>]
 
-`--sem-visao`: enquanto a visão por jogador não chega ao Rust (fatia F1a), ignora o conteúdo de
-`view` e o que o filtro de visibilidade apagaria para quem não é o autor da jogada (os valores
-dentro de `metadata` dos eventos que chegam por `STATE_UPDATE` sem `client_action_id`). Todo o resto
-tem de bater: tipos e ordem das mensagens, padrão dos `request_id`, `ACTION_RESULT`, pedidos para
-quem decide, erros e os eventos de quem jogou.
+`--sem-visao`: while the per-player view has not reached Rust (slice F1a), ignores the content of
+`view` and what the visibility filter would erase for whoever is not the mover (the values
+inside the events' `metadata` that arrive through `STATE_UPDATE` without `client_action_id`). Everything else
+has to match: message types and order, the `request_id` pattern, `ACTION_RESULT`, requests to
+whoever decides, errors and the events of whoever played.
 
-`--sem-desfazer`: ignora a chave `can_rollback` dos pedidos (serve a um servidor com o desfazer
-desligado). Sem ela, `can_rollback` é comparado como qualquer chave (presença e posição), e a
-resposta ao `ROLLBACK` também.
+`--sem-desfazer`: ignores the `can_rollback` key of the requests (serves a server with undo
+turned off). Without it, `can_rollback` is compared like any key (presence and position), and the
+answer to `ROLLBACK` too.
 
-`--sondas`: compara também a saída de texto das duas sondas (erros do REST, listas, handshakes).
+`--sondas`: also compares the text output of the two probes (REST errors, lists, handshakes).
 
-Partida com relógio (`gravar_sessao.py --relogio`, F6): o `clock` da visão é conferido campo a campo
-(estado, quem está ativo, prontos, pausa, as marcas de cada jogador); só os tempos saem do relógio de
-parede de cada servidor e valem com tolerância (`CLOCK_TOLERANCE_MS`). Depois de um rewind aprovado o
-Python fica sem relógio (defeito 2 de `docs/defeitos-do-python.md`) e o Rust o mantém: é a diferença
-permitida "clock depois do rewind".
+Game with a clock (`gravar_sessao.py --relogio`, F6): the view's `clock` is checked field by field
+(state, who is active, ready, pause, each player's marks); only the times come from each server's
+wall clock and hold with tolerance (`CLOCK_TOLERANCE_MS`). After an approved rewind
+Python is left without a clock (defect 2 of `docs/defeitos-do-python.md`) and Rust keeps it: that is the allowed
+difference "clock after the rewind".
 """
 
 import argparse
@@ -36,21 +36,21 @@ import sys
 from collections import Counter
 from difflib import SequenceMatcher
 
-# Ids sorteados: o comparador traduz pelo primeiro aparecimento, então o padrão tem de bater.
+# Drawn ids: the comparator translates by first appearance, so the pattern has to match.
 ID_KEYS = ("request_id", "ping_id", "proposal_id", "token")
-# Tempos.
+# Times.
 TIME_KEYS = ("expires_at", "ts", "created_at")
-# Quanto dois relógios de parede (o do Python e o do Rust) podem destoar num tempo do relógio de
-# partida, em ms: a sonda espera o mesmo em cada um, mas cada servidor responde na sua hora.
+# How much two wall clocks (Python's and Rust's) can disagree on a game clock
+# time, in ms: the probe expects the same on each, but each server answers at its own time.
 CLOCK_TOLERANCE_MS = 1500
 
-used = Counter()  # quantas vezes cada diferença permitida foi usada
-exercised = Counter()  # o que a comparação viu e bateu (não é diferença: mostra a cobertura)
-diffs = []  # diferenças fora da lista
-translate = {k: ({}, {}) for k in ID_KEYS}  # chave -> (python->rust, rust->python)
+used = Counter()  # how many times each allowed difference was used
+exercised = Counter()  # what the comparison saw and matched (it is not a difference: it shows the coverage)
+diffs = []  # differences outside the list
+translate = {k: ({}, {}) for k in ID_KEYS}  # key -> (python->rust, rust->python)
 
 
-state = {"rewound": False}  # nesta conexão já houve um rewind aprovado
+state = {"rewound": False}  # an approved rewind has already happened on this connection
 
 
 def allow(name):
@@ -67,31 +67,31 @@ def short(value, n=160):
 
 
 def check_id(path, key, a, b):
-    """`a` do Python e `b` do Rust são o mesmo id sorteado, pelo primeiro aparecimento."""
+    """`a` from Python and `b` from Rust are the same drawn id, by first appearance."""
     py_to_rs, rs_to_py = translate[key]
     if a not in py_to_rs and b not in rs_to_py:
         py_to_rs[a] = b
         rs_to_py[b] = a
-        allow(f"{key}: id sorteado (traduzido pelo primeiro aparecimento)")
+        allow(f"{key}: drawn id (translated by first appearance)")
     elif py_to_rs.get(a) == b and rs_to_py.get(b) == a:
         pass
     else:
-        differ(path, a, b, f"{key}: o padrão dos ids não bate (já visto como {py_to_rs.get(a)!r})")
+        differ(path, a, b, f"{key}: the id pattern does not match (already seen as {py_to_rs.get(a)!r})")
 
 
 def erased(py, rs):
-    """O que o filtro de visibilidade do Python apaga: `py` é `None` e `rs` tem o valor."""
+    """What Python's visibility filter erases: `py` is `None` and `rs` has the value."""
     return py is None and rs is not None
 
 
 def cmp_metadata(path, py, rs):
-    """`metadata` de um evento visto por quem não jogou: valores apagados pelo filtro valem."""
+    """`metadata` of an event seen by someone who did not play: values erased by the filter count."""
     if isinstance(py, dict) and isinstance(rs, dict):
         for k in py.keys() | rs.keys():
             if k not in py or k not in rs:
-                differ(f"{path}.{k}", py.get(k, "<ausente>"), rs.get(k, "<ausente>"), "chave só de um lado")
+                differ(f"{path}.{k}", py.get(k, "<absent>"), rs.get(k, "<absent>"), "key on one side only")
             elif k == "token_type" and py[k] == "mine":
-                allow("metadata: o filtro mostra a ficha virada como mine")
+                allow("metadata: the filter shows the flipped token as mine")
             else:
                 cmp_metadata(f"{path}.{k}", py[k], rs[k])
     elif isinstance(py, list) and isinstance(rs, list):
@@ -99,16 +99,16 @@ def cmp_metadata(path, py, rs):
             for i, (x, y) in enumerate(zip(py, rs)):
                 cmp_metadata(f"{path}[{i}]", x, y)
         elif len(py) < len(rs):
-            # O filtro compacta listas de carta ou magia: o Python é o Rust sem alguns itens.
+            # The filter compacts card or spell lists: Python's is Rust's without some items.
             it = iter(rs)
             if all(any(cmp_silent(x, y) for y in it) for x in py):
-                allow("metadata: lista de cartas compactada pelo filtro")
+                allow("metadata: card list compacted by the filter")
             else:
-                differ(path, py, rs, "lista diferente")
+                differ(path, py, rs, "different list")
         else:
-            differ(path, py, rs, "lista mais longa no Python")
+            differ(path, py, rs, "longer list in Python")
     elif erased(py, rs):
-        allow("metadata: valor apagado (null) pelo filtro de visibilidade")
+        allow("metadata: value erased (null) by the visibility filter")
     elif py != rs:
         differ(path, py, rs)
 
@@ -124,29 +124,29 @@ def cmp_silent(py, rs):
 
 
 def cmp_clock(path, py, rs):
-    """O `clock` da visão: tudo igual, menos os tempos (tolerância) e os ids sorteados."""
+    """The view's `clock`: everything equal, except the times (tolerance) and the drawn ids."""
     if py is None and rs is None:
         return
     if py is None and isinstance(rs, dict) and state["rewound"]:
-        allow("clock depois do rewind: o Python perde o relógio (defeito 2), o Rust o mantém")
+        allow("clock after the rewind: Python loses the clock (defect 2), Rust keeps it")
         return
     if not (isinstance(py, dict) and isinstance(rs, dict)):
-        differ(path, short(py, 80), short(rs, 80), "relógio de um lado só")
+        differ(path, short(py, 80), short(rs, 80), "clock on one side only")
         return
-    exercised["relógios da visão comparados (estado, ativo, prontos, pausa, jogadores)"] += 1
+    exercised["view clocks compared (state, active, ready, pause, players)"] += 1
     if list(py) != list(rs):
-        differ(path, list(py), list(rs), "chaves do relógio")
+        differ(path, list(py), list(rs), "clock keys")
     for k in py:
         if k not in rs:
             continue
         sub, a, b = f"{path}.{k}", py[k], rs[k]
         if k == "server_now_ms":
-            allow("clock.server_now_ms: hora do servidor")
+            allow("clock.server_now_ms: server time")
         elif k == "pause":
             if (a is None) != (b is None) or (a and a.get("requested_by") != b.get("requested_by")):
                 differ(sub, a, b)
             elif a:
-                allow("clock.pause.since_ms: hora do servidor")
+                allow("clock.pause.since_ms: server time")
         elif k == "active" and isinstance(a, dict) and isinstance(b, dict):
             for key in a.keys() | b.keys():
                 if key == "request_id":
@@ -158,15 +158,15 @@ def cmp_clock(path, py, rs):
                     differ(f"{sub}.{key}", a.get(key), b.get(key))
         elif k == "players" and isinstance(a, dict) and isinstance(b, dict):
             if list(a) != list(b):
-                differ(sub, list(a), list(b), "jogadores do relógio")
+                differ(sub, list(a), list(b), "clock players")
             for hero in a.keys() & b.keys():
                 for key in a[hero].keys() | b[hero].keys():
                     x, y = a[hero].get(key), b[hero].get(key)
                     if key.endswith("_ms") and isinstance(x, int) and isinstance(y, int):
                         if abs(x - y) > CLOCK_TOLERANCE_MS:
-                            differ(f"{sub}.{hero}.{key}", x, y, f"mais de {CLOCK_TOLERANCE_MS} ms de diferença")
+                            differ(f"{sub}.{hero}.{key}", x, y, f"more than {CLOCK_TOLERANCE_MS} ms of difference")
                         else:
-                            allow(f"clock: tempos dos jogadores dentro de {CLOCK_TOLERANCE_MS} ms (relógio de parede)")
+                            allow(f"clock: players' times within {CLOCK_TOLERANCE_MS} ms (wall clock)")
                     elif x != y:
                         differ(f"{sub}.{hero}.{key}", x, y)
         elif a != b:
@@ -176,16 +176,16 @@ def cmp_clock(path, py, rs):
 def cmp_value(path, py, rs, ctx):
     if isinstance(py, dict) and isinstance(rs, dict):
         if ctx["sem_desfazer"] and ("can_rollback" in py or "can_rollback" in rs):
-            allow("can_rollback: ignorado (--sem-desfazer)")
+            allow("can_rollback: ignored (--sem-desfazer)")
             py = {k: v for k, v in py.items() if k != "can_rollback"}
             rs = {k: v for k, v in rs.items() if k != "can_rollback"}
         elif "can_rollback" in py and "type" in py and "prompt" in py:
-            exercised["pedidos com can_rollback comparados (chave e posição)"] += 1
+            exercised["requests with can_rollback compared (key and position)"] += 1
         if list(py.keys()) != list(rs.keys()):
             if set(py) == set(rs):
-                differ(path, list(py), list(rs), "mesmas chaves, ordem diferente")
+                differ(path, list(py), list(rs), "same keys, different order")
             else:
-                differ(path, sorted(set(py) - set(rs)), sorted(set(rs) - set(py)), "chaves só de um lado (Python | Rust)")
+                differ(path, sorted(set(py) - set(rs)), sorted(set(rs) - set(py)), "keys on one side only (Python | Rust)")
         for k in py:
             if k not in rs:
                 continue
@@ -197,25 +197,25 @@ def cmp_value(path, py, rs, ctx):
             elif k in ID_KEYS and isinstance(py[k], str) and isinstance(rs[k], str):
                 check_id(sub, k, py[k], rs[k])
             elif k == "id" and ".starting_position.requests[" in path and isinstance(py[k], str):
-                # O pedido de troca de posição: o mesmo namespace do `request_id` que o cliente
-                # devolve em `respond_swap`.
+                # The position swap request: the same `request_id` namespace the client
+                # returns in `respond_swap`.
                 check_id(sub, "request_id", py[k], rs[k])
             elif k == "view" and ctx["sem_visao"] and ctx["top"]:
                 if isinstance(py[k], dict) and isinstance(rs[k], dict):
-                    allow("view: conteúdo ignorado (--sem-visao, F1a)")
+                    allow("view: content ignored (--sem-visao, F1a)")
                 else:
-                    differ(sub, short(py[k], 40), short(rs[k], 40), "view tem de ser objeto nos dois")
+                    differ(sub, short(py[k], 40), short(rs[k], 40), "view has to be an object on both")
             elif k == "events" and ctx["tolerant_events"] and ctx["top"]:
                 cmp_events(sub, py[k], rs[k])
             else:
                 cmp_value(sub, py[k], rs[k], {**ctx, "top": False})
     elif isinstance(py, list) and isinstance(rs, list):
         if len(py) != len(rs):
-            differ(path, f"{len(py)} itens", f"{len(rs)} itens", "listas de tamanhos diferentes")
+            differ(path, f"{len(py)} items", f"{len(rs)} items", "lists of different sizes")
         for i, (x, y) in enumerate(zip(py, rs)):
             cmp_value(f"{path}[{i}]", x, y, {**ctx, "top": False})
     elif type(py) is not type(rs) and not (isinstance(py, (int, float)) and isinstance(rs, (int, float))):
-        differ(path, py, rs, "tipos diferentes")
+        differ(path, py, rs, "different types")
     elif (
         path.endswith(".ERROR.detail")
         and isinstance(py, str)
@@ -223,8 +223,8 @@ def cmp_value(path, py, rs, ctx):
         and py.startswith("1 validation error for InputResponse")
         and rs == "request_id must be a string"
     ):
-        # F8: o texto do `ValidationError` do Pydantic para um `request_id` que não é texto.
-        allow("SUBMIT_INPUT: texto do ValidationError do Pydantic para um request_id que não é texto")
+        # F8: the text of Pydantic's `ValidationError` for a `request_id` that is not text.
+        allow("SUBMIT_INPUT: text of Pydantic's ValidationError for a request_id that is not text")
     elif (
         path.endswith(".ERROR.detail")
         and isinstance(py, str)
@@ -232,13 +232,13 @@ def cmp_value(path, py, rs, ctx):
         and py.startswith("1 validation error for Hex")
         and rs.startswith("Invalid destination")
     ):
-        # F11: o texto do `ValidationError` do Pydantic para um `destination` que não é um hex.
-        allow("STARTING_POSITION: texto do ValidationError do Pydantic para um destino que não é hex")
+        # F11: the text of Pydantic's `ValidationError` for a `destination` that is not a hex.
+        allow("STARTING_POSITION: text of Pydantic's ValidationError for a destination that is not a hex")
     elif path.endswith(".ERROR.detail") and isinstance(py, str) and isinstance(rs, str) and ping_diff(path, py, rs):
         pass
     elif py != rs:
-        # Um texto com ids sorteados dentro (o `ERROR` de `request_id` velho cita o pedido em
-        # aberto): igual se o resto bate e cada id é o mesmo, pelo primeiro aparecimento.
+        # A text with drawn ids inside (the `ERROR` for an old `request_id` cites the open
+        # request): equal if the rest matches and each id is the same, by first appearance.
         a, b = HEX32.findall(py) if isinstance(py, str) else [], HEX32.findall(rs) if isinstance(rs, str) else []
         if a and len(a) == len(b) and HEX32.sub("<id>", py) == HEX32.sub("<id>", rs):
             for x, y in zip(a, b):
@@ -247,23 +247,23 @@ def cmp_value(path, py, rs, ctx):
             differ(path, py, rs)
 
 
-# Lote B, `PING` de carta e de casa: onde o texto do erro difere de propósito (seção 7). O status é o mesmo
-# (`ERROR`, a conexão segue); muda o texto, e só nestes casos: o do `ValidationError` do Pydantic para um hex
-# cuja soma não dá zero, e o inteiro além de 64 bits (o Python lê como `int`; o `serde_json`, sem a
-# precisão arbitrária, lê como número fracionário, como o `1e30`).
+# Batch B, `PING` of a card and of a tile: where the error text differs on purpose (section 7). The status is the same
+# (`ERROR`, the connection goes on); the text changes, and only in these cases: Pydantic's `ValidationError` for a hex
+# whose sum is not zero, and the integer beyond 64 bits (Python reads it as `int`; `serde_json`, without
+# arbitrary precision, reads it as a fractional number, like `1e30`).
 PING_DIFFS = (
     ("ping-casa-s-errado", "1 validation error for Hex", "PING hex is not on the board",
-     "PING: texto do ValidationError do Pydantic para um hex cuja soma não é zero"),
+     "PING: text of Pydantic's ValidationError for a hex whose sum is not zero"),
     ("ping-casa-enorme", "PING hex is not on the board", "PING hex coordinates must be integers",
-     "PING: coordenada inteira além de 64 bits (o Rust a lê como número fracionário)"),
+     "PING: integer coordinate beyond 64 bits (Rust reads it as a fractional number)"),
     ("ping-indice-enorme", "PING card target is not currently on the table",
      "PING card target zone requires a non-negative index",
-     "PING: índice inteiro além de 64 bits (o Rust o lê como número fracionário)"),
+     "PING: integer index beyond 64 bits (Rust reads it as a fractional number)"),
 )
 
 
 def ping_diff(path, py, rs):
-    """Registra e devolve `True` se `py` e `rs` são uma das diferenças de texto do `PING` da lista."""
+    """Records and returns `True` if `py` and `rs` are one of the `PING` text differences in the list."""
     for label, py_text, rs_text, note in PING_DIFFS:
         if label in path and py.startswith(py_text) and rs == rs_text:
             allow(note)
@@ -272,13 +272,13 @@ def ping_diff(path, py, rs):
 
 
 def cmp_events(path, py, rs):
-    """Eventos recebidos por quem não jogou: tudo igual, menos o que o filtro apaga em `metadata`."""
+    """Events received by someone who did not play: everything equal, except what the filter erases in `metadata`."""
     if not (isinstance(py, list) and isinstance(rs, list)) or len(py) != len(rs):
-        differ(path, short(py, 60), short(rs, 60), "lista de eventos diferente")
+        differ(path, short(py, 60), short(rs, 60), "different event list")
         return
     for i, (x, y) in enumerate(zip(py, rs)):
         if not (isinstance(x, dict) and isinstance(y, dict)) or list(x) != list(y):
-            differ(f"{path}[{i}]", short(x, 80), short(y, 80), "evento com chaves diferentes")
+            differ(f"{path}[{i}]", short(x, 80), short(y, 80), "event with different keys")
             continue
         for k in x:
             if k == "metadata":
@@ -295,7 +295,7 @@ def signature(fr):
     m = fr["msg"]
     extra = f":{m['result_type']}" if m.get("type") == "ACTION_RESULT" else ""
     kind = m.get("type")
-    # A sonda da sala manda `type` que não é texto (número, lista, objeto): a assinatura só mostra o texto.
+    # The room probe sends a `type` that is not text (number, list, object): the signature only shows the text.
     return f"{fr['dir']}:{kind if isinstance(kind, str) or kind is None else 'RAW'}{extra}"
 
 
@@ -305,17 +305,17 @@ NO_CTX = {"sem_visao": False, "sem_desfazer": False, "tolerant_events": False, "
 def cmp_frame(where, py, rs, sem_visao, sem_desfazer):
     if py["dir"] == "close":
         if (py.get("code"), py.get("reason")) != (rs.get("code"), rs.get("reason")):
-            differ(where, (py.get("code"), py.get("reason")), (rs.get("code"), rs.get("reason")), "fechamento")
+            differ(where, (py.get("code"), py.get("reason")), (rs.get("code"), rs.get("reason")), "close")
         return
     if "raw" in py or "raw" in rs:
         if py.get("raw") != rs.get("raw"):
-            differ(where, py.get("raw"), rs.get("raw"), "texto enviado")
+            differ(where, py.get("raw"), rs.get("raw"), "text sent")
         return
     msg_py, msg_rs = py["msg"], rs["msg"]
     if py["dir"] == "send" and msg_py.get("type") == "ROLLBACK":
-        exercised["ROLLBACK enviados"] += 1
-    # Quem jogou recebe os próprios eventos inteiros (`client_action_id`); os outros, o que o
-    # filtro deixa passar. O `ACTION_RESULT` é sempre do autor.
+        exercised["ROLLBACKs sent"] += 1
+    # Whoever played receives their own whole events (`client_action_id`); the others, what the
+    # filter lets through. The `ACTION_RESULT` is always the author's.
     mine = msg_py.get("type") == "ACTION_RESULT" or "client_action_id" in msg_py
     ctx = {
         "sem_visao": sem_visao,
@@ -326,22 +326,22 @@ def cmp_frame(where, py, rs, sem_visao, sem_desfazer):
     cmp_value(f"{where}.{msg_py.get('type')}", msg_py, msg_rs, ctx)
 
 
-# F8, `gravar_sessao.py --sala`: onde o Rust responde diferente do Python **de propósito** (seção 7 do
-# desenho). Cada conexão `sala-dif-*` não é comparada quadro a quadro: o que o Rust tem de responder
-# está aqui, e o que o Python fez fica registrado na contagem das diferenças usadas.
+# F8, `gravar_sessao.py --sala`: where Rust answers differently from Python **on purpose** (section 7 of the
+# design). Each `sala-dif-*` connection is not compared frame by frame: what Rust has to answer
+# is here, and what Python did is recorded in the count of the differences used.
 SALA_DIF = {
     "sala-dif-nao-objeto-lista": ("ERROR", "Message must be a JSON object"),
     "sala-dif-nao-objeto-nulo": ("ERROR", "Message must be a JSON object"),
     "sala-dif-nao-objeto-numero": ("ERROR", "Message must be a JSON object"),
     "sala-dif-nao-objeto-texto": ("ERROR", "Message must be a JSON object"),
     "sala-dif-espectador-nao-objeto": ("ERROR", "Message must be a JSON object"),
-    # O Python aceita `NaN` (fora do JSON) e um texto aninhado além de 128 níveis; o Rust os recusa
-    # como qualquer texto que não é JSON.
+    # Python accepts `NaN` (outside JSON) and a text nested beyond 128 levels; Rust refuses them
+    # like any text that is not JSON.
     "sala-dif-tipo-lista": ("ERROR", "Unknown message type: ['a']"),
     "sala-dif-tipo-objeto": ("ERROR", "Unknown message type: {'a': 1}"),
     "sala-dif-nan": ("ERROR", "Invalid JSON"),
     "sala-dif-aninhado-fechado": ("ERROR", "Invalid JSON"),
-    # Quadro binário com JSON válido: o Rust lê como texto, o Python derruba a conexão.
+    # Binary frame with valid JSON: Rust reads it as text, Python drops the connection.
     "sala-dif-binario": ("STATE_UPDATE", None),
 }
 
@@ -350,42 +350,42 @@ def check_sala_dif(conn, py, rs):
     kind, detail = SALA_DIF[conn]
     got = [(f["msg"].get("type"), f["msg"].get("detail")) for f in rs if f["dir"] == "recv"]
     if got[1:] != [(kind, detail)]:
-        differ(conn, f"{kind}: {detail}", got[1:], "o Rust devia responder isto à entrada inválida")
+        differ(conn, f"{kind}: {detail}", got[1:], "Rust should answer this to the invalid input")
         return
-    what = " ".join(signature(f) for f in py[1:]) or "nada"
-    allow(f"entrada inválida (F8) {conn[len('sala-dif-'):]}: Rust responde {kind}; Python: {what}")
+    what = " ".join(signature(f) for f in py[1:]) or "nothing"
+    allow(f"invalid input (F8) {conn[len('sala-dif-'):]}: Rust answers {kind}; Python: {what}")
 
 
-# Varredura final, `gravar_sessao.py --torta`, as respostas que o Rust trata diferente de propósito:
-# (1) a mensagem acima do teto do Rust (`GOA2_MAX_MESSAGE_BYTES`, 64 KiB) fecha a conexão com 1009; o Python (teto de
-# 16 MiB) a processa como qualquer resposta torta; (2) `dif-upgrade-carta-lista`: o `card_id` que não é texto no
-# `UPGRADE_PHASE` derruba a conexão do Python (`TypeError` em `process_stack`, defeito 8) e deixa a partida sem passo
-# para receber resposta; o Rust pergunta de novo.
+# Final sweep, `gravar_sessao.py --torta`, the answers that Rust treats differently on purpose:
+# (1) the message above Rust's cap (`GOA2_MAX_MESSAGE_BYTES`, 64 KiB) closes the connection with 1009; Python (cap of
+# 16 MiB) processes it like any malformed answer; (2) `dif-upgrade-carta-lista`: the `card_id` that is not text in the
+# `UPGRADE_PHASE` drops Python's connection (`TypeError` in `process_stack`, defect 8) and leaves the game with no step
+# to receive an answer; Rust asks again.
 TORTA_DIF = {"torta-dif-gigante", "torta-dif-upgrade-carta-lista"}
 
 
 def check_torta_dif(conn, py, rs):
-    what = " ".join(signature(f) for f in py[1:]) or "nada"
+    what = " ".join(signature(f) for f in py[1:]) or "nothing"
     if conn == "torta-dif-gigante":
         closes = [f for f in rs if f["dir"] == "close"]
         if not closes or closes[-1].get("code") != 1009:
-            differ(conn, 1009, [f["dir"] for f in rs], "o Rust devia fechar com 1009 uma mensagem acima do teto")
+            differ(conn, 1009, [f["dir"] for f in rs], "Rust should close with 1009 a message above the cap")
             return
-        allow(f"mensagem acima do teto (varredura final): Rust fecha com 1009; Python: {what}")
+        allow(f"message above the cap (final sweep): Rust closes with 1009; Python: {what}")
         return
     got = torta_outcome(rs)
     if got != [("ACTION_RESULT", "INPUT_NEEDED"), ("STATE_UPDATE", "UPGRADE_PHASE")]:
-        differ(conn, "ACTION_RESULT INPUT_NEEDED + STATE_UPDATE UPGRADE_PHASE", got, "o Rust devia perguntar de novo")
+        differ(conn, "ACTION_RESULT INPUT_NEEDED + STATE_UPDATE UPGRADE_PHASE", got, "Rust should ask again")
         return
-    allow("`card_id` que não é texto no UPGRADE_PHASE (defeito 8 do Python): o Python derruba a conexão e trava a "
-          f"partida; o Rust pergunta de novo. Python: {what}")
+    allow("`card_id` that is not text in the UPGRADE_PHASE (Python defect 8): Python drops the connection and stalls the "
+          f"game; Rust asks again. Python: {what}")
 
 
-LONG_HEX = re.compile(r"[0-9a-f]{32,}")  # o `request_id` sorteado, e o `corpo-request-id-comprido` (ele repetido)
+LONG_HEX = re.compile(r"[0-9a-f]{32,}")  # the drawn `request_id`, and the `corpo-request-id-comprido` (repeated)
 
 
 def torta_outcome(frames):
-    """O que o servidor fez com a mensagem torta (o primeiro envio da conexão), sem os ids sorteados."""
+    """What the server did with the malformed message (the connection's first send), without the drawn ids."""
     sent, out = False, []
     for f in frames:
         if f["dir"] == "send":
@@ -393,13 +393,13 @@ def torta_outcome(frames):
                 break
             sent = True
         elif sent and f["dir"] == "close":
-            out.append(("fecha", f.get("code")))
+            out.append(("close", f.get("code")))
         elif sent:
             m = f["msg"]
             if m.get("type") == "ERROR":
                 detail = LONG_HEX.sub("<id>", m.get("detail", ""))
                 if detail.startswith(("1 validation error for InputResponse", "request_id must be a string")):
-                    detail = "request_id que não é texto"  # o texto do Pydantic x o do Rust (já permitido)
+                    detail = "request_id that is not text"  # the Pydantic text x Rust's (already allowed)
                 out.append(("ERROR", detail))
             elif m.get("type") == "ACTION_RESULT":
                 out.append(("ACTION_RESULT", m.get("result_type")))
@@ -409,12 +409,12 @@ def torta_outcome(frames):
 
 
 def check_torta(conn, py, rs):
-    """Uma resposta torta a um pedido em aberto (`gravar_sessao.py --torta`).
+    """A malformed answer to an open request (`gravar_sessao.py --torta`).
 
-    A tabela de saídas, não os quadros: depois da primeira resposta aceita o Python tem um `request_id` novo e o
-    Rust o antigo, então as conexões seguintes não se comparam por padrão de id. Vale: (1) igual nos dois;
-    (2) a diferença de propósito do `SUBMIT_INPUT` que o motor não lê (abaixo); (3) quando o Rust recusa, a visão de
-    `GET_VIEW` depois é a de antes (o estado não mexeu); (4) o Rust responde ao `GET_VIEW` (a partida segue de pé).
+    The table of outputs, not the frames: after the first accepted answer Python has a new `request_id` and
+    Rust the old one, so the following connections are not compared by id pattern. It holds: (1) equal on both;
+    (2) the intentional difference of the `SUBMIT_INPUT` that the engine does not read (below); (3) when Rust refuses, the view from
+    `GET_VIEW` afterwards is the one from before (the state did not move); (4) Rust answers the `GET_VIEW` (the game stays up).
     """
     po, ro = torta_outcome(py), torta_outcome(rs)
     label = conn[len("torta-"):]
@@ -422,17 +422,17 @@ def check_torta(conn, py, rs):
     if ro and ro[0][0] == "ERROR":
         views = [m for m in recv if m.get("type") == "STATE_UPDATE"]
         if len(views) < 2 or views[0] != views[-1]:
-            differ(conn, "visão de antes == visão de depois", [m.get("type") for m in recv],
-                   "o Rust recusou e o estado devia ficar igual")
+            differ(conn, "view before == view after", [m.get("type") for m in recv],
+                   "Rust refused and the state should stay the same")
     if not [m for m in recv if m.get("type") == "STATE_UPDATE"][-1:]:
-        differ(conn, "STATE_UPDATE ao GET_VIEW", [m.get("type") for m in recv], "o Rust devia seguir de pé")
+        differ(conn, "STATE_UPDATE to the GET_VIEW", [m.get("type") for m in recv], "Rust should have stayed up")
     if po == ro:
-        allow(f"resposta torta (varredura final): a mesma nos dois ({'; '.join(f'{a} {b}' for a, b in ro) or 'nada'})")
+        allow(f"malformed answer (final sweep): the same on both ({'; '.join(f'{a} {b}' for a, b in ro) or 'nothing'})")
     elif po[:1] == [("ACTION_RESULT", "INPUT_NEEDED")] and ro == [("ERROR", "Invalid selection")]:
-        allow("resposta torta que o motor não lê (varredura final): o Python aceita e pergunta de novo (id novo, "
-              "`STATE_UPDATE` a todos); o Rust recusa com ERROR \"Invalid selection\" e o estado fica")
+        allow("malformed answer that the engine does not read (final sweep): Python accepts and asks again (new id, "
+              "`STATE_UPDATE` to everyone); Rust refuses with ERROR \"Invalid selection\" and the state stays")
     else:
-        differ(conn, po, ro, f"resposta torta `{label}`: saídas diferentes")
+        differ(conn, po, ro, f"malformed answer `{label}`: different outputs")
 
 
 def load(path):
@@ -469,8 +469,8 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
                 if tag == "equal":
                     pairs += list(zip(range(i1, i2), range(j1, j2)))
                 else:
-                    differ(f"{conn} quadros {i1}..{i2} (Python) x {j1}..{j2} (Rust)", sig_a[i1:i2], sig_b[j1:j2],
-                           "sequência de mensagens diferente")
+                    differ(f"{conn} frames {i1}..{i2} (Python) x {j1}..{j2} (Rust)", sig_a[i1:i2], sig_b[j1:j2],
+                           "different message sequence")
         for i, j in pairs:
             cmp_frame(f"{conn}#{i}", a[i], b[j], sem_visao, sem_desfazer)
             msg = a[i].get("msg") or {}
@@ -478,18 +478,18 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
                 family = msg.get("family")
             elif a[i]["dir"] == "recv" and msg.get("type") == "OVERRIDE_RESOLVED" and msg.get("outcome") == "applied":
                 state["rewound"] = state["rewound"] or family == "rewind"
-    allow("ordem entre conexões diferentes: ignorada (cada conexão é comparada à parte)")
+    allow("order between different connections: ignored (each connection is compared on its own)")
     return len(py), total
 
 
 HEX32 = re.compile(r"\b[0-9a-f]{32}\b")
-# O texto de um destino que não é hex: o do Pydantic (Python) e o do Rust (já permitido nos quadros).
+# The text of a destination that is not a hex: Pydantic's (Python) and Rust's (already allowed in the frames).
 BAD_DESTINATION = re.compile(r"'detail': '(?:1 validation error for Hex.*?|Invalid destination: [^']*)'\}")
 BAD_REQUEST_ID = re.compile(r"'detail': '(?:1 validation error for InputResponse.*?|request_id must be a string)'\}")
 
 
 def probe_sections(path):
-    """Linhas da sonda (`gravar_sessao.py`), por seção, sem o que muda de uma execução para outra."""
+    """Probe lines (`gravar_sessao.py`), per section, without what changes from one run to another."""
     sections, current = {}, None
     for line in open(path, encoding="utf-8"):
         line = line.rstrip("\n")
@@ -505,10 +505,10 @@ DETAIL = re.compile(r"'detail': '(.*?)'\}")
 
 
 def same_but_ping_texts(la, lb):
-    """As linhas `erros:` da sonda só diferem nos textos de `PING` de `PING_DIFFS` (item a item, na ordem).
+    """The `errors:` lines of the probe only differ in the `PING` texts of `PING_DIFFS` (item by item, in order).
 
-    Os quadros já foram conferidos um a um, com o rótulo da conexão (`cmp_value`); aqui o rótulo não existe,
-    então vale o par de textos. O que sobra da linha, fora dos `detail`, tem de ser igual.
+    The frames were already checked one by one, with the connection's label (`cmp_value`); here the label does not exist,
+    so the pair of texts counts. What remains of the line, outside the `detail`s, has to be equal.
     """
     if len(la) != len(lb):
         return False
@@ -516,8 +516,8 @@ def same_but_ping_texts(la, lb):
         if DETAIL.sub("<d>", x) != DETAIL.sub("<d>", y):
             return False
         for a, b in zip(DETAIL.findall(x), DETAIL.findall(y)):
-            # `norm` já trocou o texto do Pydantic para um hex pelo marcador (`BAD_DESTINATION`).
-            a = "1 validation error for Hex" if a == "<destino que não é hex>" else a
+            # `norm` already swapped Pydantic's text for a hex with the marker (`BAD_DESTINATION`).
+            a = "1 validation error for Hex" if a == "<destination that is not hex>" else a
             if a != b and not any(a.startswith(p) and b == r for _, p, r, _ in PING_DIFFS):
                 return False
     return True
@@ -526,106 +526,106 @@ def same_but_ping_texts(la, lb):
 def compare_probes(py_path, rs_path):
     py, rs = probe_sections(py_path), probe_sections(rs_path)
 
-    # A extensão negociada (F9): a biblioteca da sonda oferece `permessage-deflate` como o navegador, e
-    # o Rust tem de aceitar em todas as conexões, como o Python. A sonda lê as mensagens já
-    # descomprimidas; o que o servidor respondeu no cabeçalho está na seção 7 do desenho.
+    # The negotiated extension (F9): the probe's library offers `permessage-deflate` like the browser, and
+    # Rust has to accept on every connection, like Python. The probe reads the messages already
+    # decompressed; what the server answered in the header is in section 7 of the design.
     connected = lambda path: [  # noqa: E731
-        ln.rstrip("\n") for ln in open(path, encoding="utf-8") if ln.startswith("conectado ")
+        ln.rstrip("\n") for ln in open(path, encoding="utf-8") if ln.startswith("connected ")
     ]
     ea, eb = connected(py_path), connected(rs_path)
     if ea != eb:
-        differ("sonda extensões negociadas", ea, eb, "o Rust tem de negociar o que o Python negocia")
+        differ("probe negotiated extensions", ea, eb, "Rust has to negotiate what Python negotiates")
     elif ea:
-        exercised[f"extensão negociada em {len(ea)} conexões: {ea[0].split('extensões:')[1].strip()}"] += len(ea)
+        exercised[f"extension negotiated on {len(ea)} connections: {ea[0].split('extensions:')[1].strip()}"] += len(ea)
     key = lambda s, n: next((k for k in s if k.startswith(n)), None)  # noqa: E731
 
-    # REST: o mesmo status e o mesmo corpo, sem o cabeçalho `server` e sem os tokens.
+    # REST: the same status and the same body, without the `server` header and without the tokens.
     def rest(lines):
         out = []
         for line in lines:
             line = line.replace("'server': 'uvicorn', ", "").replace(", 'server': 'uvicorn'", "")
-            line = re.sub(r" \{[^}]*\} ", " ", line, count=1)  # cabeçalhos: só o status e o corpo contam
+            line = re.sub(r" \{[^}]*\} ", " ", line, count=1)  # headers: only the status and the body count
             out.append(re.sub(r'"game_id":"[0-9a-f]{12}"', '"game_id":"<id>"', HEX32.sub("<token>", line)))
         return out
 
     ka, kb = key(py, "== REST"), key(rs, "== REST")
     ra, rb = rest(py[ka]), rest(rs[kb])
     if len(ra) != len(rb):
-        differ("sonda REST", len(ra), len(rb), "número de linhas")
+        differ("probe REST", len(ra), len(rb), "number of lines")
     for i, (x, y) in enumerate(zip(ra, rb)):
         if x == y:
             continue
         if " /heroes/metadata -> 200" in x or " /drafts/maps -> 200" in x:
-            # Heróis e mapas ainda não portados ficam fora das listas: a do Rust é a do Python
-            # sem alguns itens, na mesma ordem.
+            # Heroes and maps not yet ported stay out of the lists: Rust's is Python's
+            # without some items, in the same order.
             body_a, body_b = json.loads(x.split(" ", 5)[-1]), json.loads(y.split(" ", 5)[-1])
             it = iter(body_a)
             if all(item in it for item in body_b):
-                allow("listas de heróis e de mapas: só o que o motor já porta")
+                allow("hero and map lists: only what the engine already ports")
                 continue
-        differ(f"sonda REST linha {i + 1}", x[:200], y[:200])
-    allow("cabeçalhos HTTP `date` e `server`, texto `msg` do 422, `game_id` e tokens: fora da comparação")
+        differ(f"probe REST line {i + 1}", x[:200], y[:200])
+    allow("HTTP headers `date` and `server`, `msg` text of the 422, `game_id` and tokens: outside the comparison")
 
-    # Handshakes recusados: no Python, HTTP 403; no Rust, aceita e fecha com 4001, 4003 ou 4004.
-    # A sonda usa um token de espectador no jogo "outra": o token existe, mas é de outra partida.
-    expected = {"token inválido": 4001, "token de outra partida": 4003, "sem token": 4001}
+    # Refused handshakes: in Python, HTTP 403; in Rust, it accepts and closes with 4001, 4003 or 4004.
+    # The probe uses a spectator token in the game "other": the token exists, but belongs to another game.
+    expected = {"invalid token": 4001, "another game's token": 4003, "no token": 4001}
     lines = rs[key(rs, "== WebSocket")]
     for label, code in expected.items():
         start = next((i for i, ln in enumerate(lines) if ln.startswith(label)), None)
         got = None
         if start is not None:
-            got = next((ln for ln in lines[start + 1 : start + 4] if "fechado com código" in ln), None)
-        if got and f"código {code} " in got:
-            allow("link inválido: Python recusa com HTTP 403, Rust aceita e fecha com 4001/4003/4004 (decisão 3)")
+            got = next((ln for ln in lines[start + 1 : start + 4] if "closed with code" in ln), None)
+        if got and f"code {code} " in got:
+            allow("invalid link: Python refuses with HTTP 403, Rust accepts and closes with 4001/4003/4004 (decision 3)")
         else:
-            differ(f"sonda handshake '{label}'", "HTTP 403", got, f"o Rust devia fechar com {code}")
+            differ(f"probe handshake '{label}'", "HTTP 403", got, f"Rust should close with {code}")
 
-    # Substituição de socket: o mesmo fechamento 4002 (sem o instante).
-    sa, sb = key(py, "== substituição"), key(rs, "== substituição")
+    # Socket replacement: the same 4002 close (without the instant).
+    sa, sb = key(py, "== socket replacement"), key(rs, "== socket replacement")
     strip = lambda ls: [re.sub(r"'t': [0-9.]+, ", "", ln) for ln in ls]  # noqa: E731
     if strip(py[sa]) != strip(rs[sb]):
-        differ("sonda 4002", py[sa], rs[sb])
+        differ("probe 4002", py[sa], rs[sb])
 
-    # O histórico de decisões (`--rewind-em`): sem ids nem tempos, tem de ser idêntico.
-    hist = lambda s: [ln for k in s for ln in s[k] if ln.startswith("histórico ")]  # noqa: E731
+    # The decision history (`--rewind-em`): without ids or times, it has to be identical.
+    hist = lambda s: [ln for k in s for ln in s[k] if ln.startswith("history ")]  # noqa: E731
     ha, hb = hist(py), hist(rs)
     if len(ha) != len(hb):
-        differ("sonda histórico", len(ha), len(hb), "número de históricos")
+        differ("probe history", len(ha), len(hb), "number of histories")
     for x, y in zip(ha, hb):
         if x == y:
-            exercised["históricos de decisões iguais (rótulos, índices, superseded)"] += 1
+            exercised["equal decision histories (labels, indexes, superseded)"] += 1
         else:
-            differ(f"sonda {x.split(' -> ')[0]}", x[:300], y[:300])
-    for n in ("rewind: decisões no log", "rewind: decisões no log depois"):
+            differ(f"probe {x.split(' -> ')[0]}", x[:300], y[:300])
+    for n in ("rewind: decisions in the log", "rewind: decisions in the log after"):
         la = [ln for k in py for ln in py[k] if ln.startswith(n)]
         lb = [ln for k in rs for ln in rs[k] if ln.startswith(n)]
         if la != lb:
-            differ(f"sonda '{n}'", la, lb)
+            differ(f"probe '{n}'", la, lb)
 
-    # `--relogio`: o que a sonda fez com o relógio (quem deixou o prazo vencer) tem de ser igual.
-    clock_lines = lambda s: [ln for k in s for ln in s[k] if ln.startswith("relógio")]  # noqa: E731
+    # `--relogio`: what the probe did with the clock (who let the deadline expire) has to be equal.
+    clock_lines = lambda s: [ln for k in s for ln in s[k] if ln.startswith("clock")]  # noqa: E731
     ca, cb = clock_lines(py), clock_lines(rs)
     if ca != cb:
-        differ("sonda relógio", ca, cb)
+        differ("probe clock", ca, cb)
     elif ca:
-        exercised["linhas da sonda do relógio iguais"] += len(ca)
+        exercised["equal clock probe lines"] += len(ca)
 
-    # Erros recebidos pela sonda e quantas decisões foram jogadas.
-    for n in ("decisões jogadas", "desfazeres pedidos"):
+    # Errors received by the probe and how many decisions were played.
+    for n in ("decisions played", "undos requested"):
         la = [ln for k in py for ln in py[k] if ln.startswith(n)]
         lb = [ln for k in rs for ln in rs[k] if ln.startswith(n)]
         if la != lb:
-            differ(f"sonda '{n}'", la, lb)
-    for name in ("erros:",):
-        # Os ids sorteados que o texto cita já foram conferidos nos quadros (`cmp_value`).
+            differ(f"probe '{n}'", la, lb)
+    for name in ("errors:",):
+        # The drawn ids that the text cites were already checked in the frames (`cmp_value`).
         norm = lambda ln: BAD_REQUEST_ID.sub(  # noqa: E731
-            "'detail': '<request_id que não é texto>'}",
-            BAD_DESTINATION.sub("'detail': '<destino que não é hex>'}", HEX32.sub("<id>", ln)),
+            "'detail': '<request_id that is not text>'}",
+            BAD_DESTINATION.sub("'detail': '<destination that is not hex>'}", HEX32.sub("<id>", ln)),
         )
         la = [norm(ln) for k in py for ln in py[k] if ln.startswith(name)]
         lb = [norm(ln) for k in rs for ln in rs[k] if ln.startswith(name)]
         if la != lb and not same_but_ping_texts(la, lb):
-            differ(f"sonda '{name}'", la, lb)
+            differ(f"probe '{name}'", la, lb)
 
 
 def main():
@@ -638,27 +638,27 @@ def main():
     args = ap.parse_args()
 
     conns, frames = compare_sessions(args.python_jsonl, args.rust_jsonl, args.sem_visao, args.sem_desfazer)
-    print(f"conexões: {conns}; quadros do Python: {frames}")
+    print(f"connections: {conns}; Python frames: {frames}")
     if args.sondas:
         compare_probes(*args.sondas)
 
-    print("\n== diferenças permitidas usadas (lista da seção 7) ==")
+    print("\n== allowed differences used (section 7 list) ==")
     for name, n in sorted(used.items()):
         print(f"{n:6d}  {name}")
-    print("        de propósito, fora do que a sonda exercita: cliente lento é desconectado; tetos de memória;")
-    print("        parâmetros da compressão na resposta do handshake (sem janela entre mensagens) e o nível do")
-    print("        deflate (seção 7, F9): a sonda confere que a extensão é negociada e lê as mensagens descomprimidas")
-    print("\n== o que a comparação exercitou ==")
+    print("        on purpose, outside what the probe exercises: a slow client is disconnected; memory caps;")
+    print("        compression parameters in the handshake response (no window between messages) and the")
+    print("        deflate level (section 7, F9): the probe checks that the extension is negotiated and reads the messages decompressed")
+    print("\n== what the comparison exercised ==")
     for name, n in sorted(exercised.items()):
         print(f"{n:6d}  {name}")
 
-    print(f"\n== diferenças fora da lista: {len(diffs)} ==")
+    print(f"\n== differences outside the list: {len(diffs)} ==")
     for path, a, b, note in diffs[:40]:
         print(f"- {path}{': ' + note if note else ''}")
         print(f"    python: {short(a)}")
         print(f"    rust:   {short(b)}")
     if len(diffs) > 40:
-        print(f"... e mais {len(diffs) - 40}")
+        print(f"... and {len(diffs) - 40} more")
     sys.exit(1 if diffs else 0)
 
 

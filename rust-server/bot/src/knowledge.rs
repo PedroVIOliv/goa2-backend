@@ -1,37 +1,37 @@
-//! O que se sabe em público das cartas de um herói inimigo: os baralhos que ele pode ter.
+//! What is publicly known of an enemy hero's cards: the decks they may have.
 //!
-//! Referência: `goa2/domain/card_knowledge.py` (`build_public_card_knowledge`,
-//! `enumerate_static_loadout_hypotheses`) e `HeuristicAgent._public_target_loadouts`. Só o que o
-//! risco de esquiva lê de um herói **inimigo** do bot: o nível, os itens, as cartas reveladas em
-//! público (`HeroState::revealed`, gravado só com `Game::tracks_reveals`) e as cartas que já
-//! foram para a mesa ou para o descarte, viradas para cima. Nunca a mão, a carta escondida nem o
-//! baralho dele.
+//! Reference: `goa2/domain/card_knowledge.py` (`build_public_card_knowledge`,
+//! `enumerate_static_loadout_hypotheses`) and `HeuristicAgent._public_target_loadouts`. Only what the
+//! dodge risk reads of an **enemy** hero of the bot: the level, the items, the cards revealed in
+//! public (`HeroState::revealed`, recorded only with `Game::tracks_reveals`) and the cards that already
+//! went to the table or to the discard, face up. Never the hand, the hidden card nor their
+//! deck.
 //!
-//! Um baralho possível é a lista de cartas que ele pode ter na mão agora: as iniciais (nível I e
-//! básicas), trocadas pelas de nível II e III que o nível dele permite, menos as já gastas.
+//! A possible deck is the list of cards they may have in hand now: the initial ones (level I and
+//! basic), swapped for the level II and III ones that their level allows, minus the ones already spent.
 //!
-//! As hipóteses de upgrade (`hypotheses`) também servem ao sorteio do oculto (`determinize`), que
-//! as pede com os três graus de condicionamento de itens do Python (`Items`) e na **mesma ordem**:
-//! o `rng.choice` escolhe por posição, então a ordem da lista é parte do resultado.
+//! The upgrade hypotheses (`hypotheses`) also serve the hidden draw (`determinize`), which
+//! asks for them with Python's three degrees of item conditioning (`Items`) and in the **same order**:
+//! `rng.choice` picks by position, so the list's order is part of the result.
 
 use goa2::data::{Color, Stat, Tier};
 use goa2::domain::state::{CardId, Game, State};
 
-/// `_NONSTANDARD_HEROES`: heróis cujo baralho o upgrade comum não descreve.
+/// `_NONSTANDARD_HEROES`: heroes whose deck the ordinary upgrade does not describe.
 const NONSTANDARD: [&str; 3] = ["Min", "Dodger", "Snorri"];
 
-/// `_UPGRADE_COLORS`, na ordem fixa de uma vaga por cor.
+/// `_UPGRADE_COLORS`, in the fixed order of one slot per color.
 const UPGRADE_COLORS: [Color; 3] = [Color::Red, Color::Blue, Color::Green];
 
-/// `has_standard_loadout_provenance`: os itens e as cartas reveladas identificam o baralho do herói
-/// (todos, menos `NONSTANDARD`).
+/// `has_standard_loadout_provenance`: the items and the revealed cards identify the hero's deck
+/// (all, except `NONSTANDARD`).
 pub(crate) fn has_standard_loadout(name: &str) -> bool {
     !NONSTANDARD.contains(&name)
 }
 
-/// Os baralhos possíveis do herói `h` (um por hipótese de upgrade) ou `None` quando o público
-/// não sustenta nenhum: herói fora do padrão, nível fora de 1 a 8, carta revelada que nenhum
-/// upgrade explica. Quem chama trata `None` como "incerteza mínima".
+/// The possible decks of hero `h` (one per upgrade hypothesis) or `None` when the public
+/// does not support any: a non-standard hero, a level outside 1 to 8, a revealed card that no
+/// upgrade explains. The caller treats `None` as "minimal uncertainty".
 pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>>> {
     let hero = &game.heroes[h as usize];
     if !has_standard_loadout(&hero.name) {
@@ -43,12 +43,12 @@ pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>
     }
     let deck = hero.deck.clone();
     let def = |c: CardId| &game.cards[c as usize];
-    // `_starting_ids`: o nível I e as básicas que não começam no baralho.
+    // `_starting_ids`: level I and the basics that do not start in the deck.
     let starting: Vec<CardId> = deck
         .clone()
         .filter(|&c| matches!(def(c).tier, Tier::Untiered | Tier::I) && !def(c).starts_in_deck)
         .collect();
-    // `_publicly_unavailable_card_ids`: o que está na mesa ou no descarte, virado para cima.
+    // `_publicly_unavailable_card_ids`: what is on the table or in the discard, face up.
     let hs = &st.heroes[h as usize];
     let visible = hs
         .played
@@ -63,7 +63,7 @@ pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>
     for hypothesis in &hypotheses {
         let mut active = starting.clone();
         for &upgraded in &hypothesis.active {
-            // Sai da lista o nível I da mesma cor do upgrade, e entra o upgrade.
+            // The level I of the same color as the upgrade leaves the list, and the upgrade enters.
             active.retain(|&c| !(def(c).tier == Tier::I && def(c).color == def(upgraded).color));
             if !active.contains(&upgraded) {
                 active.push(upgraded);
@@ -75,31 +75,31 @@ pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>
     Some(loadouts)
 }
 
-/// `LoadoutHypothesis`: as cartas de upgrade ativas (nível II e III) e as que viraram item, cada
-/// lista na ordem do id de texto da carta (o `sorted(str(card.id))` do Python).
+/// `LoadoutHypothesis`: the active upgrade cards (level II and III) and the ones that became an item, each
+/// list in the order of the card's text id (Python's `sorted(str(card.id))`).
 pub(crate) struct Hypothesis {
     pub(crate) active: Vec<CardId>,
     pub(crate) items: Vec<CardId>,
 }
 
-/// Quanto o público condiciona as hipóteses pelos itens do herói (`hero.items`): os três usos de
-/// `enumerate_static_loadout_hypotheses` no `determinize`.
+/// How much the public conditions the hypotheses by the hero's items (`hero.items`): the three uses of
+/// `enumerate_static_loadout_hypotheses` in `determinize`.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Items {
-    /// `public_items=hero.items`: os itens das cartas viradas item somam exatamente os do herói.
+    /// `public_items=hero.items`: the items of the cards turned into items add up exactly to the hero's.
     Exactly,
-    /// `allow_extra_public_items=True`: o herói pode ter item que veio de efeito, então basta as
-    /// cartas virarem item sem passar do que ele tem.
+    /// `allow_extra_public_items=True`: the hero may have an item that came from an effect, so it is enough that the
+    /// cards turn into items without exceeding what they have.
     AtMost,
-    /// Sem `public_items`: todo caminho de upgrade do nível vale.
+    /// Without `public_items`: every upgrade path of the level is valid.
     Any,
 }
 
-/// `enumerate_static_loadout_hypotheses` do herói `h`: `items` diz como os itens dele limitam as
-/// hipóteses e `reveals`, se as cartas reveladas em público também (`false` no Python é
-/// `revealed_card_ids=()`). `None`: o herói não segue o upgrade comum. Vazio: nenhum upgrade bate
-/// com o que o público viu. A lista sai ordenada como o `sorted(results)` do Python: por tupla de
-/// ids de texto das ativas, depois das que viraram item.
+/// `enumerate_static_loadout_hypotheses` of hero `h`: `items` says how their items limit the
+/// hypotheses and `reveals`, whether the cards revealed in public do too (`false` in Python is
+/// `revealed_card_ids=()`). `None`: the hero does not follow the ordinary upgrade. Empty: no upgrade matches
+/// what the public saw. The list comes out sorted like Python's `sorted(results)`: by tuple of
+/// text ids of the active ones, then of the ones that became items.
 pub(crate) fn hypotheses(
     game: &Game,
     st: &State,
@@ -114,7 +114,7 @@ pub(crate) fn hypotheses(
     let upgrades = (level - 1).min(6);
     let deck = game.heroes[h as usize].deck.clone();
     let def = |c: CardId| &game.cards[c as usize];
-    // As iniciais de cada cor de upgrade: nível I fora do baralho (a última de cada cor vale).
+    // The initial ones of each upgrade color: level I outside the deck (the last of each color counts).
     let mut start = [None::<CardId>; 3];
     for c in deck.clone() {
         let d = def(c);
@@ -131,8 +131,8 @@ pub(crate) fn hypotheses(
         Tier::Ii => 2,
         _ => 3,
     };
-    // Cada estado: a carta de cada cor e as cartas que viraram item. Sem repetir (a ordem dos
-    // upgrades não muda o resultado, o Python junta tudo num conjunto no fim).
+    // Each state: each color's card and the cards that became items. Without repeats (the order of the
+    // upgrades does not change the result, Python gathers everything in a set at the end).
     let mut states: Vec<([CardId; 3], Vec<CardId>)> = vec![(start, Vec::new())];
     for _ in 0..upgrades {
         let mut next: Vec<([CardId; 3], Vec<CardId>)> = Vec::new();
@@ -173,7 +173,7 @@ pub(crate) fn hypotheses(
             return None;
         }
     }
-    // Os itens públicos do herói, por atributo (o Python: `Counter(hero.items)` sem os zeros).
+    // The hero's public items, by attribute (Python: `Counter(hero.items)` without the zeros).
     let mut wanted = [0i32; 6];
     for &(stat, n) in &st.heroes[h as usize].items {
         wanted[stat_slot(stat)] += i32::from(n);
@@ -194,8 +194,8 @@ pub(crate) fn hypotheses(
         let fits = match items {
             Items::Any => true,
             Items::Exactly => counts == wanted,
-            // `all(count <= wanted[stat] for stat, count in counts.items())`: só os atributos
-            // que as cartas dão item entram na conta.
+            // `all(count <= wanted[stat] for stat, count in counts.items())`: only the attributes
+            // that the cards give as items enter the count.
             Items::AtMost => {
                 counts == wanted || counts.iter().zip(wanted).all(|(&c, w)| c == 0 || c <= w)
             }
@@ -217,8 +217,8 @@ pub(crate) fn hypotheses(
             out.push(hypothesis);
         }
     }
-    // O Python guarda cada lista em ordem de texto e ordena as hipóteses por ela: a ordem entra
-    // no resultado do sorteio (`rng.choice(hypotheses)` escolhe por posição).
+    // Python keeps each list in text order and sorts the hypotheses by it: the order enters
+    // the draw's result (`rng.choice(hypotheses)` picks by position).
     let text = |c: &CardId| &game.cards[*c as usize].id;
     for hypothesis in &mut out {
         hypothesis
@@ -254,8 +254,8 @@ fn stat_slot(s: Stat) -> usize {
     }
 }
 
-/// `_matches_reveals`: as cartas de nível II e III reveladas combinam com o caminho de upgrade
-/// da hipótese (a de nível III tem de estar ativa; a de nível II, com a outra do par como item).
+/// `_matches_reveals`: the revealed level II and III cards match the hypothesis's upgrade path
+/// (the level III one has to be active; the level II one, with the other of the pair as an item).
 fn matches_reveals(game: &Game, h: u8, hypothesis: &Hypothesis, revealed: &[CardId]) -> bool {
     let deck = game.heroes[h as usize].deck.clone();
     let def = |c: CardId| &game.cards[c as usize];

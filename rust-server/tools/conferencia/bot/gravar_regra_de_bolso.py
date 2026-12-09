@@ -1,35 +1,35 @@
-"""Grava partidas inteiras da regra de bolso (o gerador `--heuristic`) para a conferência do bot (B0).
+"""Records whole rule-of-thumb games (the `--heuristic` generator) for the bot check (B0).
 
-O caminho é o de produção: `automata.scripts.gen1_selfplay_npz._play` com `--heuristic`, que chama
-`generate_heuristic_npz_game` (um `HeuristicAgent(seed=semente*16+índice, live_hints=True,
-try_upgrades=True)` por herói, `run_game` do harness, o `NpzGameRecorder` gravando as linhas).
-Nada é editado na referência: os métodos da `HeuristicAgent` são trocados neste processo
+The path is the production one: `automata.scripts.gen1_selfplay_npz._play` with `--heuristic`, which calls
+`generate_heuristic_npz_game` (a `HeuristicAgent(seed=seed*16+index, live_hints=True,
+try_upgrades=True)` per hero, the harness's `run_game`, the `NpzGameRecorder` recording the rows).
+Nothing is edited in the reference: the `HeuristicAgent`'s methods are swapped in this process
 (`comum.instrumentar_regra_de_bolso`).
 
-Por decisão grava: o pedido como o motor entrega (o `to_dict()` do pedido, em `req`, e os valores de
-resposta de cada opção na **ordem crua**, em `opts`; no planejamento, a mão), a nota de cada opção
-onde a regra de bolso calcula nota (`scores`, na ordem de `opts`/`hand`, bits do float64 em hexa;
-`null` onde não houve nota), a resposta (`answer`), as palavras de 32 bits que o gerador de sorteio do
-agente gastou (`words = [antes, depois]`, por herói; ver `agents` no começo da partida) e o CRC do
-resumo do estado (`trace_games.digest`) antes da decisão. No planejamento, `scores_exatas`: as notas do
-agente do servidor ao vivo (`exact_cards=True`, B3a) e, nas decisões da Ursafar e do Snorri, `sondas`
-(`_enraged` e `_rune_active`). Em `internos`: as respostas de `_text_open`
-(carta aberta ou fechada) e `_rehearse_defense` (ensaio de defesa) que a decisão pediu. Nos upgrades,
-`upgrade_scores` traz as notas do ensaio.
+Per decision it records: the request as the engine hands it over (the request's `to_dict()`, in `req`, and the
+answer values of each option in the **raw order**, in `opts`; in planning, the hand), the score of each option
+where the rule of thumb computes a score (`scores`, in the order of `opts`/`hand`, float64 bits in hex;
+`null` where there was no score), the answer (`answer`), the 32-bit words that the agent's draw
+generator spent (`words = [before, after]`, per hero; see `agents` at the start of the game) and the CRC of the
+state summary (`trace_games.digest`) before the decision. In planning, `scores_exatas`: the live
+server agent's scores (`exact_cards=True`, B3a) and, in Ursafar's and Snorri's decisions, `sondas`
+(`_enraged` and `_rune_active`). In `internos`: the answers of `_text_open`
+(card open or closed) and `_rehearse_defense` (defense rehearsal) that the decision asked for. In the upgrades,
+`upgrade_scores` brings the rehearsal's scores.
 
-No começo de cada partida os três caches por efeito da regra de bolso (`_TARGET_RULE_EFFECTS`,
-`_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`) são esvaziados (`--sem-limpar` não os esvazia, para medir se
-algum resultado muda com ou sem a limpeza).
+At the start of each game the rule of thumb's three per-effect caches (`_TARGET_RULE_EFFECTS`,
+`_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`) are emptied (`--sem-limpar` does not empty them, to measure whether
+any result changes with or without the cleanup).
 
-As partidas são cortadas por `max_rounds` (o gerador de produção descarta a partida cortada; aqui o
-`NpzGameRecorder` é trocado por uma subclasse que a publica com `winner: null` e `partial: true`),
-para o material caber no git.
+The games are cut by `max_rounds` (the production generator discards the cut game; here the
+`NpzGameRecorder` is swapped for a subclass that publishes it with `winner: null` and `partial: true`),
+so the material fits in git.
 
-Uso (da raiz deste repo; `regravar_bot.sh` roda todos os gravadores):
+Usage (from the root of this repo; `regravar_bot.sh` runs all the recorders):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src \\
       taskset -c 4-7,12-15 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/gravar_regra_de_bolso.py \\
-      --out <pasta temporária> [--jogos nome,nome] [--sem-limpar]
+      --out <temporary folder> [--jogos name,name] [--sem-limpar]
 """
 
 import argparse
@@ -45,12 +45,12 @@ import comum
 
 comum.exigir_ambiente()
 
-SEMENTE_BASE = 990000  # abaixo de 1.000.000: o intervalo de treino, como na produção
+SEMENTE_BASE = 990000  # below 1,000,000: the training range, as in production
 
-# (nome, semente, vermelho, azul, mapa, leva o .npz?). Todas LONG; cortadas em 3 rodadas, menos as `-completa`. O gerador
-# de produção só joga `forgotten_island`; o outro mapa só entra na regra de bolso (o bot do servidor
-# ao vivo joga todos). O `.npz` pesa ~3,3 KB por linha e o material vai para o git (teto de 15 MB), por
-# isso só alguns jogos levam o `.npz` (os que, juntos, trazem mais heróis, os dois mapas e os três tamanhos de mesa); o `meta.json` (as jogadas) vai sempre.
+# (name, seed, red, blue, map, carries the .npz?). All LONG; cut at 3 rounds, except the `-completa` ones. The generator
+# in production only plays `forgotten_island`; the other map only enters in the rule of thumb (the live server's
+# bot plays all of them). The `.npz` weighs ~3.3 KB per row and the material goes to git (15 MB cap), so
+# only some games carry the `.npz` (those that, together, bring more heroes, both maps and the three table sizes); the `meta.json` (the moves) always goes.
 FI, MAGMA = "forgotten_island", "magma_and_ice"
 JOGOS = [
     ("h-1v1-arien-brogan", SEMENTE_BASE + 1, ["Arien"], ["Brogan"], FI, True),
@@ -63,29 +63,29 @@ JOGOS = [
     ("h-3v3-razzle-min-gydion-nebkher-tali-emmitt", SEMENTE_BASE + 8, ["Razzle", "Min", "Gydion"], ["NebKher", "Tali", "Emmitt"], FI, True),
     ("h-3v3-dodger-mortimer-ursafar-trinkets-misa-bain", SEMENTE_BASE + 9, ["Dodger", "Mortimer", "Ursafar"], ["Trinkets", "Misa", "Bain"], FI, True),
     ("h-3v3-mrak-widget-brynn-rowenna-takahide-tigerclaw", SEMENTE_BASE + 10, ["Mrak", "Widget", "Brynn"], ["Rowenna", "Takahide", "Tigerclaw"], FI, False),
-    # Duas partidas até o fim (o teto de produção, 40 rodadas): trazem o vencedor, o fim da partida e as
-    # linhas de valor com alvo. A 1v1 leva o `.npz` (a gravação do B6 confere o `winner`).
+    # Two games to the end (production's cap, 40 rounds): they bring the winner, the end of the game and the
+    # value rows with a target. The 1v1 carries the `.npz` (B6's recording checks the `winner`).
     ("h-1v1-arien-brogan-completa", SEMENTE_BASE + 11, ["Arien"], ["Brogan"], FI, True),
     ("h-2v2-min-emmitt-dodger-mortimer-completa", SEMENTE_BASE + 12, ["Min", "Emmitt"], ["Dodger", "Mortimer"], FI, False),
-    # Duas partidas 1v1 até o fim em que um herói chega ao nível 8 e a carta suprema dele oferece uma passiva
-    # opcional: trazem o pedido `CONFIRM_PASSIVE`, que nenhuma das outras tem (a passiva só abre no nível 8, e
-    # as de 3 rodadas não chegam lá). As sementes saíram de uma varredura de partidas do Rust com a regra de
-    # bolso (1v1, heróis de passiva opcional); o Python joga cada uma do seu jeito e o teste `free` confere.
+    # Two 1v1 games to the end in which a hero reaches level 8 and their supreme card offers an optional
+    # passive: they bring the `CONFIRM_PASSIVE` request, which none of the others has (the passive only opens at level 8, and
+    # the 3-round ones do not get there). The seeds came out of a sweep of Rust games with the rule of
+    # thumb (1v1, optional-passive heroes); Python plays each one its own way and the `free` test checks.
     ("h-1v1-silverarrow-arien-completa", SEMENTE_BASE + 1019, ["Silverarrow"], ["Arien"], FI, False),
     ("h-1v1-swift-silverarrow-completa", SEMENTE_BASE + 1026, ["Swift"], ["Silverarrow"], FI, False),
-    # Duas 1v1 cortadas em 3 rodadas que trazem dois caminhos de `choose_input` que as outras 14 não têm:
-    # a escolha de fichas a limpar (`MultiSelect` de `clear_targets`, Mortimer e Swift) e a ficha que não
-    # deixa nada ao resto do texto (`_pick_closes_the_text`, Rowenna e NebKher). Mesma varredura.
+    # Two 1v1 cut at 3 rounds that bring two `choose_input` paths the other 14 do not have:
+    # the choice of tokens to clear (`MultiSelect` of `clear_targets`, Mortimer and Swift) and the token that
+    # leaves nothing to the rest of the text (`_pick_closes_the_text`, Rowenna and NebKher). Same sweep.
     ("h-1v1-mortimer-swift", SEMENTE_BASE + 3199, ["Mortimer"], ["Swift"], FI, False),
     ("h-1v1-rowenna-nebkher", SEMENTE_BASE + 3211, ["Rowenna"], ["NebKher"], FI, False),
 ]
 RODADAS = 3
-RODADAS_COMPLETA = 40  # `--max-rounds` de produção
+RODADAS_COMPLETA = 40  # production's `--max-rounds`
 TIPO = "LONG"
 
 
 def job_de(jogo, saida: Path):
-    """O trabalho que `gen1_selfplay_npz._play` recebe para esta partida (`--heuristic`)."""
+    """The job that `gen1_selfplay_npz._play` receives for this game (`--heuristic`)."""
     from automata.training.native_generation import NativeGenerationGame
 
     nome, semente, vermelho, azul, mapa, _ = jogo
@@ -121,7 +121,7 @@ def gravar_jogo(jogo, saida: Path, limpar: bool) -> dict:
     def gravar(self, state, decision):
         rec = comum.tomar_pendente()
         if rec is None:
-            raise RuntimeError(f"{nome}: decisão sem registro da regra de bolso")
+            raise RuntimeError(f"{nome}: decision with no rule-of-thumb record")
         rec.pop("agent")
         rec["n"] = len(decisoes)
         rec["round"], rec["turn"] = state.round, state.turn
@@ -133,7 +133,7 @@ def gravar_jogo(jogo, saida: Path, limpar: bool) -> dict:
         else:
             esperado = decision.selection
         if rec["answer"] != esperado:
-            raise RuntimeError(f"{nome}: decisão {rec['n']}: o registro diz {rec['answer']!r}, o harness aplicou {esperado!r}")
+            raise RuntimeError(f"{nome}: decision {rec['n']}: the record says {rec['answer']!r}, the harness applied {esperado!r}")
         decisoes.append(rec)
         return original(self, state, decision)
 
@@ -150,10 +150,10 @@ def gravar_jogo(jogo, saida: Path, limpar: bool) -> dict:
     heroes = [h for h in comum.G.agentes]
     ruins = comum.conferir_agentes()
     if ruins:
-        raise RuntimeError(f"{nome}: o contador de sorteios não explica o estado do gerador: sementes {ruins}")
+        raise RuntimeError(f"{nome}: the draw counter does not explain the generator's state: seeds {ruins}")
     meta = json.loads((pasta / "meta.json").read_text())
     agentes = [{"seed": seed, "words": ag._rng.words} for ag, seed in heroes]
-    print(f"{nome}: {len(decisoes)} decisões, {segundos:.1f} s; {linha}", flush=True)
+    print(f"{nome}: {len(decisoes)} decisions, {segundos:.1f} s; {linha}", flush=True)
     return {
         "type": "game",
         "name": nome,
@@ -163,19 +163,19 @@ def gravar_jogo(jogo, saida: Path, limpar: bool) -> dict:
         "red": vermelho,
         "blue": azul,
         "max_rounds": rodadas,
-        "agents": agentes,  # na ordem dos heróis (vermelho, depois azul): semente e palavras no fim
+        "agents": agentes,  # in the order of the heroes (red, then blue): seed and words at the end
         "rounds": meta["rounds"],
         "winner": meta["winner"],
         "decisions": decisoes,
-        "dir": pasta.name,  # o tempo vai na régua (`regua.py`), não aqui: não é reproduzível
+        "dir": pasta.name,  # the time goes in the benchmark (`regua.py`), not here: it is not reproducible
     }
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, required=True, help="pasta temporária (cria train/ dentro)")
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: todos)")
-    ap.add_argument("--sem-limpar", action="store_true", help="não esvazia os caches entre partidas")
+    ap.add_argument("--out", type=Path, required=True, help="temporary folder (creates train/ inside)")
+    ap.add_argument("--jogos", help="comma-separated names (default: all)")
+    ap.add_argument("--sem-limpar", action="store_true", help="does not empty the caches between games")
     ap.add_argument("--arquivo", default="regra-de-bolso.jsonl.gz")
     args = ap.parse_args()
 
@@ -197,7 +197,7 @@ def main() -> None:
         pasta = args.out / "train" / f"{jogo[1]:07d}-{len(jogo[2])}v{len(jogo[2])}"
         if jogo[5]:
             comum.regravar_npz(pasta)
-        else:  # fica só o meta.json (as jogadas); os `.npz` pesam
+        else:  # only the meta.json stays (the moves); the `.npz` files weigh
             for npz in pasta.glob("*.npz"):
                 npz.unlink()
 

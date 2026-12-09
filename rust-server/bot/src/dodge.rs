@@ -1,9 +1,9 @@
-//! O risco de esquiva: quanto vale um ataque que o alvo pode escapar antes de ele cair.
+//! The dodge risk: how much an attack is worth that the target can escape before it lands.
 //!
-//! Referência: `HeuristicAgent._attack_dodge_risk_penalty`, `_target_dodge_risk_penalty`,
-//! `_public_target_loadouts`, `_card_can_dodge_before_attack` e `_initiative_resolves_before`.
-//! O palpite reconstrói, só de fatos públicos (`knowledge`), as cartas que o herói inimigo pode
-//! ter e conta quantas delas o tirariam do alcance antes do ataque resolver.
+//! Reference: `HeuristicAgent._attack_dodge_risk_penalty`, `_target_dodge_risk_penalty`,
+//! `_public_target_loadouts`, `_card_can_dodge_before_attack` and `_initiative_resolves_before`.
+//! The guess rebuilds, from public facts only (`knowledge`), the cards the enemy hero may
+//! have and counts how many of them would take it out of reach before the attack resolves.
 
 use crate::knowledge;
 use goa2::data::{Action, Stat};
@@ -15,13 +15,13 @@ use goa2::engine::{rules, topology};
 const MIN_PENALTY: f64 = 2.0;
 const MAX_PENALTY: f64 = 4.0;
 
-/// `_DodgeScoreContext`: o que vale para todos os alvos de uma mesma pontuação. Os baralhos
-/// possíveis de cada herói inimigo (`None` ainda não calculado; `Some(None)` sem baralho que o
-/// público sustente).
+/// `_DodgeScoreContext`: what holds for all the targets of one same scoring. The possible
+/// decks of each enemy hero (`None` not yet computed; `Some(None)` no deck that the
+/// public supports).
 pub struct DodgeContext {
     loadouts: Vec<Option<Option<Vec<Vec<CardId>>>>>,
-    /// Para a cobertura da conferência: alvos sem baralho sustentado, alvos com baralho e, destes,
-    /// os que ficaram com risco.
+    /// For the check's coverage: targets with no supported deck, targets with a deck and, of these,
+    /// those that ended up with risk.
     pub unknown: u32,
     pub computed: u32,
     pub risky: u32,
@@ -38,8 +38,8 @@ impl DodgeContext {
     }
 }
 
-/// `_attack_dodge_risk_penalty`: o risco do alvo mais seguro entre os alvos legais (0 se algum
-/// não tem risco).
+/// `_attack_dodge_risk_penalty`: the risk of the safest target among the legal targets (0 if some
+/// has no risk).
 pub fn attack_penalty(
     game: &Game,
     st: &State,
@@ -72,7 +72,7 @@ pub fn attack_penalty(
 }
 
 /// `_target_dodge_risk_penalty`.
-#[allow(clippy::too_many_arguments)] // os argumentos do Python
+#[allow(clippy::too_many_arguments)] // Python's arguments
 fn target_penalty(
     game: &Game,
     st: &State,
@@ -83,14 +83,14 @@ fn target_penalty(
     attack_range: i32,
     ctx: &mut DodgeContext,
 ) -> f64 {
-    // Só herói (ou peça de herói) esquiva por carta.
+    // Only a hero (or a hero's piece) dodges by card.
     if !st.is_hero_unit(target) {
         return 0.0;
     }
     let Some(target_hero) = st.hero_of(target) else {
         return 0.0;
     };
-    // Os campos do contexto são tomados à parte: os baralhos ficam emprestados enquanto se conta.
+    // The context's fields are taken separately: the decks stay borrowed while counting.
     let DodgeContext {
         loadouts,
         unknown: n_unknown,
@@ -101,7 +101,7 @@ fn target_penalty(
         .get_or_insert_with(|| knowledge::public_loadouts(game, st, target_hero))
         .as_deref()
     else {
-        // Sem baralho que o público sustente: uma incerteza pequena, não a mão do inimigo.
+        // With no deck that the public supports: a small uncertainty, not the enemy's hand.
         *n_unknown += 1;
         return MIN_PENALTY;
     };
@@ -116,7 +116,7 @@ fn target_penalty(
         Some(attack_card),
     );
     let mut largest = 0usize;
-    // `risk_by_card_id`: cada carta é avaliada uma vez por alvo.
+    // `risk_by_card_id`: each card is evaluated once per target.
     let mut risk: Vec<(CardId, bool)> = Vec::new();
     for loadout in loadouts {
         let mut risky = 0usize;
@@ -154,8 +154,8 @@ fn target_penalty(
     MAX_PENALTY.min(MIN_PENALTY + largest as f64 - 1.0)
 }
 
-/// `_card_can_dodge_before_attack`: só a ação de movimento da carta, sem o texto dela.
-#[allow(clippy::too_many_arguments)] // os argumentos do Python
+/// `_card_can_dodge_before_attack`: only the card's movement action, without its text.
+#[allow(clippy::too_many_arguments)] // Python's arguments
 fn can_dodge_before_attack(
     game: &Game,
     st: &State,
@@ -179,7 +179,7 @@ fn can_dodge_before_attack(
     } else {
         return false;
     };
-    // A carta do baralho de definição: virada para cima e sem a iniciativa trocada.
+    // The card from the definition deck: face up and without the swapped initiative.
     let target_entity_hero = st.hero_entity(target_hero);
     let candidate_initiative = rules::computed_stat_card(
         game,
@@ -221,7 +221,7 @@ fn can_dodge_before_attack(
     let (Some(start), Some(source_tile)) = (st.position(target), st.position(source)) else {
         return false;
     };
-    // `find_reachable_hexes(..., actor_id=target_id)`: quem anda é o alvo.
+    // `find_reachable_hexes(..., actor_id=target_id)`: the one who walks is the target.
     let mut mover = st.clone();
     mover.current_actor = Some(target);
     let source_hex = game.board.tile(source_tile).hex;
@@ -238,8 +238,8 @@ fn can_dodge_before_attack(
         })
 }
 
-/// `_initiative_resolves_before`: quem age primeiro, pela iniciativa (invertida em certos turnos)
-/// e, no empate, pelo time que ganhou o desempate.
+/// `_initiative_resolves_before`: who acts first, by initiative (reversed in certain turns)
+/// and, on a tie, by the team that won the tie-break.
 pub fn initiative_resolves_before(
     game: &Game,
     st: &State,

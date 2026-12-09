@@ -1,52 +1,52 @@
-//! O que o tabuleiro fixa para a partida toda e o tradutor guarda por mapa: a ordem das casas, das
-//! zonas e das faixas (a do texto da referência, `tile:q:r:s`), as linhas já prontas das casas e as
-//! ligações de tabuleiro (casa vizinha de casa, casa na zona, zona vizinha, zona na faixa).
+//! What the board fixes for the whole game and the translator keeps per map: the order of the tiles, zones
+//! and lanes (that of the reference's text, `tile:q:r:s`), the tiles' ready rows and the
+//! board edges (tile next to tile, tile in zone, neighboring zone, zone in lane).
 //!
-//! No Python é o `_BOARD_EDGES` (cerca de 3.500 ligações por posição, montadas e ordenadas uma vez
-//! por mapa). Aqui as linhas das casas também ficam prontas; por posição só muda `has_occupant`.
+//! In Python it is `_BOARD_EDGES` (about 3,500 edges per position, built and sorted once
+//! per map). Here the tiles' rows are also ready; per position only `has_occupant` changes.
 
 use super::kinds::{EdgeKind, Tile as TileSlot, TokenKind};
 use super::plan::{Sink, TranslateError, V, blank};
 use super::translate::GraphPlans;
 use goa2::domain::board::{Board, Hex, SpawnKind, Team, TileId, ZoneId};
 
-/// Uma lista de ligações entre peças de um tipo, em linhas das tabelas (já ordenada).
+/// A list of edges between pieces of a type, in table rows (already sorted).
 #[derive(Default, Clone)]
 pub struct EdgeList {
     pub source: Vec<u32>,
     pub target: Vec<u32>,
 }
 
-/// As linhas das casas, prontas.
+/// The tiles' rows, ready.
 #[derive(Default, Clone)]
 pub struct TileRows {
     pub numeric: Vec<f32>,
     pub valid: Vec<bool>,
     pub categorical: Vec<u32>,
-    /// A coluna numérica de `has_occupant`, se o esquema a tem.
+    /// The numeric column of `has_occupant`, if the schema has it.
     pub occupant_column: Option<usize>,
     pub numeric_width: usize,
 }
 
-/// O que o mapa fixa.
+/// What the map fixes.
 pub struct MapCache {
     pub map_id: String,
     pub tiles: usize,
     pub zones: usize,
     pub lanes: usize,
-    /// Para qual cabeça (política ou valor) as linhas estão prontas (o vocabulário pode diferir).
+    /// For which head (policy or value) the rows are ready (the vocabulary may differ).
     pub head: usize,
-    /// Linha de cada casa (por `TileId`) e a casa de cada linha.
+    /// Each tile's row (by `TileId`) and each row's tile.
     pub tile_row: Vec<u32>,
     pub tile_order: Vec<TileId>,
     pub tile_rows: TileRows,
-    /// Linha de cada zona (por `ZoneId`) e a zona de cada linha.
+    /// Each zone's row (by `ZoneId`) and each row's zone.
     pub zone_row: Vec<u32>,
     pub zone_order: Vec<ZoneId>,
-    /// Linha de cada faixa (por índice em `Board::lanes`) e a faixa de cada linha.
+    /// Each lane's row (by index in `Board::lanes`) and each row's lane.
     pub lane_row: Vec<u32>,
     pub lane_order: Vec<usize>,
-    /// Por zona (`ZoneId`): a primeira faixa, em ordem de id, que a contém (linha da faixa).
+    /// Per zone (`ZoneId`): the first lane, in id order, that contains it (the lane's row).
     pub zone_lane: Vec<Option<u32>>,
     pub playable: usize,
     pub hex_adjacent: EdgeList,
@@ -55,7 +55,7 @@ pub struct MapCache {
     pub zone_in_lane: EdgeList,
 }
 
-/// A `local_ref` da casa (`_tile_ref`).
+/// The tile's `local_ref` (`_tile_ref`).
 pub fn tile_text(h: Hex) -> String {
     format!("tile:{}:{}:{}", h.q, h.r, h.s())
 }
@@ -76,7 +76,7 @@ impl MapCache {
         scratch: &mut super::hash::Scratch,
         tmp: &mut Vec<f32>,
     ) -> Result<MapCache, TranslateError> {
-        // As casas na ordem do texto da referência.
+        // The tiles in the order of the reference's text.
         let mut tile_order: Vec<TileId> = (0..board.tiles.len() as TileId).collect();
         let refs: Vec<String> = board.tiles.iter().map(|t| tile_text(t.hex)).collect();
         tile_order.sort_unstable_by(|&a, &b| refs[a as usize].cmp(&refs[b as usize]));
@@ -84,7 +84,7 @@ impl MapCache {
         for (row, &t) in tile_order.iter().enumerate() {
             tile_row[t as usize] = row as u32;
         }
-        // As zonas e as faixas, pelo id.
+        // The zones and the lanes, by id.
         let mut zone_order: Vec<ZoneId> = (0..board.zones.len() as ZoneId).collect();
         zone_order
             .sort_unstable_by(|&a, &b| board.zones[a as usize].id.cmp(&board.zones[b as usize].id));
@@ -104,7 +104,7 @@ impl MapCache {
                 zone_lane[z as usize].get_or_insert(row as u32);
             }
         }
-        // As linhas das casas.
+        // The tiles' rows.
         let k = plans.token_index[TokenKind::Tile as usize] as usize;
         let numeric_width = plans.tokens.plans[k].numeric_width;
         let occupant_column = plans.tokens.records[k]
@@ -147,10 +147,10 @@ impl MapCache {
                 plans.tokens.push(k, &v, scratch, tmp, &mut sink)?;
             }
         }
-        // As ligações de tabuleiro, ordenadas por (origem, destino) em linhas.
+        // The board edges, sorted by (origin, destination) in rows.
         let mut hex_adjacent = EdgeList::default();
         for (row, &t) in tile_order.iter().enumerate() {
-            // Pela coordenada, como o Python: vizinha é a casa que existe nos seis deslocamentos.
+            // By coordinate, like Python: a neighbor is the tile that exists in the six displacements.
             let hex = board.tile(t).hex;
             let mut targets: Vec<u32> = (0..6)
                 .filter_map(|d| board.tile_at(hex.neighbor(d)))
@@ -216,14 +216,14 @@ impl MapCache {
         })
     }
 
-    /// A linha da casa em `hex`, se há casa ali.
+    /// The row of the tile at `hex`, if there is a tile there.
     pub fn tile_at(&self, board: &Board, hex: Hex) -> Option<(TileId, u32)> {
         board.tile_at(hex).map(|t| (t, self.tile_row[t as usize]))
     }
 }
 
 impl EdgeKind {
-    /// As listas fixas do mapa para este tipo de ligação, se ele é de tabuleiro.
+    /// The map's fixed lists for this edge type, if it is a board one.
     pub fn board_list(self, map: &MapCache) -> Option<(&EdgeList, TokenKind, TokenKind)> {
         match self {
             EdgeKind::HexAdjacent => Some((&map.hex_adjacent, TokenKind::Tile, TokenKind::Tile)),

@@ -1,10 +1,10 @@
-//! O grafo da posição (`project_snapshot` + `encode_snapshot` do Python): da visão do jogador às
-//! tabelas de peças e de ligações, na ordem e com os números que o Python grava.
+//! The position's graph (Python's `project_snapshot` + `encode_snapshot`): from the player's view to the
+//! piece and edge tables, in the order and with the numbers that Python records.
 //!
-//! A visão vem do motor (`goa2::domain::view`, a mesma que o servidor manda ao frontend); o
-//! tabuleiro, que não muda na partida, vem do cache por mapa (`map.rs`). Cada peça é um vetor de
-//! valores (`V`) que o plano do esquema (`plan.rs`) lê; a ordem das linhas é a do texto da
-//! referência (`unit:hero_x`, `card:dono:área:id`...), a das ligações a da origem e do destino.
+//! The view comes from the engine (`goa2::domain::view`, the same one the server sends to the frontend); the
+//! board, which does not change in the game, comes from the per-map cache (`map.rs`). Each piece is a vector of
+//! values (`V`) that the schema's plan (`plan.rs`) reads; the row order is that of the reference's text
+//! (`unit:hero_x`, `card:owner:area:id`...), the edges' that of the origin and the destination.
 
 use super::canon::canonical;
 use super::hash::Scratch;
@@ -28,7 +28,7 @@ use std::ops::Range;
 
 static NULL: Value = Value::Null;
 
-/// Os planos de um esquema de grafo: as peças e as ligações.
+/// The plans of a graph schema: the pieces and the edges.
 pub struct GraphPlans {
     pub tokens: Kinds<TokenKind>,
     pub token_index: [u8; TokenKind::COUNT],
@@ -49,8 +49,8 @@ impl GraphPlans {
     }
 }
 
-/// As referências de uma tabela (a linha na tabela do tipo apontado e o índice do tipo), em ordem
-/// de linha, uma por coluna de referência.
+/// The references of a table (the row in the pointed-to type's table and the type index), in row
+/// order, one per reference column.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RefTable {
     pub index: Vec<i64>,
@@ -64,8 +64,8 @@ impl RefTable {
     }
 }
 
-/// Uma posição traduzida: o que a rede lê (`Position`) e as referências, que a rede não usa mas o
-/// `.npz` guarda.
+/// A translated position: what the network reads (`Position`) and the references, which the network does not use but the
+/// `.npz` keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Translated {
     pub position: Position,
@@ -98,11 +98,11 @@ impl Translated {
     }
 }
 
-/// As partes da visão que o grafo lê, montadas pelas funções do motor.
+/// The parts of the view that the graph reads, assembled by the engine's functions.
 pub struct Snap {
     pub head: Map<String, Value>,
     pub mid: Map<String, Value>,
-    /// Em ordem de nome (`BLUE`, `RED`), como o Python percorre `teams`.
+    /// In name order (`BLUE`, `RED`), as Python walks `teams`.
     pub teams: Vec<TeamSnap>,
     pub effects: Value,
     pub markers: Value,
@@ -120,7 +120,7 @@ pub struct TeamSnap {
 }
 
 impl Snap {
-    /// A visão para o herói `viewer` (`build_view(for_hero_id=...)`, sem o tabuleiro).
+    /// The view for hero `viewer` (`build_view(for_hero_id=...)`, without the board).
     pub fn new(game: &Game, st: &State, viewer: u8) -> Snap {
         let teams = [Team::Blue, Team::Red]
             .into_iter()
@@ -151,7 +151,7 @@ impl Snap {
     }
 }
 
-/// O que `project_snapshot` e o codificador de decisão acrescentam à visão.
+/// What `project_snapshot` and the decision encoder add to the view.
 pub struct Ctx<'a> {
     pub game: &'a Game,
     pub st: &'a State,
@@ -164,14 +164,14 @@ pub struct Ctx<'a> {
     pub acting_piece: Option<&'a str>,
 }
 
-/// O que o codificador de decisão procura no grafo: cartas, unidades e fichas pelo id.
+/// What the decision encoder looks for in the graph: cards, units and tokens by id.
 #[derive(Default)]
 pub struct Lookup<'a> {
     pub cards: FxMap<&'a str, (u8, u32)>,
     pub units: FxMap<&'a str, (u8, u32)>,
     pub entities: FxMap<&'a str, (u8, u32)>,
     pub heroes: FxMap<&'a str, u32>,
-    /// A primeira carta da mão de quem decide, na ordem das peças (o `hidden_hand_ref`).
+    /// The first card of the decider's hand, in the pieces' order (the `hidden_hand_ref`).
     pub owner_hand: Option<u32>,
     pub hero_kind: u8,
     pub card_kind: u8,
@@ -182,7 +182,7 @@ fn get<'v>(v: &'v Value, key: &str) -> &'v Value {
     v.get(key).unwrap_or(&NULL)
 }
 
-/// O `features.get(nome)` do Python: o valor como o esquema o lê.
+/// Python's `features.get(name)`: the value as the schema reads it.
 pub(crate) fn as_v(x: &Value) -> V<'_> {
     match x {
         Value::Null => V::Missing,
@@ -249,7 +249,7 @@ pub(super) fn push_token(
     Ok(())
 }
 
-/// Uma ligação entre duas peças: (tipo, linha) da origem e do destino.
+/// An edge between two pieces: (type, row) of the origin and the destination.
 pub(super) type Link = (TokenKind, u32, TokenKind, u32);
 
 pub(super) fn sort_links(links: &mut [Link]) {
@@ -278,30 +278,30 @@ struct UnitRec<'a> {
     id: &'a str,
     unit_type: &'static str,
     team: Option<&'a str>,
-    /// O dono: o herói (linha) ou o time (linha).
+    /// The owner: the hero (row) or the team (row).
     owner: (TokenKind, u32),
     role_id: &'a str,
     hex: Option<Hex>,
     minion: Option<&'a Value>,
 }
 
-/// Uma carta do grafo antes de virar linha.
+/// A graph card before becoming a row.
 pub struct CardRec<'a> {
     pub owner: &'a str,
     pub area: &'static str,
     pub visibility: &'static str,
-    /// O JSON canônico da carta, no texto de trabalho (vazio nas identificadas: a numeração só o lê
-    /// nas cartas sem rosto).
+    /// The card's canonical JSON, in the working text (empty in the identified ones: the numbering only reads it
+    /// in the faceless cards).
     canonical: Range<u32>,
     pub count: i64,
     pub card: Option<&'a Value>,
     pub owner_row: u32,
-    /// A `local_ref` do Python, no texto de trabalho.
+    /// Python's `local_ref`, in the working text.
     reference: Range<u32>,
 }
 
 impl CardRec<'_> {
-    /// A `local_ref` da carta, lida do texto de trabalho que `card_refs` preencheu.
+    /// The card's `local_ref`, read from the working text that `card_refs` filled in.
     pub fn reference<'t>(&self, text: &'t str) -> &'t str {
         &text[self.reference.start as usize..self.reference.end as usize]
     }
@@ -323,11 +323,11 @@ const CARD_AREAS: [&str; 9] = [
     "ultimate_card",
 ];
 
-/// As cartas de um herói como o `_cards` do Python as enxerga, na ordem em que o Python as soma
-/// (`owner`, `area`, `visibility`, JSON canônico, contagem) e já com a referência de cada uma
-/// (`card:dono:área:id`, ou `card:anonymous_back:dono:área:N` e `card:count_only:...`).
-/// `text` é o texto de trabalho, esvaziado aqui e reaproveitado a cada chamada: guarda o JSON
-/// canônico das cartas sem rosto e as referências.
+/// A hero's cards as Python's `_cards` sees them, in the order in which Python adds them
+/// (`owner`, `area`, `visibility`, canonical JSON, count) and already with each one's reference
+/// (`card:owner:area:id`, or `card:anonymous_back:owner:area:N` and `card:count_only:...`).
+/// `text` is the working text, emptied here and reused at each call: it keeps the canonical JSON
+/// of the faceless cards and the references.
 pub fn card_refs<'a>(
     heroes: &[(&'a str, u32, &'a Value)],
     text: &mut String,
@@ -356,7 +356,7 @@ pub fn card_refs<'a>(
             match raw {
                 Value::Object(map) if map.len() == 1 && map.contains_key("count") => {
                     let n = map["count"].as_i64().ok_or_else(|| {
-                        TranslateError(format!("{owner}.{area}: count que não é inteiro"))
+                        TranslateError(format!("{owner}.{area}: count that is not an integer"))
                     })?;
                     add("COUNT_ONLY", None, n);
                 }
@@ -388,8 +388,8 @@ pub fn card_refs<'a>(
             .then_with(|| slice(text, &a.canonical).cmp(slice(text, &b.canonical)))
             .then_with(|| a.count.cmp(&b.count))
     });
-    // Ordenadas, as cartas de um mesmo (dono, área, visibilidade) ficam juntas: o número de ordem
-    // das sem rosto é a posição dentro do grupo.
+    // Sorted, the cards of one same (owner, area, visibility) stay together: the order number
+    // of the faceless ones is the position within the group.
     let mut group: (&str, &str, &str) = ("", "", "");
     let mut ordinal = 0usize;
     for rec in &mut records {
@@ -430,7 +430,7 @@ fn int_of(x: &Value) -> i64 {
     x.as_i64().unwrap_or(0)
 }
 
-/// Monta as tabelas do grafo para a visão `cx` (a política e o valor usam o mesmo caminho).
+/// Builds the graph tables for view `cx` (the policy and the value use the same path).
 pub fn build_graph<'a>(
     plans: &mut GraphPlans,
     map: &MapCache,
@@ -544,7 +544,7 @@ pub fn build_graph<'a>(
     for (ti, team) in snap.teams.iter().enumerate() {
         for h in &team.heroes {
             let Some(id) = h.get("id").and_then(Value::as_str) else {
-                return fail("herói sem id na visão");
+                return fail("hero without an id in the view");
             };
             hero_recs.push(HeroRec { id, team: ti, v: h });
         }
@@ -555,7 +555,7 @@ pub fn build_graph<'a>(
         let team = &snap.teams[h.team];
         let slots = get(h.v, "rune_slots");
         let rune = |n: u8| {
-            // As chaves `"1"`..`"9"` sem alocar; um turno maior (não há) cai na conta de texto.
+            // The keys `"1"`..`"9"` without allocating; a larger turn (there is none) falls into the text computation.
             const KEYS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
             let found = match KEYS.get(usize::from(n)) {
                 Some(key) => slots.get(*key),
@@ -598,7 +598,7 @@ pub fn build_graph<'a>(
             .map(|&r| V::Ref(tix[TokenKind::Hero as usize], r))
     };
 
-    // ---- TILE (linhas prontas; muda só a ocupação)
+    // ---- TILE (ready rows; only the occupancy changes)
     {
         let k = tix[TokenKind::Tile as usize] as usize;
         let rows = &map.tile_rows;
@@ -615,9 +615,9 @@ pub fn build_graph<'a>(
                 }
             }
         }
-        // As casas não têm referências; as colunas de referência, se o esquema as pedisse, faltariam.
+        // The tiles have no references; the reference columns, if the schema asked for them, would be missing.
         if plans.tokens.plans[k].reference_width() != 0 {
-            return fail("TILE com colunas de referência: o tradutor não monta");
+            return fail("TILE with reference columns: the translator does not assemble");
         }
     }
 
@@ -662,7 +662,7 @@ pub fn build_graph<'a>(
         push_token(plans, out, TokenKind::Lane, &v, scratch, tmp)?;
     }
 
-    // ---- UNIT (por id): heróis, lacaios e peças
+    // ---- UNIT (by id): heroes, minions and pieces
     let piece_owners: Vec<&str> = pieces
         .iter()
         .filter_map(|(_, p)| get(p, "owner_hero_id").as_str())
@@ -686,7 +686,7 @@ pub fn build_graph<'a>(
     for (ti, team) in snap.teams.iter().enumerate() {
         for m in &team.minions {
             let Some(id) = m.get("id").and_then(Value::as_str) else {
-                return fail("lacaio sem id na visão");
+                return fail("minion without an id in the view");
             };
             units.push(UnitRec {
                 id,
@@ -701,10 +701,10 @@ pub fn build_graph<'a>(
     }
     for &(id, p) in &pieces {
         let Some(owner) = get(p, "owner_hero_id").as_str() else {
-            return fail("peça sem dono na visão");
+            return fail("piece without an owner in the view");
         };
         let Some(&row) = lookup.heroes.get(owner) else {
-            return fail("peça de herói que a visão não traz");
+            return fail("hero piece that the view does not bring");
         };
         units.push(UnitRec {
             id,
@@ -754,7 +754,7 @@ pub fn build_graph<'a>(
         push_token(plans, out, TokenKind::Unit, &v, scratch, tmp)?;
     }
     for h in &hero_recs {
-        // Um herói sem peça própria na lista de unidades responde pela peça HERO, se houver uma.
+        // A hero with no piece of their own in the units list answers for the HERO piece, if there is one.
         if !unit_rows.contains_key(h.id) {
             lookup
                 .units
@@ -776,7 +776,7 @@ pub fn build_graph<'a>(
         let secondary = get(card, "secondary_actions");
         let id = card.get("id").and_then(Value::as_str);
         if let Some(id) = id {
-            // O último vence, na ordem das peças.
+            // The last one wins, in the pieces' order.
             lookup.cards.insert(id, (card_idx, row as u32));
         }
         if lookup.owner_hand.is_none() && rec.owner == cx.private_hero && rec.area == "hand" {
@@ -831,7 +831,7 @@ pub fn build_graph<'a>(
         push_token(plans, out, TokenKind::Effect, &v, scratch, tmp)?;
     }
 
-    // ---- MARKER (por tipo)
+    // ---- MARKER (per type)
     let mut markers: Vec<(&str, &Value)> = snap
         .markers
         .as_object()
@@ -869,7 +869,7 @@ pub fn build_graph<'a>(
     for (row, t) in tokens.iter().enumerate() {
         let tile = hex_of(get(t, "hex")).and_then(|h| map.tile_at(board, h));
         let Some((_, tile_row)) = tile else {
-            return fail("ficha sem casa no tabuleiro");
+            return fail("token without a tile on the board");
         };
         if let Some(id) = get(t, "id").as_str() {
             lookup.entities.insert(id, (token_idx, row as u32));
@@ -909,7 +909,7 @@ pub fn build_graph<'a>(
         push_token(plans, out, TokenKind::Entity, &v, scratch, tmp)?;
     }
 
-    // ---- ligações
+    // ---- edges
     let mut owns: Vec<Link> = Vec::new();
     for h in &hero_recs {
         owns.push((
@@ -941,11 +941,11 @@ pub fn build_graph<'a>(
             in_lane.push((TokenKind::Unit, r, TokenKind::Lane, l));
         }
     }
-    // Já saem em ordem de unidade (as linhas crescem), com um destino só por unidade.
+    // They already come out in unit order (the rows grow), with a single destination per unit.
     push_links(plans, out, EdgeKind::PositionedAt, &at);
     push_links(plans, out, EdgeKind::InZone, &in_zone);
     push_links(plans, out, EdgeKind::InLane, &in_lane);
-    // As do tabuleiro, prontas por mapa.
+    // The board's, ready per map.
     for kind in EdgeKind::ALL {
         if let Some((list, from, to)) = kind.board_list(map) {
             let k = plans.edge_index[kind as usize] as usize;
@@ -976,8 +976,8 @@ pub fn build_graph<'a>(
     Ok(lookup)
 }
 
-/// O que a ligação unidade-unidade lê de uma unidade: onde está, a zona e a faixa (linhas) e a
-/// relação dela com quem vê.
+/// What the unit-unit edge reads of a unit: where it is, the zone and the lane (rows) and its
+/// relation to whoever sees.
 #[derive(Copy, Clone)]
 pub(super) struct PairUnit {
     pub hex: Option<Hex>,
@@ -1011,8 +1011,8 @@ pub(super) fn unit_to_unit(
             );
             let distance = delta.0.abs().max(delta.1.abs()).max(delta.2.abs());
             let straight = ah.is_straight_line(bh);
-            // A conexão (a topologia) só entra na vizinhança e na linha reta: a conta custa, então só
-            // se faz onde alguém a lê.
+            // The connection (the topology) only enters in the neighborhood and in the straight line: the computation costs, so it is only
+            // done where someone reads it.
             let connected = (distance == 1 || straight) && are_connected_neutral(game, st, ah, bh);
             let same_zone = a.zone.is_some() && a.zone == b.zone;
             let same_lane = a.lane.is_some() && a.lane == b.lane;

@@ -1,24 +1,24 @@
-//! Quais partidas gerar: o plano do `gen1_selfplay_npz.py` (`_games`).
+//! Which games to generate: the plan of `gen1_selfplay_npz.py` (`_games`).
 //!
-//! Cada partida tira os heróis do conjunto (`pool`) e o formato de `formats`, que se repete em
-//! ciclo (`3v3,3v3,2v2`: duas 3v3 para cada 2v2). As sementes de treino começam em
-//! `TRAINING_SEEDS.0 + first_seed` e as de validação em `VALIDATION_SEEDS.0 + first_seed`; o
-//! formato anda pelo índice na lista toda (treino e depois validação). Os heróis saem de
-//! `random.Random(f"{namespace}:{semente}").sample(pool, 2 * tamanho)`, o primeiro meio é o time
-//! vermelho. A pasta é `<saída>/<train|validation>/<semente com 7 dígitos>-<n>v<n>`.
+//! Each game takes the heroes from the set (`pool`) and the format from `formats`, which repeats in a
+//! cycle (`3v3,3v3,2v2`: two 3v3s for each 2v2). The training seeds start at
+//! `TRAINING_SEEDS.0 + first_seed` and the validation ones at `VALIDATION_SEEDS.0 + first_seed`; the
+//! format walks by the index in the whole list (training and then validation). The heroes come out of
+//! `random.Random(f"{namespace}:{seed}").sample(pool, 2 * size)`, the first half is the red
+//! team. The folder is `<out>/<train|validation>/<seed with 7 digits>-<n>v<n>`.
 
 use crate::generate::GenerateError;
 use goa2::py::PyRandom;
 use std::path::{Path, PathBuf};
 
-/// `TRAINING_SEEDS` e `VALIDATION_SEEDS` de `run_native_pool.py` (início inclusive, fim exclusivo).
+/// `TRAINING_SEEDS` and `VALIDATION_SEEDS` of `run_native_pool.py` (start inclusive, end exclusive).
 pub const TRAINING_SEEDS: (u64, u64) = (0, 1_000_000);
 pub const VALIDATION_SEEDS: (u64, u64) = (1_000_000, 1_010_000);
 
-/// O conjunto de heróis do `--pool` padrão da produção (`d2b_start.sh`): os 32 heróis oficiais.
+/// The hero set of production's default `--pool` (`d2b_start.sh`): the 32 official heroes.
 pub const PRODUCTION_POOL: &str = "Arien,Bain,Brogan,Brynn,Cutter,Dodger,Emmitt,Garrus,Gydion,Hanu,Ignatia,Min,Misa,Mortimer,Mrak,NebKher,Razzle,Rowenna,Sabina,Silverarrow,Snorri,Swift,Takahide,Tali,Tigerclaw,Trinkets,Ursafar,Wasp,Whisper,Widget,Wuk,Xargatha";
 
-/// Para que a semente serve.
+/// What the seed is for.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Training,
@@ -34,7 +34,7 @@ impl Purpose {
         }
     }
 
-    /// A subpasta da saída.
+    /// The output's subfolder.
     pub fn folder(self) -> &'static str {
         match self {
             Purpose::Training => "train",
@@ -43,20 +43,20 @@ impl Purpose {
     }
 }
 
-/// O que o plano precisa saber (os argumentos do script que contam).
+/// What the plan needs to know (the script's arguments that count).
 #[derive(Clone, Debug)]
 pub struct PlanOptions {
     pub out: PathBuf,
     pub games: u64,
     pub validation_games: u64,
     pub first_seed: u64,
-    /// Formatos em ciclo: o tamanho de cada time (`3v3,3v3,2v2` é `[3, 3, 2]`).
+    /// Formats in a cycle: the size of each team (`3v3,3v3,2v2` is `[3, 3, 2]`).
     pub formats: Vec<usize>,
     pub pool: Vec<String>,
     pub namespace: String,
 }
 
-/// Uma partida do plano.
+/// A game of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameSpec {
     pub seed: u64,
@@ -67,10 +67,10 @@ pub struct GameSpec {
     pub dir: PathBuf,
 }
 
-/// `"3v3,3v3,2v2"` em `[3, 3, 2]`. Só vale `NvN` (times iguais, de 1 a 5).
+/// `"3v3,3v3,2v2"` into `[3, 3, 2]`. Only `NvN` is valid (equal teams, from 1 to 5).
 pub fn parse_formats(text: &str) -> Result<Vec<usize>, GenerateError> {
     let bad =
-        |item: &str| GenerateError::Option(format!("formato {item:?}: use NvN, de 1v1 a 5v5"));
+        |item: &str| GenerateError::Option(format!("format {item:?}: use NvN, from 1v1 to 5v5"));
     let mut sizes = Vec::new();
     for item in text.split(',') {
         let item = item.trim();
@@ -87,7 +87,7 @@ pub fn parse_formats(text: &str) -> Result<Vec<usize>, GenerateError> {
     Ok(sizes)
 }
 
-/// `"Arien,Bain"` em os nomes, sem vazios; `"todos"` são os 32 de `PRODUCTION_POOL`.
+/// `"Arien,Bain"` into the names, with no empties; `"todos"` ("all") is the 32 of `PRODUCTION_POOL`.
 pub fn parse_pool(text: &str) -> Vec<String> {
     let text = if text.trim() == "todos" {
         PRODUCTION_POOL
@@ -106,32 +106,32 @@ fn folder(out: &Path, purpose: Purpose, seed: u64, size: usize) -> PathBuf {
         .join(format!("{seed:07}-{size}v{size}"))
 }
 
-/// O plano inteiro, na ordem do script. Recusa o que o Python recusaria (ou falharia a cada
-/// partida): conjunto menor que o dobro do maior time, semente fora da faixa do seu fim.
+/// The whole plan, in the script's order. Refuses what Python would refuse (or would fail at each
+/// game): a set smaller than double the largest team, a seed outside the range of its end.
 pub fn plan_games(opts: &PlanOptions) -> Result<Vec<GameSpec>, GenerateError> {
     if opts.formats.is_empty() {
-        return Err(GenerateError::Option("--formats vazio".into()));
+        return Err(GenerateError::Option("--formats empty".into()));
     }
     if let Some(&biggest) = opts.formats.iter().max()
         && 2 * biggest > opts.pool.len()
     {
         return Err(GenerateError::Option(
-            "o conjunto precisa de pelo menos o dobro de heróis do maior time".into(),
+            "the set needs at least twice the heroes of the largest team".into(),
         ));
     }
     let mut seen = std::collections::HashSet::new();
     if let Some(dup) = opts.pool.iter().find(|h| !seen.insert(h.as_str())) {
         return Err(GenerateError::Option(format!(
-            "herói repetido no conjunto: {dup}"
+            "repeated hero in the set: {dup}"
         )));
     }
     let span = |purpose: Purpose, range: (u64, u64), count: u64| -> Result<(), GenerateError> {
         let Some(start) = range.0.checked_add(opts.first_seed) else {
-            return Err(GenerateError::Option("--first-seed grande demais".into()));
+            return Err(GenerateError::Option("--first-seed too large".into()));
         };
         if count > 0 && start.saturating_add(count) > range.1 {
             return Err(GenerateError::Option(format!(
-                "as sementes de {} vão de {start} a {} e a faixa acaba em {}",
+                "the seeds of {} run from {start} to {} and the range ends at {}",
                 purpose.split(),
                 start.saturating_add(count) - 1,
                 range.1 - 1
@@ -156,7 +156,7 @@ pub fn plan_games(opts: &PlanOptions) -> Result<Vec<GameSpec>, GenerateError> {
         let mut random = PyRandom::from_text(&format!("{}:{seed}", opts.namespace));
         let heroes = random
             .sample(&opts.pool, 2 * size)
-            .map_err(|e| GenerateError::Option(format!("sorteio dos heróis: {e:?}")))?;
+            .map_err(|e| GenerateError::Option(format!("hero draw: {e:?}")))?;
         games.push(GameSpec {
             seed,
             purpose,
@@ -175,11 +175,11 @@ mod tests {
 
     fn options() -> PlanOptions {
         PlanOptions {
-            out: PathBuf::from("/saida"),
+            out: PathBuf::from("/out"),
             games: 4,
             validation_games: 1,
             first_seed: 5_000,
-            formats: parse_formats("3v3,3v3,2v2").expect("formatos"),
+            formats: parse_formats("3v3,3v3,2v2").expect("formats"),
             pool: parse_pool(PRODUCTION_POOL),
             namespace: "gen1-npz-v1".into(),
         }
@@ -195,13 +195,13 @@ mod tests {
 
     #[test]
     fn formats_cycle_over_training_and_then_validation() {
-        let games = plan_games(&options()).expect("plano");
+        let games = plan_games(&options()).expect("plan");
         let sizes: Vec<usize> = games.iter().map(|g| g.size).collect();
         assert_eq!(sizes, [3, 3, 2, 3, 3]);
         assert_eq!(games[0].seed, 5_000);
         assert_eq!(games[4].seed, 1_005_000);
         assert_eq!(games[4].purpose, Purpose::Validation);
-        assert_eq!(games[2].dir, PathBuf::from("/saida/train/0005002-2v2"));
+        assert_eq!(games[2].dir, PathBuf::from("/out/train/0005002-2v2"));
         assert_eq!(games[0].red.len(), 3);
         assert_eq!(games[2].blue.len(), 2);
     }

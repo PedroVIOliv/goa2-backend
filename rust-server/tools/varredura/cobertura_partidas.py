@@ -1,27 +1,27 @@
-"""Roda o gravador de partidas do Python sob o `coverage.py`: as fixtures e uma amostra da caça.
+"""Runs Python's game recorder under `coverage.py`: the fixtures and a sample of the hunt.
 
-Parte 2 da varredura (`docs/varredura-python.md`). Não grava fixture nenhuma: cada execução do
-`trace_games.py` escreve num temporário e o que fica é o dado do coverage (`parallel = True`, um
-arquivo por processo), que `relatorio_cobertura.py` junta e lê. Nada é instalado no `.venv` da
-referência: o `coverage` que já está lá roda como `python -m coverage run`.
+Part 2 of the sweep (`docs/varredura-python.md`). It records no fixture at all: each run of
+`trace_games.py` writes to a temporary and what stays is the coverage data (`parallel = True`, one
+file per process), which `relatorio_cobertura.py` joins and reads. Nothing is installed in the reference's
+`.venv`: the `coverage` that is already there runs as `python -m coverage run`.
 
-Uso (da raiz do repo; `$W` é a pasta de trabalho, fora do repo; no máximo 4 processos, nas cpus
-livres do PC de trabalho):
+Usage (from the repo root; `$W` is the working folder, outside the repo; at most 4 processes, on the free
+cpus of the work PC):
 
   W=/home/jonathan/.claude/jobs/fb16804f/tmp/f15
   taskset -c 4-7,12-15 nice -n 19 python3 tools/varredura/cobertura_partidas.py fixtures --work $W --jobs 3
   taskset -c 4-7,12-15 nice -n 19 python3 tools/varredura/cobertura_partidas.py caca --work $W \\
       --jobs 3 --seed-base 900 --por-mapa 200
 
-- `fixtures`: as mesmas execuções de `tools/conferencia/regravar_fixtures.py` (importa o `FIXTURES`
-  de lá, com as visões ligadas como no original), mais o `gravar_empurrao.py` e, desde a versão 4,
-  as partidas de toda fixture de `tests/fixtures/traces/` que o `FIXTURES` não lista (as
-  `<herói>-cobertura` e as `situacoes-*`: a receita sai do cabeçalho da própria fixture).
-- `caca`: partidas sorteadas com semente (`--seed-base`), `--por-mapa` por mapa, nos 6 mapas, com
-  os heróis prontos (sem a Cordelia), os 4 jogadores do `--agent`, partida rápida e longa. Mesas
-  de 1x1 a 3x3 nos mapas de uma faixa e até 5x5 nos de duas. Sem visões (como a caça original).
-- Cada execução feita fica em `<work>/feito.txt`; rodar de novo retoma de onde parou.
-- Dado do coverage em `<work>/cov/`; `rc` em `<work>/coveragerc` (criado se faltar).
+- `fixtures`: the same runs as `tools/conferencia/regravar_fixtures.py` (imports `FIXTURES`
+  from there, with the views on as in the original), plus `gravar_empurrao.py` and, since version 4,
+  the games of every fixture in `tests/fixtures/traces/` that `FIXTURES` does not list (the
+  `<hero>-cobertura` ones and the `situacoes-*` ones: the recipe comes from the fixture's own header).
+- `caca`: seeded drawn games (`--seed-base`), `--por-mapa` per map, on the 6 maps, with
+  the ready heroes (without Cordelia), the 4 players of `--agent`, quick and long game. Tables
+  from 1x1 to 3x3 on the one-lane maps and up to 5x5 on the two-lane ones. Without views (like the original hunt).
+- Each run done stays in `<work>/feito.txt`; running again resumes from where it stopped.
+- Coverage data in `<work>/cov/`; `rc` in `<work>/coveragerc` (created if missing).
 """
 
 import argparse
@@ -40,7 +40,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
 
-MAPS = {  # mapa -> tamanho máximo de time (as de duas faixas aceitam 4 e 5)
+MAPS = {  # map -> maximum team size (the two-lane ones accept 4 and 5)
     "forgotten_island": 3, "narrow_passages": 3, "vexing_cliffs": 3, "vexing_cliffs_v2": 3,
     "magma_and_ice": 5, "across_the_river": 5,
 }
@@ -56,21 +56,21 @@ def load_fixtures():
 
 
 def ready_heroes():
-    """Os heróis prontos do Rust, na ordem de `HEROES` (sem a Cordelia, que é beta)."""
+    """Rust's ready heroes, in the order of `HEROES` (without Cordelia, who is beta)."""
     text = (REPO / "src/effects/mod.rs").read_text()
     names = re.findall(r'\("(\w+)_effects", &\w+::\w+, true\)', text)
     out = []
     for n in names:
-        # `NebKher` é o único nome que não é só a primeira letra maiúscula.
+        # `NebKher` is the only name that is not just the first letter capitalized.
         out.append({"nebkher": "NebKher"}.get(n, n.capitalize()))
     return out
 
 
 def jobs_sem_receita(rf):
-    """As partidas das fixtures de `tests/fixtures/traces/` que `regravar_fixtures.FIXTURES` não lista.
+    """The games of the fixtures in `tests/fixtures/traces/` that `regravar_fixtures.FIXTURES` does not list.
 
-    Hoje são os `<herói>-cobertura` dos lotes 3 em diante, que entraram no repo sem a receita: a
-    linha de comando sai do cabeçalho de cada partida do arquivo (mapa, times, tipo, semente e jogador).
+    Today they are the `<hero>-cobertura` ones from batch 3 onwards, which entered the repo without the recipe: the
+    command line comes from the header of each game in the file (map, teams, type, seed and player).
     """
     import gzip
     import json
@@ -140,8 +140,8 @@ def run_one(job, work, rc):
         script, args = REPO / "tools/conferencia/gravar_situacoes.py", ["--tema", args[1]]
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src",
            "PYTHONDONTWRITEBYTECODE": "1"}
-    with tempfile.TemporaryDirectory(prefix="partida-", dir=work) as tmp:
-        out = Path(tmp) / "saida.jsonl"
+    with tempfile.TemporaryDirectory(prefix="game-", dir=work) as tmp:
+        out = Path(tmp) / "output.jsonl"
         cmd = [f"{REF}/.venv/bin/python", "-m", "coverage", "run", f"--rcfile={rc}",
                str(script), *args, "--out", str(out)]
         t0 = time.perf_counter()
@@ -164,7 +164,7 @@ def main():
     done_file = work / "feito.txt"
     done = set(done_file.read_text().split("\n")) if done_file.exists() else set()
     todo = [j for j in jobs if j[0] not in done]
-    print(f"{a.modo}: {len(jobs)} execuções, {len(todo)} por fazer, {a.jobs} em paralelo", flush=True)
+    print(f"{a.modo}: {len(jobs)} runs, {len(todo)} to do, {a.jobs} in parallel", flush=True)
     lock = threading.Lock()
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
@@ -176,14 +176,14 @@ def main():
                     with open(done_file, "a") as f:
                         f.write(key + "\n")
                 else:
-                    # O Python pode estourar numa mesa (a NebKher com a topologia: defeito 7).
+                    # Python may blow up on a table (NebKher with the topology: defect 7).
                     failed += 1
                     last = err.splitlines()[-1][:160] if err else "?"
                     with open(work / "falhou.txt", "a") as f:
                         f.write(f"{key}\t{last}\n")
-                print(f"[{n}/{len(todo)}] {key} {'ok' if code == 0 else 'FALHOU'} {secs:.0f}s",
+                print(f"[{n}/{len(todo)}] {key} {'ok' if code == 0 else 'FAILED'} {secs:.0f}s",
                       flush=True)
-    print(f"fim: {len(todo) - failed} ok, {failed} falharam", flush=True)
+    print(f"end: {len(todo) - failed} ok, {failed} failed", flush=True)
 
 
 if __name__ == "__main__":

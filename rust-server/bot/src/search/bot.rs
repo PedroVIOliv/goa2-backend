@@ -1,33 +1,33 @@
-//! O `SearchBot`: o agente de busca (`ISMCTSAgent` com a `ISMCTSStrategy` e, com vários
-//! trabalhadores, a `RootParallelStrategy`) sobre a `Search` do B8.
+//! The `SearchBot`: the search agent (`ISMCTSAgent` with the `ISMCTSStrategy` and, with several
+//! workers, the `RootParallelStrategy`) over B8's `Search`.
 //!
-//! Referência: `automata/agents/ismcts_agent.py`, `search/ismcts/strategy.py`,
-//! `search/ismcts/root_parallel.py` e a montagem em `goa2/server/bot_factory.py`
-//! (`agent_for_spec`). O que o agente decide e como:
+//! Reference: `automata/agents/ismcts_agent.py`, `search/ismcts/strategy.py`,
+//! `search/ismcts/root_parallel.py` and the assembly in `goa2/server/bot_factory.py`
+//! (`agent_for_spec`). What the agent decides and how:
 //!
-//! - **planejamento** (`choose_planning`): mão vazia, passa sem buscar; senão a raiz é a carta do
-//!   herói (`RootTarget.card`, só ele é nó MAX) e os lances são a mão, mais o "terminei" na janela
-//!   da segunda carta;
-//! - **pedido** (`choose_input`): o `UPGRADE_PHASE` e o que não tem opção nunca são buscados: o
-//!   upgrade é uma decisão de verdade, ensaiada numa cópia (`decision_policy`), e o resto recusa
-//!   (`ValueError`); qualquer outro pedido é a raiz da busca (`RootTarget.input`), dono e herói de
-//!   bot que podem responder (`owned`) dados por quem pergunta;
-//! - **a busca** roda com a regra de bolso de ambiente, continuação e prior (`policy`), o prior da
-//!   raiz pode ter a sua (`root_prior`, `exact_cards`), a folha (`Leaf`) dá a nota e a trava
-//!   (`evidence_z`) escolhe o lance. **As três instâncias da regra de bolso são do chamador**: o
-//!   servidor monta as do `agent_for_spec`, a geração (B10) monta as do `_hybrid_agent`.
+//! - **planning** (`choose_planning`): an empty hand, passes without searching; otherwise the root is the hero's
+//!   card (`RootTarget.card`, only they are a MAX node) and the moves are the hand, plus the "I'm done" in the
+//!   second card's window;
+//! - **request** (`choose_input`): the `UPGRADE_PHASE` and what has no option are never searched: the
+//!   upgrade is a real decision, rehearsed on a copy (`decision_policy`), and the rest refuses
+//!   (`ValueError`); any other request is the search root (`RootTarget.input`), the owner and the bot
+//!   heroes who can answer (`owned`) given by whoever asks;
+//! - **the search** runs with the environment, continuation and prior rule of thumb (`policy`), the
+//!   root's prior may have its own (`root_prior`, `exact_cards`), the leaf (`Leaf`) gives the score and the lock
+//!   (`evidence_z`) chooses the move. **The three instances of the rule of thumb belong to the caller**: the
+//!   server builds those of `agent_for_spec`, the generation (B10) builds those of `_hybrid_agent`.
 //!
-//! **Vários trabalhadores** (`GOA2_SEARCH_WORKERS`, `root_parallel.py`): cada um busca a mesma raiz
-//! com a sua semente (as sorteadas por `getrandbits(63)` do gerador do agente, uma por trabalhador a
-//! cada decisão de dois lances ou mais), a sua regra de bolso nascida dela e o seu estado de busca,
-//! tudo em **threads** que dividem o `Game` e o `State` por referência (sem `pickle`, sem cópia
-//! além da de cada simulação). As visitas e as duas somas de cada opção são somadas na ordem dos
-//! trabalhadores, e o lance sai da mesma `choose_root_action` sobre as somas. Todos buscam até o
-//! mesmo prazo (`_DEADLINE_FRACTION`, 90% do prazo da decisão).
+//! **Several workers** (`GOA2_SEARCH_WORKERS`, `root_parallel.py`): each one searches the same root
+//! with its own seed (those drawn by the agent generator's `getrandbits(63)`, one per worker at
+//! each decision of two moves or more), its own rule of thumb born from it and its own search state,
+//! all in **threads** that share the `Game` and the `State` by reference (no `pickle`, no copy
+//! beyond each simulation's). The visits and the two sums of each option are added in the workers'
+//! order, and the move comes out of the same `choose_root_action` over the sums. All search up to the
+//! same deadline (`_DEADLINE_FRACTION`, 90% of the decision's deadline).
 //!
-//! **Memória.** Cada trabalhador é uma `Search` (árvore de no máximo `simulações + 1` nós e
-//! espaços reaproveitados), duas regras de bolso e uma folha: tudo com teto e nada cresce com o
-//! número de decisões. O número de trabalhadores tem teto (`MAX_WORKERS`).
+//! **Memory.** Each worker is a `Search` (a tree of at most `simulations + 1` nodes and
+//! reused workspaces), two rules of thumb and a leaf: everything capped and nothing grows with the
+//! number of decisions. The number of workers has a cap (`MAX_WORKERS`).
 
 use super::lock::{self, Stat};
 use super::{
@@ -46,29 +46,29 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// O teto de trabalhadores por decisão (o Python não tem; cada um é uma thread com árvore, regra
-/// de bolso e folha próprias, e o servidor roda até `GOA2_BOT_SEARCHES` decisões ao mesmo tempo).
+/// The cap of workers per decision (Python has none; each is a thread with its own tree, rule
+/// of thumb and leaf, and the server runs up to `GOA2_BOT_SEARCHES` decisions at the same time).
 pub const MAX_WORKERS: usize = 16;
 
-/// Os trabalhadores buscam até esta fração do prazo da decisão (`_DEADLINE_FRACTION` e o `0.9` de
-/// `search()`): o resto é a margem para entregar a resposta.
+/// The workers search up to this fraction of the decision's deadline (`_DEADLINE_FRACTION` and the `0.9` of
+/// `search()`): the rest is the margin to deliver the answer.
 pub const DEADLINE_FRACTION: f64 = 0.9;
 
-/// Por que o agente não decidiu. O servidor traduz cada um na queda do Python
-/// (`bounded_compute.py`): `Deadline` é `search_timeout`, `Illegal` é `invalid_decision`,
-/// `Cancelled` descarta o resultado, e o resto é `error`.
+/// Why the agent did not decide. The server translates each one into Python's fallback
+/// (`bounded_compute.py`): `Deadline` is `search_timeout`, `Illegal` is `invalid_decision`,
+/// `Cancelled` discards the result, and the rest is `error`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BotError {
-    /// A busca falhou (o `SearchProgressionError` e companhia do Python, o prazo sem nenhuma
-    /// simulação completa, o pedido de parar).
+    /// The search failed (Python's `SearchProgressionError` and company, the deadline with no
+    /// complete simulation, the stop request).
     Search(SearchError),
-    /// O agente recusou a pergunta (os `ValueError` de `ISMCTSAgent.choose_input`: quem pergunta
-    /// não é um responsável, ou o pedido não tem opção e não é o upgrade).
+    /// The agent refused the question (the `ValueError`s of `ISMCTSAgent.choose_input`: whoever asks
+    /// is not an owner, or the request has no option and is not the upgrade).
     Refused(&'static str),
-    /// A resposta que o agente deu não serve ao pedido (`IllegalBotDecisionError`).
+    /// The answer the agent gave does not suit the request (`IllegalBotDecisionError`).
     Illegal(&'static str),
-    /// Nenhum trabalhador completou uma simulação (`RuntimeError` de `root_parallel.py`), com os
-    /// motivos de cada um.
+    /// No worker completed a simulation (`RuntimeError` of `root_parallel.py`), with each one's
+    /// reasons.
     Workers(String),
 }
 
@@ -76,8 +76,8 @@ impl fmt::Display for BotError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BotError::Search(e) => write!(f, "{e}"),
-            BotError::Refused(why) => write!(f, "o agente recusou a pergunta: {why}"),
-            BotError::Illegal(why) => write!(f, "decisão ilegal: {why}"),
+            BotError::Refused(why) => write!(f, "the agent refused the question: {why}"),
+            BotError::Illegal(why) => write!(f, "illegal decision: {why}"),
             BotError::Workers(why) => {
                 write!(f, "root-parallel search completed no simulation: {why}")
             }
@@ -93,23 +93,23 @@ impl From<SearchError> for BotError {
     }
 }
 
-/// Como o agente busca.
+/// How the agent searches.
 #[derive(Clone, Debug)]
 pub struct SearchBotConfig {
-    /// A configuração da busca (`SearchConfig::classic` no servidor, `production` na geração).
+    /// The search configuration (`SearchConfig::classic` on the server, `production` in the generation).
     pub search: SearchConfig,
-    /// `SearchConfig.seed` em bytes, o mais significativo primeiro: o gerador da busca nasce dela a
-    /// cada decisão e o gerador das sementes dos trabalhadores, uma vez.
+    /// `SearchConfig.seed` in bytes, most significant first: the search generator is born from it at
+    /// each decision and the workers' seed generator, once.
     pub seed: Vec<u8>,
-    /// Quantas threads buscam cada decisão: 1 é a `ISMCTSStrategy` (a busca roda na thread de quem
-    /// pergunta), 2 ou mais a `RootParallelStrategy`. Passa de `MAX_WORKERS`, fica no teto.
+    /// How many threads search each decision: 1 is the `ISMCTSStrategy` (the search runs on the thread of whoever
+    /// asks), 2 or more the `RootParallelStrategy`. If it exceeds `MAX_WORKERS`, it stays at the cap.
     pub workers: usize,
-    /// `decision_timeout_seconds`: a busca para em 90% dele e devolve o que simulou. `None`: sem
-    /// prazo (a geração).
+    /// `decision_timeout_seconds`: the search stops at 90% of it and returns what it simulated. `None`: no
+    /// deadline (the generation).
     pub timeout: Option<Duration>,
 }
 
-/// Um trabalhador da busca paralela: o que uma decisão dele usa e deixa para a seguinte.
+/// A worker of the parallel search: what one decision of it uses and leaves for the next.
 struct Worker<L> {
     search: Search,
     policy: Thumb,
@@ -117,13 +117,13 @@ struct Worker<L> {
     leaf: L,
 }
 
-/// O que um trabalhador devolve: as estatísticas de cada opção da raiz e o prior dela, ou por que
-/// não saiu.
+/// What a worker returns: the statistics of each root option and its prior, or why
+/// it did not come out.
 type WorkerResult = Result<(Vec<Option<Stat>>, Vec<f64>), String>;
 
 impl<L: Leaf + Send> Worker<L> {
-    /// `_search_root`: uma busca independente da mesma raiz com a semente do trabalhador. A regra de
-    /// bolso nasce de novo dela (`HeuristicAgent(seed=seed)` a cada decisão).
+    /// `_search_root`: an independent search of the same root with the worker's seed. The rule of
+    /// thumb is born again from it (`HeuristicAgent(seed=seed)` at each decision).
     fn run(&mut self, query: &Query<'_>, seed: u64, control: Control<'_>) -> WorkerResult {
         if control.deadline.is_some_and(|d| Instant::now() >= d) {
             return Err("no time left when the worker started".into());
@@ -155,34 +155,34 @@ impl<L: Leaf + Send> Worker<L> {
     }
 }
 
-/// O agente de busca. Genérico na folha: o servidor usa `Material`, o gerador a folha da rede.
+/// The search agent. Generic over the leaf: the server uses `Material`, the generator the network leaf.
 pub struct SearchBot<L: Leaf + Send> {
     cfg: SearchBotConfig,
-    /// A regra de bolso de ambiente, continuação e prior (`environment_policy` do Python).
+    /// The environment, continuation and prior rule of thumb (Python's `environment_policy`).
     policy: Thumb,
-    /// A regra de bolso só do prior da raiz (`root_prior`): `None` usa a `policy`.
+    /// The rule of thumb only for the root's prior (`root_prior`): `None` uses `policy`.
     root_prior: Option<Thumb>,
-    /// A regra de bolso do que o agente decide sem busca: o upgrade (`decision_policy`).
+    /// The rule of thumb for what the agent decides without search: the upgrade (`decision_policy`).
     decision: Thumb,
     leaf: L,
     search: Search,
-    /// Os trabalhadores, quando `workers > 1`.
+    /// The workers, when `workers > 1`.
     workers: Vec<Worker<L>>,
-    /// O gerador das sementes dos trabalhadores (`RootParallelStrategy._rng`).
+    /// The workers' seed generator (`RootParallelStrategy._rng`).
     seeds: PyRandom,
-    /// O pedido de parar da partida fechada, se alguém deu um.
+    /// The stop request of the closed game, if someone gave one.
     cancel: Option<Arc<AtomicBool>>,
-    /// O que a última decisão achou digno de aviso (`logger.warning` do `root_parallel`).
+    /// What the last decision found worth a warning (`root_parallel`'s `logger.warning`).
     warning: Option<String>,
-    /// O erro da última decisão pelo `Agent` (que não tem como devolvê-lo).
+    /// The error of the last decision by the `Agent` (which has no way to return it).
     failure: Option<BotError>,
 }
 
 impl<L: Leaf + Clone + Send> SearchBot<L> {
-    /// Monta o agente com uma folha que se copia: cada trabalhador da busca paralela ganha uma cópia.
-    /// `policy`, `root_prior` e `decision` são as três instâncias da regra de bolso (cada uma com o
-    /// gerador e a configuração do chamador); com `workers > 1` cada trabalhador ganha as suas, com
-    /// a mesma configuração.
+    /// Builds the agent with a leaf that can be copied: each worker of the parallel search gets a copy.
+    /// `policy`, `root_prior` and `decision` are the three instances of the rule of thumb (each with the
+    /// caller's generator and configuration); with `workers > 1` each worker gets its own, with
+    /// the same configuration.
     pub fn new(
         game: &Game,
         cfg: SearchBotConfig,
@@ -199,8 +199,8 @@ impl<L: Leaf + Clone + Send> SearchBot<L> {
 }
 
 impl<L: Leaf + Send> SearchBot<L> {
-    /// `build` de uma thread só (`workers == 1`, a busca na thread de quem pergunta), para a folha
-    /// que não se copia e não precisa de uma por trabalhador: é o agente do gerador (B10).
+    /// `build` of a single thread (`workers == 1`, the search on the thread of whoever asks), for the leaf
+    /// that cannot be copied and does not need one per worker: it is the generator's agent (B10).
     pub fn single(
         cfg: SearchBotConfig,
         policy: Thumb,
@@ -218,15 +218,15 @@ impl<L: Leaf + Send> SearchBot<L> {
         )
     }
 
-    /// As notas do último upgrade ensaiado pela regra de bolso de `decision` (o herói e as vidas à
-    /// frente de cada carta oferecida), ou `None` se o último foi sorteado: o gerador as grava no
-    /// lance e como alvo da linha de jogada (`_record_upgrade`).
+    /// The scores of the last upgrade rehearsed by `decision`'s rule of thumb (the hero and the lives
+    /// ahead of each card offered), or `None` if the last was drawn: the generator records them in the
+    /// move and as the target of the move row (`_record_upgrade`).
     pub fn upgrade_scores(&self) -> Option<&(u8, Vec<(goa2::domain::state::CardId, f64)>)> {
         self.decision.upgrade_scores()
     }
 
-    /// `new` para a folha que não se copia (uma rede que carrega pesos, por exemplo): `worker_leaf`
-    /// dá a folha de cada trabalhador, chamada uma vez por trabalhador (nenhuma com `workers == 1`).
+    /// `new` for the leaf that cannot be copied (a network that loads weights, for example): `worker_leaf`
+    /// gives each worker's leaf, called once per worker (none with `workers == 1`).
     pub fn build(
         game: &Game,
         mut cfg: SearchBotConfig,
@@ -277,38 +277,38 @@ impl<L: Leaf + Send> SearchBot<L> {
         }
     }
 
-    /// Dá (ou tira) o pedido de parar: ligado, a busca em curso acaba com `Cancelled`.
+    /// Gives (or takes away) the stop request: on, the search in progress ends with `Cancelled`.
     pub fn set_cancel(&mut self, cancel: Option<Arc<AtomicBool>>) {
         self.cancel = cancel;
     }
 
-    /// Troca o prazo da decisão (`decision_timeout_seconds`).
+    /// Changes the decision's deadline (`decision_timeout_seconds`).
     pub fn set_timeout(&mut self, timeout: Option<Duration>) {
         self.cfg.timeout = timeout;
     }
 
-    /// Os trabalhadores de verdade (1 é a busca na thread de quem pergunta).
+    /// The real workers (1 is the search on the thread of whoever asks).
     pub fn workers(&self) -> usize {
         self.cfg.workers
     }
 
-    /// O aviso da última decisão (os trabalhadores que falharam ou se atrasaram), uma vez.
+    /// The last decision's warning (the workers that failed or were late), once.
     pub fn take_warning(&mut self) -> Option<String> {
         self.warning.take()
     }
 
-    /// O erro da última decisão feita pelo `Agent` (que devolve uma jogada, não um `Result`), uma
-    /// vez. Quem joga uma partida inteira com o agente confere depois de cada partida.
+    /// The error of the last decision made by the `Agent` (which returns a move, not a `Result`), once.
+    /// Whoever plays a whole game with the agent checks after each game.
     pub fn take_failure(&mut self) -> Option<BotError> {
         self.failure.take()
     }
 
-    /// Os bytes que o agente segura (as árvores e os espaços de trabalho, a capacidade reservada).
+    /// The bytes the agent holds (the trees and the workspaces, the reserved capacity).
     pub fn bytes(&self) -> usize {
         self.search.bytes() + self.workers.iter().map(|w| w.search.bytes()).sum::<usize>()
     }
 
-    /// `choose_planning`: a carta que `hero` confirma, ou o "terminei" na janela da segunda carta.
+    /// `choose_planning`: the card `hero` confirms, or the "I'm done" in the second card's window.
     pub fn decide_plan(&mut self, game: &Game, st: &State, hero: u8) -> Result<Plan, BotError> {
         self.warning = None;
         let hand = &st.heroes[hero as usize].hand;
@@ -335,8 +335,8 @@ impl<L: Leaf + Send> SearchBot<L> {
         }
     }
 
-    /// `choose_input`: a resposta ao pedido em aberto. `Ok(None)` só no upgrade, quando a regra de
-    /// bolso não tem o que oferecer agora (o condutor avança a pilha e pergunta de novo).
+    /// `choose_input`: the answer to the open request. `Ok(None)` only in the upgrade, when the rule of
+    /// thumb has nothing to offer right now (the conductor advances the stack and asks again).
     pub fn decide_answer(
         &mut self,
         game: &Game,
@@ -382,9 +382,9 @@ impl<L: Leaf + Send> SearchBot<L> {
                 "the decision owner is not on the request's addressed team",
             ));
         }
-        // Os pedidos que a busca não ramifica: só o global (o upgrade) tem resposta, e vem da
-        // `decision_policy`, sem busca. Um pedido de herói ou de time sem opção é erro de quem
-        // chama ou do motor.
+        // The requests the search does not branch on: only the global one (the upgrade) has an answer, and it comes from
+        // `decision_policy`, without search. A hero or team request without an option is an error by whoever
+        // calls or by the engine.
         if req.options.is_empty() || req.kind == ReqKind::UpgradePhase {
             if req.player == Player::Simultaneous {
                 return Ok(self.decision_answer(game, st, ask));
@@ -411,13 +411,13 @@ impl<L: Leaf + Send> SearchBot<L> {
         }
     }
 
-    /// A resposta da `decision_policy` (a regra de bolso com os ensaios de upgrade), sobre o pedido
-    /// que só mostra os heróis de bot (`ask.owned`).
+    /// The answer from `decision_policy` (the rule of thumb with the upgrade rehearsals), over the request
+    /// that only shows the bot heroes (`ask.owned`).
     fn decision_answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer> {
         self.decision.answer(game, st, ask)
     }
 
-    /// Escolhe o lance da raiz: a busca de uma thread só, ou a paralela. Devolve o índice em `legal`.
+    /// Chooses the root move: the single-thread search, or the parallel one. Returns the index in `legal`.
     fn select(
         &mut self,
         game: &Game,
@@ -431,7 +431,7 @@ impl<L: Leaf + Send> SearchBot<L> {
         self.select_parallel(game, st, root, legal)
     }
 
-    /// `ISMCTSStrategy.select`: a busca na thread de quem pergunta, com a regra de bolso do agente.
+    /// `ISMCTSStrategy.select`: the search on the thread of whoever asks, with the agent's rule of thumb.
     fn select_alone(
         &mut self,
         game: &Game,
@@ -465,7 +465,7 @@ impl<L: Leaf + Send> SearchBot<L> {
         Ok(outcome.selected)
     }
 
-    /// `RootParallelStrategy.select`: uma busca por trabalhador, somadas, e a trava sobre a soma.
+    /// `RootParallelStrategy.select`: one search per worker, summed, and the lock over the sum.
     fn select_parallel(
         &mut self,
         game: &Game,
@@ -488,7 +488,7 @@ impl<L: Leaf + Send> SearchBot<L> {
             root,
             legal,
             cfg,
-            // Cada trabalhador troca a semente pela dele.
+            // Each worker swaps the seed for its own.
             seed: &[],
         };
         let results: Vec<WorkerResult> = thread::scope(|scope| {
@@ -514,7 +514,7 @@ impl<L: Leaf + Send> SearchBot<L> {
                 .collect()
         });
 
-        // Soma na ordem dos trabalhadores, como o Python soma os futuros na ordem do envio.
+        // Sums in the workers' order, as Python sums the futures in the order of sending.
         let mut merged: Vec<Option<Stat>> = vec![None; legal.len()];
         let mut priors: Vec<f64> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
@@ -544,7 +544,7 @@ impl<L: Leaf + Send> SearchBot<L> {
             }
         }
         if visits == 0 {
-            // O pedido de parar vale mais que o motivo dos trabalhadores.
+            // The stop request outweighs the workers' reason.
             if self
                 .cancel
                 .as_deref()
@@ -578,8 +578,8 @@ impl<L: Leaf + Send> SearchBot<L> {
     }
 }
 
-/// O `Control` de uma decisão: o prazo (90% do prazo da decisão, contado daqui) e o pedido de
-/// parar.
+/// A decision's `Control`: the deadline (90% of the decision's deadline, counted from here) and the stop
+/// request.
 fn control(timeout: Option<Duration>, cancel: Option<&Arc<AtomicBool>>) -> Control<'_> {
     Control {
         deadline: timeout.map(|t| Instant::now() + t.mul_f64(DEADLINE_FRACTION)),
@@ -592,12 +592,12 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
         .downcast_ref::<String>()
         .cloned()
         .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_else(|| "pânico sem mensagem".into())
+        .unwrap_or_else(|| "panic without a message".into())
 }
 
 impl<L: Leaf + Send> Agent for SearchBot<L> {
-    /// O erro vai para `take_failure` e a jogada devolvida é um passe, que o condutor recusa com a
-    /// mão cheia: a partida para em vez de seguir com uma jogada inventada.
+    /// The error goes to `take_failure` and the move returned is a pass, which the conductor refuses with a
+    /// full hand: the game stops instead of going on with an invented move.
     fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
         match self.decide_plan(game, st, hero) {
             Ok(plan) => plan,

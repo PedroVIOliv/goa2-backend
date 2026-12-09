@@ -1,15 +1,15 @@
-//! A folha hybrid em produção (B9): a memória medida de verdade e a régua.
+//! The hybrid leaf in production (B9): the memory really measured and the benchmark.
 //!
-//! **Memória** (`the_hybrid_leaf_memory_is_capped_and_does_not_grow`): um alocador que conta os
-//! bytes vivos, o pico e as alocações mede a busca de produção (9 simulações, a folha hybrid com a
-//! rede do Rust) nas mesas 1x1, 2x2, 3x3 (as posições das partidas gravadas) e 5x5 (uma partida
-//! jogada pela regra de bolso, que nenhuma gravação cobre). A segunda passada pelas mesmas posições
-//! não pode segurar nem um byte a mais que a primeira. O teste fica sozinho neste arquivo: o
-//! contador é do processo.
+//! **Memory** (`the_hybrid_leaf_memory_is_capped_and_does_not_grow`): an allocator that counts the live
+//! bytes, the peak and the allocations measures the production search (9 simulations, the hybrid leaf with
+//! Rust's network) on the 1x1, 2x2, 3x3 tables (the positions of the recorded games) and 5x5 (a game
+//! played by the rule of thumb, which no recording covers). The second pass over the same positions
+//! cannot hold even one byte more than the first. The test stays alone in this file: the
+//! counter is the process's.
 //!
-//! **Régua** (`hybrid_ruler`, `--ignored`): decisões por segundo da busca de produção com a rede e
-//! o tempo de cada folha repartido em regra de bolso, tradução e rede (seção 3.7 do desenho).
-//! O Python mede as mesmas posições em `tools/conferencia/bot/regua_hibrida.py`.
+//! **Benchmark** (`hybrid_ruler`, `--ignored`): decisions per second of the production search with the network and
+//! each leaf's time split into rule of thumb, translation and network (section 3.7 of the design).
+//! Python measures the same positions in `tools/conferencia/bot/regua_hibrida.py`.
 
 mod support;
 
@@ -32,14 +32,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use support::{fixtures, heroes, lines, recorded, start};
 
-/// Conta os bytes vivos, o pico desde a última leitura e quantas alocações já houve.
+/// Counts the live bytes, the peak since the last reading and how many allocations there have been.
 struct Counting;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
-/// O contador de alocação é do processo inteiro: um teste que aloca enquanto outro mede
-/// estraga a medida. Os testes deste arquivo rodam um por vez.
+/// The allocation counter is the whole process's: a test that allocates while another measures
+/// spoils the measurement. The tests in this file run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
@@ -53,7 +53,7 @@ fn grew(by: usize) {
     PEAK.fetch_max(now, Relaxed);
 }
 
-// SAFETY: só repassa ao alocador do sistema e conta.
+// SAFETY: it only forwards to the system allocator and counts.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         CALLS.fetch_add(1, Relaxed);
@@ -80,7 +80,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-/// O `Tape` que liga os números do pedido (a regra de bolso do time os lê nas posições guardadas).
+/// The `Tape` that turns on the request's numbers (the team's rule of thumb reads them in the stored positions).
 struct Numbered(Tape);
 
 impl Agent for Numbered {
@@ -97,7 +97,7 @@ impl Agent for Numbered {
     }
 }
 
-/// Guarda o estado de cada decisão de planejamento, com o herói que decide.
+/// Stores the state of each planning decision, with the hero who decides.
 struct Positions(Vec<(State, u8)>);
 
 impl Observer for Positions {
@@ -108,26 +108,26 @@ impl Observer for Positions {
     }
 }
 
-/// Uma mesa: a partida e as posições de planejamento amostradas dela.
+/// A table: the game and the planning positions sampled from it.
 struct Table {
     name: String,
     game: Game,
     positions: Vec<(State, u8)>,
 }
 
-/// As posições de uma partida gravada pelo Python, a cada `step`, no máximo `cap`.
+/// The positions of a game recorded by Python, at each `step`, at most `cap`.
 fn recorded_table(name: &str, step: usize, cap: usize) -> Table {
     let heroes = heroes();
     let source = lines("regra-de-bolso.jsonl.gz");
     let rec = source[1..]
         .iter()
         .find(|g| g["name"] == name)
-        .unwrap_or_else(|| panic!("a partida {name}"));
+        .unwrap_or_else(|| panic!("the game {name}"));
     let (game, mut st, _) = start(&heroes, rec);
     let mut tape = Numbered(Tape::new(
         rec["decisions"]
             .as_array()
-            .expect("decisões")
+            .expect("decisions")
             .iter()
             .map(recorded)
             .collect(),
@@ -137,8 +137,8 @@ fn recorded_table(name: &str, step: usize, cap: usize) -> Table {
         max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
         ..Limits::default()
     };
-    play(&game, &mut st, &mut tape, limits, &mut all).expect("joga");
-    let size = rec["red"].as_array().expect("time").len();
+    play(&game, &mut st, &mut tape, limits, &mut all).expect("plays");
+    let size = rec["red"].as_array().expect("team").len();
     Table {
         name: format!("{size}x{size}"),
         game,
@@ -146,8 +146,8 @@ fn recorded_table(name: &str, step: usize, cap: usize) -> Table {
     }
 }
 
-/// Uma mesa 5x5 jogada pela regra de bolso de produção em `rounds` rodadas (as gravações só vão
-/// até 3x3).
+/// A 5x5 table played by the production rule of thumb in `rounds` rounds (the recordings only go
+/// up to 3x3).
 fn big_table(step: usize, cap: usize, rounds: u16) -> Table {
     let heroes = heroes();
     let red = ["Razzle", "Min", "Gydion", "NebKher", "Tali"];
@@ -160,14 +160,14 @@ fn big_table(step: usize, cap: usize, rounds: u16) -> Table {
         GameType::Quick,
         20_260_909,
     )
-    .expect("a mesa 5x5");
+    .expect("the 5x5 table");
     let mut thumb = Thumb::new(&game, 20_260_909, Config::production());
     let mut all = Positions(Vec::new());
     let limits = Limits {
         max_rounds: Some(rounds),
         ..Limits::default()
     };
-    play(&game, &mut st, &mut thumb, limits, &mut all).expect("joga");
+    play(&game, &mut st, &mut thumb, limits, &mut all).expect("plays");
     Table {
         name: "5x5".into(),
         game,
@@ -175,14 +175,14 @@ fn big_table(step: usize, cap: usize, rounds: u16) -> Table {
     }
 }
 
-/// Os pesos de produção da rede (h3-b), carregados uma vez.
+/// The network's production weights (h3-b), loaded once.
 fn weights() -> Arc<Net> {
-    Arc::new(Net::load(&fixtures().join("../rede/h3-b.goa2net")).expect("rede"))
+    Arc::new(Net::load(&fixtures().join("../rede/h3-b.goa2net")).expect("network"))
 }
 
 fn translator() -> Translator {
-    let schemas = Schemas::load(&fixtures().join("../rede")).expect("esquemas");
-    Translator::new(&schemas).expect("tradutor")
+    let schemas = Schemas::load(&fixtures().join("../rede")).expect("schemas");
+    Translator::new(&schemas).expect("translator")
 }
 
 fn team_thumb(game: &Game) -> Thumb {
@@ -196,7 +196,7 @@ fn team_thumb(game: &Game) -> Thumb {
     )
 }
 
-/// Busca uma posição de planejamento com a configuração de produção; devolve as simulações feitas.
+/// Searches a planning position with the production configuration; returns the simulations done.
 fn search_position(
     search: &mut Search,
     thumb: &mut Thumb,
@@ -227,11 +227,11 @@ fn search_position(
     };
     search
         .run(&query, thumb, leaf, &mut ())
-        .expect("a busca")
+        .expect("the search")
         .simulations
 }
 
-/// Conta as chamadas da folha, o tempo e as alocações dela.
+/// Counts the leaf's calls, time and allocations.
 struct Counted<'a, L: Leaf> {
     inner: &'a mut L,
     calls: u32,
@@ -262,7 +262,7 @@ impl<L: Leaf> Leaf for Counted<'_, L> {
     }
 }
 
-/// Conta as chamadas do avaliador de valor (a tradução e a rede) e as alocações delas.
+/// Counts the value evaluator's calls (the translation and the network) and their allocations.
 struct Allocs<V> {
     inner: V,
     calls: u32,
@@ -285,8 +285,8 @@ impl<V: StableValue> StableValue for Allocs<V> {
     }
 }
 
-/// O mesmo que `NetValue`, mas reparte o tempo em tradução e rede e guarda o tamanho de cada
-/// posição (registros e ligações) com o que um rascunho novo precisa para ela.
+/// The same as `NetValue`, but splits the time into translation and network and keeps each
+/// position's size (records and edges) with what a new scratch needs for it.
 struct Timed {
     net: Arc<Net>,
     translator: Translator,
@@ -295,10 +295,10 @@ struct Timed {
     translation: f64,
     forward: f64,
     calls: u32,
-    /// (registros, ligações, bytes do rascunho de uma rede nova nesta posição), de tantas em tantas.
+    /// (records, edges, bytes of a new network's scratch at this position), once every so many.
     sizes: Vec<(usize, usize, usize)>,
     every: u32,
-    /// A maior posição vista (registros mais ligações), se `keep` está ligado.
+    /// The largest position seen (records plus edges), if `keep` is on.
     largest: Position,
     keep: bool,
 }
@@ -366,20 +366,20 @@ impl StableValue for Timed {
     }
 }
 
-/// O que uma passada pelas posições de uma mesa mediu.
+/// What a pass over a table's positions measured.
 #[derive(Default, Debug, Clone, Copy)]
 struct Pass {
     searched: u32,
     leaves: u32,
-    /// O maior pico acima do que estava vivo antes da decisão.
+    /// The largest peak above what was alive before the decision.
     max_peak: usize,
-    /// Os bytes vivos no fim da passada, menos os do começo (o que a folha e a busca seguram).
+    /// The live bytes at the end of the pass, minus those at the start (what the leaf and the search hold).
     held: isize,
-    /// Alocações da passada inteira (a busca, a regra de bolso e a folha).
+    /// Allocations of the whole pass (the search, the rule of thumb and the leaf).
     allocations: usize,
-    /// Alocações dentro das folhas (a cópia do estado, a regra de bolso da folha e o valor).
+    /// Allocations inside the leaves (the state copy, the leaf's rule of thumb and the value).
     leaf_allocations: usize,
-    /// As alocações do valor (a tradução e a rede), dentro das folhas.
+    /// The value's allocations (the translation and the network), inside the leaves.
     value_allocations: usize,
 }
 
@@ -424,11 +424,11 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
     let cfg = SearchConfig::production(9);
     assert!(cfg.skip_settled_roots);
     for table in &tables {
-        // O que a folha e a busca seguram: tudo o que nasce depois daqui e fica vivo.
+        // What the leaf and the search hold: everything born after here that stays alive.
         let base = LIVE.load(Relaxed);
         let mut search = Search::new();
         let mut search_thumb = team_thumb(&table.game);
-        let value = NetValue::new(Arc::clone(&net), translator()).expect("esquemas");
+        let value = NetValue::new(Arc::clone(&net), translator()).expect("schemas");
         let mut leaf = HybridLeaf::new(
             team_thumb(&table.game),
             Allocs {
@@ -438,9 +438,9 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
             },
         );
         let fixed = LIVE.load(Relaxed) - base;
-        // As passadas não são iguais (o gerador do time e o da folha seguem de onde pararam), mas
-        // nada pode crescer sem teto: o rascunho da rede sobe até a maior posição vista e daí não
-        // passa, e o que a busca e a folha seguram é o mesmo.
+        // The passes are not equal (the team's generator and the leaf's continue from where they stopped), but
+        // nothing may grow without a cap: the network's scratch rises up to the largest position seen and does not go
+        // past it, and what the search and the leaf hold is the same.
         let passes: Vec<Pass> = (0..6)
             .map(|_| pass(table, &mut search, &mut search_thumb, &mut leaf, &cfg))
             .collect();
@@ -448,10 +448,10 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
         let total = LIVE.load(Relaxed) - base;
         let net_scratch = leaf.value_source().inner.scratch_bytes();
         eprintln!(
-            "{}: {} posições, {} buscadas, {} folhas na 1ª passada; fixo {} KiB (tradutor e folha), \
-             vivo depois de 6 passadas {} KiB (rascunho da rede {} KiB, busca {} KiB, folha {} KiB); \
-             pico por decisão {} KiB; crescimento por passada {:?} B; na 6ª passada, alocações por \
-             folha {:.0} (as da tradução e da rede, {:.2})",
+            "{}: {} positions, {} searched, {} leaves in the 1st pass; fixed {} KiB (translator and leaf), \
+             alive after 6 passes {} KiB (network scratch {} KiB, search {} KiB, leaf {} KiB); \
+             peak per decision {} KiB; growth per pass {:?} B; in the 6th pass, allocations per \
+             leaf {:.0} (those of the translation and the network, {:.2})",
             table.name,
             table.positions.len(),
             first.searched,
@@ -466,17 +466,17 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
             last.leaf_allocations as f64 / f64::from(last.leaves.max(1)),
             last.value_allocations as f64 / f64::from(last.leaves.max(1)),
         );
-        assert!(first.leaves > 0, "{}: nenhuma folha pedida", table.name);
-        // Nada cresce: a última passada não deixa quase nada vivo a mais.
+        assert!(first.leaves > 0, "{}: no leaf asked for", table.name);
+        // Nothing grows: the last pass leaves almost nothing more alive.
         assert!(
             last.held.unsigned_abs() < 64 * 1024,
-            "{}: {} bytes vivos a mais na última passada",
+            "{}: {} more live bytes in the last pass",
             table.name,
             last.held
         );
         drop((search, search_thumb, leaf));
 
-        // O tamanho das posições e o que a rede reserva para cada uma (para o teto de entrada).
+        // The positions' size and what the network reserves for each one (for the input cap).
         let mut timed = HybridLeaf::new(team_thumb(&table.game), Timed::new(Arc::clone(&net), 4));
         let mut search = Search::new();
         let mut search_thumb = team_thumb(&table.game);
@@ -484,9 +484,9 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
             search_position(&mut search, &mut search_thumb, &mut timed, table, at, &cfg);
         }
         let sizes = &timed.value_source().sizes;
-        let biggest = sizes.iter().copied().max_by_key(|s| s.2).expect("tamanhos");
+        let biggest = sizes.iter().copied().max_by_key(|s| s.2).expect("sizes");
         eprintln!(
-            "{}: {} posições medidas; maior: {} registros e {} ligações pedem {} KiB de rascunho",
+            "{}: {} positions measured; largest: {} records and {} edges need {} KiB of scratch",
             table.name,
             sizes.len(),
             biggest.0,
@@ -496,9 +496,9 @@ fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
     }
 }
 
-/// A posição repetida `k` vezes lado a lado: as peças de cada tipo copiadas `k` vezes e cada ligação
-/// com os extremos deslocados para a cópia dela. É uma posição válida `k` vezes maior, e dá o
-/// tamanho do rascunho da rede para além do que as partidas gravadas alcançam.
+/// The position repeated `k` times side by side: the pieces of each type copied `k` times and each edge
+/// with the endpoints shifted to its copy. It is a valid position `k` times larger, and it gives the
+/// network scratch's size beyond what the recorded games reach.
 fn tile(p: &Position, k: usize) -> Position {
     let repeat = |t: &NetTable| NetTable {
         rows: t.rows * k,
@@ -529,15 +529,15 @@ fn tile(p: &Position, k: usize) -> Position {
     out
 }
 
-/// O teto de entrada que a folha propõe para o Pi (a seção 4.4 do desenho): 2.048 registros e 12.288
-/// ligações, três vezes a maior posição 5x5 vista. O motor da rede aceita até `MAX_RECORDS` e
-/// `MAX_EDGES`; este teto é só da folha.
+/// The input cap that the leaf proposes for the Pi (section 4.4 of the design): 2,048 records and 12,288
+/// edges, three times the largest 5x5 position seen. The network engine accepts up to `MAX_RECORDS` and
+/// `MAX_EDGES`; this cap is only the leaf's.
 const LEAF_RECORDS: usize = 2048;
 const LEAF_EDGES: usize = 12_288;
 
-/// O rascunho da rede cresce com a posição e para no teto de entrada da folha: a maior posição
-/// 5x5 repetida 1, 2, 4, 8 vezes e até o teto da própria rede dá o tamanho do rascunho em cada
-/// ponto, e a folha com o teto proposto recusa o que passa dele.
+/// The network's scratch grows with the position and stops at the leaf's input cap: the largest 5x5
+/// position repeated 1, 2, 4, 8 times and up to the network's own cap gives the scratch size at each
+/// point, and the leaf with the proposed cap refuses what goes past it.
 #[test]
 fn the_net_scratch_follows_the_input_size_and_the_leaf_ceiling_refuses_the_rest() {
     let _serial = serial();
@@ -562,36 +562,36 @@ fn the_net_scratch_follows_the_input_size_and_the_leaf_ceiling_refuses_the_rest(
         let big = tile(&largest, k);
         let mut scratch = Scratch::new();
         let t0 = Instant::now();
-        let value = net.value(&big, &mut scratch).expect("a rede");
+        let value = net.value(&big, &mut scratch).expect("the network");
         let ms = 1e3 * t0.elapsed().as_secs_f64();
         let (r, e) = (records * k, edges * k);
         eprintln!(
-            "{k:>2} x a maior 5x5: {r:>6} registros, {e:>6} ligações: rascunho {:>6} KiB, \
-             {ms:.1} ms (nota {value:.3})",
+            "{k:>2} x the largest 5x5: {r:>6} records, {e:>6} edges: scratch {:>6} KiB, \
+             {ms:.1} ms (score {value:.3})",
             scratch.bytes() / 1024
         );
         if r <= LEAF_RECORDS && e <= LEAF_EDGES {
             at_ceiling = at_ceiling.max(scratch.bytes());
         }
     }
-    // Tudo o que cabe no teto da folha cabe em poucos MiB de rascunho por thread.
+    // Everything that fits under the leaf's cap fits in a few MiB of scratch per thread.
     assert!(
         at_ceiling < 8 << 20,
-        "{} bytes de rascunho dentro do teto",
+        "{} bytes of scratch within the cap",
         at_ceiling
     );
     assert!(records * 2 < LEAF_RECORDS && edges * 2 < LEAF_EDGES);
 }
 
-/// A folha com o teto proposto aceita as posições das mesas e devolve erro, em vez de avaliar, na
-/// que passa dele.
+/// The leaf with the proposed cap accepts the tables' positions and returns an error, instead of evaluating, on the
+/// one that goes past it.
 #[test]
 fn a_position_over_the_leaf_ceiling_is_refused_not_evaluated() {
     let _serial = serial();
     let net = weights();
     let table = big_table(3, 6, 2);
     let value = NetValue::new(Arc::clone(&net), translator())
-        .expect("esquemas")
+        .expect("schemas")
         .with_ceiling(LEAF_RECORDS, LEAF_EDGES);
     let mut leaf = HybridLeaf::new(team_thumb(&table.game), value);
     let cfg = SearchConfig::production(9);
@@ -600,9 +600,9 @@ fn a_position_over_the_leaf_ceiling_is_refused_not_evaluated() {
     for at in &table.positions {
         search_position(&mut search, &mut search_thumb, &mut leaf, &table, at, &cfg);
     }
-    // O teto de 1 registro recusa tudo: a primeira folha volta com erro.
+    // A cap of 1 record refuses everything: the first leaf comes back with an error.
     let value = NetValue::new(net, translator())
-        .expect("esquemas")
+        .expect("schemas")
         .with_ceiling(1, 1);
     let mut leaf = HybridLeaf::new(team_thumb(&table.game), value);
     let (mut refused, mut simulated) = (0, 0);
@@ -632,18 +632,18 @@ fn a_position_over_the_leaf_ceiling_is_refused_not_evaluated() {
             Err(e) => panic!("{e:?}"),
         }
     }
-    // As decisões que a produção simula pedem a folha, e a folha recusa todas.
-    assert!(refused > 0, "nenhuma folha foi recusada");
+    // The decisions that production simulates ask for the leaf, and the leaf refuses all of them.
+    assert!(refused > 0, "no leaf was refused");
     assert_eq!(simulated, 0);
 }
 
-/// A régua: decisões por segundo da busca de produção com a rede (9 simulações, `skip_settled_roots`)
-/// nas mesmas posições do Python (`tools/conferencia/bot/regua_hibrida.py`: as mesmas três partidas,
-/// uma posição de planejamento em duas, no máximo 12 por partida) e o tempo de cada folha repartido.
-/// Rode num núcleo só:
+/// The benchmark: decisions per second of the production search with the network (9 simulations, `skip_settled_roots`)
+/// on the same positions as Python (`tools/conferencia/bot/regua_hibrida.py`: the same three games,
+/// one planning position in two, at most 12 per game) and each leaf's time split.
+/// Run on a single core:
 /// `taskset -c 5 nice -n 19 cargo test --release -p goa2-bot --test hybrid hybrid_ruler -- --ignored --nocapture`.
 #[test]
-#[ignore = "régua: mede, não confere"]
+#[ignore = "benchmark: measures, does not check"]
 fn hybrid_ruler() {
     const PASSES: usize = 5;
     let net = weights();
@@ -654,10 +654,10 @@ fn hybrid_ruler() {
     ];
     let cfg = SearchConfig::production(9);
     for table in &tables {
-        // (segundos, simulações, buscadas, folhas, segundos nas folhas, tradução, rede)
+        // (seconds, simulations, searched, leaves, seconds in the leaves, translation, network)
         let mut runs: Vec<(f64, u32, u32, u32, f64, f64, f64)> = Vec::new();
-        // Uma busca, uma regra de bolso e uma folha por mesa, como num processo que joga a mesa
-        // inteira: a primeira passada aquece os caches e os rascunhos e não conta.
+        // One search, one rule of thumb and one leaf per table, as in a process that plays the whole
+        // table: the first pass warms the caches and the scratches and does not count.
         let mut search = Search::new();
         let mut search_thumb = team_thumb(&table.game);
         let mut leaf = HybridLeaf::new(team_thumb(&table.game), Timed::new(Arc::clone(&net), 0));
@@ -706,9 +706,9 @@ fn hybrid_ruler() {
         let thumb_secs = leaf_secs - translation - forward;
         let per_leaf = |s: f64| 1e6 * s / f64::from(leaves.max(1));
         eprintln!(
-            "{}: {} posições, {searched} buscadas, {sims} simulações, {leaves} folhas; melhor \
-             passada {secs:.3} s ({:.1} decisões/s, {:.2} ms por decisão, {:.1} simulações/s), \
-             mediana {:.3} s",
+            "{}: {} positions, {searched} searched, {sims} simulations, {leaves} leaves; best \
+             pass {secs:.3} s ({:.1} decisions/s, {:.2} ms per decision, {:.1} simulations/s), \
+             median {:.3} s",
             table.name,
             table.positions.len(),
             positions / secs,
@@ -717,8 +717,8 @@ fn hybrid_ruler() {
             runs[runs.len() / 2].0,
         );
         eprintln!(
-            "  folhas: {:.1}% do tempo; por folha {:.0} us: regra de bolso e cópia {:.0} us, \
-             tradução {:.0} us, rede {:.0} us; o resto da busca {:.0} us por folha",
+            "  leaves: {:.1}% of the time; per leaf {:.0} us: rule of thumb and copy {:.0} us, \
+             translation {:.0} us, network {:.0} us; the rest of the search {:.0} us per leaf",
             100.0 * leaf_secs / secs,
             per_leaf(leaf_secs),
             per_leaf(thumb_secs),

@@ -1,10 +1,10 @@
-//! A decisão e o valor para a rede: os candidatos legais e o contexto da cabeça de jogada
-//! (`encode_decision` do Python) e o contexto da fronteira estável da cabeça de valor
+//! The decision and the value for the network: the legal candidates and the move head's context
+//! (Python's `encode_decision`) and the value head's stable-boundary context
 //! (`encode_stable_value`).
 //!
-//! O tradutor monta o grafo da visão de quem decide (`translate.rs`) e depois os candidatos, na
-//! ordem do motor: no planejamento, as cartas da mão (e o "terminei" do herói de duas cartas); num
-//! pedido, as opções (menos um "SKIP" explícito quando o pedido já deixa pular) e o "SKIP" no fim.
+//! The translator builds the graph of the decider's view (`translate.rs`) and then the candidates, in the
+//! engine's order: in planning, the cards of the hand (and the two-card hero's "I'm done"); in a
+//! request, the options (minus an explicit "SKIP" when the request already allows skipping) and the "SKIP" at the end.
 
 use super::boundary::{Boundary, BoundaryKind};
 use super::direct::{Direct, build_value_graph};
@@ -22,7 +22,7 @@ use goa2::engine::end_phase::upgrade_options;
 use goa2::engine::phases::planning_open_for_second_card;
 use goa2::engine::{Choice, ReqKind, Request, Sel};
 
-/// Os tipos de candidato.
+/// The candidate types.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CandKind {
@@ -101,7 +101,7 @@ slots!(DecisionCtx [
 ]);
 slots!(ValueCtx[BoundaryKind = "boundary_kind"]);
 
-/// O plano do contexto (uma linha) de uma das cabeças.
+/// The context plan (one row) of one of the heads.
 pub(super) struct ContextPlan {
     pub(super) record: Record,
     pub(super) plan: Plan,
@@ -116,18 +116,18 @@ impl ContextPlan {
     }
 }
 
-/// O que decide: o pedido de uma decisão, ou o planejamento, ou o upgrade de um herói.
+/// What decides: a decision's request, or the planning, or a hero's upgrade.
 #[derive(Copy, Clone, Debug)]
 pub enum Decision<'a> {
-    /// A carta (ou o "terminei", se `can_finish`) de um herói no planejamento.
+    /// A hero's card (or the "I'm done", if `can_finish`) in planning.
     Planning { hero: u8 },
-    /// Um pedido em aberto, respondido por `owner`.
+    /// An open request, answered by `owner`.
     Input { owner: u8, request: &'a Request },
-    /// A carta que `hero` leva para a mão: um pedido de carta com os pares oferecidos.
+    /// The card that `hero` takes into the hand: a card request with the pairs offered.
     Upgrade { hero: u8 },
 }
 
-/// Quem traduz.
+/// Who translates.
 pub struct Translator {
     pub(super) graphs: [GraphPlans; 2],
     candidates: Kinds<CandKind>,
@@ -144,21 +144,21 @@ pub struct Translator {
     digests: (String, String),
 }
 
-/// A cabeça que a posição alimenta.
+/// The head that the position feeds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Head {
     Policy = 0,
     Value = 1,
 }
 
-/// Mapas guardados (cada mapa do jogo é um; mais que isso não existe no jogo).
+/// Stored maps (each map in the game is one; there are no more than that in the game).
 const MAX_MAPS: usize = 8;
 
 impl Translator {
     pub fn new(schemas: &Schemas) -> Result<Translator, SchemaError> {
         let candidates = Kinds::new(
             &schemas.decision.candidates,
-            "candidato",
+            "candidate",
             CandKind::from_name,
             CandKind::COUNT,
             |k| (k.names(), k as usize),
@@ -208,19 +208,19 @@ impl Translator {
         })
     }
 
-    /// Os digests dos dois esquemas (política e valor).
+    /// The digests of the two schemas (policy and value).
     pub fn schema_digests(&self) -> (&str, &str) {
         (&self.digests.0, &self.digests.1)
     }
 
-    /// Uma posição vazia no formato do esquema da cabeça.
+    /// An empty position in the format of the head's schema.
     pub fn blank(&self, head: Head) -> Translated {
         let g = &self.graphs[head as usize];
         Translated::new(g.tokens.kinds.len(), g.edges.kinds.len())
     }
 
-    /// Os nomes dos tipos de peça, ligação e candidato, na ordem do esquema (para montar as chaves
-    /// do `.npz`).
+    /// The names of the piece, edge and candidate types, in the schema's order (to build the `.npz`
+    /// keys).
     pub fn names(&self, head: Head) -> Names<'_> {
         let g = &self.graphs[head as usize];
         Names {
@@ -268,7 +268,7 @@ impl Translator {
         Ok(self.maps.len() - 1)
     }
 
-    /// A posição para a cabeça de jogada: a visão de `owner`, o grafo e os candidatos de `decision`.
+    /// The position for the move head: `owner`'s view, the graph and the candidates of `decision`.
     pub fn policy(
         &mut self,
         game: &Game,
@@ -383,14 +383,14 @@ impl Translator {
         )
     }
 
-    /// Os bytes que o tradutor segura entre as chamadas, fora os planos: os rascunhos do grafo de
-    /// valor (a leitura direta), o do hash e o das colunas, e os mapas guardados.
+    /// The bytes the translator holds between calls, apart from the plans: the value graph's scratch
+    /// (the direct read), the hash's and the columns', and the stored maps.
     pub fn scratch_bytes(&self) -> usize {
         self.direct.bytes() + self.tmp.capacity() * std::mem::size_of::<f32>()
     }
 
-    /// A posição para a cabeça de valor numa fronteira estável, vista por `viewer`: o grafo lido
-    /// direto do `State` (`direct.rs`), sem montar a visão em JSON. É o que a folha usa.
+    /// The position for the value head at a stable boundary, seen by `viewer`: the graph read
+    /// directly from the `State` (`direct.rs`), without building the JSON view. It is what the leaf uses.
     pub fn value(
         &mut self,
         game: &Game,
@@ -435,8 +435,8 @@ impl Translator {
         )
     }
 
-    /// `value` pelo caminho da visão em JSON (`Snap` + `build_graph`): a referência que a conferência
-    /// compara com a leitura direta, e o que a régua mede como "antes".
+    /// `value` through the JSON view path (`Snap` + `build_graph`): the reference that the check
+    /// compares with the direct read, and what the benchmark measures as "before".
     pub fn value_json(
         &mut self,
         game: &Game,
@@ -449,7 +449,7 @@ impl Translator {
         out.clear();
         let mut snap = Snap::new(game, st, viewer);
         let actor = boundary.actor.map(|h| game.heroes[h as usize].id.as_str());
-        // A fronteira, e não o ator histórico que o motor deixa, manda no contexto do grafo.
+        // The boundary, and not the historical actor that the engine leaves, rules the graph's context.
         snap.head.insert(
             "current_actor_id".into(),
             actor.map_or(serde_json::Value::Null, serde_json::Value::from),
@@ -482,7 +482,7 @@ impl Translator {
     }
 }
 
-/// Os nomes e os planos de uma cabeça, para quem monta as chaves do `.npz`.
+/// The names and plans of a head, for whoever builds the `.npz` keys.
 pub struct Names<'a> {
     pub tokens: Vec<&'a str>,
     pub edges: Vec<&'a str>,
@@ -521,7 +521,7 @@ fn push_context(
     Ok(())
 }
 
-/// `request_numbers` do Python: o número de `request.context[key]`, se for inteiro (ou decimal).
+/// Python's `request_numbers`: the number of `request.context[key]`, if it is an integer (or decimal).
 fn request_number(request: &Request, key: &str) -> Option<i64> {
     request
         .context
@@ -532,7 +532,7 @@ fn request_number(request: &Request, key: &str) -> Option<i64> {
         })
 }
 
-/// `classify_decision`: o papel do pedido para a rede.
+/// `classify_decision`: the request's role for the network.
 fn semantic_role(st: &State, kind: ReqKind) -> &'static str {
     match kind {
         ReqKind::ChooseAction => "ACTION_CHOICE",
@@ -580,7 +580,7 @@ struct Candidates<'t, 'a> {
 }
 
 impl Candidates<'_, '_> {
-    /// Acrescenta um candidato: `values` com o alvo na casa do `target_ref`.
+    /// Adds a candidate: `values` with the target in the slot of `target_ref`.
     fn push(&mut self, kind: CandKind, values: &[V<'_>; MAX_SLOTS]) -> Result<(), TranslateError> {
         let t = &mut self.translator;
         let k = t.index[kind as usize] as usize;
@@ -599,10 +599,10 @@ impl Candidates<'_, '_> {
             ref_kind: &mut refs.kind,
         };
         t.kinds.push(k, values, t.scratch, t.tmp, &mut sink)?;
-        // O alvo é a primeira referência do candidato (a coluna 0), se houver.
+        // The target is the candidate's first reference (column 0), if any.
         let first = (refs.index.len() > r0 && refs.index[r0] >= 0)
             .then(|| (refs.kind[r0] as u8, refs.index[r0] as u32));
-        // Completa a linha até a largura do maior tipo: zero e inválido, -1 nas referências.
+        // Completes the row up to the width of the largest type: zero and invalid, -1 in the references.
         let (wn, wc, wr) = t.max;
         table.numeric.resize(n0 + wn, 0.0);
         table.valid.resize(n0 + wn, false);
@@ -627,8 +627,8 @@ impl Candidates<'_, '_> {
             .map(|&c| self.game.cards[c as usize].id.as_str())
             .collect();
         for id in hand {
-            // Uma carta que não aparece no grafo (mão escondida) vai à primeira carta da mão de
-            // quem decide, ou ao próprio herói se nem essa há.
+            // A card that does not appear in the graph (hidden hand) goes to the first card of the hand of
+            // whoever decides, or to the hero themselves if there is not even that.
             let target = self.target_of(id).or_else(|| {
                 self.lookup
                     .owner_hand
@@ -650,7 +650,7 @@ impl Candidates<'_, '_> {
             for card in pair {
                 let id = self.game.cards[card as usize].id.as_str();
                 let Some(target) = self.target_of(id) else {
-                    return fail(format!("carta de upgrade {id} sem peça no grafo"));
+                    return fail(format!("upgrade card {id} with no piece in the graph"));
                 };
                 let mut v = blank();
                 v[CandCard::TargetRef as usize] = V::Ref(target.0, target.1);
@@ -660,7 +660,7 @@ impl Candidates<'_, '_> {
         Ok(())
     }
 
-    /// O herói `owner` tem a carta `id` (deck, magias ou ultimate): `get_card_for_hero`.
+    /// Hero `owner` has the card `id` (deck, spells or ultimate): `get_card_for_hero`.
     fn owns_card(&self, id: &str) -> bool {
         self.game
             .card_by_id(id)
@@ -670,13 +670,13 @@ impl Candidates<'_, '_> {
     fn input(&mut self, request: &Request) -> Result<(), TranslateError> {
         if !self.st.numbers() {
             return fail(
-                "o motor está sem números (Events::numbers_only): faltam os de cada opção",
+                "the engine has no numbers (Events::numbers_only): each option's are missing",
             );
         }
         let game = self.game;
         let st = self.st;
         for (i, sel) in request.options.iter().enumerate() {
-            // `_branch_options`: o "SKIP" explícito ao lado de `can_skip` é o mesmo "SKIP" do fim.
+            // `_branch_options`: the explicit "SKIP" next to `can_skip` is the same as the closing "SKIP".
             if request.can_skip && matches!(sel, Sel::Choice(Choice::Skip)) {
                 continue;
             }
@@ -709,11 +709,13 @@ impl Candidates<'_, '_> {
                             || (request.kind == ReqKind::SelectCardOrPass && id == "PASS") =>
                         {
                             let Some(t) = self.hero_ref else {
-                                return fail("o herói que decide não tem peça no grafo");
+                                return fail("the deciding hero has no piece in the graph");
                             };
                             t
                         }
-                        None => return fail(format!("carta {id} escondida e sem peça no grafo")),
+                        None => {
+                            return fail(format!("hidden card {id} with no piece in the graph"));
+                        }
                     };
                     v[CandCard::OptionDefenseValue as usize] = number("defense_value");
                     v[CandCard::OptionBaseDefense as usize] = number("base_defense");
@@ -729,15 +731,15 @@ impl Candidates<'_, '_> {
                         v[CandSimple::TargetRef as usize] = V::Ref(k, r);
                         self.push(CandKind::Entity, &v)?;
                     } else {
-                        return fail(format!("unidade {id} sem peça no grafo"));
+                        return fail(format!("unit {id} with no piece in the graph"));
                     }
                 }
                 ReqKind::SelectHex | ReqKind::ChooseRespawnHex => {
                     let Sel::Hex(h) = sel else {
-                        return fail("candidato de casa sem coordenada");
+                        return fail("tile candidate without a coordinate");
                     };
                     let Some((_, row)) = self.map.tile_at(&game.board, *h) else {
-                        return fail(format!("casa {h} sem peça no grafo"));
+                        return fail(format!("tile {h} with no piece in the graph"));
                     };
                     v[CandHex::Q as usize] = V::Int(i64::from(h.q));
                     v[CandHex::R as usize] = V::Int(i64::from(h.r));
@@ -747,7 +749,7 @@ impl Candidates<'_, '_> {
                 }
                 ReqKind::SelectNumber => {
                     let Sel::Int(n) = sel else {
-                        return fail("candidato de número sem número");
+                        return fail("number candidate without a number");
                     };
                     v[CandNumber::Value as usize] = V::Int(*n);
                     self.push(CandKind::Number, &v)?;

@@ -1,10 +1,10 @@
-//! M3 do bot: os números do pedido (`Request::context` e `Request::option_info`) têm chave própria,
-//! separada da coleta de eventos.
+//! Bot M3: the request's numbers (`Request::context` and `Request::option_info`) have their own switch,
+//! separate from event collection.
 //!
-//! A mesma partida gravada é refeita com a chave desligada (o padrão, como o treino e a busca), só
-//! com os números (`Events::numbers_only`, o que a regra de bolso usa) e com tudo ligado (o jogo ao
-//! vivo). Desligada, o pedido nasce sem números; só com eles, nasce com os mesmos do jogo ao vivo e
-//! ainda assim ninguém coleta evento; e as três partidas têm os mesmos lances.
+//! The same recorded game is redone with the switch off (the default, like training and the search), with only
+//! the numbers (`Events::numbers_only`, what the rule of thumb uses) and with everything on (the live
+//! game). Off, the request is born without numbers; with only them, it is born with the same ones as the live game and
+//! still nobody collects events; and the three games have the same moves.
 
 mod support;
 
@@ -14,7 +14,7 @@ use goa2_bot::tape::Tape;
 use goa2_bot::{Limits, Move, MoveLog, Observer, play};
 use support::{heroes, lines, recorded, start};
 
-/// Guarda, por decisão de pedido, o que o pedido trazia de números, e os lances.
+/// Stores, per request decision, what the request carried of numbers, and the moves.
 #[derive(Default)]
 struct Numbers {
     per_request: Vec<String>,
@@ -40,7 +40,7 @@ fn run(events: Events) -> (Numbers, bool) {
     let mut tape = Tape::new(
         rec["decisions"]
             .as_array()
-            .expect("decisões")
+            .expect("decisions")
             .iter()
             .map(recorded)
             .collect(),
@@ -50,9 +50,9 @@ fn run(events: Events) -> (Numbers, bool) {
         max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
         ..Limits::default()
     };
-    play(&game, &mut st, &mut tape, limits, &mut seen).expect("partida");
+    play(&game, &mut st, &mut tape, limits, &mut seen).expect("game");
     assert!(tape.mismatches.is_empty(), "{}", tape.mismatches.join("\n"));
-    // `take_events` só devolve algo a quem coleta.
+    // `take_events` only returns something to whoever collects.
     let collected = !st.take_events().is_empty();
     (seen, collected)
 }
@@ -63,22 +63,22 @@ fn numbers_have_their_own_switch() {
     let (only, only_events) = run(Events::numbers_only());
     let (live, live_events) = run(Events::on());
 
-    // Desligada, nenhum pedido traz número; ninguém coleta evento.
+    // Off, no request carries a number; nobody collects events.
     assert!(!off_events);
     assert!(
         off.per_request.iter().all(|r| r == "[] []"),
-        "pedido com número com a chave desligada"
+        "request with a number with the switch off"
     );
-    // Só com os números, o pedido traz os mesmos do jogo ao vivo e nenhum evento é coletado.
-    assert!(!only_events, "a chave dos números coletou evento");
-    assert!(live_events, "o jogo ao vivo deixou de coletar evento");
+    // With only the numbers, the request carries the same ones as the live game and no event is collected.
+    assert!(!only_events, "the numbers switch collected an event");
+    assert!(live_events, "the live game stopped collecting events");
     assert!(
         only.per_request.iter().any(|r| r != "[] []"),
-        "a partida não tem um pedido com número"
+        "the game has no request with a number"
     );
     assert_eq!(only.per_request, live.per_request);
     assert_eq!(off.per_request.len(), only.per_request.len());
-    // E as três jogam os mesmos lances.
+    // And the three play the same moves.
     assert_eq!(off.moves.0, only.moves.0);
     assert_eq!(off.moves.0, live.moves.0);
 }
