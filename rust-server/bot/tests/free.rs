@@ -1,4 +1,4 @@
-//! B3 do bot, modo solto: a regra de bolso do Rust joga as 12 partidas **só a partir da semente**
+//! B3 do bot, modo solto: a regra de bolso do Rust joga as 16 partidas **só a partir da semente**
 //! (`tests/fixtures/bot/regra-de-bolso.jsonl.gz`, gravado por
 //! `tools/conferencia/bot/gravar_regra_de_bolso.py`) e a lista de lances sai igual à do Python,
 //! lance a lance, até o fim gravado (o corte de rodadas ou a vitória).
@@ -75,7 +75,7 @@ fn recorded_moves(game: &Game, st: &State, moves: &[Move], upgrades: &[Option<Ve
 fn rule_of_thumb_games_from_the_seed_alone_equal_the_python_ones() {
     let heroes = heroes();
     let recorded = lines("regra-de-bolso.jsonl.gz");
-    assert_eq!(recorded.len() - 1, 12, "as 12 partidas da regra de bolso");
+    assert_eq!(recorded.len() - 1, 16, "as 16 partidas da regra de bolso");
     let mut moves_total = 0;
     let mut finished = 0;
     for rec in &recorded[1..] {
@@ -146,7 +146,7 @@ fn rule_of_thumb_games_from_the_seed_alone_equal_the_python_ones() {
         moves_total += mine.len();
     }
     eprintln!(
-        "12 partidas da regra de bolso iguais ao Python, {moves_total} lances, {finished} até a vitória"
+        "16 partidas da regra de bolso iguais ao Python, {moves_total} lances, {finished} até a vitória"
     );
     assert!(finished >= 2);
 }
