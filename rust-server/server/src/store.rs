@@ -69,6 +69,11 @@ struct SetupLine<'a> {
     ts: f64,
 }
 
+/// O `engine` do cabeçalho do log: o servidor que o gravou (o Python grava o commit do git).
+pub fn engine_name() -> String {
+    format!("goa2-rust-{}", env!("CARGO_PKG_VERSION"))
+}
+
 /// A linha de cabeçalho de uma partida nova.
 pub fn setup_line(
     game_id: &str,
@@ -96,7 +101,7 @@ pub fn setup_line(
         player_names,
         rules_version: RULES_VERSION,
         time_control: setup.time_control.as_ref().map(TimeControl::to_json),
-        engine: format!("goa2-rust-{}", env!("CARGO_PKG_VERSION")),
+        engine: engine_name(),
         created_at,
         ts: created_at,
     })

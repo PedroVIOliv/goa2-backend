@@ -31,6 +31,7 @@ use goa2::engine::session::{GameOptions, Session, py_repr};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -201,6 +202,10 @@ pub struct Registry {
     pub drafts: Drafts,
     /// O nível do deflate do WebSocket e a reserva de estados dele (F9), uma para o processo todo.
     pub deflate: crate::socket::Deflate,
+    /// Quantas partidas terminadas tiveram o log refeito, e quantas delas não conferiram (F6 do
+    /// `docs/varredura-python.md`, item 6). Só contadores: o veredito vai para o log do processo.
+    pub verified: AtomicU64,
+    pub unverified: AtomicU64,
 }
 
 fn text_pt(e: impl std::fmt::Display) -> String {
@@ -242,6 +247,8 @@ impl Registry {
             creation: Limiter::new(create_limit),
             drafts,
             deflate,
+            verified: AtomicU64::new(0),
+            unverified: AtomicU64::new(0),
         }))
     }
 
@@ -494,6 +501,52 @@ impl Registry {
         Err(GameError::Busy)
     }
 
+    /// O gancho que uma partida chama quando acaba (`verify_replay_in_background`): refaz o log
+    /// numa thread de replay e escreve o veredito no log do processo. `None` com
+    /// `GOA2_VERIFY_REPLAYS=0` e fora de um runtime (os testes que conduzem a partida à mão).
+    pub fn verifier(self: &Arc<Self>) -> Option<crate::verify::Hook> {
+        if !self.config.verify_replays || self.config.store.is_none() {
+            return None;
+        }
+        let registry = Arc::downgrade(self);
+        Some(Arc::new(move |game_id: &str, path: PathBuf| {
+            let (Some(registry), Ok(runtime)) =
+                (registry.upgrade(), tokio::runtime::Handle::try_current())
+            else {
+                return;
+            };
+            let game_id = game_id.to_string();
+            runtime.spawn(async move { registry.verify(game_id, path).await });
+        }))
+    }
+
+    /// `verify_replay_in_background`: o log refeito por inteiro, o veredito no log do processo.
+    pub async fn verify(self: Arc<Self>, game_id: String, path: PathBuf) {
+        let reg = Arc::clone(&self);
+        let ran = self
+            .heavy(move || crate::verify::verify_log(&path, |name| reg.board(name), &reg.heroes))
+            .await;
+        match ran {
+            Ok(verdict) => {
+                let (failed, line) = verdict.line(&game_id);
+                if failed {
+                    self.unverified.fetch_add(1, Ordering::Relaxed);
+                    live::error(&line);
+                } else {
+                    live::info(&line);
+                }
+                self.verified.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(why) => {
+                self.unverified.fetch_add(1, Ordering::Relaxed);
+                self.verified.fetch_add(1, Ordering::Relaxed);
+                live::error(&format!(
+                    "Replay verification errored for game {game_id}: {why}"
+                ));
+            }
+        }
+    }
+
     /// A tarefa caiu por pânico fora da transação de um comando. Com log, a partida volta do disco
     /// no próximo acesso; sem log, não há de onde voltar e ela sai do registro.
     fn crashed(&self, game_id: &str, generation: u64) {
@@ -518,6 +571,7 @@ impl Registry {
     /// Sobe a tarefa de uma partida pronta e a põe no índice.
     fn spawn_game(self: &Arc<Self>, mut live: Live) -> mpsc::Sender<Cmd> {
         let (tx, rx) = mpsc::channel(self.config.command_queue);
+        live = live.with_verify(self.verifier());
         if live.has_bots() {
             // Os bots respondem pela fila da partida, sem segurá-la aberta; o primeiro comando
             // manda marcar "pronto" e ver se algum deve jogar.
@@ -544,7 +598,7 @@ impl Registry {
         let registry = Arc::clone(self);
         tokio::spawn(async move {
             if let Err(e) = tokio::spawn(live::run(live, rx)).await {
-                live::log(&format!("a tarefa da partida {id} caiu: {e}"));
+                live::error(&format!("a tarefa da partida {id} caiu: {e}"));
                 registry.crashed(&id, generation);
             }
         });
@@ -575,7 +629,7 @@ impl Registry {
         match outcome {
             Ok(live) => Ok(self.spawn_game(live)),
             Err(why) => {
-                live::log(&format!("partida {game_id} não volta do log: {why}"));
+                live::error(&format!("partida {game_id} não volta do log: {why}"));
                 if let Some(entry) = self.lock().games.get_mut(game_id) {
                     entry.slot = Slot::Broken(why.clone());
                 }
@@ -1163,7 +1217,7 @@ impl Registry {
         let (stale, unjoined) = match scanned {
             Ok(found) => found,
             Err(why) => {
-                live::log(&format!("limpeza: não consegui varrer o disco: {why}"));
+                live::error(&format!("limpeza: não consegui varrer o disco: {why}"));
                 return Swept::default();
             }
         };
@@ -1227,7 +1281,7 @@ impl Registry {
         })
         .await
         .unwrap_or_else(|why| {
-            live::log(&format!("limpeza: não consegui apagar os arquivos: {why}"));
+            live::error(&format!("limpeza: não consegui apagar os arquivos: {why}"));
             0
         });
 
@@ -1254,7 +1308,7 @@ impl Registry {
             unloaded,
         };
         if swept != Swept::default() {
-            live::log(&format!("limpeza: {swept:?}"));
+            live::info(&format!("limpeza: {swept:?}"));
         }
         swept
     }
@@ -1265,7 +1319,7 @@ impl Registry {
         let mut pinned = HashSet::new();
         if let Some(dir) = &self.config.bug_report_dir {
             pinned.extend(
-                crate::bugs::list(dir)
+                crate::bugs::list(dir, None)
                     .into_iter()
                     .filter(|r| r.status == "open")
                     .map(|r| r.game_id),
@@ -1291,7 +1345,7 @@ impl Registry {
                 // Os rascunhos vencidos saem da memória (a conta é curta e não toca o disco).
                 registry.drafts.sweep(store::now_secs());
                 if let Err(e) = tokio::spawn(async move { round.sweep().await }).await {
-                    live::log(&format!("limpeza: a rodada caiu: {e}"));
+                    live::error(&format!("limpeza: a rodada caiu: {e}"));
                 }
             }
         })

@@ -32,9 +32,15 @@ fn pick(req: &Value, hero_id: &str, rng: &mut Rng) -> Option<Value> {
         (!a.is_empty()).then(|| a[rng.below(a.len())].clone())
     };
     Some(match req["type"].as_str()? {
-        "SELECT_UNIT" | "SELECT_UNIT_OR_TOKEN" | "SELECT_NUMBER" | "SELECT_CARD" | "SELECT_HEX" => {
+        "SELECT_UNIT" | "SELECT_UNIT_OR_TOKEN" | "SELECT_CARD" | "SELECT_HEX" => {
             one(&req["valid_options"], rng)?
         }
+        // O frontend responde com o `id` da opção, que é texto (`OptionPicker.tsx`, `PickerDock.tsx`):
+        // `"2"` e não `2`. O motor aceita os dois; o sorteador joga como o frontend.
+        "SELECT_NUMBER" => match one(&req["valid_options"], rng)? {
+            Value::Number(n) => Value::String(n.to_string()),
+            other => other,
+        },
         "CHOOSE_ACTION" | "SELECT_OPTION" | "SELECT_CARD_OR_PASS" => {
             one(&req["options"], rng)?["id"].clone()
         }

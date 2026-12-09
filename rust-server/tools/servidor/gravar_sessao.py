@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala] [--razzle]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -26,6 +26,8 @@ companheiro (e com o inimigo, consigo mesmo, sem alvo), um pedido que some quand
 carta, `CHEATS_GOLD` (certo, herói que não existe, quantia zero e negativa, sem quantia),
 `UNCOMMIT_CARD` e `FINISH_PLANNING` (certos e recusados), `PASS_TURN` recusado e mover depois de
 confirmar. Os ids dos pedidos de troca vão como os do Python (o comparador os traduz).
+`--razzle` (lote B): a partida é Razzle contra Brogan (o herói de várias peças), com o mesmo roteiro; com `--sala`
+os alvos de `PING` de carta e de casa (`ping-*`) valem para a Razzle e para o Brogan.
 `--sala` (F8): dois espectadores a mais além do primeiro (um deles sai na decisão 5 e um novo entra
 no lugar; todos recebem as mesmas mensagens que o espectador de sempre) e, no fim, o cenário da
 entrada inválida: uma conexão nova (de jogador ou de espectador) para cada mensagem torta (texto que
@@ -52,6 +54,10 @@ carta entre zonas, as quatro operações de destravar com um pedido em aberto (q
 o link de um jogador (o token só aos jogadores), uma proposta reprovada e uma cancelada; o histórico
 (`/overrides/history`) de antes e de depois, e a partida continua dali. Combina com `--prejogo`
 (4 jogadores, limiar de 3) e com `--rewind-em`.
+`--passa` (lote B): antes da primeira jogada, o primeiro herói tem a mão esvaziada por overrides
+`move_card` (carta da mão para o descarte, uma proposta por carta) e, com a mão vazia, passa a vez
+(`PASS_TURN`) em cada planejamento. É o único jeito de ter a decisão `pass` no log: no jogo de
+verdade a mão não esvazia no planejamento.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -90,9 +96,11 @@ _args.add_argument("--varia", action="store_true")
 _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _args.add_argument("--prejogo", action="store_true")
+_args.add_argument("--razzle", action="store_true")
 _args.add_argument("--sala", action="store_true")
 _args.add_argument("--relogio", action="store_true")
 _args.add_argument("--overrides-em", type=int, default=0, metavar="N")
+_args.add_argument("--passa", action="store_true")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -102,9 +110,11 @@ VARIA = _opts.varia
 QUIET = _opts.silencio
 REWIND_AT = _opts.rewind_em
 PREJOGO = _opts.prejogo
+RAZZLE = _opts.razzle
 SALA = _opts.sala
 RELOGIO = _opts.relogio
 OVERRIDES_AT = _opts.overrides_em
+PASSA = _opts.passa
 # Curto de propósito: o prazo vence durante a sonda. Planejamento folgado (a sonda joga rápido) e
 # resolução curta (é onde ela deixa o tempo acabar).
 TIME_CONTROL = (
@@ -123,7 +133,10 @@ TIME_CONTROL = (
     if RELOGIO
     else None
 )
-EXPIRE_WAIT = 3 + 2.5  # a resolução de 3 s e uma folga
+# Dois prazos de resolução de 3 s em seguida (o do herói que a sonda deixa vencer e o do outro) e uma folga: com
+# menos, a volta da sonda cai na hora do segundo prazo e quem chega primeiro (a resposta da sonda ou o prazo)
+# muda de uma gravação para outra, com a decisão automática do segundo prazo sorteada em vez de `HOLD`.
+EXPIRE_WAIT = 3 + 3 + 2.5
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
@@ -202,6 +215,65 @@ def own_hero(view, hero_id):
 NEW = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"]}
 
 
+def _card(hero, zone, **more):
+    return {"kind": "CARD", "hero_id": hero, "zone": zone, **more}
+
+
+# Alvos de `PING` de carta e de casa, com os erros de alvo torto (`_normalize_ping_target`).
+def ping_cases(me, other):
+    """Os alvos de `PING` de `me` (o herói da conexão) e de `other` (o do outro time)."""
+    short = lambda h: h[5:]  # noqa: E731
+    return [
+        (f"current-{short(me)}", _card(me, "CURRENT")),
+        (f"current-{short(other)}", _card(other, "CURRENT")),
+        (f"extra-{short(me)}", _card(me, "EXTRA")),
+        (f"extra-{short(other)}", _card(other, "EXTRA")),
+        (f"ultimate-{short(me)}", _card(me, "ULTIMATE")),
+        (f"ultimate-{short(other)}", _card(other, "ULTIMATE")),
+        *[(f"played-{short(me)}-{i}", _card(me, "PLAYED", index=i)) for i in (0, 1, 2, 3, 99)],
+        *[(f"played-{short(other)}-{i}", _card(other, "PLAYED", index=i)) for i in (0, 1, 2, 3)],
+        *[(f"discard-{short(me)}-{i}", _card(me, "DISCARD", index=i)) for i in (0, 1, 2, 5, 99)],
+        *[(f"discard-{short(other)}-{i}", _card(other, "DISCARD", index=i)) for i in (0, 1, 2, 5)],
+        (f"cast-{short(me)}-0", _card(me, "CAST", index=0)),
+        (f"cast-{short(me)}-1", _card(me, "CAST", index=1)),
+        (f"cast-{short(other)}-0", _card(other, "CAST", index=0)),
+        ("indice-negativo", _card(me, "PLAYED", index=-1)),
+        ("indice-texto", _card(me, "PLAYED", index="0")),
+        ("indice-decimal", _card(me, "PLAYED", index=1.5)),
+        ("indice-inteiro-decimal", _card(me, "PLAYED", index=1.0)),
+        ("indice-booleano", _card(me, "PLAYED", index=True)),
+        ("indice-nulo", _card(me, "PLAYED", index=None)),
+        ("indice-ausente", _card(me, "PLAYED")),
+        ("indice-enorme", _card(me, "DISCARD", index=10**30)),
+        ("indice-nao-conta-no-current", _card(me, "CURRENT", index=-7)),
+        ("zona-minuscula", _card(me, "current")),
+        ("zona-ausente", {"kind": "CARD", "hero_id": me}),
+        ("zona-numero", _card(me, 3)),
+        ("zona-nula", _card(me, None)),
+        ("zona-desconhecida", _card(me, "HAND")),
+        ("heroi-ausente", {"kind": "CARD", "zone": "CURRENT"}),
+        ("heroi-vazio", _card("", "CURRENT")),
+        ("heroi-numero", _card(5, "CURRENT")),
+        ("heroi-nulo", _card(None, "CURRENT")),
+        ("heroi-que-nao-existe", _card("hero_ninguem", "CURRENT")),
+        ("heroi-100-letras", _card("h" * 100, "CURRENT")),
+        ("heroi-101-letras", _card("h" * 101, "CURRENT")),
+        ("heroi-sem-prefixo", _card("arien", "CURRENT")),
+        ("tipo-minusculo", {"kind": "card", "hero_id": me, "zone": "CURRENT"}),
+        ("tipo-nulo", {"kind": None}),
+        ("tipo-ausente", {"hero_id": me, "zone": "CURRENT"}),
+        ("casa-valida", {"kind": "HEX", "hex": {"q": 0, "r": 0, "s": 0}}),
+        ("casa-fora-do-mapa", {"kind": "HEX", "hex": {"q": 50, "r": -25, "s": -25}}),
+        ("casa-s-errado", {"kind": "HEX", "hex": {"q": 1, "r": 0, "s": 0}}),
+        ("casa-sem-s", {"kind": "HEX", "hex": {"q": 0, "r": 0}}),
+        ("casa-decimal", {"kind": "HEX", "hex": {"q": 0.0, "r": 0, "s": 0}}),
+        ("casa-booleano", {"kind": "HEX", "hex": {"q": False, "r": 0, "s": 0}}),
+        ("casa-enorme", {"kind": "HEX", "hex": {"q": 10**30, "r": -(10**30), "s": 0}}),
+        ("casa-sem-hex", {"kind": "HEX"}),
+        ("casa-hex-lista", {"kind": "HEX", "hex": [0, 0, 0]}),
+    ]
+
+
 async def main():
     print("== REST: formatos de erro ==")
     for method, path, body in [
@@ -235,7 +307,7 @@ async def main():
         "/games",
         {
             "map_name": "forgotten_island",
-            "red_heroes": ["Arien", "Rowenna"] if PREJOGO else ["Arien"],
+            "red_heroes": ["Arien", "Rowenna"] if PREJOGO else ["Razzle" if RAZZLE else "Arien"],
             "blue_heroes": ["Brogan", "Misa"] if PREJOGO else ["Brogan"],
             "cheats_enabled": PREJOGO,
             "game_type": "LONG",
@@ -363,6 +435,25 @@ async def main():
             latest.pop(name, None)
         for name in tokens:
             await say(name, {"type": "GET_VIEW"})
+
+    async def empty_hand_scenario():
+        """`--passa`: leva a mão do primeiro herói para o descarte, carta a carta, por overrides."""
+        print("== passa: mão vazia por overrides ==")
+        first = next(iter(tokens))
+        need = len(tokens) // 2 + 1
+        hand = [c["id"] for c in own_hero(latest[first]["view"], first)["hand"]]
+        for k, card in enumerate(hand):
+            await say(first, {"type": "PROPOSE_OVERRIDE", "client_action_id": f"p{k}", "family": "patch",
+                              "op": "move_card",
+                              "args": {"hero_id": first, "card_id": card, "zone": "discard"}})
+            for name in [n for n in tokens if n != first][: need - 1]:
+                await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals.get(name, "nenhuma"),
+                                 "approve": True})
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
+        print(f"passa: {len(hand)} cartas da mão de {first} foram para o descarte")
 
     async def overrides_scenario():
         print("== overrides: patch, unstick e reveal_player (F7) ==")
@@ -643,6 +734,13 @@ async def main():
             ("ping-tipo-ruim", arien, [{"type": "PING", "target": {"kind": "X"}}]),
             ("ping-hex-ruim", arien, [{"type": "PING", "target": {"kind": "HEX", "hex": {"q": "a"}}}]),
             ("ping-carta-ruim", arien, [{"type": "PING", "target": {"kind": "CARD"}}]),
+            # Alvos de carta (lote B, item 12): cada zona, os índices tortos e os heróis tortos.
+            # A carta existe ou não conforme a partida estiver quando a sala abre, e as duas têm
+            # de dizer o mesmo.
+            *[
+                (f"ping-{label}", arien, [{"type": "PING", "target": target}])
+                for label, target in ping_cases(arien, next(h for h in tokens if h != arien))
+            ],
             ("pointer-x-texto", arien, [{"type": "POINTER", "x": "1", "z": 2}]),
             ("pointer-fora-da-mesa", arien, [{"type": "POINTER", "x": 1000, "z": 0}]),
             ("pointer-sem-nada", arien, [{"type": "POINTER"}]),
@@ -731,6 +829,7 @@ async def main():
     refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
     rewound = False
     overridden = False
+    emptied = False
     paused = expired = False
     while decisions < MAX_DECISIONS:
         if RELOGIO and decisions >= 4 and not paused:
@@ -754,6 +853,9 @@ async def main():
         if REWIND_AT and decisions >= REWIND_AT and not rewound:
             rewound = True
             await rewind_scenario()
+        if PASSA and not emptied:
+            emptied = True
+            await empty_hand_scenario()
         if OVERRIDES_AT and decisions >= OVERRIDES_AT and not overridden:
             overridden = True
             await overrides_scenario()
@@ -793,9 +895,12 @@ async def main():
                 other_choice.discard(hero_id)
             elif view["phase"] == "PLANNING":
                 me = own_hero(view, hero_id)
-                if me["current_turn_card"] is not None or not me["hand"]:
+                if PASSA and not me["hand"] and me["current_turn_card"] is None and hero_id == next(iter(tokens)):
+                    msg = {"type": "PASS_TURN", "client_action_id": f"a{n}"}
+                elif me["current_turn_card"] is not None or not me["hand"]:
                     continue
-                msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
+                else:
+                    msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
             else:
                 continue
             if not refusal:

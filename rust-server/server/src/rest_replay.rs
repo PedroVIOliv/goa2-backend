@@ -233,7 +233,7 @@ async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
                 format!("Replay reconstruction failed at decision {at}: {error}"),
             ),
             BakeError::Io(why) => {
-                live::log(&format!("partida {id}: não consegui gravar o link: {why}"));
+                live::error(&format!("partida {id}: não consegui gravar o link: {why}"));
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Could not save the replay share".to_string(),
@@ -246,7 +246,7 @@ async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
         Ok(Ok(token)) => link(&token),
         Ok(Err((status, why))) => detail(status, why),
         Err(why) => {
-            live::log(&format!("partida {game_id}: o bake caiu: {why}"));
+            live::error(&format!("partida {game_id}: o bake caiu: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The bake process died; check server logs",

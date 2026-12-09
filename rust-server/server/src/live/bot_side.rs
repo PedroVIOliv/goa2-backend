@@ -23,7 +23,7 @@
 
 use super::{
     AssertUnwindSafe, ClockStatus, Cmd, CommandError, Duration, GameLog, Instant, Live, Mutation,
-    Phase, Value, catch_unwind, json, log, panic_message, stop_clock,
+    Phase, Value, catch_unwind, error, json, log, panic_message, stop_clock,
 };
 use crate::bots::{self, Answer, Choice, Job, Owed, Policy};
 use goa2::domain::state::Game;
@@ -476,7 +476,7 @@ impl Live {
             }
             Ok(None) => None,
             Err(payload) => {
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico ao marcar pronto o bot: {}",
                     self.id,
                     panic_message(payload.as_ref())

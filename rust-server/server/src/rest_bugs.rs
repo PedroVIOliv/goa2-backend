@@ -94,6 +94,11 @@ fn bug_dir(reg: &crate::registry::Registry) -> Option<PathBuf> {
     reg.config.bug_report_dir.clone()
 }
 
+/// A pasta dos logs de decisão, de onde se corrigem os relatórios antigos.
+fn replay_dir(reg: &crate::registry::Registry) -> Option<PathBuf> {
+    reg.config.store.as_ref().map(|s| s.replays.clone())
+}
+
 fn disabled() -> Response {
     detail(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -185,7 +190,11 @@ pub async fn list(State(reg): Reg, headers: HeaderMap) -> Response {
     let Some(dir) = bug_dir(&reg) else {
         return json_response(StatusCode::OK, &json!([]));
     };
-    match reg.heavy(move || bugs::list(&dir)).await {
+    let replays = replay_dir(&reg);
+    match reg
+        .heavy(move || bugs::list(&dir, replays.as_deref()))
+        .await
+    {
         Ok(reports) => {
             let body: Vec<Value> = reports.iter().map(bugs::Report::response).collect();
             json_response(StatusCode::OK, &Value::Array(body))
@@ -237,8 +246,9 @@ pub async fn update(
         return not_found(&id);
     };
     let wanted = id.clone();
+    let replays = replay_dir(&reg);
     match reg
-        .heavy(move || bugs::set_status(&dir, &wanted, &status))
+        .heavy(move || bugs::set_status(&dir, &wanted, &status, replays.as_deref()))
         .await
     {
         Ok(Ok(Some(report))) => json_response(StatusCode::OK, &report.response()),
