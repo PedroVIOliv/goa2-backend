@@ -184,6 +184,20 @@ pub fn build(
     options: GameOptions,
     epoch: u64,
 ) -> Result<Replayed, ReplayError> {
+    build_tracking(setup, board, heroes, options, epoch, false)
+}
+
+/// `build`, com `Game::tracks_reveals` como o chamador quer: a partida que tem bot de verdade
+/// (`heuristic`, `ismcts`) lê as cartas reveladas em público, e elas só se guardam de o começo da
+/// partida (ver `HeroState::revealed`). Sem bot de verdade fica desligado e não custa nada.
+pub fn build_tracking(
+    setup: &Setup,
+    board: Board,
+    heroes: &[HeroDef],
+    options: GameOptions,
+    epoch: u64,
+    tracks_reveals: bool,
+) -> Result<Replayed, ReplayError> {
     if setup.rules_version != RULES_VERSION {
         return Err(ReplayError::Rules(setup.rules_version));
     }
@@ -203,6 +217,7 @@ pub fn build(
     let (mut game, mut st) = create_game(board, heroes, &red, &blue, setup.game_type, setup.seed)
         .map_err(|e| ReplayError::Setup(e.to_string()))?;
     game.cheats_enabled = setup.cheats;
+    game.tracks_reveals = tracks_reveals;
     if let Some(team) = setup.tie_breaker {
         st.tie_breaker = team;
     }
@@ -473,9 +488,10 @@ fn rebuild(
     board: Board,
     heroes: &[HeroDef],
     options: GameOptions,
+    tracks_reveals: bool,
 ) -> Result<Replayed, ReplayError> {
     let live = effective_indices(decisions, upto)?;
-    let mut replayed = build(setup, board, heroes, options, epoch)?;
+    let mut replayed = build_tracking(setup, board, heroes, options, epoch, tracks_reveals)?;
     for i in live {
         apply(&mut replayed, &decisions[i]).map_err(|e| match e {
             ReplayError::Record {
@@ -502,6 +518,18 @@ pub fn restore(
     heroes: &[HeroDef],
     options: GameOptions,
 ) -> Result<Replayed, ReplayError> {
+    restore_tracking(setup, decisions, board, heroes, options, false)
+}
+
+/// `restore` com `Game::tracks_reveals` (ver `build_tracking`).
+pub fn restore_tracking(
+    setup: &Setup,
+    decisions: &[Value],
+    board: Board,
+    heroes: &[HeroDef],
+    options: GameOptions,
+    tracks_reveals: bool,
+) -> Result<Replayed, ReplayError> {
     let epoch = count_rewinds(decisions);
     rebuild(
         setup,
@@ -511,6 +539,7 @@ pub fn restore(
         board,
         heroes,
         options,
+        tracks_reveals,
     )
 }
 
@@ -524,6 +553,19 @@ pub fn rewind(
     heroes: &[HeroDef],
     options: GameOptions,
 ) -> Result<Replayed, ReplayError> {
+    rewind_tracking(setup, decisions, to, board, heroes, options, false)
+}
+
+/// `rewind` com `Game::tracks_reveals` (ver `build_tracking`).
+pub fn rewind_tracking(
+    setup: &Setup,
+    decisions: &[Value],
+    to: usize,
+    board: Board,
+    heroes: &[HeroDef],
+    options: GameOptions,
+    tracks_reveals: bool,
+) -> Result<Replayed, ReplayError> {
     if to > decisions.len() {
         return Err(ReplayError::Rewind(format!(
             "Rewind target {to} out of range 0..{}",
@@ -531,5 +573,14 @@ pub fn rewind(
         )));
     }
     let epoch = count_rewinds(decisions) + 1;
-    rebuild(setup, decisions, to, epoch, board, heroes, options)
+    rebuild(
+        setup,
+        decisions,
+        to,
+        epoch,
+        board,
+        heroes,
+        options,
+        tracks_reveals,
+    )
 }

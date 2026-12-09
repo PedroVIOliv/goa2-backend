@@ -2,9 +2,10 @@
 //! validação com os erros 422 no formato do Pydantic, conferidos contra o servidor de referência
 //! (`tools/servidor/sonda_bots.py`).
 //!
-//! Só o formato é validado aqui. Quais tipos o servidor sabe jogar é outra pergunta (`BotKind::plays`
-//! e `Registry::create_with`): `heuristic` e `ismcts` passam pela validação, como no Python, e só
-//! depois são recusados com 400.
+//! Só o formato é validado aqui. O que o servidor sabe jogar é outra pergunta (`BotSpec::unsupported`
+//! e `Registry::create_with`): `random`, `heuristic` e o `ismcts` clássico jogam; o `ismcts` com
+//! `artifact` (a busca aprendida, B11b) e com `leaf_mode: "immediate"` (a aresta imediata da folha,
+//! ainda não portada) passam pela validação, como no Python, e só depois são recusados com 400.
 
 use serde_json::{Map, Value, json};
 
@@ -33,30 +34,143 @@ impl BotKind {
             _ => None,
         }
     }
+}
 
-    /// Este servidor joga o tipo? Só o `random` é nativo; os outros esperam o bot em Rust.
-    pub fn plays(self) -> bool {
-        self == BotKind::Random
+/// `PROD_DEFAULT_ITERATIONS`, `PROD_DEFAULT_DECISION_TIMEOUT_SECONDS` e o `horizon` padrão de
+/// `SearchSettings`.
+pub const DEFAULT_ITERATIONS: u32 = 200;
+pub const DEFAULT_TIMEOUT_SECONDS: f64 = 5.0;
+pub const DEFAULT_HORIZON: u16 = 2;
+
+/// `ModelArtifactSpec`: o artefato da busca aprendida.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artifact {
+    pub reference: String,
+    pub digest: String,
+}
+
+/// `SearchSettings`: os limites da busca de um `ismcts`, como o Python os guarda no `meta.json`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Search {
+    pub iterations: u32,
+    pub timeout_seconds: f64,
+    pub learned_policy: bool,
+    pub learned_value: bool,
+    /// `leaf_mode == "immediate"`.
+    pub immediate: bool,
+    pub horizon: u16,
+    pub artifact: Option<Artifact>,
+}
+
+impl Default for Search {
+    /// `SearchSettings()`: o que um `ismcts` sem `search` usa.
+    fn default() -> Search {
+        Search {
+            iterations: DEFAULT_ITERATIONS,
+            timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+            learned_policy: false,
+            learned_value: false,
+            immediate: false,
+            horizon: DEFAULT_HORIZON,
+            artifact: None,
+        }
     }
 }
 
-/// A declaração de um herói de bot. A busca (`search`) só vale para `ismcts`, que este servidor
-/// ainda não joga: ela é validada e descartada.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+impl Search {
+    /// `SearchSettings.model_dump()`, na ordem dos campos do Python.
+    pub fn to_json(&self) -> Value {
+        let source = |learned| if learned { "learned" } else { "heuristic" };
+        json!({
+            "iterations": self.iterations,
+            "decision_timeout_seconds": self.timeout_seconds,
+            "policy_source": source(self.learned_policy),
+            "value_source": source(self.learned_value),
+            "leaf_mode": if self.immediate { "immediate" } else { "bounded_continuation" },
+            "horizon": self.horizon,
+            "artifact": self.artifact.as_ref().map(|a| json!({
+                "reference": a.reference,
+                "digest": a.digest,
+            })),
+        })
+    }
+
+    /// O contrário de `to_json`, para o `meta.json` que volta do disco. Campo que falta ou não
+    /// serve fica no padrão (o `meta.json` é nosso, mas pode vir de um servidor mais antigo).
+    pub fn from_json(value: &Value) -> Search {
+        let d = Search::default();
+        let uint = |key: &str| value.get(key).and_then(Value::as_u64);
+        let learned = |key: &str| value.get(key).and_then(Value::as_str) == Some("learned");
+        Search {
+            iterations: uint("iterations")
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(d.iterations),
+            timeout_seconds: value
+                .get("decision_timeout_seconds")
+                .and_then(Value::as_f64)
+                .unwrap_or(d.timeout_seconds),
+            learned_policy: learned("policy_source"),
+            learned_value: learned("value_source"),
+            immediate: value.get("leaf_mode").and_then(Value::as_str) == Some("immediate"),
+            horizon: uint("horizon")
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or(d.horizon),
+            artifact: value.get("artifact").and_then(|a| {
+                Some(Artifact {
+                    reference: a.get("reference")?.as_str()?.to_string(),
+                    digest: a.get("digest")?.as_str()?.to_string(),
+                })
+            }),
+        }
+    }
+}
+
+/// A declaração de um herói de bot (`CreateBotSpec`): o tipo e, no `ismcts`, a busca.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BotSpec {
     pub kind: BotKind,
+    pub search: Option<Search>,
 }
 
 impl BotSpec {
+    pub fn new(kind: BotKind) -> BotSpec {
+        BotSpec { kind, search: None }
+    }
+
     /// Como o Python grava no `meta.json` (`BotSpec.model_dump`): `{"kind", "search"}`.
-    pub fn to_json(self) -> Value {
-        json!({"kind": self.kind.name(), "search": null})
+    pub fn to_json(&self) -> Value {
+        json!({
+            "kind": self.kind.name(),
+            "search": self.search.as_ref().map(Search::to_json),
+        })
     }
 
     /// O contrário, para a partida que volta do disco; `None` se o JSON não é um bot conhecido.
     pub fn from_json(value: &Value) -> Option<BotSpec> {
         let kind = BotKind::from_name(value.get("kind")?.as_str()?)?;
-        Some(BotSpec { kind })
+        let search = value
+            .get("search")
+            .filter(|s| s.is_object())
+            .map(Search::from_json);
+        Some(BotSpec { kind, search })
+    }
+
+    /// A busca que o bot usa: a declarada, ou a padrão (`spec.search or SearchSettings()`).
+    pub fn search_settings(&self) -> Search {
+        self.search.clone().unwrap_or_default()
+    }
+
+    /// Este servidor ainda não joga o que o bot pede? O motivo, para o 400 da criação. Valem
+    /// `random`, `heuristic` e o `ismcts` clássico de folha `bounded_continuation`.
+    pub fn unsupported(&self) -> Option<&'static str> {
+        let search = self.search.as_ref()?;
+        if search.artifact.is_some() {
+            Some("a learned search ('artifact')")
+        } else if search.immediate {
+            Some("leaf_mode 'immediate'")
+        } else {
+            None
+        }
     }
 }
 
@@ -366,41 +480,64 @@ fn artifact(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> bool {
 
 /// `SearchSettings` (sem campo a mais): os sete campos na ordem do Python, depois os que sobram,
 /// depois a regra "artefato exatamente quando há fonte aprendida".
-fn search(loc: &[Value], value: &Value, errors: &mut Vec<Value>) {
+fn search(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<Search> {
     let Value::Object(obj) = value else {
         errors.push(not_a_model(loc, value));
-        return;
+        return None;
     };
     let before = errors.len();
     let sources = ["heuristic", "learned"];
+    let mut found = Search::default();
     let mut learned = false;
     if let Some(v) = obj.get("iterations") {
         bounded_int(&at(loc, "iterations"), v, 1, 1000, errors);
+        if let Ok(n) = lax_int(v) {
+            found.iterations = u32::try_from(n).unwrap_or(found.iterations);
+        }
     }
     if let Some(v) = obj.get("decision_timeout_seconds") {
         bounded_float(&at(loc, "decision_timeout_seconds"), v, 0.05, 15.0, errors);
+        if let Ok(f) = lax_float(v) {
+            found.timeout_seconds = f;
+        }
     }
     for field in ["policy_source", "value_source"] {
         if let Some(v) = obj.get(field) {
             let chosen = literal(&at(loc, field), v, &sources, errors);
             learned |= chosen == Some(1);
+            match field {
+                "policy_source" => found.learned_policy = chosen == Some(1),
+                _ => found.learned_value = chosen == Some(1),
+            }
         }
     }
     if let Some(v) = obj.get("leaf_mode") {
-        literal(
+        let chosen = literal(
             &at(loc, "leaf_mode"),
             v,
             &["immediate", "bounded_continuation"],
             errors,
         );
+        found.immediate = chosen == Some(0);
     }
     if let Some(v) = obj.get("horizon") {
         bounded_int(&at(loc, "horizon"), v, 0, 10, errors);
+        if let Ok(n) = lax_int(v) {
+            found.horizon = u16::try_from(n).unwrap_or(found.horizon);
+        }
     }
     let mut has_artifact = false;
     match obj.get("artifact") {
         None | Some(Value::Null) => {}
-        Some(v) => has_artifact = artifact(&at(loc, "artifact"), v, errors),
+        Some(v) => {
+            has_artifact = artifact(&at(loc, "artifact"), v, errors);
+            if has_artifact {
+                found.artifact = Some(Artifact {
+                    reference: v["reference"].as_str().unwrap_or_default().to_string(),
+                    digest: v["digest"].as_str().unwrap_or_default().to_string(),
+                });
+            }
+        }
     }
     const KNOWN: [&str; 7] = [
         "iterations",
@@ -423,6 +560,7 @@ fn search(loc: &[Value], value: &Value, errors: &mut Vec<Value>) {
             value,
         ));
     }
+    (errors.len() == before).then_some(found)
 }
 
 /// `CreateBotSpec`: `kind` e `search` na ordem do Python, e a regra "`search` só com `ismcts`".
@@ -445,12 +583,12 @@ fn spec(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<BotSpec
         )
         .and_then(|i| BotKind::from_name(["random", "heuristic", "ismcts"][i])),
     };
+    let mut settings = None;
     if let Some(v) = obj.get("search").filter(|v| !v.is_null()) {
         let loc = at(loc, "search");
-        let ok_before = errors.len();
-        search(&loc, v, errors);
+        settings = search(&loc, v, errors);
         // O validador do campo só roda se o próprio campo passou.
-        if errors.len() == ok_before && kind != Some(BotKind::Ismcts) {
+        if settings.is_some() && kind != Some(BotKind::Ismcts) {
             errors.push(value_error(
                 &loc,
                 "search settings are only valid for kind='ismcts'",
@@ -459,7 +597,10 @@ fn spec(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<BotSpec
         }
     }
     if errors.len() == before {
-        kind.map(|kind| BotSpec { kind })
+        kind.map(|kind| BotSpec {
+            kind,
+            search: settings,
+        })
     } else {
         None
     }
@@ -520,7 +661,12 @@ mod tests {
         let names: Vec<&str> = got.iter().map(|(h, _)| h.as_str()).collect();
         assert_eq!(names, ["hero_brogan", "hero_arien", "hero_x"]);
         assert_eq!(got[1].1.kind, BotKind::Ismcts);
-        assert!(!got[1].1.kind.plays() && got[0].1.kind.plays());
+        // A busca declarada fica na declaração (com o padrão do que faltou) e a que não veio, não.
+        let search = got[1].1.search.as_ref().expect("a busca declarada");
+        assert_eq!((search.iterations, search.horizon), (10, 3));
+        assert_eq!(search.timeout_seconds, DEFAULT_TIMEOUT_SECONDS);
+        assert!(got[0].1.search.is_none() && got[2].1.search.is_none());
+        assert!(got.iter().all(|(_, s)| s.unsupported().is_none()));
     }
 
     #[test]
@@ -739,12 +885,39 @@ mod tests {
 
     #[test]
     fn spec_round_trips_through_the_meta_format() {
-        let spec = BotSpec {
-            kind: BotKind::Random,
-        };
+        let spec = BotSpec::new(BotKind::Random);
         assert_eq!(spec.to_json(), json!({"kind": "random", "search": null}));
         assert_eq!(BotSpec::from_json(&spec.to_json()), Some(spec));
         assert_eq!(BotSpec::from_json(&json!({"kind": "nope"})), None);
         assert_eq!(BotSpec::from_json(&json!(3)), None);
+        // A busca vai ao disco como o `model_dump` do Python e volta igual.
+        let mut errors = Vec::new();
+        let got = parse_bots(
+            &json!({"h": {"kind": "ismcts", "search": {"iterations": "7", "decision_timeout_seconds": 2,
+                                                       "leaf_mode": "immediate", "horizon": 1}}}),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = got[0].1.clone();
+        assert_eq!(
+            spec.to_json(),
+            json!({"kind": "ismcts", "search": {
+                "iterations": 7, "decision_timeout_seconds": 2.0, "policy_source": "heuristic",
+                "value_source": "heuristic", "leaf_mode": "immediate", "horizon": 1,
+                "artifact": null}})
+        );
+        assert_eq!(BotSpec::from_json(&spec.to_json()), Some(spec.clone()));
+        // O que este servidor ainda não joga: a aresta imediata e o artefato.
+        assert_eq!(spec.unsupported(), Some("leaf_mode 'immediate'"));
+        let digest = "a".repeat(64);
+        let mut errors = Vec::new();
+        let got = parse_bots(
+            &json!({"h": {"kind": "ismcts", "search": {"policy_source": "learned",
+                    "artifact": {"reference": "a/b", "digest": digest}}}}),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(got[0].1.unsupported(), Some("a learned search ('artifact')"));
+        assert_eq!(BotSpec::from_json(&got[0].1.to_json()), Some(got[0].1.clone()));
     }
 }
