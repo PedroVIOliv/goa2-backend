@@ -6,11 +6,15 @@ número de decisões aplicadas (as `moves` do `meta.json`), os segundos e os mil
 a lista de lances saiu igual à da partida gravada (a prova de que o gravador não muda o jogo).
 
 Rode um processo por núcleo (`taskset -c 4`, `-c 5`...), com `nice -n 19`, e a mesma `--pasta-gravada` do
-gravador. Os tempos dependem da máquina e do que mais roda nela (a geração de produção ocupa as cpus
-0-3 e 8-11): a tabela é uma ordem de grandeza, não um valor para conferir.
+gravador. O grupo `aleatorio` (B2) joga as partidas do bot aleatório (`gravar_aleatorio.py`), sem o contador
+de sorteios, `--passadas` vezes, e dá partidas por segundo; sem `--pasta-gravada` usa `tests/fixtures/bot`.
+Os tempos dependem da máquina e do que mais roda nela (a geração de produção ocupa as cpus 0-3 e 8-11): a
+tabela é uma ordem de grandeza, não um valor para conferir.
 
   taskset -c 4 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
       --grupo regra --pasta-gravada <pasta do gravador> --out regua-4.json [--jogos nome,nome]
+  taskset -c 5 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
+      --grupo aleatorio --out regua-aleatorio.json [--passadas 3]
 """
 
 import argparse
@@ -28,15 +32,62 @@ import comum
 comum.exigir_ambiente()
 
 
+def regua_aleatorio(args, ref) -> None:
+    """Partidas aleatórias por segundo: as do `gravar_aleatorio.py`, sem o contador de sorteios, e os
+    lances comparados com os gravados."""
+    import gravar_aleatorio as g
+
+    gravada = args.pasta_gravada or Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "bot"
+    linhas, total = [], {"seconds": 0.0, "cpu": 0.0, "games": 0, "decisions": 0, "rounds": 0}
+    for passada in range(args.passadas):
+        for jogo in g.JOGOS:
+            if args.jogos and jogo[0] not in set(args.jogos.split(",")):
+                continue
+            c0 = time.process_time()
+            resultado, moves, _, _, segundos = g.jogar(jogo, contar=False)
+            cpu = time.process_time() - c0
+            tamanho = len(jogo[2])
+            grav = gravada / "train" / f"{jogo[1]:07d}-{tamanho}v{tamanho}-aleatorio" / "meta.json"
+            igual = json.loads(grav.read_text())["moves"] == moves
+            linhas.append({
+                "name": jogo[0], "pass": passada, "decisions": len(moves), "rounds": resultado.rounds,
+                "seconds": round(segundos, 3), "cpu_seconds": round(cpu, 3),
+                "ms_per_decision": round(1000 * segundos / len(moves), 3), "moves_equal_to_recorded": igual,
+            })
+            print(json.dumps(linhas[-1]), flush=True)
+            total["seconds"] += segundos
+            total["cpu"] += cpu
+            total["games"] += 1
+            total["decisions"] += len(moves)
+            total["rounds"] += resultado.rounds
+    resumo = {
+        "games": total["games"], "games_per_second": round(total["games"] / total["seconds"], 4),
+        "rounds_per_second": round(total["rounds"] / total["seconds"], 2),
+        "decisions_per_second": round(total["decisions"] / total["seconds"], 1),
+        "cpu_share": round(total["cpu"] / total["seconds"], 3),
+        "all_moves_equal": all(l["moves_equal_to_recorded"] for l in linhas),
+    }
+    print(json.dumps(resumo), flush=True)
+    args.out.write_text(json.dumps({
+        "ref": ref, "machine": platform.machine(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
+        "summary": resumo, "games": linhas,
+    }, indent=1))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--grupo", choices=("regra", "busca"), required=True)
-    ap.add_argument("--pasta-gravada", type=Path, required=True, help="a pasta `--out` do gravador")
+    ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio"), required=True)
+    ap.add_argument("--pasta-gravada", type=Path, help="a pasta `--out` do gravador (aleatorio: tests/fixtures/bot)")
+    ap.add_argument("--passadas", type=int, default=1, help="aleatorio: quantas vezes jogar o conjunto")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: os da pasta gravada)")
     args = ap.parse_args()
 
     ref = comum.referencia()
+    if args.grupo == "aleatorio":
+        return regua_aleatorio(args, ref)
+    if args.pasta_gravada is None:
+        raise SystemExit("--pasta-gravada é obrigatório nos grupos regra e busca")
     from automata.scripts.gen1_selfplay_npz import _play
     from automata.training import native_generation as ng
 
