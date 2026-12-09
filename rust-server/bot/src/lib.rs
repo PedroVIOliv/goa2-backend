@@ -23,6 +23,8 @@
 //!   público do baralho inimigo (`knowledge`); decide cada pedido em `answer` (`choose_input`,
 //!   `score_option`, o upgrade) e ensaia opções, defesas e upgrades numa cópia do estado em
 //!   `rehearse`.
+//! - `style`: the numbers that shape how the rule of thumb plays (`Style`), as data: the presets,
+//!   the sampled styles, one per hero.
 
 pub mod agent;
 mod answer;
@@ -38,6 +40,7 @@ pub mod random;
 pub mod record;
 mod rehearse;
 pub mod search;
+pub mod style;
 pub mod tape;
 pub mod tensor;
 mod text;
@@ -47,6 +50,7 @@ pub use agent::{Agent, Answer, Ask, Move, Plan};
 pub use determinize::determinize;
 pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
 pub use random::RandomBot;
+pub use style::Style;
 pub use thumb::{Config, Coverage, Memos, Scored, Thumb};
 
 use goa2::data::HeroDef;

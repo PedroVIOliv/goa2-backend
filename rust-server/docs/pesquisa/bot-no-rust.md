@@ -1,5 +1,7 @@
 # O bot no Rust: desenho
 
+> Version 14 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`): new section 9.
+
 > Version 13 · 09/12/2026 · B10 done (the game generator, `goa2_bot::generate` and the `gerar` and `portao` binaries: the production agent is one hybrid `SearchBot` per team with the Rust net, it plays and writes the `.npz` and `meta.json` that Python training reads unchanged, with threads, resume, a broken game recorded in `falhas.jsonl` and memory bounded by construction; PyTorch training reads what Rust generates and trains on it (200 CPU steps, held-out loss drops); 30-in-60 gate: 54/60 (the generator's search) and 52/60 (the `d2_vs_heuristic.py` search); a long run of 1,500 games on 4 threads with no failure, at 2,110 games/hour and a 174 MB peak; one PC core does 356, 973-1,084 and 521-562 games/hour at 1v1, 2v2 and 3v3 (157x to 238x Python on the same seeds); the rule of thumb's text notebooks, process-global in Python, became one table per game (`Memos`), which took the Python production games that come out identical from 104 to 124 of 158; a stack overflow (radius aura vs topology) was fixed in the engine; `portao --opponent classic` is the pairwise strength ruler (300-pair ruler: the h3-b agent won 315 of 600 against the classic material search, 52.5%, 95% interval 48.5% to 56.5%); **scope changed by Jonathan's decision on 09/12: Rust is the reference for the bot and generation, the check against Python stays as a record**): numbers in sections 3.6 and 3.7, sections 8 and "Não confirmado" updated.
 >
 > Versão 12 · 09/12/2026 · B11b pronto, só Rust (o `ismcts` do servidor ao vivo joga com a rede: `GOA2_HYBRID_VALUE_MODEL`, 1 a 8 trabalhadores, pesos carregados uma vez por processo e um pool que empresta o rascunho da rede, servidor que recusa subir sem o modelo ou com o digest errado, teto de entrada de 2.048 registros e 12.288 arestas ligado por padrão; o servidor decide lance a lance igual ao `SearchBot` do crate com a folha hybrid chamada direto, e as partidas inteiras de bots hybrid acabam sem queda; 8 partidas ao mesmo tempo em 36,7 MB no PC e de 59 a 168 MB no Mac, planos, o pico segue as threads de busca e não as decisões; decisão de 200 simulações com a rede em 0,44 s no PC e 0,29 s no Mac contra 0,08 s do material). Decisão do Jonathan (09/12): o bot deixou de se comparar com o Python (as regras, a API, os eventos e as visões continuam em paridade); `search.artifact`, `GOA2_COMPACT_VALUE_MODEL` e `leaf_mode: "immediate"` viram diferenças de propósito e a B11c foi cancelada: `docs/construcao.md`, seções 4.4 e 8, e `docs/pesquisa/servidor-rust.md`.
@@ -701,6 +703,76 @@ M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do
 - **Depois de M1 (B2 pronto):** B3 e B4(b, c) lado a lado (feitos). B3 é a maior peça (2.275 linhas no Python) e dividiu bem em duas partes: as notas por tipo de pedido e os ensaios.
 - **Caminho crítico:** (M1, M2, B2 e B3 prontos) → B8 (pronto) → B9 (pronto) → B10. A rede (B5) e a gravação (B6) ficaram prontas bem antes de serem necessárias, e foi de propósito: a rede era a peça com mais incerteza de desempenho, e deu 13 a 16 vezes o PyTorch num núcleo.
 - **Com cada lote de heróis novos no motor:** a parte do herói na regra de bolso e partidas de conferência com ele.
+
+## 9. Styles: the rule of thumb as data (09/12)
+
+**Why.** The bot is trained on games played by itself and measured against the rule of thumb and the
+classic search: all mirrors. A bot that is good against itself can be horrible against people, who
+farm minions where it hits heroes, push the wave where it levels, or hold back where it rushes.
+Jonathan's rule (09/12): nothing is measured only against the rule of thumb. So the way the rule of
+thumb plays has to be a choice, not a set of constants.
+
+**What.** Every number that shapes how the rule of thumb plays lives in one `Style`
+(`bot/src/style.rs`), passed to `Thumb` (one per hero: `Thumb::with_style`, `with_styles`,
+`set_style`). `Style::default()` is today's rule of thumb, to the bit: it is the `brawler` preset and
+every recorded-game test (`guided`, `free`, `search`, `search_bot`) runs on it unedited. A knob the
+rule of thumb did not have (marked new below) has weight 0 in the default, its term is guarded by
+`!= 0.0`, and the default adds nothing. One table (`knobs!` in `style.rs`) holds each knob's name,
+default and sampling range; the struct, `Style::default`, `Style::KNOBS` and `Style::sampled` all
+come from it, so the code and this table cannot drift apart.
+
+| Knob | Default | Sampled range | What it does |
+|---|---|---|---|
+| `attack_premium` | 15 | 0 to 20 | An attack with a target in range scores this plus its value (a skill or a move scores 6) |
+| `attack_hero_bonus` | 0 (new) | -6 to 6 | Added to that attack when it can hit an enemy hero |
+| `attack_minion_bonus` | 0 (new) | -6 to 6 | Added when it can hit an enemy minion |
+| `skill_score` | 6 | 3 to 9 | A skill's score |
+| `move_far`, `move_near` | 6, 5 | 3 to 9 | A move's score with no enemy within 2 tiles, and with one |
+| `minion_walk` | 0 (new) | 0 to 6 | Added to a move when an enemy minion that no enemy hero stands next to is out of reach of a step |
+| `keep_defense` | 0 (new) | 0 to 1 | Subtracted from a card per point of defense it has: the best defenders stay in hand |
+| `prio_attack`, `prio_skill`, `prio_fast_travel`, `prio_movement` | 5, 4, 3.5, 3 | within 1 | The action menu's priority of each action |
+| `live_advance`, `live_keep_attack`, `live_opening`, `live_fast_travel` | 0.5, 0.5, 1.5, 0.5 | 0 to 1.5 (opening 0 to 3) | The hints of the bot that people face (`live_hints`) |
+| `hero_target`, `minion_target` | 10, 10 | 6 to 14 | An enemy hero, an enemy minion as a target |
+| `battle_bonus` | 2 | 0 to 6 | Added to an enemy unit standing in a battle zone |
+| `wave_target` | 0 (new) | 0 to 12 | An enemy minion in a battle zone is worth this divided by the enemy minions left there, if the team has a minion there too: the last one is the push |
+| `zone_step` | 10 | 7 to 13 | Points per zone closer to the fight |
+| `approach_hero`, `approach_minion` | 1, 1 | 0 to 6 | The pull (up to 1 point inside a zone, times this) of the nearest enemy hero, and of the nearest enemy minion |
+| `exposure` | 5 | 0 to 12 | Cost, per enemy hero that still acts this turn and hits the tile, of ending a move there |
+| `wave_position` | 0 (new) | 0 to 8 | The pull of the enemy minions in a battle zone, each worth 1 over the enemy minions left there |
+| `trial_life` | 1 | 0.5 to 1.5 | A life counter taken from the enemy (or lost), in the trial of an option |
+| `trial_gold`, `trial_minion` | 0.1, 0.25 | 0 to 0.4, 0 to 0.6 | A coin won; a minion defeated, times its value |
+| `trial_zone_scale` | 20 | 10 to 40 | Points of position that make one life |
+| `trial_wave` | 0 (new) | 0 to 0.6 | Per minion of advantage in the battle zones an option leaves behind |
+
+The action menu's `Defense` (2), `Clear` (1), `Hold` and `DefenseSkill` (0) stay fixed: they are
+rules (a defense must be answered), not taste.
+
+**Presets** (`Style::preset(name)`; only what differs from the default is listed):
+
+- `brawler`: the default. Fights whenever anything is in range.
+- `farmer`: `attack_premium` 4, `attack_hero_bonus` -3, `attack_minion_bonus` 3, `minion_walk` 3,
+  `hero_target` 7, `minion_target` 13, `approach_hero` 0.5, `approach_minion` 4, `trial_life` 0.7,
+  `trial_gold` 0.3, `trial_minion` 0.5. Walks to a free minion where the brawler hits the hero in
+  front of it.
+- `pusher`: `attack_minion_bonus` 1.5, `minion_walk` 1.5, `minion_target` 11, `approach_minion` 2,
+  `wave_target` 10, `wave_position` 6, `trial_wave` 0.5. The wave counts.
+- `cautious`: `exposure` 12, `keep_defense` 0.6. Does not like to be hit.
+
+**Sampled styles.** `Style::sampled(rng)` draws every knob uniformly from its range, in table order,
+one draw each. `Style::for_hero(world_seed, hero)` is the style a hero draws in a game: the draw
+comes from a generator seeded by the game's seed and the hero's place at the table, so the same game
+and hero always draw the same style, whoever asks and in what order. The ranges are the third column
+above; they were chosen wide enough that two draws differ in what they do (a style at the top of
+`attack_premium` attacks anything in range, one at the bottom prefers a skill or a walk), and narrow
+enough that a draw still plays a game (the knobs only rank the options the engine offers, so no
+draw can answer illegally; which card defends is not a knob).
+
+**Tests.** `bot/tests/style.rs` has one small scene per new knob where the knob flips the choice, and
+`rehearse::tests` one for `trial_wave`. The default's exactness is the existing recorded-game tests.
+
+**Speed.** The same within noise: `regua_bot --regra` (one pinned core, base and new binaries
+alternated, 5 runs) 12.9 against 13.2 games/s; `regua_geracao` (h3-b, 9 games 3v3,3v3,2v2, 3 runs)
+72.6 s against 73.9 s per 9 games (a spread of 11% between runs of the same binary).
 
 ## Não confirmado
 

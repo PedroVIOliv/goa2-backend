@@ -1,0 +1,262 @@
+//! The rule of thumb's style as data: every number that shapes *how* it plays.
+//!
+//! The rule of thumb is a set of fixed scores (which card, which target, which tile). Those scores
+//! used to be constants spread over `thumb.rs`, `answer.rs` and `rehearse.rs`; they are weights of
+//! one `Style` now, passed to `Thumb` (one per hero). `Style::default()` is today's rule of thumb to
+//! the bit: it is the `brawler` preset, and every existing test and recording runs on it. A new knob
+//! (one the rule of thumb lacked) has weight 0 in the default and adds nothing then.
+//!
+//! The point: a bot that only ever plays one style trains against, and is measured against, a
+//! mirror. With styles as data the league (`liga`) can play different ways of playing against each
+//! other, and the generator can give every hero of a game its own sampled style.
+//!
+//! One table (`knobs!`) holds each knob's name, default and sampling range; the struct, the default,
+//! `Style::KNOBS` (what the league prints and the docs list) and `Style::sampled` all come from it.
+
+use goa2::data::Action;
+use goa2::py::PyRandom;
+
+macro_rules! knobs {
+    ($($(#[$doc:meta])* $name:ident: $default:expr, $lo:expr, $hi:expr;)*) => {
+        /// The weights of the rule of thumb. See the module documentation.
+        #[derive(Copy, Clone, Debug, PartialEq)]
+        pub struct Style {
+            $($(#[$doc])* pub $name: f64,)*
+        }
+
+        impl Default for Style {
+            /// Today's rule of thumb (the `brawler` preset).
+            fn default() -> Style {
+                Style { $($name: $default,)* }
+            }
+        }
+
+        impl Style {
+            /// Every knob: name, default, lowest and highest value `Style::sampled` draws.
+            pub const KNOBS: &'static [(&'static str, f64, f64, f64)] =
+                &[$((stringify!($name), $default, $lo, $hi),)*];
+
+            /// Every weight drawn uniformly from its range, in the order of `KNOBS`, one draw each.
+            pub fn sampled(rng: &mut PyRandom) -> Style {
+                Style { $($name: $lo + ($hi - $lo) * rng.random(),)* }
+            }
+
+            /// The weights in the order of `KNOBS`.
+            pub fn values(&self) -> Vec<f64> {
+                vec![$(self.$name,)*]
+            }
+        }
+    };
+}
+
+knobs! {
+    // --- The card committed in planning (`card_action_score`) ---
+    /// An attack with a target in range scores this plus its value. Against 6 for a skill or a
+    /// move, so a high premium means "whenever anything is in range, attack it".
+    attack_premium: 15.0, 0.0, 20.0;
+    /// Added to the attack's score when it can hit an enemy hero (new knob).
+    attack_hero_bonus: 0.0, -6.0, 6.0;
+    /// Added to the attack's score when it can hit an enemy minion (new knob).
+    attack_minion_bonus: 0.0, -6.0, 6.0;
+    /// A skill's score.
+    skill_score: 6.0, 3.0, 9.0;
+    /// A move's score when no enemy is within 2 tiles.
+    move_far: 6.0, 3.0, 9.0;
+    /// A move's score with an enemy within 2 tiles.
+    move_near: 5.0, 3.0, 9.0;
+    /// Added to a move's score when an enemy minion that is not next to an enemy hero is out of
+    /// reach of a plain step, so a style can prefer walking to a minion over hitting the hero in
+    /// front of it (new knob).
+    minion_walk: 0.0, 0.0, 6.0;
+    /// Subtracted from a card's score per point of its defense value, so the best defenders stay in
+    /// hand for when the hero is attacked (new knob).
+    keep_defense: 0.0, 0.0, 1.0;
+
+    // --- The action menu (`CHOOSE_ACTION` priority) ---
+    /// Priority of an attack in the action menu.
+    prio_attack: 5.0, 4.0, 6.0;
+    /// Priority of a skill.
+    prio_skill: 4.0, 3.0, 5.0;
+    /// Priority of a fast travel.
+    prio_fast_travel: 3.5, 2.5, 4.5;
+    /// Priority of a plain movement.
+    prio_movement: 3.0, 2.0, 4.0;
+
+    // --- The hints of the bot people face (`live_hints`) ---
+    /// Added to a movement card when the hero is far from the fight.
+    live_advance: 0.5, 0.0, 1.5;
+    /// Subtracted from an attack card that has nothing to hit while the hero is far from the fight.
+    live_keep_attack: 0.5, 0.0, 1.5;
+    /// Added to the round-1 opening cards and to a piece card whose pieces are wanted in the fight.
+    live_opening: 1.5, 0.0, 3.0;
+    /// Subtracted from a walk when the fast travel is better.
+    live_fast_travel: 0.5, 0.0, 1.5;
+
+    // --- Targets (`unit_id_score`) ---
+    /// An enemy hero as a target.
+    hero_target: 10.0, 6.0, 14.0;
+    /// An enemy minion as a target.
+    minion_target: 10.0, 6.0, 14.0;
+    /// Added to an enemy unit standing in a battle zone.
+    battle_bonus: 2.0, 0.0, 6.0;
+    /// An enemy minion in a battle zone is worth this divided by the enemy minions left there, when
+    /// the team has a minion there too: the last one is the push (new knob).
+    wave_target: 0.0, 0.0, 12.0;
+
+    // --- Tiles (`position_score`) ---
+    /// Points per zone closer to the fight.
+    zone_step: 10.0, 7.0, 13.0;
+    /// The pull of approaching the nearest enemy hero (up to 1 point inside a zone, times this).
+    approach_hero: 1.0, 0.0, 6.0;
+    /// The same for the nearest enemy minion.
+    approach_minion: 1.0, 0.0, 6.0;
+    /// Cost, per enemy hero that still acts this turn and hits the tile, of ending the move there.
+    exposure: 5.0, 0.0, 12.0;
+    /// The pull of the enemy minions in a battle zone, each worth 1 over the enemy minions left
+    /// there (new knob).
+    wave_position: 0.0, 0.0, 8.0;
+
+    // --- The trial of an option (`play_out`, in units of a life) ---
+    /// A life counter taken from the enemy (or lost).
+    trial_life: 1.0, 0.5, 1.5;
+    /// A coin won.
+    trial_gold: 0.1, 0.0, 0.4;
+    /// A minion defeated, times its value (2, a heavy one 4).
+    trial_minion: 0.25, 0.0, 0.6;
+    /// Points of position (10 per zone) that make one life: a zone closer to the fight is worth
+    /// 10 over this.
+    trial_zone_scale: 20.0, 10.0, 40.0;
+    /// Added per minion of advantage in the battle zones the option leaves behind (new knob).
+    trial_wave: 0.0, 0.0, 0.6;
+}
+
+impl Style {
+    /// `_ACTION_PRIORITY`: what an action is worth in the menu when no rule of its own scores it.
+    pub(crate) fn action_priority(&self, action: Action) -> f64 {
+        match action {
+            Action::Attack => self.prio_attack,
+            Action::Skill => self.prio_skill,
+            Action::Movement => self.prio_movement,
+            // The engine already proved there is a safe zone when it offers the fast travel.
+            Action::FastTravel => self.prio_fast_travel,
+            Action::Defense => 2.0,
+            Action::Clear => 1.0,
+            Action::Hold | Action::DefenseSkill => 0.0,
+        }
+    }
+
+    /// The default: today's rule of thumb. Fights whenever anything is in range.
+    pub fn brawler() -> Style {
+        Style::default()
+    }
+
+    /// Minions and gold worth more, the hero's life less: an attack that can only hit a hero loses
+    /// to walking to a minion, the nearest minion pulls harder than the nearest hero.
+    pub fn farmer() -> Style {
+        Style {
+            attack_premium: 4.0,
+            attack_hero_bonus: -3.0,
+            attack_minion_bonus: 3.0,
+            minion_walk: 3.0,
+            hero_target: 7.0,
+            minion_target: 13.0,
+            approach_hero: 0.5,
+            approach_minion: 4.0,
+            trial_life: 0.7,
+            trial_gold: 0.3,
+            trial_minion: 0.5,
+            ..Style::default()
+        }
+    }
+
+    /// The wave counts: minions in the battle zone matter more as fewer are left, tiles near them
+    /// pull, and a trial that widens the minion advantage scores.
+    pub fn pusher() -> Style {
+        Style {
+            attack_minion_bonus: 1.5,
+            minion_walk: 1.5,
+            minion_target: 11.0,
+            approach_minion: 2.0,
+            wave_target: 10.0,
+            wave_position: 6.0,
+            trial_wave: 0.5,
+            ..Style::default()
+        }
+    }
+
+    /// Does not like to be hit: ending a move where an enemy hits costs more than twice as much,
+    /// and the cards that defend best stay in hand.
+    pub fn cautious() -> Style {
+        Style {
+            exposure: 12.0,
+            keep_defense: 0.6,
+            ..Style::default()
+        }
+    }
+
+    /// A preset by name.
+    pub fn preset(name: &str) -> Option<Style> {
+        Some(match name {
+            "brawler" => Style::brawler(),
+            "farmer" => Style::farmer(),
+            "pusher" => Style::pusher(),
+            "cautious" => Style::cautious(),
+            _ => return None,
+        })
+    }
+
+    /// The style a hero draws in a game: `Style::sampled` from a generator seeded by the game's
+    /// seed and the hero's place at the table. The same game and hero always draw the same style,
+    /// whoever asks and in whatever order.
+    pub fn for_hero(world_seed: u64, hero: usize) -> Style {
+        const SALT: u128 = 0x57_79_1E_5A_17;
+        let seed = (u128::from(world_seed) << 8 | hero as u128 & 0xFF) ^ (SALT << 64);
+        Style::sampled(&mut PyRandom::from_int(seed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table is consistent: the default sits inside every knob's range, the ranges are not
+    /// backwards, and the three non-default presets only touch knobs of the table.
+    #[test]
+    fn the_table_is_consistent() {
+        for &(name, default, lo, hi) in Style::KNOBS {
+            assert!(
+                lo <= default && default <= hi,
+                "{name}: {default} not in {lo}..{hi}"
+            );
+        }
+        assert_eq!(Style::KNOBS.len(), Style::default().values().len());
+        for (name, preset) in [
+            ("farmer", Style::farmer()),
+            ("pusher", Style::pusher()),
+            ("cautious", Style::cautious()),
+        ] {
+            assert_ne!(preset, Style::default(), "{name} is the default");
+            for (&(knob, _, lo, hi), v) in Style::KNOBS.iter().zip(preset.values()) {
+                assert!(lo <= v && v <= hi, "{name}.{knob} = {v} outside {lo}..{hi}");
+            }
+        }
+        assert_eq!(Style::preset("brawler"), Some(Style::default()));
+        assert_eq!(Style::preset("nobody"), None);
+    }
+
+    /// A sampled style is reproducible from the game seed and the hero, differs between heroes and
+    /// games, and stays inside the ranges.
+    #[test]
+    fn a_sampled_style_is_reproducible_and_inside_the_ranges() {
+        let a = Style::for_hero(1234, 2);
+        assert_eq!(a, Style::for_hero(1234, 2));
+        assert_ne!(a, Style::for_hero(1234, 3));
+        assert_ne!(a, Style::for_hero(1235, 2));
+        for hero in 0..10 {
+            let s = Style::for_hero(77, hero);
+            for (&(knob, _, lo, hi), v) in Style::KNOBS.iter().zip(s.values()) {
+                assert!(lo <= v && v <= hi, "{knob} = {v} outside {lo}..{hi}");
+            }
+        }
+    }
+}
