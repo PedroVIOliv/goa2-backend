@@ -1,4 +1,4 @@
-//! Filtros de `filters_units.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+//! Filters from `filters_units.py`: the `apply` of each (those with their own binding live in `mod.rs`).
 
 use super::{Cand, Filter, Tag, cand_tile, ctx_entity};
 use crate::domain::board::TileId;
@@ -21,7 +21,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            // `are_adjacent`: ao lado e na mesma realidade.
+            // `are_adjacent`: next to each other and in the same reality.
             hex(t).distance(hex(target)) == 1
                 && topology::are_connected(game, st, hex(t), hex(target), &[])
         }
@@ -85,7 +85,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Cand::Entity(e) = c else { return false };
             match st.entities[e as usize].kind {
                 EntityKind::Minion { kind, .. } => types.contains(&kind),
-                // A ilusão conta como lacaio corpo a corpo com ILLUSION_MINION_EQUIVALENCE.
+                // The illusion counts as a melee minion with ILLUSION_MINION_EQUIVALENCE.
                 EntityKind::Token(crate::domain::state::TokenType::Illusion) => {
                     types.contains(&crate::domain::board::MinionType::Melee)
                         && crate::engine::active::is_equivalent_illusion(game, st, e)
@@ -93,13 +93,13 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 _ => false,
             }
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }
 
-/// `ContextIdsFilter`: a unidade está na lista guardada na chave (a foto do
-/// `SnapshotAdjacentHeroesStep`). Fora de linha: dentro do `apply`, o braço custava 3% na régua
-/// (a função é a mais quente dos filtros de unidade e o compilador a embute de outro jeito).
+/// `ContextIdsFilter`: the unit is in the list stored in the key (the snapshot of
+/// `SnapshotAdjacentHeroesStep`). Out of line: inside `apply`, the arm cost 3% on the benchmark
+/// (the function is the hottest of the unit filters and the compiler inlines it differently).
 #[inline(never)]
 fn context_ids(st: &State, ids_key: Key, c: Cand) -> bool {
     match (c, st.ctx.some(ids_key)) {

@@ -1,12 +1,12 @@
-//! Efeitos da Trinkets. Referência: `goa2/scripts/trinkets_effects.py`.
+//! Trinkets' effects. Reference: `goa2/scripts/trinkets_effects.py`.
 //!
-//! A Trinkets joga a partir da Turret: uma só, que não é unidade nem ficha, conta como
-//! obstáculo e só muda de lugar (`Step::PlaceTurret`) ou sai do tabuleiro (`Step::RemoveTurret`).
-//! O motor a guarda como uma `EntityKind::Turret`, criada com a partida; as cartas a medem por
-//! `UnitRef::Id(turret)`. As Barriers são fichas com um efeito preso a elas (aura de +1 de
-//! defesa ao lado, que sai com a ficha) e os Disruptors são efeitos PRE_ACTION_DISCARD ancorados
-//! na Turret (`Step::ResolvePreActionDiscard`). A ultimate (Unlimited Firepower) é só a aura de
-//! +1 de alcance e de raio, que está nos dados.
+//! Trinkets plays from the Turret: a single one, which is neither a unit nor a token, counts as an
+//! obstacle and only changes place (`Step::PlaceTurret`) or leaves the board (`Step::RemoveTurret`).
+//! The engine keeps it as an `EntityKind::Turret`, created with the game; the cards measure it by
+//! `UnitRef::Id(turret)`. The Barriers are tokens with an effect attached to them (a +1 defense
+//! aura next to them, which leaves with the token) and the Disruptors are PRE_ACTION_DISCARD effects anchored
+//! on the Turret (`Step::ResolvePreActionDiscard`). The ultimate (Unlimited Firepower) is just the
+//! +1 range and radius aura, which is in the data.
 
 use super::prelude::*;
 
@@ -30,17 +30,17 @@ fn near_turret(turret: EntityId, max: i32) -> Filter {
     })
 }
 
-/// A Turret da partida. Sem ela (a Trinkets fora da mesa, só por uma cópia de carta que o motor
-/// ainda não porta) o efeito não existe.
+/// The game's Turret. Without it (Trinkets out of play, only through a card copy that the engine
+/// does not yet port) the effect does not exist.
 fn turret_of(play: &Play) -> EntityId {
     match play.st.turret() {
         Some(t) => t,
-        None => crate::not_ported!("carta da Trinkets sem a Trinkets na partida"),
+        None => crate::not_ported!("Trinkets card without Trinkets in the game"),
     }
 }
 
-/// Makeshift Minigun, Gatling Gun e Supercharged Cannon: ataca uma unidade no alcance de quem
-/// joga e da Turret; alinhada com os dois, `bonus` a mais de ataque.
+/// Makeshift Minigun, Gatling Gun and Supercharged Cannon: attacks a unit in range of whoever
+/// plays and of the Turret; lined up with both, `bonus` more attack.
 fn cannon(turret: EntityId, stats: CardStats, bonus: i64) -> Vec<Frame> {
     let range = stats.range;
     vec![
@@ -82,8 +82,8 @@ fn cannon(turret: EntityId, stats: CardStats, bonus: i64) -> Vec<Frame> {
     ]
 }
 
-/// `_turret_adjacent_attack_steps`: ataca uma unidade no alcance ao lado da Turret e guarda a
-/// vítima, para a repetição escolher outra.
+/// `_turret_adjacent_attack_steps`: attacks a unit in range next to the Turret and stores the
+/// victim, so the repeat chooses another.
 fn turret_attack(turret: EntityId, stats: CardStats) -> Vec<Frame> {
     vec![
         AttackSequence {
@@ -119,8 +119,8 @@ fn turret_adjacent_attack(turret: EntityId, stats: CardStats, max_repeats: u8) -
     steps
 }
 
-/// Deployable Barrier e Deployable Bastion: até `count` Barriers no raio, a primeira ao lado da
-/// Turret; cada uma leva a própria aura (+1 de defesa para quem está ao lado dela).
+/// Deployable Barrier and Deployable Bastion: up to `count` Barriers in the radius, the first next to the
+/// Turret; each carries its own aura (+1 defense for whoever is next to it).
 fn barriers(turret: EntityId, stats: CardStats, count: usize) -> Vec<Frame> {
     const HEXES: [Key; 3] = [Key::BarrierHex0, Key::BarrierHex1, Key::BarrierHex2];
     const TOKENS: [Key; 3] = [Key::BarrierToken0, Key::BarrierToken1, Key::BarrierToken2];
@@ -169,8 +169,8 @@ fn barriers(turret: EntityId, stats: CardStats, count: usize) -> Vec<Frame> {
     steps
 }
 
-/// Disruptor Jolt, Pulse e Grid: neste turno, antes de um herói inimigo no raio da Turret fazer
-/// uma ação primária, ele descarta uma carta (ou é derrotado, no Grid); o descarte gasta o efeito.
+/// Disruptor Jolt, Pulse and Grid: this turn, before an enemy hero in the Turret's radius does
+/// a primary action, he discards a card (or is defeated, with Grid); the discard spends the effect.
 fn disruptor(
     play: &Play,
     turret: EntityId,
@@ -193,8 +193,8 @@ fn disruptor(
     vec![create_effect_step(play.card, effect)]
 }
 
-/// Self-Destruct e Emergency Protocol: até 2 heróis inimigos no raio da Turret descartam (ou são
-/// derrotados); a Turret sai.
+/// Self-Destruct and Emergency Protocol: up to 2 enemy heroes in the Turret's radius discard (or are
+/// defeated); the Turret leaves.
 fn self_destruct(turret: EntityId, stats: CardStats, or_defeat: bool) -> Vec<Frame> {
     let victim = Key::SelfDestructVictim;
     let discard = if or_defeat {
@@ -225,7 +225,7 @@ fn self_destruct(turret: EntityId, stats: CardStats, or_defeat: bool) -> Vec<Fra
     ]
 }
 
-/// `_design_gate_step`: "se você está no raio da Turret".
+/// `_design_gate_step`: "if you are in the Turret's radius".
 fn design_gate(play: &Play, turret: EntityId, radius: i32) -> Frame {
     Step::CheckDistance {
         unit_a: UnitRef::Id(play.me),
@@ -237,7 +237,7 @@ fn design_gate(play: &Play, turret: EntityId, radius: i32) -> Frame {
     .into()
 }
 
-/// `_design_swap_steps`: troca de lugar com uma unidade ou ficha no raio da Turret.
+/// `_design_swap_steps`: swap places with a unit or token in the Turret's radius.
 fn design_swap(play: &Play, turret: EntityId, radius: i32, active_if_key: Key) -> Vec<Frame> {
     vec![
         active_if(
@@ -259,7 +259,7 @@ fn design_swap(play: &Play, turret: EntityId, radius: i32, active_if_key: Key) -
     ]
 }
 
-/// Early Prototype: troca e, se trocou, a Turret sai.
+/// Early Prototype: swap and, if swapped, the Turret leaves.
 fn early_prototype(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let mut steps = vec![design_gate(play, turret, radius)];
@@ -271,7 +271,7 @@ fn early_prototype(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Frame
     steps
 }
 
-/// Updated Design: troca de lugar no raio da Turret.
+/// Updated Design: swap places in the Turret's radius.
 fn updated_design(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let mut steps = vec![design_gate(play, turret, radius)];
@@ -279,7 +279,7 @@ fn updated_design(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Frame>
     steps
 }
 
-/// Perfected Design: troca, ou põe a si mesma numa casa do raio da Turret.
+/// Perfected Design: swap, or place yourself on a tile in the Turret's radius.
 fn perfected_design(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let mut steps = vec![
@@ -318,7 +318,7 @@ fn perfected_design(play: &Play, turret: EntityId, stats: CardStats) -> Vec<Fram
     steps
 }
 
-/// Escolha da casa de destino do movimento (até 3 casas), opcional.
+/// Choice of the movement's destination tile (up to 3 tiles), optional.
 fn move_up_to_3(active_if_key: Key, hex_key: Key) -> Vec<Frame> {
     vec![active_if(
         active_if_key,
@@ -351,7 +351,7 @@ fn move_3(play: &Play, hex_key: Key) -> Frame {
     )
 }
 
-/// "Select an adjacent space for the Turret", obrigatória.
+/// "Select an adjacent space for the Turret", mandatory.
 fn adjacent_turret_space(active_if_key: Option<Key>, hex_key: Key) -> Frame {
     let select: Frame = SelectStep::hex(
         "Select an adjacent space for the Turret",
@@ -365,8 +365,8 @@ fn adjacent_turret_space(active_if_key: Option<Key>, hex_key: Key) -> Frame {
     }
 }
 
-/// Salvage Parts: põe a Turret ao lado, ou a tira e anda até 3 casas, ou a tira e recupera uma
-/// carta do descarte.
+/// Salvage Parts: places the Turret next to you, or removes it and moves up to 3 tiles, or removes it and retrieves a
+/// card from the discard.
 fn salvage_parts(play: &Play) -> Vec<Frame> {
     let mut steps = vec![
         SelectStep::number(
@@ -420,7 +420,7 @@ fn salvage_parts(play: &Play) -> Vec<Frame> {
     steps
 }
 
-/// Rapid Redeployment: anda até 3 casas e põe a Turret ao lado, ou derrota um lacaio ao lado.
+/// Rapid Redeployment: moves up to 3 tiles and places the Turret next to you, or defeats an adjacent minion.
 fn rapid_redeployment(play: &Play) -> Vec<Frame> {
     let mut steps = vec![
         SelectStep::number(
@@ -496,7 +496,7 @@ impl HeroEffects for Trinkets {
             "perfected_design" => perfected_design(play, turret_of(play), stats),
             "salvage_parts" => salvage_parts(play),
             "rapid_redeployment" => rapid_redeployment(play),
-            // A ultimate é só a aura de +1 de alcance e de raio.
+            // The ultimate is just the +1 range and radius aura.
             "unlimited_firepower" => Vec::new(),
             _ => return None,
         };

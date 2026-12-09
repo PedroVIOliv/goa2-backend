@@ -1,4 +1,4 @@
-//! Filtros de `filters_composite.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+//! Filters from `filters_composite.py`: the `apply` of each (those with their own binding live in `mod.rs`).
 
 use super::{Bound, Cand, Filter, cand_tile};
 use crate::domain::board::TileId;
@@ -18,7 +18,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             .bind(game, st);
             let immunity = Filter::Immunity.bind(game, st);
             (0..st.entities.len() as EntityId).any(|e| {
-                // Só unidades: nem ficha nem a Turret (`get_unit`).
+                // Units only: neither token nor the Turret (`get_unit`).
                 if matches!(
                     st.entities[e as usize].kind,
                     crate::domain::state::EntityKind::Token(_)
@@ -29,8 +29,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 let Some(p) = st.pos[e as usize] else {
                     return false;
                 };
-                // `RangeFilter(max_range=1, origin_hex_key=...)`: ao lado e na mesma realidade
-                // (a unidade candidata conta na consulta da topologia).
+                // `RangeFilter(max_range=1, origin_hex_key=...)`: adjacent and in the same reality
+                // (the candidate unit counts in the topology query).
                 if hex(o).distance(hex(p)) > 1
                     || !topology::are_connected(game, st, hex(o), hex(p), &[e])
                 {
@@ -50,14 +50,14 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(origin) = cand_tile(st, c) else {
                 return false;
             };
-            // Os sub-filtros medem a partir da casa do candidato: um preparo por candidato.
+            // The sub-filters measure from the candidate's tile: one binding per candidate.
             let bound: Vec<Bound> = sub_filters
                 .iter()
                 .map(|f| f.bind_at(game, st, Some(hex(origin))))
                 .collect();
             let count = (0..st.entities.len() as EntityId)
                 .filter(|e| st.pos[*e as usize].is_some())
-                // `get_unit` ou `get_units_and_tokens`: a Turret não é unidade nem ficha.
+                // `get_unit` or `get_units_and_tokens`: the Turret is neither a unit nor a token.
                 .filter(|e| match st.entities[*e as usize].kind {
                     EntityKind::Turret => false,
                     EntityKind::Token(_) => *include_tokens,
@@ -67,6 +67,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .count();
             count >= *min_count as usize && max_count.is_none_or(|m| count <= m as usize)
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }

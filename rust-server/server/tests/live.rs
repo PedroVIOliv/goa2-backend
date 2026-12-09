@@ -1,4 +1,4 @@
-//! A tarefa da partida sem rede: conexões, tetos e erros de entrada, conduzidos por `Live::handle`.
+//! The game task without a network: connections, caps and input errors, driven by `Live::handle`.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -14,10 +14,10 @@ fn game(max_spectators: Option<usize>) -> Live {
 }
 
 fn game_with(max_spectators: Option<usize>, options: GameOptions) -> Live {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 3).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Long, 3).expect("game");
     st.events = Events::on();
     Live::new("g".into(), game, st, Map::new(), max_spectators, options)
 }
@@ -58,7 +58,7 @@ fn new_socket_for_the_same_hero_closes_the_old_one_with_4002() {
     );
     assert_eq!(drain(&mut new)[0].as_ref().unwrap()["type"], "STATE_UPDATE");
     assert_eq!(live.connections(), 1);
-    // Falar pelo socket velho não faz nada.
+    // Speaking through the old socket does nothing.
     say(&mut live, 1, r#"{"type":"GET_VIEW"}"#);
     assert!(drain(&mut new).is_empty());
 }
@@ -72,7 +72,7 @@ fn spectator_ceiling_is_a_setting_that_starts_off() {
     assert_eq!(
         open.connections(),
         40,
-        "sem teto configurado, ninguém é recusado"
+        "with no cap configured, nobody is refused"
     );
 
     let mut capped = game(Some(2));
@@ -98,13 +98,13 @@ fn spectators_share_one_message_and_a_seat_frees_when_one_leaves() {
         1,
         &json!({"type": "COMMIT_CARD", "card_id": card}).to_string(),
     );
-    // A `STATE_UPDATE` da arquibancada é montada uma vez: a mesma alocação vai a todos.
+    // The stands' `STATE_UPDATE` is built once: the same allocation goes to everyone.
     let (Ok(Out::Text(for_a)), Ok(Out::Text(for_b))) = (a.try_recv(), b.try_recv()) else {
-        panic!("cada espectador recebe a `STATE_UPDATE` da jogada");
+        panic!("each spectator receives the move's `STATE_UPDATE`");
     };
     assert_eq!(for_a.as_ptr(), for_b.as_ptr());
     assert!(String::from_utf8_lossy(&for_a).contains(r#""type":"STATE_UPDATE""#));
-    // Quem sai deixa a vaga: o próximo entra, e quem ficou segue recebendo.
+    // Whoever leaves frees the slot: the next one enters, and whoever stayed keeps receiving.
     live.handle(Cmd::Leave { conn: 3 });
     assert_eq!(live.connections(), 2);
     let mut c = join(&mut live, Seat::Spectator, 4, 8);
@@ -120,15 +120,15 @@ fn spectators_share_one_message_and_a_seat_frees_when_one_leaves() {
 fn slow_client_is_dropped_and_the_others_keep_receiving() {
     let mut live = game(None);
     let mut fast = join(&mut live, Seat::Hero(0), 1, 64);
-    // Fila de 1: a `STATE_UPDATE` da entrada a enche e a próxima mensagem não cabe.
+    // Queue of 1: the entry's `STATE_UPDATE` fills it and the next message does not fit.
     let mut slow = join(&mut live, Seat::Hero(1), 2, 1);
     say(&mut live, 1, r#"{"type":"POINTER","hidden":true}"#);
     say(&mut live, 2, r#"{"type":"GET_VIEW"}"#);
-    assert_eq!(live.connections(), 1, "o cliente lento saiu da partida");
+    assert_eq!(live.connections(), 1, "the slow client left the game");
     drain(&mut fast);
     say(&mut live, 1, r#"{"type":"GET_VIEW"}"#);
     assert_eq!(drain(&mut fast).len(), 1);
-    // O que ficou na fila dele ainda chega; depois o canal fecha (o socket fecha com 1013).
+    // What stayed in its queue still arrives; then the channel closes (the socket closes with 1013).
     assert_eq!(drain(&mut slow).len(), 1);
     assert!(matches!(
         slow.try_recv(),
@@ -142,7 +142,7 @@ fn bad_input_gets_an_error_and_the_game_goes_on() {
     let mut rx = join(&mut live, Seat::Hero(0), 1, 32);
     drain(&mut rx);
     let cases = [
-        ("isto não é json", "Invalid JSON"),
+        ("this is not json", "Invalid JSON"),
         ("[1,2]", "Message must be a JSON object"),
         (
             r#"{"type":"NAO_EXISTE"}"#,
@@ -153,7 +153,7 @@ fn bad_input_gets_an_error_and_the_game_goes_on() {
             "Card 'carta_que_nao_existe' not in hero_arien's hand",
         ),
         (
-            r#"{"type":"SUBMIT_INPUT","request_id":"velho","selection":"X"}"#,
+            r#"{"type":"SUBMIT_INPUT","request_id":"old","selection":"X"}"#,
             "Cannot advance() during PLANNING",
         ),
         (
@@ -194,7 +194,7 @@ fn spectators_may_only_get_the_view() {
     );
 }
 
-/// O último `input_request` (não nulo) de uma lista de mensagens.
+/// The last (non-null) `input_request` of a list of messages.
 fn last_request(msgs: &[Result<Value, (u16, &'static str)>]) -> Option<Value> {
     msgs.iter()
         .filter_map(|m| m.as_ref().ok())
@@ -203,7 +203,7 @@ fn last_request(msgs: &[Result<Value, (u16, &'static str)>]) -> Option<Value> {
         .cloned()
 }
 
-/// O `id` da primeira carta da mão do herói, na visão de uma `STATE_UPDATE`.
+/// The `id` of the first card in the hero's hand, in a `STATE_UPDATE`'s view.
 fn first_card(update: &Value, hero: &str) -> String {
     update["view"]["teams"]
         .as_object()
@@ -217,8 +217,8 @@ fn first_card(update: &Value, hero: &str) -> String {
         .to_string()
 }
 
-/// Joga o planejamento (cada herói a primeira carta) e devolve quem responde primeiro, o pedido
-/// dele e a conexão do outro.
+/// Plays planning (each hero the first card) and returns who answers first, their request
+/// and the other's connection.
 fn plan_both(
     live: &mut Live,
     a: &mut mpsc::Receiver<Out>,
@@ -238,11 +238,11 @@ fn plan_both(
     match (last_request(&ma), last_request(&mb)) {
         (Some(r), None) => (1, r, 2),
         (None, Some(r)) => (2, r, 1),
-        other => panic!("um herói responde primeiro: {other:?}"),
+        other => panic!("a hero answers first: {other:?}"),
     }
 }
 
-/// Qual dos dois canais é da conexão.
+/// Which of the two channels is the connection's.
 fn slot(conn: u64) -> usize {
     usize::from(conn == 2)
 }
@@ -270,21 +270,21 @@ fn rollback_over_the_wire_returns_to_the_anchor() {
             .take(5)
             .collect::<Vec<_>>(),
         ["request_id", "type", "prompt", "player_id", "can_rollback"],
-        "`can_rollback` vem logo depois de `player_id`, como no Python"
+        "`can_rollback` comes right after `player_id`, as in Python"
     );
     drain(&mut spectator);
 
-    // Joga a primeira opção: o estado anda e o pedido seguinte do dono ainda oferece desfazer.
+    // Plays the first option: the state advances and the owner's next request still offers undo.
     let pick = anchor["options"][0]["id"].clone();
     submit(&mut live, owner, &anchor, &pick);
     let moved = drain(&mut chans[slot(owner)]);
-    let next = last_request(&moved).expect("o dono tem outro pedido");
+    let next = last_request(&moved).expect("the owner has another request");
     assert_ne!(next["request_id"], anchor["request_id"]);
     assert_eq!(next["can_rollback"], true);
     drain(&mut chans[slot(other)]);
     drain(&mut spectator);
 
-    // Quem não responde não desfaz; o espectador só olha.
+    // Whoever does not answer does not undo; the spectator only watches.
     say(&mut live, other, r#"{"type":"ROLLBACK"}"#);
     let refused = drain(&mut chans[slot(other)]);
     let detail = refused[0].as_ref().unwrap()["detail"].as_str().unwrap();
@@ -296,8 +296,8 @@ fn rollback_over_the_wire_returns_to_the_anchor() {
         "Spectators can only GET_VIEW"
     );
 
-    // O dono desfaz: `ACTION_RESULT` e `STATE_UPDATE` a ele, `STATE_UPDATE` ao outro e à
-    // arquibancada, e o pedido volta com o id da âncora.
+    // The owner undoes: `ACTION_RESULT` and `STATE_UPDATE` to them, `STATE_UPDATE` to the other and to the
+    // stands, and the request comes back with the anchor's id.
     say(
         &mut live,
         owner,
@@ -316,7 +316,7 @@ fn rollback_over_the_wire_returns_to_the_anchor() {
     let watchers = drain(&mut spectator);
     assert_eq!(watchers[0].as_ref().unwrap()["type"], "STATE_UPDATE");
 
-    // A foto fica: dá para jogar a mesma coisa e desfazer de novo.
+    // The snapshot stays: the same thing can be played and undone again.
     submit(&mut live, owner, &anchor, &pick);
     drain(&mut chans[slot(owner)]);
     say(&mut live, owner, r#"{"type":"ROLLBACK"}"#);

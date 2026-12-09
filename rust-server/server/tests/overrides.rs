@@ -1,18 +1,18 @@
-//! Os overrides (F7) conferidos contra o Python: `patch`, `unstick` e `reveal_player`, mensagem por
-//! mensagem, com as 19 operações.
+//! The overrides (F7) checked against Python: `patch`, `unstick` and `reveal_player`, message by
+//! message, with the 19 operations.
 //!
-//! As partidas de `tests/fixtures/overrides/*.jsonl.gz` foram gravadas pelo motor de referência
-//! (`tools/servidor/gravar_overrides.py`, que passa cada mensagem pelo tratador de verdade do
-//! `ws.py`). Aqui cada uma é refeita pela tarefa da partida (`Live::handle`), com um socket por
-//! herói e um de espectador, e em cada passo se compara:
-//! - o que **cada destinatário** recebeu, em ordem: as mensagens do protocolo (`OVERRIDE_PROPOSED`,
-//!   `_UPDATED`, `_RESOLVED`, `PLAYER_LINK_REVEALED`, `ERROR`) campo a campo, e cada `STATE_UPDATE`
-//!   pelo CRC-32 dos bytes (o cru, na ordem das chaves, e o canônico);
-//! - o resumo do estado (`digest`);
-//! - os registros que o passo pôs no log de decisões (com o formato do Python).
+//! The games in `tests/fixtures/overrides/*.jsonl.gz` were recorded by the reference engine
+//! (`tools/servidor/gravar_overrides.py`, which passes each message through `ws.py`'s real handler).
+//! Here each one is redone by the game task (`Live::handle`), with a socket per
+//! hero and one for the spectator, and at each step it compares:
+//! - what **each recipient** received, in order: the protocol messages (`OVERRIDE_PROPOSED`,
+//!   `_UPDATED`, `_RESOLVED`, `PLAYER_LINK_REVEALED`, `ERROR`) field by field, and each `STATE_UPDATE`
+//!   by the CRC-32 of the bytes (the raw one, in key order, and the canonical one);
+//! - the state summary (`digest`);
+//! - the records the step put in the decision log (in Python's format).
 //!
-//! Os ids sorteados do Python (`request_id`, `proposal_id`) e o prazo da proposta (`expires_at`)
-//! são trocados por marcas fixas dos dois lados.
+//! Python's drawn ids (`request_id`, `proposal_id`) and the proposal's deadline (`expires_at`)
+//! are replaced by fixed marks on both sides.
 
 use flate2::Crc;
 use goa2::data::heroes;
@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -48,7 +48,7 @@ impl Drop for Dir {
 }
 
 fn fixture(name: &str) -> Vec<Value> {
-    // `GOA2_OVERRIDES_FIXTURES` aponta outra pasta (uma gravação com `--full`, para depurar).
+    // `GOA2_OVERRIDES_FIXTURES` points to another folder (a recording with `--full`, for debugging).
     let dir = std::env::var("GOA2_OVERRIDES_FIXTURES")
         .unwrap_or_else(|_| format!("{}/../tests/fixtures/overrides", env!("CARGO_MANIFEST_DIR")));
     let path = format!("{dir}/{name}.jsonl.gz");
@@ -59,7 +59,7 @@ fn fixture(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// O JSON com as chaves ordenadas em todos os níveis (os bytes canônicos do gravador).
+/// The JSON with the keys sorted at every level (the recorder's canonical bytes).
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
@@ -83,14 +83,14 @@ fn crc(bytes: &[u8]) -> u32 {
     c.sum()
 }
 
-/// `[CRC cru, CRC canônico]` da mensagem.
+/// `[raw CRC, canonical CRC]` of the message.
 fn crc_pair(message: &Value) -> Value {
     let raw = serde_json::to_vec(message).unwrap();
     let canonical = serde_json::to_vec(&sorted(message)).unwrap();
     json!([crc(&raw), crc(&canonical)])
 }
 
-/// O `request_id` do pedido vira `"ID"` (`without_request_id` do gravador).
+/// The request's `request_id` becomes `"ID"` (the recorder's `without_request_id`).
 fn blank_ids(message: &Value) -> Value {
     let mut message = message.clone();
     if let Some(request) = message
@@ -102,8 +102,8 @@ fn blank_ids(message: &Value) -> Value {
     message
 }
 
-/// O que o gravador guarda de uma mensagem recebida: o CRC de uma `STATE_UPDATE` (e ela inteira,
-/// para mostrar o campo que difere) ou a mensagem do protocolo com os ids e o prazo fixos.
+/// What the recorder stores of a received message: the CRC of a `STATE_UPDATE` (and the whole message,
+/// to show the field that differs) or the protocol message with the ids and the deadline fixed.
 fn shape(message: &Value, with_full: bool) -> Value {
     if message["type"] == "STATE_UPDATE" {
         let blank = blank_ids(message);
@@ -125,7 +125,7 @@ fn shape(message: &Value, with_full: bool) -> Value {
     json!({"msg": out})
 }
 
-/// Os primeiros caminhos em que dois JSON diferem, com os dois valores (cortados).
+/// The first paths where two JSONs differ, with both values (truncated).
 fn json_diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
     if out.len() >= 12 || a == b {
         return;
@@ -135,11 +135,11 @@ fn json_diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
             for (k, v) in x {
                 match y.get(k) {
                     Some(w) => json_diff(&format!("{path}.{k}"), v, w, out),
-                    None => out.push(format!("{path}.{k}: só no Rust")),
+                    None => out.push(format!("{path}.{k}: only in Rust")),
                 }
             }
             for k in y.keys().filter(|k| !x.contains_key(*k)) {
-                out.push(format!("{path}.{k}: só no Python"));
+                out.push(format!("{path}.{k}: only in Python"));
             }
         }
         (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
@@ -157,11 +157,11 @@ fn json_diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
 struct Rig {
     live: Live,
     heroes: Vec<String>,
-    /// Um socket por herói (na ordem da mesa) e, por último, o do espectador.
+    /// One socket per hero (in table order) and, last, the spectator's.
     rx: Vec<mpsc::Receiver<Out>>,
-    /// A última `STATE_UPDATE` de cada destinatário.
+    /// Each recipient's last `STATE_UPDATE`.
     latest: Vec<Value>,
-    /// O id da proposta em aberto (o `OVERRIDE_PROPOSED` mais recente sem `RESOLVED`).
+    /// The id of the open proposal (the most recent `OVERRIDE_PROPOSED` without a `RESOLVED`).
     open: Option<String>,
     log: PathBuf,
     seen: usize,
@@ -180,8 +180,8 @@ impl Rig {
                 .collect()
         };
         let (red, blue) = (names("red"), names("blue"));
-        let all = heroes().expect("dados embutidos");
-        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("mapa embutido");
+        let all = heroes().expect("embedded data");
+        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("embedded map");
         let game_type = if setup["game_type"] == "QUICK" {
             GameType::Quick
         } else {
@@ -196,7 +196,7 @@ impl Rig {
             game_type,
             seed,
         )
-        .expect("partida");
+        .expect("game");
         game.cheats_enabled = setup["cheats"].as_bool().unwrap();
         st.events = Events::on();
         let hero_ids: Vec<String> = head["heroes"]
@@ -206,17 +206,17 @@ impl Rig {
             .map(|v| v.as_str().unwrap().into())
             .collect();
         let table: Vec<String> = game.heroes.iter().map(|h| h.id.to_string()).collect();
-        assert_eq!(table, hero_ids, "a ordem da mesa é a do gravador");
+        assert_eq!(table, hero_ids, "the table order is the recorder's");
 
         let dir = Dir::new(name);
         let store = Store {
             replays: dir.0.join("replays"),
             games: dir.0.join("games"),
         };
-        fs::create_dir_all(&store.replays).expect("pasta do log");
+        fs::create_dir_all(&store.replays).expect("log folder");
         let id = format!("overrides-{name}");
-        // O log só é acrescentado (o cabeçalho é de quem cria a partida): o arquivo já existe.
-        fs::write(store.log_path(&id), "").expect("arquivo do log");
+        // The log is only appended to (the header belongs to whoever creates the game): the file already exists.
+        fs::write(store.log_path(&id), "").expect("log file");
         let hero_names = head["hero_names"].as_object().cloned().unwrap_or_default();
         let meta = Meta {
             version: 1,
@@ -287,15 +287,15 @@ impl Rig {
         rig
     }
 
-    /// Tudo o que cada destinatário recebeu desde a última vez; guarda a última `STATE_UPDATE` e a
-    /// proposta em aberto.
+    /// Everything each recipient received since the last time; keeps the last `STATE_UPDATE` and the
+    /// open proposal.
     fn drain(&mut self) -> Vec<Vec<Value>> {
         let mut all = Vec::new();
         for (i, rx) in self.rx.iter_mut().enumerate() {
             let mut got = Vec::new();
             while let Ok(item) = rx.try_recv() {
                 let Out::Text(text) = item else {
-                    panic!("conexão fechada: {item:?}");
+                    panic!("connection closed: {item:?}");
                 };
                 let message: Value = serde_json::from_slice(&text).unwrap();
                 match message["type"].as_str() {
@@ -313,7 +313,7 @@ impl Rig {
         all
     }
 
-    /// Os registros que o log ganhou desde a última chamada, sem o `ts`.
+    /// The records the log gained since the last call, without the `ts`.
     fn new_log_records(&mut self) -> Vec<Value> {
         let text = fs::read_to_string(&self.log).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
@@ -329,14 +329,14 @@ impl Rig {
         records
     }
 
-    /// A mensagem do fixture com os ids do Rust no lugar de `CURRENT` e `OPEN`.
+    /// The fixture's message with Rust's ids in place of `CURRENT` and `OPEN`.
     fn translate(&self, seat: usize, msg: &Value) -> Value {
         let mut msg = msg.clone();
         if msg["proposal_id"] == "OPEN" {
-            msg["proposal_id"] = json!(self.open.as_deref().unwrap_or("sem-proposta"));
+            msg["proposal_id"] = json!(self.open.as_deref().unwrap_or("no-proposal"));
         }
         if msg["request_id"] == "CURRENT" {
-            // Quem responde vê o pedido; um líder de time ou outro vê o pedido pelo autor.
+            // Whoever answers sees the request; a team leader or another sees the request through the author.
             let mine = &self.latest[seat];
             let found = std::iter::once(mine)
                 .chain(self.latest.iter())
@@ -349,24 +349,24 @@ impl Rig {
     }
 }
 
-/// `[tipo, texto]` do pedido que uma mensagem (`ACTION_RESULT` ou `STATE_UPDATE`) traz.
+/// `[type, text]` of the request that a message (`ACTION_RESULT` or `STATE_UPDATE`) carries.
 fn asked(message: &Value) -> Value {
     let request = &message["input_request"];
     json!([request["type"], request["prompt"]])
 }
 
-/// Uma resposta torta a um pedido de seleção (`kind: "torta"`, gravada por `OvTable.torta`).
+/// A malformed answer to a selection request (`kind: "torta"`, recorded by `OvTable.torta`).
 ///
-/// O Python aceita qualquer `selection` e pergunta de novo (`INPUT_NEEDED`, mesmo pedido); o Rust a
-/// recusa com `ERROR "Invalid selection"` e o estado fica (diferença de propósito, seção 7 de
-/// `docs/pesquisa/servidor-rust.md`). Vale: (1) o mesmo erro, ou a mesma saída, nos dois; (2) o Rust
-/// recusa o que o Python re-pergunta, sem mexer no estado nem no log; (3) a resposta que o `int()` ou o
-/// `Hex` do Python entende como uma escolha andaria o passo só no Python: no `SELECT_NUMBER` o Rust a lê
-/// como o `int()` (`true`, `1.5`, `"1"`) e anda igual; nos outros tipos o Rust a recusa, e a escolha certa
-/// (`resync`) leva as duas partidas ao mesmo lugar, com o log do Python trocando a seleção torta pela certa.
+/// Python accepts any `selection` and asks again (`INPUT_NEEDED`, same request); Rust
+/// refuses it with `ERROR "Invalid selection"` and the state stays (intentional difference, section 7 of
+/// `docs/pesquisa/servidor-rust.md`). It holds: (1) the same error, or the same output, in both; (2) Rust
+/// refuses what Python re-asks, touching neither state nor log; (3) the answer that Python's `int()` or
+/// `Hex` understands as a choice would advance the step only in Python: in `SELECT_NUMBER` Rust reads it
+/// as `int()` does (`true`, `1.5`, `"1"`) and advances the same; in the other types Rust refuses it, and the right choice
+/// (`resync`) takes both games to the same place, with Python's log swapping the malformed selection for the right one.
 fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
     let (n, label) = (step["n"].as_u64().unwrap(), step["label"].as_str().unwrap());
-    let at = |what: &str| format!("{name} passo {n} (resposta torta `{label}`): {what}");
+    let at = |what: &str| format!("{name} step {n} (malformed answer `{label}`): {what}");
     let msg = rig.translate(seat, &step["msg"]);
     rig.live.handle(Cmd::Text {
         conn: seat as u64 + 1,
@@ -388,7 +388,7 @@ fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
                 detail,
                 want["detail"].as_str().unwrap(),
                 "{}",
-                at("texto do erro")
+                at("error text")
             );
             assert_eq!(Value::Array(logged), step["log"], "{}", at("log"));
         }
@@ -399,26 +399,21 @@ fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
                 "{}",
                 at("result_type")
             );
-            assert_eq!(asked(result), want["next"], "{}", at("pedido seguinte"));
+            assert_eq!(asked(result), want["next"], "{}", at("next request"));
             assert_eq!(Value::Array(logged), step["log"], "{}", at("log"));
         }
         ("ACTION_RESULT", Some(detail), _) => {
-            // O número a Rust lê como o `int()` do Python (`true`, `1.5`, `"1"`): não recusa.
+            // The number Rust reads as Python's `int()` does (`true`, `1.5`, `"1"`): it does not refuse.
             assert!(
                 step["asked"][0] != "SELECT_NUMBER" || step.get("resync").is_none(),
                 "{}",
-                at(&format!("o Rust recusou ({detail}) o que o `int()` aceita"))
+                at(&format!("Rust refused ({detail}) what `int()` accepts"))
             );
-            assert_eq!(
-                detail,
-                "Invalid selection",
-                "{}",
-                at("o Rust devia recusar")
-            );
+            assert_eq!(detail, "Invalid selection", "{}", at("Rust should refuse"));
             assert!(
                 logged.is_empty(),
                 "{}",
-                at("o Rust recusou e não devia logar")
+                at("Rust refused and should not log")
             );
             if step.get("resync").is_some() {
                 let again = rig.translate(
@@ -433,24 +428,26 @@ fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
                 let result = got[seat]
                     .iter()
                     .find(|m| m["type"] == "ACTION_RESULT")
-                    .unwrap_or_else(|| panic!("{}", at("a escolha certa devia andar o passo")));
+                    .unwrap_or_else(|| {
+                        panic!("{}", at("the right choice should advance the step"))
+                    });
                 assert_eq!(
                     result["result_type"],
                     want["result_type"],
                     "{}",
                     at("result_type")
                 );
-                assert_eq!(asked(result), want["next"], "{}", at("pedido seguinte"));
+                assert_eq!(asked(result), want["next"], "{}", at("next request"));
                 logged = rig.new_log_records();
                 expected_log[0]["sel"] = step["resync"].clone();
                 assert_eq!(Value::Array(logged), expected_log, "{}", at("log"));
             } else {
-                // Re-perguntou o mesmo pedido: o Python guardou a resposta torta no log, o Rust não.
+                // Re-asked the same request: Python kept the malformed answer in the log, Rust did not.
                 assert_eq!(
                     want["next"],
                     step["asked"],
                     "{}",
-                    at("o Python andou sem `resync`")
+                    at("Python advanced without `resync`")
                 );
             }
         }
@@ -460,7 +457,7 @@ fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
         digest(&rig.live.game, &rig.live.st),
         step["digest"],
         "{}",
-        at("resumo do estado")
+        at("state summary")
     );
 }
 
@@ -474,7 +471,7 @@ fn replay_fixture(name: &str) {
         let seat = rig.heroes.iter().position(|h| h == hero).unwrap();
         let at = |what: &str| {
             format!(
-                "{name} passo {n} ({} de {hero}): {what}",
+                "{name} step {n} ({} of {hero}): {what}",
                 step["msg"]["type"]
             )
         };
@@ -513,7 +510,7 @@ fn replay_fixture(name: &str) {
                         shape(m, with_full)
                     })
                     .collect();
-                // Com o `full` gravado, a diferença aparece campo a campo antes do CRC.
+                // With the recorded `full`, the difference shows up field by field before the CRC.
                 for (k, w) in want.iter().enumerate() {
                     if let (Some(full), Some(have)) =
                         (w.get("full"), seen.get(k).and_then(|h| h.get("full")))
@@ -545,13 +542,13 @@ fn replay_fixture(name: &str) {
                     strip(&want),
                     "{}",
                     at(&format!(
-                        "mensagens de {name_i} (grave com --full maior para ver o campo)"
+                        "messages of {name_i} (record with a larger --full to see the field)"
                     ))
                 );
             }
         }
 
-        // O pedido que ficou em aberto (`next`, quando o roteiro o grava): tipo, texto e ids.
+        // The request that stayed open (`next`, when the script records it): type, text and ids.
         if let Some(want) = step.get("next") {
             let seen = got
                 .iter()
@@ -564,26 +561,21 @@ fn replay_fixture(name: &str) {
                     });
                     json!([r["type"], r["prompt"], ids])
                 });
-            assert_eq!(&seen, want, "{}", at("o pedido que ficou em aberto"));
+            assert_eq!(&seen, want, "{}", at("the request that stayed open"));
         }
 
-        // O estado e o log.
+        // The state and the log.
         assert_eq!(
             digest(&rig.live.game, &rig.live.st),
             step["digest"],
             "{}",
-            at("resumo do estado")
+            at("state summary")
         );
         let logged = rig.new_log_records();
         logged_total += logged.len();
-        assert_eq!(
-            Value::Array(logged),
-            step["log"],
-            "{}",
-            at("registros do log")
-        );
+        assert_eq!(Value::Array(logged), step["log"], "{}", at("log records"));
     }
-    assert!(logged_total > 0, "{name}: nenhum registro conferido");
+    assert!(logged_total > 0, "{name}: no record checked");
 }
 
 #[test]

@@ -1,7 +1,7 @@
-//! A sala (F8): espectadores, entrada inválida e os tetos de memória e de disco da seção 2.4 do
-//! desenho, cada um estourado de propósito para conferir o que acontece. O servidor é o de
-//! verdade, numa porta, falado pelo cliente mínimo de `support/net.rs`; o que não precisa de rede
-//! (a limpeza do disco) usa o registro direto. A conferência contra o Python é a sonda
+//! The room (F8): spectators, invalid input and the memory and disk caps of section 2.4 of the
+//! design, each blown on purpose to check what happens. The server is the real one, on a port, spoken to by the
+//! minimal client of `support/net.rs`; what needs no network
+//! (the disk cleanup) uses the registry directly. The parity check against Python is the probe
 //! `tools/servidor/gravar_sessao.py --sala`.
 
 use goa2::domain::state::GameType;
@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -61,7 +61,7 @@ fn tokens(created: &Value) -> (String, String, String) {
     )
 }
 
-// ---- Limite de criação por IP (429) ---------------------------------------------------------------
+// ---- Creation limit per IP (429) -----------------------------------------------------------------
 
 const BAD_MAP: &str =
     r#"{"map_name":"nao_existe","red_heroes":["Arien"],"blue_heroes":["Brogan"]}"#;
@@ -83,13 +83,13 @@ async fn creation_is_limited_per_ip_and_only_a_created_game_is_spent() {
             &[("X-Forwarded-For", xff)],
         )
     };
-    // Recusada por mapa que não existe (404): não gasta.
+    // Refused because the map does not exist (404): it does not spend.
     assert_eq!(post(BAD_MAP, "203.0.113.1").0, 404);
     assert_eq!(post(BAD_MAP, "203.0.113.1").0, 404);
-    // Duas criadas gastam as duas vagas.
+    // Two created spend the two slots.
     assert_eq!(post(NEW_GAME, "203.0.113.1").0, 201);
     assert_eq!(post(NEW_GAME, "203.0.113.1").0, 201);
-    // A terceira: 429 com `Retry-After` (a hora toda) e o texto do Python.
+    // The third: 429 with `Retry-After` (the whole hour) and Python's text.
     let (status, head, body) = post(NEW_GAME, "203.0.113.1");
     assert_eq!(status, 429, "{body}");
     assert_eq!(
@@ -103,16 +103,16 @@ async fn creation_is_limited_per_ip_and_only_a_created_game_is_spent() {
                 .strip_prefix("retry-after: ")
                 .map(str::to_string)
         })
-        .expect("cabeçalho Retry-After")
+        .expect("Retry-After header")
         .trim()
         .parse()
         .unwrap();
     assert!((3590..=3600).contains(&retry), "Retry-After: {retry}");
-    // A conferência vem antes das outras validações do Python (404 de mapa), mas depois do corpo
+    // The check comes before Python's other validations (404 for a map), but after the body
     // (422).
     assert_eq!(post(BAD_MAP, "203.0.113.1").0, 429);
     assert_eq!(post(r#"{"map_name":3}"#, "203.0.113.1").0, 422);
-    // Outro IP (o proxy local é de confiança, como no uvicorn) tem as suas vagas.
+    // Another IP (the local proxy is trusted, as in uvicorn) has its own slots.
     assert_eq!(post(NEW_GAME, "203.0.113.2").0, 201);
 }
 
@@ -120,7 +120,7 @@ async fn creation_is_limited_per_ip_and_only_a_created_game_is_spent() {
 async fn forwarded_for_is_ignored_unless_the_peer_is_a_trusted_proxy() {
     let config = Config {
         create_limit_per_hour: 1,
-        // O teste fala de 127.0.0.1, que aqui não é de confiança.
+        // The test talks to 127.0.0.1, which is not trusted here.
         forwarded_allow_ips: vec!["10.9.9.9".into()],
         ..Config::default()
     };
@@ -137,11 +137,11 @@ async fn forwarded_for_is_ignored_unless_the_peer_is_a_trusted_proxy() {
         .0
     };
     assert_eq!(post("203.0.113.1"), 201);
-    // O cabeçalho não muda de quem é o pedido: o mesmo IP, a mesma vaga.
+    // The header does not change whose request it is: the same IP, the same slot.
     assert_eq!(post("203.0.113.2"), 429);
 }
 
-// ---- Espectadores ---------------------------------------------------------------------------------
+// ---- Spectators ----------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spectators_join_watch_leave_and_the_extra_one_is_closed_with_1013() {
@@ -157,20 +157,20 @@ async fn spectators_join_watch_leave_and_the_extra_one_is_closed_with_1013() {
     let first = player.recv().unwrap();
     let mut a = Ws::connect(addr, &ws_path(&game, &spectator));
     let mut b = Ws::connect(addr, &ws_path(&game, &spectator));
-    // Entram e recebem a visão de espectador: sem a mão de ninguém (`hand: []` e `hand_size`).
+    // They join and receive the spectator view: nobody's hand (`hand: []` and `hand_size`).
     let (va, vb) = (a.recv().unwrap(), b.recv().unwrap());
     assert_eq!(va["type"], "STATE_UPDATE");
-    assert_eq!(va, vb, "a mesma visão para todos os espectadores");
+    assert_eq!(va, vb, "the same view for all the spectators");
     let arien = &va["view"]["teams"]["RED"]["heroes"][0];
     assert_eq!(arien["hand"], json!([]));
     assert!(arien["hand_size"].as_u64().unwrap() > 0);
     assert!(arien["deck"]["count"].is_number());
 
-    // O terceiro é aceito no handshake e fechado com 1013; os outros dois nem notam.
+    // The third is accepted in the handshake and closed with 1013; the other two do not even notice.
     let mut c = Ws::connect(addr, &ws_path(&game, &spectator));
     assert_eq!(c.recv(), Err((1013, "Too many spectators".into())));
 
-    // Uma jogada chega a todos, e a dos dois espectadores é a mesma mensagem.
+    // A move reaches everybody, and the two spectators' is the same message.
     let card = first["view"]["teams"]["RED"]["heroes"][0]["hand"][0]["id"]
         .as_str()
         .unwrap();
@@ -181,7 +181,7 @@ async fn spectators_join_watch_leave_and_the_extra_one_is_closed_with_1013() {
     assert_eq!(ua["type"], "STATE_UPDATE");
     assert_eq!(ua, ub);
 
-    // Espectador só pede a visão; o resto é `ERROR` e a conexão segue.
+    // A spectator only asks for the view; anything else is `ERROR` and the connection goes on.
     a.send(&json!({"type": "PASS_TURN"}));
     assert_eq!(
         a.recv().unwrap(),
@@ -192,7 +192,7 @@ async fn spectators_join_watch_leave_and_the_extra_one_is_closed_with_1013() {
     assert_eq!(again["type"], "STATE_UPDATE");
     assert_eq!(again["client_action_id"], "s1");
 
-    // Quem sai libera a vaga (o servidor percebe o fechamento do socket).
+    // Whoever leaves frees the slot (the server notices the socket closing).
     drop(b);
     let mut admitted = None;
     for _ in 0..50 {
@@ -203,17 +203,17 @@ async fn spectators_join_watch_leave_and_the_extra_one_is_closed_with_1013() {
                 break;
             }
             Err((1013, _)) => std::thread::sleep(Duration::from_millis(100)),
-            Err(other) => panic!("fechamento inesperado: {other:?}"),
+            Err(other) => panic!("unexpected close: {other:?}"),
         }
     }
     assert_eq!(
-        admitted.expect("a vaga abriu")["type"],
+        admitted.expect("the slot opened")["type"],
         "STATE_UPDATE",
-        "o espectador que saiu liberou o lugar"
+        "the spectator who left freed the place"
     );
 }
 
-// ---- Entrada inválida -----------------------------------------------------------------------------
+// ---- Invalid input -------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
@@ -225,11 +225,11 @@ async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
     let mut watcher = Ws::connect(addr, &ws_path(&game, &spectator));
     watcher.recv().unwrap();
 
-    // Um JSON aninhado fundo demais (a biblioteca recusa antes de estourar a pilha) cabe no teto
-    // do quadro e vira `Invalid JSON`, como qualquer texto que não é JSON.
+    // A JSON nested too deep (the library refuses before blowing the stack) fits in the frame
+    // cap and becomes `Invalid JSON`, like any text that is not JSON.
     let deep = "[".repeat(60_000);
     let cases: Vec<(String, &str)> = vec![
-        ("isto não é json".into(), "Invalid JSON"),
+        ("this is not json".into(), "Invalid JSON"),
         (String::new(), "Invalid JSON"),
         (r#"{"type":"GET_VIEW"} lixo"#.into(), "Invalid JSON"),
         (deep, "Invalid JSON"),
@@ -276,7 +276,7 @@ async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
         ),
     ];
     for (text, expected) in &cases {
-        // O `PING` seguido do `PING` cai no intervalo mínimo e é descartado: uma pausa entre eles.
+        // `PING` followed by `PING` falls in the minimum interval and is dropped: a pause between them.
         std::thread::sleep(Duration::from_millis(480));
         player.send_text(text);
         let got = player.recv().unwrap();
@@ -287,13 +287,13 @@ async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
             text
         );
     }
-    // Quadro binário com JSON válido é lido como texto (o Python derruba a conexão).
+    // A binary frame with valid JSON is read as text (Python drops the connection).
     player.send_frame(0x82, br#"{"type":"GET_VIEW"}"#);
     assert_eq!(player.recv().unwrap()["type"], "STATE_UPDATE");
-    // A conexão e a partida seguem de pé; o espectador, que nem foi tocado, também.
+    // The connection and the game stay up; the spectator, who was not even touched, too.
     player.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(player.recv().unwrap()["type"], "STATE_UPDATE");
-    for text in ["isto não é json", "[1,2]", r#"{"type":5}"#] {
+    for text in ["this is not json", "[1,2]", r#"{"type":5}"#] {
         watcher.send_text(text);
         let got = watcher.recv().unwrap();
         assert_eq!(got["type"], "ERROR", "{text}");
@@ -302,9 +302,9 @@ async fn garbage_input_gets_an_error_never_a_panic_and_the_socket_stays_up() {
     assert_eq!(watcher.recv().unwrap()["type"], "STATE_UPDATE");
 }
 
-// ---- Tamanho da mensagem (1009) -------------------------------------------------------------------
+// ---- Message size (1009) ---------------------------------------------------------------------------
 
-/// `{"type":"GET_VIEW","pad":"xxx..."}` com exatamente `size` bytes.
+/// `{"type":"GET_VIEW","pad":"xxx..."}` with exactly `size` bytes.
 fn get_view_of_size(size: usize) -> String {
     let base = r#"{"type":"GET_VIEW","pad":""}"#.len();
     format!(
@@ -325,31 +325,31 @@ async fn a_message_over_the_ceiling_closes_with_1009_and_one_at_the_ceiling_pass
     let mut other = Ws::connect(addr, &ws_path(&game, &spectator));
     other.recv().unwrap();
 
-    // No teto exato, passa.
+    // At the exact cap, it passes.
     let mut ok = Ws::connect(addr, &ws_path(&game, &arien));
     ok.recv().unwrap();
     ok.send_text(&get_view_of_size(2048));
     assert_eq!(ok.recv().unwrap()["type"], "STATE_UPDATE");
 
-    // Um byte acima: 1009, e só essa conexão cai.
+    // One byte above: 1009, and only that connection drops.
     let mut big = Ws::connect(addr, &ws_path(&game, &arien));
     big.recv().unwrap();
     big.send_text(&get_view_of_size(2049));
     assert_eq!(big.recv(), Err((1009, "Frame too large".into())));
-    // O socket novo de Arien derrubou o antigo (4002); o espectador segue vivo e bem servido.
+    // Arien's new socket dropped the old one (4002); the spectator stays alive and well served.
     other.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(other.recv().unwrap()["type"], "STATE_UPDATE");
 
-    // Um quadro enorme (muito acima do teto, de uma vez só) também fecha com 1009.
+    // A huge frame (far above the cap, all at once) also closes with 1009.
     let mut huge = Ws::connect(addr, &ws_path(&game, &spectator));
     huge.recv().unwrap();
-    // O servidor para de ler no primeiro quadro grande demais: a escrita pode falhar no meio, e é o
-    // fechamento que importa.
+    // The server stops reading at the first frame that is too big: the write may fail halfway, and it is the
+    // close that matters.
     let _ = std::io::Write::write_all(&mut huge.0, &net::frame(&vec![b'y'; 1 << 20]));
     assert_eq!(huge.recv(), Err((1009, "Frame too large".into())));
 }
 
-// ---- Mensagens por segundo (1008) -----------------------------------------------------------------
+// ---- Messages per second (1008) -------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn too_many_messages_per_second_get_an_error_and_then_a_1008_close() {
@@ -365,8 +365,8 @@ async fn too_many_messages_per_second_get_an_error_and_then_a_1008_close() {
     let mut player = Ws::connect(addr, &ws_path(&game, &arien));
     player.recv().unwrap();
 
-    // Cinco por janela passam; a sexta recebe `ERROR` uma vez; o resto da janela é descartado.
-    // Nunca mais que 5 + 1 respostas, qualquer que seja o corte entre as janelas (1 s de relógio).
+    // Five per window pass; the sixth gets `ERROR` once; the rest of the window is dropped.
+    // Never more than 5 + 1 responses, whatever the cut between windows (1 s of clock).
     for _ in 0..15 {
         player.send(&json!({"type": "GET_VIEW"}));
     }
@@ -374,7 +374,7 @@ async fn too_many_messages_per_second_get_an_error_and_then_a_1008_close() {
     for _ in 0..9 {
         match player.recv() {
             Ok(m) => answers.push(m["type"].as_str().unwrap().to_string()),
-            Err(closed) => panic!("fechou cedo: {closed:?}"),
+            Err(closed) => panic!("closed early: {closed:?}"),
         }
         if answers.iter().filter(|t| *t == "ERROR").count() == 1 {
             break;
@@ -386,7 +386,7 @@ async fn too_many_messages_per_second_get_an_error_and_then_a_1008_close() {
     );
     assert!(answers.last().is_some_and(|t| t == "ERROR"), "{answers:?}");
 
-    // Segundos seguidos acima: fecha com 1008. A rajada continua por dois segundos.
+    // Seconds in a row above: closes with 1008. The burst goes on for two seconds.
     let mut closed = None;
     'burst: for _ in 0..30 {
         for _ in 0..8 {
@@ -405,12 +405,12 @@ async fn too_many_messages_per_second_get_an_error_and_then_a_1008_close() {
         }
     }
     assert_eq!(closed, Some((1008, "Rate limit exceeded".into())));
-    // O espectador, em outra conexão, não foi afetado.
+    // The spectator, on another connection, was not affected.
     watcher.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(watcher.recv().unwrap()["type"], "STATE_UPDATE");
 }
 
-// ---- Fila de comandos (ERROR) e fila de saída (1013) ----------------------------------------------
+// ---- Command queue (ERROR) and output queue (1013) ------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_full_command_queue_answers_error_to_the_author_and_the_game_goes_on() {
@@ -426,8 +426,8 @@ async fn a_full_command_queue_answers_error_to_the_author_and_the_game_goes_on()
     let mut player = Ws::connect(addr, &ws_path(&game, &arien));
     player.recv().unwrap();
 
-    // Uma rajada num só `write`: a tarefa da partida monta uma visão por mensagem e a fila de um
-    // lugar enche enquanto o leitor da conexão ainda despeja o que chegou.
+    // A burst in a single `write`: the game task builds one view per message and one seat's
+    // queue fills up while the connection's reader is still draining what arrived.
     let sent = 200;
     let burst: Vec<u8> = (0..sent)
         .flat_map(|_| net::frame(br#"{"type":"GET_VIEW"}"#))
@@ -444,15 +444,15 @@ async fn a_full_command_queue_answers_error_to_the_author_and_the_game_goes_on()
                 );
                 busy += 1;
             }
-            Err(closed) => panic!("a conexão não devia fechar: {closed:?}"),
+            Err(closed) => panic!("the connection should not close: {closed:?}"),
         }
     }
     assert!(
         busy > 0,
-        "a fila de 1 comando enche numa rajada de {sent}: {views} visões"
+        "the 1-command queue fills in a burst of {sent}: {views} views"
     );
     assert!(views > 0);
-    // Passada a rajada, a partida atende normalmente.
+    // After the burst, the game serves normally.
     player.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(player.recv().unwrap()["type"], "STATE_UPDATE");
 }
@@ -473,9 +473,9 @@ async fn a_client_that_cannot_keep_up_is_closed_with_1013_and_the_table_keeps_pl
     let mut other = Ws::connect(addr, &ws_path(&game, &spectator));
     other.recv().unwrap();
 
-    // 300 visões de ~90 KB = ~27 MB: nenhum buffer de socket engole, o envio trava, a fila de uma
-    // mensagem enche e a partida solta a conexão. Só depois de ler o que já estava a caminho o
-    // cliente vê o fechamento.
+    // 300 views of ~90 KB = ~27 MB: no socket buffer swallows it, the send blocks, a message's
+    // queue fills up and the game drops the connection. Only after reading what was already on its way does the
+    // client see the close.
     let burst: Vec<u8> = (0..300)
         .flat_map(|_| net::frame(br#"{"type":"GET_VIEW"}"#))
         .collect();
@@ -491,17 +491,17 @@ async fn a_client_that_cannot_keep_up_is_closed_with_1013_and_the_table_keeps_pl
     assert_eq!(closed, (1013, "Try again later".into()));
     assert!(
         views < 300,
-        "a conexão lenta perdeu mensagens: recebeu {views}"
+        "the slow connection lost messages: received {views}"
     );
-    // A outra conexão da mesma partida não foi afetada.
+    // The other connection of the same game was not affected.
     other.send(&json!({"type": "GET_VIEW"}));
     assert_eq!(other.recv().unwrap()["type"], "STATE_UPDATE");
-    // E a reconexão do jogador lento recebe o estado inteiro.
+    // And the slow player's reconnection receives the whole state.
     let mut back = Ws::connect(addr, &ws_path(&game, &arien));
     assert_eq!(back.recv().unwrap()["type"], "STATE_UPDATE");
 }
 
-// ---- Partidas em disco: TTL ----------------------------------------------------------------------
+// ---- Games on disk: TTL --------------------------------------------------------------------------
 
 fn game() -> NewGame {
     NewGame {
@@ -516,7 +516,7 @@ fn game() -> NewGame {
     }
 }
 
-/// Põe a hora de escrita de um arquivo `age` segundos no passado.
+/// Sets a file's write time `age` seconds in the past.
 fn age(path: &Path, seconds: u64) {
     let when = SystemTime::now() - Duration::from_secs(seconds);
     fs::File::options()
@@ -532,32 +532,32 @@ const DAY: u64 = 86_400;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stale_game_leaves_the_server_but_its_replay_outlives_it_until_the_replay_ttl() {
     let dir = Dir::new("stale");
-    let reg = Registry::new(dir.config()).expect("registro");
+    let reg = Registry::new(dir.config()).expect("registry");
     let store = dir.store();
-    let old = reg.create(game()).await.expect("cria");
-    let fresh = reg.create(game()).await.expect("cria");
-    // A partida velha foi aberta (senão cairia na regra das não abertas) e ficou 6 dias parada.
+    let old = reg.create(game()).await.expect("create");
+    let fresh = reg.create(game()).await.expect("create");
+    // The old game was opened (otherwise it would fall under the unopened rule) and sat idle for 6 days.
     let token = old.player_tokens[0].1.clone();
     assert!(reg.resolve_token(&token).is_some());
     for path in [store.meta_path(&old.game_id), store.log_path(&old.game_id)] {
         age(&path, 6 * DAY);
     }
-    // Entrar e assistir não contam: a hora vem da última escrita, não do acesso.
-    let _ = reg.game(&old.game_id).await.expect("sobe");
+    // Joining and watching do not count: the time comes from the last write, not from access.
+    let _ = reg.game(&old.game_id).await.expect("starts");
 
     let swept = reg.sweep().await;
     assert_eq!(swept.stale, 1, "{swept:?}");
-    // Os tokens deixam de valer, o meta.json some e o log fica como replay.
+    // The tokens stop working, the meta.json goes away and the log stays as a replay.
     assert!(reg.resolve_token(&token).is_none());
     assert!(reg.resolve_token(&old.spectator_token).is_none());
     assert!(!store.meta_path(&old.game_id).exists());
     assert!(store.log_path(&old.game_id).exists());
     assert!(reg.game(&old.game_id).await.is_err());
-    // A outra segue intacta.
+    // The other one stays intact.
     assert!(reg.resolve_token(&fresh.player_tokens[0].1).is_some());
     assert!(store.meta_path(&fresh.game_id).exists());
 
-    // Mais 30 dias sem escrita: o replay vence. Preso por relatório de bug aberto, não.
+    // 30 more days with no write: the replay expires. Held by an open bug report, it does not.
     age(&store.log_path(&old.game_id), 31 * DAY);
     let reports = dir.0.join("bug_reports");
     fs::create_dir_all(&reports).unwrap();
@@ -570,23 +570,23 @@ async fn a_stale_game_leaves_the_server_but_its_replay_outlives_it_until_the_rep
     assert_eq!(
         reg.sweep().await.replays,
         0,
-        "o relatório aberto prende o replay"
+        "the open report holds the replay"
     );
     assert!(store.log_path(&old.game_id).exists());
-    // Resolvido, o replay solta e é apagado.
+    // Resolved, the replay is released and deleted.
     let mut resolved = report;
     resolved["status"] = json!("resolved");
     fs::write(reports.join("br_aaaaaaaa.json"), resolved.to_string()).unwrap();
     assert_eq!(reg.sweep().await.replays, 1);
     assert!(!store.log_path(&old.game_id).exists());
-    // O log da partida que ainda existe nunca é apagado pela regra dos replays, por velho que seja.
+    // The log of a game that still exists is never deleted by the replay rule, however old it is.
     age(&store.log_path(&fresh.game_id), 400 * DAY);
     age(&store.meta_path(&fresh.game_id), 400 * DAY);
     let config = Config {
         game_ttl: None,
         ..dir.config()
     };
-    let reg = Registry::new(config).expect("registro");
+    let reg = Registry::new(config).expect("registry");
     assert_eq!(reg.sweep().await, Swept::default());
     assert!(store.log_path(&fresh.game_id).exists());
 }
@@ -602,12 +602,12 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
         text_log: Some(text.clone()),
         ..dir.config()
     })
-    .expect("registro");
+    .expect("registry");
     let store = dir.store();
-    let unopened = reg.create(game()).await.expect("cria");
-    let opened = reg.create(game()).await.expect("cria");
+    let unopened = reg.create(game()).await.expect("create");
+    let opened = reg.create(game()).await.expect("create");
     assert!(text.path(&unopened.game_id).exists() && text.path(&opened.game_id).exists());
-    // Nenhum jogador entrou na primeira; na segunda entrou (`joined`).
+    // No player joined the first; in the second one did (`joined`).
     let _player = {
         let tx = reg.game(&opened.game_id).await.unwrap();
         let (out, rx) = tokio::sync::mpsc::channel(8);
@@ -620,7 +620,7 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
         .unwrap();
         (tx, rx)
     };
-    // Dá tempo da tarefa gravar o `joined`.
+    // Gives the task time to write the `joined`.
     for _ in 0..50 {
         let meta = store::Meta::read(&store.meta_path(&opened.game_id)).unwrap();
         if meta.joined {
@@ -628,10 +628,10 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Antes de 24 h nada acontece.
+    // Before 24 h nothing happens.
     assert_eq!(reg.sweep().await, Swept::default());
-    // 25 h depois, só a que ninguém abriu some (os arquivos não são tão velhos quanto o TTL de 5
-    // dias, então é a regra das não abertas que age).
+    // 25 h later, only the one nobody opened goes away (the files are not as old as the 5-day
+    // TTL, so it is the unopened rule that acts).
     let later = store::now_secs() + 25.0 * 3600.0;
     let swept = reg.sweep_at(later).await;
     assert_eq!(swept.unjoined, 1, "{swept:?}");
@@ -641,9 +641,9 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
     assert!(!store.log_path(&unopened.game_id).exists());
     assert!(
         !text.path(&unopened.game_id).exists(),
-        "o log de texto sai junto"
+        "the text log goes along"
     );
-    // A aberta, com conexão, fica.
+    // The opened one, with a connection, stays.
     assert!(reg.resolve_token(&opened.player_tokens[0].1).is_some());
     assert!(store.log_path(&opened.game_id).exists());
     assert!(text.path(&opened.game_id).exists());
@@ -652,9 +652,9 @@ async fn a_game_no_player_opened_in_a_day_is_deleted_with_its_log() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shared_link_pins_the_replay_of_a_game_that_nobody_opened() {
     let dir = Dir::new("pinned");
-    let reg = Registry::new(dir.config()).expect("registro");
+    let reg = Registry::new(dir.config()).expect("registry");
     let store = dir.store();
-    let unopened = reg.create(game()).await.expect("cria");
+    let unopened = reg.create(game()).await.expect("create");
     let shares = dir.0.join("shares").join("tok123");
     fs::create_dir_all(&shares).unwrap();
     fs::write(
@@ -666,7 +666,7 @@ async fn a_shared_link_pins_the_replay_of_a_game_that_nobody_opened() {
     assert_eq!(swept.unjoined, 1);
     assert!(
         store.log_path(&unopened.game_id).exists(),
-        "o link compartilhado prende o log"
+        "the shared link holds the log"
     );
     assert!(!store.meta_path(&unopened.game_id).exists());
 }

@@ -1,7 +1,7 @@
-//! O relógio com **tempo de verdade** (F6): o prazo único no `select!` da tarefa da partida
-//! acorda sem nenhum comando, a decisão automática vai para o log e um reinício a refaz, e o
-//! tempo em que o servidor ficou parado não é cobrado de ninguém. Os valores do relógio contra o
-//! Python (com hora injetada) estão em `clock.rs`.
+//! The clock with **real time** (F6): the single deadline in the game task's `select!`
+//! wakes with no command, the automatic decision goes to the log and a restart redoes it, and the
+//! time the server was stopped is charged to nobody. The clock values against
+//! Python (with injected time) are in `clock.rs`.
 
 use goa2::engine::clock::TimeControl;
 use goa2_server::config::Config;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -37,7 +37,7 @@ impl Dir {
 
     fn log(&self, id: &str) -> Vec<Value> {
         let text = fs::read_to_string(self.0.join("replays").join(format!("{id}.jsonl")))
-            .expect("log da partida");
+            .expect("the game's log");
         text.lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
@@ -45,7 +45,7 @@ impl Dir {
 
     fn meta(&self, id: &str) -> Value {
         let text = fs::read_to_string(self.0.join("games").join(format!("{id}.meta.json")))
-            .expect("meta da partida");
+            .expect("the game's meta");
         serde_json::from_str(&text).unwrap()
     }
 }
@@ -64,7 +64,7 @@ fn config(seconds: i64, bank: i64, limit: i64) -> TimeControl {
         "max_time_bank_seconds": bank, "upgrade_allowance_seconds": seconds,
         "automatic_turn_limit": limit, "enforce_timeouts": true,
     }))
-    .expect("time_control válido")
+    .expect("valid time_control")
 }
 
 fn new_game(time_control: TimeControl) -> NewGame {
@@ -89,7 +89,7 @@ struct Player {
 
 impl Player {
     async fn join(reg: &Arc<Registry>, game: &str, seat: Seat) -> Player {
-        let tx = reg.game(game).await.expect("a partida sobe");
+        let tx = reg.game(game).await.expect("the game starts");
         let conn = reg.next_conn_id();
         let (out, rx) = mpsc::channel(4096);
         tx.send(Cmd::Join {
@@ -134,7 +134,7 @@ impl Player {
         out
     }
 
-    /// A visão atual (`STATE_UPDATE` de um `GET_VIEW`).
+    /// The current view (`STATE_UPDATE` of a `GET_VIEW`).
     async fn view(&mut self) -> Value {
         self.drain();
         self.say(&json!({"type": "GET_VIEW"})).await;
@@ -146,7 +146,7 @@ impl Player {
     }
 }
 
-/// Os dois jogadores na mesa, os dois marcando "pronto".
+/// Both players at the table, both marking "ready".
 async fn ready_table(reg: &Arc<Registry>, id: &str) -> [Player; 2] {
     let mut table = [
         Player::join(reg, id, Seat::Hero(0)).await,
@@ -164,14 +164,14 @@ async fn ready_table(reg: &Arc<Registry>, id: &str) -> [Player; 2] {
 fn planning_ms(view: &Value, hero: &str) -> i64 {
     view["view"]["clock"]["players"][hero]["planning_allowance_ms"]
         .as_i64()
-        .unwrap_or_else(|| panic!("sem relógio de planejamento: {}", view["view"]["clock"]))
+        .unwrap_or_else(|| panic!("no planning clock: {}", view["view"]["clock"]))
 }
 
-/// O tempo em que o servidor ficou parado (processo fora, partida fora da memória) não é cobrado:
-/// o relógio volta de onde parou, o `meta.json` guarda o relógio e o log tem o início dele.
+/// The time the server was stopped (process down, game out of memory) is not charged:
+/// the clock comes back from where it stopped, the `meta.json` keeps the clock and the log has its start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn time_a_restart_took_is_not_charged() {
-    let dir = Dir::new("parado");
+    let dir = Dir::new("stopped");
     let reg = Registry::new(dir.config()).unwrap();
     let created = reg.create(new_game(config(600, 60, 0))).await.unwrap();
     let id = created.game_id.clone();
@@ -182,14 +182,14 @@ async fn time_a_restart_took_is_not_charged() {
     let spent = 600_000 - planning_ms(&before, "hero_arien");
     assert!(
         (0..2_000).contains(&spent),
-        "gastou {spent} ms antes de parar"
+        "spent {spent} ms before stopping"
     );
     assert_eq!(dir.meta(&id)["clock"]["status"], "RUNNING");
     assert!(
         dir.log(&id)
             .iter()
             .any(|r| r["type"] == "clock" && r["event"] == "STARTED"),
-        "o início do relógio vai para o log"
+        "the clock start goes to the log"
     );
     for player in table.iter_mut() {
         let conn = player.conn;
@@ -198,7 +198,7 @@ async fn time_a_restart_took_is_not_charged() {
     }
     drop(table);
 
-    // O servidor "cai" por 1,5 s e volta: a mesma pasta, outro registro.
+    // The server "goes down" for 1.5 s and comes back: the same folder, another registry.
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     let reg2 = Registry::new(dir.config()).unwrap();
     let mut table = [
@@ -211,15 +211,15 @@ async fn time_a_restart_took_is_not_charged() {
     let spent_after = 600_000 - planning_ms(&after, "hero_arien");
     assert!(
         (0..800).contains(&spent_after),
-        "o tempo parado foi cobrado: {spent} ms antes, {spent_after} ms depois"
+        "the stopped time was charged: {spent} ms before, {spent_after} ms after"
     );
 }
 
-/// O prazo vence **sem nenhum comando**: as escolhas automáticas entram no log (`timer_timeout`),
-/// o limite de turnos automáticos suspende a partida, e um reinício refaz exatamente isso.
+/// The deadline expires **with no command**: the automatic choices enter the log (`timer_timeout`),
+/// the automatic turns limit suspends the game, and a restart redoes exactly that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
-    let dir = Dir::new("prazo");
+    let dir = Dir::new("deadline");
     let reg = Registry::new(dir.config()).unwrap();
     let created = reg.create(new_game(config(1, 0, 1))).await.unwrap();
     let id = created.game_id.clone();
@@ -233,7 +233,7 @@ async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
         }
         assert!(
             start.elapsed() < Duration::from_secs(60),
-            "a partida não suspendeu: {}",
+            "the game did not suspend: {}",
             view["view"]["clock"]
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -245,13 +245,13 @@ async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
         .count();
     assert!(
         timeouts >= 2,
-        "as decisões automáticas estão no log: {timeouts}"
+        "the automatic decisions are in the log: {timeouts}"
     );
     assert!(
         records
             .iter()
             .any(|r| r["type"] == "clock" && r["event"] == "SUSPENDED"),
-        "a suspensão está no log"
+        "the suspension is in the log"
     );
     let theirs = table[1].view().await;
     for player in table.iter_mut() {
@@ -261,7 +261,7 @@ async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
     }
     drop(table);
 
-    // Reinício: a mesma partida, o mesmo relógio (suspenso), sem decisão nova.
+    // Restart: the same game, the same clock (suspended), no new decision.
     let reg2 = Registry::new(dir.config()).unwrap();
     let mut table = [
         Player::join(&reg2, &id, Seat::Hero(0)).await,
@@ -274,12 +274,12 @@ async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
         for v in [&mut a, &mut b] {
             v["view"]["clock"]["server_now_ms"] = Value::Null;
         }
-        assert_eq!(a["view"], b["view"], "o reinício mudou a visão");
+        assert_eq!(a["view"], b["view"], "the restart changed the view");
         assert_eq!(a["input_request"], b["input_request"]);
     }
     assert_eq!(
         dir.log(&id).len(),
         records.len(),
-        "o reinício não gravou nada"
+        "the restart wrote nothing"
     );
 }

@@ -1,6 +1,6 @@
-//! Dados dos heróis, lidos de `data/heroes.json` (exportado do Python por
-//! `tools/conferencia/export_heroes.py`) e embutidos no binário. Nada aqui muda durante a
-//! partida.
+//! Hero data, read from `data/heroes.json` (exported from Python by
+//! `tools/conferencia/export_heroes.py`) and embedded in the binary. Nothing here changes during
+//! the game.
 
 use crate::error::DataError;
 use serde::{Deserialize, Serialize};
@@ -41,8 +41,8 @@ impl Color {
         }
     }
 
-    /// `VALID_COLORS` de `ChooseCardColorStep` e `GuessCardColorStep`: as cinco cores de carta
-    /// que se pode nomear, em ordem alfabética (a ultimate roxa fica de fora).
+    /// `VALID_COLORS` of `ChooseCardColorStep` and `GuessCardColorStep`: the five card colors
+    /// that can be named, in alphabetical order (the purple ultimate is left out).
     pub const NAMEABLE: [Color; 5] = [
         Color::Blue,
         Color::Gold,
@@ -51,7 +51,7 @@ impl Color {
         Color::Silver,
     ];
 
-    /// `CardColor(texto)`: `None` se o texto não é uma cor.
+    /// `CardColor(text)`: `None` if the text is not a color.
     pub fn from_name(text: &str) -> Option<Color> {
         [
             Color::Gold,
@@ -66,8 +66,8 @@ impl Color {
     }
 }
 
-/// `RuneType` (`domain/models/enums.py`), as runas do Snorri. A ordem é a da definição do enum
-/// no Python (`for rune in RuneType`), que decide a ordem das opções.
+/// `RuneType` (`domain/models/enums.py`), Snorri's runes. The order is the enum's definition order
+/// in Python (`for rune in RuneType`), which decides the order of the options.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Rune {
     Axe,
@@ -89,7 +89,7 @@ impl Rune {
         }
     }
 
-    /// `rune.value.title()`: o texto da opção.
+    /// `rune.value.title()`: the option's text.
     pub fn title(self) -> &'static str {
         match self {
             Rune::Axe => "Axe",
@@ -99,7 +99,7 @@ impl Rune {
         }
     }
 
-    /// `RuneType(texto)`: `None` se o texto não é uma runa.
+    /// `RuneType(text)`: `None` if the text is not a rune.
     pub fn from_name(text: &str) -> Option<Rune> {
         Rune::ALL.into_iter().find(|r| r.name() == text)
     }
@@ -157,7 +157,7 @@ impl Stat {
     }
 }
 
-/// `PassiveTrigger` (`domain/models/enums.py`): quando uma passiva pode disparar.
+/// `PassiveTrigger` (`domain/models/enums.py`): when a passive can trigger.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
@@ -221,8 +221,8 @@ pub struct CardDef {
     pub initiative: i8,
     pub primary_action: Option<Action>,
     pub primary_action_value: Option<i8>,
-    /// Na ordem do Python (o dicionário guarda a ordem; HOLD, FAST_TRAVEL e CLEAR entram
-    /// depois das impressas).
+    /// In Python's order (the dictionary keeps the order; HOLD, FAST_TRAVEL and CLEAR come
+    /// after the printed ones).
     #[serde(deserialize_with = "ordered_actions")]
     pub secondary_actions: Vec<(Action, i8)>,
     pub effect_id: String,
@@ -233,7 +233,7 @@ pub struct CardDef {
     pub item: Option<Stat>,
     #[serde(default)]
     pub starts_in_deck: bool,
-    /// Estado inicial na definição (a ultimate já vem PASSIVE).
+    /// Initial state in the definition (the ultimate already starts PASSIVE).
     pub state: CardState,
     pub is_facedown: bool,
 }
@@ -248,10 +248,10 @@ pub struct HeroDef {
     pub ultimate_card: Option<CardDef>,
     #[serde(default)]
     pub piece_supply: u8,
-    /// `Hero.title`: nenhum herói dos dados tem (o `null` sai na visão).
+    /// `Hero.title`: no hero in the data has one (the `null` shows up in the view).
     #[serde(default)]
     pub title: Option<String>,
-    /// `get_hero_difficulty_stars`: as estrelas de dificuldade (0 a 5).
+    /// `get_hero_difficulty_stars`: the difficulty stars (0 to 5).
     #[serde(default)]
     pub difficulty_stars: u8,
 }
@@ -264,7 +264,7 @@ fn ordered_actions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(Action
                 .map_err(serde::de::Error::custom)?;
             let n = v
                 .as_i64()
-                .ok_or_else(|| serde::de::Error::custom("valor de ação"))?;
+                .ok_or_else(|| serde::de::Error::custom("action value"))?;
             Ok((a, n as i8))
         })
         .collect()
@@ -275,8 +275,8 @@ struct HeroesFile {
     heroes: Vec<HeroDef>,
 }
 
-/// O que só o frontend usa de uma carta: o texto impresso e a imagem. `spell_rank` é só dos
-/// feitiços (`SpellCard.spell_rank`).
+/// What only the frontend uses of a card: the printed text and the image. `spell_rank` belongs only to
+/// spells (`SpellCard.spell_rank`).
 #[derive(Debug, Default, Deserialize)]
 pub struct CardPrint {
     #[serde(default)]
@@ -287,11 +287,11 @@ pub struct CardPrint {
     pub spell_rank: Option<u8>,
 }
 
-/// O texto e a imagem de uma carta dos heróis embutidos, pelo id dela. Ficam fora do `CardDef`
-/// e só são lidos na primeira consulta: o treino nunca os usa, e dentro do `CardDef` a régua
-/// de 07/12 caía de 1,5% a 2,5%.
-// ponytail: só as cartas de `data/heroes.json`; heróis vindos de outro arquivo
-// (`heroes_from_json`) saem sem texto. Se isso for preciso, a tabela passa a vir junto deles.
+/// The text and image of a card of the embedded heroes, by its id. They stay out of `CardDef`
+/// and are only read on the first lookup: training never uses them, and inside `CardDef` the
+/// 07/12 benchmark dropped 1.5% to 2.5%.
+// ponytail: only the cards in `data/heroes.json`; heroes coming from another file
+// (`heroes_from_json`) come out without text. If that is needed, the table will come along with them.
 pub fn card_print(id: &str) -> Option<&'static CardPrint> {
     #[derive(Deserialize)]
     struct Card {
@@ -312,7 +312,7 @@ pub fn card_print(id: &str) -> Option<&'static CardPrint> {
     }
     static TABLE: OnceLock<HashMap<String, CardPrint>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
-        // Um JSON inválido já é erro em `heroes()`; aqui a tabela só fica vazia.
+        // An invalid JSON is already an error in `heroes()`; here the table just stays empty.
         let file: Option<File> = serde_json::from_str(include_str!("../data/heroes.json")).ok();
         let heroes = file.into_iter().flat_map(|f| f.heroes);
         heroes
@@ -323,16 +323,16 @@ pub fn card_print(id: &str) -> Option<&'static CardPrint> {
     table.get(id)
 }
 
-/// Os heróis embutidos no binário (`data/heroes.json`).
+/// The heroes embedded in the binary (`data/heroes.json`).
 pub fn heroes() -> Result<Vec<HeroDef>, DataError> {
     heroes_from_json(
         include_str!("../data/heroes.json"),
-        "data/heroes.json (embutido)",
+        "data/heroes.json (embedded)",
     )
 }
 
-/// Heróis no formato de `data/heroes.json`. `name` diz de onde o texto veio, para a mensagem
-/// de erro.
+/// Heroes in the `data/heroes.json` format. `name` says where the text came from, for the error
+/// message.
 pub fn heroes_from_json(text: &str, name: &str) -> Result<Vec<HeroDef>, DataError> {
     let f: HeroesFile = serde_json::from_str(text).map_err(|source| DataError::Json {
         name: name.to_string(),

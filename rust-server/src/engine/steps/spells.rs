@@ -1,10 +1,10 @@
-//! Passos do livro de feitiços do Gydion. Referência: `goa2/engine/steps/spells.py` e
+//! Gydion's spellbook steps. Reference: `goa2/engine/steps/spells.py` and
 //! `RestoreSpentLifeCounterStep` (`steps/combat.py`).
 //!
-//! Só um herói da partida tem feitiços (o dono do livro, `Game::spellbook_owner`); quem lança pode
-//! ser outro (a Mind Grip da NebKher copia uma carta do Gydion). Um feitiço está no livro
-//! (`SPELLBOOK`, virado para baixo, só o dono o vê) ou fora dele (`OUTSIDE_SPELLBOOK`, virado
-//! para cima, gasto). Tudo aqui é raro e vive fora do caminho quente.
+//! Only one hero in the game has spells (the book's owner, `Game::spellbook_owner`); the caster may
+//! be another (NebKher's Mind Grip copies a Gydion card). A spell is in the book
+//! (`SPELLBOOK`, face down, only the owner sees it) or outside it (`OUTSIDE_SPELLBOOK`, face
+//! up, spent). Everything here is rare and lives off the hot path.
 
 use crate::data::{Action, CardState};
 use crate::domain::state::{CardId, Game, State};
@@ -18,7 +18,7 @@ use crate::engine::{
 };
 
 impl Game {
-    /// `get_spellbook_owner`: o herói da partida que tem feitiços, se houver.
+    /// `get_spellbook_owner`: the hero in the game who has spells, if any.
     pub fn spellbook_owner(&self) -> Option<u8> {
         self.heroes
             .iter()
@@ -27,7 +27,7 @@ impl Game {
     }
 }
 
-/// `hero.spellbook`: os feitiços preparados (no livro), na ordem das cartas do herói.
+/// `hero.spellbook`: the prepared spells (in the book), in the order of the hero's cards.
 pub fn prepared(game: &Game, st: &State, owner: u8) -> Vec<CardId> {
     game.heroes[owner as usize]
         .spells
@@ -37,7 +37,7 @@ pub fn prepared(game: &Game, st: &State, owner: u8) -> Vec<CardId> {
 }
 
 /// `PerformCardActionStep(card_key="cast_spell_id", card_owner_key="spell_owner_id",
-/// hero_id=caster, suppress_after_resolve_card=True)`: a ação do feitiço lançado.
+/// hero_id=caster, suppress_after_resolve_card=True)`: the cast spell's action.
 fn perform_cast_spell(caster: u8) -> Frame {
     Step::PerformCardAction(Box::new(PerformCardAction {
         card: CardSource::Key(Key::CastSpellId),
@@ -50,8 +50,8 @@ fn perform_cast_spell(caster: u8) -> Frame {
     .into()
 }
 
-/// `_revealed_spell_options`: quem escolhe vê os feitiços preparados mesmo que não sejam dele
-/// (a NebKher copiando uma carta do Gydion que lança ou remove feitiços). O texto é o nome.
+/// `_revealed_spell_options`: whoever chooses sees the prepared spells even if they are not theirs
+/// (NebKher copying a Gydion card that casts or removes spells). The text is the name.
 fn spell_request(
     caster: u8,
     prompt: Prompt,
@@ -68,10 +68,10 @@ fn spell_request(
     .skippable(can_skip)
     .live(st, |r| {
         r.info(eligible.iter().map(|&c| {
-            // `_revealed_spell_options`: o feitiço preparado se mostra a quem escolhe, mesmo
-            // não sendo dele; a marca avisa que a revelação é de propósito (o tradutor do
-            // bot só aceita carta escondida com ela). Não vai ao frontend: o `SELECT_CARD`
-            // só leva os ids.
+            // `_revealed_spell_options`: the prepared spell is shown to whoever chooses, even
+            // when it is not theirs; the mark warns that the reveal is on purpose (the bot's
+            // translator only accepts a hidden card with it). It does not go to the frontend: the `SELECT_CARD`
+            // only carries the ids.
             OptionInfo::new(Prompt::with("{}", &[V::CardName(c)]))
                 .meta("revealed_to_chooser", V::Bool(true))
         }))
@@ -79,7 +79,7 @@ fn spell_request(
     st.ask(request)
 }
 
-/// `_spell_does_more`: lançar um feitiço só para segurar ou limpar o gasta à toa.
+/// `_spell_does_more`: casting a spell just to hold or clear wastes it.
 fn spell_does_more(request: &Request) -> bool {
     request.kind != ReqKind::ChooseAction
         || request
@@ -88,12 +88,12 @@ fn spell_does_more(request: &Request) -> bool {
             .any(|o| !matches!(o, Sel::Action(Action::Hold | Action::Clear)))
 }
 
-/// `CastSpellStep`: gasta um feitiço preparado dos permitidos e faz a ação dele.
+/// `CastSpellStep`: spends a prepared spell of the allowed ones and does its action.
 #[derive(Clone, Debug)]
 pub struct CastSpell {
-    /// `allowed_spell_ids`, como cartas do dono do livro.
+    /// `allowed_spell_ids`, as cards of the book's owner.
     pub allowed: Vec<CardId>,
-    /// `caster_id`: quem lança e escolhe.
+    /// `caster_id`: who casts and chooses.
     pub caster: u8,
 }
 
@@ -107,14 +107,14 @@ impl CastSpell {
             .filter(|c| self.allowed.contains(c))
             .collect();
         if eligible.is_empty() {
-            // Nenhum feitiço permitido preparado (a primeira rodada do Gydion): nada a escolher,
-            // então o ensaio não oferece a ação. Só a oferta estreita.
+            // No allowed spell prepared (Gydion's first round): nothing to choose,
+            // so the rehearsal does not offer the action. Only the narrow offer.
             return StepResult::abort_if(st.probe_depth > 0);
         }
         let pending = base.pending.take();
         if pending.is_none() && st.probe_depth <= 1 {
-            // Um feitiço cuja primeira escolha obrigatória não tem o que escolher (ataque sem alvo)
-            // não pode ser lançado; sem nenhum lançável, a ação não pode ser feita
+            // A spell whose first mandatory choice has nothing to choose (an attack with no target)
+            // cannot be cast; with none castable, the action cannot be done
             // (`goa2.engine.probe`).
             let frame = Frame {
                 base: base.clone(),
@@ -176,10 +176,10 @@ impl CastSpell {
     }
 }
 
-/// `WishSequenceStep`: conta o Wish lançado, resolve outro feitiço preparado e só então confere a
-/// vitória (o terceiro Wish). É fronteira de aborto de ação (`Step::is_abort_boundary`): o feitiço
-/// escolhido resolve (ou falha) antes da conferência, e uma falha obrigatória dentro dele acaba o
-/// feitiço aninhado, não esta conferência.
+/// `WishSequenceStep`: counts the cast Wish, resolves another prepared spell and only then checks the
+/// victory (the third Wish). It is an action abort boundary (`Step::is_abort_boundary`): the chosen
+/// spell resolves (or fails) before the check, and a mandatory failure inside it ends the
+/// nested spell, not this check.
 pub fn wish_sequence(
     caster: u8,
     started: &mut bool,
@@ -238,8 +238,8 @@ pub fn wish_sequence(
     StepResult::done()
 }
 
-/// `PrepareSpellbookStep`: todo feitiço gasto volta, virado para baixo, ao livro do dono, e os
-/// efeitos dele acabam.
+/// `PrepareSpellbookStep`: every spent spell goes back, face down, to the owner's book, and its
+/// effects end.
 pub fn prepare_spellbook(game: &Game, st: &mut State) -> StepResult {
     let Some(owner) = game.spellbook_owner() else {
         return StepResult::done();
@@ -271,8 +271,8 @@ pub fn prepare_spellbook(game: &Game, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `RemovePreparedSpellsStep` (Find Familiar): revela e tira até `max` feitiços preparados do
-/// livro, um a um (pode parar). Tirar não é lançar: não faz a ação e não emite `SPELL_CAST`.
+/// `RemovePreparedSpellsStep` (Find Familiar): reveals and removes up to `max` prepared spells from the
+/// book, one by one (may stop). Removing is not casting: it does not do the action and does not emit `SPELL_CAST`.
 pub fn remove_prepared_spells(
     caster: u8,
     max: u8,

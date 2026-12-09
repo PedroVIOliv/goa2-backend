@@ -1,24 +1,24 @@
-//! Vazamento: nas partidas aleatórias, nenhuma mensagem para um destinatário contém, em texto
-//! nenhum, o id ou o nome de uma carta escondida dele.
+//! Leak: in the random games, no message to a recipient contains, in text
+//! of any kind, the id or name of a card hidden from them.
 //!
-//! Não usa o Python: o que é "escondido de X" sai do estado da partida, por uma regra escrita aqui
-//! de novo (não é a de `visibility::card_visible_to`, que o teste confere). Uma carta de OUTRO
-//! herói é escondida de X, a menos que esteja virada para cima num lugar público (jogada, descarte,
-//! a carta do turno, a ultimate ou um feitiço já lançado). Carta virada para baixo é escondida de
-//! todos, menos do dono, que a vê na lista do baralho dele (a visão do Python mostra o `deck`
-//! inteiro ao dono).
+//! It does not use Python: what is "hidden from X" comes from the game state, by a rule written here
+//! again (it is not `visibility::card_visible_to`'s, which the test checks). A card of ANOTHER
+//! hero is hidden from X, unless it is face up in a public place (played, discard,
+//! the turn's card, the ultimate or an already cast spell). A face-down card is hidden from
+//! everyone, except the owner, who sees it in their deck list (Python's view shows the whole
+//! `deck` to the owner).
 //!
-//! A cada decisão confere a mensagem de cada herói e do espectador (`view`, o pedido que ele pode
-//! ver, `awaiting_input` e os eventos desde a decisão anterior, já filtrados): os textos dos valores
-//! são juntados e procurados por cada id e nome de carta escondida, e as chaves comparadas por
-//! inteiro (`time_control` não é a carta `control`). Um id ou nome que só aparece como pedaço do
-//! texto de outra carta (`melee` em "Defeat an enemy melee minion", `threaten` em
-//! `threatening_slash`) não conta. O tabuleiro, igual para todos, é conferido à parte contra TODAS
-//! as cartas, só quando muda. Os eventos são medidos contra o estado no envio, como no servidor:
-//! uma carta virada para baixo quando o evento nasceu, e já revelada ao enviar, é pública.
+//! At each decision it checks each hero's and the spectator's message (`view`, the request they can
+//! see, `awaiting_input` and the events since the previous decision, already filtered): the values' texts
+//! are joined and searched for each hidden card's id and name, and the keys compared in
+//! full (`time_control` is not the card `control`). An id or name that only appears as part of the
+//! text of another card (`melee` in "Defeat an enemy melee minion", `threaten` in
+//! `threatening_slash`) does not count. The board, equal for everyone, is checked separately against ALL
+//! the cards, only when it changes. Events are measured against the state at send time, as on the server:
+//! a card that was face down when the event was born, and already revealed when sent, is public.
 //!
-//! `LEAK_GAMES=200` muda o número de partidas (o padrão é 12) e `HEROES=Arien,Brogan` limita os
-//! heróis.
+//! `LEAK_GAMES=200` changes the number of games (the default is 12) and `HEROES=Arien,Brogan` limits the
+//! heroes.
 
 use goa2::data::{CardState, HeroDef};
 use goa2::domain::board::Board;
@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-/// xorshift64*: basta para escolher opções; sem dependência.
+/// xorshift64*: enough to pick options; no dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -47,16 +47,16 @@ impl Rng {
     }
 }
 
-/// Uma decisão aleatória (a mesma de `tests/random_games.rs`).
+/// A random decision (the same as `tests/random_games.rs`).
 fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
     if st.phase == Phase::Planning {
-        // Quem falta confirmar a carta, ou quem joga duas (Emmitt) e ainda pode a segunda.
+        // Who still has to confirm the card, or who plays two (Emmitt) and can still play the second.
         let hero = (0..st.heroes.len() as u8)
             .find(|h| {
                 !st.pending_inputs.iter().any(|(p, _)| p == h)
                     || planning_open_for_second_card(game, st, *h)
             })
-            .expect("planejamento sem herói por jogar");
+            .expect("planning with no hero left to play");
         let hand = st.heroes[hero as usize].hand.clone();
         let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
         if second && rng.below(3) == 0 {
@@ -70,9 +70,9 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
             return;
         }
     } else {
-        let req = st.request.as_ref().expect("sem pedido");
+        let req = st.request.as_ref().expect("no request");
         let n = req.options.len() + req.can_skip as usize;
-        assert!(n > 0, "pedido sem opção: {req:?}");
+        assert!(n > 0, "request with no option: {req:?}");
         let answer = match req.options.get(rng.below(n)) {
             Some(option) => *option,
             None => Sel::Choice(Choice::Skip),
@@ -82,13 +82,13 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
     process_stack(game, st);
 }
 
-/// As cartas de OUTROS heróis que `me` (`None`: o espectador) não pode ver. A regra, de novo:
-/// uma carta de outro herói só aparece virada para cima num lugar público.
+/// The cards of heroes OTHER than `me` (`None`: the spectator) that cannot be seen. The rule, again:
+/// a card of another hero only shows up face up in a public place.
 fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
     let mut hidden = Vec::new();
-    // O palpite do Bain vira uma carta da mão da vítima para cima, de propósito, para a mesa toda
-    // (`GUESSED_CARD_REVEALED` e `card_guess` na visão): no Python é uma exceção de nome, e
-    // continua pública enquanto o palpite está na mesa.
+    // Bain's guess turns a card from the victim's hand face up, on purpose, for the whole table
+    // (`GUESSED_CARD_REVEALED` and `card_guess` in the view): in Python it is a by-name exception, and
+    // it stays public while the guess is on the table.
     let guessed: Vec<CardId> = st.card_guess.as_ref().map_or_else(Vec::new, |g| {
         g.attempts
             .iter()
@@ -114,7 +114,7 @@ fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
                 || hs.extra == Some(c)
                 || hero.ultimate == Some(c)
                 || (hero.spells.contains(&c) && inst.state == CardState::OutsideSpellbook);
-            // Na mão, no baralho e no livro de feitiços nunca; virada para baixo, nunca.
+            // In hand, deck and spellbook never; face down, never.
             let in_hand = hs.hand.contains(&c);
             if guessed.contains(&c) {
                 continue;
@@ -127,7 +127,7 @@ fn hidden_from(game: &Game, st: &State, me: Option<u8>) -> Vec<CardId> {
     hidden
 }
 
-/// Todo texto de `v`: os valores, juntados por NUL em `out`, e as chaves, em `keys`.
+/// All the text of `v`: the values, joined by NUL in `out`, and the keys, in `keys`.
 fn texts<'a>(v: &'a Value, out: &mut String, keys: &mut HashSet<&'a str>) {
     match v {
         Value::String(s) => {
@@ -145,20 +145,20 @@ fn texts<'a>(v: &'a Value, out: &mut String, keys: &mut HashSet<&'a str>) {
     }
 }
 
-/// Um texto que identifica uma carta (o id ou o nome). Alguns são parte de outros, de cartas que
-/// podem aparecer (`threaten` em `threatening_slash`, o nome `Shield` em `Shield Bash`): achar o
-/// menor dentro do maior não é vazamento, então cada um leva a lista dos textos maiores que o
-/// contêm e a posição dele dentro de cada um.
+/// A text that identifies a card (the id or the name). Some are part of others, of cards that
+/// may appear (`threaten` in `threatening_slash`, the name `Shield` in `Shield Bash`): finding the
+/// smaller inside the larger is not a leak, so each carries the list of larger texts that
+/// contain it and its position inside each.
 struct Needle {
     text: String,
     card: String,
     inside: Vec<(String, usize)>,
 }
 
-/// Textos públicos que trazem o id de uma carta como palavra comum: "melee" nos pedidos do Gydion
-/// (Disintegrate) e da Xargatha (Control, Constrict e Final Embrace), e "control" no tipo de efeito
-/// `control_next_action` e no `effect` `action_control` do Hanu. O texto é público; ele não mostra
-/// a carta `melee` nem a `control`.
+/// Public texts that carry a card's id as an ordinary word: "melee" in Gydion's requests
+/// (Disintegrate) and Xargatha's (Control, Constrict and Final Embrace), and "control" in the effect type
+/// `control_next_action` and in Hanu's `effect` `action_control`. The text is public; it does not show
+/// the card `melee` nor `control`.
 const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
     "Remove an adjacent token or enemy melee/ranged minion",
     "Select an enemy ranged or melee minion in radius (or skip to select after movement instead)",
@@ -169,10 +169,10 @@ const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
     "action_control",
 ];
 
-/// Os dois `Needle` (id e nome) de cada carta do jogo, na ordem de `game.cards`.
+/// The two `Needle`s (id and name) of each card in the game, in `game.cards` order.
 fn needle_table(game: &Game) -> Vec<[Needle; 2]> {
-    // Os textos de cartas que podem trazer um id ou nome como pedaço: ids, nomes e o texto
-    // impresso (`melee` em "Defeat an enemy melee minion").
+    // The texts of cards that may carry an id or name as a piece: ids, names and the printed
+    // text (`melee` in "Defeat an enemy melee minion").
     let strings: Vec<&str> = game
         .cards
         .iter()
@@ -198,13 +198,13 @@ fn needle_table(game: &Game) -> Vec<[Needle; 2]> {
         .collect()
 }
 
-/// O primeiro dos `needles` que aparece nos valores `text` fora de um texto maior que o contém,
-/// com o trecho em volta, ou nas chaves `keys` por inteiro.
+/// The first of the `needles` that appears in the `text` values outside a larger text that contains it,
+/// with the surrounding snippet, or in the `keys` in full.
 fn find_leak(text: &str, keys: &HashSet<&str>, needles: &[&Needle]) -> Option<String> {
     for n in needles {
-        // Chave: só vale o texto inteiro (`time_control` não é a carta `control`).
+        // Key: only the whole text counts (`time_control` is not the card `control`).
         if keys.contains(n.text.as_str()) {
-            return Some(format!("tem a chave {:?} (carta {})", n.text, n.card));
+            return Some(format!("has the key {:?} (card {})", n.text, n.card));
         }
         for (at, _) in text.match_indices(n.text.as_str()) {
             let within = n.inside.iter().any(|(big, off)| {
@@ -219,7 +219,7 @@ fn find_leak(text: &str, keys: &HashSet<&str>, needles: &[&Needle]) -> Option<St
                 .collect::<String>()
                 .replace('\0', " | ");
             return Some(format!(
-                "contém {:?} (carta {}): ...{around}...",
+                "contains {:?} (card {}): ...{around}...",
                 n.text, n.card
             ));
         }
@@ -227,11 +227,11 @@ fn find_leak(text: &str, keys: &HashSet<&str>, needles: &[&Needle]) -> Option<St
     None
 }
 
-/// Os `Needle` das cartas `cards`.
+/// The `Needle`s of the cards `cards`.
 ///
-/// O tipo de uma ficha (`smoke_bomb`) pode ser também o id de uma carta (a Smoke Bomb da Min) e
-/// está no tabuleiro e nos eventos de ficha: esse texto é a ficha, então o id da carta fica fora
-/// da busca (o nome dela, "Smoke Bomb", continua nela).
+/// A token's type (`smoke_bomb`) can also be a card's id (Min's Smoke Bomb) and
+/// is on the board and in the token events: that text is the token, so the card's id stays out
+/// of the search (its name, "Smoke Bomb", stays in it).
 fn needles(table: &[[Needle; 2]], cards: impl IntoIterator<Item = CardId>) -> Vec<&Needle> {
     cards
         .into_iter()
@@ -244,14 +244,14 @@ fn needles(table: &[[Needle; 2]], cards: impl IntoIterator<Item = CardId>) -> Ve
         .collect()
 }
 
-/// O que o tabuleiro da visão tem de diferente de uma decisão para outra (ver `tests/trace.rs`).
+/// What the view's board has different from one decision to the next (see `tests/trace.rs`).
 type BoardKey = (
     Vec<Option<goa2::domain::state::EntityId>>,
     Vec<goa2::domain::state::EntityId>,
 );
 
-/// As partes da visão com o tabuleiro de fora: ele é igual para todos e quase nunca muda, então se
-/// confere à parte (`check_board`).
+/// The parts of the view with the board left out: it is equal for everyone and almost never changes, so it
+/// is checked separately (`check_board`).
 struct NoBoard;
 
 impl view::Pieces for NoBoard {
@@ -264,7 +264,7 @@ impl view::Pieces for NoBoard {
     }
 }
 
-/// Confere o tabuleiro contra TODAS as cartas (ele não pode ter carta nenhuma), só quando mudou.
+/// Checks the board against ALL the cards (it cannot have any card), only when it changed.
 fn check_board(
     game: &Game,
     st: &State,
@@ -280,14 +280,14 @@ fn check_board(
     texts(&board, &mut text, &mut keys);
     let all = needles(table, 0..game.cards.len() as CardId);
     if let Some(why) = find_leak(&text, &keys, &all) {
-        return Err(format!("o tabuleiro {why}"));
+        return Err(format!("the board {why}"));
     }
     *last = Some(key);
     Ok(())
 }
 
-/// Confere as mensagens de todos os destinatários neste estado; `events` são os eventos desde a
-/// decisão anterior (o JSON de antes do filtro).
+/// Checks every recipient's messages in this state; `events` are the events since the previous
+/// decision (the JSON from before the filter).
 fn check(
     game: &Game,
     st: &State,
@@ -330,9 +330,9 @@ fn check(
         let (mut text, mut keys) = (String::new(), HashSet::new());
         texts(&msg, &mut text, &mut keys);
         let hidden_cards = hidden_from(game, st, me);
-        // Os feitiços do livro que o pedido ao destinatário oferece: quem escolhe o feitiço a
-        // lançar ou a tirar os vê, mesmo sendo de outro herói (a NebKher copiando uma carta do
-        // Gydion; `_revealed_spell_options`). Só nesse pedido e só para quem responde.
+        // The spellbook spells the request to the recipient offers: whoever chooses the spell to
+        // cast or to take away sees them, even if they belong to another hero (NebKher copying a card of
+        // Gydion; `_revealed_spell_options`). Only in that request and only for whoever answers.
         let offered: Vec<CardId> = match (&st.request, viewer) {
             (Some(r), Viewer::Hero(h)) if r.player == Player::Hero(h) => r
                 .options
@@ -348,10 +348,10 @@ fn check(
             .into_iter()
             .filter(|c| !offered.contains(c))
             .collect();
-        // Duas cartas de heróis diferentes podem ter o mesmo nome (a "High Ground" do Bain e a da
-        // Brynn) ou o texto de um id e de um `effect_id` (o feitiço `shield` do Gydion e a
-        // `brogan_shield`): o id ou o nome de uma escondida não vale se o destinatário vê outra
-        // carta com esse texto como nome ou `effect_id`.
+        // Two cards of different heroes can have the same name (Bain's "High Ground" and Brynn's)
+        // or the text of an id and an `effect_id` (Gydion's spell `shield` and
+        // `brogan_shield`): a hidden card's id or name does not count if the recipient sees another
+        // card with that text as a name or `effect_id`.
         let visible_names: HashSet<&str> = (0..game.cards.len() as CardId)
             .filter(|c| !hidden_cards.contains(c))
             .flat_map(|c| {
@@ -364,13 +364,13 @@ fn check(
             .filter(|n| !visible_names.contains(n.text.as_str()))
             .collect();
         if let Some(why) = find_leak(&text, &keys, &hidden) {
-            return Err(format!("a mensagem para {viewer:?} {why}"));
+            return Err(format!("the message for {viewer:?} {why}"));
         }
     }
     Ok(())
 }
 
-/// Joga uma partida aleatória conferindo cada decisão.
+/// Plays a random game checking every decision.
 fn play(
     heroes: &[HeroDef],
     red: &[&str],
@@ -379,7 +379,7 @@ fn play(
 ) -> Result<(u32, usize), String> {
     let board = Board::builtin("forgotten_island").unwrap();
     let (game, mut st) = create_game(board, heroes, red, blue, GameType::Quick, seed as u128)
-        .map_err(|e| format!("criação: {e}"))?;
+        .map_err(|e| format!("creation: {e}"))?;
     st.events = Events::on();
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let (mut decisions, mut messages) = (0, 0);
@@ -388,7 +388,7 @@ fn play(
     let table = needle_table(&game);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         while st.phase != Phase::GameOver && failure.is_none() {
-            assert!(decisions < 50_000, "partida sem fim");
+            assert!(decisions < 50_000, "game with no end");
             decide(&game, &mut st, &mut rng);
             decisions += 1;
             let events: Vec<Value> = st
@@ -397,7 +397,7 @@ fn play(
                 .map(|e| event_json(&game, &st, e))
                 .collect();
             if let Err(why) = check(&game, &st, &events, &table, &mut last_board) {
-                failure = Some(format!("decisão {decisions}: {why}"));
+                failure = Some(format!("decision {decisions}: {why}"));
             }
             messages += game.heroes.len() + 1;
         }
@@ -407,7 +407,7 @@ fn play(
     }
     outcome
         .map(|()| (decisions, messages))
-        .map_err(|_| format!("pânico na decisão {decisions}"))
+        .map_err(|_| format!("panic at decision {decisions}"))
 }
 
 #[test]
@@ -421,13 +421,13 @@ fn no_message_carries_a_card_hidden_from_its_recipient() {
             .map(|h| h.name.as_str())
             .collect(),
     };
-    assert!(pool.len() >= 3, "heróis demais faltando: {pool:?}");
+    assert!(pool.len() >= 3, "too many missing heroes: {pool:?}");
     let games: usize = std::env::var("LEAK_GAMES")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(12);
-    // As mesas: metade em 1 contra 1, metade em 2 contra 2 (para o aliado também não ver a mão),
-    // girando pelos heróis para que todos apareçam.
+    // The tables: half 1 versus 1, half 2 versus 2 (so the ally does not see the hand either),
+    // rotating through the heroes so all of them show up.
     let tables: Vec<(Vec<&str>, Vec<&str>)> = (0..games)
         .map(|i| {
             let pick = |k: usize| pool[(i * 3 + k * 7 + i / pool.len()) % pool.len()];
@@ -471,7 +471,7 @@ fn no_message_carries_a_card_hidden_from_its_recipient() {
                         }
                         Err(why) => done
                             .2
-                            .push(format!("{red:?} contra {blue:?}, semente {}: {why}", i + 1)),
+                            .push(format!("{red:?} versus {blue:?}, seed {}: {why}", i + 1)),
                     }
                 }
             });
@@ -479,6 +479,6 @@ fn no_message_carries_a_card_hidden_from_its_recipient() {
     });
     let _ = std::panic::take_hook();
     let (decisions, messages, failures) = done.into_inner().unwrap();
-    println!("{games} partidas, {decisions} decisões, {messages} mensagens sem carta escondida");
+    println!("{games} games, {decisions} decisions, {messages} messages with no hidden card");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

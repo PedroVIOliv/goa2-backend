@@ -1,8 +1,8 @@
-//! Efeitos de Garrus. Referência: `goa2/scripts/garrus_effects.py`.
+//! Garrus's effects. Reference: `goa2/scripts/garrus_effects.py`.
 //!
-//! Investidas, puxar aliados e empurrar inimigos com repetição, recuperar cartas com heróis
-//! inimigos no raio, pilos que forçam descarte e a ultimate, que refaz a ação primária de cada
-//! carta resolvida descartada (ação aninhada, `PerformPrimaryAction`).
+//! Charges, pulling allies and pushing enemies with repeats, retrieving cards with enemy heroes
+//! in the radius, pila that force a discard and the ultimate, which redoes the primary action of each
+//! resolved discarded card (nested action, `PerformPrimaryAction`).
 
 use super::prelude::*;
 
@@ -16,7 +16,7 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
     .into()
 }
 
-/// "Mova até N casas": a casa (opcional) e o movimento.
+/// "Move up to N spaces": the (optional) tile and the movement.
 fn self_move(
     me: EntityId,
     distance: i32,
@@ -50,8 +50,8 @@ fn self_move(
     ]
 }
 
-/// `_ChargeAttackEffect` (Trace, Chase, Hunt Down): "Escolha um: com carta no descarte, mova até
-/// N e ataque um herói adjacente; ou ataque uma unidade adjacente."
+/// `_ChargeAttackEffect` (Trace, Chase, Hunt Down): "Choose one: with a card in the discard, move up to
+/// N and attack an adjacent hero; or attack an adjacent unit."
 fn charge(me: EntityId, distance: i32, stats: CardStats) -> Vec<Frame> {
     let label = match distance {
         1 => "Charge: move up to 1, attack adjacent hero",
@@ -107,8 +107,8 @@ fn charge(me: EntityId, distance: i32, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_DashPushEffect` (Blunt Force, Send Flying): ataque adjacente; depois pode mover até N para
-/// o lado de um herói inimigo e empurrá-lo 3 casas, ignorando obstáculos.
+/// `_DashPushEffect` (Blunt Force, Send Flying): adjacent attack; then may move up to N to
+/// the side of an enemy hero and push him 3 tiles, ignoring obstacles.
 fn dash_push(me: EntityId, distance: i32, stats: CardStats) -> Vec<Frame> {
     let [select_move, do_move] = self_move(
         me,
@@ -150,7 +150,7 @@ fn dash_push(me: EntityId, distance: i32, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Uma unidade no alcance anda 1 casa para mais perto (`Lt`) ou mais longe (`Gt`) de Garrus.
+/// A unit in range moves 1 tile closer (`Lt`) or farther (`Gt`) from Garrus.
 fn shove_template(
     (select_prompt, dest_prompt): (&'static str, &'static str),
     team: Filter,
@@ -186,8 +186,8 @@ fn shove_template(
     ]
 }
 
-/// `_PullFriendlyEffect` (Form Up, Testudo) e `_PushEnemyEffect` (Menace, Threaten, Terrify),
-/// com até `repeats` repetições.
+/// `_PullFriendlyEffect` (Form Up, Testudo) and `_PushEnemyEffect` (Menace, Threaten, Terrify),
+/// with up to `repeats` repeats.
 fn shove(pull: bool, repeats: u8, stats: CardStats) -> Vec<Frame> {
     let template = if pull {
         shove_template(
@@ -230,8 +230,8 @@ fn shove(pull: bool, repeats: u8, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `_ConditionalRetrieveEffect` (Hold Ground, Make a Stand, Battle Ready): com 2 ou mais heróis
-/// inimigos no raio, pode recuperar 1 (ou 2) cartas descartadas.
+/// `_ConditionalRetrieveEffect` (Hold Ground, Make a Stand, Battle Ready): with 2 or more enemy
+/// heroes in the radius, may retrieve 1 (or 2) discarded cards.
 fn conditional_retrieve(max_retrieves: usize, stats: CardStats) -> Vec<Frame> {
     let mut steps = vec![
         CountStep::units(
@@ -272,8 +272,8 @@ fn conditional_retrieve(max_retrieves: usize, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// Light Pilum e Heavy Pilum: um herói inimigo no alcance descarta (ou, no pesado, descarta ou
-/// é derrotado); depois Garrus pode mover.
+/// Light Pilum and Heavy Pilum: an enemy hero in range discards (or, with the heavy one, discards or
+/// is defeated); then Garrus may move.
 fn pilum(me: EntityId, heavy: bool, stats: CardStats) -> Vec<Frame> {
     let (discard, distance, prompt) = if heavy {
         (
@@ -374,15 +374,15 @@ impl HeroEffects for Garrus {
                     create_effect_step(play.card, effect),
                 ]
             }
-            // A ultimate não tem passos: é a passiva.
+            // The ultimate has no steps: it is the passive.
             "battle_fury" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Battle Fury: só carta resolvida do próprio Garrus, já no descarte, com ação primária que
-    /// ele possa fazer agora.
+    /// Battle Fury: only a resolved card of Garrus himself, already in the discard, with a primary action that
+    /// he can do now.
     fn should_offer_passive(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<bool> {
         if id != "battle_fury" {
             return None;

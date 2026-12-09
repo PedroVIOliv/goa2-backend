@@ -1,7 +1,7 @@
-//! O fim da rodada (batalha de lacaios, empurrão de onda, cartas voltando, subir de nível,
-//! upgrades) e o renascimento do herói.
+//! The end of the round (minion battle, wave push, cards returning, leveling up,
+//! upgrades) and the hero's respawn.
 //!
-//! Referência: `goa2/engine/steps/phases.py` (`EndPhaseStep`, `EndPhaseCleanupStep`),
+//! Reference: `goa2/engine/steps/phases.py` (`EndPhaseStep`, `EndPhaseCleanupStep`),
 //! `steps/combat.py` (`MinionBattleStep`, `CheckLanePushStep`, `LanePushStep`,
 //! `RespawnHeroStep`, `_wipe_minions_in_zone`, `_respawn_minions_at_spawn_points`),
 //! `steps/selection.py` (`ChooseMinionRemovalStep`), `steps/cards.py` (`ResolveUpgradesStep`,
@@ -20,7 +20,7 @@ use crate::engine::steps::movement::MoveUnit;
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
 use crate::not_ported;
 
-/// `EndPhaseStep`: expira os efeitos da rodada e enfileira batalha, empurrão e limpeza.
+/// `EndPhaseStep`: expires the round's effects and queues the battle, push and cleanup.
 pub fn end_phase(st: &mut State) -> StepResult {
     let mut steps = active::finishing_frames(active::expire_effects(st, DurationType::ThisRound));
     steps.extend([
@@ -38,16 +38,16 @@ fn is_minion(st: &State, e: EntityId) -> Option<(Team, MinionType)> {
     }
 }
 
-/// As unidades nas casas da zona (`state.unit_locations` filtrado pela zona), na ordem do
-/// dicionário do Python.
+/// The units on the zone's tiles (`state.unit_locations` filtered by the zone), in the order of
+/// Python's dictionary.
 fn units_in_zone(game: &Game, st: &State, zone: ZoneId) -> Vec<EntityId> {
     let mut units = st.board_order();
     units.retain(|e| st.pos[*e as usize].is_some_and(|t| game.board.tile(t).zone == Some(zone)));
     units
 }
 
-/// `MinionBattleStep`: em cada faixa, o time com menos lacaios na zona de batalha perde a
-/// diferença.
+/// `MinionBattleStep`: in each lane, the team with fewer minions in the battle zone loses the
+/// difference.
 pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
     let mut steps = Vec::new();
     for lane in 0..st.battle_zones.len() {
@@ -58,7 +58,7 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
                 count[team.index()] += 1;
             }
         }
-        // `_one_man_army_bonus`: herói com a ultimate One Man Army conta como lacaio.
+        // `_one_man_army_bonus`: a hero with the One Man Army ultimate counts as a minion.
         for h in 0..st.heroes.len() as u8 {
             let Some(u) = game.heroes[h as usize].ultimate else {
                 continue;
@@ -98,13 +98,13 @@ pub fn minion_battle(game: &Game, st: &mut State) -> StepResult {
     StepResult::then(steps)
 }
 
-/// `_battle_exclusion_reductions`: quantos lacaios de cada time não contam na batalha, por
-/// MINION_BATTLE_EXCLUSION (Claim e Assert Dominance do Wuk). Por herói de origem: até a soma
-/// dos tetos dos efeitos dele, entre os lacaios inimigos ao lado dele dentro da zona (imunes
-/// também); o mesmo lacaio não sai duas vezes.
+/// `_battle_exclusion_reductions`: how many minions of each team do not count in the battle, per
+/// MINION_BATTLE_EXCLUSION (Wuk's Claim and Assert Dominance). Per origin hero: up to the sum
+/// of the caps of his effects, among the enemy minions next to him inside the zone (immune ones
+/// too); the same minion does not leave twice.
 fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2] {
     let mut reductions = [0; 2];
-    // Os tetos somados por origem, na ordem em que os efeitos aparecem.
+    // The caps summed per origin, in the order the effects appear.
     let mut caps: Vec<(EntityId, i32)> = Vec::new();
     for e in &st.active_effects {
         if e.effect_type != EffectType::MinionBattleExclusion || !e.is_active {
@@ -140,8 +140,8 @@ fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2
     reductions
 }
 
-/// `ChooseMinionRemovalStep`: o time perdedor escolhe que lacaio sai; pesado só quando não
-/// sobra outro.
+/// `ChooseMinionRemovalStep`: the losing team chooses which minion leaves; heavy only when no
+/// other remains.
 pub fn choose_minion_removal(
     losing_team: Team,
     remaining: u8,
@@ -226,7 +226,7 @@ pub fn choose_minion_removal(
     ))
 }
 
-/// `CheckLanePushStep`: a faixa cuja zona de batalha ficou sem lacaios de um time empurra.
+/// `CheckLanePushStep`: the lane whose battle zone was left without minions of a team pushes.
 pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
     let mut triggered = Vec::new();
     for lane in 0..st.battle_zones.len() {
@@ -256,8 +256,8 @@ pub fn check_lane_push(game: &Game, st: &mut State) -> StepResult {
     )
 }
 
-/// `get_push_target_zone_id`: (zona seguinte, chegou ao trono). A faixa vai da base
-/// vermelha à azul.
+/// `get_push_target_zone_id`: (next zone, reached the throne). The lane goes from the red
+/// base to the blue.
 fn push_target_zone(
     game: &Game,
     st: &State,
@@ -285,8 +285,8 @@ fn push_target_zone(
     (Some(zones[new_idx as usize]), false)
 }
 
-/// `LanePushStep` (uma faixa): tira uma onda, move a zona de batalha, varre os lacaios da
-/// zona velha e faz nascer os da nova.
+/// `LanePushStep` (one lane): removes a wave, moves the battle zone, sweeps the minions of the
+/// old zone and spawns those of the new one.
 pub fn lane_push(
     lane: u8,
     losing_team: Team,
@@ -337,8 +337,8 @@ fn wipe_minions_in_zone(game: &Game, st: &mut State, zone: ZoneId) {
     }
 }
 
-/// `_respawn_minions_at_spawn_points`: lacaios fora do tabuleiro daquela faixa nascem nos
-/// nascimentos da zona; nascimento ocupado por unidade vira deslocamento pendente.
+/// `_respawn_minions_at_spawn_points`: minions off the board of that lane spawn on the
+/// zone's spawn points; a spawn point occupied by a unit becomes a pending displacement.
 fn respawn_minions_at_spawn_points(
     game: &Game,
     st: &mut State,
@@ -366,14 +366,14 @@ fn respawn_minions_at_spawn_points(
         let tile = game
             .board
             .tile_at(sp.hex)
-            .expect("nascimento fora do tabuleiro");
+            .expect("spawn point outside the board");
         match st.occupant[tile as usize] {
             None => {
                 if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
                     st.place(c, tile);
                 }
             }
-            // Ficha no nascimento sai para o lacaio nascer (sem evento, como no Python).
+            // A token on the spawn point leaves so the minion can spawn (no event, as in Python).
             Some(o) if matches!(st.entities[o as usize].kind, EntityKind::Token(_)) => {
                 if let Some(c) = next_candidate(st, sp.team, kind, &[]) {
                     crate::engine::steps::markers::remove_token_from_board(st, o);
@@ -395,9 +395,9 @@ fn respawn_minions_at_spawn_points(
     pending
 }
 
-/// `find_nearest_empty_hexes`: as casas vazias mais perto, dentro da zona, na ordem da busca
-/// em largura. Com `respect_obstacles`, a busca só atravessa casas livres (ou minas), como no
-/// movimento (`get_traversable_neighbors`).
+/// `find_nearest_empty_hexes`: the nearest empty tiles, within the zone, in the order of the
+/// breadth-first search. With `respect_obstacles`, the search only crosses free tiles (or mines), as in
+/// movement (`get_traversable_neighbors`).
 pub fn find_nearest_empty_hexes(
     game: &Game,
     st: &State,
@@ -411,7 +411,7 @@ pub fn find_nearest_empty_hexes(
     let Some(start) = game.board.tile_at(start) else {
         return Vec::new();
     };
-    // As unidades da consulta de topologia: quem anda (`unit_ids=[actor_id]`).
+    // The units of the topology query: whoever moves (`unit_ids=[actor_id]`).
     let ids = actor.as_slice();
     let mut visited = vec![false; game.board.tiles.len()];
     visited[start as usize] = true;
@@ -438,8 +438,8 @@ pub fn find_nearest_empty_hexes(
                 .flatten()
                 .copied()
             {
-                // `get_traversable_neighbors(movement_origin=start)`: toda casa do caminho tem de
-                // ser visível da casa de partida, não só da anterior.
+                // `get_traversable_neighbors(movement_origin=start)`: every tile of the path must
+                // be visible from the start tile, not only from the previous one.
                 if respect_obstacles
                     && !crate::engine::topology::are_connected(
                         game,
@@ -467,8 +467,8 @@ pub fn find_nearest_empty_hexes(
     candidates
 }
 
-/// `ResolveDisplacementStep`: põe os lacaios que não puderam nascer na casa vazia mais perto
-/// da zona de batalha da faixa; o time favorecido pela moeda resolve primeiro.
+/// `ResolveDisplacementStep`: places the minions that could not spawn on the nearest empty tile
+/// to the lane's battle zone; the team favored by the coin resolves first.
 pub fn resolve_displacement(
     displacements: &[(EntityId, Hex)],
     base: &mut Base,
@@ -528,7 +528,7 @@ pub fn resolve_displacement(
             }
         }
         let team = st.team_of(game, active[0].0).unwrap_or(Team::Red);
-        // Um lacaio por nascimento bloqueado: a casa de origem identifica o lacaio.
+        // One minion per blocked spawn point: the origin tile identifies the minion.
         let mut origins: Vec<(i8, i8)> = active.iter().map(|(_, o)| (o.q, o.r)).collect();
         origins.sort();
         origins.dedup();
@@ -556,7 +556,7 @@ pub fn resolve_displacement(
     let (uid, origin) = active[0];
     let remaining = rest(0);
     let EntityKind::Minion { lane, .. } = st.entities[uid as usize].kind else {
-        not_ported!("ResolveDisplacementStep de não lacaio")
+        not_ported!("ResolveDisplacementStep of a non-minion")
     };
     let zone = st.battle_zones[lane as usize];
     let candidates = find_nearest_empty_hexes(game, st, origin, zone, false, None, &|_| true);
@@ -614,7 +614,7 @@ pub fn resolve_displacement(
     )
 }
 
-/// `PlaceUnitStep`: põe a unidade direto na casa (sem caminho).
+/// `PlaceUnitStep`: places the unit directly on the tile (no path).
 pub fn place_unit(
     unit: UnitRef,
     destination_key: Key,
@@ -637,13 +637,13 @@ pub fn place_unit(
     if tile.is_some_and(|t| st.occupant[t as usize].is_some_and(|o| o != target)) {
         return StepResult::done();
     }
-    // `can_be_placed`: casa no tabuleiro e vazia; fora do tabuleiro, sempre pode; senão só a
-    // prevenção de deslocamento (efeito ativo) impede.
+    // `can_be_placed`: tile on the board and empty; off the board, it always can; otherwise only
+    // the displacement prevention (active effect) stops it.
     let allowed = match tile {
         None => false,
         Some(t) if st.occupant[t as usize].is_some() => false,
         Some(_) if st.pos[target as usize].is_none() => true,
-        // Sem ator (o deslocamento do fim da rodada), quem age é a própria unidade:
+        // With no actor (the end-of-round displacement), whoever acts is the unit itself:
         // `actor_id = state.current_actor_id or target_unit_id`.
         Some(_) => crate::engine::rules::can_be_displaced(
             game,
@@ -658,7 +658,7 @@ pub fn place_unit(
     }
     let from = st.pos[target as usize].map(|t| game.board.tile(t).hex);
     st.place(target, tile.unwrap());
-    // Ficha colocada sai como TOKEN_MOVED, para o frontend animar certo.
+    // A placed token comes out as TOKEN_MOVED, so the frontend animates it correctly.
     let is_token = matches!(st.entities[target as usize].kind, EntityKind::Token(_));
     let actor = st.current_actor;
     st.emit(|| {
@@ -674,7 +674,7 @@ pub fn place_unit(
     StepResult::done()
 }
 
-/// `Hero.retrieve_cards`: jogadas, descartadas e a do turno voltam para a mão.
+/// `Hero.retrieve_cards`: played, discarded and the turn's cards go back to hand.
 fn retrieve_cards(st: &mut State, h: u8) {
     let expiring: Vec<CardId> = st.heroes[h as usize]
         .played
@@ -699,10 +699,10 @@ fn retrieve_cards(st: &mut State, h: u8) {
     st.heroes[h as usize].resolved_turn_count = 0;
 }
 
-/// `EndPhaseCleanupStep`: cartas voltam, fichas saem, sobe de nível; com upgrades a fazer,
-/// abre a fase de upgrade, senão começa a rodada seguinte.
+/// `EndPhaseCleanupStep`: cards return, tokens leave, level up; with upgrades to do,
+/// opens the upgrade phase, otherwise starts the next round.
 pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
-    // O que nasceu na batalha acaba sem os passos de encerramento (como no Python).
+    // What was born in the battle ends without the closing steps (as in Python).
     active::expire_effects(st, DurationType::ThisRound);
     st.markers = [None; 3];
     active::cleanup_stale_effects(st);
@@ -721,7 +721,7 @@ pub fn end_phase_cleanup(game: &Game, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `_clear_tokens`: as fichas que não persistem saem do tabuleiro, na ordem do `token_pool`.
+/// `_clear_tokens`: the tokens that do not persist leave the board, in `token_pool` order.
 fn clear_tokens(game: &Game, st: &mut State) {
     for ti in 0..st.token_pool.len() {
         if crate::domain::state::TOKEN_SUPPLY[ti]
@@ -747,7 +747,7 @@ fn clear_tokens(game: &Game, st: &mut State) {
     }
 }
 
-/// `_level_up`: o ouro compra níveis (obrigatório); quem não sobe ganha 1 moeda.
+/// `_level_up`: gold buys levels (mandatory); whoever does not level up gains 1 coin.
 fn level_up(game: &Game, st: &mut State) {
     const COSTS: [u16; 9] = [0, 0, 1, 2, 3, 4, 5, 6, 7];
     let mut any = false;
@@ -801,8 +801,8 @@ fn tier_value(t: Tier) -> u8 {
     }
 }
 
-/// `ResolveUpgradesStep._get_upgrade_options`: os pares do nível seguinte, por cor das cartas
-/// de menor nível na mão.
+/// `ResolveUpgradesStep._get_upgrade_options`: the pairs of the next level, by color of the
+/// lowest-level cards in hand.
 pub fn upgrade_options(game: &Game, st: &State, h: u8) -> Vec<[CardId; 2]> {
     let hand: Vec<CardId> = st.heroes[h as usize]
         .hand
@@ -849,7 +849,7 @@ pub fn upgrade_options(game: &Game, st: &State, h: u8) -> Vec<[CardId; 2]> {
     options
 }
 
-/// `apply_hero_upgrade`: a carta escolhida substitui a da mesma cor; o par vira item.
+/// `apply_hero_upgrade`: the chosen card replaces the one of the same color; the pair becomes an item.
 fn apply_hero_upgrade(game: &Game, st: &mut State, h: u8, chosen: CardId) {
     let def = &game.cards[chosen as usize];
     let ultimate = def.tier == Tier::Iv;
@@ -892,7 +892,7 @@ fn apply_hero_upgrade(game: &Game, st: &mut State, h: u8, chosen: CardId) {
     }
 }
 
-/// `hero.items[stat] = hero.items.get(stat, 0) + 1` (o dicionário guarda a ordem).
+/// `hero.items[stat] = hero.items.get(stat, 0) + 1` (the dictionary keeps the order).
 fn add_item(st: &mut State, h: u8, stat: Stat) {
     let items = &mut st.heroes[h as usize].items;
     match items.iter_mut().find(|(s, _)| *s == stat) {
@@ -901,8 +901,8 @@ fn add_item(st: &mut State, h: u8, stat: Stat) {
     }
 }
 
-/// `ResolveUpgradesStep`: pedido simultâneo; cada resposta aplica um upgrade de um herói,
-/// até não sobrar nenhum. As opções são as cartas de todos os pares oferecidos.
+/// `ResolveUpgradesStep`: simultaneous request; each answer applies one hero's upgrade,
+/// until none remain. The options are the cards of all the offered pairs.
 pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     if let Some(Sel::Card(c)) = base.pending.take()
         && let Some(h) = game.card_owner(c)
@@ -927,8 +927,8 @@ pub fn resolve_upgrades(base: &mut Base, game: &Game, st: &mut State) -> StepRes
         .flatten()
         .map(Sel::Card)
         .collect();
-    // Sem opções (todo herói pendente só com cartas de nível III, o que só um override cria) o
-    // Python pergunta assim mesmo, e a resposta, qualquer que seja, o faz perguntar de novo.
+    // With no options (every pending hero with only level III cards, which only an override creates) Python
+    // asks anyway, and the answer, whatever it is, makes it ask again.
     st.ask(Request::new(
         ReqKind::UpgradePhase,
         Player::Simultaneous,
@@ -947,7 +947,7 @@ pub fn round_reset(st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `_token_on_hex`: a ficha que ocupa a casa (sem terreno).
+/// `_token_on_hex`: the token that occupies the tile (no terrain).
 fn token_on(game: &Game, st: &State, t: TileId) -> Option<EntityId> {
     if game.board.tile(t).terrain {
         return None;
@@ -956,8 +956,8 @@ fn token_on(game: &Game, st: &State, t: TileId) -> Option<EntityId> {
         .filter(|o| matches!(st.entities[*o as usize].kind, EntityKind::Token(_)))
 }
 
-/// `RespawnHeroStep`: o herói derrotado escolhe renascer (e onde) ou passar. Regra da versão
-/// 11 em diante: ficha bloqueia o nascimento.
+/// `RespawnHeroStep`: the defeated hero chooses to respawn (and where) or pass. Rule from version
+/// 11 on: a token blocks the spawn.
 pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     if st.has_board_presence(game, hero) {
         return StepResult::done();
@@ -976,7 +976,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             let t = game
                 .board
                 .tile_at(sp.hex)
-                .expect("nascimento fora do tabuleiro");
+                .expect("spawn point outside the board");
             if !crate::engine::rules::is_obstacle_for_actor(game, st, t, Some(entity)) {
                 valid.push(sp.hex);
             }
@@ -1022,7 +1022,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                         .meta("reason", "respawn")
                 });
             }
-            // O herói de várias peças nasce pela primeira peça da reserva.
+            // The multi-piece hero spawns through the first piece in the supply.
             let body = st.supply_piece(game, hero).unwrap_or(entity);
             st.place(body, t);
             StepResult::done()
@@ -1046,14 +1046,14 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     }
 }
 
-/// `RespawnMinionAtHexStep` (`steps/combat.py`): um lacaio nasce numa casa escolhida entre as
-/// que passam nos filtros.
+/// `RespawnMinionAtHexStep` (`steps/combat.py`): a minion spawns on a tile chosen among those
+/// that pass the filters.
 ///
-/// Dois modos. Com `unit_key` (modo antigo) o lacaio já foi escolhido antes e o passo só
-/// pergunta a casa. Com `lane_bound` (Necromancy e Necromastery do Dodger) a casa vem primeiro e
-/// o lacaio sai da reserva da faixa dela, um por tipo e só dos tipos que a zona ainda comporta;
-/// com mais de um tipo possível o passo pergunta qual (`Key::LaneRespawnHex` guarda a casa
-/// enquanto isso). Casas fora de qualquer faixa (Tide of Darkness) usam a reserva toda.
+/// Two modes. With `unit_key` (old mode) the minion was already chosen before and the step only
+/// asks for the tile. With `lane_bound` (Dodger's Necromancy and Necromastery) the tile comes first and
+/// the minion comes out of the supply of its lane, one per type and only of the types the zone can still hold;
+/// with more than one possible type the step asks which (`Key::LaneRespawnHex` stores the tile
+/// meanwhile). Tiles outside any lane (Tide of Darkness) use the whole supply.
 #[derive(Clone, Debug)]
 pub struct RespawnMinionAtHex {
     pub team: Team,
@@ -1081,8 +1081,8 @@ impl RespawnMinionAtHex {
         }
     }
 
-    /// `_hex_passes_filters` e a lista de casas oferecidas: casa livre que passa em todos os
-    /// filtros, na ordem de `board.tiles` do Python.
+    /// `_hex_passes_filters` and the list of offered tiles: a free tile that passes all the
+    /// filters, in the order of Python's `board.tiles`.
     fn offered_hexes(&self, game: &Game, st: &State) -> Vec<TileId> {
         let bound: Vec<_> = self.hex_filters.iter().map(|f| f.bind(game, st)).collect();
         game.board
@@ -1098,8 +1098,8 @@ impl RespawnMinionAtHex {
             .collect()
     }
 
-    /// `_hex_passes_filters` de uma casa que o jogador mandou: no tabuleiro, livre e dentro dos
-    /// filtros.
+    /// `_hex_passes_filters` of a tile the player sent: on the board, free and within the
+    /// filters.
     fn passes_filters(&self, game: &Game, st: &State, hex: Hex) -> Option<TileId> {
         let t = game.board.tile_at(hex)?;
         let bound: Vec<_> = self.hex_filters.iter().map(|f| f.bind(game, st)).collect();
@@ -1110,8 +1110,8 @@ impl RespawnMinionAtHex {
         .then_some(t)
     }
 
-    /// `_zone_type_headroom`: por tipo de lacaio, os nascimentos do time na zona menos os
-    /// lacaios dele que já estão lá. `None` fora de zona (sem teto).
+    /// `_zone_type_headroom`: per minion type, the team's spawn points in the zone minus its
+    /// minions already there. `None` outside a zone (no cap).
     fn zone_headroom(&self, game: &Game, st: &State, zone: Option<ZoneId>) -> Option<[i32; 3]> {
         let zone = zone?;
         let mut room = [0i32; 3];
@@ -1133,10 +1133,10 @@ impl RespawnMinionAtHex {
         Some(room)
     }
 
-    /// `_limbo_minions_for_hex`: os lacaios da reserva que podem nascer na casa, um por tipo.
+    /// `_limbo_minions_for_hex`: the minions in the supply that can spawn on the tile, one per type.
     fn limbo_minions(&self, game: &Game, st: &State, tile: TileId) -> Vec<EntityId> {
         let zone = game.board.tile(tile).zone;
-        // `state.lane_of_zone`: a faixa cuja zona de batalha é esta, senão a do mapa.
+        // `state.lane_of_zone`: the lane whose battle zone this is, otherwise the map's.
         let lane = zone.and_then(|z| {
             st.battle_zones
                 .iter()
@@ -1163,7 +1163,7 @@ impl RespawnMinionAtHex {
         result
     }
 
-    /// `_place_minion`: a casa ocupada só termina o passo; senão o lacaio entra (`UNIT_PLACED`).
+    /// `_place_minion`: an occupied tile only ends the step; otherwise the minion enters (`UNIT_PLACED`).
     fn place(minion: EntityId, tile: TileId, game: &Game, st: &mut State) -> StepResult {
         if st.occupant[tile as usize].is_some() {
             return StepResult::done();
@@ -1174,11 +1174,11 @@ impl RespawnMinionAtHex {
         StepResult::done()
     }
 
-    /// Quem responde: quem age (o `current_actor_id` do Python; o passo é de carta de herói).
+    /// Who answers: whoever acts (Python's `current_actor_id`; the step belongs to a hero card).
     fn player(st: &State) -> Player {
         match st.actor_hero() {
             Some(h) => Player::Hero(h),
-            None => not_ported!("RespawnMinionAtHexStep de quem não é herói"),
+            None => not_ported!("RespawnMinionAtHexStep of a non-hero"),
         }
     }
 
@@ -1218,7 +1218,7 @@ impl RespawnMinionAtHex {
             _ => None,
         };
         match (base.pending.take(), stored) {
-            // Rodada 1: a casa. Só vale uma casa que passa nos filtros; outra, pergunta de novo.
+            // Round 1: the tile. Only a tile that passes the filters counts; another asks again.
             (Some(Sel::Hex(hex)), None) => {
                 if let Some(t) = self.passes_filters(game, st, hex) {
                     let candidates = self.limbo_minions(game, st, t);
@@ -1232,7 +1232,7 @@ impl RespawnMinionAtHex {
                     }
                 }
             }
-            // Rodada 2: o lacaio.
+            // Round 2: the minion.
             (Some(Sel::Entity(chosen)), Some(hex)) => {
                 st.ctx.remove(Key::LaneRespawnHex);
                 let Some(t) = game.board.tile_at(hex) else {
@@ -1245,8 +1245,8 @@ impl RespawnMinionAtHex {
             }
             _ => {}
         }
-        // A casa já escolhida e o lacaio não: refazer o passo (desfazer, ou uma busca que
-        // reabre o pedido) pergunta de novo o lacaio, não a casa.
+        // The tile already chosen and the minion not: redoing the step (undo, or a search that
+        // reopens the request) asks for the minion again, not the tile.
         if let Some(hex) = stored {
             let candidates = game
                 .board
@@ -1258,7 +1258,7 @@ impl RespawnMinionAtHex {
             }
             st.ctx.remove(Key::LaneRespawnHex);
         }
-        // Rodada 0: as casas livres que passam nos filtros e cuja faixa tem lacaio na reserva.
+        // Round 0: the free tiles that pass the filters and whose lane has a minion in the supply.
         let valid: Vec<Sel> = self
             .offered_hexes(game, st)
             .into_iter()
@@ -1281,7 +1281,7 @@ impl RespawnMinionAtHex {
         let Some(minion) = self.unit_key.and_then(|k| st.ctx.entity(k)) else {
             return StepResult::done();
         };
-        // O lacaio tem de ser do time e estar fora do tabuleiro.
+        // The minion must be of the team and off the board.
         let in_limbo =
             st.minions[self.team.index()].contains(&minion) && st.pos[minion as usize].is_none();
         if !in_limbo {
@@ -1310,10 +1310,10 @@ impl RespawnMinionAtHex {
     }
 }
 
-/// `ReturnMinionToZoneStep`: depois de cada ação, o lacaio fora da zona de batalha da sua faixa
-/// volta pelo caminho mais curto de casas vazias (ou, sem caminho, é posto na casa vazia mais
-/// perto). Um lacaio por vez, os do time favorecido pela moeda primeiro; empate de casa, o
-/// time escolhe.
+/// `ReturnMinionToZoneStep`: after each action, a minion outside its lane's battle zone
+/// goes back along the shortest path of empty tiles (or, with no path, is placed on the nearest empty
+/// tile). One minion at a time, those of the team favored by the coin first; on a tile tie, the
+/// team chooses.
 pub fn return_minion_to_zone(
     processed: &[EntityId],
     base: &mut Base,
@@ -1353,8 +1353,8 @@ pub fn return_minion_to_zone(
     };
     let home = st.battle_zones[lane_of(st, minion) as usize];
     let loc_hex = game.board.tile(loc).hex;
-    // `can_walk_to` (`can_be_moved` e `can_move`) e `can_place_at` (`are_connected` e
-    // `can_be_placed`). A busca já exige casa vazia e para com topologia ativa.
+    // `can_walk_to` (`can_be_moved` and `can_move`) and `can_place_at` (`are_connected` and
+    // `can_be_placed`). The search already requires an empty tile and stops with topology active.
     let actor = st.current_actor.unwrap_or(minion);
     let can_walk_to = |t: TileId| {
         crate::engine::rules::can_be_displaced(
@@ -1411,7 +1411,7 @@ pub fn return_minion_to_zone(
                 },
             };
         }
-        // O tamanho do caminho mais curto de casas vazias (não a distância no mapa).
+        // The length of the shortest path of empty tiles (not the distance on the map).
         let end = game.board.tile_at(target).unwrap();
         let tiles = game.board.tiles.len() as i32;
         let range = (1..=tiles)
@@ -1459,7 +1459,7 @@ pub fn return_minion_to_zone(
     ))
 }
 
-/// `check_lane_push_trigger`: o time sem lacaios na zona de batalha (com o outro tendo) perde.
+/// `check_lane_push_trigger`: the team with no minions in the battle zone (with the other having some) loses.
 pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::domain::board::Team> {
     let count = |t: usize| {
         st.minions[t]
@@ -1477,12 +1477,12 @@ pub fn lane_push_loser(game: &Game, st: &State, zone: u8) -> Option<crate::domai
     }
 }
 
-/// `CheckLanePushStep._resolve_multi_lane`: com várias faixas o empurrão é simultâneo e o fim
-/// da partida se decide antes de mexer em qualquer zona. Os resultados saem todos antes da
-/// primeira mudança; depois: trono dos dois lados, empate; trono de um lado, vitória
-/// (`LANE_PUSH`); alguma onda em 0, comparação das zonas entre cada trono e as zonas de
-/// batalha já empurradas (`LAST_PUSH`, ou empate); senão, só a mecânica de cada empurrão.
-/// Fora do caminho quente (só mapa de várias faixas, no fim da rodada).
+/// `CheckLanePushStep._resolve_multi_lane`: with several lanes the push is simultaneous and the end
+/// of the game is decided before touching any zone. The results all come out before the
+/// first change; then: throne on both sides, tie; throne on one side, victory
+/// (`LANE_PUSH`); some wave at 0, comparison of the zones between each throne and the
+/// already pushed battle zones (`LAST_PUSH`, or tie); otherwise, only the mechanics of each push.
+/// Off the hot path (only a multi-lane map, at the end of the round).
 #[cold]
 #[inline(never)]
 fn resolve_multi_lane(game: &Game, st: &mut State, triggered: &[(u8, Team)]) -> StepResult {
@@ -1493,7 +1493,7 @@ fn resolve_multi_lane(game: &Game, st: &mut State, triggered: &[(u8, Team)]) -> 
             (lane, loser, target, throne)
         })
         .collect();
-    // As ondas das faixas disparadas viram, mesmo no empate.
+    // The waves of the triggered lanes turn over, even on a tie.
     let waves = std::sync::Arc::make_mut(&mut st.waves);
     for o in &outcomes {
         waves[o.0 as usize] = waves[o.0 as usize].saturating_sub(1);
@@ -1557,8 +1557,8 @@ fn resolve_multi_lane(game: &Game, st: &mut State, triggered: &[(u8, Team)]) -> 
     )
 }
 
-/// `CheckLanePushStep._tie_remedy`: as zonas não mudam; cada faixa disparada varre os lacaios
-/// da própria zona de batalha e os faz nascer de novo.
+/// `CheckLanePushStep._tie_remedy`: the zones do not change; each triggered lane sweeps the minions
+/// of its own battle zone and makes them spawn again.
 fn tie_remedy(
     game: &Game,
     st: &mut State,
@@ -1576,8 +1576,8 @@ fn tie_remedy(
     StepResult::then(vec![Step::ResolveDisplacement { displacements }.into()])
 }
 
-/// `zones_between`: as zonas entre o trono do time e a zona dada, na faixa (0 se a zona não
-/// está nela).
+/// `zones_between`: the zones between the team's throne and the given zone, in the lane (0 if the zone is not
+/// in it).
 fn zones_between(game: &Game, team: Team, lane: usize, zone: ZoneId) -> i32 {
     let zones = &game.board.lanes[lane].zones;
     let Some(idx) = zones.iter().position(|z| *z == zone) else {

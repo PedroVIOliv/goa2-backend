@@ -1,14 +1,14 @@
-//! O visualizador de replays: o log de uma partida lido do disco e refeito até uma posição, com a
-//! visão onisciente (`goa2/server/routes_replays.py`).
+//! The replay viewer: a game's log read from disk and redone up to a position, with the
+//! omniscient view (`goa2/server/routes_replays.py`).
 //!
-//! **Nunca toca a partida viva.** Lê `replays/<id>.jsonl`, refaz do começo com o motor
-//! (`goa2::engine::replay`) numa thread à parte e devolve a visão de `Viewer::All` (`reveal_all`):
-//! as mãos e as cartas viradas de todos. Por isso as rotas só existem com `GOA2_REPLAY_API` ou
-//! `GOA2_ADMIN_TOKEN` (`config::Admin`), e o link compartilhado, que mostra a mesma visão a quem não
-//! é administrador, é um arquivo assado de uma partida **que já acabou** (`shares.rs`).
+//! **Never touches the live game.** Reads `replays/<id>.jsonl`, redoes from the start with the engine
+//! (`goa2::engine::replay`) on a separate thread and returns the `Viewer::All` view (`reveal_all`):
+//! everyone's hands and face-down cards. That is why the routes only exist with `GOA2_REPLAY_API` or
+//! `GOA2_ADMIN_TOKEN` (`config::Admin`), and the shared link, which shows the same view to someone who
+//! is not an administrator, is a baked file of a game **that has already ended** (`shares.rs`).
 //!
-//! O Python guarda até 8 cursores refeitos em memória; aqui não há cache: refazer custa de 3 a 15
-//! microssegundos por decisão, e um `State` guardado é memória que não tem teto por pedido.
+//! Python keeps up to 8 redone cursors in memory; here there is no cache: redoing costs 3 to 15
+//! microseconds per decision, and a stored `State` is memory with no cap per request.
 
 use crate::store::{self, Log};
 use goa2::data::HeroDef;
@@ -28,9 +28,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-/// Um objeto JSON que guarda cada valor como o texto que veio: a ordem das chaves e os números
-/// grandes saem exatamente como entraram. Precisa porque a semente da partida tem 128 bits e o
-/// `Value` do `serde_json` só guarda números até 64.
+/// A JSON object that stores each value as the text that came: the key order and the large
+/// numbers come out exactly as they went in. Needed because the game seed is 128 bits and
+/// `serde_json`'s `Value` only stores numbers up to 64.
 #[derive(Debug, Default)]
 pub struct RawObject(Vec<(String, Box<RawValue>)>);
 
@@ -47,7 +47,7 @@ impl RawObject {
             .map(|(_, v)| &**v)
     }
 
-    /// O valor como `Value`, para os campos pequenos (nunca a semente).
+    /// The value as a `Value`, for the small fields (never the seed).
     pub fn value(&self, key: &str) -> Option<Value> {
         self.get(key)
             .and_then(|v| serde_json::from_str(v.get()).ok())
@@ -58,7 +58,7 @@ impl RawObject {
     }
 }
 
-/// O texto JSON de um valor, como `Box<RawValue>`.
+/// The JSON text of a value, as a `Box<RawValue>`.
 pub fn raw<T: Serialize>(value: &T) -> Box<RawValue> {
     serde_json::value::to_raw_value(value).unwrap_or_else(|_| RawValue::NULL.to_owned())
 }
@@ -95,22 +95,22 @@ impl Serialize for RawObject {
     }
 }
 
-/// Um id de partida que vira nome de arquivo: o Python recusa `/`, `\` e o que começa com `.`
-/// (`_replay_candidate_path`); aqui também o texto vazio e o byte nulo.
+/// A game id that becomes a file name: Python refuses `/`, `\` and anything that starts with `.`
+/// (`_replay_candidate_path`); here also the empty text and the null byte.
 pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && !id.contains(['/', '\\', '\0']) && !id.starts_with('.')
 }
 
-/// O log inteiro de uma partida: o cabeçalho como foi gravado e as decisões.
+/// A game's whole log: the header as it was written and the decisions.
 pub struct Loaded {
     pub header: RawObject,
     pub log: Log,
 }
 
 pub enum LoadError {
-    /// Não há arquivo.
+    /// There is no file.
     Missing,
-    /// O arquivo não se lê (sem cabeçalho, linha que não é JSON...): 422 com o texto.
+    /// The file cannot be read (no header, a line that is not JSON...): 422 with the text.
     Bad(String),
 }
 
@@ -123,7 +123,7 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     Ok(Loaded { header, log })
 }
 
-/// `{index, type, r, t, hero, card, sel}` de uma decisão: o que o visualizador mostra de cada uma.
+/// `{index, type, r, t, hero, card, sel}` of a decision: what the viewer shows of each one.
 pub fn decision_summary(index: usize, d: &Value) -> Value {
     let field = |key: &str| d.get(key).cloned().unwrap_or(Value::Null);
     json!({
@@ -137,7 +137,7 @@ pub fn decision_summary(index: usize, d: &Value) -> Value {
     })
 }
 
-/// `GET /replays/{id}`: o cabeçalho e a lista das decisões **cruas** (com os `ov_rewind`).
+/// `GET /replays/{id}`: the header and the list of **raw** decisions (with the `ov_rewind`s).
 #[derive(Serialize)]
 pub struct Meta<'a> {
     pub setup: &'a RawObject,
@@ -157,9 +157,9 @@ pub fn meta(loaded: &Loaded) -> Meta<'_> {
     }
 }
 
-/// `index_for_round_turn`: quantas decisões aplicar para chegar ao começo da rodada `round` (e do
-/// turno `turn`): a posição da primeira decisão nesse momento ou depois dele; passou do fim, o
-/// tamanho da lista.
+/// `index_for_round_turn`: how many decisions to apply to reach the start of round `round` (and of
+/// turn `turn`): the position of the first decision at that moment or after it; past the end, the
+/// list's length.
 pub fn index_for_round_turn(decisions: &[Value], round: i64, turn: Option<i64>) -> usize {
     let at_or_after = |d: &Value| {
         let r = d.get("r").and_then(Value::as_i64).unwrap_or(0);
@@ -177,8 +177,8 @@ pub fn index_for_round_turn(decisions: &[Value], round: i64, turn: Option<i64>) 
         .unwrap_or(decisions.len())
 }
 
-/// `GET /replays`: uma linha por log, do mais novo para o mais velho. Lê cada arquivo em fluxo (o
-/// cabeçalho e a contagem de linhas), sem guardar nenhum inteiro; `cap` limita quantos saem.
+/// `GET /replays`: one line per log, from newest to oldest. Reads each file as a stream (the
+/// header and the line count), keeping none whole; `cap` limits how many come out.
 pub fn list(dir: &Path, cap: Option<usize>) -> Vec<RawObject> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -192,14 +192,14 @@ pub fn list(dir: &Path, cap: Option<usize>) -> Vec<RawObject> {
         let Some(entry) = list_entry(&path) else {
             continue;
         };
-        // `created_at or 0`: ausente, nulo ou zero valem 0.
+        // `created_at or 0`: absent, null or zero count as 0.
         let created = entry
             .value("created_at")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
         found.push((created, entry));
     }
-    // Estável e decrescente: empate fica na ordem em que a pasta listou, como o `sort(reverse=True)`.
+    // Stable and descending: a tie stays in the order the folder listed, like `sort(reverse=True)`.
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     let take = cap.unwrap_or(found.len());
     found.into_iter().take(take).map(|(_, e)| e).collect()
@@ -211,8 +211,8 @@ fn list_entry(path: &Path) -> Option<RawObject> {
     if header.value("type").as_ref().and_then(Value::as_str) != Some("setup") {
         return None;
     }
-    // `sum(1 for line in fh if line.strip())`: toda linha não vazia depois do cabeçalho, inclusive
-    // a telemetria do relógio.
+    // `sum(1 for line in fh if line.strip())`: every non-empty line after the header, including
+    // the clock telemetry.
     let mut records = 0usize;
     for line in lines {
         if !line.ok()?.trim().is_empty() {
@@ -240,13 +240,13 @@ fn list_entry(path: &Path) -> Option<RawObject> {
     Some(entry)
 }
 
-/// `winner_of(state) is not None`: a partida tem vencedor (o herói sozinho ou o time).
+/// `winner_of(state) is not None`: the game has a winner (the lone hero or the team).
 pub fn has_winner(st: &State) -> bool {
     st.individual_winner.is_some() || st.winner.is_some()
 }
 
-/// O `winner` do corpo de uma posição (`winner_of`): o id do herói que venceu sozinho, senão o time
-/// (`RED`/`BLUE`), senão `null`. É o campo do estado, sem olhar a fase.
+/// The `winner` of a position's body (`winner_of`): the id of the hero who won alone, otherwise the team
+/// (`RED`/`BLUE`), otherwise `null`. It is the state's field, without looking at the phase.
 pub fn winner_value(game: &Game, st: &State) -> Value {
     if let Some(hero) = st.individual_winner {
         return game
@@ -261,8 +261,8 @@ pub fn winner_value(game: &Game, st: &State) -> Value {
     }
 }
 
-/// `state_body`: `{view, position, winner}` de uma posição. A visão é a onisciente. O corpo do
-/// replay e o do compartilhamento saem desta função, então são iguais para o mesmo índice.
+/// `state_body`: `{view, position, winner}` of a position. The view is the omniscient one. The replay's
+/// body and the share's come out of this function, so they are equal for the same index.
 pub fn state_body(
     game: &Game,
     st: &State,
@@ -277,8 +277,8 @@ pub fn state_body(
     position.insert("total_decisions".into(), json!(total));
     let mut body = Map::with_capacity(3);
     let mut view = view::build(game, st, Viewer::All);
-    // `build_session_from_setup`: o replay guarda as regras do relógio para inspeção (`time_control`
-    // da visão), mas não o relógio em si (`clock` fica nulo).
+    // `build_session_from_setup`: the replay keeps the clock rules for inspection (the view's `time_control`),
+    // but not the clock itself (`clock` stays null).
     if let (Some(time_control), Some(fields)) = (time_control, view.as_object_mut()) {
         fields.insert("time_control".into(), time_control.to_json());
     }
@@ -288,7 +288,7 @@ pub fn state_body(
     Value::Object(body)
 }
 
-/// A posição pedida: `?decision=N`, `?round=R[&turn=T]` ou o fim da partida.
+/// The requested position: `?decision=N`, `?round=R[&turn=T]` or the end of the game.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Decision(i64),
@@ -297,7 +297,7 @@ pub enum Target {
 }
 
 impl Target {
-    /// `decision` vence `round`, que vence o fim; o índice fica entre 0 e `total`.
+    /// `decision` beats `round`, which beats the end; the index stays between 0 and `total`.
     pub fn index(self, decisions: &[Value]) -> usize {
         let total = decisions.len();
         let wanted = match self {
@@ -311,8 +311,8 @@ impl Target {
     }
 }
 
-/// `GET /replays/{id}/state`: refaz a partida até a posição e devolve o corpo. Em erro, o texto do
-/// 422 do Python.
+/// `GET /replays/{id}/state`: redoes the game up to the position and returns the body. On error, the text of
+/// Python's 422.
 pub fn state_at(
     loaded: &Loaded,
     target: Target,
@@ -321,9 +321,9 @@ pub fn state_at(
 ) -> Result<Value, String> {
     let decisions = &loaded.log.decisions;
     let index = target.index(decisions);
-    // `replay::rewind(.., to, ..)` é "a partida depois dos primeiros `to` registros crus, com os
-    // `ov_rewind` resolvidos": a posição do cursor do Python. A sessão tem o desfazer ligado,
-    // como a do Python (`create_rollback_snapshots`), para o `rollback` do log se refazer.
+    // `replay::rewind(.., to, ..)` is "the game after the first `to` raw records, with the
+    // `ov_rewind`s resolved": the position of Python's cursor. The session has the undo on,
+    // like Python's (`create_rollback_snapshots`), so the log's `rollback` can be redone.
     let replayed = replay::rewind(
         &loaded.log.setup,
         decisions,
@@ -342,7 +342,7 @@ pub fn state_at(
     ))
 }
 
-/// O texto do 422 de uma reconstrução que falhou.
+/// The text of the 422 of a rebuild that failed.
 pub fn reconstruction_failed(cursor: usize, error: &ReplayError) -> String {
     let at = match error {
         ReplayError::Record {
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(index_for_round_turn(&log, 1, None), 0);
         assert_eq!(index_for_round_turn(&log, 1, Some(2)), 2);
         assert_eq!(index_for_round_turn(&log, 2, None), 3);
-        // Um momento que não houve cai na decisão seguinte, não no fim.
+        // A moment that did not happen falls on the next decision, not at the end.
         assert_eq!(index_for_round_turn(&log, 2, Some(2)), 4);
         assert_eq!(index_for_round_turn(&log, 3, None), 5);
         assert_eq!(Target::Decision(99).index(&log), 5);

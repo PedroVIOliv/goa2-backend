@@ -1,10 +1,10 @@
-//! As rotas REST das jogadas (`routes_games.py`): `GET /games/{id}`, `ready`, `cards`, `uncommit`,
-//! `pass`, `planning-done`, `input`, `advance`, `rollback` e `cheats/gold`.
+//! The REST routes of the moves (`routes_games.py`): `GET /games/{id}`, `ready`, `cards`, `uncommit`,
+//! `pass`, `planning-done`, `input`, `advance`, `rollback` and `cheats/gold`.
 //!
-//! A ordem das conferências é a do FastAPI: **corpo que não é JSON (422), autenticação (401, 403),
-//! campos do corpo (422), espectador (403)** e só então a partida (`live/rest_side.rs`), que passa
-//! pela mesma transação das jogadas do WebSocket. Quem não declara corpo no Python (`uncommit`,
-//! `pass`, `planning-done`, `advance`, `rollback`) também não lê o corpo aqui.
+//! The order of checks is FastAPI's: **body that is not JSON (422), authentication (401, 403),
+//! body fields (422), spectator (403)** and only then the game (`live/rest_side.rs`), which goes
+//! through the same transaction as the WebSocket moves. Whoever does not declare a body in Python (`uncommit`,
+//! `pass`, `planning-done`, `advance`, `rollback`) does not read the body here either.
 
 use crate::live::{Cmd, RestOp, Seat};
 use crate::registry::{GameError, Registry};
@@ -17,7 +17,7 @@ use axum::response::Response;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
-/// `get_current_player`: o token é da partida da URL.
+/// `get_current_player`: the token is from the URL's game.
 fn identify(reg: &Registry, headers: &HeaderMap, game_id: &str) -> Result<Seat, Response> {
     let (token_game, seat) = bearer(reg, headers)?;
     if token_game != game_id {
@@ -29,7 +29,7 @@ fn identify(reg: &Registry, headers: &HeaderMap, game_id: &str) -> Result<Seat, 
     Ok(seat)
 }
 
-/// Quem joga: o espectador é recusado com o texto de cada rota.
+/// Who plays: the spectator is refused with each route's text.
 fn player(seat: Seat, spectator: &'static str) -> Result<Seat, Response> {
     match seat {
         Seat::Hero(_) => Ok(seat),
@@ -37,7 +37,7 @@ fn player(seat: Seat, spectator: &'static str) -> Result<Seat, Response> {
     }
 }
 
-/// `GameNotFoundError`, que o Python devolve como 404 com o id.
+/// `GameNotFoundError`, which Python returns as 404 with the id.
 fn game_error(game_id: &str, error: GameError) -> Response {
     match error {
         GameError::NotFound => detail(StatusCode::NOT_FOUND, format!("Game '{game_id}' not found")),
@@ -45,9 +45,9 @@ fn game_error(game_id: &str, error: GameError) -> Response {
     }
 }
 
-/// Entrega a operação à tarefa da partida e devolve a resposta dela.
+/// Hands the operation to the game task and returns its answer.
 async fn run(reg: &Arc<Registry>, game_id: &str, seat: Seat, op: RestOp) -> Response {
-    // Uma partida que saiu da memória entre o `game` e o envio (a fila fechou) sobe de novo.
+    // A game that left memory between the `game` and the send (the queue closed) loads again.
     let mut op = Some(op);
     for _ in 0..3 {
         let commands = match reg.game(game_id).await {
@@ -64,7 +64,7 @@ async fn run(reg: &Arc<Registry>, game_id: &str, seat: Seat, op: RestOp) -> Resp
             reply,
         };
         if let Err(failed) = commands.send(cmd).await {
-            // A fila fechou antes de a partida ler o comando: o `op` volta para a próxima volta.
+            // The queue closed before the game read the command: the `op` goes back for the next pass.
             if let Cmd::Rest { op: back, .. } = failed.0 {
                 op = Some(back);
             }
@@ -76,7 +76,7 @@ async fn run(reg: &Arc<Registry>, game_id: &str, seat: Seat, op: RestOp) -> Resp
                 StatusCode::from_u16(failure.status).unwrap_or(StatusCode::BAD_REQUEST),
                 failure.detail,
             ),
-            // A tarefa caiu com o comando na mão (pânico fora da transação).
+            // The task fell with the command in hand (panic outside the transaction).
             Err(_) => detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"),
         };
     }
@@ -91,7 +91,7 @@ pub async fn view(State(reg): Reg, Path(game_id): Path<String>, headers: HeaderM
     }
 }
 
-/// Uma rota sem corpo: autentica, recusa o espectador e manda a operação.
+/// A route with no body: authenticates, refuses the spectator and sends the operation.
 async fn bodyless(
     reg: Arc<Registry>,
     game_id: String,
@@ -154,7 +154,7 @@ pub async fn rollback(
     bodyless(reg, game_id, headers, spectator, RestOp::Rollback).await
 }
 
-/// `POST /games/{id}/ready`: `{"ready": bool}` (verdadeiro se faltar).
+/// `POST /games/{id}/ready`: `{"ready": bool}` (true if missing).
 pub async fn ready(
     State(reg): Reg,
     Path(game_id): Path<String>,
@@ -219,7 +219,7 @@ pub async fn commit_card(
     run(&reg, &game_id, seat, RestOp::Commit(card_id)).await
 }
 
-/// `POST /games/{id}/input`: `{"request_id": str (não vazio), "selection": qualquer coisa}`.
+/// `POST /games/{id}/input`: `{"request_id": str (non-empty), "selection": anything}`.
 pub async fn input(
     State(reg): Reg,
     Path(game_id): Path<String>,

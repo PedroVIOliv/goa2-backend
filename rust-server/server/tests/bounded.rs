@@ -1,10 +1,10 @@
-//! A decisão limitada do `ismcts` (B11a, `goa2/server/bounded_compute.py`): cada queda para a regra de
-//! bolso forçada por um agente que erra, demora ou joga o que não pode, com a jogada de reserva, a
-//! linha de log do Python e as métricas; a busca abandonada que para; a decisão cancelada; o
-//! pânico que não derruba nada; e a partida que segue (e fecha) com a queda no meio.
+//! The bounded decision of `ismcts` (B11a, `goa2/server/bounded_compute.py`): each fallback to the rule of
+//! thumb forced by an agent that errs, takes too long or plays what it cannot, with the reserve move, the
+//! Python log line and the metrics; the abandoned search that stops; the cancelled decision; the
+//! panic that takes nothing down; and the game that goes on (and closes) with the fallback in the middle.
 //!
-//! As métricas e o log são do processo e os testes rodam juntos: cada um pega a `SERIAL` e filtra as
-//! linhas pelo `game=` da sua partida.
+//! The metrics and the log are the process's and the tests run together: each takes the `SERIAL` and filters the
+//! lines by its game's `game=`.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -24,20 +24,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Um teste por vez mexe nas métricas e no log do processo.
+/// One test at a time touches the process's metrics and log.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const HERO: u8 = 1;
 const HERO_ID: &str = "hero_brogan";
 
-/// O que o agente de mentira faz no lugar de decidir.
+/// What the fake agent does instead of deciding.
 #[derive(Clone)]
 enum Act {
     Fail(Failure),
     Panic,
-    /// Dorme e depois joga a primeira carta (a busca que passou do prazo).
+    /// Sleeps and then plays the first card (the search that went past the deadline).
     Sleep(Duration),
-    /// Joga o passe com cartas na mão: uma jogada que o pedido não aceita.
+    /// Plays the pass with cards in hand: a move the request does not accept.
     PassWithCards,
 }
 
@@ -52,7 +52,7 @@ impl Mind for Scripted {
     ) -> Result<Plan, Failure> {
         match &self.0 {
             Act::Fail(f) => Err(f.clone()),
-            Act::Panic => panic!("a busca quebrou"),
+            Act::Panic => panic!("the search broke"),
             Act::Sleep(d) => {
                 std::thread::sleep(*d);
                 Ok(Plan::Commit(st.heroes[hero as usize].hand[0]))
@@ -70,16 +70,16 @@ impl Mind for Scripted {
         _: &goa2::domain::state::State,
         _: &Ask<'_>,
     ) -> Result<Option<Answer>, Failure> {
-        Err(Failure::Error("o teste só planeja".into()))
+        Err(Failure::Error("the test only plans".into()))
     }
 }
 
-/// O primeiro planejamento de uma partida 1x1: quem decide é o Brogan.
+/// The first planning of a 1x1 game: the one who decides is Brogan.
 fn planning_ctx() -> Ctx {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("game");
     st.events = Events::numbers_only();
     let owed = Owed::Plan {
         hero: HERO,
@@ -107,10 +107,10 @@ fn play(ctx: &Ctx, game_id: &str, act: Act, bounds: Bounds) -> Play {
     }
 }
 
-/// A jogada de reserva de um agente novo: a que o Python dá com `HeuristicAgent(seed)`.
+/// The reserve move of a new agent: the one Python gives with `HeuristicAgent(seed)`.
 fn reserve_move(ctx: &Ctx) -> Choice {
     let mut thumb = fallback_thumb(&ctx.game, 99);
-    decide(&mut *thumb, ctx).expect("a regra de bolso joga")
+    decide(&mut *thumb, ctx).expect("the rule of thumb plays")
 }
 
 fn lines_of(game_id: &str) -> Vec<String> {
@@ -127,7 +127,7 @@ fn bounds(queue_ms: u64, search_ms: u64) -> Bounds {
     }
 }
 
-/// Liga a captura e zera as métricas; devolve a trava do teste.
+/// Turns on capture and zeroes the metrics; returns the test's lock.
 async fn begin() -> tokio::sync::MutexGuard<'static, ()> {
     let guard = SERIAL.lock().await;
     logging::set_level(Level::Debug);
@@ -140,7 +140,7 @@ async fn begin() -> tokio::sync::MutexGuard<'static, ()> {
 async fn a_search_that_decides_in_time_answers_without_a_fallback() {
     let _guard = begin().await;
     let ctx = planning_ctx();
-    // A busca joga a primeira carta: o que ela devolve é o que vale, e nada cai.
+    // The search plays the first card: what it returns is what counts, and nothing falls back.
     let first = ctx.st.heroes[HERO as usize].hand[0];
     let done = bounded::run_bounded(
         bots::permits(1),
@@ -173,7 +173,7 @@ async fn no_free_slot_in_the_queue_timeout_falls_back_to_the_pocket_rule() {
     let _guard = begin().await;
     let ctx = planning_ctx();
     let started = Instant::now();
-    // Nenhuma vaga: a decisão espera `queue` e cai, sem tocar na busca.
+    // No slot: the decision waits `queue` and falls back, without touching the search.
     let done = bounded::run_bounded(
         Arc::new(tokio::sync::Semaphore::new(0)),
         play(&ctx, "qt1", Act::Panic, bounds(60, 5000)),
@@ -183,7 +183,7 @@ async fn no_free_slot_in_the_queue_timeout_falls_back_to_the_pocket_rule() {
     assert_eq!(done.outcome, Ok(reserve_move(&ctx)));
     assert!(
         done.fallback.is_some(),
-        "o agente de reserva fica para a próxima"
+        "the spare agent stays for the next one"
     );
     let m = bounded::metrics();
     assert_eq!((m.total_calls, m.fallback_queue_timeout), (1, 1));
@@ -236,7 +236,7 @@ async fn a_search_that_overruns_the_timeout_falls_back_and_its_late_result_is_dr
     let ctx = planning_ctx();
     let permits = bots::permits(1);
     let started = Instant::now();
-    // A busca dorme 400 ms e o prazo é de 100 ms: a decisão cai no prazo, a thread termina depois.
+    // The search sleeps 400 ms and the deadline is 100 ms: the decision falls back at the deadline, the thread ends later.
     let done = bounded::run_bounded(
         Arc::clone(&permits),
         play(
@@ -249,20 +249,20 @@ async fn a_search_that_overruns_the_timeout_falls_back_and_its_late_result_is_dr
     .await;
     assert!(
         started.elapsed() >= Duration::from_millis(400),
-        "espera a thread acabar"
+        "wait for the thread to finish"
     );
     assert_eq!(
         done.outcome,
         Ok(reserve_move(&ctx)),
-        "vale a reserva, não a tardia"
+        "the spare one counts, not the late one"
     );
     assert!(
         done.brain.is_some(),
-        "o agente volta junto com o resultado descartado"
+        "the agent comes back along with the discarded result"
     );
     let m = bounded::metrics();
     assert_eq!((m.fallback_search_timeout, m.late_completions), (1, 1));
-    // A vaga só volta quando a thread abandonada acaba: é o teto de buscas do processo.
+    // The slot only comes back when the abandoned thread ends: it is the process's cap on searches.
     assert_eq!(permits.available_permits(), 1);
     let lines = lines_of("st1");
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -283,7 +283,7 @@ async fn a_search_that_overruns_the_timeout_falls_back_and_its_late_result_is_dr
 async fn a_move_the_request_does_not_take_falls_back_as_invalid_decision() {
     let _guard = begin().await;
     let ctx = planning_ctx();
-    // O Python confere a jogada antes de entregá-la: passar com cartas na mão não pode.
+    // Python checks the move before delivering it: passing with cards in hand is not allowed.
     let done = bounded::run_bounded(
         bots::permits(1),
         play(&ctx, "iv1", Act::PassWithCards, bounds(1000, 5000)),
@@ -313,17 +313,17 @@ async fn an_error_or_a_panic_of_the_search_falls_back_as_error() {
     for (id, act, text) in [
         (
             "er1",
-            Act::Fail(Failure::Error("a busca não soube".into())),
-            "a busca não soube",
+            Act::Fail(Failure::Error("the search did not know".into())),
+            "the search did not know",
         ),
-        ("er2", Act::Panic, "the bot panicked: a busca quebrou"),
+        ("er2", Act::Panic, "the bot panicked: the search broke"),
     ] {
         let done =
             bounded::run_bounded(bots::permits(1), play(&ctx, id, act, bounds(1000, 5000))).await;
         assert_eq!(done.outcome, Ok(reserve_move(&ctx)), "{id}");
         assert!(
             done.brain.is_some(),
-            "o pânico não leva o agente embora ({id})"
+            "the panic does not take the agent away ({id})"
         );
         let lines = lines_of(id);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -341,7 +341,7 @@ async fn an_error_or_a_panic_of_the_search_falls_back_as_error() {
 async fn when_the_pocket_rule_fails_too_the_bot_gives_up_with_the_log_line() {
     let _guard = begin().await;
     let mut ctx = planning_ctx();
-    // Um lance de pedido sem pedido aberto: nem a busca nem a regra de bolso têm o que responder.
+    // A request move with no open request: neither the search nor the rule of thumb has anything to answer.
     ctx.owed = Owed::Input {
         hero: HERO,
         request_id: "r1".into(),
@@ -351,7 +351,7 @@ async fn when_the_pocket_rule_fails_too_the_bot_gives_up_with_the_log_line() {
         play(
             &ctx,
             "ff1",
-            Act::Fail(Failure::Error("falhou".into())),
+            Act::Fail(Failure::Error("failed".into())),
             bounds(1000, 5000),
         ),
     )
@@ -400,15 +400,15 @@ async fn the_plain_bot_has_no_fallback_and_a_panic_is_only_an_error() {
     .await;
     assert_eq!(
         outcome,
-        Err("the bot panicked: a busca quebrou".to_string())
+        Err("the bot panicked: the search broke".to_string())
     );
     assert!(brain.is_some());
-    // O `heuristic` não entra nas métricas nem no log da busca.
+    // The `heuristic` does not enter the metrics nor the search log.
     assert_eq!(bounded::metrics().total_calls, 0);
     assert!(lines_of("pl1").is_empty());
 }
 
-/// A busca de verdade abandonada para quando o prazo passa: não segue até o fim das iterações.
+/// The real abandoned search stops when the deadline passes: it does not go on to the end of the iterations.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_real_search_stops_at_the_cancel_instead_of_running_on() {
     let _guard = begin().await;
@@ -418,12 +418,12 @@ async fn an_abandoned_real_search_stops_at_the_cancel_instead_of_running_on() {
         timeout_seconds: 60.0,
         ..Search::default()
     };
-    let brain = Brain::build(&ctx.game, BotKind::Ismcts, &search, 5, 2).expect("busca");
+    let brain = Brain::build(&ctx.game, BotKind::Ismcts, &search, 5, 2).expect("search");
     let mut p = play(&ctx, "rs1", Act::Panic, bounds(1000, 30));
     p.brain = Box::new(brain);
     let started = Instant::now();
     let done = bounded::run_bounded(bots::permits(1), p).await;
-    // 30 ms de prazo contra 4096 iterações em 60 s: só termina cedo se o pedido de parar chegou.
+    // 30 ms deadline against 4096 iterations in 60 s: it only ends early if the stop request arrived.
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -433,7 +433,7 @@ async fn an_abandoned_real_search_stops_at_the_cancel_instead_of_running_on() {
     assert_eq!(bounded::metrics().late_completions, 1);
 }
 
-// ---- A partida segue (e fecha) com a queda no meio -----------------------------------------------
+// ---- The game goes on (and closes) with the fallback in the middle ------------------------------
 
 fn live_with(
     brain: Brain,
@@ -445,10 +445,10 @@ fn live_with(
     mpsc::Sender<Cmd>,
     mpsc::Receiver<Cmd>,
 ) {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (mut game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("game");
     game.tracks_reveals = true;
     st.events = Events::on();
     let side = BotSide::with_specs(&game, id, &[(HERO, spec)], Duration::ZERO, bots::permits(2))
@@ -487,7 +487,7 @@ async fn the_game_applies_the_reserve_move_and_keeps_playing_after_a_fallback() 
     let _guard = begin().await;
     let (mut live, mut out, _tx, mut rx) = live_with(
         Brain::Custom(Box::new(Scripted(Act::Fail(Failure::Error(
-            "falhou".into(),
+            "failed".into(),
         ))))),
         ismcts_spec(5.0),
         "lv1",
@@ -496,9 +496,9 @@ async fn the_game_applies_the_reserve_move_and_keeps_playing_after_a_fallback() 
     live.handle(Cmd::Poke);
     let answer = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
         Ok(Some(Cmd::Bot(answer))) => answer,
-        _ => panic!("esperava a resposta do bot"),
+        _ => panic!("expected the bot's answer"),
     };
-    // A queda é a jogada: uma carta da mão, e o agente de reserva volta com a resposta.
+    // The fallback is the move: a card from the hand, and the reserve agent comes back with the answer.
     assert!(
         matches!(answer.outcome, Ok(Choice::Card(_))),
         "{:?}",
@@ -515,7 +515,7 @@ async fn the_game_applies_the_reserve_move_and_keeps_playing_after_a_fallback() 
     }
     assert_eq!(
         views, 1,
-        "o humano vê a jogada do bot como uma `STATE_UPDATE`"
+        "the human sees the bot's move as a `STATE_UPDATE`"
     );
     let lines = lines_of("lv1");
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -528,17 +528,17 @@ async fn the_game_applies_the_reserve_move_and_keeps_playing_after_a_fallback() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_the_game_stops_the_search_that_is_still_running() {
     let _guard = begin().await;
-    // Uma busca de verdade que, sozinha, levaria um minuto.
+    // A real search that, on its own, would take a minute.
     let search = Search {
         iterations: 4096,
         timeout_seconds: 60.0,
         ..Search::default()
     };
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, _) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
-    let brain = Brain::build(&game, BotKind::Ismcts, &search, 5, 2).expect("busca");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("game");
+    let brain = Brain::build(&game, BotKind::Ismcts, &search, 5, 2).expect("search");
     let mut spec = BotSpec::new(BotKind::Ismcts);
     spec.search = Some(search);
     let (mut live, _out, _tx, mut rx) = live_with(brain, spec, "cl1");
@@ -546,11 +546,11 @@ async fn closing_the_game_stops_the_search_that_is_still_running() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     let before = Instant::now();
     drop(live);
-    // A thread vê o pedido de parar e acaba logo (sem isso ocuparia a vaga por um minuto): a resposta
-    // que volta é a da decisão cancelada. Na partida de verdade a fila já fechou e ela se perde.
+    // The thread sees the stop request and ends soon (without that it would occupy the slot for a minute): the answer
+    // that comes back is that of the cancelled decision. In the real game the queue has already closed and it is lost.
     let answer = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
         Ok(Some(Cmd::Bot(answer))) => answer,
-        _ => panic!("a busca fechada devia devolver a decisão cancelada"),
+        _ => panic!("the closed search should return the cancelled decision"),
     };
     assert!(
         before.elapsed() < Duration::from_secs(5),
@@ -565,7 +565,7 @@ async fn closing_the_game_stops_the_search_that_is_still_running() {
 
 #[test]
 fn the_reserve_seed_is_the_python_one() {
-    // Os números saem do Python: `game_entropy("game-x")` e `game_entropy ^ (sha1(hero_id)[:8] & mask63)`.
+    // The numbers come from Python: `game_entropy("game-x")` and `game_entropy ^ (sha1(hero_id)[:8] & mask63)`.
     assert_eq!(bots::game_entropy("game-x"), 3_635_014_676_952_283_890);
     assert_eq!(
         bots::fallback_seed("game-x", HERO_ID),

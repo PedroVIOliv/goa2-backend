@@ -1,11 +1,11 @@
-//! Um comando que entra em pânico não derruba a partida, nem as outras.
+//! A command that panics does not take the game down, nor the others.
 //!
-//! O pânico de teste é real e vem do motor: com um herói ainda não portado (a Cordelia, beta, que só
-//! sai no lançamento oficial), fechar o planejamento cai num `not_ported!` ao montar as ações da
-//! carta do primeiro a agir; por isso ela joga a carta de maior iniciativa e o adversário a de menor.
-//! A partida é montada direto com o motor, sem passar pelo `POST /games` (que não aceita esse
-//! herói). Quando a Cordelia for portada, este caminho deixa de entrar em pânico e o teste precisa
-//! de outro.
+//! The test panic is real and comes from the engine: with a hero not yet ported (Cordelia, beta, who only
+//! comes out at the official release), closing planning falls into a `not_ported!` when building the card's
+//! actions of the first to act; that is why she plays the highest-initiative card and the opponent the lowest.
+//! The game is assembled directly with the engine, without going through `POST /games` (which does not accept this
+//! hero). When Cordelia is ported, this path stops panicking and the test needs
+//! another.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -16,18 +16,18 @@ use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-/// Uma partida com duas conexões já dentro: Arien x Brogan, ou (`broken`) Cordelia x Gydion, que
-/// entra em pânico ao fechar o planejamento (quem joga a carta mais forte age primeiro).
+/// A game with two connections already in: Arien x Brogan, or (`broken`) Cordelia x Gydion, which
+/// panics on closing planning (whoever plays the strongest card acts first).
 fn table(id: &str, broken: bool) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (red, blue) = if broken {
         ("Cordelia", "Gydion")
     } else {
         ("Arien", "Brogan")
     };
     let (game, mut st) =
-        create_game(board, &heroes, &[red], &[blue], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &[red], &[blue], GameType::Quick, 7).expect("game");
     st.events = Events::on();
     let ids = [game.heroes[0].id.clone(), game.heroes[1].id.clone()];
     let mut live = Live::new(
@@ -67,8 +67,8 @@ fn text(value: Value) -> String {
     serde_json::to_string(&value).unwrap()
 }
 
-/// O id da carta da mão do herói de maior (`strongest`) ou menor iniciativa, lido da
-/// `STATE_UPDATE` que a conexão recebeu.
+/// The id of the hero's card in hand with the highest (`strongest`) or lowest initiative, read from the
+/// `STATE_UPDATE` the connection received.
 fn pick_card(updates: &[Value], hero_id: &str, strongest: bool) -> String {
     let view = &updates[0]["view"];
     for team in view["teams"].as_object().unwrap().values() {
@@ -85,7 +85,7 @@ fn pick_card(updates: &[Value], hero_id: &str, strongest: bool) -> String {
             }
         }
     }
-    panic!("herói {hero_id} fora da visão");
+    panic!("hero {hero_id} outside the view");
 }
 
 fn commit(card: &str) -> String {
@@ -94,14 +94,14 @@ fn commit(card: &str) -> String {
 
 #[test]
 fn release_profile_keeps_unwinding() {
-    // `panic = "abort"` no perfil release tornaria o `catch_unwind` inútil.
+    // `panic = "abort"` in the release profile would make `catch_unwind` useless.
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
-        .expect("Cargo.toml da raiz");
+        .expect("root Cargo.toml");
     let abort = manifest
         .lines()
         .map(str::trim)
         .any(|l| !l.starts_with('#') && l.replace(' ', "").starts_with("panic=\"abort\""));
-    assert!(!abort, "o perfil release não pode usar panic = \"abort\"");
+    assert!(!abort, "the release profile cannot use panic = \"abort\"");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
     let card0 = pick_card(&first0, &ids[0], true);
     let card1 = pick_card(&first1, &ids[1], false);
 
-    // O primeiro comando é comum e passa.
+    // The first command is ordinary and passes.
     live.handle(Cmd::Text {
         conn: 1,
         text: commit(&card0),
@@ -125,10 +125,10 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
     assert_eq!(
         drain(&mut rx1).len(),
         1,
-        "o outro jogador recebe só a STATE_UPDATE"
+        "the other player receives only the STATE_UPDATE"
     );
 
-    // O segundo fecha o planejamento: pânico dentro do motor.
+    // The second closes planning: panic inside the engine.
     let (phase, pending, hand, current) = (
         live.st.phase,
         live.st.pending_inputs.len(),
@@ -140,7 +140,11 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
         text: commit(&card1),
     });
     let author = drain(&mut rx1);
-    assert_eq!(author.len(), 1, "o autor recebe só o ERROR: {author:?}");
+    assert_eq!(
+        author.len(),
+        1,
+        "the author receives only the ERROR: {author:?}"
+    );
     assert_eq!(author[0]["type"], "ERROR");
     assert!(
         author[0]["detail"]
@@ -150,7 +154,7 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
     );
     assert!(
         drain(&mut rx0).is_empty(),
-        "o outro jogador não fica sabendo"
+        "the other player does not find out"
     );
     assert_eq!(
         (
@@ -160,10 +164,10 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
             live.st.heroes[1].current
         ),
         (phase, pending, hand, current),
-        "o estado voltou ao de antes do comando"
+        "the state went back to what it was before the command"
     );
 
-    // A partida segue: o mesmo estado responde e o jogador pode tentar de novo.
+    // The game goes on: the same state answers and the player can try again.
     live.handle(Cmd::Text {
         conn: 2,
         text: text(json!({"type": "GET_VIEW"})),
@@ -180,7 +184,7 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
 
 #[test]
 fn other_games_do_not_notice() {
-    let (mut broken, mut b0, mut b1, bids) = table("quebrada", true);
+    let (mut broken, mut b0, mut b1, bids) = table("broken", true);
     let (mut healthy, mut h0, mut h1, hids) = table("sadia", false);
     let broken_cards = [
         pick_card(&drain(&mut b0), &bids[0], true),
@@ -191,7 +195,7 @@ fn other_games_do_not_notice() {
         pick_card(&drain(&mut h1), &hids[1], false),
     ];
 
-    // Na partida quebrada o segundo comando fecha o planejamento e entra em pânico.
+    // In the broken game the second command closes planning and panics.
     broken.handle(Cmd::Text {
         conn: 1,
         text: commit(&broken_cards[0]),
@@ -202,7 +206,7 @@ fn other_games_do_not_notice() {
     });
     assert_eq!(drain(&mut b1).last().unwrap()["type"], "ERROR");
 
-    // A partida saudável (sem o gatilho) fecha o planejamento sem problema.
+    // The healthy game (without the trigger) closes planning with no problem.
     healthy.handle(Cmd::Text {
         conn: 1,
         text: commit(&healthy_cards[0]),
@@ -214,14 +218,14 @@ fn other_games_do_not_notice() {
     let seen = drain(&mut h1);
     assert!(
         seen.iter().all(|m| m["type"] != "ERROR"),
-        "a outra partida viu o erro: {seen:?}"
+        "the other game saw the error: {seen:?}"
     );
     assert!(seen.iter().any(|m| m["type"] == "ACTION_RESULT"));
 }
 
 #[tokio::test]
 async fn game_task_survives_a_panicking_command() {
-    let (live, mut rx0, mut rx1, ids) = table("tarefa", true);
+    let (live, mut rx0, mut rx1, ids) = table("task", true);
     let card0 = pick_card(&drain(&mut rx0), &ids[0], true);
     let card1 = pick_card(&drain(&mut rx1), &ids[1], false);
     let (cmd_tx, cmd_rx) = mpsc::channel(8);
@@ -241,7 +245,7 @@ async fn game_task_survives_a_panicking_command() {
         })
         .await
         .unwrap();
-    // Depois do pânico a tarefa ainda atende.
+    // After the panic the task still serves.
     cmd_tx
         .send(Cmd::Text {
             conn: 2,
@@ -253,14 +257,14 @@ async fn game_task_survives_a_panicking_command() {
     while got.len() < 3 {
         match rx1.recv().await {
             Some(Out::Text(t)) => got.push(serde_json::from_slice::<Value>(&t).unwrap()),
-            other => panic!("fila fechada antes da hora: {other:?}"),
+            other => panic!("queue closed ahead of time: {other:?}"),
         }
     }
     assert_eq!(got[0]["type"], "STATE_UPDATE");
     assert_eq!(got[1]["type"], "ERROR");
     assert_eq!(got[2]["type"], "STATE_UPDATE");
-    assert!(!task.is_finished(), "a tarefa da partida caiu");
+    assert!(!task.is_finished(), "the game's task died");
     drop(cmd_tx);
     task.await
-        .expect("a tarefa termina limpa quando todos saem");
+        .expect("the task ends cleanly when everyone leaves");
 }

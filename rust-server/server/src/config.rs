@@ -1,8 +1,8 @@
-//! A configuração do processo, lida das variáveis de ambiente.
+//! The process configuration, read from environment variables.
 //!
-//! Os tetos de produto (partidas na memória, espectadores) nascem **desligados**; os que protegem
-//! a memória contra um cliente defeituoso (tamanho do quadro, filas, mensagens por segundo)
-//! nascem ligados com folga. Todos mudam por variável (decisão 5 do Jonathan, 07/12/2026).
+//! The product caps (games in memory, spectators) are born **off**; those that protect
+//! memory against a defective client (frame size, queues, messages per second)
+//! are born on with slack. All change by variable (Jonathan's decision 5, 2026-12-07).
 
 use crate::cors::Cors;
 use crate::logging::Level;
@@ -13,148 +13,148 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Teto de produto: `None` é desligado.
+/// Product cap: `None` is off.
 pub type Cap = Option<usize>;
 
-/// Quem pode usar as rotas de administração (`/replays`, `/shares`, `/bug-reports`), que mostram
-/// as mãos e as cartas viradas de todos (`server/admin.py`). Sem nenhuma das duas variáveis as
-/// rotas nem existem (404), e a visão onisciente fica fora de alcance.
+/// Who can use the admin routes (`/replays`, `/shares`, `/bug-reports`), which show
+/// everyone's hands and face-down cards (`server/admin.py`). Without either of the two variables the
+/// routes do not even exist (404), and the omniscient view is out of reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admin {
-    /// As rotas não são registradas (o padrão).
+    /// The routes are not registered (the default).
     Off,
-    /// `GOA2_REPLAY_API` ligada (desenvolvimento): sem autenticação.
+    /// `GOA2_REPLAY_API` on (development): no authentication.
     Open,
-    /// `GOA2_ADMIN_TOKEN`: `Authorization: Bearer <token>` em todo pedido.
+    /// `GOA2_ADMIN_TOKEN`: `Authorization: Bearer <token>` on every request.
     Token(String),
 }
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// `GOA2_HOST` e `GOA2_PORT` (padrão `0.0.0.0:8000`).
+    /// `GOA2_HOST` and `GOA2_PORT` (default `0.0.0.0:8000`).
     pub bind: SocketAddr,
-    /// `GOA2_MAX_GAMES`: partidas na memória ao mesmo tempo. Desligado. Cheio, a partida parada há
-    /// mais tempo e sem conexão sai da memória e volta do log no próximo acesso; se nenhuma pode
-    /// sair (todas com conexão, ou sem log), a criação recebe 503 e a volta de uma partida, 1013.
+    /// `GOA2_MAX_GAMES`: games in memory at the same time. Off. When full, the game idle for the
+    /// longest and with no connection leaves memory and comes back from the log on the next access; if none can
+    /// leave (all with a connection, or without a log), creation gets 503 and a game's return, 1013.
     pub max_games: Cap,
-    /// `GOA2_MAX_SPECTATORS`: espectadores por partida. Desligado. Cheio, o WebSocket fecha com
-    /// 1013 (tente de novo mais tarde).
+    /// `GOA2_MAX_SPECTATORS`: spectators per game. Off. When full, the WebSocket closes with
+    /// 1013 (try again later).
     pub max_spectators: Cap,
-    /// `GOA2_MAX_MESSAGE_BYTES`: tamanho de uma mensagem recebida. Padrão 64 KiB; acima, 1009.
+    /// `GOA2_MAX_MESSAGE_BYTES`: size of a received message. Default 64 KiB; above it, 1009.
     pub max_message_bytes: usize,
-    /// `GOA2_OUT_QUEUE`: mensagens à espera de envio por conexão. Padrão 8; cheia, a conexão
-    /// lenta é fechada (1013) e o frontend reconecta e recebe o estado inteiro.
+    /// `GOA2_OUT_QUEUE`: messages awaiting sending per connection. Default 8; when full, the slow
+    /// connection is closed (1013) and the frontend reconnects and receives the whole state.
     pub out_queue: usize,
-    /// `GOA2_COMMAND_QUEUE`: comandos à espera na tarefa da partida. Padrão 64; cheia, o autor
-    /// recebe `ERROR`.
+    /// `GOA2_COMMAND_QUEUE`: commands waiting in the game task. Default 64; when full, the author
+    /// gets `ERROR`.
     pub command_queue: usize,
-    /// `GOA2_MAX_MSGS_PER_SEC`: mensagens por conexão por segundo. Padrão 100; `0` desliga. Passou,
-    /// o autor recebe `ERROR`; dois segundos seguidos passando, a conexão fecha (1008).
+    /// `GOA2_MAX_MSGS_PER_SEC`: messages per connection per second. Default 100; `0` turns it off. Past it,
+    /// the author gets `ERROR`; two seconds in a row past it, the connection closes (1008).
     pub max_msgs_per_sec: u32,
-    /// `GOA2_TEST_SEED`: a semente (decimal, até 128 bits) de toda partida criada. **Só para
-    /// teste**: serve para a sonda repetir no Rust a partida que gravou no Python.
+    /// `GOA2_TEST_SEED`: the seed (decimal, up to 128 bits) of every game created. **Test only**:
+    /// it lets the probe repeat in Rust the game it recorded in Python.
     pub test_seed: Option<u128>,
-    /// `GOA2_UNDO`: o desfazer (`ROLLBACK`) nas partidas criadas. Padrão ligado, como no Python;
-    /// `0`, `false` ou `off` desliga: nenhuma foto é guardada e `can_rollback` não aparece.
+    /// `GOA2_UNDO`: the undo (`ROLLBACK`) in the created games. Default on, as in Python;
+    /// `0`, `false` or `off` turns it off: no snapshot is stored and `can_rollback` does not appear.
     pub undo: bool,
-    /// O disco: o log de decisões e o `meta.json` de cada partida. `None` é o log desligado
-    /// (`GOA2_REPLAY=0`): nada vai para arquivo nem para a memória, e não há rewind, histórico nem
-    /// volta depois de um reinício. O padrão do **processo** é ligado (`from_env`); o `Default`
-    /// desta estrutura é desligado, para os testes não escreverem na pasta de trabalho.
+    /// The disk: the decision log and each game's `meta.json`. `None` is the log off
+    /// (`GOA2_REPLAY=0`): nothing goes to file or to memory, and there is no rewind, history or
+    /// return after a restart. The **process** default is on (`from_env`); this structure's
+    /// `Default` is off, so the tests do not write to the working folder.
     pub store: Option<Store>,
-    /// `GOA2_MAX_LOG_RECORDS`: registros de decisão por partida (padrão 50 mil, ~5 MB; 0 desliga).
-    /// Cheio, a partida para de aceitar jogadas (o que já está no log continua se refazendo).
+    /// `GOA2_MAX_LOG_RECORDS`: decision records per game (default 50,000, ~5 MB; 0 turns it off).
+    /// When full, the game stops accepting moves (what is already in the log can still be replayed).
     pub max_log_records: Cap,
-    /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta de rewind. Padrão 120 s.
+    /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: the deadline of a rewind proposal. Default 120 s.
     pub override_timeout: Duration,
-    /// `GOA2_REPLAY_API` e `GOA2_ADMIN_TOKEN` (ver `Admin`).
+    /// `GOA2_REPLAY_API` and `GOA2_ADMIN_TOKEN` (see `Admin`).
     pub admin: Admin,
-    /// `GOA2_SHARE_DIR` (padrão `data/shares`): os replays compartilhados já assados. `None` (o
-    /// `Default` da estrutura, para os testes não escreverem na pasta de trabalho) desliga o
-    /// compartilhamento: nenhum link nasce e todo `/shared/...` é 404.
+    /// `GOA2_SHARE_DIR` (default `data/shares`): the already baked shared replays. `None` (the
+    /// structure's `Default`, so the tests do not write to the working folder) turns
+    /// sharing off: no link is born and every `/shared/...` is 404.
     pub share_dir: Option<PathBuf>,
-    /// `GOA2_BUG_REPORT_DIR` (padrão `data/bug_reports`): um arquivo por relatório. `None` desliga
-    /// o envio (`POST .../bug-reports` responde 503).
+    /// `GOA2_BUG_REPORT_DIR` (default `data/bug_reports`): one file per report. `None` turns off
+    /// sending (`POST .../bug-reports` answers 503).
     pub bug_report_dir: Option<PathBuf>,
-    /// `GOA2_MAX_BUG_REPORTS`: relatórios no disco, no servidor todo (padrão 5.000, ~4 MB; `0`
-    /// desliga o teto). Cheio, o envio recebe 429. O Python só limita 10 por partida.
+    /// `GOA2_MAX_BUG_REPORTS`: reports on disk, across the whole server (default 5,000, ~4 MB; `0`
+    /// turns the cap off). When full, sending gets 429. Python only limits 10 per game.
     pub max_bug_reports: Cap,
-    /// `GOA2_MAX_BUG_REPORT_BYTES`: tamanho do corpo de um relatório (padrão 64 KiB, que cobre o
-    /// título de 120 e a descrição de 4.000 caracteres até escritos como `\uXXXX`); acima, 413.
+    /// `GOA2_MAX_BUG_REPORT_BYTES`: size of a report's body (default 64 KiB, which covers the
+    /// 120-character title and the 4,000-character description even written as `\uXXXX`); above it, 413.
     pub max_bug_report_bytes: usize,
-    /// `GOA2_REPLAY_JOBS`: quantos trabalhos pesados de replay correm juntos (refazer uma partida
-    /// para a visão onisciente, assar um compartilhamento, os relatórios). Padrão 2; cada um é uma
-    /// thread à parte com um `State` e uma visão na memória, fora da tarefa de qualquer partida.
+    /// `GOA2_REPLAY_JOBS`: how many heavy replay jobs run together (redoing a game
+    /// for the omniscient view, baking a share, the reports). Default 2; each is a
+    /// separate thread with a `State` and a view in memory, outside any game's task.
     pub replay_jobs: usize,
-    /// `GOA2_MAX_REPLAY_LIST`: quantos replays `GET /replays` lista, os mais novos (padrão
-    /// 10.000; `0` desliga). O Python lista todos.
+    /// `GOA2_MAX_REPLAY_LIST`: how many replays `GET /replays` lists, the newest (default
+    /// 10,000; `0` turns it off). Python lists all.
     pub max_replay_list: Cap,
-    /// `GOA2_CREATE_LIMIT_PER_HOUR`: partidas criadas por IP por hora (padrão 5, como o Python;
-    /// zero ou negativo também dá 5, porque o Python não tem como desligar). Passou, `POST /games`
-    /// recebe 429 com `Retry-After`.
+    /// `GOA2_CREATE_LIMIT_PER_HOUR`: games created per IP per hour (default 5, as Python;
+    /// zero or negative also gives 5, because Python has no way to turn it off). Past it, `POST /games`
+    /// gets 429 with `Retry-After`.
     pub create_limit_per_hour: usize,
-    /// `FORWARDED_ALLOW_IPS` (o nome e o padrão do uvicorn: `127.0.0.1`; `*` confia em todos): de
-    /// quem o `X-Forwarded-For` vale para achar o IP do cliente do limite de criação.
+    /// `FORWARDED_ALLOW_IPS` (uvicorn's name and default: `127.0.0.1`; `*` trusts everyone): whose
+    /// `X-Forwarded-For` counts for finding the client's IP for the creation limit.
     pub forwarded_allow_ips: Vec<String>,
-    /// `GOA2_GAME_TTL_DAYS` (padrão 5, como o Python; `0` desliga): uma partida sem nenhuma jogada
-    /// há tanto tempo sai do servidor (os tokens deixam de valer). Entrar, assistir e reconectar não
-    /// contam. O log fica como replay até o `replay_ttl`.
+    /// `GOA2_GAME_TTL_DAYS` (default 5, as Python; `0` turns it off): a game with no move
+    /// for that long leaves the server (the tokens stop being valid). Joining, watching and reconnecting do not
+    /// count. The log stays as a replay until the `replay_ttl`.
     pub game_ttl: Option<Duration>,
-    /// `GOA2_REPLAY_TTL_DAYS` (padrão 30, como o Python; `0` desliga): um replay sem escrita há
-    /// tanto tempo é apagado, a não ser que a partida ainda exista, tenha relatório de bug aberto ou
-    /// link compartilhado.
+    /// `GOA2_REPLAY_TTL_DAYS` (default 30, as Python; `0` turns it off): a replay with no write for
+    /// that long is deleted, unless the game still exists, has an open bug report or
+    /// a shared link.
     pub replay_ttl: Option<Duration>,
-    /// `GOA2_MAX_DRAFTS`: rascunhos de draft na memória (desligado por padrão, como no Python, que
-    /// nunca tira nenhum: decisão 5; o Pi liga o dele, sugestão 64). No teto o mais velho sai para
-    /// o novo caber.
+    /// `GOA2_MAX_DRAFTS`: drafts in memory (off by default, as in Python, which
+    /// never removes any: decision 5; the Pi turns its own on, suggestion 64). At the cap the oldest leaves so
+    /// the new one fits.
     pub max_drafts: Cap,
-    /// `GOA2_DRAFT_TTL_HOURS`: quanto vale um rascunho desde a criação (desligado por padrão,
-    /// decisão 5; sugestão para o Pi: 24). Passou, é como se não existisse.
+    /// `GOA2_DRAFT_TTL_HOURS`: how long a draft is valid since creation (off by default,
+    /// decision 5; suggestion for the Pi: 24). Once past, it is as if it did not exist.
     pub draft_ttl: Option<Duration>,
-    /// `GOA2_TEST_DRAFT_SEED`: a semente (decimal, até 128 bits) de todo sorteio do draft (sortear
-    /// os times, a moeda do primeiro time, os heróis do modo caos). **Só para teste**: a sonda
-    /// repete no Rust o que o Python sorteou com a mesma semente.
+    /// `GOA2_TEST_DRAFT_SEED`: the seed (decimal, up to 128 bits) of every draft draw (drawing
+    /// the teams, the first team's coin, the chaos mode's heroes). **Test only**: the probe
+    /// repeats in Rust what Python drew with the same seed.
     pub test_draft_seed: Option<u128>,
-    /// O log de texto de cada partida (`logs/games/<id>.log`, como o Python). `None` é desligado
-    /// (`GOA2_TEXT_LOG=0`). O processo nasce com ele ligado (`from_env`); o `Default` da estrutura
-    /// é desligado, para os testes não escreverem na pasta de trabalho.
+    /// Each game's text log (`logs/games/<id>.log`, as Python). `None` is off
+    /// (`GOA2_TEXT_LOG=0`). The process is born with it on (`from_env`); the structure's `Default`
+    /// is off, so the tests do not write to the working folder.
     pub text_log: Option<TextLogConfig>,
-    /// Quanto uma partida terminada, sem conexão, fica parada na memória antes de sair dela
-    /// (`FINISHED_GAME_IDLE_SECONDS` do Python: 1 h). Sem variável de ambiente: só os testes mexem.
+    /// How long a finished game, with no connection, sits idle in memory before leaving it
+    /// (Python's `FINISHED_GAME_IDLE_SECONDS`: 1 h). No environment variable: only the tests touch it.
     pub finished_idle: Duration,
-    /// `GOA2_BOT_PACE_MS` (padrão 500, o `BOT_ACTION_PACING_SECONDS` do Python): a pausa entre duas
-    /// jogadas de bot numa mesa com humano, para a tela acompanhar. Mesa só de bots não espera.
-    /// `0` desliga a pausa (os testes).
+    /// `GOA2_BOT_PACE_MS` (default 500, Python's `BOT_ACTION_PACING_SECONDS`): the pause between two
+    /// bot moves at a table with a human, so the screen can keep up. A table of only bots does not wait.
+    /// `0` turns the pause off (the tests).
     pub bot_pace: Duration,
-    /// `GOA2_BOT_SEARCHES` (padrão 2, o `PROD_SEARCH_CONCURRENCY` do Python): quantas decisões de
-    /// bot são calculadas ao mesmo tempo no processo todo. As outras esperam a vez.
+    /// `GOA2_BOT_SEARCHES` (default 2, Python's `PROD_SEARCH_CONCURRENCY`): how many bot
+    /// decisions are computed at the same time across the whole process. The others wait their turn.
     pub bot_searches: usize,
-    /// `GOA2_SEARCH_WORKERS` (padrão 1, `search_workers()` do Python): quantas threads buscam cada
-    /// decisão do `ismcts`. Acima de `goa2_bot::search::MAX_WORKERS` fica no teto. Zero ou
-    /// negativo vira 1, como o `max(1, int(...))` do Python.
+    /// `GOA2_SEARCH_WORKERS` (default 1, Python's `search_workers()`): how many threads search each
+    /// `ismcts` decision. Above `goa2_bot::search::MAX_WORKERS` it stays at the cap. Zero or
+    /// negative becomes 1, like Python's `max(1, int(...))`.
     pub search_workers: usize,
-    /// `GOA2_HYBRID_VALUE_MODEL` (`caminho:digest`, o mesmo valor do servidor do Python): o `ismcts`
-    /// sem `artifact` avalia as folhas com a rede (B11b, `crate::model`). `None`: folha de material.
+    /// `GOA2_HYBRID_VALUE_MODEL` (`path:digest`, the same value as the Python server): the `ismcts`
+    /// without `artifact` evaluates the leaves with the network (B11b, `crate::model`). `None`: material leaf.
     pub hybrid_model: Option<String>,
-    /// `GOA2_HYBRID_MAX_RECORDS` e `GOA2_HYBRID_MAX_EDGES` (padrão 2048 e 12288, a proposta do B9
-    /// para o Pi: uns 5,5 MiB de rascunho por thread de busca): a posição da folha hybrid acima
-    /// do teto não é avaliada e a decisão cai para a regra de bolso (`fallback=error`). O Python
-    /// não tem teto (diferença de propósito). `0` nas duas: o teto da própria rede (16384 e 65536).
+    /// `GOA2_HYBRID_MAX_RECORDS` and `GOA2_HYBRID_MAX_EDGES` (default 2048 and 12288, B9's proposal
+    /// for the Pi: about 5.5 MiB of scratch per search thread): a hybrid leaf position above
+    /// the cap is not evaluated and the decision falls back to the rule of thumb (`fallback=error`). Python
+    /// has no cap (intentional difference). `0` on both: the network's own cap (16384 and 65536).
     pub hybrid_ceiling: Option<(usize, usize)>,
-    /// Quanto uma decisão do `ismcts` espera uma vaga das `bot_searches` antes de cair para a regra
-    /// de bolso (`PROD_QUEUE_TIMEOUT_SECONDS`: 1 s). Sem variável de ambiente: só os testes mexem.
+    /// How long an `ismcts` decision waits for a slot in `bot_searches` before falling back to the rule
+    /// of thumb (`PROD_QUEUE_TIMEOUT_SECONDS`: 1 s). No environment variable: only the tests touch it.
     pub bot_queue_timeout: Duration,
-    /// `GOA2_WS_DEFLATE_LEVEL` (padrão 2): o nível do deflate das mensagens do WebSocket, de 1 (o
-    /// mais rápido) a 9; `0` não aceita a compressão (o servidor responde sem a extensão). O
-    /// uvicorn usa o nível 6; o 2 custa 1/3 do tempo e 18% a mais de bytes (seção 4.1 do desenho).
+    /// `GOA2_WS_DEFLATE_LEVEL` (default 2): the deflate level of the WebSocket messages, from 1 (the
+    /// fastest) to 9; `0` does not accept compression (the server answers without the extension).
+    /// uvicorn uses level 6; 2 costs 1/3 of the time and 18% more bytes (section 4.1 of the design).
     pub ws_deflate_level: u32,
-    /// `GOA2_CORS_ORIGINS` e `GOA2_CORS_ORIGIN_REGEX`: o CORS do Starlette (`cors.rs`). `None`
-    /// (o padrão, como no Python) é desligado: nenhum cabeçalho CORS e nenhum preflight.
+    /// `GOA2_CORS_ORIGINS` and `GOA2_CORS_ORIGIN_REGEX`: Starlette's CORS (`cors.rs`). `None`
+    /// (the default, as in Python) is off: no CORS header and no preflight.
     pub cors: Option<Arc<Cors>>,
-    /// `GOA2_LOG_LEVEL` (padrão `INFO`, como o Python): quais linhas do processo saem no `stderr`.
+    /// `GOA2_LOG_LEVEL` (default `INFO`, as Python): which process lines go to `stderr`.
     pub log_level: Level,
-    /// `GOA2_VERIFY_REPLAYS` (padrão ligado; só o texto `0` desliga, como no Python): no fim da
-    /// partida o servidor refaz o log do começo e avisa no log do processo se não confere.
+    /// `GOA2_VERIFY_REPLAYS` (default on; only the text `0` turns it off, as in Python): at the end of the
+    /// game the server redoes the log from the start and warns in the process log if it does not match.
     pub verify_replays: bool,
 }
 
@@ -214,12 +214,12 @@ fn number<T: std::str::FromStr>(name: &str) -> Result<Option<T>, String> {
             .trim()
             .parse()
             .map(Some)
-            .map_err(|_| format!("{name}={v:?} não é um número válido")),
+            .map_err(|_| format!("{name}={v:?} is not a valid number")),
     }
 }
 
-/// Uma chave liga/desliga que o Python lê como `("1", "true", "yes", "on")`; vazia é desligada, e o
-/// que não se reconhece também (`GOA2_REPLAY_API=banana` não abre a visão onisciente).
+/// An on/off key that Python reads as `("1", "true", "yes", "on")`; empty is off, and
+/// so is whatever is not recognized (`GOA2_REPLAY_API=banana` does not open the omniscient view).
 fn flag(name: &str) -> bool {
     var(name).is_some_and(|v| {
         matches!(
@@ -229,12 +229,12 @@ fn flag(name: &str) -> bool {
     })
 }
 
-/// As variáveis do Python que ligam um modelo da busca que este servidor não porta: aqui não têm
-/// efeito (`GOA2_HYBRID_VALUE_MODEL` é lida, B11b; o modelo compacto e a busca com `search.artifact`
-/// são diferenças de propósito, `docs/pesquisa/servidor-rust.md` seção 7).
+/// The Python variables that turn on a search model this server does not port: here they have no
+/// effect (`GOA2_HYBRID_VALUE_MODEL` is read, B11b; the compact model and the search with `search.artifact`
+/// are intentional differences, `docs/pesquisa/servidor-rust.md` section 7).
 pub const LEARNED_SEARCH_ENV: [&str; 2] = ["GOA2_COMPACT_VALUE_MODEL", "GOA2_MODEL_ARTIFACT_ROOT"];
 
-/// As de `LEARNED_SEARCH_ENV` que estão definidas (e não vazias) neste processo.
+/// Those of `LEARNED_SEARCH_ENV` that are set (and not empty) in this process.
 pub fn learned_search_env_set() -> Vec<&'static str> {
     LEARNED_SEARCH_ENV
         .into_iter()
@@ -243,23 +243,23 @@ pub fn learned_search_env_set() -> Vec<&'static str> {
 }
 
 impl Config {
-    /// Lê o ambiente. Valor que não é número é erro (melhor não subir do que subir com outro teto).
+    /// Reads the environment. A value that is not a number is an error (better not to start than to start with another cap).
     pub fn from_env() -> Result<Config, String> {
         let mut c = Config::default();
         let host = var("GOA2_HOST").unwrap_or_else(|| c.bind.ip().to_string());
         let port = number::<u16>("GOA2_PORT")?.unwrap_or(c.bind.port());
         c.bind = format!("{host}:{port}")
             .parse()
-            .map_err(|_| format!("GOA2_HOST={host:?} não é um endereço válido"))?;
-        // Teto de produto: ausente ou 0 = desligado.
+            .map_err(|_| format!("GOA2_HOST={host:?} is not a valid address"))?;
+        // Product cap: absent or 0 = off.
         let cap = |name: &str| number::<usize>(name).map(|n| n.filter(|n| *n > 0));
         c.max_games = cap("GOA2_MAX_GAMES")?;
         c.max_spectators = cap("GOA2_MAX_SPECTATORS")?;
-        // Proteção de memória: precisa de um valor positivo.
+        // Memory protection: needs a positive value.
         let positive = |name: &str, current: usize| -> Result<usize, String> {
             match number::<usize>(name)? {
                 None => Ok(current),
-                Some(0) => Err(format!("{name} precisa ser maior que zero")),
+                Some(0) => Err(format!("{name} must be greater than zero")),
                 Some(n) => Ok(n),
             }
         };
@@ -272,7 +272,7 @@ impl Config {
             c.undo = match v.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "on" => true,
                 "0" | "false" | "off" => false,
-                _ => return Err(format!("GOA2_UNDO={v:?} deve ser 0 ou 1")),
+                _ => return Err(format!("GOA2_UNDO={v:?} must be 0 or 1")),
             };
         }
         c.max_log_records = match number::<usize>("GOA2_MAX_LOG_RECORDS")? {
@@ -282,7 +282,7 @@ impl Config {
         };
         if let Some(secs) = number::<u64>("GOA2_OVERRIDE_TIMEOUT_SECONDS")? {
             if secs == 0 {
-                return Err("GOA2_OVERRIDE_TIMEOUT_SECONDS precisa ser maior que zero".into());
+                return Err("GOA2_OVERRIDE_TIMEOUT_SECONDS must be greater than zero".into());
             }
             c.override_timeout = Duration::from_secs(secs);
         }
@@ -306,7 +306,7 @@ impl Config {
         c.replay_jobs = positive("GOA2_REPLAY_JOBS", c.replay_jobs)?;
         c.bot_searches = positive("GOA2_BOT_SEARCHES", c.bot_searches)?;
         if let Some(n) = number::<i64>("GOA2_SEARCH_WORKERS")? {
-            // `max(1, int(...))`; o teto (`MAX_WORKERS`) é o do `SearchBot`.
+            // `max(1, int(...))`; the cap (`MAX_WORKERS`) is `SearchBot`'s.
             c.search_workers = usize::try_from(n.max(1)).unwrap_or(1);
         }
         c.hybrid_model = var("GOA2_HYBRID_VALUE_MODEL");
@@ -318,12 +318,12 @@ impl Config {
                 records.unwrap_or(default_records),
                 edges.unwrap_or(default_edges),
             );
-            // `0` nas duas desliga o teto do servidor (fica o da rede); só uma em `0` é engano.
+            // `0` on both turns off the server's cap (the network's stays); only one at `0` is a mistake.
             c.hybrid_ceiling = match pair {
                 (0, 0) => None,
                 (0, _) | (_, 0) => {
                     return Err(
-                        "GOA2_HYBRID_MAX_RECORDS e GOA2_HYBRID_MAX_EDGES: use as duas em 0 ou nenhuma"
+                        "GOA2_HYBRID_MAX_RECORDS and GOA2_HYBRID_MAX_EDGES: set both to 0 or neither"
                             .into(),
                     );
                 }
@@ -333,7 +333,7 @@ impl Config {
         if let Some(level) = number::<u32>("GOA2_WS_DEFLATE_LEVEL")? {
             if level > 9 {
                 return Err(format!(
-                    "GOA2_WS_DEFLATE_LEVEL={level} precisa estar entre 0 e 9"
+                    "GOA2_WS_DEFLATE_LEVEL={level} must be between 0 and 9"
                 ));
             }
             c.ws_deflate_level = level;
@@ -355,7 +355,7 @@ impl Config {
             Some(0) => None,
             Some(n) => Some(n),
         };
-        // Como o Python: o que não é positivo cai no padrão.
+        // As in Python: whatever is not positive falls back to the default.
         if let Some(n) = number::<i64>("GOA2_CREATE_LIMIT_PER_HOUR")?
             && let Ok(n) = usize::try_from(n)
             && n > 0
@@ -389,13 +389,13 @@ impl Config {
         c.test_draft_seed = number("GOA2_TEST_DRAFT_SEED")?;
         c.game_ttl = days("GOA2_GAME_TTL_DAYS", c.game_ttl)?;
         c.replay_ttl = days("GOA2_REPLAY_TTL_DAYS", c.replay_ttl)?;
-        // O log nasce ligado, como o resto do que o Python já tem (decisão 7).
+        // The log is born on, like the rest of what Python already has (decision 7).
         let replay = match var("GOA2_REPLAY") {
             None => true,
             Some(v) => match v.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "on" => true,
                 "0" | "false" | "off" => false,
-                _ => return Err(format!("GOA2_REPLAY={v:?} deve ser 0 ou 1")),
+                _ => return Err(format!("GOA2_REPLAY={v:?} must be 0 or 1")),
             },
         };
         if replay {
@@ -406,13 +406,13 @@ impl Config {
                 games: PathBuf::from(var("GOA2_SAVE_DIR").unwrap_or_else(|| "data/games".into())),
             });
         }
-        // O log de texto nasce ligado, como o do Python, mas com teto de 1 MiB por partida.
+        // The text log is born on, like Python's, but with a cap of 1 MiB per game.
         let text = match var("GOA2_TEXT_LOG") {
             None => true,
             Some(v) => match v.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "on" => true,
                 "0" | "false" | "off" => false,
-                _ => return Err(format!("GOA2_TEXT_LOG={v:?} deve ser 0 ou 1")),
+                _ => return Err(format!("GOA2_TEXT_LOG={v:?} must be 0 or 1")),
             },
         };
         if text {
@@ -428,10 +428,10 @@ impl Config {
         Ok(c)
     }
 
-    /// As pastas de partidas, de replays e de logs de texto que existem têm de se deixar ler: sem
-    /// isso o servidor subiria vazio, como se as partidas tivessem sumido. O Python também não sobe
-    /// quando a de logs não se lê (`_cleanup_orphaned_logs`). A que ainda não existe nasce na
-    /// primeira gravação, e a só de leitura sobe (as gravações esperam o disco, como no Python).
+    /// The folders of games, replays and text logs that exist must be readable: without
+    /// that the server would start empty, as if the games had vanished. Python does not start either
+    /// when the logs one cannot be read (`_cleanup_orphaned_logs`). One that does not yet exist is born on the
+    /// first write, and a read-only one starts (writes wait for the disk, as in Python).
     pub fn check_dirs(&self) -> Result<(), String> {
         let dirs = self
             .store
@@ -442,7 +442,7 @@ impl Config {
             if let Err(e) = std::fs::read_dir(dir)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                return Err(format!("não consigo ler a pasta {}: {e}", dir.display()));
+                return Err(format!("cannot read the folder {}: {e}", dir.display()));
             }
         }
         Ok(())
@@ -470,9 +470,13 @@ mod tests {
             }),
             ..Config::default()
         };
-        assert_eq!(config.check_dirs(), Ok(()), "a de dados ainda não existe");
+        assert_eq!(
+            config.check_dirs(),
+            Ok(()),
+            "the data one does not exist yet"
+        );
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o555)).unwrap();
-        assert_eq!(config.check_dirs(), Ok(()), "só leitura sobe");
+        assert_eq!(config.check_dirs(), Ok(()), "read-only still starts");
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o000)).unwrap();
         let refused = config.check_dirs();
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();

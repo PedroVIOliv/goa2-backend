@@ -1,6 +1,6 @@
-//! Passivas de carta. Referência: `goa2/engine/steps/effects.py` (`CheckPassiveAbilitiesStep`,
-//! `OfferPassiveStep`, `MarkPassiveUsedStep`). O arquivo não se chama `effects` porque esse nome
-//! já é das cartas (`crate::effects`).
+//! Card passives. Reference: `goa2/engine/steps/effects.py` (`CheckPassiveAbilitiesStep`,
+//! `OfferPassiveStep`, `MarkPassiveUsedStep`). The file is not called `effects` because that name
+//! already belongs to the cards (`crate::effects`).
 
 use crate::data::{CardState, Trigger};
 use crate::domain::state::{Game, State};
@@ -9,7 +9,7 @@ use crate::effects;
 use crate::engine::steps::Step;
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
 
-/// A carta da passiva: jogada pelo herói ou a ultimate dele (`OfferPassiveStep`,
+/// The passive's card: played by the hero or his ultimate (`OfferPassiveStep`,
 /// `MarkPassiveUsedStep`).
 pub fn passive_card(
     game: &Game,
@@ -26,16 +26,16 @@ pub fn passive_card(
     played.or_else(|| game.heroes[h as usize].ultimate.filter(|u| *u == card))
 }
 
-/// `OfferPassiveStep` (`steps/effects.py`), sem passiva concedida por efeito ativo.
+/// `OfferPassiveStep` (`steps/effects.py`), without a passive granted by an active effect.
 #[derive(Copy, Clone, Debug)]
 pub struct OfferPassive {
     pub card: crate::domain::state::CardId,
     pub trigger: Trigger,
     pub is_optional: bool,
-    /// Qual `PassiveConfig` do efeito da carta (o índice em `EffectInfo::passives`): é dele
-    /// que sai o texto do pedido. O texto pronto aqui faria todo `Step` crescer.
+    /// Which `PassiveConfig` of the card's effect (the index into `EffectInfo::passives`): the request's text
+    /// comes from it. The text ready-made here would make every `Step` grow.
     pub config: u8,
-    /// O `hero_id` dado ao `CheckPassiveAbilitiesStep` (senão, quem age).
+    /// The `hero_id` given to `CheckPassiveAbilitiesStep` (otherwise, whoever acts).
     pub hero: Option<u8>,
 }
 
@@ -54,7 +54,7 @@ impl OfferPassive {
         let Some(c) = passive_card(game, st, h, card) else {
             return StepResult::done();
         };
-        // `current_effect_id`: carta virada não tem efeito.
+        // `current_effect_id`: a face-down card has no effect.
         let Some(info) = game.effect(c).filter(|_| !st.cards[c as usize].facedown) else {
             return StepResult::done();
         };
@@ -120,7 +120,7 @@ pub fn check_passive_abilities(
             st.cards[*c as usize].state == CardState::Resolved && !st.cards[*c as usize].facedown
         })
         .chain(ultimate);
-    // 3. Passiva concedida por efeito ativo (`granted_passive_effect_id`): nenhum efeito portado concede.
+    // 3. Passive granted by an active effect (`granted_passive_effect_id`): no ported effect grants one.
     let mut offers: Vec<Frame> = Vec::new();
     for c in cards {
         if st.cards[c as usize].facedown {
@@ -157,8 +157,8 @@ pub fn check_passive_abilities(
     StepResult::then(offers)
 }
 
-/// `LaughStep` (`steps/effects.py`): quem age (sem ator, nada) ri, `True` em `output_key`, o evento
-/// `HERO_LAUGHED` e a passiva `AFTER_LAUGH` antes de tudo o que veio depois deste passo.
+/// `LaughStep` (`steps/effects.py`): whoever acts (with no actor, nothing) laughs, `True` in `output_key`, the
+/// `HERO_LAUGHED` event and the `AFTER_LAUGH` passive before everything that came after this step.
 pub fn laugh(output_key: crate::engine::context::Key, st: &mut State) -> StepResult {
     let Some(actor) = st.current_actor else {
         return StepResult::done();

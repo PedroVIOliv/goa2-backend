@@ -1,9 +1,9 @@
-//! Efeitos de Snorri. Referência: `goa2/scripts/snorri_effects.py`.
+//! Snorri's effects. Reference: `goa2/scripts/snorri_effects.py`.
 //!
-//! A mecânica própria são as 4 runas que a Inscribe the Runes põe abaixo das 4 vezes do turno
-//! (`HeroState::rune_slots`). Uma runa está ativa enquanto fica abaixo da vez que o turno é
-//! (`active_runes`), e a passiva da ultimate (Rune Mastery) acrescenta uma segunda. Toda outra
-//! carta do Snorri decide o que faz ao montar os passos, a partir das runas ativas.
+//! The own mechanic is the 4 runes that Inscribe the Runes places under the turn's 4 times
+//! (`HeroState::rune_slots`). A rune is active while it sits under the turn the turn is on
+//! (`active_runes`), and the ultimate's passive (Rune Mastery) adds a second one. Every other
+//! Snorri card decides what it does when building the steps, from the active runes.
 
 use super::prelude::*;
 use crate::data::{CardState, Rune};
@@ -11,7 +11,7 @@ use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::filters::UnitKind;
 use crate::engine::steps::runes::ChooseRune;
 
-/// As runas ativas de uma carta: um bit por runa.
+/// The active runes of a card: one bit per rune.
 #[derive(Copy, Clone)]
 struct Active(u8);
 
@@ -21,9 +21,9 @@ impl Active {
     }
 }
 
-/// `active_runes`: a runa abaixo da vez do turno, lida nas runas do DONO da carta (uma carta do
-/// Snorri jogada por outro herói enxerga as runas dele, não as de quem joga), mais as que a
-/// Rune Mastery guardou no contexto (`snorri_ult_rune_action` e `_defense`).
+/// `active_runes`: the rune under the turn's slot, read from the runes of the card's OWNER (a
+/// Snorri card played by another hero sees his runes, not those of whoever plays), plus those Rune
+/// Mastery stored in the context (`snorri_ult_rune_action` and `_defense`).
 fn active_runes(play: &Play) -> Active {
     let mut bits = 0u8;
     let owner: Option<u8> = play.game.card_owner(play.card);
@@ -40,14 +40,14 @@ fn active_runes(play: &Play) -> Active {
     Active(bits)
 }
 
-/// `bool(active_runes(state, card, {}))`: só a runa do turno, sem as do contexto.
+/// `bool(active_runes(state, card, {}))`: only the turn's rune, without those of the context.
 pub(super) fn turn_rune_active(game: &Game, st: &State, card: CardId) -> bool {
     game.card_owner(card)
         .and_then(|h| st.heroes[h as usize].rune_slots)
         .is_some_and(|slots| slot_rune(&slots, st.turn).is_some())
 }
 
-/// `rune_slots.get(state.turn)`: as vezes vão de 1 a 4.
+/// `rune_slots.get(state.turn)`: the turns go from 1 to 4.
 fn slot_rune(slots: &[Rune; 4], turn: u8) -> Option<Rune> {
     (1..=4).contains(&turn).then(|| slots[turn as usize - 1])
 }
@@ -78,8 +78,8 @@ fn excluding(key: Key) -> Filter {
     }
 }
 
-/// "Imune às ações inimigas neste turno" (a defesa da Oath que bloqueou; a Hidden e a Deep
-/// Passage com a runa Anvil).
+/// "Immune to enemy actions this turn" (the Oath defense that blocked; Hidden and Deep
+/// Passage with the Anvil rune).
 fn immunity(play: &Play) -> Frame {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -98,8 +98,8 @@ fn immunity(play: &Play) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// `_optional_move_one_space` e `_optional_move`: "pode mover até N casas" (efeito, não ação de
-/// movimento): a escolha opcional da casa e o `MoveUnitStep` que só roda se houve escolha.
+/// `_optional_move_one_space` and `_optional_move`: "may move up to N spaces" (effect, not
+/// movement action): the optional tile choice and the `MoveUnitStep` that only runs if there was a choice.
 fn optional_move(me: EntityId, distance: i32, prompt: Prompt, key: Key) -> Vec<Frame> {
     vec![
         optional(SelectStep::hex(
@@ -127,7 +127,7 @@ fn optional_move(me: EntityId, distance: i32, prompt: Prompt, key: Key) -> Vec<F
     ]
 }
 
-/// Quanto cada runa da Oath bloqueia (`rune_blocks`).
+/// How much each Oath rune blocks (`rune_blocks`).
 #[derive(Copy, Clone)]
 enum Blocks {
     Basic,
@@ -136,8 +136,8 @@ enum Blocks {
     NonBasic,
 }
 
-/// `OathEffect.rune_blocks`, por carta: a Fortitude soma a Bird à Endurance, a Perseverance soma a
-/// Anvil à Fortitude (e é a única que escolhe uma runa só).
+/// `OathEffect.rune_blocks`, per card: Fortitude adds the Bird to Endurance, Perseverance adds
+/// the Anvil to Fortitude (and is the only one that chooses a single rune).
 fn oath_blocks(id: &str) -> Option<&'static [(Rune, Blocks)]> {
     Some(match id {
         "oath_of_endurance" => &[(Rune::Horn, Blocks::Basic), (Rune::Axe, Blocks::Melee)],
@@ -156,9 +156,9 @@ fn oath_blocks(id: &str) -> Option<&'static [(Rune, Blocks)]> {
     })
 }
 
-/// `OathEffect.build_defense_steps`: a defesa só vale (bloqueio automático) se uma runa ativa que
-/// a carta usa bloqueia este ataque. As duas marcas começam do zero, para o ataque nunca herdar
-/// o resultado de uma defesa anterior.
+/// `OathEffect.build_defense_steps`: the defense only works (automatic block) if an active rune that
+/// the card uses blocks this attack. The two marks start from zero, so the attack never inherits
+/// the result of a previous defense.
 fn oath_defense(id: &str, play: &Play) -> Option<Vec<Frame>> {
     let blocks = oath_blocks(id)?;
     let active = active_runes(play);
@@ -172,7 +172,7 @@ fn oath_defense(id: &str, play: &Play) -> Option<Vec<Frame>> {
         Blocks::Ranged => ranged,
         Blocks::NonBasic => !basic,
     };
-    // Na ordem de `RuneType`.
+    // In `RuneType` order.
     let eligible: Vec<(Rune, Blocks)> = Rune::ALL
         .into_iter()
         .filter(|r| active.has(*r))
@@ -214,8 +214,8 @@ fn oath_defense(id: &str, play: &Play) -> Option<Vec<Frame>> {
     Some(steps)
 }
 
-/// `RunicMeleeEffect._sequence`: o movimento antes do ataque (Horn, só Hammer e Battleaxe), o
-/// ataque (a segunda perna só acerta lacaio inimigo) e o resgate de uma carta do descarte
+/// `RunicMeleeEffect._sequence`: the movement before the attack (Horn, only Hammer and Battleaxe), the
+/// attack (the second leg only hits an enemy minion) and the retrieval of a card from the discard
 /// (Anvil).
 fn melee_sequence(
     play: &Play,
@@ -272,9 +272,9 @@ fn melee_sequence(
     steps
 }
 
-/// Runic Dagger, Hammer e Battleaxe (`RunicMeleeEffect`). A Battleaxe com a Axe pode repetir o
-/// ataque num lacaio inimigo (com a Horn a repetição começa com o movimento opcional e basta
-/// haver um lacaio inimigo em qualquer lugar; sem ela, o lacaio tem de estar ao lado).
+/// Runic Dagger, Hammer and Battleaxe (`RunicMeleeEffect`). Battleaxe with the Axe may repeat the
+/// attack on an enemy minion (with the Horn the repeat starts with the optional movement and it is enough that
+/// there be an enemy minion anywhere; without it, the minion must be adjacent).
 fn runic_melee(id: &str, play: &Play, stats: CardStats) -> Vec<Frame> {
     let active = active_runes(play);
     let pre_move = id != "runic_dagger";
@@ -302,9 +302,9 @@ fn runic_melee(id: &str, play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// Runecaster e Runeblaster (`RunicRangedEffect`): ataque à distância no alcance máximo (a Bird
-/// da Runeblaster libera o alcance inteiro), movimento de até 2 casas com a Horn e, com a Axe,
-/// o descarte ou derrota de um herói inimigo que estava ao lado do alvo quando ele foi escolhido.
+/// Runecaster and Runeblaster (`RunicRangedEffect`): ranged attack at maximum range (the Bird
+/// of the Runeblaster frees the whole range), movement of up to 2 tiles with the Horn and, with the Axe,
+/// the discard or defeat of an enemy hero who was next to the target when it was chosen.
 fn runic_ranged(play: &Play, stats: CardStats, bird_allows_full_range: bool) -> Vec<Frame> {
     let active = active_runes(play);
     let full_range = bird_allows_full_range && active.has(Rune::Bird);
@@ -359,7 +359,7 @@ fn runic_ranged(play: &Play, stats: CardStats, bird_allows_full_range: bool) -> 
     steps
 }
 
-/// A cor que cada runa faz descartar (Runetrap e Runebomb).
+/// The color each rune makes you discard (Runetrap and Runebomb).
 fn rune_color(rune: Rune) -> Option<Color> {
     match rune {
         Rune::Horn => Some(Color::Green),
@@ -369,9 +369,9 @@ fn rune_color(rune: Rune) -> Option<Color> {
     }
 }
 
-/// Runetrap e Runebomb (`RuneDiscardEffect`): um herói inimigo no raio descarta uma carta da
-/// cor de cada runa ativa (Runetrap: Horn verde, Axe prata, Anvil azul), ou da cor da runa que
-/// o Snorri escolhe entre as ativas (Runebomb, que soma a Bird dourada).
+/// Runetrap and Runebomb (`RuneDiscardEffect`): an enemy hero in the radius discards a card of the
+/// color of each active rune (Runetrap: Horn green, Axe silver, Anvil blue), or of the color of the rune
+/// Snorri chooses among the active ones (Runebomb, which adds the gold Bird).
 fn rune_discard(play: &Play, stats: CardStats, bomb: bool) -> Vec<Frame> {
     let active = active_runes(play);
     // `_rune_order`.
@@ -431,8 +431,8 @@ fn rune_discard(play: &Play, stats: CardStats, bomb: bool) -> Vec<Frame> {
     steps
 }
 
-/// Safe, Hidden e Deep Passage (`PassageEffect`): movimento (a Bird atravessa obstáculos; a Deep
-/// Passage com a Horn anda 2 a mais) e, nas duas últimas, imunidade neste turno com a Anvil.
+/// Safe, Hidden and Deep Passage (`PassageEffect`): movement (the Bird passes through obstacles; Deep
+/// Passage with the Horn moves 2 more) and, on the last two, immunity this turn with the Anvil.
 fn passage(id: &str, play: &Play, stats: CardStats) -> Vec<Frame> {
     let active = active_runes(play);
     let horn_bonus = id == "deep_passage" && active.has(Rune::Horn);
@@ -450,7 +450,7 @@ fn passage(id: &str, play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// Uma escolha de carta do herói amigo `AbHero` (as cartas são dele, e é ele quem responde).
+/// A card choice of the friendly hero `AbHero` (the cards are his, and he is the one who answers).
 fn ally_card_select(prompt: &'static str, key: Key, container: CardContainer) -> SelectStep {
     SelectStep {
         context_hero: Some(HeroRef::Key(Key::AbHero)),
@@ -459,9 +459,9 @@ fn ally_card_select(prompt: &'static str, key: Key, container: CardContainer) ->
     }
 }
 
-/// Ancestral Boon e Grace (`AncestralEffect`): um herói amigo no raio ganha, com a Axe, a troca
-/// de uma carta resolvida dele por uma da mão dele; com a Anvil, todo o descarte de volta à mão;
-/// e (só a Grace, com a Bird) a troca da carta de item dele por outra de mesmo nível e cor.
+/// Ancestral Boon and Grace (`AncestralEffect`): a friendly hero in the radius gets, with the Axe, the swap
+/// of one of his resolved cards for one from his hand; with the Anvil, the whole discard back to hand;
+/// and (Grace only, with the Bird) the swap of his item card for another of the same level and color.
 fn ancestral(play: &Play, stats: CardStats, grace: bool) -> Vec<Frame> {
     let active = active_runes(play);
     let bird_swap = grace && active.has(Rune::Bird);
@@ -554,8 +554,8 @@ fn ancestral(play: &Play, stats: CardStats, grace: bool) -> Vec<Frame> {
     steps
 }
 
-/// `RuneSigilsEffect._attack_steps`: o ataque à distância, a pergunta "o alvo é herói?" e, com a
-/// Anvil, as 3 moedas por herói atingido.
+/// `RuneSigilsEffect._attack_steps`: the ranged attack, the question "is the target a hero?" and, with the
+/// Anvil, the 3 coins per hero hit.
 fn sigils_attack(
     target_key: Key,
     hero_key: Key,
@@ -596,10 +596,10 @@ fn sigils_attack(
     steps
 }
 
-/// Rune Sigils: ataque dourado à distância. A Axe soma 3 de dano, a Bird deixa mirar um lacaio
-/// no alcance (junto com a unidade ao lado), a Anvil dá 3 moedas por herói atingido e a Horn
-/// permite repetir em outro herói inimigo no alcance.
-/// (`rules_version >= SIGILS_BIRD_SINGLE_TARGET_PROMPT` é sempre verdade: a versão é a corrente.)
+/// Rune Sigils: gold ranged attack. The Axe adds 3 damage, the Bird lets you aim at a minion
+/// in range (along with the adjacent unit), the Anvil gives 3 coins per hero hit and the Horn
+/// allows repeating on another enemy hero in range.
+/// (`rules_version >= SIGILS_BIRD_SINGLE_TARGET_PROMPT` is always true: the version is the current one.)
 fn rune_sigils(play: &Play, stats: CardStats) -> Vec<Frame> {
     let active = active_runes(play);
     let damage = stats.primary_value + if active.has(Rune::Axe) { 3 } else { 0 };
@@ -693,7 +693,7 @@ impl HeroEffects for Snorri {
                 }
                 .into(),
             ],
-            // Passiva (Rune Mastery): não há passos de ação.
+            // Passive (Rune Mastery): there are no action steps.
             "rune_mastery" => Vec::new(),
             "runic_dagger" | "runic_hammer" | "runic_battleaxe" => runic_melee(id, play, stats),
             "runecaster" => runic_ranged(play, stats, false),
@@ -704,7 +704,7 @@ impl HeroEffects for Snorri {
             "ancestral_boon" => ancestral(play, stats, false),
             "ancestral_grace" => ancestral(play, stats, true),
             "rune_sigils" => rune_sigils(play, stats),
-            // A Oath só joga como defesa.
+            // The Oath only plays as defense.
             "oath_of_endurance" | "oath_of_fortitude" | "oath_of_perseverance" => Vec::new(),
             _ => return None,
         };
@@ -719,8 +719,8 @@ impl HeroEffects for Snorri {
         oath_blocks(id).map(|_| vec![immunity(play)])
     }
 
-    /// Rune Mastery: "uma segunda runa ativa" em cada ação e em cada defesa, entre as postas que
-    /// não são a da vez (o gatilho diz se vale para a ação ou para a defesa).
+    /// Rune Mastery: "a second active rune" on each action and each defense, among the placed ones that
+    /// are not the turn's (the trigger says whether it applies to the action or the defense).
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "rune_mastery" {
             return None;
@@ -751,8 +751,8 @@ impl HeroEffects for Snorri {
         ])
     }
 
-    /// Uma defesa primária também passa pelo gatilho de ação (`BEFORE_ACTION`); a defesa tem o
-    /// `BEFORE_DEFENSE` dela, e a Rune Mastery não pode perguntar duas vezes pela mesma defesa.
+    /// A primary defense also goes through the action trigger (`BEFORE_ACTION`); the defense has its own
+    /// `BEFORE_DEFENSE`, and Rune Mastery cannot ask twice about the same defense.
     fn should_offer_passive(&self, id: &str, play: &Play, trigger: Trigger) -> Option<bool> {
         (id == "rune_mastery").then(|| {
             let defending =

@@ -1,22 +1,22 @@
-//! O tabuleiro: fixo depois da criação da partida.
+//! The board: fixed after the game is created.
 //!
-//! Referência: `goa2/engine/map_loader.py`, `goa2/domain/board.py`, `goa2/domain/hex.py`.
-//! As casas viram números (`TileId`): as jogáveis primeiro, depois as de terreno, cada grupo
-//! em ordem de (q, r). Assim um conjunto de casas jogáveis cabe em poucos `u64`.
+//! Reference: `goa2/engine/map_loader.py`, `goa2/domain/board.py`, `goa2/domain/hex.py`.
+//! Tiles become numbers (`TileId`): the playable ones first, then the terrain ones, each group
+//! in (q, r) order. This way a set of playable tiles fits in a few `u64`s.
 
 use crate::error::DataError;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
 
-/// Coordenadas cúbicas; `s = -q - r`.
+/// Cube coordinates; `s = -q - r`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hex {
     pub q: i8,
     pub r: i8,
 }
 
-/// Sentido horário a partir de NE, igual ao `HexDirection` da referência.
+/// Clockwise from NE, same as the reference's `HexDirection`.
 pub const DIRECTIONS: [(i8, i8); 6] = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)];
 
 impl Hex {
@@ -91,7 +91,7 @@ pub struct Tile {
     pub hex: Hex,
     pub zone: Option<ZoneId>,
     pub terrain: bool,
-    /// Índice em `Board::spawn_points`.
+    /// Index into `Board::spawn_points`.
     pub spawn: Option<u8>,
 }
 
@@ -100,24 +100,24 @@ pub struct Zone {
     pub id: String,
     pub label: Option<String>,
     pub tiles: Vec<TileId>,
-    /// Em ordem de zona. A referência guarda na ordem em que encontrou; ninguém depende dela
-    /// (`py_neighbors` é a ordem dela, para a visão).
+    /// In zone order. The reference keeps them in the order it found them; nobody depends on that
+    /// (`py_neighbors` is its order, for the view).
     pub neighbors: Vec<ZoneId>,
-    /// `Zone.neighbors` do Python, na ordem em que o `map_loader` as achou: percorrendo as casas
-    /// na ordem de `Board::py_order` e, de cada uma, as 6 vizinhas, cada par de zonas entra nas
-    /// duas listas na primeira vez que aparece. É a ordem que a visão (`board.zones`) mostra.
+    /// Python's `Zone.neighbors`, in the order `map_loader` found them: walking the tiles
+    /// in `Board::py_order` order and, from each one, its 6 neighbors, each pair of zones enters
+    /// both lists the first time it appears. This is the order the view (`board.zones`) shows.
     pub py_neighbors: Vec<ZoneId>,
-    /// Índices em `Board::spawn_points`, na ordem do arquivo.
+    /// Indices into `Board::spawn_points`, in file order.
     pub spawn_points: Vec<u8>,
-    /// As casas na ordem em que o Python percorre o conjunto `Zone.hexes` (os lacaios
-    /// iniciais são numerados nela).
+    /// The tiles in the order Python walks the `Zone.hexes` set (the initial minions
+    /// are numbered in it).
     pub py_order: Vec<TileId>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Lane {
     pub id: String,
-    /// Do trono vermelho ao azul.
+    /// From the red throne to the blue one.
     pub zones: Vec<ZoneId>,
 }
 
@@ -125,25 +125,25 @@ pub struct Lane {
 pub struct Board {
     pub map_id: String,
     pub tiles: Vec<Tile>,
-    /// Todas as casas na ordem do dicionário `Board.tiles` do Python: as de cada zona, na ordem
-    /// das zonas e do conjunto `Zone.hexes`, e depois o terreno de fora das zonas. É a ordem em
-    /// que as casas são oferecidas numa escolha. O terreno de fora das zonas (margem e buracos)
-    /// sai de uma união de conjuntos no Python; aqui fica em ordem de id, e nenhuma escolha
-    /// portada o oferece.
+    /// All the tiles in the order of Python's `Board.tiles` dictionary: those of each zone, in the order
+    /// of the zones and of the `Zone.hexes` set, and then the terrain outside the zones. This is the order in
+    /// which tiles are offered in a choice. The terrain outside the zones (padding and holes)
+    /// comes from a union of sets in Python; here it is in id order, and no ported
+    /// choice offers it.
     pub py_order: Vec<TileId>,
-    /// A posição de cada casa em `py_order` (a inversa), para ordenar uma lista de casas sem
-    /// varrer o mapa.
+    /// The position of each tile in `py_order` (the inverse), to sort a list of tiles without
+    /// sweeping the map.
     pub py_rank: Vec<u16>,
-    /// Casas jogáveis (sem terreno): os ids `0..playable`.
+    /// Playable tiles (no terrain): ids `0..playable`.
     pub playable: u16,
     pub neighbors: Vec<[Option<TileId>; 6]>,
     pub zones: Vec<Zone>,
     pub spawn_points: Vec<SpawnPoint>,
     pub lanes: Vec<Lane>,
-    /// Zona de batalha inicial por faixa (índice em `lanes`), quando o mapa diz.
+    /// Initial battle zone per lane (index into `lanes`), when the map says so.
     pub starting_battle_zones: Vec<(usize, ZoneId)>,
-    // A referência cobre com casas um paralelogramo (as do mapa mais 2 de margem);
-    // a busca por coordenada é conta, não dicionário.
+    // The reference covers a parallelogram with tiles (the map's plus 2 of padding);
+    // lookup by coordinate is arithmetic, not a dictionary.
     q0: i8,
     r0: i8,
     width: u8,
@@ -160,8 +160,8 @@ impl Board {
         Some(self.grid[dq as usize * self.height as usize + dr as usize])
     }
 
-    /// As casas a até `max` casas de `origin` (as do disco), sem ordem. `None` quando o disco é
-    /// grande demais para valer mais que varrer o mapa.
+    /// The tiles within `max` tiles of `origin` (the disk's), unordered. `None` when the disk is
+    /// too big to be worth more than sweeping the map.
     pub fn tiles_within(&self, origin: Hex, max: i32) -> Option<Vec<TileId>> {
         if max < 0 {
             return Some(Vec::new());
@@ -184,7 +184,7 @@ impl Board {
         Some(tiles)
     }
 
-    /// `Board.is_on_map` da referência: as casas de margem contam.
+    /// The reference's `Board.is_on_map`: the padding tiles count.
     pub fn is_on_map(&self, h: Hex) -> bool {
         self.tile_at(h).is_some()
     }
@@ -200,7 +200,7 @@ impl Board {
             .map(|i| i as ZoneId)
     }
 
-    /// Um dos mapas embutidos no binário (`BUILTIN_MAPS`), pelo nome.
+    /// One of the maps embedded in the binary (`BUILTIN_MAPS`), by name.
     pub fn builtin(map_id: &str) -> Result<Board, DataError> {
         let (_, text) = BUILTIN_MAPS
             .iter()
@@ -209,10 +209,10 @@ impl Board {
         Board::from_json(text, map_id)
     }
 
-    /// Um mapa no formato de `data/maps/`.
+    /// A map in the `data/maps/` format.
     pub fn from_json(text: &str, map_id: &str) -> Result<Board, DataError> {
         let file: MapFile = serde_json::from_str(text).map_err(|source| DataError::Json {
-            name: format!("mapa {map_id}"),
+            name: format!("map {map_id}"),
             source,
         })?;
         build(file, map_id.to_string()).map_err(|problem| DataError::Map {
@@ -222,7 +222,7 @@ impl Board {
     }
 }
 
-/// Os mapas de `data/maps/`, embutidos no binário: (nome, JSON).
+/// The maps in `data/maps/`, embedded in the binary: (name, JSON).
 pub const BUILTIN_MAPS: [(&str, &str); 6] = [
     (
         "across_the_river",
@@ -282,7 +282,7 @@ struct HexDef {
     tags: Vec<String>,
 }
 
-/// Lê uma marca de nascimento como a referência: "Spawn" no nome, time e tipo por substring.
+/// Reads a spawn marker like the reference: "Spawn" in the name, team and type by substring.
 fn parse_spawn(tag: &str, hex: Hex) -> Result<Option<SpawnPoint>, String> {
     if !tag.contains("Spawn") {
         return Ok(None);
@@ -309,12 +309,12 @@ fn parse_spawn(tag: &str, hex: Hex) -> Result<Option<SpawnPoint>, String> {
         if lower.contains("ranged") {
             m = Some(MinionType::Ranged);
         }
-        SpawnKind::Minion(m.ok_or_else(|| format!("marca {tag} sem tipo de lacaio"))?)
+        SpawnKind::Minion(m.ok_or_else(|| format!("mark {tag} with no minion type"))?)
     };
     Ok(Some(SpawnPoint { hex, team, kind }))
 }
 
-/// A maior coordenada (em módulo) que um mapa pode ter.
+/// The largest coordinate (in absolute value) a map can have.
 const MAX_COORD: i8 = 60;
 
 fn build(file: MapFile, map_id: String) -> Result<Board, String> {
@@ -325,12 +325,12 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         .map(|(i, z)| (z.id.as_str(), i as ZoneId))
         .collect();
     if zone_ix.len() != file.zone_definitions.len() {
-        return Err("zona repetida em zone_definitions".into());
+        return Err("zone repeated in zone_definitions".into());
     }
-    // Os ids de zona e de nascimento cabem num byte; as coordenadas, com a margem, num `i8`.
+    // Zone and spawn ids fit in a byte; coordinates, with the padding, in an `i8`.
     if file.zone_definitions.len() > ZoneId::MAX as usize {
         return Err(format!(
-            "{} zonas: o limite é {}",
+            "{} zones: the limit is {}",
             file.zone_definitions.len(),
             ZoneId::MAX
         ));
@@ -341,18 +341,21 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         .find(|d| d.q.abs().max(d.r.abs()) > MAX_COORD)
     {
         return Err(format!(
-            "casa ({}, {}, {}) além de {MAX_COORD}",
+            "tile ({}, {}, {}) beyond {MAX_COORD}",
             d.q, d.r, d.s
         ));
     }
 
-    // Casas de cada zona (a referência usa conjuntos: repetição não conta duas vezes).
+    // Tiles of each zone (the reference uses sets: repeats do not count twice).
     let mut zone_hexes: Vec<Vec<Hex>> = vec![Vec::new(); file.zone_definitions.len()];
     let mut obstacles = Vec::new();
     let mut spawn_points = Vec::new();
     for d in &file.hex_map {
         if d.q as i16 + d.r as i16 + d.s as i16 != 0 {
-            return Err(format!("casa ({}, {}, {}) não soma 0", d.q, d.r, d.s));
+            return Err(format!(
+                "tile ({}, {}, {}) does not sum to 0",
+                d.q, d.r, d.s
+            ));
         }
         let h = Hex::new(d.q, d.r);
         if let Some(z) = d.zone_id.as_deref().and_then(|z| zone_ix.get(z))
@@ -370,7 +373,7 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
-    // Casa → zona, na ordem das zonas (a última vence, como `populate_tiles_from_zones`).
+    // Tile -> zone, in zone order (the last one wins, like `populate_tiles_from_zones`).
     let mut zone_of: HashMap<Hex, ZoneId> = HashMap::new();
     for (z, hexes) in zone_hexes.iter().enumerate() {
         for h in hexes {
@@ -378,11 +381,11 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
     if zone_of.is_empty() {
-        return Err("mapa sem casas".into());
+        return Err("map with no tiles".into());
     }
 
-    // Paralelogramo coberto: as casas do mapa mais 2 de margem em q e em r. Fora do mapa,
-    // tudo é terreno: margem e buracos dão no mesmo.
+    // Covered parallelogram: the map's tiles plus 2 of padding in q and in r. Outside the map,
+    // everything is terrain: padding and holes come to the same thing.
     let (mut qmin, mut qmax, mut rmin, mut rmax) = (i8::MAX, i8::MIN, i8::MAX, i8::MIN);
     for h in zone_of.keys() {
         (qmin, qmax, rmin, rmax) = (qmin.min(h.q), qmax.max(h.q), rmin.min(h.r), rmax.max(h.r));
@@ -392,14 +395,14 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     let inside =
         |h: Hex| h.q >= q0 && h.r >= r0 && h.q < q0 + width as i8 && h.r < r0 + height as i8;
     if let Some(h) = obstacles.iter().find(|h| !inside(**h)) {
-        return Err(format!("terreno {h} fora do mapa"));
+        return Err(format!("terrain {h} outside the map"));
     }
     if let Some(sp) = spawn_points.iter().find(|sp| !inside(sp.hex)) {
-        return Err(format!("nascimento {} fora do mapa", sp.hex));
+        return Err(format!("spawn point {} outside the map", sp.hex));
     }
     if spawn_points.len() > u8::MAX as usize {
         return Err(format!(
-            "{} nascimentos: o limite é {}",
+            "{} spawn points: the limit is {}",
             spawn_points.len(),
             u8::MAX
         ));
@@ -476,14 +479,14 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     for z in &mut zones {
         z.neighbors.sort();
     }
-    // Cada nascimento vai para a primeira zona (na ordem do arquivo) que contém a casa.
+    // Each spawn goes to the first zone (in file order) that contains the tile.
     for (i, sp) in spawn_points.iter().enumerate() {
         if let Some(z) = zone_hexes.iter().position(|hs| hs.contains(&sp.hex)) {
             zones[z].spawn_points.push(i as u8);
         }
     }
 
-    // Faixas: "lanes" (rótulos) ou o "lane" antigo ou o padrão; rótulo desconhecido é pulado.
+    // Lanes: "lanes" (labels) or the old "lane" or the default; an unknown label is skipped.
     let mut label_to_zone: HashMap<&str, ZoneId> = HashMap::new();
     for (i, z) in file.zone_definitions.iter().enumerate() {
         if let Some(l) = z.label.as_deref().filter(|l| !l.is_empty()) {
@@ -550,10 +553,10 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
-    // `_add_terrain_padding_and_holes`: o terreno fora das zonas entra em `holes | padding_hexes`
-    // (dois `set`), e a visão o lista na ordem em que o CPython percorre essa união. Margem é a
-    // casa fora do mapa de onde se chega, só por casas fora do mapa, ao lado de fora do
-    // paralelogramo; buraco, a que não chega.
+    // `_add_terrain_padding_and_holes`: the terrain outside the zones goes into `holes | padding_hexes`
+    // (two `set`s), and the view lists it in the order CPython walks that union. Padding is the
+    // tile outside the map from which the outside of the parallelogram can be reached, only through tiles
+    // outside the map; a hole is one from which it cannot.
     let in_map = |h: Hex| zone_of.contains_key(&h);
     let slot = |h: Hex| (h.q - q0) as usize * height as usize + (h.r - r0) as usize;
     let mut outer = vec![false; all.len()];
@@ -603,7 +606,7 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
         }
     }
 
-    // `Zone.neighbors` do Python: a ordem em que o `map_loader` achou cada par de zonas.
+    // Python's `Zone.neighbors`: the order in which `map_loader` found each pair of zones.
     for &t in &py_order {
         let Some(z) = tiles[t as usize].zone else {
             continue;
@@ -648,14 +651,14 @@ fn build(file: MapFile, map_id: String) -> Result<Board, String> {
     })
 }
 
-/// Linha reta (`domain/hex.py`).
+/// Straight line (`domain/hex.py`).
 impl Hex {
-    /// `is_straight_line`: alguma coordenada cúbica igual.
+    /// `is_straight_line`: some cube coordinate equal.
     pub fn is_straight_line(self, o: Hex) -> bool {
         self.q == o.q || self.r == o.r || self.s() == o.s()
     }
 
-    /// `direction_to`: a direção de `self` até `o`, se estiverem em linha reta.
+    /// `direction_to`: the direction from `self` to `o`, if they are in a straight line.
     pub fn direction_to(self, o: Hex) -> Option<usize> {
         if self == o || !self.is_straight_line(o) {
             return None;
@@ -665,8 +668,8 @@ impl Hex {
         DIRECTIONS.iter().position(|d| *d == unit)
     }
 
-    /// `line_to`: as casas depois de `self` até `o`, inclusive; `None` fora de linha reta (o
-    /// `ValueError` do Python).
+    /// `line_to`: the tiles after `self` up to `o`, inclusive; `None` off a straight line (Python's
+    /// `ValueError`).
     pub fn line_to(self, o: Hex) -> Option<Vec<Hex>> {
         if !self.is_straight_line(o) {
             return None;

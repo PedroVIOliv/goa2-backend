@@ -1,12 +1,12 @@
-//! O coordenador do relógio (`goa2/server/time_control.py`): quais relógios andam em cada fase e
-//! pedido, a conferência de prontos, a suspensão por inatividade e a escolha automática de quem
-//! estoura o tempo. Puro como `clock.rs`: o instante (`at`) e o sorteio (`pick`) vêm de fora; nada
-//! aqui lê a hora, dorme ou escreve em disco.
+//! The clock coordinator (`goa2/server/time_control.py`): which clocks run in each phase and
+//! request, the ready check, suspension for inactivity and the automatic choice of who
+//! runs out of time. Pure like `clock.rs`: the instant (`at`) and the draw (`pick`) come from outside; nothing
+//! here reads the time, sleeps or writes to disk.
 //!
-//! O coordenador mexe no `State` e na `Session` (a escolha automática é um lance de verdade) e no
-//! `Clock`, e **devolve** o que o servidor deve mandar e gravar (`Emitted`): os eventos na ordem
-//! em que o Python os emite, as linhas do log de decisões (sem o `ts`) e os resultados dos lances
-//! automáticos (o servidor guarda o último e o escreve no log de texto).
+//! The coordinator touches the `State` and the `Session` (the automatic choice is a real move) and the
+//! `Clock`, and **returns** what the server must send and record (`Emitted`): the events in the order
+//! Python emits them, the decision log lines (without the `ts`) and the results of the automatic
+//! moves (the server keeps the last one and writes it to the text log).
 
 use super::{Clock, ClockKind, ClockStatus, TimeControl};
 use crate::data::Action;
@@ -19,11 +19,11 @@ use crate::engine::{Choice, Player, ReqKind, Request, Sel};
 use serde_json::{Map, Value, json};
 use std::fmt;
 
-/// O teto de voltas do laço de prazos vencidos (`range(100)` do Python).
+/// The cap on passes of the expired-deadlines loop (Python's `range(100)`).
 const MAX_ROUNDS: usize = 100;
 
-/// Por que uma operação do relógio foi recusada. `Display` é o texto do `ValueError` do Python
-/// (o `ERROR` que o autor recebe).
+/// Why a clock operation was refused. `Display` is the text of Python's `ValueError`
+/// (the `ERROR` the author receives).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClockError {
     UnknownPlayer(String),
@@ -32,7 +32,7 @@ pub enum ClockError {
     Suspended,
     Waiting,
     NotRunning,
-    /// Algo que não deveria acontecer (a escolha automática não achou lance, o laço estourou).
+    /// Something that should not happen (the automatic choice found no move, the loop overflowed).
     Internal(String),
 }
 
@@ -66,32 +66,32 @@ impl From<CommandError> for ClockError {
     }
 }
 
-/// O que as operações do coordenador produziram, na ordem do Python.
+/// What the coordinator's operations produced, in Python's order.
 #[derive(Debug, Default)]
 pub struct Emitted {
-    /// `TIMER_EXPIRED` e os eventos dos lances automáticos, na ordem. É o que vai na frente dos
-    /// eventos do resultado do comando (`merge_timer_events`) ou sozinho (`_deadline_worker`).
+    /// `TIMER_EXPIRED` and the events of the automatic moves, in order. It is what goes in front of the
+    /// command result's events (`merge_timer_events`) or alone (`_deadline_worker`).
     pub events: Vec<Value>,
-    /// As linhas do log de decisões (`timer_timeout`, `clock`, `clock_turn`), sem o `ts`.
+    /// The decision log lines (`timer_timeout`, `clock`, `clock_turn`), without the `ts`.
     pub records: Vec<Value>,
-    /// O resultado de cada lance automático, com a rodada e o turno **depois** dele (é com eles que
-    /// o Python escreve a linha de fase no log de texto): vão ao log de texto, na ordem.
+    /// The result of each automatic move, with the round and the turn **after** it (they are what
+    /// Python writes the phase line in the text log with): they go to the text log, in order.
     pub results: Vec<(SessionResult, u16, u8)>,
 }
 
-/// A partida e o relógio, emprestados pelo tempo de uma operação.
+/// The game and the clock, lent for the duration of an operation.
 pub struct Timed<'a> {
     pub game: &'a Game,
     pub st: &'a mut State,
     pub session: &'a mut Session,
     pub clock: &'a mut Clock,
     pub config: &'a TimeControl,
-    /// Há uma proposta de override aberta: nenhum relógio anda enquanto a mesa decide.
+    /// There is an open override proposal: no clock runs while the table decides.
     pub override_pending: bool,
     pub out: &'a mut Emitted,
 }
 
-/// O texto de `Player` para o `hero` de um registro e para a comparação de pedidos.
+/// The `Player` text for a record's `hero` and for comparing requests.
 fn is_team(player: Player) -> bool {
     matches!(player, Player::Team(_))
 }
@@ -101,7 +101,7 @@ impl Timed<'_> {
         (self.st.round, self.st.turn)
     }
 
-    /// `_team_hero_ids`: os heróis do time de um pedido de time, na ordem da mesa.
+    /// `_team_hero_ids`: the heroes of a team request's team, in table order.
     fn team_hero_ids(&self, player: Player) -> Vec<String> {
         let Player::Team(t) = player else {
             return Vec::new();
@@ -122,7 +122,7 @@ impl Timed<'_> {
             .map(|h| h as u8)
     }
 
-    /// `_record_clock_event`: a linha `clock` do log (telemetria, não decisão).
+    /// `_record_clock_event`: the log's `clock` line (telemetry, not a decision).
     fn record_clock_event(&mut self, event: &str) {
         self.out.records.push(json!({
             "type": "clock",
@@ -132,7 +132,7 @@ impl Timed<'_> {
         }));
     }
 
-    /// `_record_shared_turn_bank`: o banco de cada jogador na virada do turno compartilhado.
+    /// `_record_shared_turn_bank`: each player's bank at the shared turn change.
     fn record_shared_turn_bank(&mut self) {
         let bank: Map<String, Value> = self
             .clock
@@ -148,18 +148,18 @@ impl Timed<'_> {
         }));
     }
 
-    /// `hid in state.pending_inputs`: o herói confirmou carta ou passou.
+    /// `hid in state.pending_inputs`: the hero confirmed a card or passed.
     fn committed(&self, hero: u8) -> bool {
         self.st.pending_inputs.iter().any(|(h, _)| *h == hero)
     }
 
-    /// `_planning_complete`: confirmou e não tem a segunda carta em aberto (ultimate do Emmitt).
+    /// `_planning_complete`: confirmed and has no second card open (Emmitt's ultimate).
     fn planning_complete(&self, hero: u8) -> bool {
         self.committed(hero) && !planning_open_for_second_card(self.game, self.st, hero)
     }
 
-    /// `set_player_ready`: atualiza a conferência de prontos e começa (ou retoma) quando todos
-    /// estão prontos. `Ok(true)` quando o relógio andou.
+    /// `set_player_ready`: updates the ready check and starts (or resumes) when everyone
+    /// is ready. `Ok(true)` when the clock moved.
     pub fn set_player_ready(
         &mut self,
         hero_id: &str,
@@ -205,8 +205,8 @@ impl Timed<'_> {
             "STARTED"
         });
         if resuming {
-            // A suspensão acontece depois de o motor entrar no turno seguinte e antes de as
-            // reservas novas existirem: a conferência completa abre essa fronteira uma vez.
+            // The suspension happens after the engine enters the next turn and before the
+            // new reserves exist: the full check opens that boundary once.
             self.clock.consecutive_automatic_turns = 0;
             let (round, turn) = self.round_turn();
             if self
@@ -216,16 +216,16 @@ impl Timed<'_> {
                 self.record_shared_turn_bank();
             }
         } else if !unpausing {
-            // Uma pausa por consenso pode ser concedida no meio do turno: retomar dela não abre
-            // turno (devolveria o tempo já gasto e daria um segundo incremento de banco).
+            // A consensus pause can be granted in the middle of the turn: resuming from it does not open a
+            // turn (it would give back the time already spent and give a second bank increment).
             self.record_shared_turn_bank();
         }
         self.reconcile(at);
         Ok(true)
     }
 
-    /// `reconcile_game_clock`: põe os relógios pessoais a andar conforme a fase e o pedido em
-    /// aberto.
+    /// `reconcile_game_clock`: sets the personal clocks running according to the phase and the open
+    /// request.
     pub fn reconcile(&mut self, at: i64) {
         use ClockStatus::*;
         match self.clock.status {
@@ -242,9 +242,9 @@ impl Timed<'_> {
             return;
         }
         if self.override_pending {
-            // A negociação de override (120 s) não é obra de quem joga: nenhum relógio pessoal
-            // anda enquanto a proposta está aberta. Diferença de propósito do `rollback()`, que
-            // nunca devolve tempo.
+            // The override negotiation (120 s) is not the work of whoever plays: no personal clock
+            // runs while the proposal is open. An intentional difference from `rollback()`, which
+            // never gives time back.
             self.clock.activate(None, &[], None, at, None);
             return;
         }
@@ -330,8 +330,8 @@ impl Timed<'_> {
                 })
                 .cloned()
                 .collect();
-            // Um pedido de time esgotado continua ativo, para o coordenador aplicar já a única
-            // escolha de todos.
+            // An exhausted team request stays active, so the coordinator applies right away the only
+            // choice of everyone.
             let active = if running.is_empty() {
                 &eligible
             } else {
@@ -369,9 +369,9 @@ impl Timed<'_> {
             self.clock
                 .grant_response_time(self.config, &request_id, std::slice::from_ref(&target));
         } else if owner == Some(target.as_str()) {
-            // Só quem é chamado no próprio turno pode pegar o bônus de uso único. Os pedidos da
-            // virada do turno (fim de efeitos que expiram) correm sem dono de resolução e não o
-            // consomem.
+            // Only whoever is called on their own turn can take the one-time bonus. The requests at the
+            // turn change (end of expiring effects) run with no resolution owner and do not
+            // consume it.
             self.clock.grant_initiative_bonus(self.config, &target);
         }
         self.clock.activate(
@@ -383,7 +383,7 @@ impl Timed<'_> {
         );
     }
 
-    /// `_timer_event`: o `TIMER_EXPIRED` como o `GameEvent.model_dump()` do Python.
+    /// `_timer_event`: `TIMER_EXPIRED` as Python's `GameEvent.model_dump()`.
     #[allow(clippy::too_many_arguments)]
     fn timer_event(
         hero_id: &str,
@@ -420,8 +420,8 @@ impl Timed<'_> {
         })
     }
 
-    /// `_record_timeout`: a linha `timer_timeout` do log (é a decisão: o refazer não roda
-    /// relógio).
+    /// `_record_timeout`: the log's `timer_timeout` line (it is the decision: the redo does not run a
+    /// clock).
     #[allow(clippy::too_many_arguments)]
     fn record_timeout(
         &mut self,
@@ -455,14 +455,14 @@ impl Timed<'_> {
         self.out.records.push(Value::Object(record));
     }
 
-    /// `_store_result`: guarda o resultado de um lance automático e os eventos dele.
+    /// `_store_result`: keeps the result of an automatic move and its events.
     fn store(&mut self, result: SessionResult) {
         self.out.events.extend(result.events.iter().cloned());
         let (round, turn) = self.round_turn();
         self.out.results.push((result, round, turn));
     }
 
-    /// `_apply_planning_timeout`: a carta sorteada da mão, ou o passe quando ela está vazia.
+    /// `_apply_planning_timeout`: the card drawn from the hand, or the pass when it is empty.
     fn apply_planning_timeout(
         &mut self,
         hero_id: &str,
@@ -522,8 +522,8 @@ impl Timed<'_> {
                 let committed = self
                     .session
                     .commit_card(self.game, self.st, hero, &card_id)?;
-                // Com a segunda carta em aberto, o Python fecha o planejamento na sequência e
-                // fica só com o resultado do fechamento.
+                // With the second card open, Python closes the planning right after and
+                // keeps only the closing's result.
                 if self.st.phase == Phase::Planning
                     && planning_open_for_second_card(self.game, self.st, hero)
                 {
@@ -538,8 +538,8 @@ impl Timed<'_> {
         Ok(())
     }
 
-    /// `_timeout_selection`: HOLD no pedido de ação, senão pular, senão a opção de passar, senão
-    /// uma opção sorteada.
+    /// `_timeout_selection`: HOLD on the action request, otherwise skip, otherwise the pass option, otherwise
+    /// a random option.
     fn timeout_selection(
         &self,
         request: &Request,
@@ -577,7 +577,7 @@ impl Timed<'_> {
         ))
     }
 
-    /// `_apply_input_timeout`: a escolha automática de um pedido da resolução (ou de resposta).
+    /// `_apply_input_timeout`: the automatic choice of a resolution request (or a response).
     fn apply_input_timeout(
         &mut self,
         request: &Request,
@@ -614,9 +614,9 @@ impl Timed<'_> {
             None,
             team,
         ));
-        // Uma escolha automática da resolução é final: reaproveita o sinal de congelar do motor,
-        // para os passos encadeados não oferecerem um desfazer que reabriria (ou sortearia de
-        // novo) uma decisão que o tempo já tomou.
+        // An automatic choice in the resolution is final: it reuses the engine's freeze signal,
+        // so chained steps do not offer an undo that would reopen (or redraw)
+        // a decision that time has already made.
         self.session.freeze_rollback(self.st);
         let hero = match request.player {
             Player::Hero(h) => h,
@@ -630,7 +630,7 @@ impl Timed<'_> {
         Ok(())
     }
 
-    /// `_upgrade_card_ids`: as cartas que o herói pode escolher no upgrade, na ordem dos pares.
+    /// `_upgrade_card_ids`: the cards the hero can choose in the upgrade, in pair order.
     fn upgrade_card_ids(&self, hero: u8) -> Vec<String> {
         upgrade_options(self.game, self.st, hero)
             .iter()
@@ -639,8 +639,8 @@ impl Timed<'_> {
             .collect()
     }
 
-    /// `_apply_level_up_timeout`: um tempo cobre todos os upgrades obrigatórios da fase; ao
-    /// acabar, o resto das escolhas do jogador sai de uma vez.
+    /// `_apply_level_up_timeout`: one time covers all the mandatory upgrades of the phase; when it
+    /// runs out, the rest of the player's choices come out at once.
     fn apply_level_up_timeout(
         &mut self,
         hero_id: &str,
@@ -687,8 +687,8 @@ impl Timed<'_> {
         ))
     }
 
-    /// `apply_due_timeouts`: cobra o tempo até `at` e aplica cada decisão vencida. Só-aviso
-    /// (`enforce_timeouts` falso) apenas cobra.
+    /// `apply_due_timeouts`: charges the time up to `at` and applies each expired decision. Warning-only
+    /// (`enforce_timeouts` false) just charges.
     pub fn apply_due_timeouts(
         &mut self,
         at: i64,
@@ -698,8 +698,8 @@ impl Timed<'_> {
             return Ok(());
         }
         if !self.clock.enforce_timeouts {
-            // O relógio só de aviso cobra o tempo e para aí: o excesso é a saída toda. Também
-            // não arma prazo; quem chega aqui são os caminhos que mexem na partida.
+            // The warning-only clock charges the time and stops there: the excess is the whole output. It also
+            // does not arm a deadline; whoever gets here are the paths that touch the game.
             self.clock.settle(at);
             return Ok(());
         }
@@ -775,8 +775,8 @@ impl Timed<'_> {
             self.reconcile(at);
             let next = self.st.request.as_ref().map(|r| r.player);
             if self.st.phase != Phase::Resolution || next != Some(request.player) {
-                // Cede a vez quando o dono do pedido muda. Uma partida de tempo zero agenda o
-                // alvo seguinte com atraso 0 em vez de monopolizar uma reconciliação.
+                // Yields the turn when the request's owner changes. A zero-time game schedules the
+                // next target with delay 0 instead of monopolizing a reconciliation.
                 return Ok(());
             }
         }
@@ -785,8 +785,8 @@ impl Timed<'_> {
         ))
     }
 
-    /// `prepare_timed_mutation`: cobra o tempo antes de aceitar um comando do cliente. Parada
-    /// (início, suspensão, pausa) recusa o comando.
+    /// `prepare_timed_mutation`: charges the time before accepting a client command. Stopped
+    /// (start, suspension, pause) refuses the command.
     pub fn prepare_timed_mutation(
         &mut self,
         at: i64,
@@ -803,7 +803,7 @@ impl Timed<'_> {
         Ok(())
     }
 
-    /// `pause_game_for_consensus`: congela a partida depois de a mesa votar a pausa.
+    /// `pause_game_for_consensus`: freezes the game after the table votes the pause.
     pub fn pause_for_consensus(&mut self, hero_id: &str, at: i64) -> Result<(), ClockError> {
         if self.clock.status != ClockStatus::Running {
             return Err(ClockError::NotRunning);
@@ -813,8 +813,8 @@ impl Timed<'_> {
         Ok(())
     }
 
-    /// `resume_timers`, de uma partida: depois de um reinício o tempo parado não é cobrado (o
-    /// relógio é reancorado em `at`) e o relógio é reconciliado com o que o log refez.
+    /// `resume_timers`, of a game: after a restart the stopped time is not charged (the
+    /// clock is re-anchored at `at`) and the clock is reconciled with what the log redid.
     pub fn resume_after_restart(&mut self, at: i64) {
         let request_id = self.session.request_id();
         if let Some(id) = request_id
@@ -827,21 +827,21 @@ impl Timed<'_> {
                 .is_some_and(|a| a != id)
             && !self.clock.credited_response_request_ids.contains(&id)
         {
-            // O id de um pedido é correlação de transporte, e o do pedido refeito pode ser
-            // outro: guarda a janela de resposta já concedida em vez de creditá-la de novo.
+            // A request's id is transport correlation, and that of the redone request may be
+            // another: it keeps the response window already granted instead of crediting it again.
             self.clock.credited_response_request_ids.push(id);
         }
         self.clock.last_settled_at_ms = Some(at);
         self.reconcile(at);
     }
 
-    /// O relógio depois de um rewind aprovado. O Python recria o relógio nesse ponto e o
-    /// perde (defeito 2 de `docs/defeitos-do-python.md`); aqui ele continua o mesmo, com o
-    /// que cada jogador já gastou. O que o rewind muda é o turno em que a mesa está: se a chave
-    /// do turno do relógio não é a do estado refeito, o relógio entra no turno refeito com as
-    /// reservas do turno cheias (a mesa vai jogá-lo de novo), **sem** novo incremento do banco
-    /// e sem contar o turno como automático. Uma partida terminada que o rewind reabriu volta a
-    /// andar.
+    /// The clock after an approved rewind. Python recreates the clock at that point and
+    /// loses it (defect 2 of `docs/defeitos-do-python.md`); here it stays the same, with
+    /// what each player already spent. What the rewind changes is the turn the table is on: if the key
+    /// of the clock's turn is not that of the redone state, the clock enters the redone turn with the
+    /// turn's reserves full (the table will play it again), **without** a new bank increment
+    /// and without counting the turn as automatic. A finished game that the rewind reopened starts
+    /// running again.
     pub fn after_rewind(&mut self, at: i64) {
         let (round, turn) = self.round_turn();
         let (round, turn) = (u32::from(round), u32::from(turn));
@@ -853,17 +853,17 @@ impl Timed<'_> {
         if (self.clock.turn_round, self.clock.turn_number) != (round, turn) {
             self.clock.restart_turn(self.config, round, turn, at);
         }
-        // Foi a mesa quem decidiu voltar: ninguém está ausente.
+        // It was the table that decided to go back: nobody is absent.
         self.clock.consecutive_automatic_turns = 0;
         self.clock.human_action_seen_this_turn = true;
         self.reconcile(at);
     }
 }
 
-/// `stop_clock_for_accepted_decision`: para os relógios ativos no recebimento de uma decisão
-/// aceita, enquanto o servidor trabalha. A fase e o pedido que sobram são reconciliados no fim,
-/// então o tempo de máquina nunca é cobrado de quem não podia pegar a vez. `at` só vale se o
-/// relógio ainda não foi assentado.
+/// `stop_clock_for_accepted_decision`: stops the active clocks on receipt of an accepted
+/// decision, while the server works. The remaining phase and request are reconciled at the end,
+/// so machine time is never charged to whoever could not take the turn. `at` only counts if the
+/// clock has not yet been settled.
 pub fn stop_clock_for_accepted_decision(
     clock: &mut Clock,
     hero_id: &str,
@@ -901,7 +901,7 @@ pub fn stop_clock_for_accepted_decision(
     );
 }
 
-/// `mark_human_action`: uma decisão de jogador aceita, não automática, neste turno.
+/// `mark_human_action`: an accepted player decision, not automatic, in this turn.
 pub fn mark_human_action(clock: &mut Clock) {
     if clock.status == ClockStatus::Running && !clock.human_action_seen_this_turn {
         clock.human_action_seen_this_turn = true;
@@ -909,8 +909,8 @@ pub fn mark_human_action(clock: &mut Clock) {
     }
 }
 
-/// `client_decision_timed_out`: a decisão deste cliente perdeu a corrida contra o prazo? Os
-/// `events` são os `TIMER_EXPIRED` aplicados antes dela.
+/// `client_decision_timed_out`: did this client's decision lose the race against the deadline? The
+/// `events` are the `TIMER_EXPIRED` applied before it.
 pub fn client_decision_timed_out(
     events: &[Value],
     hero_id: &str,

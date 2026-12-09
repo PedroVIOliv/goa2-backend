@@ -1,4 +1,4 @@
-//! Efeitos de Arien. Referência: `goa2/scripts/arien_effects.py`.
+//! Arien's effects. Reference: `goa2/scripts/arien_effects.py`.
 
 use super::prelude::*;
 
@@ -6,7 +6,7 @@ fn adjacent_target(prompt: &'static str, key: Key) -> Frame {
     SelectStep::unit(prompt, key, vec![Filter::within(1), Filter::enemy()]).into()
 }
 
-/// Os rótulos de "Choose push distance" (`number_labels`).
+/// The labels of "Choose push distance" (`number_labels`).
 const PUSH_LABELS: [(i64, &str); 4] = [
     (0, "Don't Push"),
     (1, "Push 1"),
@@ -14,8 +14,8 @@ const PUSH_LABELS: [(i64, &str); 4] = [
     (3, "Push 3"),
 ];
 
-/// Dangerous Current, Raging Stream, Violent Torrent: até 1 herói inimigo nas `length` casas em
-/// linha reta atrás do alvo descarta ou é derrotado; depois o ataque.
+/// Dangerous Current, Raging Stream, Violent Torrent: up to 1 enemy hero in the `length` tiles in a
+/// straight line behind the target discards or is defeated; then the attack.
 fn backstab(
     prompt: &'static str,
     victim_key: Key,
@@ -59,7 +59,7 @@ fn swap_select(prompt: &'static str, key: Key, range: i32, extra: Option<Filter>
     SelectStep::unit(prompt, key, filters)
 }
 
-/// Rogue Wave e Tidal Blast: ataque no alcance; depois pode empurrar um inimigo adjacente.
+/// Rogue Wave and Tidal Blast: attack in range; then may push an adjacent enemy.
 fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: usize) -> Vec<Frame> {
     vec![
         AttackSequence {
@@ -94,8 +94,8 @@ fn attack_then_push(range: i32, is_ranged: bool, damage: i32, push: usize) -> Ve
     ]
 }
 
-/// Liquid Leap, Magical Current, Stranger Tide: coloque-se numa casa no alcance sem nascimento
-/// (e, no estrito, não adjacente a nascimento vazio).
+/// Liquid Leap, Magical Current, Stranger Tide: place yourself on a tile in range without a spawn point
+/// (and, in the strict version, not adjacent to an empty spawn point).
 fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
     let mut filters = vec![
         Filter::within(range),
@@ -124,8 +124,8 @@ fn teleport(me: EntityId, range: i32, strict: bool) -> Vec<Frame> {
     ]
 }
 
-/// `SlipperyGroundEffect`/`DelugeEffect`: inimigos no escopo não viajam rápido nem andam mais
-/// de 1 casa com ação de movimento; depois Arien se move.
+/// `SlipperyGroundEffect`/`DelugeEffect`: enemies in scope do not fast travel nor move more
+/// than 1 tile with a movement action; then Arien moves.
 fn movement_zone(play: &Play, shape: Shape, range: i32, stats: CardStats) -> Vec<Frame> {
     let scope = EffectScope {
         shape,
@@ -145,8 +145,8 @@ fn movement_zone(play: &Play, shape: Shape, range: i32, stats: CardStats) -> Vec
     ]
 }
 
-/// `ExpertDuelistEffect`/`MasterDuelistEffect`: ignora o modificador dos lacaios e fica imune a
-/// ataques de outros heróis inimigos (o atacante de agora fica de fora).
+/// `ExpertDuelistEffect`/`MasterDuelistEffect`: ignores the minions' modifier and becomes immune to
+/// attacks from other enemy heroes (the current attacker is left out).
 fn duelist(play: &Play, duration: DurationType) -> Vec<Frame> {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -179,7 +179,7 @@ fn duelist(play: &Play, duration: DurationType) -> Vec<Frame> {
 const SWAP: &str = "Select an enemy minion to swap with.";
 const BEHIND: &str = "Select enemy hero behind target to discard/defeat (optional)";
 
-/// As cartas de Arien.
+/// Arien's cards.
 #[derive(Debug)]
 pub struct Arien;
 
@@ -358,7 +358,7 @@ impl HeroEffects for Arien {
                     )),
                     behind,
                     discard,
-                    // Com guarda: sem victim_id_2 o ataque abriria a própria escolha de alvo.
+                    // With a guard: without victim_id_2 the attack would open its own target choice.
                     active_if(
                         Key::VictimId2,
                         AttackSequence {
@@ -381,9 +381,9 @@ impl HeroEffects for Arien {
             "tidal_blast" => {
                 attack_then_push(stats.range, game.cards[card as usize].is_ranged, damage, 3)
             }
-            // As três defesas e a ultimate passiva não sobrescrevem `build_steps`: o padrão do
-            // Python é a lista vazia, e nenhum caminho do turno as joga como ação primária (uma
-            // defesa só age na reação, a ultimate é passiva).
+            // The three defenses and the passive ultimate do not override `build_steps`: Python's
+            // default is the empty list, and no turn path plays them as a primary action (a
+            // defense only acts on reaction, the ultimate is passive).
             "aspiring_duelist" | "expert_duelist" | "master_duelist" | "living_tsunami" => {
                 Vec::new()
             }
@@ -394,7 +394,7 @@ impl HeroEffects for Arien {
 
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         let steps = match id {
-            // Living Tsunami: "Uma vez por turno, antes de uma ação de ataque, você pode mover 1 casa."
+            // Living Tsunami: "Once per turn, before an attack action, you may move 1 space."
             "living_tsunami" if trigger != Trigger::BeforeAttack => Vec::new(),
             "living_tsunami" => {
                 vec![optional(MoveSequence::new(play.hero, 1, Key::TargetHex))]
