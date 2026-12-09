@@ -276,7 +276,7 @@ to what picking at random would score, and a behaviour table of the people again
     --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9
 ```
 
-The six replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
+The seven replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
 
 ## Repository layout
 
