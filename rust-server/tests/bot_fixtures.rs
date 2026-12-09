@@ -1,7 +1,7 @@
 //! O material do bot (`tests/fixtures/bot/`, gravado por `tools/conferencia/bot/`) está inteiro.
 //!
 //! Não confere o bot (ele ainda não existe no Rust): confere o que o B0 prometeu. Todo arquivo diz
-//! o commit da referência em que foi gravado e é o mesmo em todos, cada linha dos `.jsonl.gz` é um
+//! o commit da referência em que foi gravado e o código é o mesmo em todos, cada linha dos `.jsonl.gz` é um
 //! JSON, a pasta cabe em 15 MB e nenhum peso de rede entrou no git.
 
 use serde_json::Value;
@@ -85,10 +85,16 @@ fn every_file_names_the_same_reference_commit() {
         "nenhum arquivo de material em {}",
         root().display()
     );
-    assert_eq!(
-        commits.len(),
-        1,
-        "commits de referência misturados: {commits:?}"
+    // Commits da referência com o mesmo código: o `5239cd0` só mudou `docs/ia/` em relação ao
+    // `bd1adbe`. Um commit que mude `src/` não entra aqui sem regravar o material inteiro.
+    let same_source: BTreeSet<&str> = [
+        "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+        "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
+    ]
+    .into();
+    assert!(
+        commits.iter().all(|c| same_source.contains(c.as_str())),
+        "commits de referência com código diferente: {commits:?}"
     );
 }
 
@@ -118,9 +124,15 @@ fn every_recorded_game_has_its_folder_with_moves() {
             continue;
         }
         for game in lines(&path).iter().skip(1) {
-            let dir = game["dir"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{n}: partida sem `dir`"));
+            let Some(dir) = game["dir"].as_str() else {
+                // O gravador do agente de busca (B11a) guarda os lances na própria linha, sem pasta.
+                assert!(
+                    game["moves"].as_array().is_some_and(|m| !m.is_empty()),
+                    "{n}: partida sem `dir` e sem `moves`"
+                );
+                checked += 1;
+                continue;
+            };
             let meta = root().join("train").join(dir).join("meta.json");
             let text = std::fs::read_to_string(&meta)
                 .unwrap_or_else(|e| panic!("{n}: {}: {e}", meta.display()));
