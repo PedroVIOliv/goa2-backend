@@ -16,7 +16,9 @@ use goa2::domain::state::{Game, Phase, State};
 use goa2::engine::phases::{
     commit_card, finish_planning, pass_turn, planning_open_for_second_card,
 };
-use goa2::engine::{Choice, Player, ReqKind, Request, Sel, process_stack, submit_input};
+use goa2::engine::{
+    Choice, Player, ReqKind, Request, Sel, process_stack, process_stack_until, submit_input,
+};
 use goa2::error::InputError;
 use std::fmt;
 
@@ -97,8 +99,21 @@ impl From<InputError> for DriveError {
 
 /// Quem quer ver cada decisão antes de ela ser aplicada (`DecisionObserver.record_decision`): o
 /// estado ainda é o da decisão. Desligado, o observador é `()` e some na compilação.
+///
+/// Quem também quer ver a trajetória por dentro (o acompanhante das fronteiras de valor do B4,
+/// `StableBoundaryTracker`) liga `WATCH`: aí o condutor roda a pilha com a parada antes de cada
+/// passo, só para avisar `step` (nunca para de fato), e avisa `settled` depois de cada avanço e de
+/// cada decisão aplicada. Com `WATCH` desligado (o padrão) o condutor é o de sempre e não paga nada.
 pub trait Observer {
+    const WATCH: bool = false;
+
     fn decision(&mut self, _game: &Game, _st: &State, _mv: &Move) {}
+
+    /// Antes de cada passo da pilha (o `stop_before_step` do Python, que aqui não para).
+    fn step(&mut self, _game: &Game, _st: &State) {}
+
+    /// Depois de cada avanço da pilha e de cada decisão aplicada.
+    fn settled(&mut self, _game: &Game, _st: &State) {}
 }
 
 impl Observer for () {}
@@ -246,8 +261,25 @@ fn input_decision<A: Agent + ?Sized>(
     }))
 }
 
+/// `process_stack`, com o aviso `step` antes de cada passo se o observador o quer.
+fn advance<O: Observer>(game: &Game, st: &mut State, observer: &mut O) {
+    if O::WATCH {
+        process_stack_until(game, st, |st, _| {
+            observer.step(game, st);
+            false
+        });
+    } else {
+        process_stack(game, st);
+    }
+}
+
 /// `apply_decision`: entrega a decisão ao motor e avança a pilha até o próximo pedido.
-fn apply(game: &Game, st: &mut State, mv: &Move) -> Result<(), DriveError> {
+fn apply<O: Observer>(
+    game: &Game,
+    st: &mut State,
+    mv: &Move,
+    observer: &mut O,
+) -> Result<(), DriveError> {
     match *mv {
         Move::Plan { hero, plan } => {
             match plan {
@@ -257,7 +289,7 @@ fn apply(game: &Game, st: &mut State, mv: &Move) -> Result<(), DriveError> {
             }
             // `_check_after_planning`: só roda a pilha quando a fase mudou (o último a decidir).
             if st.phase != Phase::Planning {
-                process_stack(game, st);
+                advance(game, st, observer);
             }
         }
         Move::Input { answer, .. } => {
@@ -267,7 +299,7 @@ fn apply(game: &Game, st: &mut State, mv: &Move) -> Result<(), DriveError> {
                 Answer::Upgrade { card, .. } => Sel::Card(card),
             };
             submit_input(st, sel)?;
-            process_stack(game, st);
+            advance(game, st, observer);
         }
     }
     Ok(())
@@ -322,11 +354,19 @@ pub fn play<A: Agent + ?Sized, O: Observer>(
         match decision {
             Some(mv) => {
                 observer.decision(game, st, &mv);
-                apply(game, st, &mv)?;
+                apply(game, st, &mv, observer)?;
+                if O::WATCH {
+                    observer.settled(game, st);
+                }
             }
             None if st.phase == Phase::Planning => return Err(DriveError::Stuck),
             // Ninguém deve nada: empurra a pilha (`session.advance()` sem resposta).
-            None => process_stack(game, st),
+            None => {
+                advance(game, st, observer);
+                if O::WATCH {
+                    observer.settled(game, st);
+                }
+            }
         }
         if st.phase == Phase::GameOver {
             return Ok(finish(st, Reason::GameOver, steps));

@@ -17,6 +17,8 @@ tabela é uma ordem de grandeza, não um valor para conferir.
       --grupo aleatorio --out regua-aleatorio.json [--passadas 3]
   taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
       --grupo planejamento --out regua-planejamento.json [--passadas 3]   # B3a: só o `choose_planning`
+  taskset -c 7 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
+      --grupo traducao --out regua-traducao.json [--passadas 3]           # B4: só a tradução da posição
 """
 
 import argparse
@@ -143,9 +145,76 @@ def regua_planejamento(args, ref) -> None:
     }, indent=1))
 
 
+def regua_traducao(args, ref) -> None:
+    """Traduções por segundo (B4): as partidas da regra de bolso que levam `.npz`, pelo caminho de produção,
+    cronometrando só o que vira linha de treino: da posição ao `DecisionObservation`/`StableValueObservation`
+    (`encode_decision`, `encode_stable_value`: a visão do jogador, o grafo) e dele aos tensores
+    (`collate_*` e `batch_arrays`). O Rust (`traducao.rs`, `translation_ruler`) cronometra as mesmas
+    posições da posição até as tabelas da rede, que é o que a rede lê."""
+    from automata.scripts.gen1_selfplay_npz import _play
+    from automata.training import native_generation as ng
+    from automata.training import native_npz as nn
+    import gravar_regra_de_bolso as g
+
+    comum.publicar_partida_cortada()
+    acumulado = {k: [0.0, 0] for k in ("encode_decision", "collate_decisions", "encode_stable_value", "collate_stable_values")}
+    originais = {
+        "encode_decision": (ng, ng.encode_decision),
+        "collate_decisions": (nn, nn.collate_decisions),
+        "encode_stable_value": (nn, nn.encode_stable_value),
+        "collate_stable_values": (nn, nn.collate_stable_values),
+    }
+
+    def cronometrar(nome):
+        modulo, original = originais[nome]
+
+        def envolvida(*a, **k):
+            t0 = time.perf_counter()
+            try:
+                return original(*a, **k)
+            finally:
+                acumulado[nome][0] += time.perf_counter() - t0
+                acumulado[nome][1] += 1
+
+        setattr(modulo, nome, envolvida)
+
+    for nome in originais:
+        cronometrar(nome)
+    passadas = []
+    try:
+        for passada in range(args.passadas):
+            for v in acumulado.values():
+                v[0], v[1] = 0.0, 0
+            for jogo in g.JOGOS:
+                if not jogo[5] or (args.jogos and jogo[0] not in set(args.jogos.split(","))):
+                    continue
+                comum.limpar_caches_da_regra_de_bolso()
+                tmp = Path(tempfile.mkdtemp(prefix="regua-", dir=os.environ.get("TMPDIR")))
+                try:
+                    _play(g.job_de(jogo, tmp))
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+            linha = {"pass": passada}
+            for nome, (segundos, n) in acumulado.items():
+                linha[nome] = {"calls": n, "seconds": round(segundos, 4), "ms_per_call": round(1000 * segundos / max(n, 1), 3)}
+            for cabeca, partes in (("policy", ("encode_decision", "collate_decisions")), ("value", ("encode_stable_value", "collate_stable_values"))):
+                total = sum(acumulado[p][0] for p in partes)
+                n = acumulado[partes[0]][1]
+                linha[cabeca] = {"rows": n, "seconds": round(total, 4), "rows_per_second": round(n / total, 2), "ms_per_row": round(1000 * total / n, 3)}
+            passadas.append(linha)
+            print(json.dumps(linha), flush=True)
+    finally:
+        for nome, (modulo, original) in originais.items():
+            setattr(modulo, nome, original)
+    args.out.write_text(json.dumps({
+        "ref": ref, "machine": platform.machine(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
+        "passes": passadas,
+    }, indent=1))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio", "planejamento"), required=True)
+    ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio", "planejamento", "traducao"), required=True)
     ap.add_argument("--pasta-gravada", type=Path, help="a pasta `--out` do gravador (aleatorio: tests/fixtures/bot)")
     ap.add_argument("--passadas", type=int, default=1, help="aleatorio e planejamento: quantas vezes jogar o conjunto")
     ap.add_argument("--out", type=Path, required=True)
@@ -157,6 +226,8 @@ def main() -> None:
         return regua_aleatorio(args, ref)
     if args.grupo == "planejamento":
         return regua_planejamento(args, ref)
+    if args.grupo == "traducao":
+        return regua_traducao(args, ref)
     if args.pasta_gravada is None:
         raise SystemExit("--pasta-gravada é obrigatório nos grupos regra e busca")
     from automata.scripts.gen1_selfplay_npz import _play
