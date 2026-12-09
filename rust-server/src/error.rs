@@ -1,8 +1,9 @@
 //! The errors the engine returns instead of breaking: player input it cannot
 //! interpret, outside data that could not be read and a game that could not be created.
 //!
-//! An engine defect (a broken invariant) and a stretch not yet ported (`not_ported!`)
-//! remain panics: they are not input.
+//! An engine defect that the step loop detects by itself (`EngineError`) comes back as an `Err`
+//! through the session to the server, which undoes the command. A broken invariant elsewhere and a
+//! stretch not yet ported (`not_ported!`) remain panics: they are not input.
 
 use crate::domain::state::{CardId, EntityId, Phase};
 use crate::engine::{ReqKind, Sel};
@@ -95,6 +96,33 @@ impl fmt::Display for InputError {
 }
 
 impl std::error::Error for InputError {}
+
+/// A defect the step loop (`engine::try_process_stack*`) found in the game it was running. It is not
+/// player input: the game is in an unspecified state after it, so whoever receives it discards that
+/// state (the live server restores the copy taken before the command).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineError {
+    /// One run executed more than `engine::MAX_STEPS_PER_RUN` steps (Python's
+    /// `RuntimeError("Infinite Loop detected in Engine Resolution Stack")`).
+    StackLoop,
+    /// A step said it asked for a decision but left no request in the state.
+    AskedWithoutRequest,
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::StackLoop => {
+                write!(f, "Infinite Loop detected in Engine Resolution Stack")
+            }
+            EngineError::AskedWithoutRequest => {
+                write!(f, "A step asked for a decision without an input request")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
 
 /// Outside data (map, heroes, effects table) that could not be read.
 #[derive(Debug)]

@@ -25,10 +25,10 @@ use crate::engine::phases;
 use crate::engine::starting_positions::{self, PositionError, SwapRequest};
 use crate::engine::steps::Step;
 use crate::engine::{
-    Choice, Player, ReqKind, Sel, process_stack, process_stack_anchored, rollback_owner,
-    submit_input,
+    Choice, Player, ReqKind, Sel, rollback_owner, submit_input, try_process_stack,
+    try_process_stack_anchored,
 };
-use crate::error::InputError;
+use crate::error::{EngineError, InputError};
 
 use crate::domain::wire::{
     EventType, GameEvent, event_json, player_id, request_json, selection_json,
@@ -120,6 +120,9 @@ pub enum CommandError {
     /// `CHEATS_GOLD` refused. Python **returns** these (`{"type": "ERROR"}` as a response) instead
     /// of raising them: the server still sends the `STATE_UPDATE` to everyone (`is_returned`).
     Cheats(CheatsError),
+    /// The step loop found a defect running the command (not input): the state is unspecified, so
+    /// whoever runs commands for real (the server) restores the copy taken before.
+    Engine(EngineError),
 }
 
 /// Why a `CHEATS_GOLD` was refused. `Display` is Python's text, except `AmountTooLarge`:
@@ -155,6 +158,12 @@ impl CommandError {
 impl From<PositionError> for CommandError {
     fn from(e: PositionError) -> CommandError {
         CommandError::Position(e)
+    }
+}
+
+impl From<EngineError> for CommandError {
+    fn from(e: EngineError) -> CommandError {
+        CommandError::Engine(e)
     }
 }
 
@@ -217,6 +226,7 @@ impl fmt::Display for CommandError {
             CommandError::Position(e) => e.fmt(f),
             CommandError::BadMessage(text) => f.write_str(text),
             CommandError::Cheats(e) => e.fmt(f),
+            CommandError::Engine(e) => e.fmt(f),
         }
     }
 }
@@ -632,7 +642,7 @@ impl Session {
         // The snapshot continues: the player can go back again after choosing once more. The events
         // are only those of the stack running again.
         *st = photo.state.clone();
-        process_stack(game, st);
+        try_process_stack(game, st)?;
         let events: Vec<Value> = st
             .take_events()
             .iter()
@@ -667,21 +677,25 @@ impl Session {
     }
 
     /// `_check_after_planning`: only runs the stack if the phase changed.
-    fn after_planning(&mut self, game: &Game, st: &mut State) -> SessionResult {
+    fn after_planning(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+    ) -> Result<SessionResult, CommandError> {
         if st.phase == self.last_phase {
             drop(st.take_events());
-            return SessionResult {
+            return Ok(SessionResult {
                 result_type: ResultType::ActionComplete,
                 phase: st.phase,
                 winner: None,
                 events: Vec::new(),
                 input_request: None,
-            };
+            });
         }
-        let boundary = process_stack_anchored(game, st);
+        let boundary = try_process_stack_anchored(game, st)?;
         let result = self.build_result(game, st, boundary);
         self.last_phase = st.phase;
-        result
+        Ok(result)
     }
 
     fn require_planning(st: &State) -> Result<(), CommandError> {
@@ -743,7 +757,7 @@ impl Session {
         if !second {
             starting_positions::clear_requests(&mut self.swaps, hero);
         }
-        Ok(self.after_planning(game, st))
+        self.after_planning(game, st)
     }
 
     /// `PASS_TURN`.
@@ -766,7 +780,7 @@ impl Session {
             }
         })?;
         starting_positions::clear_requests(&mut self.swaps, hero);
-        Ok(self.after_planning(game, st))
+        self.after_planning(game, st)
     }
 
     /// `UNCOMMIT_CARD`: the confirmed card goes back to the hand (`GameSession.uncommit_card`). The
@@ -790,7 +804,7 @@ impl Session {
                 _ => CommandError::InvalidSelection,
             }
         })?;
-        Ok(self.after_planning(game, st))
+        self.after_planning(game, st)
     }
 
     /// `FINISH_PLANNING` (`GameSession.finish_planning`).
@@ -807,7 +821,7 @@ impl Session {
             },
             _ => CommandError::InvalidSelection,
         })?;
-        Ok(self.after_planning(game, st))
+        self.after_planning(game, st)
     }
 
     /// `STARTING_POSITION` (`_handle_starting_position`): `op` is `move`, `request_swap`,
@@ -1065,7 +1079,7 @@ impl Session {
         }
         // An open request that stays open is the same step asking again.
         let open = self.request_id.filter(|_| st.request.is_some());
-        let boundary = process_stack_anchored(game, st);
+        let boundary = try_process_stack_anchored(game, st)?;
         Ok(self.build_result_keeping(game, st, boundary, open))
     }
 
@@ -1086,13 +1100,13 @@ impl Session {
                 .is_some_and(|r| r.kind == ReqKind::UpgradePhase)
             {
                 st.request = None;
-                let boundary = process_stack_anchored(game, st);
+                let boundary = try_process_stack_anchored(game, st)?;
                 return Ok(self.build_result(game, st, boundary));
             }
             return Err(CommandError::InvalidSelection);
         };
         submit_input(st, answer).map_err(|_| CommandError::InvalidSelection)?;
-        let boundary = process_stack_anchored(game, st);
+        let boundary = try_process_stack_anchored(game, st)?;
         Ok(self.build_result(game, st, boundary))
     }
 }
