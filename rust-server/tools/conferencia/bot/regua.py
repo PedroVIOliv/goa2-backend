@@ -86,22 +86,36 @@ def regua_planejamento(args, ref) -> None:
     import gravar_regra_de_bolso as g
 
     comum.publicar_partida_cortada()
-    original = HeuristicAgent.choose_planning
-    acumulado = {"segundos": 0.0, "decisoes": 0}
+    original, original_input = HeuristicAgent.choose_planning, HeuristicAgent.choose_input
+    # `nivel` conta os `choose_input` em andamento: o ensaio de upgrade e o de defesa jogam agentes de
+    # dentro dele, e os planejamentos desses agentes (estados de rodadas futuras, em cópias) não são
+    # as decisões da partida. Só as de fora (`nivel == 0`) entram na régua; as de dentro vão à parte.
+    acumulado = {"segundos": 0.0, "decisoes": 0, "segundos_dentro": 0.0, "decisoes_dentro": 0, "nivel": 0}
 
     def cronometrado(self, state, hero):
+        dentro = acumulado["nivel"] > 0
         t0 = time.perf_counter()
         try:
             return original(self, state, hero)
         finally:
-            acumulado["segundos"] += time.perf_counter() - t0
-            acumulado["decisoes"] += 1
+            acumulado["segundos_dentro" if dentro else "segundos"] += time.perf_counter() - t0
+            acumulado["decisoes_dentro" if dentro else "decisoes"] += 1
 
-    HeuristicAgent.choose_planning = cronometrado
+    def entrada(self, state, request, **kw):
+        acumulado["nivel"] += 1
+        try:
+            return original_input(self, state, request, **kw)
+        finally:
+            acumulado["nivel"] -= 1
+
+    HeuristicAgent.choose_planning, HeuristicAgent.choose_input = cronometrado, entrada
     passadas = []
     try:
         for passada in range(args.passadas):
-            acumulado["segundos"], acumulado["decisoes"] = 0.0, 0
+            for k in ("segundos", "segundos_dentro"):
+                acumulado[k] = 0.0
+            for k in ("decisoes", "decisoes_dentro"):
+                acumulado[k] = 0
             for jogo in g.JOGOS:
                 if args.jogos and jogo[0] not in set(args.jogos.split(",")):
                     continue
@@ -116,10 +130,12 @@ def regua_planejamento(args, ref) -> None:
                 "seconds_in_choose_planning": round(acumulado["segundos"], 4),
                 "planning_decisions_per_second": round(acumulado["decisoes"] / acumulado["segundos"], 1),
                 "us_per_decision": round(1e6 * acumulado["segundos"] / acumulado["decisoes"], 1),
+                "inner_planning_decisions": acumulado["decisoes_dentro"],
+                "inner_seconds": round(acumulado["segundos_dentro"], 4),
             })
             print(json.dumps(passadas[-1]), flush=True)
     finally:
-        HeuristicAgent.choose_planning = original
+        HeuristicAgent.choose_planning, HeuristicAgent.choose_input = original, original_input
     args.out.write_text(json.dumps({
         "ref": ref, "machine": platform.machine(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
         "passes": passadas,

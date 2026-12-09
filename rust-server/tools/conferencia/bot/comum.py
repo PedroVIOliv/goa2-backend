@@ -217,6 +217,8 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
             G.rec = G.internos = None
             if registrar_exatas:
                 rec["scores_exatas"] = exatas(state, hero)
+                if sondas_do_heroi := sondas(state, hero):
+                    rec["sondas"] = sondas_do_heroi
             G.pendentes.append(rec)
         return out
 
@@ -231,6 +233,21 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
             return [fx(sombra.score_card(state, hero, c, inimigos)) for c in hero.hand]
         finally:
             G.mudo -= 1
+
+    def sondas(state, hero):
+        """As consultas de herói que o texto só lê às vezes: `_enraged` (Ursafar) em todo planejamento
+        dele, `_rune_active` (Snorri) para cada carta da mão. A conferência as compara em toda decisão,
+        não só onde a leitura do texto chega a elas."""
+        out = {}
+        G.mudo += 1
+        try:
+            if str(hero.id) == "hero_ursafar":
+                out["enraged"] = bool(h._enraged(state, hero, None))
+            if str(hero.id) == "hero_snorri":
+                out["runes"] = {c.id: bool(h._rune_active(state, hero, c)) for c in hero.hand}
+        finally:
+            G.mudo -= 1
+        return out
 
     def entrada(self, state, request, **kw):
         topo = G.profundidade == 0 and not G.mudo and isinstance(self._rng, CountingRandom)
