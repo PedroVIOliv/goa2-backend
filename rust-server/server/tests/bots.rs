@@ -340,6 +340,47 @@ async fn a_game_of_ismcts_bots_reaches_the_end_with_two_workers() {
     assert!(log.iter().any(|r| r["type"] == "commit"));
 }
 
+/// A prova de memória do B11a, à mão (`--ignored`, sob `/usr/bin/time -v` no Linux ou `-l` no
+/// macOS): oito partidas só de `ismcts` ao mesmo tempo, com a busca padrão, dois trabalhadores e
+/// oito buscas simultâneas, cada uma até o fim. O pico do processo vem do `time`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "pesado: a prova de memória das oito partidas (docs/construcao.md)"]
+async fn eight_ismcts_games_at_once_reach_the_end() {
+    let addr = start(Config {
+        create_limit_per_hour: 1000,
+        bot_searches: 8,
+        search_workers: 2,
+        bot_pace: Duration::ZERO,
+        ..Config::default()
+    })
+    .await;
+    let bots = json!({"hero_arien": {"kind": "ismcts"}, "hero_brogan": {"kind": "ismcts"}});
+    let watchers: Vec<_> = (0..8)
+        .map(|_| {
+            let (status, text) = http(
+                addr,
+                "POST",
+                "/games",
+                Some(&body(&["Arien"], &["Brogan"], bots.clone())),
+                None,
+            );
+            assert_eq!(status, 201, "{text}");
+            let created = json_of(&text);
+            let path = ws_path(
+                created["game_id"].as_str().unwrap(),
+                created["spectator_token"].as_str().unwrap(),
+            );
+            std::thread::spawn(move || {
+                let mut spectator = Ws::connect(addr, &path);
+                watch_to_the_end(&mut spectator, Duration::from_secs(1800))
+            })
+        })
+        .collect();
+    for watcher in watchers {
+        assert!(watcher.join().expect("o espectador") > 10);
+    }
+}
+
 // ---- A jogada de bot ------------------------------------------------------------------------------
 
 fn table_with_bot(
