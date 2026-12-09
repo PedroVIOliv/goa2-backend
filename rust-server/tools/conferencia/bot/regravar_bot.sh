@@ -26,12 +26,15 @@ mkdir -p "$tmp" "$dest/train"
 "${py[@]}" "$here/gravar_busca.py" --out "$tmp/rede" --folha rede --arquivo busca-rede.jsonl.gz &
 "${py[@]}" "$here/gravar_busca.py" --out "$tmp/material" --folha material --arquivo busca-material.jsonl.gz &
 "${py[@]}" "$here/gravar_aleatorio.py" --out "$tmp/aleatorio" &
+"${py[@]}" "$here/gravar_agente_busca.py" --out "$tmp/agente" &
 wait
 
 for d in regra rede material aleatorio; do
   cp "$tmp/$d"/*.jsonl.gz "$dest/"
   cp -r "$tmp/$d/train/." "$dest/train/"
 done
+# O agente de busca do servidor (B11a) só grava a lista de lances, sem `train/`.
+cp "$tmp/agente"/*.jsonl.gz "$dest/"
 
 # O sorteio do oculto (B7) confere os lances das partidas contra os `meta.json` que acabaram de ser
 # copiados; os dois modos correm juntos e não deixam nada em `train/`.

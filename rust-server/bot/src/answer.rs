@@ -345,7 +345,7 @@ impl Thumb {
             }
         }
         if req.kind == ReqKind::UpgradePhase {
-            return self.choose_upgrade(rng, game, st);
+            return self.choose_upgrade(rng, game, st, None);
         }
         if n == 0 {
             return req.can_skip.then_some(Answer::Skip);
@@ -806,9 +806,19 @@ impl Thumb {
     /// com a mais forte), o Arien e a Ursafar com itens que os carregavam (varredura de 05/12).
     /// Com `try_upgrades`, cada opção joga a próxima rodada numa cópia e vence a que sai à frente
     /// em vidas (escolha do Jonathan, 05/12); senão, e no empate, sorteia entre as opções.
-    fn choose_upgrade(&mut self, rng: &mut PyRandom, game: &Game, st: &State) -> Option<Answer> {
+    ///
+    /// `only`: os heróis que o agente pode melhorar. O servidor entrega ao bot o pedido filtrado
+    /// para os heróis de bot (`_filter_upgrade_request_to_bots`: um humano que ainda deve o dele
+    /// nunca é escolhido); a simulação e o gerador deixam `None` (todos são do agente).
+    fn choose_upgrade(
+        &mut self,
+        rng: &mut PyRandom,
+        game: &Game,
+        st: &State,
+        only: Option<&[u8]>,
+    ) -> Option<Answer> {
         for &(hero, remaining) in &st.pending_upgrades {
-            if remaining == 0 {
+            if remaining == 0 || only.is_some_and(|only| !only.contains(&hero)) {
                 continue;
             }
             let mut choices: Vec<CardId> = upgrade_options(game, st, hero)
@@ -884,6 +894,15 @@ impl Thumb {
             // Sem os números do pedido a regra de bolso não tem como pontuar: o condutor liga
             // (`Agent::wants_numbers`).
             return None;
+        }
+        if ask.request.kind == ReqKind::UpgradePhase {
+            // O pedido de upgrade é visto só pelos heróis de `ask.owned` (os de bot, no servidor).
+            if let Some(out) = scores {
+                out.clear();
+            }
+            return self.with_rng(ask.owner, |this, rng| {
+                this.choose_upgrade(rng, game, st, Some(ask.owned))
+            });
         }
         self.with_rng(ask.owner, |this, rng| {
             this.choose_input(rng, game, st, ask.request, scores)
