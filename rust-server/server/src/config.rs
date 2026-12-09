@@ -383,4 +383,57 @@ impl Config {
         }
         Ok(c)
     }
+
+    /// As pastas de partidas, de replays e de logs de texto que existem têm de se deixar ler: sem
+    /// isso o servidor subiria vazio, como se as partidas tivessem sumido. O Python também não sobe
+    /// quando a de logs não se lê (`_cleanup_orphaned_logs`). A que ainda não existe nasce na
+    /// primeira gravação, e a só de leitura sobe (as gravações esperam o disco, como no Python).
+    pub fn check_dirs(&self) -> Result<(), String> {
+        let dirs = self
+            .store
+            .iter()
+            .flat_map(|s| [&s.games, &s.replays])
+            .chain(self.text_log.iter().map(|t| &t.dir));
+        for dir in dirs {
+            if let Err(e) = std::fs::read_dir(dir)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("não consigo ler a pasta {}: {e}", dir.display()));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn an_unreadable_folder_stops_the_server_and_a_missing_or_read_only_one_does_not() {
+        let root = std::env::temp_dir().join(format!("goa2-check-dirs-{}", std::process::id()));
+        let logs = root.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let config = Config {
+            store: Some(Store {
+                replays: root.join("data/replays"),
+                games: root.join("data/games"),
+            }),
+            text_log: Some(TextLogConfig {
+                dir: logs.clone(),
+                max_bytes: None,
+            }),
+            ..Config::default()
+        };
+        assert_eq!(config.check_dirs(), Ok(()), "a de dados ainda não existe");
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(config.check_dirs(), Ok(()), "só leitura sobe");
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let refused = config.check_dirs();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let message = refused.unwrap_err();
+        assert!(message.contains(&logs.display().to_string()), "{message}");
+    }
 }

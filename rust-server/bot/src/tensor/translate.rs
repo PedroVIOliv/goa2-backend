@@ -51,7 +51,7 @@ impl GraphPlans {
 
 /// As referências de uma tabela (a linha na tabela do tipo apontado e o índice do tipo), em ordem
 /// de linha, uma por coluna de referência.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RefTable {
     pub index: Vec<i64>,
     pub kind: Vec<i64>,
@@ -66,7 +66,7 @@ impl RefTable {
 
 /// Uma posição traduzida: o que a rede lê (`Position`) e as referências, que a rede não usa mas o
 /// `.npz` guarda.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Translated {
     pub position: Position,
     pub token_refs: Vec<RefTable>,
@@ -226,7 +226,7 @@ fn rune_text(x: &Value) -> V<'static> {
     }
 }
 
-fn push_token(
+pub(super) fn push_token(
     plans: &mut GraphPlans,
     out: &mut Translated,
     kind: TokenKind,
@@ -250,13 +250,13 @@ fn push_token(
 }
 
 /// Uma ligação entre duas peças: (tipo, linha) da origem e do destino.
-type Link = (TokenKind, u32, TokenKind, u32);
+pub(super) type Link = (TokenKind, u32, TokenKind, u32);
 
-fn sort_links(links: &mut [Link]) {
+pub(super) fn sort_links(links: &mut [Link]) {
     links.sort_unstable_by_key(|&(sk, sr, tk, tr)| (sk.text_rank(), sr, tk.text_rank(), tr));
 }
 
-fn push_links(plans: &GraphPlans, out: &mut Translated, kind: EdgeKind, links: &[Link]) {
+pub(super) fn push_links(plans: &GraphPlans, out: &mut Translated, kind: EdgeKind, links: &[Link]) {
     let k = plans.edge_index[kind as usize] as usize;
     let edges = &mut out.position.edges[k];
     edges.table.rows += links.len();
@@ -962,30 +962,44 @@ pub fn build_graph<'a>(
                 .extend(std::iter::repeat_n(tk, list.source.len()));
         }
     }
-    unit_to_unit(
-        plans, map, scratch, tmp, cx, &units, &unit_zone, &unit_lane, out,
-    )?;
+    let pairs: Vec<PairUnit> = units
+        .iter()
+        .enumerate()
+        .map(|(row, u)| PairUnit {
+            hex: u.hex,
+            zone: unit_zone[row],
+            lane: unit_lane[row],
+            relation: relation(u.team, cx.perspective, cx.private_hero, u.role_id),
+        })
+        .collect();
+    unit_to_unit(plans, map, scratch, tmp, cx.game, cx.st, &pairs, out)?;
     Ok(lookup)
 }
 
+/// O que a ligação unidade-unidade lê de uma unidade: onde está, a zona e a faixa (linhas) e a
+/// relação dela com quem vê.
+#[derive(Copy, Clone)]
+pub(super) struct PairUnit {
+    pub hex: Option<Hex>,
+    pub zone: Option<u32>,
+    pub lane: Option<u32>,
+    pub relation: &'static str,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn unit_to_unit(
+pub(super) fn unit_to_unit(
     plans: &mut GraphPlans,
     map: &MapCache,
     scratch: &mut Scratch,
     tmp: &mut Vec<f32>,
-    cx: &Ctx<'_>,
-    units: &[UnitRec<'_>],
-    unit_zone: &[Option<u32>],
-    unit_lane: &[Option<u32>],
+    game: &Game,
+    st: &State,
+    units: &[PairUnit],
     out: &mut Translated,
 ) -> Result<(), TranslateError> {
-    let game = cx.game;
     let board = &game.board;
     let k = plans.edge_index[EdgeKind::UnitToUnit as usize] as usize;
     let unit_idx = plans.token_index[TokenKind::Unit as usize];
-    let relation_of =
-        |u: &UnitRec<'_>| relation(u.team, cx.perspective, cx.private_hero, u.role_id);
     for (si, a) in units.iter().enumerate() {
         let Some(ah) = a.hex else { continue };
         for (ti, b) in units.iter().enumerate() {
@@ -996,14 +1010,14 @@ fn unit_to_unit(
                 i64::from(bh.s()) - i64::from(ah.s()),
             );
             let distance = delta.0.abs().max(delta.1.abs()).max(delta.2.abs());
-            let connected = are_connected_neutral(game, cx.st, ah, bh);
-            let same_zone = unit_zone[si].is_some() && unit_zone[si] == unit_zone[ti];
-            let same_lane = unit_lane[si].is_some() && unit_lane[si] == unit_lane[ti];
+            let straight = ah.is_straight_line(bh);
+            // A conexão (a topologia) só entra na vizinhança e na linha reta: a conta custa, então só
+            // se faz onde alguém a lê.
+            let connected = (distance == 1 || straight) && are_connected_neutral(game, st, ah, bh);
+            let same_zone = a.zone.is_some() && a.zone == b.zone;
+            let same_lane = a.lane.is_some() && a.lane == b.lane;
             let mut progress = 0.0f64;
-            if same_lane
-                && let (Some(sz), Some(tz), Some(lane)) =
-                    (unit_zone[si], unit_zone[ti], unit_lane[si])
-            {
+            if same_lane && let (Some(sz), Some(tz), Some(lane)) = (a.zone, b.zone, a.lane) {
                 let zones = &board.lanes[map.lane_order[lane as usize]].zones;
                 let at = |row: u32| zones.iter().position(|&z| map.zone_row[z as usize] == row);
                 if let (Some(s), Some(t)) = (at(sz), at(tz)) {
@@ -1020,8 +1034,7 @@ fn unit_to_unit(
             v[UnitToUnitSlot::PathExists as usize] = V::Bool(false);
             v[UnitToUnitSlot::IsAdjacent as usize] = V::Bool(distance == 1);
             v[UnitToUnitSlot::TopologyIsAdjacent as usize] = V::Bool(distance == 1 && connected);
-            v[UnitToUnitSlot::IsStraightLine as usize] =
-                V::Bool(ah.is_straight_line(bh) && connected);
+            v[UnitToUnitSlot::IsStraightLine as usize] = V::Bool(straight && connected);
             v[UnitToUnitSlot::HasLineOfSight as usize] = V::Bool(false);
             v[UnitToUnitSlot::SameZone as usize] = V::Bool(same_zone);
             v[UnitToUnitSlot::SameLane as usize] = V::Bool(same_lane);
@@ -1038,7 +1051,7 @@ fn unit_to_unit(
             ] {
                 v[slot as usize] = V::Bool(false);
             }
-            v[UnitToUnitSlot::Relation as usize] = V::Str(relation_of(b));
+            v[UnitToUnitSlot::Relation as usize] = V::Str(b.relation);
             let edges = &mut out.position.edges[k];
             let refs = &mut out.edge_refs[k];
             let mut sink = Sink {

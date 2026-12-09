@@ -12,6 +12,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(e) = config.check_dirs() {
+        eprintln!("goa2-server: {e}");
+        return ExitCode::from(2);
+    }
     goa2_server::logging::set_level(config.log_level);
     // `GOA2_WORKER_THREADS`: no Raspberry Pi, 2.
     let workers = std::env::var("GOA2_WORKER_THREADS")

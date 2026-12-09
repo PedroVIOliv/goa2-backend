@@ -261,7 +261,7 @@ impl Net {
 /// Os registros de um tipo: `rows` linhas, em ordem de linha. As larguras vêm da rede
 /// (`KindShape::numeric` e o número de colunas categóricas); `numeric` e `valid` têm
 /// `rows × largura numérica`, `categorical` tem `rows × colunas categóricas`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub rows: usize,
     pub numeric: Vec<f32>,
@@ -281,7 +281,7 @@ impl Table {
 /// As ligações de um tipo: as colunas de cada uma (se o tipo tem) e os extremos. `source` e
 /// `target` são linhas da tabela do tipo de peça `source_kind`/`target_kind` (o índice do
 /// esquema). Uma ligação com extremo fora da posição não conta, como no Python.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edges {
     pub table: Table,
     pub source: Vec<u32>,
@@ -303,7 +303,7 @@ impl Edges {
 /// Os candidatos da decisão (cabeça de jogada), na ordem do motor. A tabela tem a largura
 /// numérica e categórica **máxima** (`Net::candidate_widths`); `kind` é o índice do tipo e
 /// `target` a peça a que o candidato se refere (a primeira referência dele), se houver.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Candidates {
     pub table: Table,
     pub kind: Vec<u8>,
@@ -320,7 +320,7 @@ impl Candidates {
 
 /// Uma posição traduzida, pronta para a rede. Os vetores guardam a capacidade entre as posições:
 /// `clear` e preencher de novo não aloca.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Position {
     /// Um por tipo de peça, na ordem de `Net::tokens`.
     pub tokens: Vec<Table>,

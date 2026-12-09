@@ -27,12 +27,15 @@
 mod bot;
 mod engine;
 mod guard;
+mod hybrid;
 mod key;
 mod leaf;
 mod lock;
 mod tree;
 
 pub use bot::{BotError, DEADLINE_FRACTION, MAX_WORKERS, SearchBot, SearchBotConfig};
+pub use engine::Decision;
+pub use hybrid::{HybridLeaf, NetValue, Reach, StableValue};
 pub use key::{Key, hand_keys, request_keys};
 pub use leaf::{Leaf, LeafAt, Material, Recorded, public_material};
 pub use lock::{MIN_VISITS, Stat};
@@ -195,6 +198,8 @@ pub enum SearchError {
     IllegalContinuation,
     /// A folha não deu uma nota válida.
     Leaf(&'static str),
+    /// A tradução ou a rede recusou a posição da folha.
+    Value(String),
     /// A nota da folha fora de [-1, 1] ou não finita (`LeafEvaluation`).
     LeafRange(f64),
     /// A árvore passou do teto de nós (a rede de segurança: o laço não deixa).
@@ -237,6 +242,7 @@ impl fmt::Display for SearchError {
                 f.write_str("a continuação escolheu um lance fora dos legais")
             }
             SearchError::Leaf(why) => write!(f, "a folha não deu nota: {why}"),
+            SearchError::Value(why) => write!(f, "a folha não conseguiu avaliar a posição: {why}"),
             SearchError::LeafRange(v) => write!(f, "a nota da folha {v} não está em [-1, 1]"),
             SearchError::TreeFull { nodes } => write!(f, "a árvore passou de {nodes} nós"),
             SearchError::Deadline => f.write_str("ISMCTS decision deadline exceeded"),
