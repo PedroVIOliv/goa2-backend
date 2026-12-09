@@ -550,7 +550,9 @@ fn echo_action_id(mut message: Value, action_id: Option<&str>) -> Value {
 /// A partida ao vivo. Pública para os testes a conduzirem sem rede (`handle`).
 pub struct Live {
     pub id: String,
-    pub game: Game,
+    /// O que não muda depois de a partida nascer. Em `Arc` para a decisão de um bot (que roda em
+    /// outra thread) a ler sem cópia; troca-se inteiro no rewind.
+    pub game: Arc<Game>,
     pub st: State,
     pub session: Session,
     /// `{hero_id: nome do jogador}`, na ordem enviada; vazio se ninguém deu nome.
@@ -683,7 +685,7 @@ impl Live {
     ) -> Live {
         Live {
             id,
-            game,
+            game: Arc::new(game),
             st,
             session,
             hero_names,
@@ -2352,8 +2354,17 @@ impl Live {
         };
         let decisions = gl.read().map_err(|m| ("invalid_op", m))?;
         let board = self.game.board.clone();
+        let tracks_reveals = self.game.tracks_reveals;
         let rebuilt = catch_unwind(AssertUnwindSafe(|| {
-            replay::rewind(&gl.setup, &decisions, to, board, &gl.heroes, gl.options)
+            replay::rewind_tracking(
+                &gl.setup,
+                &decisions,
+                to,
+                board,
+                &gl.heroes,
+                gl.options,
+                tracks_reveals,
+            )
         }));
         let rebuilt = match rebuilt {
             Ok(Ok(rebuilt)) => rebuilt,
@@ -2382,7 +2393,7 @@ impl Live {
         // o mesmo**, com o que cada jogador já gastou: o defeito 2 do Python
         // (`docs/defeitos-do-python.md`) nasce de o relógio morar dentro da sessão refeita. O
         // que o rewind muda é o turno em que a mesa está (`after_rewind`).
-        self.game = rebuilt.game;
+        self.game = Arc::new(rebuilt.game);
         self.st = rebuilt.st;
         self.session = rebuilt.session;
         // Os pedaços guardados são de um `Game`: o refeito começa do zero.
