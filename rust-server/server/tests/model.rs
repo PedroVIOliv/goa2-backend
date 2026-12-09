@@ -15,7 +15,7 @@ use goa2_bot::net::Net;
 use goa2_bot::search::{HybridLeaf, NetValue, SearchBot, SearchBotConfig, SearchConfig};
 use goa2_bot::tensor::decision::Translator;
 use goa2_bot::tensor::schema::Schemas;
-use goa2_bot::{Config as ThumbConfig, Limits, MoveLog, Reason, Thumb, play};
+use goa2_bot::{Config as ThumbConfig, Limits, Memos, MoveLog, Reason, Thumb, play};
 use goa2_server::bot_spec::{BotKind, Search};
 use goa2_server::brain::{BotEnv, Brain, Failure, Mind};
 use goa2_server::config::Config;
@@ -262,13 +262,25 @@ fn model_env(dir: &Dir, workers: usize, ceiling: Option<(usize, usize)>) -> BotE
 
 /// The server's game: the search agent that `Brain::build_in` assembles, playing `rounds` rounds.
 fn server_moves(kind: GameType, env: &BotEnv, iterations: u32, rounds: u16) -> (String, Reason) {
-    let (game, mut st) = table(kind);
+    let (game, st) = table(kind);
+    server_moves_on(game, st, env, iterations, rounds)
+}
+
+/// `server_moves` on a given table. The game's text notebooks are one `Memos`, as `BotSide` makes it.
+fn server_moves_on(
+    game: Game,
+    mut st: State,
+    env: &BotEnv,
+    iterations: u32,
+    rounds: u16,
+) -> (String, Reason) {
     let brain = Brain::build_in(
         &game,
         BotKind::Ismcts,
         &search_settings(iterations),
         SEED,
         env,
+        &Memos::new(&game),
     )
     .expect("search");
     let Brain::Search(mut bot) = brain else {
@@ -292,13 +304,29 @@ fn crate_moves(
     iterations: u32,
     rounds: u16,
 ) -> String {
-    let (game, mut st) = table(GameType::Long);
+    let (game, st) = table(GameType::Long);
+    crate_moves_on(game, st, workers, ceiling, iterations, rounds)
+}
+
+/// `crate_moves` on a given table. The rules of thumb are assembled as the generator's agent is
+/// (`Thumb::for_team_sharing` with the game's one `Memos`, `generate::agent::hybrid_bot`); a search
+/// worker's leaf keeps its own table, as each Python worker process does.
+fn crate_moves_on(
+    game: Game,
+    mut st: State,
+    workers: usize,
+    ceiling: Option<(usize, usize)>,
+    iterations: u32,
+    rounds: u16,
+) -> String {
     let magnitude = SEED.to_be_bytes();
     let base = ThumbConfig {
         try_upgrades: false,
         ..ThumbConfig::production()
     };
-    let weights = Arc::new(Net::load(&fixtures().join("h3-b.goa2net")).expect("rede"));
+    let memos = Memos::new(&game);
+    let thumb = |config| Thumb::for_team_sharing(&game, &magnitude, config, memos.clone());
+    let weights = Arc::new(Net::load(&fixtures().join("h3-b.goa2net")).expect("network"));
     let schemas = Schemas::load(&fixtures()).expect("schemas");
     let value = || {
         let net = NetValue::new(
@@ -312,11 +340,11 @@ fn crate_moves(
         }
     };
     let leaf = |worker: bool| {
-        let leaf = HybridLeaf::new(Thumb::for_team(&game, &magnitude, base), value());
         if worker {
-            leaf.restarting_from(&magnitude)
+            HybridLeaf::new(Thumb::for_team(&game, &magnitude, base), value())
+                .restarting_from(&magnitude)
         } else {
-            leaf
+            HybridLeaf::new(thumb(base), value())
         }
     };
     let cfg = SearchBotConfig {
@@ -328,23 +356,15 @@ fn crate_moves(
     let mut bot = SearchBot::build(
         &game,
         cfg,
-        Thumb::for_team(&game, &magnitude, base),
-        Some(Thumb::for_team(
-            &game,
-            &magnitude,
-            ThumbConfig {
-                exact_cards: true,
-                ..base
-            },
-        )),
-        Thumb::for_team(
-            &game,
-            &magnitude,
-            ThumbConfig {
-                try_upgrades: true,
-                ..base
-            },
-        ),
+        thumb(base),
+        Some(thumb(ThumbConfig {
+            exact_cards: true,
+            ..base
+        })),
+        thumb(ThumbConfig {
+            try_upgrades: true,
+            ..base
+        }),
         leaf(false),
         || leaf(true),
     );
@@ -388,6 +408,46 @@ fn the_server_decides_like_the_crate_with_two_workers() {
 #[test]
 fn the_server_decides_like_the_crate_with_four_workers() {
     same_as_the_crate(4);
+}
+
+/// A 2x2 table with Whisper and Gydion, whose cards the text notebooks hold impure answers for
+/// (`_PLAIN_TEXT_EFFECTS` keeps what the first step of Crimson Trail was the first time anyone asked).
+fn whisper_table(seed: u128) -> (Game, State) {
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
+    let (game, mut st) = create_game(
+        board,
+        &heroes,
+        &["Whisper", "Arien"],
+        &["Gydion", "Brogan"],
+        GameType::Long,
+        seed,
+    )
+    .expect("game");
+    st.events = Events::numbers_only();
+    (game, st)
+}
+
+/// B12: the server's agent decides like the generator's, move by move, on a table with Whisper and
+/// Gydion: the three rules of thumb of a hero and the network's leaf drink from the game's one set of
+/// text notebooks (`Thumb::for_team_sharing`, as the generator's `hybrid_bot` assembles them), not
+/// from one each. No table where sharing changes a move turned up in 2 rounds (30 seeds of this one,
+/// in an exploration): the notebooks are caches that only differ when the first question about a
+/// card comes in another position, which is rare. So this is the tripwire of the assembly, not a
+/// demonstration of a defect.
+#[test]
+fn the_server_decides_like_the_generator_with_the_games_text_notebooks() {
+    let dir = Dir::new("memos");
+    let ceiling = Some((2048, 12_288));
+    let env = model_env(&dir, 1, ceiling);
+    for seed in 7..11 {
+        let (game, st) = whisper_table(seed);
+        let (server, _) = server_moves_on(game, st, &env, 6, 2);
+        let (game, st) = whisper_table(seed);
+        let direct = crate_moves_on(game, st, 1, ceiling, 6, 2);
+        assert!(server.len() > 200, "too few decisions: {server}");
+        assert_eq!(server, direct, "seed {seed}");
+    }
 }
 
 /// Eight workers: on the Mac and on the PC with all the cpus (`--ignored`).
@@ -442,9 +502,15 @@ fn a_position_over_the_ceiling_is_an_error_for_the_fallback() {
     // A cap of 1 record: no position fits, and each leaf fails with the cap's reason.
     let env = model_env(&dir, 1, Some((1, 1)));
     let (game, st) = table(GameType::Long);
-    let Brain::Search(mut bot) =
-        Brain::build_in(&game, BotKind::Ismcts, &search_settings(6), SEED, &env).expect("search")
-    else {
+    let Brain::Search(mut bot) = Brain::build_in(
+        &game,
+        BotKind::Ismcts,
+        &search_settings(6),
+        SEED,
+        &env,
+        &Memos::new(&game),
+    )
+    .expect("search") else {
         panic!("ismcts is a search");
     };
     // Whoever plans first is Brogan (position 1).
