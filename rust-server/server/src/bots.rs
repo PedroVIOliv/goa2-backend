@@ -17,7 +17,8 @@
 //!
 //! O `random` é o sorteio do `RandomAgent` do Python, com o mesmo gerador (MT19937, semeado como a
 //! fábrica de bots do Python: SHA-1 do id da partida, o índice do herói na ordem dos ids), na mesma
-//! ordem de sorteios.
+//! ordem de sorteios. As escolhas são as do `RandomBot` do crate `goa2-bot` (B7): um sorteio só,
+//! para o treino e para o servidor.
 
 use crate::live::{Cmd, panic_message};
 use goa2::domain::state::{CardId, Game, Phase, State};
@@ -25,6 +26,8 @@ use goa2::engine::phases::planning_open_for_second_card;
 use goa2::engine::session::Session;
 use goa2::engine::{Player, ReqKind, Sel};
 use goa2::py::PyRandom;
+use goa2_bot::Plan;
+use goa2_bot::random::{self, Pick};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -251,40 +254,24 @@ pub fn task_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Option<Tas
 /// partida e pode falhar com o texto do motivo; os testes trocam por uma que entra em pânico.
 pub type Policy = fn(&mut PyRandom, &Task) -> Result<Choice, String>;
 
-/// `RandomAgent`: uma carta da mão (mão vazia: passa); num pedido, uma opção sorteada, e 10% das
-/// vezes pula quando pode; no upgrade, o herói, o par e a carta do par, nessa ordem.
+/// `RandomAgent`: o sorteio é o do `RandomBot` do `goa2-bot` (`pick_card`, `pick_option` e
+/// `pick_upgrade`, as mesmas escolhas que o condutor dos bots do treino usa); aqui só se traduz a
+/// `Task`, que leva a mão e o número de opções, para elas e a resposta para a `Choice`.
 pub fn random(rng: &mut PyRandom, task: &Task) -> Result<Choice, String> {
     match task {
-        Task::Plan { hand } => {
-            if hand.is_empty() {
-                return Ok(Choice::Pass);
-            }
-            Ok(Choice::Card(rng.choice(hand)))
-        }
-        Task::Input { options, can_skip } => {
-            if *options > 0 {
-                let skip = *can_skip && rng.random() < 0.1;
-                if !skip {
-                    return Ok(Choice::Option(rng.randbelow(*options as u32) as usize));
-                }
-            }
-            if *can_skip {
-                Ok(Choice::Skip)
-            } else {
-                Err("the request has no option and cannot be skipped".into())
-            }
-        }
-        Task::Upgrade { candidates } => {
-            if candidates.is_empty() {
-                return Err("no hero owes an upgrade".into());
-            }
-            let (hero, groups) = &candidates[rng.randbelow(candidates.len() as u32) as usize];
-            let pair = groups[rng.randbelow(groups.len() as u32) as usize];
-            Ok(Choice::Upgrade {
-                hero: *hero,
-                card: pair[rng.randbelow(2) as usize],
-            })
-        }
+        Task::Plan { hand } => Ok(match random::pick_card(rng, hand) {
+            Plan::Commit(card) => Choice::Card(card),
+            Plan::Pass | Plan::Finish => Choice::Pass,
+        }),
+        Task::Input { options, can_skip } => match random::pick_option(rng, *options, *can_skip) {
+            Some(Pick::Option(i)) => Ok(Choice::Option(i)),
+            Some(Pick::Skip) => Ok(Choice::Skip),
+            None => Err("the request has no option and cannot be skipped".into()),
+        },
+        Task::Upgrade { candidates } => match random::pick_upgrade(rng, candidates) {
+            Some((hero, card)) => Ok(Choice::Upgrade { hero, card }),
+            None => Err("no hero owes an upgrade".into()),
+        },
     }
 }
 

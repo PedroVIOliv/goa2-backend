@@ -419,6 +419,7 @@ dependencies = [
  "flate2",
  "futures",
  "goa2",
+ "goa2-bot",
  "serde",
  "serde_json",
  "sha2",

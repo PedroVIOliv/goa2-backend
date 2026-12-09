@@ -9,6 +9,10 @@
 //!
 //! Um baralho possível é a lista de cartas que ele pode ter na mão agora: as iniciais (nível I e
 //! básicas), trocadas pelas de nível II e III que o nível dele permite, menos as já gastas.
+//!
+//! As hipóteses de upgrade (`hypotheses`) também servem ao sorteio do oculto (`determinize`), que
+//! as pede com os três graus de condicionamento de itens do Python (`Items`) e na **mesma ordem**:
+//! o `rng.choice` escolhe por posição, então a ordem da lista é parte do resultado.
 
 use goa2::data::{Color, Stat, Tier};
 use goa2::domain::state::{CardId, Game, State};
@@ -19,15 +23,21 @@ const NONSTANDARD: [&str; 3] = ["Min", "Dodger", "Snorri"];
 /// `_UPGRADE_COLORS`, na ordem fixa de uma vaga por cor.
 const UPGRADE_COLORS: [Color; 3] = [Color::Red, Color::Blue, Color::Green];
 
+/// `has_standard_loadout_provenance`: os itens e as cartas reveladas identificam o baralho do herói
+/// (todos, menos `NONSTANDARD`).
+pub(crate) fn has_standard_loadout(name: &str) -> bool {
+    !NONSTANDARD.contains(&name)
+}
+
 /// Os baralhos possíveis do herói `h` (um por hipótese de upgrade) ou `None` quando o público
 /// não sustenta nenhum: herói fora do padrão, nível fora de 1 a 8, carta revelada que nenhum
 /// upgrade explica. Quem chama trata `None` como "incerteza mínima".
 pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>>> {
     let hero = &game.heroes[h as usize];
-    if NONSTANDARD.contains(&hero.name.as_str()) {
+    if !has_standard_loadout(&hero.name) {
         return None;
     }
-    let hypotheses = hypotheses(game, st, h)?;
+    let hypotheses = hypotheses(game, st, h, Items::Exactly, true)?;
     if hypotheses.is_empty() {
         return None;
     }
@@ -65,15 +75,38 @@ pub fn public_loadouts(game: &Game, st: &State, h: u8) -> Option<Vec<Vec<CardId>
     Some(loadouts)
 }
 
-/// `LoadoutHypothesis`: as cartas de upgrade ativas (nível II e III) e as que viraram item.
-struct Hypothesis {
-    active: Vec<CardId>,
-    items: Vec<CardId>,
+/// `LoadoutHypothesis`: as cartas de upgrade ativas (nível II e III) e as que viraram item, cada
+/// lista na ordem do id de texto da carta (o `sorted(str(card.id))` do Python).
+pub(crate) struct Hypothesis {
+    pub(crate) active: Vec<CardId>,
+    pub(crate) items: Vec<CardId>,
 }
 
-/// `enumerate_static_loadout_hypotheses` com os itens e as reveladas do herói. `None`: o herói
-/// não segue o upgrade comum. Vazio: nenhum upgrade bate com o que o público viu.
-fn hypotheses(game: &Game, st: &State, h: u8) -> Option<Vec<Hypothesis>> {
+/// Quanto o público condiciona as hipóteses pelos itens do herói (`hero.items`): os três usos de
+/// `enumerate_static_loadout_hypotheses` no `determinize`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Items {
+    /// `public_items=hero.items`: os itens das cartas viradas item somam exatamente os do herói.
+    Exactly,
+    /// `allow_extra_public_items=True`: o herói pode ter item que veio de efeito, então basta as
+    /// cartas virarem item sem passar do que ele tem.
+    AtMost,
+    /// Sem `public_items`: todo caminho de upgrade do nível vale.
+    Any,
+}
+
+/// `enumerate_static_loadout_hypotheses` do herói `h`: `items` diz como os itens dele limitam as
+/// hipóteses e `reveals`, se as cartas reveladas em público também (`false` no Python é
+/// `revealed_card_ids=()`). `None`: o herói não segue o upgrade comum. Vazio: nenhum upgrade bate
+/// com o que o público viu. A lista sai ordenada como o `sorted(results)` do Python: por tupla de
+/// ids de texto das ativas, depois das que viraram item.
+pub(crate) fn hypotheses(
+    game: &Game,
+    st: &State,
+    h: u8,
+    items: Items,
+    reveals: bool,
+) -> Option<Vec<Hypothesis>> {
     let level = st.heroes[h as usize].level;
     if !(1..=8).contains(&level) {
         return None;
@@ -145,16 +178,29 @@ fn hypotheses(game: &Game, st: &State, h: u8) -> Option<Vec<Hypothesis>> {
     for &(stat, n) in &st.heroes[h as usize].items {
         wanted[stat_slot(stat)] += i32::from(n);
     }
-    let revealed = &st.heroes[h as usize].revealed;
+    let revealed: &[CardId] = if reveals {
+        &st.heroes[h as usize].revealed
+    } else {
+        &[]
+    };
     let mut out: Vec<Hypothesis> = Vec::new();
-    for (current, items) in states {
+    for (current, hypothesis_items) in states {
         let mut counts = [0i32; 6];
-        for &i in &items {
+        for &i in &hypothesis_items {
             if let Some(stat) = def(i).item {
                 counts[stat_slot(stat)] += 1;
             }
         }
-        if counts != wanted {
+        let fits = match items {
+            Items::Any => true,
+            Items::Exactly => counts == wanted,
+            // `all(count <= wanted[stat] for stat, count in counts.items())`: só os atributos
+            // que as cartas dão item entram na conta.
+            Items::AtMost => {
+                counts == wanted || counts.iter().zip(wanted).all(|(&c, w)| c == 0 || c <= w)
+            }
+        };
+        if !fits {
             continue;
         }
         let mut active: Vec<CardId> = current
@@ -163,11 +209,32 @@ fn hypotheses(game: &Game, st: &State, h: u8) -> Option<Vec<Hypothesis>> {
             .filter(|&c| def(c).tier != Tier::I)
             .collect();
         active.sort_unstable();
-        let hypothesis = Hypothesis { active, items };
+        let hypothesis = Hypothesis {
+            active,
+            items: hypothesis_items,
+        };
         if matches_reveals(game, h, &hypothesis, revealed) && !out_has(&out, &hypothesis) {
             out.push(hypothesis);
         }
     }
+    // O Python guarda cada lista em ordem de texto e ordena as hipóteses por ela: a ordem entra
+    // no resultado do sorteio (`rng.choice(hypotheses)` escolhe por posição).
+    let text = |c: &CardId| &game.cards[*c as usize].id;
+    for hypothesis in &mut out {
+        hypothesis
+            .active
+            .sort_unstable_by(|a, b| text(a).cmp(text(b)));
+        hypothesis
+            .items
+            .sort_unstable_by(|a, b| text(a).cmp(text(b)));
+    }
+    out.sort_by(|a, b| {
+        a.active
+            .iter()
+            .map(text)
+            .cmp(b.active.iter().map(text))
+            .then_with(|| a.items.iter().map(text).cmp(b.items.iter().map(text)))
+    });
     Some(out)
 }
 
