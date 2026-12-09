@@ -4,7 +4,7 @@ Onde a construção está, o que já confere com o Python e o que vem depois. O 
 
 ## Como conferimos
 
-Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem confiar em leitura de código:
+Todo pedaço do Rust é comparado com o motor de referência (`ludoroo-ai`), sem confiar em leitura de código. **Bot and generation: Rust is the reference since 09/12; parity with Python only for rules, API, events and views** (Jonathan's decision; what was already checked against Python for the bot and generation stays as a record):
 
 - **Fotos** (`tools/conferencia/`, rodados com o Python da referência; o comando está no topo de cada script):
   - `dump_board.py`: tabuleiros;

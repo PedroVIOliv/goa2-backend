@@ -11,6 +11,7 @@ mod support;
 
 use goa2::domain::state::GameType;
 use goa2_bot::generate::Shared;
+use goa2_bot::generate::arena::{Opponent, Pairing, Variant, play_pairing};
 use goa2_bot::generate::plan::{GameSpec, PlanOptions, parse_pool, plan_games};
 use goa2_bot::generate::run::{RunOptions, Summary, run};
 use goa2_bot::net::Net;
@@ -326,4 +327,30 @@ fn the_topology_and_the_radius_aura_do_not_ask_each_other_forever() {
     assert_eq!(games[0].blue, ["Razzle", "Garrus", "Emmitt"]);
     let summary = run_quietly(&shared, &games, &options(1, out.path()));
     assert_eq!((summary.played, summary.failed, summary.cut), (1, 0, 0));
+}
+
+/// The gate and the strength ruler play one pair (the agent on each side) against the plain rule of
+/// thumb and against the classic material search, and the result is coherent: the winner, and
+/// whether it was the agent.
+#[test]
+fn the_arena_plays_a_pair_against_the_rule_of_thumb_and_against_the_classic_search() {
+    let shared = shared(8, 3);
+    let pool = parse_pool("Arien,Brogan,Min,Wasp");
+    for opponent in [Opponent::Thumb, Opponent::Classic] {
+        for agent_red in [true, false] {
+            let pairing = Pairing {
+                seed: 50_000,
+                agent_red,
+            };
+            let game = play_pairing(&shared, &pool, 1, Variant::Production, opponent, pairing)
+                .unwrap_or_else(|e| panic!("{opponent:?} {agent_red}: {e}"));
+            assert_eq!(game.heroes.len(), 2);
+            let agent_team = if agent_red { "RED" } else { "BLUE" };
+            assert_eq!(
+                game.agent_won,
+                game.winner.map(|winner| winner == agent_team),
+                "{opponent:?} {agent_red}"
+            );
+        }
+    }
 }

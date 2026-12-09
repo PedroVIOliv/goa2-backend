@@ -6,7 +6,7 @@
 //! partida o resultado do Python (`gate-hybrid-h3b.json`, mesmas sementes).
 
 use goa2::domain::state::GameType;
-use goa2_bot::generate::arena::{ArenaGame, Pairing, Variant, play_pairing};
+use goa2_bot::generate::arena::{ArenaGame, Opponent, Pairing, Variant, play_pairing};
 use goa2_bot::generate::plan::{PRODUCTION_POOL, parse_pool};
 use goa2_bot::generate::{GenerateError, Shared};
 use goa2_bot::net::Net;
@@ -29,6 +29,7 @@ portao --model ARQUIVO.goa2net [opções]
   --threads N           partidas ao mesmo tempo (1)
   --max-rounds N        teto de rodadas (40)
   --variant NOME        production (a busca do gerador, padrão) ou script (a do d2_vs_heuristic.py)
+  --opponent NAME       thumb (the plain rule of thumb, default) or classic (the classic material search with the same simulations: the pairwise strength ruler)
   --pool A,B,...        os heróis sorteáveis (os 32 oficiais)
   --compare ARQUIVO     o JSON do Python para conferir partida a partida
 ";
@@ -43,6 +44,7 @@ struct Args {
     threads: usize,
     max_rounds: u16,
     variant: Variant,
+    opponent: Opponent,
     pool: String,
     compare: Option<PathBuf>,
 }
@@ -64,6 +66,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
         threads: 1,
         max_rounds: 40,
         variant: Variant::Production,
+        opponent: Opponent::Thumb,
         pool: PRODUCTION_POOL.into(),
         compare: None,
     };
@@ -100,6 +103,17 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
                     }
                 }
             }
+            "--opponent" => {
+                a.opponent = match value.as_str() {
+                    "thumb" => Opponent::Thumb,
+                    "classic" => Opponent::Classic,
+                    other => {
+                        return Err(GenerateError::Option(format!(
+                            "--opponent: {other:?} (thumb or classic)"
+                        )));
+                    }
+                }
+            }
             "--pool" => a.pool = value,
             "--compare" => a.compare = Some(value.into()),
             other => {
@@ -129,6 +143,20 @@ fn python_results(path: &Path) -> Result<Vec<(u64, bool, Option<String>)>, Gener
             ))
         })
         .collect())
+}
+
+/// The 95% Wilson interval for `won` out of `total` (as `_wilson` in the Python script).
+fn wilson(won: usize, total: usize) -> (f64, f64) {
+    if total == 0 {
+        return (0.0, 1.0);
+    }
+    let (n, p, z) = (total as f64, won as f64 / total as f64, 1.96_f64);
+    let center = p + z * z / (2.0 * n);
+    let margin = z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt();
+    (
+        (center - margin) / (1.0 + z * z / n),
+        (center + margin) / (1.0 + z * z / n),
+    )
 }
 
 fn real_main() -> Result<(), GenerateError> {
@@ -181,7 +209,7 @@ fn real_main() -> Result<(), GenerateError> {
                     let Some(&pairing) = jobs.get(at) else { break };
                     let begun = Instant::now();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        play_pairing(&shared, &pool, a.size, a.variant, pairing)
+                        play_pairing(&shared, &pool, a.size, a.variant, a.opponent, pairing)
                     }))
                     .unwrap_or_else(|_| Err(GenerateError::Game("pânico".into())))
                     .map_err(|e| (pairing, e));
@@ -219,12 +247,26 @@ fn real_main() -> Result<(), GenerateError> {
     let decided = games.iter().filter(|g| g.agent_won.is_some()).count();
     let won = games.iter().filter(|g| g.agent_won == Some(true)).count();
     let failed = all.len() - games.len();
-    println!(
-        "gate: agent won {won}/{decided} ({failed} failed, {} games, {:.1} min); needs 30 of 60: {}",
-        all.len(),
-        started.elapsed().as_secs_f64() / 60.0,
-        if won >= 30 { "PASSED" } else { "NOT PASSED" }
-    );
+    let minutes = started.elapsed().as_secs_f64() / 60.0;
+    match a.opponent {
+        // The gate: 30 wins in 60 against the plain rule of thumb.
+        Opponent::Thumb => println!(
+            "gate: agent won {won}/{decided} ({failed} failed, {} games, {minutes:.1} min); needs 30 of 60: {}",
+            all.len(),
+            if won >= 30 { "PASSED" } else { "NOT PASSED" }
+        ),
+        // The strength ruler: no pass mark, only the score and the 95% (Wilson) interval.
+        Opponent::Classic => {
+            let (low, high) = wilson(won, decided);
+            println!(
+                "strength: agent won {won}/{decided} against the classic material search ({failed} failed, {} games, {minutes:.1} min); win rate {:.1}% (95% interval {:.1}% to {:.1}%)",
+                all.len(),
+                100.0 * won as f64 / decided.max(1) as f64,
+                100.0 * low,
+                100.0 * high
+            );
+        }
+    }
     if let Some(path) = &a.compare {
         let python = python_results(path)?;
         let (mut same, mut total) = (0, 0);
