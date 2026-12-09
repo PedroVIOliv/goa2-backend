@@ -72,9 +72,7 @@ impl Drop for Dir {
 }
 
 fn random_bot() -> BotSpec {
-    BotSpec {
-        kind: BotKind::Random,
-    }
+    BotSpec::new(BotKind::Random)
 }
 
 fn body(red: &[&str], blue: &[&str], bots: Value) -> String {
@@ -116,7 +114,11 @@ fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn creation_validates_bots_like_the_reference() {
-    let addr = start(Config::default()).await;
+    let addr = start(Config {
+        create_limit_per_hour: 1000,
+        ..Config::default()
+    })
+    .await;
     let post = |b: String| http(addr, "POST", "/games", Some(&b), None);
 
     // Sem bots, ou com `bots` vazio ou nulo: a partida de sempre.
@@ -148,17 +150,38 @@ async fn creation_validates_bots_like_the_reference() {
         "bot_specs references hero(s) not in the game roster: ['hero_aaa', 'hero_zzz']"
     );
 
-    // `heuristic` e `ismcts` passam pela validação e depois são recusados com um texto claro.
-    for kind in ["heuristic", "ismcts"] {
+    // `heuristic` e o `ismcts` clássico (com ou sem `search`) são criados, como no Python.
+    for bots in [
+        json!({"hero_brogan": {"kind": "heuristic"}}),
+        json!({"hero_brogan": {"kind": "ismcts"}}),
+        json!({"hero_brogan": {"kind": "ismcts", "search": {"iterations": 8, "horizon": 1,
+                "decision_timeout_seconds": 2.5, "leaf_mode": "bounded_continuation"}}}),
+        json!({"hero_brogan": {"kind": "heuristic"}, "hero_arien": {"kind": "ismcts"}}),
+    ] {
+        let (status, text) = post(body(&["Arien"], &["Brogan"], bots));
+        assert_eq!(status, 201, "{text}");
+    }
+    // O que o Python cria e este servidor ainda não joga é recusado com um texto claro, depois de
+    // toda a validação: a busca aprendida (`artifact`, B11b) e a aresta imediata da folha.
+    let digest = "a".repeat(64);
+    for (search, what) in [
+        (
+            json!({"policy_source": "learned", "artifact": {"reference": "m/x", "digest": digest}}),
+            "a learned search ('artifact')",
+        ),
+        (json!({"leaf_mode": "immediate"}), "leaf_mode 'immediate'"),
+    ] {
         let (status, text) = post(body(
             &["Arien"],
             &["Brogan"],
-            json!({"hero_brogan": {"kind": kind}}),
+            json!({"hero_brogan": {"kind": "ismcts", "search": search}}),
         ));
         assert_eq!(status, 400, "{text}");
         let detail = json_of(&text)["detail"].as_str().unwrap().to_string();
         assert!(
-            detail.contains(kind) && detail.contains("not supported"),
+            detail.contains("'ismcts'")
+                && detail.contains(what)
+                && detail.contains("does not play"),
             "{detail}"
         );
     }
@@ -264,6 +287,98 @@ async fn a_game_of_random_bots_reaches_the_end_with_a_spectator_watching() {
     let keys: Vec<&String> = inputs[0].as_object().unwrap().keys().collect();
     assert_eq!(keys[..5], ["type", "r", "t", "hero", "sel"]);
     assert_eq!(keys[5], "automatic");
+}
+
+/// Cria uma partida 1x1 só de bots, deixa um espectador olhando até o fim e devolve o log.
+async fn bots_only_game(name: &str, bots: Value, config: impl FnOnce(&mut Config)) -> Vec<Value> {
+    let dir = Dir::new(name);
+    let mut cfg = dir.config();
+    config(&mut cfg);
+    let addr = start(cfg).await;
+    let (status, text) = http(
+        addr,
+        "POST",
+        "/games",
+        Some(&body(&["Arien"], &["Brogan"], bots)),
+        None,
+    );
+    assert_eq!(status, 201, "{text}");
+    let created = json_of(&text);
+    let id = created["game_id"].as_str().unwrap().to_string();
+    let mut spectator = Ws::connect(
+        addr,
+        &ws_path(&id, created["spectator_token"].as_str().unwrap()),
+    );
+    let updates = watch_to_the_end(&mut spectator, Duration::from_secs(180));
+    assert!(updates > 10, "{updates} atualizações");
+    dir.log(&id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_of_heuristic_bots_reaches_the_end() {
+    let log = bots_only_game(
+        "hbots",
+        json!({"hero_arien": {"kind": "heuristic"}, "hero_brogan": {"kind": "heuristic"}}),
+        |_| {},
+    )
+    .await;
+    let inputs: Vec<&Value> = log.iter().filter(|r| r["type"] == "input").collect();
+    assert!(!inputs.is_empty());
+    assert!(inputs.iter().all(|r| r["automatic"] == true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_of_ismcts_bots_reaches_the_end_with_two_workers() {
+    let search = json!({"iterations": 4, "horizon": 1, "decision_timeout_seconds": 15});
+    let log = bots_only_game(
+        "sbots",
+        json!({"hero_arien": {"kind": "ismcts", "search": search},
+               "hero_brogan": {"kind": "ismcts", "search": search}}),
+        |c| c.search_workers = 2,
+    )
+    .await;
+    assert!(log.iter().any(|r| r["type"] == "commit"));
+}
+
+/// A prova de memória do B11a, à mão (`--ignored`, sob `/usr/bin/time -v` no Linux ou `-l` no
+/// macOS): oito partidas só de `ismcts` ao mesmo tempo, com a busca padrão, dois trabalhadores e
+/// oito buscas simultâneas, cada uma até o fim. O pico do processo vem do `time`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "pesado: a prova de memória das oito partidas (docs/construcao.md)"]
+async fn eight_ismcts_games_at_once_reach_the_end() {
+    let addr = start(Config {
+        create_limit_per_hour: 1000,
+        bot_searches: 8,
+        search_workers: 2,
+        bot_pace: Duration::ZERO,
+        ..Config::default()
+    })
+    .await;
+    let bots = json!({"hero_arien": {"kind": "ismcts"}, "hero_brogan": {"kind": "ismcts"}});
+    let watchers: Vec<_> = (0..8)
+        .map(|_| {
+            let (status, text) = http(
+                addr,
+                "POST",
+                "/games",
+                Some(&body(&["Arien"], &["Brogan"], bots.clone())),
+                None,
+            );
+            assert_eq!(status, 201, "{text}");
+            let created = json_of(&text);
+            let path = ws_path(
+                created["game_id"].as_str().unwrap(),
+                created["spectator_token"].as_str().unwrap(),
+            );
+            std::thread::spawn(move || {
+                let mut spectator = Ws::connect(addr, &path);
+                watch_to_the_end(&mut spectator, Duration::from_secs(1800))
+            })
+        })
+        .collect();
+    for watcher in watchers {
+        assert!(watcher.join().expect("o espectador") > 10);
+    }
 }
 
 // ---- A jogada de bot ------------------------------------------------------------------------------

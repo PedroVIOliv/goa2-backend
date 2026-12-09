@@ -129,6 +129,13 @@ pub struct Config {
     /// `GOA2_BOT_SEARCHES` (padrão 2, o `PROD_SEARCH_CONCURRENCY` do Python): quantas decisões de
     /// bot são calculadas ao mesmo tempo no processo todo. As outras esperam a vez.
     pub bot_searches: usize,
+    /// `GOA2_SEARCH_WORKERS` (padrão 1, `search_workers()` do Python): quantas threads buscam cada
+    /// decisão do `ismcts`. Acima de `goa2_bot::search::MAX_WORKERS` fica no teto. Zero ou
+    /// negativo vira 1, como o `max(1, int(...))` do Python.
+    pub search_workers: usize,
+    /// Quanto uma decisão do `ismcts` espera uma vaga das `bot_searches` antes de cair para a regra
+    /// de bolso (`PROD_QUEUE_TIMEOUT_SECONDS`: 1 s). Sem variável de ambiente: só os testes mexem.
+    pub bot_queue_timeout: Duration,
     /// `GOA2_WS_DEFLATE_LEVEL` (padrão 2): o nível do deflate das mensagens do WebSocket, de 1 (o
     /// mais rápido) a 9; `0` não aceita a compressão (o servidor responde sem a extensão). O
     /// uvicorn usa o nível 6; o 2 custa 1/3 do tempo e 18% a mais de bytes (seção 4.1 do desenho).
@@ -176,6 +183,8 @@ impl Default for Config {
             test_draft_seed: None,
             bot_pace: Duration::from_millis(500),
             bot_searches: 2,
+            search_workers: 1,
+            bot_queue_timeout: Duration::from_secs(1),
             ws_deflate_level: 2,
             cors: None,
             log_level: Level::Info,
@@ -208,6 +217,21 @@ fn flag(name: &str) -> bool {
             "1" | "true" | "yes" | "on"
         )
     })
+}
+
+/// As variáveis do Python que ligam o modelo aprendido da busca (fatia B11b): aqui não têm efeito.
+pub const LEARNED_SEARCH_ENV: [&str; 3] = [
+    "GOA2_HYBRID_VALUE_MODEL",
+    "GOA2_COMPACT_VALUE_MODEL",
+    "GOA2_MODEL_ARTIFACT_ROOT",
+];
+
+/// As de `LEARNED_SEARCH_ENV` que estão definidas (e não vazias) neste processo.
+pub fn learned_search_env_set() -> Vec<&'static str> {
+    LEARNED_SEARCH_ENV
+        .into_iter()
+        .filter(|name| var(name).is_some())
+        .collect()
 }
 
 impl Config {
@@ -273,6 +297,10 @@ impl Config {
         c.max_bug_report_bytes = positive("GOA2_MAX_BUG_REPORT_BYTES", c.max_bug_report_bytes)?;
         c.replay_jobs = positive("GOA2_REPLAY_JOBS", c.replay_jobs)?;
         c.bot_searches = positive("GOA2_BOT_SEARCHES", c.bot_searches)?;
+        if let Some(n) = number::<i64>("GOA2_SEARCH_WORKERS")? {
+            // `max(1, int(...))`; o teto (`MAX_WORKERS`) é o do `SearchBot`.
+            c.search_workers = usize::try_from(n.max(1)).unwrap_or(1);
+        }
         if let Some(level) = number::<u32>("GOA2_WS_DEFLATE_LEVEL")? {
             if level > 9 {
                 return Err(format!(

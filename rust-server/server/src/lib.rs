@@ -6,6 +6,8 @@
 
 pub mod bot_spec;
 pub mod bots;
+pub mod bounded;
+pub mod brain;
 pub mod bugs;
 pub mod config;
 pub mod cors;

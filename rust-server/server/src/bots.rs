@@ -20,14 +20,16 @@
 //! ordem de sorteios. As escolhas são as do `RandomBot` do crate `goa2-bot` (B7): um sorteio só,
 //! para o treino e para o servidor.
 
+use crate::bounded::{self, Play};
+use crate::brain::Brain;
 use crate::live::{Cmd, panic_message};
 use goa2::domain::state::{CardId, Game, Phase, State};
 use goa2::engine::phases::planning_open_for_second_card;
 use goa2::engine::session::Session;
 use goa2::engine::{Player, ReqKind, Sel};
 use goa2::py::PyRandom;
-use goa2_bot::Plan;
 use goa2_bot::random::{self, Pick};
+use goa2_bot::{Plan, Thumb};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -215,6 +217,8 @@ pub enum Task {
 pub enum Choice {
     Card(CardId),
     Pass,
+    /// O "terminei" do herói de duas cartas (Emmitt) que joga só uma.
+    Finish,
     /// A posição da opção escolhida em `Request::options`.
     Option(usize),
     Skip,
@@ -247,6 +251,34 @@ pub fn task_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Option<Tas
                 .collect();
             (!candidates.is_empty()).then_some(Task::Upgrade { candidates })
         }
+    }
+}
+
+/// A semente do agente de reserva de um herói (`fallback_agent_for_hero`): `game_entropy` xor os 8
+/// primeiros bytes do SHA-1 do id do herói, sem o bit mais alto.
+pub fn fallback_seed(game_id: &str, hero_id: &str) -> u64 {
+    let digest = sha1(hero_id.as_bytes());
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    game_entropy(game_id) ^ (u64::from_be_bytes(head) & (u64::MAX >> 1))
+}
+
+/// `owned_hero_ids` de um lance: os heróis de bot que podem responder ao pedido em aberto, na ordem
+/// da mesa (`frozenset(hid for hid in eligible if hid in agents)`; no upgrade, só os que ainda
+/// devem um). Vazio para o planejamento, que não tem pedido.
+pub fn owned_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Vec<u8> {
+    match owed {
+        Owed::Plan { .. } => Vec::new(),
+        Owed::Input { .. } | Owed::Upgrade { .. } => st
+            .request
+            .as_ref()
+            .map(|r| {
+                eligible(game, st, r)
+                    .into_iter()
+                    .filter(|h| bots.contains(h))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -289,6 +321,9 @@ pub struct Job {
     pub slot: usize,
     pub rng: Box<PyRandom>,
     pub policy: Policy,
+    /// O herói é de `heuristic` ou `ismcts`: o agente, a partida e a cópia do estado. O sorteio
+    /// (`rng`, `policy`) só vale quando é `None`.
+    pub play: Option<Play>,
 }
 
 /// A resposta de uma `Job`, que volta como `Cmd::Bot`.
@@ -297,8 +332,12 @@ pub struct Answer {
     pub epoch: u64,
     pub owed: Owed,
     pub slot: usize,
-    /// O gerador de volta; `None` se a thread se perdeu.
+    /// O gerador de volta; `None` se a thread se perdeu (ou o herói não é de sorteio).
     pub rng: Option<Box<PyRandom>>,
+    /// O agente de volta (`heuristic`, `ismcts`); `None` se a thread se perdeu.
+    pub brain: Option<Box<Brain>>,
+    /// O agente de reserva do herói, se já nasceu.
+    pub fallback: Option<Box<Thumb>>,
     pub outcome: Result<Choice, String>,
 }
 
@@ -321,9 +360,35 @@ pub fn permits(searches: usize) -> Arc<Semaphore> {
 /// Manda a `Job` para fora: espera uma vaga, decide numa thread de trabalho e devolve o resultado
 /// pela fila da partida. A tarefa aqui é pequena e acaba sozinha; se a partida já não existe
 /// (`back` não abre), a resposta é descartada.
-pub fn dispatch(permits: Arc<Semaphore>, back: mpsc::WeakSender<Cmd>, job: Job) {
+pub fn dispatch(permits: Arc<Semaphore>, back: mpsc::WeakSender<Cmd>, mut job: Job) {
     tokio::spawn(async move {
         let (ticket, epoch, owed, slot) = (job.ticket, job.epoch, job.owed.clone(), job.slot);
+        // Uma partida que já não existe não precisa da decisão.
+        if back.upgrade().is_none() {
+            return;
+        }
+        if let Some(play) = job.play.take() {
+            let finished = if play.bounds.is_some() {
+                bounded::run_bounded(permits, play).await
+            } else {
+                bounded::run_plain(permits, play).await
+            };
+            if let Some(tx) = back.upgrade() {
+                let _ = tx
+                    .send(Cmd::Bot(Answer {
+                        ticket,
+                        epoch,
+                        owed,
+                        slot,
+                        rng: None,
+                        brain: finished.brain,
+                        fallback: finished.fallback,
+                        outcome: finished.outcome,
+                    }))
+                    .await;
+            }
+            return;
+        }
         let (rng, outcome) = match permits.acquire_owned().await {
             Err(_) => (None, Err("the bot limit was closed".to_string())),
             Ok(permit) => {
@@ -361,6 +426,8 @@ pub fn dispatch(permits: Arc<Semaphore>, back: mpsc::WeakSender<Cmd>, job: Job) 
                     owed,
                     slot,
                     rng,
+                    brain: None,
+                    fallback: None,
                     outcome,
                 }))
                 .await;

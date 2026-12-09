@@ -24,8 +24,9 @@ mod support;
 use goa2::domain::state::{Game, State};
 use goa2_bot::net::Net;
 use goa2_bot::search::{
-    HybridLeaf, Key, Leaf, LeafAt, Material, NetValue, Query, Reach, Root, RootKind, Search,
-    SearchConfig, SearchError, SimTrace, Skipped, StableValue, Watch, hand_keys, request_keys,
+    Control, HybridLeaf, Key, Leaf, LeafAt, Material, NetValue, Query, Reach, Root, RootKind,
+    Search, SearchConfig, SearchError, SimTrace, Skipped, StableValue, Thumbs, Watch, hand_keys,
+    request_keys,
 };
 use goa2_bot::tape::Tape;
 use goa2_bot::tensor::boundary::Boundary;
@@ -35,6 +36,7 @@ use goa2_bot::{Agent, Answer, Ask, Config, Limits, Memos, MoveLog, Plan, Thumb, 
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 use support::{fixtures, heroes, lines, recorded, start};
 
 /// O inteiro decimal de uma semente (até 256 bits) em bytes, o mais significativo primeiro.
@@ -1196,56 +1198,82 @@ fn search_ruler() {
         try_upgrades: false,
         ..Config::production()
     };
+    // Cada passada mede a mesma busca duas vezes, uma a seguir à outra: sem prazo nem pedido de
+    // parar (o `Control` vazio, o caminho de antes do B11a) e com os dois ligados (um prazo de uma
+    // hora e o sinal desligado), que é o custo da conferência a cada 8 passos do simulador.
+    let stop = std::sync::atomic::AtomicBool::new(false);
     for iterations in [9u32, 16, 32] {
         let cfg = SearchConfig::production(iterations);
-        let mut per_table: Vec<Vec<(f64, u32, u32, u32)>> = vec![Vec::new(); tables.len()];
+        let mut per_table: Vec<Vec<(f64, u32, u32, u32)>> = vec![Vec::new(); tables.len() * 2];
         for _ in 0..PASSES {
             for (t, (_, game, positions)) in tables.iter().enumerate() {
-                let mut search = Search::new();
-                let mut thumb = Thumb::for_team(game, &[9; 32], config);
-                let (mut secs, mut sims, mut searched) = (0.0, 0u32, 0u32);
-                for (st, hero) in positions {
-                    let mut legal = Vec::new();
-                    hand_keys(
-                        &st.heroes[*hero as usize].hand,
-                        goa2::engine::phases::planning_open_for_second_card(game, st, *hero),
-                        &mut legal,
-                    );
-                    let owned = [*hero];
-                    let query = Query {
-                        game,
-                        st,
-                        root: Root {
-                            kind: RootKind::Card { hero: *hero },
-                            owned: &owned,
-                            owner: *hero,
-                        },
-                        legal: &legal,
-                        cfg: &cfg,
-                        seed: &[5; 32],
-                    };
-                    let t0 = std::time::Instant::now();
-                    let out = search
-                        .run(&query, &mut thumb, &mut Material, &mut ())
-                        .expect("busca");
-                    let dt = t0.elapsed().as_secs_f64();
-                    secs += dt;
-                    if out.simulations > 0 {
-                        sims += out.simulations;
-                        searched += 1;
+                for checked in [false, true] {
+                    let mut search = Search::new();
+                    let mut thumb = Thumb::for_team(game, &[9; 32], config);
+                    let (mut secs, mut sims, mut searched) = (0.0, 0u32, 0u32);
+                    for (st, hero) in positions {
+                        let mut legal = Vec::new();
+                        hand_keys(
+                            &st.heroes[*hero as usize].hand,
+                            goa2::engine::phases::planning_open_for_second_card(game, st, *hero),
+                            &mut legal,
+                        );
+                        let owned = [*hero];
+                        let query = Query {
+                            game,
+                            st,
+                            root: Root {
+                                kind: RootKind::Card { hero: *hero },
+                                owned: &owned,
+                                owner: *hero,
+                            },
+                            legal: &legal,
+                            cfg: &cfg,
+                            seed: &[5; 32],
+                        };
+                        let control = if checked {
+                            Control {
+                                deadline: Some(
+                                    std::time::Instant::now() + Duration::from_secs(3600),
+                                ),
+                                cancel: Some(&stop),
+                            }
+                        } else {
+                            Control::default()
+                        };
+                        let thumbs = Thumbs {
+                            policy: &mut thumb,
+                            root: None,
+                        };
+                        let t0 = std::time::Instant::now();
+                        let out = search
+                            .run_with(&query, thumbs, &mut Material, &mut (), control)
+                            .expect("busca");
+                        let dt = t0.elapsed().as_secs_f64();
+                        secs += dt;
+                        if out.simulations > 0 {
+                            sims += out.simulations;
+                            searched += 1;
+                        }
                     }
+                    per_table[t * 2 + usize::from(checked)].push((
+                        secs,
+                        sims,
+                        searched,
+                        positions.len() as u32,
+                    ));
                 }
-                per_table[t].push((secs, sims, searched, positions.len() as u32));
             }
         }
-        for (t, runs) in per_table.iter_mut().enumerate() {
+        for (i, runs) in per_table.iter_mut().enumerate() {
             runs.sort_by(|a, b| a.0.total_cmp(&b.0));
             let (secs, sims, searched, positions) = runs[0];
             let median = runs[runs.len() / 2].0;
             eprintln!(
-                "{} {iterations:>2} simulações: {positions} posições, {searched} buscadas, {sims} simulações; \
+                "{} {iterations:>2} simulações{}: {positions} posições, {searched} buscadas, {sims} simulações; \
                  melhor passada {:.3} s ({:.1} simulações/s, {:.2} ms por posição), mediana {:.3} s",
-                tables[t].0,
+                tables[i / 2].0,
+                if i % 2 == 1 { " com prazo" } else { "" },
                 secs,
                 f64::from(sims) / secs,
                 1e3 * secs / f64::from(positions),
