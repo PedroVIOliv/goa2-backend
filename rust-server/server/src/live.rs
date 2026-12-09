@@ -257,9 +257,10 @@ impl GameLog {
     }
 
     /// Há algo que o disco ainda não tem: o log não se refaz do arquivo, a partida não sai da memória
-    /// e o rewind é recusado.
+    /// e o rewind é recusado. Conta o `meta.json` pendente: sem ele no disco, a partida que saísse da
+    /// memória não voltaria (ou voltaria sem o relógio e as trocas).
     pub fn is_behind(&self) -> bool {
-        self.failed || self.header.is_some() || !self.backlog.is_empty()
+        self.failed || self.header.is_some() || !self.backlog.is_empty() || self.meta_dirty
     }
 
     /// Escreve o que está pendente, em ordem; para na primeira falha (o resto espera a próxima).
