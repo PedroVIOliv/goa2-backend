@@ -13,6 +13,7 @@
 //! - `net`: a rede (B5), a conta à mão sobre os pesos de um arquivo simples;
 //! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
 //! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`);
+//! - `tensor`: a tradução da posição para a rede (B4), os tensores que o treino do Python grava;
 //! - `thumb`: a regra de bolso (`HeuristicAgent`): o planejamento e as respostas a todos os
 //!   pedidos. Lê o texto das cartas (`text`), o risco de esquiva (`dodge`) e o que se sabe em
 //!   público do baralho inimigo (`knowledge`); decide cada pedido em `answer` (`choose_input`,
@@ -32,6 +33,7 @@ pub mod random;
 pub mod record;
 mod rehearse;
 pub mod tape;
+pub mod tensor;
 mod text;
 pub mod thumb;
 

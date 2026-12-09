@@ -101,6 +101,18 @@ fn are_connected_slow(
     })
 }
 
+/// `are_connected` sem unidades: a topologia pública que o bot põe na rede
+/// (`_public_topology` do projetor do Python tira os ocupantes das casas e passa `unit_ids=()`),
+/// então ninguém é imune a nada e a consulta só olha os efeitos de topologia.
+pub fn are_connected_neutral(game: &Game, st: &State, origin: Hex, target: Hex) -> bool {
+    !active::topology_active(st)
+        || st.active_effects.iter().all(|e| match e.effect_type {
+            EffectType::TopologySplit => check_split(origin, target, e),
+            EffectType::TopologyIsolation => check_isolation(game, st, origin, target, e),
+            _ => true,
+        })
+}
+
 /// `distance`: a distância geométrica se conectadas, senão `INF`.
 pub fn distance(game: &Game, st: &State, origin: Hex, target: Hex, unit_ids: &[EntityId]) -> i32 {
     if are_connected(game, st, origin, target, unit_ids) {

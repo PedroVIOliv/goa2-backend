@@ -128,7 +128,7 @@ fn build_requests(
 
 /// As cinco primeiras chaves da visão, iguais para todos: fase, rodada, turno, quem age e os
 /// heróis que ainda não resolveram.
-pub(crate) fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
+pub fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
     let actor = st
         .current_actor
         .map(|e| game.entity_py_id(&st.entities[e as usize]));
@@ -147,7 +147,7 @@ pub(crate) fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
 
 /// As chaves entre `unresolved_cards` e `teams`, iguais para todos: as faixas, as ondas, a
 /// trapaça e o desempate.
-pub(crate) fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
+pub fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
     let lanes = &game.board.lanes;
     let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
     let mut view = Map::new();
@@ -183,7 +183,7 @@ pub(crate) fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
 }
 
 /// `_build_hero_pieces_view`: as peças do herói de várias peças, no tabuleiro ou na reserva.
-pub(crate) fn hero_pieces(game: &Game, st: &State) -> Value {
+pub fn hero_pieces(game: &Game, st: &State) -> Value {
     let mut out = Map::new();
     for gh in &game.heroes {
         for &p in &gh.pieces {
@@ -261,7 +261,7 @@ pub(crate) fn zones(game: &Game) -> Map<String, Value> {
 }
 
 /// `board.entity_locations`: onde cada unidade está, na ordem em que entrou no tabuleiro.
-pub(crate) fn entity_locations(game: &Game, st: &State) -> Map<String, Value> {
+pub fn entity_locations(game: &Game, st: &State) -> Map<String, Value> {
     st.board_order()
         .into_iter()
         .map(|e| {
@@ -319,7 +319,7 @@ fn team_view(
 }
 
 /// As três primeiras chaves de um time, antes de `heroes`.
-pub(crate) fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Value> {
+pub fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Value> {
     let (_, starting) = crate::domain::state::game_config(
         game.game_type,
         game.heroes.len(),
@@ -334,7 +334,7 @@ pub(crate) fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Valu
 }
 
 /// Os lacaios de um time (`minions`).
-pub(crate) fn team_minions(game: &Game, st: &State, team: Team) -> Vec<Value> {
+pub fn team_minions(game: &Game, st: &State, team: Team) -> Vec<Value> {
     st.minions[team.index()]
         .iter()
         .map(|&m| minion_view(game, st, m))
@@ -632,7 +632,7 @@ pub(crate) fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<V
 }
 
 /// `_build_effects_view`.
-pub(crate) fn effects(game: &Game, st: &State) -> Value {
+pub fn effects(game: &Game, st: &State) -> Value {
     st.active_effects
         .iter()
         .map(|e| effect_view(game, st, e))
@@ -664,7 +664,7 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
 
 /// `_build_markers_view`: uma entrada por tipo de marcador já colocado alguma vez, na ordem da
 /// primeira colocação; devolvido à reserva, fica com tudo nulo (`State::marker_order`).
-pub(crate) fn markers(game: &Game, st: &State) -> Value {
+pub fn markers(game: &Game, st: &State) -> Value {
     let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
     st.marker_order
         .iter()
@@ -745,7 +745,7 @@ fn token_name(t: TokenType) -> String {
 
 /// `_build_board_entities_view`: a Turret da Trinkets, depois da primeira colocação (o Python a
 /// registra nesse momento e a mantém, sem casa, quando ela sai do tabuleiro).
-pub(crate) fn board_entities(game: &Game, st: &State) -> Value {
+pub fn board_entities(game: &Game, st: &State) -> Value {
     let Some(turret) = st.turret() else {
         return json!([]);
     };
@@ -766,7 +766,7 @@ pub(crate) fn board_entities(game: &Game, st: &State) -> Value {
 
 /// `_build_tokens_view`: as fichas no tabuleiro, por id (em ordem de texto); a mina virada de
 /// outro herói aparece como "mine".
-pub(crate) fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
+pub fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
     let mut placed: Vec<(String, EntityId, TokenType)> = st
         .token_pool
         .iter()
