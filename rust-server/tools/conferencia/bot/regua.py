@@ -78,8 +78,9 @@ def regua_aleatorio(args, ref) -> None:
 
 def regua_planejamento(args, ref) -> None:
     """Decisões de planejamento por segundo da regra de bolso (B3a): as partidas da regra de bolso
-    pelo caminho de produção, cronometrando só o `choose_planning` (o resto da partida fica de fora).
-    Os caches por efeito são esvaziados no começo de cada partida, como no gravador e como o `Thumb` do
+    pelo caminho de produção, cronometrando só o `choose_planning` das decisões da partida (o resto
+    dela fica de fora, e os planejamentos dos ensaios de upgrade e de defesa vão à parte, em
+    `inner_*`). Os caches por efeito são esvaziados no começo de cada partida, como no gravador e como o `Thumb` do
     Rust, que começa cada partida com as tabelas vazias."""
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.scripts.gen1_selfplay_npz import _play
