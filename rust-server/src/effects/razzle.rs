@@ -1,25 +1,25 @@
-//! Efeitos da Razzle, o herói de várias peças. Referência: `goa2/scripts/razzle_effects.py`.
+//! Razzle's effects, the multi-piece hero. Reference: `goa2/scripts/razzle_effects.py`.
 //!
-//! Quem age é a peça ligada pelo `ChooseActingPieceStep` (`play.st.acting_piece()`): os passos de
-//! troca usam ela como `unit_a`. As trocas de "outra de você" ligam outra peça com
-//! `SetActingPieceStep` no meio da carta.
+//! Whoever acts is the piece bound by `ChooseActingPieceStep` (`play.st.acting_piece()`): the swap
+//! steps use it as `unit_a`. The "another of you" swaps bind another piece with
+//! `SetActingPieceStep` in the middle of the card.
 
 use super::prelude::*;
 use crate::engine::steps::pieces::{
     RazzleMirroredPush, RemoveHeroPiece, RemoveMode, SpawnHeroPiece,
 };
 
-/// `_acting_piece`: a peça que age (`resolve_board_actor`).
+/// `_acting_piece`: the piece that acts (`resolve_board_actor`).
 fn acting_piece(play: &Play) -> EntityId {
     play.st.board_actor(play.me)
 }
 
-/// `_has_twin_strike`: o herói chegou ao nível 8 (a ultimate é passiva).
+/// `_has_twin_strike`: the hero reached level 8 (the ultimate is passive).
 fn has_twin_strike(play: &Play) -> bool {
     play.st.heroes[play.hero as usize].level >= 8
 }
 
-/// `_another_piece_filters`: outra peça de quem age, que não a que age.
+/// `_another_piece_filters`: another piece of whoever acts, other than the one acting.
 fn another_piece_filters(extra: Vec<Filter>) -> Vec<Filter> {
     let mut filters = vec![Filter::HeroPiece {
         exclude_acting: true,
@@ -28,15 +28,15 @@ fn another_piece_filters(extra: Vec<Filter>) -> Vec<Filter> {
     filters
 }
 
-/// `_repeating_piece_filters` (regras >= `SHARED_ACTION_LIFECYCLE`, sempre a versão corrente): a
-/// peça também precisa poder repetir a ação.
+/// `_repeating_piece_filters` (rules >= `SHARED_ACTION_LIFECYCLE`, always the current version): the
+/// piece must also be able to repeat the action.
 fn repeating_piece_filters(extra: Vec<Filter>) -> Vec<Filter> {
     let mut filters = another_piece_filters(extra);
     filters.push(Filter::CanRepeat);
     filters
 }
 
-/// `CheckContextConditionStep(input_key=..., threshold=..., output_key=...)` (operador `>=`).
+/// `CheckContextConditionStep(input_key=..., threshold=..., output_key=...)` (operator `>=`).
 fn at_least(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     Step::CheckContextCondition {
         input_key,
@@ -47,7 +47,7 @@ fn at_least(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `_move_another_piece_steps`: "mova outra de você até `distance` casas".
+/// `_move_another_piece_steps`: "move another of you up to `distance` tiles".
 fn move_another_piece(distance: i32, prompt: Prompt, piece_key: Key, dest_key: Key) -> Vec<Frame> {
     vec![
         optional(SelectStep::unit(
@@ -88,7 +88,7 @@ fn move_another_piece(distance: i32, prompt: Prompt, piece_key: Key, dest_key: K
     ]
 }
 
-/// O texto "Select where to move that piece (up to {distance})".
+/// The text "Select where to move that piece (up to {distance})".
 fn move_prompt(distance: i32) -> Prompt {
     Prompt::with(
         "Select where to move that piece (up to {})",
@@ -96,7 +96,7 @@ fn move_prompt(distance: i32) -> Prompt {
     )
 }
 
-/// `_swap_friendly_hero_steps`: trocar com um herói aliado no alcance e mover outra de você.
+/// `_swap_friendly_hero_steps`: swap with an allied hero in range and move another of you.
 fn swap_friendly_hero(
     play: &Play,
     stats: CardStats,
@@ -130,7 +130,7 @@ fn swap_friendly_hero(
     steps
 }
 
-/// `_movement_then_move_another_steps`: a ação de movimento e depois mover outra de você.
+/// `_movement_then_move_another_steps`: the movement action and then move another of you.
 fn movement_then_move_another(
     play: &Play,
     stats: CardStats,
@@ -148,8 +148,8 @@ fn movement_then_move_another(
     steps
 }
 
-/// `_minion_target_filters`: um lacaio no alcance (a partir de `origin`, ou de quem age) que não
-/// está em `exclude_keys`.
+/// `_minion_target_filters`: a minion in range (from `origin`, or from whoever acts) that is not
+/// in `exclude_keys`.
 fn minion_target_filters(range: i32, origin: UnitRef, exclude_keys: Vec<Key>) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Minion),
@@ -165,7 +165,7 @@ fn minion_target_filters(range: i32, origin: UnitRef, exclude_keys: Vec<Key>) ->
     ]
 }
 
-/// `_piece_with_minion_target_filter`: a peça tem, no alcance dela, um lacaio que passa.
+/// `_piece_with_minion_target_filter`: the piece has, in its range, a minion that passes.
 fn piece_with_minion_target(range: i32, exclude_keys: Vec<Key>) -> Filter {
     Filter::count_match(
         vec![
@@ -181,8 +181,8 @@ fn piece_with_minion_target(range: i32, exclude_keys: Vec<Key>) -> Filter {
     )
 }
 
-/// `_swap_minion_steps`: trocar com um lacaio no alcance; com `repeat_once`, outra de você pode
-/// repetir a troca com outro lacaio.
+/// `_swap_minion_steps`: swap with a minion in range; with `repeat_once`, another of you may
+/// repeat the swap with another minion.
 fn swap_minion(play: &Play, stats: CardStats, keys: [Key; 3], repeat_once: bool) -> Vec<Frame> {
     let [minion_key, repeater_key, repeat_minion_key] = keys;
     let mut steps: Vec<Frame> = vec![
@@ -236,7 +236,7 @@ fn swap_minion(play: &Play, stats: CardStats, keys: [Key; 3], repeat_once: bool)
     steps
 }
 
-/// `_retrieve_card_steps`: escolher uma carta do descarte (opcional) e recuperá-la.
+/// `_retrieve_card_steps`: choose a card from the discard (optional) and retrieve it.
 fn retrieve_card(card_key: Key, active: Option<Key>) -> Vec<Frame> {
     let select = optional(SelectStep::card(
         "Select a discarded card to retrieve",
@@ -259,7 +259,7 @@ fn retrieve_card(card_key: Key, active: Option<Key>) -> Vec<Frame> {
     ]
 }
 
-/// `_other_pieces_in_radius_steps`: quantas outras de você estão no raio.
+/// `_other_pieces_in_radius_steps`: how many others of you are in the radius.
 fn other_pieces_in_radius(radius: i32, count_key: Key) -> Frame {
     CountStep::units(
         vec![
@@ -273,13 +273,13 @@ fn other_pieces_in_radius(radius: i32, count_key: Key) -> Frame {
     .into()
 }
 
-/// `AttackSequenceStep(damage=..., range_val=1)`: o ataque ao lado.
+/// `AttackSequenceStep(damage=..., range_val=1)`: the adjacent attack.
 fn adjacent_attack(stats: CardStats) -> Frame {
     AttackSequence::new(stats.primary_value, 1).into()
 }
 
-/// `_twin_strike_repeat_steps`: depois do Stunt Doubles, outra de você pode repetir o ataque
-/// contra outra unidade.
+/// `_twin_strike_repeat_steps`: after Stunt Doubles, another of you may repeat the attack
+/// against another unit.
 fn twin_strike_repeat(play: &Play, stats: CardStats) -> Vec<Frame> {
     let exclude_first = Filter::ExcludeIdentity {
         exclude_self: false,
@@ -346,7 +346,7 @@ pub struct Razzle;
 impl HeroEffects for Razzle {
     fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
         let steps = match id {
-            // Registrado por completude: o Stunt Doubles guarda o bloco de repetição.
+            // Registered for completeness: Stunt Doubles keeps the repeat block.
             "twin_strike" => Vec::new(),
             "alleyoop" => swap_friendly_hero(
                 play,
@@ -462,7 +462,7 @@ impl HeroEffects for Razzle {
                         Key::RansackPieceCount,
                     ),
                 ];
-                // `range(1, min(piece_supply, 4))`: uma recuperação por outra peça no raio.
+                // `range(1, min(piece_supply, 4))`: one retrieval per other piece in the radius.
                 let rungs = [
                     (Key::RansackCanRetrieve1, Key::Ransack1Card),
                     (Key::RansackCanRetrieve2, Key::Ransack2Card),
@@ -484,8 +484,8 @@ impl HeroEffects for Razzle {
         Some(steps)
     }
 
-    /// `CrowdControlEffect.build_defense_steps`: +2 de defesa por outra de você no raio da peça
-    /// atingida.
+    /// `CrowdControlEffect.build_defense_steps`: +2 defense per other of you in the radius of the piece
+    /// hit.
     fn defense_steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
         if id != "crowd_control" {
             return None;

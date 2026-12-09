@@ -1,5 +1,5 @@
-//! `PING` na segunda carta do Emmitt (zona `EXTRA`), como o `_normalize_ping_target` do Python: no
-//! planejamento, ela existe depois que a segunda carta foi confirmada.
+//! `PING` on Emmitt's second card (zone `EXTRA`), like Python's `_normalize_ping_target`: in
+//! planning, it exists after the second card was confirmed.
 
 use goa2::data::{CardState, heroes};
 use goa2::domain::board::Board;
@@ -28,11 +28,11 @@ fn send(live: &mut Live, conn: u64, msg: Value) {
 
 #[test]
 fn the_second_card_of_emmitt_can_be_pinged_once_committed() {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Emmitt"], &["Brogan"], GameType::Quick, 7).expect("partida");
-    st.heroes[0].level = 8; // a ultimate do Emmitt joga duas cartas
+        create_game(board, &heroes, &["Emmitt"], &["Brogan"], GameType::Quick, 7).expect("game");
+    st.heroes[0].level = 8; // Emmitt's ultimate plays two cards
     let emmitt = game.heroes[0].id.clone();
     let hand: Vec<String> = st.heroes[0]
         .hand
@@ -83,21 +83,21 @@ fn the_second_card_of_emmitt_can_be_pinged_once_committed() {
     assert!(live.st.heroes[0].pending_second.is_some());
     drain(&mut rx0);
     drain(&mut rx1);
-    // Outra conexão, para não cair no intervalo mínimo entre dois `PING` da mesma.
+    // Another connection, to avoid falling in the minimum interval between two `PING`s from the same one.
     send(&mut live, 2, ping);
     let after = drain(&mut rx0);
     assert!(after.iter().any(|m| m["type"] == "PING"), "{after:?}");
 }
 
-/// Uma magia lançada do Gydion (zona `CAST`) é apontada pela posição entre as que estão fora do
-/// livro (`len(hero.cast_spells)` no Python).
+/// A cast Gydion spell (zone `CAST`) is pointed at by the position among those outside the
+/// book (`len(hero.cast_spells)` in Python).
 #[test]
 fn a_cast_spell_can_be_pinged_by_its_position() {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Gydion"], &["Brogan"], GameType::Quick, 7).expect("partida");
-    // Todas começam fora do livro; só as duas primeiras ficam lá, as outras voltam para ele.
+        create_game(board, &heroes, &["Gydion"], &["Brogan"], GameType::Quick, 7).expect("game");
+    // All start outside the book; only the first two stay there, the others go back into it.
     for c in game.heroes[0].spells.clone().skip(2) {
         st.cards[c as usize].set_state(CardState::Spellbook);
         st.cards[c as usize].facedown = true;
@@ -133,15 +133,15 @@ fn a_cast_spell_can_be_pinged_by_its_position() {
     send(&mut live, 1, ping(1));
     let inside = drain(&mut rx0);
     assert!(inside.iter().any(|m| m["type"] == "PING"), "{inside:?}");
-    drain(&mut rx1); // o outro jogador também recebeu o PING
+    drain(&mut rx1); // the other player also received the PING
     send(&mut live, 2, ping(2));
     let outside = drain(&mut rx1);
     assert_eq!(outside.len(), 1, "{outside:?}");
     assert_eq!(outside[0]["type"], "ERROR");
 }
 
-/// Liga uma conexão nova (cada `PING` precisa da sua: a mesma conexão só pode mandar um dentro do
-/// intervalo mínimo, mesmo que o primeiro tenha dado erro).
+/// Opens a new connection (each `PING` needs its own: the same connection can only send one within the
+/// minimum interval, even if the first gave an error).
 fn join(live: &mut Live, conn: u64, seat: Seat) -> mpsc::Receiver<Out> {
     let (tx, mut rx) = mpsc::channel(32);
     live.handle(Cmd::Join { seat, conn, tx });
@@ -149,14 +149,14 @@ fn join(live: &mut Live, conn: u64, seat: Seat) -> mpsc::Receiver<Out> {
     rx
 }
 
-/// A Razzle (o herói de várias peças) na mesa: o `PING` de carta e de casa vale para ela como para
-/// qualquer herói (o lugar da carta é o do herói, não o de uma peça), e o erro é o do Python.
+/// Razzle (the multi-piece hero) at the table: card and tile `PING` count for her as for
+/// any hero (the card's place is the hero's, not a piece's), and the error is Python's.
 #[test]
 fn razzle_can_be_pinged_like_any_hero() {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, st) =
-        create_game(board, &heroes, &["Razzle"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &["Razzle"], &["Brogan"], GameType::Quick, 7).expect("game");
     let razzle = game.heroes[0].id.clone();
     let card = game.cards[st.heroes[0].hand[0] as usize].id.clone();
     let mut live = Live::new(
@@ -178,7 +178,7 @@ fn razzle_can_be_pinged_like_any_hero() {
     };
     let hex = |q: i64, r: i64, s: i64| json!({"type": "PING", "target": {"kind": "HEX", "hex": {"q": q, "r": r, "s": s}}});
 
-    // Sem carta confirmada, a posição `CURRENT` está vazia, e o erro só vai a quem mandou.
+    // Without a confirmed card, the `CURRENT` position is empty, and the error only goes to whoever sent it.
     send(&mut live, 2, card_ping("CURRENT", None));
     let none = drain(&mut rival);
     assert_eq!(none.len(), 1, "{none:?}");
@@ -189,7 +189,7 @@ fn razzle_can_be_pinged_like_any_hero() {
     );
     assert!(drain(&mut owner).is_empty());
 
-    // O índice torto é recusado antes de olhar a mesa.
+    // The malformed index is refused before looking at the table.
     let mut third = join(&mut live, 3, Seat::Hero(1));
     send(&mut live, 3, card_ping("PLAYED", Some(-1)));
     let bad = drain(&mut third);
@@ -198,8 +198,8 @@ fn razzle_can_be_pinged_like_any_hero() {
         "PING card target zone requires a non-negative index"
     );
 
-    // Confirmada a carta, ela está na mesa (virada, mas o lugar é público): o adversário a aponta e
-    // os dois recebem o `PING`.
+    // Once the card is confirmed, it is on the table (face down, but the place is public): the opponent points at it and
+    // both receive the `PING`.
     send(
         &mut live,
         1,
@@ -221,7 +221,7 @@ fn razzle_can_be_pinged_like_any_hero() {
     );
     assert!(drain(&mut owner).iter().any(|m| m["type"] == "PING"));
 
-    // Uma casa do mapa, e uma que não é.
+    // A tile on the map, and one that is not.
     let mut fifth = join(&mut live, 5, Seat::Hero(0));
     send(&mut live, 5, hex(0, 0, 0));
     assert!(drain(&mut fifth).iter().any(|m| m["type"] == "PING"));

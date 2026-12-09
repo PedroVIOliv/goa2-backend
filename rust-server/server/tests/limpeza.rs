@@ -1,14 +1,14 @@
-//! A limpeza por idade conferida contra o Python (lote C da varredura): `Registry::sweep_at` contra
-//! o que o `GameRegistry` do Python deixa de pé depois de `expire_unjoined_games`,
-//! `cleanup_stale_games`, `unload_idle_finished_games` e `cleanup_old_replays`.
+//! The age-based cleanup checked against Python (batch C of the sweep): `Registry::sweep_at` against
+//! what Python's `GameRegistry` leaves standing after `expire_unjoined_games`,
+//! `cleanup_stale_games`, `unload_idle_finished_games` and `cleanup_old_replays`.
 //!
-//! `tests/fixtures/limpeza.json` foi gravado por `tools/servidor/gravar_limpeza.py` (a limpeza de
-//! verdade do Python, sobre partidas e replays com idades montadas). Cada cenário diz como montar a
-//! partida (aberta ou não, com jogada ou não, idade do arquivo, do log e da criação, preso por
-//! relatório de bug ou link, espectador conectado) e o que sobrou: o token ainda vale (`registered`),
-//! o arquivo da partida (`save`, o `meta.json` aqui) e o log (`replay`).
+//! `tests/fixtures/limpeza.json` was recorded by `tools/servidor/gravar_limpeza.py` (Python's real
+//! cleanup, over games and replays with assembled ages). Each scenario says how to set up the
+//! game (opened or not, with a move or not, age of the file, of the log and of creation, held by a
+//! bug report or link, spectator connected) and what was left: the token is still valid (`registered`),
+//! the game's file (`save`, the `meta.json` here) and the log (`replay`).
 //!
-//! Duas diferenças de propósito, cada uma com o motivo no código abaixo (`by_design`).
+//! Two intentional differences, each with the reason in the code below (`by_design`).
 
 use goa2::domain::state::GameType;
 use goa2_server::config::Config;
@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -59,7 +59,7 @@ fn game() -> NewGame {
     }
 }
 
-/// Põe a hora de escrita de um arquivo `hours` horas no passado.
+/// Sets a file's write time `hours` hours in the past.
 fn age(path: &Path, hours: f64) {
     let when = SystemTime::now() - Duration::from_secs_f64(hours * HOUR as f64);
     fs::File::options()
@@ -70,21 +70,21 @@ fn age(path: &Path, hours: f64) {
         .unwrap();
 }
 
-/// O que o Rust faz de propósito diferente do Python: `(rodada, cenário) -> (registered, save,
-/// replay)`, com o motivo.
+/// What Rust does on purpose differently from Python: `(round, scenario) -> (registered, save,
+/// replay)`, with the reason.
 fn by_design(run: &str, scenario: &str) -> Option<(bool, bool, bool, &'static str)> {
     match (run, scenario) {
-        // O log é a partida no Rust (o estado se refaz dele): apagá-lo com a partida de pé a
-        // perderia. O Python, que guarda a partida no `save`, apaga o replay velho de qualquer jeito.
+        // The log is the game in Rust (the state is redone from it): deleting it with the game alive would
+        // lose it. Python, which keeps the game in `save`, deletes the old replay anyway.
         ("partida-dura-mais-que-o-replay", "viva-replay-velho") => Some((
             true,
             true,
             true,
-            "o log de uma partida que existe nunca é apagado pelo prazo dos replays",
+            "the log of a game that still exists is never deleted by the replay deadline",
         )),
-        // `GOA2_GAME_TTL_DAYS=0` no Python faz toda partida com idade passar do limite (apaga tudo
-        // a cada hora); no Rust `0` desliga o prazo (ver `Config::game_ttl`).
-        ("ttl-zero", "fresca") => Some((true, true, true, "`0` desliga o prazo no Rust")),
+        // `GOA2_GAME_TTL_DAYS=0` in Python makes every game with an age go past the limit (deletes everything
+        // every hour); in Rust `0` turns off the deadline (see `Config::game_ttl`).
+        ("ttl-zero", "fresca") => Some((true, true, true, "`0` turns off the deadline in Rust")),
         _ => None,
     }
 }
@@ -99,10 +99,10 @@ async fn the_age_cleanup_matches_python() {
     let mut checked = 0;
     for run in &runs {
         let run_name = run["name"].as_str().unwrap();
-        // A descarga da memória (partida acabada e parada) precisa do `Stats::touch`, que só a
-        // crate alcança: o teste dela é `the_sweep_unloads_only_finished_games_with_nobody_connected`
-        // (`server/src/registry.rs`), com as mesmas regras que esta rodada gravou do Python (acabada
-        // e parada há mais de 1 h sai; com jogador, espectador ou votação aberta, ou andando, fica).
+        // Unloading from memory (finished and idle game) needs `Stats::touch`, which only the
+        // crate reaches: its test is `the_sweep_unloads_only_finished_games_with_nobody_connected`
+        // (`server/src/registry.rs`), with the same rules that this round recorded from Python (finished
+        // and idle for over 1 h leaves; with a player, spectator or open vote, or running, it stays).
         if run_name == "descarga" {
             continue;
         }
@@ -122,12 +122,12 @@ async fn the_age_cleanup_matches_python() {
             replay_ttl: Some(Duration::from_secs(30 * DAY)),
             ..Config::default()
         })
-        .expect("registro");
+        .expect("registry");
         fs::create_dir_all(dir.0.join("shares")).unwrap();
         fs::create_dir_all(dir.0.join("bug_reports")).unwrap();
         fs::create_dir_all(&store.replays).unwrap();
 
-        // Cada cenário vira o id da partida do Rust (ou, num órfão, o nome do arquivo).
+        // Each scenario becomes the Rust game's id (or, in an orphan, the file name).
         let mut ids = Vec::new();
         let mut tokens: Vec<Option<String>> = Vec::new();
         let mut keep_alive = Vec::new();
@@ -141,7 +141,7 @@ async fn the_age_cleanup_matches_python() {
                 fs::write(&log, "{\"type\":\"setup\"}\n").unwrap();
                 age(&log, sc["replay_h"].as_f64().unwrap());
             } else {
-                let created = reg.create(game()).await.expect("cria");
+                let created = reg.create(game()).await.expect("create");
                 id = created.game_id.clone();
                 token = Some(created.player_tokens[0].1.clone());
                 let (meta_path, log_path) = (store.meta_path(&id), store.log_path(&id));
@@ -160,7 +160,7 @@ async fn the_age_cleanup_matches_python() {
                 }
                 age(&log_path, sc["replay_h"].as_f64().unwrap());
                 if sc["spectator"].as_bool() == Some(true) {
-                    let tx = reg.game(&id).await.expect("sobe");
+                    let tx = reg.game(&id).await.expect("starts");
                     let (out, rx) = tokio::sync::mpsc::channel(8);
                     tx.send(goa2_server::live::Cmd::Join {
                         seat: goa2_server::live::Seat::Spectator,
@@ -170,10 +170,10 @@ async fn the_age_cleanup_matches_python() {
                     .await
                     .unwrap();
                     keep_alive.push((tx, rx));
-                    // Dá tempo da tarefa contar a conexão.
+                    // Gives the task time to count the connection.
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                // O relógio de arquivo da partida e do log foi posto depois de a tarefa mexer neles.
+                // The game's and log's file clock was set after the task touched them.
             }
             match sc["pin"].as_str() {
                 Some(kind @ ("report" | "resolved")) => {

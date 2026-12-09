@@ -1,19 +1,19 @@
-//! O agente de um herói de bot que não é o `random` (B11a): a regra de bolso do `heuristic` e o
-//! `SearchBot` do `ismcts`, e a conferência da jogada deles contra o pedido, como o condutor do
-//! Python faz antes de entregar uma decisão (`inspect_next_decision`).
+//! The agent of a bot hero that is not `random` (B11a): the `heuristic`'s rule of thumb and the
+//! `ismcts`'s `SearchBot`, and the check of their move against the request, as the Python
+//! driver does before delivering a decision (`inspect_next_decision`).
 //!
-//! A montagem é a de `goa2/server/bot_factory.py` (`agent_for_spec`):
+//! The assembly is that of `goa2/server/bot_factory.py` (`agent_for_spec`):
 //!
 //! - **`heuristic`**: `HeuristicAgent(seed, live_hints=True, exact_cards=True, try_upgrades=True)`;
-//! - **`ismcts`** clássico: a regra de bolso de ambiente (`live_hints`), a do prior da raiz
-//!   (`live_hints` e `exact_cards`) e a que decide sem busca, o upgrade (`live_hints` e
-//!   `try_upgrades`), as três com a mesma semente; a busca com `iterations`, `horizon` e o prazo
-//!   do `search`; `GOA2_SEARCH_WORKERS` trabalhadores; com `GOA2_HYBRID_VALUE_MODEL`, a folha da
-//!   rede no lugar da de material (B11b);
+//! - classic **`ismcts`**: the ambient rule of thumb (`live_hints`), the root prior's
+//!   (`live_hints` and `exact_cards`) and the one that decides without search, the upgrade (`live_hints` and
+//!   `try_upgrades`), all three with the same seed; the search with `iterations`, `horizon` and the
+//!   `search` deadline; `GOA2_SEARCH_WORKERS` workers; with `GOA2_HYBRID_VALUE_MODEL`, the
+//!   network's leaf in place of the material one (B11b);
 //!
-//! A semente de cada herói é `game_entropy(game_id) ^ posição entre os heróis de bot` (a do
-//! `random`); a do agente de reserva (a regra de bolso simples que o `bounded_compute` usa quando a
-//! busca cai) é `game_entropy ^ sha1(hero_id)[:8]`.
+//! Each hero's seed is `game_entropy(game_id) ^ position among the bot heroes` (that of
+//! `random`); the fallback agent's (the simple rule of thumb that `bounded_compute` uses when the
+//! search falls back) is `game_entropy ^ sha1(hero_id)[:8]`.
 
 use crate::bot_spec::{BotKind, Search};
 use crate::bots::{Choice, Owed};
@@ -29,18 +29,18 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// Por que o agente não deu uma jogada. O `bounded_compute` traduz cada um na sua queda.
+/// Why the agent did not give a move. `bounded_compute` translates each one into its fallback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// O prazo da busca passou sem nenhuma simulação completa (`SearchDeadlineExceeded`).
+    /// The search deadline passed without any complete simulation (`SearchDeadlineExceeded`).
     Deadline,
-    /// Pediram para parar (a partida fechou, o rewind a trocou): o resultado não interessa.
+    /// Asked to stop (the game closed, the rewind swapped it): the result does not matter.
     Cancelled,
-    /// A jogada não serve ao pedido (`IllegalBotDecisionError`), com o motivo do Python.
+    /// The move does not fit the request (`IllegalBotDecisionError`), with Python's reason.
     Illegal(String),
-    /// Qualquer outro erro (a busca, o agente que recusa, o pânico).
+    /// Any other error (the search, the agent that refuses, the panic).
     Error(String),
-    /// O agente não tem o que oferecer agora (o upgrade sem oferta): sem erro e sem jogada.
+    /// The agent has nothing to offer now (the upgrade with no offer): no error and no move.
     Abstain,
 }
 
@@ -55,8 +55,8 @@ impl From<BotError> for Failure {
     }
 }
 
-/// Quem decide, visto pela jogada: o que o `Agent` do Python faz (`choose_planning`,
-/// `choose_input`), mas com o erro de volta em vez de escondido.
+/// Who decides, seen through the move: what Python's `Agent` does (`choose_planning`,
+/// `choose_input`), but with the error returned instead of hidden.
 pub trait Mind {
     fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Result<Plan, Failure>;
     fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>)
@@ -93,27 +93,27 @@ impl Mind for SearchBot<ServerLeaf> {
     }
 }
 
-/// O agente de um herói de bot que não é o `random`.
+/// The agent of a bot hero that is not `random`.
 pub enum Brain {
-    /// `heuristic`: a regra de bolso do servidor ao vivo.
+    /// `heuristic`: the live server's rule of thumb.
     Heuristic(Box<Thumb>),
-    /// `ismcts`: a busca, com a folha de material ou, com `GOA2_HYBRID_VALUE_MODEL`, a da rede.
+    /// `ismcts`: the search, with the material leaf or, with `GOA2_HYBRID_VALUE_MODEL`, the network's.
     Search(Box<SearchBot<ServerLeaf>>),
-    /// Um agente qualquer (os testes põem um que erra, entra em pânico ou joga o que mandam).
+    /// Any agent (the tests put one that errors, panics or plays what they are told).
     Custom(Box<dyn Mind + Send>),
 }
 
-/// O que o servidor dá a quem monta um agente de busca (B11b): as threads e a rede.
+/// What the server gives whoever assembles a search agent (B11b): the threads and the network.
 #[derive(Clone)]
 pub struct BotEnv {
     /// `GOA2_SEARCH_WORKERS`.
     pub workers: usize,
-    /// `GOA2_HYBRID_VALUE_MODEL`, já carregado (uma vez por processo): a folha da rede.
+    /// `GOA2_HYBRID_VALUE_MODEL`, already loaded (once per process): the network's leaf.
     pub hybrid: Option<Arc<HybridModel>>,
 }
 
 impl BotEnv {
-    /// Só os trabalhadores: folha de material.
+    /// Only the workers: material leaf.
     pub fn with_workers(workers: usize) -> BotEnv {
         BotEnv {
             workers,
@@ -122,7 +122,7 @@ impl BotEnv {
     }
 }
 
-/// A folha do `ismcts` do servidor: a de material (`HeuristicLeafEvaluator`), ou a da rede
+/// The server's `ismcts` leaf: the material one (`HeuristicLeafEvaluator`), or the network's
 /// (`ArtifactHybridLeaf`).
 pub enum ServerLeaf {
     Material(Material),
@@ -145,10 +145,10 @@ impl Leaf for ServerLeaf {
 }
 
 impl ServerLeaf {
-    /// A folha do `ismcts` de um herói: a da rede, se o servidor tem uma e a partida é do escopo
-    /// dela (`HybridModel::scope`); senão a de material. A regra de bolso da folha da rede é
-    /// `HeuristicAgent(seed, live_hints=True)`, com a semente do agente; a de um trabalhador
-    /// recomeça da semente a cada decisão.
+    /// A hero's `ismcts` leaf: the network's, if the server has one and the game is within its
+    /// scope (`HybridModel::scope`); otherwise the material one. The network leaf's rule of thumb is
+    /// `HeuristicAgent(seed, live_hints=True)`, with the agent's seed; a worker's
+    /// restarts from the seed at each decision.
     fn new(env: &BotEnv, game: &Game, magnitude: &[u8], worker: bool) -> ServerLeaf {
         let Some(model) = env.hybrid.as_ref().filter(|m| m.scope(game).is_ok()) else {
             return ServerLeaf::Material(Material);
@@ -169,8 +169,8 @@ impl ServerLeaf {
     }
 }
 
-/// A regra de bolso simples (`HeuristicAgent(seed=...)`, os padrões do Python): o agente de reserva
-/// do `bounded_compute`.
+/// The simple rule of thumb (`HeuristicAgent(seed=...)`, Python's defaults): `bounded_compute`'s
+/// fallback agent.
 pub fn fallback_config() -> Config {
     Config {
         live_hints: false,
@@ -181,7 +181,7 @@ pub fn fallback_config() -> Config {
     }
 }
 
-/// O agente de reserva de um herói (`fallback_agent_for_hero`): semente `game_entropy ^ salt`.
+/// A hero's fallback agent (`fallback_agent_for_hero`): seed `game_entropy ^ salt`.
 pub fn fallback_thumb(game: &Game, seed: u64) -> Box<Thumb> {
     Box::new(Thumb::for_team(
         game,
@@ -191,8 +191,8 @@ pub fn fallback_thumb(game: &Game, seed: u64) -> Box<Thumb> {
 }
 
 impl Brain {
-    /// Monta o agente de um tipo de bot (`agent_for_spec`) só com os trabalhadores da busca: folha
-    /// de material e nenhum artefato (os testes). `None` para o `random`, que não é um agente.
+    /// Assembles a bot type's agent (`agent_for_spec`) with only the search workers: material
+    /// leaf and no artifact (the tests). `None` for `random`, which is not an agent.
     pub fn build(
         game: &Game,
         kind: BotKind,
@@ -203,8 +203,8 @@ impl Brain {
         Brain::build_in(game, kind, search, seed, &BotEnv::with_workers(workers))
     }
 
-    /// Monta o agente de um tipo de bot (`agent_for_spec`). `seed` é a do herói; `env` o que o
-    /// processo dá (trabalhadores, modelo hybrid, raiz dos artefatos). `None` para o `random`.
+    /// Assembles a bot type's agent (`agent_for_spec`). `seed` is the hero's; `env` what the
+    /// process gives (workers, hybrid model, artifacts root). `None` for `random`.
     pub fn build_in(
         game: &Game,
         kind: BotKind,
@@ -224,8 +224,8 @@ impl Brain {
         }
     }
 
-    /// O `ismcts`: as três regras de bolso do `agent_for_spec` (todas da semente do
-    /// herói), a trava e, com `GOA2_SEARCH_WORKERS` acima de 1, os trabalhadores.
+    /// The `ismcts`: the three rules of thumb of `agent_for_spec` (all from the hero's
+    /// seed), the timeout guard and, with `GOA2_SEARCH_WORKERS` above 1, the workers.
     fn ismcts(game: &Game, search: &Search, magnitude: &[u8; 8], env: &BotEnv) -> Brain {
         let base = Config {
             try_upgrades: false,
@@ -262,14 +262,14 @@ impl Brain {
         )))
     }
 
-    /// Dá o pedido de parar da decisão que vai começar (só a busca o lê).
+    /// Gives the stop request of the decision about to start (only the search reads it).
     pub fn set_cancel(&mut self, cancel: &Arc<AtomicBool>) {
         if let Brain::Search(bot) = self {
             bot.set_cancel(Some(Arc::clone(cancel)));
         }
     }
 
-    /// O aviso da última decisão (os trabalhadores da busca paralela que falharam), uma vez.
+    /// The warning of the last decision (the workers of the parallel search that failed), once.
     pub fn take_warning(&mut self) -> Option<String> {
         match self {
             Brain::Search(bot) => bot.take_warning(),
@@ -277,7 +277,7 @@ impl Brain {
         }
     }
 
-    /// Os bytes que o agente segura (as árvores da busca).
+    /// The bytes the agent holds (the search trees).
     pub fn bytes(&self) -> usize {
         match self {
             Brain::Search(bot) => bot.bytes(),
@@ -294,25 +294,25 @@ impl Brain {
     }
 }
 
-/// O que uma decisão de bot lê: a partida (por referência) e uma **cópia** do estado.
+/// What a bot decision reads: the game (by reference) and a **copy** of the state.
 #[derive(Clone)]
 pub struct Ctx {
     pub game: Arc<Game>,
     pub st: Arc<State>,
     pub owed: Owed,
-    /// `owned_hero_ids`: os heróis de bot que podem responder ao pedido, na ordem da mesa.
+    /// `owned_hero_ids`: the bot heroes that can answer the request, in table order.
     pub owned: Vec<u8>,
 }
 
-/// `card_id` legível para o motivo de uma jogada ilegal.
+/// Readable `card_id` for the reason of an illegal move.
 fn card_name(game: &Game, card: CardId) -> String {
     game.cards
         .get(card as usize)
         .map_or_else(|| format!("#{card}"), |c| c.id.clone())
 }
 
-/// A decisão do lance devido a `ctx.owed`: o agente decide e a jogada é conferida contra o estado
-/// (`_inspect_planning` e `_inspect_input_request` do condutor).
+/// The decision of the move owed to `ctx.owed`: the agent decides and the move is checked against the state
+/// (the driver's `_inspect_planning` and `_inspect_input_request`).
 pub fn decide<M: Mind + ?Sized>(mind: &mut M, ctx: &Ctx) -> Result<Choice, Failure> {
     let (game, st) = (&*ctx.game, &*ctx.st);
     match &ctx.owed {
@@ -332,7 +332,7 @@ pub fn decide<M: Mind + ?Sized>(mind: &mut M, ctx: &Ctx) -> Result<Choice, Failu
                     ids.join(", ")
                 ))
             };
-            // O segundo cartão aberto (Emmitt): outra carta ou o "terminei".
+            // The second open card (Emmitt): another card or the "I'm done".
             if goa2::engine::phases::planning_open_for_second_card(game, st, hero) {
                 return match plan {
                     Plan::Pass => bad("cannot pass during second-card planning".into()),
@@ -366,13 +366,13 @@ pub fn decide<M: Mind + ?Sized>(mind: &mut M, ctx: &Ctx) -> Result<Choice, Failu
             let upgrade = request.kind == ReqKind::UpgradePhase;
             let Some(answer) = mind.answer(game, st, &ask)? else {
                 return Err(if upgrade {
-                    // O Python devolve "nenhuma decisão": o bot espera o próximo gatilho.
+                    // Python returns "no decision": the bot waits for the next trigger.
                     Failure::Abstain
                 } else {
                     Failure::Illegal("choose_input returned no answer".into())
                 });
             };
-            // O upgrade não tem opções no pedido; o motor confere a oferta ao aplicar.
+            // The upgrade has no options in the request; the engine checks the offer when applying.
             if upgrade {
                 return match answer {
                     Answer::Upgrade { hero, card } => Ok(Choice::Upgrade { hero, card }),

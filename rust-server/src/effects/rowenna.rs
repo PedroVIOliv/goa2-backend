@@ -1,10 +1,10 @@
-//! Efeitos de Rowenna. Referência: `goa2/scripts/rowenna_effects.py`.
+//! Rowenna's effects. Reference: `goa2/scripts/rowenna_effects.py`.
 
 use super::prelude::*;
 use crate::data::Stat;
 
-/// `_attack_range` e `_attack_is_ranged`: com a ultimate (Fabled Lance, nível 8) todo ataque é
-/// à distância, com alcance impresso 2 mais os bônus de alcance; sem ela, corpo a corpo.
+/// `_attack_range` and `_attack_is_ranged`: with the ultimate (Fabled Lance, level 8) every attack is
+/// ranged, with printed range 2 plus the range bonuses; without it, melee.
 fn lance(play: &Play) -> (i32, bool) {
     if play.st.heroes[play.hero as usize].level >= 8 {
         let range =
@@ -15,7 +15,7 @@ fn lance(play: &Play) -> (i32, bool) {
     }
 }
 
-/// O ataque de toda carta vermelha: o alcance e o tipo saem da ultimate.
+/// The attack of every red card: the range and the type come from the ultimate.
 fn attack(play: &Play, damage: i32) -> AttackSequence {
     let (range, is_ranged) = lance(play);
     AttackSequence {
@@ -24,7 +24,7 @@ fn attack(play: &Play, damage: i32) -> AttackSequence {
     }
 }
 
-/// O herói aliado no raio, com mais este filtro.
+/// The allied hero in the radius, with this filter added.
 fn friendly_hero_in_radius(
     prompt: &'static str,
     key: Key,
@@ -40,7 +40,7 @@ fn friendly_hero_in_radius(
     optional(SelectStep::unit(prompt, key, filters))
 }
 
-/// Token of Gratitude, Fair Share, Paragon of Grace: "Um herói aliado no raio ganha 1 moeda."
+/// Token of Gratitude, Fair Share, Paragon of Grace: "An allied hero in the radius gains 1 coin."
 fn coin_steps(radius: Option<i32>) -> Vec<Frame> {
     vec![
         friendly_hero_in_radius(
@@ -57,8 +57,8 @@ fn coin_steps(radius: Option<i32>) -> Vec<Frame> {
     ]
 }
 
-/// Feat of Bravery e Paragon of Valor: "Um herói aliado no raio pode recuperar uma carta
-/// descartada." O aliado escolhe a carta.
+/// Feat of Bravery and Paragon of Valor: "An allied hero in the radius may retrieve a discarded
+/// card." The ally chooses the card.
 fn ally_retrieve_steps(prompt: &'static str, radius: Option<i32>) -> Vec<Frame> {
     vec![
         friendly_hero_in_radius(
@@ -89,7 +89,7 @@ fn ally_retrieve_steps(prompt: &'static str, radius: Option<i32>) -> Vec<Frame> 
     ]
 }
 
-/// O ataque, o que vem depois dele, e uma repetição em outro alvo com o mesmo depois.
+/// The attack, what comes after it, and a repeat on another target with the same after.
 fn attack_then_repeat(
     play: &Play,
     damage: i32,
@@ -123,8 +123,8 @@ fn attack_then_repeat(
     (steps, repeat)
 }
 
-/// Stand Guard, Protect the Weak, Defend the Innocent: "Troque de lugar com uma unidade aliada
-/// no alcance que esteja ao lado de um herói inimigo, ou que tenha carta no descarte."
+/// Stand Guard, Protect the Weak, Defend the Innocent: "Swap places with an allied unit
+/// in range that is next to an enemy hero, or that has a card in the discard."
 fn swap_steps(me: EntityId, range: i32) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -148,7 +148,7 @@ fn swap_steps(me: EntityId, range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Accept Surrender e Glorious Triumph: "Derrote um herói inimigo ao seu lado sem cartas na mão."
+/// Accept Surrender and Glorious Triumph: "Defeat an enemy hero next to you with no cards in hand."
 fn surrender_steps(me: EntityId, assist_multiplier: u8) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -181,8 +181,8 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
     .into()
 }
 
-/// Opening Shots e Opening Volley: "Se você e um herói inimigo no raio não têm cartas no
-/// descarte, esse herói descarta uma carta, se puder."
+/// Opening Shots and Opening Volley: "If you and an enemy hero in the radius have no cards in the
+/// discard, that hero discards a card, if able."
 fn opening_shot_steps(radius: Option<i32>) -> Vec<Frame> {
     vec![
         Step::CountCards {
@@ -220,8 +220,8 @@ fn opening_shot_steps(radius: Option<i32>) -> Vec<Frame> {
     ]
 }
 
-/// As chaves e os textos de uma rodada de "escolha um e coloque um lacaio": mudam de carta para
-/// carta e, no Grand Melee, de uma rodada para a outra.
+/// The keys and texts of a round of "choose one and place a minion": they change from card to
+/// card and, in Grand Melee, from one round to the other.
 struct Placing {
     choice: Key,
     chose_friendly: Key,
@@ -231,12 +231,12 @@ struct Placing {
     chose_enemy: Key,
     enemy_minion: Key,
     enemy_dest: Key,
-    /// O texto da seleção do lacaio aliado e o da do lacaio inimigo.
+    /// The text of the allied minion selection and that of the enemy minion.
     minion_prompts: (&'static str, &'static str),
 }
 
-/// "Escolha um: coloque um lacaio aliado do raio ao lado daquele herói inimigo; ou coloque um
-/// lacaio inimigo do raio ao seu lado."
+/// "Choose one: place an allied minion from the radius next to that enemy hero; or place an
+/// enemy minion from the radius next to you."
 fn choose_and_place(p: &Placing, radius: Option<i32>) -> Vec<Frame> {
     let adjacent_enemy_hero = || {
         vec![
@@ -269,7 +269,7 @@ fn choose_and_place(p: &Placing, radius: Option<i32>) -> Vec<Frame> {
                 ],
             )),
         ),
-        // Ramo 1: um lacaio aliado ao lado do herói inimigo.
+        // Branch 1: an allied minion next to the enemy hero.
         condition(p.choice, Comparison::Eq, 1, p.chose_friendly),
         active_if(
             p.chose_friendly,
@@ -303,7 +303,7 @@ fn choose_and_place(p: &Placing, radius: Option<i32>) -> Vec<Frame> {
             ),
         ),
         active_if(p.chose_friendly, place(p.friendly_minion, p.friendly_dest)),
-        // Ramo 2: um lacaio inimigo ao seu lado.
+        // Branch 2: an enemy minion next to you.
         condition(p.choice, Comparison::Eq, 2, p.chose_enemy),
         active_if(
             p.chose_enemy,
@@ -325,7 +325,7 @@ fn choose_and_place(p: &Placing, radius: Option<i32>) -> Vec<Frame> {
     ]
 }
 
-/// Close Quarters, Melee, Grand Melee: o movimento e "se você está ao lado de um herói inimigo".
+/// Close Quarters, Melee, Grand Melee: the movement and "if you are next to an enemy hero".
 fn move_then_check(hero: u8, range: i32) -> Vec<Frame> {
     vec![
         MoveSequence::new(hero, range, Key::TargetHex).into(),
@@ -367,7 +367,7 @@ const GRAND_MELEE_PROMPTS: (&str, &str) = (
     "Select an enemy minion in radius",
 );
 
-/// `_build_choose_and_place(hero, stats, "a")` e `"b"`.
+/// `_build_choose_and_place(hero, stats, "a")` and `"b"`.
 const GRAND_MELEE: [Placing; 2] = [
     Placing {
         choice: Key::MeleeChoiceA,
@@ -393,7 +393,7 @@ const GRAND_MELEE: [Placing; 2] = [
     },
 ];
 
-/// As cartas de Rowenna.
+/// Rowenna's cards.
 #[derive(Debug)]
 pub struct Rowenna;
 
@@ -402,7 +402,7 @@ impl HeroEffects for Rowenna {
         let Play { hero, me, .. } = *play;
         let damage = stats.primary_value;
         let steps = match id {
-            // `FairShareEffect` herda de `TokenOfGratitudeEffect`.
+            // `FairShareEffect` inherits from `TokenOfGratitudeEffect`.
             "token_of_gratitude" | "fair_share" => {
                 let mut steps: Vec<Frame> = vec![attack(play, damage).into()];
                 steps.extend(coin_steps(stats.radius));
@@ -436,11 +436,11 @@ impl HeroEffects for Rowenna {
                     ),
                     "Repeat on a different target? ({}/{} done)",
                 );
-                // "Se recuperar": a repetição só é oferecida se um aliado foi escolhido.
+                // "If you retrieve": the repeat is only offered if an ally was chosen.
                 steps.push(active_if(Key::RetrieveAlly, repeat));
                 steps
             }
-            // `ProtectTheWeakEffect` herda de `StandGuardEffect`.
+            // `ProtectTheWeakEffect` inherits from `StandGuardEffect`.
             "stand_guard" | "protect_the_weak" => swap_steps(me, stats.range),
             "defend_the_innocent" => {
                 let mut steps = swap_steps(me, stats.range);
@@ -459,7 +459,7 @@ impl HeroEffects for Rowenna {
                 steps
             }
             "accept_surrender" => surrender_steps(me, 1),
-            // "Seus heróis aliados ganham o triplo das moedas de assistência."
+            // "Your allied heroes gain triple the assist coins."
             "glorious_triumph" => surrender_steps(me, 3),
             "opening_shots" => opening_shot_steps(stats.radius),
             "opening_volley" => {
@@ -473,13 +473,13 @@ impl HeroEffects for Rowenna {
                 );
                 steps
             }
-            // `MeleeEffect` herda de `CloseQuartersEffect`.
+            // `MeleeEffect` inherits from `CloseQuartersEffect`.
             "close_quarters" | "melee" => {
                 let mut steps = move_then_check(hero, damage);
                 steps.extend(choose_and_place(&CLOSE_QUARTERS, stats.radius));
                 steps
             }
-            // "Escolha até duas vezes": duas rodadas opcionais, sem repetição.
+            // "Choose up to twice": two optional rounds, with no repeat.
             "grand_melee" => {
                 let mut steps = move_then_check(hero, damage);
                 for round in &GRAND_MELEE {
@@ -502,7 +502,7 @@ impl HeroEffects for Rowenna {
                         output_key: Key::TargetIsHero,
                     }
                     .into(),
-                    // Antes do ataque: se o alvo é herói, os dois podem recuperar. O alvo primeiro.
+                    // Before the attack: if the target is a hero, both can retrieve. The target first.
                     active_if(
                         Key::TargetIsHero,
                         optional(SelectStep {
@@ -573,7 +573,7 @@ impl HeroEffects for Rowenna {
                     target_hex: None,
                 }
                 .into(),
-                // O herói inimigo pode mover 1 casa: a escolha é dele.
+                // The enemy hero may move 1 space: the choice is theirs.
                 optional(SelectStep {
                     override_player: Some(HeroRef::Key(Key::TargetHero)),
                     ..SelectStep::hex(
@@ -603,7 +603,7 @@ impl HeroEffects for Rowenna {
                         ..Default::default()
                     },
                 ),
-                // Se ele moveu, Rowenna ganha 2 moedas.
+                // If he moved, Rowenna gains 2 coins.
                 Step::SetContextFlag {
                     key: Key::RowennaId,
                     value: Val::Entity(me),
@@ -617,7 +617,7 @@ impl HeroEffects for Rowenna {
                     },
                 ),
             ],
-            // A ultimate não tem passos: cada ataque consulta `lance`.
+            // The ultimate has no steps: each attack consults `lance`.
             "fabled_lance" => Vec::new(),
             _ => return None,
         };

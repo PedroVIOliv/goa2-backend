@@ -1,10 +1,10 @@
-//! Os bots (F13): a criação com `bots`, uma partida só de bots até o fim, a jogada de bot como
-//! comando comum (descartada se velha, com `automatic` no log, relógio e pausa), e as falhas do bot
-//! (pânico, erro) que não derrubam a partida. A conferência contra o Python é a sonda
+//! The bots (F13): creation with `bots`, a game of only bots to the end, the bot's move as an ordinary
+//! command (discarded if old, with `automatic` in the log, clock and pause), and the bot's failures
+//! (panic, error) that do not take the game down. The parity check against Python is the probe
 //! `tools/servidor/sonda_bots.py`.
 //!
-//! As partidas de verdade (REST e WebSocket) vêm do servidor numa porta, falado pelo cliente mínimo
-//! de `support/net.rs`; as falhas vêm de uma `Live` montada direto, com a política do bot trocada.
+//! The real games (REST and WebSocket) come from the server on a port, spoken to by the minimal client
+//! of `support/net.rs`; the failures come from a `Live` built directly, with the bot's policy swapped.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -52,7 +52,7 @@ impl Dir {
 
     fn log(&self, id: &str) -> Vec<Value> {
         let text = fs::read_to_string(self.0.join("replays").join(format!("{id}.jsonl")))
-            .expect("log da partida");
+            .expect("the game's log");
         text.lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
@@ -60,7 +60,7 @@ impl Dir {
 
     fn meta(&self, id: &str) -> Value {
         let text = fs::read_to_string(self.0.join("games").join(format!("{id}.meta.json")))
-            .expect("meta da partida");
+            .expect("the game's meta");
         serde_json::from_str(&text).unwrap()
     }
 }
@@ -86,12 +86,12 @@ fn body(red: &[&str], blue: &[&str], bots: Value) -> String {
     .to_string()
 }
 
-/// A visão de uma `STATE_UPDATE`/`GAME_STATE`: a fase em que a partida está.
+/// The view of a `STATE_UPDATE`/`GAME_STATE`: the phase the game is in.
 fn phase(message: &Value) -> Option<&str> {
     message["view"]["phase"].as_str()
 }
 
-/// Lê o espectador até a partida acabar (ou o tempo estourar): quantas atualizações vieram.
+/// Reads the spectator until the game ends (or time runs out): how many updates came.
 fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
     let deadline = Instant::now() + within;
     let mut updates = 0;
@@ -99,7 +99,7 @@ fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
         let Some(next) = spectator.try_next() else {
             continue;
         };
-        let message = next.expect("o servidor não fecha o espectador");
+        let message = next.expect("the server does not close the spectator");
         if message["type"] == "STATE_UPDATE" {
             updates += 1;
             if phase(&message) == Some("GAME_OVER") {
@@ -107,10 +107,10 @@ fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
             }
         }
     }
-    panic!("a partida só de bots não acabou em {within:?} ({updates} atualizações)");
+    panic!("the bots-only game did not end within {within:?} ({updates} updates)");
 }
 
-// ---- Criação ------------------------------------------------------------------------------------
+// ---- Creation -------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn creation_validates_bots_like_the_reference() {
@@ -121,10 +121,10 @@ async fn creation_validates_bots_like_the_reference() {
     .await;
     let post = |b: String| http(addr, "POST", "/games", Some(&b), None);
 
-    // Sem bots, ou com `bots` vazio ou nulo: a partida de sempre.
+    // Without bots, or with `bots` empty or null: the usual game.
     assert_eq!(post(body(&["Arien"], &["Brogan"], Value::Null)).0, 201);
     assert_eq!(post(body(&["Arien"], &["Brogan"], json!({}))).0, 201);
-    // Um bot aleatório.
+    // A random bot.
     let (status, text) = post(body(
         &["Arien"],
         &["Brogan"],
@@ -138,7 +138,7 @@ async fn creation_validates_bots_like_the_reference() {
         (201, Some(2))
     );
 
-    // Herói que não está na mesa: 400, ids em ordem, escritos como o Python escreve a lista.
+    // A hero that is not at the table: 400, ids in order, written the way Python writes the list.
     let (status, text) = post(body(
         &["Arien"],
         &["Brogan"],
@@ -150,7 +150,7 @@ async fn creation_validates_bots_like_the_reference() {
         "bot_specs references hero(s) not in the game roster: ['hero_aaa', 'hero_zzz']"
     );
 
-    // `heuristic` e o `ismcts` clássico (com ou sem `search`) são criados, como no Python.
+    // `heuristic` and the classic `ismcts` (with or without `search`) are created, as in Python.
     for bots in [
         json!({"hero_brogan": {"kind": "heuristic"}}),
         json!({"hero_brogan": {"kind": "ismcts"}}),
@@ -161,8 +161,8 @@ async fn creation_validates_bots_like_the_reference() {
         let (status, text) = post(body(&["Arien"], &["Brogan"], bots));
         assert_eq!(status, 201, "{text}");
     }
-    // O que o Python cria e este servidor ainda não joga é recusado com um texto claro, depois de
-    // toda a validação: a busca aprendida (`artifact`, B11b) e a aresta imediata da folha.
+    // What Python creates and this server does not yet play is refused with a clear text, after
+    // all the validation: the learned search (`artifact`, B11b) and the leaf's immediate edge.
     let digest = "a".repeat(64);
     for (search, what) in [
         (
@@ -185,7 +185,7 @@ async fn creation_validates_bots_like_the_reference() {
             "{detail}"
         );
     }
-    // A conferência do herói vem antes da do tipo (a ordem do Python: o herói é de `create_game`).
+    // The hero check comes before the type check (Python's order: the hero is from `create_game`).
     let (_, text) = post(body(
         &["Arien"],
         &["Brogan"],
@@ -198,7 +198,7 @@ async fn creation_validates_bots_like_the_reference() {
             .starts_with("bot_specs references")
     );
 
-    // O formato errado é 422, no formato do Pydantic.
+    // The wrong format is 422, in Pydantic's format.
     let (status, text) = post(body(
         &["Arien"],
         &["Brogan"],
@@ -233,7 +233,7 @@ async fn bot_specs_are_saved_in_the_meta_file() {
         dir.meta(&id)["bot_specs"],
         json!({"hero_brogan": {"kind": "random", "search": null}})
     );
-    // Sem bots a chave nem aparece: o `meta.json` é o de sempre.
+    // Without bots the key does not even appear: the `meta.json` is the usual one.
     let (_, text) = http(
         addr,
         "POST",
@@ -245,7 +245,7 @@ async fn bot_specs_are_saved_in_the_meta_file() {
     assert!(dir.meta(&plain).get("bot_specs").is_none());
 }
 
-// ---- Partida só de bots ---------------------------------------------------------------------------
+// ---- A game of only bots --------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_game_of_random_bots_reaches_the_end_with_a_spectator_watching() {
@@ -270,9 +270,9 @@ async fn a_game_of_random_bots_reaches_the_end_with_a_spectator_watching() {
         &ws_path(&id, created["spectator_token"].as_str().unwrap()),
     );
     let updates = watch_to_the_end(&mut spectator, Duration::from_secs(120));
-    assert!(updates > 10, "{updates} atualizações");
+    assert!(updates > 10, "{updates} updates");
 
-    // O log: toda resposta de pedido é `automatic`; carta e passe, não.
+    // The log: every request answer is `automatic`; card and pass, not.
     let log = dir.log(&id);
     let inputs: Vec<&Value> = log.iter().filter(|r| r["type"] == "input").collect();
     assert!(!inputs.is_empty());
@@ -283,13 +283,13 @@ async fn a_game_of_random_bots_reaches_the_end_with_a_spectator_watching() {
     {
         assert!(r.get("automatic").is_none(), "{r}");
     }
-    // A ordem das chaves é a do Python: type, r, t, hero, sel, automatic.
+    // The key order is Python's: type, r, t, hero, sel, automatic.
     let keys: Vec<&String> = inputs[0].as_object().unwrap().keys().collect();
     assert_eq!(keys[..5], ["type", "r", "t", "hero", "sel"]);
     assert_eq!(keys[5], "automatic");
 }
 
-/// Cria uma partida 1x1 só de bots, deixa um espectador olhando até o fim e devolve o log.
+/// Creates a 1x1 game of only bots, leaves a spectator watching to the end and returns the log.
 async fn bots_only_game(name: &str, bots: Value, config: impl FnOnce(&mut Config)) -> Vec<Value> {
     let dir = Dir::new(name);
     let mut cfg = dir.config();
@@ -310,7 +310,7 @@ async fn bots_only_game(name: &str, bots: Value, config: impl FnOnce(&mut Config
         &ws_path(&id, created["spectator_token"].as_str().unwrap()),
     );
     let updates = watch_to_the_end(&mut spectator, Duration::from_secs(180));
-    assert!(updates > 10, "{updates} atualizações");
+    assert!(updates > 10, "{updates} updates");
     dir.log(&id)
 }
 
@@ -340,11 +340,11 @@ async fn a_game_of_ismcts_bots_reaches_the_end_with_two_workers() {
     assert!(log.iter().any(|r| r["type"] == "commit"));
 }
 
-/// A prova de memória do B11a, à mão (`--ignored`, sob `/usr/bin/time -v` no Linux ou `-l` no
-/// macOS): oito partidas só de `ismcts` ao mesmo tempo, com a busca padrão, dois trabalhadores e
-/// oito buscas simultâneas, cada uma até o fim. O pico do processo vem do `time`.
+/// The B11a memory proof, by hand (`--ignored`, under `/usr/bin/time -v` on Linux or `-l` on
+/// macOS): eight `ismcts`-only games at the same time, with the default search, two workers and
+/// eight simultaneous searches, each to the end. The process peak comes from `time`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "pesado: a prova de memória das oito partidas (docs/construcao.md)"]
+#[ignore = "heavy: the memory proof of the eight games (docs/construcao.md)"]
 async fn eight_ismcts_games_at_once_reach_the_end() {
     let addr = start(Config {
         create_limit_per_hour: 1000,
@@ -377,11 +377,11 @@ async fn eight_ismcts_games_at_once_reach_the_end() {
         })
         .collect();
     for watcher in watchers {
-        assert!(watcher.join().expect("o espectador") > 10);
+        assert!(watcher.join().expect("the spectator") > 10);
     }
 }
 
-// ---- A jogada de bot ------------------------------------------------------------------------------
+// ---- The bot's move ------------------------------------------------------------------------------
 
 fn table_with_bot(
     policy: bots::Policy,
@@ -394,10 +394,10 @@ fn table_with_bot(
     mpsc::Sender<Cmd>,
     mpsc::Receiver<Cmd>,
 ) {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 7).expect("game");
     st.events = Events::on();
     let side = BotSide::new(&game, "g1", &[bot_hero], pace, permits).with_policy(policy);
     let mut live = Live::new(
@@ -430,12 +430,12 @@ fn drain(rx: &mut mpsc::Receiver<Out>) -> Vec<Value> {
     out
 }
 
-/// O próximo comando que o bot mandou de volta à partida.
+/// The next command the bot sent back to the game.
 async fn next_answer(rx: &mut mpsc::Receiver<Cmd>) -> bots::Answer {
     match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
         Ok(Some(Cmd::Bot(answer))) => answer,
         other => panic!(
-            "esperava a resposta do bot, veio {:?}",
+            "expected the bot's answer, got {:?}",
             other.map(|c| c.is_some())
         ),
     }
@@ -451,12 +451,12 @@ async fn the_bot_answers_through_the_command_queue_and_the_game_applies_it() {
         table_with_bot(bots::random, 1, Duration::ZERO, permits(1));
     drain(&mut out);
     live.handle(Cmd::Poke);
-    // Nada mudou ainda: o bot decide fora, e a partida não esperou.
+    // Nothing changed yet: the bot decides outside, and the game did not wait.
     assert!(drain(&mut out).is_empty());
     let answer = next_answer(&mut rx).await;
     assert!(matches!(answer.outcome, Ok(Choice::Card(_))));
     live.handle(Cmd::Bot(answer));
-    // O humano (herói 0, conectado) vê a jogada do bot como uma `STATE_UPDATE`, nunca um
+    // The human (hero 0, connected) sees the bot's move as a `STATE_UPDATE`, never an
     // `ACTION_RESULT`.
     let seen = drain(&mut out);
     assert_eq!(seen.len(), 1, "{seen:?}");
@@ -471,7 +471,7 @@ async fn a_stale_answer_is_dropped_without_a_word() {
     live.handle(Cmd::Poke);
     let answer = next_answer(&mut rx).await;
 
-    // Outro bilhete (a `Job` não é a que a partida espera).
+    // Another ticket (the `Job` is not the one the game expects).
     let mut wrong_ticket = bots::Answer {
         outcome: answer.outcome.clone(),
         owed: answer.owed.clone(),
@@ -490,7 +490,7 @@ async fn an_answer_for_a_move_that_is_no_longer_owed_is_dropped() {
     drain(&mut out);
     live.handle(Cmd::Poke);
     let mut answer = next_answer(&mut rx).await;
-    // O lance devido já é outro (a rodada andou, o pedido mudou): a resposta não vale.
+    // The owed move is already another (the round moved on, the request changed): the answer does not count.
     answer.owed = match answer.owed {
         bots::Owed::Plan { hero, round, turn } => bots::Owed::Plan {
             hero,
@@ -508,7 +508,7 @@ fn panicking(_: &mut PyRandom, _: &Task) -> Result<Choice, String> {
 }
 
 fn failing(_: &mut PyRandom, _: &Task) -> Result<Choice, String> {
-    Err("o bot não soube".into())
+    Err("the bot did not know".into())
 }
 
 #[tokio::test]
@@ -521,15 +521,15 @@ async fn a_panic_or_an_error_of_the_bot_stops_the_bots_not_the_game() {
         let answer = next_answer(&mut rx).await;
         assert!(answer.outcome.is_err());
         live.handle(Cmd::Bot(answer));
-        // Nada foi aplicado e nenhuma outra tarefa saiu: o bot parou, sem laço.
+        // Nothing was applied and no other task went out: the bot stopped, without a loop.
         assert!(drain(&mut out).is_empty());
         assert!(
             tokio::time::timeout(Duration::from_millis(100), rx.recv())
                 .await
                 .is_err(),
-            "o bot não pode insistir sozinho"
+            "the bot cannot insist by itself"
         );
-        // A partida segue atendendo, e o próximo comando de fora dá a vez ao bot de novo.
+        // The game goes on serving, and the next outside command gives the turn to the bot again.
         live.handle(Cmd::Text {
             conn: 1,
             text: json!({"type": "GET_VIEW"}).to_string(),
@@ -566,16 +566,19 @@ async fn the_process_wide_cap_limits_simultaneous_decisions() {
         assert!(answer.outcome.is_ok());
     }
     let peak = PEAK.load(Ordering::SeqCst);
-    assert!(peak <= 2, "{peak} decisões ao mesmo tempo com o teto em 2");
+    assert!(
+        peak <= 2,
+        "{peak} decisions at the same time with the cap at 2"
+    );
     assert!(peak >= 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn with_a_human_at_the_table_the_bot_waits_between_moves() {
-    // Dois bots e um humano que não joga: as duas cartas dos bots saem uma por vez, com a pausa.
+    // Two bots and a human who does not play: the bots' two cards come out one at a time, with the pause.
     let pace = Duration::from_millis(400);
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) = create_game(
         board,
         &heroes,
@@ -584,7 +587,7 @@ async fn with_a_human_at_the_table_the_bot_waits_between_moves() {
         GameType::Quick,
         7,
     )
-    .expect("partida");
+    .expect("game");
     st.events = Events::on();
     let side = BotSide::new(&game, "g2", &[1, 2], pace, permits(2));
     let mut live = Live::new(
@@ -622,11 +625,11 @@ async fn with_a_human_at_the_table_the_bot_waits_between_moves() {
     assert!(moments[0] < Duration::from_millis(300), "{moments:?}");
     assert!(
         moments[1] - moments[0] >= Duration::from_millis(350),
-        "a pausa de 400 ms não foi respeitada: {moments:?}"
+        "the 400 ms pause was not respected: {moments:?}"
     );
 }
 
-// ---- Relógio ------------------------------------------------------------------------------------
+// ---- Clock --------------------------------------------------------------------------------------
 
 fn timed(seconds: i64) -> TimeControl {
     TimeControl::validate(&json!({
@@ -636,14 +639,14 @@ fn timed(seconds: i64) -> TimeControl {
         "max_time_bank_seconds": 5, "upgrade_allowance_seconds": seconds,
         "automatic_turn_limit": 0, "enforce_timeouts": true,
     }))
-    .expect("time_control válido")
+    .expect("valid time_control")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
     let dir = Dir::new("timed");
     let id = {
-        let registry = Registry::new(dir.config()).expect("registro");
+        let registry = Registry::new(dir.config()).expect("registry");
         let created = registry
             .create(NewGame {
                 map_name: "forgotten_island".into(),
@@ -656,12 +659,12 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
                 bots: vec![("hero_brogan".into(), random_bot())],
             })
             .await
-            .expect("cria");
+            .expect("create");
         created.game_id
     };
-    // Um registro novo sobre o mesmo disco: a partida volta com os bots que o `meta.json` guardou.
-    let registry = Registry::new(dir.config()).expect("registro");
-    let tx = registry.game(&id).await.expect("a partida volta");
+    // A new registry over the same disk: the game comes back with the bots that `meta.json` kept.
+    let registry = Registry::new(dir.config()).expect("registry");
+    let tx = registry.game(&id).await.expect("the game comes back");
     let conn = registry.next_conn_id();
     let (out, mut out_rx) = mpsc::channel(4096);
     tx.send(Cmd::Join {
@@ -678,8 +681,8 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
             .rev()
             .find_map(|m| m["view"]["clock"]["status"].as_str().map(str::to_string))
     };
-    // O bot já marcou "pronto" (na volta) e o relógio espera só o humano; sem relógio andando,
-    // bot nenhum joga.
+    // The bot already marked "ready" (on the return) and the clock waits only for the human; without a clock running,
+    // no bot plays.
     assert_eq!(
         clock(&first).as_deref(),
         Some("WAITING_FOR_PLAYERS"),
@@ -689,7 +692,7 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
         !dir.log(&id)
             .iter()
             .any(|r| r["type"] == "commit" || r["type"] == "pass"),
-        "o bot jogou com o relógio parado"
+        "the bot played with the clock stopped"
     );
 
     tx.send(Cmd::Text {
@@ -698,7 +701,7 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
     })
     .await
     .unwrap();
-    // O humano é o último a ficar pronto: o relógio anda e o bot joga o planejamento dele.
+    // The human is the last to get ready: the clock runs and the bot plays its planning.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut moved = false;
     while Instant::now() < deadline && !moved {
@@ -708,7 +711,7 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
             .iter()
             .any(|r| (r["type"] == "commit" || r["type"] == "pass") && r["hero"] == "hero_brogan");
     }
-    assert!(moved, "o bot não jogou depois de o relógio andar");
+    assert!(moved, "the bot did not play after the clock ran");
     let seen = drain(&mut out_rx);
     assert!(
         seen.iter().any(|m| m["type"] == "READY_UPDATED"),
@@ -720,7 +723,7 @@ async fn bots_ready_up_on_a_timed_game_and_play_once_the_clock_runs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
     let dir = Dir::new("timedbots");
-    let registry = Registry::new(dir.config()).expect("registro");
+    let registry = Registry::new(dir.config()).expect("registry");
     let created = registry
         .create(NewGame {
             map_name: "forgotten_island".into(),
@@ -736,8 +739,8 @@ async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
             ],
         })
         .await
-        .expect("cria");
-    let tx = registry.game(&created.game_id).await.expect("sobe");
+        .expect("create");
+    let tx = registry.game(&created.game_id).await.expect("starts");
     let (out, mut out_rx) = mpsc::channel(65_536);
     tx.send(Cmd::Join {
         seat: Seat::Spectator,
@@ -759,7 +762,7 @@ async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
     let log = dir.log(&created.game_id);
     assert!(
         over,
-        "a partida de bots com relógio não acabou: {} linhas no log, última {:?}; relógio {:?} fase {:?}",
+        "the bots game with a clock did not end: {} lines in the log, last {:?}; clock {:?} phase {:?}",
         log.len(),
         log.last(),
         last["view"]["clock"],
@@ -774,7 +777,7 @@ async fn a_timed_game_of_bots_starts_its_own_clock_and_finishes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_spectator_slows_the_bots_instead_of_being_dropped() {
-    let registry = Registry::new(Config::default()).expect("registro");
+    let registry = Registry::new(Config::default()).expect("registry");
     let created = registry
         .create(NewGame {
             map_name: "forgotten_island".into(),
@@ -790,11 +793,11 @@ async fn a_slow_spectator_slows_the_bots_instead_of_being_dropped() {
             ],
         })
         .await
-        .expect("cria");
-    let tx = registry.game(&created.game_id).await.expect("sobe");
-    // A fila de saída do servidor (8 mensagens) e um leitor que leva 3 ms por mensagem: os bots
-    // jogam centenas de vezes por segundo, e sem esperar o cliente a fila encheria e a conexão
-    // seria fechada.
+        .expect("create");
+    let tx = registry.game(&created.game_id).await.expect("starts");
+    // The server's output queue (8 messages) and a reader that takes 3 ms per message: the bots
+    // play hundreds of times per second, and without waiting for the client the queue would fill and the connection
+    // would be closed.
     let (out, mut out_rx) = mpsc::channel(8);
     tx.send(Cmd::Join {
         seat: Seat::Spectator,
@@ -816,12 +819,14 @@ async fn a_slow_spectator_slows_the_bots_instead_of_being_dropped() {
                 }
                 tokio::time::sleep(Duration::from_millis(3)).await;
             }
-            Ok(Some(Out::Close(code, why))) => panic!("a conexão lenta foi fechada: {code} {why}"),
-            Ok(None) => {
-                panic!("o servidor soltou a conexão lenta depois de {updates} atualizações")
+            Ok(Some(Out::Close(code, why))) => {
+                panic!("the slow connection was closed: {code} {why}")
             }
-            Err(_) => panic!("a partida parou depois de {updates} atualizações"),
+            Ok(None) => {
+                panic!("the server dropped the slow connection after {updates} updates")
+            }
+            Err(_) => panic!("the game stopped after {updates} updates"),
         }
     }
-    assert!(over, "a partida não acabou ({updates} atualizações)");
+    assert!(over, "the game did not end ({updates} updates)");
 }

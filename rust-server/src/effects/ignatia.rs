@@ -1,17 +1,17 @@
-//! Efeitos de Ignatia. Referência: `goa2/scripts/ignatia_effects.py`.
+//! Ignatia's effects. Reference: `goa2/scripts/ignatia_effects.py`.
 //!
-//! Quase toda carta tem dois textos, o da face azul e o da face laranja da moeda de desempate
-//! (`State::tie_breaker`: a moeda a favor do azul mostra a azul). Os passos são montados na hora
-//! de jogar a carta, pela face que a moeda mostra. O Equilibrium (`EffectType::Equilibrium`, da
-//! carta de mesmo nome, até o fim da rodada) deixa Ignatia escolher a face, e vale também para
-//! "repetir". A ultimate (Chaos Incarnate) acrescenta uma repetição que vira a moeda e refaz a
-//! ação com outros alvos. Cada execução tem as próprias chaves de contexto: `SLOT_A` na primeira
-//! e `SLOT_B` na repetição da ultimate (o `ign_{slot}_...` do Python).
+//! Almost every card has two texts, the blue face's and the orange face's of the tiebreaker coin
+//! (`State::tie_breaker`: the coin in blue's favor shows the blue one). The steps are built at the time
+//! the card is played, by the face the coin shows. Equilibrium (`EffectType::Equilibrium`, from the
+//! card of the same name, until the end of the round) lets Ignatia choose the face, and also applies to
+//! "repeat". The ultimate (Chaos Incarnate) adds a repeat that flips the coin and redoes the
+//! action with other targets. Each execution has its own context keys: `SLOT_A` in the first
+//! and `SLOT_B` in the ultimate's repeat (Python's `ign_{slot}_...`).
 
 use super::prelude::*;
 use crate::domain::state::State;
 
-/// As chaves de um "pode repetir uma vez" dentro de um dos textos (`_repeat_block`).
+/// The keys of a "may repeat once" inside one of the texts (`_repeat_block`).
 struct RepeatKeys {
     targets: Key,
     can_repeat: Key,
@@ -21,9 +21,9 @@ struct RepeatKeys {
     is_orange: Key,
 }
 
-/// As chaves de uma execução da carta (`ign_{slot}_...`).
+/// The keys of a card execution (`ign_{slot}_...`).
 struct SlotKeys {
-    /// O primeiro alvo (`ign_{slot}_v1`).
+    /// The first target (`ign_{slot}_v1`).
     v1: Key,
     dest: Key,
     bdest: Key,
@@ -31,18 +31,18 @@ struct SlotKeys {
     origin: Key,
     crossed: Key,
     succeeded: Key,
-    /// As casas das fichas Magma que a Path escolhe (até 4).
+    /// The tiles of the Magma tokens that Path chooses (up to 4).
     m: [Key; 4],
     choice: Key,
     is_blue: Key,
     is_orange: Key,
-    /// O "repita num herói diferente" da Loosely Aimed Firebolts.
+    /// Loosely Aimed Firebolts' "repeat on a different hero".
     lf: RepeatKeys,
-    /// O "repita num lacaio" da Imminent Eruption.
+    /// Imminent Eruption's "repeat on a minion".
     ie: RepeatKeys,
 }
 
-/// A face da moeda.
+/// The coin's face.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Face {
     Blue,
@@ -58,31 +58,31 @@ impl Face {
     }
 }
 
-/// O que cada carta faz nos dois textos. Cartas do mesmo tipo (níveis) dividem a forma.
+/// What each card does in the two texts. Cards of the same kind (levels) share the shape.
 #[derive(Copy, Clone, Debug)]
 enum Kind {
-    /// Playing with Fire, Erratic Fireblast: ataque a distância; azul fora da linha reta, laranja
-    /// na linha reta.
+    /// Playing with Fire, Erratic Fireblast: ranged attack; blue off the straight line, orange
+    /// in the straight line.
     Fire,
-    /// Loosely Aimed Firebolts: como o `Fire`, e o laranja pode repetir num herói diferente.
+    /// Loosely Aimed Firebolts: like `Fire`, and the orange one can repeat on a different hero.
     FireRepeat,
-    /// Crack of Doom: azul ao lado, laranja no alcance máximo.
+    /// Crack of Doom: blue adjacent, orange at maximum range.
     Extreme,
-    /// Imminent Eruption: como o `Extreme`, e o azul pode repetir num lacaio.
+    /// Imminent Eruption: like `Extreme`, and the blue one can repeat on a minion.
     ExtremeRepeat,
-    /// Chaos Bolt: azul num lacaio ao lado, laranja num herói no alcance.
+    /// Chaos Bolt: blue on an adjacent minion, orange on a hero in range.
     ChaosBolt,
-    /// Abrupt Combustion, Spontaneous Immolation, Violent Conflagration (`strong`: "ou é
-    /// derrotado" e "derrote" no lugar de "remova").
+    /// Abrupt Combustion, Spontaneous Immolation, Violent Conflagration (`strong`: "or is
+    /// defeated" and "defeat" in place of "remove").
     Combustion { strong: bool },
-    /// Searing Heat (2), Scorching Blaze (2 ou 3): move um herói em linha reta.
+    /// Searing Heat (2), Scorching Blaze (2 or 3): moves a hero in a straight line.
     MoveLine { max_dist: i32 },
-    /// Unstable Portal: troca de lugar com um aliado (azul) ou um inimigo (laranja).
+    /// Unstable Portal: swaps places with an ally (blue) or an enemy (orange).
     Swap,
-    /// Chaos Gate: a troca, e depois um passo opcional.
+    /// Chaos Gate: the swap, and then an optional step.
     SwapMove,
-    /// Path of Ashes (2), Cinders (3), Flames (4): anda em linha reta deixando Magma (azul), ou
-    /// coloca Magma no raio (laranja).
+    /// Path of Ashes (2), Cinders (3), Flames (4): moves in a straight line leaving Magma (blue), or
+    /// places Magma in the radius (orange).
     Path { dist: i32 },
 }
 
@@ -107,30 +107,30 @@ impl Kind {
         })
     }
 
-    /// `_first_target_keys`: as chaves onde o texto guarda o alvo, para a repetição da ultimate
-    /// não repetir alvo.
+    /// `_first_target_keys`: the keys where the text stores the target, so the ultimate's repeat
+    /// does not repeat a target.
     fn first_target_keys(self, k: &SlotKeys) -> Vec<Key> {
         match self {
             Kind::FireRepeat => vec![k.v1, k.lf.target],
             Kind::ExtremeRepeat => vec![k.v1, k.ie.target],
-            // Só fichas e casas: nada a excluir.
+            // Only tokens and tiles: nothing to exclude.
             Kind::Path { .. } => Vec::new(),
             _ => vec![k.v1],
         }
     }
 }
 
-/// O que um texto precisa saber para montar os passos.
+/// What a text needs to know to build the steps.
 struct Build<'a> {
     play: &'a Play<'a>,
     stats: CardStats,
     k: &'static SlotKeys,
-    /// As chaves dos alvos da execução anterior (a ultimate exige alvos diferentes).
+    /// The keys of the previous execution's targets (the ultimate requires different targets).
     exclude: &'a [Key],
 }
 
 impl Build<'_> {
-    /// `_excl`: "nenhum destes alvos".
+    /// `_excl`: "none of these targets".
     fn excl(&self) -> Option<Filter> {
         (!self.exclude.is_empty()).then(|| Filter::ExcludeIdentity {
             exclude_self: false,
@@ -154,7 +154,7 @@ impl Build<'_> {
     }
 }
 
-/// A moeda mostra a face azul quando está a favor do azul (`GameState.coin_face`).
+/// The coin shows the blue face when it is in blue's favor (`GameState.coin_face`).
 fn coin_face(st: &State) -> Face {
     match st.tie_breaker {
         crate::domain::board::Team::Blue => Face::Blue,
@@ -162,10 +162,10 @@ fn coin_face(st: &State) -> Face {
     }
 }
 
-/// `_ultimate_active`: Chaos Incarnate vale no nível 8.
+/// `_ultimate_active`: Chaos Incarnate applies at level 8.
 fn ultimate_active(play: &Play) -> bool {
-    // A ultimate é a desta carta (`ultimate_card.id`): quem copia a carta (a Mind Grip da NebKher)
-    // não ganha a passiva do dono.
+    // The ultimate is this card's own (`ultimate_card.id`): whoever copies the card (NebKher's Mind Grip)
+    // does not gain the owner's passive.
     let hero = play.hero as usize;
     play.st.heroes[hero].level >= 8
         && play.game.heroes[hero]
@@ -173,7 +173,7 @@ fn ultimate_active(play: &Play) -> bool {
             .is_some_and(|c| play.game.cards[c as usize].effect_id == "chaos_incarnate")
 }
 
-/// `_equilibrium_active`: um Equilibrium que ela criou ainda está em jogo.
+/// `_equilibrium_active`: an Equilibrium she created is still in play.
 fn equilibrium_active(play: &Play) -> bool {
     play.st
         .active_effects
@@ -192,7 +192,7 @@ fn chose(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// "Escolha a face": a escolha azul/laranja e as duas marcas.
+/// "Choose the face": the blue/orange choice and the two marks.
 fn face_choice(prompt: &'static str, choice: Key, is_blue: Key, is_orange: Key) -> [Frame; 3] {
     [
         SelectStep::number(prompt, choice, &[(1, "Blue"), (2, "Orange")]).into(),
@@ -201,8 +201,8 @@ fn face_choice(prompt: &'static str, choice: Key, is_blue: Key, is_orange: Key) 
     ]
 }
 
-/// Os dois textos de um "pode repetir uma vez": os filtros dos alvos, o ataque e o texto da
-/// seleção de cada face.
+/// The two texts of a "may repeat once": the target filters, the attack and the
+/// selection text of each face.
 struct Repeat<'a> {
     keys: &'a RepeatKeys,
     prompt: &'static str,
@@ -211,8 +211,8 @@ struct Repeat<'a> {
     select_prompt: fn(Face) -> &'static str,
 }
 
-/// `_repeat_faces`: os textos em que a repetição pode ser resolvida. Com o Equilibrium são os
-/// dois ("cada vez que você executa *ou repete*").
+/// `_repeat_faces`: the texts in which the repeat can be resolved. With Equilibrium they are
+/// both ("each time you execute *or repeat*").
 fn repeat_faces(play: &Play, granting: Face) -> Vec<Face> {
     if equilibrium_active(play) {
         vec![Face::Blue, Face::Orange]
@@ -221,8 +221,8 @@ fn repeat_faces(play: &Play, granting: Face) -> Vec<Face> {
     }
 }
 
-/// `_repeat_block`: o aviso de que há alvo (o `MayRepeatOnceStep` pergunta antes de saber se a
-/// seleção obrigatória tem candidato, e um "sim" sem alvo abortaria a ação) e a repetição.
+/// `_repeat_block`: the notice that there is a target (the `MayRepeatOnceStep` asks before knowing whether the
+/// mandatory selection has a candidate, and a "yes" with no target would abort the action) and the repeat.
 fn repeat_block(r: Repeat, faces: &[Face]) -> Vec<Frame> {
     let k = r.keys;
     let (gate_filters, template) = if let [face] = faces {
@@ -296,8 +296,8 @@ fn not_in_line() -> Filter {
     }
 }
 
-/// `_adjacent_to_token_or_minion`: a casa do candidato tem ao lado uma ficha (qualquer) ou um
-/// lacaio.
+/// `_adjacent_to_token_or_minion`: the candidate's tile has a token (any) or a
+/// minion next to it.
 fn adjacent_to_token_or_minion() -> Filter {
     Filter::CountMatch {
         sub_filters: vec![
@@ -318,7 +318,7 @@ fn adjacent_to_token_or_minion() -> Filter {
     }
 }
 
-/// `_adjacent_to_enemy_hero`: o candidato (um lacaio inimigo) está ao lado de um herói inimigo.
+/// `_adjacent_to_enemy_hero`: the candidate (an enemy minion) is next to an enemy hero.
 fn adjacent_to_enemy_hero() -> Filter {
     Filter::count_match(
         vec![
@@ -335,7 +335,7 @@ fn adjacent_to_enemy_hero() -> Filter {
     )
 }
 
-/// `_move_hero`: move um herói no raio em linha reta, de `min` a `max` casas.
+/// `_move_hero`: moves a hero in the radius in a straight line, from `min` to `max` tiles.
 fn move_hero(b: &Build, friendly: bool, max_dist: i32) -> Vec<Frame> {
     let (relation, prompt) = if friendly {
         (Filter::friendly(), "Select a friendly hero in radius")
@@ -386,7 +386,7 @@ fn move_hero(b: &Build, friendly: bool, max_dist: i32) -> Vec<Frame> {
     ]
 }
 
-/// `_swap`: troca de lugar com uma unidade aliada ou inimiga no raio.
+/// `_swap`: swaps places with an allied or enemy unit in the radius.
 fn swap(b: &Build, friendly: bool) -> Vec<Frame> {
     let (relation, prompt) = if friendly {
         (Filter::friendly(), "Swap with a friendly unit in radius")
@@ -405,8 +405,8 @@ fn swap(b: &Build, friendly: bool) -> Vec<Frame> {
     ]
 }
 
-/// "Pode mover 1 casa" depois da troca da Chaos Gate: `unit` anda para a casa de `dest`, 1 casa
-/// a partir de `from` (sem `from`, de quem age).
+/// "May move 1 space" after the Chaos Gate swap: `unit` moves to the `dest` tile, 1 tile
+/// from `from` (without `from`, from whoever acts).
 fn optional_step_one(prompt: &'static str, dest: Key, from: UnitRef, unit: UnitRef) -> [Frame; 2] {
     [
         optional(SelectStep::hex(
@@ -434,8 +434,8 @@ fn optional_step_one(prompt: &'static str, dest: Key, from: UnitRef, unit: UnitR
     ]
 }
 
-/// "Mova até N em linha reta. Coloque uma ficha Magma em cada casa vazia por onde passou ou de
-/// onde saiu."
+/// "Move up to N in a straight line. Place a Magma token on each empty space you passed through or
+/// left."
 fn path_blue(b: &Build, dist: i32) -> Vec<Frame> {
     let k = b.k;
     let me = b.play.me;
@@ -488,7 +488,7 @@ fn path_blue(b: &Build, dist: i32) -> Vec<Frame> {
     ]
 }
 
-/// "Coloque até N fichas Magma no raio."
+/// "Place up to N Magma tokens in the radius."
 fn path_orange(b: &Build, dist: i32) -> Vec<Frame> {
     let mut steps = Vec::new();
     for &key in b.k.m.iter().take(dist as usize) {
@@ -502,7 +502,7 @@ fn path_orange(b: &Build, dist: i32) -> Vec<Frame> {
     steps
 }
 
-/// O texto azul da carta.
+/// The card's blue text.
 fn blue(kind: Kind, b: &Build) -> Vec<Frame> {
     let (damage, range) = (b.stats.primary_value, b.stats.range);
     match kind {
@@ -588,7 +588,7 @@ fn blue(kind: Kind, b: &Build) -> Vec<Frame> {
     }
 }
 
-/// O texto laranja da carta.
+/// The card's orange text.
 fn orange(kind: Kind, b: &Build) -> Vec<Frame> {
     let (damage, range) = (b.stats.primary_value, b.stats.range);
     let me = b.play.me;
@@ -603,8 +603,8 @@ fn orange(kind: Kind, b: &Build) -> Vec<Frame> {
                     Face::Orange => in_line(),
                     Face::Blue => not_in_line(),
                 };
-                // `ExcludeIdentityFilter(exclude_keys=[ign_{slot}_v1, *exclude])`: o padrão
-                // exclui também quem age.
+                // `ExcludeIdentityFilter(exclude_keys=[ign_{slot}_v1, *exclude])`: the default
+                // also excludes whoever acts.
                 let mut exclude_keys = vec![first];
                 exclude_keys.extend_from_slice(exclude);
                 vec![
@@ -698,9 +698,9 @@ fn branch_for_face(kind: Kind, face: Face, b: &Build) -> Vec<Frame> {
     }
 }
 
-/// `_equilibrium_branch`: a escolha da face e os dois textos, cada um só se a face foi a
-/// escolhida. O passo que já tem guarda (o movimento opcional da Chaos Gate, guardado pela
-/// própria casa) fica como está: a chave dele só existe dentro do próprio texto.
+/// `_equilibrium_branch`: the face choice and the two texts, each one only if the face was the
+/// chosen one. The step that already has a guard (the Chaos Gate's optional move, guarded by its
+/// own tile) stays as is: its key only exists inside its own text.
 fn equilibrium_branch(kind: Kind, b: &Build) -> Vec<Frame> {
     let k = b.k;
     let gated = |mut frames: Vec<Frame>, flag: Key| {
@@ -723,9 +723,9 @@ fn equilibrium_branch(kind: Kind, b: &Build) -> Vec<Frame> {
     steps
 }
 
-/// `_maybe_ultimate`: com Chaos Incarnate, "vire a moeda e faça a ação de novo com outros alvos".
-/// Sem Equilibrium, a repetição é o texto da outra face (a moeda vira, e a virada é conhecida na
-/// hora de montar os passos).
+/// `_maybe_ultimate`: with Chaos Incarnate, "flip the coin and do the action again with other targets".
+/// Without Equilibrium, the repeat is the text of the other face (the coin flips, and the flip is known at
+/// the time the steps are built).
 fn maybe_ultimate(kind: Kind, play: &Play, stats: CardStats) -> Vec<Frame> {
     if !ultimate_active(play) {
         return Vec::new();
@@ -790,7 +790,7 @@ impl HeroEffects for Ignatia {
     }
 }
 
-// As chaves de cada execução, uma tabela por `slot` (geradas do nome do Python:
+// The keys of each execution, one table per `slot` (generated from the Python name:
 // `ign_a_lf_target`).
 const SLOT_A: SlotKeys = SlotKeys {
     v1: Key::IgnAV1,

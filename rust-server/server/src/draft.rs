@@ -1,13 +1,13 @@
-//! As regras do draft de heróis (`goa2/draft/`: `models.py`, `modes.py`, `service.py`, `errors.py`).
+//! The hero draft rules (`goa2/draft/`: `models.py`, `modes.py`, `service.py`, `errors.py`).
 //!
-//! **Puro:** sem rede, sem relógio, sem disco, sem tokens. O servidor (`draft_registry.rs`,
-//! `rest_draft.rs`, `draft_ws.rs`) só traz a entrada, guarda os rascunhos e manda a saída. Quem
-//! chama passa a hora (`now`) e o sorteio (`PyRandom`, o `random.Random` do CPython, para o teste
-//! repetir no Rust o que o Python sorteou com a mesma semente).
+//! **Pure:** no network, no clock, no disk, no tokens. The server (`draft_registry.rs`,
+//! `rest_draft.rs`, `draft_ws.rs`) only brings the input, keeps the drafts and sends the output. Whoever
+//! calls passes the time (`now`) and the draw (`PyRandom`, CPython's `random.Random`, so the test can
+//! repeat in Rust what Python drew with the same seed).
 //!
-//! Cada função faz as conferências **na ordem do Python** e só então muda o rascunho, mas, como no
-//! Python, `start` deixa para trás o que já gravou quando recusa no meio (tamanhos dos times, lista
-//! de heróis, moeda e sequência): a visão do rascunho mostra isso e a sonda confere.
+//! Each function does the checks **in Python's order** and only then changes the draft, but, as in
+//! Python, `start` leaves behind what it already wrote when it refuses midway (team sizes, hero list,
+//! coin and sequence): the draft view shows that and the probe checks it.
 
 use goa2::domain::board::Team;
 use goa2::domain::state::GameType;
@@ -16,22 +16,22 @@ use goa2::py::PyRandom;
 use serde_json::{Map, Value, json};
 use std::fmt;
 
-/// `MAX_PLAYERS`: o maior chaveamento que o motor aceita.
+/// `MAX_PLAYERS`: the largest bracket the engine accepts.
 pub const MAX_PLAYERS: usize = 6;
-/// Estrelas de dificuldade de quem entra no sorteio do modo caos: todos os heróis.
+/// Difficulty stars of whoever enters the chaos mode draw: all the heroes.
 pub const FULL_ROSTER_STARS: u8 = 4;
-/// `MAX_PLAYER_NAME_LENGTH`: o que cabe numa placa de jogador.
+/// `MAX_PLAYER_NAME_LENGTH`: what fits on a player's nameplate.
 pub const MAX_NAME_CHARS: usize = 20;
-/// Totais de jogadores nos times que são um chaveamento de verdade (`VALID_TOTALS`).
+/// Player totals in the teams that are a real bracket (`VALID_TOTALS`).
 pub const VALID_TOTALS: [usize; 4] = [2, 4, 5, 6];
 
-/// Os espaços do `str.strip()` do Python: os do Unicode e mais os separadores `\x1c` a `\x1f`.
+/// The spaces of Python's `str.strip()`: Unicode's plus the separators `\x1c` to `\x1f`.
 fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// `_normalize_lobby_name`: tira os espaços das pontas e corta em 20 caracteres. `None` é nome em
-/// branco (o Pydantic recusa com `name must not be blank`).
+/// `_normalize_lobby_name`: strips the spaces at the ends and cuts to 20 characters. `None` is a blank
+/// name (Pydantic refuses with `name must not be blank`).
 pub fn normalize_name(text: &str) -> Option<String> {
     let cleaned: String = text
         .trim_matches(is_py_space)
@@ -41,7 +41,7 @@ pub fn normalize_name(text: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// A família do erro: dá o status do HTTP (`DraftError.status_code` e as subclasses).
+/// The error family: gives the HTTP status (`DraftError.status_code` and the subclasses).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// `DraftNotFoundError`, 404.
@@ -64,7 +64,7 @@ pub enum Fault {
     InvalidTeam,
     /// `ChaosRequiresFullRosterError`, 400.
     ChaosNeedsFullRoster,
-    /// Um `HTTPException(400)` da rota, que não é erro do draft (`start`: total de jogadores).
+    /// An `HTTPException(400)` from the route, which is not a draft error (`start`: total players).
     BadRequest,
 }
 
@@ -82,7 +82,7 @@ impl Fault {
     }
 }
 
-/// Um erro do draft: a família e o texto do `detail`, o do Python.
+/// A draft error: the family and the `detail` text, Python's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftError {
     pub fault: Fault,
@@ -144,7 +144,7 @@ impl Action {
     }
 }
 
-/// Um passo da sequência: quem age (o capitão do time) e o que faz.
+/// A step of the sequence: who acts (the team's captain) and what they do.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub index: usize,
@@ -152,7 +152,7 @@ pub struct Step {
     pub team: Team,
 }
 
-/// Os modos de draft (`DRAFT_MODES`, na ordem do Python).
+/// The draft modes (`DRAFT_MODES`, in Python's order).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
     SequentialBanPick,
@@ -160,8 +160,8 @@ pub enum Mode {
     Chaos,
 }
 
-/// Uma rodada do modo caos: a ordem dos banimentos e a das escolhas, em casas relativas ao time
-/// que ganhou a moeda (`A` é ele, `B` é o outro). Um n contra n usa as n primeiras rodadas.
+/// A chaos mode round: the order of the bans and of the picks, in positions relative to the team
+/// that won the coin (`A` is it, `B` is the other). An n against n uses the first n rounds.
 const CHAOS_ROUNDS: [(&str, &str); 5] = [
     ("AB", "AB"),
     ("BA", "BA"),
@@ -171,7 +171,7 @@ const CHAOS_ROUNDS: [(&str, &str); 5] = [
 ];
 const CHAOS_MIN_TEAM_SIZE: usize = 2;
 const CHAOS_MAX_TEAM_SIZE: usize = CHAOS_ROUNDS.len();
-/// Cada banimento e escolha gasta um herói (4n); o draft acaba com quatro que ninguém tocou.
+/// Each ban and pick spends a hero (4n); the draft ends with four that nobody touched.
 const CHAOS_UNUSED_HEROES: usize = 4;
 
 impl Mode {
@@ -199,7 +199,7 @@ impl Mode {
         Mode::ALL.into_iter().find(|m| m.name() == name)
     }
 
-    /// `DraftMode.hero_pool`: os heróis em jogo. Só o caos recorta (e sorteia).
+    /// `DraftMode.hero_pool`: the heroes in play. Only chaos trims (and draws).
     pub fn hero_pool(
         self,
         all_heroes: &[String],
@@ -296,7 +296,7 @@ impl Mode {
     }
 }
 
-/// `_chaos_players_per_team`: o caos pede times iguais, de 2 a 5.
+/// `_chaos_players_per_team`: chaos asks for equal teams, from 2 to 5.
 fn chaos_players_per_team(red_size: usize, blue_size: usize) -> Res<usize> {
     if red_size != blue_size {
         return Err(DraftError::new(
@@ -363,14 +363,14 @@ impl Player {
     }
 }
 
-/// Um campo do `PATCH /settings` que pode ficar como está ou receber um valor (inclusive `null`).
+/// A `PATCH /settings` field that can stay as it is or receive a value (including `null`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change<T> {
     Keep,
     Set(T),
 }
 
-/// `update_settings`: o que o anfitrião muda no lobby. O que falta fica como está.
+/// `update_settings`: what the host changes in the lobby. What is missing stays as it is.
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub map_name: Option<String>,
@@ -381,7 +381,7 @@ pub struct Settings {
     pub time_control: Change<Option<TimeControl>>,
 }
 
-/// O que o `POST /drafts` pede, já conferido: o anfitrião, o mapa, o tipo de partida e o modo.
+/// What `POST /drafts` asks for, already checked: the host, the map, the game type and the mode.
 #[derive(Clone, Debug)]
 pub struct NewDraft {
     pub host_name: String,
@@ -402,7 +402,7 @@ pub struct Draft {
     pub game_type: GameType,
     pub mode: Mode,
     pub cheats: bool,
-    /// Dificuldade máxima (1 a 4 estrelas) de quem entra no sorteio. 4 é o elenco inteiro.
+    /// Maximum difficulty (1 to 4 stars) of whoever enters the draw. 4 is the whole cast.
     pub max_hero_stars: u8,
     pub time_control: Option<TimeControl>,
     pub red_size: usize,
@@ -426,7 +426,7 @@ fn game_type_name(game_type: GameType) -> &'static str {
 }
 
 impl Draft {
-    /// `create_draft`: o anfitrião entra como `p1`.
+    /// `create_draft`: the host joins as `p1`.
     pub fn new(draft_id: String, now: f64, spec: NewDraft) -> Res<Draft> {
         require_full_roster_for_chaos(spec.mode, spec.max_hero_stars)?;
         Ok(Draft {
@@ -452,7 +452,7 @@ impl Draft {
         })
     }
 
-    /// `model_dump(mode="json")`, as chaves na ordem do Python.
+    /// `model_dump(mode="json")`, the keys in Python's order.
     pub fn to_json(&self) -> Value {
         let teams = |lists: &[Vec<String>; 2]| json!({"RED": lists[0], "BLUE": lists[1]});
         let mut m = Map::new();
@@ -508,7 +508,7 @@ impl Draft {
         Ok(())
     }
 
-    /// `get_player`: o lugar do jogador na lista.
+    /// `get_player`: the player's slot in the list.
     fn seat(&self, player_id: &str) -> Res<usize> {
         self.players
             .iter()
@@ -529,7 +529,7 @@ impl Draft {
         self.players.iter().filter(move |p| p.team == Some(team))
     }
 
-    /// `_ensure_captains`: cada time com gente tem exatamente um capitão (o primeiro, se faltar).
+    /// `_ensure_captains`: each team with people has exactly one captain (the first, if missing).
     fn ensure_captains(&mut self) {
         for team in [Team::Red, Team::Blue] {
             let mut members: Vec<&mut Player> = self
@@ -554,7 +554,7 @@ impl Draft {
         }
     }
 
-    /// `update_settings`: só no lobby; mexe em nada se a combinação de modo e estrelas for recusada.
+    /// `update_settings`: only in the lobby; changes nothing if the mode and stars combination is refused.
     pub fn update_settings(&mut self, s: Settings) -> Res {
         self.require_phase(Status::Lobby)?;
         require_full_roster_for_chaos(
@@ -582,7 +582,7 @@ impl Draft {
         Ok(())
     }
 
-    /// `join`: o próximo `p<n>`.
+    /// `join`: the next `p<n>`.
     pub fn join(&mut self, display_name: String) -> Res<&Player> {
         self.require_phase(Status::Lobby)?;
         if self.players.len() >= MAX_PLAYERS {
@@ -605,7 +605,7 @@ impl Draft {
         Ok(())
     }
 
-    /// `leave_team`: o jogador volta a ser espectador do lobby.
+    /// `leave_team`: the player goes back to being a lobby spectator.
     pub fn leave_team(&mut self, player_id: &str) -> Res {
         self.require_phase(Status::Lobby)?;
         let i = self.seat(player_id)?;
@@ -615,8 +615,8 @@ impl Draft {
         Ok(())
     }
 
-    /// `randomize_teams`: divide os jogadores o mais igual possível (os primeiros do sorteio ficam
-    /// com o vermelho; sobrando um, é do azul).
+    /// `randomize_teams`: splits the players as evenly as possible (the first of the draw go
+    /// to red; with one left over, it goes to blue).
     pub fn randomize_teams(&mut self, rng: &mut PyRandom) -> Res {
         self.require_phase(Status::Lobby)?;
         let mut order: Vec<usize> = (0..self.players.len()).collect();
@@ -648,9 +648,9 @@ impl Draft {
         Ok(())
     }
 
-    /// `start_draft`. `all_heroes` são os heróis que cabem no teto de estrelas, na ordem do
-    /// registro. Como no Python, uma recusa depois de `red_size`/`blue_size` não os desfaz, e uma
-    /// recusa por falta de heróis deixa também a lista, a moeda e a sequência no lobby.
+    /// `start_draft`. `all_heroes` are the heroes that fit under the star cap, in registry
+    /// order. As in Python, a refusal after `red_size`/`blue_size` does not undo them, and a
+    /// refusal for lack of heroes also leaves the list, the coin and the sequence in the lobby.
     pub fn start(&mut self, all_heroes: &[String], rng: &mut PyRandom) -> Res {
         self.require_phase(Status::Lobby)?;
         for team in [Team::Red, Team::Blue] {
@@ -700,7 +700,7 @@ impl Draft {
         Ok(())
     }
 
-    /// `available_heroes`: o que ninguém baniu nem escolheu, na ordem da lista.
+    /// `available_heroes`: what nobody banned or picked, in list order.
     pub fn available_heroes(&self) -> Vec<&str> {
         self.hero_pool
             .iter()
@@ -715,7 +715,7 @@ impl Draft {
             .collect()
     }
 
-    /// `apply_action`: o capitão do time da vez bane ou escolhe.
+    /// `apply_action`: the captain of the team whose turn it is bans or picks.
     pub fn apply_action(&mut self, player_id: &str, hero: &str) -> Res {
         self.require_phase(Status::Drafting)?;
         let step = self
@@ -752,7 +752,7 @@ impl Draft {
         Ok(())
     }
 
-    /// `claim_hero`: cada jogador escolhe, entre os heróis que o time dele escolheu, o seu.
+    /// `claim_hero`: each player chooses their own among the heroes their team picked.
     pub fn claim_hero(&mut self, player_id: &str, hero: &str) -> Res {
         self.require_phase(Status::Claiming)?;
         let i = self.seat(player_id)?;
@@ -779,8 +779,8 @@ impl Draft {
         Ok(())
     }
 
-    /// `is_ready_to_create_game`: só quem está num time joga; os outros são espectadores do lobby
-    /// e não seguram a partida.
+    /// `is_ready_to_create_game`: only those on a team play; the others are lobby spectators
+    /// and do not hold up the game.
     pub fn is_ready_to_create_game(&self) -> bool {
         let mut participants = self.players.iter().filter(|p| p.team.is_some()).peekable();
         self.status == Status::Claiming
@@ -788,7 +788,7 @@ impl Draft {
             && participants.all(|p| p.claimed_hero.is_some())
     }
 
-    /// `team_hero_lists`: os heróis de cada time, na ordem dos jogadores.
+    /// `team_hero_lists`: each team's heroes, in player order.
     pub fn team_hero_lists(&self) -> (Vec<String>, Vec<String>) {
         let heroes = |team: Team| {
             self.members(team)
@@ -823,11 +823,11 @@ mod tests {
         }
     }
 
-    /// Um lobby com `red` e `blue` jogadores nos times (o primeiro de cada time é o capitão).
+    /// A lobby with `red` and `blue` players on the teams (the first of each team is the captain).
     fn lobby(mode: Mode, red: usize, blue: usize) -> Draft {
         let mut d = Draft::new("abc".into(), 1.5, new_draft(mode, 4)).unwrap();
         for i in 1..red + blue {
-            d.join(format!("Jogador {i}")).unwrap();
+            d.join(format!("Player {i}")).unwrap();
         }
         for i in 0..red + blue {
             let team = if i < red { Team::Red } else { Team::Blue };
@@ -874,7 +874,7 @@ mod tests {
 
     #[test]
     fn the_sequences_are_the_ones_of_the_python_modes() {
-        // `tests/draft/test_draft_modes.py` e a leitura de `modes.py`, com o vermelho na frente.
+        // `tests/draft/test_draft_modes.py` and the reading of `modes.py`, with red first.
         let seq =
             |mode: Mode, red, blue, first| shape(&mode.build_sequence(red, blue, first).unwrap());
         assert_eq!(
@@ -885,7 +885,7 @@ mod tests {
             seq(Mode::SequentialBanPick, 2, 2, Team::Blue),
             "bB bR pB pR bR bB pR pB"
         );
-        // Times de tamanhos diferentes: o menor para de escolher antes.
+        // Teams of different sizes: the smaller one stops picking earlier.
         assert_eq!(
             seq(Mode::SequentialBanPick, 2, 1, Team::Red),
             "bR bB pR pB bB bR pR"
@@ -897,7 +897,7 @@ mod tests {
         );
         assert_eq!(seq(Mode::SimpleDraft, 1, 1, Team::Red), "pR pB");
         assert_eq!(seq(Mode::Chaos, 2, 2, Team::Red), "bR bB pR pB bB bR pB pR");
-        // Chaos 3v3: a terceira rodada é (AB, BA).
+        // Chaos 3v3: the third round is (AB, BA).
         assert_eq!(
             seq(Mode::Chaos, 3, 3, Team::Red),
             "bR bB pR pB bB bR pB pR bR bB pB pR"
@@ -929,8 +929,8 @@ mod tests {
         let again = Mode::Chaos
             .hero_pool(&heroes(30), 2, 2, &mut rng())
             .unwrap();
-        assert_eq!(pool, again, "a mesma semente, o mesmo sorteio");
-        // 3 estrelas e caos não combinam, na criação e no lobby.
+        assert_eq!(pool, again, "the same seed, the same draw");
+        // 3 stars and chaos do not go together, at creation and in the lobby.
         let created = Draft::new("x".into(), 0.0, new_draft(Mode::Chaos, 3));
         assert_eq!(
             fault(created.map(|_| ())),
@@ -949,7 +949,7 @@ mod tests {
         assert_eq!(captains(&d), [true, false, true, false]);
         d.set_captain("p2").unwrap();
         assert_eq!(captains(&d), [false, true, true, false]);
-        // O capitão que sai do time deixa o cargo para o primeiro que sobra.
+        // The captain who leaves the team gives up the role to the first one left.
         d.leave_team("p2").unwrap();
         assert_eq!(captains(&d), [true, false, true, false]);
         d.set_team("p2", Team::Red).unwrap();
@@ -987,14 +987,14 @@ mod tests {
 
     #[test]
     fn a_refused_start_keeps_what_the_python_keeps() {
-        // Caos com 3 contra 2: o Python já gravou os tamanhos quando o modo recusa.
+        // Chaos with 3 against 2: Python already wrote the sizes when the mode refuses.
         let mut d = lobby(Mode::Chaos, 3, 2);
         let (kind, text) = fault(d.start(&heroes(30), &mut rng()));
         assert_eq!(kind, Fault::InvalidPhase);
         assert_eq!(text, "Chaos Draft requires equal teams; got 3 vs 2");
         assert_eq!((d.status, d.red_size, d.blue_size), (Status::Lobby, 3, 2));
         assert!(d.hero_pool.is_empty() && d.sequence.is_empty() && d.first_team.is_none());
-        // Poucos heróis: a lista, a moeda e a sequência ficam.
+        // Few heroes: the list, the coin and the sequence stay.
         let mut small = lobby(Mode::SequentialBanPick, 2, 2);
         let (_, text) = fault(small.start(&heroes(5), &mut rng()));
         assert_eq!(
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(small.status, Status::Lobby);
         assert_eq!((small.hero_pool.len(), small.sequence.len()), (5, 8));
         assert!(small.first_team.is_some());
-        // Time sem gente, sem capitão e desequilibrado.
+        // Team with no people, with no captain and unbalanced.
         let mut empty = lobby(Mode::SimpleDraft, 2, 0);
         assert_eq!(
             fault(empty.start(&heroes(9), &mut rng())).1,
@@ -1033,7 +1033,7 @@ mod tests {
         let captain = |d: &Draft, team: Team| -> String {
             d.members(team).find(|p| p.is_captain).unwrap().id.clone()
         };
-        // Quem não é o capitão da vez, ou herói que não existe ou já saiu, é recusado.
+        // Whoever is not the current captain, or a hero that does not exist or already left, is refused.
         let other = captain(&d, first.other());
         assert_eq!(
             fault(d.apply_action(&other, "H00")).1,
@@ -1067,7 +1067,7 @@ mod tests {
             (2, 2, 2, 2)
         );
         assert!(!d.is_ready_to_create_game());
-        // Cada jogador pega um herói do próprio time, e dois não pegam o mesmo.
+        // Each player takes a hero from their own team, and two do not take the same one.
         let red_pick = d.picks[0][0].clone();
         let blue_pick = d.picks[1][0].clone();
         assert_eq!(
@@ -1104,7 +1104,7 @@ mod tests {
         let (red, blue) = (d.picks[0][0].clone(), d.picks[1][0].clone());
         d.claim_hero("p1", &red).unwrap();
         d.claim_hero("p2", &blue).unwrap();
-        assert!(d.is_ready_to_create_game(), "p3 não está em time nenhum");
+        assert!(d.is_ready_to_create_game(), "p3 is on no team");
         assert_eq!(
             fault(d.claim_hero("p3", &red)),
             (Fault::InvalidTeam, "Player has no team".into())
@@ -1118,14 +1118,14 @@ mod tests {
             d.join(format!("J{i}")).unwrap();
         }
         assert_eq!(
-            fault(d.join("Sétimo".into()).map(|_| ())),
+            fault(d.join("Seventh".into()).map(|_| ())),
             (Fault::Full, "Lobby is full (6 players max)".into())
         );
         d.set_team("p1", Team::Red).unwrap();
         d.set_team("p2", Team::Blue).unwrap();
         d.start(&heroes(12), &mut rng()).unwrap();
         assert_eq!(
-            fault(d.join("Tarde".into()).map(|_| ())),
+            fault(d.join("Late".into()).map(|_| ())),
             (
                 Fault::InvalidPhase,
                 "Expected draft phase LOBBY, but draft is DRAFTING".into()

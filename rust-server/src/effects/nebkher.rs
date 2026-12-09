@@ -1,9 +1,9 @@
-//! Efeitos da NebKher. Referência: `goa2/scripts/nebkher_effects.py`.
+//! NebKher's effects. Reference: `goa2/scripts/nebkher_effects.py`.
 //!
-//! A herói das ilusões e da topologia: a divisão do tabuleiro (Crack in Reality, Shift Reality), a
-//! ação copiada do turno anterior de um inimigo (Mind Grip), a risada (Diabolical Laughter e a
-//! ultimate), as cartas azuis que agendam um descarte para o turno seguinte (Imbue Doubt), as
-//! verdes que põem fichas de Illusion e as vermelhas que as usam como mira.
+//! The hero of illusions and topology: the board split (Crack in Reality, Shift Reality), the
+//! action copied from an enemy's previous turn (Mind Grip), the laughter (Diabolical Laughter and the
+//! ultimate), the blue cards that schedule a discard for the next turn (Imbue Doubt), the
+//! green ones that place Illusion tokens and the red ones that use them as aim.
 
 use super::prelude::*;
 use crate::data::CardState;
@@ -21,7 +21,7 @@ fn check(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `HeroRef::Key(key)`: o herói guardado na chave responde.
+/// `HeroRef::Key(key)`: the hero stored under the key answers.
 fn answered_by(key: Key) -> Option<HeroRef> {
     Some(HeroRef::Key(key))
 }
@@ -36,7 +36,7 @@ fn global_from(me: EntityId) -> EffectScope {
     }
 }
 
-/// `UnitTypeFilter("TOKEN")` e `TokenTypeFilter(ILLUSION)`.
+/// `UnitTypeFilter("TOKEN")` and `TokenTypeFilter(ILLUSION)`.
 fn illusion_token_filters() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Token),
@@ -44,12 +44,12 @@ fn illusion_token_filters() -> Vec<Filter> {
     ]
 }
 
-/// `PlaceTokenStep(ILLUSION, hex_key)` ligado ao hexágono escolhido.
+/// `PlaceTokenStep(ILLUSION, hex_key)` bound to the chosen hexagon.
 fn place_illusion(hex_key: Key) -> Frame {
     active_if(hex_key, PlaceToken::new(TokenType::Illusion, hex_key))
 }
 
-/// `SelectStep(UNIT, [UnitType HERO, Team ENEMY, Range(radius)])`, os candidatos dos descartes.
+/// `SelectStep(UNIT, [UnitType HERO, Team ENEMY, Range(radius)])`, the candidates of the discards.
 fn enemy_heroes_within(radius: i32) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Hero),
@@ -58,7 +58,7 @@ fn enemy_heroes_within(radius: i32) -> Vec<Filter> {
     ]
 }
 
-/// `RangeFilter(max_range=max, origin_hex_key=key)`: a até `max` casas da casa guardada.
+/// `RangeFilter(max_range=max, origin_hex_key=key)`: within `max` tiles of the stored tile.
 fn within_hex(max: i32, key: Key) -> Filter {
     Filter::Range(RangeFilter {
         max: Some(max),
@@ -67,9 +67,9 @@ fn within_hex(max: i32, key: Key) -> Filter {
     })
 }
 
-/// Crack in Reality e Shift Reality: a linha de casas pela casa de quem joga divide o tabuleiro.
-/// A linha é a de agora e não muda mais (`split_value` fixo); a âncora do isolamento só vale se
-/// quem jogou não estiver mais no mapa.
+/// Crack in Reality and Shift Reality: the line of tiles through the player's tile splits the board.
+/// The line is the current one and does not change anymore (fixed `split_value`); the isolation anchor only counts if
+/// the player is no longer on the map.
 fn reality(play: &Play, kind: EffectType) -> Vec<Frame> {
     let Some(at) = play.st.pos[play.me as usize] else {
         return Vec::new();
@@ -105,8 +105,8 @@ fn reality(play: &Play, kind: EffectType) -> Vec<Frame> {
     steps
 }
 
-/// Mind Grip: "escolha um": uma ação da carta da vaga anterior de um herói inimigo no alcance
-/// (fichas viram Illusion, sem marcadores), ou derrotar um lacaio ao lado.
+/// Mind Grip: "choose one": an action of the card in the previous slot of an enemy hero in range
+/// (tokens become Illusion, no markers), or defeat an adjacent minion.
 fn mind_grip(play: &Play, stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -167,7 +167,7 @@ fn mind_grip(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As chaves de cada uma das três escolhas da risada, na ordem do Python.
+/// The keys of each of the three laughter choices, in Python's order.
 struct LaughterKeys {
     pick: Key,
     b1: Key,
@@ -216,7 +216,7 @@ const LAUGHTER: [LaughterKeys; 3] = [
     },
 ];
 
-/// `_laughter_menu_steps`: uma escolha da risada (opcional, e só depois da anterior).
+/// `_laughter_menu_steps`: one laughter choice (optional, and only after the previous one).
 fn laughter_menu(me: EntityId, radius: i32, k: &LaughterKeys, previous: Key) -> Vec<Frame> {
     let mut illusion_in_radius = illusion_token_filters();
     illusion_in_radius.push(Filter::within(radius));
@@ -298,7 +298,7 @@ fn laughter_menu(me: EntityId, radius: i32, k: &LaughterKeys, previous: Key) -> 
     ]
 }
 
-/// Diabolical Laughter: ri e, se riu, até três escolhas (cada uma só depois da anterior).
+/// Diabolical Laughter: laughs and, if it laughed, up to three choices (each only after the previous one).
 fn diabolical_laughter(play: &Play, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let mut steps: Vec<Frame> = vec![
@@ -315,8 +315,8 @@ fn diabolical_laughter(play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `ChooseCardColorStep` e o gatilho "no próximo turno, depois de jogar as cartas": a cor fica
-/// pública no efeito e os passos de descarte guardam a cor já resolvida.
+/// `ChooseCardColorStep` and the trigger "next turn, after playing the cards": the color stays
+/// public in the effect and the discard steps keep the already resolved color.
 fn imbue(play: &Play, prompt: &'static str, finishing: Vec<Frame>) -> Vec<Frame> {
     let effect = ActiveEffect {
         is_active: true,
@@ -355,8 +355,8 @@ fn discard_named_color(victim_key: Key) -> Frame {
     )
 }
 
-/// Imbue Doubt e Time to Reconsider: no turno seguinte, um herói inimigo no raio descarta uma
-/// carta da cor nomeada, se puder.
+/// Imbue Doubt and Time to Reconsider: next turn, an enemy hero in the radius discards a
+/// card of the named color, if able.
 fn imbue_doubt(play: &Play, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.filter(|r| *r != 0).unwrap_or(3);
     let mut victim_filters = enemy_heroes_within(radius);
@@ -376,7 +376,7 @@ fn imbue_doubt(play: &Play, stats: CardStats) -> Vec<Frame> {
     )
 }
 
-/// An Illusion of Choice: dois heróis inimigos no raio (o segundo diferente do primeiro).
+/// An Illusion of Choice: two enemy heroes in the radius (the second different from the first).
 fn an_illusion_of_choice(play: &Play, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.filter(|r| *r != 0).unwrap_or(4);
     let mut second = enemy_heroes_within(radius);
@@ -407,7 +407,7 @@ fn an_illusion_of_choice(play: &Play, stats: CardStats) -> Vec<Frame> {
     )
 }
 
-/// "Coloque até `n` fichas de Illusion no raio": cada uma só depois da anterior.
+/// "Place up to `n` Illusion tokens in the radius": each only after the previous one.
 fn place_illusions(radius: i32, keys: &[Key]) -> Vec<Frame> {
     let prompts: &[&'static str] = match keys.len() {
         1 => &["Place Illusion token 1/1 in radius"],
@@ -437,8 +437,8 @@ fn place_illusions(radius: i32, keys: &[Key]) -> Vec<Frame> {
     steps
 }
 
-/// Fleeting Image, Multiple Projections e Master of Illusions: fichas de Illusion no raio e, se
-/// quiser, trocar de lugar com uma ficha de Illusion em jogo.
+/// Fleeting Image, Multiple Projections and Master of Illusions: Illusion tokens in the radius and, if
+/// wanted, swap places with an Illusion token in play.
 fn fleeting_image(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     let radius = stats.radius.filter(|r| *r != 0).unwrap_or(2);
     let keys: &[Key] = match id {
@@ -463,8 +463,8 @@ fn fleeting_image(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     steps
 }
 
-/// Illusionary Force e Illusionary Army: fichas de Illusion no raio e, nesta rodada, enquanto
-/// quem jogou age, toda ficha de Illusion também conta como lacaio amigo corpo a corpo.
+/// Illusionary Force and Illusionary Army: Illusion tokens in the radius and, this round, while
+/// the player acts, every Illusion token also counts as a friendly melee minion.
 fn illusionary_force(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     let radius = stats.radius.filter(|r| *r != 0).unwrap_or(4);
     let keys: &[Key] = match id {
@@ -484,7 +484,7 @@ fn illusionary_force(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     steps
 }
 
-/// O ataque à distância das cartas vermelhas, no alvo guardado em `key`.
+/// The ranged attack of the red cards, on the target stored in `key`.
 fn ranged_attack(damage: i32, range: i32, key: Key) -> Frame {
     active_if(
         key,
@@ -496,8 +496,8 @@ fn ranged_attack(damage: i32, range: i32, key: Key) -> Frame {
     )
 }
 
-/// Phantasmal Sentry: "escolha um": atacar um herói ao lado de uma ficha de Illusion, ou uma
-/// unidade ao lado.
+/// Phantasmal Sentry: "choose one": attack a hero next to an Illusion token, or a
+/// unit next to you.
 fn phantasmal_sentry(stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -540,9 +540,9 @@ fn phantasmal_sentry(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Phantasmal Warrior e Phantasmal Champion: "escolha um": mover uma ficha de Illusion para ao
-/// lado de um herói inimigo e atacá-lo, ou atacar uma unidade ao lado. A segunda opção guarda o
-/// alvo em `ps_target_2`, como o Python.
+/// Phantasmal Warrior and Phantasmal Champion: "choose one": move an Illusion token next to
+/// an enemy hero and attack it, or attack a unit next to you. The second option stores the
+/// target in `ps_target_2`, like Python.
 fn phantasmal_warrior(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     let (spaces, label) = if id == "phantasmal_warrior" {
         (1, "Move Illusion token up to 1 spaces to target hero")
@@ -640,8 +640,8 @@ fn phantasmal_warrior(play: &Play, stats: CardStats, id: &str) -> Vec<Frame> {
     ]
 }
 
-/// Twist Fate e Devious Scheme: ataque à distância e, se atingiu, trocar um inimigo no alcance
-/// com uma ficha de Illusion (ao lado, no Twist Fate; no alcance, no Devious Scheme).
+/// Twist Fate and Devious Scheme: ranged attack and, if it hit, swap an enemy in range
+/// with an Illusion token (next to you, with Twist Fate; in range, with Devious Scheme).
 fn twist_fate(stats: CardStats, id: &str) -> Vec<Frame> {
     let token_range = if id == "twist_fate" { 1 } else { stats.range };
     let mut token_filters = illusion_token_filters();
@@ -699,7 +699,7 @@ impl HeroEffects for Nebkher {
             "phantasmal_sentry" => phantasmal_sentry(stats),
             "phantasmal_warrior" | "phantasmal_champion" => phantasmal_warrior(play, stats, id),
             "twist_fate" | "devious_scheme" => twist_fate(stats, id),
-            // A ultimate é passiva: a risada é que a dispara.
+            // The ultimate is passive: the laughter is what triggers it.
             "what_the_hell_are_you" => Vec::new(),
             _ => return None,
         };

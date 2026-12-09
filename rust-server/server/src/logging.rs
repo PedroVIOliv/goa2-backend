@@ -1,13 +1,13 @@
-//! O nível do log do processo (`GOA2_LOG_LEVEL`, os nomes do `logging` do Python).
+//! The process log level (`GOA2_LOG_LEVEL`, the names of Python's `logging`).
 //!
-//! No Python o `server/app.py` põe o nível no logger `goa2` (padrão `INFO`); aqui é um número
-//! atômico lido por quem escreve uma linha (`live::log`, `live::info`, `live::error`). Nada de
-//! biblioteca de log: a linha vai para o `stderr`.
+//! In Python `server/app.py` sets the level on the `goa2` logger (default `INFO`); here it is an atomic
+//! number read by whoever writes a line (`live::log`, `live::info`, `live::error`). No log
+//! library: the line goes to `stderr`.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-/// Os níveis do `logging`, do mais falante ao mais calado.
+/// The `logging` levels, from the most talkative to the quietest.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Debug = 10,
@@ -18,9 +18,9 @@ pub enum Level {
 }
 
 impl Level {
-    /// `logging.getLogger("goa2").setLevel(name.upper())`: o nome do nível em qualquer caixa, mais
-    /// `WARN` e `FATAL`. `NOTSET` não filtra nada, como `DEBUG`. Outro texto o Python recusa
-    /// (`ValueError`), e o servidor não sobe.
+    /// `logging.getLogger("goa2").setLevel(name.upper())`: the level name in any case, plus
+    /// `WARN` and `FATAL`. `NOTSET` filters nothing, like `DEBUG`. Python refuses other text
+    /// (`ValueError`), and the server does not start.
     pub fn parse(text: &str) -> Result<Level, String> {
         match text.trim().to_ascii_uppercase().as_str() {
             "DEBUG" | "NOTSET" => Ok(Level::Debug),
@@ -29,7 +29,7 @@ impl Level {
             "ERROR" => Ok(Level::Error),
             "CRITICAL" | "FATAL" => Ok(Level::Critical),
             _ => Err(format!(
-                "GOA2_LOG_LEVEL={text:?} não é um nível (DEBUG, INFO, WARNING, ERROR ou CRITICAL)"
+                "GOA2_LOG_LEVEL={text:?} is not a level (DEBUG, INFO, WARNING, ERROR or CRITICAL)"
             )),
         }
     }
@@ -55,12 +55,12 @@ pub fn enabled(level: Level) -> bool {
     level as u8 >= LEVEL.load(Ordering::Relaxed)
 }
 
-/// Só para teste: com isto ligado, as linhas escritas também ficam guardadas (`captured`).
+/// Test only: with this on, the lines written are also kept (`captured`).
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static CAPTURED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Liga ou desliga a captura das linhas (ligar zera o que havia). Os testes de um mesmo processo
-/// dividem o log: cada um filtra pelo `game=` da sua partida.
+/// Turns line capture on or off (turning on clears what was there). The tests of the same process
+/// share the log: each filters by its game's `game=`.
 pub fn capture(on: bool) {
     if let Ok(mut lines) = CAPTURED.lock() {
         lines.clear();
@@ -68,12 +68,12 @@ pub fn capture(on: bool) {
     CAPTURING.store(on, Ordering::Relaxed);
 }
 
-/// As linhas guardadas desde `capture(true)`.
+/// The lines kept since `capture(true)`.
 pub fn captured() -> Vec<String> {
     CAPTURED.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
-/// Escreve a linha se o nível pede: `ERROR: goa2-server: mensagem`.
+/// Writes the line if the level asks for it: `ERROR: goa2-server: message`.
 pub fn emit(level: Level, message: &str) {
     if enabled(level) {
         let line = format!("{}: goa2-server: {message}", level.name());

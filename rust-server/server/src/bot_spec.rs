@@ -1,15 +1,15 @@
-//! O campo `bots` do `POST /games` (`CreateBotSpec` e `SearchSettings` do Python): leitura e
-//! validação com os erros 422 no formato do Pydantic, conferidos contra o servidor de referência
+//! The `bots` field of `POST /games` (Python's `CreateBotSpec` and `SearchSettings`): reading and
+//! validation with 422 errors in Pydantic's format, checked against the reference server
 //! (`tools/servidor/sonda_bots.py`).
 //!
-//! Só o formato é validado aqui. O que o servidor sabe jogar é outra pergunta (`BotSpec::unsupported`
-//! e `Registry::create_with`): `random`, `heuristic` e o `ismcts` clássico jogam; o `ismcts` com
-//! `artifact` (a busca aprendida, B11b) e com `leaf_mode: "immediate"` (a aresta imediata da folha,
-//! ainda não portada) passam pela validação, como no Python, e só depois são recusados com 400.
+//! Only the format is validated here. What the server knows how to play is another question (`BotSpec::unsupported`
+//! and `Registry::create_with`): `random`, `heuristic` and the classic `ismcts` play; `ismcts` with
+//! `artifact` (the learned search, B11b) and with `leaf_mode: "immediate"` (the leaf's immediate edge,
+//! not yet ported) pass validation, as in Python, and are only then refused with 400.
 
 use serde_json::{Map, Value, json};
 
-/// O tipo de bot de um herói (`BotKind` do Python).
+/// A hero's bot type (Python's `BotKind`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BotKind {
     Random,
@@ -36,20 +36,20 @@ impl BotKind {
     }
 }
 
-/// `PROD_DEFAULT_ITERATIONS`, `PROD_DEFAULT_DECISION_TIMEOUT_SECONDS` e o `horizon` padrão de
+/// `PROD_DEFAULT_ITERATIONS`, `PROD_DEFAULT_DECISION_TIMEOUT_SECONDS` and the default `horizon` of
 /// `SearchSettings`.
 pub const DEFAULT_ITERATIONS: u32 = 200;
 pub const DEFAULT_TIMEOUT_SECONDS: f64 = 5.0;
 pub const DEFAULT_HORIZON: u16 = 2;
 
-/// `ModelArtifactSpec`: o artefato da busca aprendida.
+/// `ModelArtifactSpec`: the learned search's artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artifact {
     pub reference: String,
     pub digest: String,
 }
 
-/// `SearchSettings`: os limites da busca de um `ismcts`, como o Python os guarda no `meta.json`.
+/// `SearchSettings`: the limits of an `ismcts` search, as Python stores them in `meta.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Search {
     pub iterations: u32,
@@ -63,7 +63,7 @@ pub struct Search {
 }
 
 impl Default for Search {
-    /// `SearchSettings()`: o que um `ismcts` sem `search` usa.
+    /// `SearchSettings()`: what an `ismcts` without `search` uses.
     fn default() -> Search {
         Search {
             iterations: DEFAULT_ITERATIONS,
@@ -78,7 +78,7 @@ impl Default for Search {
 }
 
 impl Search {
-    /// `SearchSettings.model_dump()`, na ordem dos campos do Python.
+    /// `SearchSettings.model_dump()`, in the order of Python's fields.
     pub fn to_json(&self) -> Value {
         let source = |learned| if learned { "learned" } else { "heuristic" };
         json!({
@@ -95,8 +95,8 @@ impl Search {
         })
     }
 
-    /// O contrário de `to_json`, para o `meta.json` que volta do disco. Campo que falta ou não
-    /// serve fica no padrão (o `meta.json` é nosso, mas pode vir de um servidor mais antigo).
+    /// The opposite of `to_json`, for the `meta.json` that comes back from disk. A field that is missing or does not
+    /// fit stays at the default (the `meta.json` is ours, but may come from an older server).
     pub fn from_json(value: &Value) -> Search {
         let d = Search::default();
         let uint = |key: &str| value.get(key).and_then(Value::as_u64);
@@ -125,7 +125,7 @@ impl Search {
     }
 }
 
-/// A declaração de um herói de bot (`CreateBotSpec`): o tipo e, no `ismcts`, a busca.
+/// A bot hero's declaration (`CreateBotSpec`): the type and, in `ismcts`, the search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotSpec {
     pub kind: BotKind,
@@ -137,7 +137,7 @@ impl BotSpec {
         BotSpec { kind, search: None }
     }
 
-    /// Como o Python grava no `meta.json` (`BotSpec.model_dump`): `{"kind", "search"}`.
+    /// As Python writes it in `meta.json` (`BotSpec.model_dump`): `{"kind", "search"}`.
     pub fn to_json(&self) -> Value {
         json!({
             "kind": self.kind.name(),
@@ -145,7 +145,7 @@ impl BotSpec {
         })
     }
 
-    /// O contrário, para a partida que volta do disco; `None` se o JSON não é um bot conhecido.
+    /// The opposite, for the game that comes back from disk; `None` if the JSON is not a known bot.
     pub fn from_json(value: &Value) -> Option<BotSpec> {
         let kind = BotKind::from_name(value.get("kind")?.as_str()?)?;
         let search = value
@@ -155,13 +155,13 @@ impl BotSpec {
         Some(BotSpec { kind, search })
     }
 
-    /// A busca que o bot usa: a declarada, ou a padrão (`spec.search or SearchSettings()`).
+    /// The search the bot uses: the declared one, or the default (`spec.search or SearchSettings()`).
     pub fn search_settings(&self) -> Search {
         self.search.clone().unwrap_or_default()
     }
 
-    /// Este servidor ainda não joga o que o bot pede? O motivo, para o 400 da criação. Valem
-    /// `random`, `heuristic` e o `ismcts` clássico de folha `bounded_continuation`.
+    /// Does this server not yet play what the bot asks for? The reason, for the 400 on creation. These are valid:
+    /// `random`, `heuristic` and the classic `ismcts` with a `bounded_continuation` leaf.
     pub fn unsupported(&self) -> Option<&'static str> {
         let search = self.search.as_ref()?;
         if search.artifact.is_some() {
@@ -194,8 +194,8 @@ fn issue(kind: &str, loc: &[Value], msg: &str, input: &Value, ctx: Option<Value>
     Value::Object(m)
 }
 
-/// `model_attributes_type`: o campo é um modelo e veio outra coisa (o FastAPI valida a partir de
-/// atributos, então o texto não é o `model_type` do Pydantic puro).
+/// `model_attributes_type`: the field is a model and something else came (FastAPI validates from
+/// attributes, so the text is not plain Pydantic's `model_type`).
 fn not_a_model(loc: &[Value], input: &Value) -> Value {
     issue(
         "model_attributes_type",
@@ -206,7 +206,7 @@ fn not_a_model(loc: &[Value], input: &Value) -> Value {
     )
 }
 
-/// Um `ValueError` de validador: o FastAPI serializa a exceção, não o texto (`ctx.error` sai `{}`).
+/// A validator's `ValueError`: FastAPI serializes the exception, not the text (`ctx.error` comes out `{}`).
 fn value_error(loc: &[Value], why: &str, input: &Value) -> Value {
     issue(
         "value_error",
@@ -231,7 +231,7 @@ fn extra_forbidden(loc: &[Value], input: &Value) -> Value {
     )
 }
 
-/// `Literal[...]`: o valor tem de ser um destes textos.
+/// `Literal[...]`: the value must be one of these texts.
 fn literal(
     loc: &[Value],
     value: &Value,
@@ -260,7 +260,7 @@ fn literal(
     None
 }
 
-/// Os dígitos de um inteiro do Python com `_` entre dígitos (`int("1_0") == 10`).
+/// The digits of a Python integer with `_` between digits (`int("1_0") == 10`).
 fn digits(text: &str) -> Option<i128> {
     let bytes = text.as_bytes();
     if bytes.is_empty() || bytes[0] == b'_' || bytes[bytes.len() - 1] == b'_' {
@@ -288,8 +288,8 @@ fn digits(text: &str) -> Option<i128> {
     Some(if overflow { i128::MAX } else { value })
 }
 
-/// `int` do Pydantic no modo padrão: inteiro, decimal sem parte fracionária, texto numérico (com
-/// sinal, espaços e `_`, ou decimal de fração zero) e `bool`. Acima de 38 dígitos satura.
+/// Pydantic's `int` in default mode: integer, decimal without a fractional part, numeric text (with
+/// sign, spaces and `_`, or a zero-fraction decimal) and `bool`. Above 38 digits it saturates.
 fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
     const NOT_INT: (&str, &str) = (
         "int_parsing",
@@ -337,7 +337,7 @@ fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
     }
 }
 
-/// `float` do Pydantic no modo padrão: número, texto numérico e `bool`.
+/// Pydantic's `float` in default mode: number, numeric text and `bool`.
 fn lax_float(value: &Value) -> Result<f64, (&'static str, &'static str)> {
     match value {
         Value::Bool(b) => Ok(f64::from(u8::from(*b))),
@@ -354,7 +354,7 @@ fn lax_float(value: &Value) -> Result<f64, (&'static str, &'static str)> {
     }
 }
 
-/// Um `int` com `ge` e `le` (a ordem do Pydantic: o teto primeiro).
+/// An `int` with `ge` and `le` (Pydantic's order: the cap first).
 fn bounded_int(loc: &[Value], value: &Value, ge: i64, le: i64, errors: &mut Vec<Value>) {
     match lax_int(value) {
         Err((kind, msg)) => errors.push(issue(kind, loc, msg, value, None)),
@@ -376,7 +376,7 @@ fn bounded_int(loc: &[Value], value: &Value, ge: i64, le: i64, errors: &mut Vec<
     }
 }
 
-/// Um `float` com `ge` e `le`. `NaN` não passa no teto, como no Python.
+/// A `float` with `ge` and `le`. `NaN` does not pass the cap, as in Python.
 fn bounded_float(loc: &[Value], value: &Value, ge: f64, le: f64, errors: &mut Vec<Value>) {
     match lax_float(value) {
         Err((kind, msg)) => errors.push(issue(kind, loc, msg, value, None)),
@@ -398,8 +398,8 @@ fn bounded_float(loc: &[Value], value: &Value, ge: f64, le: f64, errors: &mut Ve
     }
 }
 
-/// `ModelArtifactSpec._safe_relative_reference`: um caminho relativo, sem `..`, sem barra
-/// invertida, sem controle e sem `:` no primeiro trecho (`PurePosixPath` descarta `//` e `.`).
+/// `ModelArtifactSpec._safe_relative_reference`: a relative path, without `..`, without a backslash,
+/// without control characters and without `:` in the first segment (`PurePosixPath` discards `//` and `.`).
 fn safe_reference(value: &str) -> bool {
     if value != value.trim() || value.chars().any(char::is_control) || value.contains('\\') {
         return false;
@@ -415,7 +415,7 @@ fn safe_reference(value: &str) -> bool {
     !first.is_some_and(|p| p.contains(':'))
 }
 
-/// `ModelArtifactSpec` (estrito, sem campo a mais): devolve `true` se está tudo certo.
+/// `ModelArtifactSpec` (strict, no extra field): returns `true` if everything is right.
 fn artifact(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> bool {
     let Value::Object(obj) = value else {
         errors.push(not_a_model(loc, value));
@@ -478,8 +478,8 @@ fn artifact(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> bool {
     errors.len() == before
 }
 
-/// `SearchSettings` (sem campo a mais): os sete campos na ordem do Python, depois os que sobram,
-/// depois a regra "artefato exatamente quando há fonte aprendida".
+/// `SearchSettings` (no extra field): the seven fields in Python's order, then the leftover ones,
+/// then the rule "artifact exactly when there is a learned source".
 fn search(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<Search> {
     let Value::Object(obj) = value else {
         errors.push(not_a_model(loc, value));
@@ -563,7 +563,7 @@ fn search(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<Searc
     (errors.len() == before).then_some(found)
 }
 
-/// `CreateBotSpec`: `kind` e `search` na ordem do Python, e a regra "`search` só com `ismcts`".
+/// `CreateBotSpec`: `kind` and `search` in Python's order, and the rule "`search` only with `ismcts`".
 fn spec(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<BotSpec> {
     let Value::Object(obj) = value else {
         errors.push(not_a_model(loc, value));
@@ -587,7 +587,7 @@ fn spec(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<BotSpec
     if let Some(v) = obj.get("search").filter(|v| !v.is_null()) {
         let loc = at(loc, "search");
         settings = search(&loc, v, errors);
-        // O validador do campo só roda se o próprio campo passou.
+        // The field's validator only runs if the field itself passed.
         if settings.is_some() && kind != Some(BotKind::Ismcts) {
             errors.push(value_error(
                 &loc,
@@ -606,8 +606,8 @@ fn spec(loc: &[Value], value: &Value, errors: &mut Vec<Value>) -> Option<BotSpec
     }
 }
 
-/// `bots: dict[str, CreateBotSpec] | None` do corpo do `POST /games`. Os erros vão para `errors`
-/// (`loc` com `body` na frente); sem erro, a lista na ordem em que as chaves vieram.
+/// `bots: dict[str, CreateBotSpec] | None` of the `POST /games` body. The errors go to `errors`
+/// (`loc` with `body` in front); with no error, the list in the order the keys came.
 pub fn parse_bots(value: &Value, errors: &mut Vec<Value>) -> Vec<(String, BotSpec)> {
     let loc: Loc = vec![json!("body"), json!("bots")];
     let Value::Object(map) = value else {
@@ -661,8 +661,8 @@ mod tests {
         let names: Vec<&str> = got.iter().map(|(h, _)| h.as_str()).collect();
         assert_eq!(names, ["hero_brogan", "hero_arien", "hero_x"]);
         assert_eq!(got[1].1.kind, BotKind::Ismcts);
-        // A busca declarada fica na declaração (com o padrão do que faltou) e a que não veio, não.
-        let search = got[1].1.search.as_ref().expect("a busca declarada");
+        // The declared search stays in the declaration (with the default for what was missing) and the one that did not come does not.
+        let search = got[1].1.search.as_ref().expect("the declared search");
         assert_eq!((search.iterations, search.horizon), (10, 3));
         assert_eq!(search.timeout_seconds, DEFAULT_TIMEOUT_SECONDS);
         assert!(got[0].1.search.is_none() && got[2].1.search.is_none());
@@ -714,15 +714,15 @@ mod tests {
                    "msg": "Value error, search settings are only valid for kind='ismcts'",
                    "input": {}, "ctx": {"error": {}}})
         );
-        // Sem `kind` válido a regra também vale, depois do erro do `kind`.
+        // Without a valid `kind` the rule also applies, after the `kind` error.
         let e = errors_of(json!({"h": {"kind": "foo", "search": {}}}));
         assert_eq!(kinds(&e), ["literal_error", "value_error"]);
-        // `search` que não passou nos próprios campos não chega à regra.
+        // A `search` that did not pass its own fields does not reach the rule.
         let e = errors_of(json!({"h": {"kind": "random", "search": {"iterations": 0}}}));
         assert_eq!(kinds(&e), ["greater_than_equal"]);
         let e = errors_of(json!({"h": {"kind": "foo", "search": 5}}));
         assert_eq!(kinds(&e), ["literal_error", "model_attributes_type"]);
-        // `null` é o mesmo que ausente.
+        // `null` is the same as absent.
         assert!(errors_of(json!({"h": {"kind": "random", "search": null}})).is_empty());
     }
 
@@ -801,7 +801,7 @@ mod tests {
             bad(json!({"horizon": 11})).as_deref(),
             Some("less_than_equal")
         );
-        // Mensagens e `ctx` dos limites.
+        // Messages and `ctx` of the limits.
         let e = ok(json!({"decision_timeout_seconds": 15.5}));
         assert_eq!(e[0]["msg"], "Input should be less than or equal to 15");
         assert_eq!(e[0]["ctx"], json!({"le": 15.0}));
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(BotSpec::from_json(&spec.to_json()), Some(spec));
         assert_eq!(BotSpec::from_json(&json!({"kind": "nope"})), None);
         assert_eq!(BotSpec::from_json(&json!(3)), None);
-        // A busca vai ao disco como o `model_dump` do Python e volta igual.
+        // The search goes to disk as Python's `model_dump` and comes back the same.
         let mut errors = Vec::new();
         let got = parse_bots(
             &json!({"h": {"kind": "ismcts", "search": {"iterations": "7", "decision_timeout_seconds": 2,
@@ -907,7 +907,7 @@ mod tests {
                 "artifact": null}})
         );
         assert_eq!(BotSpec::from_json(&spec.to_json()), Some(spec.clone()));
-        // O que este servidor ainda não joga: a aresta imediata e o artefato.
+        // What this server does not yet play: the immediate edge and the artifact.
         assert_eq!(spec.unsupported(), Some("leaf_mode 'immediate'"));
         let digest = "a".repeat(64);
         let mut errors = Vec::new();

@@ -1,10 +1,10 @@
-//! Refaz uma partida a partir de um log de decisões (`replays/<id>.jsonl`, o formato do Python) e
-//! imprime o estado em que ela termina: o `digest` do motor e o pedido em aberto.
+//! Redoes a game from a decision log (`replays/<id>.jsonl`, Python's format) and
+//! prints the state where it ends: the engine's `digest` and the open request.
 //!
-//! É o lado Rust do log cruzado (`tools/servidor/cruzar_log.py`): um log gravado pelo Python tem de
-//! se refazer aqui no mesmo estado, e um gravado pelo servidor Rust, no Python.
+//! It is the Rust side of the crossed log (`tools/servidor/cruzar_log.py`): a log recorded by Python must
+//! be redone here to the same state, and one recorded by the Rust server, in Python.
 //!
-//! Uso: `refazer_log <log.jsonl>`; a saída é uma linha de JSON.
+//! Usage: `refazer_log <log.jsonl>`; the output is a line of JSON.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -17,12 +17,12 @@ use std::process::ExitCode;
 fn run(path: &str) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let first = lines.next().ok_or("log vazio")?;
+    let first = lines.next().ok_or("empty log")?;
     let setup = Setup::parse(first).map_err(|e| e.to_string())?;
     let mut decisions = Vec::new();
     for (n, line) in lines.enumerate() {
         let record: Value =
-            serde_json::from_str(line).map_err(|e| format!("linha {}: {e}", n + 2))?;
+            serde_json::from_str(line).map_err(|e| format!("line {}: {e}", n + 2))?;
         if is_decision(&record) {
             decisions.push(record);
         }
@@ -35,8 +35,8 @@ fn run(path: &str) -> Result<Value, String> {
         .session
         .input_request(&r.game, &r.st)
         .unwrap_or(Value::Null);
-    // O `request_id` é sorteado em cada motor e `can_rollback` é marca do servidor ao vivo: só o
-    // conteúdo do pedido conta.
+    // The `request_id` is drawn in each engine and `can_rollback` is a mark of the live server: only the
+    // request's content counts.
     if let Value::Object(map) = &mut request {
         map.remove("request_id");
         map.remove("can_rollback");
@@ -51,7 +51,7 @@ fn run(path: &str) -> Result<Value, String> {
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("uso: refazer_log <log.jsonl>");
+        eprintln!("usage: refazer_log <log.jsonl>");
         return ExitCode::from(2);
     };
     match run(&path) {

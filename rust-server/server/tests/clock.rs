@@ -1,22 +1,22 @@
-//! O relógio de partida (F6) conferido contra o Python, passo a passo, **sem esperar tempo de
-//! verdade**.
+//! The game clock (F6) checked against Python, step by step, **without waiting real
+//! time**.
 //!
-//! As partidas de `tests/fixtures/relogio/*.jsonl.gz` foram gravadas pelo motor de referência
-//! (`tools/servidor/gravar_relogio.py`): a hora do Python é uma variável, as mensagens passam pelos
-//! tratadores de verdade do `ws.py` e pelo coordenador do relógio (`time_control.py`), e as escolhas
-//! aleatórias saem de um sorteio roteirizado e gravado. Aqui cada uma é refeita pela tarefa da
-//! partida (`Live`), com a **mesma hora** injetada (`Live::with_time_source`) e o mesmo sorteio
-//! (`Live::with_chooser`); em cada passo se compara:
-//! - a resposta ao autor (ou o `ERROR`), campo a campo;
-//! - a `STATE_UPDATE` de cada destinatário pelo CRC-32 dos bytes, **com `time_control` e `clock`
-//!   na visão** (a hora é a mesma, então o relógio sai igual byte a byte);
-//! - o resumo do estado (`digest`) e as linhas que o passo pôs no log de decisões (`timer_timeout`,
+//! The games in `tests/fixtures/relogio/*.jsonl.gz` were recorded by the reference engine
+//! (`tools/servidor/gravar_relogio.py`): Python's time is a variable, the messages go through the real
+//! handlers of `ws.py` and through the clock coordinator (`time_control.py`), and the random
+//! choices come from a scripted, recorded draw. Here each one is redone by the game
+//! task (`Live`), with the **same time** injected (`Live::with_time_source`) and the same draw
+//! (`Live::with_chooser`); at each step it compares:
+//! - the answer to the author (or the `ERROR`), field by field;
+//! - each recipient's `STATE_UPDATE` by the CRC-32 of the bytes, **with `time_control` and `clock`
+//!   in the view** (the time is the same, so the clock comes out byte-for-byte equal);
+//! - the state summary (`digest`) and the lines the step put in the decision log (`timer_timeout`,
 //!   `clock`, `clock_turn`);
-//! - o instante em que o prazo único vence, e o estado e o relógio ativo depois do passo.
+//! - the instant the single deadline expires, and the state and the active clock after the step.
 //!
-//! Depois vêm os testes que o Python não tem como gravar: o relógio **sobrevive ao rewind** (o
-//! defeito 2 do Python) e ao reinício, a pausa por consenso, e a recusa do desfazer depois de uma
-//! decisão automática.
+//! Then come the tests Python has no way to record: the clock **survives the rewind** (Python's
+//! defect 2) and the restart, the pause by consensus, and the refusal of the undo after an
+//! automatic decision.
 
 use flate2::Crc;
 use goa2::data::heroes;
@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -66,7 +66,7 @@ fn fixture(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// O JSON com as chaves ordenadas em todos os níveis (os bytes canônicos do gravador).
+/// The JSON with the keys sorted at every level (the recorder's canonical bytes).
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
@@ -96,7 +96,7 @@ fn crc_pair(message: &Value) -> Value {
     json!([crc(&raw), crc(&canonical)])
 }
 
-/// O `request_id` de um evento `TIMER_EXPIRED`.
+/// The `request_id` of a `TIMER_EXPIRED` event.
 fn blank_event(event: &mut Value) {
     if let Some(id) = event
         .get_mut("metadata")
@@ -107,8 +107,8 @@ fn blank_event(event: &mut Value) {
     }
 }
 
-/// Os ids sorteados do Python viram `"ID"` (`blank` do gravador): o pedido, os pedidos de troca,
-/// o `request_id` dos avisos do relógio e o pedido ativo do relógio na visão.
+/// Python's drawn ids become `"ID"` (the recorder's `blank`): the request, the swap requests,
+/// the `request_id` of the clock notices and the clock's active request in the view.
 fn blank_ids(message: &Value) -> Value {
     let mut message = message.clone();
     if let Some(request) = message
@@ -142,8 +142,8 @@ fn blank_ids(message: &Value) -> Value {
     message
 }
 
-/// Troca por `"ID"` os ids sorteados de 32 dígitos hexadecimais dentro de um texto (o `ERROR` de um
-/// `request_id` que não é o do pedido em aberto diz qual é).
+/// Replaces with `"ID"` the drawn ids of 32 hexadecimal digits inside a text (the `ERROR` of a
+/// `request_id` that is not the open request's says which one it is).
 fn blank_text(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::new();
@@ -164,7 +164,7 @@ fn blank_text(text: &str) -> String {
     out
 }
 
-/// Os registros do log com o `request_id` trocado por `"ID"`.
+/// The log records with the `request_id` replaced by `"ID"`.
 fn blank_records(records: Vec<Value>) -> Vec<Value> {
     records
         .into_iter()
@@ -177,7 +177,7 @@ fn blank_records(records: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
-/// O sorteio roteirizado: cada chamada tira da fila `[índice, tamanho]` do passo e confere o tamanho.
+/// The scripted draw: each call takes from the step's `[index, size]` queue and checks the size.
 type Script = Arc<Mutex<VecDeque<(usize, usize)>>>;
 
 struct Rig {
@@ -185,7 +185,7 @@ struct Rig {
     heroes: Vec<String>,
     time: Arc<AtomicI64>,
     script: Script,
-    /// Um socket por herói (na ordem da mesa) e, por último, o do espectador.
+    /// One socket per hero (in table order) and, last, the spectator's.
     rx: Vec<mpsc::Receiver<Out>>,
     latest: Vec<Value>,
     log: PathBuf,
@@ -206,8 +206,8 @@ impl Rig {
     fn new(name: &str, head: &Value) -> Rig {
         let setup = &head["setup"];
         let (red, blue) = (names(setup, "red"), names(setup, "blue"));
-        let all = heroes().expect("dados embutidos");
-        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("mapa embutido");
+        let all = heroes().expect("embedded data");
+        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("embedded map");
         let game_type = if setup["game_type"] == "QUICK" {
             GameType::Quick
         } else {
@@ -222,27 +222,30 @@ impl Rig {
             game_type,
             seed,
         )
-        .expect("partida");
+        .expect("game");
         game.cheats_enabled = setup["cheats"].as_bool().unwrap();
         st.events = Events::on();
         let hero_ids = names(head, "heroes");
         let table: Vec<String> = game.heroes.iter().map(|h| h.id.to_string()).collect();
-        assert_eq!(table, hero_ids, "a ordem da mesa é a do gravador");
-        // O nível de saída (o Emmitt no 8 joga duas cartas): o gravador o põe do mesmo jeito.
+        assert_eq!(table, hero_ids, "the table order is the recorder's");
+        // The starting level (Emmitt at 8 plays two cards): the recorder sets it the same way.
         if let Some(levels) = setup.get("levels").and_then(Value::as_object) {
             for (hero, level) in levels {
-                let at = table.iter().position(|h| h == hero).expect("herói da mesa");
-                st.heroes[at].level = level.as_u64().expect("nível") as u8;
+                let at = table
+                    .iter()
+                    .position(|h| h == hero)
+                    .expect("the table's hero");
+                st.heroes[at].level = level.as_u64().expect("level") as u8;
             }
         }
-        let config = TimeControl::validate(&setup["time_control"]).expect("time_control válido");
+        let config = TimeControl::validate(&setup["time_control"]).expect("valid time_control");
 
         let dir = Dir::new(name);
         let store = Store {
             replays: dir.0.join("replays"),
             games: dir.0.join("games"),
         };
-        fs::create_dir_all(&store.replays).expect("pasta do log");
+        fs::create_dir_all(&store.replays).expect("log folder");
         let id = format!("relogio-{name}");
         let meta = Meta {
             version: 1,
@@ -269,10 +272,10 @@ impl Rig {
             rules_version: RULES_VERSION,
             time_control: Some(config.clone()),
         };
-        // O cabeçalho do log (o rewind refaz a partida a partir dele).
-        let header = goa2_server::store::setup_line(&id, &log_setup, &Map::new(), 0.0)
-            .expect("cabeçalho do log");
-        goa2_server::store::create_log(&store.log_path(&id), &header).expect("arquivo do log");
+        // The log header (the rewind redoes the game from it).
+        let header =
+            goa2_server::store::setup_line(&id, &log_setup, &Map::new(), 0.0).expect("log header");
+        goa2_server::store::create_log(&store.log_path(&id), &header).expect("log file");
         let gamelog = GameLog::new(&store, meta, log_setup, Arc::new(all), 0, None);
 
         let time = Arc::new(AtomicI64::new(0));
@@ -301,8 +304,8 @@ impl Rig {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .expect("o Rust sorteou mais vezes do que o Python");
-            assert_eq!(n, size, "o tamanho da lista sorteada");
+                .expect("Rust drew more times than Python");
+            assert_eq!(n, size, "the size of the drawn list");
             i
         }));
 
@@ -341,7 +344,7 @@ impl Rig {
             let mut got = Vec::new();
             while let Ok(item) = rx.try_recv() {
                 let Out::Text(text) = item else {
-                    panic!("conexão fechada: {item:?}");
+                    panic!("connection closed: {item:?}");
                 };
                 let message: Value = serde_json::from_slice(&text).unwrap();
                 if message["type"] == "STATE_UPDATE" {
@@ -369,7 +372,7 @@ impl Rig {
         records
     }
 
-    /// A mensagem do fixture com o `request_id` do Rust no lugar de `CURRENT`.
+    /// The fixture's message with Rust's `request_id` in place of `CURRENT`.
     fn translate(&self, seat: usize, msg: &Value) -> Value {
         let mut msg = msg.clone();
         if msg["request_id"].as_str() == Some("CURRENT") {
@@ -395,14 +398,14 @@ impl Rig {
     }
 }
 
-/// Refaz os `steps` do fixture na partida do Rust e confere cada um. Devolve quantas decisões
-/// automáticas (`timer_timeout`) o log ganhou.
+/// Redoes the fixture's `steps` on Rust's game and checks each one. Returns how many automatic
+/// decisions (`timer_timeout`) the log gained.
 fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
     let mut automatic = 0;
     for step in steps {
         let n = step["n"].as_u64().unwrap();
         let kind = step["kind"].as_str().unwrap();
-        let at = |what: &str| format!("{name} passo {n} ({kind}): {what}");
+        let at = |what: &str| format!("{name} step {n} ({kind}): {what}");
         rig.at(step["at"].as_i64().unwrap());
         *rig.script.lock().unwrap() = step["choices"]
             .as_array()
@@ -432,7 +435,7 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
         assert!(
             rig.script.lock().unwrap().is_empty(),
             "{}",
-            at("o Python sorteou mais vezes do que o Rust")
+            at("Python drew more times than Rust")
         );
 
         let who: Vec<String> = rig
@@ -450,12 +453,12 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
                         message["detail"] = json!(detail);
                     }
                 }
-                assert_eq!(reply, want, "{}", at("resposta"));
+                assert_eq!(reply, want, "{}", at("reply"));
                 if let Some(updates) = step.get("updates") {
-                    // Erro levantado depois de avisos do relógio: todos veem os avisos.
+                    // Error raised after clock notices: everyone sees the notices.
                     for (i, w) in who.iter().enumerate() {
                         let count = if i == seat { 2 } else { 1 };
-                        assert_eq!(got[i].len(), count, "{}", at(&format!("mensagens de {w}")));
+                        assert_eq!(got[i].len(), count, "{}", at(&format!("messages of {w}")));
                         let seen = blank_ids(got[i].last().unwrap());
                         assert_eq!(
                             crc_pair(&seen),
@@ -467,20 +470,25 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
                 } else {
                     for (i, other) in got.iter().enumerate() {
                         let count = usize::from(i == seat);
-                        assert_eq!(other.len(), count, "{}", at("o erro só vai ao autor"));
+                        assert_eq!(
+                            other.len(),
+                            count,
+                            "{}",
+                            at("the error only goes to the author")
+                        );
                     }
                 }
             }
             _ => {
                 if let Some(seat) = author {
                     let reply = blank_ids(&got[seat][0]);
-                    assert_eq!(&reply, &step["reply"], "{}", at("resposta"));
+                    assert_eq!(&reply, &step["reply"], "{}", at("reply"));
                 }
                 let updates = step["updates"].as_object().unwrap();
                 for (i, w) in who.iter().enumerate() {
                     let messages = &got[i];
                     let want = if Some(i) == author { 2 } else { 1 };
-                    assert_eq!(messages.len(), want, "{}", at(&format!("mensagens de {w}")));
+                    assert_eq!(messages.len(), want, "{}", at(&format!("messages of {w}")));
                     let update = messages.last().unwrap();
                     assert_eq!(update["type"], "STATE_UPDATE", "{}", at(w));
                     let seen = blank_ids(update);
@@ -491,7 +499,7 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
                         crc_pair(&seen),
                         updates[w],
                         "{}",
-                        at(&format!("CRC da STATE_UPDATE de {w} (grave com --full)"))
+                        at(&format!("CRC of {w}'s STATE_UPDATE (record with --full)"))
                     );
                 }
             }
@@ -501,14 +509,14 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
             digest(&rig.live.game, &rig.live.st),
             step["digest"],
             "{}",
-            at("resumo do estado")
+            at("state summary")
         );
         let logged = blank_records(rig.new_log_records());
         assert_eq!(
             Value::Array(logged.clone()),
             step["log"],
             "{}",
-            at("registros do log")
+            at("log records")
         );
         automatic += logged
             .iter()
@@ -518,9 +526,9 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
             rig.live.clock_due_at(),
             step["due"].as_i64(),
             "{}",
-            at("o prazo armado")
+            at("the armed deadline")
         );
-        let clock = rig.live.clock().expect("relógio");
+        let clock = rig.live.clock().expect("clock");
         assert_eq!(
             clock.status.name(),
             step["clock"]["status"],
@@ -531,7 +539,7 @@ fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
             clock.active_kind.map(|k| k.name()),
             step["clock"]["kind"].as_str(),
             "{}",
-            at("relógio ativo")
+            at("active clock")
         );
     }
     automatic
@@ -543,7 +551,7 @@ fn replay_fixture(name: &str) {
     let automatic = run_steps(&mut rig, name, &lines[1..]);
     assert!(
         automatic > 0 || name == "so-aviso",
-        "{name}: nenhuma decisão automática"
+        "{name}: no automatic decision"
     );
 }
 
@@ -567,16 +575,16 @@ fn a_zero_time_match_matches_python() {
     replay_fixture("tempo-zero");
 }
 
-/// O Emmitt no nível 8 (duas cartas por turno) contra o Brogan: prazo vencido na primeira e na
-/// segunda carta, `FINISH_PLANNING` e `UNCOMMIT_CARD`, passo a passo contra o Python.
+/// Emmitt at level 8 (two cards per turn) against Brogan: deadline expired on the first and on the
+/// second card, `FINISH_PLANNING` and `UNCOMMIT_CARD`, step by step against Python.
 #[test]
 fn emmitt_with_two_cards_matches_python() {
     replay_fixture("emmitt-contra-brogan");
 }
 
-// ---- O que o Python não tem como gravar ---------------------------------------------------------
+// ---- What Python has no way to record ------------------------------------------------------------
 
-/// A criação de uma partida 1 contra 1 com este `time_control`, como o gravador a montaria.
+/// Creating a 1 versus 1 game with this `time_control`, as the recorder would set it up.
 fn head_1v1(config: Value) -> Value {
     json!({
         "setup": {
@@ -598,7 +606,7 @@ fn long_clock() -> Value {
 }
 
 impl Rig {
-    /// A primeira carta da mão do herói, na última visão dele.
+    /// The first card in the hero's hand, in his last view.
     fn first_card(&self, seat: usize) -> String {
         self.latest[seat]["view"]["teams"]
             .as_object()
@@ -612,7 +620,7 @@ impl Rig {
             .to_string()
     }
 
-    /// Todos marcam pronto, um por vez, `gap` ms de distância.
+    /// Everybody marks ready, one at a time, `gap` ms apart.
     fn ready_all(&mut self, start: i64, gap: i64) {
         for seat in 0..self.heroes.len() {
             self.at(start + gap * seat as i64);
@@ -631,13 +639,13 @@ impl Rig {
     fn player(&self, hero: &str) -> goa2::engine::clock::PlayerClock {
         self.live
             .clock()
-            .expect("relógio")
+            .expect("clock")
             .player(hero)
-            .expect("jogador do relógio")
+            .expect("clock's player")
             .clone()
     }
 
-    /// `proposer` abre uma proposta em `at`; devolve o id dela e o que o proponente recebeu.
+    /// `proposer` opens a proposal at `at`; returns its id and what the proposer received.
     fn propose(&mut self, proposer: usize, proposal: &Value, at: i64) -> (String, Vec<Value>) {
         self.at(at);
         self.say(proposer, proposal);
@@ -645,14 +653,14 @@ impl Rig {
         let id = got[proposer]
             .iter()
             .find(|m| m["type"] == "OVERRIDE_PROPOSED")
-            .unwrap_or_else(|| panic!("sem proposta: {:?}", got[proposer]))["proposal_id"]
+            .unwrap_or_else(|| panic!("no proposal: {:?}", got[proposer]))["proposal_id"]
             .as_str()
             .unwrap()
             .to_string();
         (id, got[proposer].clone())
     }
 
-    /// `seat` vota sim em `at`; devolve o que `watcher` recebeu.
+    /// `seat` votes yes at `at`; returns what `watcher` received.
     fn vote(&mut self, seat: usize, id: &str, at: i64, watcher: usize) -> Vec<Value> {
         self.at(at);
         self.say(
@@ -663,23 +671,23 @@ impl Rig {
     }
 }
 
-/// O defeito 2 do Python, ao contrário: o relógio **continua o mesmo** depois do rewind, e a
-/// negociação da proposta não é cobrada de ninguém.
+/// Python's defect 2, the opposite: the clock **stays the same** after the rewind, and the
+/// proposal's negotiation is charged to nobody.
 #[test]
 fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
     let mut rig = Rig::new("rewind", &head_1v1(long_clock()));
     rig.ready_all(1_000, 0);
     assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 100_000);
 
-    // Arien confirma aos 11 s (gastou 10 s de planejamento) e Brogan aos 31 s (gastou 30 s).
+    // Arien confirms at 11 s (spent 10 s of planning) and Brogan at 31 s (spent 30 s).
     rig.commit(0, 11_000);
     rig.commit(1, 31_000);
     assert_eq!(rig.player("hero_arien").planning_allowance_ms, 90_000);
     assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 70_000);
     let revision = rig.live.clock().unwrap().revision;
 
-    // Voltar para depois da carta do Arien (a decisão 0). A proposta fica aberta 60 s: nenhum
-    // relógio anda nesse tempo.
+    // Going back to after Arien's card (decision 0). The proposal stays open 60 s: no
+    // clock runs in that time.
     let (id, seen) = rig.propose(
         0,
         &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 1}),
@@ -689,20 +697,16 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
         seen.iter().all(|m| m["type"] != "OVERRIDE_RESOLVED"),
         "{seen:?}"
     );
-    assert_eq!(
-        rig.live.clock().unwrap().active_kind,
-        None,
-        "proposta aberta"
-    );
+    assert_eq!(rig.live.clock().unwrap().active_kind, None, "open proposal");
     let seen = rig.vote(1, &id, 100_000, 0);
     let resolved = seen
         .iter()
         .find(|m| m["type"] == "OVERRIDE_RESOLVED")
-        .unwrap_or_else(|| panic!("a proposta não foi resolvida: {seen:?}"));
+        .unwrap_or_else(|| panic!("the proposal was not resolved: {seen:?}"));
     assert_eq!(resolved["outcome"], "applied", "{resolved}");
 
-    // A partida voltou ao planejamento, com o Brogan sem carta; o relógio é o mesmo (não foi
-    // recriado: o Python o recria e volta a esperar os jogadores) e os 60 s não foram cobrados.
+    // The game went back to planning, with Brogan without a card; the clock is the same (it was not
+    // recreated: Python recreates it and goes back to waiting for the players) and the 60 s were not charged.
     assert_eq!(rig.live.st.phase, goa2::domain::state::Phase::Planning);
     let clock = rig.live.clock().unwrap();
     assert_eq!(clock.status.name(), "RUNNING");
@@ -712,9 +716,9 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
     assert_eq!(
         rig.live.clock().unwrap().active_hero_ids,
         ["hero_brogan"],
-        "só o Brogan voltou a pensar"
+        "only Brogan went back to thinking"
     );
-    // E o relógio dele volta a andar do instante da resolução.
+    // And his clock starts running again from the instant of the resolution.
     rig.commit(1, 105_000);
     assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 65_000);
 }
@@ -723,14 +727,14 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
 fn a_rewind_to_an_earlier_turn_keeps_the_bank_and_refills_only_the_turn_pools() {
     let lines = fixture("um-contra-um");
     let mut rig = Rig::new("rewind-turno", &lines[0]);
-    // 25 passos do Python: algumas viradas de turno, bancos já mexidos pelo tempo gasto e pelo
-    // incremento de cada turno.
+    // 25 Python steps: some turn changes, banks already moved by the time spent and by
+    // each turn's increment.
     run_steps(&mut rig, "rewind-turno", &lines[1..=25]);
     let before_turn = {
         let c = rig.live.clock().unwrap();
         (c.turn_round, c.turn_number)
     };
-    assert_ne!(before_turn, (1, 1), "o roteiro virou de turno");
+    assert_ne!(before_turn, (1, 1), "the script changed turn");
     let banks_before: Vec<i64> = ["hero_arien", "hero_brogan"]
         .iter()
         .map(|h| rig.player(h).time_bank_ms)
@@ -738,7 +742,7 @@ fn a_rewind_to_an_earlier_turn_keeps_the_bank_and_refills_only_the_turn_pools() 
     let revision = rig.live.clock().unwrap().revision;
     let at = lines[25]["at"].as_i64().unwrap() + 5_000;
 
-    // Os dois votam voltar ao começo da partida (a decisão 0 é a primeira carta confirmada).
+    // Both vote to go back to the start of the game (decision 0 is the first confirmed card).
     let (id, _) = rig.propose(
         0,
         &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0}),
@@ -748,30 +752,34 @@ fn a_rewind_to_an_earlier_turn_keeps_the_bank_and_refills_only_the_turn_pools() 
     let resolved = seen
         .iter()
         .find(|m| m["type"] == "OVERRIDE_RESOLVED")
-        .unwrap_or_else(|| panic!("a proposta não foi resolvida: {seen:?}"));
+        .unwrap_or_else(|| panic!("the proposal was not resolved: {seen:?}"));
     assert_eq!(resolved["outcome"], "applied", "{resolved}");
     assert_eq!((rig.live.st.round, rig.live.st.turn), (1, 1));
 
     let clock = rig.live.clock().unwrap();
-    assert_eq!(clock.status.name(), "RUNNING", "o relógio não foi recriado");
+    assert_eq!(
+        clock.status.name(),
+        "RUNNING",
+        "the clock was not recreated"
+    );
     assert_eq!((clock.turn_round, clock.turn_number), (1, 1));
     assert!(clock.revision > revision);
     assert_eq!(clock.consecutive_automatic_turns, 0);
     for (i, hero) in ["hero_arien", "hero_brogan"].iter().enumerate() {
         let p = rig.player(hero);
-        // O tempo do turno volta cheio (a mesa vai jogá-lo de novo) e o banco continua o mesmo:
-        // nem volta ao inicial nem ganha um incremento de turno.
+        // The turn time comes back full (the table will play it again) and the bank stays the same:
+        // it neither goes back to the initial nor gains a turn increment.
         assert_eq!(p.planning_allowance_ms, 6_000, "{hero}");
         assert_eq!(p.resolution_allowance_ms, 8_000, "{hero}");
         assert_eq!(p.time_bank_ms, banks_before[i], "{hero}");
     }
 }
 
-/// A família `pause`: depois do voto o relógio congela (ninguém é cobrado) e só volta quando todos
-/// marcam pronto; enquanto isso nenhuma outra proposta abre.
+/// The `pause` family: after the vote the clock freezes (nobody is charged) and only comes back when everyone
+/// marks ready; meanwhile no other proposal opens.
 #[test]
 fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
-    let mut rig = Rig::new("pausa", &head_1v1(long_clock()));
+    let mut rig = Rig::new("pause", &head_1v1(long_clock()));
     rig.ready_all(1_000, 0);
 
     let (id, _) = rig.propose(
@@ -779,7 +787,7 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
         &json!({"type": "PROPOSE_OVERRIDE", "family": "pause"}),
         11_000,
     );
-    // Proposta aberta: o tempo não anda.
+    // Open proposal: time does not run.
     assert_eq!(rig.live.clock().unwrap().active_kind, None);
     let seen = rig.vote(1, &id, 12_000, 0);
     assert!(
@@ -791,11 +799,11 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
     assert_eq!(
         rig.live.clock_due_at(),
         None,
-        "nenhum prazo armado em pausa"
+        "no deadline armed while paused"
     );
     assert_eq!(rig.player("hero_arien").planning_allowance_ms, 90_000);
 
-    // Pausada, uma proposta nova é recusada.
+    // Paused, a new proposal is refused.
     rig.at(30_000);
     rig.say(1, &json!({"type": "PROPOSE_OVERRIDE", "family": "pause"}));
     let got = rig.drain();
@@ -804,7 +812,7 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
         "The match is paused; every player must ready up to resume"
     );
 
-    // Dois minutos depois todos marcam pronto: o relógio volta de onde parou.
+    // Two minutes later everyone marks ready: the clock comes back from where it stopped.
     rig.ready_all(150_000, 1_000);
     assert_eq!(rig.live.clock().unwrap().status.name(), "RUNNING");
     assert_eq!(rig.player("hero_arien").planning_allowance_ms, 90_000);
@@ -815,8 +823,8 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
     );
 }
 
-/// Um override de `patch` aprovado com o relógio andando: a votação não cobra ninguém (o relógio
-/// para na abertura), a operação vale e o relógio volta a andar; o `ov_patch` fica no log.
+/// An approved `patch` override with the clock running: the vote charges nobody (the clock
+/// stops on opening), the operation counts and the clock runs again; the `ov_patch` stays in the log.
 #[test]
 fn a_patch_vote_charges_nobody_and_the_clock_runs_again() {
     let mut rig = Rig::new("patch", &head_1v1(long_clock()));
@@ -832,17 +840,13 @@ fn a_patch_vote_charges_nobody_and_the_clock_runs_again() {
                 "args": {"hero_id": "hero_brogan", "value": 11}}),
         20_000,
     );
-    assert_eq!(
-        rig.live.clock().unwrap().active_kind,
-        None,
-        "proposta aberta"
-    );
-    // A mesa leva 60 s votando: o Brogan não paga por isso.
+    assert_eq!(rig.live.clock().unwrap().active_kind, None, "open proposal");
+    // The table spends 60 s voting: Brogan does not pay for it.
     let seen = rig.vote(1, &id, 80_000, 0);
     let resolved = seen
         .iter()
         .find(|m| m["type"] == "OVERRIDE_RESOLVED")
-        .unwrap_or_else(|| panic!("a proposta não foi resolvida: {seen:?}"));
+        .unwrap_or_else(|| panic!("the proposal was not resolved: {seen:?}"));
     assert_eq!(resolved["outcome"], "applied", "{resolved}");
     assert_eq!(rig.live.st.heroes[1].gold, 11);
     assert_eq!(
@@ -851,7 +855,7 @@ fn a_patch_vote_charges_nobody_and_the_clock_runs_again() {
     );
     assert!(
         rig.live.clock().unwrap().active_kind.is_some(),
-        "o relógio volta a andar"
+        "the clock runs again"
     );
     let logged = rig.new_log_records();
     assert_eq!(logged.len(), 1, "{logged:?}");
@@ -861,11 +865,11 @@ fn a_patch_vote_charges_nobody_and_the_clock_runs_again() {
     assert_eq!(logged[0]["voters"], json!(["hero_arien", "hero_brogan"]));
 }
 
-/// Com a partida pausada só o `reveal_player` pode ser proposto (a mesa recupera um lugar sem
-/// ninguém marcar pronto); o link vai aos jogadores e a partida segue pausada.
+/// With the game paused only `reveal_player` can be proposed (the table recovers a seat without
+/// anybody marking ready); the link goes to the players and the game stays paused.
 #[test]
 fn a_player_link_can_be_revealed_while_the_match_is_paused() {
-    let mut rig = Rig::new("revelar", &head_1v1(long_clock()));
+    let mut rig = Rig::new("reveal", &head_1v1(long_clock()));
     rig.ready_all(1_000, 0);
     let (id, _) = rig.propose(
         0,
@@ -875,7 +879,7 @@ fn a_player_link_can_be_revealed_while_the_match_is_paused() {
     rig.vote(1, &id, 12_000, 0);
     assert_eq!(rig.live.clock().unwrap().status.name(), "PAUSED");
 
-    // Uma operação de `patch` é recusada na entrada; revelar o link, não.
+    // A `patch` operation is refused on entry; revealing the link is not.
     rig.at(20_000);
     rig.say(
         0,
@@ -904,22 +908,22 @@ fn a_player_link_can_be_revealed_while_the_match_is_paused() {
             .iter()
             .filter(|m| m["type"] == "PLAYER_LINK_REVEALED")
             .collect();
-        assert_eq!(links.len(), 1, "jogador {seat}: {received:?}");
+        assert_eq!(links.len(), 1, "player {seat}: {received:?}");
         assert_eq!(links[0]["hero_id"], "hero_brogan");
         assert_eq!(links[0]["token"], "token_hero_brogan");
     }
     assert!(
         got[2].iter().all(|m| m["type"] != "PLAYER_LINK_REVEALED"),
-        "o espectador não recebe o token: {:?}",
+        "the spectator does not receive the token: {:?}",
         got[2]
     );
     assert_eq!(rig.live.clock().unwrap().status.name(), "PAUSED");
 }
 
-/// A ultimate do Emmitt joga duas cartas: confirmar a primeira não fecha o planejamento, então o
-/// prazo dele continua correndo. Vencido sem nada confirmado, o Python confirma uma carta
-/// sorteada e fecha o planejamento na sequência (`_apply_planning_timeout`); vencido com a
-/// primeira confirmada, só fecha.
+/// Emmitt's ultimate plays two cards: confirming the first does not close planning, so
+/// his deadline keeps running. Expired with nothing confirmed, Python confirms a
+/// drawn card and closes planning right after (`_apply_planning_timeout`); expired with the
+/// first confirmed, it only closes.
 #[test]
 fn emmitt_with_the_second_card_open_keeps_the_planning_clock_running() {
     for commits_first in [false, true] {
@@ -937,7 +941,7 @@ fn emmitt_with_the_second_card_open_keeps_the_planning_clock_running() {
             rig.commit(0, 2_000);
             assert!(
                 !rig.player("hero_emmitt").planning_complete,
-                "a segunda carta está em aberto"
+                "the second card is open"
             );
         }
         rig.commit(1, 3_000);

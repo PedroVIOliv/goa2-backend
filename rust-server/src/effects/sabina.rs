@@ -1,8 +1,8 @@
-//! Efeitos de Sabina. Referência: `goa2/scripts/sabina_effects.py`.
+//! Sabina's effects. Reference: `goa2/scripts/sabina_effects.py`.
 //!
-//! A ultimate (Big Sodding Gun) soma +2 de ataque e de alcance ao ataque básico (as auras saem
-//! dos dados) e faz o herói inimigo empurrado descartar ou ser derrotado (a passiva
-//! `AfterPush`, abaixo).
+//! The ultimate (Big Sodding Gun) adds +2 attack and range to the basic attack (the auras come from
+//! the data) and makes the pushed enemy hero discard or be defeated (the `AfterPush`
+//! passive, below).
 
 use super::prelude::*;
 
@@ -24,7 +24,7 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
     .into()
 }
 
-/// Um lacaio (qualquer time) no raio.
+/// A minion (any team) in the radius.
 fn minion_in_radius(radius: Option<i32>) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Minion),
@@ -32,7 +32,7 @@ fn minion_in_radius(radius: Option<i32>) -> Vec<Filter> {
     ]
 }
 
-/// Um lacaio aliado no raio.
+/// An allied minion in the radius.
 fn friendly_minion_in_radius(radius: Option<i32>) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Minion),
@@ -41,8 +41,8 @@ fn friendly_minion_in_radius(radius: Option<i32>) -> Vec<Filter> {
     ]
 }
 
-/// Listen Up, Roger Roger, Ready and Waiting: "Troque dois lacaios no raio." O último ignora a
-/// imunidade do lacaio pesado.
+/// Listen Up, Roger Roger, Ready and Waiting: "Swap two minions in the radius." The last one ignores the
+/// heavy minion's immunity.
 fn swap_two_minions(
     radius: Option<i32>,
     prompts: (&'static str, &'static str),
@@ -69,7 +69,7 @@ fn swap_two_minions(
     ]
 }
 
-/// `_build_minion_move_steps`: um lacaio aliado no raio anda 1 casa, para uma casa no raio.
+/// `_build_minion_move_steps`: an allied minion in the radius moves 1 tile, to a tile in the radius.
 fn minion_move_steps(radius: Option<i32>, minion: Key, dest: Key) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -102,8 +102,8 @@ fn minion_move_steps(radius: Option<i32>, minion: Key, dest: Key) -> Vec<Frame> 
     ]
 }
 
-/// Troop Movement, Marching Orders, Path to Victory: o movimento do lacaio e as repetições.
-/// Os dois primeiros repetem uma vez; o Path to Victory, até duas.
+/// Troop Movement, Marching Orders, Path to Victory: the minion's movement and the repeats.
+/// The first two repeat once; Path to Victory, up to two.
 fn minion_moves(radius: Option<i32>, keys: [Key; 4], more: Option<u8>) -> Vec<Frame> {
     let [minion, dest, minion_again, dest_again] = keys;
     let mut steps = minion_move_steps(radius, minion, dest);
@@ -121,8 +121,8 @@ fn minion_moves(radius: Option<i32>, keys: [Key; 4], more: Option<u8>) -> Vec<Fr
     steps
 }
 
-/// Steady Advance e Unwavering Resolve: com 2 ou mais lacaios aliados no raio, pode recuperar
-/// uma carta descartada; se recuperar, pode mover.
+/// Steady Advance and Unwavering Resolve: with 2 or more allied minions in the radius, may retrieve
+/// a discarded card; if it retrieves, may move.
 fn retrieve_then_move(hero: u8, radius: Option<i32>, distance: i32) -> Vec<Frame> {
     vec![
         CountStep::units(friendly_minion_in_radius(radius), Key::FriendlyMinionCount).into(),
@@ -154,8 +154,8 @@ fn retrieve_then_move(hero: u8, radius: Option<i32>, distance: i32) -> Vec<Frame
     ]
 }
 
-/// `_targeting_time_adjacent_attack`: o alvo é escolhido e a adjacência medida antes do ataque,
-/// porque o ataque pode derrotá-lo e tirá-lo do tabuleiro.
+/// `_targeting_time_adjacent_attack`: the target is chosen and the adjacency measured before the attack,
+/// because the attack may defeat it and remove it from the board.
 fn targeting_time_adjacent_attack(me: EntityId, stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -179,7 +179,7 @@ fn targeting_time_adjacent_attack(me: EntityId, stats: CardStats) -> Vec<Frame> 
     ]
 }
 
-/// Um lacaio inimigo ao lado.
+/// An adjacent enemy minion.
 fn adjacent_enemy_minion() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Minion),
@@ -188,7 +188,7 @@ fn adjacent_enemy_minion() -> Vec<Filter> {
     ]
 }
 
-/// Quickdraw, Gunslinger, Dead Shot: "+N de ataque se o alvo jogou carta de ataque neste turno."
+/// Quickdraw, Gunslinger, Dead Shot: "+N attack if the target played an attack card this turn."
 fn played_card_bonus(stats: CardStats, bonus: i64) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -197,7 +197,7 @@ fn played_card_bonus(stats: CardStats, bonus: i64) -> Vec<Frame> {
             vec![Filter::within(stats.range), Filter::enemy()],
         )
         .into(),
-        // `RangeFilter(max_range=0)` a partir do alvo só deixa passar o próprio alvo.
+        // `RangeFilter(max_range=0)` from the target only lets the target itself through.
         CountStep::units(
             vec![
                 Filter::Range(RangeFilter {
@@ -235,8 +235,8 @@ fn played_card_bonus(stats: CardStats, bonus: i64) -> Vec<Frame> {
     ]
 }
 
-/// Close Support e Covering Fire: "um herói inimigo no raio ao lado de um lacaio seu descarta
-/// uma carta, se puder" (no Covering Fire, ou é derrotado).
+/// Close Support and Covering Fire: "an enemy hero in the radius next to one of your minions discards
+/// a card, if able" (with Covering Fire, or is defeated).
 fn support_fire(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
     let victim = Key::SupportVictim;
     vec![
@@ -267,7 +267,7 @@ fn support_fire(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
     ]
 }
 
-/// As cartas de Sabina.
+/// Sabina's cards.
 #[derive(Debug)]
 pub struct Sabina;
 
@@ -288,7 +288,7 @@ impl HeroEffects for Sabina {
                 }
                 .into(),
             ],
-            // `RogerRogerEffect` repete o `ListenUpEffect` com outro raio.
+            // `RogerRogerEffect` repeats the `ListenUpEffect` with another radius.
             "listen_up" | "roger_roger" => swap_two_minions(
                 stats.radius,
                 (
@@ -311,7 +311,7 @@ impl HeroEffects for Sabina {
                     ..AttackSequence::new(stats.primary_value, stats.range)
                 }
                 .into(),
-                // O alvo ainda está ao lado depois do ataque (a defesa pode tê-lo movido)?
+                // Is the target still next to you after the attack (the defense may have moved it)?
                 Step::CheckAdjacency {
                     unit_a: me,
                     unit_b_key: Key::VictimId,
@@ -397,20 +397,20 @@ impl HeroEffects for Sabina {
                 ]);
                 steps
             }
-            // A ultimate não tem passos: as auras vêm dos dados e a passiva é `passive_steps`.
+            // The ultimate has no steps: the auras come from the data and the passive is `passive_steps`.
             "big_sodding_gun" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Big Sodding Gun, `AfterPush`: o herói inimigo empurrado descarta uma carta ou é derrotado.
+    /// Big Sodding Gun, `AfterPush`: the pushed enemy hero discards a card or is defeated.
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "big_sodding_gun" {
             return None;
         }
         let pushed = play.st.ctx.entity(Key::PushVictimId);
-        // Lacaio e aliado não contam: só herói inimigo.
+        // Minions and allies do not count: only an enemy hero.
         let enemy_hero = pushed.is_some_and(|e| {
             trigger == Trigger::AfterPush
                 && play.st.hero_of(e).is_some()

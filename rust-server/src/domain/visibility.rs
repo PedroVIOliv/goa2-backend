@@ -1,12 +1,12 @@
-//! O que cada destinatário pode ver além da visão: o pedido de decisão, quem está sendo esperado
-//! e os eventos (`goa2/server/visibility.py`).
+//! What each recipient can see besides the view: the decision request, who is being waited for
+//! and the events (`goa2/server/visibility.py`).
 //!
-//! `events_for` filtra o JSON do evento como o Python (`events_for_viewer`): mexe só em
-//! `metadata`, onde anula todo texto que seja o id de uma carta escondida do destinatário e, em
-//! chaves com "card" ou "spell" no caminho, o nome de uma carta escondida; os `None` que sobram
-//! saem das listas dessas chaves. `TOKEN_PLACED` de uma mina virada que o destinatário não pôs
-//! anuncia só `token_type: "mine"`. `GUESSED_CARD_REVEALED` e `CARD_REVEALED` são revelações
-//! públicas e passam inteiros.
+//! `events_for` filters the event JSON like Python (`events_for_viewer`): it only touches
+//! `metadata`, where it nulls every text that is the id of a card hidden from the recipient and, in
+//! keys with "card" or "spell" in the path, the name of a hidden card; the leftover `None`s
+//! leave the lists of those keys. `TOKEN_PLACED` of a face-down mine that the recipient did not place
+//! announces only `token_type: "mine"`. `GUESSED_CARD_REVEALED` and `CARD_REVEALED` are public
+//! reveals and pass whole.
 
 use crate::data::CardState;
 use crate::domain::state::{CardId, EntityKind, Game, State};
@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 
-/// `awaiting_input_hero_ids`: quem o pedido em aberto espera. É público: vai a todos.
+/// `awaiting_input_hero_ids`: who the open request waits for. It is public: goes to everyone.
 pub fn awaiting(game: &Game, st: &State) -> Vec<String> {
     let Some(request) = &st.request else {
         return Vec::new();
@@ -53,9 +53,9 @@ fn can_answer(game: &Game, player: Player, viewer: Viewer) -> bool {
     }
 }
 
-/// `input_request_for_viewer`: o pedido (`request`, o `to_dict()` inteiro de
-/// `Session::input_request`) só vai a quem pode responder. No pedido simultâneo (upgrade) cada um
-/// recebe só a sua entrada de `players`, e quem não tem upgrade pendente não recebe nada.
+/// `input_request_for_viewer`: the request (`request`, the whole `to_dict()` of
+/// `Session::input_request`) only goes to whoever can answer. In the simultaneous request (upgrade) each one
+/// receives only their own `players` entry, and whoever has no pending upgrade receives nothing.
 pub fn request_for(game: &Game, st: &State, request: &Value, viewer: Viewer) -> Option<Value> {
     let player = st.request.as_ref()?.player;
     if !can_answer(game, player, viewer) {
@@ -76,9 +76,9 @@ pub fn request_for(game: &Game, st: &State, request: &Value, viewer: Viewer) -> 
     Some(payload)
 }
 
-/// `_card_visible_to`: `Some(true)` se o destinatário (`me`, `None` no espectador) vê a carta,
-/// `Some(false)` se ela é segredo para ele, `None` se a carta não está em lugar nenhum. A ordem
-/// dos testes é a de `_card_location`: o baralho do herói é o catálogo e só vale por último.
+/// `_card_visible_to`: `Some(true)` if the recipient (`me`, `None` for the spectator) sees the card,
+/// `Some(false)` if it is a secret to them, `None` if the card is nowhere. The order
+/// of the tests is that of `_card_location`: the hero's deck is the catalog and only counts last.
 pub fn card_visible_to(game: &Game, st: &State, c: CardId, me: Option<u8>) -> Option<bool> {
     let owner = game.card_owner(c)?;
     let hs = &st.heroes[owner as usize];
@@ -88,12 +88,12 @@ pub fn card_visible_to(game: &Game, st: &State, c: CardId, me: Option<u8>) -> Op
     if hs.hand.contains(&c) {
         return Some(own);
     }
-    // A carta da vez e a segunda carta (Emmitt, Alternative Timelines) seguem a mesma regra:
-    // o dono as vê, os outros só depois de viradas para cima.
+    // The turn's card and the second card (Emmitt, Alternative Timelines) follow the same rule:
+    // the owner sees them, the others only after they are turned face up.
     if hs.current == Some(c) || hs.extra == Some(c) {
         return Some(own || !facedown);
     }
-    // Virada para baixo fora da mão é anônima até para o dono.
+    // Face down outside the hand is anonymous even to the owner.
     if hs.played.contains(&Some(c)) || hs.discard.contains(&c) {
         return Some(!facedown);
     }
@@ -110,7 +110,7 @@ pub fn card_visible_to(game: &Game, st: &State, c: CardId, me: Option<u8>) -> Op
     hero.deck.contains(&c).then_some(own)
 }
 
-/// O que o filtro sabe do destinatário: calcula a lista de nomes escondidos só se alguém pedir.
+/// What the filter knows about the recipient: computes the list of hidden names only if someone asks.
 struct Filter<'a> {
     game: &'a Game,
     st: &'a State,
@@ -119,7 +119,7 @@ struct Filter<'a> {
 }
 
 impl<'a> Filter<'a> {
-    /// `_hidden_card_names`: o nome de toda carta escondida do destinatário.
+    /// `_hidden_card_names`: the name of every card hidden from the recipient.
     fn hidden_names(&self) -> &HashSet<&'a str> {
         self.hidden_names.get_or_init(|| {
             (0..self.game.cards.len() as CardId)
@@ -129,8 +129,8 @@ impl<'a> Filter<'a> {
         })
     }
 
-    /// `_sanitize_card_values`. `card_key`: algum pedaço do caminho da chave tem "card" ou
-    /// "spell" (no Python o teste é no caminho inteiro, e os dois textos não têm ponto).
+    /// `_sanitize_card_values`. `card_key`: some piece of the key's path has "card" or
+    /// "spell" (in Python the test is on the whole path, and the two texts have no dot).
     fn sanitize(&self, value: &Value, card_key: bool) -> Value {
         match value {
             Value::Object(map) => map
@@ -159,8 +159,8 @@ impl<'a> Filter<'a> {
         }
     }
 
-    /// `_token_identity_visible` para a ficha de id `id`: só a mina virada esconde quem é, e só de
-    /// quem não a pôs. Texto que não é de ficha (ou ficha que não é mina): visível.
+    /// `_token_identity_visible` for the token of id `id`: only the face-down mine hides who it is, and only from
+    /// whoever did not place it. Text that is not a token's (or a token that is not a mine): visible.
     fn token_identity_visible(&self, id: &str) -> bool {
         let found = self.st.token_pool.iter().flatten().find(|&&e| {
             let ent = &self.st.entities[e as usize];
@@ -174,8 +174,8 @@ impl<'a> Filter<'a> {
     }
 }
 
-/// `events_for_viewer`: os eventos sem o que o destinatário não pode ver. O visualizador de
-/// administrador (`Viewer::All`) vê tudo.
+/// `events_for_viewer`: the events without what the recipient cannot see. The administrator
+/// viewer (`Viewer::All`) sees everything.
 pub fn events_for(game: &Game, st: &State, events: &[Value], viewer: Viewer) -> Vec<Value> {
     let me = match viewer {
         Viewer::All => return events.to_vec(),

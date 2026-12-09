@@ -1,15 +1,15 @@
-//! O limite de criação de partidas por IP (`server/rate_limit.py`): uma janela deslizante em
-//! memória, e o IP do cliente como o uvicorn o enxerga atrás de um proxy.
+//! The game creation limit per IP (`server/rate_limit.py`): a sliding window in
+//! memory, and the client's IP as uvicorn sees it behind a proxy.
 //!
-//! Igual ao Python: `GOA2_CREATE_LIMIT_PER_HOUR` criações por hora por IP (padrão 5), a conta só
-//! anda quando a partida foi **criada** (um pedido recusado por mapa ou herói não gasta), e a
-//! conferência vem antes das outras validações. No Python a conferência e o gasto não têm `await`
-//! no meio, então pedidos juntos não passam todos pelo teto; aqui o mesmo vem da trava assíncrona
-//! que `Limiter::begin` entrega junto com o `Budget`.
+//! Same as Python: `GOA2_CREATE_LIMIT_PER_HOUR` creations per hour per IP (default 5), the count only
+//! advances when the game was **created** (a request refused for map or hero does not spend), and the
+//! check comes before the other validations. In Python the check and the spend have no `await`
+//! in between, so simultaneous requests do not all pass the cap; here the same comes from the async lock
+//! that `Limiter::begin` hands over along with the `Budget`.
 //!
-//! **Teto de memória.** Cada IP guarda no máximo `limit` instantes, e a varredura do Python
-//! (`_maybe_sweep`: a cada 1.024 IPs, ou uma vez por janela) joga fora os IPs vencidos; só entram no
-//! mapa os IPs que criaram uma partida.
+//! **Memory cap.** Each IP keeps at most `limit` instants, and Python's sweep
+//! (`_maybe_sweep`: every 1,024 IPs, or once per window) throws out the expired IPs; only IPs that created a game enter the
+//! map.
 
 use axum::http::HeaderMap;
 use std::collections::{HashMap, VecDeque};
@@ -36,7 +36,7 @@ pub struct Limiter {
     inner: Mutex<Inner>,
 }
 
-/// A vez de um IP: segura a trava do limitador até `spend` (ou até ser largada sem gastar).
+/// An IP's turn: holds the limiter's lock until `spend` (or until it is dropped without spending).
 pub struct Budget<'a> {
     guard: MutexGuard<'a, Inner>,
     limiter: &'a Limiter,
@@ -61,12 +61,12 @@ impl Limiter {
         }
     }
 
-    /// `check_creation_budget`: `Err(segundos)` se o IP já gastou as criações da janela.
+    /// `check_creation_budget`: `Err(seconds)` if the IP already spent the window's creations.
     pub async fn begin(&self, ip: &str) -> Result<Budget<'_>, u64> {
         self.begin_at(ip, Instant::now()).await
     }
 
-    /// `begin` com o instante dado (os testes avançam o relógio sem esperar).
+    /// `begin` with the given instant (the tests advance the clock without waiting).
     pub async fn begin_at(&self, ip: &str, now: Instant) -> Result<Budget<'_>, u64> {
         let mut guard = self.inner.lock().await;
         if let Some(wait) = self.retry_after(&mut guard, ip, now) {
@@ -80,7 +80,7 @@ impl Limiter {
         })
     }
 
-    /// `retry_after`: segundos até o IP poder criar de novo, ou `None` se pode agora.
+    /// `retry_after`: seconds until the IP can create again, or `None` if it can now.
     fn retry_after(&self, inner: &mut Inner, ip: &str, now: Instant) -> Option<u64> {
         let hits = inner.hits.get_mut(ip)?;
         while hits.front().is_some_and(|t| *t + self.window <= now) {
@@ -98,14 +98,14 @@ impl Limiter {
         Some(left.as_secs() + u64::from(left.subsec_nanos() > 0)).map(|s| s.max(1))
     }
 
-    /// Quantos IPs a janela está contando.
+    /// How many IPs the window is counting.
     pub async fn tracked_ips(&self) -> usize {
         self.inner.lock().await.hits.len()
     }
 }
 
 impl Budget<'_> {
-    /// `spend_creation_budget`: a partida foi criada.
+    /// `spend_creation_budget`: the game was created.
     pub fn spend(mut self) {
         let Budget { limiter, now, .. } = self;
         let ip = std::mem::take(&mut self.ip);
@@ -122,7 +122,7 @@ impl Budget<'_> {
 }
 
 impl Limiter {
-    /// `_maybe_sweep`: tira os IPs sem criação dentro da janela.
+    /// `_maybe_sweep`: removes the IPs with no creation within the window.
     fn maybe_sweep(&self, inner: &mut Inner, now: Instant) {
         if inner.hits.len() < inner.sweep_at_size
             && now.saturating_duration_since(inner.last_sweep) < self.window
@@ -145,14 +145,14 @@ pub fn too_many_text(wait: u64) -> String {
     format!("Too many games created from your network; try again in {minutes} {unit}")
 }
 
-/// O IP do cliente como o `request.client.host` do Python atrás do `ProxyHeadersMiddleware` do
-/// uvicorn: o `X-Forwarded-For` só vale se quem fala com o servidor está em `trusted`
-/// (`FORWARDED_ALLOW_IPS`, o mesmo nome e padrão do uvicorn; `*` confia em todos). Com `*` vale o
-/// primeiro da lista; senão, o primeiro da direita para a esquerda que não é confiável. Sem
-/// endereço de conexão (um teste que não liga o servidor a um socket), `unknown`, como o Python.
+/// The client's IP like Python's `request.client.host` behind uvicorn's
+/// `ProxyHeadersMiddleware`: the `X-Forwarded-For` only counts if whoever talks to the server is in `trusted`
+/// (`FORWARDED_ALLOW_IPS`, the same name and default as uvicorn; `*` trusts everyone). With `*` the
+/// first in the list counts; otherwise, the first from right to left that is not trusted. Without a
+/// connection address (a test that does not bind the server to a socket), `unknown`, like Python.
 ///
-/// ponytail: só IPs exatos e `*`; o uvicorn também aceita redes (CIDR). Acrescentar quando um
-/// proxy de verdade pedir.
+/// ponytail: only exact IPs and `*`; uvicorn also accepts networks (CIDR). Add when a real
+/// proxy asks for it.
 pub fn client_ip(peer: Option<SocketAddr>, headers: &HeaderMap, trusted: &[String]) -> String {
     let Some(peer) = peer else {
         return "unknown".into();
@@ -189,37 +189,37 @@ mod tests {
     async fn the_window_slides_and_only_a_spent_creation_counts() {
         let limiter = Limiter::with_window(2, Duration::from_secs(100));
         let t0 = Instant::now();
-        // Gastar duas.
+        // Spending two.
         for i in 0..2 {
             let budget = limiter
                 .begin_at("1.1.1.1", t0 + Duration::from_secs(i))
                 .await;
-            budget.map_err(|_| ()).expect("cabe").spend();
+            budget.map_err(|_| ()).expect("fits").spend();
         }
-        // Uma que não gasta (a validação recusou) não conta.
+        // One that does not spend (the validation refused) does not count.
         let wait = limiter
             .begin_at("1.1.1.1", t0 + Duration::from_secs(10))
             .await
             .err()
-            .expect("esgotado");
+            .expect("exhausted");
         assert_eq!(
             wait, 90,
-            "100 s da primeira criação menos os 10 que passaram"
+            "100 s from the first creation minus the 10 that passed"
         );
-        // Outro IP não é afetado.
+        // Another IP is not affected.
         drop(
             limiter
                 .begin_at("2.2.2.2", t0)
                 .await
                 .map_err(|_| ())
-                .expect("outro ip"),
+                .expect("another ip"),
         );
         assert_eq!(
             limiter.tracked_ips().await,
             1,
-            "quem não gastou não entra no mapa"
+            "whoever did not spend does not enter the map"
         );
-        // A primeira sai da janela e uma vaga abre.
+        // The first leaves the window and a slot opens.
         let budget = limiter
             .begin_at("1.1.1.1", t0 + Duration::from_secs(101))
             .await;
@@ -240,7 +240,7 @@ mod tests {
                 .spend();
         }
         assert_eq!(limiter.tracked_ips().await, SWEEP_MIN);
-        // Uma janela depois, o próximo IP novo varre os vencidos.
+        // A window later, the next new IP sweeps the expired ones.
         let later = t0 + Duration::from_secs(11);
         limiter
             .begin_at("9.9.9.9", later)
@@ -273,12 +273,12 @@ mod tests {
         headers.insert("x-forwarded-for", "203.0.113.9, 10.0.0.5".parse().unwrap());
         let peer = |ip: &str| Some(SocketAddr::new(ip.parse().unwrap(), 1234));
         let trusted = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // Quem fala com o servidor não é de confiança: o cabeçalho é ignorado.
+        // Whoever talks to the server is not trusted: the header is ignored.
         assert_eq!(
             client_ip(peer("198.51.100.1"), &headers, &trusted(&["127.0.0.1"])),
             "198.51.100.1"
         );
-        // De confiança: o primeiro da direita que não é confiável.
+        // Trusted: the first from the right that is not trusted.
         assert_eq!(
             client_ip(
                 peer("127.0.0.1"),
@@ -291,18 +291,18 @@ mod tests {
             client_ip(peer("127.0.0.1"), &headers, &trusted(&["127.0.0.1"])),
             "10.0.0.5"
         );
-        // `*`: o primeiro da lista.
+        // `*`: the first in the list.
         assert_eq!(
             client_ip(peer("192.0.2.7"), &headers, &trusted(&["*"])),
             "203.0.113.9"
         );
-        // Sem cabeçalho ou sem endereço.
+        // No header or no address.
         assert_eq!(
             client_ip(peer("127.0.0.1"), &HeaderMap::new(), &trusted(&["*"])),
             "127.0.0.1"
         );
         assert_eq!(client_ip(None, &headers, &trusted(&["*"])), "unknown");
-        // IPv4 dentro de IPv6 vira IPv4.
+        // IPv4 inside IPv6 becomes IPv4.
         assert_eq!(
             client_ip(peer("::ffff:192.0.2.7"), &HeaderMap::new(), &[]),
             "192.0.2.7"

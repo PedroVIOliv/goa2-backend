@@ -1,24 +1,24 @@
-//! Efeitos do Emmitt. Referência: `goa2/scripts/emmitt_effects.py`.
+//! Emmitt's effects. Reference: `goa2/scripts/emmitt_effects.py`.
 //!
-//! Os ataques que defendem com iniciativa (`defense_uses_initiative`), a inversão de iniciativa do
-//! Reverse Time, as fichas Glitch (lotes de colocação com espaçamento mínimo e limpeza no fim do
-//! turno), as cartas que olham o que o herói resolveu ou onde as unidades estavam na virada do
-//! turno, e o Time Capsule, que devolve o descarte do turno. A ultimate (duas cartas por turno)
-//! mora em `phases.rs`: o efeito dela não tem passos.
+//! The attacks that defend with initiative (`defense_uses_initiative`), Reverse Time's
+//! initiative inversion, the Glitch tokens (placement batches with minimum spacing and cleanup at the end of the
+//! turn), the cards that look at what the hero resolved or where the units were at the turn
+//! change, and Time Capsule, which returns the turn's discard. The ultimate (two cards per turn)
+//! lives in `phases.rs`: its effect has no steps.
 
 use super::prelude::*;
 use crate::engine::active::AffectsFilter;
 use crate::engine::steps::markers::{OptIn, PlaceTokenBatch, SlotRule, TokenBatch};
 use crate::engine::steps::utility::CountStep;
 
-/// `GLITCH_SPACING`: a distância mínima (geométrica) entre duas fichas do mesmo lote.
+/// `GLITCH_SPACING`: the minimum (geometric) distance between two tokens of the same batch.
 const GLITCH_SPACING: i32 = 3;
 
-/// Quantas cartas de um time cabem no Time Capsule: o maior jogo tem 10 heróis, 5 por time.
+/// How many cards of a team fit in the Time Capsule: the largest game has 10 heroes, 5 per team.
 const MAX_ELIGIBLE: usize = 5;
 
-/// `_glitch_slot_filters`/`PlaceTokenBatchStep`: o lote de Glitch de cada carta. O raio fica no
-/// contexto (`radius_key`), porque os itens o mudam.
+/// `_glitch_slot_filters`/`PlaceTokenBatchStep`: each card's Glitch batch. The radius is kept in the
+/// context (`radius_key`), because items change it.
 macro_rules! glitch_batch {
     ($radius:expr, $placed:expr, $opt_in:expr, [$($hex:expr),+]) => {
         TokenBatch {
@@ -34,7 +34,7 @@ macro_rules! glitch_batch {
     };
 }
 
-/// "Posso colocar 3 fichas?" do Flashback (o "se você fizer" do texto).
+/// Flashback's "Can I place 3 tokens?" (the "if you do" of the text).
 const fn flashback_opt_in(prompt: &'static str) -> Option<OptIn> {
     Some(OptIn {
         prompt,
@@ -82,13 +82,13 @@ fn set_flag(key: Key, value: Val) -> Frame {
     Step::SetContextFlag { key, value }.into()
 }
 
-/// `HeroRef::Key(key)`: o herói guardado na chave responde.
+/// `HeroRef::Key(key)`: the hero stored under the key answers.
 fn answered_by(key: Key) -> Option<HeroRef> {
     Some(HeroRef::Key(key))
 }
 
-/// `_InitiativeAsDefenseAttack`: ataque ao lado em que quem defende usa a iniciativa no lugar da
-/// defesa (`range_val=1` fixo).
+/// `_InitiativeAsDefenseAttack`: adjacent attack in which the defender uses initiative in place of
+/// defense (`range_val=1` fixed).
 fn initiative_attack(stats: CardStats) -> Vec<Frame> {
     vec![
         AttackSequence {
@@ -99,7 +99,7 @@ fn initiative_attack(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `ReverseTimeEffect`: ataque ao lado e, depois dele, a inversão de iniciativa do turno seguinte.
+/// `ReverseTimeEffect`: adjacent attack and, after it, the initiative inversion of the next turn.
 fn reverse_time(play: &Play, stats: CardStats) -> Vec<Frame> {
     let effect = ActiveEffect {
         is_active: true,
@@ -120,9 +120,9 @@ fn reverse_time(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `TimeCapsuleEffect._build_retrieval_steps`: quem pode (o Emmitt sempre, os aliados no raio) e
-/// tem descarte neste turno escolhe, tudo ou nada, devolver o descarte do turno. A lista de quem
-/// pode e as cartas de cada um saem na hora de montar, como no Python; o Emmitt decide primeiro.
+/// `TimeCapsuleEffect._build_retrieval_steps`: whoever can (Emmitt always, allies in the radius) and
+/// has a discard this turn chooses, all or nothing, to return the turn's discard. The list of who
+/// can and each one's cards come out at build time, as in Python; Emmitt decides first.
 fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> {
     let (game, st) = (play.game, play.st);
     let radius = stats.radius.unwrap_or(0);
@@ -141,7 +141,7 @@ fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> 
         let (Some(me), true) = (my_pos, radius > 0) else {
             continue;
         };
-        // `any(... for piece_id in get_piece_ids(hid))`: basta uma peça no raio.
+        // `any(... for piece_id in get_piece_ids(hid))`: one piece in the radius is enough.
         let me_hex = game.board.tile(me).hex;
         if st.piece_ids(game, h).into_iter().any(|p| {
             st.pos[p as usize].is_some_and(|at| {
@@ -152,7 +152,7 @@ fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> 
             eligible.push(h);
         }
     }
-    // "Você" decide primeiro; a ordenação é estável, os aliados seguem a ordem do time.
+    // "You" decide first; the sort is stable, allies follow the team's order.
     eligible.sort_by_key(|h| *h != play.hero);
     eligible.truncate(MAX_ELIGIBLE);
     let gate = |f: Frame| match only_if {
@@ -198,8 +198,8 @@ fn retrieval(play: &Play, stats: CardStats, only_if: Option<Key>) -> Vec<Frame> 
     steps
 }
 
-/// `FutureProofEffect`: "escolha um": o Time Capsule, ou a imunidade de um raio móvel (o Emmitt
-/// fica de fora) pelo resto do turno.
+/// `FutureProofEffect`: "choose one": the Time Capsule, or the immunity of a moving radius (Emmitt
+/// is left out) for the rest of the turn.
 fn future_proof(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::number(
@@ -241,8 +241,8 @@ fn future_proof(play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `_glitch_cleanup_step`: "no fim do turno, tire todas as fichas Glitch": um relógio de
-/// `THIS_TURN` cujos passos finais varrem as fichas do tabuleiro.
+/// `_glitch_cleanup_step`: "at the end of the turn, remove all Glitch tokens": a
+/// `THIS_TURN` clock whose final steps sweep the tokens off the board.
 fn glitch_cleanup(play: &Play) -> Frame {
     let effect = ActiveEffect {
         is_active: true,
@@ -284,8 +284,8 @@ fn glitch_cleanup(play: &Play) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// `FlashbackEffect`/`DejaVuEffect`: ataque ao lado; depois, se você quiser, as fichas no raio, e
-/// com elas na mesa um herói inimigo no raio (até um) troca com a ficha que ELE escolher.
+/// `FlashbackEffect`/`DejaVuEffect`: adjacent attack; then, if you want, the tokens in the radius, and
+/// with them in play an enemy hero in the radius (up to one) swaps with the token THEY choose.
 fn flashback(play: &Play, stats: CardStats, batch: &'static TokenBatch) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     vec![
@@ -331,8 +331,8 @@ fn flashback(play: &Play, stats: CardStats, batch: &'static TokenBatch) -> Vec<F
     ]
 }
 
-/// `UnstableTimelineEffect._timeline_steps`: as fichas, um herói inimigo (o Emmitt escolhe qual)
-/// que escolhe uma delas, e o Emmitt troca de lugar com a ficha escolhida.
+/// `UnstableTimelineEffect._timeline_steps`: the tokens, an enemy hero (Emmitt chooses which)
+/// who chooses one of them, and Emmitt swaps places with the chosen token.
 fn unstable_timeline(play: &Play, stats: CardStats, batch: &'static TokenBatch) -> Vec<Frame> {
     vec![
         set_flag(
@@ -375,8 +375,8 @@ fn unstable_timeline(play: &Play, stats: CardStats, batch: &'static TokenBatch) 
     ]
 }
 
-/// `TimeSnareEffect`: um herói inimigo no alcance que já resolveu uma carta neste turno descarta
-/// uma carta, se puder (Time Bomb: ou é derrotado).
+/// `TimeSnareEffect`: an enemy hero in range who already resolved a card this turn discards
+/// a card, if able (Time Bomb: or is defeated).
 fn discard_resolved_enemy(stats: CardStats, or_defeat: bool) -> Vec<Frame> {
     let victim_key = Key::TimeVictim;
     let discard = if or_defeat {
@@ -406,8 +406,8 @@ fn discard_resolved_enemy(stats: CardStats, or_defeat: bool) -> Vec<Frame> {
     ]
 }
 
-/// `_StraightLineShoveMixin`: "mova um herói inimigo no alcance, que ficou no mesmo lugar desde o
-/// turno passado, 2 casas em linha reta". `gate` liga os passos (a escolha do Back to the Future).
+/// `_StraightLineShoveMixin`: "move an enemy hero in range, who has stayed in the same place since the
+/// last turn, 2 tiles in a straight line". `gate` turns on the steps (Back to the Future's choice).
 fn straight_line_shove(stats: CardStats, gate: Option<Key>) -> Vec<Frame> {
     let steps: Vec<Frame> = vec![
         SelectStep::unit(
@@ -461,8 +461,8 @@ fn straight_line_shove(stats: CardStats, gate: Option<Key>) -> Vec<Frame> {
     }
 }
 
-/// `BackToTheFutureEffect`: "escolha um": devolver uma unidade no alcance à casa em que ela
-/// estava na virada do turno, ou o empurrão do Fast Forward.
+/// `BackToTheFutureEffect`: "choose one": return a unit in range to the tile it
+/// was on at the turn change, or the Fast Forward shove.
 fn back_to_the_future(stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::number(
@@ -517,8 +517,8 @@ fn back_to_the_future(stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `TimeLoopEffect._swap_position_steps`: trocar de lugar com um herói inimigo no alcance que já
-/// resolveu uma carta neste turno.
+/// `TimeLoopEffect._swap_position_steps`: swap places with an enemy hero in range who already
+/// resolved a card this turn.
 fn swap_position(play: &Play, stats: CardStats, gate: Option<Key>) -> Vec<Frame> {
     let steps: Vec<Frame> = vec![
         SelectStep::unit(
@@ -544,8 +544,8 @@ fn swap_position(play: &Play, stats: CardStats, gate: Option<Key>) -> Vec<Frame>
     }
 }
 
-/// `TimeWarpEffect`: "escolha um": a troca de lugar do Time Loop, ou um herói inimigo no alcance
-/// troca a carta que ainda não resolveu por uma das que já resolveu (ele escolhe qual).
+/// `TimeWarpEffect`: "choose one": the Time Loop swap, or an enemy hero in range
+/// swaps the card they have not yet resolved for one they already did (they choose which).
 fn time_warp(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::number(
@@ -623,7 +623,7 @@ impl HeroEffects for Emmitt {
             "back_to_the_future" => back_to_the_future(stats),
             "time_loop" => swap_position(play, stats, None),
             "time_warp" => time_warp(play, stats),
-            // A ultimate é passiva: as duas cartas por turno moram em `phases.rs`.
+            // The ultimate is passive: the two cards per turn live in `phases.rs`.
             "alternative_timelines" => Vec::new(),
             _ => return None,
         };

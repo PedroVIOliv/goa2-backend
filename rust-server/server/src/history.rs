@@ -1,9 +1,9 @@
-//! `GET /games/{id}/overrides/history`: a lista de decisões do log, para a aba "Rewind" mostrar
-//! onde voltar (`goa2/server/routes_overrides.py`).
+//! `GET /games/{id}/overrides/history`: the list of decisions in the log, so the "Rewind" tab shows
+//! where to go back to (`goa2/server/routes_overrides.py`).
 //!
-//! O texto de cada linha (`label`) passa pelo mesmo filtro de carta virada da visão: quem vê não
-//! lê o nome de uma carta que ainda é segredo para ele. O visualizador omnisciente nunca chega
-//! aqui. `index` é a posição crua na lista de decisões (o espaço em que `to` do rewind vale).
+//! Each line's text (`label`) goes through the same face-down card filter as the view: whoever sees does not
+//! read the name of a card that is still a secret to them. The omniscient viewer never gets
+//! here. `index` is the raw position in the decision list (the space in which the rewind's `to` applies).
 
 use goa2::domain::state::{Game, State};
 use goa2::domain::visibility::card_visible_to;
@@ -13,7 +13,7 @@ use goa2::engine::session::py_repr;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
-/// `repr()` de um valor JSON como o Python o escreveria (`sel!r` do rótulo de uma escolha).
+/// `repr()` of a JSON value as Python would write it (`sel!r` of a choice's label).
 fn py_repr_value(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
@@ -35,7 +35,7 @@ fn py_repr_value(value: &Value) -> String {
     }
 }
 
-/// `str()` de um valor JSON (o `{hero}` e o `{d.get('to')}` do f-string).
+/// `str()` of a JSON value (the `{hero}` and the `{d.get('to')}` of the f-string).
 fn py_str(value: Option<&Value>, default: &str) -> String {
     match value {
         None => default.to_string(),
@@ -44,7 +44,7 @@ fn py_str(value: Option<&Value>, default: &str) -> String {
     }
 }
 
-/// `_card_label`: o nome da carta se `viewer` pode vê-la agora, senão "a card".
+/// `_card_label`: the card's name if `viewer` can see it now, otherwise "a card".
 fn card_label(game: &Game, st: &State, card_id: &str, viewer: Option<u8>) -> String {
     let Some(card) = game.card_by_id(card_id) else {
         return card_id.to_string();
@@ -56,7 +56,7 @@ fn card_label(game: &Game, st: &State, card_id: &str, viewer: Option<u8>) -> Str
     }
 }
 
-/// `_decision_label`. `viewer` é o herói que olha (`None`, o espectador).
+/// `_decision_label`. `viewer` is the hero who looks (`None`, the spectator).
 fn decision_label(game: &Game, st: &State, d: &Value, viewer: Option<u8>) -> String {
     let kind = d.get("type").and_then(Value::as_str).unwrap_or("?");
     let hero = py_str(d.get("hero"), "?");
@@ -101,8 +101,8 @@ fn decision_label(game: &Game, st: &State, d: &Value, viewer: Option<u8>) -> Str
             py_str(d.get("amount"), "None")
         ),
         "timer_timeout" => format!("Automatic decision for {hero} (timer expired)"),
-        // O resumo legível do override (`summarize_op`); sem ele (operação desconhecida, argumentos
-        // que não são um objeto) vale só o nome da operação.
+        // The readable summary of the override (`summarize_op`); without it (unknown operation, arguments
+        // that are not an object) only the operation name counts.
         "ov_patch" | "ov_unstick" => {
             let empty = json!({});
             let summary = d
@@ -123,10 +123,10 @@ fn decision_label(game: &Game, st: &State, d: &Value, viewer: Option<u8>) -> Str
     }
 }
 
-/// O corpo da resposta: `{total, decisions: [{index, type, round, turn, hero_id, label,
+/// The response body: `{total, decisions: [{index, type, round, turn, hero_id, label,
 /// superseded}]}`.
 pub fn build(game: &Game, st: &State, decisions: &[Value], viewer: Option<u8>) -> Value {
-    // Um log com rewind que não se resolve não tem como dizer o que é morto: nada é marcado.
+    // A log with a rewind that does not resolve has no way to say what is dead: nothing is marked.
     let live: HashSet<usize> = effective_indices(decisions, decisions.len())
         .map(|v| v.into_iter().collect())
         .unwrap_or_else(|_| (0..decisions.len()).collect());

@@ -1,14 +1,14 @@
-//! Relatórios de bug em arquivo, ligados a um momento do replay (`goa2/server/bug_reports.py`).
+//! Bug reports in files, tied to a moment of the replay (`goa2/server/bug_reports.py`).
 //!
-//! Um arquivo JSON por relatório em `bug_reports/<id>.json` (`GOA2_BUG_REPORT_DIR`), o mesmo
-//! formato do Python: os dois servidores leem os relatórios um do outro. O relatório guarda
-//! `decision_index`, o número de decisões que o log tinha quando ele foi enviado, que é a posição do
-//! visualizador (`GET /replays/{id}/state?decision=N`).
+//! One JSON file per report in `bug_reports/<id>.json` (`GOA2_BUG_REPORT_DIR`), the same
+//! format as Python: both servers read each other's reports. The report stores
+//! `decision_index`, the number of decisions the log had when it was sent, which is the position of the
+//! viewer (`GET /replays/{id}/state?decision=N`).
 //!
-//! **Teto.** O Python só limita 10 por partida e não limita o tamanho. Aqui o corpo do pedido, o
-//! título (120 caracteres) e a descrição (4.000) têm teto, e o servidor todo tem um teto de
-//! relatórios (`GOA2_MAX_BUG_REPORTS`): sem ele, quem tem o token de uma partida enche o disco do
-//! Raspberry com relatórios.
+//! **Cap.** Python only limits 10 per game and does not limit the size. Here the request body, the
+//! title (120 characters) and the description (4,000) have a cap, and the whole server has a cap on
+//! reports (`GOA2_MAX_BUG_REPORTS`): without it, whoever has a game's token fills the Raspberry's
+//! disk with reports.
 
 use crate::ids;
 use goa2::engine::replay::is_decision;
@@ -19,15 +19,15 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Relatórios por partida (`MAX_REPORTS_PER_GAME`).
+/// Reports per game (`MAX_REPORTS_PER_GAME`).
 pub const MAX_PER_GAME: usize = 10;
-/// `DECISION_INDEX_VERSION`: o `decision_index` é a posição do cursor, não a contagem de linhas.
+/// `DECISION_INDEX_VERSION`: the `decision_index` is the cursor's position, not the line count.
 const DECISION_INDEX_VERSION: u32 = 1;
 
 pub const TITLE_MAX_CHARS: usize = 120;
 pub const DESCRIPTION_MAX_CHARS: usize = 4000;
 
-/// Um relatório, com as chaves na ordem do arquivo do Python.
+/// A report, with the keys in the order of Python's file.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Report {
     pub id: String,
@@ -46,7 +46,7 @@ pub struct Report {
 }
 
 impl Report {
-    /// O `BugReportResponse`: o relatório sem `decision_index_version`.
+    /// The `BugReportResponse`: the report without `decision_index_version`.
     pub fn response(&self) -> Value {
         json!({
             "id": self.id,
@@ -64,7 +64,7 @@ impl Report {
     }
 }
 
-/// O id vira nome de arquivo: o Python recusa `/`, `\` e o que começa com `.`.
+/// The id becomes a file name: Python refuses `/`, `\` and anything starting with `.`.
 fn path_of(dir: &Path, id: &str) -> Option<PathBuf> {
     (!id.is_empty() && !id.contains(['/', '\\', '\0']) && !id.starts_with('.'))
         .then(|| dir.join(format!("{id}.json")))
@@ -81,9 +81,9 @@ fn write(dir: &Path, report: &Report) -> io::Result<()> {
     })
 }
 
-/// `_count_replay_decisions(game_id, legacy_index=...)`: traduz a contagem antiga de linhas que
-/// não são `setup` para a posição do cursor, pelo próprio prefixo do log. Log que falta, ou curto
-/// demais para o índice antigo, não decide nada (`None`): o relatório fica como está.
+/// `_count_replay_decisions(game_id, legacy_index=...)`: translates the old count of lines that
+/// are not `setup` into the cursor's position, from the log's own prefix. A log that is missing, or too short
+/// for the old index, decides nothing (`None`): the report stays as it is.
 fn translate_legacy_index(replays: &Path, game_id: &str, legacy: usize) -> Option<usize> {
     if legacy == 0 {
         return Some(0);
@@ -95,7 +95,7 @@ fn translate_legacy_index(replays: &Path, game_id: &str, legacy: usize) -> Optio
     let (mut count, mut non_setup) = (0, 0);
     for line in BufReader::new(file).lines() {
         let line = line.ok()?;
-        // Linha em branco ou que não se lê: o Python a pula sem contar.
+        // A blank line or one that cannot be read: Python skips it without counting.
         let Ok(record) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
@@ -108,9 +108,9 @@ fn translate_legacy_index(replays: &Path, game_id: &str, legacy: usize) -> Optio
     None
 }
 
-/// `_normalize_decision_index`: um relatório gravado antes da `decision_index_version` guarda a
-/// contagem de linhas do log, não a posição do cursor; o replay abriria no lugar errado. Corrige
-/// na memória (quem grava o relatório de novo, como `set_status`, grava o corrigido).
+/// `_normalize_decision_index`: a report written before `decision_index_version` stores the
+/// log's line count, not the cursor's position; the replay would open in the wrong place. Corrects
+/// in memory (whoever writes the report again, like `set_status`, writes the corrected one).
 fn normalize(mut report: Report, replays: Option<&Path>) -> Report {
     if report.decision_index_version.is_some() {
         return report;
@@ -124,9 +124,9 @@ fn normalize(mut report: Report, replays: Option<&Path>) -> Report {
     report
 }
 
-/// Todos, do mais novo para o mais velho. Arquivo que não se lê, ou que não é um relatório, sai da
-/// lista. Com `replays` (a pasta dos logs) os relatórios de versões antigas saem corrigidos
-/// (`list_reports`); sem ela, como estão.
+/// All, from newest to oldest. A file that cannot be read, or that is not a report, drops out of the
+/// list. With `replays` (the logs folder) the old versions' reports come out corrected
+/// (`list_reports`); without it, as they are.
 pub fn list(dir: &Path, replays: Option<&Path>) -> Vec<Report> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -143,7 +143,7 @@ pub fn list(dir: &Path, replays: Option<&Path>) -> Vec<Report> {
     found
 }
 
-/// Quantos relatórios o disco tem (só os nomes: nada é lido).
+/// How many reports the disk has (only the names: nothing is read).
 pub fn count(dir: &Path) -> usize {
     fs::read_dir(dir).map_or(0, |entries| {
         entries
@@ -153,12 +153,12 @@ pub fn count(dir: &Path) -> usize {
     })
 }
 
-/// Por que um relatório novo não foi aceito.
+/// Why a new report was not accepted.
 #[derive(Debug, PartialEq)]
 pub enum Refused {
-    /// A partida já tem `MAX_PER_GAME`.
+    /// The game already has `MAX_PER_GAME`.
     GameFull,
-    /// O servidor já tem o teto de relatórios.
+    /// The server already has the cap on reports.
     ServerFull(usize),
     Io(String),
 }
@@ -173,21 +173,21 @@ pub struct NewReport<'a> {
     pub turn: u32,
 }
 
-/// Grava um relatório aberto, depois de conferir os dois tetos.
+/// Writes an open report, after checking the two caps.
 pub fn create(dir: &Path, max_total: Option<usize>, new: NewReport<'_>) -> Result<Report, Refused> {
-    // Um relatório por vez: conferir o teto e gravar não podem correr juntos, ou dois pedidos
-    // passariam do teto.
+    // One report at a time: checking the cap and writing cannot run together, or two requests
+    // would go past the cap.
     static GATE: Mutex<()> = Mutex::new(());
     let _one_at_a_time = GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let existing = list(dir, None);
     if existing.iter().filter(|r| r.game_id == new.game_id).count() >= MAX_PER_GAME {
         return Err(Refused::GameFull);
     }
-    // O teto conta os arquivos, não só os que se leem: um arquivo estragado também ocupa disco.
+    // The cap counts the files, not only those that can be read: a corrupted file also takes up disk.
     if let Some(max) = max_total.filter(|max| count(dir) >= *max) {
         return Err(Refused::ServerFull(max));
     }
-    // `uuid4().hex[:8]`: oito dígitos hexadecimais sorteados.
+    // `uuid4().hex[:8]`: eight drawn hexadecimal digits.
     let id = ids::uuid4()
         .map(|n| format!("br_{}", &ids::hex(n)[..8]))
         .map_err(|e| Refused::Io(e.to_string()))?;
@@ -215,7 +215,7 @@ pub fn load(dir: &Path, id: &str, replays: Option<&Path>) -> Option<Report> {
     Some(normalize(report, replays))
 }
 
-/// `set_status`: `open` ou `resolved` (com a hora). `None` se o relatório não existe.
+/// `set_status`: `open` or `resolved` (with the time). `None` if the report does not exist.
 pub fn set_status(
     dir: &Path,
     id: &str,
@@ -258,7 +258,7 @@ mod tests {
         let first = create(&dir, Some(12), new("g1", "um")).unwrap();
         assert!(first.id.starts_with("br_") && first.id.len() == 11);
         assert_eq!(first.status, "open");
-        // O `f64` do `serde_json` pode voltar com 1 ULP de diferença: a hora não entra na igualdade.
+        // The `serde_json` `f64` may come back 1 ULP off: the time does not enter the equality.
         let loaded = load(&dir, &first.id, None).unwrap();
         assert!((loaded.created_at - first.created_at).abs() < 1e-3);
         assert_eq!(
@@ -278,7 +278,7 @@ mod tests {
             create(&dir, Some(12), new("g1", "x")),
             Err(Refused::GameFull)
         );
-        // Outra partida ainda cabe até o teto do servidor.
+        // Another game still fits up to the server's cap.
         create(&dir, Some(12), new("g2", "a")).unwrap();
         create(&dir, Some(12), new("g2", "b")).unwrap();
         assert_eq!(
@@ -300,7 +300,7 @@ mod tests {
         assert!(!delete(&dir, &first.id));
         assert!(!delete(&dir, "../x"));
         assert!(load(&dir, ".hidden", None).is_none());
-        // O arquivo é o do Python: as chaves na ordem dele.
+        // The file is Python's: the keys in its order.
         let text =
             fs::read_to_string(dir.join(format!("{}.json", list(&dir, None)[0].id))).unwrap();
         let keys: Vec<&str> = text
@@ -327,9 +327,9 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
-    /// Um relatório de antes da `decision_index_version` guardava a contagem de linhas que não são
-    /// `setup` (telemetria do relógio inclusive); a posição do cursor é a contagem de decisões do
-    /// mesmo prefixo do log.
+    /// A report from before `decision_index_version` stored the count of lines that are not
+    /// `setup` (clock telemetry included); the cursor's position is the count of decisions of the
+    /// same log prefix.
     #[test]
     fn a_legacy_report_gets_the_cursor_index_of_its_log_prefix() {
         let root = std::env::temp_dir().join(format!("goa2-bugs-legacy-{}", std::process::id()));
@@ -350,7 +350,7 @@ mod tests {
             });
             fs::write(reports.join(format!("{id}.json")), report.to_string()).unwrap();
         };
-        // commit, clock e input contam 1, 2 e 3 linhas; o relógio não é uma decisão.
+        // commit, clock and input count 1, 2 and 3 lines; the clock is not a decision.
         old("br_a", "g1", json!(1));
         old("br_b", "g1", json!(2));
         old("br_c", "g1", json!(3));
@@ -363,7 +363,7 @@ mod tests {
             ["br_a", "br_b", "br_c", "br_zero"].map(index),
             [Some(1), Some(1), Some(2), Some(0)]
         );
-        // Sem como saber (log curto, sem log, sem índice, sem a pasta): fica como está.
+        // No way to know (short log, no log, no index, no folder): stays as it is.
         assert_eq!(["br_short", "br_nolog"].map(index), [Some(9), Some(2)]);
         assert_eq!(index("br_null"), None);
         let raw = load(&reports, "br_b", None).unwrap();
@@ -371,7 +371,7 @@ mod tests {
             (raw.decision_index, raw.decision_index_version),
             (Some(2), None)
         );
-        // Uma vez corrigido e gravado (`set_status`), o relatório não é traduzido de novo.
+        // Once corrected and written (`set_status`), the report is not converted again.
         let saved = set_status(&reports, "br_c", "resolved", Some(&replays))
             .unwrap()
             .unwrap();

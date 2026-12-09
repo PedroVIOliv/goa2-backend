@@ -1,12 +1,12 @@
-//! O disco: o log de decisões de cada partida (`replays/<id>.jsonl`, no formato do Python) e o
-//! `games/<id>.meta.json` com o que o log não tem (tokens, nomes, opções).
+//! The disk: each game's decision log (`replays/<id>.jsonl`, in Python's format) and
+//! `games/<id>.meta.json` with what the log does not have (tokens, names, options).
 //!
-//! **O log é o save** (`docs/pesquisa/servidor-rust.md`, 5.2): uma linha por lance, acrescentada
-//! sem `fsync`, como o Python. Nada de estado serializado. Quem refaz a partida é o motor
-//! (`goa2::engine::replay`); aqui só se lê e se escreve arquivo.
+//! **The log is the save** (`docs/pesquisa/servidor-rust.md`, 5.2): one line per move, appended
+//! without `fsync`, like Python. No serialized state. Whoever redoes the game is the engine
+//! (`goa2::engine::replay`); here a file is only read and written.
 //!
-//! Escreve-se abrindo o arquivo a cada linha (como o Python): uma partida parada não segura
-//! descritor de arquivo, então o número de partidas no disco não esbarra no limite do processo.
+//! Writing opens the file on every line (like Python): an idle game does not hold a
+//! file descriptor, so the number of games on disk does not run into the process limit.
 
 use goa2::engine::clock::TimeControl;
 use goa2::engine::replay::{RULES_VERSION, Setup, is_decision};
@@ -19,13 +19,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// As duas pastas do disco. `None` na configuração é "log desligado": nada é escrito, nem na
-/// memória nem em arquivo, e a partida não volta depois de um reinício.
+/// The two disk folders. `None` in the configuration is "log off": nothing is written, neither in
+/// memory nor in a file, and the game does not come back after a restart.
 #[derive(Clone, Debug)]
 pub struct Store {
-    /// `GOA2_REPLAY_DIR` (padrão `data/replays`): `<id>.jsonl`.
+    /// `GOA2_REPLAY_DIR` (default `data/replays`): `<id>.jsonl`.
     pub replays: PathBuf,
-    /// `GOA2_SAVE_DIR` (padrão `data/games`): `<id>.meta.json`.
+    /// `GOA2_SAVE_DIR` (default `data/games`): `<id>.meta.json`.
     pub games: PathBuf,
 }
 
@@ -39,15 +39,15 @@ impl Store {
     }
 }
 
-/// Segundos desde 1970, como o `time.time()` do Python.
+/// Seconds since 1970, like Python's `time.time()`.
 pub fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// O cabeçalho do log, na ordem das chaves do Python (`ReplayRecorder.record_setup`). A semente
-/// vai por tipo: o `Value` do `serde_json` não guarda número de 128 bits.
+/// The log header, in the order of Python's keys (`ReplayRecorder.record_setup`). The seed
+/// goes by type: `serde_json`'s `Value` does not store a 128-bit number.
 #[derive(Serialize)]
 struct SetupLine<'a> {
     v: u32,
@@ -69,12 +69,12 @@ struct SetupLine<'a> {
     ts: f64,
 }
 
-/// O `engine` do cabeçalho do log: o servidor que o gravou (o Python grava o commit do git).
+/// The log header's `engine`: the server that wrote it (Python writes the git commit).
 pub fn engine_name() -> String {
     format!("goa2-rust-{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// A linha de cabeçalho de uma partida nova.
+/// The header line of a new game.
 pub fn setup_line(
     game_id: &str,
     setup: &Setup,
@@ -108,7 +108,7 @@ pub fn setup_line(
     .map_err(|e| e.to_string())
 }
 
-/// Cria o log com o cabeçalho. Falha se o arquivo já existe: dois jogos não dividem um log.
+/// Creates the log with the header. Fails if the file already exists: two games do not share a log.
 pub fn create_log(path: &Path, header: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -118,7 +118,7 @@ pub fn create_log(path: &Path, header: &str) -> io::Result<()> {
     file.write_all(b"\n")
 }
 
-/// Acrescenta uma linha ao log (uma só `write`, sem `fsync`).
+/// Appends a line to the log (a single `write`, no `fsync`).
 pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
     let mut text = String::with_capacity(line.len() + 1);
     text.push_str(line);
@@ -129,8 +129,8 @@ pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
         .write_all(text.as_bytes())
 }
 
-/// Apara a linha que uma escrita que falhou (disco cheio) deixou pela metade no fim do log: sem
-/// isto a próxima linha se colaria nela e estragaria as duas. Só roda depois de uma falha.
+/// Trims the line that a failed write (full disk) left half-written at the end of the log: without
+/// this the next line would stick to it and spoil both. Only runs after a failure.
 pub fn trim_partial_line(path: &Path) -> io::Result<()> {
     let bytes = fs::read(path)?;
     let keep = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
@@ -143,22 +143,22 @@ pub fn trim_partial_line(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O log lido: o cabeçalho e as decisões (sem a telemetria do relógio).
+/// The log read: the header and the decisions (without the clock telemetry).
 #[derive(Debug)]
 pub struct Log {
     pub setup: Setup,
-    /// A linha do cabeçalho como foi gravada: o visualizador a devolve inteira (`setup` de
-    /// `GET /replays/{id}`), com a semente de 128 bits intacta.
+    /// The header line as it was written: the viewer returns it whole (`setup` of
+    /// `GET /replays/{id}`), with the 128-bit seed intact.
     pub header: String,
     pub decisions: Vec<Value>,
-    /// Bytes até o último `\n`: o que vem depois é uma linha pela metade (queda de energia no meio
-    /// da escrita).
+    /// Bytes up to the last `\n`: what comes after is a half line (power loss in the middle
+    /// of the write).
     pub valid_len: u64,
     pub file_len: u64,
 }
 
-/// Lê o log. Uma última linha sem `\n` é descartada (`valid_len`); `NUL` ou JSON ruim no meio é
-/// log danificado, e o erro diz qual linha.
+/// Reads the log. A last line without `\n` is discarded (`valid_len`); `NUL` or bad JSON in the middle is a
+/// damaged log, and the error says which line.
 pub fn read_log(path: &Path) -> Result<Log, String> {
     let bytes = fs::read(path).map_err(|e| format!("cannot read the replay log: {e}"))?;
     let file_len = bytes.len() as u64;
@@ -198,54 +198,54 @@ pub fn read_log(path: &Path) -> Result<Log, String> {
     })
 }
 
-/// Corta a linha pela metade do fim do log, para as próximas linhas começarem limpas.
+/// Cuts the half line at the end of the log, so the next lines start clean.
 pub fn truncate_log(path: &Path, len: u64) -> io::Result<()> {
     OpenOptions::new().write(true).open(path)?.set_len(len)
 }
 
-/// `games/<id>.meta.json`: o que o log não tem. Os tokens ficam aqui (e só aqui): sem eles a
-/// partida refeita não teria como autenticar ninguém.
+/// `games/<id>.meta.json`: what the log does not have. The tokens stay here (and only here): without them the
+/// redone game would have no way to authenticate anyone.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meta {
     pub version: u32,
     pub game_id: String,
-    /// O id de cada herói na ordem da mesa (vermelhos, depois azuis): o índice é o lugar.
+    /// Each hero's id in table order (reds, then blues): the index is the seat.
     pub heroes: Vec<String>,
-    /// `token → hero_id`, na ordem da mesa.
+    /// `token -> hero_id`, in table order.
     pub player_tokens: Map<String, Value>,
     pub spectator_token: String,
-    /// `{hero_id: nome}`; vazio se ninguém deu nome.
+    /// `{hero_id: name}`; empty if nobody gave a name.
     pub hero_names: Map<String, Value>,
     pub created_at: f64,
-    /// Algum jogador já entrou (marca a primeira entrada).
+    /// Some player has already joined (marks the first entry).
     pub joined: bool,
-    /// As opções da partida que mudam como ela se refaz (`GameOptions`).
+    /// The game options that change how it is redone (`GameOptions`).
     pub undo: bool,
-    /// Os pedidos de troca de posição inicial pendentes: estado de tela que o log não guarda e que
-    /// precisa sobreviver a um reinício (F11). Ausente até alguém pedir a primeira troca, então o
-    /// arquivo da partida comum é o de sempre.
+    /// The pending starting-position swap requests: screen state that the log does not keep and that
+    /// must survive a restart (F11). Absent until someone asks for the first swap, so the
+    /// ordinary game's file is the usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swaps: Option<SwapMeta>,
-    /// O estado do relógio de uma partida com tempo (`Clock::to_json`): fica fora do log, que só
-    /// guarda as escolhas automáticas, e precisa sobreviver a um reinício. Ausente numa partida
-    /// sem tempo, então o arquivo dela é o de sempre.
+    /// The clock state of a timed game (`Clock::to_json`): stays outside the log, which only
+    /// keeps the automatic choices, and must survive a restart. Absent in a game
+    /// without time, so its file is the usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Value>,
-    /// Os heróis que um bot joga (`bot_specs` do Python: `{id do herói: {"kind", "search"}}`).
-    /// Ausente numa partida sem bot, então o arquivo dela é o de sempre.
+    /// The heroes a bot plays (Python's `bot_specs`: `{hero id: {"kind", "search"}}`).
+    /// Absent in a game without a bot, so its file is the usual one.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub bot_specs: Map<String, Value>,
 }
 
-/// `Meta::swaps`: o contador dos ids de pedido já emitidos e os pedidos ainda pendentes.
+/// `Meta::swaps`: the counter of request ids already issued and the requests still pending.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwapMeta {
     pub issued: u64,
     pub requests: Vec<PendingSwap>,
 }
 
-/// Um pedido de troca pendente: o id em hexadecimal (32 dígitos, como na tela), quem pediu e quem
-/// foi pedido (índices da mesa).
+/// A pending swap request: the id in hexadecimal (32 digits, as on screen), who asked and who
+/// was asked (table indices).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSwap {
     pub id: String,
@@ -254,7 +254,7 @@ pub struct PendingSwap {
 }
 
 impl SwapMeta {
-    /// O que a sessão tem agora, em formato de disco; `None` se ninguém nunca pediu troca.
+    /// What the session has now, in disk format; `None` if nobody ever asked for a swap.
     pub fn of(issued: u64, requests: &[SwapRequest]) -> Option<SwapMeta> {
         (issued != 0 || !requests.is_empty()).then(|| SwapMeta {
             issued,
@@ -269,7 +269,7 @@ impl SwapMeta {
         })
     }
 
-    /// `of(..) == Some(self)`, sem montar nada.
+    /// `of(..) == Some(self)`, without building anything.
     pub fn is(&self, issued: u64, requests: &[SwapRequest]) -> bool {
         self.issued == issued
             && self.requests.len() == requests.len()
@@ -280,7 +280,7 @@ impl SwapMeta {
                 .all(|(a, b)| a.from == b.from && a.to == b.to && a.id == id_hex(b.id))
     }
 
-    /// Os pedidos como o motor os guarda; um id que não é hexadecimal vira pedido que não existe.
+    /// The requests as the engine stores them; an id that is not hexadecimal becomes a request that does not exist.
     pub fn requests(&self) -> Vec<SwapRequest> {
         self.requests
             .iter()
@@ -300,7 +300,7 @@ impl Meta {
         GameOptions { undo: self.undo }
     }
 
-    /// Grava por inteiro, trocando o arquivo de uma vez (nunca fica um `meta.json` pela metade).
+    /// Writes it whole, swapping the file in one go (a half-written `meta.json` is never left).
     pub fn write(&self, path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -311,7 +311,7 @@ impl Meta {
             .and_then(|mut file| file.write_all(text.as_bytes()))
             .and_then(|()| fs::rename(&tmp, path));
         if written.is_err() {
-            // Disco cheio ou pasta sem permissão: o arquivo temporário meio escrito não fica para trás.
+            // Full disk or a folder without permission: the half-written temporary file is not left behind.
             let _ = fs::remove_file(&tmp);
         }
         written
@@ -323,7 +323,7 @@ impl Meta {
     }
 }
 
-/// Os `meta.json` da pasta, para o registro conhecer as partidas depois de um reinício.
+/// The `meta.json`s in the folder, so the registry knows the games after a restart.
 pub fn read_metas(dir: &Path) -> Vec<(PathBuf, Result<Meta, String>)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -379,7 +379,7 @@ mod tests {
         )
         .unwrap();
         append_line(&path, r#"{"type":"clock","event":"STARTED","r":1,"t":1}"#).unwrap();
-        // Uma linha pela metade, como depois de uma queda de energia.
+        // A half line, as after a power loss.
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(br#"{"type":"commit","r":1,"t":1,"he"#).unwrap();
         drop(f);
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(
             log.decisions.len(),
             1,
-            "o relógio não é decisão, a linha partida não conta"
+            "the clock is not a decision, the broken line does not count"
         );
         assert!(log.valid_len < log.file_len);
         truncate_log(&path, log.valid_len).unwrap();
@@ -398,14 +398,14 @@ mod tests {
         .unwrap();
         assert_eq!(read_log(&path).unwrap().decisions.len(), 2);
 
-        // Dois jogos não dividem um log.
+        // Two games do not share a log.
         assert!(create_log(&path, &header).is_err());
 
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"\x00\x00\x00\n").unwrap();
         drop(f);
         assert!(read_log(&path).unwrap_err().contains("NUL"));
-        fs::write(&path, format!("{header}\nisto não é json\n")).unwrap();
+        fs::write(&path, format!("{header}\nthis is not json\n")).unwrap();
         assert!(read_log(&path).unwrap_err().contains("line 2"));
         fs::write(&path, "").unwrap();
         assert!(read_log(&path).is_err());
@@ -435,7 +435,7 @@ mod tests {
             bot_specs: Map::new(),
         };
         meta.write(&path).unwrap();
-        // Sem pedido de troca o arquivo é o de sempre: a chave nem aparece.
+        // Without a swap request the file is the usual one: the key does not even appear.
         assert!(!fs::read_to_string(&path).unwrap().contains("swaps"));
         meta.joined = true;
         let asked = [SwapRequest {

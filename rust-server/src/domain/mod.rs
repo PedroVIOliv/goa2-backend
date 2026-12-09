@@ -1,4 +1,4 @@
-//! Os dados da partida: tabuleiro, estado, eventos e pedidos, e a visão por jogador
+//! The game data: board, state, events and requests, and the per-player view
 //! (`goa2/domain/`).
 
 pub mod board;

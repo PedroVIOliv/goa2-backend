@@ -1,11 +1,11 @@
-//! Filtros de candidatos das seleções.
+//! Candidate filters for selections.
 //!
-//! Referência: `goa2/engine/filters_*.py`. Cada variante de `Filter` é uma classe `*Filter`
-//! do Python, com o mesmo nome. `bind` prepara o filtro uma vez por seleção (como o `bind`
-//! do Python) e `Bound::check` responde por candidato.
+//! Reference: `goa2/engine/filters_*.py`. Each `Filter` variant is a Python `*Filter` class,
+//! with the same name. `bind` prepares the filter once per selection (like Python's
+//! `bind`) and `Bound::check` answers per candidate.
 //!
-//! O `apply` dos filtros sem preparo fica um arquivo por arquivo do Python: `hex`, `units`,
-//! `geometry`, `cards` e `composite`. Aqui ficam a variante, o preparo e o teste por candidato
+//! The `apply` of filters without binding stays one file per Python file: `hex`, `units`,
+//! `geometry`, `cards` and `composite`. Here live the variant, the binding and the per-candidate test
 //! (`filters_base.py`).
 
 use crate::domain::board::{Hex, TileId};
@@ -28,7 +28,7 @@ pub mod razzle;
 pub mod turn;
 pub mod units;
 
-/// Um candidato de seleção.
+/// A selection candidate.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Cand {
     Entity(EntityId),
@@ -38,7 +38,7 @@ pub enum Cand {
 }
 
 impl Cand {
-    /// A unidade, se o candidato for uma.
+    /// The unit, if the candidate is one.
     pub fn entity(self) -> Option<EntityId> {
         match self {
             Cand::Entity(e) => Some(e),
@@ -47,8 +47,8 @@ impl Cand {
     }
 }
 
-/// `RangeFilter` (`filters_hex.py`): a distância até uma origem. Os padrões são os do Python:
-/// sem limites, a partir de quem age.
+/// `RangeFilter` (`filters_hex.py`): the distance to an origin. The defaults are Python's:
+/// no limits, from whoever acts.
 #[derive(Clone, Debug, Default)]
 pub struct RangeFilter {
     pub max: Option<i32>,
@@ -56,7 +56,7 @@ pub struct RangeFilter {
     /// `origin_id`/`origin_key`.
     pub origin: UnitRef,
     pub origin_hex_key: Option<Key>,
-    /// `max_range_key`/`min_range_key`: um número do contexto que, se existir, vale no lugar.
+    /// `max_range_key`/`min_range_key`: a number from the context that, if it exists, applies instead.
     pub max_key: Option<Key>,
     pub min_key: Option<Key>,
     /// `distance_mode="geometric"`.
@@ -101,39 +101,39 @@ pub enum Filter {
     Or(Vec<Filter>),
     /// `InStraightLineFilter` (`filters_geometry.py`).
     InStraightLine { origin: Option<EntityId> },
-    /// `InStraightLineFilter(origin_key=...)`: a origem é a unidade guardada no contexto (sem
-    /// valor nela, quem age).
+    /// `InStraightLineFilter(origin_key=...)`: the origin is the unit stored in the context (with no
+    /// value in it, whoever acts).
     InStraightLineFrom { origin_key: Key },
-    /// `StraightLinePathFilter` (`filters_geometry.py`). `pass_through` é o
+    /// `StraightLinePathFilter` (`filters_geometry.py`). `pass_through` is the
     /// `pass_through_obstacles`.
     StraightLinePath {
         origin: Option<EntityId>,
-        /// `origin_key`: a unidade guardada no contexto (`origin_id` vale mais; sem nenhum, quem
-        /// age).
+        /// `origin_key`: the unit stored in the context (`origin_id` takes precedence; with neither, whoever
+        /// acts).
         origin_key: Option<Key>,
         pass_through: bool,
     },
-    /// `charge_anchor_filter(state)` (`filters_composite.py`) na versão de regras 12
-    /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` de pelo menos uma unidade a até 1
-    /// casa do candidato que passe em `TeamFilter(ENEMY)` e `ImmunityFilter` (e
-    /// `UnitTypeFilter(HERO)` com `heroes_only`).
+    /// `charge_anchor_filter(state)` (`filters_composite.py`) in rules version 12
+    /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` of at least one unit within 1
+    /// tile of the candidate that passes `TeamFilter(ENEMY)` and `ImmunityFilter` (and
+    /// `UnitTypeFilter(HERO)` with `heroes_only`).
     ChargeAnchor { heroes_only: bool },
-    /// `PlayedCardFilter` (`filters_cards.py`), só com `action_type`.
+    /// `PlayedCardFilter` (`filters_cards.py`), only with `action_type`.
     PlayedCard { action: crate::data::Action },
-    /// `allowed_card_ids` do `SelectStep`: só estas cartas passam (outro candidato nunca).
+    /// `allowed_card_ids` of the `SelectStep`: only these cards pass (another candidate never).
     CardIn(Box<[CardId]>),
-    /// `HasMarkerFilter` (`filters_units.py`): a unidade é a que tem o marcador.
+    /// `HasMarkerFilter` (`filters_units.py`): the unit is the one that has the marker.
     HasMarker(crate::domain::state::MarkerType),
-    /// `HeroPieceFilter` (`filters_units.py`): uma peça do herói que age (menos a que age, com
+    /// `HeroPieceFilter` (`filters_units.py`): a piece of the acting hero (except the one acting, with
     /// `exclude_acting`).
     HeroPiece { exclude_acting: bool },
-    /// `CanRepeatFilter` (`filters_units.py`): a unidade pode repetir a ação (`can_repeat_action`).
+    /// `CanRepeatFilter` (`filters_units.py`): the unit can repeat the action (`can_repeat_action`).
     CanRepeat,
-    /// `ContextIdsFilter` (`filters_units.py`): só as unidades da lista guardada no contexto
-    /// (a foto de `SnapshotAdjacentHeroesStep`); sem lista, nenhuma passa.
+    /// `ContextIdsFilter` (`filters_units.py`): only the units of the list stored in the context
+    /// (the snapshot of `SnapshotAdjacentHeroesStep`); with no list, none passes.
     ContextIds { ids_key: Key },
-    /// `CoMoverValidHexFilter` (`filters_geometry.py`): a casa de destino da âncora, com o
-    /// parceiro andando o mesmo tanto na mesma direção.
+    /// `CoMoverValidHexFilter` (`filters_geometry.py`): the anchor's destination tile, with the
+    /// partner moving the same amount in the same direction.
     CoMoverValidHex {
         anchor_key: Key,
         partner_key: Key,
@@ -147,11 +147,11 @@ pub enum Filter {
     HasEmptyNeighbor,
     /// `CanBeMovedByActorFilter` (`filters_units.py`).
     CanBeMovedByActor,
-    /// `CanBePlacedByActorFilter` (`filters_units.py`, Gydion): a prevenção de deslocamento não
-    /// impede quem age de colocar o candidato em outro lugar.
+    /// `CanBePlacedByActorFilter` (`filters_units.py`, Gydion): the displacement prevention does not
+    /// stop whoever acts from placing the candidate elsewhere.
     CanBePlacedByActor,
-    /// `UnitOnSpawnPointFilter` (`filters_units.py`): a unidade está numa casa com ponto de
-    /// nascimento (de qualquer tipo).
+    /// `UnitOnSpawnPointFilter` (`filters_units.py`): the unit is on a tile with a spawn
+    /// point (of any type).
     UnitOnSpawnPoint,
     /// `SpawnPointFilter` (`filters_hex.py`).
     SpawnPoint {
@@ -167,126 +167,126 @@ pub enum Filter {
     },
     /// `AndFilter` (`filters_composite.py`).
     And(Vec<Filter>),
-    /// `CountMatchFilter` (`filters_composite.py`): quantas unidades passam nos `sub_filters`
-    /// medidos a partir do candidato. O sub-filtro que mede a distância até o candidato é o
-    /// `RangeFilter` com `origin_hex_key: Some(Key::CmfOriginHex)` (`Filter::near_candidate`).
+    /// `CountMatchFilter` (`filters_composite.py`): how many units pass the `sub_filters`
+    /// measured from the candidate. The sub-filter that measures the distance to the candidate is the
+    /// `RangeFilter` with `origin_hex_key: Some(Key::CmfOriginHex)` (`Filter::near_candidate`).
     CountMatch {
         sub_filters: Vec<Filter>,
         min_count: u8,
         max_count: Option<u8>,
         include_tokens: bool,
     },
-    /// `CardsInContainerFilter` (`filters_cards.py`): heróis com tantas cartas na mão, no
-    /// descarte ou jogadas.
+    /// `CardsInContainerFilter` (`filters_cards.py`): heroes with so many cards in hand, in the
+    /// discard or played.
     CardsInContainer {
         container: CardContainer,
         min_cards: Option<u8>,
         max_cards: Option<u8>,
         exclude_facedown: bool,
     },
-    /// `AdjacencyFilter` (`filters_units.py`): ao lado de uma unidade com todas estas marcas
-    /// (`target_tags`). É presença, não mira: o imune conta.
+    /// `AdjacencyFilter` (`filters_units.py`): next to a unit with all these tags
+    /// (`target_tags`). It is presence, not aim: the immune one counts.
     Adjacency(&'static [Tag]),
     /// `HasUnresolvedCardFilter` (`filters_cards.py`).
     HasUnresolvedCard,
-    /// `AdjacentToTokenFilter` (`filters_units.py`, NebKher): o candidato está ao lado de uma
-    /// ficha do tipo que está a até `max_range` de quem age.
+    /// `AdjacentToTokenFilter` (`filters_units.py`, NebKher): the candidate is next to a
+    /// token of the type that is within `max_range` of whoever acts.
     AdjacentToToken {
         token_type: crate::domain::state::TokenType,
         max_range: i32,
     },
-    /// `HasPreviousSlotCardFilter` (`filters_cards.py`, NebKher): o herói tem carta na vaga do
-    /// turno anterior.
+    /// `HasPreviousSlotCardFilter` (`filters_cards.py`, NebKher): the hero has a card in the
+    /// previous turn's slot.
     HasPreviousSlotCard,
-    /// `HasResolvedCardFilter` (`filters_cards.py`): o herói já resolveu uma carta neste turno.
+    /// `HasResolvedCardFilter` (`filters_cards.py`): the hero has already resolved a card this turn.
     HasResolvedCard,
-    /// `HasTurnStartPositionFilter` (`filters_units.py`): a unidade estava no tabuleiro na virada
-    /// do turno.
+    /// `HasTurnStartPositionFilter` (`filters_units.py`): the unit was on the board at the turn
+    /// change.
     HasTurnStartPosition,
-    /// `RemainedInPlaceFilter` (`filters_units.py`): a unidade está na casa em que estava na virada
-    /// do turno.
+    /// `RemainedInPlaceFilter` (`filters_units.py`): the unit is on the tile it was on at the turn
+    /// change.
     RemainedInPlace,
     /// `NotInStraightLineFilter` (`filters_geometry.py`).
     NotInStraightLine { origin: UnitRef },
-    /// `RelativeDistanceFilter` (`filters_geometry.py`): a distância da origem ao candidato
-    /// comparada (`operator`) com a distância da origem à unidade de `reference_key`.
+    /// `RelativeDistanceFilter` (`filters_geometry.py`): the distance from the origin to the candidate
+    /// compared (`operator`) with the distance from the origin to the unit of `reference_key`.
     RelativeDistance {
         reference_key: Key,
         origin: UnitRef,
         operator: Comparison,
     },
-    /// `BetweenHexesFilter` (`filters_geometry.py`): na linha reta entre duas casas do contexto,
-    /// sem contar as pontas.
+    /// `BetweenHexesFilter` (`filters_geometry.py`): on the straight line between two tiles of the context,
+    /// not counting the ends.
     BetweenHexes { from_hex_key: Key, to_hex_key: Key },
-    /// `AdjacentToObstaclesFilter` (`filters_hex.py`): `min_count` ou mais das 6 casas vizinhas
-    /// são obstáculos (terreno, unidade, ficha, ou a borda do mapa). A ultimate da Brynn faz todo
-    /// herói inimigo passar.
+    /// `AdjacentToObstaclesFilter` (`filters_hex.py`): `min_count` or more of the 6 neighboring tiles
+    /// are obstacles (terrain, unit, token, or the map's edge). Brynn's ultimate makes every
+    /// enemy hero pass.
     AdjacentToObstacles { min_count: u8 },
-    /// `TokenTypeFilter` (`filters_units.py`): uma ficha deste tipo; `None`, de qualquer tipo.
+    /// `TokenTypeFilter` (`filters_units.py`): a token of this type; `None`, of any type.
     TokenType(Option<crate::domain::state::TokenType>),
-    /// `MinionTypesFilter` (`filters_units.py`): um lacaio de um destes tipos.
+    /// `MinionTypesFilter` (`filters_units.py`): a minion of one of these types.
     MinionTypes(&'static [crate::domain::board::MinionType]),
-    /// `BattleZoneFilter` (`filters_hex.py`): casa de uma zona de batalha. Com a ultimate do
-    /// Dodger (Tide of Darkness), toda casa conta para ele.
+    /// `BattleZoneFilter` (`filters_hex.py`): a tile of a battle zone. With Dodger's
+    /// ultimate (Tide of Darkness), every tile counts for him.
     BattleZone,
-    /// `SpawnPointTeamFilter` (`filters_hex.py`): casa com nascimento de lacaio do time de quem
-    /// age (`friendly`) ou do outro. Com a Tide of Darkness, toda casa sem terreno é nascimento
-    /// amigo para o Dodger.
+    /// `SpawnPointTeamFilter` (`filters_hex.py`): a tile with a minion spawn point of the team of whoever
+    /// acts (`friendly`) or of the other. With Tide of Darkness, every tile without terrain is a
+    /// friendly spawn point for Dodger.
     SpawnPointTeam { friendly: bool },
-    /// `HasStraightLineDestinationFilter` (`filters_geometry.py`): a unidade pode andar de
-    /// `distance` a `max_distance` casas (sem ele, exatamente `distance`) em alguma linha reta
-    /// e pousar numa casa livre.
+    /// `HasStraightLineDestinationFilter` (`filters_geometry.py`): the unit can move from
+    /// `distance` to `max_distance` tiles (without it, exactly `distance`) along some straight line
+    /// and land on a free tile.
     HasStraightLineDestination {
         distance: i32,
         max_distance: Option<i32>,
         pass_through: bool,
     },
-    /// `AdjacentToTerrainFilter` (`filters_hex.py`): o candidato (casa ou unidade) tem ou não
-    /// (`is_adjacent`) terreno ao lado; a borda do mapa conta como terreno.
+    /// `AdjacentToTerrainFilter` (`filters_hex.py`): the candidate (tile or unit) has or does not have
+    /// (`is_adjacent`) terrain next to it; the map's edge counts as terrain.
     AdjacentToTerrain { is_adjacent: bool },
-    /// `TerrainFilter` (`filters_hex.py`): a casa é (ou não, `is_terrain=false`) terreno, contando
-    /// o PETRIFY; candidato que não é casa passa só com `is_terrain`.
+    /// `TerrainFilter` (`filters_hex.py`): the tile is (or is not, `is_terrain=false`) terrain, counting
+    /// PETRIFY; a candidate that is not a tile passes only with `is_terrain`.
     Terrain { is_terrain: bool },
-    /// `SpaceBehindEmptyFilter` (`filters_geometry.py`): a casa logo atrás do candidato, vista da
-    /// origem (`origin_id`, `origin_key`, quem age), existe e não é obstáculo para a origem.
+    /// `SpaceBehindEmptyFilter` (`filters_geometry.py`): the tile right behind the candidate, seen from the
+    /// origin (`origin_id`, `origin_key`, whoever acts), exists and is not an obstacle for the origin.
     SpaceBehindEmpty { origin: UnitRef },
-    /// `ClearLineOfSightFilter` (`filters_geometry.py`): em linha reta da origem (`origin_id`,
-    /// `origin_key`, quem age) e sem nada bloqueando as casas do meio.
+    /// `ClearLineOfSightFilter` (`filters_geometry.py`): in a straight line from the origin (`origin_id`,
+    /// `origin_key`, whoever acts) and with nothing blocking the tiles in between.
     ClearLineOfSight {
         blocked_by_units: bool,
         blocked_by_terrain: bool,
         blocked_by_obstacles: bool,
         origin: UnitRef,
     },
-    /// `SameDirectionFromOriginFilter` (`filters_geometry.py`): o candidato está, a partir da
-    /// origem, na mesma direção (uma das 6) da casa de `reference_key`. A origem é a casa de
-    /// `origin_hex_key` ou a unidade de `origin`.
+    /// `SameDirectionFromOriginFilter` (`filters_geometry.py`): the candidate is, from the
+    /// origin, in the same direction (one of the 6) as the tile of `reference_key`. The origin is the tile of
+    /// `origin_hex_key` or the unit of `origin`.
     SameDirectionFromOrigin {
         origin: UnitRef,
         origin_hex_key: Option<Key>,
         reference_key: Key,
     },
-    /// `FarthestEmptyAdjacentFilter` (`filters_geometry.py`): só as casas vazias ao lado da
-    /// unidade de `anchor_key` que ficam mais longe da origem (`origin_id`, `origin_key`, quem
-    /// age); empate passa todo. `occupied` são as chaves das casas já escolhidas do lote, que
-    /// contam como ocupadas.
+    /// `FarthestEmptyAdjacentFilter` (`filters_geometry.py`): only the empty tiles next to the
+    /// unit of `anchor_key` that are farthest from the origin (`origin_id`, `origin_key`, whoever
+    /// acts); a tie passes all. `occupied` are the keys of the tiles already chosen in the batch, which
+    /// count as occupied.
     FarthestEmptyAdjacent {
         origin: UnitRef,
         anchor_key: Key,
         occupied: &'static [Key],
     },
-    /// `MaxEmptySpacesInLineFilter` (`filters_geometry.py`): a linha reta da origem até a casa
-    /// atravessa no máximo `max_empty` casas vazias no meio (obstáculo para quem anda não conta).
+    /// `MaxEmptySpacesInLineFilter` (`filters_geometry.py`): the straight line from the origin to the tile
+    /// crosses at most `max_empty` empty tiles in between (an obstacle for whoever moves does not count).
     MaxEmptySpacesInLine { origin: UnitRef, max_empty: u8 },
-    /// `HexBatchCompletableFilter` (`filters_hex.py`) de um lote de fichas: a casa só passa na
-    /// vaga `slot` se as vagas que faltam ainda têm como ser preenchidas.
+    /// `HexBatchCompletableFilter` (`filters_hex.py`) of a token batch: the tile only passes in the
+    /// slot `slot` if the missing slots can still be filled.
     BatchCompletable {
         batch: &'static markers::TokenBatch,
         slot: u8,
     },
-    /// `TokenRemovalCompletableFilter` (`filters_hex.py`): a ficha só pode sair para liberar o
-    /// estoque de um lote se, depois dela e das `remaining - 1` remoções que faltam, o lote ainda
-    /// cabe.
+    /// `TokenRemovalCompletableFilter` (`filters_hex.py`): the token can only leave to free the
+    /// supply of a batch if, after it and the `remaining - 1` removals still missing, the batch
+    /// still fits.
     RemovalCompletable {
         batch: &'static markers::TokenBatch,
         remaining: u8,
@@ -300,7 +300,7 @@ pub enum UnitKind {
     Token,
 }
 
-/// As marcas do `AdjacencyFilter` (`target_tags`), relativas a quem age.
+/// The `AdjacencyFilter` tags (`target_tags`), relative to whoever acts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tag {
     Friendly,
@@ -318,7 +318,7 @@ impl Filter {
         })
     }
 
-    /// `RangeFilter(max_range=max)`: a até `max` casas de quem age.
+    /// `RangeFilter(max_range=max)`: within `max` tiles of whoever acts.
     pub fn within(max: i32) -> Filter {
         Filter::range(None, Some(max))
     }
@@ -337,7 +337,7 @@ impl Filter {
         }
     }
 
-    /// `ObstacleFilter(is_obstacle=False)`: casa vazia.
+    /// `ObstacleFilter(is_obstacle=False)`: an empty tile.
     pub fn empty() -> Filter {
         Filter::Obstacle {
             is_obstacle: false,
@@ -346,8 +346,8 @@ impl Filter {
         }
     }
 
-    /// `RangeFilter(max_range=max, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY)`: a até `max`
-    /// casas do candidato de um `CountMatchFilter`.
+    /// `RangeFilter(max_range=max, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY)`: within `max`
+    /// tiles of a `CountMatchFilter`'s candidate.
     pub fn near_candidate(max: i32) -> Filter {
         Filter::Range(RangeFilter {
             max: Some(max),
@@ -356,7 +356,7 @@ impl Filter {
         })
     }
 
-    /// `CountMatchFilter(sub_filters=[...], min_count=n)`, com os padrões do Python.
+    /// `CountMatchFilter(sub_filters=[...], min_count=n)`, with Python's defaults.
     pub fn count_match(sub_filters: Vec<Filter>, min_count: u8) -> Filter {
         Filter::CountMatch {
             sub_filters,
@@ -381,8 +381,8 @@ impl Filter {
     }
 }
 
-/// O que o `Bound::Range` guarda: origem, mínimo, máximo, a unidade de origem (para a topologia) e se
-/// a distância é a geométrica (sem topologia).
+/// What `Bound::Range` keeps: origin, minimum, maximum, the origin unit (for topology) and whether
+/// the distance is the geometric one (without topology).
 type RangeBound = (Hex, i32, Option<i32>, Option<EntityId>, bool);
 
 pub enum Bound {
@@ -394,14 +394,14 @@ pub enum Bound {
     UnitType(UnitKind),
     Exclude(bool, Vec<Val>),
     Immunity,
-    /// Sem origem, nada passa.
+    /// With no origin, nothing passes.
     Range(Option<RangeBound>),
-    /// As casas alcançáveis (sem repetição).
+    /// The reachable tiles (without repeats).
     Reach(Vec<TileId>),
     FastTravel(Option<(EntityId, TileId, u8, Vec<u8>)>, bool),
     Or(Vec<Bound>),
     And(Vec<Bound>),
-    /// Filtro sem preparo: o `bind` padrão do Python (`apply` por candidato).
+    /// Filter without binding: Python's default `bind` (`apply` per candidate).
     Apply(Filter),
 }
 
@@ -420,7 +420,7 @@ fn ctx_entity(st: &State, k: Key) -> Option<EntityId> {
     match st.ctx.get(k) {
         Some(Val::Entity(e)) => Some(*e),
         Some(v) if v.truthy() => {
-            not_ported!("chave de contexto {k} com valor {v:?} no lugar de entidade")
+            not_ported!("context key {k} with value {v:?} where an entity was expected")
         }
         _ => None,
     }
@@ -442,18 +442,18 @@ impl Filter {
         self.bind_at(game, st, None)
     }
 
-    /// `all(f.apply(candidate, state, ctx) for f in filters)`: o candidato passa por todos os
-    /// filtros, medidos de quem age (`State::current_actor`) e lidos do contexto de `st`. É a
-    /// pergunta "esta unidade é um alvo válido destes filtros" fora de um `SelectStep`: o que um
-    /// ataque faz com `target_filters`, ou a regra de mira de uma carta.
+    /// `all(f.apply(candidate, state, ctx) for f in filters)`: the candidate passes all the
+    /// filters, measured from whoever acts (`State::current_actor`) and read from `st`'s context. It is the
+    /// question "is this unit a valid target of these filters" outside a `SelectStep`: what an
+    /// attack does with `target_filters`, or a card's aiming rule.
     pub fn all_pass(filters: &[Filter], game: &Game, st: &State, candidate: Cand) -> bool {
         filters
             .iter()
             .all(|f| f.bind(game, st).check(game, st, candidate))
     }
 
-    /// `bind` dentro de um `CountMatchFilter`: `cmf_origin` é a casa do candidato dele, que o
-    /// Python publica no contexto em `_cmf_origin_hex` enquanto conta.
+    /// `bind` inside a `CountMatchFilter`: `cmf_origin` is its candidate's tile, which
+    /// Python publishes in the context at `_cmf_origin_hex` while counting.
     fn bind_at(&self, game: &Game, st: &State, cmf_origin: Option<Hex>) -> Bound {
         match self {
             Filter::Obstacle {
@@ -470,8 +470,8 @@ impl Filter {
             Filter::Range(r) => {
                 let max_r = ctx_int(st, r.max_key).or(r.max);
                 let min_r = ctx_int(st, r.min_key).or(r.min).unwrap_or(i32::MIN);
-                // A origem, por prioridade: a casa de `origin_hex_key`; senão a unidade
-                // (`origin_id`, `origin_key`, quem age).
+                // The origin, by priority: the tile of `origin_hex_key`; otherwise the unit
+                // (`origin_id`, `origin_key`, whoever acts).
                 let from_hex = match r.origin_hex_key {
                     Some(Key::CmfOriginHex) => cmf_origin,
                     Some(k) => match st.ctx.get(k) {
@@ -480,8 +480,8 @@ impl Filter {
                     },
                     None => None,
                 };
-                // A unidade de origem entra na consulta da topologia (só quando a origem é a
-                // unidade, não a casa de `origin_hex_key`).
+                // The origin unit enters the topology query (only when the origin is the
+                // unit, not the tile of `origin_hex_key`).
                 let mut origin_unit = None;
                 let origin = from_hex.or_else(|| {
                     let unit = r.origin.resolve(st)?;
@@ -515,7 +515,7 @@ impl Filter {
                     | crate::domain::state::EntityKind::HeroPiece { hero: h }) =
                         st.entities[u as usize].kind
                     else {
-                        not_ported!("viagem rápida de quem não é herói");
+                        not_ported!("fast travel of a non-hero");
                     };
                     if !rules::can_fast_travel(game, st, u) {
                         return None;
@@ -557,14 +557,14 @@ impl Filter {
 }
 
 impl Bound {
-    /// As casas que este filtro deixa passar, fora de ordem, quando as lista sem varrer o mapa
-    /// (uma casa fora da lista não passa). `None`: o filtro não sabe, ou a lista não seria menor
-    /// que varrer. Só vale para a seleção de casa (candidatos `Cand::Tile`).
+    /// The tiles this filter lets through, unordered, when it lists them without sweeping the map
+    /// (a tile outside the list does not pass). `None`: the filter does not know, or the list would not be smaller
+    /// than sweeping. Only applies to tile selection (`Cand::Tile` candidates).
     pub fn tiles(&self, game: &Game) -> Option<std::borrow::Cow<'_, [TileId]>> {
         use std::borrow::Cow;
         match self {
-            // Emprestada: a lista do alcance é lida, e só a ordenação (mapa de mais de 1024 casas)
-            // a copia.
+            // Borrowed: the range list is read, and only the sorting (a map of more than 1024 tiles)
+            // copies it.
             Bound::Reach(reach) => Some(Cow::Borrowed(reach)),
             Bound::FastTravel(Some((_, _, _, safe)), _) => Some(Cow::Owned(
                 safe.iter()
@@ -607,7 +607,7 @@ impl Bound {
                 if d < *min || max.is_some_and(|m| d > m) {
                     return false;
                 }
-                // Sem topologia tudo está conectado; `distance_mode="geometric"` não pergunta.
+                // Without topology everything is connected; `distance_mode="geometric"` does not ask.
                 if *geometric || !crate::engine::active::topology_active(st) {
                     return true;
                 }
@@ -623,7 +623,7 @@ impl Bound {
                 let (Some(actor), Cand::Entity(target)) = (actor_entity(st), c) else {
                     return false;
                 };
-                // A ilusão conta como lacaio do time da equivalência enquanto o dono do efeito age.
+                // The illusion counts as a minion of the equivalence's team while the effect's owner acts.
                 let target_team = st.team_of(game, target).or_else(|| {
                     is_illusion(st, target)
                         .then(|| crate::engine::active::illusion_minion_team(game, st))
@@ -657,8 +657,8 @@ impl Bound {
                 }
             }
             Bound::Exclude(exclude_self, vals) => {
-                // Unidade ou casa (o Python compara `Hex` com o valor da chave); carta e
-                // número passam.
+                // Unit or tile (Python compares `Hex` with the key's value); card and
+                // number pass.
                 let candidate = match c {
                     Cand::Entity(e) => {
                         if *exclude_self
@@ -681,8 +681,8 @@ impl Bound {
             }
             Bound::Immunity => {
                 let Cand::Entity(e) = c else { return false };
-                // Ficha: só a imune a ações inimigas (`is_immune_to_enemy_actions`) sai, e só
-                // para quem é de outro time que o dono. Nenhuma ficha cria ATTACK_IMMUNITY.
+                // Token: only the one immune to enemy actions (`is_immune_to_enemy_actions`) leaves, and only
+                // for whoever is on a team other than the owner. No token creates ATTACK_IMMUNITY.
                 let entity = st.entities[e as usize];
                 if let crate::domain::state::EntityKind::Token(_) = entity.kind {
                     let actor_team = st.current_actor.and_then(|a| st.team_of(game, a));
@@ -716,7 +716,7 @@ impl Bound {
                 if !safe.contains(&cz) || (*require_zone_change && cz == *zone) {
                     return false;
                 }
-                // Viagem rápida também respeita a topologia (a unidade entra na consulta).
+                // Fast travel also respects topology (the unit enters the query).
                 let from_hex = game.board.tile(*from).hex;
                 if !crate::engine::topology::are_connected(
                     game,
@@ -739,7 +739,7 @@ impl Bound {
     }
 }
 
-/// A casa do candidato: a própria casa ou onde a unidade está.
+/// The candidate's tile: the tile itself or where the unit is.
 fn cand_tile(st: &State, c: Cand) -> Option<TileId> {
     match c {
         Cand::Tile(t) => Some(t),
@@ -748,7 +748,7 @@ fn cand_tile(st: &State, c: Cand) -> Option<TileId> {
     }
 }
 
-/// `FilterCondition.apply` dos filtros sem preparo.
+/// `FilterCondition.apply` of the filters without binding.
 fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
     match f {
         Filter::HasEmptyNeighbor
@@ -796,6 +796,6 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         Filter::CanBePlacedByActor => gydion::apply(f, game, st, c),
         Filter::HeroPiece { .. } | Filter::CanRepeat => razzle::apply(f, game, st, c),
         Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
-        _ => unreachable!("filtro com preparo próprio"),
+        _ => unreachable!("filter with its own setup"),
     }
 }

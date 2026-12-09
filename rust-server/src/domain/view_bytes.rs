@@ -1,33 +1,33 @@
-//! A visão por jogador em pedaços de bytes (F3): o que o servidor manda a cada `STATE_UPDATE`,
-//! com os **mesmos bytes** de `serde_json::to_string(&view::build_live(..))`, sem montar e
-//! serializar a árvore de `Value` inteira a cada destinatário.
+//! The per-player view as chunks of bytes (F3): what the server sends on each `STATE_UPDATE`,
+//! with the **same bytes** as `serde_json::to_string(&view::build_live(..))`, without building and
+//! serializing the whole `Value` tree for each recipient.
 //!
-//! O tabuleiro (`board.tiles` e `board.zones`, 80% dos bytes) é igual para todos e quase nunca
-//! muda; cada herói tem só duas formas (a do dono e a dos outros) e só muda quando o estado dele
-//! muda. Então:
+//! The board (`board.tiles` and `board.zones`, 80% of the bytes) is the same for everyone and almost never
+//! changes; each hero has only two forms (the owner's and the others') and only changes when its state
+//! changes. So:
 //!
-//! - o **molde do tabuleiro** é feito uma vez por mapa (o texto de `board` com `null` em cada
-//!   `occupant_id`, e onde fica cada `null`); montar o tabuleiro de um estado é copiar o molde e
-//!   preencher os furos de quem está em alguma casa;
-//! - o **tabuleiro montado** fica guardado enquanto `st.occupant` e a ordem do tabuleiro
-//!   (`st.board_order()`, que decide `entity_locations`) não mudam;
-//! - cada **herói** fica guardado nas duas formas, pela chave de tudo o que a visão dele lê
-//!   (`hero_key`): quando a chave muda, as duas formas são refeitas na hora de usar;
-//! - o resto da visão (fase, efeitos, marcadores, fichas...) é pequeno e é montado **uma vez por
-//!   envio**, não uma vez por destinatário; só o que depende de quem olha (`unresolved_cards`,
-//!   `tokens`, `starting_position`) sai por destinatário.
+//! - the **board template** is made once per map (the text of `board` with `null` in each
+//!   `occupant_id`, and where each `null` sits); building a state's board is copying the template and
+//!   filling in the holes for whoever is on a tile;
+//! - the **built board** is kept as long as `st.occupant` and the board order
+//!   (`st.board_order()`, which decides `entity_locations`) do not change;
+//! - each **hero** is kept in both forms, under the key of everything its view reads
+//!   (`hero_key`): when the key changes, both forms are rebuilt at the time of use;
+//! - the rest of the view (phase, effects, markers, tokens...) is small and is built **once per
+//!   send**, not once per recipient; only what depends on who is looking (`unresolved_cards`,
+//!   `tokens`, `starting_position`) goes out per recipient.
 //!
-//! A mensagem de um destinatário é a concatenação dos pedaços (`ViewParts::write`).
+//! A recipient's message is the concatenation of the chunks (`ViewParts::write`).
 //!
-//! **Onde mora.** O `ViewCache` é do servidor, por partida (`Live`), e não do `State`: o treino
-//! nunca o cria e não paga nada, nem um byte. Sem destinatário nenhum ele não guarda nada
-//! (`clear`). Teto: o tabuleiro montado (~70 KB), as duas formas de cada herói (~7 KB cada) e um
-//! molde por mapa embutido, dividido entre as partidas (`MOLDS`, no máximo 8, 70 KB cada).
+//! **Where it lives.** The `ViewCache` belongs to the server, per game (`Live`), and not to the `State`: training
+//! never creates it and pays nothing, not even a byte. With no recipient at all it keeps nothing
+//! (`clear`). Cap: the built board (~70 KB), each hero's two forms (~7 KB each) and one
+//! template per embedded map, shared among the games (`MOLDS`, at most 8, 70 KB each).
 //!
-//! **A armadilha.** Um pedaço guardado só vale se a chave dele cobre tudo o que o `Value`
-//! correspondente lê do estado. Se `view::hero_view` passar a ler algo novo, `hero_key` precisa
-//! ler o mesmo, ou a visão fica velha sem erro nenhum; `tests/view_bytes.rs` confere os bytes
-//! contra `view::build_live` a cada decisão de partidas aleatórias.
+//! **The trap.** A kept chunk is only valid if its key covers everything the corresponding
+//! `Value` reads from the state. If `view::hero_view` starts reading something new, `hero_key` must
+//! read the same, or the view goes stale with no error at all; `tests/view_bytes.rs` checks the bytes
+//! against `view::build_live` at each decision of random games.
 
 use crate::domain::board::Team;
 use crate::domain::state::{CardId, EntityId, Game, Phase, State};
@@ -40,9 +40,9 @@ use serde_json::{Map, Value};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// `serde_json::to_writer` em cima de um `String`: o que o serde escreve é sempre texto válido
-/// (cada trecho vem de um `str`), então a conferência de UTF-8 de cada escrita só custa o
-/// trecho.
+/// `serde_json::to_writer` on top of a `String`: what serde writes is always valid text
+/// (each piece comes from a `str`), so the UTF-8 check of each write only costs the
+/// piece.
 struct Text<'a>(&'a mut String);
 
 impl io::Write for Text<'_> {
@@ -58,14 +58,14 @@ impl io::Write for Text<'_> {
     }
 }
 
-/// Acrescenta o JSON de `value` (compacto, como `serde_json::to_string`) ao fim de `out`, sem
-/// um texto intermediário. Um `Value` não falha ao virar texto (as chaves são sempre texto).
+/// Appends the JSON of `value` (compact, like `serde_json::to_string`) to the end of `out`, without
+/// an intermediate text. A `Value` does not fail to become text (the keys are always text).
 pub fn json_into<T: Serialize + ?Sized>(out: &mut String, value: &T) {
     let _ = serde_json::to_writer(Text(out), value);
 }
 
-/// O JSON de um texto de id (`"minion_3"`): sem aspas ou barras para escapar, é só o texto entre
-/// aspas; qualquer outro vai pelo serde.
+/// The JSON of an id text (`"minion_3"`): with no quotes or backslashes to escape, it is just the text between
+/// quotes; any other goes through serde.
 fn push_id(out: &mut String, id: &str) {
     if id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         out.push('"');
@@ -76,14 +76,14 @@ fn push_id(out: &mut String, id: &str) {
     }
 }
 
-// ---- O molde do tabuleiro ----------------------------------------------------------------------
+// ---- The board template -----------------------------------------------------------------------
 
-/// O tabuleiro de um mapa, pronto para receber quem está em cada casa.
+/// A map's board, ready to receive whoever is on each tile.
 struct Mold {
-    /// `{"map":…,"tiles":{…},"zones":{…},"entity_locations":`: o tabuleiro até as posições, com
-    /// `null` em todo `occupant_id`.
+    /// `{"map":…,"tiles":{…},"zones":{…},"entity_locations":`: the board up to the positions, with
+    /// `null` in every `occupant_id`.
     prefix: String,
-    /// Onde começa o `null` do `occupant_id` de cada casa, na ordem de `Board::py_order`.
+    /// Where each tile's `occupant_id` `null` starts, in `Board::py_order` order.
     holes: Vec<u32>,
     zones: usize,
 }
@@ -117,12 +117,12 @@ impl Mold {
         })
     }
 
-    /// O molde é deste tabuleiro (o mesmo nome de mapa com o mesmo tamanho).
+    /// The template is for this board (the same map name with the same size).
     fn fits(&self, game: &Game) -> bool {
         self.holes.len() == game.board.py_order.len() && self.zones == game.board.zones.len()
     }
 
-    /// `board` do estado `st`: o molde com os furos preenchidos e as posições de cada unidade.
+    /// `board` of state `st`: the template with the holes filled in and each unit's positions.
     fn assemble(&self, game: &Game, st: &State, out: &mut String) {
         let mut at = 0;
         for (k, &t) in game.board.py_order.iter().enumerate() {
@@ -140,8 +140,8 @@ impl Mold {
     }
 }
 
-/// Os moldes dos mapas embutidos, um por mapa, divididos entre as partidas. O teto é o número de
-/// mapas embutidos (6); um tabuleiro de outro lugar (os testes) tem o molde só da partida dele.
+/// The templates of the embedded maps, one per map, shared among the games. The cap is the number of
+/// embedded maps (6); a board from elsewhere (the tests) has the template only for its own game.
 static MOLDS: Mutex<Vec<(String, Arc<Mold>)>> = Mutex::new(Vec::new());
 const MAX_MOLDS: usize = 8;
 
@@ -160,7 +160,7 @@ fn mold_for(game: &Game) -> Option<Arc<Mold>> {
     Some(mold)
 }
 
-// ---- A chave de cada herói ---------------------------------------------------------------------
+// ---- Each hero's key ---------------------------------------------------------------------------
 
 fn opt(c: Option<CardId>) -> u32 {
     c.map_or(0, |c| u32::from(c) + 1)
@@ -174,8 +174,8 @@ fn push_items(key: &mut Vec<u32>, items: &[(crate::data::Stat, i8)]) {
     }
 }
 
-/// O que uma carta mostra e que muda: o estado, se está virada, a iniciativa trocada e se tem
-/// efeito ativo (`view::card_view`).
+/// What a card shows and what changes: the state, whether it is face up, the swapped initiative and whether it has
+/// an active effect (`view::card_view`).
 fn push_card(key: &mut Vec<u32>, game: &Game, st: &State, c: CardId) {
     let Some(inst) = st.cards.get(c as usize) else {
         return;
@@ -189,10 +189,10 @@ fn push_card(key: &mut Vec<u32>, game: &Game, st: &State, c: CardId) {
     );
 }
 
-/// Tudo o que `view::hero_view` lê do estado, em números: dois estados com a mesma chave dão a
-/// mesma visão do herói, para o dono e para quem não é. As cartas do herói (o baralho, a
-/// ultimate, os feitiços) entram sempre; as que estão na mão, no descarte, jogadas, na vez ou
-/// na segunda vaga entram pelo id e de novo pelo que mostram.
+/// Everything `view::hero_view` reads from the state, as numbers: two states with the same key give the
+/// same hero view, for the owner and for whoever is not. The hero's cards (the deck, the
+/// ultimate, the spells) always enter; those in hand, in the discard, played, in the turn slot or
+/// in the second slot enter by id and again by what they show.
 fn hero_key(game: &Game, st: &State, h: u8, key: &mut Vec<u32>) {
     let hs = &st.heroes[h as usize];
     let g = &game.heroes[h as usize];
@@ -253,16 +253,16 @@ fn hero_key(game: &Game, st: &State, h: u8, key: &mut Vec<u32>) {
     }
 }
 
-// ---- O que a partida guarda --------------------------------------------------------------------
+// ---- What the game keeps ----------------------------------------------------------------------
 
-/// O tabuleiro montado e do que ele depende.
+/// The built board and what it depends on.
 struct BoardSlot {
     occupant: Arc<[Option<EntityId>]>,
     order: Vec<EntityId>,
     text: Arc<str>,
 }
 
-/// Um herói nas duas formas, com a chave do estado de que elas saíram.
+/// A hero in both forms, with the key of the state they came from.
 #[derive(Default)]
 struct HeroSlot {
     key: Vec<u32>,
@@ -270,8 +270,8 @@ struct HeroSlot {
     other: Option<Arc<str>>,
 }
 
-/// Os pedaços guardados de uma partida (ver o início do arquivo). Nasce vazio e não custa nada
-/// até o primeiro envio.
+/// A game's kept chunks (see the start of the file). It starts empty and costs nothing
+/// until the first send.
 #[derive(Default)]
 pub struct ViewCache {
     mold: Option<Arc<Mold>>,
@@ -285,12 +285,12 @@ impl ViewCache {
         ViewCache::default()
     }
 
-    /// Solta tudo o que guarda (a partida ficou sem ninguém, ou foi refeita).
+    /// Drops everything it keeps (the game was left with nobody, or was rebuilt).
     pub fn clear(&mut self) {
         *self = ViewCache::default();
     }
 
-    /// O tabuleiro de `st`, montado só se `st.occupant` ou a ordem do tabuleiro mudaram.
+    /// The board of `st`, built only if `st.occupant` or the board order changed.
     fn board_text(&mut self, game: &Game, st: &State) -> Arc<str> {
         let order = st.board_order();
         if let Some(slot) = &self.board
@@ -319,7 +319,7 @@ impl ViewCache {
         text
     }
 
-    /// Põe em dia a chave de cada herói: o que mudou perde as duas formas guardadas.
+    /// Brings each hero's key up to date: what changed loses both kept forms.
     fn refresh_heroes(&mut self, game: &Game, st: &State) {
         self.heroes
             .resize_with(game.heroes.len(), HeroSlot::default);
@@ -334,7 +334,7 @@ impl ViewCache {
         }
     }
 
-    /// O herói `h` como o dono (`own`) ou os outros o veem, feito só se ainda não está guardado.
+    /// Hero `h` as the owner (`own`) or the others see it, built only if it is not already kept.
     fn hero_text(&mut self, game: &Game, st: &State, h: u8, own: bool) -> Arc<str> {
         let slot = &mut self.heroes[h as usize];
         let version = if own { &mut slot.own } else { &mut slot.other };
@@ -348,9 +348,9 @@ impl ViewCache {
         text
     }
 
-    /// Os pedaços de um envio do estado `st` aos destinatários `wanted`: tudo o que é igual para
-    /// todos, montado uma vez, e o tabuleiro e os heróis guardados (refeitos se mudaram).
-    /// `time_control` e `clock` moram fora do `State` e vêm do servidor.
+    /// The chunks of a send of state `st` to the recipients `wanted`: everything that is the same for
+    /// everyone, built once, and the kept board and heroes (rebuilt if they changed).
+    /// `time_control` and `clock` live outside the `State` and come from the server.
     pub fn parts(
         &mut self,
         game: &Game,
@@ -382,9 +382,9 @@ impl ViewCache {
     }
 }
 
-// ---- Os pedaços de um envio --------------------------------------------------------------------
+// ---- The chunks of a send ---------------------------------------------------------------------
 
-/// Um objeto sem a chave de fechamento, para continuar escrevendo nele: `{"a":1}` vira `{"a":1`.
+/// An object without the closing key, to keep writing into it: `{"a":1}` becomes `{"a":1`.
 fn open_object(map: Map<String, Value>) -> String {
     let mut text = String::new();
     json_into(&mut text, &Value::Object(map));
@@ -392,29 +392,29 @@ fn open_object(map: Map<String, Value>) -> String {
     text
 }
 
-/// A visão de um envio: os textos iguais para todos, prontos, e os guardados. `write` monta a
-/// de cada destinatário.
+/// The view of a send: the texts that are the same for everyone, ready, and the kept ones. `write` builds
+/// each recipient's.
 pub struct ViewParts {
-    /// `{"phase":…,"unresolved_hero_ids":[…],"unresolved_cards":` (o valor vai por destinatário).
+    /// `{"phase":…,"unresolved_hero_ids":[…],"unresolved_cards":` (the value goes per recipient).
     head: String,
     /// `,"active_zone_id":…,"tie_breaker_team":"…","teams":{"RED":`.
     mid: String,
-    /// Por time: `{"color":…,"starting_life_counters":…,"heroes":[` e `],"minions":[…]}`, e quais
-    /// heróis (índices) entram entre os dois.
+    /// Per team: `{"color":…,"starting_life_counters":…,"heroes":[` and `],"minions":[…]}`, and which
+    /// heroes (indices) go between the two.
     teams: [TeamParts; 2],
-    /// `},"board":` (o tabuleiro guardado vai depois).
+    /// `},"board":` (the kept board goes after).
     board: Arc<str>,
-    /// `,"effects":…,"markers":…,"tokens":` (as fichas vão por destinatário).
+    /// `,"effects":…,"markers":…,"tokens":` (the tokens go per recipient).
     after_board: String,
     /// `,"board_entities":…,"hero_pieces":…,"card_guess":…,"card_reveal":null,"starting_position":`
-    /// (a posição inicial vai por destinatário).
+    /// (the starting position goes per recipient).
     after_tokens: String,
     /// `,"time_control":…,"clock":…}`.
     tail: String,
-    /// Cada herói como o dono vê e como os outros veem, só o que algum destinatário pediu.
+    /// Each hero as the owner sees it and as the others see it, only what some recipient asked for.
     own: Vec<Option<Arc<str>>>,
     other: Vec<Option<Arc<str>>>,
-    /// O que o servidor pôs no fim, para o `Viewer::All` (que nunca é destinatário).
+    /// What the server put at the end, for `Viewer::All` (which is never a recipient).
     time_control: Value,
     clock: Value,
 }
@@ -494,7 +494,7 @@ impl ViewParts {
         }
     }
 
-    /// Quantos bytes a visão de um destinatário tem, mais ou menos (para reservar o texto).
+    /// How many bytes a recipient's view has, roughly (to reserve the text).
     pub fn size_hint(&self) -> usize {
         let heroes = self
             .other
@@ -514,9 +514,9 @@ impl ViewParts {
             + 4096
     }
 
-    /// Acrescenta a visão do destinatário `viewer` a `out`: o mesmo texto de
-    /// `serde_json::to_string(&view::build_live(game, st, viewer, requests))` (com `time_control` e
-    /// `clock` do servidor). `game` e `st` são os do envio.
+    /// Appends the view of recipient `viewer` to `out`: the same text as
+    /// `serde_json::to_string(&view::build_live(game, st, viewer, requests))` (with the server's
+    /// `time_control` and `clock`). `game` and `st` are those of the send.
     pub fn write(
         &self,
         game: &Game,
@@ -526,7 +526,7 @@ impl ViewParts {
         out: &mut String,
     ) {
         if viewer == Viewer::All {
-            // Nunca é destinatário: pelo caminho de `Value`, só com o fim do servidor.
+            // Never a recipient: through the `Value` path, only with the server's end.
             let mut view = view::build_live(game, st, viewer, requests);
             if let Some(fields) = view.as_object_mut() {
                 fields.insert("time_control".into(), self.time_control.clone());
@@ -567,8 +567,8 @@ impl ViewParts {
         out.push_str(&self.tail);
     }
 
-    /// O herói `h` para `viewer`: o guardado, ou feito na hora se ninguém o pediu (um destinatário
-    /// que `parts` não viu).
+    /// Hero `h` for `viewer`: the kept one, or built on the spot if nobody asked for it (a recipient
+    /// that `parts` did not see).
     fn hero(&self, game: &Game, st: &State, viewer: Viewer, h: u8, out: &mut String) {
         let own = viewer == Viewer::Hero(h);
         let kept = if own { &self.own } else { &self.other };
