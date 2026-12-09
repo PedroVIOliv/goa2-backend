@@ -9,8 +9,8 @@
 //! do upgrade).
 //!
 //! Uso (da raiz do repo; medição oficial em um núcleo):
-//!   cargo build --release -p goa2-bot --example regua
-//!   taskset -c 5 target/release/examples/regua [--regra] [--secs 10] [--sem-lances]
+//!   cargo build --release -p goa2-bot --example regua_bot
+//!   taskset -c 5 target/release/examples/regua_bot [--regra] [--secs 10] [--sem-lances]
 //!
 //! `--sem-lances` joga sem guardar a lista de lances (o observador `()`), para ver quanto ela custa.
 //! `--sem-conferir` não lê nem confere os lances do Python antes de medir (a conferência guarda
