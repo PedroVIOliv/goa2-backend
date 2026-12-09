@@ -322,8 +322,7 @@ impl Thumb {
             ..self.config
         };
         // Os heróis do Python são numerados na ordem da mesa, com a semente igual ao número.
-        let mut inner = Thumb::new(game, 0, config);
-        std::mem::swap(&mut inner.memos, &mut self.memos);
+        let mut inner = Thumb::sharing(game, 0, config, self.memos.clone());
         inner.depth = self.depth + 1;
         let mut trial = st.clone();
         let ran = submit_input(&mut trial, Sel::Card(card))
@@ -342,7 +341,6 @@ impl Thumb {
                 )
                 .ok()
             });
-        std::mem::swap(&mut inner.memos, &mut self.memos);
         if ran.is_none() {
             return 0.0; // um erro do motor deixa a opção sem nota, nunca derruba
         }

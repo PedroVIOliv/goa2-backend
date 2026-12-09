@@ -12,6 +12,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde = "1"
 # O `.npz` (B6): o zip e o deflate à mão sobre o que já está no `Cargo.lock`.
 flate2 = "1"
+# O gerador (B10): as sementes dos times e a identidade da partida são SHA-256, como no Python. Já
+# está no `Cargo.lock` (o servidor usa a mesma versão); não traz tokio, axum nem hyper.
+sha2 = "0.11"
 
 [dev-dependencies]
 # O teste de ida e volta lê o `meta.json` do Python; sem isso o `serde_json` pode errar 1 ULP num decimal.

@@ -138,7 +138,7 @@ impl Thumb {
         hero: u8,
         card: CardId,
     ) -> Option<Vec<Vec<Filter>>> {
-        if !has_effect_id(game, st, card) || self.memos.target_rules[card as usize] == Some(false) {
+        if !has_effect_id(game, st, card) || self.memos.target_rules(card) == Some(false) {
             return None;
         }
         let steps = self.card_steps(game, st, hero, card)?;
@@ -160,7 +160,7 @@ impl Thumb {
             }
         }
         let has_rules = !rules.is_empty() && rules.iter().all(|r| !r.is_empty());
-        self.memos.target_rules[card as usize] = Some(has_rules);
+        self.memos.set_target_rules(card, has_rules);
         has_rules.then_some(rules)
     }
 
@@ -200,15 +200,13 @@ impl Thumb {
     ) -> Option<bool> {
         let primary = rules::current_primary(game, st, card);
         let skill = matches!(primary, Some(Action::Skill | Action::DefenseSkill));
-        if !has_effect_id(game, st, card)
-            || (self.memos.plain[card as usize] == Some(true) && !skill)
-        {
+        if !has_effect_id(game, st, card) || (self.memos.plain(card) == Some(true) && !skill) {
             return None;
         }
         let steps = self.card_steps(game, st, hero, card)?;
         if let Some(first) = first_step(&steps) {
             let plain = opens_plainly(first);
-            self.memos.plain[card as usize] = Some(plain);
+            self.memos.set_plain(card, plain);
             if plain {
                 return if skill && self.skill_changes_nothing(game, st, hero, &steps) {
                     Some(false)
@@ -524,7 +522,7 @@ impl Thumb {
         hero: u8,
         card: CardId,
     ) -> Option<CardId> {
-        if !has_effect_id(game, st, card) || self.memos.copies[card as usize] == Some(false) {
+        if !has_effect_id(game, st, card) || self.memos.copies(card) == Some(false) {
             return None;
         }
         let steps = self.card_steps(game, st, hero, card)?;
@@ -542,7 +540,7 @@ impl Thumb {
                 _ => {}
             }
         }
-        self.memos.copies[card as usize] = Some(!copies.is_empty());
+        self.memos.set_copies(card, !copies.is_empty());
         let copied = copies.iter().find_map(|k| {
             let (_, value) = flags.iter().find(|(key, _)| key == k)?;
             match value {

@@ -1,0 +1,329 @@
+//! B10: o gerador joga e grava partidas inteiras (`goa2_bot::generate`), com o agente de produção
+//! (a busca hybrid, a rede de verdade) e o gravador do B6.
+//!
+//! A conferência decisão a decisão com o Python é de `tools/conferencia/bot/conferir_geracao.py`
+//! (precisa do gerador do Python rodado nas mesmas sementes). Aqui se prova o que não depende
+//! dele: a partida sai publicada e legível, o formato é o que o treino lê, a mesma semente dá a
+//! mesma partida em qualquer número de threads, a retomada pula o que está pronto, a partida
+//! quebrada fica registrada sem parar a execução, e a cortada não se publica.
+
+mod support;
+
+use goa2::domain::state::GameType;
+use goa2_bot::generate::Shared;
+use goa2_bot::generate::plan::{GameSpec, PlanOptions, parse_pool, plan_games};
+use goa2_bot::generate::run::{RunOptions, Summary, run};
+use goa2_bot::net::Net;
+use goa2_bot::npz::{Array, Data, read_npz};
+use goa2_bot::record::split_rows;
+use goa2_bot::tensor::schema::Schemas;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use support::{fixtures, heroes};
+
+/// Uma pasta temporária só desta prova, apagada ao sair (só o que o teste criou).
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("goa2-gerar-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("pasta temporária");
+        Scratch(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn shared(max_rounds: u16, iterations: u32) -> Shared {
+    let rede = fixtures().join("../rede");
+    let net = Net::load(&rede.join("h3-b.goa2net")).expect("rede");
+    Shared {
+        model_digest: net.source().model_digest.clone(),
+        net: Arc::new(net),
+        schemas: Schemas::load(&rede).expect("esquemas"),
+        heroes: heroes(),
+        namespace: "gen1-npz-v1".into(),
+        iterations,
+        map: "forgotten_island".into(),
+        game_type: GameType::Long,
+        max_rounds,
+        max_steps: 50_000,
+        generation_id: "gen1-npz-v1:teste".into(),
+        source_revision: "teste".into(),
+        dirty_tree_hash: "clean".into(),
+    }
+}
+
+/// As partidas 1 contra 1 das sementes `first..first + games` (as duas de 7 rodadas das sementes 104
+/// e 105 jogam em segundos).
+fn plan(out: &Path, first: u64, games: u64) -> Vec<GameSpec> {
+    plan_sized(out, first, games, 1)
+}
+
+fn plan_sized(out: &Path, first: u64, games: u64, size: usize) -> Vec<GameSpec> {
+    plan_games(&PlanOptions {
+        out: out.to_path_buf(),
+        games,
+        validation_games: 0,
+        first_seed: first,
+        formats: vec![size],
+        pool: parse_pool(goa2_bot::generate::plan::PRODUCTION_POOL),
+        namespace: "gen1-npz-v1".into(),
+    })
+    .expect("plano")
+}
+
+fn options(threads: usize, out: &Path) -> RunOptions {
+    RunOptions {
+        threads,
+        failures: Some(out.join("falhas.jsonl")),
+    }
+}
+
+fn run_quietly(shared: &Shared, games: &[GameSpec], opts: &RunOptions) -> Summary {
+    run(shared, games, opts, &|_| {})
+}
+
+fn meta_of(dir: &Path) -> Value {
+    let text = fs::read_to_string(dir.join("meta.json")).expect("meta.json");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Todos os arquivos `.npz` de uma partida, em ordem de nome, lidos.
+fn chunks(dir: &Path) -> Vec<(String, Vec<(String, Array)>)> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("pasta")
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".npz"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let bytes = fs::read(dir.join(&n)).expect("npz");
+            let arrays = read_npz(&bytes).expect("lê o npz");
+            (n, arrays)
+        })
+        .collect()
+}
+
+/// As pastas de uma saída (as publicadas e as escondidas) em `train/`.
+fn entries(out: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(out.join("train"))
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_game_is_published_in_the_format_the_training_reads() {
+    let shared = shared(40, 9);
+    let out = Scratch::new("publica");
+    let games = plan(out.path(), 104, 1);
+    let summary = run_quietly(&shared, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed, summary.cut), (1, 0, 0));
+    // A pasta publicada e nenhuma escondida.
+    assert_eq!(entries(out.path()), ["0000104-1v1"]);
+    let dir = out.path().join("train/0000104-1v1");
+    let meta = meta_of(&dir);
+    let keys: Vec<&str> = meta
+        .as_object()
+        .expect("objeto")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "red",
+            "blue",
+            "split",
+            "world_seed",
+            "moves",
+            "format",
+            "game_id",
+            "game",
+            "winner",
+            "rounds",
+            "policy_rows",
+            "value_rows",
+            "policy_chunks",
+            "value_chunks",
+            "boundaries",
+            "decision_schema_digest",
+            "value_schema_digest"
+        ]
+    );
+    assert_eq!(meta["format"], "goa2-gen1-npz-v1");
+    assert_eq!(meta["split"], "training");
+    assert!(matches!(meta["winner"].as_str(), Some("RED" | "BLUE")));
+    assert_eq!(meta["game_id"], meta["game"]["game_id"]);
+    assert_eq!(meta["game"]["generation_id"], "gen1-npz-v1:teste");
+    assert_eq!(
+        meta["game"]["source_model_digest"],
+        "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37"
+    );
+    // Os digests de esquema são os da rede (o leitor do treino os confere).
+    assert_eq!(
+        meta["decision_schema_digest"],
+        "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3"
+    );
+    assert_eq!(
+        meta["value_schema_digest"],
+        "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c"
+    );
+
+    // As contagens do `meta.json` são as dos pedaços, com 64 linhas por pedaço (o último, o resto).
+    let all = chunks(&dir);
+    for (head, rows_key, chunks_key) in [
+        ("policy", "policy_rows", "policy_chunks"),
+        ("value", "value_rows", "value_chunks"),
+    ] {
+        let rows = meta[rows_key].as_u64().expect("linhas") as usize;
+        let files: Vec<_> = all.iter().filter(|(n, _)| n.starts_with(head)).collect();
+        assert_eq!(files.len() as u64, meta[chunks_key].as_u64().expect("n"));
+        assert_eq!(files.len(), rows.div_ceil(64), "{head}");
+        let mut counted = 0;
+        for (n, arrays) in &files {
+            let split = split_rows(arrays).unwrap_or_else(|e| panic!("{n}: {e}"));
+            counted += split.len();
+            if head == "policy" {
+                for row in split {
+                    let (_, targets) = row
+                        .iter()
+                        .find(|(k, _)| k == "policy_targets")
+                        .expect("alvo");
+                    let Data::F32(p) = &targets.data else {
+                        panic!("o alvo é float32");
+                    };
+                    let sum: f32 = p.iter().sum();
+                    assert!((sum - 1.0).abs() < 1e-5, "{n}: soma {sum}");
+                    assert!(p.iter().all(|x| (0.0..=1.0).contains(x)));
+                }
+            }
+        }
+        assert_eq!(counted, rows, "{head}");
+    }
+
+    // A lista de lances: uma entrada por decisão, e o upgrade ensaiado leva a nota no quinto lugar.
+    let moves = meta["moves"].as_array().expect("lances");
+    assert!(moves.len() >= meta["policy_rows"].as_u64().expect("n") as usize);
+    let upgrades: Vec<_> = moves.iter().filter(|m| m[2] == "UPGRADE_PHASE").collect();
+    assert!(
+        !upgrades.is_empty(),
+        "uma partida de 7 rodadas tem upgrades"
+    );
+    assert!(
+        upgrades
+            .iter()
+            .all(|m| m.as_array().is_some_and(|l| l.len() == 5))
+    );
+}
+
+#[test]
+fn the_same_seed_gives_the_same_game_in_any_number_of_threads_and_resumes() {
+    let shared = shared(40, 9);
+    let one = Scratch::new("uma");
+    let two = Scratch::new("duas");
+    let games_one = plan(one.path(), 104, 2);
+    let games_two = plan(two.path(), 104, 2);
+    let a = run_quietly(&shared, &games_one, &options(1, one.path()));
+    let b = run_quietly(&shared, &games_two, &options(2, two.path()));
+    assert_eq!((a.played, b.played), (2, 2), "{a:?} {b:?}");
+    assert_eq!(entries(one.path()), entries(two.path()));
+    for name in entries(one.path()) {
+        let (x, y) = (
+            one.path().join("train").join(&name),
+            two.path().join("train").join(&name),
+        );
+        assert_eq!(
+            fs::read(x.join("meta.json")).expect("meta"),
+            fs::read(y.join("meta.json")).expect("meta"),
+            "{name}: meta.json"
+        );
+        assert_eq!(chunks(&x), chunks(&y), "{name}: tensores");
+    }
+    // Retomar: nenhuma partida pronta se refaz.
+    let again = run_quietly(&shared, &games_one, &options(2, one.path()));
+    assert_eq!((again.skipped, again.played, again.failed), (2, 0, 0));
+}
+
+#[test]
+fn a_broken_game_is_recorded_and_the_run_goes_on() {
+    let shared = shared(40, 9);
+    let out = Scratch::new("quebrada");
+    let mut games = plan(out.path(), 104, 2);
+    // A primeira usa um herói que não existe: o `create` recusa, a partida quebra.
+    games[0].red = vec!["Ninguem".into()];
+    let summary = run_quietly(&shared, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed), (1, 1), "{summary:?}");
+    assert_eq!(entries(out.path()), ["0000105-1v1"]);
+    let ledger = fs::read_to_string(out.path().join("falhas.jsonl")).expect("registro");
+    let lines: Vec<Value> = ledger
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("linha"))
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["seed"], 104);
+    assert!(
+        lines[0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Ninguem")),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn a_search_that_fails_discards_the_game_without_leaving_a_folder() {
+    // Mais simulações que o teto da árvore: a primeira busca recusa a configuração.
+    let shared = shared(40, 10_000_000);
+    let out = Scratch::new("busca");
+    let games = plan(out.path(), 104, 1);
+    let summary = run_quietly(&shared, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed), (0, 1), "{summary:?}");
+    assert!(entries(out.path()).is_empty(), "{:?}", entries(out.path()));
+    let ledger = fs::read_to_string(out.path().join("falhas.jsonl")).expect("registro");
+    assert!(ledger.contains("busca"), "{ledger}");
+}
+
+#[test]
+fn a_game_cut_by_the_round_ceiling_is_not_published() {
+    let shared = shared(1, 9);
+    let out = Scratch::new("cortada");
+    let games = plan(out.path(), 104, 1);
+    let summary = run_quietly(&shared, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed, summary.cut), (0, 0, 1));
+    assert!(entries(out.path()).is_empty(), "{:?}", entries(out.path()));
+}
+
+/// A semente 400031 em 3v3 (Min, NebKher e Sabina contra Razzle, Garrus e Emmitt) chega a uma
+/// posição com a divisão de topologia da NebKher e a aura de raio do Emmitt ao mesmo tempo: medir a
+/// aura passa pela topologia, que pergunta se o alvo é imune à NebKher, que mede a aura de novo.
+/// Sem a guarda de `is_immune_to_actor` a pergunta se repetia até estourar a pilha da thread e
+/// derrubava o processo inteiro (o Python levanta `RecursionError`). A partida tem de acabar.
+#[test]
+fn the_topology_and_the_radius_aura_do_not_ask_each_other_forever() {
+    let shared = shared(40, 9);
+    let out = Scratch::new("aura");
+    let games = plan_sized(out.path(), 400_031, 1, 3);
+    assert_eq!(games[0].red, ["Min", "NebKher", "Sabina"]);
+    assert_eq!(games[0].blue, ["Razzle", "Garrus", "Emmitt"]);
+    let summary = run_quietly(&shared, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed, summary.cut), (1, 0, 0));
+}
