@@ -490,6 +490,9 @@ def roteiro_permissao():
         if b.ok:
             b.play(4)
             b.view("a nova segue", "hero_arien", resume)
+            # The log of `b` could not be created: the history has nothing to read (`recorder.path.is_file()` is false).
+            call("decision history of the game whose log could not be written", "GET", b.path + "/overrides/history",
+                 token=b.me["hero_arien"], show=lambda x: x)
         call("rollback with read-only data", "POST", a.path + "/rollback", token=a.me["hero_arien"])
         call("link with read-only data", "POST", a.path + "/share", token=a.me["hero_arien"],
              show=lambda x: {"chaves": sorted(x) if isinstance(x, dict) else x})
