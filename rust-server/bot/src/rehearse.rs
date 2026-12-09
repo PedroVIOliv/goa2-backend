@@ -12,11 +12,12 @@
 //! freshly seeded generator; `Thumb::depth` says it is a rehearsal (nothing it reads is recorded).
 
 use crate::agent::Answer;
-use crate::answer::{Scene, max_or, threats_of, unit_id_score};
+use crate::answer::{Foes, Scene, max_or, minion_advantage, threats_of, unit_id_score};
 use crate::driver::{Limits, play};
+use crate::style::Style;
 use crate::thumb::{Config, Thumb, hero_positions};
-use goa2::domain::board::TileId;
-use goa2::domain::state::{CardId, EntityKind, Game, State};
+use goa2::domain::board::{MinionType, Team, TileId};
+use goa2::domain::state::{CardId, EntityId, EntityKind, Game, State};
 use goa2::domain::wire::{EventType, Events};
 use goa2::effects::compute_card_stats;
 use goa2::engine::context::{Key, Val};
@@ -28,10 +29,10 @@ use goa2::py::PyRandom;
 
 /// `_PLAY_OUT_STEPS`: the action of a rehearsed option rarely asks more than a few questions.
 const PLAY_OUT_STEPS: u32 = 30;
-/// `_TRIAL_ZONE_SCALE`: a zone closer to the fight (10 position points) is worth half a life, more or
-/// less an ordinary minion with its coins: a mode that defeats something now still beats one that
-/// only changes place (Gydion's Magic Missile over Expeditious Retreat).
-const TRIAL_ZONE_SCALE: f64 = 20.0;
+// `_TRIAL_ZONE_SCALE` is `Style::trial_zone_scale` (20): a zone closer to the fight (10 position
+// points) is worth half a life, more or less an ordinary minion with its coins: a mode that defeats
+// something now still beats one that only changes place (Gydion's Magic Missile over Expeditious
+// Retreat).
 
 /// `_action_over`: the rehearsal stops where the action ends; the end of the turn (the wave, the next hero) is not
 /// what the option did, and it cost most of the time.
@@ -129,12 +130,13 @@ impl Thumb {
             == Some(goa2::data::Action::Attack);
         let reach = compute_card_stats(game, st, st.hero_entity(hero), card).range;
         let team = game.heroes[hero as usize].team;
+        let style = *self.style_of(hero);
         let pairs = self.legal_attack_targets(game, st, hero, card, reach, primary);
         max_or(
             pairs
                 .into_iter()
                 .filter(|&(source, _)| Sel::Entity(source) == option)
-                .map(|(_, target)| unit_id_score(game, st, target, team)),
+                .map(|(_, target)| unit_id_score(game, st, target, team, &style)),
             0.0,
         )
     }
@@ -142,14 +144,14 @@ impl Thumb {
     /// `_play_out`: the option played on a copy, scored by what the action changed.
     fn play_out(&mut self, game: &Game, st: &State, option: Sel, hero: u8) -> f64 {
         let team = game.heroes[hero as usize].team;
-        let enemy = team.other();
+        let style = *self.style_of(hero);
         let threats = threats_of(game, st, hero);
-        let enemies = crate::thumb::enemy_positions(game, st, team);
+        let enemies = Foes::new(game, st, team, &style);
         let position_of = |this: &Thumb, spots: &[TileId]| -> Vec<f64> {
             spots
                 .iter()
                 .map(|&p| {
-                    this.position_score(game, st, p, &enemies, &threats)
+                    this.position_score(game, st, p, &enemies, &threats, &style)
                         .unwrap_or(0.0)
                 })
                 .collect()
@@ -194,37 +196,7 @@ impl Thumb {
             position_of(self, &hero_positions(game, &trial, hero)),
             start,
         );
-        let lives = |s: &State, t: goa2::domain::board::Team| i32::from(s.lives[t.index()]);
-        let mut score = f64::from(
-            (lives(&trial, team) - lives(st, team)) - (lives(&trial, enemy) - lives(st, enemy)),
-        );
-        let gold: i32 = game
-            .heroes
-            .iter()
-            .enumerate()
-            .map(|(h, g)| {
-                let change = i32::from(trial.heroes[h].gold) - i32::from(st.heroes[h].gold);
-                if g.team == team { change } else { -change }
-            })
-            .sum();
-        score += 0.1 * f64::from(gold);
-        for unit in defeated {
-            // The heroes count by lives, above.
-            if let EntityKind::Minion {
-                team: minion_team,
-                kind,
-                ..
-            } = st.entities[unit as usize].kind
-            {
-                let value = if kind == goa2::domain::board::MinionType::Heavy {
-                    4.0
-                } else {
-                    2.0
-                };
-                score += 0.25 * value * if minion_team == enemy { 1.0 } else { -1.0 };
-            }
-        }
-        score + (end - start) / TRIAL_ZONE_SCALE
+        trial_value(&style, game, st, &trial, team, &defeated, end - start)
     }
 
     // --- the defense -----------------------------------------------------------------------------
@@ -323,6 +295,7 @@ impl Thumb {
         };
         // Python's heroes are numbered in table order, with the seed equal to the number.
         let mut inner = Thumb::sharing(game, 0, config, self.memos.clone());
+        inner.styles.clone_from(&self.styles);
         inner.depth = self.depth + 1;
         let mut trial = st.clone();
         let ran = submit_input(&mut trial, Sel::Card(card))
@@ -351,6 +324,54 @@ impl Thumb {
     }
 }
 
+/// What an option was worth, from the state before it (`st`) and after it (`trial`): the lives
+/// the team gained over the enemy's, the coins, the minions defeated (`defeated`, in `st`'s
+/// terms), the minion advantage in the battle zones, and `progress` points of position (10 per zone
+/// closer to the fight). Nothing here reads anything but its arguments.
+fn trial_value(
+    style: &Style,
+    game: &Game,
+    st: &State,
+    trial: &State,
+    team: Team,
+    defeated: &[EntityId],
+    progress: f64,
+) -> f64 {
+    let enemy = team.other();
+    let lives = |s: &State, t: Team| i32::from(s.lives[t.index()]);
+    let mut score = style.trial_life
+        * f64::from(
+            (lives(trial, team) - lives(st, team)) - (lives(trial, enemy) - lives(st, enemy)),
+        );
+    let gold: i32 = game
+        .heroes
+        .iter()
+        .enumerate()
+        .map(|(h, g)| {
+            let change = i32::from(trial.heroes[h].gold) - i32::from(st.heroes[h].gold);
+            if g.team == team { change } else { -change }
+        })
+        .sum();
+    score += style.trial_gold * f64::from(gold);
+    for &unit in defeated {
+        // The heroes count by lives, above.
+        if let EntityKind::Minion {
+            team: minion_team,
+            kind,
+            ..
+        } = st.entities[unit as usize].kind
+        {
+            let value = if kind == MinionType::Heavy { 4.0 } else { 2.0 };
+            score += style.trial_minion * value * if minion_team == enemy { 1.0 } else { -1.0 };
+        }
+    }
+    if style.trial_wave != 0.0 {
+        score += style.trial_wave
+            * f64::from(minion_advantage(game, trial, team) - minion_advantage(game, st, team));
+    }
+    score + progress / style.trial_zone_scale
+}
+
 /// Stores the units defeated since the last time (the `UNIT_DEFEATED` events), in order.
 fn note_defeats(trial: &mut State, defeated: &mut Vec<goa2::domain::state::EntityId>) {
     defeated.extend(
@@ -360,4 +381,46 @@ fn note_defeats(trial: &mut State, defeated: &mut Vec<goa2::domain::state::Entit
             .filter(|e| e.event_type == EventType::UnitDefeated)
             .filter_map(|e| e.target_id),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use goa2::domain::state::GameType;
+
+    /// `Style::trial_wave`: an option that leaves the team with more minions in the battle zones
+    /// than the other (an enemy minion gone) beats one that only earns a few coins, once the wave
+    /// counts; without it the coins win.
+    #[test]
+    fn the_wave_counts_in_the_trial_when_the_style_says_so() {
+        let heroes = goa2::data::heroes().expect("heroes");
+        let (game, st) = crate::create(
+            &heroes,
+            "forgotten_island",
+            &["Arien"],
+            &["Brogan"],
+            GameType::Long,
+            1,
+        )
+        .expect("game");
+        let team = game.heroes[0].team;
+        let mut minion_down = st.clone();
+        let enemy_minion = st.minions[team.other().index()][0];
+        minion_down.remove(enemy_minion);
+        assert_eq!(minion_advantage(&game, &minion_down, team), 1);
+        let mut coins = st.clone();
+        coins.heroes[0].gold += 4;
+        let value =
+            |style: &Style, trial: &State| trial_value(style, &game, &st, trial, team, &[], 0.0);
+
+        let plain = Style::default();
+        assert!(value(&plain, &coins) > value(&plain, &minion_down));
+        assert_eq!(value(&plain, &minion_down), 0.0);
+        let pusher = Style {
+            trial_wave: 0.5,
+            ..Style::default()
+        };
+        assert!(value(&pusher, &minion_down) > value(&pusher, &coins));
+        assert_eq!(value(&pusher, &minion_down), 0.5);
+    }
 }
