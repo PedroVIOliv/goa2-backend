@@ -9,6 +9,7 @@ Usage (from the repo root, with the reference's Python, which has `websockets`):
   $REF/.venv/bin/python tools/servidor/sonda_mesa.py python 8610 <folder> <output.jsonl>
   $REF/.venv/bin/python tools/servidor/sonda_mesa.py rust 8611 <folder> <output.jsonl> --semente <Python's>
   python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl>
+With `--cena emmitt` (one game per server, so the seed is of the first): a hero who plays two cards, see `scenario_emmitt`.
 
 What it does, with Arien, Brogan and a spectator connected:
 - a `PING` at a card that is on the table (Arien's, after he committed it), at the other team's, two `PING` in a row (the second
@@ -49,6 +50,8 @@ _args.add_argument("port", type=int)
 _args.add_argument("pasta")
 _args.add_argument("saida")
 _args.add_argument("--semente", type=int, default=0)
+_args.add_argument("--cena", choices=["mesa", "emmitt"], default="mesa",
+                   help="`mesa` (default): Arien and Brogan; `emmitt`: a hero who plays two cards (one game per server: the seed is of the first)")
 _args.add_argument("--binario", default=os.path.join(ROOT, "target/release/goa2-server"))
 opts = _args.parse_args()
 
@@ -368,12 +371,65 @@ async def scenario():
     for who, token in (("Arien", me["hero_arien"]), ("Brogan", me["hero_brogan"]), ("the spectator", spectator)):
         call(f"rollback with nothing to undo by {who} (the actor is {actor})", "POST", path + "/rollback", token=token,
              show=lambda b: b)
-    # The log of the game, walked decision by decision: every kind of decision above (a starting space, commits, passes,
-    # patches) goes through `_apply_decision` of the replay, and the omniscient views must agree.
+    walk_replay(game)
+    return game
+
+
+def walk_replay(game):
+    """The log of the game, walked decision by decision: every kind of decision above (a starting space, commits, passes,
+    patches, take-backs) goes through `_apply_decision` of the replay, and the omniscient views must agree."""
     call("the replay's metadata", "GET", f"/replays/{game}", show=replay_meta)
     _, meta = call("", "GET", f"/replays/{game}", quiet=True)
     for k in range(len(meta["decisions"]) + 1):
         call(f"replay state at decision {k}", "GET", f"/replays/{game}/state?decision={k}", show=replay_state)
+
+
+async def scenario_emmitt():
+    """A hero who plays two cards (Emmitt at level 8, Alternative Timelines): the second commit, the `PING` at the card that
+    is pending as the extra one, the take-back in LIFO order, the refusals and the finish of planning."""
+    body = {"map_name": "forgotten_island", "red_heroes": ["Emmitt"], "blue_heroes": ["Brogan"],
+            "cheats_enabled": True, "game_type": "QUICK", "time_control": None, "player_names": {}}
+    _, created = call("creates the game", "POST", "/games", body=body)
+    game = created["game_id"]
+    GAMES[game] = "<game>"
+    GAMES_ID[0] = game
+    me = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
+    path = f"/games/{game}"
+    table = Table()
+    await table.open("emmitt", me["hero_emmitt"])
+    await table.open("brogan", me["hero_brogan"])
+    await table.wait(1.0)
+    await table.step("the two connect", [])
+    commit = lambda card: ("emmitt", {"type": "COMMIT_CARD", "card_id": card})  # noqa: E731
+    _, view = call("", "GET", path, token=me["hero_emmitt"], quiet=True)
+    hand = [c["id"] for c in own_hero(view["view"], "hero_emmitt")["hand"]]
+    extra = {"type": "PING", "target": {"kind": "CARD", "hero_id": "hero_emmitt", "zone": "EXTRA"}}
+    # Level 8 takes the two-card ultimate into play.
+    await table.step("Emmitt proposes level 8", [("emmitt", {"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_level",
+                                                              "args": {"hero_id": "hero_emmitt", "value": 8},
+                                                              "client_action_id": "l1"})])
+    await table.step("Brogan approves", [("brogan", {"type": "VOTE_OVERRIDE", "proposal_id": table.proposal, "approve": True})])
+    await table.step("Emmitt commits the first card", [commit(hand[0])])
+    await table.step("PING at the extra card with only one committed (it is not on the table)", [("emmitt", extra)])
+    await table.wait(0.5)
+    await table.step("Emmitt commits a second card", [commit(hand[1])])
+    await table.step("PING at the extra card while the second is pending", [("emmitt", extra)])
+    await table.step("Emmitt commits a third card (refused)", [commit(hand[2])])
+    await table.step("Emmitt takes back the second card", [("emmitt", {"type": "UNCOMMIT_CARD"})])
+    await table.step("Emmitt takes back the first card", [("emmitt", {"type": "UNCOMMIT_CARD"})])
+    await table.step("Emmitt takes back with nothing committed (refused)", [("emmitt", {"type": "UNCOMMIT_CARD"})])
+    await table.step("Emmitt commits the second card of the hand first", [commit(hand[1])])
+    await table.step("and a second one", [commit(hand[2])])
+    await table.step("Emmitt finishes planning with both", [("emmitt", {"type": "FINISH_PLANNING"})])
+    await table.step("Emmitt finishes planning again (answered like the first time)", [("emmitt", {"type": "FINISH_PLANNING"})])
+    _, brogan_view = call("", "GET", path, token=me["hero_brogan"], quiet=True)
+    await table.step("Brogan commits and the turn is revealed", [
+        ("brogan", {"type": "COMMIT_CARD", "card_id": own_hero(brogan_view["view"], "hero_brogan")["hand"][0]["id"]})])
+    call("the view of Emmitt afterwards", "GET", path, token=me["hero_emmitt"],
+         show=lambda b: {"phase": b["view"]["phase"], "round": b["view"]["round"], "turn": b["view"]["turn"],
+                         "view": digest(b["view"]), "request": (b.get("input_request") or {}).get("type")})
+    await table.close()
+    walk_replay(game)
     return game
 
 
@@ -381,7 +437,7 @@ def main():
     if not start():
         print("the server did not come up", file=sys.stderr)
         sys.exit(1)
-    game = asyncio.run(scenario())
+    game = asyncio.run(scenario() if opts.cena == "mesa" else scenario_emmitt())
     stop(signal.SIGTERM)
     try:
         head = open(os.path.join(DIR, "replays", f"{game}.jsonl")).readline()
