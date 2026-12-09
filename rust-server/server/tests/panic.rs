@@ -12,6 +12,8 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::engine::session::GameOptions;
+use goa2::engine::steps::Step;
+use goa2::engine::{Frame, MAX_STEPS_PER_RUN, Player};
 use goa2_server::live::{self, Cmd, Live, Out, Seat};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -267,4 +269,80 @@ async fn game_task_survives_a_panicking_command() {
     drop(cmd_tx);
     task.await
         .expect("the task ends cleanly when everyone leaves");
+}
+
+/// The step loop's own defect (`EngineError`) is handled like a panic: everything the command touched
+/// comes back, only the author hears it, and the game goes on. The junk steps under the waiting one
+/// run as soon as the answer is taken, and there are more of them than one run may execute.
+#[test]
+fn engine_error_restores_the_game_and_only_the_author_hears_it() {
+    let (mut live, mut rx0, mut rx1, ids) = table("loop", false);
+    let card0 = pick_card(&drain(&mut rx0), &ids[0], true);
+    let card1 = pick_card(&drain(&mut rx1), &ids[1], false);
+    live.handle(Cmd::Text {
+        conn: 1,
+        text: commit(&card0),
+    });
+    live.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&card1),
+    });
+    drain(&mut rx0);
+    drain(&mut rx1);
+    // Resolution: somebody is asked for an action.
+    let Some(Player::Hero(actor)) = live.st.request.as_ref().map(|r| r.player) else {
+        panic!("a hero is asked first");
+    };
+    let (conn, mut author, mut other) = if actor == 0 {
+        (1, rx0, rx1)
+    } else {
+        (2, rx1, rx0)
+    };
+    let request_id = live.session.request_id().expect("an open request");
+    let answer = text(json!({
+        "type": "SUBMIT_INPUT", "request_id": request_id, "selection": "HOLD", "client_action_id": "s1",
+    }));
+    let top = live.st.stack.len() - 1;
+    live.st.stack.splice(
+        top..top,
+        (0..=MAX_STEPS_PER_RUN).map(|_| Frame::from(Step::LogMessage)),
+    );
+    let before = format!("{:?}", live.st);
+
+    live.handle(Cmd::Text {
+        conn,
+        text: answer.clone(),
+    });
+    let heard = drain(&mut author);
+    assert_eq!(
+        heard.len(),
+        1,
+        "the author receives only the ERROR: {heard:?}"
+    );
+    assert_eq!(heard[0]["type"], "ERROR");
+    assert!(
+        heard[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Internal error")
+    );
+    assert!(
+        drain(&mut other).is_empty(),
+        "the other player does not find out"
+    );
+    assert_eq!(
+        format!("{:?}", live.st),
+        before,
+        "the state went back to what it was before the command"
+    );
+    assert_eq!(
+        live.session.request_id().as_deref(),
+        Some(request_id.as_str())
+    );
+
+    // Without the junk the same answer goes through: the game was not harmed.
+    live.st.stack.drain(top..=top + MAX_STEPS_PER_RUN);
+    live.handle(Cmd::Text { conn, text: answer });
+    let heard = drain(&mut author);
+    assert_eq!(heard[0]["type"], "ACTION_RESULT", "{heard:?}");
 }

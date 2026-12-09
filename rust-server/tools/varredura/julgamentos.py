@@ -264,6 +264,7 @@ NAO_COBERTO = {
 ALC = "reachable, no proof: "
 GUARDA = "guard: "
 V12 = "unreachable in version 12: "
+RIG = "redone by the clock rig (`gravar_relogio.py`, with a fake clock; checked by `server/tests/clock.rs`): "
 
 
 def _veredito(classe, nota, *chaves):
@@ -409,13 +410,11 @@ _ALC_LINHAS = {
     "engine/overrides.py::_apply_move_card": "moving a card to the empty played slot (`played_cards.append(None)`)",
     "engine/overrides.py::_detach_card": "taking the card out of the turn's extra card slot",
     "engine/overrides.py::apply_override_decision": "override arguments rejected by Pydantic validation (`invalid_args`)",
-    "engine/phases.py::commit_card": "`COMMIT_CARD` out of phase, missing hero, third card or after passing (warnings and `ValueError`)",
     "engine/phases.py::uncommit_card": "undoing the card out of phase, of a missing hero or the second pending card (152-157)",
     "engine/rules.py::_controller_id": "token controller by the owner (`owner_id`)",
     "engine/rules.py::can_perform_card_primary": "skill-only card (`ActionType.SKILL`)",
     "engine/rules.py::find_reachable_hexes": "range with no free neighbors and an obstacle in the way",
     "engine/rules.py::find_reachable_with_mines": "range with an enemy mine in the way (`is_enemy_mine`)",
-    "engine/session.py::GameSession._determine_winner": "winner by the life counters (the whole function never runs: the end by counter comes by another path)",
     "engine/session.py::GameSession.rollback": "undo with no snapshot raises `ValueError` (REST 400, WS `ERROR`)",
     "engine/setup.py::_normalize_game_type": "`game_type` outside QUICK/LONG raises `ValueError`; Rust checks it in `POST /games`",
     "engine/setup.py::GameSetup.create_game": "seed derived from the id when no `seed` comes (146, 155) and a map with no lane (160)",
@@ -423,7 +422,6 @@ _ALC_LINHAS = {
     "engine/stats.py::get_computed_stat": "checked in version 6 (`efeitos-piso`: the `apply_stat_value_only_if_result_at_least` floor, accepted and refused, in movement and initiative); 262 remains (the basic action bonus, only from the `is_basic` card: Cordelia's Broom family, beta) and the guards 169, 229, 279 and 286",
     "engine/steps/cards.py::DiscardCardStep.resolve": "discarding the turn's card (`discard_source = current_turn`)",
     "engine/steps/cards.py::DiscardCardStep.resolve._find": "finding the card in the turn's slot",
-    "engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve": "killer coming from the context (`killer_key`)",
     "engine/steps/cards.py::PerformCardActionStep.resolve": "card from another slot with no effect, restricted action and the same offer repeated (2160-2164)",
     "engine/steps/cards.py::PerformPrimaryActionStep.resolve": "card with a skill primary action (`ActionType.SKILL`)",
     "engine/steps/cards.py::ResolveCardStep.resolve": "defense card played in place of the action (909-911)",
@@ -433,11 +431,9 @@ _ALC_LINHAS = {
     "engine/steps/cards.py::SetCardInitiativeStep._overwrite_until_end_of_turn": "initiative rewritten until the end of the turn (effect with a duration)",
     "engine/steps/cards.py::SwapCardStep.resolve.find_card": "finding the turn's card by id",
     "engine/steps/cards.py::SwapItemCardStep.resolve": "item that swaps with a card from the discard (`discard_pile[index] = item_card`)",
-    "engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero": "hero coming from `hero_key` or from the actor",
     "engine/steps/cards.py::SwapWithDeckCardStep.resolve": "card that leaves coming from the context; cards outside the deck or the game",
     "engine/steps/cards.py::_clear_steps": "clear with no one acting on the board (Rust writes the empty list, fixed in F15; `tests/overrides.rs`)",
     "engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound": "checked in version 5 (`necromancia-refeita`: Dodger's Necromancy tile and minion, the step redone by an override with the tile stored and its forgetting when a single candidate remains). 1365-1366 remain (a minion that is not in limbo: Python spends the respawn, Rust refuses the answer before the engine, `Invalid selection`, an intentional difference from section 7 of the server design) and the guards 1323, 1334-1335 and 1345-1346",
-    "engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve": "hero coming from `hero_key` or from the actor",
     "engine/steps/combat.py::ReturnMinionToZoneStep.resolve": "with no legal destination and an invalid hex it asks again",
     "engine/steps/combat.py::_token_on_hex": "token on the spawn tile",
     "engine/steps/effects.py::CreateEffectStep.resolve.resolve_steps": "steps nested inside the effect's steps (168-169)",
@@ -445,19 +441,15 @@ _ALC_LINHAS = {
     "engine/steps/effects.py::OfferPassiveStep.resolve": "passive granted by another card's effect (`provider_effect`)",
     "engine/steps/markers.py::PlaceTokenStep.resolve": "a tile with a token already placed reuses the token (`output_key`)",
     "engine/steps/markers.py::PlaceTokensInLineStep.resolve": "origin from `origin_key` or from the actor",
-    "engine/steps/markers.py::PlaceTurretStep.resolve": "checked in the version 6 reading: the two builds (Trinkets, Salvage and Redeploy) carry `owner_id`, come from a mandatory free-tile `SelectStep`; 796 remains (the step skipped by `active_if_key` when the chosen option is not the one that places the Turret: reachable, the staged Trinkets game that chooses option 2 or 3 is missing); 800, 807-808, 812 and 814 are guards",
     "engine/steps/markers.py::RemoveTurretStep.resolve": "`output_key` output with the Turret removed",
-    "engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id": "who moves coming from `unit_key`",
     "engine/steps/movement.py::MinePathChoiceStep.resolve": "with no mine on the path and a malformed choice it asks again",
     "engine/steps/movement.py::MoveUnitStep.resolve": "movement blocked by validation (`move_validation`), with an abort if mandatory",
     "engine/steps/movement.py::PlaceUnitStep.resolve": "who is placed coming from the actor",
     "engine/steps/movement.py::ResolveDisplacementStep.resolve": "tile chosen in the displacement and no room in the zone (1680-1764)",
-    "engine/steps/movement.py::TriggerMineStep.resolve": "mines and victim coming from the context",
     "engine/steps/phases.py::EndPhaseCleanupStep._retrieve_cards": "the turn's card still played at the end of the round expires its effects (215)",
     "engine/steps/pieces.py::ChooseActingPieceStep.resolve": "invalid choice of the piece (Razzle) asks again",
     "engine/steps/pieces.py::RazzleMirroredPushStep._preview_push": "checked in version 6 (`situacoes-razzle`: the mine in the middle of the path and the mine at the end, which the push releases); 415 remains (`are_connected` false: only a topology effect splitting the push line) and the guards 402, 406 (target with no tile, direction that is not a neighbor's) and 413 (the end of the map: the outline of the 6 maps is terrain, never a free tile)",
     "engine/steps/pieces.py::RemoveHeroPieceStep.resolve": "Razzle with a single piece and an invalid removal (512, 541-542)",
-    "engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex": "origin coming from `origin_key`",
     "engine/steps/pieces.py::SpawnHeroPieceStep.resolve": "invalid spawn tile for the piece asks again",
     "engine/steps/reactions.py::ReactionWindowStep.resolve": "reaction window with no eligible card and an invalid answer",
     "engine/steps/selection.py::ChooseCardColorStep.resolve": "invalid color asks again",
@@ -466,16 +458,9 @@ _ALC_LINHAS = {
     "engine/steps/selection.py::MultiSelectStep.resolve": "selection filled in beforehand, invalid answer and mandatory abort",
     "engine/steps/selection.py::ResolveTieBreakerStep.resolve": "tie with a single team represented and an unknown winner",
     "engine/steps/selection.py::SelectStep.resolve": "checked in version 5 (`torta-machado-*` and `torta-movimento`: the battery of malformed answers to `SELECT_NUMBER`, `SELECT_UNIT`, `SELECT_CARD` and `SELECT_HEX`; Python accepts `true`, `1.5` and `\"1\"` as the number 1 and Rust refuses, an intentional difference). 155 and 158 remain (conditional step skipped) and 349 (card chosen on its own, `auto_select_if_one` with a card target)",
-    "engine/steps/spells.py::CastSpellStep._caster_id": "caster coming from `caster_key` or from the actor",
     "engine/steps/spells.py::CastSpellStep.resolve": "spell choice request (99)",
-    "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id": "caster coming from `caster_key` or from the actor",
     "engine/steps/spells.py::RemovePreparedSpellsStep.resolve": "choice request of the spells to remove (304) and end with events (324)",
     "engine/steps/spells.py::WishSequenceStep.resolve": "the Wish sequence (grimoire owner and allowed spells)",
-    "engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve": "target recorded as the defender (1071-1076)",
-    "engine/steps/utility.py::CheckAdjacencyStep.resolve": "unit A coming from `unit_a_key`",
-    "engine/steps/utility.py::CheckUnitTypeStep.resolve": "expected type `MINION` and unknown type (false default)",
-    "engine/steps/utility.py::CombineBooleanContextStep.resolve": "`OR` operation and unknown operation (`AND` default)",
-    "engine/steps/utility.py::ComputeDistanceStep.resolve": "distance to a literal hex or to another unit (322-333)",
     "engine/validation_effects.py::EffectValidationMixin._get_origin_hex": "origin of the effect's scope (`scope.origin_hex`)",
     "engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex": "zone of the tile of a zone-scope effect",
     "engine/validation_effects.py::EffectValidationMixin._matches_affects_filter": "checked in version 5 (`efeitos-filtros`: a global `target_prevention` per `affects` variant, with the attack action offered or not checked at each move); 145 (vanished source or target) and 182 (unknown filter) remain: guards",
@@ -489,17 +474,11 @@ _ALC_LINHAS = {
     "scripts/tigerclaw_effects.py::EvadeEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/tigerclaw_effects.py::SidestepEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/wasp_effects.py::ReflectProjectilesEffect.build_defense_steps": "defense marked `defense_invalid`",
-    "server/draft_registry.py::DraftRegistry.remove": "remove the draft from the registry",
-    "server/draft_ws.py::draft_ws": "WebSocket on a nonexistent draft closes with 4004",
-    "server/rate_limit.py::CreationLimiter._expire": "an old hit leaves the one-hour window",
-    "server/rate_limit.py::CreationLimiter._maybe_sweep": "the limiter's sweep after growing",
-    "server/rate_limit.py::CreationLimiter.retry_after": "an IP with no hit in the window is forgotten",
     "server/routes_bug_reports.py::delete_bug_report": "nonexistent report (`deleted=False`)",
     "server/routes_bug_reports.py::update_bug_report": "nonexistent report (`report=None`)",
     "server/routes_games.py::pass_turn": "`PASS` with an expired clock (388) and the happy path of `pass` through REST (400-408)",
     "server/routes_games.py::rollback_action": "undo with no snapshot answers 400",
     "server/routes_overrides.py::_decision_label": "decision labels `pass`, hidden card and read failure",
-    "server/routes_overrides.py::get_override_history": "nonexistent game (404) and empty history",
     "server/routes_replays.py::_get_cursor": "cursor reused when the log only grew (111-116) and cache eviction (123)",
     "server/routes_replays.py::_game_lock": "eviction from the lock cache (90)",
     "server/routes_replays.py::get_replay_meta": "log with no `setup` header answers 422",
@@ -513,10 +492,7 @@ _ALC_LINHAS = {
     "server/visibility.py::events_for_viewer": "event that passes whole to the spectator (242-243)",
     "server/visibility.py::input_request_for_viewer": "a request with nothing to hide comes back as it is (52)",
     "server/ws.py::_capture_broadcast": "the player whose turn it is goes first (297) and `client_action_id` in the message (313)",
-    "server/ws.py::_handle_commit_card": "missing hero answers `Hero not found` (454)",
     "server/ws.py::_handle_override_message": "pausing with no clock, pausing a stopped game and applying the proposal (857-875)",
-    "server/ws.py::game_ws": "nonexistent game closes with 4004 (921-923), `POINTER` with `target_hero_id` and `zone` (1040-1041), clock expired on the move (1116, 1154) and out-of-order message errors (991, 1016, 1020, 1201-1202, 1260-1266)",
-    "server/ws.py::broadcast": "standalone broadcast (`broadcast`), with no caller in the probes' routes",
 }
 for _k, _n in _ALC_LINHAS.items():
     _veredito("1", ALC + _n, _k)
@@ -544,6 +520,75 @@ _veredito("3", GUARDA + "only guard or legacy (item 5 of \"Unchecked rule\"); th
           "scripts/tigerclaw_effects.py::CloakAndDaggersEffect.get_passive_steps")
 _veredito("3", V12 + "legacy: nobody builds the step without `lane_bound=True`, and the old branch only runs with it off",
           "engine/steps/combat.py::RespawnMinionAtHexStep.resolve")
+# Batch E (version 7): five engine functions proved unreachable in version 12 by reading the only builders.
+_veredito("3", V12 + "the life-counter fallback (429-437) only runs when `GAME_OVER` has no recorded winner, and `GAME_OVER` is only set by "
+          "`TriggerGameOverStep` (`combat.py:2300`), which demands exactly one winner (team or hero) and records it in `state.winner` / "
+          "`individual_winner_id` in the same step; the one patch that leaves `GAME_OVER` (`set_life_counters`) also clears both",
+          "engine/session.py::GameSession._determine_winner")
+_veredito("3", V12 + "the only builder (`MoveUnitStep`, `movement.py:227`) always passes `unit_id=target_unit_id`, already checked as not empty "
+          "(80-82), so the `unit_key` and `current_actor_id` branches (647-651) never run",
+          "engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id")
+_veredito("3", V12 + "the only builder (Silverarrow's Lead Astray family, `silverarrow_effects.py:420`) passes `unit_key` and `hex_key`, and the hex "
+          "comes from `RecordHexStep`, which stores a dictionary (`model_dump()`): the `Hex` instance (322-323) and the `other_unit_*` "
+          "branch (325-329) never run; the exits with 0 are defense",
+          "engine/steps/utility.py::ComputeDistanceStep.resolve")
+_veredito("3", V12 + "the only builder (Min's red card, `min_effects.py:466`) looks for a red card of Min herself, and none of Min's "
+          "`AttackSequenceStep` (211, 252, 310, 367, 400, 461) sets `target_id_key` or `target_output_key`, so the propagation of the "
+          "defender (1071-1076) never runs",
+          "engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve")
+_veredito("3", V12 + "the two builders (Trinkets' Salvage and Redeploy, `trinkets_effects.py:565` and `677`) put the step right after a mandatory "
+          "`SelectStep` of the same key with `ObstacleFilter(is_obstacle=False)` (every occupied tile is excluded: `Tile.is_obstacle` is "
+          "`is_terrain or is_occupied`) and carry `active_if_key` equal to `hex_key`; so an empty key (800), an occupied tile (807-808) and a "
+          "step skipped inside `resolve` (796, `process_stack` already skips it) never happen, and both builders pass `owner_id` (812, 814)",
+          "engine/steps/markers.py::PlaceTurretStep.resolve")
+
+# Batch E (version 7), the server: dead code, race-only lines and the lines of the clock loop that the rig redoes.
+_veredito("3", V12 + "no caller outside Python's own tests (the live routes and the background loops send through `_capture_broadcast` "
+          "and `_send_captured_broadcast`)", "server/ws.py::broadcast")
+_veredito("3", V12 + "no caller (a draft is never removed from the registry; the cleanup only knows games)",
+          "server/draft_registry.py::DraftRegistry.remove")
+_veredito("3", V12 + "103-105: `resolve_token` only answers with a draft that is in the registry and `registry.get` runs right after it with "
+          "no `await` in between, so the draft cannot have gone", "server/draft_ws.py::draft_ws")
+_veredito("3", V12 + "114-115: the `PlayerDep` that runs before the route already answers 403 for a game that is not in the registry "
+          "(recorded in `sonda_mesa.py`: `/games/naoexiste/overrides/history` gives 403 on both servers); 118 was recorded "
+          "(`disco.py --roteiro permissao`: the game whose log could not be created answers an empty history on both)",
+          "server/routes_overrides.py::get_override_history")
+_veredito("3", V12 + "format 1 shares (one file per position) only exist in links written by old Python versions; the share that is baked "
+          "today is always in groups (`position_path` is already in this class)", "server/shares.py::_position_name")
+_veredito("3", RIG + "1116 (the decision that lost the race to the deadline answers `Decision already timed out`: the rig has 234 of them), "
+          "1154 (the automatic events of the deadline go into the `ACTION_RESULT`), 1260 and 1266 (the same events broadcast when the "
+          "message is refused). 1201-1202 is a guard: the sender's own socket is in `ws_connections`, so the `else` of the fan-out "
+          "never runs", "server/ws.py::game_ws")
+
+_veredito("3", V12 + "62 and 86 (`except ValueError` of `Hero.play_card`): the card was just checked to be in the hand "
+          "(53-58 and 74-80), and `play_card` only raises for a card that is not in it or an ultimate, which never sits in the hand; the "
+          "other missing lines are the out-of-phase, absent hero and already-committed refusals, which the transports answer first "
+          "(`InvalidPhaseError` and `CardNotInHandError` in `ws.py`) or the second commit that the table probe recorded (refused, WS and REST)",
+          "engine/phases.py::commit_card")
+_veredito("3", V12 + "454: `hero_id` comes from the token that the game minted for one of its heroes, and no override removes a hero from the game",
+          "server/ws.py::_handle_commit_card")
+
+# Batch E, the first of the small functions: parameters that no builder in the game ever fills (the builders were all read).
+_veredito("3", V12 + "the only builders (Gydion's Wish and spells: `gydion_effects.py` 155, 172, 601, 871 and the nested one in `spells.py`) "
+          "always pass `caster_id`, so the `caster_key` branch and the fallback to the actor never run",
+          "engine/steps/spells.py::CastSpellStep._caster_id", "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id")
+_veredito("3", V12 + "the only builder (`gydion_effects.py` 718) passes `hero_id`, so `hero_key` and the actor never run",
+          "engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve")
+_veredito("3", V12 + "the only builder (Takahide, `takahide_effects.py` 569) passes `hero_id`",
+          "engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero")
+_veredito("3", V12 + "the two builders (Razzle) pass `hero_id`, none passes `origin_key`",
+          "engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex")
+_veredito("3", V12 + "the three builders (Arien, Sabina twice) pass `unit_a_id`, none `unit_a_key`",
+          "engine/steps/utility.py::CheckAdjacencyStep.resolve")
+_veredito("3", V12 + "no builder passes `killer_key`: the credit of the kill comes from `killer_id` or from the actor",
+          "engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve")
+_veredito("3", V12 + "both builders (`MoveUnitStep`, the push) pass `mine_ids` and `victim_id` as literals, so the context keys "
+          "(`mine_ids_key`, `victim_key`, kept for old callers) never run", "engine/steps/movement.py::TriggerMineStep.resolve")
+_veredito("3", V12 + "the seven builders ask for `expected_type=HERO`: `MINION` and an unknown type never run",
+          "engine/steps/utility.py::CheckUnitTypeStep.resolve")
+_veredito("3", V12 + "the four builders (Ursafar, Wasp) use `operation=AND`: `OR` and an unknown operation never run",
+          "engine/steps/utility.py::CombineBooleanContextStep.resolve")
+
 _veredito("4", "tool: only `scripts/replay.py` (and the clock telemetry for analysis) uses it; no route calls it",
           "server/replay.py::replay_game", "server/replay.py::load_clock_telemetry")
 _veredito("4", "Python's internal diagnostic (reopens the log at the end of the game and only writes to the error log); no effect on any route's answer",

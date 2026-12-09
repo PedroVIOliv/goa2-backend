@@ -535,8 +535,9 @@ enum Outcome {
         error: CommandError,
         events: Vec<Value>,
     },
-    /// Panic inside the transaction; the state and the clock have already come back.
-    Panicked,
+    /// Panic or engine error (`CommandError::Engine`) inside the transaction; the state, the session
+    /// and the clock have already come back.
+    Failed,
 }
 
 /// The `client_action_id` at the end of the message, as `ws.py` does with the response to the author.
@@ -1386,7 +1387,7 @@ impl Live {
                     }
                 }
             }
-            Outcome::Panicked => self.error(
+            Outcome::Failed => self.error(
                 ci,
                 "Internal error while processing the command; the game state was not changed",
             ),
@@ -1577,6 +1578,16 @@ impl Live {
                     events: timer_events,
                 }
             }
+            Ok(Err::<Applied, CommandError>(CommandError::Engine(fault))) => {
+                // The step loop found a defect: like a panic, everything the command touched comes back.
+                self.restore(before);
+                self.finalize_clock();
+                error(&format!(
+                    "game {}: engine error in a command, state restored: {fault}",
+                    self.id
+                ));
+                Outcome::Failed
+            }
             Ok(Err::<Applied, CommandError>(e)) => {
                 // Only the state comes back: a refusal does not change the session, except `ROLLBACK`, which
                 // discards the old snapshot before refusing (`GameSession.rollback`), and that stays. The
@@ -1612,7 +1623,7 @@ impl Live {
                     self.id,
                     panic_message(payload.as_ref())
                 ));
-                Outcome::Panicked
+                Outcome::Failed
             }
         }
     }
