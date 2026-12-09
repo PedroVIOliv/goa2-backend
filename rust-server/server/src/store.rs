@@ -118,18 +118,29 @@ pub fn create_log(path: &Path, header: &str) -> io::Result<()> {
     file.write_all(b"\n")
 }
 
-/// Acrescenta uma linha ao log (uma só `write`, sem `fsync`). Se a escrita falha no meio (disco
-/// cheio), o arquivo volta ao tamanho de antes: uma linha cortada no meio do log, com a tentativa
-/// seguinte escrita atrás dela, estragaria as duas.
+/// Acrescenta uma linha ao log (uma só `write`, sem `fsync`).
 pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
     let mut text = String::with_capacity(line.len() + 1);
     text.push_str(line);
     text.push('\n');
-    let mut file = OpenOptions::new().append(true).open(path)?;
-    let before = file.metadata()?.len();
-    file.write_all(text.as_bytes()).inspect_err(|_| {
-        let _ = file.set_len(before);
-    })
+    OpenOptions::new()
+        .append(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// Apara a linha que uma escrita que falhou (disco cheio) deixou pela metade no fim do log: sem
+/// isto a próxima linha se colaria nela e estragaria as duas. Só roda depois de uma falha.
+pub fn trim_partial_line(path: &Path) -> io::Result<()> {
+    let bytes = fs::read(path)?;
+    let keep = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    if keep < bytes.len() {
+        OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .set_len(keep as u64)?;
+    }
+    Ok(())
 }
 
 /// O log lido: o cabeçalho e as decisões (sem a telemetria do relógio).

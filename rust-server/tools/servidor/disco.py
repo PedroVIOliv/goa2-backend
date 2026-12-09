@@ -126,6 +126,11 @@ def start():
 
 
 def stop(sig):
+    if PY and os.environ.get("GOA2_PY_COV"):  # a medição de cobertura grava antes do SIGKILL
+        try:
+            http("POST", "/_test/cov")
+        except Exception:
+            pass
     proc.send_signal(sig)
     try:
         proc.wait(timeout=30)

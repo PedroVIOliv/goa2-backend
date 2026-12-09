@@ -107,6 +107,22 @@ def unload_hook(app):
     async def _unload():
         return {"unloaded": await app.state.registry.unload_idle_finished_games(idle_seconds=0)}
 
+    @app.post("/_test/cov")
+    async def _cov():
+        """Medição de cobertura (`varredura`): grava o dado do `coverage` antes de o processo morrer
+        por SIGKILL, que não deixa o `coverage` gravar sozinho. Sem `coverage` rodando, não faz nada."""
+        try:
+            import coverage
+        except ImportError:
+            return {"cov": False}
+        cov = coverage.Coverage.current()
+        if cov is None:
+            return {"cov": False}
+        cov.stop()
+        cov.save()
+        cov.start()
+        return {"cov": True}
+
 
 if __name__ == "__main__":
     draft_hooks()
