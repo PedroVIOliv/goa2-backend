@@ -20,29 +20,16 @@
 
 use crate::agent::Plan;
 use crate::dodge::{self, DodgeContext};
+use crate::style::Style;
 use goa2::data::{Action, Stat};
 use goa2::domain::board::{Hex, SpawnKind, Team, TileId};
-use goa2::domain::state::{CardId, EntityId, Game, State, TokenType};
+use goa2::domain::state::{CardId, EntityId, EntityKind, Game, State, TokenType};
 use goa2::effects::compute_card_stats;
 use goa2::engine::combat::is_immune_to_actor;
 use goa2::engine::{rules, topology};
 use goa2::py::PyRandom;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-
-/// `CHOOSE_ACTION` priority: what each action is worth when no rule of its own scores it.
-pub(crate) fn action_priority(action: Action) -> f64 {
-    match action {
-        Action::Attack => 5.0,
-        Action::Skill => 4.0,
-        Action::Movement => 3.0,
-        // The engine has already proved there is a safe zone when it offers fast travel.
-        Action::FastTravel => 3.5,
-        Action::Defense => 2.0,
-        Action::Clear => 1.0,
-        Action::Hold | Action::DefenseSkill => 0.0,
-    }
-}
 
 /// Is the card one of the opening cards that the live game's heroes want in round 1?
 pub(crate) fn is_live_opening_card(id: &str) -> bool {
@@ -51,9 +38,6 @@ pub(crate) fn is_live_opening_card(id: &str) -> bool {
 
 /// `_CONTACT_DISTANCE`: with no enemy hero at this distance there is no fight to prepare.
 const CONTACT_DISTANCE: i32 = 6;
-const LIVE_ADVANCE_BONUS: f64 = 0.5;
-const LIVE_KEEP_ATTACK_PENALTY: f64 = 0.5;
-const LIVE_OPENING_BONUS: f64 = 1.5;
 /// `_LIVE_OPENING_CARD_IDS`: what Gydion, Snorri, Ignatia and Silverarrow want in round 1.
 const LIVE_OPENING_CARD_IDS: [&str; 4] = [
     "prepare_spells",
@@ -263,6 +247,9 @@ pub struct Thumb {
     /// team, which answers for all the heroes of the simulation and spends the same generator).
     pub(crate) slots: Vec<u8>,
     pub config: Config,
+    /// The style of each hero (same index as `Game::heroes`): the weights the scores use.
+    /// `Style::default()` is the rule of thumb as it always was.
+    pub(crate) styles: Vec<Style>,
     pub(crate) memos: Memos,
     /// `_battle_zone_distances` as a fixed table.
     pub(crate) zones: ZoneTable,
@@ -324,6 +311,7 @@ impl Thumb {
                 .collect(),
             slots: (0..game.heroes.len() as u8).collect(),
             config,
+            styles: vec![Style::default(); game.heroes.len()],
             memos,
             zones: ZoneTable::new(game),
             pristine: PyRandom::from_int(0),
@@ -359,6 +347,30 @@ impl Thumb {
         self.rngs.truncate(1);
         self.rngs[0] = PyRandom::from_magnitude_be(magnitude);
         self.slots.iter_mut().for_each(|s| *s = 0);
+    }
+
+    /// Every hero plays `style`.
+    pub fn with_style(mut self, style: Style) -> Thumb {
+        self.styles.iter_mut().for_each(|s| *s = style);
+        self
+    }
+
+    /// Hero `i` plays `styles[i]`; heroes past the end of the slice keep the style they had.
+    pub fn with_styles(mut self, styles: &[Style]) -> Thumb {
+        for (slot, style) in self.styles.iter_mut().zip(styles) {
+            *slot = *style;
+        }
+        self
+    }
+
+    /// Hero `hero` (an index into `Game::heroes`) plays `style`.
+    pub fn set_style(&mut self, hero: u8, style: Style) {
+        self.styles[hero as usize] = style;
+    }
+
+    /// The style hero `hero` plays.
+    pub fn style_of(&self, hero: u8) -> &Style {
+        &self.styles[hero as usize]
     }
 
     /// This rule of thumb's text notebooks (shared: see `Memos`).
@@ -500,6 +512,10 @@ impl Thumb {
             let positions = hero_positions(game, st, hero);
             best += self.live_card_hint(game, st, hero, card, &positions, &scored);
         }
+        let keep_defense = self.style_of(hero).keep_defense;
+        if keep_defense != 0.0 {
+            best -= keep_defense * f64::from(rules::base_stat(game, st, card, Stat::Defense));
+        }
         best
     }
 
@@ -514,6 +530,7 @@ impl Thumb {
         enemies: Option<&[TileId]>,
     ) -> Vec<Scored> {
         let team = game.heroes[hero as usize].team;
+        let style = *self.style_of(hero);
         let positions = hero_positions(game, st, hero);
         let own_enemies;
         let enemies = match enemies {
@@ -653,8 +670,9 @@ impl Thumb {
             {
                 continue;
             }
-            let mut score = card_action_score(action, value, nearest);
+            let mut score = card_action_score(&style, action, value, nearest);
             if action == Action::Attack {
+                score += attack_bonus(&style, st, &legal);
                 let before = (
                     dodge_context.unknown,
                     dodge_context.computed,
@@ -677,6 +695,12 @@ impl Thumb {
                         c.hit("attack_from_piece");
                     }
                 });
+            }
+            if action == Action::Movement
+                && style.minion_walk != 0.0
+                && minion_to_walk_to(game, st, team, &positions)
+            {
+                score += style.minion_walk;
             }
             scored.push(Scored {
                 score,
@@ -701,21 +725,21 @@ impl Thumb {
         let mut hint = 0.0;
         if st.round == 1 && LIVE_OPENING_CARD_IDS.contains(&def.id.as_str()) {
             self.covered(|c| c.hit(format!("opening_card:{}", def.id)));
-            hint += LIVE_OPENING_BONUS;
+            hint += self.style_of(hero).live_opening;
         }
         if let Some((piece, reach)) = piece_card(&def.id)
             && self.pieces_wanted(game, st, card, piece, reach, positions)
         {
-            hint += LIVE_OPENING_BONUS;
+            hint += self.style_of(hero).live_opening;
         }
         if !self.engaged(game, st, hero, positions) {
             if scored.iter().any(|s| s.action == Action::Movement) {
-                hint += LIVE_ADVANCE_BONUS;
+                hint += self.style_of(hero).live_advance;
             }
             if def.primary_action == Some(Action::Attack)
                 && !scored.iter().any(|s| s.action == Action::Attack)
             {
-                hint -= LIVE_KEEP_ATTACK_PENALTY;
+                hint -= self.style_of(hero).live_keep_attack;
             }
         }
         hint
@@ -889,22 +913,65 @@ pub struct Scored {
 }
 
 /// `_card_action_score`.
-fn card_action_score(action: Action, value: i32, nearest_enemy: i32) -> f64 {
+fn card_action_score(style: &Style, action: Action, value: i32, nearest_enemy: i32) -> f64 {
     match action {
-        Action::Attack => 15.0 + f64::from(value),
-        Action::Skill => 6.0,
+        Action::Attack => style.attack_premium + f64::from(value),
+        Action::Skill => style.skill_score,
         // Far from the fight, walking and a skill are worth the same: which is worth more depends on the hero
         // (Gydion's or Snorri's silver card in round 1), so the search decides. Next to
         // enemies the skill wins.
         Action::Movement => {
             if nearest_enemy > 2 {
-                6.0
+                style.move_far
             } else {
-                5.0
+                style.move_near
             }
         }
-        other => action_priority(other),
+        other => style.action_priority(other),
     }
+}
+
+/// `Style::attack_hero_bonus` and `attack_minion_bonus`: what the attack can hit (the bigger bonus
+/// of the kinds it can hit; nothing when no target is known).
+fn attack_bonus(style: &Style, st: &State, legal: &[(EntityId, EntityId)]) -> f64 {
+    if style.attack_hero_bonus == 0.0 && style.attack_minion_bonus == 0.0 {
+        return 0.0;
+    }
+    let is_minion = |e: EntityId| matches!(st.entities[e as usize].kind, EntityKind::Minion { .. });
+    let hero = legal.iter().any(|&(_, t)| !is_minion(t));
+    let minion = legal.iter().any(|&(_, t)| is_minion(t));
+    match (hero, minion) {
+        (true, true) => style.attack_hero_bonus.max(style.attack_minion_bonus),
+        (true, false) => style.attack_hero_bonus,
+        (false, true) => style.attack_minion_bonus,
+        (false, false) => 0.0,
+    }
+}
+
+/// `Style::minion_walk`: some enemy minion that no enemy hero stands next to is not yet next to
+/// the hero (or any of his pieces): a walk has a minion to go to.
+fn minion_to_walk_to(game: &Game, st: &State, team: Team, positions: &[TileId]) -> bool {
+    let enemy = team.other();
+    let heroes: Vec<Hex> = game
+        .heroes
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.team == enemy)
+        .flat_map(|(h, _)| hero_positions(game, st, h as u8))
+        .map(|t| hex(game, t))
+        .collect();
+    st.minions[enemy.index()]
+        .iter()
+        .filter_map(|&m| st.pos[m as usize])
+        .map(|at| hex(game, at))
+        .any(|at| {
+            !heroes
+                .iter()
+                .any(|&h| topology::distance(game, st, h, at, &[]) <= 1)
+                && positions
+                    .iter()
+                    .all(|&p| topology::distance(game, st, hex(game, p), at, &[]) >= 2)
+        })
 }
 
 /// `validate_target(source, target, ATTACK, state, range)`: range and immunity, measured from whoever
@@ -943,6 +1010,11 @@ pub(crate) fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
 /// with support, the Death Seeker) is not worth it, since the bots parked next to an immune heavy; the
 /// support, an ordinary minion, keeps pulling, and when it falls the heavy is worth it again.
 pub(crate) fn enemy_positions(game: &Game, st: &State, team: Team) -> Vec<TileId> {
+    enemy_tiles(game, st, team).0
+}
+
+/// `enemy_positions`, and how many of the tiles (the first ones) are heroes: the rest are minions.
+pub(crate) fn enemy_tiles(game: &Game, st: &State, team: Team) -> (Vec<TileId>, usize) {
     let enemy = team.other();
     let actor = game
         .heroes
@@ -957,6 +1029,7 @@ pub(crate) fn enemy_positions(game: &Game, st: &State, team: Team) -> Vec<TileId
             out.extend(hero_positions(game, st, h as u8));
         }
     }
+    let heroes = out.len();
     for &m in st.minions[enemy.index()].iter() {
         if !immune(m)
             && let Some(p) = st.pos[m as usize]
@@ -964,7 +1037,7 @@ pub(crate) fn enemy_positions(game: &Game, st: &State, team: Team) -> Vec<TileId
             out.push(p);
         }
     }
-    out
+    (out, heroes)
 }
 
 /// `_idle_in_base`: in one's own base (the zone where the team spawns) and with no fight in a zone next to it.

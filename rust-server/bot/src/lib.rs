@@ -23,13 +23,21 @@
 //!   publicly about the enemy deck (`knowledge`); it decides each request in `answer` (`choose_input`,
 //!   `score_option`, the upgrade) and rehearses options, defenses and upgrades on a copy of the state in
 //!   `rehearse`.
+//! - `style`: the numbers that shape how the rule of thumb plays (`Style`), as data: the presets,
+//!   the sampled styles, one per hero.
+//! - `behaviour`: what the players of a game do, as counters (whom they hit, how fast they level,
+//!   how often they push, how games end): the league's behaviour table.
+//! - `human`: the human yardstick (`human_benchmark`): recorded games redone, and at each decision a
+//!   person made, what a bot would have picked.
 
 pub mod agent;
 mod answer;
+pub mod behaviour;
 pub mod determinize;
 mod dodge;
 pub mod driver;
 pub mod generate;
+pub mod human;
 mod knowledge;
 pub mod moves;
 pub mod net;
@@ -38,6 +46,7 @@ pub mod random;
 pub mod record;
 mod rehearse;
 pub mod search;
+pub mod style;
 pub mod tape;
 pub mod tensor;
 mod text;
@@ -47,6 +56,7 @@ pub use agent::{Agent, Answer, Ask, Move, Plan};
 pub use determinize::determinize;
 pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
 pub use random::RandomBot;
+pub use style::Style;
 pub use thumb::{Config, Coverage, Memos, Scored, Thumb};
 
 use goa2::data::HeroDef;
