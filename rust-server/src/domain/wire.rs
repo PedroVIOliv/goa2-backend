@@ -476,7 +476,7 @@ pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
 }
 
 /// `InputOption.id` de uma opção.
-fn option_id(game: &Game, st: &State, s: &Sel) -> String {
+pub fn option_id(game: &Game, st: &State, s: &Sel) -> String {
     match s {
         Sel::Action(a) => a.name().into(),
         Sel::Entity(e) => game.entity_py_id(&st.entities[*e as usize]),

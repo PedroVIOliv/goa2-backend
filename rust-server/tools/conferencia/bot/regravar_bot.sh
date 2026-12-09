@@ -33,6 +33,10 @@ for d in regra rede material aleatorio; do
   cp -r "$tmp/$d/train/." "$dest/train/"
 done
 
+# A tradução (B4) sai por último entre as de texto: os textos de opção que ela guarda vêm das
+# partidas acima, já em `$dest`.
+"${py[@]}" "$here/gravar_traducao.py" --saida "$dest/traducao.json.gz"
+
 # A amostra da rede lê os `.npz` que ficaram em `train/`.
 mkdir -p "$tmp/todas"
 for d in regra rede material; do cp -r "$tmp/$d/train" "$tmp/todas/"; done
