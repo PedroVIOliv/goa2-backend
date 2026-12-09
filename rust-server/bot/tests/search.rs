@@ -1133,6 +1133,9 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
             other => panic!("{other:?}"),
         }
     }
+    eprintln!(
+        "fim de jogo: das últimas 60 decisões, {over} dão ±1 sem a rede e {asked} pedem a rede"
+    );
     assert!(
         over > 0 && asked > 0,
         "{over} de fim de jogo, {asked} na rede"
