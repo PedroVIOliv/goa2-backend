@@ -66,11 +66,17 @@ class Medidor(threading.Thread):
         super().__init__(daemon=True)
         self.pid, self.parar = pid, threading.Event()
         self.rss_kb = self.threads = 0
+        self.serie = []  # a memória residente (MB) a cada 10 s: o que não cresce com o tempo fica reto
 
     def run(self):
+        proxima = time.monotonic()
         while not self.parar.is_set():
-            self.rss_kb = max(self.rss_kb, status_kb(self.pid, "VmRSS"))
+            atual = status_kb(self.pid, "VmRSS")
+            self.rss_kb = max(self.rss_kb, atual)
             self.threads = max(self.threads, status_kb(self.pid, "Threads"))
+            if time.monotonic() >= proxima:
+                self.serie.append(round(atual / 1024, 1))
+                proxima += 10
             time.sleep(0.05)
 
 
@@ -177,6 +183,7 @@ def main():
                     "vmhwm_mb": round(status_kb(servidor.pid, "VmHWM") / 1024, 1),
                     "rss_max_mb": round(medidor.rss_kb / 1024, 1),
                     "threads_max": medidor.threads,
+                    "rss_a_cada_10s_mb": medidor.serie,
                 })
         finally:
             medidor.parar.set()

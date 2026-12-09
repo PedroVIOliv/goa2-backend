@@ -27,8 +27,8 @@ use goa2_bot::tensor::schema::Schemas;
 use goa2_bot::tensor::translate::Translated;
 use goa2_bot::{Agent, Answer, Ask, Config, Limits, Observer, Plan, Thumb, play};
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use support::{fixtures, heroes, lines, recorded, start};
 
@@ -38,6 +38,15 @@ struct Counting;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// O contador de alocação é do processo inteiro: um teste que aloca enquanto outro mede
+/// estraga a medida. Os testes deste arquivo rodam um por vez.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn grew(by: usize) {
     let now = LIVE.fetch_add(by, Relaxed) + by;
@@ -404,6 +413,7 @@ fn pass(
 
 #[test]
 fn the_hybrid_leaf_memory_is_capped_and_does_not_grow() {
+    let _serial = serial();
     let net = weights();
     let tables = [
         recorded_table("h-1v1-arien-brogan", 1, 24),
@@ -530,6 +540,7 @@ const LEAF_EDGES: usize = 12_288;
 /// ponto, e a folha com o teto proposto recusa o que passa dele.
 #[test]
 fn the_net_scratch_follows_the_input_size_and_the_leaf_ceiling_refuses_the_rest() {
+    let _serial = serial();
     let net = weights();
     let table = big_table(3, 24, 2);
     let cfg = SearchConfig::production(9);
@@ -576,6 +587,7 @@ fn the_net_scratch_follows_the_input_size_and_the_leaf_ceiling_refuses_the_rest(
 /// que passa dele.
 #[test]
 fn a_position_over_the_leaf_ceiling_is_refused_not_evaluated() {
+    let _serial = serial();
     let net = weights();
     let table = big_table(3, 6, 2);
     let value = NetValue::new(Arc::clone(&net), translator())
