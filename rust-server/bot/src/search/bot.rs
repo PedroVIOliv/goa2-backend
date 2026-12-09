@@ -129,6 +129,7 @@ impl<L: Leaf + Send> Worker<L> {
             return Err("no time left when the worker started".into());
         }
         let bytes = seed.to_be_bytes();
+        self.leaf.restart();
         self.policy.reseed_team(&bytes);
         if let Some(root) = self.root_prior.as_mut() {
             root.reseed_team(&bytes);

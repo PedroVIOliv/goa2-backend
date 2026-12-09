@@ -8,7 +8,8 @@
 //! - **`ismcts`** clássico: a regra de bolso de ambiente (`live_hints`), a do prior da raiz
 //!   (`live_hints` e `exact_cards`) e a que decide sem busca, o upgrade (`live_hints` e
 //!   `try_upgrades`), as três com a mesma semente; a busca com `iterations`, `horizon` e o prazo
-//!   do `search`; `GOA2_SEARCH_WORKERS` trabalhadores.
+//!   do `search`; `GOA2_SEARCH_WORKERS` trabalhadores; com `GOA2_HYBRID_VALUE_MODEL`, a folha da
+//!   rede no lugar da de material (B11b);
 //!
 //! A semente de cada herói é `game_entropy(game_id) ^ posição entre os heróis de bot` (a do
 //! `random`); a do agente de reserva (a regra de bolso simples que o `bounded_compute` usa quando a
@@ -16,10 +17,12 @@
 
 use crate::bot_spec::{BotKind, Search};
 use crate::bots::{Choice, Owed};
+use crate::model::HybridModel;
 use goa2::domain::state::{CardId, Game, State};
 use goa2::engine::ReqKind;
 use goa2_bot::search::{
-    BotError, MAX_WORKERS, Material, SearchBot, SearchBotConfig, SearchConfig, SearchError,
+    BotError, HybridLeaf, Leaf, LeafAt, MAX_WORKERS, Material, PooledNet, SearchBot,
+    SearchBotConfig, SearchConfig, SearchError,
 };
 use goa2_bot::{Agent, Answer, Ask, Config, Plan, Thumb};
 use std::sync::Arc;
@@ -75,7 +78,7 @@ impl Mind for Thumb {
     }
 }
 
-impl Mind for SearchBot<Material> {
+impl Mind for SearchBot<ServerLeaf> {
     fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Result<Plan, Failure> {
         Ok(self.decide_plan(game, st, hero)?)
     }
@@ -94,10 +97,76 @@ impl Mind for SearchBot<Material> {
 pub enum Brain {
     /// `heuristic`: a regra de bolso do servidor ao vivo.
     Heuristic(Box<Thumb>),
-    /// `ismcts` clássico: a busca com a folha de material.
-    Search(Box<SearchBot<Material>>),
+    /// `ismcts`: a busca, com a folha de material ou, com `GOA2_HYBRID_VALUE_MODEL`, a da rede.
+    Search(Box<SearchBot<ServerLeaf>>),
     /// Um agente qualquer (os testes põem um que erra, entra em pânico ou joga o que mandam).
     Custom(Box<dyn Mind + Send>),
+}
+
+/// O que o servidor dá a quem monta um agente de busca (B11b): as threads e a rede.
+#[derive(Clone)]
+pub struct BotEnv {
+    /// `GOA2_SEARCH_WORKERS`.
+    pub workers: usize,
+    /// `GOA2_HYBRID_VALUE_MODEL`, já carregado (uma vez por processo): a folha da rede.
+    pub hybrid: Option<Arc<HybridModel>>,
+}
+
+impl BotEnv {
+    /// Só os trabalhadores: folha de material.
+    pub fn with_workers(workers: usize) -> BotEnv {
+        BotEnv {
+            workers,
+            hybrid: None,
+        }
+    }
+}
+
+/// A folha do `ismcts` do servidor: a de material (`HeuristicLeafEvaluator`), ou a da rede
+/// (`ArtifactHybridLeaf`).
+pub enum ServerLeaf {
+    Material(Material),
+    Hybrid(Box<HybridLeaf<PooledNet>>),
+}
+
+impl Leaf for ServerLeaf {
+    fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError> {
+        match self {
+            ServerLeaf::Material(leaf) => leaf.value(at),
+            ServerLeaf::Hybrid(leaf) => leaf.value(at),
+        }
+    }
+
+    fn restart(&mut self) {
+        if let ServerLeaf::Hybrid(leaf) = self {
+            leaf.restart();
+        }
+    }
+}
+
+impl ServerLeaf {
+    /// A folha do `ismcts` de um herói: a da rede, se o servidor tem uma e a partida é do escopo
+    /// dela (`HybridModel::scope`); senão a de material. A regra de bolso da folha da rede é
+    /// `HeuristicAgent(seed, live_hints=True)`, com a semente do agente; a de um trabalhador
+    /// recomeça da semente a cada decisão.
+    fn new(env: &BotEnv, game: &Game, magnitude: &[u8], worker: bool) -> ServerLeaf {
+        let Some(model) = env.hybrid.as_ref().filter(|m| m.scope(game).is_ok()) else {
+            return ServerLeaf::Material(Material);
+        };
+        let thumb = Thumb::for_team(
+            game,
+            magnitude,
+            Config {
+                try_upgrades: false,
+                ..Config::production()
+            },
+        );
+        let mut leaf = HybridLeaf::new(thumb, PooledNet::new(Arc::clone(model.pool())));
+        if worker {
+            leaf = leaf.restarting_from(magnitude);
+        }
+        ServerLeaf::Hybrid(Box::new(leaf))
+    }
 }
 
 /// A regra de bolso simples (`HeuristicAgent(seed=...)`, os padrões do Python): o agente de reserva
@@ -122,14 +191,26 @@ pub fn fallback_thumb(game: &Game, seed: u64) -> Box<Thumb> {
 }
 
 impl Brain {
-    /// Monta o agente de um tipo de bot (`agent_for_spec`). `seed` é a do herói; `workers` os
-    /// trabalhadores da busca (`GOA2_SEARCH_WORKERS`). `None` para o `random`, que não é um agente.
+    /// Monta o agente de um tipo de bot (`agent_for_spec`) só com os trabalhadores da busca: folha
+    /// de material e nenhum artefato (os testes). `None` para o `random`, que não é um agente.
     pub fn build(
         game: &Game,
         kind: BotKind,
         search: &Search,
         seed: u64,
         workers: usize,
+    ) -> Option<Brain> {
+        Brain::build_in(game, kind, search, seed, &BotEnv::with_workers(workers))
+    }
+
+    /// Monta o agente de um tipo de bot (`agent_for_spec`). `seed` é a do herói; `env` o que o
+    /// processo dá (trabalhadores, modelo hybrid, raiz dos artefatos). `None` para o `random`.
+    pub fn build_in(
+        game: &Game,
+        kind: BotKind,
+        search: &Search,
+        seed: u64,
+        env: &BotEnv,
     ) -> Option<Brain> {
         let magnitude = seed.to_be_bytes();
         match kind {
@@ -139,41 +220,46 @@ impl Brain {
                 &magnitude,
                 Config::live(),
             )))),
-            BotKind::Ismcts => {
-                let base = Config {
-                    try_upgrades: false,
-                    ..Config::production()
-                };
-                let cfg = SearchBotConfig {
-                    search: SearchConfig::classic(search.iterations, search.horizon),
-                    seed: magnitude.to_vec(),
-                    workers: workers.clamp(1, MAX_WORKERS),
-                    timeout: Some(Duration::from_secs_f64(search.timeout_seconds)),
-                };
-                Some(Brain::Search(Box::new(SearchBot::new(
-                    game,
-                    cfg,
-                    Thumb::for_team(game, &magnitude, base),
-                    Some(Thumb::for_team(
-                        game,
-                        &magnitude,
-                        Config {
-                            exact_cards: true,
-                            ..base
-                        },
-                    )),
-                    Thumb::for_team(
-                        game,
-                        &magnitude,
-                        Config {
-                            try_upgrades: true,
-                            ..base
-                        },
-                    ),
-                    Material,
-                ))))
-            }
+            BotKind::Ismcts => Some(Brain::ismcts(game, search, &magnitude, env)),
         }
+    }
+
+    /// O `ismcts`: as três regras de bolso do `agent_for_spec` (todas da semente do
+    /// herói), a trava e, com `GOA2_SEARCH_WORKERS` acima de 1, os trabalhadores.
+    fn ismcts(game: &Game, search: &Search, magnitude: &[u8; 8], env: &BotEnv) -> Brain {
+        let base = Config {
+            try_upgrades: false,
+            ..Config::production()
+        };
+        let cfg = SearchBotConfig {
+            search: SearchConfig::classic(search.iterations, search.horizon),
+            seed: magnitude.to_vec(),
+            workers: env.workers.clamp(1, MAX_WORKERS),
+            timeout: Some(Duration::from_secs_f64(search.timeout_seconds)),
+        };
+        Brain::Search(Box::new(SearchBot::build(
+            game,
+            cfg,
+            Thumb::for_team(game, magnitude, base),
+            Some(Thumb::for_team(
+                game,
+                magnitude,
+                Config {
+                    exact_cards: true,
+                    ..base
+                },
+            )),
+            Thumb::for_team(
+                game,
+                magnitude,
+                Config {
+                    try_upgrades: true,
+                    ..base
+                },
+            ),
+            ServerLeaf::new(env, game, magnitude, false),
+            || ServerLeaf::new(env, game, magnitude, true),
+        )))
     }
 
     /// Dá o pedido de parar da decisão que vai começar (só a busca o lê).

@@ -9,7 +9,10 @@ código 1) se a criação for recusada sem ser por tamanho de mesa que o mapa n�
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/cem_partidas_bots.py <porta> [--partidas 100] [--semente 1]
       [--tempo 600] [--mesas 1,2,3,4,5] [--bot random|heuristic|ismcts] [--iteracoes N] [--prazo S]
-      [--simultaneas K]
+      [--simultaneas K] [--tipo QUICK|LONG] [--mapa NOME]
+
+`--tipo` e `--mapa` fixam o tipo e o mapa (padrão: sorteados). A folha hybrid (`GOA2_HYBRID_VALUE_MODEL`,
+B11b) só avalia `LONG` no `forgotten_island`: `--tipo LONG --mapa forgotten_island`.
 
 `--mesas`: os tamanhos de time sorteados (padrão 1 a 5). Uma mesa que o mapa não leva (400 na
 criação) é sorteada de novo e fica na contagem de `recusadas`.
@@ -40,6 +43,8 @@ args.add_argument("--bot", choices=["random", "heuristic", "ismcts"], default="r
 args.add_argument("--iteracoes", type=int, default=0)
 args.add_argument("--prazo", type=float, default=None)
 args.add_argument("--simultaneas", type=int, default=1)
+args.add_argument("--tipo", choices=["QUICK", "LONG"], default=None)
+args.add_argument("--mapa", default=None)
 opts = args.parse_args()
 BASE = f"http://127.0.0.1:{opts.port}"
 WS = f"ws://127.0.0.1:{opts.port}"
@@ -80,7 +85,7 @@ async def one(index, maps, names):
     refused = 0
     while True:
         size = rng.choice(SIZES)
-        map_name = rng.choice(maps)
+        map_name = opts.mapa or rng.choice(maps)
         picked = rng.sample(names, 2 * size)
         red, blue = picked[:size], picked[size:]
         status, created = http(
@@ -90,7 +95,7 @@ async def one(index, maps, names):
                 "map_name": map_name,
                 "red_heroes": red,
                 "blue_heroes": blue,
-                "game_type": rng.choice(["QUICK", "LONG"]),
+                "game_type": opts.tipo or rng.choice(["QUICK", "LONG"]),
                 "bots": {hero_id(n): bot_spec() for n in picked},
             },
         )

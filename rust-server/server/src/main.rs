@@ -17,13 +17,15 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     goa2_server::logging::set_level(config.log_level);
-    // O modelo aprendido da busca é da fatia B11b: o `ismcts` joga com a folha de material.
+    // `GOA2_HYBRID_VALUE_MODEL` o servidor lê (B11b). O modelo compacto e a busca com
+    // `search.artifact` ele não porta (diferença de propósito): o `ismcts` joga com a folha de
+    // material.
     let learned = goa2_server::config::learned_search_env_set();
     if !learned.is_empty() {
         goa2_server::logging::emit(
             goa2_server::logging::Level::Warning,
             &format!(
-                "{} definida(s), mas este servidor ainda não joga a busca com modelo aprendido \
+                "{} definida(s), mas este servidor não joga a busca com esse modelo aprendido \
                  (o `ismcts` usa a folha de material, e `search.artifact` é recusado com 400)",
                 learned.join(", ")
             ),
@@ -50,7 +52,7 @@ fn main() -> ExitCode {
         let registry = match Registry::new(config.clone()) {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("goa2-server: dados embutidos inválidos: {e}");
+                eprintln!("goa2-server: {e}");
                 return ExitCode::FAILURE;
             }
         };

@@ -31,6 +31,7 @@ mod hybrid;
 mod key;
 mod leaf;
 mod lock;
+mod pool;
 mod tree;
 
 pub use bot::{BotError, DEADLINE_FRACTION, MAX_WORKERS, SearchBot, SearchBotConfig};
@@ -39,6 +40,7 @@ pub use hybrid::{HybridLeaf, NetValue, Reach, StableValue};
 pub use key::{Key, hand_keys, request_keys};
 pub use leaf::{Leaf, LeafAt, Material, Recorded, public_material};
 pub use lock::{MIN_VISITS, Stat};
+pub use pool::{NetPool, PooledNet};
 
 use goa2::domain::board::Team;
 use goa2::domain::state::{Game, State};

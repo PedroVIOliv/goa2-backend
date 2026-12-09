@@ -133,6 +133,14 @@ pub struct Config {
     /// decisão do `ismcts`. Acima de `goa2_bot::search::MAX_WORKERS` fica no teto. Zero ou
     /// negativo vira 1, como o `max(1, int(...))` do Python.
     pub search_workers: usize,
+    /// `GOA2_HYBRID_VALUE_MODEL` (`caminho:digest`, o mesmo valor do servidor do Python): o `ismcts`
+    /// sem `artifact` avalia as folhas com a rede (B11b, `crate::model`). `None`: folha de material.
+    pub hybrid_model: Option<String>,
+    /// `GOA2_HYBRID_MAX_RECORDS` e `GOA2_HYBRID_MAX_EDGES` (padrão 2048 e 12288, a proposta do B9
+    /// para o Pi: uns 5,5 MiB de rascunho por thread de busca): a posição da folha hybrid acima
+    /// do teto não é avaliada e a decisão cai para a regra de bolso (`fallback=error`). O Python
+    /// não tem teto (diferença de propósito). `0` nas duas: o teto da própria rede (16384 e 65536).
+    pub hybrid_ceiling: Option<(usize, usize)>,
     /// Quanto uma decisão do `ismcts` espera uma vaga das `bot_searches` antes de cair para a regra
     /// de bolso (`PROD_QUEUE_TIMEOUT_SECONDS`: 1 s). Sem variável de ambiente: só os testes mexem.
     pub bot_queue_timeout: Duration,
@@ -184,6 +192,8 @@ impl Default for Config {
             bot_pace: Duration::from_millis(500),
             bot_searches: 2,
             search_workers: 1,
+            hybrid_model: None,
+            hybrid_ceiling: Some(crate::model::DEFAULT_CEILING),
             bot_queue_timeout: Duration::from_secs(1),
             ws_deflate_level: 2,
             cors: None,
@@ -219,12 +229,10 @@ fn flag(name: &str) -> bool {
     })
 }
 
-/// As variáveis do Python que ligam o modelo aprendido da busca (fatia B11b): aqui não têm efeito.
-pub const LEARNED_SEARCH_ENV: [&str; 3] = [
-    "GOA2_HYBRID_VALUE_MODEL",
-    "GOA2_COMPACT_VALUE_MODEL",
-    "GOA2_MODEL_ARTIFACT_ROOT",
-];
+/// As variáveis do Python que ligam um modelo da busca que este servidor não porta: aqui não têm
+/// efeito (`GOA2_HYBRID_VALUE_MODEL` é lida, B11b; o modelo compacto e a busca com `search.artifact`
+/// são diferenças de propósito, `docs/pesquisa/servidor-rust.md` seção 7).
+pub const LEARNED_SEARCH_ENV: [&str; 2] = ["GOA2_COMPACT_VALUE_MODEL", "GOA2_MODEL_ARTIFACT_ROOT"];
 
 /// As de `LEARNED_SEARCH_ENV` que estão definidas (e não vazias) neste processo.
 pub fn learned_search_env_set() -> Vec<&'static str> {
@@ -300,6 +308,27 @@ impl Config {
         if let Some(n) = number::<i64>("GOA2_SEARCH_WORKERS")? {
             // `max(1, int(...))`; o teto (`MAX_WORKERS`) é o do `SearchBot`.
             c.search_workers = usize::try_from(n.max(1)).unwrap_or(1);
+        }
+        c.hybrid_model = var("GOA2_HYBRID_VALUE_MODEL");
+        let records = number::<usize>("GOA2_HYBRID_MAX_RECORDS")?;
+        let edges = number::<usize>("GOA2_HYBRID_MAX_EDGES")?;
+        if records.is_some() || edges.is_some() {
+            let (default_records, default_edges) = crate::model::DEFAULT_CEILING;
+            let pair = (
+                records.unwrap_or(default_records),
+                edges.unwrap_or(default_edges),
+            );
+            // `0` nas duas desliga o teto do servidor (fica o da rede); só uma em `0` é engano.
+            c.hybrid_ceiling = match pair {
+                (0, 0) => None,
+                (0, _) | (_, 0) => {
+                    return Err(
+                        "GOA2_HYBRID_MAX_RECORDS e GOA2_HYBRID_MAX_EDGES: use as duas em 0 ou nenhuma"
+                            .into(),
+                    );
+                }
+                pair => Some(pair),
+            };
         }
         if let Some(level) = number::<u32>("GOA2_WS_DEFLATE_LEVEL")? {
             if level > 9 {
