@@ -996,21 +996,36 @@ impl Registry {
                 };
                 let header = store::setup_line(&game_id, &setup, &hero_names, created_at)
                     .map_err(CreateError::internal)?;
-                // O log primeiro: sem ele `meta.json` aponta para nada.
-                store::create_log(&disk.log_path(&game_id), &header)
+                // O log primeiro: sem ele `meta.json` aponta para nada. Disco cheio ou pasta sem
+                // permissão não impedem a partida (o save do Python falha em silêncio e a criação
+                // responde 201): ela nasce só na memória, e o cabeçalho e o `meta.json` esperam a
+                // primeira gravação que der certo (`GameLog::unwritten`).
+                match store::create_log(&disk.log_path(&game_id), &header)
                     .and_then(|()| meta.write(&disk.meta_path(&game_id)))
-                    .map_err(|e| {
+                {
+                    Ok(()) => Some(GameLog::new(
+                        disk,
+                        meta,
+                        setup,
+                        Arc::clone(&self.heroes),
+                        0,
+                        self.config.max_log_records,
+                    )),
+                    Err(e) => {
                         let _ = std::fs::remove_file(disk.log_path(&game_id));
-                        CreateError::internal(format!("cannot write the game to disk: {e}"))
-                    })?;
-                Some(GameLog::new(
-                    disk,
-                    meta,
-                    setup,
-                    Arc::clone(&self.heroes),
-                    0,
-                    self.config.max_log_records,
-                ))
+                        crate::live::error(&format!(
+                            "partida {game_id}: não consegui gravar no disco: {e}; a partida segue só na memória até o disco voltar"
+                        ));
+                        Some(GameLog::unwritten(
+                            disk,
+                            meta,
+                            setup,
+                            Arc::clone(&self.heroes),
+                            self.config.max_log_records,
+                            header,
+                        ))
+                    }
+                }
             }
         };
 

@@ -51,6 +51,7 @@ use goa2::engine::session::{CommandError, GameOptions, Session, SessionResult, p
 use goa2::engine::starting_positions::SwapRequest;
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -192,10 +193,26 @@ pub struct GameLog {
     heroes: Arc<Vec<HeroDef>>,
     decisions: usize,
     max_records: Option<usize>,
-    /// Uma escrita falhou: nada mais é escrito (o arquivo continua um prefixo que se refaz) e o
-    /// rewind é recusado, porque refazer do arquivo daria outra partida.
+    /// Linhas ainda não escritas, em ordem. Com o disco cheio ou sem permissão a partida segue e as
+    /// linhas esperam aqui; a próxima gravação as escreve na frente (o Python regrava o estado
+    /// inteiro na jogada seguinte, e o log tem de se recuperar do mesmo jeito). Limitado por
+    /// `BACKLOG_MAX`: estourado, o log desiste de vez (`failed`).
+    backlog: VecDeque<String>,
+    /// O cabeçalho e o `meta.json` ainda não chegaram ao disco (a criação falhou): a partida nasce
+    /// só na memória e o primeiro `flush` que der certo os escreve.
+    header: Option<String>,
+    /// O `meta.json` mudou e a gravação falhou: a próxima tentativa o escreve de novo.
+    meta_dirty: bool,
+    /// Uma escrita de linha falhou: o fim do arquivo pode ter uma linha pela metade, que a próxima
+    /// gravação apara antes de escrever (`store::trim_partial_line`).
+    torn: bool,
+    /// O teto do backlog estourou: nada mais é escrito (o arquivo continua um prefixo que se
+    /// refaz) e o rewind é recusado, porque refazer do arquivo daria outra partida.
     failed: bool,
 }
+
+/// Quantas linhas de log podem esperar o disco voltar (uma linha tem ~100 bytes: ~100 KB por partida).
+const BACKLOG_MAX: usize = 1024;
 
 impl GameLog {
     pub fn new(
@@ -215,7 +232,86 @@ impl GameLog {
             heroes,
             decisions,
             max_records,
+            backlog: VecDeque::new(),
+            header: None,
+            meta_dirty: false,
+            torn: false,
             failed: false,
+        }
+    }
+
+    /// Um log cuja criação no disco falhou (disco cheio, pasta sem permissão): a partida existe só
+    /// na memória e o `header` e o `meta.json` esperam a primeira gravação que der certo.
+    pub fn unwritten(
+        store: &Store,
+        meta: Meta,
+        setup: Setup,
+        heroes: Arc<Vec<HeroDef>>,
+        max_records: Option<usize>,
+        header: String,
+    ) -> GameLog {
+        let mut log = GameLog::new(store, meta, setup, heroes, 0, max_records);
+        log.header = Some(header);
+        log.meta_dirty = true;
+        log
+    }
+
+    /// Há algo que o disco ainda não tem: o log não se refaz do arquivo, a partida não sai da memória
+    /// e o rewind é recusado.
+    pub fn is_behind(&self) -> bool {
+        self.failed || self.header.is_some() || !self.backlog.is_empty()
+    }
+
+    /// Escreve o que está pendente, em ordem; para na primeira falha (o resto espera a próxima).
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(header) = &self.header {
+            // O log primeiro: sem ele o `meta.json` aponta para nada.
+            store::create_log(&self.path, header).inspect_err(|_| {
+                let _ = std::fs::remove_file(&self.path);
+            })?;
+            self.header = None;
+        }
+        if self.torn {
+            store::trim_partial_line(&self.path)?;
+            self.torn = false;
+        }
+        while let Some(line) = self.backlog.front() {
+            if let Err(e) = store::append_line(&self.path, line) {
+                self.torn = true;
+                return Err(e);
+            }
+            self.backlog.pop_front();
+        }
+        if self.meta_dirty {
+            self.meta.write(&self.meta_path)?;
+            self.meta_dirty = false;
+        }
+        Ok(())
+    }
+
+    /// `flush`, avisando só quando o estado do disco muda (falhou agora, ou voltou). `before` é o
+    /// `is_behind` de antes da linha nova entrar na fila: medido aqui, daria sempre verdadeiro.
+    fn try_flush(&mut self, before: bool) -> bool {
+        match self.flush() {
+            Ok(()) => {
+                if before {
+                    log(&format!(
+                        "partida {}: o disco voltou a gravar, o log está em dia",
+                        self.meta.game_id
+                    ));
+                }
+                true
+            }
+            Err(e) => {
+                if !before {
+                    log(&format!(
+                        "partida {}: não consegui gravar em {}: {e}; a partida segue e o log espera o disco",
+                        self.meta.game_id,
+                        self.path.display()
+                    ));
+                }
+                false
+            }
         }
     }
 
@@ -224,25 +320,44 @@ impl GameLog {
         self.max_records.is_some_and(|max| self.decisions >= max)
     }
 
-    /// Acrescenta um registro (com o `ts`, como o Python). Em erro de disco o log para de vez.
-    fn append(&mut self, mut record: Map<String, Value>) -> Result<(), String> {
+    /// Acrescenta um registro (com o `ts`, como o Python). Com `queue`, a linha que o disco não
+    /// aceitou espera o disco voltar (o lance já vale na memória, como o save do Python que falha e
+    /// é refeito na jogada seguinte); sem `queue` (um override ou um rewind, que só valem se ficam
+    /// gravados) a falha recusa o registro e nada fica na fila. O teto do backlog estourado desiste.
+    fn append(&mut self, mut record: Map<String, Value>, queue: bool) -> Result<(), String> {
         if self.failed {
             return Err("the replay log stopped after a write error".into());
         }
         let decision = is_decision(&Value::Object(record.clone()));
         record.insert("ts".into(), json!(store::now_secs()));
         let line = serde_json::to_string(&Value::Object(record)).map_err(|e| e.to_string())?;
-        if let Err(e) = store::append_line(&self.path, &line) {
+        if self.backlog.len() >= BACKLOG_MAX {
             self.failed = true;
+            self.backlog.clear();
+            self.header = None;
             let why = format!(
-                "could not write the replay log {}: {e}",
+                "could not write the replay log {} (the disk stayed unavailable)",
                 self.path.display()
             );
             log(&why);
             return Err(why);
         }
-        self.decisions += usize::from(decision);
-        Ok(())
+        let before = self.is_behind();
+        self.backlog.push_back(line);
+        // Fila vazia depois de uma falha: a linha foi gravada e só o `meta.json` falhou (fica
+        // marcado e volta na próxima gravação).
+        if self.try_flush(before) || queue || self.backlog.is_empty() {
+            self.decisions += usize::from(decision);
+            return Ok(());
+        }
+        // A linha recusada é a última da fila e não chegou ao disco (o `flush` para na primeira
+        // falha). O `flush` já pode ter tirado linhas da frente, então um tamanho guardado antes
+        // não serve.
+        self.backlog.pop_back();
+        Err(format!(
+            "could not write the replay log {}",
+            self.path.display()
+        ))
     }
 
     /// As decisões do arquivo.
@@ -266,11 +381,23 @@ impl GameLog {
             return;
         }
         self.meta.swaps = SwapMeta::of(issued, requests);
-        if let Err(e) = self.meta.write(&self.meta_path) {
-            error(&format!(
-                "não consegui gravar {}: {e}",
-                self.meta_path.display()
-            ));
+        self.write_meta();
+    }
+
+    /// Grava o `meta.json`; se falha, a próxima gravação do log o tenta de novo.
+    fn write_meta(&mut self) {
+        if self.header.is_some() {
+            return; // nasce junto com o cabeçalho, no primeiro `flush`
+        }
+        match self.meta.write(&self.meta_path) {
+            Ok(()) => self.meta_dirty = false,
+            Err(e) => {
+                self.meta_dirty = true;
+                error(&format!(
+                    "não consegui gravar {}: {e}",
+                    self.meta_path.display()
+                ));
+            }
         }
     }
 
@@ -282,12 +409,7 @@ impl GameLog {
             return;
         }
         self.meta.clock = Some(clock);
-        if let Err(e) = self.meta.write(&self.meta_path) {
-            error(&format!(
-                "não consegui gravar {}: {e}",
-                self.meta_path.display()
-            ));
-        }
+        self.write_meta();
     }
 
     /// Marca a primeira entrada de um jogador no `meta.json`.
@@ -296,12 +418,7 @@ impl GameLog {
             return;
         }
         self.meta.joined = true;
-        if let Err(e) = self.meta.write(&self.meta_path) {
-            error(&format!(
-                "não consegui gravar {}: {e}",
-                self.meta_path.display()
-            ));
-        }
+        self.write_meta();
     }
 }
 
@@ -605,7 +722,9 @@ impl Live {
             return;
         }
         self.verified = true;
-        if let (Some(hook), Some(log)) = (&self.verify, &self.log) {
+        if let (Some(hook), Some(log)) = (&self.verify, &self.log)
+            && !log.is_behind()
+        {
             hook(&self.id, log.path.clone());
         }
     }
@@ -730,7 +849,7 @@ impl Live {
             && self.proposal.is_none()
             && self.timed.as_ref().is_none_or(|t| t.deadline.is_none())
             && !self.bot_busy()
-            && self.log.is_some()
+            && self.log.as_ref().is_some_and(|l| !l.is_behind())
     }
 
     fn sync_stats(&self) {
@@ -1869,7 +1988,7 @@ impl Live {
         let Some(gl) = &mut self.log else {
             return;
         };
-        if let Err(why) = gl.append(record) {
+        if let Err(why) = gl.append(record, true) {
             log(&format!("partida {}: {why}", self.id));
         }
     }
@@ -2183,7 +2302,7 @@ impl Live {
             record.insert("voters".into(), json!(proposal.voters()));
             record.insert("op".into(), json!(name));
             record.insert("args".into(), proposal.args.clone());
-            if let Err(m) = gl.append(record) {
+            if let Err(m) = gl.append(record, false) {
                 self.restore(before);
                 return Err(("invalid_op", m));
             }
@@ -2221,7 +2340,7 @@ impl Live {
         let Some(gl) = self.log.as_mut() else {
             return Err(("no_replay", "This game has no replay log to rewind".into()));
         };
-        if gl.failed {
+        if gl.is_behind() {
             return Err((
                 "invalid_op",
                 "The replay log of this game could not be written; it cannot be rewound".into(),
@@ -2257,7 +2376,7 @@ impl Live {
         record.insert("hero".into(), json!(proposal.proposer));
         record.insert("voters".into(), json!(proposal.voters()));
         record.insert("to".into(), json!(to));
-        gl.append(record).map_err(|m| ("invalid_op", m))?;
+        gl.append(record, false).map_err(|m| ("invalid_op", m))?;
         // Só estes três são trocados. O relógio é um campo de `Live`, fora do `State`, e **continua
         // o mesmo**, com o que cada jogador já gastou: o defeito 2 do Python
         // (`docs/defeitos-do-python.md`) nasce de o relógio morar dentro da sessão refeita. O

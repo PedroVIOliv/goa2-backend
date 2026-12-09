@@ -62,7 +62,8 @@ class Crooked:
     """Uma resposta que o cenário quer dar fora das opções oferecidas."""
 
     def __init__(self, value):
-        self.value = CrookedStr(value) if isinstance(value, str) else CrookedValue(value)
+        kind = CrookedStr if isinstance(value, str) else CrookedInt if isinstance(value, int) else CrookedValue
+        self.value = kind(value)
 
 
 class CrookedValue(dict):
@@ -73,12 +74,16 @@ class CrookedStr(str):
     """O mesmo, para a resposta que é um texto (o id de uma carta)."""
 
 
+class CrookedInt(int):
+    """O mesmo, para a resposta que é um número (a distância de um empurrão)."""
+
+
 def _let_crooked_pass():
     import automata.runtime.driver as driver
     check = driver._validate_input_selection
 
     def validate(request, selection, hero_id):
-        if not isinstance(selection, (CrookedValue, CrookedStr)):
+        if not isinstance(selection, (CrookedValue, CrookedStr, CrookedInt)):
             check(request, selection, hero_id)
 
     driver._validate_input_selection = validate
@@ -626,6 +631,77 @@ class Ultimato(Cenario):
         return None
 
 
+class RazzleEspelhado(Cenario):
+    """A Magic Trick da Razzle (`RazzleMirroredPushStep`) com o inimigo ao lado e uma mina na casa de
+    trás dele: a prévia do empurrão de 1 casa acaba em cima da mina (e a solta), a de 2 cruza a mina.
+    As respostas tortas: uma unidade que o pedido não ofereceu (a própria peça), um número fora das
+    opções e um texto que não é número. A borda do mapa (413) não se alcança: o contorno de todos os
+    mapas é terreno, nunca casa livre."""
+
+    lines = {"engine/steps/pieces.py": [267, 284, 285, 425, 426, 431]}
+
+    def __init__(self, name, seed, distance):
+        super().__init__()
+        self.name, self.distance = name, distance  # a distância que vale: 1 acaba na mina, 2 a cruza
+        self.table = {"map": "forgotten_island", "red": ["Razzle"], "blue": ["Brogan"],
+                      "game_type": "LONG", "seed": seed}
+
+    def setup(self, state):
+        from goa2.domain.hex import Hex
+        from goa2.domain.models.token import TokenType
+        from goa2.engine.steps.markers import PlaceTokenStep
+        razzle, brogan = "hero_razzle", "hero_brogan"
+        to_hand(state, razzle, "magic_trick")
+        # A peça que está no tabuleiro (a Razzle começa com uma só; o id do herói não é uma peça).
+        piece = next(str(e) for e in state.entity_locations if str(e).startswith("hero_razzle_piece_"))
+        self.piece = piece
+
+        def at(h0, d, k):
+            return Hex(q=h0.q + d[0] * k, r=h0.r + d[1] * k, s=-(h0.q + d[0] * k) - (h0.r + d[1] * k))
+
+        # h0 = a peça; b = o inimigo; c = a mina; d livre depois; duas casas livres atrás de h0.
+        for h0 in sorted(state.board.tiles, key=lambda h: (h.q, h.r)):
+            for d in _DIRS:
+                if all(free_hex(state, at(h0, d, k)) for k in range(-2, 4)):
+                    break
+            else:
+                continue
+            break
+        else:
+            raise RuntimeError("sem linha livre de seis casas")
+        line = [at(h0, d, 1), at(h0, d, 2)]
+        state.move_unit(piece, h0)
+        state.move_unit(brogan, line[0])
+        ctx = {"mine_hex": hex_dict(line[1])}
+        run_step(state, PlaceTokenStep(token_type=TokenType.MINE_BLAST, hex_key="mine_hex"), ctx, razzle)
+        self.asked = 0
+
+    def plan(self, state, hero):
+        if state.turn != self.turn:
+            return None
+        if str(hero.id) == "hero_razzle":
+            return "magic_trick"
+        return min(hero.hand, key=lambda c: c.initiative).id
+
+    def answer(self, state, request):
+        if state.turn != self.turn or request.player_id != "hero_razzle":
+            return None
+        options = opts(request)
+        t = request.request_type.value
+        if t == "CHOOSE_ACTION":
+            return next((v for o, v in zip(request.options, options)
+                         if o.text.startswith("Primary")), None)
+        if t == "SELECT_UNIT" and self.asked == 0:
+            self.asked = 1
+            return Crooked(self.piece)  # a própria peça: o pedido não a oferece
+        if t == "SELECT_NUMBER" and self.asked in (1, 2):
+            self.asked += 1
+            return Crooked(9 if self.asked == 2 else "abc")  # fora das opções; e não é número
+        if t == "SELECT_NUMBER" and self.distance in options:
+            return self.distance
+        return None
+
+
 def ultimato(*args, **kw):
     return lambda: Ultimato(*args, **kw)
 
@@ -703,6 +779,8 @@ TEMAS = {
                  {"scripts/min_effects.py": list(range(855, 925))}),
     ],
     "respawn": [RespawnTorto, NecromanciaTorta],
+    "razzle": [lambda: RazzleEspelhado("razzle-espelhado-1", 2111, 1),
+               lambda: RazzleEspelhado("razzle-espelhado-2", 2112, 2)],
     "acao": [
         RepeticaoProibida,
         defesa_forcada("defesa-forcada-impedida", "Brogan", "mad_dash", 2104, 1, True,

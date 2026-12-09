@@ -129,6 +129,20 @@ pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
         .write_all(text.as_bytes())
 }
 
+/// Apara a linha que uma escrita que falhou (disco cheio) deixou pela metade no fim do log: sem
+/// isto a próxima linha se colaria nela e estragaria as duas. Só roda depois de uma falha.
+pub fn trim_partial_line(path: &Path) -> io::Result<()> {
+    let bytes = fs::read(path)?;
+    let keep = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    if keep < bytes.len() {
+        OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .set_len(keep as u64)?;
+    }
+    Ok(())
+}
+
 /// O log lido: o cabeçalho e as decisões (sem a telemetria do relógio).
 #[derive(Debug)]
 pub struct Log {
@@ -293,10 +307,14 @@ impl Meta {
         }
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_string(self).map_err(io::Error::other)?;
-        let mut file = File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        drop(file);
-        fs::rename(&tmp, path)
+        let written = File::create(&tmp)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .and_then(|()| fs::rename(&tmp, path));
+        if written.is_err() {
+            // Disco cheio ou pasta sem permissão: o arquivo temporário meio escrito não fica para trás.
+            let _ = fs::remove_file(&tmp);
+        }
+        written
     }
 
     pub fn read(path: &Path) -> Result<Meta, String> {

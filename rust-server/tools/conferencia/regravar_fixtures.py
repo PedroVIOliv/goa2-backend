@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
 
 
-TEMAS_SITUACOES = ("protecao", "movimento", "acao", "ultimatos", "respawn")
+TEMAS_SITUACOES = ("protecao", "movimento", "acao", "ultimatos", "respawn", "razzle")
 
 # Sem `--views`: só criações (não há decisão para conferir) e as fixtures que não vão a lugar nenhum.
 SEM_VISAO = {"setups", "empurrao-faixas"} | {f"situacoes-{t}" for t in TEMAS_SITUACOES}

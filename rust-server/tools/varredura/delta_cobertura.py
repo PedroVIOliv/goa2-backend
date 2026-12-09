@@ -13,6 +13,9 @@ Uso (da raiz do repo, com o Python da referência, que tem o `coverage`):
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/varredura/delta_cobertura.py \\
       --base $W/v4/cobertura.json --data $W/covnew/.coverage --rc $W/coveragerc-novo \\
       --out $W/v5/delta.md --json $W/v5/cobertura.json
+
+Para encadear (versão 6 a partir da 5), `--de 5 --para 6`: parte das `lines_v5`/`real_v5` do JSON da
+versão 5 e grava `lines_v6`/`real_v6` (sem `--de`, parte de `lines`/`real`, como na versão 5).
 """
 
 import argparse
@@ -39,7 +42,10 @@ def main():
     ap.add_argument("--rc", required=True, type=Path)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--de", type=int, default=4, help="a versão do JSON de partida (4: `lines`/`real`)")
+    ap.add_argument("--para", type=int, default=5)
     a = ap.parse_args()
+    lk, rk = ("lines", "real") if a.de == 4 else (f"lines_v{a.de}", f"real_v{a.de}")
 
     import coverage
 
@@ -47,27 +53,29 @@ def main():
     cov.load()
     data = cov.get_data()
     base = json.loads(a.base.read_text())
+    for f in base["funcs"]:  # os vereditos de `julgamentos.py` podem ter mudado desde a medição
+        f["class"], f["why"] = rc.classify(f)
     maps = {}
     before = after = 0
     changed, left = [], []
     for f in base["funcs"]:
-        if f.get("class") != "1" or not f["missing"]:
+        if f.get("class") != "1" or not f["missing"] or not f.get(rk):
             continue
         path = rc.SRC / f["file"]
         executed = set(data.lines(str(path)) or [])
-        miss = parse_ranges(f["lines"])
+        miss = parse_ranges(f[lk])
         now = miss - executed
         fm = maps.setdefault(f["file"], rc.FileMap(path))
         guard = sum(fm.defensive(n) or n in fm.legacy for n in now)
         real = len(now) - guard
-        before += f["real"]
+        before += f[rk]
         after += real
-        entry = {"file": f["file"], "func": f["func"], "before": f["real"], "after": real,
+        entry = {"file": f["file"], "func": f["func"], "before": f[rk], "after": real,
                  "lines": rc.ranges(now)}
-        (changed if real != f["real"] else left).append(entry)
-        f["lines_v5"], f["real_v5"] = entry["lines"], real
-    out = [f"Classe 1: {before} linhas reais em {sum(1 for f in base['funcs'] if f.get('class') == '1' and f['real'])} "
-           f"funções (versão 4) -> {after} em {sum(1 for e in changed + left if e['after'])} (versão 5).", ""]
+        (changed if real != f[rk] else left).append(entry)
+        f[f"lines_v{a.para}"], f[f"real_v{a.para}"] = entry["lines"], real
+    out = [f"Classe 1: {before} linhas reais em {sum(1 for f in base['funcs'] if f.get('class') == '1' and f.get(rk))} "
+           f"funções (versão {a.de}) -> {after} em {sum(1 for e in changed + left if e['after'])} (versão {a.para}).", ""]
     out.append("| Função | Antes | Depois | Linhas que sobram |")
     out.append("| --- | ---: | ---: | --- |")
     for e in sorted(changed, key=lambda e: (e["before"] - e["after"]), reverse=True):

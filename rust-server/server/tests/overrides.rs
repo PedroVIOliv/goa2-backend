@@ -662,6 +662,11 @@ fn crooked_answers_to_a_hex_request_match_python() {
 }
 
 #[test]
+fn a_stat_effect_with_a_floor_matches_python() {
+    replay_fixture("efeitos-piso");
+}
+
+#[test]
 fn every_affects_filter_of_stat_and_target_effects_matches_python() {
     replay_fixture("efeitos-filtros");
 }
