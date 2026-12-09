@@ -1,10 +1,10 @@
-//! A memória da busca (B8, item 5): a árvore tem teto, as alocações são reaproveitadas entre as
-//! decisões e nada cresce com o número de decisões.
+//! The search's memory (B8, item 5): the tree has a cap, the allocations are reused between
+//! decisions and nothing grows with the number of decisions.
 //!
-//! Um alocador que conta os bytes vivos e o pico mede a busca de verdade, não a conta que a busca
-//! faz de si. A posição é a da partida 3v3 gravada (a mais pesada: seis heróis, 32 simulações de 2
-//! rodadas por decisão, em todas as decisões, não só nas que a produção simula). O teste tem de
-//! ficar sozinho neste arquivo: o contador é do processo.
+//! An allocator that counts the live bytes and the peak measures the real search, not the count the search
+//! makes of itself. The position is the recorded 3v3 game's (the heaviest: six heroes, 32 simulations of 2
+//! rounds per decision, in all the decisions, not only those production simulates). The test has to
+//! stay alone in this file: the counter is the process's.
 
 mod support;
 
@@ -19,7 +19,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use support::{heroes, lines, recorded, start};
 
-/// Conta os bytes vivos e o pico desde a última leitura do pico.
+/// Counts the live bytes and the peak since the last peak reading.
 struct Counting;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -30,7 +30,7 @@ fn grew(by: usize) {
     PEAK.fetch_max(now, Relaxed);
 }
 
-// SAFETY: só repassa ao alocador do sistema e conta.
+// SAFETY: it only forwards to the system allocator and counts.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         grew(layout.size());
@@ -55,17 +55,17 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-/// O que uma passada pela partida mediu.
+/// What a pass through the game measured.
 #[derive(Default, Debug, Clone, Copy)]
 struct Pass {
     decisions: u32,
     max_nodes: usize,
-    /// O maior pico acima do que estava vivo antes da decisão (a árvore, os espaços e o mundo
-    /// sorteado de cada simulação).
+    /// The largest peak above what was alive before the decision (the tree, the workspaces and each simulation's
+    /// drawn world).
     max_peak: usize,
-    /// O que a busca segura entre as decisões (a árvore e os espaços), no fim da passada.
+    /// What the search holds between decisions (the tree and the workspaces), at the end of the pass.
     held: usize,
-    /// Os bytes vivos no fim da passada, menos os do começo.
+    /// The live bytes at the end of the pass, minus those at the start.
     live_growth: isize,
 }
 
@@ -92,14 +92,14 @@ impl Measure<'_> {
         };
         self.search
             .run(&query, &mut self.thumb, &mut Material, &mut ())
-            .expect("a busca");
+            .expect("the search");
         let peak = PEAK.load(Relaxed).saturating_sub(live);
         self.pass.decisions += 1;
         self.pass.max_peak = self.pass.max_peak.max(peak);
         let (nodes, _) = self.search.tree_size();
         assert!(
             nodes <= self.cfg.iterations as usize + 1,
-            "{nodes} nós para {} simulações",
+            "{nodes} nodes for {} simulations",
             self.cfg.iterations
         );
         self.pass.max_nodes = self.pass.max_nodes.max(nodes);
@@ -152,10 +152,10 @@ impl Agent for Measure<'_> {
     }
 }
 
-/// Uma passada pela partida `rec` com a mesma `search` (as alocações dela vêm da passada anterior).
+/// A pass through game `rec` with the same `search` (its allocations come from the previous pass).
 fn pass(rec: &Value, search: &mut Search, iterations: u32) -> Pass {
     let (game, mut st, _) = start(&heroes(), rec);
-    let decisions = rec["decisions"].as_array().expect("decisões");
+    let decisions = rec["decisions"].as_array().expect("decisions");
     let config = Config {
         try_upgrades: false,
         ..Config::production()
@@ -176,7 +176,7 @@ fn pass(rec: &Value, search: &mut Search, iterations: u32) -> Pass {
     };
     let mut log = MoveLog::default();
     let before = LIVE.load(Relaxed);
-    play(&game, &mut st, &mut measure, limits, &mut log).expect("a partida");
+    play(&game, &mut st, &mut measure, limits, &mut log).expect("the game");
     let mut out = measure.pass;
     drop(measure.thumb);
     out.held = measure.search.bytes();
@@ -190,35 +190,35 @@ fn the_search_memory_is_capped_and_does_not_grow_with_the_decisions() {
     let rec = games[1..]
         .iter()
         .find(|g| g["name"].as_str().is_some_and(|n| n.starts_with("m-3v3")))
-        .expect("a partida 3v3");
+        .expect("the 3v3 game");
     let mut search = Search::new();
-    // 32 simulações em 3v3 (a medida da seção 3.7), três passadas pela mesma partida.
+    // 32 simulations in 3v3 (the section 3.7 measurement), three passes through the same game.
     let first = pass(rec, &mut search, 32);
     let second = pass(rec, &mut search, 32);
     let third = pass(rec, &mut search, 32);
     let (_, tree_bytes) = search.tree_size();
     eprintln!(
-        "memória: {} decisões de 32 simulações em 3v3: no máximo {} nós ({tree_bytes} bytes de \
-         árvore), pico de {} KiB acima do que estava vivo, a busca segura {} KiB entre as \
-         decisões; passadas: {first:?} {second:?} {third:?}",
+        "memory: {} decisions of 32 simulations in 3v3: at most {} nodes ({tree_bytes} bytes of \
+         tree), peak of {} KiB above what was alive, the search holds {} KiB between the \
+         decisions; passes: {first:?} {second:?} {third:?}",
         first.decisions,
         first.max_nodes,
         first.max_peak / 1024,
         first.held / 1024,
     );
-    assert!(first.decisions > 100, "só {} decisões", first.decisions);
+    assert!(first.decisions > 100, "only {} decisions", first.decisions);
     assert_eq!(first.decisions, second.decisions);
-    // O teto: 33 nós, e a busca não segura mais que 64 KiB entre as decisões.
+    // The cap: 33 nodes, and the search holds no more than 64 KiB between decisions.
     assert!(first.max_nodes <= 33);
     assert!(first.held <= 64 * 1024, "{} bytes", first.held);
-    // Nada cresce: as duas passadas seguintes pedem o mesmo e nada fica vivo a mais.
+    // Nothing grows: the next two passes ask for the same and nothing stays alive beyond that.
     assert_eq!(first.held, second.held);
     assert_eq!(second.held, third.held);
     assert_eq!(second.max_peak, third.max_peak);
     assert_eq!(second.live_growth, third.live_growth);
     assert!(
         second.live_growth.unsigned_abs() < 64 * 1024,
-        "{} bytes vivos a mais",
+        "{} more live bytes",
         second.live_growth
     );
 }

@@ -1,16 +1,16 @@
-//! O grafo da cabeça de valor lido direto do `State`, sem montar a visão em JSON.
+//! The value head's graph read directly from the `State`, without building the JSON view.
 //!
-//! `translate::build_graph` lê a visão do jogador (`goa2::domain::view`, a mesma que o servidor manda
-//! ao frontend) como `serde_json::Value`: cada posição custava umas 2.000 alocações e mais da
-//! metade do tempo era montar e percorrer o JSON. A folha hybrid traduz uma posição por folha, então
-//! aqui cada campo vem do `State` direto, com os mesmos números, a mesma ordem das linhas e as
-//! mesmas regras de visibilidade da visão (carta virada de outro herói sem rosto, baralho e mão dos
-//! outros só em contagem, ficha de mina escondida...). Os rascunhos (`Direct`) ficam entre as
-//! chamadas: depois da primeira, uma tradução não aloca.
+//! `translate::build_graph` reads the player's view (`goa2::domain::view`, the same one the server sends
+//! to the frontend) as a `serde_json::Value`: each position cost about 2,000 allocations and more than half
+//! the time was building and walking the JSON. The hybrid leaf translates one position per leaf, so
+//! here each field comes straight from the `State`, with the same numbers, the same row order and the
+//! same visibility rules as the view (another hero's turned card without a face, deck and hand of the
+//! others only as a count, hidden mine token...). The scratches (`Direct`) stay between
+//! calls: after the first, a translation does not allocate.
 //!
-//! `build_graph` continua sendo a **referência** (a política a usa, e a conferência compara o que
-//! sai daqui com o que sai de lá em toda fronteira de todas as partidas gravadas, além dos
-//! tensores do Python). Qualquer mudança na visão ou no grafo vale nos dois.
+//! `build_graph` remains the **reference** (the policy uses it, and the check compares what
+//! comes out of here with what comes out of there at every boundary of every recorded game, besides the
+//! Python tensors). Any change in the view or in the graph holds in both.
 
 use super::hash::Scratch;
 use super::kinds::{
@@ -31,12 +31,12 @@ use goa2::domain::state::{
 use std::fmt::Write;
 use std::ops::Range;
 
-/// Os rascunhos da tradução, reaproveitados entre as chamadas.
+/// The translation's scratches, reused between calls.
 #[derive(Default)]
 pub struct Direct {
-    /// Os ids de texto (a ordem das linhas é a do texto) e as referências das cartas.
+    /// The text ids (the row order is the text's) and the cards' references.
     text: String,
-    /// Os heróis na ordem do id, e a linha de cada herói (por índice em `Game::heroes`).
+    /// The heroes in id order, and each hero's row (by index in `Game::heroes`).
     heroes: Vec<u8>,
     hero_row: Vec<u32>,
     units: Vec<UnitRow>,
@@ -52,7 +52,7 @@ pub struct Direct {
 }
 
 impl Direct {
-    /// Os bytes que os rascunhos seguram (a capacidade reservada).
+    /// The bytes the scratches hold (the reserved capacity).
     pub fn bytes(&self) -> usize {
         use std::mem::size_of;
         self.text.capacity()
@@ -72,35 +72,35 @@ impl Direct {
     }
 }
 
-/// Uma unidade do grafo (herói, lacaio ou peça de herói), antes de virar linha.
+/// A graph unit (hero, minion or hero piece), before becoming a row.
 struct UnitRow {
     entity: EntityId,
     id: Range<u32>,
     unit_type: &'static str,
     team: Team,
-    /// O herói que dá o nome da unidade para "quem age" e "SELF": o herói e as peças dele; o
-    /// lacaio não tem.
+    /// The hero that gives the unit's name for "who acts" and "SELF": the hero and their pieces; the
+    /// minion has none.
     role: Option<u8>,
-    /// O dono: o herói (linha) ou o time (linha).
+    /// The owner: the hero (row) or the team (row).
     owner: (TokenKind, u32),
     tile: Option<TileId>,
     minion: Option<MinionType>,
 }
 
-/// Uma carta do grafo antes de virar linha.
+/// A graph card before becoming a row.
 struct CardRow {
     owner: u8,
     owner_row: u32,
     area: &'static str,
     visibility: &'static str,
-    /// O JSON canônico da carta sem rosto, no texto de trabalho (vazio nas identificadas).
+    /// The faceless card's canonical JSON, in the working text (empty in the identified ones).
     canonical: Range<u32>,
     count: i64,
     card: Option<CardFace>,
     reference: Range<u32>,
 }
 
-/// O que se vê de uma carta: ela inteira ou a face de uma carta virada de outro herói.
+/// What is seen of a card: the whole of it or the face of another hero's turned card.
 #[derive(Copy, Clone)]
 struct CardFace {
     card: CardId,
@@ -111,7 +111,7 @@ fn slice<'t>(text: &'t str, r: &Range<u32>) -> &'t str {
     &text[r.start as usize..r.end as usize]
 }
 
-/// Escreve `args` no texto de trabalho e devolve onde ficou.
+/// Writes `args` into the working text and returns where it ended up.
 fn put(text: &mut String, args: std::fmt::Arguments<'_>) -> Range<u32> {
     let start = text.len() as u32;
     let _ = text.write_fmt(args);
@@ -132,7 +132,7 @@ fn relation(team: Team, perspective: Team, private: u8, role: Option<u8>) -> &'s
     }
 }
 
-/// A linha do time na ordem de `teams` da visão (BLUE, RED).
+/// The team's row in the view's `teams` order (BLUE, RED).
 fn team_row(team: Team) -> u32 {
     u32::from(team != Team::Blue)
 }
@@ -161,8 +161,8 @@ fn opt_int(x: Option<i8>) -> V<'static> {
     x.map_or(V::Missing, |n| V::Int(i64::from(n)))
 }
 
-/// O JSON canônico da face de uma carta virada (`card_view` sem rosto), com as chaves em ordem:
-/// só a ordem importa (a numeração das cartas sem rosto segue o texto).
+/// The canonical JSON of a turned card's face (`card_view` without a face), with the keys in order:
+/// only the order matters (the numbering of the faceless cards follows the text).
 fn masked_canonical(text: &mut String, active: bool, hold: bool, state: &str) -> Range<u32> {
     put(
         text,
@@ -173,8 +173,8 @@ fn masked_canonical(text: &mut String, active: bool, hold: bool, state: &str) ->
     )
 }
 
-/// O que a visão põe em cada área de carta de um herói, na ordem das áreas (`CARD_AREAS`). Chama
-/// `add(área, carta, contagem)`: com a carta, ela (inteira ou sem rosto); sem, só a contagem.
+/// What the view puts in each card area of a hero, in the order of the areas (`CARD_AREAS`). Calls
+/// `add(area, card, count)`: with the card, it (whole or faceless); without, only the count.
 fn hero_areas(
     game: &Game,
     st: &State,
@@ -185,12 +185,12 @@ fn hero_areas(
     let hs = &st.heroes[h as usize];
     let g = &game.heroes[h as usize];
     let facedown = |c: CardId| st.cards[c as usize].facedown;
-    // `card_view(c, own)`: inteira para o dono ou carta virada para cima.
+    // `card_view(c, own)`: whole for the owner or a face-up card.
     let seen = |c: CardId, own: bool| CardFace {
         card: c,
         masked: !(own || !facedown(c)),
     };
-    // `card_outside_hand`: carta virada para baixo é segredo para todos, o dono também.
+    // `card_outside_hand`: a face-down card is a secret to everyone, the owner too.
     let outside = |c: CardId| CardFace {
         card: c,
         masked: facedown(c),
@@ -241,7 +241,7 @@ fn hero_areas(
     if let Some(c) = hs.current {
         add("current_turn_card", Some(seen(c, own)), 1);
     }
-    // extra_turn_card: durante o planejamento de duas cartas, a primeira confirmada ocupa o lugar.
+    // extra_turn_card: during two-card planning, the first one confirmed takes the place.
     let extra = if st.phase == Phase::Planning && hs.pending_second.is_some() {
         st.pending_inputs
             .iter()
@@ -263,8 +263,8 @@ fn hero_areas(
     }
 }
 
-/// Monta as tabelas do grafo da cabeça de valor para `viewer`, com `actor` no lugar do ator
-/// histórico do motor (a fronteira manda): o que `Snap::new` + `build_graph` fazem pela visão.
+/// Builds the value head's graph tables for `viewer`, with `actor` in place of the engine's historical
+/// actor (the boundary rules): what `Snap::new` + `build_graph` do through the view.
 #[allow(clippy::too_many_arguments)]
 pub fn build_value_graph(
     w: &mut Direct,
@@ -281,7 +281,7 @@ pub fn build_value_graph(
     let board = &game.board;
     let tix = plans.token_index;
     let perspective = game.heroes[viewer as usize].team;
-    // `acting_piece`: só vale com ator (a visão do valor põe `resolution_owner` junto).
+    // `acting_piece`: only counts with an actor (the value view puts `resolution_owner` along).
     let acting: Option<EntityId> = if actor.is_some() {
         st.acting_piece()
     } else {
@@ -363,7 +363,7 @@ pub fn build_value_graph(
         let hs = &st.heroes[h as usize];
         let g = &game.heroes[h as usize];
         let own = h == viewer;
-        // Até o fim da fase de upgrades, os itens dos outros são os de antes dela.
+        // Until the end of the upgrade phase, the others' items are those from before it.
         let reveal = if own {
             None
         } else {
@@ -405,7 +405,7 @@ pub fn build_value_graph(
     let hero_kind = tix[TokenKind::Hero as usize];
     let hero_ref = |h: u8| V::Ref(hero_kind, w.hero_row[h as usize]);
 
-    // ---- TILE (linhas prontas; muda só a ocupação)
+    // ---- TILE (ready rows; only the occupancy changes)
     {
         let k = tix[TokenKind::Tile as usize] as usize;
         let rows = &map.tile_rows;
@@ -423,7 +423,7 @@ pub fn build_value_graph(
             }
         }
         if plans.tokens.plans[k].reference_width() != 0 {
-            return fail("TILE com colunas de referência: o tradutor não monta");
+            return fail("TILE with reference columns: the translator does not assemble");
         }
     }
 
@@ -460,13 +460,13 @@ pub fn build_value_graph(
         push_token(plans, out, TokenKind::Lane, &v, scratch, tmp)?;
     }
 
-    // ---- UNIT (por id): heróis, lacaios e peças
+    // ---- UNIT (by id): heroes, minions and pieces
     w.units.clear();
     for &h in &w.heroes {
         let g = &game.heroes[h as usize];
         let entity = st.heroes[h as usize].entity;
         let tile = st.pos[entity as usize];
-        // Um herói de várias peças fora do tabuleiro responde pelas peças.
+        // A multi-piece hero off the board answers for the pieces.
         if !g.pieces.is_empty() && tile.is_none() {
             continue;
         }
@@ -485,7 +485,7 @@ pub fn build_value_graph(
         for &m in &st.minions[team.index()] {
             let e = &st.entities[m as usize];
             let EntityKind::Minion { kind, .. } = e.kind else {
-                return fail("lacaio sem id na visão");
+                return fail("minion without an id in the view");
             };
             w.units.push(UnitRow {
                 entity: m,
@@ -617,8 +617,8 @@ pub fn build_value_graph(
                 .then_with(|| slice(text, &a.canonical).cmp(slice(text, &b.canonical)))
                 .then_with(|| a.count.cmp(&b.count))
         });
-        // Ordenadas, as cartas de um mesmo (dono, área, visibilidade) ficam juntas: o número de
-        // ordem das sem rosto é a posição dentro do grupo.
+        // Sorted, the cards of one same (owner, area, visibility) stay together: the order
+        // number of the faceless ones is the position within the group.
         let mut group: (u8, &str, &str) = (u8::MAX, "", "");
         let mut ordinal = 0usize;
         for rec in cards.iter_mut() {
@@ -693,7 +693,7 @@ pub fn build_value_graph(
                 v[CardSlot::IsRanged as usize] = V::Bool(def.is_ranged);
                 v[CardSlot::RangeValue as usize] = opt_int(def.range_value);
                 v[CardSlot::RadiusValue as usize] = opt_int(def.radius_value);
-                // Só os feitiços têm posto (`SpellCard.spell_rank`).
+                // Only spells have a rank (`SpellCard.spell_rank`).
                 if game.heroes[rec.owner as usize].spells.contains(&f.card)
                     && let Some(rank) = card_print(&def.id).and_then(|p| p.spell_rank)
                 {
@@ -739,7 +739,7 @@ pub fn build_value_graph(
         push_token(plans, out, TokenKind::Effect, &v, scratch, tmp)?;
     }
 
-    // ---- MARKER (por tipo)
+    // ---- MARKER (per type)
     w.markers.clear();
     w.markers.extend(st.marker_order.iter());
     w.markers.sort_unstable_by_key(|t| t.name());
@@ -800,7 +800,7 @@ pub fn build_value_graph(
             continue;
         };
         let Some(tile) = st.pos[e as usize] else {
-            return fail("ficha sem casa no tabuleiro");
+            return fail("token without a tile on the board");
         };
         let hidden = t.is_mine() && ent.owner != Some(viewer);
         v = blank();
@@ -811,7 +811,7 @@ pub fn build_value_graph(
         v[TokenSlot::TileRef as usize] = V::Ref(tile_kind, map.tile_row[tile as usize]);
         push_token(plans, out, TokenKind::Token, &v, scratch, tmp)?;
     }
-    // A Turret da Trinkets, depois da primeira colocação.
+    // Trinkets' Turret, after the first placement.
     if let Some(turret) = st.turret()
         && let Some(owner) = st.entities[turret as usize].owner
     {
@@ -824,7 +824,7 @@ pub fn build_value_graph(
         push_token(plans, out, TokenKind::Entity, &v, scratch, tmp)?;
     }
 
-    // ---- ligações
+    // ---- edges
     w.owns.clear();
     for &h in &w.heroes {
         w.owns.push((
@@ -844,11 +844,11 @@ pub fn build_value_graph(
     }
     sort_links(&mut w.owns);
     push_links(plans, out, EdgeKind::Owns, &w.owns);
-    // Já saem em ordem de unidade (as linhas crescem), com um destino só por unidade.
+    // They already come out in unit order (the rows grow), with a single destination per unit.
     push_links(plans, out, EdgeKind::PositionedAt, &w.at);
     push_links(plans, out, EdgeKind::InZone, &w.in_zone);
     push_links(plans, out, EdgeKind::InLane, &w.in_lane);
-    // As do tabuleiro, prontas por mapa.
+    // The board's, ready per map.
     for kind in EdgeKind::ALL {
         if let Some((list, from, to)) = kind.board_list(map) {
             let k = plans.edge_index[kind as usize] as usize;

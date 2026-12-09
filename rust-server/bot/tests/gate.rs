@@ -1,13 +1,13 @@
-//! O portão de dependências: o `goa2-bot` (e o motor) não trazem tokio, axum nem hyper.
+//! The dependency gate: `goa2-bot` (and the engine) do not bring tokio, axum or hyper.
 //!
-//! O servidor depende do bot (o `random` usa as escolhas do `RandomBot`), então a direção da
-//! dependência importa: o bot só pode depender do motor. O teste lê o `Cargo.lock` e percorre as
-//! dependências de cada pacote (o mesmo que `cargo tree -p goa2-bot` mostra, sem rodar o cargo).
+//! The server depends on the bot (`random` uses the `RandomBot`'s choices), so the direction of the
+//! dependency matters: the bot can only depend on the engine. The test reads `Cargo.lock` and walks the
+//! dependencies of each package (the same as `cargo tree -p goa2-bot` shows, without running cargo).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// O nome de cada pacote do `Cargo.lock` e os nomes de que ele depende (sem a versão).
+/// The name of each package in `Cargo.lock` and the names it depends on (without the version).
 fn lock() -> BTreeMap<String, Vec<String>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.lock");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -27,7 +27,7 @@ fn lock() -> BTreeMap<String, Vec<String>> {
         } else if line == "]" {
             in_dependencies = false;
         } else if in_dependencies && let Some(name) = &current {
-            // `"nome"` ou `"nome 1.2.3"` (quando há duas versões do mesmo pacote).
+            // `"name"` or `"name 1.2.3"` (when there are two versions of the same package).
             let dep = line.trim().trim_end_matches(',').trim_matches('"');
             let dep = dep.split(' ').next().unwrap_or(dep);
             packages
@@ -39,7 +39,7 @@ fn lock() -> BTreeMap<String, Vec<String>> {
     packages
 }
 
-/// Tudo de que `root` depende, direta ou indiretamente.
+/// Everything `root` depends on, directly or indirectly.
 fn closure(packages: &BTreeMap<String, Vec<String>>, root: &str) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut todo = vec![root.to_string()];
@@ -57,17 +57,17 @@ fn closure(packages: &BTreeMap<String, Vec<String>>, root: &str) -> BTreeSet<Str
 fn the_bot_and_the_engine_do_not_bring_the_server_stack() {
     let packages = lock();
     for root in ["goa2", "goa2-bot"] {
-        assert!(packages.contains_key(root), "{root} não está no Cargo.lock");
+        assert!(packages.contains_key(root), "{root} is not in Cargo.lock");
         let all = closure(&packages, root);
         for banned in ["tokio", "axum", "hyper"] {
-            assert!(!all.contains(banned), "{root} depende de {banned}");
+            assert!(!all.contains(banned), "{root} depends on {banned}");
         }
     }
-    // A direção é do servidor para o bot, nunca o contrário.
+    // The direction is from the server to the bot, never the reverse.
     let bot = closure(&packages, "goa2-bot");
     assert!(!bot.contains("goa2-server"));
     assert!(closure(&packages, "goa2-server").contains("goa2-bot"));
-    // O portão enxerga: o servidor traz as três.
+    // The gate sees it: the server brings all three.
     let server = closure(&packages, "goa2-server");
     assert!(
         ["tokio", "axum", "hyper"]

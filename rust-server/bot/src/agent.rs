@@ -1,45 +1,45 @@
-//! O que um agente decide e o que ele recebe para decidir.
+//! What an agent decides and what it receives to decide.
 //!
-//! Referência: `automata/agents/contracts.py` (`Agent`, `PlanningDecision`) e `automata/runtime/driver.py`
-//! (`BotDecision`). O agente do Python é um objeto por herói ou por time, com o gerador de sorteio
-//! dentro; aqui um `Agent` responde por todos os heróis da partida (o `hero` vem no pedido), e
-//! quem quer um gerador por herói guarda um por herói (`RandomBot`).
+//! Reference: `automata/agents/contracts.py` (`Agent`, `PlanningDecision`) and `automata/runtime/driver.py`
+//! (`BotDecision`). Python's agent is one object per hero or per team, with the draw generator
+//! inside; here one `Agent` answers for all the heroes of the game (the `hero` comes in the request), and
+//! whoever wants one generator per hero keeps one per hero (`RandomBot`).
 
 use goa2::domain::state::{CardId, Game, State};
 use goa2::engine::{Request, Sel};
 
-/// `PlanningDecision`: o que o herói faz no planejamento.
+/// `PlanningDecision`: what the hero does in planning.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Plan {
-    /// Confirmar uma carta da mão (a primeira, ou a segunda do herói de duas cartas).
+    /// Confirm a card from the hand (the first, or the second of the two-card hero).
     Commit(CardId),
-    /// O "terminei" do herói de duas cartas (Emmitt) que joga só uma.
+    /// The "I'm done" of the two-card hero (Emmitt) who plays only one.
     Finish,
-    /// Passar o turno: só com a mão vazia.
+    /// Pass the turn: only with an empty hand.
     Pass,
 }
 
-/// A resposta a um pedido: o `selection` que o cliente mandaria.
+/// The answer to a request: the `selection` the client would send.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Answer {
-    /// Uma das opções do pedido (o `selection_value` dela).
+    /// One of the request's options (its `selection_value`).
     Sel(Sel),
-    /// "SKIP", onde o pedido deixa pular.
+    /// "SKIP", where the request allows skipping.
     Skip,
-    /// `UPGRADE_PHASE`: a carta que o herói leva para a mão (a outra do par vira item). O pedido
-    /// não tem opções no Python; as ofertas são os pares de `end_phase::upgrade_options`.
+    /// `UPGRADE_PHASE`: the card the hero takes into the hand (the other of the pair becomes an item). The request
+    /// has no options in Python; the offers are the pairs from `end_phase::upgrade_options`.
     Upgrade { hero: u8, card: CardId },
 }
 
-/// Uma decisão aplicada, na ordem em que a partida a viu: o `moves` do `meta.json` do gerador.
+/// A decision applied, in the order the game saw it: the generator's `meta.json` `moves`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Move {
     Plan {
         hero: u8,
         plan: Plan,
     },
-    /// `hero` é quem decidiu (o `decision.hero_id` do Python): num pedido de time ou no upgrade, o
-    /// primeiro herói que pode responder.
+    /// `hero` is who decided (Python's `decision.hero_id`): in a team request or in the upgrade, the
+    /// first hero who can answer.
     Input {
         hero: u8,
         kind: goa2::engine::ReqKind,
@@ -47,34 +47,34 @@ pub enum Move {
     },
 }
 
-/// O que o condutor entrega com o pedido: de quem é a decisão e quem mais responderia por ela.
+/// What the conductor hands over with the request: whose decision it is and who else would answer for it.
 #[derive(Copy, Clone, Debug)]
 pub struct Ask<'a> {
-    /// `State::request`, o pedido em aberto.
+    /// `State::request`, the open request.
     pub request: &'a Request,
-    /// `owned_hero_ids`: os heróis que podem responder (num pedido de herói, só ele; num de time,
-    /// o time; no upgrade, quem ainda deve um), na ordem da mesa.
+    /// `owned_hero_ids`: the heroes who can answer (in a hero request, only that hero; in a team one,
+    /// the team; in the upgrade, whoever still owes one), in table order.
     pub owned: &'a [u8],
-    /// `decision_owner_hero_id`: o primeiro de `owned`.
+    /// `decision_owner_hero_id`: the first of `owned`.
     pub owner: u8,
 }
 
-/// Quem decide pelos heróis da partida (`Agent` do Python, com o mapa herói → agente dentro).
+/// Whoever decides for the game's heroes (Python's `Agent`, with the hero -> agent map inside).
 ///
-/// O condutor nunca olha dentro do agente: só pergunta. O estado vem sempre por empréstimo, e quem
-/// precisa ensaiar jogadas copia (`State: Clone`).
+/// The conductor never looks inside the agent: it only asks. The state always comes by borrow, and whoever
+/// needs to rehearse moves copies (`State: Clone`).
 pub trait Agent {
-    /// `choose_planning`: a decisão de `hero` no planejamento (o condutor já sabe que ele deve uma).
+    /// `choose_planning`: `hero`'s decision in planning (the conductor already knows they owe one).
     fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Plan;
 
-    /// `choose_input`: a resposta ao pedido em aberto. `None` é "não sei responder": no upgrade
-    /// o condutor tenta de novo depois de avançar a pilha; nos outros pedidos é erro.
+    /// `choose_input`: the answer to the open request. `None` is "I don't know how to answer": in the upgrade
+    /// the conductor tries again after advancing the stack; in the other requests it is an error.
     fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer>;
 
-    /// O agente pontua opções pelos números do pedido (`Request::option_info` e `context`: o valor
-    /// de cada ação, a defesa que cada carta dá), que o motor só preenche com `State::numbers`
-    /// ligado. O condutor liga no começo da partida de quem pede. O padrão é não pedir: o treino
-    /// aleatório não paga por eles.
+    /// The agent scores options by the request's numbers (`Request::option_info` and `context`: the value
+    /// of each action, the defense each card gives), which the engine only fills in with `State::numbers`
+    /// on. The conductor turns it on at the start of the game for whoever asks. The default is not to ask: random
+    /// training does not pay for them.
     fn wants_numbers(&self) -> bool {
         false
     }

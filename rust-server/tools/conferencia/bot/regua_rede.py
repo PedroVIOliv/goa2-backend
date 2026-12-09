@@ -1,12 +1,12 @@
-"""A régua da rede no PyTorch (B5): o mesmo que `bot/examples/regua_rede.rs`, para comparar.
+"""The network benchmark in PyTorch (B5): the same as `bot/examples/regua_rede.rs`, to compare.
 
-Mede, em CPU com `torch.set_num_threads(1)`, milissegundos por avaliação do `forward_policy` e do
-`forward_stable_value` do modelo de produção, nas mesmas linhas de `tests/fixtures/bot/rede.json`
-(1x1, 2x2 e 3x3), cada uma num lote de 1 com o tamanho real (sem o enchimento do pedaço). Só a
-conta da rede entra no tempo (a montagem do lote a partir dos `.npz` fica de fora, nos dois lados).
+Measures, on CPU with `torch.set_num_threads(1)`, milliseconds per evaluation of the model's `forward_policy` and
+`forward_stable_value` of the production model, on the same rows of `tests/fixtures/bot/rede.json`
+(1x1, 2x2 and 3x3), each in a batch of 1 with the real size (without the chunk's padding). Only the
+network's computation enters the timing (the assembly of the batch from the `.npz` files stays out, on both sides).
 
-Uso (da raiz do repositório; PYTHONHASHSEED=0, CUDA_VISIBLE_DEVICES=, nas cpus livres):
-  taskset -c 5 nice -n 19 <ref>/.venv/bin/python tools/conferencia/bot/regua_rede.py [segundos por grupo]
+Usage (from the root of the repository; PYTHONHASHSEED=0, CUDA_VISIBLE_DEVICES=, on the free cpus):
+  taskset -c 5 nice -n 19 <ref>/.venv/bin/python tools/conferencia/bot/regua_rede.py [seconds per group]
 """
 
 import json
@@ -23,7 +23,7 @@ MATERIAL = RAIZ / "tests" / "fixtures" / "bot"
 
 
 def recortar(arrays: dict, i: int):
-    """A linha `i` do pedaço, sem o enchimento (a máscara de cada grupo é um prefixo)."""
+    """Row `i` of the chunk, without the padding (each group's mask is a prefix)."""
     out = {}
     for chave, a in arrays.items():
         if a.ndim == 1:
@@ -69,7 +69,7 @@ def main() -> None:
                         lote = value_batch(r, esq_v)
                     grupos.setdefault((tamanho, politica), []).append(lote)
 
-    print(f"{'mesa':<5} {'cabeça':<7} {'linhas':>6} {'ms/aval.':>10} {'min ms':>10} {'aval./s':>10}")
+    print(f"{'table':<5} {'head':<7} {'rows':>6} {'ms/eval.':>10} {'min ms':>10} {'eval./s':>10}")
     for (tamanho, politica), lotes in sorted(grupos.items()):
         def passada() -> float:
             t0 = time.perf_counter()
@@ -81,13 +81,13 @@ def main() -> None:
                         modelo.forward_stable_value(lote)
             return time.perf_counter() - t0
 
-        passada()  # aquece
+        passada()  # warm-up
         total, melhor, avaliacoes = 0.0, float("inf"), 0
         while total < segundos:
             t = passada()
             total, melhor, avaliacoes = total + t, min(melhor, t), avaliacoes + len(lotes)
         print(
-            f"{tamanho:<5} {'jogada' if politica else 'valor':<7} {len(lotes):>6} "
+            f"{tamanho:<5} {'move' if politica else 'value':<7} {len(lotes):>6} "
             f"{total / avaliacoes * 1e3:>10.3f} {melhor / len(lotes) * 1e3:>10.3f} {avaliacoes / total:>10.1f}"
         )
 

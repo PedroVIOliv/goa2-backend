@@ -1,28 +1,28 @@
-//! As guardas contra laço da simulação: o resumo numérico do estado e os tetos.
+//! The guards against a simulation loop: the numeric fingerprint of the state and the caps.
 //!
-//! Referência: `ismcts/engine.py` (`_Fingerprint`, `_state_fingerprint`, `_SEEN_CHEAP`,
+//! Reference: `ismcts/engine.py` (`_Fingerprint`, `_state_fingerprint`, `_SEEN_CHEAP`,
 //! `_Simulator.advance`, `_check_advance_budget`, `_record_transition`).
 //!
-//! **O que o Python faz num laço.** Nenhuma guarda tem saída: a simulação levanta
-//! `SearchProgressionError` (ou `SearchAdvanceLimitExceeded`), o erro sobe pela busca e pelo
-//! agente e **derruba a partida** do gerador (não há volta para a regra de bolso). As guardas são:
-//! (1) o mesmo planejamento do ambiente (estado, herói, janela) duas vezes no mesmo avanço;
-//! (2) o mesmo pedido do ambiente (estado) duas vezes no mesmo avanço; (3) um avanço da sessão que
-//! volta ao mesmo estado; (4) a mesma decisão forçada duas vezes no caminho (e no mais de 256);
-//! (5) mais de 1024 transições num avanço; (6) mais de 10.000 voltas do laço numa simulação.
+//! **What Python does in a loop.** No guard has a way out: the simulation raises
+//! `SearchProgressionError` (or `SearchAdvanceLimitExceeded`), the error goes up through the search and the
+//! agent and **brings down the game** of the generator (there is no fallback to the rule of thumb). The guards are:
+//! (1) the same environment planning (state, hero, window) twice in the same advance;
+//! (2) the same environment request (state) twice in the same advance; (3) a session advance that
+//! returns to the same state; (4) the same forced decision twice on the path (and in the more than 256);
+//! (5) more than 1024 transitions in one advance; (6) more than 10,000 loop turns in one simulation.
 //!
-//! **O resumo.** O Python serializa o estado inteiro só quando o resumo barato já foi visto antes
-//! na simulação (a serialização era um quinto de cada simulação, e as guardas quase nunca
-//! reencontram um estado): o `_Fingerprint(cheap, full)` só é igual a outro se os dois têm o
-//! `full`, ou seja, um laço de verdade é pego um ciclo depois do que seria com a serialização
-//! eager. Aqui é o mesmo: `cheap` é um hash de 64 bits dos campos baratos; `full` é um hash de 64
-//! bits do `Debug` do estado inteiro (escrito direto no hasher, sem alocar), calculado só na
-//! segunda vez que o `cheap` aparece. Dois resumos só são iguais com os dois hashes iguais.
+//! **The fingerprint.** Python serializes the whole state only when the cheap fingerprint has already been seen before
+//! in the simulation (the serialization was a fifth of each simulation, and the guards almost never
+//! meet a state again): the `_Fingerprint(cheap, full)` is only equal to another if both have
+//! the `full`, that is, a real loop is caught one cycle later than it would be with the
+//! eager serialization. Here it is the same: `cheap` is a 64-bit hash of the cheap fields; `full` is a 64-bit
+//! hash of the whole state's `Debug` (written straight into the hasher, without allocating), computed only the
+//! second time the `cheap` appears. Two fingerprints are only equal with both hashes equal.
 //!
-//! O motor Rust roda a pilha até o próximo pedido numa chamada só (o `session.advance` do Python
-//! volta a cada ação concluída ou mudança de fase), então as contagens de transição são menores
-//! que as do Python no mesmo jogo; os tetos só decidem o que fazer num laço, e laço o motor
-//! sensato não faz.
+//! The Rust engine runs the stack up to the next request in a single call (Python's `session.advance`
+//! returns at each completed action or phase change), so the transition counts are smaller
+//! than Python's in the same game; the caps only decide what to do in a loop, and a sensible
+//! engine does not loop.
 
 use super::SearchError;
 use goa2::domain::state::State;
@@ -30,7 +30,7 @@ use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// O resumo de um estado: `cheap` sempre, `full` só quando o `cheap` já tinha sido visto.
+/// A state's fingerprint: `cheap` always, `full` only when the `cheap` had already been seen.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct Fingerprint {
     cheap: u64,
@@ -38,13 +38,13 @@ pub(crate) struct Fingerprint {
 }
 
 impl PartialEq for Fingerprint {
-    /// Igual só com o `full` dos dois presente e igual (e o `cheap` também).
+    /// Equal only with both `full`s present and equal (and the `cheap` too).
     fn eq(&self, other: &Fingerprint) -> bool {
         self.cheap == other.cheap && self.full.is_some() && self.full == other.full
     }
 }
 
-/// Escreve o `Debug` do estado direto num hasher.
+/// Writes the state's `Debug` straight into a hasher.
 struct HashWriter(DefaultHasher);
 
 impl fmt::Write for HashWriter {
@@ -54,8 +54,8 @@ impl fmt::Write for HashWriter {
     }
 }
 
-/// `_cheap_state_key`: os campos baratos (fase, rodada, turno, o topo da pilha, onde está cada
-/// entidade, a mão e o ouro de cada herói...), em hash.
+/// `_cheap_state_key`: the cheap fields (phase, round, turn, the top of the stack, where each
+/// entity is, each hero's hand and gold...), hashed.
 fn cheap_key(st: &State) -> u64 {
     let mut h = DefaultHasher::new();
     (st.phase as u8).hash(&mut h);
@@ -88,26 +88,26 @@ fn cheap_key(st: &State) -> u64 {
     h.finish()
 }
 
-/// O estado inteiro, em hash (o `model_dump_json` sem o tabuleiro do Python).
+/// The whole state, hashed (Python's `model_dump_json` without the board).
 fn full_key(st: &State) -> u64 {
     let mut w = HashWriter(DefaultHasher::new());
-    // `write!` num `fmt::Write` só falha se o escritor falhar, e este não falha.
+    // `write!` into a `fmt::Write` only fails if the writer fails, and this one does not.
     let _ = write!(w, "{st:?}");
     w.0.finish()
 }
 
-/// O estado dos tetos e das guardas de uma simulação. Os vetores são reaproveitados.
+/// The state of a simulation's caps and guards. The vectors are reused.
 #[derive(Debug, Default)]
 pub(crate) struct Guard {
     seen_cheap: HashSet<u64>,
-    /// Voltas do laço de `advance` nesta simulação (`advance_steps`).
+    /// Loop turns of `advance` in this simulation (`advance_steps`).
     steps: u32,
-    /// Transições do avanço em curso (`_current_advance_transitions`).
+    /// Transitions of the advance in progress (`_current_advance_transitions`).
     transitions: u32,
-    /// O que este avanço já viu (zerados a cada `advance`).
+    /// What this advance has already seen (zeroed at each `advance`).
     planning: Vec<(Fingerprint, u8, bool)>,
     inputs: Vec<Fingerprint>,
-    /// As decisões forçadas do caminho da descida e as da continuação (cada uma com o seu conjunto).
+    /// The forced decisions of the descent path and those of the continuation (each with its own set).
     forced_path: Vec<Fingerprint>,
     forced_rollout: Vec<Fingerprint>,
     pub(crate) max_steps: u32,
@@ -116,11 +116,11 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
-    /// Os bytes que os espaços da guarda seguram (a capacidade reservada). O conjunto de resumos
-    /// vistos cresce no máximo até `max_steps` entradas por simulação.
+    /// The bytes the guard's workspaces hold (the reserved capacity). The set of fingerprints
+    /// seen grows at most up to `max_steps` entries per simulation.
     pub(crate) fn bytes(&self) -> usize {
         use std::mem::size_of;
-        // Uma entrada do `HashSet` pesa o `u64` mais o byte de controle da tabela.
+        // One `HashSet` entry weighs the `u64` plus the table's control byte.
         self.seen_cheap.capacity() * (size_of::<u64>() + 1)
             + self.planning.capacity() * size_of::<(Fingerprint, u8, bool)>()
             + (self.inputs.capacity()
@@ -129,7 +129,7 @@ impl Guard {
                 * size_of::<Fingerprint>()
     }
 
-    /// Uma simulação nova (`_Simulator.__init__`): os resumos baratos vistos e as voltas zeram.
+    /// A new simulation (`_Simulator.__init__`): the cheap fingerprints seen and the loop turns reset.
     pub(crate) fn begin_sim(&mut self) {
         self.seen_cheap.clear();
         self.steps = 0;
@@ -137,19 +137,19 @@ impl Guard {
         self.forced_path.clear();
     }
 
-    /// Um avanço novo (`advance`): as transições e o que ele viu zeram.
+    /// A new advance (`advance`): the transitions and what it has seen reset.
     pub(crate) fn begin_advance(&mut self) {
         self.transitions = 0;
         self.planning.clear();
         self.inputs.clear();
     }
 
-    /// Uma continuação nova (`_rollout`): as decisões forçadas dela zeram.
+    /// A new continuation (`_rollout`): its forced decisions reset.
     pub(crate) fn begin_rollout(&mut self) {
         self.forced_rollout.clear();
     }
 
-    /// `_check_advance_budget`: uma volta do laço.
+    /// `_check_advance_budget`: one loop turn.
     pub(crate) fn step(&mut self) -> Result<(), SearchError> {
         if self.steps >= self.max_steps {
             return Err(SearchError::AdvanceLimit {
@@ -160,7 +160,7 @@ impl Guard {
         Ok(())
     }
 
-    /// `_record_transition`: uma transição do avanço (planejamento do ambiente, resposta, pilha).
+    /// `_record_transition`: one transition of the advance (environment planning, answer, stack).
     pub(crate) fn transition(&mut self, st: &State) -> Result<(), SearchError> {
         self.transitions += 1;
         if self.transitions > self.max_transitions {
@@ -180,7 +180,7 @@ impl Guard {
         Fingerprint { cheap, full }
     }
 
-    /// O planejamento do ambiente de `hero` já foi visto neste avanço?
+    /// Has `hero`'s environment planning already been seen in this advance?
     pub(crate) fn repeated_planning(&mut self, fp: Fingerprint, hero: u8, window: bool) -> bool {
         let seen = self
             .planning
@@ -192,7 +192,7 @@ impl Guard {
         seen
     }
 
-    /// O pedido do ambiente já foi visto neste avanço?
+    /// Has the environment request already been seen in this advance?
     pub(crate) fn repeated_input(&mut self, fp: Fingerprint) -> bool {
         let seen = self.inputs.contains(&fp);
         if !seen {
@@ -201,9 +201,9 @@ impl Guard {
         seen
     }
 
-    /// Uma decisão forçada (sem ramo: a mão vazia, o pedido sem opção): a mesma duas vezes no
-    /// caminho, ou mais que o teto, é laço. `rollout` escolhe o conjunto da continuação em vez do
-    /// do caminho da descida (cada um tem o seu, como no Python).
+    /// A forced decision (no branch: the empty hand, the request without an option): the same one twice on the
+    /// path, or more than the cap, is a loop. `rollout` picks the continuation's set instead of the
+    /// descent path's (each has its own, as in Python).
     pub(crate) fn forced(
         &mut self,
         fp: Fingerprint,
@@ -226,7 +226,7 @@ impl Guard {
     }
 }
 
-/// `SearchProgressionError`: onde a simulação estava quando a guarda disparou.
+/// `SearchProgressionError`: where the simulation was when the guard fired.
 pub(crate) fn progress(reason: &'static str, st: &State) -> SearchError {
     SearchError::Progression {
         reason,
@@ -250,7 +250,7 @@ mod tests {
     }
 
     fn tiny_state() -> State {
-        let heroes = goa2::data::heroes().expect("heróis");
+        let heroes = goa2::data::heroes().expect("heroes");
         let (_, st) = crate::create(
             &heroes,
             "forgotten_island",
@@ -259,7 +259,7 @@ mod tests {
             goa2::domain::state::GameType::Long,
             1,
         )
-        .expect("partida");
+        .expect("game");
         st
     }
 
@@ -268,13 +268,13 @@ mod tests {
         let mut g = Guard::default();
         let mut st = tiny_state();
         let (a, b, c) = (g.fingerprint(&st), g.fingerprint(&st), g.fingerprint(&st));
-        assert_ne!(a, b, "a primeira vez só tem o resumo barato");
+        assert_ne!(a, b, "the first time only has the cheap summary");
         assert_eq!(b, c);
         st.heroes[0].gold += 1;
         let d = g.fingerprint(&st);
-        assert_ne!(d, c, "o ouro mudou");
-        // O estado igual no hash barato, mas diferente por dentro (o `Debug` pega o que o barato
-        // não olha): o ciclo de ouro é igual, mas um campo fora do resumo barato mudou.
+        assert_ne!(d, c, "the gold changed");
+        // The state equal in the cheap hash but different inside (the `Debug` catches what the cheap one
+        // does not look at): the gold cycle is equal, but a field outside the cheap fingerprint changed.
         let mut other = tiny_state();
         other.heroes[0].wish_cast_count += 1;
         let e1 = g.fingerprint(&other);
@@ -289,7 +289,7 @@ mod tests {
         assert_ne!(
             fp(1, None),
             fp(1, None),
-            "o resumo barato sozinho não prova nada"
+            "the cheap summary alone proves nothing"
         );
         assert_ne!(fp(1, Some(7)), fp(1, None));
         assert_ne!(fp(1, Some(7)), fp(1, Some(8)));
@@ -300,14 +300,14 @@ mod tests {
     #[test]
     fn a_repeated_input_is_caught_on_the_third_sight() {
         let mut g = Guard::default();
-        // Terceira vez do mesmo estado: o primeiro resumo é barato (`full` vazio), o segundo
-        // já traz o `full` e entra no conjunto, o terceiro é igual a ele.
+        // Third time of the same state: the first fingerprint is cheap (`full` empty), the second
+        // already brings the `full` and enters the set, the third is equal to it.
         let (a, b, c) = (fp(5, None), fp(5, Some(9)), fp(5, Some(9)));
         assert!(!g.repeated_input(a));
         assert!(!g.repeated_input(b));
         assert!(g.repeated_input(c));
         g.begin_advance();
-        assert!(!g.repeated_input(c), "o avanço seguinte recomeça");
+        assert!(!g.repeated_input(c), "the next advance starts over");
     }
 
     #[test]
@@ -334,7 +334,7 @@ mod tests {
             Err(SearchError::AdvanceLimit { steps: 2 })
         ));
         g.begin_sim();
-        assert!(g.step().is_ok(), "uma simulação nova zera as voltas");
+        assert!(g.step().is_ok(), "a new simulation resets the turns");
     }
 
     #[test]
@@ -352,7 +352,7 @@ mod tests {
                 ..
             })
         ));
-        // A continuação tem o conjunto dela.
+        // The continuation has its own set.
         assert!(g.forced(fp(1, Some(1)), true, &st).is_ok());
         assert!(g.forced(fp(2, Some(2)), false, &st).is_ok());
         assert!(matches!(
@@ -365,7 +365,7 @@ mod tests {
         g.begin_sim();
         assert!(
             g.forced(fp(3, Some(3)), false, &st).is_ok(),
-            "o caminho zera a cada simulação"
+            "the path resets at each simulation"
         );
     }
 }

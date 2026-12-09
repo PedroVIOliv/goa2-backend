@@ -1,11 +1,11 @@
-//! O arquivo de pesos (`goa2-net-v1`, escrito por `tools/conferencia/bot/exportar_rede.py`) e a
-//! montagem da rede a partir dele.
+//! The weights file (`goa2-net-v1`, written by `tools/conferencia/bot/exportar_rede.py`) and the
+//! assembly of the network from it.
 //!
-//! O arquivo: `GOA2NET1`, o tamanho do cabeçalho (`u32` little-endian), o cabeçalho em JSON e o
-//! bloco de `f32` little-endian (um tensor depois do outro, o deslocamento de cada um no
-//! cabeçalho). O carregador **recusa** o que não conhece: formato ou arquitetura diferentes, bloco
-//! com CRC ou tamanho errado, tensor que falta, que sobra ou com forma diferente da que a
-//! arquitetura pede. Não há `unsafe` nem `panic` em dado do arquivo.
+//! The file: `GOA2NET1`, the header size (`u32` little-endian), the JSON header and the
+//! block of little-endian `f32` (one tensor after another, each one's offset in the
+//! header). The loader **refuses** what it does not know: a different format or architecture, a block
+//! with a wrong CRC or size, a tensor that is missing, extra or with a shape different from what the
+//! architecture asks for. There is no `unsafe` nor `panic` on data from the file.
 
 use super::{Encoder, KindShape, Layer, Linear, Message, Net, NetError, Update, file_err};
 use flate2::Crc;
@@ -16,14 +16,14 @@ use std::path::Path;
 const MAGIC: &[u8; 8] = b"GOA2NET1";
 const FORMAT: &str = "goa2-net-v1";
 const ARCHITECTURE: &str = "goa2-gen1-policy-stable-value-v1";
-/// Teto para o que o cabeçalho pode declarar (largura, camadas, tipos): defesa contra arquivo
-/// corrompido, que não deve poder pedir memória sem limite.
+/// Cap for what the header may declare (width, layers, types): a defense against a corrupted file,
+/// which must not be able to ask for unbounded memory.
 const MAX_WIDTH: usize = 4096;
 const MAX_KINDS: usize = 64;
 const MAX_LAYERS: usize = 16;
 const MAX_VOCAB: usize = 1 << 20;
 
-/// De onde os pesos vieram (o `source` do cabeçalho): o que o teste confere com o manifesto.
+/// Where the weights came from (the header's `source`): what the test checks against the manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     pub model_id: String,
@@ -32,7 +32,7 @@ pub struct Source {
     pub weights_pt_length: u64,
 }
 
-/// Os tensores do bloco, entregues um a um com a forma conferida e contados como usados.
+/// The block's tensors, handed over one by one with the shape checked and counted as used.
 struct Tensors<'a> {
     blob: &'a [u8],
     index: HashMap<String, (Vec<usize>, usize)>,
@@ -42,16 +42,16 @@ struct Tensors<'a> {
 impl Tensors<'_> {
     fn take(&mut self, name: &str, shape: &[usize]) -> Result<Vec<f32>, NetError> {
         let Some((have, offset)) = self.index.get(name) else {
-            return file_err(format!("falta o tensor {name}"));
+            return file_err(format!("missing tensor {name}"));
         };
         if have != shape {
             return file_err(format!(
-                "{name}: forma {have:?}, a arquitetura pede {shape:?}"
+                "{name}: shape {have:?}, the architecture needs {shape:?}"
             ));
         }
         let n: usize = shape.iter().product();
         let Some(bytes) = self.blob.get(*offset..).and_then(|b| b.get(..n * 4)) else {
-            return file_err(format!("{name}: fora do bloco"));
+            return file_err(format!("{name}: outside the block"));
         };
         self.used += 1;
         let values: Vec<f32> = bytes
@@ -60,14 +60,14 @@ impl Tensors<'_> {
             .iter()
             .map(|c| f32::from_le_bytes(*c))
             .collect();
-        // Um peso não finito contaminaria toda saída (e o núcleo não pula entrada zero).
+        // A non-finite weight would contaminate every output (and the kernel does not skip a zero input).
         if values.iter().any(|w| !w.is_finite()) {
-            return file_err(format!("{name}: peso não finito"));
+            return file_err(format!("{name}: non-finite weight"));
         }
         Ok(values)
     }
 
-    /// Uma camada linear `[saída, entrada]` do PyTorch, transposta para `entrada × saída`.
+    /// A PyTorch linear layer `[output, input]`, transposed to `input × output`.
     fn linear(&mut self, prefix: &str, input: usize, output: usize) -> Result<Linear, NetError> {
         let w = self.take(&format!("{prefix}.weight"), &[output, input])?;
         let bias = self.take(&format!("{prefix}.bias"), &[output])?;
@@ -78,7 +78,7 @@ impl Tensors<'_> {
     }
 }
 
-/// As colunas `from..from+cols` de `w` (`rows × stride`), transpostas: `cols × rows`.
+/// The columns `from..from+cols` of `w` (`rows × stride`), transposed: `cols × rows`.
 fn transpose(w: &[f32], rows: usize, stride: usize, from: usize, cols: usize) -> Vec<f32> {
     let mut out = vec![0.0; cols * rows];
     for o in 0..rows {
@@ -91,31 +91,31 @@ fn transpose(w: &[f32], rows: usize, stride: usize, from: usize, cols: usize) ->
 
 fn get<'a>(v: &'a Value, key: &str) -> Result<&'a Value, NetError> {
     v.get(key)
-        .map_or_else(|| file_err(format!("cabeçalho sem {key}")), Ok)
+        .map_or_else(|| file_err(format!("header without {key}")), Ok)
 }
 
 fn text(v: &Value, key: &str) -> Result<String, NetError> {
     get(v, key)?
         .as_str()
         .map(str::to_string)
-        .map_or_else(|| file_err(format!("{key} não é texto")), Ok)
+        .map_or_else(|| file_err(format!("{key} is not text")), Ok)
 }
 
 fn number(v: &Value, key: &str, max: usize) -> Result<usize, NetError> {
     match get(v, key)?.as_u64().map(usize::try_from) {
         Some(Ok(n)) if n <= max => Ok(n),
-        _ => file_err(format!("{key} fora do intervalo 0..={max}")),
+        _ => file_err(format!("{key} outside the range 0..={max}")),
     }
 }
 
 fn numbers(v: &Value, key: &str, max: usize) -> Result<Vec<usize>, NetError> {
     let Some(list) = get(v, key)?.as_array() else {
-        return file_err(format!("{key} não é uma lista"));
+        return file_err(format!("{key} is not a list"));
     };
     list.iter()
         .map(|n| match n.as_u64().map(usize::try_from) {
             Some(Ok(n)) if n <= max => Ok(n),
-            _ => file_err(format!("{key}: valor fora do intervalo")),
+            _ => file_err(format!("{key}: value outside the range")),
         })
         .collect()
 }
@@ -123,11 +123,11 @@ fn numbers(v: &Value, key: &str, max: usize) -> Result<Vec<usize>, NetError> {
 fn list<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, NetError> {
     match get(v, key)?.as_array() {
         Some(l) if l.len() <= MAX_KINDS => Ok(l),
-        _ => file_err(format!("{key}: lista inválida")),
+        _ => file_err(format!("{key}: invalid list")),
     }
 }
 
-/// Um `_RecordEncoder`: abre a primeira camada em colunas e dobra cada embedding nela.
+/// A `_RecordEncoder`: opens the first layer into columns and folds each embedding into it.
 fn encoder(
     t: &mut Tensors<'_>,
     prefix: &str,
@@ -142,12 +142,12 @@ fn encoder(
     };
     let emb = numbers(desc, "embedding", MAX_WIDTH)?;
     if emb.len() != shape.vocab.len() || number(desc, "width", MAX_WIDTH)? != width {
-        return file_err(format!("{prefix}: descrição do registro inconsistente"));
+        return file_err(format!("{prefix}: inconsistent record description"));
     }
     let (nw, h) = (shape.numeric, width);
     let input = 1 + 2 * nw + emb.iter().sum::<usize>();
     if number(desc, "input", 1 << 20)? != input {
-        return file_err(format!("{prefix}: largura de entrada inconsistente"));
+        return file_err(format!("{prefix}: inconsistent input width"));
     }
     let w1 = t.take(&format!("{prefix}.network.0.weight"), &[h, input])?;
     let b1 = t.take(&format!("{prefix}.network.0.bias"), &[h])?;
@@ -181,28 +181,28 @@ fn encoder(
 }
 
 impl Net {
-    /// Lê o arquivo de pesos.
+    /// Reads the weights file.
     pub fn load(path: &Path) -> Result<Net, NetError> {
         Self::from_bytes(&std::fs::read(path)?)
     }
 
-    /// Monta a rede a partir dos bytes de um arquivo `goa2-net-v1`.
+    /// Builds the network from the bytes of a `goa2-net-v1` file.
     pub fn from_bytes(bytes: &[u8]) -> Result<Net, NetError> {
         if bytes.len() < 12 || &bytes[..8] != MAGIC {
-            return file_err("não é um arquivo goa2-net");
+            return file_err("not a goa2-net file");
         }
         let hlen = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
         let (Some(head), Some(blob)) = (bytes.get(12..12 + hlen), bytes.get(12 + hlen..)) else {
-            return file_err("cabeçalho truncado");
+            return file_err("truncated header");
         };
         let header: Value =
-            serde_json::from_slice(head).map_err(|e| NetError::File(format!("cabeçalho: {e}")))?;
+            serde_json::from_slice(head).map_err(|e| NetError::File(format!("header: {e}")))?;
         if text(&header, "format")? != FORMAT {
-            return file_err("formato desconhecido");
+            return file_err("unknown format");
         }
         let arch = get(&header, "architecture")?;
         if text(arch, "id")? != ARCHITECTURE || number(arch, "version", 1 << 16)? != 1 {
-            return file_err("arquitetura desconhecida (o Rust implementa a v1)");
+            return file_err("unknown architecture (Rust implements v1)");
         }
         let (tw, sw, cw) = (
             number(arch, "token_width", MAX_WIDTH)?,
@@ -211,17 +211,17 @@ impl Net {
         );
         let layers = number(arch, "message_passing_layers", MAX_LAYERS)?;
         if tw == 0 || sw == 0 || cw == 0 {
-            return file_err("largura zero");
+            return file_err("zero width");
         }
 
         let blob_info = get(&header, "blob")?;
         if number(blob_info, "length", usize::MAX >> 1)? != blob.len() {
-            return file_err("o bloco de pesos tem o tamanho errado");
+            return file_err("the weights block has the wrong size");
         }
         let mut crc = Crc::new();
         crc.update(blob);
         if format!("{:08x}", crc.sum()) != text(blob_info, "crc32")? {
-            return file_err("CRC do bloco de pesos não confere");
+            return file_err("the weights block's CRC does not match");
         }
         let mut index = HashMap::new();
         for item in list_unbounded(&header, "tensors")? {
@@ -229,7 +229,7 @@ impl Net {
             let shape = numbers(item, "shape", 1 << 30)?;
             let offset = number(item, "offset", usize::MAX >> 1)?;
             if index.insert(name.clone(), (shape, offset)).is_some() {
-                return file_err(format!("tensor repetido: {name}"));
+                return file_err(format!("repeated tensor: {name}"));
             }
         }
         let total = index.len();
@@ -317,7 +317,7 @@ impl Net {
         let val_out_bias = t.take("value_head.3.bias", &[1])?[0];
         if t.used != total {
             return file_err(format!(
-                "{} tensores no arquivo que a arquitetura não usa",
+                "{} tensors in the file that the architecture does not use",
                 total - t.used
             ));
         }
@@ -370,7 +370,7 @@ impl Net {
         })
     }
 
-    /// De onde os pesos vieram.
+    /// Where the weights came from.
     pub fn source(&self) -> &Source {
         &self.source
     }
@@ -380,10 +380,10 @@ fn kind_names(kinds: &[Value]) -> Result<Vec<String>, NetError> {
     kinds.iter().map(|d| text(d, "kind")).collect()
 }
 
-/// A lista de tensores, que é a única do cabeçalho com mais de `MAX_KINDS` itens.
+/// The list of tensors, which is the only one in the header with more than `MAX_KINDS` items.
 fn list_unbounded<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, NetError> {
     match get(v, key)?.as_array() {
         Some(l) if l.len() <= 1 << 16 => Ok(l),
-        _ => file_err(format!("{key}: lista inválida")),
+        _ => file_err(format!("{key}: invalid list")),
     }
 }

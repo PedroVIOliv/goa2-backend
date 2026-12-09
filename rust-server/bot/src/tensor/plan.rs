@@ -1,37 +1,37 @@
-//! O plano de um tipo de registro: as colunas do esquema ligadas a casas de um vetor de valores.
+//! The plan of a record type: the schema's columns tied to slots of a value vector.
 //!
-//! Quem monta um registro (uma peça, uma ligação, um candidato) escreve cada valor numa casa de
-//! `[V; N]` (as casas de cada tipo ficam nas listas `NAMES` de `graph.rs` e `decision.rs`), e o
-//! plano, feito uma vez ao carregar o esquema, diz que coluna lê que casa e como. Assim a ordem e a
-//! largura das colunas são as do esquema e o tradutor só diz o que cada nome vale; um nome do
-//! esquema que o tradutor não conhece é recusado na carga, não vira coluna zerada em silêncio.
+//! Whoever builds a record (a piece, an edge, a candidate) writes each value into a slot of
+//! `[V; N]` (each type's slots are in the `NAMES` lists of `graph.rs` and `decision.rs`), and the
+//! plan, made once when the schema is loaded, says which column reads which slot and how. This way the order and
+//! width of the columns are the schema's and the translator only says what each name is worth; a schema
+//! name that the translator does not know is refused at load, it does not become a zeroed column silently.
 
 use super::hash::{HashCache, Scratch};
 use super::schema::{CatCol, Dtype, HashedCol, Policy, Record, SchemaError, schema_err};
 use std::fmt;
 
-/// O valor de um nome para um registro: o que o `features.get(nome)` do Python devolve.
+/// The value of a name for a record: what Python's `features.get(name)` returns.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum V<'a> {
-    /// `None` (ou a chave ausente): vale o padrão, com a marca de inválido.
+    /// `None` (or the missing key): the default holds, with the invalid mark.
     Missing,
     Bool(bool),
     Int(i64),
     Float(f64),
     Str(&'a str),
-    /// O tamanho de uma lista ou mapa (a política `COUNT`).
+    /// The size of a list or map (the `COUNT` policy).
     Count(usize),
-    /// A peça a que o registro aponta: (índice do tipo no esquema, linha na tabela do tipo).
+    /// The piece the record points to: (type index in the schema, row in the type's table).
     Ref(u8, u32),
 }
 
-/// Erro ao montar uma linha: dado que o esquema não aceita ou posição que não dá para traduzir.
+/// Error building a row: data that the schema does not accept or a position that cannot be translated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranslateError(pub String);
 
 impl fmt::Display for TranslateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "tradução: {}", self.0)
+        write!(f, "translation: {}", self.0)
     }
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn fail<T>(msg: impl Into<String>) -> Result<T, TranslateError> {
     Err(TranslateError(msg.into()))
 }
 
-/// Uma coluna numérica ligada a uma casa.
+/// A numeric column tied to a slot.
 #[derive(Clone, Debug)]
 struct Num {
     slot: u8,
@@ -56,23 +56,23 @@ struct Num {
     default: f32,
 }
 
-/// O plano de um tipo de registro.
+/// The plan of a record type.
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub kind: String,
     numeric: Vec<Num>,
-    /// (casa, índice da coluna de hash no registro).
+    /// (slot, index of the hash column in the record).
     hashed: Vec<(u8, usize)>,
-    /// (casa, índice da coluna categórica).
+    /// (slot, index of the categorical column).
     cat: Vec<(u8, usize)>,
-    /// (casa, obrigatória).
+    /// (slot, required).
     refs: Vec<(u8, bool)>,
-    /// Colunas numéricas com o hash expandido (`expanded_numeric_width`).
+    /// Numeric columns with the hash expanded (`expanded_numeric_width`).
     pub numeric_width: usize,
 }
 
 impl Plan {
-    /// Liga cada coluna de `record` ao nome na lista `names` (a posição é a casa).
+    /// Ties each column of `record` to the name in the list `names` (the position is the slot).
     pub fn new(record: &Record, names: &[&str]) -> Result<Plan, SchemaError> {
         let slot = |source: &str| -> Result<u8, SchemaError> {
             names
@@ -81,7 +81,7 @@ impl Plan {
                 .map(|i| i as u8)
                 .ok_or_else(|| {
                     SchemaError(format!(
-                        "{}: o tradutor não conhece a coluna {source}",
+                        "{}: the translator does not know the column {source}",
                         record.kind
                     ))
                 })
@@ -108,7 +108,7 @@ impl Plan {
             refs.push((slot(&r.source)?, r.required));
         }
         if names.len() > MAX_SLOTS {
-            return schema_err(format!("{}: casas demais", record.kind));
+            return schema_err(format!("{}: too many tiles", record.kind));
         }
         Ok(Plan {
             kind: record.kind.clone(),
@@ -129,20 +129,20 @@ impl Plan {
     }
 }
 
-/// Casas por registro (o maior tipo tem umas 20).
+/// Slots per record (the largest type has about 20).
 pub const MAX_SLOTS: usize = 32;
 
-/// Um vetor de valores vazio (tudo `Missing`).
+/// An empty value vector (everything `Missing`).
 pub fn blank<'a>() -> [V<'a>; MAX_SLOTS] {
     [V::Missing; MAX_SLOTS]
 }
 
-/// Onde uma linha vai parar: os vetores de uma tabela de tipo, em ordem de linha.
+/// Where a row ends up: the vectors of a type table, in row order.
 pub struct Sink<'t> {
     pub numeric: &'t mut Vec<f32>,
     pub valid: &'t mut Vec<bool>,
     pub categorical: &'t mut Vec<u32>,
-    /// Por referência: a linha (-1 se não há) e o índice do tipo (-1 se não há).
+    /// Per reference: the row (-1 if there is none) and the type index (-1 if there is none).
     pub ref_index: &'t mut Vec<i64>,
     pub ref_kind: &'t mut Vec<i64>,
 }
@@ -150,14 +150,14 @@ pub struct Sink<'t> {
 fn numeric_value(plan: &Plan, col: &Num, v: V<'_>) -> Result<(f32, bool), TranslateError> {
     let bad = |what: &str| {
         fail(format!(
-            "{}: {what} (coluna numérica {}, valor {v:?})",
+            "{}: {what} (numeric column {}, value {v:?})",
             plan.kind, col.slot
         ))
     };
     Ok(match (v, col.policy) {
         (V::Missing, _) => (col.default, false),
         (V::Count(n), Policy::Count) => (n as f64 as f32, true),
-        (_, Policy::Count) => return bad("COUNT pede lista ou mapa"),
+        (_, Policy::Count) => return bad("COUNT needs a list or map"),
         (V::Bool(b), Policy::Direct) if col.dtype == Dtype::Boolean => {
             (f32::from(u8::from(b)), true)
         }
@@ -167,12 +167,12 @@ fn numeric_value(plan: &Plan, col: &Num, v: V<'_>) -> Result<(f32, bool), Transl
         (V::Float(x), Policy::Direct) if col.dtype == Dtype::Float && x.is_finite() => {
             (x as f32, true)
         }
-        _ => return bad("tipo que a coluna não aceita"),
+        _ => return bad("type the column does not accept"),
     })
 }
 
 impl Plan {
-    /// Escreve uma linha: o numérico (com o hash no fim), as categorias e as referências.
+    /// Writes a row: the numeric (with the hash at the end), the categories and the references.
     pub fn push(
         &self,
         record: &Record,
@@ -191,7 +191,7 @@ impl Plan {
             let col: &HashedCol = &record.hashed[h];
             let V::Str(text) = values[slot as usize] else {
                 return fail(format!(
-                    "{}.{}: pede texto não vazio",
+                    "{}.{}: needs non-empty text",
                     self.kind, col.source
                 ));
             };
@@ -206,7 +206,7 @@ impl Plan {
                 V::Missing => 2,
                 other => {
                     return fail(format!(
-                        "{}.{}: valor categórico que não é texto: {other:?}",
+                        "{}.{}: categorical value that is not text: {other:?}",
                         self.kind, col.source
                     ));
                 }
@@ -224,7 +224,7 @@ impl Plan {
                 }
                 other => {
                     return fail(format!(
-                        "{}: referência {position} inválida ({other:?}, obrigatória: {required})",
+                        "{}: invalid reference {position} ({other:?}, required: {required})",
                         self.kind
                     ));
                 }
@@ -234,8 +234,8 @@ impl Plan {
     }
 }
 
-/// Cria as listas de nomes de um tipo: `slots!(Hero [Level = "level", ...])` define o `enum Hero`
-/// (a casa de cada nome) e `Hero::NAMES`.
+/// Creates a type's name lists: `slots!(Hero [Level = "level", ...])` defines the `enum Hero`
+/// (each name's slot) and `Hero::NAMES`.
 macro_rules! slots {
     ($name:ident [$($variant:ident = $text:literal),+ $(,)?]) => {
         #[derive(Copy, Clone)]
