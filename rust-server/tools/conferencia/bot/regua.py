@@ -15,6 +15,8 @@ tabela é uma ordem de grandeza, não um valor para conferir.
       --grupo regra --pasta-gravada <pasta do gravador> --out regua-4.json [--jogos nome,nome]
   taskset -c 5 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
       --grupo aleatorio --out regua-aleatorio.json [--passadas 3]
+  taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
+      --grupo planejamento --out regua-planejamento.json [--passadas 3]   # B3a: só o `choose_planning`
 """
 
 import argparse
@@ -74,11 +76,61 @@ def regua_aleatorio(args, ref) -> None:
     }, indent=1))
 
 
+def regua_planejamento(args, ref) -> None:
+    """Decisões de planejamento por segundo da regra de bolso (B3a): as partidas da regra de bolso
+    pelo caminho de produção, cronometrando só o `choose_planning` (o resto da partida fica de fora).
+    Os caches por efeito são esvaziados no começo de cada partida, como no gravador e como o `Thumb` do
+    Rust, que começa cada partida com as tabelas vazias."""
+    from automata.agents.heuristic_agent import HeuristicAgent
+    from automata.scripts.gen1_selfplay_npz import _play
+    import gravar_regra_de_bolso as g
+
+    comum.publicar_partida_cortada()
+    original = HeuristicAgent.choose_planning
+    acumulado = {"segundos": 0.0, "decisoes": 0}
+
+    def cronometrado(self, state, hero):
+        t0 = time.perf_counter()
+        try:
+            return original(self, state, hero)
+        finally:
+            acumulado["segundos"] += time.perf_counter() - t0
+            acumulado["decisoes"] += 1
+
+    HeuristicAgent.choose_planning = cronometrado
+    passadas = []
+    try:
+        for passada in range(args.passadas):
+            acumulado["segundos"], acumulado["decisoes"] = 0.0, 0
+            for jogo in g.JOGOS:
+                if args.jogos and jogo[0] not in set(args.jogos.split(",")):
+                    continue
+                comum.limpar_caches_da_regra_de_bolso()
+                tmp = Path(tempfile.mkdtemp(prefix="regua-", dir=os.environ.get("TMPDIR")))
+                try:
+                    _play(g.job_de(jogo, tmp))
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+            passadas.append({
+                "pass": passada, "planning_decisions": acumulado["decisoes"],
+                "seconds_in_choose_planning": round(acumulado["segundos"], 4),
+                "planning_decisions_per_second": round(acumulado["decisoes"] / acumulado["segundos"], 1),
+                "us_per_decision": round(1e6 * acumulado["segundos"] / acumulado["decisoes"], 1),
+            })
+            print(json.dumps(passadas[-1]), flush=True)
+    finally:
+        HeuristicAgent.choose_planning = original
+    args.out.write_text(json.dumps({
+        "ref": ref, "machine": platform.machine(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
+        "passes": passadas,
+    }, indent=1))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio"), required=True)
+    ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio", "planejamento"), required=True)
     ap.add_argument("--pasta-gravada", type=Path, help="a pasta `--out` do gravador (aleatorio: tests/fixtures/bot)")
-    ap.add_argument("--passadas", type=int, default=1, help="aleatorio: quantas vezes jogar o conjunto")
+    ap.add_argument("--passadas", type=int, default=1, help="aleatorio e planejamento: quantas vezes jogar o conjunto")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: os da pasta gravada)")
     args = ap.parse_args()
@@ -86,6 +138,8 @@ def main() -> None:
     ref = comum.referencia()
     if args.grupo == "aleatorio":
         return regua_aleatorio(args, ref)
+    if args.grupo == "planejamento":
+        return regua_planejamento(args, ref)
     if args.pasta_gravada is None:
         raise SystemExit("--pasta-gravada é obrigatório nos grupos regra e busca")
     from automata.scripts.gen1_selfplay_npz import _play

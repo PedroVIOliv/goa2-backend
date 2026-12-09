@@ -145,6 +145,7 @@ class Gancho:
         self.pendentes = []  # registros prontos que ainda não viraram uma decisão
         self.agentes = []  # (agente, semente) dos agentes criados fora de ensaios
         self.internos = None  # lista que recebe `_text_open` / `_rehearse_defense`, ou None
+        self.sombra = None  # o agente do servidor ao vivo (`exact_cards=True`), criado na primeira vez
 
 
 G = Gancho()
@@ -168,7 +169,7 @@ def limpar_caches_da_regra_de_bolso() -> None:
     h._PLAIN_TEXT_EFFECTS.clear()
 
 
-def instrumentar_regra_de_bolso(registrar_internos: bool = True) -> None:
+def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exatas: bool = False) -> None:
     """Troca, neste processo, os métodos da `HeuristicAgent` por versões que gravam.
 
     Cada chamada de `choose_planning` / `choose_input` que não está dentro de outra (os agentes
@@ -214,8 +215,22 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True) -> None:
             rec["answer"] = [out.kind.value, card]
             rec["scores"] = [rec["scores"].get(c) for c in rec["hand"]]
             G.rec = G.internos = None
+            if registrar_exatas:
+                rec["scores_exatas"] = exatas(state, hero)
             G.pendentes.append(rec)
         return out
+
+    def exatas(state, hero):
+        """As notas da mão do agente do servidor ao vivo (`exact_cards=True`), sem gravar nada."""
+        G.mudo += 1  # o agente de sombra não entra na contagem de agentes nem nos registros
+        try:
+            if G.sombra is None:
+                G.sombra = h.HeuristicAgent(0, live_hints=True, exact_cards=True)
+            sombra = G.sombra
+            inimigos = sombra._enemy_positions(state, hero.team or h.TeamColor.RED)
+            return [fx(sombra.score_card(state, hero, c, inimigos)) for c in hero.hand]
+        finally:
+            G.mudo -= 1
 
     def entrada(self, state, request, **kw):
         topo = G.profundidade == 0 and not G.mudo and isinstance(self._rng, CountingRandom)
