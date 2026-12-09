@@ -3,6 +3,8 @@
 //! Desenho em `docs/pesquisa/bot-no-rust.md`. Este crate depende só do motor e só enxerga o que o
 //! motor deixa público (é o que o M4 do desenho pede): sem tokio, axum nem hyper.
 //!
+//! - `determinize`: o sorteio do oculto (B7): a cópia do estado em que o que a perspectiva não vê
+//!   foi sorteado entre as hipóteses que o público sustenta, com o sorteio do Python;
 //! - `agent`: o que um agente decide (`Plan`, `Answer`, `Move`) e o `trait Agent`;
 //! - `driver`: o laço da partida e o condutor (`play`), com os tetos, o observador e o resultado;
 //! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
@@ -19,6 +21,7 @@
 
 pub mod agent;
 mod answer;
+pub mod determinize;
 mod dodge;
 pub mod driver;
 mod knowledge;
@@ -33,6 +36,7 @@ mod text;
 pub mod thumb;
 
 pub use agent::{Agent, Answer, Ask, Move, Plan};
+pub use determinize::determinize;
 pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
 pub use random::RandomBot;
 pub use thumb::{Config, Coverage, Scored, Thumb};
