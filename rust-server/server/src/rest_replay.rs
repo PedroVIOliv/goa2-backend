@@ -1,11 +1,11 @@
-//! As rotas de replay: o visualizador de administrador (`/replays`), o link compartilhado
-//! (`/games/{id}/share`, `/shared/{token}`) e a administração dos links (`/shares`), como
-//! `routes_replays.py`, `routes_shares.py` e `routes_games.py` do Python.
+//! The replay routes: the administrator viewer (`/replays`), the shared link
+//! (`/games/{id}/share`, `/shared/{token}`) and the links' administration (`/shares`), like
+//! Python's `routes_replays.py`, `routes_shares.py` and `routes_games.py`.
 //!
-//! Tudo o que refaz uma partida roda fora da tarefa dela (`Registry::heavy`/`blocking`): a partida
-//! viva nunca espera um replay. As rotas de administração só existem com `GOA2_REPLAY_API` ou
-//! `GOA2_ADMIN_TOKEN` (`app` as registra só então); `/shared/{token}` e `POST /games/{id}/share`
-//! existem sempre, porque o token do link é a credencial.
+//! Everything that redoes a game runs outside its task (`Registry::heavy`/`blocking`): the live
+//! game never waits for a replay. The admin routes only exist with `GOA2_REPLAY_API` or
+//! `GOA2_ADMIN_TOKEN` (`app` registers them only then); `/shared/{token}` and `POST /games/{id}/share`
+//! always exist, because the link's token is the credential.
 
 use crate::live::{self, Seat};
 use crate::registry::Registry;
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// O erro de validação de uma `query` inteira, no formato do Pydantic.
+/// The validation error of a whole `query`, in Pydantic's format.
 fn bad_int(name: &str, value: &str) -> Response {
     json_response(
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -43,7 +43,7 @@ fn int_query(uri: &Uri, name: &str) -> Result<Option<i64>, Response> {
     }
 }
 
-/// `?decision=N` vence `?round=R[&turn=T]`, que vence o fim da partida.
+/// `?decision=N` beats `?round=R[&turn=T]`, which beats the end of the game.
 fn target_of(uri: &Uri) -> Result<Target, Response> {
     let decision = int_query(uri, "decision")?;
     let round = int_query(uri, "round")?;
@@ -55,7 +55,7 @@ fn target_of(uri: &Uri) -> Result<Target, Response> {
     })
 }
 
-/// Um erro do trabalho de fora do runtime (pânico): fica no log do processo e a resposta é 500.
+/// An error of the work outside the runtime (panic): stays in the process log and the answer is 500.
 fn crashed(what: &str, why: &str) -> Response {
     live::log(&format!("{what}: {why}"));
     detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
@@ -65,14 +65,14 @@ fn replay_dir(reg: &Registry) -> Option<PathBuf> {
     reg.config.store.as_ref().map(|s| s.replays.clone())
 }
 
-/// O caminho do log de um id que serve de nome de arquivo; `None` se o id é recusado ou o log está
-/// desligado.
+/// The log path of an id that serves as a file name; `None` if the id is refused or the log is
+/// off.
 fn replay_path(reg: &Registry, id: &str) -> Option<PathBuf> {
     let store = reg.config.store.as_ref()?;
     replays::safe_id(id).then(|| store.log_path(id))
 }
 
-/// Por que um pedido de replay não saiu.
+/// Why a replay request did not go out.
 enum Fail {
     NotFound,
     Unprocessable(String),
@@ -96,7 +96,7 @@ impl From<LoadError> for Fail {
     }
 }
 
-// ---- Visualizador (administrador) ----------------------------------------------------------------
+// ---- Viewer (administrator) ----------------------------------------------------------------------
 
 /// `GET /replays`.
 pub async fn list_replays(State(reg): Reg, headers: HeaderMap) -> Response {
@@ -112,12 +112,12 @@ pub async fn list_replays(State(reg): Reg, headers: HeaderMap) -> Response {
         .await
     {
         Ok(Ok(text)) => text_response(StatusCode::OK, text),
-        Ok(Err(e)) => crashed("lista de replays", &e.to_string()),
-        Err(why) => crashed("lista de replays", &why),
+        Ok(Err(e)) => crashed("replay list", &e.to_string()),
+        Err(why) => crashed("replay list", &why),
     }
 }
 
-/// `GET /replays/{id}`: o cabeçalho e as decisões crus.
+/// `GET /replays/{id}`: the header and the raw decisions.
 pub async fn replay_meta(State(reg): Reg, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(denied) = require_admin(&reg, &headers) {
         return denied;
@@ -139,7 +139,7 @@ pub async fn replay_meta(State(reg): Reg, Path(id): Path<String>, headers: Heade
     }
 }
 
-/// `GET /replays/{id}/state`: refaz até a posição e devolve a visão onisciente.
+/// `GET /replays/{id}/state`: redoes up to the position and returns the omniscient view.
 pub async fn replay_state(
     State(reg): Reg,
     Path(id): Path<String>,
@@ -178,7 +178,7 @@ pub async fn replay_state(
     }
 }
 
-// ---- Criar o link ----------------------------------------------------------------------------------
+// ---- Creating the link ---------------------------------------------------------------------------
 
 fn link(token: &str) -> Response {
     json_response(
@@ -187,9 +187,9 @@ fn link(token: &str) -> Response {
     )
 }
 
-/// `mint_replay_share`: o link da partida, assando o replay se ainda não há um. Um bake por vez no
-/// processo (`bake_gate`): quem espera acha o link pronto, então dois jogadores apertando juntos
-/// não assam duas vezes.
+/// `mint_replay_share`: the game's link, baking the replay if there is not one yet. One bake at a time in the
+/// process (`bake_gate`): whoever waits finds the link ready, so two players pressing together
+/// do not bake twice.
 async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
     let Some(store) = reg.config.store.clone() else {
         return detail(StatusCode::NOT_FOUND, "Replay not found");
@@ -233,7 +233,7 @@ async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
                 format!("Replay reconstruction failed at decision {at}: {error}"),
             ),
             BakeError::Io(why) => {
-                live::error(&format!("partida {id}: não consegui gravar o link: {why}"));
+                live::error(&format!("game {id}: could not write the link: {why}"));
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Could not save the replay share".to_string(),
@@ -246,7 +246,7 @@ async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
         Ok(Ok(token)) => link(&token),
         Ok(Err((status, why))) => detail(status, why),
         Err(why) => {
-            live::error(&format!("partida {game_id}: o bake caiu: {why}"));
+            live::error(&format!("game {game_id}: the bake died: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The bake process died; check server logs",
@@ -255,7 +255,7 @@ async fn mint(reg: &Arc<Registry>, game_id: &str) -> Response {
     }
 }
 
-/// `POST /games/{id}/share`: o link do replay de uma partida acabada, para quem jogou.
+/// `POST /games/{id}/share`: the replay link of a finished game, for whoever played.
 pub async fn create_player_share(
     State(reg): Reg,
     Path(game_id): Path<String>,
@@ -277,7 +277,7 @@ pub async fn create_player_share(
     mint(&reg, &game_id).await
 }
 
-/// `POST /replays/{id}/share` (administrador): o mesmo, por id de replay.
+/// `POST /replays/{id}/share` (administrator): the same, by replay id.
 pub async fn create_replay_share(
     State(reg): Reg,
     Path(id): Path<String>,
@@ -292,7 +292,7 @@ pub async fn create_replay_share(
     mint(&reg, &id).await
 }
 
-// ---- Os links (administrador) ------------------------------------------------------------------------
+// ---- The links (administrator) -------------------------------------------------------------------
 
 /// `GET /shares`.
 pub async fn list_shares(State(reg): Reg, headers: HeaderMap) -> Response {
@@ -304,7 +304,7 @@ pub async fn list_shares(State(reg): Reg, headers: HeaderMap) -> Response {
     };
     match reg.heavy(move || shares::list(&root)).await {
         Ok(list) => json_response(StatusCode::OK, &Value::Array(list)),
-        Err(why) => crashed("lista de links", &why),
+        Err(why) => crashed("link list", &why),
     }
 }
 
@@ -323,18 +323,18 @@ pub async fn revoke_share(
     match reg.heavy(move || shares::revoke(&root, &token)).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => detail(StatusCode::NOT_FOUND, "Share not found"),
-        Err(why) => crashed("revogar link", &why),
+        Err(why) => crashed("revoke link", &why),
     }
 }
 
-// ---- O link (público) -----------------------------------------------------------------------------------
+// ---- The link (public) --------------------------------------------------------------------------
 
 fn share_not_found() -> Response {
     detail(StatusCode::NOT_FOUND, "Share not found")
 }
 
-/// `GET /shared/{token}`: o cabeçalho e a lista de decisões, do `meta.json` como estão (o `setup`
-/// leva a semente de 128 bits intacta).
+/// `GET /shared/{token}`: the header and the decision list, from `meta.json` as they are (the `setup`
+/// carries the 128-bit seed intact).
 pub async fn shared_meta(State(reg): Reg, Path(token): Path<String>) -> Response {
     let Some(root) = reg.config.share_dir.clone() else {
         return share_not_found();
@@ -353,16 +353,16 @@ pub async fn shared_meta(State(reg): Reg, Path(token): Path<String>) -> Response
     match answer {
         Ok(Some(text)) => text_response(StatusCode::OK, text),
         Ok(None) => share_not_found(),
-        Err(why) => crashed("link compartilhado", &why),
+        Err(why) => crashed("shared link", &why),
     }
 }
 
-/// O que `GET /shared/{token}/state` acha no disco.
+/// What `GET /shared/{token}/state` finds on disk.
 enum Served {
     NotFound,
-    /// O arquivo da posição não está lá (link danificado).
+    /// The position's file is not there (damaged link).
     Missing(usize),
-    /// Um compartilhamento de antes dos grupos: o gzip de uma posição.
+    /// A share from before the groups: one position's gzip.
     Position(Vec<u8>),
     Group {
         body: Vec<u8>,
@@ -374,9 +374,9 @@ enum Served {
 
 const CACHE: &str = "public, max-age=31536000, immutable";
 
-/// `GET /shared/{token}/state?decision=N`: o grupo que tem a posição, como foi assado. Quem
-/// aceita brotli recebe os bytes do disco sem tocar neles; o cliente aplica os patches até a
-/// posição (um grupo cobre ~175 posições: mexer dentro dele não pede nada).
+/// `GET /shared/{token}/state?decision=N`: the group that has the position, as it was baked. Whoever
+/// accepts brotli receives the bytes from disk without touching them; the client applies the patches up to the
+/// position (a group covers ~175 positions: moving inside it asks for nothing).
 pub async fn shared_state(
     State(reg): Reg,
     Path(token): Path<String>,
@@ -400,7 +400,7 @@ pub async fn shared_state(
                 return Served::NotFound;
             };
             let total = meta.total_decisions;
-            // As decisões do `meta.json` só se leem quando o pedido é por rodada e turno.
+            // The `meta.json` decisions are only read when the request is by round and turn.
             let index = match target {
                 Target::RoundTurn { .. } => {
                     let decisions: Vec<Value> =
@@ -454,12 +454,12 @@ pub async fn shared_state(
         }) => {
             let mut response = ok(body, encoding);
             let h = response.headers_mut();
-            // Dois encodings atrás de uma URL: o cache tem de separar pelos dois.
+            // Two encodings behind one URL: the cache must separate by both.
             h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
             h.insert("x-replay-position", HeaderValue::from(target));
             h.insert("x-replay-group-start", HeaderValue::from(start));
             response
         }
-        Err(why) => crashed("link compartilhado", &why),
+        Err(why) => crashed("shared link", &why),
     }
 }

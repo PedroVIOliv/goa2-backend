@@ -1,9 +1,9 @@
-//! O draft (F10) pela rede: o servidor de verdade numa porta, falado pelo cliente mínimo de
-//! `support/net.rs`. Um draft de cada modo até a partida, o `claim` que cria a partida (o último de
-//! vários ao mesmo tempo), o limite de criação que o draft divide com as partidas, e os tetos da
-//! seção 2.4 do desenho, cada um estourado de propósito: o número de rascunhos, a validade deles e os
-//! espectadores do WebSocket. As regras do draft têm testes próprios em `src/draft.rs`; a
-//! conferência de cada resposta contra o Python é a sonda `tools/servidor/gravar_draft.py`.
+//! The draft (F10) over the network: the real server on a port, spoken to by the minimal client of
+//! `support/net.rs`. One draft of each mode up to the game, the `claim` that creates the game (the last of
+//! several at the same time), the creation limit the draft shares with the games, and the caps of
+//! section 2.4 of the design, each blown on purpose: the number of drafts, their validity and the
+//! WebSocket spectators. The draft rules have their own tests in `src/draft.rs`; the
+//! check of each answer against Python is the probe `tools/servidor/gravar_draft.py`.
 
 use goa2_server::config::Config;
 #[path = "support/net.rs"]
@@ -32,7 +32,7 @@ fn config() -> Config {
     }
 }
 
-/// Um rascunho: o anfitrião é o `p1`; `tokens[i]` é o de `p{i+1}`.
+/// A draft: the host is `p1`; `tokens[i]` is `p{i+1}`'s.
 struct Lobby {
     addr: SocketAddr,
     id: String,
@@ -85,7 +85,7 @@ impl Lobby {
         view
     }
 
-    /// Os times (`red` jogadores no vermelho, o resto no azul) e o `start`.
+    /// The teams (`red` players on red, the rest on blue) and the `start`.
     fn start(&self, red: usize) -> Value {
         for who in 0..self.tokens.len() {
             let team = if who < red { "RED" } else { "BLUE" };
@@ -97,7 +97,7 @@ impl Lobby {
         view
     }
 
-    /// Bans e escolhas até os `claim`: sempre o primeiro herói livre do elenco.
+    /// Bans and picks up to the `claim`s: always the first free hero of the cast.
     fn run_sequence(&self, mut view: Value) -> Value {
         while view["draft"]["status"] == "DRAFTING" {
             let draft = &view["draft"];
@@ -127,7 +127,7 @@ impl Lobby {
         view
     }
 
-    /// O que cada jogador pega: o k-ésimo do time, a k-ésima escolha do time.
+    /// What each player takes: the k-th of the team, the team's k-th pick.
     fn claims(&self, view: &Value) -> Vec<(usize, String)> {
         let draft = &view["draft"];
         let mut out = Vec::new();
@@ -149,10 +149,10 @@ impl Lobby {
 }
 
 fn first_message(addr: SocketAddr, path: &str) -> Value {
-    Ws::connect(addr, path).recv().expect("primeira mensagem")
+    Ws::connect(addr, path).recv().expect("first message")
 }
 
-// ---- Um draft de cada modo, até a partida ----------------------------------------------------------
+// ---- One draft of each mode, up to the game -----------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_mode_runs_from_the_lobby_to_a_game_the_players_can_enter() {
@@ -180,7 +180,7 @@ async fn every_mode_runs_from_the_lobby_to_a_game_the_players_can_enter() {
         let game_id = done["game_id"].as_str().unwrap().to_string();
         assert_eq!(done["draft"]["game_id"], game_id.as_str());
         assert_eq!(game_id.len(), 12);
-        // Cada jogador vê o token da partida dele; o espectador, o da partida inteira.
+        // Each player sees their game's token; the spectator, the whole game's.
         for (who, _) in &claims {
             let token = lobby.view(*who)["game_token"].as_str().unwrap().to_string();
             let first = first_message(addr, &format!("/games/{game_id}/ws?token={token}"));
@@ -195,11 +195,11 @@ async fn every_mode_runs_from_the_lobby_to_a_game_the_players_can_enter() {
         let token = seen["game_token"].as_str().unwrap();
         let first = first_message(addr, &format!("/games/{game_id}/ws?token={token}"));
         assert_eq!(first["type"], "STATE_UPDATE");
-        // Completo: nada mais muda.
+        // Complete: nothing else changes.
         let (status, late) = post(
             addr,
             &format!("/drafts/{}/join", lobby.id),
-            Some(json!({"display_name": "Tarde"})),
+            Some(json!({"display_name": "Late"})),
             None,
         );
         assert_eq!(status, 409, "{late}");
@@ -229,7 +229,7 @@ async fn the_last_claims_arriving_together_create_the_game_once() {
     let done = lobby.view(0);
     assert_eq!(done["draft"]["status"], "COMPLETE");
     let game_id = done["game_id"].as_str().unwrap();
-    // Todos entram na mesma partida, cada um com o token dele.
+    // Everybody joins the same game, each with their own token.
     let mut tokens = Vec::new();
     for who in 0..6 {
         let view = lobby.view(who);
@@ -242,7 +242,7 @@ async fn the_last_claims_arriving_together_create_the_game_once() {
     }
 }
 
-// ---- O limite de criação é um só ------------------------------------------------------------------
+// ---- The creation limit is just one --------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drafts_and_games_spend_the_same_creation_budget_and_only_when_created() {
@@ -252,7 +252,7 @@ async fn drafts_and_games_spend_the_same_creation_budget_and_only_when_created()
     })
     .await;
     let draft = |body: Value| post(addr, "/drafts", Some(body), None);
-    // Recusados antes de criar: 422, 400 e 404 não gastam.
+    // Refused before creating: 422, 400 and 404 do not spend.
     assert_eq!(draft(json!({"host_name": " "})).0, 422);
     assert_eq!(draft(json!({"host_name": "Ana", "draft_mode": "x"})).0, 400);
     assert_eq!(
@@ -273,16 +273,16 @@ async fn drafts_and_games_spend_the_same_creation_budget_and_only_when_created()
         refused,
         json!({"detail": "Too many games created from your network; try again in 60 minutes"})
     );
-    // O 429 vem depois do corpo (422) e antes do resto (400, 404), como no Python.
+    // The 429 comes after the body (422) and before the rest (400, 404), as in Python.
     assert_eq!(draft(json!({"host_name": " "})).0, 422);
     assert_eq!(draft(json!({"host_name": "Ana", "draft_mode": "x"})).0, 429);
 }
 
-// ---- Os tetos --------------------------------------------------------------------------------------
+// ---- The caps -------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn by_default_no_draft_leaves_as_in_python() {
-    // Decisão 5: os tetos de produto nascem desligados; o Pi liga os dele.
+    // Decision 5: the product caps are born off; the Pi turns its own on.
     let cfg = Config::default();
     assert_eq!(cfg.max_drafts, None);
     assert_eq!(cfg.draft_ttl, None);
@@ -303,7 +303,7 @@ async fn by_default_no_draft_leaves_as_in_python() {
         }
     }
     let (id, token) = first.unwrap();
-    // Depois de 70, o primeiro continua lá.
+    // After 70, the first is still there.
     let (status, _) = get(addr, &format!("/drafts/{id}"), Some(&token));
     assert_eq!(status, 200);
 }
@@ -335,7 +335,7 @@ async fn at_the_ceiling_the_oldest_draft_leaves_and_its_sockets_close_with_4004(
     let path = |id: &str| format!("/drafts/{id}");
     assert_eq!(get(addr, &path(&old_id), Some(&old_token)).0, 401);
     assert_eq!(get(addr, &path(&third_id), Some(&third_token)).0, 200);
-    // O segundo ainda está lá: só saiu o mais velho.
+    // The second is still there: only the oldest left.
     assert_eq!(get(addr, &path(&second_id), Some(&second_token)).0, 200);
 }
 
@@ -354,7 +354,7 @@ async fn a_draft_stops_existing_after_its_validity() {
     let (status, _) = get(addr, &format!("/drafts/{id}"), Some(token));
     assert_eq!(status, 200);
     tokio::time::sleep(Duration::from_millis(900)).await;
-    // Vencido: é como se nunca tivesse existido (o acesso o tira na hora).
+    // Expired: it is as if it had never existed (access removes it on the spot).
     let (status, body) = get(addr, &format!("/drafts/{id}"), Some(token));
     assert_eq!((status, body), (401, json!({"detail": "Invalid token"})));
     assert_eq!(
@@ -417,7 +417,7 @@ async fn spectators_of_a_draft_have_a_ceiling_and_a_player_token_holds_one_socke
         turned_away.recv().unwrap_err(),
         (1013, "Try again later".to_string())
     );
-    // O mesmo token de jogador: o socket novo derruba o antigo.
+    // The same player token: the new socket drops the old one.
     let mut old = Ws::connect(addr, &path(&lobby.tokens[1]));
     assert_eq!(old.recv().unwrap()["type"], "STATE_UPDATE");
     let mut new = Ws::connect(addr, &path(&lobby.tokens[1]));
@@ -426,7 +426,7 @@ async fn spectators_of_a_draft_have_a_ceiling_and_a_player_token_holds_one_socke
         old.recv().unwrap_err(),
         (4002, "Connection superseded by a newer session".to_string())
     );
-    // Uma mudança chega aos sockets que ficaram, cada um do seu ponto de vista.
+    // A change reaches the sockets that remained, each from its own point of view.
     let (status, _) = lobby.call(0, "/team", Some(json!({"team": "RED"})));
     assert_eq!(status, 200);
     let seen = watching.recv().unwrap();
@@ -437,7 +437,7 @@ async fn spectators_of_a_draft_have_a_ceiling_and_a_player_token_holds_one_socke
     assert_eq!(mine["you"]["id"], "p2");
 }
 
-// ---- O WebSocket do draft ---------------------------------------------------------------------------
+// ---- The draft WebSocket --------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_draft_socket_closes_invalid_links_and_answers_only_get_view() {

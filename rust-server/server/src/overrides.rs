@@ -1,11 +1,11 @@
-//! A votação de um override (`goa2/server/overrides.py`): uma proposta por vez, votam os jogadores
-//! **conectados** quando ela é aberta, passa com mais da metade, vence em 120 s. É coordenação, não
-//! estado de jogo: não se grava, não aparece na visão e some num reinício. Só o resultado entra no
+//! The vote on an override (`goa2/server/overrides.py`): one proposal at a time, the players
+//! **connected** when it is opened vote, it passes with more than half, expires in 120 s. It is coordination, not
+//! game state: it is not saved, does not appear in the view and vanishes on a restart. Only the result enters the
 //! log (`ov_rewind`).
 //!
-//! Existem as cinco famílias: `rewind` (F5), `pause` (F6, o consenso que congela o relógio) e as da
-//! F7: `patch` e `unstick` (as 19 operações do motor, `goa2::engine::overrides`) e `reveal_player`
-//! (a mesa entrega o link de um lugar; não muda a partida).
+//! All five families exist: `rewind` (F5), `pause` (F6, the consensus that freezes the clock) and those of
+//! F7: `patch` and `unstick` (the engine's 19 operations, `goa2::engine::overrides`) and `reveal_player`
+//! (the table delivers a seat's link; does not change the game).
 
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -13,44 +13,44 @@ use std::time::{Duration, Instant};
 /// `FAMILIES`.
 pub const FAMILIES: [&str; 5] = ["patch", "unstick", "rewind", "pause", "reveal_player"];
 
-/// O que muda de uma proposta para outra: a família e o que ela leva.
+/// What changes from one proposal to another: the family and what it carries.
 #[derive(Clone, Debug)]
 pub struct Draft {
     pub family: &'static str,
-    /// A operação (`patch` e `unstick`).
+    /// The operation (`patch` and `unstick`).
     pub op: Option<String>,
-    /// Os argumentos **como o cliente os mandou** (`patch`, `unstick`) ou `{"hero_id"}`
-    /// (`reveal_player`); um objeto vazio nas outras.
+    /// The arguments **as the client sent them** (`patch`, `unstick`) or `{"hero_id"}`
+    /// (`reveal_player`); an empty object in the others.
     pub args: Value,
     pub to: Option<usize>,
     pub summary: String,
 }
 
-/// Uma proposta aberta, de qualquer das cinco famílias.
+/// An open proposal, of any of the five families.
 #[derive(Clone, Debug)]
 pub struct Proposal {
-    /// 12 dígitos hexadecimais (`uuid4().hex[:12]`).
+    /// 12 hexadecimal digits (`uuid4().hex[:12]`).
     pub id: String,
     pub proposer: String,
-    /// `"patch"`, `"unstick"`, `"rewind"`, `"pause"` ou `"reveal_player"`.
+    /// `"patch"`, `"unstick"`, `"rewind"`, `"pause"` or `"reveal_player"`.
     pub family: &'static str,
     pub op: Option<String>,
     pub args: Value,
-    /// Posição (no log) antes da qual a partida volta; só o rewind tem.
+    /// Position (in the log) before which the game goes back; only the rewind has it.
     pub to: Option<usize>,
     pub summary: String,
-    /// Os jogadores conectados no momento da proposta, em ordem.
+    /// The players connected at the time of the proposal, in order.
     pub eligible: Vec<String>,
-    /// `hero_id → voto`.
+    /// `hero_id -> vote`.
     pub votes: Vec<(String, bool)>,
-    /// `time.time() + prazo`, para a mensagem.
+    /// `time.time() + deadline`, for the message.
     pub expires_at: f64,
-    /// O mesmo prazo no relógio do processo, para a tarefa da partida acordar.
+    /// The same deadline on the process clock, for the game task to wake.
     pub deadline: Instant,
 }
 
 impl Proposal {
-    /// A proposta nova, com o voto "sim" do proponente.
+    /// The new proposal, with the proposer's "yes" vote.
     pub fn open(
         id: String,
         proposer: String,
@@ -74,7 +74,7 @@ impl Proposal {
         }
     }
 
-    /// A proposta de rewind nova.
+    /// The new rewind proposal.
     pub fn new(
         id: String,
         proposer: String,
@@ -93,7 +93,7 @@ impl Proposal {
         Proposal::open(id, proposer, draft, eligible, now, timeout)
     }
 
-    /// A proposta de pausa (`family: "pause"`): sem `to`, sem `op`, sem `args`.
+    /// The pause proposal (`family: "pause"`): no `to`, no `op`, no `args`.
     pub fn pause(
         id: String,
         proposer: String,
@@ -111,7 +111,7 @@ impl Proposal {
         Proposal::open(id, proposer, draft, eligible, now, timeout)
     }
 
-    /// Mais da metade dos eleitores.
+    /// More than half of the voters.
     pub fn threshold(&self) -> usize {
         self.eligible.len() / 2 + 1
     }
@@ -120,7 +120,7 @@ impl Proposal {
         self.votes.iter().filter(|(_, v)| *v).count()
     }
 
-    /// `{"yes": [...], "no": [...]}`, cada lista em ordem alfabética.
+    /// `{"yes": [...], "no": [...]}`, each list in alphabetical order.
     pub fn tally(&self) -> Value {
         let side = |want: bool| {
             let mut ids: Vec<&str> = self
@@ -135,7 +135,7 @@ impl Proposal {
         json!({"yes": side(true), "no": side(false)})
     }
 
-    /// Quem votou "sim", em ordem alfabética (o `voters` do log).
+    /// Whoever voted "yes", in alphabetical order (the log's `voters`).
     pub fn voters(&self) -> Vec<&str> {
         let mut ids: Vec<&str> = self
             .votes
@@ -147,7 +147,7 @@ impl Proposal {
         ids
     }
 
-    /// `"applied"` ou `"rejected"` quando já se decidiu, `None` enquanto está aberta.
+    /// `"applied"` or `"rejected"` once decided, `None` while open.
     pub fn outcome(&self) -> Option<&'static str> {
         let yes = self.yes();
         let no = self.votes.len() - yes;
@@ -160,7 +160,7 @@ impl Proposal {
         None
     }
 
-    /// `register_vote`: só vota quem estava conectado na proposta; votar de novo troca o voto.
+    /// `register_vote`: only whoever was connected at the proposal votes; voting again changes the vote.
     pub fn vote(&mut self, hero: &str, approve: bool) -> Result<(), &'static str> {
         if !self.eligible.iter().any(|h| h == hero) {
             return Err("Only players connected at proposal time may vote");
@@ -195,8 +195,8 @@ impl Proposal {
         json!({"type": "OVERRIDE_UPDATED", "proposal_id": self.id, "tally": self.tally()})
     }
 
-    /// `OVERRIDE_RESOLVED`: `outcome` é `applied`, `rejected`, `expired` ou `cancelled`; `reason`
-    /// (`{code, message}`) só quando a recusa tem causa.
+    /// `OVERRIDE_RESOLVED`: `outcome` is `applied`, `rejected`, `expired` or `cancelled`; `reason`
+    /// (`{code, message}`) only when the refusal has a cause.
     pub fn resolved_msg(&self, outcome: &str, reason: Option<Value>) -> Value {
         let mut m = Map::new();
         m.insert("type".into(), json!("OVERRIDE_RESOLVED"));
@@ -210,7 +210,7 @@ impl Proposal {
     }
 }
 
-/// `bool(x)` do Python para o `approve` do voto.
+/// Python's `bool(x)` for the vote's `approve`.
 pub fn py_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
@@ -222,8 +222,8 @@ pub fn py_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// O `to` de um `PROPOSE_OVERRIDE` de rewind: um inteiro não negativo (`true` e `5.0` não valem,
-/// como `isinstance(x, int)` e `isinstance(x, bool)` no Python).
+/// The `to` of a rewind `PROPOSE_OVERRIDE`: a non-negative integer (`true` and `5.0` do not count,
+/// like `isinstance(x, int)` and `isinstance(x, bool)` in Python).
 pub fn rewind_target(data: &Map<String, Value>) -> Option<usize> {
     match data.get("to")? {
         Value::Number(n) => n.as_u64().and_then(|v| usize::try_from(v).ok()),
@@ -248,9 +248,9 @@ mod tests {
 
     #[test]
     fn it_passes_with_more_than_half_and_fails_when_the_majority_is_out_of_reach() {
-        // Um só jogador: o "sim" do proponente basta.
+        // One player: the proposer's "yes" is enough.
         assert_eq!(proposal(&["a"]).outcome(), Some("applied"));
-        // Dois: precisa dos dois; um "não" derruba de imediato.
+        // Two: both are needed; a "no" defeats it immediately.
         let mut two = proposal(&["a", "b"]);
         assert_eq!(two.threshold(), 2);
         assert_eq!(two.outcome(), None);
@@ -258,7 +258,7 @@ mod tests {
         assert_eq!(two.outcome(), Some("rejected"));
         two.vote("b", true).unwrap();
         assert_eq!(two.outcome(), Some("applied"));
-        // Quatro: três votos "sim"; dois "não" já decidem.
+        // Four: three "yes" votes; two "no" already decide.
         let mut four = proposal(&["a", "b", "c", "d"]);
         assert_eq!(four.threshold(), 3);
         four.vote("b", false).unwrap();

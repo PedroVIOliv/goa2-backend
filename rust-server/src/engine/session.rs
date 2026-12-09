@@ -1,21 +1,21 @@
-//! A sessão do jogo ao vivo: uma jogada de jogador (carta, passe, resposta), o resultado dela e
-//! os textos de erro que o frontend mostra.
+//! The live game's session: a player's move (card, pass, answer), its result and
+//! the error texts the frontend shows.
 //!
-//! Referência: `goa2/engine/session.py` (`GameSession`, `SessionResult`) e os tratadores de
-//! `goa2/server/ws.py` (`_handle_commit_card`, `_handle_pass_turn`, `_handle_submit_input`) com as
-//! validações de `goa2/server/errors.py`. Sem rede e sem relógio: o servidor só entrega a jogada.
+//! Reference: `goa2/engine/session.py` (`GameSession`, `SessionResult`) and the handlers of
+//! `goa2/server/ws.py` (`_handle_commit_card`, `_handle_pass_turn`, `_handle_submit_input`) with the
+//! validations of `goa2/server/errors.py`. No network and no clock: the server only delivers the move.
 //!
-//! O treino não usa a sessão: chama `phases` e `engine` direto, e por isso não paga nada por ela.
-//! Fora do `State` fica o que só o jogo ao vivo precisa (`last_phase`, o id do pedido em aberto
-//! e a foto do desfazer).
+//! Training does not use the session: it calls `phases` and `engine` directly, and so pays nothing for it.
+//! Outside the `State` stays what only the live game needs (`last_phase`, the open request's id
+//! and the undo snapshot).
 //!
-//! **Desfazer** (`GameSession._manage_rollback` e `rollback`): com `GameOptions::undo`, a sessão
-//! guarda **uma** foto (`State` clonado, ~5 KB) tirada no primeiro pedido acionável do dono do
-//! turno (a âncora), com o `request_id` dele; `rollback` devolve a foto e roda a pilha de novo,
-//! e o pedido volta com o id da âncora. As marcas de fronteira e de congelamento
-//! (`rollback_reanchor_pending`, `rollback_frozen`) são do motor (`engine::manage_rollback`);
-//! aqui só se decide quando a foto cai. Desligado (o padrão), nada é copiado e `can_rollback`
-//! nunca aparece.
+//! **Undo** (`GameSession._manage_rollback` and `rollback`): with `GameOptions::undo`, the session
+//! keeps **one** snapshot (cloned `State`, ~5 KB) taken at the first actionable request of the turn's
+//! owner (the anchor), with its `request_id`; `rollback` gives the snapshot back and runs the stack again,
+//! and the request comes back with the anchor's id. The boundary and freeze marks
+//! (`rollback_reanchor_pending`, `rollback_frozen`) belong to the engine (`engine::manage_rollback`);
+//! here we only decide when the snapshot drops. Off (the default), nothing is copied and `can_rollback`
+//! never shows up.
 
 use crate::data::Action;
 use crate::domain::board::Hex;
@@ -57,21 +57,21 @@ impl ResultType {
     }
 }
 
-/// `SessionResult`, já como vai no fio e antes do filtro por jogador.
+/// `SessionResult`, already as it goes on the wire and before the per-player filter.
 #[derive(Clone, Debug)]
 pub struct SessionResult {
     pub result_type: ResultType,
     pub phase: Phase,
-    /// "RED" ou "BLUE", só com a partida acabada.
+    /// "RED" or "BLUE", only with the game over.
     pub winner: Option<&'static str>,
-    /// `GameEvent.model_dump()` de cada evento, na ordem.
+    /// `GameEvent.model_dump()` of each event, in order.
     pub events: Vec<Value>,
-    /// `InputRequest.to_dict()` do pedido em aberto, com o `request_id` na frente.
+    /// `InputRequest.to_dict()` of the open request, with the `request_id` in front.
     pub input_request: Option<Value>,
 }
 
-/// Por que um comando foi recusado. `Display` dá o texto do `ERROR` (o do Python onde a regra é
-/// a mesma). O estado não muda.
+/// Why a command was refused. `Display` gives the `ERROR` text (Python's where the rule is
+/// the same). The state does not change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
     /// `InvalidPhaseError`.
@@ -83,51 +83,51 @@ pub enum CommandError {
     CardNotInHand { card_id: String, hero_id: String },
     /// `NotYourTurnError`.
     NotYourTurn { actual: String, expected: String },
-    /// `phases.commit_card`: o herói já jogou a carta do turno.
+    /// `phases.commit_card`: the hero already played the turn's card.
     AlreadyCommitted { hero_id: String },
-    /// `phases.commit_card`: o herói de duas cartas já jogou as duas.
+    /// `phases.commit_card`: the two-card hero already played both.
     AlreadyCommittedTwo { hero_id: String },
-    /// `phases.commit_card`: o herói de duas cartas já fechou o planejamento.
+    /// `phases.commit_card`: the two-card hero already closed planning.
     AlreadyFinishedPlanning { hero_id: String },
-    /// `phases.pass_turn`: o herói já fechou o planejamento.
+    /// `phases.pass_turn`: the hero already closed planning.
     AlreadyPassed { hero_id: String },
-    /// `phases.pass_turn` com cartas na mão.
+    /// `phases.pass_turn` with cards in hand.
     CannotPass { hero_id: String, cards: usize },
-    /// `GameSession.advance` no planejamento.
+    /// `GameSession.advance` in planning.
     AdvanceInPlanning,
-    /// `handler.submit_input` sem passo esperando.
+    /// `handler.submit_input` with no step waiting.
     NoPendingStep,
-    /// `handler.submit_input`: o passo do topo não emitiu pedido.
+    /// `handler.submit_input`: the top step did not emit a request.
     NoIssuedRequest,
-    /// `handler.submit_input`: o `request_id` não é o do pedido em aberto.
+    /// `handler.submit_input`: the `request_id` is not that of the open request.
     RequestIdMismatch { got: String, expected: String },
-    /// `GameSession.rollback`: sem foto, foto de outro dono, desfazer congelado ou fronteira
-    /// depois da âncora.
+    /// `GameSession.rollback`: no snapshot, snapshot of another owner, undo frozen or boundary
+    /// after the anchor.
     NoRollbackSnapshot,
-    /// A resposta não é nada que o motor saiba ler: o Python (que aceita qualquer JSON e deixa o
-    /// passo pedir de novo) não tem este erro.
+    /// The answer is nothing the engine can read: Python (which accepts any JSON and lets the
+    /// step ask again) does not have this error.
     InvalidSelection,
-    /// `phases.uncommit_card`: sem carta confirmada neste turno.
+    /// `phases.uncommit_card`: no confirmed card this turn.
     NothingToTakeBack { hero_id: String },
-    /// `phases.uncommit_card`: o herói passou (mão vazia).
+    /// `phases.uncommit_card`: the hero passed (empty hand).
     PassedNothingToTakeBack { hero_id: String },
-    /// `phases.finish_planning` antes de confirmar uma carta.
+    /// `phases.finish_planning` before confirming a card.
     FinishBeforeCommit { hero_id: String },
-    /// `starting_positions`: a mudança foi recusada.
+    /// `starting_positions`: the change was refused.
     Position(PositionError),
-    /// A mensagem não tem o que o tratador do `ws.py` exige dela (`ValueError` do tratador).
+    /// The message lacks what the `ws.py` handler requires of it (the handler's `ValueError`).
     BadMessage(&'static str),
-    /// `CHEATS_GOLD` recusado. O Python **devolve** estes (`{"type": "ERROR"}` como resposta) em
-    /// vez de levantá-los: o servidor ainda manda a `STATE_UPDATE` a todos (`is_returned`).
+    /// `CHEATS_GOLD` refused. Python **returns** these (`{"type": "ERROR"}` as a response) instead
+    /// of raising them: the server still sends the `STATE_UPDATE` to everyone (`is_returned`).
     Cheats(CheatsError),
 }
 
-/// Por que um `CHEATS_GOLD` foi recusado. `Display` é o texto do Python, menos `AmountTooLarge`:
-/// o ouro do Rust cabe em 16 bits e o Python não tem teto.
+/// Why a `CHEATS_GOLD` was refused. `Display` is Python's text, except `AmountTooLarge`:
+/// Rust's gold fits in 16 bits and Python has no cap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheatsError {
     Disabled,
-    /// O texto do `hero_id` pedido, como o Python o escreveria.
+    /// The text of the requested `hero_id`, as Python would write it.
     UnknownHero(String),
     BadAmount,
     AmountTooLarge,
@@ -145,8 +145,8 @@ impl fmt::Display for CheatsError {
 }
 
 impl CommandError {
-    /// O tratador do Python **devolveu** este erro em vez de levantá-lo: o autor recebe o `ERROR`
-    /// e, como a jogada é uma mutação, todos recebem a `STATE_UPDATE` (sem eventos).
+    /// Python's handler **returned** this error instead of raising it: the author receives the `ERROR`
+    /// and, since the move is a mutation, everyone receives the `STATE_UPDATE` (without events).
     pub fn is_returned(&self) -> bool {
         matches!(self, CommandError::Cheats(_))
     }
@@ -223,7 +223,7 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-/// `repr()` de um texto do Python (aspas simples, ou duplas se o texto tem só aspas simples).
+/// `repr()` of a Python text (single quotes, or double if the text has only single quotes).
 pub fn py_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -252,66 +252,66 @@ pub fn py_repr(text: &str) -> String {
     out
 }
 
-/// O que só o jogo ao vivo escolhe na criação da partida. O padrão é tudo desligado (o treino e
-/// qualquer partida sem a opção); o servidor liga o que o Python já tem.
+/// What only the live game chooses at game creation. The default is everything off (training and
+/// any game without the option); the server turns on what Python already has.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct GameOptions {
-    /// Foto e âncora do desfazer (`create_rollback_snapshots`).
+    /// Snapshot and anchor of the undo (`create_rollback_snapshots`).
     pub undo: bool,
 }
 
-/// A foto do desfazer (`_rollback_snapshot` e `_rollback_actor_id`). Fica numa `Arc` porque não
-/// muda depois de tirada: copiar a sessão (a transação de cada comando) não copia o estado.
+/// The undo snapshot (`_rollback_snapshot` and `_rollback_actor_id`). Kept in an `Arc` because it does not
+/// change after being taken: copying the session (each command's transaction) does not copy the state.
 #[derive(Debug)]
 struct Photo {
-    /// O estado no momento da âncora, com o pedido da âncora em aberto e sem eventos.
+    /// The state at the moment of the anchor, with the anchor's request open and without events.
     state: State,
-    /// O `request_id` da âncora: é o que o pedido leva de volta depois do desfazer.
+    /// The anchor's `request_id`: it is what the request carries back after the undo.
     request_id: u128,
-    /// De quem é a foto (`rollback_owner` no momento dela).
+    /// Whose the snapshot is (`rollback_owner` at its moment).
     owner: EntityId,
 }
 
-/// `GameSession`: o que o jogo ao vivo guarda ao lado do `State`.
+/// `GameSession`: what the live game keeps next to the `State`.
 #[derive(Clone, Debug)]
 pub struct Session {
-    /// `_last_phase`: só o `PHASE_CHANGED` e o planejamento o atualizam, como no Python.
+    /// `_last_phase`: only `PHASE_CHANGED` and planning update it, as in Python.
     last_phase: Phase,
     seed: u128,
-    /// Quantas vezes a partida voltou por rewind (`ov_rewind`): entra na conta do `request_id`, para
-    /// que depois do rewind os ids sejam todos novos, como os `uuid4` do Python. Refazer o log
-    /// reconta o mesmo número.
+    /// How many times the game went back by rewind (`ov_rewind`): goes into the `request_id` computation, so
+    /// that after the rewind the ids are all new, like Python's `uuid4`. Replaying the log
+    /// recounts the same number.
     epoch: u64,
-    /// Pedidos já emitidos: gera o `request_id` seguinte.
+    /// Requests already emitted: generates the next `request_id`.
     issued: u64,
-    /// O `request_id` do pedido em aberto (`pending_request_id` do passo do topo).
+    /// The open request's `request_id` (the top step's `pending_request_id`).
     request_id: Option<u128>,
-    /// O id de cada herói da mesa (o `individual_winner_id` é um deles).
+    /// The id of each hero at the table (the `individual_winner_id` is one of them).
     hero_ids: Vec<&'static str>,
     /// `_create_rollback_snapshots`.
     undo: bool,
-    /// Uma foto no máximo: a âncora do trecho atual.
+    /// One snapshot at most: the current stretch's anchor.
     photo: Option<Arc<Photo>>,
-    /// Os pedidos de troca de posição inicial pendentes (`starting_position_requests`): estado de
-    /// tela, fora do `State` e fora do log (`starting_positions`). No máximo um por herói que
-    /// pede, então a lista é curta.
+    /// The pending starting-position swap requests (`starting_position_requests`): screen
+    /// state, outside the `State` and outside the log (`starting_positions`). At most one per hero who
+    /// asks, so the list is short.
     swaps: Vec<SwapRequest>,
-    /// Pedidos de troca já feitos: gera o id seguinte (`swap_id`).
+    /// Swap requests already made: generates the next id (`swap_id`).
     swaps_issued: u64,
 }
 
-/// O que o log guarda de uma mudança de posição inicial aceita (`record_starting_position`): só a
-/// mudança, nunca o pedido.
+/// What the log keeps of an accepted starting-position change (`record_starting_position`): only the
+/// change, never the request.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PositionRecord {
-    /// O herói foi para `to`.
+    /// The hero went to `to`.
     Move { hero: u8, to: Hex },
-    /// `requester` trocou de lugar com `with` (quem respondeu).
+    /// `requester` swapped places with `with` (whoever answered).
     Swap { requester: u8, with: u8 },
 }
 
 impl PositionRecord {
-    /// A linha do log, sem o `ts`: `{"type", "r": 1, "t": 1, "hero", "sel"}`, como o Python.
+    /// The log line, without the `ts`: `{"type", "r": 1, "t": 1, "hero", "sel"}`, like Python.
     pub fn to_record(self, game: &Game) -> Map<String, Value> {
         let (hero, sel) = match self {
             PositionRecord::Move { hero, to } => (
@@ -333,8 +333,8 @@ impl PositionRecord {
     }
 }
 
-/// Uma trapaça de ouro aceita: quem recebeu e quanto, para o log (`record_cheat_gold`), e o
-/// resultado do comando.
+/// An accepted gold cheat: who received it and how much, for the log (`record_cheat_gold`), and the
+/// command's result.
 #[derive(Clone, Debug)]
 pub struct GoldCheat {
     pub target: u8,
@@ -342,8 +342,8 @@ pub struct GoldCheat {
     pub result: SessionResult,
 }
 
-/// O id do herói como `&'static str`, para o `winner` do resultado sair sem alocar. Cada id é
-/// guardado uma vez para o processo inteiro: o total é o dos heróis do pool, sem teto novo.
+/// The hero's id as `&'static str`, so the result's `winner` comes out without allocating. Each id is
+/// kept once for the whole process: the total is that of the pool's heroes, with no new cap.
 fn intern(id: &str) -> &'static str {
     static IDS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
     let mut ids = IDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -362,7 +362,7 @@ fn splitmix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// O id como o `uuid4().hex` do Python: 32 dígitos hexadecimais, com os bits de versão e variante.
+/// The id like Python's `uuid4().hex`: 32 hexadecimal digits, with the version and variant bits.
 fn id_hex(id: u128) -> String {
     format!("{id:032x}")
 }
@@ -383,22 +383,22 @@ impl Session {
         }
     }
 
-    /// Os pedidos de troca de posição pendentes, para a visão.
+    /// The pending swap requests, for the view.
     pub fn swap_requests(&self) -> &[SwapRequest] {
         &self.swaps
     }
 
-    /// O que o servidor guarda dos pedidos de troca para a partida sobreviver a um reinício:
-    /// quantos pedidos já foram feitos (o contador dos ids) e os que estão pendentes. Sem custo
-    /// quando ninguém pediu troca (`(0, [])`).
+    /// What the server keeps of the swap requests so the game survives a restart:
+    /// how many requests were already made (the id counter) and the pending ones. No cost
+    /// when nobody asked for a swap (`(0, [])`).
     pub fn swap_state(&self) -> (u64, &[SwapRequest]) {
         (self.swaps_issued, &self.swaps)
     }
 
-    /// Devolve à sessão refeita do log os pedidos de troca que o disco guardou. Fica só o que
-    /// ainda vale: dois heróis da mesa, os dois ainda sem carta confirmada em R1T1 (o que o
-    /// `clear_requests` teria apagado). O contador dos ids volta inteiro: um id velho que um
-    /// cliente reenvie nunca pode casar com um pedido novo.
+    /// Gives back to the session replayed from the log the swap requests that the disk kept. Only what
+    /// still applies stays: two heroes at the table, both still with no card confirmed in R1T1 (what
+    /// `clear_requests` would have erased). The id counter comes back whole: an old id that a
+    /// client resends can never match a new request.
     pub fn restore_swaps(&mut self, st: &State, issued: u64, requests: Vec<SwapRequest>) {
         let heroes = self.hero_ids.len();
         self.swaps_issued = issued;
@@ -414,9 +414,9 @@ impl Session {
             .collect();
     }
 
-    /// O id do próximo pedido de troca: da semente, do número de voltas e de um contador próprio
-    /// (o dos pedidos de resposta não pode andar com um pedido que o log não guarda), com o
-    /// formato do `uuid4().hex`. Só conta quando o pedido é aceito.
+    /// The id of the next swap request: from the seed, the number of passes and its own counter
+    /// (that of the answer requests cannot move with a request the log does not keep), with the
+    /// `uuid4().hex` format. Only counts when the request is accepted.
     fn swap_id(&self) -> u128 {
         let n = self.swaps_issued + 1;
         let lap = self.epoch.wrapping_mul(0xa24b_aed4_963e_e407);
@@ -429,15 +429,15 @@ impl Session {
         (id & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
     }
 
-    /// A sessão de uma partida refeita depois de `epoch` voltas por rewind (o log conta quantas).
+    /// The session of a game replayed after `epoch` rewind passes (the log counts how many).
     pub fn with_epoch(mut self, epoch: u64) -> Session {
         self.epoch = epoch;
         self
     }
 
-    /// O próximo `request_id`. Sai da semente da partida, do número de voltas e de um contador:
-    /// igual para a mesma partida e único nela. O servidor não depende de o id ser imprevisível
-    /// (ele só confere o eco). Sem rewind (`epoch` 0) a conta é a de antes.
+    /// The next `request_id`. Comes from the game's seed, the number of passes and a counter:
+    /// the same for the same game and unique within it. The server does not depend on the id being unpredictable
+    /// (it only checks the echo). Without a rewind (`epoch` 0) the computation is the old one.
     fn next_request_id(&mut self) -> u128 {
         self.issued += 1;
         let lap = self.epoch.wrapping_mul(0xa24b_aed4_963e_e407);
@@ -449,13 +449,13 @@ impl Session {
         (id & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
     }
 
-    /// O `request_id` do pedido em aberto.
+    /// The open request's `request_id`.
     pub fn request_id(&self) -> Option<String> {
         self.request_id.map(id_hex)
     }
 
-    /// `InputRequest.to_dict()` do pedido em aberto, sem filtro por jogador: o `request_id` na
-    /// frente e o resto como `wire::request_json`. `None` sem pedido.
+    /// `InputRequest.to_dict()` of the open request, without a per-player filter: the `request_id` in
+    /// front and the rest like `wire::request_json`. `None` with no request.
     pub fn input_request(&self, game: &Game, st: &State) -> Option<Value> {
         let request = st.request.as_ref()?;
         let id = self.request_id?;
@@ -468,8 +468,8 @@ impl Session {
         Some(Value::Object(out))
     }
 
-    /// `state.winner` / `individual_winner_id` / vidas zeradas (`_determine_winner`), só com a
-    /// partida acabada: é o que o `SessionResult` e o `STATE_UPDATE` mostram.
+    /// `state.winner` / `individual_winner_id` / zeroed lives (`_determine_winner`), only with the
+    /// game over: it is what the `SessionResult` and the `STATE_UPDATE` show.
     pub fn winner(&self, st: &State) -> Option<&'static str> {
         if st.phase != Phase::GameOver {
             return None;
@@ -487,10 +487,10 @@ impl Session {
         }
     }
 
-    /// `GameSession._manage_rollback`: tira ou derruba a foto e liga o `can_rollback` do pedido em
-    /// aberto. `boundary` diz se a marca de fronteira estava de pé no pedido
-    /// (`process_stack_anchored`). Desligado, a foto nunca existe e `can_rollback` nunca liga: não
-    /// há nada a fazer.
+    /// `GameSession._manage_rollback`: takes or drops the snapshot and turns on the open request's
+    /// `can_rollback`. `boundary` says whether the boundary mark was up in the request
+    /// (`process_stack_anchored`). Off, the snapshot never exists and `can_rollback` never turns on: there
+    /// is nothing to do.
     fn manage_rollback(&mut self, st: &mut State, boundary: bool) {
         if !self.undo {
             return;
@@ -506,21 +506,21 @@ impl Session {
             self.photo = None;
             return;
         }
-        // Uma fronteira dentro de um passo (mina, palpite) invalida a foto de antes dela.
+        // A boundary inside a step (mine, guess) invalidates the snapshot from before it.
         if boundary {
             self.photo = None;
         }
-        // Pedido de outro jogador: fronteira do trecho (a marca é posta pelo motor).
+        // A request to another player: stretch boundary (the mark is set by the engine).
         if !crate::engine::is_owner_input(st, request, owner) {
             self.photo = None;
             return;
         }
-        // O dono do turno mudou.
+        // The turn's owner changed.
         if self.photo.as_ref().is_some_and(|p| p.owner != owner) {
             self.photo = None;
         }
         if self.photo.is_none() {
-            // O `ConfirmResolutionStep` herda a foto de um pedido anterior, nunca cria uma.
+            // `ConfirmResolutionStep` inherits the snapshot of an earlier request, never creates one.
             let confirm_only = matches!(
                 st.stack.last(),
                 Some(f) if matches!(f.step, Step::ConfirmResolution { .. })
@@ -542,31 +542,31 @@ impl Session {
         }
     }
 
-    /// Congela o desfazer até o fim da resolução (escolha automática por fim de tempo ou por bot:
-    /// `rollback_frozen` e a foto descartada). O motor pula o `ConfirmResolutionStep`.
+    /// Freezes the undo until the end of the resolution (automatic choice by timeout or by bot:
+    /// `rollback_frozen` and the snapshot discarded). The engine skips `ConfirmResolutionStep`.
     pub fn freeze_rollback(&mut self, st: &mut State) {
         st.ctx.set(Key::RollbackFrozen, Val::Bool(true));
         self.photo = None;
     }
 
-    /// Um override trocou o tabuleiro sob o pedido em aberto: o id que o cliente tem deixa de valer
-    /// (o Python zera o `pending_request_id` do passo do topo). O pedido refeito ganha outro.
+    /// An override swapped the board under the open request: the id the client has stops being valid
+    /// (Python zeroes the top step's `pending_request_id`). The redone request gets another.
     pub fn forget_request(&mut self) {
         self.request_id = None;
     }
 
-    /// O resultado de uma pilha que um override refez (`advance(None)`): o mesmo `_build_result`.
+    /// The result of a stack that an override redid (`advance(None)`): the same `_build_result`.
     pub fn finish_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
         self.build_result(game, st, boundary)
     }
 
-    /// `_build_result` depois de rodar a pilha; `boundary` vem de `process_stack_anchored`.
+    /// `_build_result` after running the stack; `boundary` comes from `process_stack_anchored`.
     fn build_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
         self.build_result_keeping(game, st, boundary, None)
     }
 
-    /// `build_result`; com `keep`, um pedido que continua aberto leva o mesmo `request_id` (o passo
-    /// que pergunta de novo guarda o `pending_request_id`).
+    /// `build_result`; with `keep`, a request that stays open carries the same `request_id` (the step
+    /// that asks again keeps the `pending_request_id`).
     fn build_result_keeping(
         &mut self,
         game: &Game,
@@ -587,9 +587,9 @@ impl Session {
         self.result(game, st, events)
     }
 
-    /// `ROLLBACK`: confere quem pode (`_handle_rollback`) e devolve a foto (`GameSession.rollback`).
-    /// O pedido volta com o `request_id` e o `can_rollback` da âncora. O relógio não entra aqui:
-    /// ele não está no `State`, então voltar não devolve tempo.
+    /// `ROLLBACK`: checks who can (`_handle_rollback`) and gives back the snapshot (`GameSession.rollback`).
+    /// The request comes back with the anchor's `request_id` and `can_rollback`. The clock does not enter here:
+    /// it is not in the `State`, so going back does not give time back.
     pub fn rollback(
         &mut self,
         game: &Game,
@@ -603,7 +603,7 @@ impl Session {
                 expected: "(no active actor)".into(),
             });
         };
-        // Quem responde ao pedido em aberto (`ManagedGame.current_responder`).
+        // Who answers the open request (`ManagedGame.current_responder`).
         let responder = match &st.request {
             Some(r) => player_id(game, r.player),
             None => game.entity_py_id(&st.entities[actor as usize]),
@@ -629,8 +629,8 @@ impl Session {
             self.photo = None;
             return Err(CommandError::NoRollbackSnapshot);
         };
-        // A foto continua: o jogador pode voltar de novo depois de escolher outra vez. Os eventos
-        // são só os da pilha rodando de novo.
+        // The snapshot continues: the player can go back again after choosing once more. The events
+        // are only those of the stack running again.
         *st = photo.state.clone();
         process_stack(game, st);
         let events: Vec<Value> = st
@@ -666,7 +666,7 @@ impl Session {
         }
     }
 
-    /// `_check_after_planning`: só roda a pilha se a fase mudou.
+    /// `_check_after_planning`: only runs the stack if the phase changed.
     fn after_planning(&mut self, game: &Game, st: &mut State) -> SessionResult {
         if st.phase == self.last_phase {
             drop(st.take_events());
@@ -694,7 +694,7 @@ impl Session {
         })
     }
 
-    /// `COMMIT_CARD`: fase, carta na mão, depois o motor. `card_id` é o texto que o cliente mandou.
+    /// `COMMIT_CARD`: phase, card in hand, then the engine. `card_id` is the text the client sent.
     pub fn commit_card(
         &mut self,
         game: &Game,
@@ -725,7 +725,7 @@ impl Session {
         hero: u8,
         card: CardId,
     ) -> Result<SessionResult, CommandError> {
-        // A segunda carta de quem joga duas (Emmitt) não limpa os pedidos de troca de posição.
+        // The second card of whoever plays two (Emmitt) does not clear the starting-position swap requests.
         let second = st.pending_inputs.iter().any(|(h, _)| *h == hero);
         phases::commit_card(game, st, hero, card).map_err(|e| match e {
             InputError::AlreadyCommitted(h) => CommandError::AlreadyCommitted {
@@ -737,7 +737,7 @@ impl Session {
             InputError::AlreadyFinishedPlanning(h) => CommandError::AlreadyFinishedPlanning {
                 hero_id: game.heroes[h as usize].id.clone(),
             },
-            // Fase e carta já foram conferidas acima; o resto não é entrada de jogador.
+            // Phase and card were already checked above; the rest is not player input.
             _ => CommandError::InvalidSelection,
         })?;
         if !second {
@@ -769,10 +769,10 @@ impl Session {
         Ok(self.after_planning(game, st))
     }
 
-    /// `UNCOMMIT_CARD`: a carta confirmada volta para a mão (`GameSession.uncommit_card`). O
-    /// resultado é o de qualquer jogada de planejamento que não muda a fase (`ACTION_COMPLETE`,
-    /// sem eventos). O Python também recusa quando o relógio travou o planejamento por uma
-    /// escolha automática (`planning_locked_by_timeout`): isso é da fatia do relógio (F6).
+    /// `UNCOMMIT_CARD`: the confirmed card goes back to the hand (`GameSession.uncommit_card`). The
+    /// result is that of any planning move that does not change the phase (`ACTION_COMPLETE`,
+    /// without events). Python also refuses when the clock locked planning through an
+    /// automatic choice (`planning_locked_by_timeout`): that belongs to the clock slice (F6).
     pub fn uncommit_card(
         &mut self,
         game: &Game,
@@ -810,9 +810,9 @@ impl Session {
         Ok(self.after_planning(game, st))
     }
 
-    /// `STARTING_POSITION` (`_handle_starting_position`): `op` é `move`, `request_swap`,
-    /// `respond_swap` ou `cancel`. Devolve o que o log deve guardar (só a mudança aceita; pedir,
-    /// recusar e cancelar não vão para o log). Em erro nada muda, nem os pedidos pendentes.
+    /// `STARTING_POSITION` (`_handle_starting_position`): `op` is `move`, `request_swap`,
+    /// `respond_swap` or `cancel`. Returns what the log must keep (only the accepted change; asking,
+    /// refusing and canceling do not go to the log). On error nothing changes, not even the pending requests.
     pub fn starting_position(
         &mut self,
         game: &Game,
@@ -876,8 +876,8 @@ impl Session {
         }
     }
 
-    /// A mudança de posição de um registro do log (`starting_position`): de confiança, não toca
-    /// nos pedidos (o log nunca os guarda).
+    /// The starting-position change of a log record (`starting_position`): trusted, does not touch
+    /// the requests (the log never keeps them).
     pub fn replay_position(
         &mut self,
         game: &Game,
@@ -894,9 +894,9 @@ impl Session {
         Ok(())
     }
 
-    /// `CHEATS_GOLD` (`_handle_cheats_gold`): `hero_id` (quem recebe, qualquer herói da mesa) e
-    /// `amount` (inteiro de 1 a 65535: o ouro do motor tem 16 bits, e o Python não tem teto). As
-    /// recusas do Python que são **devolvidas** (`CommandError::is_returned`) vêm antes da fase.
+    /// `CHEATS_GOLD` (`_handle_cheats_gold`): `hero_id` (who receives, any hero at the table) and
+    /// `amount` (integer from 1 to 65535: the engine's gold is 16 bits, and Python has no cap). The
+    /// Python refusals that are **returned** (`CommandError::is_returned`) come before the phase.
     pub fn cheats_gold(
         &mut self,
         game: &Game,
@@ -907,7 +907,7 @@ impl Session {
             return Err(CommandError::Cheats(CheatsError::Disabled));
         }
         Self::require_planning(st)?;
-        // `data.get("hero_id", "")`: ausente é o texto vazio.
+        // `data.get("hero_id", "")`: absent is the empty text.
         let wanted = data.get("hero_id").map(py_str).unwrap_or_default();
         let target =
             data.get("hero_id")
@@ -945,8 +945,8 @@ impl Session {
         })
     }
 
-    /// `validate_input_turn`, `validate_tie_breaker_scope` e `validate_simultaneous_input_scope`:
-    /// quem pode responder ao pedido em aberto. Sem pedido, não confere nada.
+    /// `validate_input_turn`, `validate_tie_breaker_scope` and `validate_simultaneous_input_scope`:
+    /// who can answer the open request. With no request, it checks nothing.
     fn check_turn(
         &self,
         game: &Game,
@@ -989,7 +989,7 @@ impl Session {
         Ok(())
     }
 
-    /// `SUBMIT_INPUT`: vez, fase, `request_id`, resposta; depois roda a pilha.
+    /// `SUBMIT_INPUT`: turn, phase, `request_id`, answer; then runs the stack.
     pub fn submit(
         &mut self,
         game: &Game,
@@ -1001,9 +1001,9 @@ impl Session {
         self.submit_with(game, st, hero, Some(request_id), selection)
     }
 
-    /// `submit` com o `request_id` como o cliente o mandou: `None` é um que não é texto, que o
-    /// Python recusa na validação do `InputResponse` **depois** de conferir de quem é a vez e antes
-    /// de qualquer outra conferência.
+    /// `submit` with the `request_id` as the client sent it: `None` is one that is not text, which
+    /// Python refuses in the `InputResponse` validation **after** checking whose turn it is and before
+    /// any other check.
     pub fn submit_with(
         &mut self,
         game: &Game,
@@ -1034,9 +1034,9 @@ impl Session {
         self.answer(game, st, hero, selection)
     }
 
-    /// `GameSession.advance({"selection": ...})`: a resposta do log (o refazer). Já foi aceita ao
-    /// vivo, então é de confiança: não confere a vez nem o `request_id`, só que há um pedido em
-    /// aberto e que a resposta é algo que o motor lê.
+    /// `GameSession.advance({"selection": ...})`: the log's answer (the replay). It was already accepted
+    /// live, so it is trusted: it does not check the turn nor the `request_id`, only that there is an open
+    /// request and that the answer is something the engine reads.
     pub fn advance(
         &mut self,
         game: &Game,
@@ -1053,8 +1053,8 @@ impl Session {
         self.answer(game, st, hero, selection)
     }
 
-    /// `GameSession.advance()` sem resposta (a rota `POST /games/{id}/advance`): roda a pilha de
-    /// novo, sem entregar nada a nenhum passo. No planejamento não há pilha para rodar.
+    /// `GameSession.advance()` with no answer (the `POST /games/{id}/advance` route): runs the stack
+    /// again, handing nothing to any step. In planning there is no stack to run.
     pub fn advance_none(
         &mut self,
         game: &Game,
@@ -1063,13 +1063,13 @@ impl Session {
         if st.phase == Phase::Planning {
             return Err(CommandError::AdvanceInPlanning);
         }
-        // Um pedido em aberto que continua em aberto é o mesmo passo perguntando de novo.
+        // An open request that stays open is the same step asking again.
         let open = self.request_id.filter(|_| st.request.is_some());
         let boundary = process_stack_anchored(game, st);
         Ok(self.build_result_keeping(game, st, boundary, open))
     }
 
-    /// O fim comum de `submit` e `advance`: lê a resposta, entrega ao passo e roda a pilha.
+    /// The common end of `submit` and `advance`: reads the answer, hands it to the step and runs the stack.
     fn answer(
         &mut self,
         game: &Game,
@@ -1078,8 +1078,8 @@ impl Session {
         selection: &Value,
     ) -> Result<SessionResult, CommandError> {
         let Some(answer) = selection_from_json(game, st, hero, selection) else {
-            // `ResolveUpgradesStep` lê qualquer resposta e ignora a que não vale (`_is_legal_upgrade`):
-            // o passo roda de novo e pede o mesmo, sem erro para quem respondeu.
+            // `ResolveUpgradesStep` reads any answer and ignores one that is not valid (`_is_legal_upgrade`):
+            // the step runs again and asks for the same, with no error for whoever answered.
             if st
                 .request
                 .as_ref()
@@ -1097,9 +1097,9 @@ impl Session {
     }
 }
 
-/// `Hex.model_validate(destination)`: `{q, r, s}` inteiros com soma zero. O texto do erro não é o
-/// do pydantic (que é longo e muda com a versão). Coordenada que não cabe em nenhum tabuleiro vira
-/// uma casa fora dele (`InvalidSpace`, como o Python, que a aceita como `Hex` e a recusa depois).
+/// `Hex.model_validate(destination)`: `{q, r, s}` integers summing to zero. The error text is not
+/// pydantic's (which is long and changes with the version). A coordinate that fits no board becomes
+/// a tile off it (`InvalidSpace`, like Python, which accepts it as a `Hex` and refuses it later).
 fn destination_from_json(value: Option<&Value>) -> Result<Hex, CommandError> {
     const BAD: CommandError = CommandError::BadMessage(
         "Invalid destination: q, r and s must be integers that sum to zero",
@@ -1114,7 +1114,7 @@ fn destination_from_json(value: Option<&Value>) -> Result<Hex, CommandError> {
     if q.checked_add(r).and_then(|t| t.checked_add(s)) != Some(0) {
         return Err(BAD);
     }
-    // `s` de um `Hex` cabe em `i8` com folga, e nenhum mapa chega perto de 60 casas do centro.
+    // A `Hex`'s `s` fits in `i8` with room to spare, and no map comes close to 60 tiles from the center.
     const OFF_BOARD: Hex = Hex::new(60, 60);
     match (i8::try_from(q), i8::try_from(r)) {
         (Ok(q), Ok(r)) if q.abs() <= 60 && r.abs() <= 60 => Ok(Hex::new(q, r)),
@@ -1122,7 +1122,7 @@ fn destination_from_json(value: Option<&Value>) -> Result<Hex, CommandError> {
     }
 }
 
-/// `str()` de um valor JSON, como o Python o escreveria numa mensagem.
+/// `str()` of a JSON value, as Python would write it in a message.
 pub fn py_str(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -1130,7 +1130,7 @@ pub fn py_str(value: &Value) -> String {
     }
 }
 
-/// `repr()` de um valor JSON lido como objeto do Python: lista e dicionário com aspas simples.
+/// `repr()` of a JSON value read as a Python object: list and dictionary with single quotes.
 fn py_value_repr(value: &Value) -> String {
     match value {
         Value::String(s) => py_repr(s),
@@ -1152,8 +1152,8 @@ fn py_value_repr(value: &Value) -> String {
     }
 }
 
-/// `int(texto)` do Python em base 10: espaços nas pontas, sinal opcional, `_` só entre dígitos.
-/// ponytail: só dígitos ASCII (o Python aceita qualquer dígito Unicode) e nada além de `i64`.
+/// Python's `int(text)` in base 10: spaces at the ends, optional sign, `_` only between digits.
+/// ponytail: only ASCII digits (Python accepts any Unicode digit) and nothing beyond `i64`.
 fn py_int(text: &str) -> Option<i64> {
     let t = text.trim();
     let (negative, digits) = match t.as_bytes().first()? {
@@ -1189,14 +1189,14 @@ fn choice_from(text: &str) -> Option<Choice> {
     .find(|c| c.as_str() == text)
 }
 
-/// A `selection` do JSON como `Sel`, para o pedido em aberto. Primeiro entre as opções oferecidas
-/// (`wire::selection_json` de cada uma, o mesmo que o pedido mandou); depois, uma coisa que existe
-/// mas não foi oferecida: o motor decide o que fazer (em geral o passo pergunta de novo, como o
-/// Python). `None` se não é nada que o motor conheça.
+/// The JSON `selection` as `Sel`, for the open request. First among the offered options
+/// (`wire::selection_json` of each, the same the request sent); then, something that exists
+/// but was not offered: the engine decides what to do (usually the step asks again, like
+/// Python). `None` if it is nothing the engine knows.
 ///
-/// No `UPGRADE_PHASE` a resposta é `{"hero_id", "card_id"}` e vale a carta do herói de `hero_id`
-/// (sem ele, de `hero`). Ao vivo o `check_turn` já recusou `hero_id` de outro jogador; no refazer
-/// do log, um bot pode ter feito o upgrade de outro bot, e o log grava quem decidiu (como o Python).
+/// In `UPGRADE_PHASE` the answer is `{"hero_id", "card_id"}` and the card of the hero of `hero_id` counts
+/// (without it, of `hero`). Live, `check_turn` already refused another player's `hero_id`; in the log
+/// replay, a bot may have done another bot's upgrade, and the log records who decided (like Python).
 pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value) -> Option<Sel> {
     let request = st.request.as_ref()?;
     if request.kind == ReqKind::UpgradePhase {
@@ -1222,9 +1222,9 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
     }
     match selection {
         Value::String(text) => {
-            // Número como texto: o frontend responde com o `id` da opção ("3"), o bot com o número.
-            // `SELECT_NUMBER` (a seleção e o espelho da Razzle) faz `int(selection)` no Python; o
-            // caminho de minas (`SELECT_OPTION`) compara `str(selection) == str(índice)`.
+            // Number as text: the frontend answers with the option's `id` ("3"), the bot with the number.
+            // `SELECT_NUMBER` (the selection and Razzle's mirror) does `int(selection)` in Python; the
+            // mine path (`SELECT_OPTION`) compares `str(selection) == str(index)`.
             if request.options.iter().any(|o| matches!(o, Sel::Int(_))) {
                 let n = if request.kind == ReqKind::SelectNumber {
                     py_int(text)
@@ -1259,7 +1259,7 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
                 .position(|c| c.id == *text)
                 .map(|c| Sel::Card(c as CardId))
         }
-        // `SELECT_NUMBER` faz `int(selection)`: `true` é 1 e um decimal perde a parte fracionária.
+        // `SELECT_NUMBER` does `int(selection)`: `true` is 1 and a decimal loses its fractional part.
         Value::Bool(b) if request.kind == ReqKind::SelectNumber => Some(Sel::Int(i64::from(*b))),
         Value::Number(n) => n
             .as_i64()
@@ -1284,7 +1284,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// `int(texto)` do Python, que a resposta de `SELECT_NUMBER` usa.
+    /// Python's `int(text)`, which the `SELECT_NUMBER` answer uses.
     #[test]
     fn py_int_reads_numbers_like_python() {
         for (text, n) in [
@@ -1302,7 +1302,7 @@ mod tests {
         }
     }
 
-    /// `str()` do Python para o que um cliente torto pode mandar em `type` ou `card_id`.
+    /// Python's `str()` for what a crooked client can send in `type` or `card_id`.
     #[test]
     fn py_str_writes_json_values_like_python() {
         assert_eq!(py_str(&json!("x")), "x");

@@ -1,14 +1,14 @@
-//! Efeitos ativos: o modelo, a criação, a expiração e as consultas que só dependem dos
-//! campos do efeito.
+//! Active effects: the model, creation, expiration and the queries that only depend on the
+//! effect's fields.
 //!
-//! Referência: `goa2/domain/models/effect.py`, `goa2/engine/effect_manager.py`,
+//! Reference: `goa2/domain/models/effect.py`, `goa2/engine/effect_manager.py`,
 //! `goa2/engine/steps/effects.py` (`CreateEffectStep`), `goa2/engine/stats.py`
-//! (`_is_effect_active`, escopo), `goa2/engine/validation_effects.py`, `goa2/engine/rules.py`
-//! (imunidade) e `goa2/engine/topology.py` (`hex_in_scope`).
+//! (`_is_effect_active`, scope), `goa2/engine/validation_effects.py`, `goa2/engine/rules.py`
+//! (immunity) and `goa2/engine/topology.py` (`hex_in_scope`).
 //!
-//! Campos do Python que nenhum efeito portado usa ainda (token_id,
-//! subject_id, origin_hex, direction, barreira, topologia, passiva concedida...) entram com
-//! quem precisar. Os tipos que dependem deles param com "não portado" onde são consultados.
+//! Python fields that no ported effect uses yet (token_id,
+//! subject_id, origin_hex, direction, barrier, topology, granted passive...) come in with
+//! whoever needs them. The types that depend on them stop with "not ported" where they are queried.
 
 use crate::data::{Action, CardState, Color, Stat};
 use crate::domain::board::{MinionType, TileId};
@@ -19,13 +19,13 @@ use crate::engine::{Frame, StepResult};
 use crate::not_ported;
 use serde::Deserialize;
 
-/// Um conjunto pequeno de um enum sem campos: as listas curtas do Python (restrições, cores,
-/// tipos de lacaio...). Nenhuma consulta lê a ordem, só `contains` e `is_empty`; num `u16` o
-/// efeito fica menor e copiá-lo não aloca.
+/// A small set from an enum without fields: Python's short lists (restrictions, colors,
+/// minion types...). No query reads the order, only `contains` and `is_empty`; in a `u16` the
+/// effect gets smaller and copying it does not allocate.
 #[derive(Copy, Clone)]
 pub struct EnumSet<T>(u16, std::marker::PhantomData<T>);
 
-/// Um enum sem campos que cabe num `EnumSet` (menos de 16 variantes).
+/// An enum without fields that fits in an `EnumSet` (fewer than 16 variants).
 pub trait SetMember: Copy {
     fn bit(self) -> u16;
 }
@@ -89,7 +89,7 @@ pub enum DurationType {
 }
 
 impl DurationType {
-    /// O valor do enum no Python.
+    /// The enum's value in Python.
     pub fn name(self) -> &'static str {
         match self {
             DurationType::ThisTurn => "THIS_TURN",
@@ -100,7 +100,7 @@ impl DurationType {
     }
 }
 
-/// `EffectType`, na ordem do Python.
+/// `EffectType`, in Python's order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectType {
@@ -136,7 +136,7 @@ pub enum EffectType {
 }
 
 impl EffectType {
-    /// O valor do enum no Python.
+    /// The enum's value in Python.
     pub fn name(self) -> &'static str {
         match self {
             EffectType::PlacementPrevention => "placement_prevention",
@@ -172,7 +172,7 @@ impl EffectType {
     }
 }
 
-/// `AffectsFilter` (`SELF` vira `SelfOnly`).
+/// `AffectsFilter` (`SELF` becomes `SelfOnly`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AffectsFilter {
@@ -189,7 +189,7 @@ pub enum AffectsFilter {
 }
 
 impl AffectsFilter {
-    /// O valor do enum no Python.
+    /// The enum's value in Python.
     pub fn name(self) -> &'static str {
         match self {
             AffectsFilter::SelfOnly => "self",
@@ -218,7 +218,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// O valor do enum no Python.
+    /// The enum's value in Python.
     pub fn name(self) -> &'static str {
         match self {
             Shape::Point => "point",
@@ -241,7 +241,7 @@ pub enum DisplacementType {
     Place,
 }
 
-/// `split_axis` (NebKher, Crack in Reality): a coordenada cúbica que define a linha da divisão.
+/// `split_axis` (NebKher, Crack in Reality): the cube coordinate that defines the split line.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Axis {
     Q,
@@ -250,7 +250,7 @@ pub enum Axis {
 }
 
 impl Axis {
-    /// O valor do fio ("q", "r" ou "s").
+    /// The wire value ("q", "r" or "s").
     pub fn name(self) -> &'static str {
         match self {
             Axis::Q => "q",
@@ -259,7 +259,7 @@ impl Axis {
         }
     }
 
-    /// A coordenada da casa neste eixo.
+    /// The tile's coordinate on this axis.
     pub fn of(self, h: crate::domain::board::Hex) -> i8 {
         match self {
             Axis::Q => h.q,
@@ -269,21 +269,21 @@ impl Axis {
     }
 }
 
-/// `EffectScope` (sem `origin_hex` e `direction`).
+/// `EffectScope` (without `origin_hex` and `direction`).
 #[derive(Clone, Debug)]
 pub struct EffectScope {
     pub shape: Shape,
     pub range: i32,
-    /// `origin_id`; `None` mede a partir de quem criou.
+    /// `origin_id`; `None` measures from whoever created it.
     pub origin: Option<EntityId>,
     pub affects: AffectsFilter,
 }
 
-/// `ActiveEffect`. O `id` é o N de `eff_e_N` (sai de `next_entity_id`, como no Python).
+/// `ActiveEffect`. The `id` is the N of `eff_e_N` (comes from `next_entity_id`, as in Python).
 #[derive(Clone, Debug)]
 pub struct ActiveEffect {
     pub id: u16,
-    /// `source_id`: quem agia ao criar (o Python usa "system" sem ator; não portado).
+    /// `source_id`: whoever was acting at creation (Python uses "system" with no actor; not ported).
     pub source: EntityId,
     pub source_card: Option<CardId>,
     pub effect_type: EffectType,
@@ -291,8 +291,8 @@ pub struct ActiveEffect {
     pub restrictions: EnumSet<Action>,
     pub displacement_blocks: EnumSet<DisplacementType>,
     pub except_card_colors: EnumSet<Color>,
-    /// `except_attacker_ids`: quase sempre vazio, então um `Box<[_]>` (16 bytes) e não um `Vec`
-    /// (24): o `ActiveEffect` não passa de 128 bytes (`hot_path_types_keep_their_size`).
+    /// `except_attacker_ids`: almost always empty, so a `Box<[_]>` (16 bytes) and not a `Vec`
+    /// (24): the `ActiveEffect` does not exceed 128 bytes (`hot_path_types_keep_their_size`).
     pub except_attackers: Box<[EntityId]>,
     pub basic_attacks_only: bool,
     pub non_basic_attacks_only: bool,
@@ -312,51 +312,51 @@ pub struct ActiveEffect {
     pub origin_attack_is_basic: Option<bool>,
     pub allowed_discard_colors: EnumSet<Color>,
     pub protected_minion_types: EnumSet<MinionType>,
-    /// `barrier_radius` (STATIC_BARRIER, Wasp): o raio que separa dentro de fora.
+    /// `barrier_radius` (STATIC_BARRIER, Wasp): the radius that separates inside from outside.
     pub barrier_radius: i16,
-    /// `barrier_origin_id`: de onde o raio é medido (sem ele, quem criou o efeito).
+    /// `barrier_origin_id`: where the radius is measured from (without it, whoever created the effect).
     pub barrier_origin: Option<EntityId>,
-    /// `finishing_steps` (DELAYED_TRIGGER): rodam quando o efeito acaba pela duração, nunca
-    /// quando acaba antes (carta sai de jogo, dono derrotado).
+    /// `finishing_steps` (DELAYED_TRIGGER): run when the effect ends by duration, never
+    /// when it ends earlier (card leaves play, owner defeated).
     pub finishing_steps: Vec<Frame>,
-    /// `grants_pass_through_obstacles` (MOVEMENT_AURA_ZONE, Trailblazer): quem está no escopo ao
-    /// começar uma ação de movimento atravessa obstáculos.
+    /// `grants_pass_through_obstacles` (MOVEMENT_AURA_ZONE, Trailblazer): whoever is in scope when
+    /// starting a movement action passes through obstacles.
     pub grants_pass_through_obstacles: bool,
-    /// `discard_or_defeat` (PRE_ACTION_DISCARD, Disruptor): sem carta para descartar, o herói é
-    /// derrotado.
+    /// `discard_or_defeat` (PRE_ACTION_DISCARD, Disruptor): with no card to discard, the hero is
+    /// defeated.
     pub discard_or_defeat: bool,
-    /// `token_id` (`_is_token_bound` é `token_id is not None`): o efeito é da ficha (o aura da
-    /// Barrier da Trinkets; nas cartas é a mesma de `scope.origin`, num override pode ser outra).
-    /// Sobrevive a quem o criou, não tem carta que saia de jogo, nenhuma varredura por duração o
-    /// toca e só acaba quando a ficha sai do tabuleiro.
+    /// `token_id` (`_is_token_bound` is `token_id is not None`): the effect belongs to the token (the aura of
+    /// Trinkets' Barrier; on cards it is the same as `scope.origin`, in an override it may be another).
+    /// It outlives whoever created it, has no card that leaves play, no duration sweep
+    /// touches it and it only ends when the token leaves the board.
     pub token: Option<EntityId>,
-    /// `scope.origin_hex`: casa fixa que manda no escopo no lugar da posição de `scope.origin`
-    /// (só um override cria). Fica aqui e não em `EffectScope` para as 60 cartas que montam um
-    /// escopo não precisarem dele.
+    /// `scope.origin_hex`: a fixed tile that rules the scope in place of the position of `scope.origin`
+    /// (only an override creates it). It lives here and not in `EffectScope` so the 60 cards that build a
+    /// scope do not need it.
     pub origin_hex: Option<crate::domain::board::Hex>,
-    /// `sacrifice_origin_token` (MINION_PROTECTION, o Totem da Tali): a proteção gasta a ficha
-    /// de origem em vez de uma carta, e vem antes das que descartam carta.
+    /// `sacrifice_origin_token` (MINION_PROTECTION, Tali's Totem): the protection spends the origin
+    /// token instead of a card, and comes before those that discard a card.
     pub sacrifice_origin_token: bool,
-    /// `subject_id`: a unidade a que o efeito se refere quando não é quem o criou (o herói
-    /// deslocado na linha Journey do Hanu, imune por causa dele). Leia por `protected_unit`.
+    /// `subject_id`: the unit the effect refers to when it is not whoever created it (the hero
+    /// displaced in Hanu's Journey line, immune because of it). Read it through `protected_unit`.
     pub subject: Option<EntityId>,
-    /// `controlled_card_id` (CONTROL_NEXT_ACTION, ultimate do Hanu): a carta não resolvida cuja
-    /// resolução ele controla; se a carta mudar, o controle some.
+    /// `controlled_card_id` (CONTROL_NEXT_ACTION, Hanu's ultimate): the unresolved card whose
+    /// resolution he controls; if the card changes, the control disappears.
     pub controlled_card: Option<CardId>,
-    /// `split_axis` e `split_value` (TOPOLOGY_SPLIT e TOPOLOGY_ISOLATION, NebKher): a linha de
-    /// casas em que a coordenada vale `split_value`, fixa desde a conjuração.
+    /// `split_axis` and `split_value` (TOPOLOGY_SPLIT and TOPOLOGY_ISOLATION, NebKher): the line of
+    /// tiles where the coordinate equals `split_value`, fixed since the casting.
     pub split_axis: Option<Axis>,
     pub split_value: i8,
-    /// `isolated_hex`: a âncora de reserva do TOPOLOGY_ISOLATION (a posição de quem criou
-    /// manda, ver `topology::check_isolation`).
+    /// `isolated_hex`: the fallback anchor of TOPOLOGY_ISOLATION (the position of whoever created it
+    /// rules, see `topology::check_isolation`).
     pub isolated_hex: Option<crate::domain::board::Hex>,
-    /// `named_color`: a cor que o jogador nomeou (família Imbue Doubt), pública enquanto o
-    /// efeito espera.
+    /// `named_color`: the color the player named (Imbue Doubt family), public while the
+    /// effect waits.
     pub named_color: Option<Color>,
 }
 
 impl ActiveEffect {
-    /// Os padrões do Python. `id`, `source` e `created_at_*` são preenchidos na criação.
+    /// Python's defaults. `id`, `source` and `created_at_*` are filled in at creation.
     pub fn new(
         effect_type: EffectType,
         scope: EffectScope,
@@ -407,7 +407,7 @@ impl ActiveEffect {
         }
     }
 
-    /// `protected_unit_id`: o `subject_id` (só o Hanu o usa); sem ele, quem criou.
+    /// `protected_unit_id`: the `subject_id` (only Hanu uses it); without it, whoever created it.
     pub fn protected_unit(&self) -> EntityId {
         self.subject.unwrap_or(self.source)
     }
@@ -417,10 +417,10 @@ pub fn has_type(st: &State, t: EffectType) -> bool {
     st.active_effects.iter().any(|e| e.effect_type == t)
 }
 
-/// `get_active_shield_cards`: as cartas jogadas (da mesa, depois a da vez) do herói que carregam
-/// um DISCARD_SHIELD ativo dele (Stone Carapace e Rock Solid, do Mrak). Elas podem ser descartadas
-/// nesta rodada como se estivessem na mão: para absorver um descarte forçado da mão ou para fazer
-/// a defesa.
+/// `get_active_shield_cards`: the played cards (on the table, then the turn's) of the hero that carry
+/// an active DISCARD_SHIELD of his (Mrak's Stone Carapace and Rock Solid). They can be discarded
+/// this round as if they were in hand: to absorb a forced discard from hand or to do
+/// the defense.
 pub fn active_shield_cards(st: &State, hero: u8) -> Vec<CardId> {
     let me = st.hero_entity(hero);
     let shields: Vec<CardId> = st
@@ -442,9 +442,9 @@ pub fn active_shield_cards(st: &State, hero: u8) -> Vec<CardId> {
     cards
 }
 
-/// `rules.illusion_minion_team`: o time para o qual as ilusões contam como lacaios corpo a corpo
-/// amigos, enquanto `actor` age (só vale com o herói que criou o efeito agindo, o que também
-/// vale para quem copia a carta: o efeito é de quem a jogou). `None` sem esse efeito ativo.
+/// `rules.illusion_minion_team`: the team for which the illusions count as friendly melee
+/// minions, while `actor` acts (only applies with the hero who created the effect acting, which also
+/// holds for whoever copies the card: the effect belongs to whoever played it). `None` without that effect active.
 pub fn illusion_minion_team_for(
     game: &Game,
     st: &State,
@@ -462,12 +462,12 @@ pub fn illusion_minion_team_for(
         .and_then(|e| st.team_of(game, e.source))
 }
 
-/// `illusion_minion_team` de quem age agora.
+/// `illusion_minion_team` of whoever acts now.
 pub fn illusion_minion_team(game: &Game, st: &State) -> Option<crate::domain::board::Team> {
     illusion_minion_team_for(game, st, st.current_actor)
 }
 
-/// `rules.is_equivalent_illusion`: `e` é uma ficha de ilusão que conta como lacaio amigo agora?
+/// `rules.is_equivalent_illusion`: is `e` an illusion token that counts as a friendly minion now?
 pub fn is_equivalent_illusion(game: &Game, st: &State, e: EntityId) -> bool {
     matches!(
         st.entities[e as usize].kind,
@@ -475,13 +475,13 @@ pub fn is_equivalent_illusion(game: &Game, st: &State, e: EntityId) -> bool {
     ) && illusion_minion_team(game, st).is_some()
 }
 
-/// Há restrição de topologia (Nebkher)? Sem ela, toda casa está conectada a toda casa.
+/// Is there a topology restriction (Nebkher)? Without it, every tile is connected to every tile.
 #[inline(always)]
 pub fn topology_active(st: &State) -> bool {
     st.topology
 }
 
-/// Refaz o cache de `topology_active` depois de mexer em `active_effects`.
+/// Rebuilds the `topology_active` cache after touching `active_effects`.
 pub fn sync_topology(st: &mut State) {
     st.topology = st.active_effects.iter().any(|e| {
         matches!(
@@ -491,7 +491,7 @@ pub fn sync_topology(st: &mut State) {
     });
 }
 
-/// `_is_effect_active` (`stats.py`; o de `validation_effects.py` é igual).
+/// `_is_effect_active` (`stats.py`; the one in `validation_effects.py` is the same).
 pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
     if e.duration == DurationType::Passive {
         return true;
@@ -509,9 +509,9 @@ pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
     }
 }
 
-/// `_hex_in_scope` com `TopologyService.hex_in_scope`: `unit` é quem se testa (entra na consulta
-/// de conexão, onde um imune ignora a divisão). A origem é `scope.origin_hex` (só um override a
-/// põe, e pode ser uma casa fora do mapa), senão a posição de `scope.origin_id` ou de quem criou.
+/// `_hex_in_scope` with `TopologyService.hex_in_scope`: `unit` is who is tested (enters the connection
+/// query, where an immune one ignores the split). The origin is `scope.origin_hex` (only an override
+/// sets it, and it may be a tile outside the map), otherwise the position of `scope.origin_id` or of whoever created it.
 fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit: EntityId) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
     let origin = e
@@ -521,7 +521,7 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
         return false;
     }
     let target_hex = hex(target);
-    // Global "é tudo o que está conectado à origem"; sem origem, a própria casa.
+    // Global "is everything connected to the origin"; without an origin, the tile itself.
     let origin_hex = origin.unwrap_or(target_hex);
     let ids = [unit];
     match e.scope.shape {
@@ -542,7 +542,7 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
                 && crate::engine::topology::distance(game, st, origin_hex, target_hex, &ids)
                     <= e.scope.range
         }
-        // `get_zone_for_hex`: uma origem fora do mapa não tem zona.
+        // `get_zone_for_hex`: an origin outside the map has no zone.
         Shape::Zone => {
             let zone = game
                 .board
@@ -553,7 +553,7 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
     }
 }
 
-/// `is_hero_unit`: o herói ou uma peça dele.
+/// `is_hero_unit`: the hero or a piece of his.
 fn is_hero(st: &State, e: EntityId) -> bool {
     st.is_hero_unit(e)
 }
@@ -562,7 +562,7 @@ fn is_minion(st: &State, e: EntityId) -> bool {
     matches!(st.entities[e as usize].kind, EntityKind::Minion { .. })
 }
 
-/// `stats._matches_affects_filter`. Times ausentes (fichas) comparam como `None` do Python.
+/// `stats._matches_affects_filter`. Missing teams (tokens) compare as Python's `None`.
 fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: EntityId) -> bool {
     let affects = e.scope.affects;
     if affects == AffectsFilter::AllUnits {
@@ -570,7 +570,7 @@ fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: Enti
     }
     let (source_team, target_team) = (st.team_of(game, e.source), st.team_of(game, target));
     let hero = is_hero(st, target);
-    // A identidade de jogador: o herói de várias peças e as peças dele são o mesmo "você".
+    // Player identity: the multi-piece hero and its pieces are the same "you".
     let is_self = st.owner_entity(target) == st.owner_entity(e.source);
     match affects {
         AffectsFilter::SelfOnly => is_self,
@@ -585,8 +585,8 @@ fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: Enti
     }
 }
 
-/// `EffectValidationMixin._matches_affects_filter`: diferente do de `stats.py`, FRIENDLY_UNITS
-/// não inclui quem criou e, sem time de um dos dois, só ALL_UNITS passa.
+/// `EffectValidationMixin._matches_affects_filter`: unlike the one in `stats.py`, FRIENDLY_UNITS
+/// does not include whoever created it and, without the team of one of the two, only ALL_UNITS passes.
 fn validator_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: EntityId) -> bool {
     let affects = e.scope.affects;
     if affects == AffectsFilter::AllUnits {
@@ -632,8 +632,8 @@ pub fn is_in_scope(
     validator_matches_affects(game, st, e, target) && hex_in_scope(game, st, e, target_tile, target)
 }
 
-/// `rules.unit_ignores_effect_due_to_immunity`: um imune não sofre a ação de outro. Nenhuma
-/// ficha portada tem dono, então o controlador de cada peça é ela mesma.
+/// `rules.unit_ignores_effect_due_to_immunity`: an immune unit does not suffer another's action. No
+/// ported token has an owner, so each piece's controller is itself.
 pub fn unit_ignores_effect_due_to_immunity(
     game: &Game,
     st: &State,
@@ -651,10 +651,10 @@ pub fn unit_ignores_effect_due_to_immunity(
     crate::engine::combat::is_immune_to_actor(game, st, unit, Some(e.source))
 }
 
-/// `can_be_targeted` (`validation_targeting.py`), a parte do LOS_BLOCKER (a ficha Smoke Bomb da
-/// Min): algum bloqueador de visão, de uma ficha entre `actor` e `target` na mesma linha reta
-/// (a casa dela estritamente no meio), que vale contra `actor`? Só se chama com um LOS_BLOCKER em
-/// jogo; a consulta fica fora do caminho quente.
+/// `can_be_targeted` (`validation_targeting.py`), the LOS_BLOCKER part (Min's Smoke Bomb
+/// token): is there any vision blocker, from a token between `actor` and `target` on the same straight line
+/// (its tile strictly in the middle), that applies against `actor`? Only called with a LOS_BLOCKER in
+/// play; the query stays off the hot path.
 #[inline(never)]
 pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: EntityId) -> bool {
     let (Some(a), Some(t)) = (st.position(actor), st.position(target)) else {
@@ -679,15 +679,15 @@ pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: E
     })
 }
 
-/// `can_be_targeted` (`validation_targeting.py`): `actor` e `target` estão no tabuleiro (o herói
-/// de várias peças, pela peça que age) e nenhuma ficha bloqueia a visão entre eles.
+/// `can_be_targeted` (`validation_targeting.py`): `actor` and `target` are on the board (the
+/// multi-piece hero, through the acting piece) and no token blocks vision between them.
 pub fn can_be_targeted(game: &Game, st: &State, actor: EntityId, target: EntityId) -> bool {
     st.position(actor).is_some()
         && st.position(target).is_some()
         && !(has_type(st, EffectType::LosBlocker) && line_of_sight_blocked(game, st, actor, target))
 }
 
-/// `rules.is_immune_to_attack`: os ATTACK_IMMUNITY do alvo cobrem o ataque deste atacante?
+/// `rules.is_immune_to_attack`: do the target's ATTACK_IMMUNITY effects cover this attacker's attack?
 pub fn is_immune_to_attack(
     st: &State,
     target: EntityId,
@@ -733,12 +733,12 @@ pub fn actor_blocked_by_effect(
 // EffectManager
 // ---------------------------------------------------------------------------------------
 
-/// `EffectManager.create_effect`. Devolve `None` se a carta já tem esta instância (regra de
-/// uma instância por carta: repetir não duplica nem renova).
+/// `EffectManager.create_effect`. Returns `None` if the card already has this instance (the
+/// one-instance-per-card rule: repeating neither duplicates nor renews).
 pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option<u16> {
-    // `resolve_board_actor` só muda a origem de herói de várias peças; STATIC_BARRIER não é criado.
+    // `resolve_board_actor` only changes the origin of a multi-piece hero; STATIC_BARRIER is not created.
     if let Some(card) = e.source_card {
-        // `_find_existing_instance`: mesma carta, mesmo tipo, mesmo `affects`, ativo ou não.
+        // `_find_existing_instance`: same card, same type, same `affects`, active or not.
         if st.active_effects.iter().any(|x| {
             x.source_card == Some(card)
                 && x.effect_type == e.effect_type
@@ -746,7 +746,7 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
         }) {
             return None;
         }
-        // Dormente só enquanto a carta espera resolver (FinalizeHeroTurnStep ativa).
+        // Dormant only while the card waits to resolve (FinalizeHeroTurnStep active).
         if st.cards[card as usize].state != CardState::Unresolved {
             e.is_active = true;
         }
@@ -765,18 +765,18 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
     let id = e.id;
     st.active_effects.push(e);
     sync_topology(st);
-    // `card.is_active = True`: não modelado (só a seleção de carta do Ursafar lê).
+    // `card.is_active = True`: not modeled (only Ursafar's card selection reads it).
     Some(id)
 }
 
-/// `EffectManager.expire_by_card`: a carta saiu de jogo (fim prematuro, sem finishing_steps).
+/// `EffectManager.expire_by_card`: the card left play (premature end, no finishing_steps).
 pub fn expire_by_card(st: &mut State, card: CardId) {
     st.active_effects.retain(|e| e.source_card != Some(card));
     sync_topology(st);
 }
 
-/// Os `finishing_steps` dos efeitos que acabam pela duração, com quem os criou. O gatilho
-/// AFTER_CARDS_PLAYED só dispara no começo da resolução; acabar aqui é perder a janela.
+/// The `finishing_steps` of effects that end by duration, with whoever created them. The
+/// AFTER_CARDS_PLAYED trigger only fires at the start of resolution; ending here loses the window.
 pub type Finishing = Vec<(EntityId, Vec<Frame>)>;
 
 fn finishing_of<'a>(expiring: impl Iterator<Item = &'a ActiveEffect>) -> Finishing {
@@ -788,8 +788,8 @@ fn finishing_of<'a>(expiring: impl Iterator<Item = &'a ActiveEffect>) -> Finishi
         .collect()
 }
 
-/// Os passos de encerramento na pilha: cada efeito age como quem o criou e termina num
-/// `FinishedExpiringEffectStep`, onde o aborto de uma ação dele para.
+/// The closing steps on the stack: each effect acts as whoever created it and ends in a
+/// `FinishedExpiringEffectStep`, where the abort of one of its actions stops.
 pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
     let mut frames = Vec::new();
     for (source, steps) in finishing {
@@ -806,9 +806,9 @@ pub fn finishing_frames(finishing: Finishing) -> Vec<Frame> {
     frames
 }
 
-/// `_collect_after_cards_played_steps` (`phases.py`): tira todos os gatilhos AFTER_CARDS_PLAYED e
-/// devolve os passos dos que vencem agora (agendados no turno anterior da mesma rodada). Cada um
-/// roda como quem o agendou; o que cruza a rodada some sem disparar.
+/// `_collect_after_cards_played_steps` (`phases.py`): removes all the AFTER_CARDS_PLAYED triggers and
+/// returns the steps of those that win now (scheduled in the previous turn of the same round). Each one
+/// runs as whoever scheduled it; what crosses the round disappears without firing.
 pub fn take_after_cards_played(st: &mut State) -> Vec<Frame> {
     let mut triggers: Vec<ActiveEffect> = Vec::new();
     let mut i = 0;
@@ -819,7 +819,7 @@ pub fn take_after_cards_played(st: &mut State) -> Vec<Frame> {
             i += 1;
         }
     }
-    // `card.is_active` (`_update_card_active_status`): não modelado, ver `create_effect`.
+    // `card.is_active` (`_update_card_active_status`): not modeled, see `create_effect`.
     let (round, turn) = (st.round, st.turn);
     let mut frames = Vec::new();
     for e in triggers {
@@ -832,8 +832,8 @@ pub fn take_after_cards_played(st: &mut State) -> Vec<Frame> {
     frames
 }
 
-/// `EffectManager.collect_turn_expiry`: os passos de encerramento e os ids dos efeitos que
-/// acabam com este turno, sem removê-los. O efeito preso a ficha não tem duração.
+/// `EffectManager.collect_turn_expiry`: the closing steps and the ids of the effects that
+/// end with this turn, without removing them. An effect attached to a token has no duration.
 pub fn collect_turn_expiry(st: &State) -> (Finishing, Vec<u16>) {
     let expiring = || {
         st.active_effects.iter().filter(|e| {
@@ -856,8 +856,8 @@ pub fn remove_effects(st: &mut State, ids: &[u16]) {
     sync_topology(st);
 }
 
-/// `EffectManager.expire_effects`: remove os efeitos desta duração (fim da rodada: THIS_ROUND)
-/// e devolve os passos de encerramento deles.
+/// `EffectManager.expire_effects`: removes the effects of this duration (end of the round: THIS_ROUND)
+/// and returns their closing steps.
 pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
     let expiring = |e: &&ActiveEffect| e.duration == duration && e.token.is_none();
     let finishing = finishing_of(st.active_effects.iter().filter(expiring));
@@ -866,8 +866,8 @@ pub fn expire_effects(st: &mut State, duration: DurationType) -> Finishing {
     finishing
 }
 
-/// `EffectManager.expire_by_source`: derrotado, os efeitos dele acabam. Efeito de carta segue
-/// o dono da carta; sem carta, quem criou.
+/// `EffectManager.expire_by_source`: defeated, his effects end. A card's effect follows
+/// the card's owner; without a card, whoever created it.
 pub fn expire_by_source(game: &Game, st: &mut State, source: EntityId) {
     let expiring = |e: &ActiveEffect| match e.source_card.and_then(|c| game.card_owner(c)) {
         _ if e.token.is_some() => false,
@@ -895,7 +895,7 @@ pub fn activate_effects_by_card(st: &mut State, card: CardId) {
     }
 }
 
-/// `EffectManager.cleanup_stale_effects` (fim da rodada).
+/// `EffectManager.cleanup_stale_effects` (end of the round).
 pub fn cleanup_stale_effects(st: &mut State) {
     st.active_effects
         .retain(|e| e.source_card.is_none() || e.duration == DurationType::Passive || e.is_active);
@@ -905,25 +905,25 @@ pub fn cleanup_stale_effects(st: &mut State) {
 // CreateEffectStep
 // ---------------------------------------------------------------------------------------
 
-/// `CreateEffectStep` (`steps/effects.py`). Os campos do passo têm os nomes dos do efeito,
-/// então o passo guarda o efeito como modelo; `source_card` já vem da carta que montou os
-/// passos (`bind_effect_cards`).
+/// `CreateEffectStep` (`steps/effects.py`). The step's fields have the names of the effect's,
+/// so the step keeps the effect as a model; `source_card` already comes from the card that built the
+/// steps (`bind_effect_cards`).
 #[derive(Clone, Debug)]
 pub struct CreateEffectStep {
     pub effect: ActiveEffect,
-    /// `except_attacker_key`: chave do contexto com o atacante que fica de fora.
+    /// `except_attacker_key`: context key with the attacker that is left out.
     pub except_attacker_key: Option<Key>,
-    /// `origin_id_key`: a chave do contexto com a unidade ou ficha que vira `scope.origin_id`.
+    /// `origin_id_key`: the context key with the unit or token that becomes `scope.origin_id`.
     pub origin_key: Option<Key>,
-    /// `is_token_effect`: o efeito é da ficha da origem, e não de uma carta (ver
+    /// `is_token_effect`: the effect belongs to the origin token, and not to a card (see
     /// `ActiveEffect::token`).
     pub token_effect: bool,
-    /// `named_color_key`: a chave com a cor que o jogador nomeou; vira `named_color` do efeito e
-    /// entra nos passos de encerramento que pedem a cor (`resolve_steps`).
+    /// `named_color_key`: the key with the color the player named; becomes the effect's `named_color` and
+    /// goes into the closing steps that ask for the color (`resolve_steps`).
     pub named_color_key: Option<Key>,
 }
 
-/// O passo de uma carta (`get_steps`/`get_defense_steps` carimbam a carta).
+/// A card's step (`get_steps`/`get_defense_steps` stamp the card).
 pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
     effect.source_card = Some(card);
     crate::engine::steps::Step::CreateEffect(Box::new(CreateEffectStep {
@@ -936,8 +936,8 @@ pub fn create_effect_step(card: CardId, mut effect: ActiveEffect) -> Frame {
     .into()
 }
 
-/// Escreve a cor nomeada nos passos de encerramento que a esperam (o que a criação do efeito faz
-/// com a cor do contexto), para refazer os passos de uma foto.
+/// Writes the named color into the closing steps that expect it (what the effect creation does
+/// with the context's color), to redo the steps of a snapshot.
 pub fn resolve_named_color(steps: &mut [Frame], named: Color) {
     for f in steps {
         if let crate::engine::steps::Step::ForceDiscardByColor {
@@ -950,8 +950,8 @@ pub fn resolve_named_color(steps: &mut [Frame], named: Color) {
     }
 }
 
-/// `CreateEffectStep(is_token_effect=True, origin_id_key=token_key)`: o efeito de uma ficha
-/// (sem carta), que dura até a ficha sair do tabuleiro.
+/// `CreateEffectStep(is_token_effect=True, origin_id_key=token_key)`: a token's effect
+/// (no card), which lasts until the token leaves the board.
 pub fn create_token_effect_step(token_key: Key, effect: ActiveEffect) -> Frame {
     crate::engine::steps::Step::CreateEffect(Box::new(CreateEffectStep {
         effect,
@@ -966,10 +966,10 @@ pub fn create_token_effect_step(token_key: Key, effect: ActiveEffect) -> Frame {
 impl CreateEffectStep {
     pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
         let Some(source) = st.current_actor else {
-            not_ported!("CreateEffectStep sem ator (source_id \"system\")")
+            not_ported!("CreateEffectStep with no actor (source_id \"system\")")
         };
-        // Uma ação copiada que troca o tipo da ficha (Mind Grip) nunca põe a ficha a que este
-        // efeito está preso: sem referente, o efeito não nasce.
+        // A copied action that swaps the token type (Mind Grip) never places the token this
+        // effect is attached to: without a referent, the effect is not born.
         if self.token_effect
             && st.ctx.truthy(Key::TokenTypeOverride)
             && crate::engine::steps::markers::substitution_applies(st)
@@ -984,7 +984,7 @@ impl CreateEffectStep {
         {
             e.source_card = Some(*c);
         }
-        // `origin_id_key`: sem valor no contexto, a origem fica a do modelo.
+        // `origin_id_key`: with no value in the context, the origin stays the model's.
         if let Some(origin) = self.origin_key.and_then(|k| st.ctx.entity(k)) {
             e.scope.origin = Some(origin);
         }
@@ -1003,13 +1003,13 @@ impl CreateEffectStep {
         {
             e.except_attackers = e.except_attackers.iter().copied().chain([a]).collect();
         }
-        // A cor nomeada: pública no efeito e escrita nos passos de encerramento (o contexto não
-        // sobrevive até o gatilho).
+        // The named color: public in the effect and written into the closing steps (the context does not
+        // survive until the trigger).
         if let Some(Val::Color(c)) = self.named_color_key.and_then(|k| st.ctx.some(k)) {
             e.named_color = Some(*c);
         }
-        // `resolve_steps`: o passo de encerramento que tem `color_key` e não tem cor leva a que o
-        // contexto guarda agora.
+        // `resolve_steps`: the closing step that has `color_key` and has no color gets the one the
+        // context holds now.
         for f in &mut e.finishing_steps {
             if let crate::engine::steps::Step::ForceDiscardByColor {
                 color: color @ None,
@@ -1029,7 +1029,7 @@ impl CreateEffectStep {
                     .actor(source)
                     .meta("effect_type", effect_type.name())
                     .meta("duration", duration.name());
-                // O desenho da divisão e a cor nomeada, para o frontend.
+                // The split's drawing and the named color, for the frontend.
                 if let Some(a) = axis {
                     ev = ev
                         .meta("split_axis", a.name())
@@ -1049,10 +1049,10 @@ impl CreateEffectStep {
 // Hanu (`steps/effects.py`)
 // ---------------------------------------------------------------------------------------
 
-/// `ScheduleJourneyReturnStep`: o herói inimigo trocado fica imune a todos neste turno (até aos
-/// aliados dele: `blocks_friendly_actors`) e a troca de volta, sem olhar alcance nem imunidade,
-/// fica agendada para o fim do turno (e, no Safe Travels, depois dela o Hanu pode andar 1 casa).
-/// Os dois ids vão como literais nos passos de encerramento: o contexto do turno já foi limpo.
+/// `ScheduleJourneyReturnStep`: the swapped enemy hero becomes immune to everyone this turn (even to
+/// his allies: `blocks_friendly_actors`) and the swap back, with no regard to range or immunity,
+/// is scheduled for the end of the turn (and, with Safe Travels, after it Hanu may move 1 space).
+/// The two ids go as literals in the closing steps: the turn's context has already been cleaned.
 #[inline(never)]
 pub fn schedule_journey_return(
     enemy_key: Key,
@@ -1116,8 +1116,8 @@ pub fn schedule_journey_return(
     StepResult::done()
 }
 
-/// `ScheduleActionControlStep`: com a ultimate aberta (nível 8), o alvo do Hurry Up! passa a ser
-/// controlado: enquanto ele resolve a carta da vez de agora, quem responde por ele é quem agia
+/// `ScheduleActionControlStep`: with the ultimate open (level 8), the target of Hurry Up! becomes
+/// controlled: while it resolves the current turn's card, whoever answers for it is whoever was acting
 /// (`action_controller`).
 #[inline(never)]
 pub fn schedule_action_control(hero_key: Key, game: &Game, st: &mut State) -> StepResult {

@@ -1,26 +1,26 @@
-//! O contexto de execução (`state.execution_context` do Python): o que os passos de uma ação
-//! deixam uns para os outros. Vale do começo ao fim do turno de um herói.
+//! The execution context (Python's `state.execution_context`): what the steps of an action
+//! leave for each other. It lasts from the start to the end of a hero's turn.
 //!
-//! As chaves são um enum. Uma chave nova (de um passo do motor ou de uma carta) é uma linha em
-//! `keys!`, com o nome do Python ao lado.
+//! The keys are an enum. A new key (from an engine step or a card) is one line in
+//! `keys!`, with the Python name next to it.
 
 use crate::data::Action;
 use crate::domain::board::Hex;
 use crate::domain::state::{CardId, EntityId};
 
-/// Monta o enum `Key` e o nome que cada chave tem no Python.
+/// Builds the `Key` enum and the name each key has in Python.
 macro_rules! keys {
     ($($(#[$doc:meta])* $name:ident = $py:literal,)*) => {
-        /// Uma chave do contexto de execução. Sem `repr` fixo: cabe num byte até 256 chaves e o
-        /// compilador passa a dois quando os heróis trouxerem mais (o par `(Key, Val)` do `Ctx`
-        /// tem o mesmo tamanho nos dois casos).
+        /// An execution context key. No fixed `repr`: it fits in a byte up to 256 keys and the
+        /// compiler moves to two when the heroes bring more (the context's `(Key, Val)` pair
+        /// has the same size in both cases).
         #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
         pub enum Key {
             $($(#[$doc])* $name,)*
         }
 
         impl Key {
-            /// O nome da chave no Python (para mensagens e documentação).
+            /// The key's name in Python (for messages and documentation).
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Key::$name => $py,)*
@@ -31,7 +31,7 @@ macro_rules! keys {
 }
 
 keys! {
-    // Ataque e defesa (`steps/combat.py`, `steps/reactions.py`).
+    // Attack and defense (`steps/combat.py`, `steps/reactions.py`).
     AttackerId = "attacker_id",
     AttackDamage = "attack_damage",
     AttackIsRanged = "attack_is_ranged",
@@ -57,14 +57,14 @@ keys! {
     LastDefeatedMinionId = "last_defeated_minion_id",
     DefeatLog = "defeat_log",
     DefeatMarks = "defeat_marks",
-    /// Onde o `SetActorStep` guarda quem agia antes da defesa.
+    /// Where `SetActorStep` stores who was acting before the defense.
     PrePamActor = "_pre_pam_actor",
     DiscardPam = "_discard_pam",
     PreDefenseActor = "_pre_defense_actor",
     PreOnblockActor = "_pre_onblock_actor",
     Discard = "_discard",
 
-    // A ação em curso (`steps/cards.py`, `steps/utility.py`).
+    // The action in progress (`steps/cards.py`, `steps/utility.py`).
     CurrentActionType = "current_action_type",
     CurrentCardId = "current_card_id",
     ActionTypeStack = "action_type_stack",
@@ -78,7 +78,7 @@ keys! {
     BasicActionCardId = "basic_action_card_id",
     BasicActionMoveRestrictions = "basic_action_move_restrictions",
 
-    // Movimento, descarte, limpar, renascer.
+    // Movement, discard, clear, respawn.
     TargetHex = "target_hex",
     PushVictimId = "push_victim_id",
     CardToDiscard = "card_to_discard",
@@ -88,15 +88,15 @@ keys! {
     ClearTargets = "clear_targets",
     SkippedRespawn = "skipped_respawn",
 
-    // Desfazer (`engine/session.py`).
+    // Undo (`engine/session.py`).
     RollbackFrozen = "rollback_frozen",
     RollbackReanchorPending = "rollback_reanchor_pending",
 
-    /// `CountMatchFilter.ORIGIN_HEX_KEY`: a casa do candidato, para os sub-filtros medirem a
-    /// partir dela. No Rust a chave nunca entra no contexto: só marca o `RangeFilter`.
+    /// `CountMatchFilter.ORIGIN_HEX_KEY`: the candidate's tile, so the sub-filters measure
+    /// from it. In Rust the key never enters the context: it only marks the `RangeFilter`.
     CmfOriginHex = "_cmf_origin_hex",
 
-    // Chaves escolhidas pelas cartas (`src/effects/`), por herói.
+    // Keys chosen by the cards (`src/effects/`), per hero.
     // Arien
     VictimId1 = "victim_id_1",
     VictimId2 = "victim_id_2",
@@ -123,7 +123,7 @@ keys! {
     ChoseMelee = "chose_melee",
     ChoseRanged = "chose_ranged",
     MeleeVictimId = "melee_victim_id",
-    /// Com o erro de grafia do Python (Throwing Axe): é outra chave, não a de cima.
+    /// With Python's spelling mistake (Throwing Axe): it is another key, not the one above.
     MeeleeVictimId = "meelee_victim_id",
     DiscardForRange = "discard_for_range",
     DiscardCount = "discard_count",
@@ -172,7 +172,7 @@ keys! {
     GauntletDest = "gauntlet_dest",
     EnemyMoveDest = "enemy_move_dest",
     RowennaId = "rowenna_id",
-    // Misa (e o `ResolvePreActionMovementStep`, que só ela usa)
+    // Misa (and `ResolvePreActionMovementStep`, which only she uses)
     PreActionMoveHex = "pre_action_move_hex",
     PsCanPush = "ps_can_push",
     PsPushDest = "ps_push_dest",
@@ -211,7 +211,7 @@ keys! {
     TgEnemyCount = "tg_enemy_count",
     TgHasEnemy = "tg_has_enemy",
     TgMoveDest = "tg_move_dest",
-    /// Sem o `_id`: é outra chave que `VictimId`.
+    /// Without the `_id`: it is a different key from `VictimId`.
     Victim = "victim",
     HaQualifies = "ha_qualifies",
     HaBonus = "ha_bonus",
@@ -352,7 +352,7 @@ keys! {
     PilumMoveDest = "pilum_move_dest",
     AngryDiscardCount = "angry_discard_count",
     HowlDiscardCard = "howl_discard_card",
-    // Mortimer (uma escolha por volta; as voltas de cada carta têm chaves próprias)
+    // Mortimer (one choice per pass; each card's passes have their own keys)
     StageDiveHero = "stage_dive_hero",
     StageDiveZombie = "stage_dive_zombie",
     StageDiveZombieDest = "stage_dive_zombie_dest",
@@ -587,7 +587,7 @@ keys! {
     ZombieHex1 = "zombie_hex_1",
     ZombieHex2 = "zombie_hex_2",
     ZombieHex3 = "zombie_hex_3",
-    // Ignatia (`ign_{slot}_...`: a primeira execução da carta é a `a`, a repetição da ultimate a `b`)
+    // Ignatia (`ign_{slot}_...`: the card's first execution is `a`, the ultimate's repeat `b`)
     IgnAV1 = "ign_a_v1",
     IgnADest = "ign_a_dest",
     IgnABdest = "ign_a_bdest",
@@ -640,15 +640,15 @@ keys! {
     IgnBIeChoice = "ign_b_ie_choice",
     IgnBIeIsBlue = "ign_b_ie_is_blue",
     IgnBIeIsOrange = "ign_b_ie_is_orange",
-    // Contexto de ação (PerformPrimaryActionStep)
+    // Action context (PerformPrimaryActionStep)
     PerformingCardOwnerId = "performing_card_owner_id",
     ReperformingCardId = "reperforming_card_id",
     TokenTypeOverride = "token_type_override",
     SkipMarkers = "skip_markers",
     SubstitutionActorId = "substitution_actor_id",
-    // Marcadores (`steps/markers.py`)
+    // Markers (`steps/markers.py`)
     MarkerTargetId = "marker_target_id",
-    // Fichas (`steps/markers.py`)
+    // Tokens (`steps/markers.py`)
     ShadowDest = "shadow_dest",
     FearTarget = "fear_target",
     FearDest = "fear_dest",
@@ -749,7 +749,7 @@ keys! {
     CrossedZone = "crossed_zone",
     PlankMinion = "plank_minion",
     UltPrevCardId = "ult_prev_card_id",
-    /// Onde o `MoveTowardTargetStep` guarda a casa de chegada.
+    /// Where `MoveTowardTargetStep` stores the arrival tile.
     TowardDest = "_toward_dest",
     // Silverarrow
     RainVictim1 = "rain_victim_1",
@@ -850,7 +850,7 @@ keys! {
     SkullDest = "skull_dest",
     SkullMinions = "skull_minions",
     CurrentSkullMinion = "current_skull_minion",
-    /// Onde o `RespawnMinionAtHexStep` guarda a casa escolhida enquanto pergunta o lacaio.
+    /// Where `RespawnMinionAtHexStep` stores the chosen tile while it asks for the minion.
     LaneRespawnHex = "lane_respawn_hex",
     // Widget
     WidgetId = "widget_id",
@@ -907,18 +907,18 @@ keys! {
     FissureDirRef = "fissure_dir_ref",
     FissureRockHexes = "fissure_rock_hexes",
     RsRetrieveCard = "rs_retrieve_card",
-    /// A ultimate do Mrak (Rock and a Hard Place): a bandeira de "já usada neste turno", a
-    /// escolha e as vítimas.
+    /// Mrak's ultimate (Rock and a Hard Place): the "already used this turn" flag, the
+    /// choice and the victims.
     RockUltimateUsed = "rock_ultimate_used",
     RockUltChoice = "rock_ult_choice",
     RockUltYes = "rock_ult_yes",
     RockUltAffected = "_rock_ult_affected",
     RockUltVictim = "_rock_ult_victim",
-    /// Onde o `PlaceTokensInLineStep` guarda cada casa para o `PlaceTokenStep` que a preenche.
+    /// Where `PlaceTokensInLineStep` stores each tile for the `PlaceTokenStep` that fills it.
     LineRockHex0 = "_line_rock_hex_0",
     LineRockHex1 = "_line_rock_hex_1",
     LineRockHex2 = "_line_rock_hex_2",
-    // Trinkets (`trinkets_effects.py`) e o `ResolvePreActionDiscardStep`.
+    // Trinkets (`trinkets_effects.py`) and `ResolvePreActionDiscardStep`.
     PreActionDiscardVictim = "pre_action_discard_victim",
     CannonTarget = "cannon_target",
     CannonAligned = "cannon_aligned",
@@ -1006,7 +1006,7 @@ keys! {
     RsCanRepeat = "rs_can_repeat",
     RsRepeatTarget = "rs_repeat_target",
     RsRepeatTargetIsHero = "rs_repeat_target_is_hero",
-    // Minas (`steps/movement.py`: `MoveUnitStep`, `PushUnitStep`, `TriggerMineStep`).
+    // Mines (`steps/movement.py`: `MoveUnitStep`, `PushUnitStep`, `TriggerMineStep`).
     TriggeredMineIds = "triggered_mine_ids",
     MineVictimId = "mine_victim_id",
     // Min (`scripts/min_effects.py`).
@@ -1091,8 +1091,8 @@ keys! {
     FfSurvived = "ff_survived",
     FfDest = "ff_dest",
     HurryTarget = "hurry_target",
-    // Emmitt (`scripts/emmitt_effects.py`). Os `tc_*_{i}` do Time Capsule são uma chave só aqui:
-    // cada herói elegível roda os passos dele inteiros antes do próximo.
+    // Emmitt (`scripts/emmitt_effects.py`). The `tc_*_{i}` of the Time Capsule are a single key here:
+    // each eligible hero runs all of its steps before the next.
     TcHero = "tc_hero",
     TcChoice = "tc_choice",
     TcYes = "tc_yes",
@@ -1133,8 +1133,8 @@ keys! {
     TimeWarpCards = "tw_cards",
     TimeWarpVictim = "tw_victim",
     TimeWarpSwapCard = "tw_swap_card",
-    // NebKher (`scripts/nebkher_effects.py`). Os `dl_choice_{i}_*` do Diabolical Laughter são
-    // três voltas do mesmo menu: cada volta tem as suas nove chaves (`DL_KEYS`).
+    // NebKher (`scripts/nebkher_effects.py`). The `dl_choice_{i}_*` of Diabolical Laughter are
+    // three passes of the same menu: each pass has its nine keys (`DL_KEYS`).
     RealityAxis = "reality_axis",
     RealityAxisQ = "reality_axis_q",
     RealityAxisR = "reality_axis_r",
@@ -1199,8 +1199,8 @@ keys! {
     TfVictim = "tf_victim",
     TfSwapEnemy = "tf_swap_enemy",
     TfSwapToken = "tf_swap_token",
-    // Gydion (`engine/steps/spells.py` e `scripts/gydion_effects.py`). `spell_caster_id` não tem
-    // chave aqui: ninguém a lê.
+    // Gydion (`engine/steps/spells.py` and `scripts/gydion_effects.py`). `spell_caster_id` has no
+    // key here: nobody reads it.
     SpellOwnerId = "spell_owner_id",
     CastSpellId = "cast_spell_id",
     WishCastCountedCaster = "wish_cast_counted_caster_id",
@@ -1226,8 +1226,8 @@ keys! {
     PowerWordKillVictim = "power_word_kill_victim",
     PolymorphHero = "polymorph_hero",
     PolymorphSwapTarget = "polymorph_swap_target",
-    // Razzle (`scripts/razzle_effects.py` e `engine/steps/pieces.py`). `razzle_mirror_target` não
-    // existe no Python: o `PushUnitStep(target_id=...)` do espelho aqui lê o alvo da chave.
+    // Razzle (`scripts/razzle_effects.py` and `engine/steps/pieces.py`). `razzle_mirror_target` does not
+    // exist in Python: the mirror's `PushUnitStep(target_id=...)` here reads the target from the key.
     AlleyoopSwapTarget = "alleyoop_swap_target",
     AlleyoopMovePiece = "alleyoop_move_piece",
     AlleyoopMoveDest = "alleyoop_move_dest",
@@ -1271,11 +1271,11 @@ impl std::fmt::Display for Key {
     }
 }
 
-/// Um valor do contexto. Fica dinâmico porque a mesma chave de carta (`output_key`) guarda o
-/// que a carta escolher: unidade, casa, carta ou número.
+/// A context value. It stays dynamic because the same card key (`output_key`) stores what
+/// the card chooses: unit, tile, card or number.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
-    /// A chave existe com `None` (o Python distingue de chave ausente em `in` e `pop`).
+    /// The key exists with `None` (Python distinguishes it from an absent key in `in` and `pop`).
     None,
     Bool(bool),
     Int(i64),
@@ -1285,18 +1285,18 @@ pub enum Val {
     Hex(Hex),
     Action(Action),
     Key(Key),
-    /// Uma cor de carta (`card.color.value` guardado no contexto, o `card_color_key` do
-    /// `SelectStep`, a cor nomeada em `ChooseCardColorStep` e `GuessCardColorStep`).
+    /// A card color (`card.color.value` stored in the context, the `SelectStep`'s `card_color_key`,
+    /// the color named in `ChooseCardColorStep` and `GuessCardColorStep`).
     Color(crate::data::Color),
-    /// Uma runa escolhida (`ChooseRuneStep`, `snorri_ult_rune_action` e `_defense`).
+    /// A chosen rune (`ChooseRuneStep`, `snorri_ult_rune_action` and `_defense`).
     Rune(crate::data::Rune),
-    /// O nível de uma carta (`selected_card_tier_key`, `card_tier_key`).
+    /// A card's level (`selected_card_tier_key`, `card_tier_key`).
     Tier(crate::data::Tier),
     List(Vec<Val>),
 }
 
 impl Val {
-    /// Verdade do Python: `None`, falso, 0, texto vazio e lista vazia são falsos.
+    /// Python truthiness: `None`, false, 0, empty text and empty list are false.
     pub fn truthy(&self) -> bool {
         match self {
             Val::None => false,
@@ -1312,7 +1312,7 @@ impl Val {
         match self {
             Val::Entity(e) => Some(*e),
             Val::None => None,
-            v => panic!("esperava entidade, veio {v:?}"),
+            v => panic!("expected an entity, got {v:?}"),
         }
     }
 
@@ -1320,14 +1320,14 @@ impl Val {
         match self {
             Val::Int(n) => Some(*n),
             Val::None => None,
-            v => panic!("esperava número, veio {v:?}"),
+            v => panic!("expected a number, got {v:?}"),
         }
     }
 }
 
-/// O contexto de execução: poucas chaves vivas por vez, então um vetor pequeno com busca linear
-/// por um byte. Medido na régua contra um array indexado pela chave (07/12/2026): o vetor foi
-/// ~4% mais rápido, porque copiar o estado copia só as chaves vivas.
+/// The execution context: few live keys at a time, so a small vector with linear search
+/// by a byte. Measured on the benchmark against an array indexed by the key (07/12/2026): the vector was
+/// ~4% faster, because copying the state only copies the live keys.
 #[derive(Clone, Debug, Default)]
 pub struct Ctx(Vec<(Key, Val)>);
 
@@ -1336,7 +1336,7 @@ impl Ctx {
         self.0.iter().find(|(key, _)| *key == k).map(|(_, v)| v)
     }
 
-    /// `context.get(k)` que não seja `None`.
+    /// `context.get(k)` that is not `None`.
     pub fn some(&self, k: Key) -> Option<&Val> {
         self.get(k).filter(|v| **v != Val::None)
     }
@@ -1369,8 +1369,8 @@ impl Ctx {
         self.0.is_empty()
     }
 
-    /// `push_action_context` (`steps/phases.py`): guarda as chaves da ação de fora (só as
-    /// presentes, como pares [chave, valor]) e põe a carta da ação aninhada no lugar.
+    /// `push_action_context` (`steps/phases.py`): stores the outer action's keys (only those
+    /// present, as [key, value] pairs) and puts the nested action's card in their place.
     pub fn push_action_context(&mut self, action: Action, card: CardId, owner: EntityId) {
         let saved: Vec<Val> = ACTION_CONTEXT_KEYS
             .iter()
@@ -1391,7 +1391,7 @@ impl Ctx {
         self.set(Key::ReperformingCardId, Val::Card(card));
     }
 
-    /// `restore_action_context` (`steps/phases.py`): volta as chaves da ação de fora.
+    /// `restore_action_context` (`steps/phases.py`): brings the outer action's keys back.
     pub fn restore_action_context(&mut self) {
         let Some(Val::List(mut stack)) = self.remove(Key::ActionContextStack) else {
             return;
@@ -1415,7 +1415,7 @@ impl Ctx {
     }
 }
 
-/// `ACTION_CONTEXT_KEYS` (`steps/phases.py`): o que uma ação aninhada troca e devolve.
+/// `ACTION_CONTEXT_KEYS` (`steps/phases.py`): what a nested action swaps and gives back.
 const ACTION_CONTEXT_KEYS: [Key; 9] = [
     Key::CurrentActionType,
     Key::CurrentCardId,
@@ -1440,7 +1440,7 @@ mod tests {
         ctx.set(Key::HeroDied, Val::None);
         ctx.set(Key::VictimId, Val::Entity(4));
         assert_eq!(ctx.entity(Key::VictimId), Some(4));
-        // Chave presente com `None`: `get` vê, `some` não, e não é verdadeira.
+        // Key present with `None`: `get` sees it, `some` does not, and it is not true.
         assert_eq!(ctx.get(Key::HeroDied), Some(&Val::None));
         assert_eq!(ctx.some(Key::HeroDied), None);
         assert!(!ctx.truthy(Key::HeroDied));

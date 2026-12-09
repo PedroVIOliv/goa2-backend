@@ -1,10 +1,10 @@
-//! O WebSocket da partida (`GET /games/{id}/ws?token=`): uma tarefa por conexão, que só liga o
-//! socket à tarefa da partida (`live`). Não tem regra de jogo.
+//! The game's WebSocket (`GET /games/{id}/ws?token=`): one task per connection, which only binds the
+//! socket to the game task (`live`). It has no game rule.
 //!
-//! **Diferença de propósito do Python** (decisão 3 do Jonathan, 07/12/2026): link inválido não é
-//! recusado com HTTP 403 antes do handshake. O servidor aceita e fecha com 4001 (`Invalid token`),
-//! 4003 (`Token does not match game`) ou 4004 (`Game not found`), que é o que o frontend espera
-//! para mostrar "link inválido" e parar de reconectar.
+//! **Intentional difference from Python** (Jonathan's decision 3, 2026-12-07): an invalid link is not
+//! refused with HTTP 403 before the handshake. The server accepts and closes with 4001 (`Invalid token`),
+//! 4003 (`Token does not match game`) or 4004 (`Game not found`), which is what the frontend expects
+//! in order to show "invalid link" and stop reconnecting.
 
 use crate::live::{Cmd, Out};
 use crate::registry::{GameError, Registry};
@@ -19,13 +19,13 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, interval};
 
-/// Ping do protocolo a cada 20 s e queda sem resposta no ping seguinte (os padrões do uvicorn).
+/// Protocol ping every 20 s and a drop with no answer at the following ping (uvicorn's defaults).
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(20);
 
-/// O ritmo de mensagens de uma conexão (`GOA2_MAX_MSGS_PER_SEC`; zero desliga): uma janela de 1 s.
-/// Passou do teto, o autor recebe um `ERROR` (uma vez por janela) e o resto da janela é
-/// descartado; dois segundos seguidos acima, a conexão fecha (1008). Um silêncio de uma janela
-/// inteira zera a conta: duas rajadas separadas não são "dois segundos seguidos".
+/// A connection's message pace (`GOA2_MAX_MSGS_PER_SEC`; zero turns it off): a 1 s window.
+/// Past the cap, the author receives an `ERROR` (once per window) and the rest of the window is
+/// discarded; two seconds in a row above it, the connection closes (1008). A silence of a whole
+/// window zeroes the count: two separate bursts are not "two seconds in a row".
 pub struct RateGate {
     limit: u32,
     window_start: Instant,
@@ -33,16 +33,16 @@ pub struct RateGate {
     windows_over: u32,
 }
 
-/// O que fazer com a mensagem que chegou.
+/// What to do with the message that arrived.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Gate {
-    /// Segue para a partida.
+    /// Goes on to the game.
     Pass,
-    /// A primeira acima do teto da janela: responde `ERROR` e descarta.
+    /// The first above the window's cap: answers `ERROR` and discards.
     Warn,
-    /// Acima do teto: descarta calado.
+    /// Above the cap: discards silently.
     Drop,
-    /// Dois segundos seguidos acima: fecha com 1008.
+    /// Two seconds in a row above: closes with 1008.
     Close,
 }
 
@@ -62,7 +62,7 @@ impl RateGate {
         }
         let elapsed = now.saturating_duration_since(self.window_start);
         if elapsed >= Duration::from_secs(1) {
-            // Só a janela imediatamente anterior conta para "seguidos".
+            // Only the immediately preceding window counts for "in a row".
             let consecutive = elapsed < Duration::from_secs(2) && self.in_window > self.limit;
             self.windows_over = if consecutive {
                 self.windows_over + 1
@@ -107,8 +107,8 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
     }
     let conn = reg.next_conn_id();
     let (out_tx, mut out_rx) = mpsc::channel::<Out>(reg.config.out_queue);
-    // A partida pode estar só no disco (volta do log aqui) ou estar saindo da memória agora (a fila
-    // fecha entre achar a partida e entrar nela): nesse caso pede de novo, que ela volta.
+    // The game may be only on disk (comes back from the log here) or be leaving memory right now (the queue
+    // closes between finding the game and entering it): in that case it asks again, and it comes back.
     let mut join = Cmd::Join {
         seat,
         conn,
@@ -121,7 +121,7 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
             Err(GameError::NotFound) => return socket.close(4004, "Game not found").await,
             Err(GameError::Busy) => return socket.close(1013, "Try again later").await,
             Err(GameError::Unrecoverable(why)) => {
-                // A mesa lê o motivo no `ERROR` e o fechamento diz que não adianta reconectar.
+                // The table reads the reason in the `ERROR` and the close says it is no use reconnecting.
                 let error = serde_json::json!({
                     "type": "ERROR",
                     "detail": format!("The game could not be restored from its log: {why}"),
@@ -157,7 +157,7 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
                     socket.close(code, reason).await;
                     break;
                 }
-                // A partida soltou esta conexão (fila cheia) ou morreu.
+                // The game dropped this connection (full queue) or died.
                 None => {
                     socket.close(1013, "Try again later").await;
                     break;
@@ -171,8 +171,8 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
                         continue;
                     }
                     Some(Ok(Incoming::Other)) => continue,
-                    // A resposta ao `Close` do cliente (ou o `Close` do erro: 1009 se a mensagem
-                    // passou do teto) só sai na próxima leitura.
+                    // The answer to the client's `Close` (or the error's `Close`: 1009 if the message
+                    // went past the cap) only goes out on the next read.
                     Some(Ok(Incoming::Close) | Err(_)) => {
                         socket.settle().await;
                         break;
@@ -194,7 +194,7 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
                         break;
                     }
                 }
-                // Fila de comandos cheia: o autor recebe `ERROR`, a partida não espera por ele.
+                // Full command queue: the author receives `ERROR`, the game does not wait for them.
                 if commands.try_send(Cmd::Text { conn, text }).is_err() {
                     let error = r#"{"type":"ERROR","detail":"Server busy, try again"}"#;
                     if !socket.send_text(Bytes::from_static(error.as_bytes())).await {
@@ -213,8 +213,8 @@ async fn serve(mut socket: Socket, reg: Arc<Registry>, game_id: String, token: S
             }
         }
     }
-    // Se a fila de comandos estiver cheia por muito tempo, esperar aqui é o certo: sair sem avisar
-    // deixaria a conexão na lista da partida.
+    // If the command queue stays full for a long time, waiting here is right: leaving without warning
+    // would leave the connection in the game's list.
     let _ = commands.send(Cmd::Leave { conn }).await;
 }
 
@@ -243,7 +243,7 @@ mod tests {
                 Gate::Drop
             ]
         );
-        // A janela seguinte, também acima: fecha na primeira mensagem de sobra.
+        // The next window, also above: closes on the first excess message.
         let second = burst(&mut gate, t0 + s(1), 5);
         assert_eq!(
             second,
@@ -257,13 +257,13 @@ mod tests {
         let s = Duration::from_secs;
         let mut gate = RateGate::new(3, t0);
         burst(&mut gate, t0, 6);
-        // Uma janela inteira de silêncio: a rajada seguinte avisa de novo, não fecha.
+        // A whole window of silence: the next burst warns again, does not close.
         let later = burst(&mut gate, t0 + s(2), 5);
         assert_eq!(
             later,
             [Gate::Pass, Gate::Pass, Gate::Pass, Gate::Warn, Gate::Drop]
         );
-        // Dentro do teto em todas as janelas: sempre passa.
+        // Within the cap in every window: always passes.
         let mut polite = RateGate::new(3, t0);
         for second in 0..10 {
             assert!(
@@ -272,7 +272,7 @@ mod tests {
                     .all(|g| *g == Gate::Pass)
             );
         }
-        // Teto zero desliga.
+        // A zero cap turns it off.
         let mut off = RateGate::new(0, t0);
         assert!(burst(&mut off, t0, 1000).iter().all(|g| *g == Gate::Pass));
     }

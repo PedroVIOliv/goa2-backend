@@ -1,8 +1,8 @@
-//! Efeitos de Brogan. Referência: `goa2/scripts/brogan_effects.py`.
+//! Brogan's effects. Reference: `goa2/scripts/brogan_effects.py`.
 
 use super::prelude::*;
 
-/// `ShieldEffect`/`FortifyEffect`: MINION_PROTECTION nesta rodada para os lacaios aliados no raio.
+/// `ShieldEffect`/`FortifyEffect`: MINION_PROTECTION this round for the allied minions in the radius.
 fn minion_protection(play: &Play, range: i32, colors: EnumSet<Color>) -> Frame {
     let scope = EffectScope {
         shape: Shape::Radius,
@@ -18,7 +18,7 @@ fn minion_protection(play: &Play, range: i32, colors: EnumSet<Color>) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// `BulwarkEffect`: PLACEMENT_PREVENTION contra heróis inimigos, com este `affects`.
+/// `BulwarkEffect`: PLACEMENT_PREVENTION against enemy heroes, with this `affects`.
 fn bulwark_effect(play: &Play, range: i32, affects: AffectsFilter) -> Frame {
     let scope = EffectScope {
         shape: Shape::Radius,
@@ -43,8 +43,8 @@ fn bulwark_effect(play: &Play, range: i32, affects: AffectsFilter) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// Brutal Jab, Mighty Punch, Savage Kick: "Move até N. Empurre uma unidade inimiga ou ficha
-/// adjacente até M casas."
+/// Brutal Jab, Mighty Punch, Savage Kick: "Move up to N. Push an adjacent enemy unit or token
+/// up to M spaces."
 fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
     const PUSH_LABELS: [(i64, &str); 3] = [(0, "Don't Push"), (1, "Push 1"), (2, "Push 2")];
     vec![
@@ -91,8 +91,8 @@ fn move_then_push(me: EntityId, move_range: i32, push: usize) -> Vec<Frame> {
     ]
 }
 
-/// Mad Dash, Bullrush, Furious Charge: "Antes do ataque: mova 2 a N casas em linha reta até
-/// uma casa adjacente a uma unidade inimiga, e ataque essa unidade."
+/// Mad Dash, Bullrush, Furious Charge: "Before the attack: move 2 to N spaces in a straight line to
+/// a space adjacent to an enemy unit, and attack that unit."
 fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
     vec![
         SelectStep::hex(
@@ -123,7 +123,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
     ]
 }
 
-/// Shield Bash e Counterattack: herói inimigo adjacente que jogou carta de ataque neste turno.
+/// Shield Bash and Counterattack: adjacent enemy hero who played an attack card this turn.
 fn attacker_select(key: Key) -> Frame {
     optional(SelectStep::unit(
         "Select adjacent enemy hero who played an attack card this turn",
@@ -149,8 +149,8 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
     .into()
 }
 
-/// Throwing Axe e Throwing Spear: o modo (1 adjacente, 2 à distância) e o ramo corpo a corpo.
-/// `ranged` é o rótulo do modo 2 e `discard` o texto do descarte, que mudam de uma para a outra.
+/// Throwing Axe and Throwing Spear: the mode (1 adjacent, 2 at range) and the melee branch.
+/// `ranged` is the label of mode 2 and `discard` the discard text, which change from one to the other.
 fn throwing_mode(
     hero: u8,
     melee_key: Key,
@@ -201,7 +201,7 @@ fn throwing_mode(
     ]
 }
 
-/// War Drummer e Master Skald: um herói aliado no alcance ganha moedas.
+/// War Drummer and Master Skald: an allied hero in range gains coins.
 fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -237,7 +237,7 @@ fn coins(range: i32, died: u8, otherwise: u8) -> Vec<Frame> {
 
 const MOVE_TO: &str = "Select a space to move to";
 
-/// As cartas de Brogan.
+/// Brogan's cards.
 #[derive(Debug)]
 pub struct Brogan;
 
@@ -245,7 +245,7 @@ impl HeroEffects for Brogan {
     fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
         let Play { hero, me, .. } = *play;
         let damage = stats.primary_value;
-        // `stats.radius or N` do Python: zero também cai no padrão.
+        // Python's `stats.radius or N`: zero also falls back to the default.
         let radius_or = |n: i32| stats.radius.filter(|r| *r != 0).unwrap_or(n);
         let steps = match id {
             "brutal_jab" => move_then_push(me, 1, 1),
@@ -342,7 +342,7 @@ impl HeroEffects for Brogan {
                 ));
                 steps
             }
-            // `BolsterEffect` herda de `ShieldEffect`.
+            // `BolsterEffect` inherits from `ShieldEffect`.
             "shield" | "bolster" => {
                 vec![minion_protection(
                     play,
@@ -373,7 +373,7 @@ impl HeroEffects for Brogan {
                 bulwark_effect(play, radius_or(0), AffectsFilter::FriendlyUnits),
                 bulwark_effect(play, radius_or(0), AffectsFilter::SelfOnly),
             ],
-            // A ultimate age na batalha de lacaios (`_one_man_army_bonus`); não tem passos.
+            // The ultimate acts in the minion battle (`_one_man_army_bonus`); it has no steps.
             "one_man_army" => Vec::new(),
             _ => return None,
         };

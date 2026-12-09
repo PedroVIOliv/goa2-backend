@@ -1,5 +1,5 @@
-//! Ids sorteados: tokens, `game_id` e a semente da partida. O aleatório vem de `/dev/urandom`
-//! (Linux e macOS têm o arquivo), sem biblioteca.
+//! Drawn ids: tokens, `game_id` and the game's seed. The randomness comes from `/dev/urandom`
+//! (Linux and macOS have the file), with no library.
 
 use std::collections::hash_map::RandomState;
 use std::fs::File;
@@ -7,16 +7,16 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// 128 bits do sistema. Sem `/dev/urandom` não há token seguro: o erro sobe e a criação da partida
-/// responde 500.
+/// 128 bits from the system. Without `/dev/urandom` there is no secure token: the error rises and game creation
+/// answers 500.
 pub fn random_u128() -> io::Result<u128> {
     let mut bytes = [0u8; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes))?;
     Ok(u128::from_le_bytes(bytes))
 }
 
-/// Um `secrets.token_urlsafe(32)` do Python: 32 bytes do sistema em base64 de URL, sem preenchimento
-/// (43 caracteres). É o link de um replay compartilhado, que é a própria credencial.
+/// A Python `secrets.token_urlsafe(32)`: 32 bytes from the system in URL base64, without padding
+/// (43 characters). It is a shared replay's link, which is the credential itself.
 pub fn urlsafe_token() -> io::Result<String> {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut bytes = [0u8; 32];
@@ -24,7 +24,7 @@ pub fn urlsafe_token() -> io::Result<String> {
     let mut out = String::with_capacity(43);
     for chunk in bytes.chunks(3) {
         let n = chunk.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - chunk.len()));
-        // 3 bytes dão 4 caracteres; 2 dão 3 e 1 dá 2.
+        // 3 bytes give 4 characters; 2 give 3 and 1 gives 2.
         for i in 0..chunk.len() + 1 {
             out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
         }
@@ -36,13 +36,13 @@ fn with_uuid4_bits(n: u128) -> u128 {
     (n & !(0xf << 76) | (4 << 76)) & !(0x3 << 62) | (0x2 << 62)
 }
 
-/// Um `uuid4().hex` do Python: 32 dígitos hexadecimais com os bits de versão (4) e variante.
+/// A Python `uuid4().hex`: 32 hexadecimal digits with the version (4) and variant bits.
 pub fn uuid4() -> io::Result<u128> {
     random_u128().map(with_uuid4_bits)
 }
 
-/// Um id sem segredo (o `ping_id`), que nunca falha: serve dentro da tarefa da partida, onde um
-/// erro não pode ser pânico. Mistura um contador com as chaves sorteadas pelo `RandomState`.
+/// An id with no secret (the `ping_id`), which never fails: it serves inside the game task, where an
+/// error cannot be a panic. Mixes a counter with the keys drawn by `RandomState`.
 pub fn ping_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);

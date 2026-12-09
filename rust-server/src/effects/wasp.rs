@@ -1,10 +1,10 @@
-//! Efeitos da Wasp. Referência: `goa2/scripts/wasp_effects.py`.
+//! Wasp's effects. Reference: `goa2/scripts/wasp_effects.py`.
 //!
-//! Estreia os ganchos de defesa (`defense_steps`, `on_block_steps`: as três cartas de bloqueio de
-//! ataque à distância), o empurrão com colisão (`PushUnit::collision_key`), a prevenção de
-//! posicionamento criada por carta (Magnetic Dagger) e a barreira estática (`STATIC_BARRIER`,
-//! consultada em `rules::is_obstacle_for_actor`). A ultimate (High Voltage) é uma passiva
-//! `AfterBasicSkill`.
+//! Debuts the defense hooks (`defense_steps`, `on_block_steps`: the three ranged-attack
+//! blocking cards), the push with collision (`PushUnit::collision_key`), the
+//! placement prevention created by a card (Magnetic Dagger) and the static barrier (`STATIC_BARRIER`,
+//! consulted in `rules::is_obstacle_for_actor`). The ultimate (High Voltage) is an
+//! `AfterBasicSkill` passive.
 
 use super::prelude::*;
 
@@ -16,7 +16,7 @@ fn excluding(key: Key) -> Filter {
     }
 }
 
-/// `x or default` do Python: zero também cai no padrão.
+/// Python's `x or default`: zero also falls back to the default.
 fn or_default(value: i32, default: i32) -> i32 {
     if value == 0 { default } else { value }
 }
@@ -26,7 +26,7 @@ fn radius_or(stats: CardStats, default: i32) -> i32 {
     or_default(stats.radius.unwrap_or(0), default)
 }
 
-/// Um herói inimigo a no mínimo 2 casas de quem age (não adjacente) e a no máximo `radius`.
+/// An enemy hero at least 2 tiles from whoever acts (not adjacent) and at most `radius`.
 fn enemy_hero_not_adjacent(radius: i32) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Hero),
@@ -35,9 +35,9 @@ fn enemy_hero_not_adjacent(radius: i32) -> Vec<Filter> {
     ]
 }
 
-/// Shock, Electrocute, Electroblast: ataque adjacente e depois um herói inimigo no raio, não
-/// adjacente, descarta (no Electroblast, ou é derrotado). O `ForceDiscardOrDefeat` roda sem
-/// `active_if`: sem herói escolhido o passo não faz nada.
+/// Shock, Electrocute, Electroblast: adjacent attack and then an enemy hero in the radius, not
+/// adjacent, discards (with Electroblast, or is defeated). The `ForceDiscardOrDefeat` runs without
+/// `active_if`: with no hero chosen the step does nothing.
 fn adjacent_attack_then_discard(
     stats: CardStats,
     prompt: &'static str,
@@ -71,8 +71,8 @@ fn adjacent_attack_then_discard(
     ]
 }
 
-/// Telekinesis e Mass Telekinesis: uma unidade ou ficha no alcance, fora de linha reta, vai
-/// para uma casa ao lado de quem age.
+/// Telekinesis and Mass Telekinesis: a unit or token in range, off a straight line, goes
+/// to a tile next to whoever acts.
 fn telekinesis_steps(range: i32) -> Vec<Frame> {
     vec![
         SelectStep::new(
@@ -102,9 +102,9 @@ fn telekinesis_steps(range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Lift Up, Control Gravity, Center of Mass: a casa de destino mantém a distância até quem age.
-/// O texto diz "mover", não "colocar": `MoveUnit`, não `PlaceUnit` (que passaria pela prevenção
-/// de posicionamento e sairia como `UNIT_PLACED`).
+/// Lift Up, Control Gravity, Center of Mass: the destination tile keeps the distance to whoever acts.
+/// The text says "move", not "place": `MoveUnit`, not `PlaceUnit` (which would go through placement
+/// prevention and come out as `UNIT_PLACED`).
 fn orbit_steps() -> Vec<Frame> {
     vec![
         SelectStep::hex(
@@ -149,7 +149,7 @@ fn lift(stats: CardStats, repeat: MayRepeat) -> Vec<Frame> {
     steps
 }
 
-/// Um alvo inimigo no alcance e fora de linha reta (Thunder Boomerang).
+/// An enemy target in range and off a straight line (Thunder Boomerang).
 fn thunder_filters(range: i32, exclude: Option<Key>) -> Vec<Filter> {
     let mut filters = vec![
         Filter::within(range),
@@ -170,8 +170,8 @@ fn thunder_attack(stats: CardStats, target: Key) -> AttackSequence {
     }
 }
 
-/// Kinetic Repulse e Kinetic Blast: empurra até 2 inimigos adjacentes; o herói empurrado que
-/// bater num obstáculo descarta. `distance_key`: a distância vem de uma escolha do jogador.
+/// Kinetic Repulse and Kinetic Blast: pushes up to 2 adjacent enemies; the pushed hero who
+/// hits an obstacle discards. `distance_key`: the distance comes from a player's choice.
 fn kinetic_push(distance: i32, distance_key: Option<Key>) -> Vec<Frame> {
     vec![
         optional(MultiSelect::units(
@@ -219,8 +219,8 @@ fn kinetic_push(distance: i32, distance_key: Option<Key>) -> Vec<Frame> {
     ]
 }
 
-/// Reflect Projectiles e Deflect Projectiles: "se bloquear, um herói inimigo no alcance descarta
-/// uma carta" (o Deflect, que não seja o atacante).
+/// Reflect Projectiles and Deflect Projectiles: "if you block, an enemy hero in range discards
+/// a card" (with Deflect, one who is not the attacker).
 fn discard_on_block(
     stats: CardStats,
     prompt: &'static str,
@@ -245,7 +245,7 @@ fn discard_on_block(
     ]
 }
 
-/// As cartas da Wasp.
+/// Wasp's cards.
 #[derive(Debug)]
 pub struct Wasp;
 
@@ -253,7 +253,7 @@ impl HeroEffects for Wasp {
     fn steps(&self, id: &str, play: &Play, stats: CardStats) -> Option<Vec<Frame>> {
         let Play { me, card, .. } = *play;
         let steps = match id {
-            // Defesa: sem passos de ação.
+            // Defense: no action steps.
             "magnetic_dagger" => {
                 let scope = EffectScope {
                     shape: Shape::Radius,
@@ -343,7 +343,7 @@ impl HeroEffects for Wasp {
                     ]),
                 ),
             ],
-            // `ControlGravityEffect` herda o `LiftUpEffect`.
+            // `ControlGravityEffect` inherits `LiftUpEffect`.
             "lift_up" | "control_gravity" => lift(stats, MayRepeat::once(orbit_steps())),
             "center_of_mass" => lift(
                 stats,
@@ -382,7 +382,7 @@ impl HeroEffects for Wasp {
                 };
                 vec![create_effect_step(card, effect)]
             }
-            // As três cartas de bloqueio só têm defesa; a ultimate, a passiva.
+            // The three blocking cards only have defense; the ultimate, the passive.
             "stop_projectiles" | "reflect_projectiles" | "deflect_projectiles" | "high_voltage" => {
                 Vec::new()
             }
@@ -391,8 +391,8 @@ impl HeroEffects for Wasp {
         Some(steps)
     }
 
-    /// "Bloqueie um ataque à distância": contra ataque à distância o bloqueio é automático; contra
-    /// corpo a corpo a defesa é inválida.
+    /// "Block a ranged attack": against a ranged attack the block is automatic; against
+    /// melee the defense is invalid.
     fn defense_steps(&self, id: &str, play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
         if !matches!(
             id,
@@ -432,8 +432,8 @@ impl HeroEffects for Wasp {
         }
     }
 
-    /// High Voltage, `AfterBasicSkill`: derrota um lacaio inimigo no raio; um herói inimigo que
-    /// estava ao lado dele descarta uma carta. O herói é escolhido antes de o lacaio sair.
+    /// High Voltage, `AfterBasicSkill`: defeats an enemy minion in the radius; an enemy hero who
+    /// was next to it discards a card. The hero is chosen before the minion leaves.
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "high_voltage" {
             return None;
@@ -441,7 +441,7 @@ impl HeroEffects for Wasp {
         if trigger != Trigger::AfterBasicSkill {
             return Some(Vec::new());
         }
-        // Calculado, não o impresso: um item de RADIUS também alarga a ultimate.
+        // Computed, not the printed one: a RADIUS item also widens the ultimate.
         let radius = super::compute_card_stats(play.game, play.st, play.me, play.card)
             .radius
             .unwrap_or(0);

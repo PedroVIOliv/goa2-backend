@@ -1,10 +1,10 @@
-//! A autoverificação do log no fim da partida (`verify_replay` e `verify_replay_in_background`
-//! do `server/replay.py`, `GOA2_VERIFY_REPLAYS`).
+//! The log's self-verification at the end of the game (`verify_replay` and `verify_replay_in_background`
+//! of `server/replay.py`, `GOA2_VERIFY_REPLAYS`).
 //!
-//! Um log que não se refaz não serve para compartilhar, ver nem voltar, e a falha só aparece meses
-//! depois, quando alguém tenta. No fim da partida o servidor o refaz do começo e diz no log do
-//! processo se confere. Nunca atrapalha a partida que acabou: roda numa thread à parte (um dos
-//! `GOA2_REPLAY_JOBS`), e uma falha vira uma linha `ERROR`, nunca uma exceção.
+//! A log that cannot be redone is no use for sharing, viewing or going back, and the failure only shows up months
+//! later, when someone tries. At the end of the game the server redoes it from the start and says in the process
+//! log whether it matches. It never gets in the way of the game that ended: it runs on a separate thread (one of the
+//! `GOA2_REPLAY_JOBS`), and a failure becomes an `ERROR` line, never an exception.
 
 use crate::store;
 use goa2::data::HeroDef;
@@ -15,34 +15,34 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// O que a partida chama no fim: o id e o caminho do log. Quem a monta (o registro) decide onde
-/// e com que cuidado a verificação roda.
+/// What the game calls at the end: the id and the log path. Whoever builds it (the registry) decides where
+/// and how carefully the verification runs.
 pub type Hook = Arc<dyn Fn(&str, PathBuf) + Send + Sync>;
 
-/// O veredito de `verify_replay`.
+/// The verdict of `verify_replay`.
 #[derive(Debug, PartialEq)]
 pub struct Verdict {
     pub ok: bool,
-    /// Quantas decisões o log tem.
+    /// How many decisions the log has.
     pub total: usize,
-    /// A posição da decisão que não se refaz.
+    /// The position of the decision that cannot be redone.
     pub at: Option<usize>,
     pub error: Option<String>,
-    /// O servidor que gravou o log (`engine` do cabeçalho) e o de agora.
+    /// The server that wrote the log (the header's `engine`) and the current one.
     pub recorded_engine: Option<String>,
     pub current_engine: String,
 }
 
 impl Verdict {
-    /// Corrigir uma regra invalida os replays das partidas que usaram a regra velha, então a falha
-    /// só é menos misteriosa se o veredito diz qual servidor gravou o log.
+    /// Fixing a rule invalidates the replays of games that used the old rule, so the failure
+    /// is only less mysterious if the verdict says which server wrote the log.
     pub fn engine_changed(&self) -> bool {
         self.recorded_engine
             .as_deref()
             .is_some_and(|recorded| recorded != self.current_engine)
     }
 
-    /// A linha do log do processo: `(é erro?, texto)`, nos textos do Python.
+    /// The process log line: `(is it an error?, text)`, in Python's texts.
     pub fn line(&self, game_id: &str) -> (bool, String) {
         if self.ok {
             return (
@@ -77,8 +77,8 @@ impl Verdict {
     }
 }
 
-/// `verify_replay`: lê o log, refaz do começo (os `ov_rewind` resolvidos) e diz se confere. Nunca
-/// falha: quem chama quer o veredito.
+/// `verify_replay`: reads the log, redoes from the start (the `ov_rewind`s resolved) and says whether it matches. Never
+/// fails: whoever calls wants the verdict.
 pub fn verify_log(
     path: &Path,
     board: impl Fn(&str) -> Option<Board>,
@@ -110,7 +110,7 @@ pub fn verify_log(
         ));
         return verdict;
     };
-    // O desfazer ligado: um `rollback` do log precisa da foto que a partida viva tinha.
+    // The undo on: a log `rollback` needs the snapshot the live game had.
     let options = GameOptions { undo: true };
     match replay::restore(&log.setup, &log.decisions, board, heroes, options) {
         Ok(_) => verdict.ok = true,

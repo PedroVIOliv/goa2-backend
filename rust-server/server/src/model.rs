@@ -1,41 +1,41 @@
-//! A rede do servidor ao vivo (B11b): `GOA2_HYBRID_VALUE_MODEL`, a folha hybrid do `ismcts`.
+//! The live server's network (B11b): `GOA2_HYBRID_VALUE_MODEL`, the `ismcts` hybrid leaf.
 //!
-//! # `GOA2_HYBRID_VALUE_MODEL=caminho:digest`
+//! # `GOA2_HYBRID_VALUE_MODEL=path:digest`
 //!
-//! O formato é o do Python (`bot_factory.py`: `path, _, digest = valor.rpartition(":")`), e o
-//! `caminho` é **a pasta do artefato** do modelo (`runs/gen1/h3-b-model`): a mesma variável serve
-//! aos dois servidores. O Python lê `weights.pt` com o PyTorch; o Rust não lê pickle, lê **o mesmo
-//! modelo convertido** (`tools/conferencia/bot/exportar_rede.py`) num arquivo **ao lado da pasta**
-//! (`runs/gen1/h3-b-model.goa2net`), fora dela: o carregador do Python recusa a pasta do artefato
-//! com qualquer arquivo a mais.
+//! The format is Python's (`bot_factory.py`: `path, _, digest = value.rpartition(":")`), and the
+//! `path` is **the model's artifact folder** (`runs/gen1/h3-b-model`): the same variable serves
+//! both servers. Python reads `weights.pt` with PyTorch; Rust does not read pickle, it reads **the same
+//! converted model** (`tools/conferencia/bot/exportar_rede.py`) in a file **beside the folder**
+//! (`runs/gen1/h3-b-model.goa2net`), outside it: Python's loader refuses the artifact folder
+//! with any extra file.
 //!
-//! O que se confere ao subir (o Python confere o digest com o carregador do PyTorch; aqui a cadeia é):
-//! 1. `manifest.json` tem de ser de um `GEN1_POLICY_STABLE_VALUE` e o `model_digest` dele tem de
-//!    ser o `digest` da variável;
-//! 2. `decision_schema.json` e `stable_value_schema.json` da pasta têm de bater com o sha256 e o
-//!    tamanho do manifesto (são eles que o tradutor lê) e os digests dos esquemas, com os da rede;
-//! 3. o `.goa2net` tem de ter sido exportado desse modelo: o `model_digest` e o sha256 do
-//!    `weights.pt` que ele guarda são os do manifesto (o exportador só exporta depois de o
-//!    carregador do PyTorch ter conferido o digest executável do artefato). Se a pasta tem o
-//!    `weights.pt`, ele também é conferido contra o manifesto.
+//! What is checked at startup (Python checks the digest with PyTorch's loader; here the chain is):
+//! 1. `manifest.json` must be from a `GEN1_POLICY_STABLE_VALUE` and its `model_digest` must
+//!    be the variable's `digest`;
+//! 2. the folder's `decision_schema.json` and `stable_value_schema.json` must match the manifest's sha256 and
+//!    size (they are what the translator reads) and the schemas' digests, those of the network;
+//! 3. the `.goa2net` must have been exported from that model: the `model_digest` and the sha256 of the
+//!    `weights.pt` that it stores are the manifest's (the exporter only exports after
+//!    PyTorch's loader has checked the artifact's executable digest). If the folder has
+//!    the `weights.pt`, it is also checked against the manifest.
 //!
-//! **Qualquer falha recusa subir** (`Registry::new` devolve o motivo e o processo sai com erro):
-//! um servidor configurado para jogar com a rede e jogando com a folha de material, sem ninguém
-//! ver, é pior que um servidor que não sobe. O Python sobe e deixa cada decisão cair para a regra
-//! de bolso; o Rust, que é a referência do bot desde 09/12, não copia isso.
+//! **Any failure refuses to start** (`Registry::new` returns the reason and the process exits with an error):
+//! a server configured to play with the network and playing with the material leaf, with nobody
+//! seeing, is worse than a server that does not start. Python starts and lets each decision fall back to the rule
+//! of thumb; Rust, which is the bot's reference since 2026-12-09, does not copy that.
 //!
-//! # Escopo
+//! # Scope
 //!
-//! A rede foi treinada num mapa e num tipo de partida: `forgotten_island`, `LONG`, com os heróis do
-//! manifesto (`_gen1_requirements` do Python). Numa partida fora disso o `ismcts` joga com a folha
-//! de material (o do Python levanta `ArtifactError` em cada folha e cai para a regra de bolso a cada
-//! decisão). A escolha é feita ao montar o agente do herói.
+//! The network was trained on one map and one game type: `forgotten_island`, `LONG`, with the manifest's
+//! heroes (Python's `_gen1_requirements`). In a game outside that the `ismcts` plays with the material
+//! leaf (Python's one raises `ArtifactError` on every leaf and falls back to the rule of thumb on every
+//! decision). The choice is made when assembling the hero's agent.
 //!
-//! # Memória
+//! # Memory
 //!
-//! Os pesos (3,4 MB) carregam uma vez por processo e são compartilhados por referência entre
-//! partidas e threads; o rascunho (`NetValue`) é emprestado de um pool e o total é limitado pelas
-//! threads de busca que rodam ao mesmo tempo (`NetPool`).
+//! The weights (3.4 MB) load once per process and are shared by reference among
+//! games and threads; the scratch (`NetValue`) is borrowed from a pool and the total is limited by the
+//! search threads that run at the same time (`NetPool`).
 
 use goa2::domain::state::{Game, GameType};
 use goa2_bot::net::Net;
@@ -47,17 +47,17 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// O teto de entrada da folha no servidor (registros e ligações de uma posição): a proposta do B9
-/// para o Pi, cerca de 5,5 MiB de rascunho por thread de busca. O Python não tem teto.
+/// The leaf's input cap on the server (records and links of a position): B9's proposal
+/// for the Pi, about 5.5 MiB of scratch per search thread. Python has no cap.
 pub const DEFAULT_CEILING: (usize, usize) = (2048, 12_288);
 
-/// O tipo de artefato que a folha hybrid lê.
+/// The artifact type the hybrid leaf reads.
 const GEN1_KIND: &str = "GEN1_POLICY_STABLE_VALUE";
 
-/// O escopo do `_gen1_requirements`: o único mapa e tipo de partida que a folha hybrid avalia.
+/// The `_gen1_requirements` scope: the only map and game type that the hybrid leaf evaluates.
 const SCOPE_MAP: &str = "forgotten_island";
 
-/// O modelo da folha hybrid, carregado: os pesos e as `NetValue` emprestáveis.
+/// The hybrid leaf's model, loaded: the weights and the lendable `NetValue`s.
 pub struct HybridModel {
     pool: Arc<NetPool>,
     digest: String,
@@ -72,10 +72,10 @@ fn split_spec(spec: &str) -> (&str, &str) {
     }
 }
 
-/// O arquivo de pesos convertido: ao lado da pasta do artefato, com `.goa2net` no nome.
+/// The converted weights file: beside the artifact folder, with `.goa2net` in the name.
 pub fn weights_file(dir: &Path) -> PathBuf {
     match dir.file_name() {
-        // Também com a barra no fim (`Path::new("a/b/")` é `a/b`).
+        // Also with the slash at the end (`Path::new("a/b/")` is `a/b`).
         Some(name) => {
             let mut converted = name.to_owned();
             converted.push(".goa2net");
@@ -96,7 +96,7 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// `files.<name>` do manifesto: o sha256 e o tamanho que o arquivo tem de ter.
+/// `files.<name>` from the manifest: the sha256 and the size the file must have.
 fn manifest_file<'a>(manifest: &'a Value, name: &str) -> Result<(&'a str, u64), String> {
     let record = manifest
         .get("files")
@@ -111,7 +111,7 @@ fn manifest_file<'a>(manifest: &'a Value, name: &str) -> Result<(&'a str, u64), 
     }
 }
 
-/// Lê `name` da pasta e confere o sha256 e o tamanho do manifesto.
+/// Reads `name` from the folder and checks the sha256 and size against the manifest.
 fn checked_file(dir: &Path, manifest: &Value, name: &str) -> Result<Vec<u8>, String> {
     let (sha, length) = manifest_file(manifest, name)?;
     let bytes = read(&dir.join(name))?;
@@ -124,7 +124,7 @@ fn checked_file(dir: &Path, manifest: &Value, name: &str) -> Result<Vec<u8>, Str
 }
 
 impl HybridModel {
-    /// Carrega e confere (ver o topo do módulo). `Err` é o motivo, no formato de uma linha de log.
+    /// Loads and checks (see the top of the module). `Err` is the reason, in the format of a log line.
     pub fn load(spec: &str, ceiling: Option<(usize, usize)>) -> Result<HybridModel, String> {
         let (path, digest) = split_spec(spec);
         if path.is_empty() {
@@ -156,8 +156,8 @@ impl HybridModel {
         })?;
         let source = net.source();
         let (weights_sha, weights_length) = manifest_file(&manifest, "weights.pt")?;
-        // O `weights.pt` original não é lido (a rede vem do convertido), mas, se a pasta o tem
-        // (a do Python tem), tem de ser o do manifesto: o Python o confere sempre.
+        // The original `weights.pt` is not read (the network comes from the converted one), but, if the folder has it
+        // (Python's has), it must be the manifest's: Python always checks it.
         if dir.join("weights.pt").exists() {
             checked_file(dir, &manifest, "weights.pt")?;
         }
@@ -198,8 +198,8 @@ impl HybridModel {
         &self.digest
     }
 
-    /// O escopo do `_gen1_requirements` do Python: mapa `forgotten_island`, tipo `LONG` e heróis do
-    /// manifesto. Fora dele cada folha do Python levanta `ArtifactError`.
+    /// The scope of Python's `_gen1_requirements`: map `forgotten_island`, type `LONG` and the manifest's
+    /// heroes. Outside it each Python leaf raises `ArtifactError`.
     pub fn scope(&self, game: &Game) -> Result<(), String> {
         if game.board.map_id != SCOPE_MAP {
             return Err(format!(

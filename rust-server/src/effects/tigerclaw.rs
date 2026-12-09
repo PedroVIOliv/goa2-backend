@@ -1,9 +1,9 @@
-//! Efeitos de Tigerclaw. Referência: `goa2/scripts/tigerclaw_effects.py`.
+//! Tigerclaw's effects. Reference: `goa2/scripts/tigerclaw_effects.py`.
 
 use super::prelude::*;
 use crate::engine::steps::utility::can_repeat_action;
 
-/// Quando a escolha da casa de um `optional_move` roda.
+/// When the tile choice of an `optional_move` runs.
 #[derive(Copy, Clone)]
 enum Gate {
     Always,
@@ -13,8 +13,8 @@ enum Gate {
     SkipIf(Key),
 }
 
-/// "Pode andar até `distance` casas" como efeito (não é ação de movimento): escolha opcional da
-/// casa e o `MoveUnitStep` que só roda se houve escolha.
+/// "May move up to `distance` spaces" as an effect (not a movement action): optional choice of the
+/// tile and the `MoveUnitStep` that only runs if there was a choice.
 fn optional_move(
     me: EntityId,
     distance: i32,
@@ -52,8 +52,8 @@ fn optional_move(
     ]
 }
 
-/// "Bloqueie um ataque à distância" (`ranged`) ou "um ataque que não é à distância": o bloqueio
-/// é automático contra o ataque certo; contra o outro, a defesa é inválida.
+/// "Block a ranged attack" (`ranged`) or "an attack that is not ranged": the block
+/// is automatic against the right attack; against the other, the defense is invalid.
 fn block_only(play: &Play, ranged: bool) -> Vec<Frame> {
     let key = if play.st.ctx.truthy(Key::AttackIsRanged) == ranged {
         Key::AutoBlock
@@ -69,7 +69,7 @@ fn block_only(play: &Play, ranged: bool) -> Vec<Frame> {
     ]
 }
 
-/// A seleção de um herói inimigo adjacente de quem tirar moedas.
+/// The selection of an adjacent enemy hero to take coins from.
 fn steal_select(prompt: &'static str) -> Frame {
     optional(SelectStep::unit(
         prompt,
@@ -82,8 +82,8 @@ fn steal_select(prompt: &'static str) -> Frame {
     ))
 }
 
-/// Light-Fingered, Pick Pocket e Master Thief: andar, tirar moedas de um herói inimigo adjacente
-/// e, se tirou, andar de novo. `amount`: 1 moeda, ou a escolha entre 1 e 2 (Master Thief).
+/// Light-Fingered, Pick Pocket and Master Thief: move, take coins from an adjacent enemy hero
+/// and, if you took, move again. `amount`: 1 coin, or the choice between 1 and 2 (Master Thief).
 fn thief(
     me: EntityId,
     (before, after): (i32, i32),
@@ -112,7 +112,7 @@ fn thief(
             output_key: Some(Key::StoleCoins),
         },
     ));
-    // Só anda de novo quem tirou moedas.
+    // Only whoever took coins moves again.
     steps.extend(optional_move(
         me,
         after,
@@ -122,8 +122,8 @@ fn thief(
     steps
 }
 
-/// Backstab e Backstab with a Ballista: "+2 de ataque se um aliado está ao lado do alvo". A
-/// Ballista também tira a defesa primária do alvo nesse caso.
+/// Backstab and Backstab with a Ballista: "+2 attack if an ally is next to the target". The
+/// Ballista also removes the target's primary defense in that case.
 fn backstab(stats: CardStats, ballista: bool) -> Vec<Frame> {
     let range = if ballista { stats.range } else { 1 };
     let mut steps = vec![
@@ -187,8 +187,8 @@ fn backstab(stats: CardStats, ballista: bool) -> Vec<Frame> {
     steps
 }
 
-/// Poisoned Dagger e Poisoned Dart: um Poison num herói no alcance (aliado também; quem age fica
-/// de fora pelo filtro padrão da seleção).
+/// Poisoned Dagger and Poisoned Dart: a Poison on a hero in range (allies too; whoever acts is
+/// left out by the selection's default filter).
 fn poison(stats: CardStats, value: i8) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -209,9 +209,9 @@ fn poison(stats: CardStats, value: i8) -> Vec<Frame> {
     ]
 }
 
-/// Acrescenta `ExcludeIdentityFilter(exclude_keys=["last_combat_target"])` ao que escolhe alvo
-/// de unidade nos passos da repetição (`CloakAndDaggersEffect.get_passive_steps`): o ataque que
-/// escolhe o alvo e a seleção de unidade, só no primeiro nível.
+/// Adds `ExcludeIdentityFilter(exclude_keys=["last_combat_target"])` to whatever chooses a unit
+/// target in the repeat steps (`CloakAndDaggersEffect.get_passive_steps`): the attack that
+/// chooses the target and the unit selection, only at the first level.
 fn exclude_last_target(steps: &mut [Frame]) {
     let filter = || Filter::ExcludeIdentity {
         exclude_self: false,
@@ -230,8 +230,8 @@ fn exclude_last_target(steps: &mut [Frame]) {
     }
 }
 
-/// `MoveSequenceStep(**basic_action_move_restrictions)`: a lista de pares que o ciclo da ação
-/// guardou vira os campos do movimento.
+/// `MoveSequenceStep(**basic_action_move_restrictions)`: the list of pairs the action cycle
+/// kept becomes the movement's fields.
 fn restrict_move(mut m: MoveSequence, restrictions: Option<&Val>) -> MoveSequence {
     if let Some(Val::List(pairs)) = restrictions {
         for pair in pairs {
@@ -249,7 +249,7 @@ fn restrict_move(mut m: MoveSequence, restrictions: Option<&Val>) -> MoveSequenc
     m
 }
 
-/// Cloak and Daggers: refaz a ação básica que acabou de resolver.
+/// Cloak and Daggers: redoes the basic action that just resolved.
 fn cloak_and_daggers(play: &Play) -> Vec<Frame> {
     let ctx = &play.st.ctx;
     if !can_repeat_action(play.game, play.st, play.me) {
@@ -305,7 +305,7 @@ fn cloak_and_daggers(play: &Play) -> Vec<Frame> {
     steps
 }
 
-/// As cartas de Tigerclaw.
+/// Tigerclaw's cards.
 #[derive(Debug)]
 pub struct Tigerclaw;
 
@@ -314,9 +314,9 @@ impl HeroEffects for Tigerclaw {
         let me = play.me;
         let damage = stats.primary_value;
         let steps = match id {
-            // As cartas azuis só têm defesa.
+            // The blue cards only have defense.
             "dodge" | "sidestep" | "parry" | "riposte" | "evade" => Vec::new(),
-            // A ultimate é passiva (`get_passive_steps`).
+            // The ultimate is passive (`get_passive_steps`).
             "cloak_and_daggers" => Vec::new(),
             "hit_and_run" => {
                 let mut steps: Vec<Frame> = vec![AttackSequence::new(damage, 1).into()];
@@ -354,7 +354,7 @@ impl HeroEffects for Tigerclaw {
                     Gate::Always,
                 );
                 steps.push(AttackSequence::new(damage, 1).into());
-                // Só anda depois do ataque quem não andou antes.
+                // Only whoever did not move before moves after the attack.
                 steps.extend(optional_move(
                     me,
                     1,
@@ -486,7 +486,7 @@ impl HeroEffects for Tigerclaw {
         Some(steps)
     }
 
-    /// Dodge e Evade (e Sidestep): contra ataque à distância; Parry e Riposte: contra o que não é.
+    /// Dodge and Evade (and Sidestep): against ranged attacks; Parry and Riposte: against what is not.
     fn defense_steps(&self, id: &str, play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
         match id {
             "dodge" | "sidestep" | "evade" => Some(block_only(play, true)),
@@ -549,8 +549,8 @@ impl HeroEffects for Tigerclaw {
         Some(steps)
     }
 
-    /// Cloak and Daggers: depois de uma ação básica, pode repeti-la uma vez (se nada impede a
-    /// repetição).
+    /// Cloak and Daggers: after a basic action, may repeat it once (if nothing prevents the
+    /// repeat).
     fn should_offer_passive(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<bool> {
         (id == "cloak_and_daggers").then(|| can_repeat_action(play.game, play.st, play.me))
     }

@@ -1,4 +1,4 @@
-//! Passos de carta: o menu de ação e o ciclo da ação, descarte forçado, moedas, limpar. Referência:
+//! Card steps: the action menu and the action cycle, forced discard, coins, clearing. Reference:
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
@@ -23,9 +23,9 @@ fn card_select(prompt: Prompt, output_key: Key) -> SelectStep {
     SelectStep::card(prompt, output_key, CardContainer::Hand)
 }
 
-/// `CountCardsStep` (`steps/cards.py`): quantas cartas o herói tem no lugar pedido. Quem não é
-/// herói conta 0. O baralho é a lista mestra do herói (todas as cartas dele, onde estiverem),
-/// como no Python.
+/// `CountCardsStep` (`steps/cards.py`): how many cards the hero has in the requested place. Whoever is not a
+/// hero counts 0. The deck is the hero's master list (all of his cards, wherever they are),
+/// as in Python.
 pub fn count_cards(
     hero: UnitRef,
     card_container: CardContainer,
@@ -46,8 +46,8 @@ pub fn count_cards(
     StepResult::done()
 }
 
-/// `ForceDiscardStep` (`steps/cards.py`) sem `card_is_basic`. Com `immunity_source`, a vítima
-/// imune às ações dele não descarta.
+/// `ForceDiscardStep` (`steps/cards.py`) without `card_is_basic`. With `immunity_source`, the victim
+/// immune to its actions does not discard.
 pub fn force_discard(
     victim_key: Key,
     immunity_source: Option<EntityId>,
@@ -57,8 +57,8 @@ pub fn force_discard(
     force_discard_of(victim_key, immunity_source, None, game, st)
 }
 
-/// `ForceDiscardStep(card_is_basic=...)` (Energy Drain e Cloud Kill do Gydion): só a mão que
-/// passa na restrição conta; sem carta assim, a vítima está a salvo.
+/// `ForceDiscardStep(card_is_basic=...)` (Gydion's Energy Drain and Cloud Kill): only the hand that
+/// passes the restriction counts; with no such card, the victim is safe.
 #[inline(never)]
 pub fn force_discard_kind(victim_key: Key, basic: bool, game: &Game, st: &mut State) -> StepResult {
     force_discard_of(victim_key, None, Some(basic), game, st)
@@ -87,10 +87,10 @@ fn force_discard_of(
     }) {
         return StepResult::done();
     }
-    // A carta-escudo do Mrak (DISCARD_SHIELD) recebe o descarte no lugar de uma da mão: a
-    // escolha oferece a mão e, depois dela, as cartas-escudo da mesa.
+    // Mrak's shield card (DISCARD_SHIELD) receives the discard in place of one from the hand: the
+    // choice offers the hand and, after it, the shield cards in play.
     let shield = !active::active_shield_cards(st, victim).is_empty();
-    // O texto leva o id que o Python recebeu: a peça, se o alvo é herói de várias peças.
+    // The text carries the id Python received: the piece, if the target is a multi-piece hero.
     let prompt = Prompt::with("{}, select a card to discard.", &[V::Unit(victim_e)]);
     let select = SelectStep {
         context_hero: Some(HeroRef::Id(victim)),
@@ -110,7 +110,7 @@ fn force_discard_of(
     ])
 }
 
-/// `ForceDiscardOrDefeatStep` (`steps/cards.py`) sem `killer_id`.
+/// `ForceDiscardOrDefeatStep` (`steps/cards.py`) without `killer_id`.
 pub fn force_discard_or_defeat(
     victim_key: Key,
     immunity_source: Option<EntityId>,
@@ -152,9 +152,9 @@ pub fn force_discard_or_defeat(
     ])
 }
 
-/// `ForceDiscardByColorStep` (`steps/cards.py`): a vítima escolhe e descarta uma carta da mão da
-/// cor pedida; sem carta dessa cor (ou sem cor), nada acontece. A cor é `color` ou a guardada
-/// em `color_key`.
+/// `ForceDiscardByColorStep` (`steps/cards.py`): the victim chooses and discards a card from the hand of the
+/// requested color; with no card of that color (or no color), nothing happens. The color is `color` or the one stored
+/// in `color_key`.
 pub fn force_discard_by_color(
     victim_key: Key,
     color: Option<Color>,
@@ -203,7 +203,7 @@ pub fn force_discard_by_color(
     ])
 }
 
-/// Onde uma carta está: a mão, o descarte, a carta da vez ou uma vaga resolvida do herói.
+/// Where a card is: the hand, the discard, the turn's card or a resolved slot of the hero.
 #[derive(Copy, Clone)]
 enum Spot {
     Hand(usize),
@@ -213,8 +213,8 @@ enum Spot {
 }
 
 impl Spot {
-    /// A busca de `Hero.swap_cards` e de `SwapWithDeckCardStep._install_in_place`, na mesma
-    /// ordem: mão, descarte, carta da vez, vagas.
+    /// The search of `Hero.swap_cards` and of `SwapWithDeckCardStep._install_in_place`, in the same
+    /// order: hand, discard, turn's card, slots.
     fn of(hs: &HeroState, card: CardId) -> Option<Spot> {
         if let Some(i) = hs.hand.iter().position(|c| *c == card) {
             return Some(Spot::Hand(i));
@@ -241,8 +241,8 @@ impl Spot {
     }
 }
 
-/// `SwapCardStep` (`steps/cards.py`): `Hero.swap_cards` (as cartas trocam de lugar, e de estado,
-/// face e marca de jogada) e os efeitos das duas acabam, sem os passos de encerramento.
+/// `SwapCardStep` (`steps/cards.py`): `Hero.swap_cards` (the cards swap places, and state,
+/// face and played mark) and the effects of both end, without the closing steps.
 pub fn swap_card(
     target: CardRef,
     source_key: Option<Key>,
@@ -289,10 +289,10 @@ pub fn swap_card(
     StepResult::done()
 }
 
-/// `SwapWithDeckCardStep` (`steps/cards.py`): a carta do baralho ocupa o lugar exato da carta em
-/// jogo (mão, descarte, carta da vez ou vaga resolvida), com o estado, a face e a marca de
-/// jogada dela; a carta em jogo volta ao baralho, virada para cima. Com `facedown_rider` (o
-/// Bushido), a carta nova fica virada para baixo se cair no descarte ou numa vaga resolvida.
+/// `SwapWithDeckCardStep` (`steps/cards.py`): the deck card takes the exact place of the card in
+/// play (hand, discard, turn's card or resolved slot), with its state, face and
+/// played mark; the card in play goes back to the deck, face up. With `facedown_rider` (the
+/// Bushido), the new card stays face down if it falls in the discard or in a resolved slot.
 pub fn swap_with_deck_card(
     hero: UnitRef,
     outgoing: CardRef,
@@ -349,8 +349,8 @@ pub fn swap_with_deck_card(
     StepResult::done()
 }
 
-/// `StealCoinsStep` (`steps/cards.py`): quem age leva até `amount` moedas (o número de
-/// `amount_key`, se ele tiver valor) do herói da chave.
+/// `StealCoinsStep` (`steps/cards.py`): the actor takes up to `amount` coins (the number of
+/// `amount_key`, if it has a value) from the hero of the key.
 pub fn steal_coins(
     victim_key: Key,
     amount: u8,
@@ -395,7 +395,7 @@ pub fn steal_coins(
     StepResult::done()
 }
 
-/// `GainCoinsStep` (`steps/cards.py`) com valor fixo.
+/// `GainCoinsStep` (`steps/cards.py`) with a fixed value.
 pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     let Some((actor, h)) = st
         .ctx
@@ -415,8 +415,8 @@ pub fn gain_coins(hero_key: Key, amount: u8, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `GainItemStep` (`steps/cards.py`): `hero.items[stat] += amount` (o dicionário guarda a ordem em
-/// que cada item entrou) e o evento `ITEM_GAINED`.
+/// `GainItemStep` (`steps/cards.py`): `hero.items[stat] += amount` (the dictionary keeps the order in
+/// which each item came in) and the `ITEM_GAINED` event.
 pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepResult {
     let Some((actor, h)) = st
         .ctx
@@ -439,9 +439,9 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
     StepResult::done()
 }
 
-/// `SetCardInitiativeStep` (`steps/cards.py`, versão de regras 12): a carta da vez do herói da
-/// chave, ainda não resolvida, passa a ter `value` de iniciativa impressa (as outras alterações
-/// de iniciativa continuam somando) até a carta mudar de estado.
+/// `SetCardInitiativeStep` (`steps/cards.py`, rules version 12): the turn's card of the hero of the
+/// key, not yet resolved, gets `value` as printed initiative (the other initiative changes
+/// keep adding) until the card changes state.
 #[inline(never)]
 pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.entity(hero_key) else {
@@ -469,8 +469,8 @@ pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResu
     StepResult::done()
 }
 
-/// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (sem
-/// valor nela, quem age) vence sozinho.
+/// `CheckSoloWinStep` (`steps/cards.py`): with `threshold` coins or more, the hero of the key (with no
+/// value in it, whoever acts) wins alone.
 pub fn check_solo_win(hero_key: Key, threshold: u16, st: &State) -> StepResult {
     let hero = st
         .ctx
@@ -489,15 +489,15 @@ pub fn check_solo_win(hero_key: Key, threshold: u16, st: &State) -> StepResult {
     }
 }
 
-/// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` das fichas a até 1 casa e
-/// `ForEachStep` de `RemoveTokenStep`.
+/// `_clear_steps` (`steps/cards.py`): `MultiSelectStep` of the tokens within 1 tile and
+/// `ForEachStep` of `RemoveTokenStep`.
 pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if !st.has_board_presence(game, hero) {
         return StepResult::done();
     }
-    // Sem quem age no tabuleiro (um `force_actor` ou `remove_entity` de override no meio da
-    // ação), o `RangeFilter` do Python não tem origem e nenhuma ficha está a 1 casa: o
-    // `MultiSelectStep` (mínimo 0, sem candidatos) grava a lista vazia e termina.
+    // With the actor not on the board (an override's `force_actor` or `remove_entity` in the middle of the
+    // action), Python's `RangeFilter` has no origin and no token is within 1 tile: the
+    // `MultiSelectStep` (minimum 0, no candidates) records the empty list and ends.
     let Some(o) = st.current_actor.and_then(|a| st.position(a)) else {
         st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
         return StepResult::done();
@@ -506,7 +506,7 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
         matches!(e.kind, EntityKind::Token(_))
             && p.is_some_and(|p| game.board.tile(p).hex.distance(game.board.tile(o).hex) <= 1)
     });
-    // Sem ficha ao lado, os dois passos só gravam a lista vazia: o atalho poupa empilhá-los.
+    // With no token next to you, the two steps only record the empty list: the shortcut saves pushing them.
     if !near_token {
         st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
         return StepResult::done();
@@ -537,8 +537,8 @@ fn clear_select() -> MultiSelect {
     }
 }
 
-/// `PerformPrimaryActionStep` (`steps/cards.py`): a ação primária de outra carta do herói, como
-/// ação aninhada. A carta vale para mira, imunidade e efeitos até o `RestoreActionContext`.
+/// `PerformPrimaryActionStep` (`steps/cards.py`): the primary action of another card of the hero, as a
+/// nested action. The card counts for aiming, immunity and effects until `RestoreActionContext`.
 pub fn perform_primary_action(
     card_key: Key,
     hero: Option<u8>,
@@ -559,7 +559,7 @@ pub fn perform_primary_action(
             st.cards[card as usize].state,
             CardState::Item | CardState::Passive | CardState::Retired
         );
-    // Virada para baixo, a carta não tem efeito (`current_effect_id`) nem ação primária.
+    // Face down, the card has no effect (`current_effect_id`) nor primary action.
     let primary = rules::current_primary(game, st, card);
     let (Some(primary), true, Some(_)) = (primary, on_hero, game.effect(card)) else {
         return StepResult::done();
@@ -590,7 +590,7 @@ pub fn perform_primary_action(
             _ => {
                 let mut options = vec![action, replacement];
                 if action == Action::Attack && st.probe_depth == 0 {
-                    // Regra: sem ataque sem alvo para escolher (`goa2.engine.probe`).
+                    // Rule: no attack without a target to choose (`goa2.engine.probe`).
                     let frame = Frame {
                         base: base.clone(),
                         step: Step::PerformPrimaryAction {
@@ -628,8 +628,8 @@ pub fn perform_primary_action(
         }
     }
     st.ctx.push_action_context(action, card, unit);
-    // Os valores saem depois de trocar o contexto: a carta das auras é a aninhada, como o
-    // `performing_card=card` do Python.
+    // The values come out after swapping the context: the aura card is the nested one, like Python's
+    // `performing_card=card`.
     let mut steps = crate::effects::get_steps(game, st, h, card);
     if let Some(key) = exclude_target_key {
         inject_exclusion(&mut steps, key);
@@ -638,7 +638,7 @@ pub fn perform_primary_action(
     StepResult::then(steps)
 }
 
-/// `ForceDefenseCardMovementStep` (`steps/movement.py`, regras ≥ `SHARED_ACTION_LIFECYCLE`).
+/// `ForceDefenseCardMovementStep` (`steps/movement.py`, rules >= `SHARED_ACTION_LIFECYCLE`).
 pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut State) -> StepResult {
     let Some(&Val::Card(card)) = st.ctx.some(Key::DefenseCardId) else {
         return StepResult::done();
@@ -650,19 +650,19 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         return StepResult::done();
     };
     let me = st.hero_entity(h);
-    // A carta pode estar no descarte ou ainda jogada.
+    // The card may be in the discard or still played.
     let hs = &st.heroes[h as usize];
     if !hs.discard.contains(&card) && !hs.played.iter().flatten().any(|c| *c == card) {
         return StepResult::done();
     }
-    // Quem defende "faz" a ação de movimento (se puder): o que proíbe movimento vale contra a
-    // carta de defesa.
-    // `str(defender_id)`: o id cru do defensor (a peça, no herói de várias peças) é quem anda e
-    // quem o texto das proibições confere; o dono da carta e da mão sai de `get_hero`.
+    // The defender "does" the movement action (if able): what forbids movement applies against the
+    // defense card.
+    // `str(defender_id)`: the defender's raw id (the piece, in the multi-piece hero) is who moves and
+    // who the prohibitions text checks; the owner of the card and the hand comes from `get_hero`.
     if !rules::can_perform_action(game, st, raw, Action::Movement, Some(card)) {
         return StepResult::done();
     }
-    // Virada para baixo, a carta perdeu as ações (`current_*`).
+    // Face down, the card lost its actions (`current_*`).
     let primary = rules::current_primary(game, st, card) == Some(Action::Movement);
     let secondary = rules::current_secondary(game, st, card)
         .iter()
@@ -712,8 +712,8 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         is_primary: primary,
     };
     let lifecycle = lifecycle_without_piece(game, st, action, action_steps, false);
-    // O defensor age enquanto anda; o `RestoreActionContext` de outro herói segura o aborto
-    // (a incapacidade dele não para o texto de quem atacou).
+    // The defender acts while moving; another hero's `RestoreActionContext` holds the abort
+    // (his incapacity does not stop the attacker's text).
     let mut steps: Vec<Frame> = vec![
         Step::SetActor {
             actor: UnitRef::Id(raw),
@@ -745,8 +745,8 @@ fn restore_action_context() -> Frame {
     .into()
 }
 
-/// `_replacement_action`: viagem rápida no lugar de movimento, limpar no lugar de ataque, só
-/// quando fariam alguma coisa.
+/// `_replacement_action`: fast travel in place of movement, clear in place of attack, only
+/// when they would do something.
 pub fn replacement_action(
     game: &Game,
     st: &State,
@@ -771,7 +771,7 @@ pub fn replacement_action(
     available.then_some(replacement)
 }
 
-/// `_inject_exclusion_filter`: tira das escolhas de unidade da ação aninhada o que está na chave.
+/// `_inject_exclusion_filter`: removes from the nested action's unit choices whatever is in the key.
 fn inject_exclusion(steps: &mut [Frame], key: Key) {
     let exclusion = || Filter::ExcludeIdentity {
         exclude_self: false,
@@ -800,18 +800,18 @@ fn inject_exclusion(steps: &mut [Frame], key: Key) {
     }
 }
 
-/// Uma opção do menu de ação.
+/// An option of the action menu.
 #[derive(Copy, Clone)]
 struct MenuOption {
     action: Action,
     value: i32,
     primary: bool,
-    /// A carta não traz valor e a ação não tem um calculado: o texto mostra "-".
+    /// The card carries no value and the action has no computed one: the text shows "-".
     no_value: bool,
 }
 
 impl MenuOption {
-    /// O que o Python manda junto: o texto "Primary: ATTACK (4)" e os metadados `type` e `value`.
+    /// What Python sends along: the text "Primary: ATTACK (4)" and the `type` and `value` metadata.
     fn info(self) -> OptionInfo {
         let text = match (self.primary, self.no_value) {
             (true, false) => "Primary: {} ({})",
@@ -828,10 +828,10 @@ impl MenuOption {
     }
 }
 
-/// As opções do menu de ação, na ordem do Python: a primária e as secundárias na ordem da carta.
-/// Com `only`, só as de uma ação: quem já recebeu a resposta só procura a escolhida, e o menu
-/// inteiro (que consulta `can_perform_action` e o atributo de cada opção) custava quase o mesmo
-/// de novo.
+/// The action menu's options, in Python's order: the primary and the secondaries in the card's order.
+/// With `only`, only those of one action: whoever already received the answer only looks for the chosen one, and the whole
+/// menu (which consults `can_perform_action` and each option's attribute) cost almost the same
+/// again.
 fn action_options(
     hero: u8,
     game: &Game,
@@ -898,8 +898,8 @@ fn action_options(
     options
 }
 
-/// Os passos de uma ação secundária de `card` feita por `hero` (a mesma tradução do menu de ação
-/// do turno e da `PerformCardActionStep`): movimento, viagem rápida, ataque, limpar ou nada.
+/// The steps of a secondary action of `card` done by `hero` (the same translation as the turn's action
+/// menu and `PerformCardActionStep`): movement, fast travel, attack, clear or nothing.
 fn secondary_steps(
     hero: u8,
     game: &Game,
@@ -947,32 +947,32 @@ fn secondary_steps(
     }
 }
 
-/// De onde a `PerformCardActionStep` tira a carta.
+/// Where `PerformCardActionStep` gets the card from.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CardSource {
-    /// `previous_slot=True`: a carta da vaga do turno anterior do dono (a Mind Grip da NebKher).
+    /// `previous_slot=True`: the card in the owner's previous turn slot (NebKher's Mind Grip).
     PreviousSlot,
-    /// `card_key`: a carta guardada no contexto, uma do baralho ou dos feitiços do dono (o
-    /// feitiço lançado do Gydion).
+    /// `card_key`: the card stored in the context, one from the deck or from the owner's spells (Gydion's
+    /// cast spell).
     Key(Key),
 }
 
-/// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher e os feitiços do Gydion): faz
-/// uma ação de uma carta que não é a do turno de quem age, como quem copia: o menu de ação da
-/// carta sem a defesa, os valores da carta com quem copia como ator. `token_type_override` e
-/// `skip_markers` valem para quem copia e para tudo o que a ação monta, até o
+/// `PerformCardActionStep` (`steps/cards.py`, NebKher's Mind Grip and Gydion's spells): does
+/// an action of a card that is not the turn's card of whoever acts, as the copier: the card's action menu
+/// without the defense, the card's values with the copier as the actor. `token_type_override` and
+/// `skip_markers` apply to the copier and to everything the action builds, until
 /// `RestoreActionContext`.
 #[derive(Clone, Debug)]
 pub struct PerformCardAction {
     pub card: CardSource,
-    /// `card_owner_key`: a chave com o herói dono da carta.
+    /// `card_owner_key`: the key with the hero who owns the card.
     pub card_owner_key: Key,
-    /// `hero_id`: quem copia a ação.
+    /// `hero_id`: who copies the action.
     pub performer: u8,
     pub token_type_override: Option<crate::domain::state::TokenType>,
     pub skip_markers: bool,
-    /// `suppress_after_resolve_card`: sem a passiva `AFTER_RESOLVE_CARD` no fim (um feitiço não
-    /// resolve carta).
+    /// `suppress_after_resolve_card`: without the `AFTER_RESOLVE_CARD` passive at the end (a spell does not
+    /// resolve a card).
     pub suppress_after_resolve_card: bool,
 }
 
@@ -986,7 +986,7 @@ impl PerformCardAction {
             .and_then(|e| st.hero_of(e))
             .unwrap_or(performer);
         let card = match self.card {
-            // `card_in_turn_slot(turn - 1)`: a vaga é `turn - 2` (de zero), e sem carta nela nada.
+            // `card_in_turn_slot(turn - 1)`: the slot is `turn - 2` (zero-based), and with no card in it, nothing.
             CardSource::PreviousSlot => (st.turn as usize).checked_sub(2).and_then(|slot| {
                 st.heroes[owner as usize]
                     .played
@@ -994,7 +994,7 @@ impl PerformCardAction {
                     .copied()
                     .flatten()
             }),
-            // A carta do contexto, se for do dono (o baralho e os feitiços; a ultimate não entra).
+            // The context's card, if it belongs to the owner (the deck and the spells; the ultimate does not count).
             CardSource::Key(key) => match st.ctx.some(key) {
                 Some(&Val::Card(c))
                     if game.heroes[owner as usize].deck.contains(&c)
@@ -1014,8 +1014,8 @@ impl PerformCardAction {
         };
         let mut options = action_options(performer, game, st, card, chosen);
         if base.pending.is_none() && st.probe_depth <= 2 {
-            // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
-            // escolher (`goa2.engine.probe`).
+            // Rule: no attack or skill whose first mandatory choice has nothing to
+            // choose (`goa2.engine.probe`).
             let frame = Frame {
                 base: base.clone(),
                 step: Step::PerformCardAction(Box::new(self.clone())),
@@ -1063,7 +1063,7 @@ impl PerformCardAction {
                 if game.effect(card).is_some() {
                     effects::get_steps(game, st, performer, card)
                 } else {
-                    // Sem efeito registrado: as primitivas.
+                    // With no registered effect: the primitives.
                     let stats = effects::compute_card_stats(game, st, me, card);
                     match act {
                         Action::Attack => vec![
@@ -1100,7 +1100,7 @@ impl PerformCardAction {
             return StepResult::then(steps);
         }
         if chosen.is_some() {
-            // Resposta fora do menu: o pedido sai de novo, com o menu inteiro.
+            // Answer outside the menu: the request goes out again, with the whole menu.
             options = action_options(performer, game, st, card, None);
         }
         let req = Request::new(
@@ -1114,9 +1114,9 @@ impl PerformCardAction {
     }
 }
 
-/// `SwapResolvedCardsStep` (`steps/cards.py`): duas cartas RESOLVIDAS do mesmo herói trocam de
-/// vaga, sem acabar com os efeitos ativos delas (eles seguem a carta, não a vaga). Sem as duas
-/// resolvidas nas vagas, nada acontece.
+/// `SwapResolvedCardsStep` (`steps/cards.py`): two RESOLVED cards of the same hero swap
+/// slots, without ending their active effects (they follow the card, not the slot). Without both
+/// resolved in the slots, nothing happens.
 pub fn swap_resolved_cards(
     hero_key: Key,
     card_a_key: Key,
@@ -1167,7 +1167,7 @@ pub fn swap_resolved_cards(
     StepResult::done()
 }
 
-/// `ResolveCardStep` (`steps/cards.py`): o menu de ação do turno.
+/// `ResolveCardStep` (`steps/cards.py`): the turn's action menu.
 pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     let Some(card) = st.heroes[hero as usize].current else {
         return StepResult::done();
@@ -1182,8 +1182,8 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     };
     let mut options = action_options(hero, game, st, card, chosen);
     if base.pending.is_none() && st.probe_depth == 0 {
-        // Regra: sem ataque ou habilidade cuja primeira escolha obrigatória não tem o que
-        // escolher (`goa2.engine.probe`).
+        // Rule: no attack or skill whose first mandatory choice has nothing to
+        // choose (`goa2.engine.probe`).
         let frame = Frame {
             base: base.clone(),
             step: Step::ResolveCard { hero },
@@ -1224,7 +1224,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         return StepResult::then(card_action_lifecycle(game, st, action, action_steps));
     }
     if chosen.is_some() {
-        // Resposta fora do menu: o pedido sai de novo, com o menu inteiro.
+        // Answer outside the menu: the request goes out again, with the whole menu.
         options = action_options(hero, game, st, card, None);
     }
     let req = Request::new(
@@ -1237,7 +1237,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     st.ask(req)
 }
 
-/// A ação de carta em resolução: quem, com que carta, que ação, o valor dela e se é a primária.
+/// The card action being resolved: who, with which card, which action, its value and whether it is the primary.
 #[derive(Copy, Clone, Debug)]
 pub struct CardAction {
     pub hero: u8,
@@ -1257,8 +1257,8 @@ pub fn card_action_lifecycle(
     card_action_lifecycle_with(game, st, action, action_steps, true)
 }
 
-/// `build_card_action_lifecycle(after_resolve_card=...)`: com `false`, sem a passiva
-/// `AFTER_RESOLVE_CARD` no fim.
+/// `build_card_action_lifecycle(after_resolve_card=...)`: with `false`, without the
+/// `AFTER_RESOLVE_CARD` passive at the end.
 pub fn card_action_lifecycle_with(
     game: &Game,
     st: &State,
@@ -1279,8 +1279,8 @@ pub fn card_action_lifecycle_with(
     steps
 }
 
-/// `build_card_action_lifecycle` sem o `ChooseActingPieceStep` do começo (o movimento forçado do
-/// defensor não escolhe peça) e, com `after_resolve_card` falso, sem o `AFTER_RESOLVE_CARD`.
+/// `build_card_action_lifecycle` without the `ChooseActingPieceStep` at the start (the defender's forced
+/// movement does not choose a piece) and, with `after_resolve_card` false, without the `AFTER_RESOLVE_CARD`.
 pub fn lifecycle_without_piece(
     game: &Game,
     st: &State,
@@ -1300,23 +1300,23 @@ pub fn lifecycle_without_piece(
     steps
 }
 
-/// Quantos passos o ciclo de uma ação leva, no máximo, para o `Vec` nascer do tamanho certo: a
-/// lista era montada em três pedaços (antes, depois e o total) que cresciam aos poucos, e cada
-/// crescimento era uma alocação. Só dimensiona: errar custa uma realocação, nunca o resultado.
+/// How many steps an action's cycle takes, at most, so the `Vec` is born the right size: the
+/// list used to be built in three pieces (before, after and the total) that grew little by little, and each
+/// growth was an allocation. It only sizes: getting it wrong costs a reallocation, never the result.
 fn lifecycle_len(game: &Game, action: CardAction, action_steps: usize, piece: bool) -> usize {
     let act = action.action;
     let basic = rules::is_basic(game, action.card)
         && matches!(act, Action::Attack | Action::Movement | Action::Skill);
     usize::from(piece)
-        + 3 // `action_checks_before`: BeforeAction e a da ação
-        + if action.is_primary { 3 } else { 0 } // movimento e descarte antes, AfterPrimaryAction
+        + 3 // `action_checks_before`: BeforeAction and that of the movement
+        + if action.is_primary { 3 } else { 0 } // action and discard before, AfterPrimaryAction
         + action_steps
-        + 4 // `action_checks_after` sem ser básica: as duas marcas do ataque, a da ação e a do skill
+        + 4 // `action_checks_after` without being basic: the attack's two marks, the action's and the skill's
         + if basic { 7 } else { 0 }
         + 1 // AfterResolveCard
 }
 
-/// O miolo do ciclo (`lifecycle_without_piece`), escrito no `steps` que o chamador dimensionou.
+/// The core of the cycle (`lifecycle_without_piece`), written into the `steps` that the caller sized.
 fn lifecycle_into(
     steps: &mut Vec<Frame>,
     game: &Game,
@@ -1444,7 +1444,7 @@ fn action_checks_after_into(
     }
 }
 
-/// `ResolveCardTextStep` (`steps/cards.py`): a ação primária roda o efeito da carta.
+/// `ResolveCardTextStep` (`steps/cards.py`): the primary action runs the card's effect.
 pub fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -> StepResult {
     let Some(card) = st.heroes[hero as usize].current else {
         return StepResult::done();
@@ -1457,15 +1457,15 @@ pub fn resolve_card_text(_card: CardId, hero: u8, game: &Game, st: &mut State) -
         return StepResult::then(effects::get_steps(game, st, hero, card));
     }
     not_ported!(
-        "ResolveCardTextStep sem efeito registrado ({})",
+        "ResolveCardTextStep with no registered effect ({})",
         game.cards[card as usize].effect_id
     )
 }
 
-/// `RetrieveUnresolvedCardStep` (`steps/cards.py`, Emmitt, Alternative Timelines): depois de
-/// revelar as duas cartas o herói devolve uma delas à mão, e a outra fica como a carta da vez.
-/// Roda no começo da resolução, antes de qualquer herói agir. Uma resposta fora das duas cartas
-/// pede de novo.
+/// `RetrieveUnresolvedCardStep` (`steps/cards.py`, Emmitt, Alternative Timelines): after
+/// revealing the two cards the hero returns one of them to hand, and the other stays as the turn's card.
+/// Runs at the start of the resolution, before any hero acts. An answer outside the two cards
+/// asks again.
 #[inline(never)]
 pub fn retrieve_unresolved_card(
     hero: u8,
@@ -1485,7 +1485,7 @@ pub fn retrieve_unresolved_card(
         let kept = if chosen == first { second } else { first };
         st.heroes[hero as usize].extra = None;
         st.return_card_to_hand(hero, chosen);
-        // `return_card_to_hand` apaga a carta da vez quando é a devolvida: a que fica é a da vez.
+        // `return_card_to_hand` erases the turn's card when it is the returned one: the one that stays is the turn's.
         st.heroes[hero as usize].current = Some(kept);
         let actor = st.hero_entity(hero);
         st.emit(|| {
@@ -1517,10 +1517,10 @@ pub fn retrieve_unresolved_card(
     st.ask(req)
 }
 
-/// `RetrieveCardStep` (`steps/cards.py`): da mesa, do descarte ou do turno de volta à mão. Com
-/// `hero_key`, a carta é do herói guardado na chave (sem valor nela, nada acontece).
+/// `RetrieveCardStep` (`steps/cards.py`): from play, the discard or the turn back to hand. With
+/// `hero_key`, the card belongs to the hero stored in the key (with no value in it, nothing happens).
 pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> StepResult {
-    // `actor_id` do evento é o id como veio (a peça, no herói de várias peças).
+    // The event's `actor_id` is the id as it came (the piece, in the multi-piece hero).
     let who = match hero_key {
         Some(k) => st.ctx.entity(k),
         None => st.current_actor,
@@ -1549,8 +1549,8 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
     StepResult::done()
 }
 
-/// `RetrieveCardStep(retrieve_all_discarded=True)`: todo o descarte do herói da chave volta à
-/// mão (cada carta tira o efeito ativo dela), e cada uma tem o seu `CARD_RETRIEVED`.
+/// `RetrieveCardStep(retrieve_all_discarded=True)`: the whole discard of the hero of the key goes back to
+/// hand (each card removes its active effect), and each one has its own `CARD_RETRIEVED`.
 pub fn retrieve_all_discarded(hero_key: Key, st: &mut State) -> StepResult {
     let Some((actor, h)) = st
         .ctx
@@ -1573,12 +1573,12 @@ pub fn retrieve_all_discarded(hero_key: Key, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `SwapItemCardStep` (`steps/cards.py`): a carta de item (`item_card_key`, em estado ITEM) e a
-/// carta `target_card_key` (com atributo de item, fora de ITEM, do mesmo nível e da mesma cor)
-/// trocam de lugar: a carta de item ocupa a vaga da outra (mão, descarte, carta da vez ou vaga
-/// jogada) com o estado, o virar e o "jogada nesta rodada" dela, e a outra vira o item. Os itens
-/// do herói passam de um atributo ao outro (`-1` no da carta de item, `+1` no da nova) e sai
-/// `ITEM_GAINED` do atributo novo. Sem herói, cartas, ou se algo não confere, nada acontece.
+/// `SwapItemCardStep` (`steps/cards.py`): the item card (`item_card_key`, in ITEM state) and the
+/// card `target_card_key` (with an item attribute, outside ITEM, of the same level and color)
+/// swap places: the item card takes the other's slot (hand, discard, turn's card or played
+/// slot) with its state, facing and "played this round"; and the other becomes the item. The hero's
+/// items pass from one attribute to the other (`-1` on the item card's, `+1` on the new one's) and
+/// `ITEM_GAINED` comes out for the new attribute. Without a hero, cards, or if something does not check out, nothing happens.
 pub fn swap_item_card(
     hero_key: Key,
     item_card_key: Key,
@@ -1600,8 +1600,8 @@ pub fn swap_item_card(
     StepResult::done()
 }
 
-/// O miolo do `SwapItemCardStep` com as cartas já escolhidas (o override `swap_item_card` as
-/// escolhe sem passar pelo contexto). Se algo não confere, nada acontece.
+/// The core of `SwapItemCardStep` with the cards already chosen (the `swap_item_card` override
+/// chooses them without going through the context). If something does not check out, nothing happens.
 pub fn swap_item_cards(h: u8, item_card: CardId, target: CardId, game: &Game, st: &mut State) {
     if item_card == target {
         return;
@@ -1636,7 +1636,7 @@ pub fn swap_item_cards(h: u8, item_card: CardId, target: CardId, game: &Game, st
     swapped.set_state(CardState::Item);
     swapped.facedown = false;
     swapped.played_this_round = false;
-    // `hero.items[stat] = hero.items.get(stat, 0) + delta`: a entrada fica, mesmo em zero.
+    // `hero.items[stat] = hero.items.get(stat, 0) + delta`: the entry stays, even at zero.
     let hero = &mut st.heroes[h as usize];
     for (stat, delta) in [(item_stat, -1), (target_stat, 1)] {
         match hero.items.iter_mut().find(|(s, _)| *s == stat) {
@@ -1654,9 +1654,9 @@ pub fn swap_item_cards(h: u8, item_card: CardId, target: CardId, game: &Game, st
     });
 }
 
-/// `ConvertCardToItemStep` (`steps/cards.py`): a carta do baralho de `hero` guardada em
-/// `card_key` vira item permanente (`hero.items[stat] += 1`, a carta em `ITEM`) e o evento
-/// `ITEM_GAINED`. Sem carta na chave, carta de outro herói ou sem atributo de item, nada acontece.
+/// `ConvertCardToItemStep` (`steps/cards.py`): the card from the deck of `hero` stored in
+/// `card_key` becomes a permanent item (`hero.items[stat] += 1`, the card in `ITEM`) and the
+/// `ITEM_GAINED` event. With no card in the key, a card of another hero or with no item attribute, nothing happens.
 pub fn convert_card_to_item(card_key: Key, hero: u8, st: &mut State, game: &Game) -> StepResult {
     let Some(Val::Card(card)) = st.ctx.some(card_key).cloned() else {
         return StepResult::done();
@@ -1684,11 +1684,11 @@ pub fn convert_card_to_item(card_key: Key, hero: u8, st: &mut State, game: &Game
     StepResult::done()
 }
 
-/// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): procura a primeira carta vermelha de
-/// `hero` virada para cima na mesa e, se não houver, no descarte (a busca é na hora, para achar a
-/// carta que um efeito de defesa descartou durante o ataque); refaz os passos dela e devolve os
-/// que vêm depois do primeiro ataque. Se esse ataque tem uma chave de alvo, o defensor do contexto
-/// vai para ela.
+/// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): looks for the first red card of
+/// `hero` face up in play and, if there is none, in the discard (the search is on the spot, to find the
+/// card that a defense effect discarded during the attack); redoes its steps and returns the
+/// ones that come after the first attack. If that attack has a target key, the context's defender
+/// goes into it.
 pub fn apply_after_attack_card_text(hero: u8, game: &Game, st: &mut State) -> StepResult {
     let h = &st.heroes[hero as usize];
     let red = |c: &CardId| {
@@ -1731,23 +1731,23 @@ pub fn apply_after_attack_card_text(hero: u8, game: &Game, st: &mut State) -> St
     StepResult::then(after)
 }
 
-/// `ResolvePreActionDiscardStep` (`steps/cards.py`): com um PRE_ACTION_DISCARD ativo que alcança
-/// o herói prestes a fazer uma ação primária (a família Disruptor da Trinkets), um efeito por
-/// vez, relendo o estado entre um e outro:
-/// - com carta na mão: o efeito é gasto (sai do estado, que desvira a carta dele) e o herói
-///   descarta;
-/// - sem carta e com `discard_or_defeat`: o herói é derrotado (o efeito fica; só descarte gasta);
-/// - senão ("se puder"): nada acontece e o efeito fica.
+/// `ResolvePreActionDiscardStep` (`steps/cards.py`): with an active PRE_ACTION_DISCARD that reaches
+/// the hero about to do a primary action (Trinkets' Disruptor family), one effect at a
+/// time, rereading the state between one and the next:
+/// - with a card in hand: the effect is spent (leaves the state, which turns its card face down) and the hero
+///   discards;
+/// - with no card and with `discard_or_defeat`: the hero is defeated (the effect stays; only a discard spends);
+/// - otherwise ("if able"): nothing happens and the effect stays.
 ///
-/// Se o herói saiu do tabuleiro no meio (derrotado por um Disruptor), o resto da ação aborta,
-/// salvo no defensor (`abort_on_defeat` falso: abortar cancelaria o turno do atacante).
+/// If the hero left the board in the middle (defeated by a Disruptor), the rest of the action aborts,
+/// except on the defender (`abort_on_defeat` false: aborting would cancel the attacker's turn).
 #[derive(Clone, Debug)]
 pub struct PreActionDiscard {
     pub hero: HeroRef,
     pub abort_on_defeat: bool,
-    /// `processed_effect_ids`: os efeitos que já agiram neste passo. Só se aloca no primeiro (um
-    /// `Vec` inline engordaria o `Step` de 32 para 40 bytes; um `Box` por passo custaria uma
-    /// alocação em toda ação primária).
+    /// `processed_effect_ids`: the effects that already acted in this step. Only allocated on the first (an inline
+    /// `Vec` would fatten the `Step` from 32 to 40 bytes; a `Box` per step would cost an
+    /// allocation in every primary action).
     pub processed: Option<Box<Vec<u16>>>,
 }
 
@@ -1768,7 +1768,7 @@ impl PreActionDiscard {
             return StepResult::abort_if(self.abort_on_defeat);
         }
         let unit = st.hero_entity(h);
-        // `resolve_board_actor`: o herói de várias peças entra no alcance pela peça que age.
+        // `resolve_board_actor`: the multi-piece hero enters the range through the acting piece.
         let board_actor = st.board_actor(unit);
         let hand_empty = st.heroes[h as usize].hand.is_empty();
         for i in 0..st.active_effects.len() {
@@ -1784,7 +1784,7 @@ impl PreActionDiscard {
             let (id, source, defeat) = (e.id, e.source, e.discard_or_defeat);
             self.processed.get_or_insert_with(Default::default).push(id);
             if !hand_empty {
-                // `EffectManager.expire_effect_by_id`: a carta só fica virada enquanto existe efeito.
+                // `EffectManager.expire_effect_by_id`: the card only stays face up while an effect exists.
                 st.active_effects.retain(|x| x.id != id);
                 crate::engine::active::sync_topology(st);
                 st.ctx.set(Key::PreActionDiscardVictim, Val::Entity(unit));
@@ -1801,7 +1801,7 @@ impl PreActionDiscard {
                 };
             }
             if defeat {
-                // A derrota é de quem criou o Disruptor, não de quem age (a própria vítima).
+                // The defeat is of whoever created the Disruptor, not of whoever acts (the victim itself).
                 return StepResult {
                     unfinished: true,
                     new_steps: vec![Step::defeat(unit, Some(source)).into()],

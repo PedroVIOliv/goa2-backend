@@ -1,14 +1,14 @@
-//! Estabilidade: partidas aleatórias até o fim, sem pânico.
+//! Stability: random games to the end, with no panic.
 //!
-//! Não confere regra (isso é das partidas gravadas, `tests/trace.rs`). Confere que nenhum caminho
-//! de um herói chega a um `not_ported!` nem a outro pânico, inclusive os caminhos que as partidas
-//! gravadas não visitam: elas são 1 contra 1, e efeito em aliado só aparece com 2 num time.
+//! It does not check rules (that is for the recorded games, `tests/trace.rs`). It checks that no path
+//! of a hero reaches a `not_ported!` or another panic, including the paths the recorded
+//! games do not visit: they are 1 versus 1, and an effect on an ally only shows up with 2 on a team.
 //!
-//! Para o herói que você está portando: `HEROES=Rowenna,Brogan,Arien cargo test --release --test
-//! random_games -- --nocapture` joga só com esses (prontos ou não) e diz onde parou. `SEEDS=200`
-//! muda o número de partidas por mesa (o padrão é 40) e `PROMPTS=1` lista os pedidos que
-//! apareceram, para ver que caminhos foram visitados. `MAPS=magma_and_ice,vexing_cliffs` joga
-//! só nesses mapas (o padrão são os 6).
+//! For the hero you are porting: `HEROES=Rowenna,Brogan,Arien cargo test --release --test
+//! random_games -- --nocapture` plays only with those (ready or not) and says where it stopped. `SEEDS=200`
+//! changes the number of games per table (the default is 40) and `PROMPTS=1` lists the requests that
+//! appeared, to see which paths were visited. `MAPS=magma_and_ice,vexing_cliffs` plays
+//! only on those maps (the default is all 6).
 
 use goa2::domain::board::{BUILTIN_MAPS, Board};
 use goa2::domain::state::{Game, GameType, Phase, State, create_game};
@@ -18,7 +18,7 @@ use goa2::engine::phases::{
 use goa2::engine::{Choice, Sel, process_stack, submit_input};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// xorshift64*: basta para escolher opções; sem dependência.
+/// xorshift64*: enough to pick options; no dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -30,10 +30,10 @@ impl Rng {
     }
 }
 
-/// Quantas vezes cada texto de pedido apareceu (o texto fixo, antes de entrarem os valores).
+/// How many times each request text appeared (the fixed text, before the values go in).
 type Seen = std::collections::BTreeMap<&'static str, u32>;
 
-/// Quem falta confirmar a carta no planejamento, ou quem joga duas (Emmitt) e ainda pode a segunda.
+/// Who still has to confirm the card in planning, or who plays two (Emmitt) and can still play the second.
 fn next_planning_hero(game: &Game, st: &State) -> Option<u8> {
     (0..st.heroes.len() as u8).find(|h| {
         !st.pending_inputs.iter().any(|(p, _)| p == h)
@@ -41,11 +41,11 @@ fn next_planning_hero(game: &Game, st: &State) -> Option<u8> {
     })
 }
 
-/// Uma decisão: no planejamento, cada herói que falta joga uma carta da mão (ou passa); fora
-/// dele, uma das opções do pedido (ou pular, se o pedido deixa).
+/// A decision: in planning, each missing hero plays a card from the hand (or passes); outside
+/// it, one of the request's options (or skip, if the request allows).
 fn decide(game: &Game, st: &mut State, rng: &mut Rng, seen: &mut Seen) {
     if st.phase == Phase::Planning {
-        let hero = next_planning_hero(game, st).expect("planejamento sem herói por jogar");
+        let hero = next_planning_hero(game, st).expect("planning with no hero left to play");
         let hand = st.heroes[hero as usize].hand.clone();
         let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
         if second && rng.below(3) == 0 {
@@ -62,10 +62,10 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng, seen: &mut Seen) {
         let req = st
             .request
             .as_ref()
-            .expect("fora do planejamento sem pedido");
+            .expect("outside planning with no request");
         *seen.entry(req.prompt.text).or_default() += 1;
         let n = req.options.len() + req.can_skip as usize;
-        assert!(n > 0, "pedido sem opção: {req:?}");
+        assert!(n > 0, "request with no option: {req:?}");
         let pick = rng.below(n);
         let answer = match req.options.get(pick) {
             Some(option) => *option,
@@ -76,18 +76,18 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng, seen: &mut Seen) {
     process_stack(game, st);
 }
 
-/// Joga uma partida até o fim. Devolve o número de decisões, ou onde parou.
+/// Plays a game to the end. Returns the number of decisions, or where it stopped.
 fn play(map: &str, red: &[&str], blue: &[&str], seed: u64, seen: &mut Seen) -> Result<u32, String> {
     let heroes = goa2::data::heroes().unwrap();
     let board = Board::builtin(map).unwrap();
     let (game, mut st) = create_game(board, &heroes, red, blue, GameType::Quick, seed as u128)
-        .map_err(|e| format!("criação: {e}"))?;
+        .map_err(|e| format!("creation: {e}"))?;
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut decisions = 0;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         while st.phase != Phase::GameOver {
-            // Teto generoso: uma partida rápida tem poucas centenas de decisões.
-            assert!(decisions < 50_000, "partida sem fim");
+            // Generous cap: a quick game has a few hundred decisions.
+            assert!(decisions < 50_000, "game with no end");
             decide(&game, &mut st, &mut rng, seen);
             decisions += 1;
         }
@@ -98,14 +98,14 @@ fn play(map: &str, red: &[&str], blue: &[&str], seed: u64, seen: &mut Seen) -> R
             .cloned()
             .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default();
-        format!("decisão {decisions}: {msg}")
+        format!("decision {decisions}: {msg}")
     })
 }
 
 #[test]
 fn ready_heroes_play_random_games_to_the_end() {
     let all = goa2::data::heroes().unwrap();
-    // Os heróis do teste: os de `HEROES`, ou todos os prontos.
+    // The test's heroes: those in `HEROES`, or all the ready ones.
     let named = std::env::var("HEROES").ok();
     let pool: Vec<&str> = match &named {
         Some(names) => names.split(',').collect(),
@@ -119,7 +119,7 @@ fn ready_heroes_play_random_games_to_the_end() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(40);
-    // Cada par em 1 contra 1 e, com um terceiro, cada herói com um aliado contra o outro.
+    // Each pair 1 versus 1 and, with a third, each hero with an ally against the other.
     let mut tables: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
     for a in &pool {
         for b in pool.iter().filter(|b| *b != a) {
@@ -129,10 +129,10 @@ fn ready_heroes_play_random_games_to_the_end() {
             }
         }
     }
-    // ponytail: as mesas crescem com o cubo dos heróis prontos (33 heróis: 33 mil). Sem `HEROES`,
-    // o teste de todo dia joga perto de 500 partidas por mapa, pulando mesas e sementes em passo
-    // fixo (cada mapa começa num ponto diferente); se isso deixar herói sem mesa, sortear as
-    // mesas por herói.
+    // ponytail: the tables grow with the cube of the ready heroes (33 heroes: 33 thousand). Without `HEROES`,
+    // the everyday test plays close to 500 games per map, skipping tables and seeds in a fixed
+    // step (each map starts at a different point); if that leaves a hero with no table, draw the
+    // tables per hero.
     let maps: Vec<String> = match std::env::var("MAPS") {
         Ok(names) => names.split(',').map(String::from).collect(),
         Err(_) => BUILTIN_MAPS.iter().map(|(id, _)| id.to_string()).collect(),
@@ -143,7 +143,7 @@ fn ready_heroes_play_random_games_to_the_end() {
     } else {
         all_games.div_ceil(500).max(1) as usize
     };
-    // As partidas: (mapa, vermelhos, azuis, semente).
+    // The games: (map, reds, blues, seed).
     let mut jobs: Vec<(&str, Vec<&str>, Vec<&str>, u64)> = Vec::new();
     for (i, map) in maps.iter().enumerate() {
         let start = (i * stride / maps.len()) as u64;
@@ -151,9 +151,9 @@ fn ready_heroes_play_random_games_to_the_end() {
             let (red, blue) = &tables[(n / seeds) as usize];
             jobs.push((map, red.clone(), blue.clone(), n % seeds + 1));
         }
-        // Times de 3, 4 e 5 (os mapas de 2 faixas existem para 4 contra 4 e 5 contra 5; os
-        // times grandes têm mais aliados e efeitos em área, que o 1 contra 1 não visita): mesas
-        // sorteadas do `pool`, sem herói repetido. `BIG=n` muda quantas por tamanho e mapa (8).
+        // Teams of 3, 4 and 5 (the 2-lane maps exist for 4 versus 4 and 5 versus 5; the
+        // big teams have more allies and area effects, which 1 versus 1 does not visit): tables
+        // drawn from the `pool`, with no repeated hero. `BIG=n` changes how many per size and map (8).
         let big: u64 = std::env::var("BIG")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -186,51 +186,51 @@ fn ready_heroes_play_random_games_to_the_end() {
         match play(map, red, blue, *seed, &mut seen) {
             Ok(n) => decisions += n as u64,
             Err(stop) => {
-                // Por motivo: quantas vezes e a primeira mesa em que apareceu.
+                // By reason: how many times and the first table where it appeared.
                 let reason = stop.split_once(": ").map_or(stop.clone(), |s| s.1.into());
-                let first = format!("{map} {red:?} x {blue:?} semente {seed}, {stop}");
+                let first = format!("{map} {red:?} x {blue:?} seed {seed}, {stop}");
                 stops.entry(reason).or_insert((0, first)).0 += 1;
             }
         }
     }
     let _ = std::panic::take_hook();
     println!(
-        "{games} partidas aleatórias de {pool:?} ({} mesas) em {maps:?}, {decisions} decisões",
+        "{games} random games of {pool:?} ({} tables) on {maps:?}, {decisions} decisions",
         tables.len()
     );
     for (reason, (n, first)) in &stops {
-        println!("  {n}x {reason}\n     primeira: {first}");
+        println!("  {n}x {reason}\n     first: {first}");
     }
-    // `PROMPTS=1`: os pedidos que apareceram, para ver que caminhos as partidas visitaram.
+    // `PROMPTS=1`: the requests that appeared, to see which paths the games visited.
     if std::env::var("PROMPTS").is_ok() {
         for (prompt, n) in &seen {
             println!("{n:8}  {prompt}");
         }
     }
-    assert!(games > 0, "nenhum herói para jogar");
-    assert!(stops.is_empty(), "{} motivos de parada", stops.len());
+    assert!(games > 0, "no hero to play");
+    assert!(stops.is_empty(), "{} stop reasons", stops.len());
 }
 
-// ---- Overrides no meio da partida (varredura final, item 4) ---------------------------------------
+// ---- Overrides in the middle of the game (final sweep, item 4) ----------------------------------
 //
-// Um override é entrada de fora (`PROPOSE_OVERRIDE`, o log de um replay) que muda o estado no meio
-// de uma resolução: tirar do tabuleiro o herói que age, pôr uma ficha onde não cabe, trocar quem
-// age, abortar a ação. É o único jeito de a entrada de um jogador levar o motor a um estado que as
-// cartas nunca montam. O teste joga partidas aleatórias e, de tempos em tempos, aplica uma operação
-// sorteada pelo mesmo caminho do jogo (`apply_override_decision`); depois continua a partida. Uma
-// operação que o motor recusa (`Err`) é o resultado certo; um pânico não é.
+// An override is outside input (`PROPOSE_OVERRIDE`, a replay's log) that changes the state in the middle
+// of a resolution: removing the acting hero from the board, placing a token where it does not fit, swapping who
+// acts, aborting the action. It is the only way for a player's input to take the engine to a state the
+// cards never build. The test plays random games and, from time to time, applies a drawn operation
+// by the same path as the game (`apply_override_decision`); then continues the game. An
+// operation the engine refuses (`Err`) is the right result; a panic is not.
 
 use goa2::engine::overrides::apply_override_decision;
 use goa2::engine::session::{GameOptions, Session};
 use serde_json::{Value, json};
 
-/// Uma operação de override sorteada do estado de agora (`data/overrides_schema.json` lista os
-/// argumentos). `add_effect` fica de fora: tem a fixture própria (`efeitos-completos`).
+/// An override operation drawn from the current state (`data/overrides_schema.json` lists the
+/// arguments). `add_effect` is left out: it has its own fixture (`efeitos-completos`).
 fn random_override(game: &Game, st: &State, rng: &mut Rng) -> (&'static str, Value) {
     let entity = |rng: &mut Rng| game.entity_py_id(&st.entities[rng.below(st.entities.len())]);
     let hero = |rng: &mut Rng| game.heroes[rng.below(game.heroes.len())].id.clone();
     let hex = |rng: &mut Rng| {
-        // Quase sempre uma casa do mapa; de vez em quando uma fora dele.
+        // Almost always a tile of the map; once in a while one outside it.
         if rng.below(8) == 0 {
             let (q, r) = (rng.below(81) as i64 - 40, rng.below(81) as i64 - 40);
             json!({"q": q, "r": r, "s": -q - r})
@@ -326,7 +326,7 @@ fn random_override(game: &Game, st: &State, rng: &mut Rng) -> (&'static str, Val
 
 type Applied = std::collections::BTreeMap<&'static str, (u32, u32)>;
 
-/// Joga uma partida com overrides sorteados a cada ~12 decisões. Devolve o que parou a partida.
+/// Plays a game with overrides drawn every ~12 decisions. Returns what stopped the game.
 fn play_with_overrides(
     map: &str,
     red: &[&str],
@@ -337,12 +337,12 @@ fn play_with_overrides(
     let heroes = goa2::data::heroes().unwrap();
     let board = Board::builtin(map).unwrap();
     let (mut game, mut st) = create_game(board, &heroes, red, blue, GameType::Quick, seed as u128)
-        .map_err(|e| format!("criação: {e}"))?;
+        .map_err(|e| format!("creation: {e}"))?;
     game.cheats_enabled = true;
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut seen = Seen::new();
     let mut decisions = 0u32;
-    let mut last = String::from("(nenhum)");
+    let mut last = String::from("(none)");
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         while st.phase != Phase::GameOver && decisions < 400 {
             if decisions > 3 && rng.below(12) == 0 {
@@ -358,21 +358,21 @@ fn play_with_overrides(
             if st.phase == Phase::GameOver {
                 break;
             }
-            // Um override sem sentido (abortar a ação que ia acabar, mexer no que o pedido de
-            // melhoria oferece) pode deixar a mesa sem pedido, ou com um pedido sem opção e sem
-            // como pular. Não é pânico: é o estado que `skip_input` e `advance` existem para
-            // destravar (o `gravar_sessao.py --overrides-em` confere as mesmas operações contra o
-            // Python). O teste só conta e para a partida ali.
+            // A meaningless override (aborting the action that was about to end, touching what the
+            // upgrade request offers) can leave the table with no request, or with a request with no option and no
+            // way to skip. It is not a panic: it is the state that `skip_input` and `advance` exist to
+            // unstick (`gravar_sessao.py --overrides-em` checks the same operations against
+            // Python). The test only counts and stops the game there.
             let stuck = match (&st.request, st.phase) {
-                // Um `set_level` pode fechar a segunda carta do Emmitt sem ninguém acionar a
-                // checagem do fim do planejamento: o `planning-done` do jogador destrava.
+                // A `set_level` can close Emmitt's second card without anyone triggering the
+                // planning-end check: the player's `planning-done` unsticks.
                 (_, Phase::Planning) if next_planning_hero(&game, &st).is_none() => {
-                    Some("(parada: planejamento sem herói por jogar)")
+                    Some("(stopped: planning with no hero left to play)")
                 }
                 (_, Phase::Planning) => None,
-                (None, _) => Some("(parada: sem pedido depois do override)"),
+                (None, _) => Some("(stopped: no request after the override)"),
                 (Some(r), _) if r.options.is_empty() && !r.can_skip => {
-                    Some("(parada: pedido sem opção e sem como pular)")
+                    Some("(stopped: request with no option and no way to skip)")
                 }
                 _ => None,
             };
@@ -390,7 +390,7 @@ fn play_with_overrides(
             .cloned()
             .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default();
-        format!("decisão {decisions}, depois de {last}: {msg}")
+        format!("decision {decisions}, after {last}: {msg}")
     })
 }
 
@@ -425,14 +425,14 @@ fn overrides_in_the_middle_of_a_game_never_panic_the_engine() {
         let map = maps[rng.below(maps.len())];
         if let Err(stop) = play_with_overrides(map, &[pool[a]], &[pool[b]], n + 1, &mut applied) {
             let reason = stop.split_once(": ").map_or(stop.clone(), |s| s.1.into());
-            let first = format!("{map} {} x {} semente {}, {stop}", pool[a], pool[b], n + 1);
+            let first = format!("{map} {} x {} seed {}, {stop}", pool[a], pool[b], n + 1);
             stops.entry(reason).or_insert((0, first)).0 += 1;
         }
     }
     let _ = std::panic::take_hook();
-    println!("{games} partidas com overrides; (aceitas, recusadas) por operação: {applied:?}");
+    println!("{games} games with overrides; (accepted, refused) per operation: {applied:?}");
     for (reason, (n, first)) in &stops {
-        println!("  {n}x {reason}\n     primeira: {first}");
+        println!("  {n}x {reason}\n     first: {first}");
     }
-    assert!(stops.is_empty(), "{} motivos de parada", stops.len());
+    assert!(stops.is_empty(), "{} stop reasons", stops.len());
 }

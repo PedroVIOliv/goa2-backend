@@ -1,4 +1,4 @@
-//! Filtros de `filters_hex.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+//! Filters from `filters_hex.py`: the `apply` of each (those with their own binding live in `mod.rs`).
 
 use super::{Cand, Filter, cand_tile};
 use crate::domain::board::TileId;
@@ -37,7 +37,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .iter()
                 .flatten()
                 .any(|n| {
-                    // "a Zona de Batalha" vale como "uma" em mapa de várias faixas.
+                    // "the Battle Zone" counts as "one" on a multi-lane map.
                     let in_battle = || {
                         actor_has_tide_of_darkness(game, st)
                             || game
@@ -62,7 +62,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             {
                 return true;
             }
-            // A casa fora do mapa é a borda, que conta como obstáculo.
+            // A tile off the map is the edge, which counts as an obstacle.
             let count = topology::neighbor_slots(game, st, t)
                 .iter()
                 .filter(|n| {
@@ -75,7 +75,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            // Fora do mapa é a borda, que conta como terreno.
+            // Off the map is the edge, which counts as terrain.
             let has_terrain = topology::neighbor_slots(game, st, t)
                 .iter()
                 .any(|n| n.is_none_or(|n| rules::is_terrain_hex(game, st, n)));
@@ -119,13 +119,13 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Cand::Entity(token) = c else { return false };
             batch.completes_without(game, st, token, *remaining as usize)
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }
 
-/// `_has_tide_of_darkness` (`scripts/dodger_effects.py`): o herói tem a ultimate do Dodger no
-/// nível 8. Vale "enquanto ele faz uma ação": toda casa conta como zona de batalha e como
-/// nascimento de lacaio amigo.
+/// `_has_tide_of_darkness` (`scripts/dodger_effects.py`): the hero has Dodger's ultimate at
+/// level 8. It counts "while he does an action": every tile counts as a battle zone and as a
+/// friendly minion spawn point.
 pub fn has_tide_of_darkness(game: &Game, st: &State, hero: u8) -> bool {
     st.heroes[hero as usize].level >= 8
         && game.heroes[hero as usize]
@@ -133,9 +133,9 @@ pub fn has_tide_of_darkness(game: &Game, st: &State, hero: u8) -> bool {
             .is_some_and(|u| game.cards[u as usize].effect_id == "tide_of_darkness")
 }
 
-/// `_count_empty_spawn_points` (`scripts/dodger_effects.py`): os pontos de nascimento vazios (só de
-/// lacaio, com `minion_only`) de uma zona de batalha a `radius` do herói. Com a Tide of Darkness
-/// toda casa sem obstáculo conta.
+/// `_count_empty_spawn_points` (`scripts/dodger_effects.py`): the empty spawn points (minion-only,
+/// with `minion_only`) of a battle zone within `radius` of the hero. With Tide of Darkness
+/// every tile without an obstacle counts.
 pub fn count_empty_spawn_points(
     game: &Game,
     st: &State,
@@ -174,9 +174,9 @@ pub fn count_empty_spawn_points(
     count
 }
 
-/// `_is_adjacent_to_empty_spawn_in_battle_zone` (`scripts/dodger_effects.py`): a casa `at` (de um
-/// inimigo, se for o caso) tem ao lado um nascimento vazio de zona de batalha. Com a Tide of
-/// Darkness de `hero`, qualquer vizinha vazia serve.
+/// `_is_adjacent_to_empty_spawn_in_battle_zone` (`scripts/dodger_effects.py`): the tile `at` (of an
+/// enemy, if so) has an empty battle-zone spawn point next to it. With `hero`'s Tide of
+/// Darkness, any empty neighbor will do.
 pub fn adjacent_to_empty_spawn_in_battle_zone(
     game: &Game,
     st: &State,
@@ -197,7 +197,7 @@ pub fn adjacent_to_empty_spawn_in_battle_zone(
         })
 }
 
-/// A casa tem ponto de nascimento (só de lacaio, com `minion_only`).
+/// The tile has a spawn point (minion-only, with `minion_only`).
 fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
     game.board.tile(t).spawn.is_some_and(|i| {
         !minion_only
@@ -208,15 +208,15 @@ fn spawn_counts(game: &Game, t: TileId, minion_only: bool) -> bool {
     })
 }
 
-/// `_actor_has_tide_of_darkness`: a forma dos filtros, sobre quem age.
+/// `_actor_has_tide_of_darkness`: the filters' form, on whoever acts.
 fn actor_has_tide_of_darkness(game: &Game, st: &State) -> bool {
     st.current_actor
         .and_then(|a| st.hero_of(a))
         .is_some_and(|h| has_tide_of_darkness(game, st, h))
 }
 
-/// `AdjacentToObstaclesFilter._over_the_top_applies`: com a ultimate Over the Top virada para
-/// cima (nível 8), quem age trata todo herói inimigo como ao lado de 3 obstáculos.
+/// `AdjacentToObstaclesFilter._over_the_top_applies`: with the Over the Top ultimate face
+/// up (level 8), whoever acts treats every enemy hero as next to 3 obstacles.
 fn over_the_top_applies(game: &Game, st: &State, target: EntityId) -> bool {
     let Some(h) = st.current_actor.and_then(|a| st.hero_of(a)) else {
         return false;

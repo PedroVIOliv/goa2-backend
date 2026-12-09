@@ -1,8 +1,8 @@
-//! O estado da partida e a criação do jogo.
+//! The game state and game creation.
 //!
-//! Referência: `goa2/domain/state.py`, `goa2/engine/setup.py`.
-//! `Game` é o que não muda depois da criação (tabuleiro, cartas, heróis); `State` é o que
-//! muda e é copiado pela busca.
+//! Reference: `goa2/domain/state.py`, `goa2/engine/setup.py`.
+//! `Game` is what does not change after creation (board, cards, heroes); `State` is what
+//! changes and is copied by the search.
 
 use crate::data::{CardDef, CardState, HeroDef, Stat, Tier};
 use crate::domain::board::{Board, MinionType, SpawnKind, Team, TileId, ZoneId};
@@ -16,10 +16,10 @@ use std::sync::Arc;
 
 pub type CardId = u16;
 
-/// Os itens de um herói (`hero.items`, na ordem do dicionário do Python).
+/// A hero's items (`hero.items`, in Python's dictionary order).
 pub type Items = Vec<(Stat, i8)>;
 
-/// `upgrade_reveal_snapshot`: (herói, itens dele de antes da fase de upgrades).
+/// `upgrade_reveal_snapshot`: (hero, their items from before the upgrade phase).
 #[derive(Clone, Debug, Default)]
 pub struct UpgradeReveal(pub Vec<(u8, Items)>);
 pub type EntityId = u16;
@@ -55,7 +55,7 @@ impl Phase {
     }
 }
 
-/// Na ordem do `TokenType` da referência: é a ordem em que as fichas ganham número.
+/// In the reference's `TokenType` order: it is the order in which tokens get their numbers.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TokenType {
     SmokeBomb,
@@ -94,18 +94,18 @@ pub const TOKEN_SUPPLY: [(TokenType, u8, &str); 15] = [
 ];
 
 impl TokenType {
-    /// `TokenType.value`: o prefixo do id e o texto dos eventos e pedidos.
+    /// `TokenType.value`: the id prefix and the text of the events and requests.
     pub fn name(self) -> &'static str {
         TOKEN_SUPPLY[self as usize].2
     }
 
-    /// Mina (`MINE_BLAST` ou `MINE_DUD`): a única ficha que nasce virada para baixo e que se
-    /// atravessa (`Token.is_facedown` e `is_passable`, que nenhum passo muda depois).
+    /// Mine (`MINE_BLAST` or `MINE_DUD`): the only token that is born face down and that can be
+    /// crossed (`Token.is_facedown` and `is_passable`, which no step changes afterwards).
     pub fn is_mine(self) -> bool {
         matches!(self, TokenType::MineBlast | TokenType::MineDud)
     }
 
-    /// `Token.persists_end_of_round` (`GameSetup`): só estas fichas ficam no fim da rodada.
+    /// `Token.persists_end_of_round` (`GameSetup`): only these tokens stay at the end of the round.
     pub fn persists_end_of_round(self) -> bool {
         matches!(self, TokenType::Zombie | TokenType::Pyro | TokenType::Tree)
     }
@@ -115,7 +115,7 @@ impl Team {
     pub fn index(self) -> usize {
         self as usize
     }
-    /// O time adversário.
+    /// The opposing team.
     pub fn other(self) -> Team {
         match self {
             Team::Red => Team::Blue,
@@ -132,7 +132,7 @@ impl Team {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum EntityKind {
-    /// Índice em `Game::heroes`.
+    /// Index into `Game::heroes`.
     Hero(u8),
     Minion {
         team: Team,
@@ -140,21 +140,21 @@ pub enum EntityKind {
         lane: u8,
     },
     Token(TokenType),
-    /// `Turret` (`domain/models/base.py`): a Turret da Trinkets, uma só, que não é unidade nem
-    /// ficha e conta como obstáculo. Fora do tabuleiro quando está removida (o Python a mantém
-    /// registrada); só existe nas partidas com a Trinkets (`Game::has_turret`).
+    /// `Turret` (`domain/models/base.py`): Trinkets' Turret, a single one, which is neither a unit nor a
+    /// token and counts as an obstacle. Off the board when removed (Python keeps it
+    /// registered); it only exists in games with Trinkets (`Game::has_turret`).
     Turret,
-    /// `HeroPiece` (`domain/models/unit.py`): uma das peças de um herói de várias peças (a
-    /// Razzle), do herói `hero`. O `num` da entidade é o número da peça (1 a `piece_supply`) e o
-    /// id do Python é `<herói>_piece_<num>`. O herói em si (`Hero`) nunca está no tabuleiro; só as
-    /// peças.
+    /// `HeroPiece` (`domain/models/unit.py`): one of the pieces of a multi-piece hero (
+    /// Razzle), of hero `hero`. The entity's `num` is the piece number (1 to `piece_supply`) and the
+    /// Python id is `<hero>_piece_<num>`. The hero itself (`Hero`) is never on the board; only the
+    /// pieces are.
     HeroPiece {
         hero: u8,
     },
 }
 
 impl EntityKind {
-    /// `get_unit` acha: herói, peça de herói e lacaio (não a ficha nem a Turret).
+    /// `get_unit` finds: hero, hero piece and minion (not the token nor the Turret).
     pub fn is_unit(self) -> bool {
         matches!(
             self,
@@ -166,17 +166,17 @@ impl EntityKind {
 #[derive(Copy, Clone, Debug)]
 pub struct Entity {
     pub kind: EntityKind,
-    /// O N do id `prefixo_N` do Python (0 nos heróis).
+    /// The N of Python's `prefix_N` id (0 for heroes).
     pub num: u16,
-    /// No tabuleiro: a posição entre as chaves de `entity_locations` do Python (de 0 até o
-    /// número de entidades no tabuleiro, sem buracos). Quem entra vai para o fim, quem só muda
-    /// de casa fica onde está. Fora do tabuleiro: 0. Ver `State::board_order`.
+    /// On the board: the position among the keys of Python's `entity_locations` (from 0 up to the
+    /// number of entities on the board, with no gaps). Whoever enters goes to the end, whoever just changes
+    /// tile stays where it is. Off the board: 0. See `State::board_order`.
     pub rank: u16,
-    /// Só fichas: `Token.owner_id`, o herói que a colocou por último (fica depois de a ficha
-    /// sair do tabuleiro, como no Python). Na Turret: `Turret.owner_id`, e só depois da primeira
-    /// colocação (o Python registra a Turret nesse momento, e a visão só a lista a partir daí).
+    /// Tokens only: `Token.owner_id`, the hero who placed it last (it stays after the token
+    /// leaves the board, as in Python). On the Turret: `Turret.owner_id`, and only after the first
+    /// placement (Python registers the Turret at that moment, and the view only lists it from then on).
     pub owner: Option<u8>,
-    /// Só fichas: `Token.is_immune_to_enemy_actions`, decidido a cada colocação.
+    /// Tokens only: `Token.is_immune_to_enemy_actions`, decided on each placement.
     pub immune: bool,
 }
 
@@ -202,42 +202,42 @@ pub struct GameHero {
     pub deck: Range<CardId>,
     pub ultimate: Option<CardId>,
     pub spells: Range<CardId>,
-    /// As peças do herói de várias peças (`piece_supply`), na ordem de `piece_id(hero, i)`.
-    /// Vazio nos outros 31 heróis: o herói é a própria peça.
+    /// The pieces of the multi-piece hero (`piece_supply`), in `piece_id(hero, i)` order.
+    /// Empty for the other 31 heroes: the hero is the piece itself.
     pub pieces: Vec<EntityId>,
 }
 
-/// O que não muda depois da criação da partida.
+/// What does not change after the game is created.
 #[derive(Clone, Debug)]
 pub struct Game {
     pub board: Board,
     pub cards: Vec<CardDef>,
-    /// Por carta: o que a tabela de efeitos diz do efeito dela (`None` sem efeito registrado).
+    /// Per card: what the effects table says about its effect (`None` with no registered effect).
     pub effects: Vec<Option<&'static EffectInfo>>,
     pub heroes: Vec<GameHero>,
     pub game_type: GameType,
     pub seed: u128,
-    /// `Team.starting_life_counters`: as vidas de cada time no começo (a Energy Drain, do Gydion,
-    /// devolve vidas só até aqui).
+    /// `Team.starting_life_counters`: each team's lives at the start (Gydion's Energy Drain
+    /// returns lives only up to this).
     pub starting_lives: u8,
-    /// `cheats_enabled`: a mesa liga as trapaças na criação (`CHEATS_GOLD`). Só o jogo ao vivo
-    /// lê; o treino a deixa desligada.
+    /// `cheats_enabled`: the table turns the cheats on at creation (`CHEATS_GOLD`). Only the live game
+    /// reads it; training leaves it off.
     pub cheats_enabled: bool,
-    /// Alguma carta da mesa lê o `turn_discard_log` (Time Capsule, Future Proof, do Emmitt): só
-    /// então o descarte do turno vai para `HeroState::turn_discards`.
+    /// Some card in the game reads the `turn_discard_log` (Time Capsule, Emmitt's Future Proof): only
+    /// then does the turn's discard go to `HeroState::turn_discards`.
     pub tracks_turn_discards: bool,
-    /// Alguém na mesa lê as cartas reveladas em público (`public_revealed_cards`): o bot de
-    /// regra de bolso, pelo risco de esquiva. Só então a revelação, o descarte e o palpite
-    /// escrevem em `HeroState::revealed`: o treino sem bot e o jogo ao vivo sem bot não pagam.
+    /// Someone in the game reads the publicly revealed cards (`public_revealed_cards`): the
+    /// rule-of-thumb bot, for the dodge risk. Only then do the reveal, the discard and the guess
+    /// write to `HeroState::revealed`: training without a bot and the live game without a bot do not pay for it.
     pub tracks_reveals: bool,
-    /// Alguma carta da mesa tem aura de valor (`EffectInfo::stat_auras`): sem ela o cálculo de
-    /// um atributo não percorre as cartas ativas dos heróis (só 3 cartas do jogo têm).
+    /// Some card in the game has a value aura (`EffectInfo::stat_auras`): without it the calculation of
+    /// a stat does not walk the heroes' active cards (only 3 cards in the game have one).
     pub has_stat_auras: bool,
-    /// Alguma carta da mesa proíbe ações (`EffectInfo::prevents_action`, só a ultimate da
-    /// Cordelia): sem ela a consulta de ação permitida não percorre as cartas ativas dos heróis.
+    /// Some card in the game forbids actions (`EffectInfo::prevents_action`, only Cordelia's
+    /// ultimate): without it the allowed-action query does not walk the heroes' active cards.
     pub has_action_preventer: bool,
-    /// Id da carta (o texto do Python) para o `CardId`; só a visibilidade dos eventos usa, e só
-    /// a primeira vez que alguém pede (`card_by_id`): o treino não paga nada.
+    /// Card id (Python's text) to `CardId`; only event visibility uses it, and only
+    /// the first time someone asks (`card_by_id`): training pays nothing.
     card_index: std::sync::OnceLock<std::collections::HashMap<String, CardId>>,
 }
 
@@ -247,13 +247,13 @@ pub struct CardInst {
     pub facedown: bool,
     pub played_this_round: bool,
     pub passive_uses_this_turn: u8,
-    /// `initiative_override` (Hurry Up!, do Hanu): a iniciativa impressa no lugar da carta
-    /// enquanto ela está NÃO RESOLVIDA; 0 é "sem". Sair do estado limpa (`set_state`).
+    /// `initiative_override` (Hanu's Hurry Up!): the printed initiative in place of the card's
+    /// while it is UNRESOLVED; 0 means "none". Leaving the state clears it (`set_state`).
     pub initiative_override: u8,
 }
 
 impl CardInst {
-    /// `Card.__setattr__("state", ...)`: qualquer estado que não seja NÃO RESOLVIDA apaga o
+    /// `Card.__setattr__("state", ...)`: any state other than UNRESOLVED erases the
     /// `initiative_override`.
     pub fn set_state(&mut self, state: CardState) {
         if state != CardState::Unresolved {
@@ -265,9 +265,9 @@ impl CardInst {
 
 pub use crate::engine::active::ActiveEffect;
 
-/// Lista dividida entre as cópias do estado e copiada só ao escrever. Ler é de graça (`Deref`);
-/// escrever (`DerefMut`) refaz o bloco se alguma cópia ainda o divide (`Arc::make_mut`). Serve
-/// ao que o ensaio de uma opção quase nunca escreve: copiar o estado fica sem esse bloco.
+/// A list shared among the copies of the state and copied only on write. Reading is free (`Deref`);
+/// writing (`DerefMut`) rebuilds the block if any copy still shares it (`Arc::make_mut`). It serves
+/// what an option's rehearsal almost never writes: copying the state is left without this block.
 #[derive(Clone, Debug)]
 pub struct CowList<T: Clone>(std::sync::Arc<[T]>);
 
@@ -315,23 +315,23 @@ pub struct HeroState {
     pub level: u8,
     pub items: Vec<(Stat, i8)>,
     pub resolved_turn_count: u8,
-    /// `rune_slots` (Snorri): a runa de cada vez, da 1 à 4. Vazio até a Inscribe the Runes; o
-    /// Python só o escreve inteiro (as 4 de uma vez).
+    /// `rune_slots` (Snorri): one rune at a time, from 1 to 4. Empty until Inscribe the Runes; Python
+    /// only writes it whole (all 4 at once).
     pub rune_slots: Option<[crate::data::Rune; 4]>,
-    /// `extra_turn_card`: a segunda carta revelada de um herói de duas cartas (Emmitt, Alternative
-    /// Timelines), até ele devolver uma delas à mão no começo da resolução.
+    /// `extra_turn_card`: the second card revealed by a two-card hero (Emmitt, Alternative
+    /// Timelines), until he returns one of them to hand at the start of resolution.
     pub extra: Option<CardId>,
-    /// `pending_second_cards[hero]`: a segunda carta confirmada no planejamento.
+    /// `pending_second_cards[hero]`: the second card confirmed in planning.
     pub pending_second: Option<CardId>,
-    /// `hero in planning_done`: fechou o planejamento com uma carta só.
+    /// `hero in planning_done`: finished planning with a single card.
     pub planning_done: bool,
-    /// `turn_discard_log[hero]`: as cartas que ele descartou neste turno (qualquer origem). Só se
-    /// escreve com `Game::tracks_turn_discards`: o treino sem Emmitt não paga nada.
+    /// `turn_discard_log[hero]`: the cards he discarded this turn (from any source). Only
+    /// written with `Game::tracks_turn_discards`: training without Emmitt pays nothing.
     pub turn_discards: Vec<CardId>,
-    /// As cartas deste herói reveladas em público até agora (o `public_revealed_cards` do Python,
-    /// sem repetir), na ordem da primeira revelação. Só se escreve com `Game::tracks_reveals`.
+    /// This hero's cards revealed in public so far (Python's `public_revealed_cards`,
+    /// without repeats), in the order of the first reveal. Only written with `Game::tracks_reveals`.
     pub revealed: Vec<CardId>,
-    /// `wish_cast_count` (Gydion): quantas vezes ele lançou o Wish; no terceiro o time vence.
+    /// `wish_cast_count` (Gydion): how many times he cast Wish; on the third the team wins.
     pub wish_cast_count: u8,
 }
 
@@ -342,98 +342,98 @@ pub struct State {
     pub turn: u8,
     pub tie_breaker: Team,
     pub lives: [u8; 2],
-    /// Por faixa (índice em `Board::lanes`). `waves`, `battle_zones`, `minions` e
-    /// `last_turn_positions` quase não mudam: as cópias do estado (um ensaio por opção) dividem
-    /// o bloco (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    /// Per lane (index into `Board::lanes`). `waves`, `battle_zones`, `minions` and
+    /// `last_turn_positions` almost never change: the state copies (one rehearsal per option) share
+    /// the block (`Arc`), and whoever writes (`Arc::make_mut`) is the one who pays for the copy.
     pub waves: std::sync::Arc<[u8]>,
     pub battle_zones: std::sync::Arc<[ZoneId]>,
     pub next_entity_id: u16,
-    /// `entities`, `pos` e `occupant` têm o tamanho fixo depois da criação e quase não mudam
-    /// numa decisão (só `place` e `remove` os escrevem): as cópias do estado dividem o bloco
-    /// (`Arc`), e quem escreve (`Arc::make_mut`) é quem paga a cópia.
+    /// `entities`, `pos` and `occupant` have a fixed size after creation and almost never change
+    /// within a decision (only `place` and `remove` write them): the state copies share the block
+    /// (`Arc`), and whoever writes (`Arc::make_mut`) is the one who pays for the copy.
     pub entities: std::sync::Arc<[Entity]>,
-    /// Por entidade.
+    /// Per entity.
     pub pos: std::sync::Arc<[Option<TileId>]>,
-    /// Por casa.
+    /// Per tile.
     pub occupant: std::sync::Arc<[Option<EntityId>]>,
-    /// Mesmo índice de `Game::heroes`. Também dividido entre as cópias do estado: o ensaio de
-    /// uma opção quase nunca escreve num herói.
+    /// Same index as `Game::heroes`. Also shared among the state copies: an option's rehearsal
+    /// almost never writes to a hero.
     pub heroes: CowList<HeroState>,
-    /// Por carta (`CardId`).
+    /// Per card (`CardId`).
     pub cards: Vec<CardInst>,
-    /// Lacaios de cada time, na ordem de criação (a lista só cresce na criação da partida).
+    /// Each team's minions, in creation order (the list only grows at game creation).
     pub minions: std::sync::Arc<[Vec<EntityId>; 2]>,
-    /// `token_pool`: todas as fichas de cada tipo (índice em `TOKEN_SUPPLY`), no tabuleiro ou
-    /// fora dele, na ordem de criação. Não muda depois da criação da partida, então as cópias
-    /// do estado (um ensaio por opção) dividem a mesma lista: eram 16 blocos por cópia.
+    /// `token_pool`: all the tokens of each type (index into `TOKEN_SUPPLY`), on the board or
+    /// off it, in creation order. It does not change after the game is created, so the state copies
+    /// (one rehearsal per option) share the same list: there were 16 blocks per copy.
     pub token_pool: std::sync::Arc<[Vec<EntityId>]>,
-    /// Onde cada entidade estava na virada do turno.
+    /// Where each entity was at the turn change.
     pub last_turn_positions: std::sync::Arc<[Option<TileId>]>,
     pub stack: Vec<crate::engine::Frame>,
     pub ctx: crate::engine::context::Ctx,
-    /// O pedido de decisão em aberto (o passo do topo espera a resposta).
+    /// The open decision request (the top step waits for the answer).
     pub request: Option<crate::engine::Request>,
-    /// Planejamento, na ordem dos compromissos: (herói, carta ou passe).
+    /// Planning, in commitment order: (hero, card or pass).
     pub pending_inputs: Vec<(u8, Option<CardId>)>,
-    /// Heróis que ainda não agiram no turno, na ordem da revelação.
+    /// Heroes who have not yet acted in the turn, in reveal order.
     pub unresolved: Vec<u8>,
-    /// `current_actor_id`: em geral um herói, mas a defesa põe o defensor (até lacaio).
+    /// `current_actor_id`: generally a hero, but the defense puts the defender (even a minion).
     pub current_actor: Option<EntityId>,
-    /// `acting_piece_id`: a peça do herói de várias peças que age agora (ligada pelo
-    /// `ChooseActingPieceStep`, solta no fim do turno do herói). Guarda o id mais um, para o
-    /// `Option` caber em 2 bytes (o `State` fica nos 552): use `acting_piece` e `set_acting_piece`.
+    /// `acting_piece_id`: the piece of the multi-piece hero that is acting now (set by
+    /// `ChooseActingPieceStep`, released at the end of the hero's turn). It stores the id plus one, so that
+    /// `Option` fits in 2 bytes (`State` stays at 552): use `acting_piece` and `set_acting_piece`.
     pub acting: Option<std::num::NonZeroU16>,
     pub resolution_owner: Option<u8>,
     pub active_effects: Vec<ActiveEffect>,
-    /// Há um efeito de topologia (TOPOLOGY_SPLIT ou TOPOLOGY_ISOLATION) em `active_effects`? Cache
-    /// de `active::topology_active`, que o caminho quente consulta a cada vizinha: quem mexe na
-    /// lista de efeitos o atualiza (`active::sync_topology`).
+    /// Is there a topology effect (TOPOLOGY_SPLIT or TOPOLOGY_ISOLATION) in `active_effects`? Cache
+    /// of `active::topology_active`, which the hot path queries at each neighbor: whoever touches the
+    /// effects list updates it (`active::sync_topology`).
     pub topology: bool,
-    /// Algum herói da partida é de várias peças (a Razzle). Os outros 31 heróis não pagam pelo
-    /// suporte a peças: o caminho quente confere este byte, que já está no cache, antes de olhar
-    /// as peças.
+    /// Some hero in the game is multi-piece (Razzle). The other 31 heroes do not pay for
+    /// piece support: the hot path checks this byte, which is already in the cache, before looking at
+    /// the pieces.
     pub multi_piece: bool,
-    /// Quantos ensaios envolvem o código agora (0 no jogo de verdade). No Python fica fora
-    /// do estado (`probe._depth`); aqui a cópia do ensaio leva o valor + 1.
+    /// How many rehearsals the code is inside right now (0 in a real game). In Python it stays outside
+    /// the state (`probe._depth`); here the rehearsal's copy carries the value + 1.
     pub probe_depth: u8,
     pub heroes_defeated_this_round: Vec<u8>,
-    /// `markers`: cada tipo de marcador é um só, colocado em um herói ou na reserva (`None`).
+    /// `markers`: each marker type is a single one, placed on a hero or in the supply (`None`).
     pub markers: [Option<Marker>; 3],
-    /// A ordem em que cada tipo de marcador foi colocado pela primeira vez. No Python o
-    /// dicionário `markers` ganha a entrada na primeira colocação e a guarda (com `target_id`
-    /// nulo) depois que o marcador volta à reserva: a visão lista todas, nessa ordem.
+    /// The order in which each marker type was first placed. In Python the
+    /// `markers` dictionary gets the entry on first placement and keeps it (with a null
+    /// `target_id`) after the marker goes back to the supply: the view lists them all, in that order.
     pub marker_order: MarkerOrder,
-    /// `card_guess`: o palpite de cor em curso (público; fica até outro herói acabar um turno).
+    /// `card_guess`: the guess of color in progress (public; stays until another hero finishes a turn).
     pub card_guess: Option<Box<CardGuess>>,
     pub winner: Option<Team>,
-    /// `individual_winner_id`: o herói que venceu sozinho (A Fistful of Coins, do Cutter).
+    /// `individual_winner_id`: the hero who won alone (Cutter's A Fistful of Coins).
     pub individual_winner: Option<u8>,
-    /// `pending_upgrades`: (herói, upgrades que faltam), na ordem do dicionário do Python.
+    /// `pending_upgrades`: (hero, upgrades still missing), in Python's dictionary order.
     pub pending_upgrades: Vec<(u8, u8)>,
-    /// `upgrade_reveal_snapshot`: os itens de cada herói que subiu de nível, de antes da fase
-    /// de upgrades, para a visão dos outros não revelar o que ele escolheu. Vazio (`None`) fora
-    /// da fase; guardado numa caixa para não pesar no `State`.
+    /// `upgrade_reveal_snapshot`: the items of each hero who leveled up, from before the
+    /// upgrade phase, so the others' view does not reveal what he chose. Empty (`None`) outside
+    /// the phase; kept in a box so as not to weigh on `State`.
     pub upgrade_reveal: Option<Box<UpgradeReveal>>,
-    /// Quem coleta os eventos (`GameEvent`). No Python eles ficam fora do estado; aqui a
-    /// partida os guarda até alguém os levar (`take_events`). Desligado por padrão.
+    /// Who collects the events (`GameEvent`). In Python they stay outside the state; here the
+    /// game keeps them until someone takes them (`take_events`). Off by default.
     pub events: Events,
 }
 
-/// `GameState.card_guess` (`_record_guess_attempt` em `steps/selection.py`): quem adivinha e as
-/// tentativas, em ordem de número. Fica no estado, e não no contexto, porque o contexto é
-/// limpo no fim do turno antes de a visão sair.
+/// `GameState.card_guess` (`_record_guess_attempt` in `steps/selection.py`): who is guessing and the
+/// attempts, in number order. It stays in the state, and not in the context, because the context is
+/// cleared at the end of the turn before the view goes out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardGuess {
     pub guesser: u8,
     pub attempts: Vec<GuessAttempt>,
 }
 
-/// Uma tentativa do palpite. `guessed`, `actual` e `correct` só têm valor depois da revelação.
+/// One guess attempt. `guessed`, `actual` and `correct` only have a value after the reveal.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct GuessAttempt {
     pub attempt: u8,
-    /// A unidade escolhida como alvo, como o Python grava o `victim_id`: a peça, quando o alvo é
-    /// herói de várias peças (o dono da mão sai de `hero_of`).
+    /// The unit chosen as the target, as Python records the `victim_id`: the piece, when the target is
+    /// a multi-piece hero (the hand's owner comes from `hero_of`).
     pub victim: EntityId,
     pub card: CardId,
     pub guessed: Option<crate::data::Color>,
@@ -441,16 +441,16 @@ pub struct GuessAttempt {
     pub correct: Option<bool>,
 }
 
-/// `State::marker_order`: os tipos de marcador já colocados alguma vez, na ordem da primeira
-/// colocação. Cada vaga ocupa 2 bits de um byte (0 = vazia, senão o tipo mais um): são só três,
-/// e assim o `State` não passa dos 552 bytes.
+/// `State::marker_order`: the marker types ever placed, in the order of the first
+/// placement. Each slot takes 2 bits of a byte (0 = empty, otherwise the type plus one): there are only three,
+/// and so `State` does not go past 552 bytes.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MarkerOrder(u8);
 
 impl MarkerOrder {
     const TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
 
-    /// Os tipos já colocados, na ordem.
+    /// The types already placed, in order.
     pub fn iter(self) -> impl Iterator<Item = MarkerType> {
         (0..3).map_while(move |slot| match (self.0 >> (2 * slot)) & 3 {
             0 => None,
@@ -462,7 +462,7 @@ impl MarkerOrder {
         self.iter().any(|m| m == marker)
     }
 
-    /// A primeira colocação cria a entrada; as seguintes não mudam nada.
+    /// The first placement creates the entry; later ones change nothing.
     pub fn insert(&mut self, marker: MarkerType) {
         let used = self.iter().count();
         if used < 3 && !self.contains(marker) {
@@ -471,7 +471,7 @@ impl MarkerOrder {
     }
 }
 
-/// `MarkerType` (`domain/models/marker.py`): o índice em `State::markers`.
+/// `MarkerType` (`domain/models/marker.py`): the index into `State::markers`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum MarkerType {
     Venom,
@@ -488,8 +488,8 @@ impl MarkerType {
         }
     }
 
-    /// `MARKER_EFFECTS`: Venom e Poison somam o valor do marcador em ataque, defesa e
-    /// iniciativa; o Bounty não mexe em valor (custa uma vida a mais na derrota).
+    /// `MARKER_EFFECTS`: Venom and Poison add the marker's value to attack, defense and
+    /// initiative; Bounty does not touch any value (it costs one extra life on defeat).
     pub fn affects(self, stat: crate::data::Stat) -> bool {
         use crate::data::Stat;
         self != MarkerType::Bounty
@@ -497,7 +497,7 @@ impl MarkerType {
     }
 }
 
-/// Um marcador colocado (`Marker`): em quem, com que valor e quem colocou (`None` = "system").
+/// A placed marker (`Marker`): on whom, with what value and who placed it (`None` = "system").
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Marker {
     pub target: EntityId,
@@ -506,12 +506,12 @@ pub struct Marker {
 }
 
 impl Game {
-    /// `CardEffectRegistry.get(card.effect_id)`, já resolvido na criação da partida.
+    /// `CardEffectRegistry.get(card.effect_id)`, already resolved at game creation.
     pub fn effect(&self, card: CardId) -> Option<&'static EffectInfo> {
         self.effects[card as usize]
     }
 
-    /// O herói dono da carta (`get_card_owner`): do baralho, a ultimate ou um feitiço.
+    /// The hero who owns the card (`get_card_owner`): from the deck, the ultimate or a spell.
     pub fn card_owner(&self, card: CardId) -> Option<u8> {
         self.heroes
             .iter()
@@ -521,7 +521,7 @@ impl Game {
             .map(|h| h as u8)
     }
 
-    /// A carta pelo id de texto (`Card.id`), ou `None` se o texto não é de carta.
+    /// The card by text id (`Card.id`), or `None` if the text is not a card's.
     pub fn card_by_id(&self, id: &str) -> Option<CardId> {
         self.card_index
             .get_or_init(|| {
@@ -550,13 +550,13 @@ impl Game {
         }
     }
 
-    /// A partida tem a Trinkets, logo a Turret.
+    /// The game has Trinkets, hence the Turret.
     pub fn has_turret(&self) -> bool {
         self.heroes.iter().any(|h| h.name == "Trinkets")
     }
 }
 
-/// (ondas por faixa, vidas): `GameSetup.get_game_config`.
+/// (waves per lane, lives): `GameSetup.get_game_config`.
 pub(crate) fn game_config(
     game_type: GameType,
     players: usize,
@@ -577,7 +577,7 @@ pub(crate) fn game_config(
 }
 
 impl State {
-    /// A peça `num` (de 1) do herói `hero`.
+    /// Piece `num` (from 1) of hero `hero`.
     fn new_piece(&mut self, hero: u8, num: u8) -> EntityId {
         let e = self.new_entity(EntityKind::HeroPiece { hero });
         Arc::make_mut(&mut self.entities)[e as usize].num = num as u16;
@@ -592,7 +592,7 @@ impl State {
                 self.next_entity_id - 1
             }
         };
-        // Só a criação da partida chama: o custo de refazer o bloco é de uma vez só.
+        // Only game creation calls it: the cost of rebuilding the block is paid just once.
         let mut entities = self.entities.to_vec();
         entities.push(Entity::new(kind, num));
         self.entities = entities.into();
@@ -606,7 +606,7 @@ impl State {
         self.heroes[h as usize].entity
     }
 
-    /// `has_board_presence`: o herói (ou uma peça dele) está no tabuleiro.
+    /// `has_board_presence`: the hero (or a piece of his) is on the board.
     #[inline]
     pub fn has_board_presence(&self, game: &Game, h: u8) -> bool {
         self.pos[self.hero_entity(h) as usize].is_some()
@@ -617,14 +617,14 @@ impl State {
                     .any(|&p| self.pos[p as usize].is_some()))
     }
 
-    /// `get_position(hero_id)`: a casa do herói; o de várias peças responde pela peça que age.
+    /// `get_position(hero_id)`: the hero's tile; the multi-piece hero answers for the acting piece.
     #[inline]
     pub fn hero_pos(&self, h: u8) -> Option<TileId> {
         self.position(self.hero_entity(h))
     }
 
-    /// `get_position(entity_id)`: a casa da entidade. Só o herói de várias peças, que nunca está
-    /// no tabuleiro, responde pela peça que age (`acting_piece`), se ela é dele.
+    /// `get_position(entity_id)`: the entity's tile. Only the multi-piece hero, who is never on
+    /// the board, answers for the acting piece (`acting_piece`), if it is his.
     #[inline]
     pub fn position(&self, e: EntityId) -> Option<TileId> {
         match self.pos[e as usize] {
@@ -641,8 +641,8 @@ impl State {
         (piece != e).then(|| self.pos[piece as usize]).flatten()
     }
 
-    /// `resolve_board_actor`: a entidade que de fato age por `e`. O herói de várias peças, com uma
-    /// peça ligada (`acting_piece`) que é dele, age pela peça; o resto, por si mesmo.
+    /// `resolve_board_actor`: the entity that actually acts for `e`. The multi-piece hero, with a
+    /// bound piece (`acting_piece`) that is his, acts through the piece; the rest, through themselves.
     #[inline]
     pub fn board_actor(&self, e: EntityId) -> EntityId {
         match self.acting_piece() {
@@ -673,8 +673,8 @@ impl State {
         }
     }
 
-    /// `pieces_in_supply(...)[0]`: a primeira peça do herói de várias peças fora do tabuleiro
-    /// (`None` nos heróis de uma peça).
+    /// `pieces_in_supply(...)[0]`: the first piece of the multi-piece hero that is off the board
+    /// (`None` for single-piece heroes).
     pub fn supply_piece(&self, game: &Game, h: u8) -> Option<EntityId> {
         game.heroes[h as usize]
             .pieces
@@ -683,8 +683,8 @@ impl State {
             .find(|&p| self.pos[p as usize].is_none())
     }
 
-    /// `get_piece_ids`: as peças do herói que estão no tabuleiro (a do herói de uma peça é ele
-    /// mesmo).
+    /// `get_piece_ids`: the hero's pieces that are on the board (a single-piece hero's is himself
+    /// ).
     pub fn piece_ids(&self, game: &Game, h: u8) -> Vec<EntityId> {
         let pieces = &game.heroes[h as usize].pieces;
         if pieces.is_empty() {
@@ -698,8 +698,8 @@ impl State {
             .collect()
     }
 
-    /// Herói da entidade, se ela for um herói; a peça de um herói de várias peças é do herói dela
-    /// (`get_hero` resolve o id da peça para o dono).
+    /// The entity's hero, if it is a hero; a multi-piece hero's piece belongs to its hero
+    /// (`get_hero` resolves the piece id to the owner).
     pub fn hero_of(&self, e: EntityId) -> Option<u8> {
         match self.entities[e as usize].kind {
             EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => Some(h),
@@ -707,8 +707,8 @@ impl State {
         }
     }
 
-    /// A peça `e` é a que age (`acting_piece`) e é de `actor`, o herói de várias peças: a peça que
-    /// age "é você", não "outro herói".
+    /// Piece `e` is the one acting (`acting_piece`) and belongs to `actor`, the multi-piece hero: the piece that
+    /// acts "is you", not "another hero".
     #[inline]
     pub fn is_acting_piece_of(&self, e: EntityId, actor: EntityId) -> bool {
         self.acting_piece() == Some(e)
@@ -718,8 +718,8 @@ impl State {
             )
     }
 
-    /// `hero_owner_id`: a identidade de jogador de uma entidade. A peça vale pelo herói dela; o
-    /// resto, por si.
+    /// `hero_owner_id`: an entity's player identity. A piece counts as its hero; the
+    /// rest, as themselves.
     #[inline]
     pub fn owner_entity(&self, e: EntityId) -> EntityId {
         if !self.multi_piece {
@@ -731,7 +731,7 @@ impl State {
         }
     }
 
-    /// `is_hero_unit`: o herói ou uma peça dele (a presença do herói no tabuleiro).
+    /// `is_hero_unit`: the hero or a piece of his (the hero's presence on the board).
     pub fn is_hero_unit(&self, e: EntityId) -> bool {
         matches!(
             self.entities[e as usize].kind,
@@ -744,7 +744,7 @@ impl State {
         self.current_actor.and_then(|e| self.hero_of(e))
     }
 
-    /// `get_performing_card`: a carta da ação aninhada em curso, senão a carta do turno do herói.
+    /// `get_performing_card`: the card of the nested action in progress, otherwise the card of the hero's turn.
     pub fn performing_card(&self, h: u8) -> Option<CardId> {
         match self.ctx.some(crate::engine::context::Key::PerformingCardId) {
             Some(&crate::engine::context::Val::Card(c)) => Some(c),
@@ -762,7 +762,7 @@ impl State {
         }
     }
 
-    /// A Turret da Trinkets (`TURRET_ID`), se a partida a tem: no tabuleiro ou não.
+    /// Trinkets' Turret (`TURRET_ID`), if the game has it: on the board or not.
     pub fn turret(&self) -> Option<EntityId> {
         self.entities
             .iter()
@@ -770,10 +770,10 @@ impl State {
             .map(|e| e as EntityId)
     }
 
-    /// `Hero.return_card_to_hand`: da mesa, do descarte ou do turno de volta à mão.
+    /// `Hero.return_card_to_hand`: from the table, the discard or the turn back to hand.
     pub fn return_card_to_hand(&mut self, h: u8, card: CardId) {
         let hero = &mut self.heroes[h as usize];
-        assert!(!hero.hand.contains(&card), "carta já na mão");
+        assert!(!hero.hand.contains(&card), "card already in hand");
         self.cards[card as usize].set_state(CardState::Hand);
         self.cards[card as usize].facedown = false;
         hero.hand.push(card);
@@ -786,7 +786,7 @@ impl State {
         }
     }
 
-    /// `remove_entity`: sai do tabuleiro (continua registrada).
+    /// `remove_entity`: leaves the board (stays registered).
     pub fn remove(&mut self, e: EntityId) {
         let Some(t) = self.pos[e as usize] else {
             return;
@@ -795,7 +795,7 @@ impl State {
         if self.occupant[t as usize] == Some(e) {
             Arc::make_mut(&mut self.occupant)[t as usize] = None;
         }
-        // Como o `del` num dicionário: quem vinha depois sobe uma posição.
+        // Like `del` on a dictionary: whoever came after moves up one position.
         let entities = Arc::make_mut(&mut self.entities);
         let rank = std::mem::take(&mut entities[e as usize].rank);
         for (other, pos) in entities.iter_mut().zip(self.pos.iter()) {
@@ -805,9 +805,9 @@ impl State {
         }
     }
 
-    /// As entidades no tabuleiro, na ordem das chaves de `entity_locations` do Python. É a ordem
-    /// em que as unidades são oferecidas numa escolha. A ordem fica em `Entity::rank`, e não
-    /// numa lista, para o estado não ter mais um bloco a copiar a cada ensaio.
+    /// The entities on the board, in the order of Python's `entity_locations` keys. This is the order
+    /// in which units are offered in a choice. The order lives in `Entity::rank`, and not
+    /// in a list, so the state does not have one more block to copy on each rehearsal.
     pub fn board_order(&self) -> Vec<EntityId> {
         let mut order = vec![0; self.pos.iter().flatten().count()];
         for (e, pos) in self.pos.iter().enumerate() {
@@ -821,7 +821,7 @@ impl State {
     pub fn place(&mut self, e: EntityId, t: TileId) {
         assert!(
             self.occupant[t as usize].is_none_or(|o| o == e),
-            "casa ocupada"
+            "tile occupied"
         );
         let occupant = Arc::make_mut(&mut self.occupant);
         match self.pos[e as usize] {
@@ -835,9 +835,9 @@ impl State {
         Arc::make_mut(&mut self.pos)[e as usize] = Some(t);
     }
 
-    /// `record_public_revealed_card(hero, card)`: a carta de `h` foi revelada em público (virada
-    /// para cima na revelação, descartada, mostrada por uma carta ou revelada por um palpite).
-    /// Só escreve com `Game::tracks_reveals`; a mesma carta não entra duas vezes.
+    /// `record_public_revealed_card(hero, card)`: `h`'s card was revealed in public (turned
+    /// face up at the reveal, discarded, shown by a card or revealed by a guess).
+    /// Only writes with `Game::tracks_reveals`; the same card does not enter twice.
     #[inline]
     pub fn record_reveal(&mut self, game: &Game, h: u8, card: CardId) {
         if game.tracks_reveals && !self.heroes[h as usize].revealed.contains(&card) {
@@ -845,8 +845,8 @@ impl State {
         }
     }
 
-    /// Emite um evento (o `events=[GameEvent(...)]` de um `StepResult` do Python). O evento só
-    /// é montado se alguém coleta; o ensaio só fica sabendo que saiu um.
+    /// Emits an event (the `events=[GameEvent(...)]` of a Python `StepResult`). The event is
+    /// only built if someone is collecting; the rehearsal only learns that one went out.
     #[inline]
     pub fn emit(&mut self, event: impl FnOnce() -> GameEvent) {
         self.events.seen = true;
@@ -855,7 +855,7 @@ impl State {
         }
     }
 
-    /// Fora de linha e fria: a montagem do evento não engorda o passo que o emite.
+    /// Out of line and cold: building the event does not fatten the step that emits it.
     #[cold]
     #[inline(never)]
     fn collect(&mut self, event: impl FnOnce() -> GameEvent) {
@@ -864,22 +864,22 @@ impl State {
         }
     }
 
-    /// A partida está no ar: alguém coleta os eventos e mostra os pedidos. É a chave
-    /// liga/desliga do que só o jogo ao vivo precisa; ligue com `st.events = Events::on()`.
+    /// The game is live: someone collects the events and shows the requests. It is the on/off
+    /// switch for what only the live game needs; turn it on with `st.events = Events::on()`.
     #[inline]
     pub fn live(&self) -> bool {
         self.events.list.is_some()
     }
 
-    /// Os números do pedido (`Request::context`, `Request::option_info`) são preenchidos. Chave
-    /// própria (`Events::numbers`): o jogo ao vivo liga junto com a coleta, o bot liga sozinha.
+    /// The request numbers (`Request::context`, `Request::option_info`) are filled in. A separate
+    /// switch (`Events::numbers`): the live game turns it on together with collection, the bot turns it on alone.
     #[inline]
     pub fn numbers(&self) -> bool {
         self.events.numbers
     }
 
-    /// Os eventos emitidos desde a última vez, na ordem (o `SessionResult.events` de um comando).
-    /// Vazio se ninguém coleta.
+    /// The events emitted since the last time, in order (a command's `SessionResult.events`).
+    /// Empty if nobody is collecting.
     pub fn take_events(&mut self) -> Vec<GameEvent> {
         self.events
             .list
@@ -889,8 +889,8 @@ impl State {
     }
 }
 
-/// `GameSetup.create_game` (sem relógio; as trapaças ficam desligadas, quem quer liga
-/// `Game::cheats_enabled` depois; a moeda sai da semente).
+/// `GameSetup.create_game` (no clock; cheats stay off, whoever wants them turns on
+/// `Game::cheats_enabled` afterwards; the coin comes from the seed).
 pub fn create_game(
     board: Board,
     all_heroes: &[HeroDef],
@@ -970,8 +970,8 @@ pub fn create_game(
         events: Events::default(),
     };
 
-    // As entidades dos heróis (índice da entidade = índice do herói) e, depois delas, as peças de
-    // quem tem várias (`create_hero_pieces`): ficam registradas fora do tabuleiro até serem postas.
+    // The heroes' entities (entity index = hero index) and, after them, the pieces of
+    // those with several (`create_hero_pieces`): they stay registered off the board until placed.
     let mut hero_defs = Vec::new();
     for name in red.iter().chain(blue) {
         let def = all_heroes
@@ -992,7 +992,7 @@ pub fn create_game(
         );
     }
 
-    // Heróis: vermelhos e depois azuis, cada um no primeiro nascimento livre do time.
+    // Heroes: reds and then blues, each on the first free spawn of the team.
     let mut hero_states = Vec::new();
     for (team, names) in [(Team::Red, red), (Team::Blue, blue)] {
         let spawns: Vec<TileId> = game
@@ -1072,7 +1072,7 @@ pub fn create_game(
                 .copied()
                 .find(|t| st.occupant[*t as usize].is_none())
                 .or_else(|| {
-                    // 8 a 10 jogadores: casa livre vizinha de um nascimento ocupado, na ordem fixa.
+                    // 8 to 10 players: free tile next to an occupied spawn, in the fixed order.
                     spawns
                         .iter()
                         .filter(|t| st.occupant[**t as usize].is_some())
@@ -1088,7 +1088,7 @@ pub fn create_game(
                         })
                 });
             let spot = spot.ok_or_else(|| SetupError::NoFreeSpawn(name.to_string()))?;
-            // O herói de várias peças nunca ocupa o tabuleiro: a peça 1 vai no lugar dele.
+            // The multi-piece hero never occupies the board: piece 1 goes in his place.
             st.place(hero_pieces[hi].first().copied().unwrap_or(entity), spot);
         }
     }
@@ -1100,7 +1100,7 @@ pub fn create_game(
         .iter()
         .map(|c| crate::effects::info(&c.effect_id))
         .collect::<Result<_, _>>()?;
-    // Os feitiços têm registro próprio (`get_for_card`): o do feitiço vale antes do da carta.
+    // Spells have their own registry (`get_for_card`): the spell's applies before the card's.
     for gh in &game.heroes {
         for c in gh.spells.clone() {
             game.effects[c as usize] =
@@ -1118,12 +1118,12 @@ pub fn create_game(
         .any(|e| !e.stat_auras.is_empty());
     game.has_action_preventer = game.effects.iter().flatten().any(|e| e.prevents_action);
 
-    // A Turret da Trinkets: logo depois dos heróis, fora do tabuleiro até a primeira colocação.
+    // Trinkets' Turret: right after the heroes, off the board until the first placement.
     if game.has_turret() {
         st.new_entity(EntityKind::Turret);
     }
 
-    // Fichas, na ordem dos tipos; as 4 minas ganham números juntas, com os tipos embaralhados.
+    // Tokens, in type order; the 4 mines get numbers together, with the types shuffled.
     let mut token_pool = vec![Vec::new(); TOKEN_SUPPLY.len()];
     for (ti, (tt, supply, _)) in TOKEN_SUPPLY.iter().enumerate() {
         match tt {
@@ -1151,12 +1151,12 @@ pub fn create_game(
 
     st.token_pool = token_pool.into();
 
-    // Lacaios iniciais na zona de batalha de cada faixa, na ordem do conjunto do Python.
+    // Initial minions in each lane's battle zone, in the order of Python's set.
     let mut minions = [Vec::new(), Vec::new()];
     for lane in 0..game.board.lanes.len() {
         let zone = &game.board.zones[st.battle_zones[lane] as usize];
         for &t in &zone.py_order {
-            // `Board.get_spawn_point` devolve o primeiro nascimento da lista naquela casa.
+            // `Board.get_spawn_point` returns the first spawn in the list at that tile.
             let hex = game.board.tile(t).hex;
             let Some(sp) = game.board.spawn_points.iter().find(|sp| sp.hex == hex) else {
                 continue;
@@ -1180,7 +1180,7 @@ pub fn create_game(
     Ok((game, st))
 }
 
-/// O resumo do estado que o gravador do Python escreve (`trace_games.py: digest`).
+/// The state digest the Python recorder writes (`trace_games.py: digest`).
 pub fn digest(game: &Game, st: &State) -> Value {
     let card = |c: CardId| game.cards[c as usize].id.clone();
     let sorted = |v: &[CardId]| {
@@ -1190,7 +1190,7 @@ pub fn digest(game: &Game, st: &State) -> Value {
     };
     let mut heroes = serde_json::Map::new();
     for (gh, h) in game.heroes.iter().zip(&st.heroes) {
-        // O Python ordena os pares (`StatType` é texto): por nome, não pela ordem do enum.
+        // Python sorts the pairs (`StatType` is text): by name, not by the enum's order.
         let mut items = h.items.clone();
         items.sort_by_key(|(s, _)| s.name());
         let mut hero = json!({
@@ -1202,11 +1202,11 @@ pub fn digest(game: &Game, st: &State) -> Value {
             "level": h.level,
             "items": items.iter().map(|(s, v)| (s.name().to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
         });
-        // Só com runas postas (o Snorri): o resumo dos outros heróis não muda.
+        // Only with runes placed (Snorri): the other heroes' digest does not change.
         if let Some(slots) = h.rune_slots {
             hero["rune_slots"] = json!(slots.map(|r| r.name()));
         }
-        // Só o herói com feitiços (o Gydion): o livro, os lançados e a conta do Wish.
+        // Only the hero with spells (Gydion): the book, the cast ones and the Wish count.
         if !gh.spells.is_empty() {
             let in_state = |s: CardState| {
                 let mut ids: Vec<String> = gh

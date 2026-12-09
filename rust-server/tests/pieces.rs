@@ -1,6 +1,6 @@
-//! As peças da fundação que nenhuma partida gravada exercita ainda, testadas direto. Isto
-//! confere o que o código faz contra a leitura do Python, não contra o Python rodando: a
-//! conferência de verdade vem com as partidas dos heróis que usam cada peça.
+//! The foundation pieces that no recorded game exercises yet, tested directly. This
+//! checks what the code does against a reading of Python, not against Python running: the
+//! real parity check comes with the games of the heroes that use each piece.
 
 use goa2::data::{Action, Stat};
 use goa2::domain::board::{Board, MinionType, SpawnKind};
@@ -17,7 +17,7 @@ use goa2::engine::steps::utility::{Comparison, CountStep, ForEach};
 use goa2::engine::steps::{SelectStep, Step};
 use goa2::engine::{Choice, ReqKind, Sel, UnitRef, process_stack, submit_input};
 
-/// Uma partida nova com o primeiro herói do vermelho agindo.
+/// A new game with the red team's first hero acting.
 fn game(red: &[&str], blue: &[&str]) -> (Game, State) {
     let heroes = goa2::data::heroes().unwrap();
     let board = Board::builtin("forgotten_island").unwrap();
@@ -26,7 +26,7 @@ fn game(red: &[&str], blue: &[&str]) -> (Game, State) {
     (game, st)
 }
 
-/// Põe a unidade numa casa vazia ao lado de `near`.
+/// Puts the unit on an empty tile next to `near`.
 fn put_next_to(game: &Game, st: &mut State, unit: EntityId, near: EntityId) {
     let spot = game.board.neighbors[st.pos[near as usize].unwrap() as usize]
         .iter()
@@ -42,14 +42,14 @@ fn run(game: &Game, st: &mut State, steps: Vec<Step>) {
     process_stack(game, st);
 }
 
-/// As auras de valor e de movimento saem da tabela exportada do Python, sem código no herói.
+/// Value and movement auras come from the table exported from Python, with no code in the hero.
 #[test]
 fn auras_come_from_the_exported_table() {
-    // Xargatha, Metamorphosis: +1 de movimento por inimigo adjacente, e atravessa obstáculos.
+    // Xargatha, Metamorphosis: +1 movement per adjacent enemy, and crosses obstacles.
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let movement = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Movement, 3);
-    assert_eq!(movement(&st), 3, "a ultimate só vale no nível 8");
+    assert_eq!(movement(&st), 3, "the ultimate only applies at level 8");
     st.heroes[0].level = 8;
     let alone = movement(&st);
     put_next_to(&g, &mut st, brogan, me);
@@ -57,7 +57,7 @@ fn auras_come_from_the_exported_table() {
     let ultimate = g.heroes[0].ultimate.unwrap();
     assert!(g.effect(ultimate).unwrap().moves_through_obstacles);
 
-    // Trinkets, Unlimited Firepower: +1 de alcance, fixo.
+    // Trinkets, Unlimited Firepower: +1 range, fixed.
     let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
     let me = st.hero_entity(0);
     st.heroes[0].level = 8;
@@ -66,24 +66,28 @@ fn auras_come_from_the_exported_table() {
         3
     );
 
-    // Sabina, Big Sodding Gun: +2 de ataque, só com carta básica de ataque em jogo.
+    // Sabina, Big Sodding Gun: +2 attack, only with a basic attack card in play.
     let (g, mut st) = game(&["Sabina"], &["Brogan"]);
     let me = st.hero_entity(0);
     st.heroes[0].level = 8;
     let attack = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Attack, 4);
-    assert_eq!(attack(&st), 4, "sem carta do turno, a aura não vale");
+    assert_eq!(
+        attack(&st),
+        4,
+        "with no card this turn, the aura does not apply"
+    );
     let basic = |c: &u16| goa2::engine::rules::is_basic(&g, *c);
     let attacks = |c: &u16| g.cards[*c as usize].primary_action == Some(goa2::data::Action::Attack);
     let hand = st.heroes[0].hand.clone();
     st.heroes[0].current = hand.iter().copied().find(|c| basic(c) && attacks(c));
     assert_eq!(attack(&st), 6);
     st.heroes[0].current = hand.iter().copied().find(|c| !basic(c) && attacks(c));
-    assert_eq!(attack(&st), 4, "carta de ataque que não é básica");
+    assert_eq!(attack(&st), 4, "an attack card that is not basic");
 }
 
-/// F10: as consultas de efeito ativo que as partidas gravadas não exercitam de modo visível.
-/// (As da Misa criam o AREA_STAT_MODIFIER, mas ela não é atacada no mesmo turno: a conferência
-/// passa mesmo com a consulta ignorando o valor.)
+/// F10: the active-effect queries that the recorded games do not exercise visibly.
+/// (Misa's create the AREA_STAT_MODIFIER, but she is not attacked in the same turn: the parity check
+/// passes even with the query ignoring the value.)
 #[test]
 fn active_effect_queries_without_a_game() {
     let (g, mut st) = game(&["Misa"], &["Brogan"]);
@@ -103,7 +107,7 @@ fn active_effect_queries_without_a_game() {
             ..ActiveEffect::new(effect_type, scope, DurationType::ThisTurn)
         }
     };
-    // AREA_STAT_MODIFIER (a defesa do Matter of Honor): +3 só para a Misa, só neste turno.
+    // AREA_STAT_MODIFIER (Matter of Honor's defense): +3 only for Misa, only this turn.
     let defense =
         |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
     let boost = effect(EffectType::AreaStatModifier, Some(Stat::Defense));
@@ -111,25 +115,25 @@ fn active_effect_queries_without_a_game() {
     assert_eq!(defense(&st, me), 6);
     assert_eq!(defense(&st, brogan), 3);
     st.turn += 1;
-    assert_eq!(defense(&st, me), 3, "o efeito é deste turno");
+    assert_eq!(defense(&st, me), 3, "the effect is from this turn");
     st.turn -= 1;
 
-    // DOUBLE_ITEMS: o bônus de item de quem criou o efeito vale em dobro.
+    // DOUBLE_ITEMS: the item bonus of whoever created the effect counts double.
     let attack = |st: &State| goa2::engine::rules::computed_stat(&g, st, me, Stat::Attack, 2);
     st.heroes[0].items.push((Stat::Attack, 1));
     assert_eq!(attack(&st), 3);
     create_effect(&g, &mut st, effect(EffectType::DoubleItems, None));
     assert_eq!(attack(&st), 4);
 
-    // IMMUNITY_ENEMY_ACTIONS: imune às ações de inimigos, não às próprias.
+    // IMMUNITY_ENEMY_ACTIONS: immune to enemy actions, not to their own.
     assert!(!is_immune_to_actor(&g, &st, me, Some(brogan)));
     create_effect(&g, &mut st, effect(EffectType::ImmunityEnemyActions, None));
     assert!(is_immune_to_actor(&g, &st, me, Some(brogan)));
     assert!(!is_immune_to_actor(&g, &st, me, Some(me)));
 }
 
-/// `CountMatchFilter` com os sub-filtros do `charge_anchor_filter` do Python dá, em toda casa,
-/// o mesmo que o `ChargeAnchor` (a versão direta, conferida pelas partidas do Brogan).
+/// `CountMatchFilter` with the sub-filters of Python's `charge_anchor_filter` gives, on every tile,
+/// the same as `ChargeAnchor` (the direct version, checked by Brogan's games).
 #[test]
 fn count_match_agrees_with_the_charge_anchor() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -148,18 +152,18 @@ fn count_match_agrees_with_the_charge_anchor() {
                 general.check(&g, &st, Cand::Tile(*t)),
                 direct.check(&g, &st, Cand::Tile(*t)),
             );
-            assert_eq!(a, b, "casa {t}");
+            assert_eq!(a, b, "tile {t}");
             a
         })
         .count();
     assert!(passing > 0);
-    // E conta: nenhuma casa tem 9 inimigos ao lado.
+    // And it counts: no tile has 9 enemies adjacent.
     let nine = Filter::count_match(vec![Filter::near_candidate(1), Filter::enemy()], 9);
     let nine = nine.bind(&g, &st);
     assert!((0..g.board.tiles.len() as u16).all(|t| !nine.check(&g, &st, Cand::Tile(t))));
 }
 
-/// `CountStep`, `CollectUnitsStep` e `ForEachStep`: conta, junta e percorre.
+/// `CountStep`, `CollectUnitsStep` and `ForEachStep`: count, collect and iterate.
 #[test]
 fn count_collect_and_for_each() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -170,7 +174,7 @@ fn count_collect_and_for_each() {
         vec![
             CountStep::units(enemies(), Key::DiscardCount).into(),
             CountStep::collect(enemies(), Key::ClearTargets),
-            // Para cada inimigo, guarda-o numa segunda lista: a ordem tem de ser a mesma.
+            // For each enemy, stores it in a second list: the order must be the same.
             ForEach::new(
                 Key::ClearTargets,
                 Key::VictimId,
@@ -186,11 +190,11 @@ fn count_collect_and_for_each() {
         ],
     );
     let Some(Val::List(collected)) = st.ctx.get(Key::ClearTargets).cloned() else {
-        panic!("sem lista")
+        panic!("no list")
     };
-    assert!(collected.len() > 1, "Brogan e os lacaios dele");
-    // Os padrões do Python diferem: o `CountStep` conta os imunes e o `CollectUnitsStep` os
-    // tira. O imune aqui é o lacaio pesado, protegido enquanto há outro lacaio dele na zona.
+    assert!(collected.len() > 1, "Brogan and his minions");
+    // Python's defaults differ: `CountStep` counts the immune and `CollectUnitsStep` removes
+    // them. The immune one here is the heavy minion, protected while there is another minion of its own in the zone.
     assert_eq!(
         st.ctx.get(Key::DiscardCount),
         Some(&Val::Int(collected.len() as i64 + 1))
@@ -198,7 +202,7 @@ fn count_collect_and_for_each() {
     assert_eq!(st.ctx.get(Key::DefeatLog), Some(&Val::List(collected)));
 }
 
-/// `MultiSelectStep`: um pedido por escolha, sem repetir quem já foi escolhido, e "DONE" fecha.
+/// `MultiSelectStep`: one request per choice, without repeating whoever was already chosen, and "DONE" closes.
 #[test]
 fn multi_select_asks_until_done() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -206,7 +210,7 @@ fn multi_select_asks_until_done() {
     run(&g, &mut st, vec![select.into()]);
     let first = st.request.clone().unwrap();
     assert_eq!(first.kind, ReqKind::SelectUnit);
-    assert!(first.can_skip, "o mínimo é 0: pode terminar antes");
+    assert!(first.can_skip, "the minimum is 0: it can finish early");
     let pick = first.options[0];
     submit_input(&mut st, pick).unwrap();
     process_stack(&g, &mut st);
@@ -223,7 +227,7 @@ fn multi_select_asks_until_done() {
     );
 }
 
-/// Os passos pequenos de contexto: distância, tipo, soma, combinação e a casa atrás do alvo.
+/// The small context steps: distance, type, sum, combination and the tile behind the target.
 #[test]
 fn small_context_steps() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -266,7 +270,7 @@ fn small_context_steps() {
                 scale: 1,
                 output_key: Key::TargetHex,
             },
-            // Sem ataque nesta chave, ninguém foi derrotado.
+            // With no attack in this key, nobody was defeated.
             Step::CheckTargetDefeated {
                 target_key: Key::VictimId1,
                 output_key: Key::HasDiscard,
@@ -279,17 +283,17 @@ fn small_context_steps() {
     assert_eq!(st.ctx.get(Key::HeroDied), Some(&Val::Bool(true)));
     assert_eq!(st.ctx.get(Key::DiscardCount), Some(&Val::Int(5)));
     assert_eq!(st.ctx.get(Key::HasDiscard), Some(&Val::Bool(false)));
-    // A casa calculada fica em linha com os dois, a 2 de quem age.
+    // The computed tile is in line with the two, 2 from whoever acts.
     let hex = |e: EntityId| g.board.tile(st.pos[e as usize].unwrap()).hex;
     let Some(Val::Hex(behind)) = st.ctx.get(Key::TargetHex) else {
-        panic!("sem casa")
+        panic!("no tile")
     };
     assert_eq!(hex(me).distance(*behind), 2);
     assert_eq!(hex(brogan).distance(*behind), 1);
 }
 
-/// Sabina, Big Sodding Gun (nível 8): empurrar um herói inimigo o faz descartar ou ser derrotado.
-/// Empurrar lacaio, ou herói aliado, não faz nada; abaixo do nível 8, também não.
+/// Sabina, Big Sodding Gun (level 8): pushing an enemy hero makes them discard or be defeated.
+/// Pushing a minion, or an allied hero, does nothing; below level 8, neither.
 #[test]
 fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
     let push = |level: u8, target: &dyn Fn(&Game, &mut State) -> EntityId| {
@@ -326,13 +330,17 @@ fn big_sodding_gun_punishes_a_pushed_enemy_hero() {
     };
     let asked = Some((ReqKind::SelectCard, goa2::engine::Player::Hero(1)));
     assert_eq!(push(8, &enemy_hero), asked);
-    assert_eq!(push(7, &enemy_hero), None, "a ultimate só vale no nível 8");
-    assert_eq!(push(8, &enemy_minion), None, "lacaio não conta");
+    assert_eq!(
+        push(7, &enemy_hero),
+        None,
+        "the ultimate only applies at level 8"
+    );
+    assert_eq!(push(8, &enemy_minion), None, "a minion does not count");
 }
 
-/// `AdjacentToObstaclesFilter` (Brynn): conta as 6 vizinhas que são terreno, unidade, ficha ou
-/// borda do mapa; a ultimate Over the Top (nível 8, virada para cima) faz todo herói inimigo
-/// passar, e o lacaio só pela geografia.
+/// `AdjacentToObstaclesFilter` (Brynn): counts the 6 neighbors that are terrain, unit, token or
+/// map edge; the Over the Top ultimate (level 8, face up) makes every enemy hero
+/// pass the filter, and the minion only by geography.
 #[test]
 fn adjacent_to_obstacles_and_over_the_top() {
     let (g, mut st) = game(&["Brynn"], &["Brogan"]);
@@ -363,34 +371,34 @@ fn adjacent_to_obstacles_and_over_the_top() {
     st.place(brogan, open);
     assert!(!passes(&st, brogan));
     st.place(brogan, tight);
-    assert!(passes(&st, brogan), "3 obstáculos é o mínimo");
+    assert!(passes(&st, brogan), "3 obstacles is the minimum");
     st.place(brogan, wall);
-    assert!(!passes(&st, brogan), "2 não basta");
+    assert!(!passes(&st, brogan), "2 is not enough");
     assert!(at_least(2, &st, Cand::Entity(brogan)));
-    // A casa também é candidata, medida da mesma forma.
+    // The tile is also a candidate, measured the same way.
     assert!(at_least(3, &st, Cand::Tile(tight)));
 
-    // Over the Top: nível 8 e a ultimate virada para cima.
+    // Over the Top: level 8 and the ultimate face up.
     let ultimate = g.heroes[0].ultimate.unwrap();
     st.place(brogan, open);
     st.heroes[0].level = 8;
     st.cards[ultimate as usize].facedown = true;
-    assert!(!passes(&st, brogan), "a ultimate está virada para baixo");
+    assert!(!passes(&st, brogan), "the ultimate is face down");
     st.cards[ultimate as usize].facedown = false;
-    assert!(passes(&st, brogan), "herói inimigo passa em qualquer lugar");
-    assert!(!passes(&st, me), "o próprio herói não é inimigo");
+    assert!(passes(&st, brogan), "an enemy hero passes anywhere");
+    assert!(!passes(&st, me), "the hero itself is not an enemy");
     let minion = (0..st.entities.len() as EntityId)
         .find(|e| st.pos[*e as usize].is_some() && st.hero_of(*e).is_none())
         .unwrap();
     let minion_tile = st.pos[minion as usize].unwrap();
     assert_eq!(passes(&st, minion), obstacles(&st, minion_tile) >= 3);
     st.heroes[0].level = 7;
-    assert!(!passes(&st, brogan), "abaixo do nível 8 não vale");
+    assert!(!passes(&st, brogan), "below level 8 it does not apply");
 }
 
-/// Wasp, Static Barrier (`STATIC_BARRIER`): herói inimigo fora do raio vê as casas de dentro
-/// como obstáculo; herói inimigo dentro do raio vê as de fora. Aliado, lacaio e efeito de outro
-/// turno não sofrem.
+/// Wasp, Static Barrier (`STATIC_BARRIER`): an enemy hero outside the radius sees the tiles inside
+/// as an obstacle; an enemy hero inside the radius sees those outside. An ally, a minion and an effect from another
+/// turn are not affected.
 #[test]
 fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
     let (g, mut st) = game(&["Wasp"], &["Brogan"]);
@@ -400,7 +408,7 @@ fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
         .unwrap();
     let hex = |t: u16| g.board.tile(t).hex;
     let origin = st.pos[me as usize].unwrap();
-    // Uma casa livre a `d` casas da Wasp.
+    // A free tile `d` tiles from Wasp.
     let free_at = |st: &State, d: u8| {
         (0..g.board.tiles.len() as u16)
             .find(|t| {
@@ -426,30 +434,30 @@ fn static_barrier_turns_empty_hexes_into_obstacles_for_enemy_heroes() {
     };
     let obstacle =
         |st: &State, tile, actor| goa2::engine::rules::is_obstacle_for_actor(&g, st, tile, actor);
-    // Sem o efeito, nenhuma casa vazia é obstáculo.
+    // Without the effect, no empty tile is an obstacle.
     st.place(brogan, far);
     assert!(!obstacle(&st, near, Some(brogan)));
     create_effect(&g, &mut st, barrier);
-    // Brogan fora do raio: o de dentro é obstáculo, o de fora não.
+    // Brogan outside the radius: the inside one is an obstacle, the outside one is not.
     assert!(obstacle(&st, near, Some(brogan)));
     assert!(!obstacle(&st, free_at(&st, 4), Some(brogan)));
-    // Sem ator, vale quem age (a Wasp, aliada do efeito).
+    // With no actor, whoever acts counts (Wasp, ally of the effect).
     assert!(!obstacle(&st, near, None));
-    // A Wasp e o lacaio não sofrem.
+    // Wasp and the minion are not affected.
     assert!(!obstacle(&st, free_at(&st, 3), Some(me)));
     assert!(!obstacle(&st, near, Some(minion)));
-    // Brogan dentro do raio: o de fora é obstáculo, o de dentro não.
+    // Brogan inside the radius: the outside one is an obstacle, the inside one is not.
     let inside = free_at(&st, 2);
     st.place(brogan, inside);
     assert!(obstacle(&st, free_at(&st, 4), Some(brogan)));
     assert!(!obstacle(&st, near, Some(brogan)));
-    // O efeito é deste turno.
+    // The effect is from this turn.
     st.turn += 1;
     assert!(!obstacle(&st, free_at(&st, 4), Some(brogan)));
 }
 
-/// Wasp, Magnetic Dagger: depois do ataque, unidades inimigas no raio não podem ser trocadas nem
-/// colocadas por elas mesmas nem por heróis inimigos (mover e empurrar seguem livres), neste turno.
+/// Wasp, Magnetic Dagger: after the attack, enemy units in the radius cannot be swapped or
+/// placed by themselves or by enemy heroes (move and push stay free), this turn.
 #[test]
 fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     use goa2::engine::active::DisplacementType::{Move, Place, Push, Swap};
@@ -464,7 +472,7 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     let radius = goa2::effects::compute_card_stats(&g, &st, me, card)
         .radius
         .unwrap();
-    // O último passo da carta é a criação do efeito (o ataque, antes dele, pede alvo).
+    // The last step of the card is the creation of the effect (the attack, before it, asks for a target).
     let steps = goa2::effects::get_steps(&g, &st, 0, card);
     st.stack.push(steps.into_iter().last().unwrap());
     process_stack(&g, &mut st);
@@ -473,9 +481,12 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     };
     assert!(!can(&st, brogan, Place) && !can(&st, brogan, Swap));
     assert!(can(&st, brogan, Move) && can(&st, brogan, Push));
-    assert!(can(&st, me, Place), "quem criou o efeito não é bloqueado");
-    // `PlaceUnitStep` sem ator (o deslocamento de fim de rodada): quem age é a própria unidade
-    // (`current_actor_id or target_unit_id`), então o Brogan não é colocado dentro do raio.
+    assert!(
+        can(&st, me, Place),
+        "whoever created the effect is not blocked"
+    );
+    // `PlaceUnitStep` with no actor (the end-of-round displacement): whoever acts is the unit itself
+    // (`current_actor_id or target_unit_id`), so Brogan is not placed inside the radius.
     let place = |st: &mut State, actor| {
         let spot = free_tile_at(&g, st, brogan, 1);
         st.current_actor = actor;
@@ -490,10 +501,13 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
         );
         st.pos[brogan as usize] == Some(spot)
     };
-    assert!(!place(&mut st, None), "o efeito vale sem ator");
-    assert!(place(&mut st, Some(me)), "o ator dono do efeito coloca");
+    assert!(!place(&mut st, None), "the effect applies with no actor");
+    assert!(
+        place(&mut st, Some(me)),
+        "the actor who owns the effect can place"
+    );
     st.current_actor = Some(me);
-    // Fora do raio, vale tudo.
+    // Outside the radius, anything goes.
     let hex = |t: u16| g.board.tile(t).hex;
     let outside = (0..g.board.tiles.len() as u16)
         .find(|t| {
@@ -506,13 +520,13 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
     assert!(can(&st, brogan, Place) && can(&st, brogan, Swap));
 }
 
-/// Wasp, Stop/Reflect/Deflect Projectiles (`build_defense_steps`, `build_on_block_steps`): contra
-/// ataque à distância o bloqueio é automático e, no Reflect, o atacante descarta uma carta (no
-/// Deflect, o atacante não é alvo); contra ataque corpo a corpo a defesa é inválida e nada
-/// acontece depois.
+/// Wasp, Stop/Reflect/Deflect Projectiles (`build_defense_steps`, `build_on_block_steps`): against
+/// a ranged attack the block is automatic and, on Reflect, the attacker discards a card (on
+/// Deflect, the attacker is not a target); against a melee attack the defense is invalid and nothing
+/// happens afterwards.
 #[test]
 fn projectile_cards_block_only_ranged_attacks() {
-    // Brogan ataca a Wasp, ao lado dele, e ela defende com a carta; devolve o que o motor pede depois.
+    // Brogan attacks Wasp, next to him, and she defends with the card; returns what the engine asks for afterwards.
     let defend = |effect: &str, ranged: bool| {
         let (g, mut st) = game(&["Wasp"], &["Brogan"]);
         let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
@@ -545,28 +559,28 @@ fn projectile_cards_block_only_ranged_attacks() {
         (st.request.clone(), blocked, brogan)
     };
     let me = goa2::engine::Player::Hero(0);
-    // Reflect contra ataque à distância: bloqueia e a Wasp escolhe quem descarta (opcional).
+    // Reflect against a ranged attack: blocks and Wasp chooses who discards (optional).
     let (req, blocked, brogan) = defend("reflect_projectiles", true);
     assert_eq!(blocked, Some(Val::Bool(true)));
-    let req = req.expect("o Reflect pede o herói que descarta");
+    let req = req.expect("Reflect asks for the hero who discards");
     assert_eq!((req.kind, req.player), (ReqKind::SelectUnit, me));
     assert_eq!(req.options, vec![Sel::Entity(brogan)]);
     assert!(req.can_skip);
-    // Corpo a corpo: a defesa é inválida, o bloqueio falha e não há "se bloquear".
+    // Melee: the defense is invalid, the block fails and there is no "if blocked".
     let (req, blocked, _) = defend("reflect_projectiles", false);
     assert_eq!(blocked, Some(Val::Bool(false)));
     assert!(req.is_none_or(|r| r.kind != ReqKind::SelectUnit));
-    // Deflect: o atacante é o único herói inimigo, então não há a quem pedir.
+    // Deflect: the attacker is the only enemy hero, so there is nobody to ask.
     let (req, blocked, _) = defend("deflect_projectiles", true);
     assert_eq!(blocked, Some(Val::Bool(true)));
     assert!(req.is_none());
-    // Stop Projectiles bloqueia e só.
+    // Stop Projectiles blocks and nothing else.
     let (req, blocked, _) = defend("stop_projectiles", true);
     assert_eq!(blocked, Some(Val::Bool(true)));
     assert!(req.is_none());
 }
 
-/// `PushUnitStep.collision_output_key`: guarda se o empurrão parou na borda ou num obstáculo.
+/// `PushUnitStep.collision_output_key`: stores whether the push stopped at the edge or at an obstacle.
 #[test]
 fn push_reports_whether_it_collided() {
     let push = |distance: i32| {
@@ -588,11 +602,11 @@ fn push_reports_whether_it_collided() {
         );
         st.ctx.get(Key::PushCollision).cloned()
     };
-    assert_eq!(push(0), Some(Val::Bool(false)), "sem andar, sem colisão");
-    assert_eq!(push(60), Some(Val::Bool(true)), "o mapa acaba antes");
+    assert_eq!(push(0), Some(Val::Bool(false)), "no movement, no collision");
+    assert_eq!(push(60), Some(Val::Bool(true)), "the map ends earlier");
 }
 
-/// `n` casas vazias perto da unidade, na ordem do tabuleiro.
+/// `n` empty tiles near the unit, in board order.
 fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::domain::board::Hex> {
     let origin = g.board.tile(st.pos[near as usize].unwrap()).hex;
     let free: Vec<_> = (g.board.py_order.iter().copied())
@@ -605,8 +619,8 @@ fn empty_hexes(g: &Game, st: &State, near: EntityId, n: usize) -> Vec<goa2::doma
     free
 }
 
-/// F3, fichas: colocar (dono, saída, estoque esgotado), o filtro por tipo, mover, tirar e a
-/// limpeza do fim da rodada.
+/// F3, tokens: place (owner, output, exhausted supply), the filter by type, move, remove and the
+/// end-of-round cleanup.
 #[test]
 fn tokens_place_overflow_move_remove_and_clear() {
     use goa2::domain::state::TokenType;
@@ -627,16 +641,16 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert_eq!(trees.len(), 3);
     for (i, h) in hexes[..3].iter().enumerate() {
         place(&mut st, TokenType::Tree, *h);
-        // As fichas saem do estoque na ordem de criação.
+        // Tokens come out of the supply in creation order.
         assert_eq!(st.pos[trees[i] as usize], Some(tile(*h)));
         assert_eq!(st.entities[trees[i] as usize].owner, Some(0));
         assert_eq!(st.ctx.get(Key::TargetId), Some(&Val::Entity(trees[i])));
     }
-    // Casa ocupada: nada acontece.
+    // Occupied tile: nothing happens.
     place(&mut st, TokenType::Tree, hexes[0]);
     assert!(st.request.is_none());
 
-    // Estoque esgotado: o dono escolhe qual sai, e é ela que vai para a casa nova.
+    // Supply exhausted: the owner chooses which one leaves, and that is the one that goes to the new tile.
     place(&mut st, TokenType::Tree, hexes[3]);
     let request = st.request.clone().unwrap();
     assert_eq!(request.kind, ReqKind::SelectUnitOrToken);
@@ -652,7 +666,7 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert_eq!(st.pos[trees[1] as usize], Some(tile(hexes[3])));
     assert_eq!(st.occupant[tile(hexes[1]) as usize], None);
 
-    // O filtro por tipo.
+    // The filter by type.
     let passes = |f: Filter, e: EntityId| f.bind(&g, &st).check(&g, &st, Cand::Entity(e));
     assert!(passes(Filter::TokenType(Some(TokenType::Tree)), trees[0]));
     assert!(passes(Filter::TokenType(None), trees[0]));
@@ -662,7 +676,7 @@ fn tokens_place_overflow_move_remove_and_clear() {
     ));
     assert!(!passes(Filter::TokenType(None), me));
 
-    // Mover: até 1 casa, para casa vazia; destino ocupado ou longe demais não move.
+    // Move: up to 1 tile, to an empty tile; an occupied destination or one too far does not move.
     let from = st.pos[trees[0] as usize].unwrap();
     let step_to = g.board.neighbors[from as usize]
         .iter()
@@ -679,11 +693,11 @@ fn tokens_place_overflow_move_remove_and_clear() {
     move_to(&mut st, g.board.tile(step_to).hex, 1);
     assert_eq!(st.pos[trees[0] as usize], Some(step_to));
     move_to(&mut st, hexes[3], 9);
-    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "casa ocupada");
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "tile occupied");
     move_to(&mut st, g.board.tile(step_to).hex, 0);
-    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "a mesma casa");
+    assert_eq!(st.pos[trees[0] as usize], Some(step_to), "the same tile");
 
-    // Tirar leva os efeitos presos à ficha.
+    // Removing takes the effects attached to the token.
     let scope = EffectScope {
         shape: Shape::Point,
         range: 0,
@@ -704,7 +718,7 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert_eq!(st.pos[trees[0] as usize], None);
     assert!(st.active_effects.is_empty());
 
-    // Fim da rodada: a Magma sai, a Tree fica.
+    // End of round: Magma leaves, Tree stays.
     place(&mut st, TokenType::Magma, hexes[4]);
     let magma = st.ctx.entity(Key::TargetId).unwrap();
     assert!(st.pos[magma as usize].is_some());
@@ -714,10 +728,10 @@ fn tokens_place_overflow_move_remove_and_clear() {
     assert!(st.pos[trees[2] as usize].is_some());
 }
 
-/// Mind Grip da NebKher copiando uma carta que põe Totem (escrita com `is_immune_to_enemy_actions`):
-/// o Illusion posto no lugar não herda a imunidade, mas o que sai depois do descarte do excedente
-/// herda (o Python refaz o passo já com o tipo trocado, e ele deixa de contar como trocado).
-/// Achado pela caça da Tali no `across_the_river` (a ficha `immune` da foto).
+/// NebKher's Mind Grip copying a card that places a Totem (written with `is_immune_to_enemy_actions`):
+/// the Illusion placed in its place does not inherit the immunity, but the one that comes out after discarding the excess
+/// does (Python redoes the step already with the type swapped, and it stops counting as swapped).
+/// Found by the hunt for Tali in `across_the_river` (the snapshot's `immune` token).
 #[test]
 fn mind_grip_overflow_illusion_inherits_the_written_immunity() {
     use goa2::domain::state::TokenType;
@@ -741,9 +755,9 @@ fn mind_grip_overflow_illusion_inherits_the_written_immunity() {
     for h in &hexes[..3] {
         place(&mut st, *h);
         let placed = st.ctx.entity(Key::TargetId).unwrap();
-        assert!(!st.entities[placed as usize].immune, "troca: ficha comum");
+        assert!(!st.entities[placed as usize].immune, "swap: ordinary token");
     }
-    // Estoque esgotado: o dono tira uma, e a que entra no lugar sai imune.
+    // Supply exhausted: the owner removes one, and the one that comes in its place comes out immune.
     place(&mut st, hexes[3]);
     submit_input(&mut st, Sel::Entity(illusions[1])).unwrap();
     process_stack(&g, &mut st);
@@ -753,18 +767,18 @@ fn mind_grip_overflow_illusion_inherits_the_written_immunity() {
     assert!(!st.entities[illusions[0] as usize].immune);
 }
 
-/// MINION_BATTLE_EXCLUSION (Claim Dominance do Wuk): o lacaio inimigo ao lado dele, na zona de
-/// batalha, não conta na batalha de lacaios. As partidas gravadas criam o efeito, mas nunca com
-/// lacaio ao lado na hora da batalha (a conferência passa com a redução zerada).
+/// MINION_BATTLE_EXCLUSION (Wuk's Claim Dominance): the enemy minion beside him, in the battle
+/// zone, does not count in the minion battle. The recorded games create the effect, but never with a
+/// minion beside at the time of the battle (the parity check passes with the reduction zeroed).
 #[test]
 fn minion_battle_exclusion_removes_adjacent_enemy_minions_from_the_count() {
     let (g, mut st) = game(&["Wuk"], &["Brogan"]);
     let me = st.hero_entity(0);
     let zone = st.battle_zones[0];
     run(&g, &mut st, vec![Step::MinionBattle]);
-    assert!(st.request.is_none(), "a partida começa empatada");
+    assert!(st.request.is_none(), "the game starts tied");
 
-    // O Wuk vai para uma casa vazia da zona ao lado de um lacaio azul.
+    // Wuk goes to an empty tile in the zone beside a blue minion.
     let in_zone = |t: &u16| g.board.tile(*t).zone == Some(zone);
     let (minion, spot) = st.minions[1]
         .iter()
@@ -799,7 +813,7 @@ fn minion_battle_exclusion_removes_adjacent_enemy_minions_from_the_count() {
         )
     };
     create_effect(&g, &mut st, exclusion);
-    // Lacaios azuis ao lado (o teto é 2): cada um sai da contagem azul.
+    // Blue minions beside (the cap is 2): each one leaves the blue count.
     let adjacent = g.board.neighbors[spot as usize]
         .iter()
         .flatten()
@@ -810,21 +824,21 @@ fn minion_battle_exclusion_removes_adjacent_enemy_minions_from_the_count() {
         .min(2);
     assert!(adjacent >= 1 && st.minions[1].contains(&minion));
     run(&g, &mut st, vec![Step::MinionBattle]);
-    let request = st.request.clone().expect("o azul perde a batalha");
+    let request = st.request.clone().expect("blue loses the battle");
     assert_eq!(
         request.prompt.render(&g, &st, &request.options),
         format!("Team BLUE, choose a minion to remove ({adjacent} remaining).")
     );
 }
 
-/// DELAYED_TRIGGER no fim da rodada (Final Embrace): os passos de encerramento rodam antes da
-/// batalha de lacaios, agindo como quem criou o efeito. As partidas gravadas criam o gatilho,
-/// mas nunca com lacaio ao lado (a seleção obrigatória sem candidato aborta até a fronteira).
+/// DELAYED_TRIGGER at the end of the round (Final Embrace): the finalization steps run before the
+/// minion battle, acting as whoever created the effect. The recorded games create the trigger,
+/// but never with a minion beside (the mandatory selection with no candidate aborts up to the boundary).
 #[test]
 fn delayed_trigger_runs_its_finishing_steps_before_the_minion_battle() {
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
-    // Um lacaio comum: o pesado é imune enquanto tem outro lacaio do time ao lado.
+    // An ordinary minion: the heavy one is immune while there is another minion of the team beside it.
     let minion = *st.minions[1]
         .iter()
         .find(|m| {
@@ -866,26 +880,30 @@ fn delayed_trigger_runs_its_finishing_steps_before_the_minion_battle() {
     create_effect(&g, &mut st, trigger);
     st.current_actor = Some(brogan);
     run(&g, &mut st, vec![Step::EndPhase]);
-    let request = st.request.clone().expect("o gatilho pede a vítima");
-    assert_eq!(st.current_actor, Some(me), "age quem criou o efeito");
+    let request = st.request.clone().expect("the trigger asks for the victim");
+    assert_eq!(
+        st.current_actor,
+        Some(me),
+        "whoever created the effect acts"
+    );
     assert!(request.options.contains(&Sel::Entity(minion)));
     assert!(
         st.active_effects.is_empty(),
-        "o efeito acaba antes dos passos"
+        "the effect ends before the steps"
     );
     assert!(
         st.stack
             .iter()
             .any(|f| matches!(f.step, Step::MinionBattle)),
-        "a batalha espera os passos"
+        "the battle waits for the steps"
     );
     submit_input(&mut st, Sel::Entity(minion)).unwrap();
     process_stack(&g, &mut st);
     assert_eq!(st.pos[minion as usize], None);
 }
 
-/// DELAYED_TRIGGER de turno: com passos de encerramento, o avanço do turno espera por eles
-/// (`AdvanceTurnStep`), e os efeitos do turno só saem depois.
+/// Turn DELAYED_TRIGGER: with finalization steps, the turn advance waits for them
+/// (`AdvanceTurnStep`), and the turn's effects only leave afterwards.
 #[test]
 fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
@@ -921,11 +939,11 @@ fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
     create_effect(&g, &mut st, plain);
     let turn = st.turn;
     goa2::engine::phases::end_turn(&g, &mut st);
-    assert_eq!(st.turn, turn, "o turno espera os passos");
+    assert_eq!(st.turn, turn, "the turn waits for the steps");
     assert_eq!(
         st.active_effects.len(),
         2,
-        "os efeitos do turno ficam até o avanço"
+        "the turn's effects stay until the advance"
     );
     process_stack(&g, &mut st);
     assert!(st.ctx.truthy(Key::HasAdjacentEnemy));
@@ -933,9 +951,9 @@ fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
     assert!(st.active_effects.is_empty());
 }
 
-/// PETRIFY (Turn into Statues): no próximo turno, o herói inimigo no raio conta como terreno
-/// e não pode se mover nem viajar. As partidas gravadas criam o efeito sem consultar o terreno
-/// (nenhum filtro portado lê `is_terrain_hex`).
+/// PETRIFY (Turn into Statues): next turn, the enemy hero in the radius counts as terrain
+/// and cannot move or travel. The recorded games create the effect without consulting the terrain
+/// (no ported filter reads `is_terrain_hex`).
 #[test]
 fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
@@ -959,7 +977,7 @@ fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     create_effect(&g, &mut st, statues);
     let terrain = |st: &State, e: EntityId| is_terrain_hex(&g, st, st.pos[e as usize].unwrap());
     let moves = |st: &State, e: EntityId, a: Action| can_perform_action(&g, st, e, a, None);
-    assert!(!terrain(&st, brogan), "só vale no turno seguinte");
+    assert!(!terrain(&st, brogan), "it only applies on the next turn");
     st.turn += 1;
     assert!(terrain(&st, brogan));
     assert!(!terrain(&st, me));
@@ -970,8 +988,8 @@ fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     assert!(!terrain(&st, brogan));
 }
 
-/// `CountAdjacentEnemiesStep` (Threatening Slash e família): `max(0, inimigos ao lado -
-/// subtract) * multiplier`. As partidas gravadas não mudam com o bônus zerado.
+/// `CountAdjacentEnemiesStep` (Threatening Slash and family): `max(0, adjacent enemies -
+/// subtract) * multiplier`. The recorded games do not change with the bonus zeroed.
 #[test]
 fn count_adjacent_enemies_scales_and_never_goes_negative() {
     let (g, mut st) = game(&["Xargatha"], &["Brogan"]);
@@ -988,11 +1006,7 @@ fn count_adjacent_enemies_scales_and_never_goes_negative() {
         );
         st.ctx.get(Key::AdjAtkBonus).cloned()
     };
-    assert_eq!(
-        count(&mut st, 3, 1),
-        Some(Val::Int(0)),
-        "sem inimigo ao lado"
-    );
+    assert_eq!(count(&mut st, 3, 1), Some(Val::Int(0)), "no enemy adjacent");
     put_next_to(&g, &mut st, brogan, me);
     let minion = st.minions[1][1];
     put_next_to(&g, &mut st, minion, me);
@@ -1001,13 +1015,13 @@ fn count_adjacent_enemies_scales_and_never_goes_negative() {
     assert_eq!(
         count(&mut st, 2, 1),
         Some(Val::Int(2)),
-        "2 inimigos, menos o alvo, vezes 2"
+        "2 enemies, minus the target, times 2"
     );
     assert_eq!(count(&mut st, 1, 0), Some(Val::Int(2)));
 }
 
-/// `minion_only` e `battle_zone_only` dos filtros de ponto de nascimento (Whisper, Dodger): o
-/// ponto de herói não conta como de lacaio, e fora da zona de batalha o vizinho não conta.
+/// `minion_only` and `battle_zone_only` of the spawn-point filters (Whisper, Dodger): the
+/// hero point does not count as a minion's, and outside the battle zone the neighbor does not count.
 #[test]
 fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
     let (g, st) = game(&["Xargatha"], &["Brogan"]);
@@ -1035,7 +1049,7 @@ fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
         battle_zone_only,
         minion_only,
     };
-    // Uma casa ao lado de ponto de lacaio fora da zona de batalha, e de nenhum outro.
+    // A tile next to a minion point outside the battle zone, and no other.
     let zone_of = |t: u16| g.board.tile(t).zone;
     let outside = tiles
         .clone()
@@ -1057,7 +1071,7 @@ fn spawn_point_filters_count_only_minion_spawns_and_the_battle_zone() {
     assert!(!check(next_to(true, true), outside));
 }
 
-/// Uma reta de `n` casas livres e sem terreno no tabuleiro: as casas, da primeira à última.
+/// A straight line of `n` free tiles with no terrain on the board: the tiles, from first to last.
 fn free_line(g: &Game, st: &State, n: usize) -> Vec<u16> {
     let free = |t: u16| st.occupant[t as usize].is_none() && !g.board.tile(t).terrain;
     (0..g.board.tiles.len() as u16)
@@ -1075,8 +1089,8 @@ fn free_line(g: &Game, st: &State, n: usize) -> Vec<u16> {
         .unwrap()
 }
 
-/// `PushUnitStep(ignore_obstacles=True)` (Blunt Force, Send Flying): passa por cima do
-/// obstáculo e para na última casa livre; sem a opção, para nele.
+/// `PushUnitStep(ignore_obstacles=True)` (Blunt Force, Send Flying): goes over the
+/// obstacle and stops at the last free tile; without the option, it stops at it.
 #[test]
 fn push_ignoring_obstacles_lands_on_the_last_free_space() {
     let push = |distance: i32, ignore_obstacles: bool| {
@@ -1106,11 +1120,11 @@ fn push_ignoring_obstacles_lands_on_the_last_free_space() {
     };
     assert_eq!(push(3, true), (Some(4), Some(Val::Bool(false))));
     assert_eq!(push(3, false), (Some(1), Some(Val::Bool(true))));
-    // O caminho acaba no obstáculo: volta para a última casa livre, e conta como colisão.
+    // The path ends at the obstacle: goes back to the last free tile, and counts as a collision.
     assert_eq!(push(1, true), (Some(1), Some(Val::Bool(true))));
 }
 
-/// `charge_anchor_filter(heroes_only=True)` (dash da Garrus): só herói inimigo serve de âncora.
+/// `charge_anchor_filter(heroes_only=True)` (Garrus's dash): only an enemy hero serves as an anchor.
 #[test]
 fn charge_anchor_for_heroes_ignores_enemy_minions() {
     let (g, mut st) = game(&["Garrus"], &["Brogan"]);
@@ -1122,7 +1136,7 @@ fn charge_anchor_for_heroes_ignores_enemy_minions() {
     let any = Filter::ChargeAnchor { heroes_only: false }.bind(&g, &st);
     let heroes = Filter::ChargeAnchor { heroes_only: true }.bind(&g, &st);
     let tiles: Vec<u16> = (0..g.board.tiles.len() as u16).collect();
-    // Toda casa ao lado do Brogan serve às duas; alguma ao lado só do lacaio, só à geral.
+    // Every tile next to Brogan serves both; some tile next to only the minion, only the general.
     assert!(
         tiles
             .iter()
@@ -1135,8 +1149,8 @@ fn charge_anchor_for_heroes_ignores_enemy_minions() {
     assert!(minion_only.count() > 0);
 }
 
-/// `push_action_context`/`restore_action_context`: a ação aninhada troca as chaves da carta e
-/// devolve as de fora, inclusive a ausência delas.
+/// `push_action_context`/`restore_action_context`: the nested action swaps the card's keys and
+/// gives back the outer ones, including their absence.
 #[test]
 fn nested_action_context_is_saved_and_restored() {
     let (_, mut st) = game(&["Garrus"], &["Brogan"]);
@@ -1151,7 +1165,7 @@ fn nested_action_context_is_saved_and_restored() {
     assert_eq!(
         st.ctx.get(Key::RepeatedAction),
         Some(&Val::Bool(true)),
-        "fica"
+        "stays"
     );
     st.ctx.remove(Key::RepeatedAction);
     st.ctx.push_action_context(Action::Movement, 9, owner);
@@ -1160,7 +1174,7 @@ fn nested_action_context_is_saved_and_restored() {
     assert_eq!(st.performing_card(0), Some(7));
     assert!(
         st.ctx.get(Key::RepeatedAction).is_none(),
-        "a ausência também volta"
+        "the absence also comes back"
     );
     st.ctx.restore_action_context();
     let mut back = st.ctx.clone();
@@ -1172,13 +1186,13 @@ fn nested_action_context_is_saved_and_restored() {
     assert_eq!(back.remove(Key::RepeatedAction), Some(Val::Bool(true)));
     assert!(
         back.is_empty(),
-        "sem pilha e sem chaves da aninhada: {back:?}"
+        "no stack and no keys of the nested one: {back:?}"
     );
 }
 
-/// Aborto dentro de uma ação aninhada (`_clear_to_finalize`): a do próprio herói para a ação
-/// inteira e devolve o contexto; a de outro herói (`other_hero_action`) para só ela, e a ação de
-/// fora continua.
+/// Abort inside a nested action (`_clear_to_finalize`): the hero's own stops the whole
+/// action and returns the context; another hero's (`other_hero_action`) stops only it, and the
+/// outer action continues.
 #[test]
 fn abort_inside_a_nested_action_unwinds_its_context() {
     let abort = |other_hero_action: bool| {
@@ -1186,7 +1200,7 @@ fn abort_inside_a_nested_action_unwinds_its_context() {
         st.ctx.set(Key::CurrentCardId, Val::Card(3));
         st.ctx
             .push_action_context(Action::Attack, 7, st.hero_entity(0));
-        // Seleção obrigatória sem candidato nenhum: aborta.
+        // Mandatory selection with no candidate at all: aborts.
         let nobody = SelectStep::unit("x", Key::VictimId, vec![Filter::within(0)]);
         run(
             &g,
@@ -1211,8 +1225,8 @@ fn abort_inside_a_nested_action_unwinds_its_context() {
     assert_eq!(abort(true), (Some(Val::Card(3)), false, true));
 }
 
-/// `PerformPrimaryActionStep`: a ação primária da carta roda com ela como carta da ação (mira,
-/// imunidade, ataque básico) e volta à de fora no fim.
+/// `PerformPrimaryActionStep`: the card's primary action runs with it as the action card (targeting,
+/// immunity, basic attack) and goes back to the outer one at the end.
 #[test]
 fn perform_primary_action_runs_the_card_as_a_nested_action() {
     let (g, mut st) = game(&["Garrus"], &["Brogan"]);
@@ -1234,7 +1248,7 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
             exclude_target_key: None,
         }],
     );
-    // Para no alvo do ataque, com a carta aninhada valendo.
+    // Stops at the attack's target, with the nested card in force.
     assert!(st.request.is_some());
     assert_eq!(st.ctx.get(Key::CurrentCardId), Some(&Val::Card(angry)));
     assert_eq!(
@@ -1243,7 +1257,7 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
     );
     assert!(
         goa2::engine::combat::attack_is_basic(&g, &st, Some(me)),
-        "Angry Strike é ouro"
+        "Angry Strike is gold"
     );
     assert!(matches!(
         st.stack.first().map(|f| &f.step),
@@ -1253,9 +1267,9 @@ fn perform_primary_action_runs_the_card_as_a_nested_action() {
     ));
 }
 
-/// Marcadores (F8): um de cada tipo, que muda de dono ao ser colocado de novo; Venom e Poison
-/// somam o valor no ataque, na defesa e na iniciativa de quem os tem; o Bounty custa uma vida a
-/// mais na derrota; todos voltam à reserva na derrota de quem os tem e no fim da rodada.
+/// Markers (F8): one of each type, which changes owner when placed again; Venom and Poison
+/// add their value to the attack, defense and initiative of whoever has them; Bounty costs one extra life
+/// on defeat; all return to the reserve on the defeat of whoever has them and at the end of the round.
 #[test]
 fn markers_move_between_heroes_change_stats_and_return_to_supply() {
     use goa2::domain::state::MarkerType;
@@ -1283,10 +1297,14 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
     assert_eq!(
         (attack(&st, brogan), attack(&st, wuk)),
         (4, 3),
-        "um só marcador"
+        "a single marker"
     );
     place(&mut st, MarkerType::Bounty, brogan, 0);
-    assert_eq!(attack(&st, brogan), 4, "o Bounty não mexe em valor");
+    assert_eq!(
+        attack(&st, brogan),
+        4,
+        "the Bounty does not change the value"
+    );
     let lives = st.lives[1];
     run(
         &g,
@@ -1297,11 +1315,15 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
             assist_multiplier: 1,
         }],
     );
-    assert_eq!(st.lives[1], lives - 2, "nível 1: 1 vida, +1 do Bounty");
+    assert_eq!(
+        st.lives[1],
+        lives - 2,
+        "level 1: 1 life, +1 from the Bounty"
+    );
     assert!(st.markers[MarkerType::Bounty as usize].is_none());
     assert!(
         st.markers[MarkerType::Poison as usize].is_some(),
-        "o do Wuk fica"
+        "Wuk's stays"
     );
     run(
         &g,
@@ -1316,9 +1338,9 @@ fn markers_move_between_heroes_change_stats_and_return_to_supply() {
     assert_eq!(st.markers, [None; 3]);
 }
 
-/// Deslocamento em dupla (F11, This Way! do Hanu e o Pyro do Widget): a casa da âncora vale se
-/// as duas chegadas e os dois caminhos estão livres; o parceiro anda o mesmo vetor, e anda
-/// primeiro quando está no caminho da âncora.
+/// Paired displacement (F11, Hanu's This Way! and Widget's Pyro): the anchor's tile is valid if
+/// both arrivals and both paths are free; the partner walks the same vector, and walks
+/// first when it is in the anchor's path.
 #[test]
 fn co_directional_drag_moves_both_by_the_same_vector() {
     let (g, mut st) = game(&["Arien", "Wasp"], &["Brogan", "Wuk"]);
@@ -1337,8 +1359,8 @@ fn co_directional_drag_moves_both_by_the_same_vector() {
     .bind(&g, &st);
     let ok = |t: u16| valid.check(&g, &st, Cand::Tile(t));
     assert!(ok(line[2]) && ok(line[3]));
-    assert!(!ok(line[4]), "o parceiro cairia no lacaio");
-    assert!(!ok(line[0]), "sem sair do lugar");
+    assert!(!ok(line[4]), "the partner would land on the minion");
+    assert!(!ok(line[0]), "without leaving its place");
     st.ctx
         .set(Key::PushDest, Val::Hex(g.board.tile(line[3]).hex));
     run(
@@ -1354,10 +1376,10 @@ fn co_directional_drag_moves_both_by_the_same_vector() {
     assert_eq!(st.pos[ally as usize], Some(line[4]));
 }
 
-/// O aborto numa reação de defesa primária descarta o trabalho de reação e deixa a batalha
-/// resolver (`_clear_to_pending_combat`); com a batalha já resolvida (sem `ResolveCombat` na
-/// pilha: o aborto é de uma ação depois do ataque, como o movimento forçado da Whisper), segue o
-/// caminho comum do aborto.
+/// An abort in a primary defense reaction discards the reaction work and lets the battle
+/// resolve (`_clear_to_pending_combat`); with the battle already resolved (no `ResolveCombat` on the
+/// stack: the abort is of an action after the attack, like Whisper's forced movement), it follows the
+/// ordinary abort path.
 #[test]
 fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
     let flag = |key| Step::SetContextFlag {
@@ -1393,16 +1415,16 @@ fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
     );
     assert!(
         st.ctx.get(Key::SjChoseRanged).is_none(),
-        "o trabalho de reação sai"
+        "the reaction work is dropped"
     );
     assert_eq!(
         st.ctx.get(Key::BlockSucceeded),
         Some(&Val::Bool(false)),
-        "a batalha resolve"
+        "the battle resolves"
     );
     assert!(
         st.ctx.truthy(Key::SjChoseAdjacent),
-        "e o que vem depois dela segue"
+        "and what comes after it goes on"
     );
 
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -1412,9 +1434,9 @@ fn abort_during_a_primary_defense_keeps_only_the_pending_combat() {
     assert!(st.ctx.get(Key::SjChoseRanged).is_none());
 }
 
-/// Cutter, A Fistful of Coins (`CheckSoloWinStep`): com 13 moedas o herói vence sozinho. O
-/// vencedor individual não é time: o evento diz `winner_type` HERO e a sessão devolve o id do
-/// herói.
+/// Cutter, A Fistful of Coins (`CheckSoloWinStep`): with 13 coins the hero wins alone. The
+/// individual winner is not a team: the event says `winner_type` HERO and the session returns the hero's
+/// id.
 #[test]
 fn solo_win_ends_the_game_for_one_hero() {
     use goa2::domain::state::Phase;
@@ -1431,13 +1453,13 @@ fn solo_win_ends_the_game_for_one_hero() {
     };
     st.heroes[0].gold = 12;
     run(&g, &mut st, vec![check.clone()]);
-    assert_eq!(st.phase, Phase::Resolution, "12 moedas não bastam");
+    assert_eq!(st.phase, Phase::Resolution, "12 coins are not enough");
     assert_eq!(st.individual_winner, None);
     st.heroes[0].gold = 13;
     run(&g, &mut st, vec![check]);
     assert_eq!(st.phase, Phase::GameOver);
     assert_eq!(st.individual_winner, Some(0));
-    assert_eq!(st.winner, None, "não é vitória de time");
+    assert_eq!(st.winner, None, "it is not a team victory");
     let over = st.take_events();
     let json = event_json(&g, &st, over.last().unwrap());
     assert_eq!(json["event_type"], "GAME_OVER");
@@ -1448,13 +1470,13 @@ fn solo_win_ends_the_game_for_one_hero() {
     assert_eq!(session.winner(&st), Some(g.heroes[0].id.as_str()));
 }
 
-/// Cutter e Silverarrow: `CheckZoneChangeStep`, `ComputeDistanceStep` e `MoveTowardTargetStep`.
+/// Cutter and Silverarrow: `CheckZoneChangeStep`, `ComputeDistanceStep` and `MoveTowardTargetStep`.
 #[test]
 fn zone_change_distance_and_move_toward_target() {
     let (g, mut st) = game(&["Cutter"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let hex = |t: u16| g.board.tile(t).hex;
-    // Três casas livres: `a` e `c` na mesma zona, `b` noutra.
+    // Three free tiles: `a` and `c` in the same zone, `b` in another.
     let free: Vec<u16> = (0..g.board.tiles.len() as u16)
         .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
         .collect();
@@ -1480,16 +1502,16 @@ fn zone_change_distance_and_move_toward_target() {
     assert_eq!(st.ctx.get(Key::CrossedZone), Some(&Val::None));
     st.place(brogan, c);
     run(&g, &mut st, vec![check.clone()]);
-    assert_eq!(st.ctx.get(Key::CrossedZone), Some(&Val::None), "mesma zona");
+    assert_eq!(st.ctx.get(Key::CrossedZone), Some(&Val::None), "same zone");
     st.place(brogan, b);
     run(&g, &mut st, vec![check]);
     assert_eq!(
         st.ctx.get(Key::CrossedZone),
         Some(&Val::Bool(true)),
-        "zona diferente"
+        "different zone"
     );
 
-    // Distância até a casa guardada, e até outra unidade; sem a casa, 0.
+    // Distance to the stored tile, and to another unit; without the tile, 0.
     let distance = |st: &mut State, hex_key: Option<Key>, other: UnitRef| {
         run(
             &g,
@@ -1517,7 +1539,7 @@ fn zone_change_distance_and_move_toward_target() {
         Some(Val::Int(0))
     );
 
-    // Anda em linha reta até a casa ao lado do alvo.
+    // Walks in a straight line to the tile next to the target.
     let (g, mut st) = game(&["Cutter"], &["Brogan"]);
     let me = st.hero_entity(0);
     let line = free_line(&g, &st, 5);
@@ -1529,12 +1551,20 @@ fn zone_change_distance_and_move_toward_target() {
         unit: UnitRef::Actor,
     };
     run(&g, &mut st, vec![toward.clone()]);
-    assert_eq!(st.pos[me as usize], Some(line[3]), "para ao lado do alvo");
+    assert_eq!(
+        st.pos[me as usize],
+        Some(line[3]),
+        "stops next to the target"
+    );
     run(&g, &mut st, vec![toward]);
-    assert_eq!(st.pos[me as usize], Some(line[3]), "já ao lado: não anda");
+    assert_eq!(
+        st.pos[me as usize],
+        Some(line[3]),
+        "already adjacent: does not move"
+    );
 }
 
-/// Swift e Cutter: `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` e
+/// Swift and Cutter: `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` and
 /// `SameDirectionFromOriginFilter`.
 #[test]
 fn terrain_line_of_sight_and_direction_filters() {
@@ -1542,7 +1572,7 @@ fn terrain_line_of_sight_and_direction_filters() {
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let check = |st: &State, f: Filter, c: Cand| f.bind(&g, st).check(&g, st, c);
 
-    // Ao lado de terreno: a borda do mapa conta como terreno.
+    // Next to terrain: the map edge counts as terrain.
     for t in 0..g.board.tiles.len() as u16 {
         let expected = g.board.neighbors[t as usize]
             .iter()
@@ -1552,10 +1582,10 @@ fn terrain_line_of_sight_and_direction_filters() {
             Filter::AdjacentToTerrain { is_adjacent: true },
             Cand::Tile(t),
         );
-        assert_eq!(got, expected, "casa {t}");
+        assert_eq!(got, expected, "tile {t}");
     }
 
-    // Linha de visão limpa: a unidade no meio bloqueia.
+    // Clear line of sight: the unit in the middle blocks.
     let line = free_line(&g, &st, 4);
     st.place(me, line[0]);
     let clear = |st: &State, to: u16| {
@@ -1572,10 +1602,10 @@ fn terrain_line_of_sight_and_direction_filters() {
     };
     assert!(clear(&st, line[3]));
     st.place(brogan, line[2]);
-    assert!(!clear(&st, line[3]), "o herói no meio bloqueia");
-    assert!(clear(&st, line[1]), "antes dele a linha segue limpa");
+    assert!(!clear(&st, line[3]), "the hero in the middle blocks");
+    assert!(clear(&st, line[1]), "before it the line stays clear");
 
-    // Mesma direção a partir da origem: a candidata na mesma reta que a casa escolhida.
+    // Same direction from the origin: the candidate on the same line as the chosen tile.
     st.ctx
         .set(Key::ChargeOrigin, Val::Hex(g.board.tile(line[0]).hex));
     st.ctx
@@ -1598,14 +1628,14 @@ fn terrain_line_of_sight_and_direction_filters() {
         .copied()
         .find(|n| *n != line[1])
         .unwrap();
-    assert!(!same(&st, off), "outra direção");
+    assert!(!same(&st, off), "another direction");
 }
 
-/// Swift (`MINION_DEFEAT_BOUNTY`): o herói protegido ganha 1 moeda por lacaio inimigo derrotado
-/// no raio, até o `max_value`.
+/// Swift (`MINION_DEFEAT_BOUNTY`): the protected hero gains 1 coin per enemy minion defeated
+/// in the radius, up to `max_value`.
 #[test]
 fn minion_defeat_bounty_pays_the_beneficiary_in_radius() {
-    // As moedas que cada derrota rende a Swift, sem e com o efeito (o lacaio já paga o seu).
+    // The coins each defeat earns Swift, without and with the effect (the minion already pays its own).
     let gains = |bounty: bool| {
         let (g, mut st) = game(&["Swift"], &["Brogan"]);
         let me = st.hero_entity(0);
@@ -1635,7 +1665,7 @@ fn minion_defeat_bounty_pays_the_beneficiary_in_radius() {
                 )
             };
             create_effect(&g, &mut st, effect);
-            // Vale no turno seguinte ao da carta.
+            // Applies on the turn after the card's.
             st.turn += 1;
         }
         enemy_minions
@@ -1652,12 +1682,12 @@ fn minion_defeat_bounty_pays_the_beneficiary_in_radius() {
     assert_eq!(
         with,
         [plain[0] + 1, plain[1] + 1, plain[2]],
-        "1 moeda a mais nas duas primeiras derrotas, nenhuma depois do teto"
+        "1 extra coin on the first two defeats, none after the cap"
     );
 }
 
-/// `ChooseCardColorStep` (F6): o jogador da chave nomeia uma das cinco cores (a roxa da ultimate
-/// fica de fora), e a resposta em texto (`"GOLD"`) vira a cor. Nenhum herói do lote 6 usa o passo.
+/// `ChooseCardColorStep` (F6): the key's player names one of the five colors (the ultimate's purple
+/// is left out), and the text answer (`"GOLD"`) becomes the color. No batch 6 hero uses the step.
 #[test]
 fn choose_card_color_asks_the_five_colors_of_the_named_player() {
     use goa2::data::Color;
@@ -1683,14 +1713,14 @@ fn choose_card_color_asks_the_five_colors_of_the_named_player() {
     assert!(st.request.is_none());
     assert_eq!(st.ctx.get(Key::TkColor), Some(&Val::Color(Color::Gold)));
 
-    // Sem a chave, quem age responde.
+    // Without the key, whoever acts answers.
     st.ctx.remove(Key::TkColor);
     run(&g, &mut st, vec![ask(None)]);
     assert_eq!(st.request.as_ref().unwrap().player, Player::Hero(0));
 }
 
-/// `StealCoinsStep` (F6): quem age leva só o que a vítima tem, o número da chave vale no lugar do
-/// fixo, e a chave de saída só recebe `True` se alguma moeda saiu.
+/// `StealCoinsStep` (F6): whoever acts takes only what the victim has, the key's number counts in place of the
+/// fixed one, and the output key only receives `True` if some coin left.
 #[test]
 fn steal_coins_takes_only_what_the_victim_has() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -1711,7 +1741,7 @@ fn steal_coins_takes_only_what_the_victim_has() {
     run(&g, &mut st, vec![steal(2, None)]);
     assert!(
         st.ctx.get(Key::StoleCoins).is_none(),
-        "sem moedas, nada sai"
+        "no coins, nothing comes out"
     );
     st.heroes[1].gold = 5;
     st.ctx.set(Key::StealAmount, Val::Int(2));
@@ -1719,8 +1749,8 @@ fn steal_coins_takes_only_what_the_victim_has() {
     assert_eq!((st.heroes[0].gold, st.heroes[1].gold), (3, 3));
 }
 
-/// `SwapCardStep` (F6): as duas cartas trocam de lugar, de estado e de face (a carta da chave com
-/// a alvo); trocar uma carta com ela mesma, ou com uma que não é do herói, não faz nada.
+/// `SwapCardStep` (F6): the two cards swap place, state and face (the key's card with
+/// the target); swapping a card with itself, or with one that is not the hero's, does nothing.
 #[test]
 fn swap_card_exchanges_places_state_and_face() {
     use goa2::data::CardState;
@@ -1753,9 +1783,9 @@ fn swap_card_exchanges_places_state_and_face() {
     assert_eq!(before, after);
 }
 
-/// `SwapWithDeckCardStep` (F6): a carta do baralho ocupa o lugar exato da carta em jogo, que volta
-/// ao baralho. `CountCardsStep` e `CardsInContainerFilter` contam o baralho como a lista mestra do
-/// herói, e `exclude_facedown` tira as viradas para baixo.
+/// `SwapWithDeckCardStep` (F6): the deck card takes the exact place of the card in play, which goes back
+/// to the deck. `CountCardsStep` and `CardsInContainerFilter` count the deck as the hero's master list,
+/// and `exclude_facedown` removes the face-down ones.
 #[test]
 fn deck_swap_and_deck_counts() {
     use goa2::data::CardState;
@@ -1795,7 +1825,7 @@ fn deck_swap_and_deck_counts() {
         st.ctx.get(Key::TkAllyDiscardCount),
         Some(&Val::Int(master as i64))
     );
-    // No começo, parte do baralho já está virada para baixo (as cartas ainda fechadas).
+    // At the start, part of the deck is already face down (the cards still closed).
     let visible = |st: &State| {
         deck.clone()
             .filter(|c| !st.cards[*c as usize].facedown)
@@ -1821,8 +1851,8 @@ fn deck_swap_and_deck_counts() {
     );
 }
 
-/// `ForceDiscardByColorStep` (F6): a vítima escolhe entre as cartas da cor (a da chave ou a fixa);
-/// sem carta da cor, o passo não pergunta nada.
+/// `ForceDiscardByColorStep` (F6): the victim chooses among the cards of the color (the key's or the fixed one);
+/// with no card of that color, the step asks nothing.
 #[test]
 fn force_discard_by_color_asks_only_for_cards_of_that_color() {
     use goa2::engine::Player;
@@ -1857,10 +1887,13 @@ fn force_discard_by_color_asks_only_for_cards_of_that_color() {
         .hand
         .retain(|c| g.cards[*c as usize].color != Some(color));
     run(&g, &mut st, vec![step()]);
-    assert!(st.request.is_none(), "sem carta da cor, nada a descartar");
+    assert!(
+        st.request.is_none(),
+        "no card of the color, nothing to discard"
+    );
 }
 
-/// `ValidateRepeatStep` (F6): a regra de repetir da ação, combinada com o valor da chave.
+/// `ValidateRepeatStep` (F6): the action's repeat rule, combined with the key's value.
 #[test]
 fn validate_repeat_combines_the_repeat_rule_with_a_flag() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
@@ -1875,15 +1908,15 @@ fn validate_repeat_combines_the_repeat_rule_with_a_flag() {
     st.ctx.set(Key::GuessWrong, Val::Bool(true));
     run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
     assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(true)));
-    // Uma ação repetida não se repete.
+    // A repeated action does not repeat.
     st.ctx.set(Key::RepeatedAction, Val::Bool(true));
     run(&g, &mut st, vec![validate(Some(Key::GuessWrong))]);
     assert_eq!(st.ctx.get(Key::WndyCanRepeat), Some(&Val::Bool(false)));
 }
 
-/// O palpite do Bain (F6): `GuessCardColorStep` pergunta a quem age as cores que podem estar na
-/// mão do alvo, e `RevealAndResolveGuessStep` revela, guarda o resultado, registra a tentativa no
-/// palpite público e marca a fronteira do desfazer (`rollback_reanchor_pending`), como no Python.
+/// Bain's guess (F6): `GuessCardColorStep` asks whoever acts for the colors that may be in the
+/// target's hand, and `RevealAndResolveGuessStep` reveals, stores the result, records the attempt in the
+/// public guess and marks the undo boundary (`rollback_reanchor_pending`), as in Python.
 #[test]
 fn guess_card_color_and_reveal_mark_the_undo_boundary() {
     use goa2::data::Color;
@@ -1916,16 +1949,16 @@ fn guess_card_color_and_reveal_mark_the_undo_boundary() {
     };
     run(&g, &mut st, guess());
     let request = st.request.clone().unwrap();
-    assert_eq!(request.player, Player::Hero(0), "quem age palpita");
+    assert_eq!(request.player, Player::Hero(0), "whoever acts guesses");
     assert!(request.options.contains(&Sel::Color(actual)));
     assert!(
         request
             .options
             .iter()
             .all(|o| matches!(o, Sel::Color(c) if *c != Color::Purple)),
-        "só cores de carta nomeáveis"
+        "only nameable card colors"
     );
-    // Só o fato de a carta ter sido posta para o palpite é público; a cor ainda não.
+    // Only the fact that the card was placed for the guess is public; the color is not yet.
     let announced = st.card_guess.as_ref().unwrap();
     assert_eq!(announced.attempts.len(), 1);
     assert_eq!(announced.attempts[0].actual, None);
@@ -1938,7 +1971,7 @@ fn guess_card_color_and_reveal_mark_the_undo_boundary() {
     assert_eq!(st.ctx.get(Key::GuessWrong), Some(&Val::None));
     assert!(
         st.ctx.truthy(Key::RollbackReanchorPending),
-        "a revelação vaza a mão"
+        "the reveal leaks the hand"
     );
     let attempt = st.card_guess.as_ref().unwrap().attempts[0];
     assert_eq!(
@@ -1946,7 +1979,7 @@ fn guess_card_color_and_reveal_mark_the_undo_boundary() {
         (Some(actual), Some(actual), Some(true))
     );
 
-    // Errar: as chaves trocam, e uma tentativa 1 nova recomeça o palpite.
+    // Wrong: the keys swap, and a new attempt 1 restarts the guess.
     let wrong = Color::NAMEABLE.into_iter().find(|c| *c != actual).unwrap();
     st.ctx.remove(Key::RollbackReanchorPending);
     run(&g, &mut st, guess());
@@ -1960,11 +1993,11 @@ fn guess_card_color_and_reveal_mark_the_undo_boundary() {
     assert_eq!(guess.attempts[0].correct, Some(false));
 }
 
-/// Tigerclaw, Cloak and Daggers (`get_passive_steps`): repetir o ataque básico de uma carta com
-/// efeito (a `blink_strike`) refaz os passos dela e proíbe o alvo do último combate na seleção e
-/// no ataque; sem o efeito (ataque secundário), o ataque comum leva a mesma proibição; a ação
-/// repetida não se repete. Nenhuma partida gravada repete a `blink_strike` ou a
-/// `blend_into_shadows` (ver "Não coberto" em `docs/construcao.md`).
+/// Tigerclaw, Cloak and Daggers (`get_passive_steps`): repeating the basic attack of a card with
+/// an effect (`blink_strike`) redoes its steps and forbids the last combat's target in the selection and
+/// in the attack; without the effect (secondary attack), the ordinary attack carries the same prohibition; the
+/// repeated action does not repeat. No recorded game repeats `blink_strike` or
+/// `blend_into_shadows` (see "Not covered" in `docs/construcao.md`).
 #[test]
 fn cloak_and_daggers_repeats_the_basic_attack_without_the_last_target() {
     use goa2::data::Trigger;
@@ -2007,12 +2040,12 @@ fn cloak_and_daggers_repeats_the_basic_attack_without_the_last_target() {
         .any(|f| matches!(&f.step, Step::Select(s) if s.filters.iter().any(excludes_last_target)));
     assert!(
         selects,
-        "a seleção do alvo da piscada também exclui o último alvo"
+        "the blink's target selection also excludes the last target"
     );
     assert_eq!(
         attacks(&rebuilt),
         0,
-        "o ataque da piscada já tem o alvo guardado"
+        "the blink's attack already has the target stored"
     );
 
     st.ctx.remove(Key::BasicActionEffectId);
@@ -2020,18 +2053,18 @@ fn cloak_and_daggers_repeats_the_basic_attack_without_the_last_target() {
     assert_eq!(plain.len(), 2);
     assert_eq!(attacks(&plain), 1);
 
-    // Perícia básica com efeito (a `blend_into_shadows`): os passos dela, sem filtro novo.
+    // Basic skill with an effect (`blend_into_shadows`): its steps, with no new filter.
     st.ctx.set(Key::BasicActionType, Val::Action(Action::Skill));
     st.heroes[0].current = Some(blend);
     st.ctx.set(Key::BasicActionEffectId, Val::Card(blend));
     assert!(passive(&st).len() > 2);
 
-    // Uma ação já repetida não se repete.
+    // An action already repeated does not repeat.
     st.ctx.set(Key::RepeatedAction, Val::Bool(true));
     assert!(passive(&st).is_empty());
 }
 
-/// A carta do herói `hero` pelo id do efeito.
+/// The card of hero `hero` by effect id.
 fn card_by_effect(g: &Game, hero: usize, id: &str) -> u16 {
     g.heroes[hero]
         .deck
@@ -2040,8 +2073,8 @@ fn card_by_effect(g: &Game, hero: usize, id: &str) -> u16 {
         .unwrap()
 }
 
-/// Dodger, Enfeeblement: REPEAT_PREVENTION no escopo (heróis inimigos no raio da carta) proíbe
-/// `can_repeat_action`; quem está fora do raio, e a ação já repetida, seguem a regra comum.
+/// Dodger, Enfeeblement: REPEAT_PREVENTION in scope (enemy heroes in the card's radius) forbids
+/// `can_repeat_action`; whoever is outside the radius, and the already repeated action, follow the ordinary rule.
 #[test]
 fn repeat_prevention_blocks_the_enemy_heroes_in_scope() {
     use goa2::engine::steps::utility::can_repeat_action;
@@ -2050,7 +2083,7 @@ fn repeat_prevention_blocks_the_enemy_heroes_in_scope() {
     let line = free_line(&g, &st, 8);
     st.place(dodger, line[0]);
     st.place(brogan, line[1]);
-    assert!(can_repeat_action(&g, &st, brogan), "sem o efeito");
+    assert!(can_repeat_action(&g, &st, brogan), "without the effect");
     let card = card_by_effect(&g, 0, "enfeeblement");
     let steps = goa2::effects::get_steps(&g, &st, 0, card);
     run(&g, &mut st, steps.into_iter().map(|f| f.step).collect());
@@ -2059,25 +2092,28 @@ fn repeat_prevention_blocks_the_enemy_heroes_in_scope() {
             .iter()
             .any(|e| e.effect_type == EffectType::RepeatPrevention)
     );
-    assert!(!can_repeat_action(&g, &st, brogan), "no raio do efeito");
+    assert!(
+        !can_repeat_action(&g, &st, brogan),
+        "in the effect's radius"
+    );
     assert!(
         can_repeat_action(&g, &st, dodger),
-        "o efeito é contra inimigos"
+        "the effect is against enemies"
     );
     st.remove(brogan);
     st.place(brogan, line[7]);
-    assert!(can_repeat_action(&g, &st, brogan), "fora do raio");
+    assert!(can_repeat_action(&g, &st, brogan), "outside the radius");
     st.remove(brogan);
     st.place(brogan, line[1]);
     st.ctx.set(Key::RepeatedAction, Val::Bool(true));
     assert!(
         !can_repeat_action(&g, &st, dodger),
-        "ação repetida não se repete"
+        "a repeated action does not repeat"
     );
 }
 
-/// Dodger, Darkest Ritual: `GainItemStep` soma o bônus ao item do atributo (na ordem em que o
-/// atributo entrou) e conta no cálculo do valor.
+/// Dodger, Darkest Ritual: `GainItemStep` adds the bonus to the attribute's item (in the order the
+/// attribute entered) and counts in the value calculation.
 #[test]
 fn gain_item_stacks_by_stat_and_counts_in_the_computed_value() {
     use goa2::domain::wire::{Events, event_json};
@@ -2111,9 +2147,9 @@ fn gain_item_stacks_by_stat_and_counts_in_the_computed_value() {
     assert_eq!(json["metadata"]["amount"], 1);
 }
 
-/// `RespawnMinionAtHexStep` com `lane_bound` (Necromancy do Dodger): a casa vem primeiro e o
-/// lacaio sai da reserva da faixa dela (com mais de um tipo possível, o passo pergunta qual).
-/// No modo antigo (`unit_key`) o lacaio já está escolhido e só a casa é perguntada.
+/// `RespawnMinionAtHexStep` with `lane_bound` (Dodger's Necromancy): the tile comes first and the
+/// minion comes out of that lane's reserve (with more than one possible type, the step asks which).
+/// In the old mode (`unit_key`) the minion is already chosen and only the tile is asked.
 #[test]
 fn respawn_minion_at_hex_places_the_minion_in_both_modes() {
     use goa2::domain::board::Team;
@@ -2143,13 +2179,13 @@ fn respawn_minion_at_hex_places_the_minion_in_both_modes() {
         &mut st,
         vec![RespawnMinionAtHex::lane_bound(Team::Red, filters()).into()],
     );
-    let request = st.request.clone().expect("pergunta a casa");
+    let request = st.request.clone().expect("asks for the tile");
     assert_eq!(request.kind, ReqKind::SelectHex);
     assert!(!request.options.is_empty());
     let first = request.options[0];
     submit_input(&mut st, first).unwrap();
     process_stack(&g, &mut st);
-    // Mais de um tipo de lacaio na reserva da faixa: o passo pergunta qual.
+    // More than one minion type in the lane's reserve: the step asks which.
     if let Some(ask) = st.request.clone() {
         assert_eq!(ask.kind, ReqKind::SelectOption);
         assert!(ask.options.len() > 1);
@@ -2158,11 +2194,11 @@ fn respawn_minion_at_hex_places_the_minion_in_both_modes() {
     }
     assert!(st.request.is_none());
     assert_eq!(on_board(&st), 1);
-    let Sel::Hex(hex) = first else { panic!("casa") };
+    let Sel::Hex(hex) = first else { panic!("tile") };
     let tile = g.board.tile_at(hex).unwrap();
     assert!(st.occupant[tile as usize].is_some_and(|m| st.minions[0].contains(&m)));
 
-    // Modo antigo: o lacaio vem do contexto.
+    // Old mode: the minion comes from the context.
     let (g, mut st) = game(&["Dodger"], &["Brogan"]);
     let minion = st.minions[0][0];
     st.remove(minion);
@@ -2174,16 +2210,16 @@ fn respawn_minion_at_hex_places_the_minion_in_both_modes() {
         hex_filters: filters(),
     };
     run(&g, &mut st, vec![legacy.into()]);
-    let request = st.request.clone().expect("pergunta a casa");
+    let request = st.request.clone().expect("asks for the tile");
     assert_eq!(request.kind, ReqKind::SelectHex);
     submit_input(&mut st, request.options[0]).unwrap();
     process_stack(&g, &mut st);
     assert!(st.pos[minion as usize].is_some());
 }
 
-/// Dodger, Weakness: AREA_STAT_MODIFIER de −4 de ataque nos heróis inimigos no raio, só neste
-/// turno; e a defesa Shield of Decay: +2 só com 2 pontos de nascimento vazios no raio (a Tide
-/// of Darkness, a ultimate, faz toda casa livre contar).
+/// Dodger, Weakness: AREA_STAT_MODIFIER of -4 attack on enemy heroes in the radius, only this
+/// turn; and the Shield of Decay defense: +2 only with 2 empty spawn points in the radius (Tide
+/// of Darkness, the ultimate, makes every free tile count).
 #[test]
 fn dodger_area_modifier_and_spawn_point_defense() {
     let (g, mut st) = game(&["Dodger"], &["Brogan"]);
@@ -2200,9 +2236,9 @@ fn dodger_area_modifier_and_spawn_point_defense() {
     assert_eq!(attack(&st, dodger), 5);
     st.remove(brogan);
     st.place(brogan, line[11]);
-    assert_eq!(attack(&st, brogan), 5, "fora do raio");
+    assert_eq!(attack(&st, brogan), 5, "outside the radius");
 
-    // Shield of Decay: algumas casas dão o bônus e outras não; com a Tide, todas as livres.
+    // Shield of Decay: some tiles give the bonus and others do not; with Tide, all the free ones.
     let shield = card_by_effect(&g, 0, "shield_of_decay");
     let bonus = |st: &State| {
         let steps = goa2::effects::get_defense_steps(&g, st, 0, shield);
@@ -2213,9 +2249,9 @@ fn dodger_area_modifier_and_spawn_point_defense() {
                     key: Key::DefenseBonus,
                     value: Val::Int(n),
                 } => *n,
-                other => panic!("passo inesperado {other:?}"),
+                other => panic!("unexpected step {other:?}"),
             },
-            _ => panic!("mais de um passo"),
+            _ => panic!("more than one step"),
         }
     };
     let free_tiles = |st: &State| -> Vec<u16> {
@@ -2223,7 +2259,7 @@ fn dodger_area_modifier_and_spawn_point_defense() {
             .filter(|t| st.occupant[*t as usize].is_none() && !g.board.tile(*t).terrain)
             .collect()
     };
-    // Com os lacaios no tabuleiro os nascimentos estão ocupados: manda todos para a reserva.
+    // With the minions on the board the spawns are occupied: sends all of them to the reserve.
     for m in st.minions.iter().flatten().copied().collect::<Vec<_>>() {
         if st.pos[m as usize].is_some() {
             st.remove(m);
@@ -2236,13 +2272,13 @@ fn dodger_area_modifier_and_spawn_point_defense() {
         match bonus(&st) {
             0 => seen[0] = true,
             2 => seen[1] = true,
-            n => panic!("bônus {n}"),
+            n => panic!("bonus {n}"),
         }
     }
     assert_eq!(
         seen,
         [true, true],
-        "há casas com e sem os 2 nascimentos vazios no raio"
+        "there are tiles with and without the 2 empty spawn points in the radius"
     );
     st.heroes[0].level = 8;
     for t in free_tiles(&st) {
@@ -2252,14 +2288,14 @@ fn dodger_area_modifier_and_spawn_point_defense() {
         assert_eq!(
             bonus(&st),
             2,
-            "com a Tide of Darkness toda casa livre conta"
+            "with Tide of Darkness every free tile counts"
         );
     }
 }
 
-/// Widget, Drag Off: o Pyro (uma ficha) é a âncora do `CoDirectionalDrag` e o inimigo ao lado
-/// dele anda o mesmo vetor; quem está no caminho da âncora anda primeiro. O filtro de destino
-/// (`CoMoverValidHex`) vale para a ficha como para a unidade.
+/// Widget, Drag Off: Pyro (a token) is the anchor of `CoDirectionalDrag` and the enemy next to
+/// it walks the same vector; whoever is in the anchor's path walks first. The destination filter
+/// (`CoMoverValidHex`) applies to the token as to the unit.
 #[test]
 fn co_directional_drag_with_a_token_anchor_moves_the_enemy_with_it() {
     use goa2::engine::steps::markers::PlaceToken;
@@ -2276,7 +2312,7 @@ fn co_directional_drag_with_a_token_anchor_moves_the_enemy_with_it() {
     };
     run(&g, &mut st, vec![place.into()]);
     let Some(Val::Entity(pyro)) = st.ctx.get(Key::DragPyroId).cloned() else {
-        panic!("sem Pyro")
+        panic!("no Pyro")
     };
     assert_eq!(st.pos[pyro as usize], Some(line[0]));
     st.ctx.set(Key::DragEnemyId, Val::Entity(brogan));
@@ -2289,9 +2325,9 @@ fn co_directional_drag_with_a_token_anchor_moves_the_enemy_with_it() {
     let ok = |t: u16| valid.check(&g, &st, Cand::Tile(t));
     assert!(
         ok(line[2]),
-        "o parceiro anda junto, para a casa livre depois"
+        "the partner walks along, to the free tile afterwards"
     );
-    assert!(!ok(line[0]), "sem sair do lugar");
+    assert!(!ok(line[0]), "without leaving its place");
     st.ctx
         .set(Key::DragPyroDest, Val::Hex(g.board.tile(line[2]).hex));
     run(
@@ -2308,17 +2344,17 @@ fn co_directional_drag_with_a_token_anchor_moves_the_enemy_with_it() {
             anchor_is_token: true,
         }],
     );
-    assert_eq!(st.pos[pyro as usize], Some(line[2]), "a ficha chegou");
+    assert_eq!(st.pos[pyro as usize], Some(line[2]), "the token arrived");
     assert_eq!(
         st.pos[brogan as usize],
         Some(line[3]),
-        "o inimigo andou o mesmo vetor"
+        "the enemy walked the same vector"
     );
 }
 
-/// `InStraightLineFilter(origin_key=...)` (as respirações do Widget): a origem é a unidade do
-/// contexto, não quem age. `allowed_card_ids` do `SelectStep` (`Filter::CardIn`): só as cartas da
-/// lista, e nenhum candidato que não seja carta.
+/// `InStraightLineFilter(origin_key=...)` (Widget's breaths): the origin is the context's
+/// unit, not whoever acts. `allowed_card_ids` of `SelectStep` (`Filter::CardIn`): only the cards in the
+/// list, and no candidate that is not a card.
 #[test]
 fn in_straight_line_from_a_context_unit_and_the_allowed_cards_filter() {
     let (g, mut st) = game(&["Widget"], &["Brogan"]);
@@ -2326,7 +2362,7 @@ fn in_straight_line_from_a_context_unit_and_the_allowed_cards_filter() {
     let line = free_line(&g, &st, 4);
     st.place(me, line[0]);
     st.place(brogan, line[3]);
-    // Um herói fora da reta de quem age, mas na reta da unidade guardada no contexto.
+    // A hero outside the line of whoever acts, but on the line of the unit stored in the context.
     let hex = |t: u16| g.board.tile(t).hex;
     let off_line = (0..g.board.tiles.len() as u16)
         .find(|t| {
@@ -2347,11 +2383,11 @@ fn in_straight_line_from_a_context_unit_and_the_allowed_cards_filter() {
     );
     assert_ne!(
         a, k,
-        "origens diferentes dão respostas diferentes nessa casa"
+        "different origins give different answers on that tile"
     );
     assert_eq!(a, hex(line[0]).is_straight_line(hex(off_line)));
     assert_eq!(k, hex(line[3]).is_straight_line(hex(off_line)));
-    // Sem valor na chave, quem age.
+    // With no value in the key, whoever acts.
     st.ctx.remove(Key::PyroBreathId);
     let fallback = Filter::InStraightLineFrom {
         origin_key: Key::PyroBreathId,
@@ -2365,8 +2401,8 @@ fn in_straight_line_from_a_context_unit_and_the_allowed_cards_filter() {
     assert!(!allowed.check(&g, &st, Cand::Entity(me)));
 }
 
-/// Widget, Dragon Knight (`should_offer_passive`): só se oferece com uma carta de habilidade
-/// resolvida, virada para cima, que o herói pode fazer (o `can_perform_card_primary` do Python).
+/// Widget, Dragon Knight (`should_offer_passive`): only offered with a resolved ability card,
+/// face up, that the hero can perform (Python's `can_perform_card_primary`).
 #[test]
 fn dragon_knight_is_offered_only_with_a_performable_faceup_skill_card() {
     use goa2::data::{CardState, Trigger};
@@ -2379,7 +2415,7 @@ fn dragon_knight_is_offered_only_with_a_performable_faceup_skill_card() {
     let offered = |st: &State| {
         goa2::effects::should_offer_passive(&g, st, 0, ultimate, Trigger::AfterMovement)
     };
-    assert!(!offered(&st), "sem carta jogada");
+    assert!(!offered(&st), "no card played");
     let skill = g.heroes[0]
         .deck
         .clone()
@@ -2388,29 +2424,29 @@ fn dragon_knight_is_offered_only_with_a_performable_faceup_skill_card() {
     st.heroes[0].played = vec![Some(skill)];
     st.cards[skill as usize].state = CardState::Resolved;
     st.cards[skill as usize].facedown = false;
-    assert!(offered(&st), "habilidade resolvida e virada para cima");
+    assert!(offered(&st), "ability resolved and face up");
     st.cards[skill as usize].facedown = true;
-    assert!(!offered(&st), "virada para baixo perdeu a ação");
-    // O que a passiva monta: a escolha da carta (só as da lista) e a ação aninhada.
+    assert!(!offered(&st), "face down lost the action");
+    // What the passive assembles: the card choice (only those in the list) and the nested action.
     st.cards[skill as usize].facedown = false;
     let steps = goa2::effects::get_passive_steps(&g, &st, 0, ultimate, Trigger::AfterMovement);
     assert!(matches!(&steps[0].step, Step::Select(s)
         if s.filters.iter().any(|f| matches!(f, Filter::CardIn(l) if l.as_ref() == [skill]))));
     assert!(matches!(&steps[1].step, Step::PerformPrimaryAction { .. }));
-    // Outro gatilho não monta nada.
+    // Another trigger assembles nothing.
     assert!(
         goa2::effects::get_passive_steps(&g, &st, 0, ultimate, Trigger::AfterAttack).is_empty()
     );
 }
 
-/// Empilha os passos montados da carta (com `optional` e `active_if`) e roda até o primeiro
-/// pedido.
+/// Stacks the card's assembled steps (with `optional` and `active_if`) and runs to the first
+/// request.
 fn run_frames(game: &Game, st: &mut State, frames: Vec<goa2::engine::Frame>) {
     st.stack.extend(frames.into_iter().rev());
     process_stack(game, st);
 }
 
-/// Responde cada pedido com a primeira opção e devolve os textos dos pedidos, na ordem.
+/// Answers each request with the first option and returns the requests' texts, in order.
 fn answer_first_each(game: &Game, st: &mut State) -> Vec<String> {
     let mut prompts = Vec::new();
     while let Some(request) = st.request.clone() {
@@ -2421,8 +2457,8 @@ fn answer_first_each(game: &Game, st: &mut State) -> Vec<String> {
     prompts
 }
 
-/// Mrak, Rolling Stone e Strolling Stone: `MaxEmptySpacesInLineFilter` conta só as casas vazias do
-/// meio da reta, no mapa; obstáculo atravessado, partida e chegada não gastam o limite.
+/// Mrak, Rolling Stone and Strolling Stone: `MaxEmptySpacesInLineFilter` counts only the empty tiles in the
+/// middle of the line, on the map; a crossed obstacle, the start and the arrival do not spend the limit.
 #[test]
 fn max_empty_spaces_in_line_counts_only_the_empty_interior() {
     let (g, mut st) = game(&["Mrak"], &["Brogan"]);
@@ -2437,16 +2473,16 @@ fn max_empty_spaces_in_line_counts_only_the_empty_interior() {
         .bind(&g, st)
         .check(&g, st, Cand::Tile(to))
     };
-    // Duas casas vazias no meio (line[1] e line[2]) até line[3].
+    // Two empty tiles in the middle (line[1] and line[2]) up to line[3].
     assert!(!passes(&st, line[3], 1));
     assert!(passes(&st, line[3], 2));
-    // A chegada não conta: line[1] não tem nada no meio.
+    // The arrival does not count: line[1] has nothing in the middle.
     assert!(passes(&st, line[1], 0));
-    // Um obstáculo no meio (o Brogan) não gasta o limite.
+    // An obstacle in the middle (Brogan) does not spend the limit.
     st.place(brogan, line[1]);
     assert!(passes(&st, line[3], 1));
-    assert!(!passes(&st, line[4], 1), "line[2] e line[3] são vazias");
-    // Fora de linha reta, nada passa.
+    assert!(!passes(&st, line[4], 1), "line[2] and line[3] are empty");
+    // Out of a straight line, nothing passes.
     let hex = |t: u16| g.board.tile(t).hex;
     let bent = (0..g.board.tiles.len() as u16)
         .find(|t| !hex(line[0]).is_straight_line(hex(*t)))
@@ -2454,9 +2490,9 @@ fn max_empty_spaces_in_line_counts_only_the_empty_interior() {
     assert!(!passes(&st, bent, 9));
 }
 
-/// Mrak, Stone Grip: `FarthestEmptyAdjacentFilter` deixa passar só a casa vazia ao lado do alvo
-/// mais longe de quem age (empate passa todo); as casas já escolhidas do lote contam como
-/// ocupadas e a próxima mais longe passa a valer.
+/// Mrak, Stone Grip: `FarthestEmptyAdjacentFilter` lets through only the empty tile next to the target
+/// farthest from whoever acts (a tie lets all through); the tiles already chosen in the batch count as
+/// occupied and the next farthest becomes valid.
 #[test]
 fn farthest_empty_adjacent_follows_the_chosen_hexes_of_the_batch() {
     let (g, mut st) = game(&["Mrak"], &["Brogan"]);
@@ -2495,9 +2531,9 @@ fn farthest_empty_adjacent_follows_the_chosen_hexes_of_the_batch() {
             .iter()
             .filter(|t| distance(**t) == farthest)
             .count(),
-        "o empate passa inteiro"
+        "the tie passes whole"
     );
-    // Com a primeira casa escolhida (vaga 0), a próxima mais longe passa e ela não.
+    // With the first tile chosen (slot 0), the next farthest passes and it does not.
     st.ctx.set(Key::GripHex0, Val::Hex(hex(first[0])));
     let second = passing(&st, &[Key::GripHex0]);
     assert!(!second.contains(&first[0]));
@@ -2510,9 +2546,9 @@ fn farthest_empty_adjacent_follows_the_chosen_hexes_of_the_batch() {
     assert!(second.iter().all(|t| distance(*t) == next));
 }
 
-/// Mrak, Stone Grip: o lote é de 3 Rock ou nada. Com ficha no tabuleiro, as 3 saem antes (a
-/// ficha tirada libera o estoque) e só então vem a escolha das casas; sem 3 casas vazias ao lado
-/// do alvo, o passo opcional termina sem pedir nada.
+/// Mrak, Stone Grip: the batch is 3 Rocks or nothing. With a token on the board, the 3 come out first (the
+/// removed token frees the supply) and only then comes the choice of tiles; without 3 empty tiles beside
+/// the target, the optional step ends without asking anything.
 #[test]
 fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
     use goa2::domain::state::TokenType;
@@ -2535,7 +2571,7 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
             .count()
     };
 
-    // Estoque livre: alvo, três escolhas de casa, e as 3 fichas no tabuleiro.
+    // Free supply: target, three tile choices, and the 3 tokens on the board.
     let (g, mut st) = setup();
     let frames = grip(&g, &st);
     run_frames(&g, &mut st, frames);
@@ -2552,8 +2588,8 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
         .collect();
     assert_eq!(placed.len(), 3);
 
-    // As 3 fichas no tabuleiro: o dono tira as 3 (a primeira opção de cada vez), e só depois
-    // escolhe as casas. Nenhuma ficha do lote é oferecida para sair.
+    // The 3 tokens on the board: the owner removes the 3 (the first option each time), and only then
+    // chooses the tiles. No token of the batch is offered to leave.
     let (g, mut st) = setup();
     let rocks = st.token_pool[TokenType::Rock as usize].clone();
     let far: Vec<u16> = (0..g.board.tiles.len() as u16)
@@ -2585,7 +2621,7 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
     );
     assert_eq!(rocks_on_board(&st), 3);
 
-    // Sem 3 casas vazias ao lado do alvo: o lote não cabe, nada é pedido e nada é colocado.
+    // Without 3 empty tiles next to the target: the batch does not fit, nothing is asked and nothing is placed.
     let (g, mut st) = setup();
     let brogan = st.hero_entity(1);
     let at = st.pos[brogan as usize].unwrap();
@@ -2599,7 +2635,7 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
     let mut left = 4;
     for n in g.board.neighbors[at as usize].iter().flatten() {
         if left > 0 && st.occupant[*n as usize].is_none() && !g.board.tile(*n).terrain {
-            // Qualquer peça vale como obstáculo: um lacaio da reserva ou uma ficha.
+            // Any piece counts as an obstacle: a minion from the reserve or a token.
             let piece = blockers.next().unwrap();
             if st.pos[piece as usize].is_some() {
                 st.remove(piece);
@@ -2613,7 +2649,7 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
         .flatten()
         .filter(|n| st.occupant[**n as usize].is_none() && !g.board.tile(**n).terrain)
         .count();
-    assert!(empty_around < 3, "preparo: só {empty_around} casas vazias");
+    assert!(empty_around < 3, "setup: only {empty_around} empty tiles");
     let frames = grip(&g, &st);
     run_frames(&g, &mut st, frames);
     let prompts = answer_first_each(&g, &mut st);
@@ -2624,9 +2660,9 @@ fn place_token_batch_removes_the_supply_first_and_skips_when_it_does_not_fit() {
     assert_eq!(rocks_on_board(&st), 0);
 }
 
-/// Mrak, Fissure: `PlaceTokensInLineStep` põe uma Rock em cada uma das 3 primeiras casas vazias
-/// da reta, pulando as casas com obstáculo, e guarda a lista; sem estoque livre, o dono tira a
-/// que falta e a reta é recalculada.
+/// Mrak, Fissure: `PlaceTokensInLineStep` places a Rock on each of the first 3 empty tiles
+/// of the line, skipping tiles with an obstacle, and stores the list; with no free supply, the owner removes the
+/// missing one and the line is recomputed.
 #[test]
 fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces() {
     use goa2::domain::state::TokenType;
@@ -2636,7 +2672,7 @@ fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces()
     let line = free_line(&g, &st, 7);
     let hex = |t: u16| g.board.tile(t).hex;
     st.place(me, line[0]);
-    // O Brogan ao lado fixa a direção; um obstáculo na terceira casa é pulado.
+    // Brogan beside fixes the direction; an obstacle on the third tile is skipped.
     st.place(brogan, line[3]);
     st.ctx.set(Key::FissureDirRef, Val::Hex(hex(line[1])));
     let step = || PlaceTokensInLine {
@@ -2648,7 +2684,7 @@ fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces()
     run(&g, &mut st, vec![step().into()]);
     let expected = [line[1], line[2], line[4]];
     for t in expected {
-        let occupant = st.occupant[t as usize].expect("ficha na casa");
+        let occupant = st.occupant[t as usize].expect("token on the tile");
         assert!(matches!(
             st.entities[occupant as usize].kind,
             EntityKind::Token(TokenType::Rock)
@@ -2662,7 +2698,7 @@ fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces()
     );
     assert!(st.occupant[line[5] as usize].is_none());
 
-    // Sem estoque livre: a quarta rodada tira uma antes de colocar.
+    // No free supply: the fourth round removes one before placing.
     let (g, mut st) = game(&["Mrak"], &["Brogan"]);
     let me = st.hero_entity(0);
     let line = free_line(&g, &st, 8);
@@ -2674,7 +2710,10 @@ fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces()
     let hex = |t: u16| g.board.tile(t).hex;
     st.ctx.set(Key::FissureDirRef, Val::Hex(hex(line[1])));
     run(&g, &mut st, vec![step().into()]);
-    let request = st.request.clone().expect("o dono escolhe a ficha a tirar");
+    let request = st
+        .request
+        .clone()
+        .expect("the owner chooses the token to remove");
     assert!(request.options.len() == 3);
     let prompts = answer_first_each(&g, &mut st);
     assert!(prompts.len() <= 3, "{prompts:?}");
@@ -2682,15 +2721,12 @@ fn place_tokens_in_line_skips_obstacles_and_takes_the_first_three_empty_spaces()
         .iter()
         .filter(|t| st.pos[**t as usize].is_some())
         .count();
-    assert_eq!(
-        on_board, 3,
-        "as 3 fichas no tabuleiro depois de reposicionar"
-    );
+    assert_eq!(on_board, 3, "the 3 tokens on the board after repositioning");
 }
 
-/// Mrak, Stone Carapace e Rock Solid (DISCARD_SHIELD): a carta jogada recebe o descarte forçado
-/// no lugar de uma da mão (a escolha oferece a mão e, depois, a carta-escudo) e também pode ser
-/// usada na reação de defesa; quando é descartada, o efeito sai junto.
+/// Mrak, Stone Carapace and Rock Solid (DISCARD_SHIELD): the played card receives the forced discard
+/// in place of one from the hand (the choice offers the hand and, afterwards, the shield card) and can also be
+/// used in the defense reaction; when it is discarded, the effect goes with it.
 #[test]
 fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
     use goa2::data::CardState;
@@ -2727,13 +2763,13 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
         immunity_source: None,
     };
 
-    // Sem o escudo, só a mão.
+    // Without the shield, only the hand.
     let (g, mut st, carapace) = setup(false);
     run(&g, &mut st, vec![discard.clone()]);
     let hand: Vec<Sel> = st.heroes[0].hand.iter().map(|c| Sel::Card(*c)).collect();
     assert_eq!(st.request.as_ref().unwrap().options, hand);
 
-    // Com o escudo, a mão e depois a carta jogada; escolhê-la a descarta e acaba com o efeito.
+    // With the shield, the hand and then the played card; choosing it discards it and ends the effect.
     let (g, mut st, carapace2) = setup(true);
     assert_eq!(carapace, carapace2);
     run(&g, &mut st, vec![discard]);
@@ -2749,7 +2785,7 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
         EffectType::DiscardShield
     ));
 
-    // A reação de defesa também oferece a carta-escudo (defesa secundária), depois da mão.
+    // The defense reaction also offers the shield card (secondary defense), after the hand.
     let (g, mut st, carapace) = setup(true);
     st.ctx.set(Key::AttackDamage, Val::Int(3));
     run(
@@ -2769,12 +2805,12 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
     assert_eq!(
         hand_defenders,
         Some(request.options.len() - 2),
-        "a carta-escudo vem depois das cartas da mão"
+        "the shield card comes after the hand cards"
     );
 }
 
-/// Mrak, ultimate (Rock and a Hard Place): só do nível 8, uma vez por turno, e cada herói
-/// inimigo ao lado de uma Rock do grupo descarta uma carta (imune, não).
+/// Mrak, ultimate (Rock and a Hard Place): only from level 8, once per turn, and each enemy hero
+/// next to a Rock of the group discards a card (immune ones, no).
 #[test]
 fn offer_rock_ultimate_asks_once_and_makes_the_adjacent_enemy_discard() {
     use goa2::engine::steps::markers::OfferRockUltimate;
@@ -2784,7 +2820,7 @@ fn offer_rock_ultimate_asks_once_and_makes_the_adjacent_enemy_discard() {
         let line = free_line(&g, &st, 5);
         st.place(me, line[0]);
         st.place(brogan, line[3]);
-        // A Rock vai em line[2], ao lado do Brogan.
+        // The Rock goes at line[2], next to Brogan.
         st.ctx
             .set(Key::StompVacated, Val::Hex(g.board.tile(line[2]).hex));
         (g, st)
@@ -2794,38 +2830,38 @@ fn offer_rock_ultimate_asks_once_and_makes_the_adjacent_enemy_discard() {
         hexes_key: None,
     };
 
-    // Abaixo do nível 8, nada.
+    // Below level 8, nothing.
     let (g, mut st) = setup();
     run(&g, &mut st, vec![offer().into()]);
     assert!(st.request.is_none());
 
-    // No nível 8: pergunta; "Apply" faz o Brogan descartar, e uma segunda oferta não pergunta.
+    // At level 8: asks; "Apply" makes Brogan discard, and a second offer does not ask.
     let (g, mut st) = setup();
     st.heroes[0].level = 8;
     let hand_before = st.heroes[1].hand.len();
     run(&g, &mut st, vec![offer().into(), offer().into()]);
-    let request = st.request.clone().expect("a ultimate pergunta");
+    let request = st.request.clone().expect("the ultimate asks");
     assert_eq!(request.options, vec![Sel::Int(1), Sel::Int(0)]);
     submit_input(&mut st, Sel::Int(1)).unwrap();
     process_stack(&g, &mut st);
-    let discard = st.request.clone().expect("o Brogan escolhe o descarte");
+    let discard = st.request.clone().expect("Brogan chooses the discard");
     assert_eq!(discard.player, goa2::engine::Player::Hero(1));
     submit_input(&mut st, discard.options[0]).unwrap();
     process_stack(&g, &mut st);
-    assert!(st.request.is_none(), "a segunda oferta não pergunta");
+    assert!(st.request.is_none(), "the second offer does not ask");
     assert_eq!(st.heroes[1].hand.len(), hand_before - 1);
 
-    // "Skip" não gasta a oferta: a próxima pergunta de novo.
+    // "Skip" does not spend the offer: the next one asks again.
     let (g, mut st) = setup();
     st.heroes[0].level = 8;
     run(&g, &mut st, vec![offer().into(), offer().into()]);
     submit_input(&mut st, Sel::Int(0)).unwrap();
     process_stack(&g, &mut st);
-    assert!(st.request.is_some(), "recusar não marca como usada");
+    assert!(st.request.is_some(), "declining does not mark it as used");
 }
 
-/// Os tamanhos que a régua de velocidade pressupõe (`docs/construcao.md`): uma variante nova
-/// grande demais engorda toda cópia da pilha de passos. Passo grande vai em `Box`.
+/// The sizes the benchmark assumes (`docs/construcao.md`): a new variant
+/// that is too big fattens every copy of the step stack. A big step goes in a `Box`.
 #[test]
 fn hot_path_types_keep_their_size() {
     use goa2::engine::Frame;
@@ -2837,7 +2873,7 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<ActiveEffect>(), 128);
 }
 
-/// Uma casa livre (sem terreno nem ocupante) a `distance` casas de `from`.
+/// A free tile (no terrain or occupant) `distance` tiles from `from`.
 fn free_tile_at(game: &Game, st: &State, from: EntityId, distance: u8) -> u16 {
     let origin = game.board.tile(st.pos[from as usize].unwrap()).hex;
     (0..game.board.tiles.len() as u16)
@@ -2849,19 +2885,19 @@ fn free_tile_at(game: &Game, st: &State, from: EntityId, distance: u8) -> u16 {
         .unwrap()
 }
 
-/// O `board_entities` da visão de quem joga.
+/// The `board_entities` of the player's view.
 fn board_entities(game: &Game, st: &State) -> serde_json::Value {
     goa2::domain::view::build(game, st, goa2::domain::view::Viewer::All)["board_entities"].clone()
 }
 
-/// Trinkets, `PlaceTurretStep` e `RemoveTurretStep`: a Turret é uma só, obstáculo, só muda de lugar
-/// ou sai; a visão a lista depois da primeira colocação, e sem casa quando sai. Ocupada por outra
-/// coisa, ou fora do tabuleiro ao tirar, o passo obrigatório aborta (o opcional, não).
+/// Trinkets, `PlaceTurretStep` and `RemoveTurretStep`: there is only one Turret, an obstacle, that only changes place
+/// or leaves; the view lists it after the first placement, and with no tile when it leaves. Occupied by another
+/// thing, or off the board when removing, the mandatory step aborts (the optional one does not).
 #[test]
 fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
-    let turret = st.turret().expect("a partida da Trinkets tem a Turret");
+    let turret = st.turret().expect("Trinkets' game has the Turret");
     assert_eq!(st.pos[turret as usize], None);
     assert_eq!(board_entities(&g, &st), serde_json::json!([]));
     let (a, b) = (free_tile_at(&g, &st, me, 1), free_tile_at(&g, &st, me, 2));
@@ -2877,7 +2913,7 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     assert_eq!(st.occupant[a as usize], Some(turret));
     assert!(
         goa2::engine::rules::is_obstacle_for_actor(&g, &st, a, Some(me)),
-        "a Turret ocupa a casa e conta como obstáculo"
+        "the Turret occupies the tile and counts as an obstacle"
     );
     assert_eq!(st.ctx.entity(Key::SalvageTurretId), Some(turret));
     let listed = board_entities(&g, &st);
@@ -2885,7 +2921,7 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     assert_eq!(listed[0]["owner_id"], g.heroes[0].id.as_str());
     assert_eq!(listed[0]["hex"]["q"], g.board.tile(a).hex.q);
 
-    // Recolocar muda de lugar (a de antes fica livre) e a Turret continua uma só.
+    // Placing again changes place (the earlier one is freed) and the Turret remains just one.
     st.ctx
         .set(Key::SalvageTurretHex, Val::Hex(g.board.tile(b).hex));
     run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
@@ -2893,7 +2929,7 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     assert_eq!(st.occupant[a as usize], None);
     assert_eq!(board_entities(&g, &st).as_array().unwrap().len(), 1);
 
-    // Casa de outra unidade: o passo obrigatório aborta e a Turret fica onde estava.
+    // Another unit's tile: the mandatory step aborts and the Turret stays where it was.
     let onto_brogan = st.pos[brogan as usize].unwrap();
     st.ctx.set(
         Key::SalvageTurretHex,
@@ -2902,7 +2938,7 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
     assert_eq!(st.pos[turret as usize], Some(b));
 
-    // Sai do tabuleiro: a visão a mantém, sem casa. Tirar de novo aborta, sem pânico.
+    // Leaves the board: the view keeps it, with no tile. Removing again aborts, with no panic.
     run(&g, &mut st, vec![Step::RemoveTurret { output_key: None }]);
     assert_eq!(st.pos[turret as usize], None);
     assert_eq!(st.occupant[b as usize], None);
@@ -2910,7 +2946,7 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     run(&g, &mut st, vec![Step::RemoveTurret { output_key: None }]);
     assert_eq!(st.pos[turret as usize], None);
 
-    // A Turret não é unidade nem ficha: nenhuma seleção a oferece.
+    // The Turret is neither a unit nor a token: no selection offers it.
     st.ctx
         .set(Key::SalvageTurretHex, Val::Hex(g.board.tile(a).hex));
     run(&g, &mut st, vec![place(Key::SalvageTurretHex)]);
@@ -2923,9 +2959,9 @@ fn turret_is_a_single_obstacle_that_moves_and_leaves_the_board() {
     }
 }
 
-/// Trinkets, `ResolvePreActionDiscardStep`: com o Disruptor ativo no herói inimigo no raio da
-/// Turret, ele descarta antes da ação primária e o efeito é gasto; sem carta, só o `Grid`
-/// (`discard_or_defeat`) o derrota e o efeito fica; fora do raio, nada.
+/// Trinkets, `ResolvePreActionDiscardStep`: with the Disruptor active on the enemy hero in the Turret's
+/// radius, they discard before the primary action and the effect is spent; with no card, only the `Grid`
+/// (`discard_or_defeat`) defeats them and the effect stays; outside the radius, nothing.
 #[test]
 fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     use goa2::engine::HeroRef;
@@ -2954,32 +2990,35 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     };
     let step = || Step::ResolvePreActionDiscard(PreActionDiscard::new(HeroRef::Id(1), true));
 
-    // Com cartas: descarta uma e o efeito sai (não dispara de novo).
+    // With cards: discards one and the effect goes away (does not fire again).
     let (g, mut st) = setup(false);
     let hand = st.heroes[1].hand.len();
     run(&g, &mut st, vec![step()]);
-    assert!(st.request.is_some(), "o herói escolhe a carta a descartar");
+    assert!(st.request.is_some(), "the hero chooses the card to discard");
     answer_first_each(&g, &mut st);
     assert_eq!(st.heroes[1].hand.len(), hand - 1);
-    assert!(st.active_effects.is_empty(), "o descarte gasta o efeito");
+    assert!(
+        st.active_effects.is_empty(),
+        "the discard spends the effect"
+    );
     run(&g, &mut st, vec![step()]);
     assert_eq!(st.heroes[1].hand.len(), hand - 1);
 
-    // Sem cartas: o Jolt e o Pulse ("se puder") não fazem nada e o efeito fica.
+    // With no cards: Jolt and Pulse ("if able") do nothing and the effect stays.
     let (g, mut st) = setup(false);
     st.heroes[1].hand.clear();
     run(&g, &mut st, vec![step()]);
     assert!(st.has_board_presence(&g, 1));
     assert_eq!(st.active_effects.len(), 1);
 
-    // Sem cartas, o Grid derrota o herói e o efeito fica (só descarte gasta).
+    // With no cards, Grid defeats the hero and the effect stays (only a discard spends it).
     let (g, mut st) = setup(true);
     st.heroes[1].hand.clear();
     run(&g, &mut st, vec![step()]);
-    assert!(!st.has_board_presence(&g, 1), "derrotado");
+    assert!(!st.has_board_presence(&g, 1), "defeated");
     assert_eq!(st.active_effects.len(), 1);
 
-    // Fora do raio da Turret, nada acontece.
+    // Outside the Turret's radius, nothing happens.
     let (g, mut st) = setup(false);
     let far = free_tile_at(&g, &st, st.turret().unwrap(), 4);
     let victim = st.hero_entity(1);
@@ -2990,8 +3029,8 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     assert!(st.request.is_none());
     assert_eq!(st.heroes[1].hand.len(), hand);
 
-    // O caminho do defensor (`combat.rs`) acha o herói pela chave e, derrotado, segue sem abortar
-    // a ação do atacante.
+    // The defender's path (`combat.rs`) finds the hero by the key and, defeated, goes on without aborting
+    // the attacker's action.
     let defender_step = |abort_on_defeat: bool| {
         Step::ResolvePreActionDiscard(PreActionDiscard::new(
             HeroRef::Key(Key::DefenderId),
@@ -3003,10 +3042,10 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     st.ctx.set(Key::DefenderId, Val::Entity(victim));
     let hand = st.heroes[1].hand.len();
     run(&g, &mut st, vec![defender_step(false)]);
-    assert!(st.request.is_some(), "o defensor também descarta");
+    assert!(st.request.is_some(), "the defender discards too");
     answer_first_each(&g, &mut st);
     assert_eq!(st.heroes[1].hand.len(), hand - 1);
-    // Derrotado: o passo do defensor termina e o resto segue; o da vez do herói aborta.
+    // Defeated: the defender's step ends and the rest goes on; the hero's turn one aborts.
     for (abort_on_defeat, follows) in [(false, true), (true, false)] {
         let (g, mut st) = setup(false);
         let victim = st.hero_entity(1);
@@ -3021,8 +3060,8 @@ fn pre_action_discard_spends_on_a_discard_and_defeats_only_without_cards() {
     }
 }
 
-/// Trinkets, a aura da Barrier: o efeito preso à ficha (`token`) dá +1 de defesa a quem
-/// está ao lado dela, não acaba por duração nem com quem o criou, e sai quando a ficha sai.
+/// Trinkets, the Barrier's aura: the effect attached to the token (`token`) gives +1 defense to whoever
+/// is next to it, does not end by duration or with whoever created it, and goes away when the token goes.
 #[test]
 fn token_bound_effect_lives_and_dies_with_its_token() {
     use goa2::engine::active::{
@@ -3071,15 +3110,15 @@ fn token_bound_effect_lives_and_dies_with_its_token() {
     assert_eq!(effect.scope.origin, Some(token));
     let defense =
         |st: &State, unit| goa2::engine::rules::computed_stat(&g, st, unit, Stat::Defense, 3);
-    assert_eq!(defense(&st, me), 4, "ao lado da Barrier: +1 de defesa");
+    assert_eq!(defense(&st, me), 4, "next to the Barrier: +1 defense");
     st.remove(me);
     st.place(me, free_tile_at(&g, &st, token, 3));
-    assert_eq!(defense(&st, me), 3, "longe da Barrier, sem o bônus");
+    assert_eq!(defense(&st, me), 3, "far from the Barrier, no bonus");
     st.remove(me);
     st.place(me, free_tile_at(&g, &st, token, 1));
     assert_eq!(defense(&st, me), 4);
 
-    // Nenhuma varredura por duração a toca, nem a derrota de quem a criou.
+    // No duration sweep touches it, nor the defeat of whoever created it.
     assert!(collect_turn_expiry(&st).1.is_empty());
     for duration in [
         DurationType::Passive,
@@ -3091,7 +3130,7 @@ fn token_bound_effect_lives_and_dies_with_its_token() {
     expire_by_source(&g, &mut st, me);
     assert_eq!(st.active_effects.len(), 1);
 
-    // Sai com a ficha.
+    // Leaves with the token.
     run(
         &g,
         &mut st,
@@ -3103,8 +3142,8 @@ fn token_bound_effect_lives_and_dies_with_its_token() {
     assert_eq!(defense(&st, me), 3);
 }
 
-/// Silverarrow contra a Trinkets (achado na caça em escala): o `CountMatchFilter` e o filtro de
-/// casa da carga contam só unidades (`get_unit`), nunca a Turret ao lado do alvo.
+/// Silverarrow against Trinkets (found in the large-scale hunt): `CountMatchFilter` and the charge's tile
+/// filter count only units (`get_unit`), never the Turret next to the target.
 #[test]
 fn count_match_and_charge_anchor_ignore_the_turret() {
     let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
@@ -3112,7 +3151,7 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     let turret = st.turret().unwrap();
     st.current_actor = Some(trinkets);
 
-    // "O alvo está isolado": nenhuma outra unidade ao lado dele (o `min` 1 tira ele mesmo).
+    // "The target is isolated": no other unit next to it (the `min` 1 removes itself).
     let isolated = Filter::CountMatch {
         sub_filters: vec![Filter::Range(goa2::engine::filters::RangeFilter {
             min: Some(1),
@@ -3126,12 +3165,15 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     };
     let is_isolated = |st: &State| isolated.bind(&g, st).check(&g, st, Cand::Entity(brogan));
     st.place(turret, free_tile_at(&g, &st, brogan, 1));
-    assert!(is_isolated(&st), "a Turret ao lado não conta como unidade");
+    assert!(
+        is_isolated(&st),
+        "the adjacent Turret does not count as a unit"
+    );
     st.remove(trinkets);
     st.place(trinkets, free_tile_at(&g, &st, brogan, 1));
-    assert!(!is_isolated(&st), "um herói ao lado conta");
+    assert!(!is_isolated(&st), "an adjacent hero counts");
 
-    // A carga ancora em inimigo ao lado da casa: a Turret não serve de âncora.
+    // The charge anchors on an enemy next to the tile: the Turret does not serve as an anchor.
     st.remove(trinkets);
     st.place(trinkets, free_tile_at(&g, &st, brogan, 5));
     st.remove(turret);
@@ -3144,11 +3186,11 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     };
     assert!(!anchor(&st, beside_turret));
     let beside_brogan = free_tile_at(&g, &st, brogan, 1);
-    assert!(anchor(&st, beside_brogan), "o inimigo ao lado ancora");
+    assert!(anchor(&st, beside_brogan), "the adjacent enemy anchors");
 }
 
-/// Ursafar, `CheckUnitOnBoardStep`: `True` com a unidade da chave no tabuleiro; sem a chave ou
-/// com a unidade já removida, `None` (a chave existe com `None`, como no Python).
+/// Ursafar, `CheckUnitOnBoardStep`: `True` with the key's unit on the board; without the key or
+/// with the unit already removed, `None` (the key exists with `None`, as in Python).
 #[test]
 fn check_unit_on_board_tells_a_removed_unit_from_a_present_one() {
     let (g, mut st) = game(&["Ursafar"], &["Brogan"]);
@@ -3167,9 +3209,9 @@ fn check_unit_on_board_tells_a_removed_unit_from_a_present_one() {
     assert_eq!(st.ctx.get(Key::TargetNotRemoved), Some(&Val::None));
 }
 
-/// Ursafar, Tear: `SpendAdditionalLifeCounterStep` tira a vida do time da vítima (nunca abaixo de
-/// 0) e avisa com o alvo e o motivo; sem vidas, o time perde (o evento de fim sai do passo, e o
-/// `TriggerGameOverStep` repete o evento ao encerrar). Sem herói na chave, nada acontece.
+/// Ursafar, Tear: `SpendAdditionalLifeCounterStep` takes the life from the victim's team (never below
+/// 0) and warns with the target and the reason; with no lives, the team loses (the end event comes out of the step, and
+/// `TriggerGameOverStep` repeats the event on closing). With no hero in the key, nothing happens.
 #[test]
 fn spend_additional_life_counter_takes_a_life_and_can_end_the_game() {
     use goa2::domain::board::Team;
@@ -3185,7 +3227,7 @@ fn spend_additional_life_counter_takes_a_life_and_can_end_the_game() {
     };
     let lives = st.lives[Team::Blue.index()];
     run(&g, &mut st, vec![spend()]);
-    assert_eq!(st.lives[Team::Blue.index()], lives, "sem herói na chave");
+    assert_eq!(st.lives[Team::Blue.index()], lives, "no hero in the key");
     assert!(st.take_events().is_empty());
     st.ctx.set(Key::TearVictim, Val::Entity(brogan));
     run(&g, &mut st, vec![spend()]);
@@ -3220,8 +3262,8 @@ fn spend_additional_life_counter_takes_a_life_and_can_end_the_game() {
     assert_eq!(events[2]["metadata"]["condition"], "ANNIHILATION");
 }
 
-/// Ursafar, Unbound Fury: toda carta resolvida do herói conta como ativa no nível 8 (e só dele),
-/// e a carta com efeito ativo conta sempre (`Card.is_active`).
+/// Ursafar, Unbound Fury: every resolved card of the hero counts as active at level 8 (and only theirs),
+/// and a card with an active effect always counts (`Card.is_active`).
 #[test]
 fn unbound_fury_makes_every_resolved_card_active() {
     use goa2::data::CardState;
@@ -3234,19 +3276,19 @@ fn unbound_fury_makes_every_resolved_card_active() {
     assert!(!has_unbound_fury(&g, &st, 0) && !card_is_active(&g, &st, card));
     st.heroes[0].level = 8;
     assert!(has_unbound_fury(&g, &st, 0));
-    assert!(card_is_active(&g, &st, card), "resolvida, no nível 8");
-    assert!(!card_is_active(&g, &st, other), "carta de outro herói");
+    assert!(card_is_active(&g, &st, card), "resolved, at level 8");
+    assert!(!card_is_active(&g, &st, other), "another hero's card");
     st.cards[card as usize].state = CardState::Hand;
-    assert!(!card_is_active(&g, &st, card), "só resolvida");
+    assert!(!card_is_active(&g, &st, card), "only resolved");
     st.heroes[0].level = 7;
     st.cards[card as usize].state = CardState::Resolved;
     st.heroes[1].level = 8;
     assert!(
         !has_unbound_fury(&g, &st, 1),
-        "a ultimate do Brogan não é a do Ursafar"
+        "Brogan's ultimate is not Ursafar's"
     );
     assert!(!card_is_active(&g, &st, card));
-    // O pedido de upgrade leva a carta inteira (`Card.model_dump`): o campo segue a conta.
+    // The upgrade request carries the whole card (`Card.model_dump`): the field follows the count.
     let flag = |st: &State, c| {
         goa2::domain::wire::card_json(&g, st, c)["enraged_active_override"]
             .as_bool()
@@ -3255,9 +3297,9 @@ fn unbound_fury_makes_every_resolved_card_active() {
     assert!(!flag(&st, card));
     st.heroes[0].level = 8;
     assert!(flag(&st, card));
-    assert!(!flag(&st, other), "carta de outro herói");
+    assert!(!flag(&st, other), "another hero's card");
     st.heroes[0].level = 7;
-    // Efeito ativo da própria carta.
+    // Active effect of the card itself.
     let scope = EffectScope {
         shape: Shape::Point,
         range: 0,
@@ -3271,14 +3313,14 @@ fn unbound_fury_makes_every_resolved_card_active() {
     assert!(card_is_active(&g, &st, card));
 }
 
-/// A resposta da runa que o jogador dá ao pedido pendente.
+/// The rune answer the player gives to the pending request.
 fn answer_rune(g: &Game, st: &mut State, rune: goa2::data::Rune) {
     submit_input(st, Sel::Rune(rune)).unwrap();
     process_stack(g, st);
 }
 
-/// `PlaceRunesStep` (Snorri, Inscribe the Runes): 3 perguntas, a quarta runa sobra e é posta
-/// sozinha; só no fim o `rune_slots` do herói é trocado, e sai `RUNES_PLACED` com as 4 vagas.
+/// `PlaceRunesStep` (Snorri, Inscribe the Runes): 3 questions, the fourth rune is left over and is placed
+/// alone; only at the end is the hero's `rune_slots` swapped, and `RUNES_PLACED` comes out with the 4 slots.
 #[test]
 fn place_runes_asks_three_and_places_the_last_one() {
     use goa2::data::Rune;
@@ -3308,8 +3350,8 @@ fn place_runes_asks_three_and_places_the_last_one() {
         asked(&st).options,
         [Rune::Axe, Rune::Bird, Rune::Horn].map(Sel::Rune).to_vec()
     );
-    assert_eq!(st.heroes[0].rune_slots, None, "só no fim");
-    // O texto da resposta (o nome da runa) vira a runa.
+    assert_eq!(st.heroes[0].rune_slots, None, "only at the end");
+    // The answer's text (the rune's name) becomes the rune.
     let text = serde_json::json!("bird");
     let parsed = goa2::engine::session::selection_from_json(&g, &st, 0, &text);
     assert_eq!(parsed, Some(Sel::Rune(Rune::Bird)));
@@ -3319,7 +3361,7 @@ fn place_runes_asks_three_and_places_the_last_one() {
         [Rune::Axe, Rune::Bird].map(Sel::Rune).to_vec()
     );
     answer_rune(&g, &mut st, Rune::Axe);
-    assert!(st.request.is_none(), "a última runa vai sozinha");
+    assert!(st.request.is_none(), "the last rune goes alone");
     let slots = [Rune::Anvil, Rune::Horn, Rune::Axe, Rune::Bird];
     assert_eq!(st.heroes[0].rune_slots, Some(slots));
     let events = st.take_events();
@@ -3332,9 +3374,9 @@ fn place_runes_asks_three_and_places_the_last_one() {
     );
 }
 
-/// `ChooseRuneStep`: uma só opção é escolhida sem perguntar; com várias quem age escolhe (e uma
-/// runa que não é opção pergunta de novo); `matches_key` fica `True` só se a runa cumpre a
-/// condição (senão `None`) e `color_key` guarda a cor da runa escolhida.
+/// `ChooseRuneStep`: a single option is chosen without asking; with several whoever acts chooses (and a
+/// rune that is not an option asks again); `matches_key` is `True` only if the rune meets the
+/// condition (otherwise `None`) and `color_key` stores the chosen rune's color.
 #[test]
 fn choose_rune_asks_the_actor_and_records_matching_and_color() {
     use goa2::data::{Color, Rune};
@@ -3351,7 +3393,7 @@ fn choose_rune_asks_the_actor_and_records_matching_and_color() {
         }))
     };
     run(&g, &mut st, vec![choose(vec![Rune::Horn])]);
-    assert!(st.request.is_none(), "uma opção só");
+    assert!(st.request.is_none(), "a single option");
     assert_eq!(
         st.ctx.get(Key::SnorriOathRune),
         Some(&Val::Rune(Rune::Horn))
@@ -3371,7 +3413,7 @@ fn choose_rune_asks_the_actor_and_records_matching_and_color() {
         [Rune::Horn, Rune::Axe].map(Sel::Rune).to_vec()
     );
     answer_rune(&g, &mut st, Rune::Anvil);
-    assert!(st.request.is_some(), "a Anvil não é opção");
+    assert!(st.request.is_some(), "Anvil is not an option");
     answer_rune(&g, &mut st, Rune::Axe);
     assert!(st.request.is_none());
     assert_eq!(st.ctx.get(Key::SnorriOathRune), Some(&Val::Rune(Rune::Axe)));
@@ -3385,8 +3427,8 @@ fn choose_rune_asks_the_actor_and_records_matching_and_color() {
     );
 }
 
-/// `SnapshotAdjacentHeroesStep` e `ContextIdsFilter`: os heróis INIMIGOS ao lado do alvo, do
-/// momento em que o passo roda; o filtro deixa passar só quem está na lista guardada.
+/// `SnapshotAdjacentHeroesStep` and `ContextIdsFilter`: the ENEMY heroes next to the target, from the
+/// moment the step runs; the filter lets through only whoever is in the stored list.
 #[test]
 fn snapshot_adjacent_heroes_feeds_the_context_ids_filter() {
     let (g, mut st) = game(&["Snorri"], &["Brogan", "Rowenna"]);
@@ -3402,9 +3444,9 @@ fn snapshot_adjacent_heroes_feeds_the_context_ids_filter() {
     assert_eq!(
         st.ctx.get(Key::RcAdjacent),
         Some(&Val::List(vec![Val::Entity(rowenna)])),
-        "o aliado e o próprio alvo ficam de fora"
+        "the ally and the target itself are left out"
     );
-    // Quem sai de perto depois continua na lista; a escolha só oferece quem está nela.
+    // Whoever moves away afterwards stays in the list; the choice only offers whoever is in it.
     let far = free_tile_at(&g, &st, brogan, 4);
     st.place(rowenna, far);
     let pick = SelectStep::unit(
@@ -3417,7 +3459,7 @@ fn snapshot_adjacent_heroes_feeds_the_context_ids_filter() {
     run(&g, &mut st, vec![Step::Select(Box::new(pick))]);
     let request = st.request.clone().unwrap();
     assert_eq!(request.options, vec![Sel::Entity(rowenna)]);
-    // Sem alvo no tabuleiro, a lista é vazia.
+    // With no target on the board, the list is empty.
     st.request = None;
     st.stack.clear();
     st.ctx.set(Key::TargetId, Val::None);
@@ -3425,8 +3467,8 @@ fn snapshot_adjacent_heroes_feeds_the_context_ids_filter() {
     assert_eq!(st.ctx.get(Key::RcAdjacent), Some(&Val::List(Vec::new())));
 }
 
-/// `RetrieveAllDiscardedStep` (Ancestral, runa Anvil): todo o descarte do herói da chave volta à
-/// mão, uma carta por vez, com `CARD_RETRIEVED` por carta.
+/// `RetrieveAllDiscardedStep` (Ancestral, rune Anvil): the whole discard pile of the key's hero goes back to the
+/// hand, one card at a time, with `CARD_RETRIEVED` per card.
 #[test]
 fn retrieve_all_discarded_returns_the_whole_pile() {
     use goa2::data::CardState;
@@ -3451,15 +3493,15 @@ fn retrieve_all_discarded_returns_the_whole_pile() {
     assert!(st.heroes[0].hand.contains(&a) && st.heroes[0].hand.contains(&b));
     assert_eq!(st.cards[a as usize].state, CardState::Hand);
     assert_eq!(st.take_events().len(), 2);
-    // Sem herói na chave, nada acontece.
+    // With no hero in the key, nothing happens.
     st.ctx.set(Key::AbHero, Val::None);
     run(&g, &mut st, vec![all()]);
     assert_eq!(st.heroes[0].hand.len(), before + 2);
 }
 
-/// `SwapItemCardStep` (Ancestral Grace, runa Bird): a carta de item e a nova (mesmo nível e cor,
-/// fora de ITEM) trocam de lugar; o item passa de um atributo ao outro (a entrada do antigo fica,
-/// em zero) e sai `ITEM_GAINED` do novo. A troca que não confere não faz nada.
+/// `SwapItemCardStep` (Ancestral Grace, rune Bird): the item card and the new one (same level and color,
+/// outside ITEM) swap place; the item passes from one attribute to the other (the old one's entry stays,
+/// at zero) and `ITEM_GAINED` comes out for the new one. A swap that does not match does nothing.
 #[test]
 fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
     use goa2::data::CardState;
@@ -3468,8 +3510,8 @@ fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
     st.events = Events::on();
     let me = st.hero_entity(0);
     let card = |id: &str| g.card_by_id(id).unwrap();
-    // Nível II vermelho: Runecaster (item de defesa) e Runic Hammer (item de iniciativa);
-    // o Runetrap é nível II verde.
+    // Red level II: Runecaster (defense item) and Runic Hammer (initiative item);
+    // the Runetrap is green level II.
     let (item, target, other_color) = (card("runecaster"), card("runic_hammer"), card("runetrap"));
     for c in [item, target, other_color] {
         st.heroes[0].hand.retain(|x| *x != c);
@@ -3487,7 +3529,7 @@ fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
         item_card_key: Key::AbItemCard,
         target_card_key: Key::AbItemTarget,
     };
-    // Cor diferente: nada acontece.
+    // Different color: nothing happens.
     st.ctx.set(Key::AbItemTarget, Val::Card(other_color));
     run(&g, &mut st, vec![swap()]);
     assert_eq!(st.cards[item as usize].state, CardState::Item);
@@ -3507,13 +3549,13 @@ fn swap_item_card_moves_the_item_and_keeps_the_zero_entry() {
     let json = event_json(&g, &st, &events[0]);
     assert_eq!(json["event_type"], "ITEM_GAINED");
     assert_eq!(json["metadata"]["stat_type"], "INITIATIVE");
-    // Repetir: o alvo já é item.
+    // Repeat: the target is already an item.
     run(&g, &mut st, vec![swap()]);
     assert_eq!(st.heroes[0].items.len(), 2);
     assert!(st.take_events().is_empty());
 }
 
-/// Uma mina de `owner` (índice do herói) na casa `tile`: a primeira do estoque do tipo.
+/// A mine of `owner` (hero index) on tile `tile`: the first of the supply of that type.
 fn put_mine(st: &mut State, blast: bool, owner: u8, tile: u16) -> EntityId {
     use goa2::domain::state::TokenType;
     let kind = if blast {
@@ -3531,9 +3573,9 @@ fn put_mine(st: &mut State, blast: bool, owner: u8, tile: u16) -> EntityId {
     mine
 }
 
-/// `MoveUnitStep` com minas inimigas (`steps/movement.py`): num caminho só, a mina é disparada
-/// e sai do tabuleiro; havendo outro caminho, o ator escolhe (`MinePathChoiceStep`) entre passar
-/// pela mina ou desviar; a mina do próprio time não dispara.
+/// `MoveUnitStep` with enemy mines (`steps/movement.py`): on a single path, the mine is fired
+/// and leaves the board; with another path available, the actor chooses (`MinePathChoiceStep`) between passing
+/// through the mine or detouring; the team's own mine does not fire.
 #[test]
 fn enemy_mines_trigger_on_the_path_and_the_actor_chooses_between_paths() {
     let walk = |range: i32, mine_owner: u8, pick: Option<i64>| {
@@ -3561,19 +3603,19 @@ fn enemy_mines_trigger_on_the_path_and_the_actor_chooses_between_paths() {
         let on_board = st.pos[mine as usize].is_some();
         (asked, st.pos[me as usize] == Some(line[2]), on_board)
     };
-    // Um caminho só (distância 2 em linha reta): a mina inimiga dispara e sai.
+    // A single path (distance 2 in a straight line): the enemy mine fires and leaves.
     assert_eq!(walk(2, 1, None), (None, true, false));
-    // A mina de quem anda não dispara.
+    // The mine of whoever walks does not fire.
     assert_eq!(walk(2, 0, None), (None, true, true));
-    // Com folga para desviar, o ator escolhe: uma opção passa pela mina, a outra não.
+    // With room to detour, the actor chooses: one option passes through the mine, the other does not.
     let (asked, ..) = walk(4, 1, None);
     assert_eq!(asked, Some((ReqKind::SelectOption, 2)));
     let outcomes: Vec<bool> = (0..2).map(|i| walk(4, 1, Some(i)).2).collect();
     assert!(outcomes.contains(&true) && outcomes.contains(&false));
 }
 
-/// `PushUnitStep` com minas: o herói empurrado dispara as minas inimigas do meio do caminho; as
-/// do fim saem dele (o empurrão pára antes e conta como colisão).
+/// `PushUnitStep` with mines: the pushed hero fires the enemy mines in the middle of the path; those
+/// at the end are out of it (the push stops before and counts as a collision).
 #[test]
 fn push_triggers_mines_in_the_middle_and_stops_before_the_ones_at_the_end() {
     let push = |mine_at: usize| {
@@ -3609,15 +3651,15 @@ fn push_triggers_mines_in_the_middle_and_stops_before_the_ones_at_the_end() {
     assert_eq!(push(4), (Some(3), Some(Val::Bool(true)), false));
 }
 
-/// `DirectionalMoveUnitsStep` (Cold Snap, Snowstorm, Blizzard): os inimigos no raio andam uma casa
-/// na direção, todos de uma vez (quem anda não bloqueia quem vem atrás); quem não pode andar
-/// continua bloqueando e leva consigo quem está na frente dele.
+/// `DirectionalMoveUnitsStep` (Cold Snap, Snowstorm, Blizzard): enemies in the radius walk one tile
+/// in the direction, all at once (whoever moves does not block whoever comes behind); whoever cannot move
+/// keeps blocking and takes along whoever is in front of them.
 #[test]
 fn directional_move_units_shifts_the_enemies_together_and_blockers_hold() {
     let shift = |blocker: bool| {
         let (g, mut st) = game(&["Wasp"], &["Brogan"]);
         let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
-        // Um lacaio inimigo que não é pesado (o pesado com apoio é imune).
+        // An enemy minion that is not heavy (the heavy one with support is immune).
         let minion = st.minions[1]
             .iter()
             .copied()
@@ -3650,14 +3692,14 @@ fn directional_move_units_shifts_the_enemies_together_and_blockers_hold() {
         let at = |e| line.iter().position(|t| st.pos[e as usize] == Some(*t));
         (at(brogan), at(minion))
     };
-    // Os dois andam uma casa na direção, mesmo com um na frente do outro.
+    // Both walk one tile in the direction, even with one in front of the other.
     assert_eq!(shift(false), (Some(2), Some(3)));
-    // Com um aliado de quem age parado no destino do da frente, nenhum dos dois anda.
+    // With an ally of whoever acts standing at the destination of the front one, neither walks.
     assert_eq!(shift(true), (Some(1), Some(2)));
 }
 
-/// O Totem da Tali (`MINION_PROTECTION` com `sacrifice_origin_token`): o lacaio aliado ao lado
-/// dele derrotado não sai do tabuleiro, e a ficha sai no lugar dele (com o efeito que ela leva).
+/// Tali's Totem (`MINION_PROTECTION` with `sacrifice_origin_token`): the allied minion next to
+/// it defeated does not leave the board, and the token leaves in its place (with the effect it carries).
 #[test]
 fn totem_sacrifices_itself_instead_of_the_defeated_minion() {
     use goa2::domain::state::TokenType;
@@ -3690,16 +3732,16 @@ fn totem_sacrifices_itself_instead_of_the_defeated_minion() {
     create_effect(&g, &mut st, protection);
     assert_eq!(st.active_effects.len(), 1);
     run(&g, &mut st, vec![Step::defeat(minion, Some(brogan))]);
-    assert!(st.pos[minion as usize].is_some(), "o lacaio fica");
-    assert!(st.pos[totem as usize].is_none(), "o Totem sai");
-    assert!(st.active_effects.is_empty(), "e leva o efeito");
-    // Sem o Totem, a derrota vale.
+    assert!(st.pos[minion as usize].is_some(), "the minion stays");
+    assert!(st.pos[totem as usize].is_none(), "the Totem leaves");
+    assert!(st.active_effects.is_empty(), "and takes the effect");
+    // Without the Totem, the defeat applies.
     run(&g, &mut st, vec![Step::defeat(minion, Some(brogan))]);
     assert!(st.pos[minion as usize].is_none());
 }
 
-/// Hanu, linha Journey: o herói inimigo trocado fica imune a todos (os aliados dele também) neste
-/// turno; Hanu não; e no fim do turno a troca de volta acontece sem olhar a imunidade.
+/// Hanu, Journey line: the swapped enemy hero becomes immune to everyone (their allies too) this
+/// turn; Hanu does not; and at the end of the turn the swap back happens without looking at immunity.
 #[test]
 fn hanu_journey_immunizes_the_swapped_hero_and_swaps_back_at_end_of_turn() {
     let (g, mut st) = game(&["Hanu"], &["Brogan"]);
@@ -3726,14 +3768,14 @@ fn hanu_journey_immunizes_the_swapped_hero_and_swaps_back_at_end_of_turn() {
         (st.pos[hanu as usize], st.pos[brogan as usize]),
         (brogan_at, hanu_at)
     );
-    // O imune é quem foi deslocado (`subject_id`), não quem criou o efeito.
+    // The immune one is whoever was displaced (`subject_id`), not whoever created the effect.
     assert!(is_immune_to_actor(&g, &st, brogan, Some(hanu)));
     assert!(!is_immune_to_actor(&g, &st, hanu, Some(brogan)));
     assert_eq!(st.active_effects.len(), 2);
     assert_eq!(st.active_effects[0].protected_unit(), brogan);
     assert_eq!(st.active_effects[0].source, hanu);
 
-    // Fim do turno: a troca de volta roda e os efeitos do turno saem.
+    // End of turn: the swap back runs and the turn's effects leave.
     goa2::engine::phases::end_turn(&g, &mut st);
     process_stack(&g, &mut st);
     assert_eq!(
@@ -3743,8 +3785,8 @@ fn hanu_journey_immunizes_the_swapped_hero_and_swaps_back_at_end_of_turn() {
     assert!(st.active_effects.is_empty());
 }
 
-/// Hanu, Hurry Up!: a iniciativa impressa da carta ainda não resolvida vira 11 (os itens e outros
-/// bônus continuam somando) até a carta mudar de estado; voltar a NÃO RESOLVIDA não a traz de volta.
+/// Hanu, Hurry Up!: the printed initiative of the not yet resolved card becomes 11 (items and other
+/// bonuses keep adding) until the card changes state; going back to UNRESOLVED does not bring it back.
 #[test]
 fn hanu_hurry_up_overrides_the_printed_initiative_until_the_card_changes_state() {
     use goa2::data::CardState;
@@ -3768,20 +3810,24 @@ fn hanu_hurry_up_overrides_the_printed_initiative_until_the_card_changes_state()
     run(&g, &mut st, vec![set()]);
     assert_eq!(initiative(&st), 11);
 
-    // Resolver a carta apaga o override; o estado volta a ser o impresso.
+    // Resolving the card erases the override; the state goes back to the printed one.
     st.cards[card as usize].set_state(CardState::Resolved);
     assert_eq!(initiative(&st), printed);
     st.cards[card as usize].set_state(CardState::Unresolved);
-    assert_eq!(initiative(&st), printed, "o override não volta sozinho");
+    assert_eq!(
+        initiative(&st),
+        printed,
+        "the override does not come back by itself"
+    );
 
-    // Carta que não está NÃO RESOLVIDA não recebe o override.
+    // A card that is not UNRESOLVED does not receive the override.
     st.cards[card as usize].set_state(CardState::Resolved);
     run(&g, &mut st, vec![set()]);
     assert_eq!(st.cards[card as usize].initiative_override, 0);
 }
 
-/// Hanu, The Ultimate Trick: com a ultimate (nível 8), o Hurry Up! cria um CONTROL_NEXT_ACTION e,
-/// enquanto o alvo resolve a carta marcada, o pedido dele vai para o Hanu (`controlled_hero_id`).
+/// Hanu, The Ultimate Trick: with the ultimate (level 8), Hurry Up! creates a CONTROL_NEXT_ACTION and,
+/// while the target resolves the marked card, their request goes to Hanu (`controlled_hero_id`).
 #[test]
 fn hanu_ultimate_remaps_the_requests_of_the_controlled_hero() {
     use goa2::data::CardState;
@@ -3797,7 +3843,7 @@ fn hanu_ultimate_remaps_the_requests_of_the_controlled_hero() {
         hero_key: Key::HurryTarget,
     };
 
-    // Sem o nível 8, nada acontece.
+    // Without level 8, nothing happens.
     run(&g, &mut st, vec![control()]);
     assert!(st.active_effects.is_empty());
     st.heroes[0].level = 8;
@@ -3805,29 +3851,29 @@ fn hanu_ultimate_remaps_the_requests_of_the_controlled_hero() {
     assert_eq!(st.active_effects.len(), 1);
     assert_eq!(st.active_effects[0].controlled_card, Some(card));
 
-    // O alvo pede algo no próprio turno: quem responde é o Hanu.
+    // The target asks for something on their own turn: whoever answers is Hanu.
     st.current_actor = Some(brogan);
     st.resolution_owner = Some(1);
     let pick = || Step::Select(Box::new(SelectStep::unit("Pick", Key::VictimId, vec![])));
     run(&g, &mut st, vec![pick()]);
-    let request = st.request.clone().expect("pedido em aberto");
+    let request = st.request.clone().expect("open request");
     assert_eq!(request.player, goa2::engine::Player::Hero(0));
     assert_eq!(request.controlled, Some(1));
 
-    // Num turno que não é dele (a defesa que outro o faz jogar), ele responde sozinho.
+    // On a turn that is not theirs (the defense that another makes them play), they answer by themselves.
     st.request = None;
     st.stack.clear();
     st.resolution_owner = Some(0);
     run(&g, &mut st, vec![pick()]);
-    let request = st.request.clone().expect("pedido em aberto");
+    let request = st.request.clone().expect("open request");
     assert_eq!(request.player, goa2::engine::Player::Hero(1));
     assert_eq!(request.controlled, None);
 }
 
-/// Emmitt, Alternative Timelines (nível 8): joga duas cartas por turno. A segunda é confirmada
-/// depois da primeira (o planejamento dele fica aberto até ele fechar), o desfazer devolve a
-/// segunda primeiro, e depois da revelação ele devolve uma das duas à mão antes de qualquer herói
-/// agir.
+/// Emmitt, Alternative Timelines (level 8): plays two cards per turn. The second is confirmed
+/// after the first (their planning stays open until they close it), the undo gives back the
+/// second first, and after the reveal they return one of the two to the hand before any hero
+/// acts.
 #[test]
 fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
     use goa2::domain::state::Phase;
@@ -3842,7 +3888,7 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
         st.heroes[0].hand[2],
     );
 
-    // Sem a ultimate, a segunda carta é recusada.
+    // Without the ultimate, the second card is refused.
     commit_card(&g, &mut st, 0, first).unwrap();
     assert!(!planning_open_for_second_card(&g, &st, 0));
     assert_eq!(
@@ -3851,7 +3897,7 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
     );
     uncommit_card(&mut st, 0).unwrap();
 
-    // Com ela, o planejamento dele fica aberto depois da primeira.
+    // With it, their planning stays open after the first.
     st.heroes[0].level = 8;
     assert_eq!(
         finish_planning(&g, &mut st, 0),
@@ -3866,8 +3912,8 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
         Err(InputError::AlreadyCommittedTwo(0))
     );
 
-    // Desfazer: a segunda volta primeiro, a primeira passa a ser a da vez de novo; o "terminei"
-    // cai com o desfazer.
+    // Undo: the second goes back first, the first becomes the current one again; the "done"
+    // falls with the undo.
     assert_eq!(uncommit_card(&mut st, 0), Ok(second));
     assert_eq!(st.heroes[0].current, Some(first));
     assert!(planning_open_for_second_card(&g, &st, 0));
@@ -3881,7 +3927,7 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
     assert!(!st.heroes[0].planning_done);
     assert!(st.pending_inputs.is_empty());
 
-    // As duas de novo; o último herói a confirmar revela tudo.
+    // Both again; the last hero to confirm reveals everything.
     commit_card(&g, &mut st, 0, first).unwrap();
     commit_card(&g, &mut st, 0, second).unwrap();
     assert_eq!(st.phase, Phase::Planning);
@@ -3890,12 +3936,12 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
     process_stack(&g, &mut st);
     assert_eq!(st.phase, Phase::Resolution);
     assert_eq!(st.heroes[0].extra, Some(second));
-    let request = st.request.clone().expect("o Emmitt devolve uma carta");
+    let request = st.request.clone().expect("Emmitt returns a card");
     assert_eq!(request.kind, ReqKind::SelectCard);
     assert_eq!(request.player, goa2::engine::Player::Hero(0));
     assert_eq!(request.options, [Sel::Card(first), Sel::Card(second)]);
 
-    // A carta devolvida volta à mão e a outra fica como a da vez.
+    // The returned card goes back to the hand and the other stays as the current one.
     submit_input(&mut st, Sel::Card(second)).unwrap();
     process_stack(&g, &mut st);
     assert!(st.heroes[0].hand.contains(&second));
@@ -3903,8 +3949,8 @@ fn emmitt_ultimate_plans_two_cards_and_retrieves_one_after_the_reveal() {
     assert_eq!(st.heroes[0].current, Some(first));
 }
 
-/// Emmitt, Reverse Time: a inversão de iniciativa só vale no turno seguinte ao da carta e na mesma
-/// rodada.
+/// Emmitt, Reverse Time: the initiative inversion only applies on the turn after the card's and in the same
+/// round.
 #[test]
 fn emmitt_reverse_time_only_reverses_the_next_turn_of_the_same_round() {
     use goa2::engine::phases::initiative_is_reversed;
@@ -3925,28 +3971,28 @@ fn emmitt_reverse_time_only_reverses_the_next_turn_of_the_same_round() {
         )
     };
     create_effect(&g, &mut st, reverse);
-    assert!(!initiative_is_reversed(&st), "no turno da carta ainda não");
+    assert!(!initiative_is_reversed(&st), "on the card's turn, not yet");
     st.turn = 3;
     assert!(initiative_is_reversed(&st));
     st.turn = 4;
-    assert!(!initiative_is_reversed(&st), "dura só um turno");
+    assert!(!initiative_is_reversed(&st), "lasts only one turn");
     st.turn = 3;
     st.round = 3;
     assert!(
         !initiative_is_reversed(&st),
-        "não passa de uma rodada para a outra"
+        "does not carry from one round to the next"
     );
 }
 
-/// Emmitt, o instantâneo da virada do turno: `RemainedInPlace` e `HasTurnStartPosition` leem
-/// `last_turn_positions`, e o `ResolveTurnStartHex` só devolve a casa se ela estiver livre.
+/// Emmitt, the turn-change snapshot: `RemainedInPlace` and `HasTurnStartPosition` read
+/// `last_turn_positions`, and `ResolveTurnStartHex` only returns the tile if it is free.
 #[test]
 fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
     let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
     let (emmitt, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let check = |st: &State, f: Filter, e: EntityId| f.bind(&g, st).check(&g, st, Cand::Entity(e));
 
-    // Sem instantâneo, ninguém tem casa de início de turno.
+    // Without a snapshot, nobody has a turn-start tile.
     st.last_turn_positions = std::sync::Arc::new([]);
     assert!(!check(&st, Filter::HasTurnStartPosition, brogan));
     assert!(!check(&st, Filter::RemainedInPlace, brogan));
@@ -3955,8 +4001,8 @@ fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
     assert!(check(&st, Filter::HasTurnStartPosition, brogan));
     assert!(check(&st, Filter::RemainedInPlace, brogan));
 
-    // Saiu da casa (o outro herói é quem ocupa a casa dele agora): perdeu o "ficou no lugar", mas
-    // ainda tem a casa de início do turno, que agora está ocupada.
+    // Left the tile (the other hero is the one occupying their tile now): lost "stayed in place", but
+    // still has the turn-start tile, which is now occupied.
     let (emmitt_at, brogan_at) = (st.pos[emmitt as usize], st.pos[brogan as usize]);
     st.remove(brogan);
     st.remove(emmitt);
@@ -3965,8 +4011,8 @@ fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
     assert!(!check(&st, Filter::RemainedInPlace, brogan));
     assert!(check(&st, Filter::HasTurnStartPosition, brogan));
 
-    // A casa de início de turno do Emmitt está ocupada pelo Brogan: o passo falha (e aborta a ação
-    // se é obrigatório); com a casa livre, publica a casa.
+    // Emmitt's turn-start tile is occupied by Brogan: the step fails (and aborts the action
+    // if mandatory); with the tile free, it publishes the tile.
     st.ctx.set(Key::BttfTarget, Val::Entity(emmitt));
     let resolve = || Step::ResolveTurnStartHex {
         unit_key: Key::BttfTarget,
@@ -3977,13 +4023,13 @@ fn emmitt_turn_start_filters_read_the_snapshot_and_the_hex_must_be_free() {
     st.remove(brogan);
     run(&g, &mut st, vec![resolve()]);
     let Some(Val::Hex(h)) = st.ctx.get(Key::BttfTargetHex) else {
-        panic!("a casa livre devia sair");
+        panic!("the free tile should come out");
     };
     assert_eq!(g.board.tile_at(*h), emmitt_at);
 }
 
-/// NebKher, a topologia: a divisão separa os dois lados e deixa a linha passar; o isolamento é de
-/// mão única (quem conjurou alcança todos, a linha alcança quem conjurou, os outros não).
+/// NebKher, the topology: the split separates the two sides and lets the line through; the isolation is
+/// one-way (whoever cast reaches everyone, the line reaches whoever cast, the others do not).
 #[test]
 fn nebkher_topology_split_and_isolation_are_directional() {
     use goa2::domain::board::Hex;
@@ -4010,11 +4056,11 @@ fn nebkher_topology_split_and_isolation_are_directional() {
         }
     };
 
-    // Sem efeito, tudo se enxerga.
+    // Without an effect, everything is visible.
     assert!(are_connected(&g, &st, at(-3, 0), at(2, 0), &[]));
 
-    // Divisão pela linha q = 0: os dois lados não se alcançam (nos dois sentidos), a linha alcança
-    // os dois, e a distância entre lados é o infinito do Python.
+    // Split by the line q = 0: the two sides do not reach each other (in both directions), the line reaches
+    // both, and the distance between sides is Python's infinity.
     create_effect(&g, &mut st, effect(EffectType::TopologySplit, 0, None));
     assert!(!are_connected(&g, &st, at(-3, 0), at(2, 0), &[]));
     assert!(!are_connected(&g, &st, at(2, 0), at(-3, 0), &[]));
@@ -4024,8 +4070,8 @@ fn nebkher_topology_split_and_isolation_are_directional() {
     assert_eq!(distance(&g, &st, at(-3, 0), at(2, 0), &[]), INF);
     assert_eq!(distance(&g, &st, at(-3, 0), at(0, 0), &[]), 3);
 
-    // Isolamento de quem está em `home`, com a linha logo ao lado dele: quem conjurou ignora o
-    // efeito.
+    // Isolation of whoever is at `home`, with the line right beside them: whoever cast ignores the
+    // effect.
     st.active_effects.clear();
     goa2::engine::active::sync_topology(&mut st);
     let home = g.board.tile(st.pos[me as usize].unwrap()).hex;
@@ -4036,12 +4082,12 @@ fn nebkher_topology_split_and_isolation_are_directional() {
         effect(EffectType::TopologyIsolation, value, Some(home)),
     );
     assert!(are_connected(&g, &st, home, at(value + 2, 0), &[]));
-    // Ninguém alcança quem conjurou: nem do outro lado, nem do mesmo lado dele (a casa é a ilha)...
+    // Nobody reaches whoever cast: neither from the other side nor from the same side as them (the tile is the island)...
     assert!(!are_connected(&g, &st, at(value + 2, 0), home, &[]));
     assert!(!are_connected(&g, &st, at(home.q - 1, home.r), home, &[]));
-    // ...só a linha da divisão alcança.
+    // ...only the split line reaches.
     assert!(are_connected(&g, &st, at(value, 0), home, &[]));
-    // E a divisão continua valendo entre as outras casas.
+    // And the split still holds between the other tiles.
     assert!(!are_connected(
         &g,
         &st,
@@ -4051,8 +4097,8 @@ fn nebkher_topology_split_and_isolation_are_directional() {
     ));
 }
 
-/// NebKher, Illusionary Force e Army: enquanto quem criou o efeito age, toda ficha de Illusion
-/// conta como lacaio amigo corpo a corpo; para outro agindo, ou sem o efeito, não.
+/// NebKher, Illusionary Force and Army: while whoever created the effect acts, every Illusion token
+/// counts as a friendly melee minion; for another acting, or without the effect, it does not.
 #[test]
 fn nebkher_illusion_counts_as_a_friendly_minion_only_for_the_effect_owner() {
     use goa2::domain::state::TokenType;
@@ -4069,7 +4115,10 @@ fn nebkher_illusion_counts_as_a_friendly_minion_only_for_the_effect_owner() {
             .into_iter()
             .all(|f| f.bind(&g, st).check(&g, st, Cand::Entity(token)))
     };
-    assert!(!is_friendly_minion(&st), "sem o efeito é só uma ficha");
+    assert!(
+        !is_friendly_minion(&st),
+        "without the effect it is just a token"
+    );
 
     let scope = EffectScope {
         shape: Shape::Global,
@@ -4087,17 +4136,17 @@ fn nebkher_illusion_counts_as_a_friendly_minion_only_for_the_effect_owner() {
         )
     };
     create_effect(&g, &mut st, illusion);
-    assert!(is_friendly_minion(&st), "quem criou o efeito age");
+    assert!(is_friendly_minion(&st), "whoever created the effect acts");
     st.current_actor = Some(brogan);
     assert!(
         !is_friendly_minion(&st),
-        "o outro herói age: é só uma ficha"
+        "the other hero acts: it is just a token"
     );
 }
 
-/// NebKher, Mind Grip: quem copia a carta é o `hero` do `build_steps`, e a passiva da ultimate
-/// vale só se a ultimate dele é a da carta (`ultimate_card.id`), não qualquer ultimate. A caça em
-/// escala achou a Mortimer: a NebKher no nível 8 copiava o `crowd_surf` com 5 voltas em vez de 3.
+/// NebKher, Mind Grip: whoever copies the card is `build_steps`'s `hero`, and the ultimate's passive
+/// only applies if their ultimate is the card's (`ultimate_card.id`), not any ultimate. The large-scale
+/// hunt found Mortimer: NebKher at level 8 copied `crowd_surf` with 5 laps instead of 3.
 #[test]
 fn copied_card_checks_the_performers_ultimate_by_id() {
     let (g, mut st) = game(&["Mortimer", "Ignatia"], &["NebKher"]);
@@ -4108,15 +4157,15 @@ fn copied_card_checks_the_performers_ultimate_by_id() {
         let card = card_by_effect(&g, owner, id);
         goa2::effects::get_steps(&g, &st, performer, card).len()
     };
-    // Mortimer, Master of Puppets: o dono ganha as 5 voltas; a NebKher (ultimate diferente) não.
+    // Mortimer, Master of Puppets: the owner gets the 5 laps; NebKher (different ultimate) does not.
     assert!(steps(0, 0, "crowd_surf") > steps(2, 0, "crowd_surf"));
-    // Ignatia, Chaos Incarnate: o dono ganha a repetição; a NebKher não.
+    // Ignatia, Chaos Incarnate: the owner gets the repeat; NebKher does not.
     assert!(steps(1, 1, "playing_with_fire") > steps(2, 1, "playing_with_fire"));
 }
 
-/// NebKher, os dois filtros da Phantasmal Sentry e da Mind Grip: `AdjacentToToken` só vale com a
-/// ficha a até `max_range` de quem age, e `HasPreviousSlotCard` só com carta na vaga anterior
-/// (a mutação que ignora o alcance e a que conta uma vaga sem carta passam nas fixtures).
+/// NebKher, the two filters of Phantasmal Sentry and Mind Grip: `AdjacentToToken` only applies with the
+/// token within `max_range` of whoever acts, and `HasPreviousSlotCard` only with a card in the previous slot
+/// (the mutation that ignores range and the one that counts a slot with no card pass in the fixtures).
 #[test]
 fn nebkher_token_and_previous_slot_filters() {
     use goa2::domain::state::TokenType;
@@ -4132,15 +4181,15 @@ fn nebkher_token_and_previous_slot_filters() {
         token_type: TokenType::Illusion,
         max_range,
     };
-    // O Brogan está longe da NebKher: a ficha ao lado dele só vale com alcance de sobra.
+    // Brogan is far from NebKher: the token beside him only applies with range to spare.
     assert!(!check(&st, adjacent(1)));
     assert!(check(&st, adjacent(100)));
-    // Sem ficha ao lado, não vale com alcance nenhum.
+    // With no token beside, it does not apply with any range.
     st.remove(token);
     assert!(!check(&st, adjacent(100)));
     let _ = me;
 
-    // A vaga anterior é a do turno `turn - 2` (de zero): sem vaga, ou com a vaga sem carta, não.
+    // The previous slot is the one of turn `turn - 2` (from zero): with no slot, or with the slot having no card, no.
     let card = st.heroes[1].hand[0];
     st.turn = 1;
     st.heroes[1].played = vec![Some(card)];
@@ -4154,10 +4203,10 @@ fn nebkher_token_and_previous_slot_filters() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Gydion (lote 12): o livro de feitiços e as peças que ele trouxe
+// Gydion (batch 12): the spellbook and the pieces it brought
 // ---------------------------------------------------------------------------------------
 
-/// O feitiço do herói `hero` com este id.
+/// The spell of hero `hero` with this id.
 fn spell(g: &Game, hero: usize, id: &str) -> u16 {
     g.heroes[hero]
         .spells
@@ -4166,7 +4215,7 @@ fn spell(g: &Game, hero: usize, id: &str) -> u16 {
         .unwrap()
 }
 
-/// Os nomes dos tipos dos eventos que saíram, na ordem, com o JSON de cada um.
+/// The names of the event types that came out, in order, with each one's JSON.
 fn event_log(g: &Game, st: &mut State) -> Vec<serde_json::Value> {
     let events = st.take_events();
     events
@@ -4175,21 +4224,21 @@ fn event_log(g: &Game, st: &mut State) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// `PrepareSpellbookStep`: todo feitiço fora do livro volta virado para baixo, em ordem de id (o
-/// evento lista os ids ordenados e quantos há no livro depois), e o efeito de um feitiço gasto
-/// acaba junto com ele.
+/// `PrepareSpellbookStep`: every spell outside the book goes back face down, in id order (the
+/// event lists the sorted ids and how many are in the book afterwards), and the effect of a spent spell
+/// ends along with it.
 #[test]
 fn prepare_spellbook_returns_every_spent_spell_facedown_in_id_order() {
     use goa2::data::CardState;
     use goa2::domain::wire::Events;
     let (g, mut st) = game(&["Gydion"], &["Brogan"]);
     st.events = Events::on();
-    // Todos os feitiços começam fora do livro, virados para cima.
+    // All the spells start outside the book, face up.
     for c in g.heroes[0].spells.clone() {
         assert_eq!(st.cards[c as usize].state, CardState::OutsideSpellbook);
         assert!(!st.cards[c as usize].facedown);
     }
-    // Um feitiço com efeito ativo (Shield): voltar ao livro o cancela.
+    // A spell with an active effect (Shield): going back to the book cancels it.
     let shield = spell(&g, 0, "shield");
     let me = st.hero_entity(0);
     let effect = ActiveEffect {
@@ -4233,7 +4282,7 @@ fn prepare_spellbook_returns_every_spent_spell_facedown_in_id_order() {
     assert_eq!(returned.len(), 22);
     assert_eq!(events[0]["metadata"]["spellbook_count"], 22);
 
-    // Com o livro cheio, repetir não devolve nada.
+    // With the book full, repeating returns nothing.
     run(&g, &mut st, vec![Step::PrepareSpellbook]);
     let events = event_log(&g, &mut st);
     assert_eq!(
@@ -4242,9 +4291,9 @@ fn prepare_spellbook_returns_every_spent_spell_facedown_in_id_order() {
     );
 }
 
-/// `CastSpellStep`: só os preparados e permitidos são oferecidos, e o ensaio tira o feitiço de
-/// ataque sem alvo (a Magic Missile com o inimigo longe). Escolhido, o feitiço sai do livro virado
-/// para cima, o evento `SPELL_CAST` sai e o menu da ação do feitiço abre para quem lança.
+/// `CastSpellStep`: only the prepared and allowed ones are offered, and the dry run removes the
+/// attack spell with no target (Magic Missile with the enemy far away). Once chosen, the spell leaves the book face
+/// up, the `SPELL_CAST` event comes out and the spell's action menu opens for the caster.
 #[test]
 fn cast_spell_offers_only_prepared_allowed_castable_spells() {
     use goa2::data::CardState;
@@ -4263,20 +4312,20 @@ fn cast_spell_offers_only_prepared_allowed_castable_spells() {
             caster: 0,
         }))
     };
-    // Sem feitiço preparado: nada a escolher, e a ação não aborta fora do ensaio.
+    // No prepared spell: nothing to choose, and the action does not abort outside the dry run.
     run(&g, &mut st, vec![cast()]);
     assert!(st.request.is_none() && st.stack.is_empty());
 
     run(&g, &mut st, vec![Step::PrepareSpellbook]);
     st.take_events();
     run(&g, &mut st, vec![cast()]);
-    let request = st.request.clone().expect("pede o feitiço");
+    let request = st.request.clone().expect("asks for the spell");
     assert_eq!(request.kind, ReqKind::SelectCard);
     assert_eq!(
         request.prompt.render(&g, &st, &request.options),
         "Choose a prepared spell to cast"
     );
-    // Os dois ataques não têm alvo (o Brogan está longe): só o movimento é oferecido.
+    // The two attacks have no target (Brogan is far away): only the movement is offered.
     assert_eq!(
         request.options,
         vec![Sel::Card(spell(&g, 0, "expeditious_retreat"))]
@@ -4295,8 +4344,8 @@ fn cast_spell_offers_only_prepared_allowed_castable_spells() {
     assert_eq!(events[0]["metadata"]["spell_id"], "expeditious_retreat");
     assert_eq!(events[0]["metadata"]["owner_id"], g.heroes[0].id.as_str());
     assert_eq!(events[0]["metadata"]["caster_id"], g.heroes[0].id.as_str());
-    // O menu do feitiço lançado: a ação primária (o movimento), mais as ações comuns da carta.
-    let request = st.request.clone().expect("pede a ação do feitiço");
+    // The cast spell's menu: the primary action (the movement), plus the card's ordinary actions.
+    let request = st.request.clone().expect("asks for the spell's action");
     assert_eq!(request.kind, ReqKind::ChooseAction);
     assert_eq!(
         request.prompt.render(&g, &st, &request.options),
@@ -4305,8 +4354,8 @@ fn cast_spell_offers_only_prepared_allowed_castable_spells() {
     assert_eq!(request.options[0], Sel::Action(Action::Movement));
 }
 
-/// `WishSequenceStep`: conta cada Wish e só o terceiro dá a vitória ao time de quem lançou, depois
-/// de o feitiço escolhido resolver. A sequência é fronteira de aborto de ação.
+/// `WishSequenceStep`: counts each Wish and only the third gives the victory to the caster's team, after
+/// the chosen spell resolves. The sequence is an action abort boundary.
 #[test]
 fn wish_sequence_counts_each_cast_and_wins_on_the_third() {
     use goa2::domain::board::Team;
@@ -4323,7 +4372,7 @@ fn wish_sequence_counts_each_cast_and_wins_on_the_third() {
     };
     assert!(wish().is_abort_boundary());
 
-    // O primeiro: conta, não há outro feitiço preparado para escolher, e o jogo segue.
+    // The first: counts, there is no other prepared spell to choose, and the game goes on.
     run(&g, &mut st, vec![wish()]);
     assert_eq!(st.heroes[0].wish_cast_count, 1);
     assert_eq!((st.phase, st.winner), (Phase::Resolution, None));
@@ -4348,8 +4397,8 @@ fn wish_sequence_counts_each_cast_and_wins_on_the_third() {
     assert_eq!(events[1]["metadata"]["winner_type"], "TEAM");
 }
 
-/// `RemovePreparedSpellsStep` (Find Familiar): tira até 3 feitiços preparados, um de cada vez, e
-/// pode parar. Tirar não é lançar.
+/// `RemovePreparedSpellsStep` (Find Familiar): removes up to 3 prepared spells, one at a time, and
+/// can stop. Removing is not casting.
 #[test]
 fn remove_prepared_spells_takes_up_to_three_and_can_stop() {
     use goa2::data::CardState;
@@ -4386,7 +4435,7 @@ fn remove_prepared_spells_takes_up_to_three_and_can_stop() {
     );
     submit_input(&mut st, Sel::Card(second)).unwrap();
     process_stack(&g, &mut st);
-    // Parar na terceira pergunta: o que foi tirado fica fora do livro, o resto fica.
+    // Stopping at the third question: what was removed stays out of the book, the rest stays.
     submit_input(&mut st, Sel::Choice(Choice::Skip)).unwrap();
     process_stack(&g, &mut st);
     assert!(st.request.is_none());
@@ -4407,8 +4456,8 @@ fn remove_prepared_spells_takes_up_to_three_and_can_stop() {
     assert_eq!(events[0]["metadata"]["spell_id"], "wish");
 }
 
-/// `RestoreSpentLifeCounterStep` (Energy Drain): devolve vidas ao time de quem lançou, nunca
-/// além das que ele tinha no começo.
+/// `RestoreSpentLifeCounterStep` (Energy Drain): gives lives back to the caster's team, never
+/// beyond what they had at the start.
 #[test]
 fn restore_spent_life_counter_stops_at_the_starting_supply() {
     use goa2::domain::board::Team;
@@ -4420,7 +4469,7 @@ fn restore_spent_life_counter_stops_at_the_starting_supply() {
     assert_eq!(st.lives[red], start);
     let restore = |amount| Step::RestoreSpentLifeCounter { hero: 0, amount };
 
-    // Nada gasto: nada a devolver, e nenhum evento.
+    // Nothing spent: nothing to give back, and no event.
     run(&g, &mut st, vec![restore(1)]);
     assert_eq!(st.lives[red], start);
     assert!(st.take_events().is_empty());
@@ -4436,15 +4485,15 @@ fn restore_spent_life_counter_stops_at_the_starting_supply() {
     assert_eq!(events[0]["metadata"]["remaining"], start - 1);
     assert_eq!(events[0]["metadata"]["reason"], "life_counter_restored");
 
-    // Pedir mais do que falta devolve só o que falta.
+    // Asking for more than what is missing gives back only what is missing.
     run(&g, &mut st, vec![restore(5)]);
     assert_eq!(st.lives[red], start);
     let events = event_log(&g, &mut st);
     assert_eq!(events[0]["metadata"]["change"], 1);
 }
 
-/// `CanBePlacedByActorFilter` (Banishment): só a prevenção de deslocamento que bloqueia `PLACE`
-/// impede; sem ator o filtro deixa passar.
+/// `CanBePlacedByActorFilter` (Banishment): only the displacement prevention that blocks `PLACE`
+/// prevents; with no actor the filter lets through.
 #[test]
 fn can_be_placed_by_actor_follows_the_placement_prevention() {
     let (g, mut st) = game(&["Gydion"], &["Brogan"]);
@@ -4470,14 +4519,14 @@ fn can_be_placed_by_actor_follows_the_placement_prevention() {
             DurationType::ThisTurn,
         )
     };
-    // Só o MOVE bloqueado: colocar ainda pode.
+    // Only MOVE blocked: placing is still allowed.
     create_effect(
         &g,
         &mut st,
         prevention(&[goa2::engine::active::DisplacementType::Move]),
     );
     assert!(passes(&st));
-    // O PLACE bloqueado contra heróis inimigos de quem criou o efeito: o Gydion não coloca.
+    // PLACE blocked against enemy heroes of whoever created the effect: Gydion does not place.
     st.active_effects.clear();
     create_effect(
         &g,
@@ -4485,15 +4534,15 @@ fn can_be_placed_by_actor_follows_the_placement_prevention() {
         prevention(&[goa2::engine::active::DisplacementType::Place]),
     );
     assert!(!passes(&st));
-    // Sem ninguém agindo, passa.
+    // With nobody acting, it passes.
     st.current_actor = None;
     assert!(passes(&st));
     st.current_actor = Some(me);
     assert!(!passes(&st));
 }
 
-/// `ForceDiscardStep(card_is_basic=...)` (Energy Drain e Cloud Kill): a vítima só escolhe entre
-/// as cartas da mão que passam na restrição; sem nenhuma, está a salvo.
+/// `ForceDiscardStep(card_is_basic=...)` (Energy Drain and Cloud Kill): the victim only chooses among
+/// the hand cards that pass the restriction; with none, they are safe.
 #[test]
 fn force_discard_kind_only_offers_the_matching_hand_cards() {
     let (g, mut st) = game(&["Gydion"], &["Brogan"]);
@@ -4512,7 +4561,7 @@ fn force_discard_kind_only_offers_the_matching_hand_cards() {
                 basic: want_basic,
             }],
         );
-        let request = st.request.clone().expect("a vítima escolhe");
+        let request = st.request.clone().expect("the victim chooses");
         assert_eq!(request.player, goa2::engine::Player::Hero(1));
         let expected: Vec<Sel> = hand
             .iter()
@@ -4520,7 +4569,7 @@ fn force_discard_kind_only_offers_the_matching_hand_cards() {
             .map(|&c| Sel::Card(c))
             .collect();
         assert_eq!(request.options, expected);
-        // Responde e deixa a cópia seguir: a carta vai para o descarte.
+        // Answers and lets the copy go on: the card goes to the discard pile.
         let Sel::Card(chosen) = request.options[0] else {
             unreachable!()
         };
@@ -4531,7 +4580,7 @@ fn force_discard_kind_only_offers_the_matching_hand_cards() {
         st.heroes[1].hand = hand.clone();
     }
 
-    // Sem carta que passe: a vítima está a salvo.
+    // With no card that passes: the victim is safe.
     st.heroes[1].hand.retain(|&c| !basic(c));
     run(
         &g,
@@ -4544,8 +4593,8 @@ fn force_discard_kind_only_offers_the_matching_hand_cards() {
     assert!(st.request.is_none());
 }
 
-/// O herói de várias peças (Razzle): a partida cria as peças à parte, só a primeira entra no
-/// tabuleiro (no nascimento) e o herói nunca está nele; a posição do herói é a da peça que age.
+/// The multi-piece hero (Razzle): the game creates the pieces separately, only the first enters the
+/// board (at spawn) and the hero is never on it; the hero's position is that of the piece that acts.
 #[test]
 fn multi_piece_hero_starts_with_one_piece_and_acts_through_the_bound_piece() {
     let (g, mut st) = game(&["Razzle"], &["Brogan"]);
@@ -4553,7 +4602,7 @@ fn multi_piece_hero_starts_with_one_piece_and_acts_through_the_bound_piece() {
     assert_eq!(g.heroes[0].pieces.len(), 4, "piece_supply");
     assert_eq!(
         st.pos[razzle as usize], None,
-        "o herói nunca está no tabuleiro"
+        "the hero is never on the board"
     );
     let on_board = st.piece_ids(&g, 0);
     assert_eq!(on_board, vec![g.heroes[0].pieces[0]]);
@@ -4562,7 +4611,7 @@ fn multi_piece_hero_starts_with_one_piece_and_acts_through_the_bound_piece() {
         g.entity_py_id(&st.entities[on_board[0] as usize]),
         "hero_razzle_piece_1"
     );
-    // Sem peça ligada o herói não tem casa; ligada, vale a casa da peça (e só a do dono).
+    // Without a linked piece the hero has no tile; linked, the piece's tile counts (and only the owner's).
     assert_eq!(st.hero_pos(0), None);
     st.set_acting_piece(Some(on_board[0]));
     assert_eq!(st.hero_pos(0), st.pos[on_board[0] as usize]);
@@ -4572,7 +4621,7 @@ fn multi_piece_hero_starts_with_one_piece_and_acts_through_the_bound_piece() {
     assert_eq!(st.hero_pos(1), st.pos[brogan as usize]);
 }
 
-/// Derrotar qualquer peça derrota o herói: todas saem do tabuleiro.
+/// Defeating any piece defeats the hero: all leave the board.
 #[test]
 fn defeating_one_piece_removes_every_piece_of_the_hero() {
     let (g, mut st) = game(&["Razzle"], &["Brogan"]);
@@ -4586,8 +4635,8 @@ fn defeating_one_piece_removes_every_piece_of_the_hero() {
     assert!(!st.has_board_presence(&g, 0));
 }
 
-/// As peças e o herói são o mesmo jogador: nenhuma é imune às ações dele, mesmo com o efeito
-/// de imunidade contra inimigos sobre a peça; o inimigo é barrado.
+/// The pieces and the hero are the same player: none is immune to their actions, even with the
+/// immunity-against-enemies effect on the piece; the enemy is barred.
 #[test]
 fn pieces_are_never_immune_to_their_own_hero() {
     let (g, mut st) = game(&["Razzle"], &["Brogan"]);
@@ -4615,8 +4664,8 @@ fn pieces_are_never_immune_to_their_own_hero() {
     assert!(!is_immune_to_actor(&g, &st, piece, Some(piece)));
 }
 
-/// Posições iniciais: o herói de várias peças só pode mudar de lugar com exatamente uma peça no
-/// tabuleiro (`len(get_piece_ids) == 1`).
+/// Starting positions: the multi-piece hero can only change place with exactly one piece on the
+/// board (`len(get_piece_ids) == 1`).
 #[test]
 fn starting_positions_need_exactly_one_piece_on_the_board() {
     let (g, mut st) = game(&["Razzle"], &["Brogan"]);
@@ -4624,12 +4673,12 @@ fn starting_positions_need_exactly_one_piece_on_the_board() {
     st.round = 1;
     st.turn = 1;
     let view = |st: &State| goa2::engine::starting_positions::position_view(&g, st, 0, &[]);
-    let one = view(&st).expect("uma peça: pode mudar de lugar");
+    let one = view(&st).expect("one piece: can change place");
     assert!(!one["destinations"].as_array().unwrap().is_empty());
     let (first, second) = (g.heroes[0].pieces[0], g.heroes[0].pieces[1]);
     put_next_to(&g, &mut st, second, first);
-    assert!(view(&st).is_none(), "duas peças: sem mudança de posição");
+    assert!(view(&st).is_none(), "two pieces: no change of position");
     st.remove(first);
     st.remove(second);
-    assert!(view(&st).is_none(), "nenhuma peça: sem mudança de posição");
+    assert!(view(&st).is_none(), "no pieces: no change of position");
 }

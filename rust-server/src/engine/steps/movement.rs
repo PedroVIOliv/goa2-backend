@@ -1,4 +1,4 @@
-//! Passos de movimento e deslocamento. Referência: `goa2/engine/steps/movement.py`.
+//! Movement and displacement steps. Reference: `goa2/engine/steps/movement.py`.
 
 use crate::data::{Stat, Trigger};
 use crate::domain::state::{EntityId, EntityKind, Game, State, TokenType};
@@ -13,22 +13,22 @@ use crate::engine::{
 };
 use crate::not_ported;
 
-/// `MoveSequenceStep` (`steps/movement.py`): escolhe o destino e anda. Só para ações de
-/// movimento. Os padrões são os do Python (`MoveSequence::new`).
+/// `MoveSequenceStep` (`steps/movement.py`): chooses the destination and moves. Only for movement
+/// actions. The defaults are Python's (`MoveSequence::new`).
 #[derive(Clone, Debug)]
 pub struct MoveSequence {
     pub unit: u8,
     pub range: i32,
-    /// Soma o valor calculado de movimento (`range_stat_type=MOVEMENT`).
+    /// Adds the computed movement value (`range_stat_type=MOVEMENT`).
     pub range_stat: bool,
     pub destination_key: Key,
     /// `pass_through_obstacles`.
     pub pass_through: bool,
     pub force_straight_line: bool,
-    /// Só destinos a exatamente o alcance.
+    /// Only destinations at exactly the range.
     pub force_full_distance: bool,
-    /// `unit_id` quando é o id cru de uma peça (o defensor de várias peças que anda à força):
-    /// anda a peça, sem passar pela peça ligada.
+    /// `unit_id` when it is a piece's raw id (the multi-piece defender who is forced to move):
+    /// the piece moves, without going through the bound piece.
     pub piece: Option<EntityId>,
 }
 
@@ -49,8 +49,8 @@ impl MoveSequence {
 
     pub fn resolve(&self, optional: bool, game: &Game, st: &mut State) -> StepResult {
         let destination_key = self.destination_key;
-        // `resolve_board_actor`: o herói de várias peças age pela peça ligada; um id de peça vale
-        // por ela mesma.
+        // `resolve_board_actor`: the multi-piece hero acts through the bound piece; a piece id counts
+        // as itself.
         let actor = match self.piece {
             Some(piece) => piece,
             None => st.board_actor(st.hero_entity(self.unit)),
@@ -61,13 +61,13 @@ impl MoveSequence {
             self.range
         };
         let range = effective_range(game, st, actor, action_range);
-        // A aura de movimento (`get_movement_aura`) de uma carta ativa do herói: o movimento
-        // atravessa obstáculos.
+        // The movement aura (`get_movement_aura`) of an active card of the hero: the movement
+        // passes through obstacles.
         let pass_through = self.pass_through
             || rules::active_aura_cards(game, st, self.unit)
                 .any(|c| game.effect(c).is_some_and(|e| e.moves_through_obstacles));
-        // MOVEMENT_AURA_ZONE (Trailblazer): medida no começo do movimento, em quem está no
-        // escopo e não ignora o efeito por imunidade.
+        // MOVEMENT_AURA_ZONE (Trailblazer): measured at the start of the movement, on whoever is in
+        // scope and does not ignore the effect through immunity.
         let pass_through = pass_through
             || (active::has_type(st, active::EffectType::MovementAuraZone)
                 && movement_aura_zone_grants_slow(game, st, actor));
@@ -129,8 +129,8 @@ impl MoveSequence {
     }
 }
 
-/// Algum MOVEMENT_AURA_ZONE ativo que dá `grants_pass_through_obstacles` cobre `actor`?
-/// A conta fica fora do `resolve` (`#[inline(never)]`): quase nunca há uma aura destas.
+/// Does some active MOVEMENT_AURA_ZONE that gives `grants_pass_through_obstacles` cover `actor`?
+/// The computation stays out of `resolve` (`#[inline(never)]`): there is almost never such an aura.
 #[inline(never)]
 fn movement_aura_zone_grants_slow(game: &Game, st: &State, actor: EntityId) -> bool {
     let Some(at) = st.pos[actor as usize] else {
@@ -145,7 +145,7 @@ fn movement_aura_zone_grants_slow(game: &Game, st: &State, actor: EntityId) -> b
     })
 }
 
-/// `MoveSequenceStep._get_effective_range`: o teto de MOVEMENT_ZONE (é sempre ação de movimento).
+/// `MoveSequenceStep._get_effective_range`: the MOVEMENT_ZONE cap (it is always a movement action).
 fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
     let Some(loc) = st.pos[unit as usize] else {
         return range;
@@ -169,7 +169,7 @@ fn effective_range(game: &Game, st: &State, unit: EntityId, range: i32) -> i32 {
     max_range
 }
 
-/// Há alguma mina no tabuleiro? (as 4 fichas de mina, não todas as entidades)
+/// Is there any mine on the board? (the 4 mine tokens, not all the entities)
 pub(crate) fn mines_on_board(st: &State) -> bool {
     [TokenType::MineBlast, TokenType::MineDud]
         .into_iter()
@@ -180,40 +180,40 @@ pub(crate) fn mines_on_board(st: &State) -> bool {
         })
 }
 
-/// A casa de destino guardada no contexto (o Python guarda `Hex` ou o dicionário dele).
+/// The destination tile stored in the context (Python stores a `Hex` or its dictionary).
 pub(crate) fn ctx_hex(st: &State, k: Key) -> Option<crate::domain::board::Hex> {
     match st.ctx.get(k) {
         Some(Val::Hex(h)) => Some(*h),
-        Some(v) if v.truthy() => not_ported!("chave {k} com {v:?} no lugar de casa"),
+        Some(v) if v.truthy() => not_ported!("key {k} with {v:?} where a tile was expected"),
         _ => None,
     }
 }
 
-/// Quem desloca: `current_actor_id`; sem ele o Python passa "system", que não é entidade.
+/// Who displaces: `current_actor_id`; without it Python passes "system", which is not an entity.
 fn displacing_actor(st: &State) -> EntityId {
     st.current_actor
-        .unwrap_or_else(|| not_ported!("deslocamento sem quem age (\"system\")"))
+        .unwrap_or_else(|| not_ported!("displacement with no one acting (\"system\")"))
 }
 
-/// `MoveUnitStep` (`steps/movement.py`). Os padrões são os do Python.
+/// `MoveUnitStep` (`steps/movement.py`). The defaults are Python's.
 #[derive(Clone, Debug)]
 pub struct MoveUnit {
     pub unit: UnitRef,
     pub destination_key: Key,
-    /// `target_hex_arg`: tem precedência sobre `destination_key`.
+    /// `target_hex_arg`: takes precedence over `destination_key`.
     pub target_hex: Option<crate::domain::board::Hex>,
     pub range: i32,
     pub is_movement_action: bool,
     pub pass_through: bool,
     pub force_straight_line: bool,
-    /// `crossed_obstacles_output_key`: guarda a lista das casas por onde passou (sem a de
-    /// chegada) que eram obstáculo, quando o movimento é em linha reta; vazia nos outros.
+    /// `crossed_obstacles_output_key`: stores the list of tiles passed through (without the arrival
+    /// tile) that were obstacles, when the movement is in a straight line; empty in the others.
     pub crossed_obstacles_key: Option<Key>,
-    /// `success_output_key`: `true` se o movimento aconteceu; a chave é tirada antes de cada
-    /// tentativa (também quando o passo é pulado: `Step::on_skip`).
+    /// `success_output_key`: `true` if the movement happened; the key is removed before each
+    /// attempt (also when the step is skipped: `Step::on_skip`).
     pub success_key: Option<Key>,
-    /// `mine_path_prechosen`: a cópia que volta à pilha depois do `MinePathChoiceStep`, que já
-    /// escolheu as minas em `triggered_mine_ids`: não detecta de novo.
+    /// `mine_path_prechosen`: the copy that goes back to the stack after `MinePathChoiceStep`, which already
+    /// chose the mines in `triggered_mine_ids`: does not detect again.
     pub mine_path_prechosen: bool,
 }
 
@@ -252,10 +252,10 @@ impl MoveUnit {
             return StepResult::done();
         };
         let Some(end) = game.board.tile_at(dest) else {
-            not_ported!("MoveUnitStep para fora do tabuleiro")
+            not_ported!("MoveUnitStep to outside the board")
         };
-        // `can_be_moved` e `can_move`. A distância de MOVEMENT_ZONE é a da topologia; sem
-        // topologia, a geométrica (com topologia o caminho já para).
+        // `can_be_moved` and `can_move`. The MOVEMENT_ZONE distance is the topology's; without
+        // topology, the geometric one (with topology the path already stops).
         let actor = st.current_actor.unwrap_or(unit);
         let distance = game.board.tile(start).hex.distance(dest) as i32;
         if !rules::can_be_displaced(game, st, unit, actor, DisplacementType::Move)
@@ -292,8 +292,8 @@ impl MoveUnit {
         if !valid {
             return StepResult::done();
         }
-        // Minas inimigas: só herói dispara. Com mais de um caminho de minas diferentes, o ator
-        // escolhe (`MinePathChoiceStep`) e este passo volta à pilha com a escolha feita.
+        // Enemy mines: only a hero triggers them. With more than one path of different mines, the actor
+        // chooses (`MinePathChoiceStep`) and this step goes back to the stack with the choice made.
         let mut mines: Vec<EntityId> = Vec::new();
         if self.mine_path_prechosen {
             mines = ctx_entities(st, Key::TriggeredMineIds);
@@ -360,9 +360,9 @@ impl MoveUnit {
         StepResult::then(vec![mine_trigger_step(st, mines, unit)])
     }
 
-    /// As minas inimigas que este movimento dispara (`MoveUnitStep`, "Mine detection"): em linha
-    /// reta, as do caminho (sem a casa de chegada); fora dela, as do único caminho possível, ou a
-    /// escolha entre vários.
+    /// The enemy mines this movement triggers (`MoveUnitStep`, "Mine detection"): in a straight
+    /// line, those on the path (without the arrival tile); off it, those of the only possible path, or the
+    /// choice among several.
     #[inline(never)]
     fn mine_hits(
         &self,
@@ -396,18 +396,18 @@ impl MoveUnit {
     }
 }
 
-/// O que `MoveUnit::mine_hits` achou.
+/// What `MoveUnit::mine_hits` found.
 enum MineHits {
     Hit(Vec<EntityId>),
     Choose,
 }
 
-/// O time de `unit` se for herói (só heróis disparam minas).
+/// `unit`'s team if it is a hero (only heroes trigger mines).
 fn hero_team(game: &Game, st: &State, unit: EntityId) -> Option<crate::domain::board::Team> {
     st.hero_of(unit).map(|h| game.heroes[h as usize].team)
 }
 
-/// As unidades da lista guardada em `key` (`triggered_mine_ids`).
+/// The units of the list stored in `key` (`triggered_mine_ids`).
 fn ctx_entities(st: &State, key: Key) -> Vec<EntityId> {
     match st.ctx.get(key) {
         Some(Val::List(items)) => items
@@ -421,8 +421,8 @@ fn ctx_entities(st: &State, key: Key) -> Vec<EntityId> {
     }
 }
 
-/// Guarda as chaves de sempre (`triggered_mine_ids`, `mine_victim_id`) e dá o `TriggerMineStep`
-/// de `mines` sobre `victim`.
+/// Stores the usual keys (`triggered_mine_ids`, `mine_victim_id`) and gives the `TriggerMineStep`
+/// of `mines` on `victim`.
 fn mine_trigger_step(st: &mut State, mines: Vec<EntityId>, victim: EntityId) -> Frame {
     st.ctx.set(
         Key::TriggeredMineIds,
@@ -432,8 +432,8 @@ fn mine_trigger_step(st: &mut State, mines: Vec<EntityId>, victim: EntityId) -> 
     Step::TriggerMine { mines, victim }.into()
 }
 
-/// `MinePathChoiceStep` (`steps/movement.py`): com mais de um caminho de minas até o destino, o
-/// ator escolhe (pelo índice) quais minas atravessar; a resposta vai para `triggered_mine_ids`.
+/// `MinePathChoiceStep` (`steps/movement.py`): with more than one path of mines to the destination, the
+/// actor chooses (by index) which mines to cross; the answer goes to `triggered_mine_ids`.
 pub fn mine_path_choice(
     destination_key: Key,
     range: i32,
@@ -477,7 +477,7 @@ pub fn mine_path_choice(
         return StepResult::done();
     }
     let Some(actor) = st.actor_hero() else {
-        not_ported!("MinePathChoiceStep sem ator");
+        not_ported!("MinePathChoiceStep with no actor");
     };
     let n = options.len();
     let info = options.iter().enumerate().map(|(i, o)| {
@@ -506,9 +506,9 @@ pub fn mine_path_choice(
     )
 }
 
-/// `TriggerMineStep` (`steps/movement.py`): as minas saem do tabuleiro (a explosiva dá o evento
-/// e um descarte forçado da vítima, que o dono dela torna imune a si mesmo) e a revelação é uma
-/// fronteira de desfazer (`rollback_reanchor_pending`).
+/// `TriggerMineStep` (`steps/movement.py`): the mines leave the board (the explosive one gives the event
+/// and a forced discard of the victim, which its owner makes immune to itself) and the reveal is an
+/// undo boundary (`rollback_reanchor_pending`).
 pub fn trigger_mine(mines: &[EntityId], game: &Game, st: &mut State) -> StepResult {
     if mines.is_empty() {
         return StepResult::done();
@@ -552,9 +552,9 @@ pub fn trigger_mine(mines: &[EntityId], game: &Game, st: &mut State) -> StepResu
     )
 }
 
-/// `MoveTowardTargetStep` (`steps/movement.py`): puxa a unidade em linha reta para a casa de
-/// `target_hex_key` até ficar ao lado dela (a casa mais perto do alvo não é o alvo). Sem linha
-/// reta, ou já ao lado, não faz nada. As seleções da carta é que checam o caminho livre.
+/// `MoveTowardTargetStep` (`steps/movement.py`): pulls the unit in a straight line to the tile of
+/// `target_hex_key` until it is next to it (the tile closest to the target is not the target). With no straight
+/// line, or already adjacent, does nothing. It is the card's selections that check the free path.
 pub fn move_toward_target(
     target_hex_key: Key,
     unit: UnitRef,
@@ -568,11 +568,11 @@ pub fn move_toward_target(
         return StepResult::done();
     };
     let origin = game.board.tile(from).hex;
-    // Fora de linha reta, `line_to` falha: nada acontece. A linha vai da origem (fora) ao alvo.
+    // Off a straight line, `line_to` fails: nothing happens. The line goes from the origin (outside) to the target.
     let Some(path) = origin.line_to(target) else {
         return StepResult::done();
     };
-    // A mesma realidade (a divisão bloquearia o puxão).
+    // The same reality (the split would block the pull).
     if !crate::engine::topology::are_connected(game, st, origin, target, &[mover]) {
         return StepResult::done();
     }
@@ -593,9 +593,9 @@ pub fn move_toward_target(
     ])
 }
 
-/// O caminho de um empurrão com minas no tabuleiro: a mina deixa a unidade passar, mas ela não
-/// pousa numa (as minas do fim do caminho saem dele e contam como colisão). Devolve as casas, da
-/// de partida à de chegada, e se o empurrão parou antes do fim.
+/// The path of a push with mines on the board: the mine lets the unit through, but it does not
+/// land on one (the mines at the end of the path leave it and count as a collision). Returns the tiles, from
+/// the starting one to the arrival one, and whether the push stopped before the end.
 #[inline(never)]
 fn push_path_with_mines(
     game: &Game,
@@ -644,9 +644,9 @@ fn push_path_with_mines(
     (path, stopped)
 }
 
-/// Cada casa do empurrão tem de estar na realidade da casa de partida e da anterior: a linha
-/// da divisão faz ponte, mas nenhum deslocamento a atravessa (`are_connected` do
-/// `PushUnitStep`, com a unidade empurrada na consulta).
+/// Each tile of the push must be in the reality of the starting tile and of the previous one: the
+/// split line bridges, but no displacement crosses it (`are_connected` of
+/// `PushUnitStep`, with the pushed unit in the query).
 fn push_connected(
     game: &Game,
     st: &State,
@@ -659,8 +659,8 @@ fn push_connected(
         && crate::engine::topology::are_connected(game, st, hex(prev), hex(next), &[target])
 }
 
-/// As minas inimigas que o empurrão atravessou (as casas do meio do caminho, sem a de partida e a
-/// de chegada): só um herói empurrado dispara.
+/// The enemy mines the push crossed (the tiles in the middle of the path, without the starting and
+/// arrival ones): only a pushed hero triggers them.
 fn pushed_mines(
     game: &Game,
     st: &State,
@@ -684,7 +684,7 @@ fn pushed_mines(
         .collect()
 }
 
-/// `PushUnitStep` (`steps/movement.py`), sem `source_hex`.
+/// `PushUnitStep` (`steps/movement.py`), without `source_hex`.
 #[allow(clippy::too_many_arguments)]
 pub fn push_unit(
     target_key: Key,
@@ -702,7 +702,7 @@ pub fn push_unit(
     };
     let distance = match distance_key.and_then(|k| st.ctx.some(k)) {
         Some(Val::Int(n)) => *n as i32,
-        Some(v) => not_ported!("distância de empurrão {v:?}"),
+        Some(v) => not_ported!("push distance {v:?}"),
         None => distance,
     };
     let Some(target_loc) = st.pos[target as usize] else {
@@ -731,9 +731,9 @@ pub fn push_unit(
         return StepResult::done();
     };
     let blocked = |t| rules::is_obstacle_for_actor(game, st, t, st.current_actor.or(Some(target)));
-    // `end`: a última casa livre do caminho, onde a unidade para (com `ignore_obstacles`, os
-    // obstáculos do fim do caminho saem dele). `was_stopped_by_obstacle`: parou na borda, num
-    // obstáculo, ou voltou de obstáculos no fim.
+    // `end`: the last free tile of the path, where the unit stops (with `ignore_obstacles`, the
+    // obstacles at the end of the path leave it). `was_stopped_by_obstacle`: stopped at the edge, at an
+    // obstacle, or came back from obstacles at the end.
     let (mut path_end, mut end, mut pushed, mut collision) = (target_loc, target_loc, 0, false);
     let mut mines: Vec<EntityId> = Vec::new();
     if mines_on_board(st) {
@@ -807,8 +807,8 @@ pub fn push_unit(
     StepResult::then(steps)
 }
 
-/// `ResolvePreActionMovementStep` (`steps/movement.py`): com um PRE_ACTION_MOVEMENT ativo do
-/// herói (Focus, Discipline, Mastery da Misa), ele pode mover antes da ação.
+/// `ResolvePreActionMovementStep` (`steps/movement.py`): with an active PRE_ACTION_MOVEMENT of the
+/// hero (Misa's Focus, Discipline, Mastery), he may move before the action.
 pub fn resolve_pre_action_movement(hero: HeroRef, st: &mut State) -> StepResult {
     let Some(unit) = hero.resolve(st).map(|h| st.hero_entity(h)) else {
         return StepResult::done();
@@ -897,10 +897,10 @@ pub fn swap_units(
     StepResult::done()
 }
 
-/// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): publica a casa em que a unidade
-/// estava na virada do turno como destino de uma colocação. A casa precisa estar livre: quem nunca
-/// saiu dela a ocupa, então "devolvê-lo" falha em vez de não fazer nada (aborta a ação se o
-/// passo é obrigatório).
+/// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): publishes the tile the unit
+/// was on at the turn change as the destination of a placement. The tile must be free: whoever never
+/// left it occupies it, so "returning him" fails instead of doing nothing (aborts the action if the
+/// step is mandatory).
 #[inline(never)]
 pub fn resolve_turn_start_hex(
     unit_key: Key,
@@ -923,9 +923,9 @@ pub fn resolve_turn_start_hex(
     StepResult::done()
 }
 
-/// `CoDirectionalDragStep`: o destino do parceiro é o dele mais o vetor da âncora. Quem está no
-/// caminho da âncora anda primeiro, para abrir passagem. A casa da âncora já foi validada pelo
-/// `CoMoverValidHex` da seleção.
+/// `CoDirectionalDragStep`: the partner's destination is his own plus the anchor's vector. Whoever is on the
+/// anchor's path moves first, to clear the way. The anchor's tile was already validated by the selection's
+/// `CoMoverValidHex`.
 pub fn co_directional_drag(
     keys: [Key; 4],
     ignore_path_obstacles: bool,
@@ -981,8 +981,8 @@ pub fn co_directional_drag(
     })
 }
 
-/// `move_restrictions` (`steps/movement.py`): o que o movimento dos `steps` restringe, para uma
-/// repetição da ação manter. O dicionário do Python vai como lista de pares [campo, verdadeiro].
+/// `move_restrictions` (`steps/movement.py`): what the movement of the `steps` restricts, for a
+/// repeat of the action to keep. Python's dictionary goes as a list of [field, true] pairs.
 pub fn move_restrictions(steps: &[Frame]) -> Val {
     let mut found: Vec<&'static str> = Vec::new();
     for f in steps {
@@ -1005,9 +1005,9 @@ pub fn move_restrictions(steps: &[Frame]) -> Val {
     )
 }
 
-/// `DirectionalMoveUnitsStep` (`steps/movement.py`): os inimigos de quem age no raio andam uma
-/// casa na direção escolhida, se puderem. Todos os movimentos saem da foto de antes: quem anda
-/// não bloqueia os outros, mas quem não pode andar continua bloqueando. Não dispara mina.
+/// `DirectionalMoveUnitsStep` (`steps/movement.py`): the enemies of whoever acts in the radius move one
+/// tile in the chosen direction, if able. All the movements come from the earlier snapshot: whoever moves
+/// does not block the others, but whoever cannot move keeps blocking. Does not trigger a mine.
 #[inline(never)]
 pub fn directional_move_units(
     direction_key: Key,
@@ -1030,7 +1030,7 @@ pub fn directional_move_units(
     };
     let hex = |t: TileId| game.board.tile(t).hex;
     let origin_hex = hex(origin_tile);
-    // `starts`: quem pode andar uma casa, na ordem das chaves de `entity_locations`.
+    // `starts`: who can move one tile, in the order of the `entity_locations` keys.
     let mut starts: Vec<(EntityId, TileId)> = Vec::new();
     for unit in st.board_order() {
         let (Some(team), Some(at)) = (st.team_of(game, unit), st.pos[unit as usize]) else {
@@ -1070,7 +1070,7 @@ pub fn directional_move_units(
         }
         dests.push((unit, at, dest));
     }
-    // Quem anda para a casa de alguém que não anda também não anda (até estabilizar).
+    // Whoever moves to the tile of someone who does not move does not move either (until it stabilizes).
     loop {
         let blocked = dests.iter().position(|(_, _, dest)| {
             st.occupant[*dest as usize]

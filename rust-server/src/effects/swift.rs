@@ -1,14 +1,14 @@
-//! Efeitos de Swift. Referência: `goa2/scripts/swift_effects.py`.
+//! Swift's effects. Reference: `goa2/scripts/swift_effects.py`.
 //!
-//! Tiros em linha reta, saltos que colocam Swift numa casa e empurram, o descarte de quem não
-//! está ao lado de terreno, o `bounce` que repete se a carta já resolveu, a recompensa por
-//! lacaio derrotado (`MINION_DEFEAT_BOUNTY`), o salto de fim de turno, o `reload` e a ultimate
-//! (Bullet Time), que refaz a ação primária de uma carta básica.
+//! Straight-line shots, jumps that place Swift on a tile and push, the discard of whoever is not
+//! next to terrain, the `bounce` that repeats if the card has already resolved, the reward for a
+//! defeated minion (`MINION_DEFEAT_BOUNTY`), the end-of-turn jump, `reload` and the ultimate
+//! (Bullet Time), which redoes the primary action of a basic card.
 
 use super::prelude::*;
 use crate::data::CardState;
 
-/// `PushUnitStep(target_key=..., distance_key=...)`: a distância sai do contexto.
+/// `PushUnitStep(target_key=..., distance_key=...)`: the distance comes from the context.
 fn push_by(target_key: Key, distance_key: Key) -> Step {
     Step::PushUnit {
         target_key,
@@ -20,13 +20,13 @@ fn push_by(target_key: Key, distance_key: Key) -> Step {
     }
 }
 
-/// `number_options=[0, 1, ..., max]`, sem rótulos.
+/// `number_options=[0, 1, ..., max]`, with no labels.
 fn distances(max: i64) -> Vec<(i64, &'static str)> {
     (0..=max).map(|n| (n, "")).collect()
 }
 
-/// `_StraightLineNonAdjacentShot` (Prepared Shot, Killshot) e Snipe (`min` igual ao alcance):
-/// ataque à distância em linha reta, com o alcance mínimo dado.
+/// `_StraightLineNonAdjacentShot` (Prepared Shot, Killshot) and Snipe (`min` equal to the range):
+/// ranged attack in a straight line, with the given minimum range.
 fn straight_shot(min: i32, stats: CardStats) -> Vec<Frame> {
     let r = stats.range;
     vec![
@@ -42,8 +42,8 @@ fn straight_shot(min: i32, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_PreAttackDiscardShot` (Shotgun, Super Shotgun): antes do ataque, um herói inimigo ao lado do
-/// alvo descarta (ou, no Super Shotgun, descarta ou é derrotado).
+/// `_PreAttackDiscardShot` (Shotgun, Super Shotgun): before the attack, an enemy hero next to the
+/// target discards (or, with Super Shotgun, discards or is defeated).
 fn shotgun(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     let r = stats.range;
     let bystander = if defeat_on_fail {
@@ -86,7 +86,7 @@ fn shotgun(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_place_in_straight_line_steps`: Swift se coloca numa casa em linha reta no raio.
+/// `_place_in_straight_line_steps`: Swift places himself on a tile in a straight line in the radius.
 fn place_in_straight_line(me: EntityId, radius: i32) -> [Frame; 2] {
     [
         SelectStep::hex(
@@ -108,7 +108,7 @@ fn place_in_straight_line(me: EntityId, radius: i32) -> [Frame; 2] {
     ]
 }
 
-/// `_JumpSinglePush` (Steam Jump, Assault Jump): salta e empurra um inimigo ao lado até `max_push`.
+/// `_JumpSinglePush` (Steam Jump, Assault Jump): jumps and pushes an adjacent enemy up to `max_push`.
 fn jump_single_push(me: EntityId, max_push: i64, stats: CardStats) -> Vec<Frame> {
     let mut steps = place_in_straight_line(me, stats.radius.unwrap_or(0)).to_vec();
     steps.extend([
@@ -133,8 +133,8 @@ fn jump_single_push(me: EntityId, max_push: i64, stats: CardStats) -> Vec<Frame>
     steps
 }
 
-/// `_SuppressEffect` (Suppress, Pin Down, Killing Ground): um herói inimigo no raio que não está
-/// ao lado de terreno descarta (ou descarta ou é derrotado).
+/// `_SuppressEffect` (Suppress, Pin Down, Killing Ground): an enemy hero in the radius who is not
+/// next to terrain discards (or discards or is defeated).
 fn suppress(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     let outcome = if defeat_on_fail {
         Step::ForceDiscardOrDefeat {
@@ -163,7 +163,7 @@ fn suppress(defeat_on_fail: bool, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_bounce_move_steps`: move 2 casas em linha reta, ignorando obstáculos.
+/// `_bounce_move_steps`: moves 2 tiles in a straight line, ignoring obstacles.
 fn bounce_move(me: EntityId) -> Vec<Frame> {
     vec![
         Step::RecordHex {
@@ -200,8 +200,8 @@ fn bounce_move(me: EntityId) -> Vec<Frame> {
     ]
 }
 
-/// `_minion_defeat_bounty_step`: "no próximo turno, as primeiras `count` vezes que um lacaio
-/// inimigo no raio é derrotado, ganhe 1 moeda". O raio anda com Swift.
+/// `_minion_defeat_bounty_step`: "next turn, the first `count` times an enemy
+/// minion in the radius is defeated, gain 1 coin". The radius moves with Swift.
 fn minion_defeat_bounty(play: &Play, radius: i32, count: i32) -> Frame {
     let effect = ActiveEffect {
         is_active: true,
@@ -220,7 +220,7 @@ fn minion_defeat_bounty(play: &Play, radius: i32, count: i32) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// `_move_minion_to_radius_steps`: move o lacaio do contexto até 3 casas, para uma casa do raio.
+/// `_move_minion_to_radius_steps`: moves the context's minion up to 3 tiles, to a tile in the radius.
 fn move_minion_to_radius(me: EntityId, radius: i32, minion_key: Key, dest_key: Key) -> [Frame; 2] {
     [
         active_if(
@@ -255,7 +255,7 @@ fn move_minion_to_radius(me: EntityId, radius: i32, minion_key: Key, dest_key: K
     ]
 }
 
-/// `_end_of_turn_jump_steps`: o salto do Delayed Jump e do Mobile Scout, que roda no fim do turno.
+/// `_end_of_turn_jump_steps`: the jump of Delayed Jump and Mobile Scout, which runs at the end of the turn.
 fn end_of_turn_jump(play: &Play, radius: i32, fast_travel: bool) -> Vec<Frame> {
     let me = play.me;
     let mut finishing = vec![
@@ -283,7 +283,7 @@ fn end_of_turn_jump(play: &Play, radius: i32, fast_travel: bool) -> Vec<Frame> {
         .into(),
     ];
     if fast_travel {
-        // "You may then fast travel, if able": o passo confere e a seleção dele é opcional.
+        // "You may then fast travel, if able": the step checks and its selection is optional.
         finishing.push(
             Step::FastTravelSequence {
                 unit: play.hero,
@@ -336,8 +336,8 @@ impl HeroEffects for Swift {
             "killing_ground" => suppress(true, stats),
             "bounce" => {
                 let mut steps = bounce_move(me);
-                // Repete só com a carta já resolvida: copiada pelo Reload (na mesa, resolvida) ou
-                // refeita pelo Bullet Time (ainda a carta do turno, e o sinal de refazer).
+                // Only repeats with the card already resolved: copied by Reload (in play, resolved) or
+                // redone by Bullet Time (still the turn's card, and the redo signal).
                 let reperformed =
                     play.st.ctx.some(Key::ReperformingCardId) == Some(&Val::Card(play.card));
                 if play.st.cards[play.card as usize].state == CardState::Resolved || reperformed {
@@ -386,7 +386,7 @@ impl HeroEffects for Swift {
             "delayed_jump" => end_of_turn_jump(play, radius, false),
             "mobile_scout" => end_of_turn_jump(play, radius, true),
             "reload" => {
-                // A carta mais à direita já resolvida, nunca o próprio Reload!.
+                // The rightmost already resolved card, never Reload! itself.
                 let rightmost = play.st.heroes[play.hero as usize]
                     .played
                     .iter()
@@ -466,14 +466,14 @@ impl HeroEffects for Swift {
                 ]);
                 steps
             }
-            // A ultimate é passiva: não tem passos.
+            // The ultimate is passive: it has no steps.
             "bullet_time" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Bullet Time: só com a carta básica que acabou de resolver publicada no contexto.
+    /// Bullet Time: only with the basic card that just resolved published in the context.
     fn should_offer_passive(&self, id: &str, play: &Play, trigger: Trigger) -> Option<bool> {
         if id != "bullet_time" {
             return None;
@@ -481,8 +481,8 @@ impl HeroEffects for Swift {
         Some(trigger == Trigger::AfterBasicAction && play.st.ctx.truthy(Key::BasicActionCardId))
     }
 
-    /// Bullet Time: refaz a ação primária da carta básica, sem poder mirar de novo o alvo da
-    /// ação básica (`last_combat_target`).
+    /// Bullet Time: redoes the primary action of the basic card, without being able to target again the target of the
+    /// basic action (`last_combat_target`).
     fn passive_steps(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "bullet_time" {
             return None;

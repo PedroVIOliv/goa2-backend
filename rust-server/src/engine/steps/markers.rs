@@ -1,8 +1,8 @@
-//! Fichas no tabuleiro (colocar, tirar e mover) e marcadores. Referência:
+//! Tokens on the board (placing, removing and moving) and markers. Reference:
 //! `goa2/engine/steps/markers.py`.
 //!
-//! A troca de tipo do Mind Grip (`effective_token_type`, de NebKher) vale para as quatro formas de
-//! colocar ficha (uma, lote, trilha e fileira) e para os marcadores (`skip_markers`).
+//! Mind Grip's type swap (`effective_token_type`, NebKher's) applies to the four ways of
+//! placing a token (one, batch, trail and row) and to the markers (`skip_markers`).
 
 use crate::data::Trigger;
 use crate::domain::board::{Hex, TileId};
@@ -21,7 +21,7 @@ use crate::engine::topology;
 use crate::engine::{Base, Frame, HeroRef, StepResult, UnitRef};
 use crate::not_ported;
 
-/// O tipo da ficha, se a entidade for uma.
+/// The token's type, if the entity is one.
 pub fn token_type(st: &State, e: EntityId) -> Option<TokenType> {
     match st.entities[e as usize].kind {
         EntityKind::Token(t) => Some(t),
@@ -29,8 +29,8 @@ pub fn token_type(st: &State, e: EntityId) -> Option<TokenType> {
     }
 }
 
-/// `substitution_applies` (`steps/markers.py`): a troca do Mind Grip é de quem copia a ação, não
-/// de quem reage a ela (a unidade que age é a dele).
+/// `substitution_applies` (`steps/markers.py`): Mind Grip's swap belongs to whoever copies the action, not
+/// to whoever reacts to it (the acting unit is his).
 pub fn substitution_applies(st: &State) -> bool {
     matches!(
         (st.current_actor, st.ctx.some(Key::SubstitutionActorId)),
@@ -38,7 +38,7 @@ pub fn substitution_applies(st: &State) -> bool {
     )
 }
 
-/// `effective_token_type`: o tipo que a ação copiada põe no lugar do escrito no passo.
+/// `effective_token_type`: the type that the copied action places in place of the one written in the step.
 pub fn effective_token_type(st: &State, default: TokenType) -> TokenType {
     if !substitution_applies(st) {
         return default;
@@ -52,9 +52,9 @@ pub fn effective_token_type(st: &State, default: TokenType) -> TokenType {
     }
 }
 
-/// `_remove_token_from_board`: a ficha sai do tabuleiro e leva os efeitos presos a ela (os que
-/// a têm como fonte ou como origem do escopo). Devolve de onde saiu e quantos efeitos levou;
-/// `None` se ela não estava no tabuleiro.
+/// `_remove_token_from_board`: the token leaves the board and takes the effects attached to it (those that
+/// have it as source or as scope origin). Returns where it left from and how many effects it took;
+/// `None` if it was not on the board.
 pub fn remove_token_from_board(st: &mut State, token: EntityId) -> Option<(TileId, i32)> {
     let from = st.pos[token as usize]?;
     st.remove(token);
@@ -65,7 +65,7 @@ pub fn remove_token_from_board(st: &mut State, token: EntityId) -> Option<(TileI
     Some((from, (before - st.active_effects.len()) as i32))
 }
 
-/// `RemoveTokenStep`: tira a ficha (`token_id` ou `token_key`). Sem ficha, nada acontece.
+/// `RemoveTokenStep`: removes the token (`token_id` or `token_key`). With no token, nothing happens.
 pub fn remove_token(token: UnitRef, game: &Game, st: &mut State) -> StepResult {
     let Some(token) = token.given(st).filter(|t| token_type(st, *t).is_some()) else {
         return StepResult::done();
@@ -84,8 +84,8 @@ pub fn remove_token(token: UnitRef, game: &Game, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// O `SelectStep` que escolhe qual ficha do tipo sai do tabuleiro para liberar o estoque
-/// (`PlaceTokenStep` sem ficha livre e `_token_shortfall_removal_steps`).
+/// The `SelectStep` that chooses which token of the type leaves the board to free the supply
+/// (`PlaceTokenStep` with no free token and `_token_shortfall_removal_steps`).
 pub fn overflow_select(token_type: TokenType, output_key: Key, owner: Option<Key>) -> SelectStep {
     SelectStep {
         skip_immunity_filter: true,
@@ -106,17 +106,17 @@ pub fn overflow_select(token_type: TokenType, output_key: Key, owner: Option<Key
     }
 }
 
-/// `PlaceTokenStep`. Os padrões são os do Python (`PlaceToken::new`).
+/// `PlaceTokenStep`. The defaults are Python's (`PlaceToken::new`).
 #[derive(Clone, Debug)]
 pub struct PlaceToken {
     pub token_type: TokenType,
     pub hex_key: Key,
-    /// `owner_id_key`: o dono; sem a chave (ou sem valor nela), quem age.
+    /// `owner_id_key`: the owner; without the key (or with no value in it), whoever acts.
     pub owner_key: Option<Key>,
-    /// Recebe a ficha colocada.
+    /// Receives the placed token.
     pub output_key: Option<Key>,
-    /// `existing_token_key`: recoloca esta ficha, que já está no tabuleiro, sem tirá-la (os
-    /// efeitos presos a ela continuam).
+    /// `existing_token_key`: replaces this token, which is already on the board, without removing it (the
+    /// effects attached to it continue).
     pub existing_token_key: Option<Key>,
     /// `is_immune_to_enemy_actions`.
     pub immune: bool,
@@ -140,7 +140,7 @@ impl PlaceToken {
             return StepResult::done();
         };
         let Some(dest) = game.board.tile_at(dest_hex) else {
-            not_ported!("PlaceTokenStep para fora do tabuleiro")
+            not_ported!("PlaceTokenStep to outside the board")
         };
         if st.occupant[dest as usize].is_some() {
             return StepResult::done();
@@ -150,7 +150,7 @@ impl PlaceToken {
             .and_then(|k| st.ctx.entity(k))
             .or(st.current_actor);
         let hex = |t: TileId| game.board.tile(t).hex;
-        // A ficha que o Mind Grip põe no lugar não herda as propriedades da escrita no passo.
+        // The token that Mind Grip places in its stead does not inherit the properties of the one written in the step.
         let tt = effective_token_type(st, self.token_type);
         let name = tt.name();
 
@@ -183,15 +183,15 @@ impl PlaceToken {
             if pool.is_empty() {
                 return StepResult::done();
             }
-            // Sem ficha livre: o dono tira uma do tabuleiro e o passo roda de novo.
+            // No free token: the owner removes one from the board and the step runs again.
             let remove: Frame = Step::RemoveToken {
                 token: UnitRef::Key(Key::OverflowTokenToRemove),
             }
             .into();
-            // O passo refeito leva o tipo já trocado (`token_type=token_type` no Python): quando o
-            // Mind Grip trocou o tipo, a ficha nova deixa de contar como trocada e herda o
-            // `is_immune_to_enemy_actions` da escrita original (o Illusion no lugar do Totem sai
-            // imune depois do descarte do excedente, como lá).
+            // The redone step carries the already swapped type (`token_type=token_type` in Python): when
+            // Mind Grip swapped the type, the new token stops counting as swapped and inherits the
+            // `is_immune_to_enemy_actions` of the original write (the Illusion in place of the Totem comes out
+            // immune after the discard of the surplus, as there).
             let mut again = self.clone();
             again.token_type = tt;
             return StepResult::then(vec![
@@ -203,7 +203,7 @@ impl PlaceToken {
 
         if let Some(owner) = owner {
             let Some(h) = st.hero_of(owner) else {
-                not_ported!("ficha de quem não é herói")
+                not_ported!("token of a non-hero")
             };
             std::sync::Arc::make_mut(&mut st.entities)[available as usize].owner = Some(h);
         }
@@ -224,8 +224,8 @@ impl PlaceToken {
     }
 }
 
-/// `MoveTokenStep`: a ficha anda até `range` casas para a casa em `destination_key`. Movimento
-/// inválido (ocupado, sem caminho, fora da linha) não acontece, sem abortar.
+/// `MoveTokenStep`: the token moves up to `range` tiles to the tile in `destination_key`. An
+/// invalid movement (occupied, no path, off the line) does not happen, without aborting.
 #[derive(Clone, Debug)]
 pub struct MoveToken {
     pub token_key: Key,
@@ -259,7 +259,7 @@ impl MoveToken {
             return StepResult::done();
         };
         let Some(dest) = game.board.tile_at(dest_hex) else {
-            not_ported!("MoveTokenStep para fora do tabuleiro")
+            not_ported!("MoveTokenStep to outside the board")
         };
         if from == dest
             || st.occupant[dest as usize].is_some()
@@ -301,8 +301,8 @@ impl MoveToken {
     }
 }
 
-/// `_token_shortfall_removal_steps`: se o estoque livre não cobre `needed` fichas, o dono tira
-/// do tabuleiro as que faltam (uma escolha e uma remoção por ficha), antes de qualquer colocação.
+/// `_token_shortfall_removal_steps`: if the free supply does not cover `needed` tokens, the owner removes
+/// from the board the ones that are missing (one choice and one removal per token), before any placement.
 fn shortfall_removals(
     st: &State,
     token_type: TokenType,
@@ -329,10 +329,10 @@ fn shortfall_removals(
     steps
 }
 
-/// `PlaceTokenTrailStep`: uma ficha em cada casa da linha reta da origem até o destino, com a
-/// origem ("saiu de") e sem o destino ("chegou a"); nada se origem e destino são a mesma casa ou
-/// não estão em linha reta. As casas de `excluded_hexes_key` (uma lista) ficam de fora. Se o
-/// estoque não cobre, o dono tira as que faltam antes de colocar qualquer uma.
+/// `PlaceTokenTrailStep`: a token on each tile of the straight line from the origin to the destination, with the
+/// origin ("left from") and without the destination ("arrived at"); nothing if origin and destination are the same tile or
+/// are not in a straight line. The tiles of `excluded_hexes_key` (a list) are left out. If the
+/// supply does not cover, the owner removes the missing ones before placing any.
 #[derive(Clone, Debug)]
 pub struct PlaceTokenTrail {
     pub token_type: TokenType,
@@ -344,8 +344,8 @@ pub struct PlaceTokenTrail {
 
 impl PlaceTokenTrail {
     pub fn resolve(&self, st: &mut State) -> StepResult {
-        // As chaves onde a trilha guarda as casas para os `PlaceToken` que enfileira: o
-        // `_trail_hex_{i}` do Python (a trilha mais longa, da Path of Flames, tem 4 casas).
+        // The keys where the trail stores the tiles for the `PlaceToken`s it queues: Python's
+        // `_trail_hex_{i}` (the longest trail, Path of Flames', has 4 tiles).
         const HEX_KEYS: [Key; 4] = [
             Key::TrailHex0,
             Key::TrailHex1,
@@ -402,9 +402,9 @@ impl PlaceTokenTrail {
     }
 }
 
-/// `PlaceMarkerStep`: o marcador vai para o alvo e sai de quem o tinha (cada tipo é um só).
+/// `PlaceMarkerStep`: the marker goes to the target and leaves whoever had it (each type is a single one).
 pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut State) -> StepResult {
-    // Ação copiada que pula os marcadores (Mind Grip): o resto do efeito segue.
+    // Copied action that skips the markers (Mind Grip): the rest of the effect continues.
     if st.ctx.truthy(Key::SkipMarkers) && substitution_applies(st) {
         return StepResult::done();
     }
@@ -412,14 +412,14 @@ pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut Sta
         return StepResult::done();
     };
     let Some(source) = st.current_actor else {
-        not_ported!("PlaceMarkerStep sem quem age (\"system\")")
+        not_ported!("PlaceMarkerStep with no one acting (\"system\")")
     };
     st.markers[marker as usize] = Some(Marker {
         target,
         value,
         source: Some(source),
     });
-    // `get_marker`: a primeira colocação cria a entrada, que a visão lista depois.
+    // `get_marker`: the first placement creates the entry, which the view lists afterwards.
     st.marker_order.insert(marker);
     st.ctx.set(Key::MarkerTargetId, Val::Entity(target));
     st.emit(|| {
@@ -438,8 +438,8 @@ pub fn place_marker(marker: MarkerType, target: UnitRef, value: i8, st: &mut Sta
     ])
 }
 
-/// `RemoveMarkerStep`: o marcador volta à reserva. O Python avisa sempre que o marcador já
-/// existiu (a entrada fica depois da primeira colocação), mesmo na reserva.
+/// `RemoveMarkerStep`: the marker goes back to the supply. Python always warns when the marker already
+/// existed (the entry stays after the first placement), even in the supply.
 pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
     st.markers[marker as usize] = None;
     if st.marker_order.contains(marker) {
@@ -448,20 +448,20 @@ pub fn remove_marker(marker: MarkerType, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// O filtro de casa de cada vaga de um lote (`slot_filters` do Python).
+/// The tile filter of each slot of a batch (Python's `slot_filters`).
 #[derive(Debug)]
 pub enum SlotRule {
-    /// Stone Grip (Mrak): `FarthestEmptyAdjacentFilter`, a casa vazia ao lado do herói de
-    /// `anchor_key` que fica mais longe da origem.
+    /// Stone Grip (Mrak): `FarthestEmptyAdjacentFilter`, the empty tile next to the hero of
+    /// `anchor_key` that is farthest from the origin.
     Farthest { origin: UnitRef, anchor_key: Key },
-    /// Fichas Glitch (Emmitt): a até o raio guardado em `radius_key` (a carta o deixa no contexto,
-    /// porque ele muda com os itens) de quem age e, vaga a vaga, a pelo menos `gap` casas
-    /// (distância geométrica) das casas das vagas de antes.
+    /// Glitch tokens (Emmitt): within the radius stored in `radius_key` (the card leaves it in the context,
+    /// because it changes with the items) of whoever acts and, slot by slot, at least `gap` tiles
+    /// (geometric distance) from the tiles of the earlier slots.
     Spaced { radius_key: Key, gap: i32 },
 }
 
-/// O "você pode colocar" do lote (`opt_in_prompt`): uma pergunta de sim ou não antes de qualquer
-/// colocação. `choice` guarda a resposta e `go` o "sim", que liga o resto dos passos do lote.
+/// The batch's "you may place" (`opt_in_prompt`): a yes or no question before any
+/// placement. `choice` stores the answer and `go` the "yes", which turns on the rest of the batch's steps.
 #[derive(Debug)]
 pub struct OptIn {
     pub prompt: &'static str,
@@ -469,25 +469,25 @@ pub struct OptIn {
     pub go: Key,
 }
 
-/// Um lote de fichas do `PlaceTokenBatchStep`: tudo o que o Python guarda em `slot_filters`, em
-/// `key_prefix` e no tipo da ficha. O número de fichas é o de casas. Os lotes portados são o da
-/// Stone Grip (Mrak) e os das fichas Glitch (Emmitt); o `ObstacleFilter(is_obstacle=False)` que o
-/// passo sempre acrescenta vale para os dois.
+/// A batch of tokens of `PlaceTokenBatchStep`: everything Python keeps in `slot_filters`, in
+/// `key_prefix` and in the token type. The number of tokens is that of tiles. The ported batches are Stone
+/// Grip's (Mrak) and the Glitch tokens' (Emmitt); the `ObstacleFilter(is_obstacle=False)` that the
+/// step always adds applies to both.
 #[derive(Debug)]
 pub struct TokenBatch {
     pub token_type: TokenType,
-    /// `{key_prefix}_hex_{i}`: onde a casa escolhida de cada ficha fica no contexto.
+    /// `{key_prefix}_hex_{i}`: where each token's chosen tile stays in the context.
     pub hex_keys: &'static [Key],
     pub rule: SlotRule,
-    /// `opt_in_prompt`: sem ele, o lote vai direto às colocações.
+    /// `opt_in_prompt`: without it, the batch goes straight to the placements.
     pub opt_in: Option<OptIn>,
-    /// `placed_flag_key`: vira verdadeira só quando o lote inteiro foi colocado.
+    /// `placed_flag_key`: becomes true only when the whole batch was placed.
     pub placed_flag: Option<Key>,
 }
 
-/// A busca de `HexBatchCompletableFilter` (`_can_complete`): existe uma atribuição de casas
-/// distintas às vagas que faltam, vaga por vaga, contando as casas das fichas que ainda podem
-/// sair (`removable`, cada uma gasta uma unidade de `budget`) e as que já vão sair (`free`)?
+/// The search of `HexBatchCompletableFilter` (`_can_complete`): is there an assignment of distinct
+/// tiles to the missing slots, slot by slot, counting the tiles of the tokens that can still
+/// leave (`removable`, each one spends a unit of `budget`) and those that are already leaving (`free`)?
 struct Search<'a> {
     batch: &'a TokenBatch,
     free: &'a [TileId],
@@ -501,7 +501,7 @@ impl Search<'_> {
         usize::from(!self.free.contains(&t) && self.removable.contains(&t))
     }
 
-    /// `_extend_freed`: as casas que a hipótese esvazia, mais as de `hexes` que custam remoção.
+    /// `_extend_freed`: the tiles the hypothesis empties, plus those of `hexes` that cost a removal.
     fn extend_freed(&self, freed: &[TileId], hexes: &[TileId]) -> Vec<TileId> {
         let mut out = freed.to_vec();
         out.extend(
@@ -513,8 +513,8 @@ impl Search<'_> {
         out
     }
 
-    /// `_definitely_freed`: as remoções já decididas e, se o orçamento cobre todas as fichas
-    /// removíveis, as casas delas (todas as remoções são então obrigatórias).
+    /// `_definitely_freed`: the removals already decided and, if the budget covers all the
+    /// removable tokens, their tiles (all the removals are then mandatory).
     fn definitely_freed(&self) -> Vec<TileId> {
         if self.budget >= self.removable.len() {
             self.extend_freed(self.free, self.removable)
@@ -523,14 +523,14 @@ impl Search<'_> {
         }
     }
 
-    /// `feasible`: existe alguma atribuição completa, a partir da vaga 0?
+    /// `feasible`: is there any complete assignment, starting from slot 0?
     fn feasible(&self, game: &Game, st: &State) -> bool {
         let freed = self.definitely_freed();
         self.can_complete(game, st, 0, &mut Vec::new(), self.budget, &freed)
     }
 
-    /// `_passes_slot_filters`: o `FarthestEmptyAdjacentFilter` da vaga e, para a casa que não
-    /// vai ficar vazia por remoção, o `ObstacleFilter(is_obstacle=False)`.
+    /// `_passes_slot_filters`: the slot's `FarthestEmptyAdjacentFilter` and, for the tile that will not
+    /// be left empty by a removal, the `ObstacleFilter(is_obstacle=False)`.
     fn passes(
         &self,
         game: &Game,
@@ -585,7 +585,7 @@ impl Search<'_> {
 }
 
 impl TokenBatch {
-    /// O filtro de casa da vaga `slot` (as casas das vagas de antes já têm casa no contexto).
+    /// The tile filter of slot `slot` (the earlier slots' tiles already have a tile in the context).
     fn slot_filter(&'static self, slot: usize) -> Filter {
         match self.rule {
             SlotRule::Farthest { origin, anchor_key } => Filter::FarthestEmptyAdjacent {
@@ -611,8 +611,8 @@ impl TokenBatch {
         }
     }
 
-    /// O mesmo filtro, para a busca do lote: `chosen` são as casas das vagas de antes e `freed`
-    /// as que a busca supõe livres.
+    /// The same filter, for the batch search: `chosen` are the earlier slots' tiles and `freed`
+    /// those the search assumes free.
     fn rule_passes(
         &self,
         game: &Game,
@@ -646,9 +646,9 @@ impl TokenBatch {
         }
     }
 
-    /// `HexBatchCompletableFilter.apply`, na hora de escolher a casa da vaga `slot`: as vagas de
-    /// antes já têm casa (distinta) no contexto, `t` é a desta, e as que faltam ainda precisam
-    /// caber.
+    /// `HexBatchCompletableFilter.apply`, when choosing the tile of slot `slot`: the earlier
+    /// slots already have a (distinct) tile in the context, `t` is this one's, and the missing ones still need to
+    /// fit.
     pub fn completes_with(&self, game: &Game, st: &State, t: TileId, slot: usize) -> bool {
         let mut chosen = Vec::with_capacity(self.hex_keys.len());
         for key in &self.hex_keys[..slot] {
@@ -670,8 +670,8 @@ impl TokenBatch {
         search.can_complete(game, st, slot + 1, &mut chosen, 0, &[])
     }
 
-    /// `TokenRemovalCompletableFilter.apply`: tirar `token` e mais `remaining - 1` das outras
-    /// fichas do tipo ainda deixa o lote caber?
+    /// `TokenRemovalCompletableFilter.apply`: removing `token` and `remaining - 1` more of the other
+    /// tokens of the type still leaves the batch able to fit?
     pub fn completes_without(
         &self,
         game: &Game,
@@ -697,13 +697,13 @@ impl TokenBatch {
     }
 }
 
-/// `PlaceTokenBatchStep`: todas as fichas do lote de uma vez, ou nenhuma. O lote não cabe (mais
-/// fichas que o estoque, ou nenhuma atribuição de casas, contando as que as remoções liberariam):
-/// o passo termina sem colocar nada (aborta a ação se for obrigatório). Se o estoque livre não
-/// cobre, o dono tira do tabuleiro as fichas que faltam antes de qualquer colocação (só fichas
-/// que já estavam lá, nunca as do lote), cada remoção só entre as que deixam o lote caber; depois
-/// uma escolha de casa e uma colocação por ficha, cada escolha só entre as casas de onde as vagas
-/// seguintes ainda cabem.
+/// `PlaceTokenBatchStep`: all the batch's tokens at once, or none. The batch does not fit (more
+/// tokens than the supply, or no assignment of tiles, counting those the removals would free):
+/// the step ends without placing anything (aborts the action if mandatory). If the free supply does not
+/// cover, the owner removes from the board the tokens that are missing before any placement (only tokens
+/// that were already there, never the batch's), each removal only among those that leave the batch able to fit; then
+/// a tile choice and a placement per token, each choice only among the tiles from which the following slots
+/// still fit.
 #[derive(Clone, Debug)]
 pub struct PlaceTokenBatch {
     pub batch: &'static TokenBatch,
@@ -730,7 +730,7 @@ impl PlaceTokenBatch {
             return StepResult::abort_if(!optional);
         }
         let mut steps: Vec<Frame> = Vec::with_capacity(2 * (removals + count) + 3);
-        // Com o "você pode colocar", tudo o que vem depois só roda se a resposta for sim.
+        // With the "you may place", everything that comes after only runs if the answer is yes.
         let gate = batch.opt_in.as_ref().map(|o| o.go);
         let gated = |mut f: Frame| {
             f.base.active_if = gate;
@@ -793,22 +793,22 @@ impl PlaceTokenBatch {
     }
 }
 
-/// `PlaceTokensInLineStep` da Fissure: uma ficha em cada uma das 3 primeiras casas livres da
-/// linha reta que sai da origem na direção da casa de `direction_ref_key` (as casas com
-/// obstáculo são puladas, e a busca só para na borda do mapa). Se o estoque não cobre, o dono
-/// tira as que faltam e o passo roda de novo: a ficha tirada pode ter ocupado uma das casas.
+/// Fissure's `PlaceTokensInLineStep`: a token on each of the first 3 free tiles of the
+/// straight line leaving the origin in the direction of the tile of `direction_ref_key` (tiles with
+/// an obstacle are skipped, and the search only stops at the map's edge). If the supply does not cover, the owner
+/// removes the missing ones and the step runs again: the removed token may have occupied one of the tiles.
 #[derive(Clone, Debug)]
 pub struct PlaceTokensInLine {
     pub token_type: TokenType,
     pub origin: UnitRef,
     pub direction_ref_key: Key,
-    /// Guarda a lista das casas que recebem ficha.
+    /// Stores the list of tiles that receive a token.
     pub output_key: Option<Key>,
 }
 
 impl PlaceTokensInLine {
     pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
-        // `count=3` (o único uso), com as chaves `_line_rock_hex_{i}`.
+        // `count=3` (the only use), with the keys `_line_rock_hex_{i}`.
         const HEX_KEYS: [Key; 3] = [Key::LineRockHex0, Key::LineRockHex1, Key::LineRockHex2];
         let origin = self.origin.resolve(st).and_then(|u| st.pos[u as usize]);
         let (Some(origin), Some(reference)) = (origin, ctx_hex(st, self.direction_ref_key)) else {
@@ -825,8 +825,8 @@ impl PlaceTokensInLine {
         );
         let mut targets: Vec<Hex> = Vec::with_capacity(HEX_KEYS.len());
         let mut current = origin;
-        // Até a borda do mapa (o Python limita a 50 passos); `Tile.is_obstacle` é terreno ou
-        // casa ocupada.
+        // Up to the map's edge (Python limits it to 50 steps); `Tile.is_obstacle` is terrain or
+        // an occupied tile.
         for _ in 0..50 {
             current = Hex::new(current.q + dq, current.r + dr);
             let Some(t) = game.board.tile_at(current) else {
@@ -859,10 +859,10 @@ impl PlaceTokensInLine {
     }
 }
 
-/// `OfferRockUltimateStep`: a ultimate do Mrak (Rock and a Hard Place, do nível 8), oferecida
-/// depois de cada grupo de fichas Rock colocadas: cada herói inimigo ao lado de uma delas
-/// descarta uma carta, se puder. É opcional e uma vez por turno. As casas do grupo vêm de
-/// `hex_keys` (uma casa em cada chave) e de `hexes_key` (uma lista de casas).
+/// `OfferRockUltimateStep`: Mrak's ultimate (Rock and a Hard Place, from level 8), offered
+/// after each group of Rock tokens placed: each enemy hero next to one of them
+/// discards a card, if able. It is optional and once per turn. The group's tiles come from
+/// `hex_keys` (one tile in each key) and from `hexes_key` (a list of tiles).
 #[derive(Clone, Debug)]
 pub struct OfferRockUltimate {
     pub hex_keys: &'static [Key],
@@ -898,15 +898,15 @@ impl OfferRockUltimate {
         if hexes.is_empty() {
             return StepResult::done();
         }
-        // Os heróis inimigos ao lado de alguma casa do grupo, cada um uma vez, que não são
-        // imunes a quem age.
+        // The enemy heroes next to some tile of the group, each one once, who are not
+        // immune to whoever acts.
         let team = game.heroes[hero as usize].team;
         let mut affected = Vec::new();
         for (h, enemy) in game.heroes.iter().enumerate() {
             if enemy.team == team {
                 continue;
             }
-            // `get_piece_ids`: cada peça no tabuleiro conta.
+            // `get_piece_ids`: each piece on the board counts.
             for e in st.piece_ids(game, h as u8) {
                 let Some(at) = st.pos[e as usize] else {
                     continue;
@@ -963,10 +963,10 @@ impl OfferRockUltimate {
     }
 }
 
-/// `PlaceTurretStep` (`steps/markers.py`): põe a Turret (ou a muda de lugar) na casa de
-/// `hex_key`. `owner`: o herói dono (`owner_id`); sem ele, quem age. Ocupada por outra coisa, a
-/// ação aborta se o passo era obrigatório. A primeira colocação "registra" a Turret (o `owner`
-/// do `Entity`), e a visão só a lista a partir daí.
+/// `PlaceTurretStep` (`steps/markers.py`): places the Turret (or moves it) on the tile of
+/// `hex_key`. `owner`: the owner hero (`owner_id`); without it, whoever acts. Occupied by something else, the
+/// action aborts if the step was mandatory. The first placement "registers" the Turret (the `Entity`'s
+/// `owner`), and the view only lists it from then on.
 pub fn place_turret(
     hex_key: Key,
     owner: Option<u8>,
@@ -982,7 +982,7 @@ pub fn place_turret(
         return StepResult::abort_if(!optional);
     };
     let Some(turret) = st.turret() else {
-        not_ported!("PlaceTurretStep sem a Trinkets na partida");
+        not_ported!("PlaceTurretStep without Trinkets in the game");
     };
     if st.occupant[tile as usize].is_some_and(|o| o != turret) {
         return StepResult::abort_if(!optional);
@@ -1007,8 +1007,8 @@ pub fn place_turret(
     StepResult::done()
 }
 
-/// `RemoveTurretStep` (`steps/markers.py`): tira a Turret do tabuleiro. Sem ela no tabuleiro, a
-/// ação aborta se o passo era obrigatório.
+/// `RemoveTurretStep` (`steps/markers.py`): removes the Turret from the board. With it not on the board, the
+/// action aborts if the step was mandatory.
 pub fn remove_turret(
     output_key: Option<Key>,
     optional: bool,

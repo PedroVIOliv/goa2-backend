@@ -1,4 +1,4 @@
-//! Filtros de `filters_geometry.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+//! Filters from `filters_geometry.py`: the `apply` of each (those with their own binding live in `mod.rs`).
 
 use super::{Cand, Filter, cand_tile, ctx_entity};
 use crate::domain::board::{Hex, TileId};
@@ -9,7 +9,7 @@ use crate::engine::rules;
 use crate::engine::steps::movement::ctx_hex;
 use crate::engine::topology;
 
-/// `InStraightLineFilter.apply`: a origem dada, ou quem age.
+/// `InStraightLineFilter.apply`: the given origin, or whoever acts.
 fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) -> bool {
     let hex = |t: TileId| game.board.tile(t).hex;
     let Some(o) = origin.or(st.current_actor).and_then(|u| st.position(u)) else {
@@ -18,13 +18,13 @@ fn in_straight_line(game: &Game, st: &State, c: Cand, origin: Option<EntityId>) 
     let Some(t) = cand_tile(st, c) else {
         return false;
     };
-    // Em linha reta e na mesma realidade (`TopologyService.is_straight_line`).
+    // In a straight line and in the same reality (`TopologyService.is_straight_line`).
     hex(o).is_straight_line(hex(t)) && topology::are_connected(game, st, hex(o), hex(t), &[])
 }
 
-/// `FarthestEmptyAdjacentFilter.apply` da casa `t`. `occupied` são as casas já escolhidas do
-/// lote (contam como ocupadas) e `freed` as que a busca do lote supõe livres (contam como
-/// vazias); fora da busca, `freed` é vazio.
+/// `FarthestEmptyAdjacentFilter.apply` of tile `t`. `occupied` are the tiles already chosen in the
+/// batch (they count as occupied) and `freed` those the batch search assumes free (they count as
+/// empty); outside the search, `freed` is empty.
 pub(crate) fn farthest_empty_adjacent(
     game: &Game,
     st: &State,
@@ -40,9 +40,9 @@ pub(crate) fn farthest_empty_adjacent(
     let (Some(origin), Some(anchor)) = (origin, anchor) else {
         return false;
     };
-    // As casas vazias ao lado da âncora, no mapa: `Tile.is_obstacle` (terreno ou ocupada), sem
-    // o PETRIFY nem as barreiras. Só as conectadas à âncora (`get_connected_ring`), e a distância
-    // até a origem é a da topologia (infinita entre realidades separadas).
+    // The empty tiles next to the anchor, on the map: `Tile.is_obstacle` (terrain or occupied), without
+    // PETRIFY or the barriers. Only those connected to the anchor (`get_connected_ring`), and the distance
+    // to the origin is the topology's (infinite between separate realities).
     let mut farthest = None;
     let mut candidate_is_empty = false;
     for n in topology::connected_slots(game, st, anchor, &[])
@@ -69,7 +69,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             occupied,
         } => {
             let Cand::Tile(t) = c else { return false };
-            // As casas das vagas de antes, guardadas no contexto pelas seleções do lote.
+            // The tiles of the earlier slots, stored in the context by the batch's selections.
             let occupied: Vec<TileId> = occupied
                 .iter()
                 .filter_map(|k| ctx_hex(st, *k).and_then(|h| game.board.tile_at(h)))
@@ -84,12 +84,12 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(o) = st.position(origin) else {
                 return false;
             };
-            // Fora de linha reta, `line_to` falha: não passa.
+            // Off a straight line, `line_to` fails: does not pass.
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
-            // Só as casas do meio contam (a de chegada fica de fora), no mapa e vazias para
-            // quem anda: obstáculo atravessado não gasta o limite.
+            // Only the tiles in between count (the arrival tile is left out), on the map and empty for
+            // whoever moves: an obstacle crossed does not spend the limit.
             let empties = path[..path.len().saturating_sub(1)]
                 .iter()
                 .filter_map(|h| game.board.tile_at(*h))
@@ -107,8 +107,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             pass_through,
         } => {
             let Cand::Tile(t) = c else { return false };
-            // `origin_id`, depois `origin_key`, depois quem age; a unidade de origem também é
-            // quem o Python passa como ator na checagem de obstáculos.
+            // `origin_id`, then `origin_key`, then whoever acts; the origin unit is also
+            // who Python passes as the actor in the obstacle check.
             let origin = origin
                 .or_else(|| origin_key.and_then(|k| st.ctx.entity(k)))
                 .or(st.current_actor);
@@ -118,7 +118,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
-            // As casas do meio têm de existir; atravessando obstáculos, é só isso.
+            // The tiles in between must exist; crossing obstacles, that is all.
             path[..path.len().saturating_sub(1)]
                 .iter()
                 .all(|h| match game.board.tile_at(*h) {
@@ -153,7 +153,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 ph.r.wrapping_add(ch.r.wrapping_sub(ah.r)),
             );
             let actor = st.current_actor;
-            // `_landing_ok`: no tabuleiro, sem outro ocupante, não terreno e, vazia, não obstáculo.
+            // `_landing_ok`: on the board, with no other occupant, not terrain and, if empty, not an obstacle.
             let landing_ok = |t: Option<TileId>| {
                 t.is_some_and(|t| match st.occupant[t as usize] {
                     Some(o) if o != a && o != p => false,
@@ -164,8 +164,8 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     }
                 })
             };
-            // `_path_clear`: as casas do caminho (sem a última) livres, contando a casa de onde
-            // o outro sai como vazia; mina deixa passar unidade, não ficha.
+            // `_path_clear`: the path's tiles (without the last) free, counting the tile the
+            // other one leaves as empty; a mine lets a unit through, not a token.
             let path_clear = |from: Hex, to: Hex, moved: EntityId, other: EntityId| {
                 let Some(path) = from.line_to(to) else {
                     return false;
@@ -251,7 +251,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(t) = cand_tile(st, c) else {
                 return false;
             };
-            // `line_to` vai até a casa de chegada, que não conta; fora de linha reta, nada passa.
+            // `line_to` goes up to the arrival tile, which does not count; off a straight line, nothing passes.
             from != to
                 && from
                     .line_to(to)
@@ -275,14 +275,14 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 let mut h = hex(origin);
                 for step in 1..=max_distance.unwrap_or(*distance) {
                     h = h.neighbor(dir);
-                    // Fora do mapa, o resto do raio também não existe.
+                    // Off the map, the rest of the radius does not exist either.
                     let Some(dest) = game.board.tile_at(h) else {
                         return false;
                     };
                     if step < *distance {
                         continue;
                     }
-                    // `in_range`: o `RangeFilter` com topologia; fora da realidade, só pula.
+                    // `in_range`: the `RangeFilter` with topology; outside the reality, it just skips.
                     if !topology::are_connected(game, st, hex(origin), h, &[e]) {
                         continue;
                     }
@@ -311,11 +311,11 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(o) = st.position(origin) else {
                 return false;
             };
-            // Fora de linha reta, `line_to` falha (o `ValueError`): não passa.
+            // Off a straight line, `line_to` fails (the `ValueError`): does not pass.
             let Some(path) = hex(o).line_to(hex(t)) else {
                 return false;
             };
-            // Só as casas do meio: a de chegada nunca bloqueia.
+            // Only the tiles in between: the arrival tile never blocks.
             path[..path.len().saturating_sub(1)].iter().all(|h| {
                 let Some(p) = game.board.tile_at(*h) else {
                     return false;
@@ -324,14 +324,14 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     return false;
                 }
                 if *blocked_by_units && let Some(occupant) = st.occupant[p as usize] {
-                    // `get_unit`: herói e lacaio; ficha não bloqueia por aqui.
+                    // `get_unit`: hero and minion; a token does not block through here.
                     match st.entities[occupant as usize].kind {
                         EntityKind::Hero(_)
                         | EntityKind::HeroPiece { .. }
                         | EntityKind::Minion { .. } => {
                             return false;
                         }
-                        // `get_unit`: a ficha (a ilusão também) não bloqueia a visão.
+                        // `get_unit`: the token (the illusion too) does not block vision.
                         EntityKind::Token(_) | EntityKind::Turret => {}
                     }
                 }
@@ -346,7 +346,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let (Some(o), Some(t)) = (st.position(origin), st.pos[e as usize]) else {
                 return false;
             };
-            // O candidato mais a diferença para a origem, dentro do mapa e livre para a origem.
+            // The candidate plus the difference to the origin, within the map and free for the origin.
             let (o, t) = (hex(o), hex(t));
             let behind = |a: i8, b: i8| i8::try_from(2 * i16::from(a) - i16::from(b)).ok();
             let (Some(q), Some(r)) = (behind(t.q, o.q), behind(t.r, o.r)) else {
@@ -374,13 +374,13 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let Some(reference) = ctx_hex(st, *reference_key) else {
                 return false;
             };
-            // A mesma realidade da origem: a divisão bloqueia "a direção do movimento".
+            // The same reality as the origin: the split blocks "the direction of movement".
             if !topology::are_connected(game, st, origin_hex, hex(t), &[]) {
                 return false;
             }
             let dir = origin_hex.direction_to(reference);
             dir.is_some() && origin_hex.direction_to(hex(t)) == dir
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }

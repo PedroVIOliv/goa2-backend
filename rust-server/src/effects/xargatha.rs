@@ -1,9 +1,9 @@
-//! Efeitos de Xargatha. Referência: `goa2/scripts/xargatha_effects.py`.
+//! Xargatha's effects. Reference: `goa2/scripts/xargatha_effects.py`.
 //!
-//! Ataques que crescem com os inimigos ao lado (`CountAdjacentEnemiesStep`), mover lacaios
-//! inimigos antes ou depois do movimento, derrotar lacaio no fim da rodada (DELAYED_TRIGGER com
-//! `finishing_steps`) e petrificar heróis inimigos (PETRIFY). A ultimate só tem auras, que vêm
-//! dos dados.
+//! Attacks that grow with the enemies next to you (`CountAdjacentEnemiesStep`), moving enemy
+//! minions before or after the movement, defeating a minion at the end of the round (DELAYED_TRIGGER with
+//! `finishing_steps`) and petrifying enemy heroes (PETRIFY). The ultimate only has auras, which come
+//! from the data.
 
 use super::prelude::*;
 
@@ -22,7 +22,7 @@ fn count_adjacent(output_key: Key, multiplier: i32, subtract: i32) -> Frame {
     .into()
 }
 
-/// A repetição "em outro herói inimigo": herói, e não o alvo anterior.
+/// The repeat "on another enemy hero": a hero, and not the previous target.
 fn different_hero() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Hero),
@@ -33,7 +33,7 @@ fn different_hero() -> Vec<Filter> {
     ]
 }
 
-/// Threatening Slash, Deadly Swipe, Lethal Spin: +N de ataque por outro inimigo ao lado.
+/// Threatening Slash, Deadly Swipe, Lethal Spin: +N attack per other enemy next to you.
 fn adjacent_slash(damage: i32, multiplier: i32) -> Vec<Frame> {
     vec![
         count_adjacent(Key::AdjAtkBonus, multiplier, 1),
@@ -45,7 +45,7 @@ fn adjacent_slash(damage: i32, multiplier: i32) -> Vec<Frame> {
     ]
 }
 
-/// Long Thrust e Rapid Thrusts: +1 de alcance por inimigo ao lado.
+/// Long Thrust and Rapid Thrusts: +1 range per enemy next to you.
 fn thrust(damage: i32, range: i32, target_filters: Vec<Filter>) -> Vec<Frame> {
     vec![
         count_adjacent(Key::AdjRngBonus, 1, 0),
@@ -59,7 +59,7 @@ fn thrust(damage: i32, range: i32, target_filters: Vec<Filter>) -> Vec<Frame> {
     ]
 }
 
-/// "Mova o lacaio até 2 casas": a casa (a partir do lacaio) e o movimento.
+/// "Move the minion up to 2 spaces": the tile (from the minion) and the movement.
 fn move_minion(minion: Key, dest: Key) -> [Frame; 2] {
     [
         active_if(
@@ -94,8 +94,8 @@ fn move_minion(minion: Key, dest: Key) -> [Frame; 2] {
     ]
 }
 
-/// Charm, Control, Dominate: antes ou depois do movimento, pode mover um lacaio inimigo no raio
-/// até 2 casas. Dominate ignora a imunidade do lacaio pesado.
+/// Charm, Control, Dominate: before or after the movement, may move an enemy minion in the radius
+/// up to 2 spaces. Dominate ignores the heavy minion's immunity.
 fn charm(
     play: &Play,
     stats: CardStats,
@@ -126,8 +126,8 @@ fn charm(
     steps
 }
 
-/// Final Embrace e Constrict: no fim da rodada (antes da batalha de lacaios), derrota um lacaio
-/// inimigo destes tipos ao lado.
+/// Final Embrace and Constrict: at the end of the round (before the minion battle), defeats an
+/// enemy minion of these types next to you.
 fn end_of_round_defeat(
     play: &Play,
     prompt: &'static str,
@@ -170,8 +170,8 @@ fn end_of_round_defeat(
     vec![create_effect_step(play.card, effect)]
 }
 
-/// Devoted Followers e Fresh Converts: com um inimigo (ou lacaio inimigo) ao lado, pode
-/// recuperar uma carta descartada.
+/// Devoted Followers and Fresh Converts: with an enemy (or enemy minion) next to you, may
+/// retrieve a discarded card.
 fn adjacent_retrieve(mut filters: Vec<Filter>, count: Key, has: Key) -> Vec<Frame> {
     filters.splice(0..0, [Filter::within(1), Filter::enemy()]);
     vec![
@@ -201,8 +201,8 @@ fn adjacent_retrieve(mut filters: Vec<Filter>, count: Key, has: Key) -> Vec<Fram
     ]
 }
 
-/// Turn into Statues, Petrifying Stare, Stone Gaze: no próximo turno, os heróis inimigos no
-/// raio contam como terreno e não podem se mover.
+/// Turn into Statues, Petrifying Stare, Stone Gaze: next turn, the enemy heroes in the
+/// radius count as terrain and cannot move.
 fn petrify(play: &Play, stats: CardStats) -> Vec<Frame> {
     let effect = ActiveEffect {
         restrictions: [Action::Movement, Action::FastTravel].into(),

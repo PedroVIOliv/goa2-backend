@@ -1,5 +1,5 @@
-//! O cliente mínimo dos testes de servidor: sobe o servidor de verdade numa porta, fala HTTP e
-//! WebSocket só com a biblioteca padrão. Incluído com `#[path]` por `http.rs` e `room.rs`.
+//! The minimal client of the server tests: brings up the real server on a port, speaks HTTP and
+//! WebSocket with only the standard library. Included with `#[path]` by `http.rs` and `room.rs`.
 #![allow(dead_code)]
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
@@ -12,20 +12,20 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 pub async fn start(config: Config) -> SocketAddr {
-    let registry = Registry::new(config).expect("registro");
+    let registry = Registry::new(config).expect("registry");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("porta");
+        .expect("port");
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        // Com o endereço de quem conectou, como o binário: o limite de criação é por IP.
+        // With the address of whoever connected, like the binary: the creation limit is per IP.
         let service = app(registry).into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, service).await;
     });
     addr
 }
 
-/// `(status, corpo)` de um pedido com `Connection: close`.
+/// `(status, body)` of a request with `Connection: close`.
 pub fn http(
     addr: SocketAddr,
     method: &str,
@@ -37,7 +37,7 @@ pub fn http(
     (status, body)
 }
 
-/// Como `http`, com cabeçalhos a mais no pedido e o cabeçalho da resposta de volta.
+/// Like `http`, with extra request headers and the response header returned.
 pub fn http_full(
     addr: SocketAddr,
     method: &str,
@@ -67,7 +67,7 @@ pub fn http_full(
 }
 
 pub fn json_of(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|e| panic!("não é JSON ({e}): {text}"))
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
 pub const NEW_GAME: &str = r#"{"map_name":"forgotten_island","red_heroes":["Arien"],"blue_heroes":["Brogan"],"game_type":"LONG"}"#;
@@ -78,7 +78,7 @@ pub fn create(addr: SocketAddr) -> Value {
     json_of(&body)
 }
 
-/// Um quadro de texto mascarado (a máscara é fixa), de qualquer tamanho.
+/// A masked text frame (the mask is fixed), of any size.
 pub fn frame(payload: &[u8]) -> Vec<u8> {
     frame_with(0x81, payload)
 }
@@ -102,11 +102,11 @@ fn frame_with(first: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// Uma mensagem comprimida como o `permessage-deflate` pede (RFC 7692, 7.2.1): deflate cru, esvaziado
-/// com `Z_SYNC_FLUSH`, sem os quatro bytes finais `00 00 ff ff`. Sem janela entre mensagens.
+/// A message compressed as `permessage-deflate` requires (RFC 7692, 7.2.1): raw deflate, flushed
+/// with `Z_SYNC_FLUSH`, without the four final bytes `00 00 ff ff`. No window between messages.
 pub fn deflate(data: &[u8]) -> Vec<u8> {
     let mut compress = Compress::new(Compression::new(6), false);
-    // Folga de sobra para o pior caso (dado que não comprime): uma chamada consome tudo.
+    // Plenty of room for the worst case (data that does not compress): one call consumes everything.
     let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1024);
     compress
         .compress_vec(data, &mut out, FlushCompress::Sync)
@@ -117,7 +117,7 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// O contrário: devolve os quatro bytes e descomprime. `None` se o fluxo está quebrado.
+/// The opposite: puts back the four bytes and decompresses. `None` if the stream is broken.
 pub fn inflate(data: &[u8]) -> Option<Vec<u8>> {
     let mut input = data.to_vec();
     input.extend_from_slice(&[0, 0, 0xff, 0xff]);
@@ -142,7 +142,7 @@ pub fn inflate(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Um quadro do servidor, já sem a compressão: o opcode, se veio comprimido (RSV1) e o conteúdo.
+/// A server frame, already decompressed: the opcode, whether it came compressed (RSV1) and the content.
 pub struct Received {
     pub opcode: u8,
     pub compressed: bool,
@@ -155,8 +155,8 @@ impl Received {
     }
 }
 
-/// Um cliente de WebSocket mínimo: quadros de texto mascarados, quadros do servidor sem máscara.
-/// Mensagens com RSV1 são descomprimidas (a extensão só vem se `connect_with` a ofereceu).
+/// A minimal WebSocket client: masked text frames, unmasked server frames.
+/// Messages with RSV1 are decompressed (the extension only comes if `connect_with` offered it).
 pub struct Ws(pub TcpStream);
 
 impl Ws {
@@ -164,8 +164,8 @@ impl Ws {
         Ws::connect_with(addr, path, None).0
     }
 
-    /// Conecta oferecendo `extensions` (o valor de `Sec-WebSocket-Extensions`); devolve também o
-    /// cabeçalho da resposta, para ver o que o servidor aceitou.
+    /// Connects offering `extensions` (the `Sec-WebSocket-Extensions` value); also returns the
+    /// response header, to see what the server accepted.
     pub fn connect_with(addr: SocketAddr, path: &str, extensions: Option<&str>) -> (Ws, String) {
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -191,34 +191,34 @@ impl Ws {
         self.send_text(&serde_json::to_string(value).unwrap());
     }
 
-    /// Um quadro de texto com o texto dado, de qualquer tamanho (a máscara é fixa).
+    /// A text frame with the given text, of any size (the mask is fixed).
     pub fn send_text(&mut self, text: &str) {
         self.send_frame(0x81, text.as_bytes());
     }
 
-    /// Um quadro de texto comprimido (RSV1): só vale se a extensão foi negociada.
+    /// A compressed text frame (RSV1): only valid if the extension was negotiated.
     pub fn send_deflated(&mut self, text: &str) {
         self.send_frame(0xc1, &deflate(text.as_bytes()));
     }
 
-    /// Um quadro mascarado com este primeiro byte (`0x81` texto, `0x82` binário).
+    /// A masked frame with this first byte (`0x81` text, `0x82` binary).
     pub fn send_frame(&mut self, first: u8, payload: &[u8]) {
         self.send_raw(&frame_with(first, payload));
     }
 
-    /// Bytes já montados (vários quadros num só `write`).
+    /// Already assembled bytes (several frames in a single `write`).
     pub fn send_raw(&mut self, bytes: &[u8]) {
         self.0.write_all(bytes).unwrap();
     }
 
-    /// O próximo quadro se já há algo a ler (espera uns 50 ms); `None` se não há.
+    /// The next frame if there is already something to read (waits about 50 ms); `None` if there is not.
     pub fn try_next(&mut self) -> Option<Result<Value, (u16, String)>> {
         self.0
             .set_read_timeout(Some(Duration::from_millis(50)))
             .unwrap();
         let mut byte = [0u8; 1];
         let ready = match self.0.peek(&mut byte) {
-            Ok(0) => return Some(Err((1006, "conexão fechada sem aviso".into()))),
+            Ok(0) => return Some(Err((1006, "connection closed without notice".into()))),
             Ok(_) => true,
             Err(e)
                 if matches!(
@@ -228,7 +228,7 @@ impl Ws {
             {
                 false
             }
-            Err(e) => panic!("erro de leitura: {e}"),
+            Err(e) => panic!("read error: {e}"),
         };
         self.0
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -236,8 +236,8 @@ impl Ws {
         ready.then(|| self.recv())
     }
 
-    /// O próximo quadro de dados ou de fechamento, com os bytes que ele ocupou no fio (só o
-    /// conteúdo, sem o cabeçalho do quadro). O ping do protocolo é respondido e pulado, o pong só é pulado.
+    /// The next data or close frame, with the bytes it took on the wire (just the
+    /// content, without the frame header). The protocol ping is answered and skipped, the pong is only skipped.
     pub fn recv_raw(&mut self) -> (Received, usize) {
         loop {
             let mut head = [0u8; 2];
@@ -256,7 +256,7 @@ impl Ws {
             self.0.read_exact(&mut payload).unwrap();
             let opcode = head[0] & 0x0f;
             if opcode == 9 {
-                // O servidor derruba quem não responde ao ping do protocolo (20 s, depois 20 s).
+                // The server drops whoever does not answer the protocol ping (20 s, then 20 s).
                 self.send_frame(0x8a, &payload);
                 continue;
             }
@@ -266,7 +266,7 @@ impl Ws {
             let compressed = head[0] & 0x40 != 0;
             let on_wire = payload.len();
             if compressed {
-                payload = inflate(&payload).expect("mensagem comprimida do servidor");
+                payload = inflate(&payload).expect("compressed message from the server");
             }
             return (
                 Received {
@@ -279,7 +279,7 @@ impl Ws {
         }
     }
 
-    /// O próximo quadro: `Ok(JSON)` de texto ou `Err((código, motivo))` de fechamento.
+    /// The next frame: `Ok(JSON)` of text or `Err((code, reason))` of close.
     pub fn recv(&mut self) -> Result<Value, (u16, String)> {
         let (frame, _) = self.recv_raw();
         match frame.opcode {
@@ -291,7 +291,7 @@ impl Ws {
                     String::from_utf8_lossy(&frame.payload[2..]).into_owned(),
                 ))
             }
-            other => panic!("quadro inesperado (opcode {other})"),
+            other => panic!("unexpected frame (opcode {other})"),
         }
     }
 }

@@ -1,5 +1,5 @@
-//! Proteção de lacaio (Shield de Brogan), que as partidas gravadas ainda não alcançam: parte
-//! de uma foto do Python com o efeito ativo e derrota um lacaio aliado no raio.
+//! Minion protection (Brogan's Shield), which the recorded games do not reach yet: starts
+//! from a Python snapshot with the active effect and defeats an allied minion in the radius.
 
 use goa2::data::CardState;
 use goa2::domain::board::{Board, MinionType};
@@ -38,7 +38,7 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
 
     let (arien, brogan) = (0u8, 1u8);
     let arien_e = st.hero_entity(arien);
-    // Um lacaio corpo a corpo (2 moedas) de Brogan ao lado dele, e só o Bulwark (prata) na mão.
+    // A melee minion (2 coins) of Brogan's beside him, and only Bulwark (silver) in hand.
     let minion = *st.minions[game.heroes[brogan as usize].team.index()]
         .iter()
         .find(|m| {
@@ -85,14 +85,14 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     );
     let gold = st.heroes[arien as usize].gold;
 
-    // Recusou: o lacaio sai; Arien ganha as moedas de qualquer jeito.
+    // Declined: the minion leaves; Arien gets the coins anyway.
     let mut skip: State = st.clone();
     submit_input(&mut skip, Sel::Choice(Choice::Skip)).unwrap();
     process_stack(&game, &mut skip);
     assert_eq!(skip.pos[minion as usize], None);
     assert_eq!(skip.heroes[arien as usize].gold, gold + 2);
 
-    // Descartou: o lacaio fica, a carta vai para o descarte.
+    // Discarded: the minion stays, the card goes to the discard pile.
     submit_input(&mut st, Sel::Card(bulwark)).unwrap();
     process_stack(&game, &mut st);
     assert_eq!(st.pos[minion as usize], Some(spot));
@@ -100,8 +100,8 @@ fn shield_saves_a_friendly_minion_for_a_silver_card() {
     assert!(st.heroes[brogan as usize].discard.contains(&bulwark));
 }
 
-/// Todo tipo de efeito ativo tem consulta no Rust (a ilusão da NebKher foi a última a ganhar a
-/// dela, no lote 11): criar um de qualquer tipo não para o jogo.
+/// Every kind of active effect has a query in Rust (NebKher's illusion was the last to get its
+/// own, in batch 11): creating one of any kind does not stop the game.
 #[test]
 fn effect_types_are_created() {
     let heroes = goa2::data::heroes().unwrap();
@@ -127,7 +127,7 @@ fn effect_types_are_created() {
             .is_some()
     );
     assert!(create(EffectType::AreaStatModifier).unwrap().is_some());
-    // A consulta do EQUILIBRIUM é a da Ignatia (`effects/ignatia.rs`), a do ENRAGED a do Ursafar.
+    // EQUILIBRIUM's query is Ignatia's (`effects/ignatia.rs`), ENRAGED's is Ursafar's.
     assert!(create(EffectType::Equilibrium).unwrap().is_some());
     assert!(create(EffectType::Enraged).unwrap().is_some());
     assert!(create(EffectType::TopologySplit).unwrap().is_some());

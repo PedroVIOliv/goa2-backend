@@ -1,12 +1,12 @@
-//! Efeitos do Gydion. Referência: `goa2/scripts/gydion_effects.py`.
+//! Gydion's effects. Reference: `goa2/scripts/gydion_effects.py`.
 //!
-//! O herói dos feitiços. As 16 cartas de escola (`cantrip`, `lesser_evocation`...) só deixam
-//! lançar um dos feitiços que a escola dá (`SPELL_ACCESS_MAP`); a `prepare_spells` devolve ao
-//! livro os feitiços gastos; a ultimate (The Archwizard) troca o preparo por um Wish. Os 22
-//! feitiços são cartas à parte (`CardState::Spellbook`/`OutsideSpellbook`) e têm registro próprio
-//! (`spells` em `data/effects.json`): o `shield` do feitiço repete o id de uma carta de outro
-//! herói. Quem lança pode ser outro herói (a Mind Grip da NebKher): os passos usam o executor
-//! (`play.hero`) e o dono do livro (`Game::spellbook_owner`) separados.
+//! The spell hero. The 16 school cards (`cantrip`, `lesser_evocation`...) only let you
+//! cast one of the spells the school gives (`SPELL_ACCESS_MAP`); `prepare_spells` returns the spent
+//! spells to the book; the ultimate (The Archwizard) trades the preparation for a Wish. The 22
+//! spells are separate cards (`CardState::Spellbook`/`OutsideSpellbook`) and have their own registry
+//! (`spells` in `data/effects.json`): the spell's `shield` repeats the id of another
+//! hero's card. The caster can be another hero (NebKher's Mind Grip): the steps use the executor
+//! (`play.hero`) and the book's owner (`Game::spellbook_owner`) separately.
 
 use super::prelude::*;
 use crate::data::CardState;
@@ -17,7 +17,7 @@ use crate::engine::steps::spells::CastSpell;
 use crate::engine::steps::{CardContainer, TargetType};
 use crate::engine::{HeroRef, UnitRef};
 
-/// `SPELL_ACCESS_MAP`: os feitiços que cada carta de escola deixa lançar.
+/// `SPELL_ACCESS_MAP`: the spells each school card lets you cast.
 fn access(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "cantrip" => &["shocking_grasp", "magic_missile", "expeditious_retreat"],
@@ -40,7 +40,7 @@ fn access(id: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Os feitiços do livro com estes ids (`allowed_spell_ids`), como cartas do dono do livro.
+/// The book's spells with these ids (`allowed_spell_ids`), as cards of the book's owner.
 fn spells_named(play: &Play, ids: &[&str]) -> Vec<CardId> {
     let Some(owner) = play.game.spellbook_owner() else {
         return Vec::new();
@@ -52,7 +52,7 @@ fn spells_named(play: &Play, ids: &[&str]) -> Vec<CardId> {
         .collect()
 }
 
-/// `_outside_spell_count`: os outros feitiços do dono do livro que estão fora dele.
+/// `_outside_spell_count`: the book owner's other spells that are outside it.
 fn outside_spell_count(play: &Play) -> i32 {
     let Some(owner) = play.game.spellbook_owner() else {
         return 0;
@@ -66,8 +66,8 @@ fn outside_spell_count(play: &Play) -> i32 {
         .count() as i32
 }
 
-/// `SelectStep(UNIT, [TeamFilter(ENEMY), UnitTypeFilter(HERO), RangeFilter(max_range=max)])`: os
-/// candidatos "um herói inimigo no raio".
+/// `SelectStep(UNIT, [TeamFilter(ENEMY), UnitTypeFilter(HERO), RangeFilter(max_range=max)])`: the
+/// candidates "an enemy hero in the radius".
 fn enemy_hero_within(max: Option<i32>) -> Vec<Filter> {
     vec![
         Filter::enemy(),
@@ -76,7 +76,7 @@ fn enemy_hero_within(max: Option<i32>) -> Vec<Filter> {
     ]
 }
 
-/// `RangeFilter(max_range=max, origin_key=key)`: a até `max` casas da unidade guardada.
+/// `RangeFilter(max_range=max, origin_key=key)`: within `max` tiles of the stored unit.
 fn within_unit(min: Option<i32>, max: i32, key: Key) -> Filter {
     Filter::Range(RangeFilter {
         min,
@@ -240,8 +240,8 @@ fn suggestion(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Shield e Invulnerability: "este round" o herói que lançou fica imune a ataques (os básicos, ou
-/// os que não são). O efeito é do feitiço: voltar ao livro o cancela. Lançar de novo não duplica.
+/// Shield and Invulnerability: "this round" the hero who cast it becomes immune to attacks (basic ones, or
+/// those that are not). The effect belongs to the spell: returning to the book cancels it. Casting again does not duplicate it.
 fn immunity(play: &Play, basic_only: bool) -> Vec<Frame> {
     let effect = ActiveEffect {
         is_active: true,
@@ -281,7 +281,7 @@ fn vampiric_touch(stats: CardStats) -> Vec<Frame> {
 }
 
 fn fireball(stats: CardStats) -> Vec<Frame> {
-    // Ninguém amigo ao lado do alvo (`CountMatchFilter(min_count=0, max_count=0)`).
+    // No friend next to the target (`CountMatchFilter(min_count=0, max_count=0)`).
     let isolated_from_friendlies = Filter::CountMatch {
         sub_filters: vec![
             Filter::friendly(),
@@ -324,7 +324,7 @@ fn create_undead(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Midas Touch: metade (para baixo) dos outros feitiços fora do livro, em moedas.
+/// Midas Touch: half (rounded down) of the other spells outside the book, in coins.
 fn midas_touch(play: &Play) -> Vec<Frame> {
     let coins = outside_spell_count(play) / 2;
     if coins == 0 {
@@ -585,8 +585,8 @@ fn polymorph(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Wish. Lançado pela sequência do Wish (que já contou), só escolhe outro feitiço; de outro jeito
-/// abre a sequência, que conta e escolhe.
+/// Wish. Cast by the Wish sequence (which already counted), only chooses another spell; otherwise
+/// it opens the sequence, which counts and chooses.
 fn wish(play: &Play) -> Vec<Frame> {
     let counted = matches!(
         play.st.ctx.get(Key::WishCastCountedCaster),
@@ -649,7 +649,7 @@ impl HeroEffects for Gydion {
         }
         Some(match id {
             "prepare_spells" => prepare_spells(play),
-            // A ultimate é só a passiva (`passive_steps`).
+            // The ultimate is just the passive (`passive_steps`).
             "the_archwizard" => Vec::new(),
             "shocking_grasp" => shocking_grasp(stats),
             "magic_missile" => magic_missile(stats),
@@ -677,7 +677,7 @@ impl HeroEffects for Gydion {
         })
     }
 
-    /// The Archwizard: "sempre que fosse pôr feitiços no livro, pode lançar o Wish no lugar".
+    /// The Archwizard: "whenever you would put spells in the book, you may cast the Wish instead".
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         (id == "the_archwizard" && trigger == Trigger::BeforePrepareSpellbook).then(|| {
             vec![
@@ -711,8 +711,8 @@ impl HeroEffects for Gydion {
         {
             return Some(false);
         }
-        // O único requisito é o Wish estar no livro para ser lançado: gastar feitiços antes não
-        // importa.
+        // The only requirement is for the Wish to be in the book to be cast: spending spells before does not
+        // matter.
         let Some(owner) = game.spellbook_owner() else {
             return Some(false);
         };

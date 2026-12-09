@@ -1,8 +1,8 @@
-//! O interpretador da pilha de passos.
+//! The step stack interpreter.
 //!
-//! Referência: `goa2/engine/handler.py`, `goa2/engine/steps/base.py`, `goa2/domain/input.py`.
-//! Como no Python: o passo do topo sai da pilha e roda; se pedir decisão, volta para a pilha
-//! e a partida para; a resposta é gravada no próprio passo, que roda de novo do começo.
+//! Reference: `goa2/engine/handler.py`, `goa2/engine/steps/base.py`, `goa2/domain/input.py`.
+//! As in Python: the top step comes off the stack and runs; if it asks for a decision, it goes back onto the stack
+//! and the game stops; the answer is recorded in the step itself, which runs again from the start.
 
 pub mod active;
 pub mod clock;
@@ -30,16 +30,16 @@ use crate::engine::context::{Ctx, Key, Val};
 use crate::engine::steps::Step;
 use crate::error::InputError;
 
-/// Trecho da referência que o Rust ainda não tem: um marcador de desenvolvimento, como o
-/// `todo!()`. A conferência para aqui, com o nome, em vez de seguir com um palpite. Um herói só
-/// é oferecido para jogar com a conferência completa (`effects::hero_is_ready`), então nenhum
-/// caminho de herói disponível chega aqui (`docs/construcao.md`).
+/// A stretch of the reference that Rust does not have yet: a development marker, like
+/// `todo!()`. The parity check stops here, with the name, instead of going on with a guess. A hero is only
+/// offered to play with the parity check complete (`effects::hero_is_ready`), so no
+/// path of an available hero reaches here (`docs/construcao.md`).
 #[macro_export]
 macro_rules! not_ported {
-    ($($arg:tt)*) => { panic!("não portado: {}", format!($($arg)*)) };
+    ($($arg:tt)*) => { panic!("not ported: {}", format!($($arg)*)) };
 }
 
-/// As respostas de texto fixo do Python.
+/// Python's fixed-text answers.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Confirm,
@@ -48,12 +48,12 @@ pub enum Choice {
     Skip,
     Pass,
     Respawn,
-    /// Terminar uma seleção de vários (`MultiSelectStep`).
+    /// Finish a multi-selection (`MultiSelectStep`).
     Done,
 }
 
 impl Choice {
-    /// O texto que o Python (e o frontend) usa.
+    /// The text that Python (and the frontend) uses.
     pub fn as_str(self) -> &'static str {
         match self {
             Choice::Confirm => "CONFIRM",
@@ -66,7 +66,7 @@ impl Choice {
         }
     }
 
-    /// O texto que o Python mostra na opção quando o passo não diz outro (`InputOption.text`).
+    /// The text Python shows on the option when the step does not say another (`InputOption.text`).
     pub fn text(self) -> &'static str {
         match self {
             Choice::Confirm => "Confirm",
@@ -77,7 +77,7 @@ impl Choice {
     }
 }
 
-/// Uma resposta (ou opção) de jogador: o `selection_value` do Python, com tipo.
+/// A player's answer (or option): Python's `selection_value`, with a type.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Sel {
     Action(Action),
@@ -86,15 +86,15 @@ pub enum Sel {
     Hex(Hex),
     Int(i64),
     Choice(Choice),
-    /// Uma cor de carta nomeada (`SELECT_OPTION` de `ChooseCardColorStep` e `GuessCardColorStep`,
-    /// onde o `id` da opção é o nome da cor).
+    /// A named card color (`SELECT_OPTION` of `ChooseCardColorStep` and `GuessCardColorStep`,
+    /// where the option's `id` is the color name).
     Color(crate::data::Color),
-    /// Uma runa (`SELECT_OPTION` de `ChooseRuneStep` e `PlaceRunesStep`, onde o `id` da opção é
-    /// o valor da runa e o texto é o valor com a primeira letra maiúscula).
+    /// A rune (`SELECT_OPTION` of `ChooseRuneStep` and `PlaceRunesStep`, where the option's `id` is
+    /// the rune's value and the text is the value with the first letter capitalized).
     Rune(crate::data::Rune),
 }
 
-/// `InputRequestType` da referência.
+/// The reference's `InputRequestType`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ReqKind {
     ChooseAction,
@@ -113,10 +113,10 @@ pub enum ReqKind {
 }
 
 impl ReqKind {
-    /// Os tipos de resposta que algum passo lê neste pedido. Resposta de outro tipo o motor não
-    /// tem como interpretar. A lista é a união do que os passos do Python leem: a casa responde
-    /// direto ao `CHOOSE_RESPAWN`, o deslocamento aceita lacaio ou casa, "SKIP" e "PASS" valem
-    /// onde há o que pular.
+    /// The answer types that some step reads in this request. An answer of another type the engine has
+    /// no way to interpret. The list is the union of what Python's steps read: a tile answers
+    /// `CHOOSE_RESPAWN` directly, the displacement accepts minion or tile, "SKIP" and "PASS" are valid
+    /// where there is something to skip.
     pub fn reads(self, answer: &Sel) -> bool {
         use ReqKind::*;
         match answer {
@@ -155,20 +155,20 @@ impl ReqKind {
     }
 }
 
-/// Quem responde: um herói (índice em `Game::heroes`) ou um time ("team:RED").
+/// Who answers: a hero (index into `Game::heroes`) or a team ("team:RED").
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Player {
     Hero(u8),
     Team(Team),
-    /// `player_id="simultaneous"`: todos respondem (fase de upgrade).
+    /// `player_id="simultaneous"`: everyone answers (upgrade phase).
     Simultaneous,
 }
 
-/// O texto e os números de uma opção (`InputOption.text` e `.metadata`).
+/// The text and the numbers of an option (`InputOption.text` and `.metadata`).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct OptionInfo {
     pub text: Prompt,
-    /// Até dois pares (chave do Python, valor), na ordem do Python.
+    /// Up to two pairs (Python key, value), in Python's order.
     pub metadata: [Option<(&'static str, V)>; 2],
 }
 
@@ -180,42 +180,42 @@ impl OptionInfo {
         }
     }
 
-    /// Uma chave de `metadata` (no máximo duas).
+    /// A `metadata` key (at most two).
     pub fn meta(mut self, key: &'static str, value: impl Into<V>) -> OptionInfo {
         let free = self.metadata.iter_mut().find(|m| m.is_none());
-        *free.expect("OptionInfo com mais de dois metadados") = Some((key, value.into()));
+        *free.expect("OptionInfo with more than two metadata fields") = Some((key, value.into()));
         self
     }
 }
 
-/// `InputRequest` (`domain/input.py`). `wire::request_json` dá o JSON que o frontend recebe.
+/// `InputRequest` (`domain/input.py`). `wire::request_json` gives the JSON the frontend receives.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub kind: ReqKind,
     pub player: Player,
-    /// O texto do pedido. O frontend reconhece alguns pedidos por ele.
+    /// The request's text. The frontend recognizes some requests by it.
     pub prompt: Prompt,
-    /// As opções, na ordem do Python (o bot desempata pela primeira).
+    /// The options, in Python's order (the bot breaks ties by the first).
     pub options: Vec<Sel>,
     pub can_skip: bool,
-    /// `can_rollback`: quem responde pode desfazer até a âncora. Só a sessão do jogo ao vivo liga
-    /// (`session.rs`); sem ela fica sempre falso.
+    /// `can_rollback`: whoever answers can undo up to the anchor. Only the live game's session turns it on
+    /// (`session.rs`); without it it is always false.
     pub can_rollback: bool,
-    /// O texto e os números de cada opção, na ordem de `options`. Vazio quando o texto de cada
-    /// opção é o padrão (o id; "Yes", "No" e "Confirm" nas respostas fixas) e com a partida fora
-    /// do ar (`Request::live`).
+    /// The text and the numbers of each option, in `options` order. Empty when each option's text
+    /// is the default (the id; "Yes", "No" and "Confirm" in the fixed answers) and with the game off
+    /// the air (`Request::live`).
     pub option_info: Vec<OptionInfo>,
-    /// `context`: as chaves a mais que o Python manda no pedido (valor do ataque, defesa
-    /// necessária...), com o nome do Python. Vazio com a partida fora do ar.
+    /// `context`: the extra keys Python sends in the request (attack value, defense
+    /// needed...), with Python's name. Empty with the game off the air.
     pub context: Vec<(&'static str, Meta)>,
-    /// O herói a quem o pedido era dirigido, quando o Hanu o responde por ele (The Ultimate
-    /// Trick): o `context["controlled_hero_id"]` do Python, que existe também fora do jogo ao
-    /// vivo porque o desfazer o lê.
+    /// The hero the request was addressed to, when Hanu answers for him (The Ultimate
+    /// Trick): Python's `context["controlled_hero_id"]`, which also exists outside the live
+    /// game because undo reads it.
     pub controlled: Option<u8>,
 }
 
 impl Request {
-    /// Na ordem do Python: `request_type`, `player_id`, `prompt`, `options`.
+    /// In Python's order: `request_type`, `player_id`, `prompt`, `options`.
     pub fn new(
         kind: ReqKind,
         player: Player,
@@ -241,12 +241,12 @@ impl Request {
         self
     }
 
-    /// O que só quem mostra ou pontua o pedido usa (`info` e `context`): `fill` só roda com os
-    /// números ligados (`State::numbers`: a partida ao vivo, ou `Events::numbers_only`), e o
-    /// treino e a busca não pagam por isso.
+    /// What only whoever shows or scores the request uses (`info` and `context`): `fill` only runs with the
+    /// numbers on (`State::numbers`: the live game, or `Events::numbers_only`), and
+    /// training and search do not pay for it.
     #[inline]
     pub fn live(self, st: &State, fill: impl FnOnce(Request) -> Request) -> Request {
-        /// Fora de linha e fria, como `State::collect`.
+        /// Out of line and cold, like `State::collect`.
         #[cold]
         #[inline(never)]
         fn filled(r: Request, fill: impl FnOnce(Request) -> Request) -> Request {
@@ -259,33 +259,33 @@ impl Request {
         }
     }
 
-    /// O texto e os números de cada opção, na ordem de `options`. Dentro de `live`.
+    /// The text and the numbers of each option, in `options` order. Inside `live`.
     pub fn info(mut self, info: impl IntoIterator<Item = OptionInfo>) -> Request {
         self.option_info = info.into_iter().collect();
         self
     }
 
-    /// Uma chave de `context`. Dentro de `live`.
+    /// A `context` key. Inside `live`.
     pub fn context(mut self, key: &'static str, value: impl Into<Meta>) -> Request {
         self.context.push((key, value.into()));
         self
     }
 
-    /// A resposta está entre as opções oferecidas (ou é "SKIP" num pedido que deixa pular).
+    /// The answer is among the offered options (or is "SKIP" in a request that allows skipping).
     pub fn offers(&self, answer: &Sel) -> bool {
         self.options.contains(answer) || (self.can_skip && *answer == Sel::Choice(Choice::Skip))
     }
 }
 
-/// De que unidade um passo fala: o par `unit_id`/`unit_key` do Python num tipo só.
+/// Which unit a step is talking about: Python's `unit_id`/`unit_key` pair in a single type.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum UnitRef {
-    /// Quem age (`current_actor_id`): o padrão do Python, sem `unit_id` nem `unit_key`.
+    /// Whoever acts (`current_actor_id`): Python's default, with neither `unit_id` nor `unit_key`.
     #[default]
     Actor,
-    /// `unit_id`: esta unidade.
+    /// `unit_id`: this unit.
     Id(EntityId),
-    /// `unit_key`: a unidade guardada no contexto; sem ela, quem age.
+    /// `unit_key`: the unit stored in the context; without it, whoever acts.
     Key(Key),
 }
 
@@ -298,8 +298,8 @@ impl UnitRef {
         }
     }
 
-    /// Para os passos em que a falta da unidade não cai em quem age (`DefeatUnitStep`,
-    /// `CheckUnitTypeStep`, `CheckDistanceStep`...): só o `x_id` ou o valor de `x_key`.
+    /// For the steps where a missing unit does not fall back to whoever acts (`DefeatUnitStep`,
+    /// `CheckUnitTypeStep`, `CheckDistanceStep`...): only the `x_id` or the value of `x_key`.
     pub fn given(self, st: &State) -> Option<EntityId> {
         match self {
             UnitRef::Actor => None,
@@ -309,12 +309,12 @@ impl UnitRef {
     }
 }
 
-/// De que herói um passo fala: o par `hero_id`/`hero_key` do Python.
+/// Which hero a step is talking about: Python's `hero_id`/`hero_key` pair.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum HeroRef {
-    /// `hero_id`: o índice em `Game::heroes`.
+    /// `hero_id`: the index into `Game::heroes`.
     Id(u8),
-    /// `hero_key`: o herói guardado no contexto (nada, se a unidade não for herói).
+    /// `hero_key`: the hero stored in the context (nothing, if the unit is not a hero).
     Key(Key),
 }
 
@@ -327,7 +327,7 @@ impl HeroRef {
     }
 }
 
-/// De que carta um passo fala: o par `card_id`/`card_key` do Python.
+/// Which card a step is talking about: Python's `card_id`/`card_key` pair.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CardRef {
     Id(CardId),
@@ -346,7 +346,7 @@ impl CardRef {
     }
 }
 
-/// Os campos de `GameStep` que todo passo tem.
+/// The `GameStep` fields that every step has.
 #[derive(Clone, Debug, Default)]
 pub struct Base {
     pub pending: Option<Sel>,
@@ -369,7 +369,7 @@ impl Frame {
             return true;
         }
         if let Some(k) = self.base.skip_if {
-            // `context.get(k) is not None`: a chave com `None` não pula.
+            // `context.get(k) is not None`: a key with `None` does not skip.
             if ctx.some(k).is_some() {
                 return true;
             }
@@ -378,7 +378,7 @@ impl Frame {
     }
 }
 
-/// Todo passo vira um `Frame` com os campos de `GameStep` no padrão (obrigatório, sem guarda).
+/// Every step becomes a `Frame` with the `GameStep` fields at the default (mandatory, no guard).
 impl<T: Into<Step>> From<T> for Frame {
     fn from(step: T) -> Frame {
         Frame {
@@ -391,7 +391,7 @@ impl<T: Into<Step>> From<T> for Frame {
 #[derive(Debug, Default)]
 pub struct StepResult {
     pub unfinished: bool,
-    /// O passo pediu uma decisão: o pedido está em `State::request` (`State::ask`).
+    /// The step asked for a decision: the request is in `State::request` (`State::ask`).
     pub asked: bool,
     pub new_steps: Vec<Frame>,
     pub abort: bool,
@@ -407,7 +407,7 @@ impl StepResult {
             ..Default::default()
         }
     }
-    /// Aborta a ação se `mandatory` (o passo era obrigatório); senão só termina.
+    /// Aborts the action if `mandatory` (the step was mandatory); otherwise just ends.
     pub fn abort_if(mandatory: bool) -> StepResult {
         StepResult {
             abort: mandatory,
@@ -423,10 +423,10 @@ impl StepResult {
 }
 
 impl State {
-    /// Pede uma decisão (o `requires_input=True, input_request=...` do Python): o pedido fica
-    /// em aberto no estado e o passo volta para a pilha. O pedido vai direto para o estado, e
-    /// não dentro do `StepResult`, porque todo passo devolve um `StepResult` e quase nenhum pede
-    /// decisão: com o pedido dentro, o resultado teria 160 bytes em vez de 32.
+    /// Asks for a decision (Python's `requires_input=True, input_request=...`): the request stays
+    /// open in the state and the step goes back onto the stack. The request goes straight to the state, and
+    /// not inside the `StepResult`, because every step returns a `StepResult` and almost none asks for a
+    /// decision: with the request inside, the result would be 160 bytes instead of 32.
     pub fn ask(&mut self, request: Request) -> StepResult {
         self.request = Some(request);
         StepResult {
@@ -436,19 +436,19 @@ impl State {
     }
 }
 
-/// `push_steps`: o primeiro da lista fica no topo.
+/// `push_steps`: the first of the list stays on top.
 pub fn push_steps(st: &mut State, steps: Vec<Frame>) {
     st.stack.extend(steps.into_iter().rev());
 }
 
-/// Recusar a resposta do tipo certo que não estava entre as opções oferecidas. Desligado: o
-/// servidor Python aceita e cada passo decide o que faz com ela (em geral pede de novo), e o
-/// Rust segue igual até a decisão do ticket `.scratch/motor-rust/issues/10-respostas-fora-da-oferta.md`.
+/// Refusing an answer of the right type that was not among the offered options. Off: the
+/// Python server accepts it and each step decides what to do with it (usually asks again), and
+/// Rust stays the same until the decision of the ticket `.scratch/motor-rust/issues/10-respostas-fora-da-oferta.md`.
 pub const REJECT_ANSWERS_OUTSIDE_THE_OFFER: bool = false;
 
-/// `submit_input`: grava a resposta no passo do topo. `Err` só para o que o motor não consegue
-/// interpretar (sem pedido em aberto, tipo de resposta que o pedido não lê, id que não existe);
-/// o estado não muda.
+/// `submit_input`: records the answer in the top step. `Err` only for what the engine cannot
+/// interpret (no open request, an answer type the request does not read, an id that does not exist);
+/// the state does not change.
 pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
     let (Some(request), Some(top)) = (&st.request, st.stack.last_mut()) else {
         return Err(InputError::NoPendingRequest);
@@ -474,36 +474,36 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
     Ok(())
 }
 
-/// `process_stack`: roda a pilha até pedir decisão ou esvaziar.
+/// `process_stack`: runs the stack until it asks for a decision or empties.
 pub fn process_stack(game: &Game, st: &mut State) {
     run_stack::<false, false>(game, st, &mut |_, _| false);
 }
 
-/// `process_stack` para a sessão do jogo ao vivo: diz se a marca de fronteira
-/// (`rollback_reanchor_pending`) estava de pé quando o pedido em aberto foi feito, antes de
-/// `manage_rollback` apagá-la. É o que a sessão precisa para saber se a foto de desfazer ficou
-/// antes de uma fronteira (mina disparada, palpite revelado). O treino chama `process_stack`.
+/// `process_stack` for the live game's session: says whether the boundary mark
+/// (`rollback_reanchor_pending`) was up when the open request was made, before
+/// `manage_rollback` erased it. It is what the session needs to know whether the undo snapshot was left
+/// before a boundary (mine triggered, guess revealed). Training calls `process_stack`.
 pub fn process_stack_anchored(game: &Game, st: &mut State) -> bool {
     run_stack::<true, false>(game, st, &mut |_, _| false)
 }
 
-/// Por que `process_stack_until` voltou.
+/// Why `process_stack_until` returned.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Halt {
-    /// Um passo pediu decisão: o pedido está em `State::request`.
+    /// A step asked for a decision: the request is in `State::request`.
     Asked,
-    /// A pilha esvaziou, ou a partida já tinha acabado.
+    /// The stack emptied, or the game had already ended.
     Empty,
-    /// `stop` disse sim para o passo do topo, que continua na pilha, intacto.
+    /// `stop` said yes for the top step, which stays on the stack, intact.
     Stopped,
 }
 
-/// `process_stack(stop_before_step=...)`: roda a pilha como `process_stack`, mas antes de cada
-/// passo pergunta a `stop` (com o estado e o passo do topo, que ainda não saiu da pilha); se a
-/// resposta é sim, para ali. O passo fica no topo: para seguir, chame `process_stack` (ou esta
-/// função com outra condição; com a mesma, o passo do topo para de novo na hora). Como no Python,
-/// a pergunta vem antes de a regra de pular o passo ser olhada. A condição é um parâmetro de tipo,
-/// então `process_stack` e `process_stack_anchored`, que não têm condição, não pagam nada por ela.
+/// `process_stack(stop_before_step=...)`: runs the stack like `process_stack`, but before each
+/// step asks `stop` (with the state and the top step, which has not yet left the stack); if the
+/// answer is yes, stops there. The step stays on top: to continue, call `process_stack` (or this
+/// function with another condition; with the same one, the top step stops again right away). As in Python,
+/// the question comes before the skip-the-step rule is looked at. The condition is a type parameter,
+/// so `process_stack` and `process_stack_anchored`, which have no condition, pay nothing for it.
 pub fn process_stack_until(
     game: &Game,
     st: &mut State,
@@ -523,8 +523,8 @@ pub fn process_stack_until(
     }
 }
 
-/// `STOPPING` liga a pergunta a `stop` antes de cada passo; com `false` o laço é o de sempre, sem
-/// o `stop` (a condição de `process_stack` é um fecho que não faz nada e some na compilação).
+/// `STOPPING` turns on the question to `stop` before each step; with `false` the loop is the usual one, without
+/// the `stop` (the condition of `process_stack` is a closure that does nothing and vanishes at compile time).
 fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
     game: &Game,
     st: &mut State,
@@ -542,7 +542,7 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
             break;
         };
         count += 1;
-        assert!(count <= 1000, "laço infinito na pilha de passos");
+        assert!(count <= 1000, "infinite loop in the step stack");
         if frame.should_skip(&st.ctx) {
             frame.step.on_skip(st);
             continue;
@@ -553,7 +553,7 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
             continue;
         }
         if result.asked {
-            let player = st.request.as_ref().expect("pediu sem pedido").player;
+            let player = st.request.as_ref().expect("asked with no request").player;
             if has_type(st, EffectType::ControlNextAction) {
                 remap_to_controller(st, player);
             }
@@ -571,10 +571,10 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
     false
 }
 
-/// `_clear_to_pending_combat`: o aborto durante uma defesa primária, antes da batalha resolver,
-/// descarta o trabalho de reação e deixa o combate (e o `SetActor` que devolve a vez ao atacante,
-/// logo acima dele) para resolver com a defesa escolhida. Sem `ResolveCombat` na pilha antes de
-/// uma fronteira (a defesa já resolveu: o aborto é de uma ação depois do ataque), não faz nada.
+/// `_clear_to_pending_combat`: an abort during a primary defense, before the battle resolves,
+/// discards the reaction work and leaves the combat (and the `SetActor` that hands the turn back to the attacker,
+/// right above it) to resolve with the chosen defense. With no `ResolveCombat` on the stack before
+/// a boundary (the defense already resolved: the abort is of an action after the attack), does nothing.
 fn clear_to_pending_combat(st: &mut State) -> bool {
     if !st.ctx.truthy(Key::DefenseCardId) || !st.ctx.truthy(Key::IsPrimaryDefense) {
         return false;
@@ -598,7 +598,7 @@ fn clear_to_pending_combat(st: &mut State) -> bool {
     });
     let target = combat + usize::from(restore);
     while st.stack.len() - 1 > target {
-        // `_discard_aborted_step`: a ação aninhada descartada devolve o contexto dela.
+        // `_discard_aborted_step`: the discarded nested action gives back its context.
         if let Some(Frame {
             step: Step::RestoreActionContext { .. },
             ..
@@ -610,13 +610,13 @@ fn clear_to_pending_combat(st: &mut State) -> bool {
     true
 }
 
-/// `_clear_after_abort`: descarta o resto da ação até a fronteira do turno.
+/// `_clear_after_abort`: discards the rest of the action up to the turn boundary.
 pub(crate) fn clear_after_abort(st: &mut State) {
     if clear_to_pending_combat(st) {
         return;
     }
-    // `_clear_to_finalize` com `_discard_aborted_step`: a ação aninhada descartada devolve o
-    // contexto dela; a de outro herói segura o aborto e a ação de fora continua.
+    // `_clear_to_finalize` with `_discard_aborted_step`: the discarded nested action gives back its
+    // context; another hero's holds the abort and the outer action continues.
     while let Some(top) = st.stack.last() {
         match top.step {
             Step::RestoreActionContext {
@@ -634,25 +634,25 @@ pub(crate) fn clear_after_abort(st: &mut State) {
     st.ctx.remove(Key::RepeatedAction);
 }
 
-/// `GameSession._resolution_owner_id`: a unidade dona da resolução (o herói de
-/// `resolution_owner`, senão quem age); `None` sem ninguém agindo.
+/// `GameSession._resolution_owner_id`: the unit that owns the resolution (the hero of
+/// `resolution_owner`, otherwise whoever acts); `None` with nobody acting.
 pub fn rollback_owner(st: &State) -> Option<EntityId> {
     let actor = st.current_actor?;
     Some(st.resolution_owner.map_or(actor, |h| st.hero_entity(h)))
 }
 
-/// `GameSession._is_owner_input`: o pedido é do dono da resolução, endereçado a ele ou, no caso
-/// do Hanu, remapeado para quem o controla (`controlled_hero_id`).
+/// `GameSession._is_owner_input`: the request belongs to the resolution's owner, addressed to him or, in Hanu's
+/// case, remapped to whoever controls it (`controlled_hero_id`).
 pub fn is_owner_input(st: &State, request: &Request, owner: EntityId) -> bool {
     let is_owner = |h: u8| st.hero_entity(h) == owner;
     matches!(request.player, Player::Hero(h) if is_owner(h))
         || request.controlled.is_some_and(is_owner)
 }
 
-/// A parte de `GameSession._manage_rollback` (`engine/session.py`) que muda o jogo: um pedido a
-/// outro jogador no turno de alguém é fronteira (`rollback_reanchor_pending`), e então o
-/// `ConfirmResolutionStep` do dono se completa sozinho; um pedido de ação do dono (que não seja
-/// só confirmar) desfaz a marca. A foto e o `can_rollback` são da sessão (`session.rs`).
+/// The part of `GameSession._manage_rollback` (`engine/session.py`) that changes the game: a request to
+/// another player on someone's turn is a boundary (`rollback_reanchor_pending`), and then the
+/// owner's `ConfirmResolutionStep` completes itself; an action request of the owner (that is not
+/// just confirming) clears the mark. The snapshot and `can_rollback` belong to the session (`session.rs`).
 fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
     let Some(owner) = rollback_owner(st) else {
         return;
@@ -667,11 +667,11 @@ fn manage_rollback(st: &mut State, player: Player, confirm_only: bool) {
     }
 }
 
-/// `_action_controller` (The Ultimate Trick, Hanu): se `player` resolve o próprio turno na carta
-/// que um CONTROL_NEXT_ACTION ativo mira, devolve o herói que o controla. Só muda quem responde:
-/// as opções e a legalidade já foram calculadas em relação a quem age. Vale o turno inteiro dele
-/// (ações aninhadas da carta, pedidos fora de carta), e só com ele como dono da resolução: uma
-/// ação forçada nele no turno de outro (a defesa que a Whisper o faz mover) ele responde sozinho.
+/// `_action_controller` (The Ultimate Trick, Hanu): if `player` resolves their own turn on the card
+/// that an active CONTROL_NEXT_ACTION targets, returns the hero who controls it. It only changes who answers:
+/// the options and legality were already computed relative to whoever acts. It holds for his whole turn
+/// (nested actions of the card, requests outside a card), and only with him as the resolution's owner: a
+/// forced action on him on another's turn (the defense that Whisper makes him move) he answers alone.
 #[inline(never)]
 fn action_controller(st: &State, player: Player) -> Option<u8> {
     let Player::Hero(h) = player else { return None };
@@ -691,8 +691,8 @@ fn action_controller(st: &State, player: Player) -> Option<u8> {
         .and_then(|e| st.hero_of(e.source))
 }
 
-/// `process_stack`: o pedido de quem é controlado vai para quem o controla, com o herói
-/// controlado em `controlled_hero_id`.
+/// `process_stack`: the request of whoever is controlled goes to whoever controls it, with the
+/// controlled hero in `controlled_hero_id`.
 #[inline(never)]
 fn remap_to_controller(st: &mut State, player: Player) {
     let (Some(controller), Player::Hero(controlled)) = (action_controller(st, player), player)

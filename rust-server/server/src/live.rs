@@ -1,25 +1,25 @@
-//! A tarefa de uma partida: dona de `Game`, `State` e `Session`, atende **um comando por vez**.
+//! A game's task: owner of `Game`, `State` and `Session`, serves **one command at a time**.
 //!
-//! Isso dá de graça a ordem de mensagens do Python (`outbound_lock` e `lock`): "`ACTION_RESULT`
-//! ao autor, depois `STATE_UPDATE` ao autor, depois aos outros, tudo do mesmo estado". Ninguém
-//! mais toca no estado, então não há trava. Aqui não há regra de jogo: o servidor entrega o
-//! comando à sessão do motor e monta as mensagens.
+//! This gives Python's message order for free (`outbound_lock` and `lock`): "`ACTION_RESULT`
+//! to the author, then `STATE_UPDATE` to the author, then to the others, all from the same state". Nobody
+//! else touches the state, so there is no lock. There is no game rule here: the server hands the
+//! command to the engine session and builds the messages.
 //!
-//! **Cada comando é uma transação** (`Live::mutate`): cópia do `State` e da sessão antes, e a
-//! aplicação dentro de `catch_unwind`. Em pânico (ou erro) a cópia volta, só o autor recebe
-//! `ERROR`, e a partida segue. O envio vem depois da aplicação, então nada saiu ainda.
+//! **Each command is a transaction** (`Live::mutate`): a copy of the `State` and the session beforehand, and the
+//! application inside `catch_unwind`. On a panic (or error) the copy comes back, only the author receives
+//! `ERROR`, and the game goes on. The sending comes after the application, so nothing has gone out yet.
 //!
-//! **O log** (`GameLog`, opcional): cada jogada aceita vira uma linha do log de decisões, no
-//! formato do Python, **antes** do envio. O log é o save: o rewind e a volta depois de um reinício
-//! refazem a partida dele (`goa2::engine::replay`). Sem log (`log: None`) nada disso existe, e a
-//! partida não custa nada a mais.
+//! **The log** (`GameLog`, optional): each accepted move becomes a line in the decision log, in
+//! Python's format, **before** sending. The log is the save: the rewind and the return after a restart
+//! redo the game from it (`goa2::engine::replay`). Without a log (`log: None`) none of this exists, and the
+//! game costs nothing extra.
 //!
-//! **O relógio** (F6, só em partida com `time_control`) mora aqui, ao lado do `State`, e não dentro
-//! dele: o rewind troca `game`, `st` e `session` e deixa o resto como está, então não há como
-//! perder o relógio (o defeito 2 do Python, `docs/defeitos-do-python.md`). A conta e o
-//! coordenador são do motor (`goa2::engine::clock`); aqui só se decide **quando** chamá-los: antes
-//! de aceitar cada jogada (cobra o tempo e aplica o que venceu), depois dela (reconcilia, grava o
-//! relógio no `meta.json` e arma o prazo) e quando o prazo único do `select!` vence.
+//! **The clock** (F6, only in a game with `time_control`) lives here, beside the `State`, and not inside
+//! it: the rewind swaps `game`, `st` and `session` and leaves the rest as it is, so there is no way to
+//! lose the clock (Python's defect 2, `docs/defeitos-do-python.md`). The computation and the
+//! coordinator belong to the engine (`goa2::engine::clock`); here we only decide **when** to call them: before
+//! accepting each move (charges the time and applies what expired), after it (reconciles, writes the
+//! clock into `meta.json` and arms the deadline) and when the single `select!` deadline expires.
 
 mod bot_side;
 mod rest_side;
@@ -59,57 +59,57 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
-/// Onde a conexão senta: um herói (índice em `Game::heroes`) ou a arquibancada.
+/// Where the connection sits: a hero (index in `Game::heroes`) or the stands.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Seat {
     Hero(u8),
     Spectator,
 }
 
-/// O que a tarefa da partida manda para a tarefa de uma conexão.
+/// What the game task sends to a connection's task.
 #[derive(Debug)]
 pub enum Out {
-    /// Uma mensagem já em JSON. A mesma alocação vai a todos os espectadores (`Bytes::clone` só
-    /// conta mais uma referência), e é a que o WebSocket escreve ou comprime: ninguém a copia.
+    /// A message already as JSON. The same allocation goes to all the spectators (`Bytes::clone` only
+    /// counts one more reference), and it is what the WebSocket writes or compresses: nobody copies it.
     Text(Bytes),
-    /// Fechar com este código e motivo.
+    /// Close with this code and reason.
     Close(u16, &'static str),
 }
 
-/// O que as conexões e o registro mandam para a tarefa da partida.
+/// What the connections and the registry send to the game task.
 #[derive(Debug)]
 pub enum Cmd {
-    /// Uma conexão nova, já autenticada. A partida manda a ela a `STATE_UPDATE` inteira.
+    /// A new connection, already authenticated. The game sends it the whole `STATE_UPDATE`.
     Join {
         seat: Seat,
         conn: u64,
         tx: mpsc::Sender<Out>,
     },
-    /// A conexão acabou.
+    /// The connection ended.
     Leave { conn: u64 },
-    /// Uma mensagem de texto do cliente, como chegou.
+    /// A text message from the client, as it arrived.
     Text { conn: u64, text: String },
-    /// `GET /games/{id}/overrides/history`: o log lido, com os rótulos do ponto de vista de `seat`.
+    /// `GET /games/{id}/overrides/history`: the log read, with the labels from `seat`'s point of view.
     History {
         seat: Seat,
         reply: oneshot::Sender<Result<Value, String>>,
     },
-    /// `POST /games/{id}/bug-reports`: onde a partida está agora (rodada, turno, quantas decisões
-    /// o log tem) e quem pergunta, para o relatório se ligar ao momento do replay.
+    /// `POST /games/{id}/bug-reports`: where the game is now (round, turn, how many decisions
+    /// the log has) and who is asking, so the report ties to the replay moment.
     Position {
         seat: Seat,
         reply: oneshot::Sender<GamePosition>,
     },
-    /// O registro quer tirar a partida da memória (o teto de partidas): `true` se ela aceitou
-    /// (parada, sem conexão, sem votação aberta); aceitando, a tarefa fecha a fila e termina.
+    /// The registry wants to remove the game from memory (the game cap): `true` if it accepted
+    /// (idle, no connection, no open vote); if accepted, the task closes the queue and ends.
     Evict(oneshot::Sender<bool>),
-    /// A resposta de um bot (F13), que decidiu fora da tarefa. Só existe em partida com bot.
+    /// A bot's answer (F13), which decided outside the task. It only exists in a game with a bot.
     Bot(Answer),
-    /// Ao subir a tarefa de uma partida com bot (criada ou voltada do disco): os bots marcam
-    /// "pronto" e olham se devem jogar.
+    /// When starting a game task with a bot (created or returned from disk): the bots mark
+    /// "ready" and check whether they must play.
     Poke,
-    /// Uma rota REST da partida (`GET /games/{id}`, `ready`, `cards`, `input`...): a mesma
-    /// transação do WebSocket, com a resposta do REST do Python.
+    /// A REST route of the game (`GET /games/{id}`, `ready`, `cards`, `input`...): the same
+    /// transaction as the WebSocket, with Python's REST response.
     Rest {
         seat: Seat,
         op: RestOp,
@@ -117,20 +117,20 @@ pub enum Cmd {
     },
 }
 
-/// Onde a partida está, para o relatório de bug (`routes_bug_reports.py`).
+/// Where the game is, for the bug report (`routes_bug_reports.py`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GamePosition {
     pub round: u16,
     pub turn: u8,
-    /// Decisões do log (a posição do cursor do replay, `count_replay_decisions`); `None` com o log
-    /// desligado.
+    /// Decisions in the log (the replay cursor's position, `count_replay_decisions`); `None` with the log
+    /// off.
     pub decisions: Option<usize>,
-    /// O id do herói de quem perguntou; `None` para o espectador.
+    /// The hero id of whoever asked; `None` for the spectator.
     pub hero: Option<String>,
 }
 
-/// O que o registro enxerga de uma partida sem pedir nada a ela: serve a escolher quem sai da
-/// memória (a parada há mais tempo e sem conexão).
+/// What the registry sees of a game without asking it anything: serves to choose who leaves
+/// memory (the one idle the longest and with no connection).
 #[derive(Debug)]
 pub struct Stats {
     base: Instant,
@@ -149,18 +149,18 @@ impl Stats {
         }
     }
 
-    /// Conexões abertas agora.
+    /// Connections open now.
     pub fn connections(&self) -> usize {
         self.connections.load(Ordering::Relaxed)
     }
 
-    /// Há quanto tempo ninguém mexe na partida.
+    /// How long since anybody touched the game.
     pub fn idle(&self) -> Duration {
         let last = Duration::from_millis(self.last_active_ms.load(Ordering::Relaxed));
         self.base.elapsed().saturating_sub(last)
     }
 
-    /// A partida acabou (`GAME_OVER`).
+    /// The game ended (`GAME_OVER`).
     pub fn finished(&self) -> bool {
         self.finished.load(Ordering::Relaxed)
     }
@@ -179,11 +179,11 @@ impl Default for Stats {
     }
 }
 
-/// O log de decisões de uma partida em disco (`replays/<id>.jsonl`) e o que é preciso para
-/// refazê-la. Só existe com o log ligado; sem ele `Live::log` é `None`.
+/// A game's decision log on disk (`replays/<id>.jsonl`) and what is needed to
+/// redo it. It only exists with the log on; without it `Live::log` is `None`.
 ///
-/// Na memória fica só o que cabe em poucos bytes: quantas decisões o arquivo tem (o `to` do rewind
-/// mede nesse espaço). O conteúdo é lido do arquivo quando alguém pede (rewind, histórico).
+/// In memory stays only what fits in a few bytes: how many decisions the file has (the rewind's `to`
+/// measures in that space). The content is read from the file when someone asks (rewind, history).
 pub struct GameLog {
     path: PathBuf,
     meta_path: PathBuf,
@@ -193,25 +193,25 @@ pub struct GameLog {
     heroes: Arc<Vec<HeroDef>>,
     decisions: usize,
     max_records: Option<usize>,
-    /// Linhas ainda não escritas, em ordem. Com o disco cheio ou sem permissão a partida segue e as
-    /// linhas esperam aqui; a próxima gravação as escreve na frente (o Python regrava o estado
-    /// inteiro na jogada seguinte, e o log tem de se recuperar do mesmo jeito). Limitado por
-    /// `BACKLOG_MAX`: estourado, o log desiste de vez (`failed`).
+    /// Lines not yet written, in order. With the disk full or without permission the game goes on and the
+    /// lines wait here; the next write writes them in front (Python rewrites the whole state
+    /// on the next move, and the log must recover the same way). Limited by
+    /// `BACKLOG_MAX`: overflowed, the log gives up for good (`failed`).
     backlog: VecDeque<String>,
-    /// O cabeçalho e o `meta.json` ainda não chegaram ao disco (a criação falhou): a partida nasce
-    /// só na memória e o primeiro `flush` que der certo os escreve.
+    /// The header and the `meta.json` have not yet reached the disk (creation failed): the game is born
+    /// only in memory and the first `flush` that succeeds writes them.
     header: Option<String>,
-    /// O `meta.json` mudou e a gravação falhou: a próxima tentativa o escreve de novo.
+    /// The `meta.json` changed and the write failed: the next attempt writes it again.
     meta_dirty: bool,
-    /// Uma escrita de linha falhou: o fim do arquivo pode ter uma linha pela metade, que a próxima
-    /// gravação apara antes de escrever (`store::trim_partial_line`).
+    /// A line write failed: the end of the file may have a half line, which the next
+    /// write trims before writing (`store::trim_partial_line`).
     torn: bool,
-    /// O teto do backlog estourou: nada mais é escrito (o arquivo continua um prefixo que se
-    /// refaz) e o rewind é recusado, porque refazer do arquivo daria outra partida.
+    /// The backlog cap overflowed: nothing more is written (the file remains a prefix that
+    /// can be redone) and the rewind is refused, because redoing from the file would give another game.
     failed: bool,
 }
 
-/// Quantas linhas de log podem esperar o disco voltar (uma linha tem ~100 bytes: ~100 KB por partida).
+/// How many log lines can wait for the disk to come back (a line has ~100 bytes: ~100 KB per game).
 const BACKLOG_MAX: usize = 1024;
 
 impl GameLog {
@@ -240,8 +240,8 @@ impl GameLog {
         }
     }
 
-    /// Um log cuja criação no disco falhou (disco cheio, pasta sem permissão): a partida existe só
-    /// na memória e o `header` e o `meta.json` esperam a primeira gravação que der certo.
+    /// A log whose creation on disk failed (disk full, folder without permission): the game exists only
+    /// in memory and the `header` and the `meta.json` wait for the first write that succeeds.
     pub fn unwritten(
         store: &Store,
         meta: Meta,
@@ -256,17 +256,17 @@ impl GameLog {
         log
     }
 
-    /// Há algo que o disco ainda não tem: o log não se refaz do arquivo, a partida não sai da memória
-    /// e o rewind é recusado. Conta o `meta.json` pendente: sem ele no disco, a partida que saísse da
-    /// memória não voltaria (ou voltaria sem o relógio e as trocas).
+    /// There is something the disk does not have yet: the log cannot be redone from the file, the game does not leave memory
+    /// and the rewind is refused. Counts the pending `meta.json`: without it on disk, a game that left
+    /// memory would not come back (or would come back without the clock and the swaps).
     pub fn is_behind(&self) -> bool {
         self.failed || self.header.is_some() || !self.backlog.is_empty() || self.meta_dirty
     }
 
-    /// Escreve o que está pendente, em ordem; para na primeira falha (o resto espera a próxima).
+    /// Writes what is pending, in order; stops at the first failure (the rest waits for the next).
     fn flush(&mut self) -> std::io::Result<()> {
         if let Some(header) = &self.header {
-            // O log primeiro: sem ele o `meta.json` aponta para nada.
+            // The log first: without it the `meta.json` points to nothing.
             store::create_log(&self.path, header).inspect_err(|_| {
                 let _ = std::fs::remove_file(&self.path);
             })?;
@@ -290,14 +290,14 @@ impl GameLog {
         Ok(())
     }
 
-    /// `flush`, avisando só quando o estado do disco muda (falhou agora, ou voltou). `before` é o
-    /// `is_behind` de antes da linha nova entrar na fila: medido aqui, daria sempre verdadeiro.
+    /// `flush`, warning only when the disk's state changes (failed now, or came back). `before` is the
+    /// `is_behind` from before the new line entered the queue: measured here, it would always be true.
     fn try_flush(&mut self, before: bool) -> bool {
         match self.flush() {
             Ok(()) => {
                 if before {
                     log(&format!(
-                        "partida {}: o disco voltou a gravar, o log está em dia",
+                        "game {}: the disk is writing again, the log is up to date",
                         self.meta.game_id
                     ));
                 }
@@ -306,7 +306,7 @@ impl GameLog {
             Err(e) => {
                 if !before {
                     log(&format!(
-                        "partida {}: não consegui gravar em {}: {e}; a partida segue e o log espera o disco",
+                        "game {}: could not write to {}: {e}; the game goes on and the log waits for the disk",
                         self.meta.game_id,
                         self.path.display()
                     ));
@@ -316,15 +316,15 @@ impl GameLog {
         }
     }
 
-    /// O teto de registros (`GOA2_MAX_LOG_RECORDS`) foi atingido.
+    /// The records cap (`GOA2_MAX_LOG_RECORDS`) was reached.
     pub fn is_full(&self) -> bool {
         self.max_records.is_some_and(|max| self.decisions >= max)
     }
 
-    /// Acrescenta um registro (com o `ts`, como o Python). Com `queue`, a linha que o disco não
-    /// aceitou espera o disco voltar (o lance já vale na memória, como o save do Python que falha e
-    /// é refeito na jogada seguinte); sem `queue` (um override ou um rewind, que só valem se ficam
-    /// gravados) a falha recusa o registro e nada fica na fila. O teto do backlog estourado desiste.
+    /// Appends a record (with the `ts`, like Python). With `queue`, the line the disk did not
+    /// accept waits for the disk to come back (the move already counts in memory, like Python's failing save that
+    /// is redone on the next move); without `queue` (an override or a rewind, which only count if they are
+    /// written) the failure refuses the record and nothing stays in the queue. The overflowed backlog cap gives up.
     fn append(&mut self, mut record: Map<String, Value>, queue: bool) -> Result<(), String> {
         if self.failed {
             return Err("the replay log stopped after a write error".into());
@@ -345,15 +345,15 @@ impl GameLog {
         }
         let before = self.is_behind();
         self.backlog.push_back(line);
-        // Fila vazia depois de uma falha: a linha foi gravada e só o `meta.json` falhou (fica
-        // marcado e volta na próxima gravação).
+        // Empty queue after a failure: the line was written and only the `meta.json` failed (it is
+        // marked and comes back on the next write).
         if self.try_flush(before) || queue || self.backlog.is_empty() {
             self.decisions += usize::from(decision);
             return Ok(());
         }
-        // A linha recusada é a última da fila e não chegou ao disco (o `flush` para na primeira
-        // falha). O `flush` já pode ter tirado linhas da frente, então um tamanho guardado antes
-        // não serve.
+        // The refused line is the last in the queue and did not reach the disk (the `flush` stops at the first
+        // failure). The `flush` may have already removed lines from the front, so a size stored beforehand
+        // will not do.
         self.backlog.pop_back();
         Err(format!(
             "could not write the replay log {}",
@@ -361,7 +361,7 @@ impl GameLog {
         ))
     }
 
-    /// As decisões do arquivo.
+    /// The file's decisions.
     fn read(&self) -> Result<Vec<Value>, String> {
         match std::fs::metadata(&self.path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -369,10 +369,10 @@ impl GameLog {
         }
     }
 
-    /// Grava no `meta.json` os pedidos de troca de posição pendentes, se mudaram desde a última
-    /// gravação (F11): são estado de tela, fora do log, e têm de sobreviver a um reinício. Só custa
-    /// escrita quando alguém pede, aceita ou cancela uma troca; sem troca, nada é montado nem
-    /// gravado.
+    /// Writes to `meta.json` the pending position swap requests, if they changed since the last
+    /// write (F11): they are screen state, outside the log, and must survive a restart. It only costs a
+    /// write when someone requests, accepts or cancels a swap; without a swap, nothing is built or
+    /// written.
     fn save_swaps(&mut self, issued: u64, requests: &[SwapRequest]) {
         let same = match &self.meta.swaps {
             Some(saved) => saved.is(issued, requests),
@@ -385,26 +385,26 @@ impl GameLog {
         self.write_meta();
     }
 
-    /// Grava o `meta.json`; se falha, a próxima gravação do log o tenta de novo.
+    /// Writes the `meta.json`; if it fails, the log's next write tries it again.
     fn write_meta(&mut self) {
         if self.header.is_some() {
-            return; // nasce junto com o cabeçalho, no primeiro `flush`
+            return; // is born together with the header, on the first `flush`
         }
         match self.meta.write(&self.meta_path) {
             Ok(()) => self.meta_dirty = false,
             Err(e) => {
                 self.meta_dirty = true;
                 error(&format!(
-                    "não consegui gravar {}: {e}",
+                    "could not write {}: {e}",
                     self.meta_path.display()
                 ));
             }
         }
     }
 
-    /// Grava o estado do relógio no `meta.json`, se mudou. É estado de partida com tempo, fora do
-    /// log (que só leva as escolhas automáticas): sem isto um reinício não saberia quanto cada
-    /// jogador já gastou.
+    /// Writes the clock state to `meta.json`, if it changed. It is state of a timed game, outside the
+    /// log (which only carries the automatic choices): without this a restart would not know how much each
+    /// player already spent.
     fn save_clock(&mut self, clock: Value) {
         if self.meta.clock.as_ref() == Some(&clock) {
             return;
@@ -413,7 +413,7 @@ impl GameLog {
         self.write_meta();
     }
 
-    /// Marca a primeira entrada de um jogador no `meta.json`.
+    /// Marks a player's first entry in `meta.json`.
     fn mark_joined(&mut self) {
         if self.meta.joined {
             return;
@@ -431,7 +431,7 @@ struct Conn {
     last_pointer: Option<Instant>,
 }
 
-/// O que o Python faz com `PING` e `POINTER` demais: descarta calado.
+/// What Python does with too many `PING` and `POINTER`: drops them silently.
 const PING_MIN_INTERVAL: Duration = Duration::from_millis(450);
 const POINTER_MIN_INTERVAL: Duration = Duration::from_millis(60);
 const POINTER_ZONES: [&str; 10] = [
@@ -448,7 +448,7 @@ const POINTER_ZONES: [&str; 10] = [
 ];
 const PING_CARD_ZONES: [&str; 6] = ["CURRENT", "EXTRA", "PLAYED", "DISCARD", "ULTIMATE", "CAST"];
 
-/// As jogadas que mudam a partida e que o servidor já atende (as outras ainda não existem aqui).
+/// The moves that change the game and that the server already serves (the others do not exist here yet).
 enum Mutation {
     Commit(String),
     Pass,
@@ -459,16 +459,16 @@ enum Mutation {
         selection: Value,
     },
     Rollback,
-    /// `STARTING_POSITION`: a mensagem inteira (`op`, `destination`, `target`...).
+    /// `STARTING_POSITION`: the whole message (`op`, `destination`, `target`...).
     StartingPosition(Map<String, Value>),
-    /// `CHEATS_GOLD`: a mensagem inteira (`hero_id`, `amount`).
+    /// `CHEATS_GOLD`: the whole message (`hero_id`, `amount`).
     CheatsGold(Map<String, Value>),
-    /// `POST /games/{id}/advance` (só o REST): roda a pilha de novo, sem resposta nenhuma.
+    /// `POST /games/{id}/advance` (REST only): runs the stack again, with no answer at all.
     Advance,
 }
 
 impl Mutation {
-    /// O `type` da mensagem do cliente (a linha `TIMING` do log de texto leva).
+    /// The message's `type` (the `TIMING` line of the text log carries it).
     fn name(&self) -> &'static str {
         match self {
             Mutation::Commit(_) => "COMMIT_CARD",
@@ -484,24 +484,24 @@ impl Mutation {
     }
 }
 
-/// O que o autor recebe de uma jogada aceita.
+/// What the author receives from an accepted move.
 enum Reply {
     /// `ACTION_RESULT` (`_action_result_message`).
     Action(SessionResult),
-    /// `ACTION_RESULT` do `CHEATS_GOLD`: sem `awaiting_input`, e `input_request` e `winner` nulos.
+    /// `CHEATS_GOLD`'s `ACTION_RESULT`: without `awaiting_input`, and `input_request` and `winner` null.
     Gold(SessionResult),
-    /// `STARTING_POSITION_UPDATED`: só o aviso; o que mudou chega na `STATE_UPDATE`.
+    /// `STARTING_POSITION_UPDATED`: only the notice; what changed arrives in the `STATE_UPDATE`.
     PositionUpdated,
 }
 
-/// O que ir para o log de decisões depois de uma jogada aceita.
+/// What goes into the decision log after an accepted move.
 enum Logged {
-    /// O registro de sempre da jogada (`commit`, `pass`, `uncommit`...), com a rodada e o turno de
-    /// antes.
+    /// The usual record of the move (`commit`, `pass`, `uncommit`...), with the round and turn from
+    /// before.
     Standard,
-    /// Nada (pedir e cancelar troca de posição, recusar uma troca).
+    /// Nothing (requesting and canceling a position swap, refusing a swap).
     Nothing,
-    /// Um registro com formato próprio (`starting_position`, `cheat_gold`).
+    /// A record with its own format (`starting_position`, `cheat_gold`).
     Custom(Map<String, Value>),
 }
 
@@ -519,27 +519,27 @@ impl Applied {
     }
 }
 
-/// O que a transação de uma jogada deu, antes de ir a quem a pediu. Cada porta (WebSocket, REST)
-/// manda isso do jeito do Python dela.
+/// What a move's transaction gave, before going to whoever asked for it. Each door (WebSocket, REST)
+/// sends it in its own Python way.
 enum Outcome {
-    /// O teto de registros do log foi atingido.
+    /// The log's records cap was reached.
     LogFull,
-    /// O relógio recusou a jogada (partida pausada, suspensa ou esperando os jogadores): o texto.
+    /// The clock refused the move (game paused, suspended or waiting for the players): the text.
     Raised(String),
-    /// A decisão chegou depois de o prazo vencer; `events` são os avisos do relógio.
+    /// The decision arrived after the deadline expired; `events` are the clock's notices.
     TimedOut { events: Vec<Value> },
-    /// A jogada vale. `events` são os avisos do relógio, que vão na frente dos da jogada.
+    /// The move counts. `events` are the clock's notices, which go ahead of the move's.
     Accepted { reply: Reply, events: Vec<Value> },
-    /// O motor recusou; o estado e o relógio já voltaram.
+    /// The engine refused; the state and the clock have already come back.
     Refused {
         error: CommandError,
         events: Vec<Value>,
     },
-    /// Pânico dentro da transação; o estado e o relógio já voltaram.
+    /// Panic inside the transaction; the state and the clock have already come back.
     Panicked,
 }
 
-/// O `client_action_id` no fim da mensagem, como o `ws.py` faz com a resposta ao autor.
+/// The `client_action_id` at the end of the message, as `ws.py` does with the response to the author.
 fn echo_action_id(mut message: Value, action_id: Option<&str>) -> Value {
     if let (Some(id), Some(m)) = (action_id, message.as_object_mut()) {
         m.insert("client_action_id".into(), json!(id));
@@ -547,56 +547,56 @@ fn echo_action_id(mut message: Value, action_id: Option<&str>) -> Value {
     message
 }
 
-/// A partida ao vivo. Pública para os testes a conduzirem sem rede (`handle`).
+/// The live game. Public so the tests can drive it without a network (`handle`).
 pub struct Live {
     pub id: String,
-    /// O que não muda depois de a partida nascer. Em `Arc` para a decisão de um bot (que roda em
-    /// outra thread) a ler sem cópia; troca-se inteiro no rewind.
+    /// What does not change after the game is born. In an `Arc` so a bot's decision (which runs on
+    /// another thread) reads it without copying; replaced whole on the rewind.
     pub game: Arc<Game>,
     pub st: State,
     pub session: Session,
-    /// `{hero_id: nome do jogador}`, na ordem enviada; vazio se ninguém deu nome.
+    /// `{hero_id: player name}`, in the order sent; empty if nobody gave a name.
     pub hero_names: Map<String, Value>,
     conns: Vec<Conn>,
     max_spectators: Option<usize>,
-    /// O log em disco; `None` com o log desligado (sem rewind, sem histórico, sem volta).
+    /// The log on disk; `None` with the log off (no rewind, no history, no return).
     log: Option<GameLog>,
     stats: Arc<Stats>,
-    /// A proposta aberta (rewind ou pausa), se houver (uma por vez).
+    /// The open proposal (rewind or pause), if any (one at a time).
     proposal: Option<Proposal>,
     override_timeout: Duration,
-    /// O relógio da partida com tempo; `None` numa partida sem tempo (que não paga nada por ele).
+    /// The clock of the timed game; `None` in a game without time (which pays nothing for it).
     timed: Option<TimedGame>,
-    /// A hora, em ms desde 1970. Os testes a trocam por uma que anda quando eles mandam.
+    /// The time, in ms since 1970. The tests swap it for one that advances when they say so.
     now: NowMs,
-    /// O log de texto (`logs/games/<id>.log`); `None` desligado.
+    /// The text log (`logs/games/<id>.log`); `None` off.
     text: Option<TextLog>,
-    /// O token de cada lugar, `(id do herói, token)`, para a mesa entregar o link de um jogador
-    /// (`reveal_player`). Vazio quando ninguém os deu (os testes sem rede).
+    /// Each seat's token, `(hero id, token)`, for the table to deliver a player's link
+    /// (`reveal_player`). Empty when nobody gave them (the tests without a network).
     player_tokens: Vec<(String, String)>,
-    /// Os bots da partida (F13); `None` numa partida sem bot, que não paga nada por eles.
+    /// The game's bots (F13); `None` in a game without a bot, which pays nothing for them.
     bot: Option<Box<BotSide>>,
-    /// Os pedaços da visão que valem de um envio para o outro (o tabuleiro e os heróis, F3). Nasce
-    /// vazio; sem conexão nenhuma a partida o solta.
+    /// The pieces of the view that hold from one send to the next (the board and the heroes, F3). Born
+    /// empty; with no connection at all the game drops it.
     view: ViewCache,
-    /// O tamanho da última mensagem montada (a reserva da próxima, em `state_update`).
+    /// The size of the last built message (the next one's reserve, in `state_update`).
     last_message: Cell<usize>,
-    /// O que fazer quando a partida acaba: refazer o log e conferir (`GOA2_VERIFY_REPLAYS`).
-    /// `None` sem log, sem registro e com a conferência desligada.
+    /// What to do when the game ends: redo the log and check (`GOA2_VERIFY_REPLAYS`).
+    /// `None` without a log, without a registry and with the check off.
     verify: Option<Hook>,
-    /// A conferência já foi pedida (uma só por partida, ainda que mais de uma resposta traga o
-    /// vencedor).
+    /// The check was already requested (only one per game, even if more than one answer carries the
+    /// winner).
     verified: bool,
 }
 
-/// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
+/// What a command may touch, to undo on error or panic: the state, the session and the clock.
 struct Snapshot {
     st: State,
     session: Session,
     clock: Option<Clock>,
 }
 
-/// `stop_clock_for_accepted_decision` quando a partida tem relógio.
+/// `stop_clock_for_accepted_decision` when the game has a clock.
 fn stop_clock(
     clock: &mut Option<&mut Clock>,
     hero_id: &str,
@@ -609,27 +609,27 @@ fn stop_clock(
     }
 }
 
-/// `mark_human_action` quando a partida tem relógio.
+/// `mark_human_action` when the game has a clock.
 fn mark_action(clock: &mut Option<&mut Clock>) {
     if let Some(c) = clock.as_deref_mut() {
         mark_human_action(c);
     }
 }
 
-/// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta (padrão 120 s).
+/// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: a proposal's deadline (default 120 s).
 pub const OVERRIDE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Uma linha de aviso (`WARNING`); `GOA2_LOG_LEVEL` diz se sai. As falhas usam `error`.
+/// A warning line (`WARNING`); `GOA2_LOG_LEVEL` says whether it goes out. Failures use `error`.
 pub fn log(message: &str) {
     logging::emit(Level::Warning, message);
 }
 
-/// Uma linha informativa (`INFO`, o nível padrão).
+/// An informational line (`INFO`, the default level).
 pub fn info(message: &str) {
     logging::emit(Level::Info, message);
 }
 
-/// Uma falha (`ERROR`).
+/// A failure (`ERROR`).
 pub fn error(message: &str) {
     logging::emit(Level::Error, message);
 }
@@ -639,11 +639,11 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .downcast_ref::<String>()
         .cloned()
         .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_else(|| "pânico sem mensagem".into())
+        .unwrap_or_else(|| "panic with no message".into())
 }
 
 fn encode(value: &Value) -> Bytes {
-    // `Value` não falha ao virar texto (chaves são sempre texto).
+    // `Value` does not fail to become text (keys are always text).
     Bytes::from(serde_json::to_string(value).unwrap_or_default())
 }
 
@@ -674,7 +674,7 @@ impl Live {
         Live::resumed(id, game, st, session, hero_names, max_spectators)
     }
 
-    /// Uma partida com a sessão já pronta (refeita do log).
+    /// A game with the session already ready (redone from the log).
     pub fn resumed(
         id: String,
         game: Game,
@@ -707,15 +707,15 @@ impl Live {
         }
     }
 
-    /// Liga a conferência do log no fim da partida (`GOA2_VERIFY_REPLAYS`).
+    /// Turns on the log check at the end of the game (`GOA2_VERIFY_REPLAYS`).
     pub fn with_verify(mut self, hook: Option<Hook>) -> Live {
         self.verify = hook;
         self
     }
 
-    /// `verify_replay_in_background`: a primeira vez que a partida aparece terminada, o log é
-    /// refeito numa thread à parte. Uma partida que volta (rewind) e termina de novo é conferida
-    /// de novo, como no Python, que confere a cada resposta com vencedor.
+    /// `verify_replay_in_background`: the first time the game appears finished, the log is
+    /// redone on a separate thread. A game that comes back (rewind) and ends again is checked
+    /// again, as in Python, which checks on every answer with a winner.
     fn check_replay(&mut self) {
         if self.st.phase != Phase::GameOver {
             self.verified = false;
@@ -732,7 +732,7 @@ impl Live {
         }
     }
 
-    /// Liga o log em disco (o cabeçalho já está escrito, ou foi lido).
+    /// Turns on the log on disk (the header is already written, or was read).
     pub fn with_log(mut self, log: GameLog) -> Live {
         self.log = Some(log);
         self
@@ -743,8 +743,8 @@ impl Live {
         self
     }
 
-    /// Liga o relógio (`time_control` da partida). `saved` é o relógio que veio do disco (a
-    /// partida voltou de um reinício); sem ele nasce um novo, esperando os jogadores.
+    /// Turns on the clock (the game's `time_control`). `saved` is the clock that came from disk (the
+    /// game came back from a restart); without it a new one is born, waiting for the players.
     pub fn with_clock(mut self, config: TimeControl, saved: Option<Clock>) -> Live {
         let clock = saved.unwrap_or_else(|| {
             Clock::new(
@@ -758,13 +758,13 @@ impl Live {
         self
     }
 
-    /// Troca a fonte de hora (os testes do relógio).
+    /// Swaps the time source (the clock tests).
     pub fn with_time_source(mut self, now: NowMs) -> Live {
         self.now = now;
         self
     }
 
-    /// Troca o sorteio das escolhas automáticas (os testes do relógio).
+    /// Swaps the draw of the automatic choices (the clock tests).
     pub fn with_chooser(mut self, pick: Pick) -> Live {
         if let Some(t) = &mut self.timed {
             t.pick = pick;
@@ -772,20 +772,20 @@ impl Live {
         self
     }
 
-    /// Os tokens dos lugares, `(id do herói, token)`: o que o `reveal_player` entrega.
+    /// The seats' tokens, `(hero id, token)`: what `reveal_player` delivers.
     pub fn with_player_tokens(mut self, tokens: Vec<(String, String)>) -> Live {
         self.player_tokens = tokens;
         self
     }
 
-    /// Liga o log de texto.
+    /// Turns on the text log.
     pub fn with_text_log(mut self, text: TextLog) -> Live {
         self.text = Some(text);
         self
     }
 
-    /// O relógio de uma partida que voltou do log (reinício ou volta à memória): o tempo em que
-    /// ela esteve parada não é cobrado de ninguém, e o prazo é armado de novo.
+    /// The clock of a game that came back from the log (restart or return to memory): the time it
+    /// was idle is charged to nobody, and the deadline is armed again.
     pub fn resume_clock(&mut self) {
         let at = (self.now)();
         if let Some(((), out)) = self.clock_op(|t, _| t.resume_after_restart(at)) {
@@ -795,23 +795,23 @@ impl Live {
         self.arm_clock(at);
     }
 
-    /// O relógio, para os testes olharem.
+    /// The clock, for the tests to look at.
     pub fn clock(&self) -> Option<&Clock> {
         self.timed.as_ref().map(|t| &t.clock)
     }
 
-    /// O instante (ms) em que o prazo único do relógio vence, se há um armado.
+    /// The instant (ms) when the clock's single deadline expires, if one is armed.
     pub fn clock_due_at(&self) -> Option<i64> {
         self.timed.as_ref().and_then(|t| t.due_at_ms)
     }
 
-    /// O que o registro enxerga desta partida.
+    /// What the registry sees of this game.
     pub fn stats(&self) -> Arc<Stats> {
         Arc::clone(&self.stats)
     }
 
-    /// Quando a tarefa precisa acordar sem comando nenhum: o fim da votação aberta ou o fim do
-    /// tempo do próximo jogador ativo. É **um prazo só** no `select!`: o menor dos dois.
+    /// When the task needs to wake without any command: the end of the open vote or the end of the
+    /// next active player's time. It is **a single deadline** in the `select!`: the smaller of the two.
     pub fn next_deadline(&self) -> Option<Instant> {
         let proposal = self.proposal.as_ref().map(|p| p.deadline);
         let clock = self.timed.as_ref().and_then(|t| t.deadline);
@@ -819,15 +819,15 @@ impl Live {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        // A pausa do bot entre duas jogadas (F13) divide o mesmo prazo único.
+        // The bot's pause between two moves (F13) shares the same single deadline.
         match (base, self.bot_wake()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
     }
 
-    /// Acordou pelo prazo: a proposta que venceu expira (uma recusa por falta de votos) e o
-    /// relógio aplica a decisão automática de quem ficou sem tempo.
+    /// Woke up by the deadline: the proposal that expired lapses (a refusal for lack of votes) and the
+    /// clock applies the automatic decision of whoever ran out of time.
     pub fn on_deadline(&mut self) {
         if self
             .proposal
@@ -840,13 +840,13 @@ impl Live {
         self.flush_text();
         self.sync_stats();
         self.release_view();
-        // A pausa do bot venceu, ou o relógio decidiu por alguém: quem deve jogar pode ter mudado.
+        // The bot's pause expired, or the clock decided for someone: who must play may have changed.
         self.poke_bots();
     }
 
-    /// Pode sair da memória: ninguém conectado, nenhuma votação aberta, o relógio não está
-    /// andando (um prazo armado se perderia), nenhum bot está pensando (a resposta dele se
-    /// perderia) e há log de onde voltar.
+    /// Can leave memory: nobody connected, no open vote, the clock is not
+    /// running (an armed deadline would be lost), no bot is thinking (its answer would be
+    /// lost) and there is a log to come back from.
     fn can_evict(&self) -> bool {
         self.conns.is_empty()
             && self.proposal.is_none()
@@ -867,14 +867,14 @@ impl Live {
         }
     }
 
-    /// Quantas conexões a partida tem agora (para o teto e para os testes).
+    /// How many connections the game has now (for the cap and for the tests).
     pub fn connections(&self) -> usize {
         self.conns.len()
     }
 
-    /// Atende um comando. Não espera nada: o envio é `try_send` na fila de cada conexão.
+    /// Serves a command. Waits for nothing: the sending is `try_send` on each connection's queue.
     pub fn handle(&mut self, cmd: Cmd) {
-        // Um comando de fora volta a dar a vez aos bots que pararam numa falha (F13).
+        // An outside command gives the turn back to the bots that stopped on a failure (F13).
         if let Some(bot) = &mut self.bot
             && !matches!(cmd, Cmd::Bot(_))
         {
@@ -906,7 +906,7 @@ impl Live {
                     },
                 });
             }
-            // Só `run` tem a fila para fechar; quem chega aqui não sai da memória.
+            // Only `run` has the queue to close; whoever gets here does not leave memory.
             Cmd::Evict(reply) => {
                 let _ = reply.send(false);
             }
@@ -919,19 +919,19 @@ impl Live {
         self.flush_text();
         self.sync_stats();
         self.release_view();
-        // Partida com bot: quem deve jogar agora? Sem bot, `None` e nada mais.
+        // Game with a bot: who must play now? Without a bot, `None` and nothing else.
         self.poke_bots();
     }
 
-    /// Sem ninguém conectado nada será enviado: os pedaços da visão (~100 KB) não ficam na memória
-    /// de uma partida parada.
+    /// With nobody connected nothing will be sent: the view pieces (~100 KB) do not stay in the memory
+    /// of an idle game.
     fn release_view(&mut self) {
         if self.conns.is_empty() {
             self.view.clear();
         }
     }
 
-    /// O id do herói de um assento (`None` para a arquibancada).
+    /// The hero id of a seat (`None` for the stands).
     fn seat_hero_id(&self, seat: Seat) -> Option<String> {
         match seat {
             Seat::Hero(h) => Some(self.game.heroes[h as usize].id.clone()),
@@ -939,23 +939,23 @@ impl Live {
         }
     }
 
-    /// Escreve o que o log de texto juntou neste comando.
+    /// Writes what the text log gathered in this command.
     fn flush_text(&mut self) {
         if let Some(text) = &mut self.text {
             text.flush();
         }
     }
 
-    // ---- Envio ---------------------------------------------------------------------------------
+    // ---- Sending ----------------------------------------------------------------------------------
 
-    /// Manda à conexão `i`. `false` se a fila dela estava cheia ou fechada (ela sai da partida).
+    /// Sends to connection `i`. `false` if its queue was full or closed (it leaves the game).
     fn push(&self, i: usize, msg: &Bytes) -> bool {
         self.conns[i].tx.try_send(Out::Text(msg.clone())).is_ok()
     }
 
-    /// Tira da partida as conexões que não aceitaram a mensagem. A fila cheia é um cliente
-    /// atrasado: soltar o `Sender` fecha o canal e a conexão fecha (1013); o frontend reconecta e
-    /// recebe o estado inteiro.
+    /// Removes from the game the connections that did not accept the message. A full queue is a
+    /// lagging client: dropping the `Sender` closes the channel and the connection closes (1013); the frontend reconnects and
+    /// receives the whole state.
     fn drop_conns(&mut self, dead: &[u64]) {
         if dead.is_empty() {
             return;
@@ -968,7 +968,7 @@ impl Live {
             .collect();
         for c in self.conns.iter().filter(|c| dead.contains(&c.id)) {
             log(&format!(
-                "partida {}: conexão {} fechada (fila cheia ou fechada)",
+                "game {}: connection {} closed (queue full or closed)",
                 self.id, c.id
             ));
         }
@@ -985,7 +985,7 @@ impl Live {
         self.send(conn, &encode(value));
     }
 
-    /// Manda uma mensagem pronta a uma conexão; se a fila dela não a aceita, ela sai.
+    /// Sends a ready message to a connection; if its queue does not accept it, it leaves.
     fn send(&mut self, conn: usize, msg: &Bytes) {
         if !self.push(conn, msg) {
             let id = self.conns[conn].id;
@@ -997,22 +997,22 @@ impl Live {
         self.reply(conn, &error_message(detail));
     }
 
-    // ---- Mensagens montadas ----------------------------------------------------------------------
+    // ---- Built messages -------------------------------------------------------------------------
 
-    /// O que é igual para todos os destinatários de um envio.
+    /// What is the same for all the recipients of a send.
     ///
-    /// Também põe em dia a visão em pedaços (F3): o tabuleiro e os heróis guardados, e o que é
-    /// igual para todos montado uma vez (`ViewCache::parts`), para os destinatários de agora.
+    /// Also brings up to date the view in pieces (F3): the stored board and heroes, and what is
+    /// the same for everyone built once (`ViewCache::parts`), for the current recipients.
     fn shared(&mut self) -> Shared {
         let request = self.session.input_request(&self.game, &self.st);
         let awaiting = visibility::awaiting(&self.game, &self.st);
         let winner = self.session.winner(&self.st);
-        // A foto pública do relógio, extrapolada até agora (uma vez por envio, igual para todos).
+        // The public snapshot of the clock, extrapolated to now (once per send, the same for everyone).
         let clock = self
             .timed
             .as_ref()
             .map_or(Value::Null, |t| t.clock.public_view((self.now)()));
-        // O que vem depois da visão e é igual para todos: `awaiting_input`, `winner`, `hero_names`.
+        // What comes after the view and is the same for everyone: `awaiting_input`, `winner`, `hero_names`.
         let mut fixed = String::from(r#","awaiting_input":"#);
         json_into(&mut fixed, &awaiting);
         if let Some(winner) = winner {
@@ -1023,8 +1023,8 @@ impl Live {
             fixed.push_str(r#","hero_names":"#);
             json_into(&mut fixed, &self.hero_names);
         }
-        // `time_control` e `clock` moram fora do `State`: a visão do motor leva `null` e o servidor
-        // põe o que é dele no mesmo lugar (a ordem das chaves não muda).
+        // `time_control` and `clock` live outside the `State`: the engine's view carries `null` and the server
+        // puts its own in the same place (the key order does not change).
         let time_control = self.timed.as_ref().map_or(&Value::Null, |t| &t.config_json);
         let viewers: Vec<Viewer> = self.conns.iter().map(|c| Self::viewer(c.seat)).collect();
         let parts = self
@@ -1038,9 +1038,9 @@ impl Live {
         }
     }
 
-    /// `_build_state_update`, mais os eventos e o eco do `client_action_id`: a mensagem inteira já
-    /// em texto, os mesmos bytes de `serde_json::to_string` da árvore de `Value` que o Python
-    /// monta (`tests/view_bytes.rs` confere a visão; `server/tests/send.rs`, a mensagem).
+    /// `_build_state_update`, plus the events and the echo of `client_action_id`: the whole message already
+    /// as text, the same bytes as `serde_json::to_string` of the `Value` tree that Python
+    /// builds (`tests/view_bytes.rs` checks the view; `server/tests/send.rs`, the message).
     fn state_update(
         &self,
         shared: &Shared,
@@ -1048,10 +1048,10 @@ impl Live {
         events: &[Value],
         action_id: Option<&str>,
     ) -> Bytes {
-        // A alocação em que a mensagem é escrita é a que vai à fila e ao WebSocket (F9): nada de
-        // copiá-la para outra, então a reserva tem de ser justa (a que sobra fica presa na fila). A
-        // estimativa do molde erra para os dois lados (de 10% a menos a 40% a mais); mensagens
-        // seguidas da mesma partida têm quase o mesmo tamanho, então vale a última, com 1/8 de folga.
+        // The allocation in which the message is written is the one that goes to the queue and the WebSocket (F9): no
+        // copying it to another, so the reserve must be tight (what is left over stays stuck in the queue). The
+        // template's estimate errs both ways (from 10% under to 40% over); consecutive messages
+        // of the same game have almost the same size, so the last one counts, with 1/8 slack.
         let reserve = match self.last_message.get() {
             0 => shared.parts.size_hint(),
             last => last + last / 8,
@@ -1072,7 +1072,7 @@ impl Live {
             json_into(&mut out, &mine);
         }
         out.push_str(&shared.fixed);
-        // `if events:` é sobre a lista inteira, antes do filtro.
+        // `if events:` is about the whole list, before the filter.
         if !events.is_empty() {
             let mine = visibility::events_for(&self.game, &self.st, events, viewer);
             out.push_str(r#","events":"#);
@@ -1087,7 +1087,7 @@ impl Live {
         Bytes::from(out)
     }
 
-    /// `_action_result_message`, só para o autor.
+    /// `_action_result_message`, only for the author.
     fn action_result(
         &self,
         result: &SessionResult,
@@ -1114,7 +1114,7 @@ impl Live {
         Value::Object(m)
     }
 
-    /// `ACTION_RESULT` do `CHEATS_GOLD` (`_handle_cheats_gold`): as seis chaves do Python, sem
+    /// The `CHEATS_GOLD` `ACTION_RESULT` (`_handle_cheats_gold`): Python's six keys, without
     /// `awaiting_input`.
     fn gold_result(
         &self,
@@ -1136,8 +1136,8 @@ impl Live {
         )
     }
 
-    /// Depois de uma jogada aceita: `ACTION_RESULT` ao autor, a `STATE_UPDATE` dele, e a dos outros
-    /// (jogadores, depois a arquibancada, que recebe uma mensagem só). Tudo do mesmo estado.
+    /// After an accepted move: `ACTION_RESULT` to the author, their `STATE_UPDATE`, and the others'
+    /// (players, then the stands, which receive a single message). All from the same state.
     fn fan_out(&mut self, author: usize, result: &SessionResult, action_id: Option<&str>) {
         let shared = self.shared();
         let viewer = Self::viewer(self.conns[author].seat);
@@ -1145,8 +1145,8 @@ impl Live {
         self.deliver(author, &shared, reply, &result.events, action_id);
     }
 
-    /// O envio de uma jogada: `reply` ao autor, a `STATE_UPDATE` dele e a dos outros, com os
-    /// `events` (vazios: a chave `events` some).
+    /// The sending of a move: `reply` to the author, their `STATE_UPDATE` and the others', with the
+    /// `events` (empty: the `events` key disappears).
     fn deliver(
         &mut self,
         author: usize,
@@ -1186,7 +1186,7 @@ impl Live {
         self.drop_conns(&dead);
     }
 
-    // ---- Conexões --------------------------------------------------------------------------------
+    // ---- Connections ----------------------------------------------------------------------------
 
     fn join(&mut self, seat: Seat, id: u64, tx: mpsc::Sender<Out>) {
         let spectators = self
@@ -1205,8 +1205,8 @@ impl Live {
             last_ping: None,
             last_pointer: None,
         };
-        // Um socket por token de jogador: o novo derruba o antigo (4002), que fica no lugar dele
-        // na ordem, como a chave de um dicionário.
+        // One socket per player token: the new one drops the old (4002), which stays in its place
+        // in the order, like a dictionary key.
         let previous = match seat {
             Seat::Hero(_) => self.conns.iter().position(|c| c.seat == seat),
             Seat::Spectator => None,
@@ -1215,7 +1215,7 @@ impl Live {
         let at = match previous {
             Some(p) => {
                 let old = std::mem::replace(&mut self.conns[p], conn);
-                // Fila cheia: soltar o `Sender` basta, a conexão velha fecha de qualquer jeito.
+                // Full queue: dropping the `Sender` is enough, the old connection closes anyway.
                 let _ = old
                     .tx
                     .try_send(Out::Close(4002, "Connection superseded by a newer session"));
@@ -1231,12 +1231,12 @@ impl Live {
         {
             log.mark_joined();
         }
-        // O aviso de conexão vem antes do envio: se a conexão já morreu, a desconexão que
-        // `reply` registra fica depois dele, como no Python.
+        // The connection notice comes before the sending: if the connection has already died, the disconnection that
+        // `reply` records comes after it, as in Python.
         let hero = self.seat_hero_id(seat);
         if let Some(text) = &mut self.text {
             text.ws_connect(hero.as_deref());
-            // A conexão velha acaba logo depois (o `finally` do tratador dela, no Python).
+            // The old connection ends right after (its handler's `finally`, in Python).
             if superseded {
                 text.ws_disconnect(hero.as_deref());
             }
@@ -1246,7 +1246,7 @@ impl Live {
         self.send(at, &update);
     }
 
-    // ---- Mensagens do cliente --------------------------------------------------------------------
+    // ---- Client messages --------------------------------------------------------------------------
 
     fn on_text(&mut self, conn_id: u64, text: &str) {
         let Some(ci) = self.conns.iter().position(|c| c.id == conn_id) else {
@@ -1257,7 +1257,7 @@ impl Live {
             return self.error(ci, "Invalid JSON");
         };
         let Value::Object(data) = value else {
-            // O Python deixa a conexão cair; aqui é `ERROR` (diferença de propósito).
+            // Python lets the connection drop; here it is `ERROR` (intentional difference).
             return self.error(ci, "Message must be a JSON object");
         };
         let msg_type = data.get("type").map(py_str).unwrap_or_default();
@@ -1285,7 +1285,7 @@ impl Live {
             "STARTING_POSITION" => self.mutate(ci, Mutation::StartingPosition(data), action_id),
             "CHEATS_GOLD" => self.mutate(ci, Mutation::CheatsGold(data), action_id),
             "SUBMIT_INPUT" => {
-                // Um `request_id` que não é texto é recusado pela sessão, depois da conferência da vez.
+                // A `request_id` that is not text is refused by the session, after the turn check.
                 let request_id = match data.get("request_id") {
                     None => Some(String::new()),
                     Some(Value::String(s)) => Some(s.clone()),
@@ -1302,7 +1302,7 @@ impl Live {
                 );
             }
             "ROLLBACK" => self.mutate(ci, Mutation::Rollback, action_id),
-            // A votação não muda o jogo por si só (não é uma jogada): só o resultado muda.
+            // The vote does not change the game by itself (it is not a move): only the result changes.
             "PROPOSE_OVERRIDE" | "VOTE_OVERRIDE" | "CANCEL_OVERRIDE" => {
                 if let Err(text) = self.override_message(ci, &msg_type, &data) {
                     let hero = self.seat_hero_id(seat).unwrap_or_default();
@@ -1311,7 +1311,7 @@ impl Live {
             }
             "SET_READY" => self.set_ready(ci, &data, action_id),
             _ => {
-                // Erro devolvido pelo tratador (não levantado): leva o eco do `client_action_id`.
+                // Error returned by the handler (not raised): carries the echo of `client_action_id`.
                 let mut reply = error_message(&format!("Unknown message type: {msg_type}"));
                 if let (Some(id), Some(m)) = (&action_id, reply.as_object_mut()) {
                     m.insert("client_action_id".into(), json!(id));
@@ -1321,9 +1321,9 @@ impl Live {
         }
     }
 
-    /// As jogadas de mesa (`COMMIT_CARD`, `PASS_TURN`, `UNCOMMIT_CARD`, `FINISH_PLANNING`,
-    /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`) pelo WebSocket: a transação
-    /// (`transact`) e o envio do que ela deu à conexão `ci` e às outras.
+    /// The table moves (`COMMIT_CARD`, `PASS_TURN`, `UNCOMMIT_CARD`, `FINISH_PLANNING`,
+    /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`) over the WebSocket: the transaction
+    /// (`transact`) and the sending of what it gave to connection `ci` and the others.
     fn mutate(&mut self, ci: usize, mutation: Mutation, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
@@ -1335,7 +1335,7 @@ impl Live {
             Outcome::LogFull => self.error(ci, "Game log is full; no more moves are accepted"),
             Outcome::Raised(why) => self.raised(ci, &hero_id, &why),
             Outcome::TimedOut { events } => {
-                // Perdeu a corrida (resposta, não erro levantado).
+                // Lost the race (an answer, not a raised error).
                 let shared = self.shared();
                 let message = echo_action_id(error_message("Decision already timed out"), id);
                 self.deliver(ci, &shared, message, &events, id);
@@ -1347,7 +1347,7 @@ impl Live {
             } => {
                 match reply {
                     Reply::Action(mut result) => {
-                        // `merge_timer_events`: os avisos do relógio na frente dos da jogada.
+                        // `merge_timer_events`: the clock's notices ahead of the move's.
                         result.events.splice(0..0, timer_events);
                         self.fan_out(ci, &result, id);
                     }
@@ -1372,15 +1372,15 @@ impl Live {
                 events: timer_events,
             } => {
                 if e.is_returned() {
-                    // O Python devolve este erro como resposta (não o levanta): como toda mutação,
-                    // ele ainda manda a `STATE_UPDATE` a todos, com os avisos do relógio, se houver.
+                    // Python returns this error as an answer (does not raise it): like every mutation,
+                    // it still sends the `STATE_UPDATE` to everyone, with the clock's notices, if any.
                     let shared = self.shared();
                     let message = echo_action_id(error_message(&e.to_string()), id);
                     self.deliver(ci, &shared, message, &timer_events, id);
                     self.text_timing(&mutation, started, id);
                 } else {
                     self.raised(ci, &hero_id, &e.to_string());
-                    // Os avisos do relógio já valeram: todos os veem, inclusive quem errou.
+                    // The clock's notices already counted: everyone sees them, including whoever erred.
                     if !timer_events.is_empty() {
                         self.broadcast_events(&timer_events);
                     }
@@ -1393,24 +1393,24 @@ impl Live {
         }
     }
 
-    /// A transação de uma jogada de mesa, **sem enviar nada**: o WebSocket (`mutate`) e o REST
-    /// (`rest_mutate`) mandam cada um o que `Outcome` diz, do jeito do Python de cada porta.
+    /// The transaction of a table move, **sending nothing**: the WebSocket (`mutate`) and REST
+    /// (`rest_mutate`) each send what `Outcome` says, in each door's Python way.
     ///
-    /// Numa partida com tempo, na ordem do `ws.py`: o relógio cobra o tempo e aplica o que já
-    /// venceu (os `TIMER_EXPIRED` vão na frente dos eventos da jogada); se a decisão perdeu a
-    /// corrida contra o prazo, ela é recusada; senão o relógio para de cobrar enquanto o servidor
-    /// trabalha, a jogada roda, e o relógio é reconciliado e gravado antes do envio. Cada jogada é
-    /// uma transação: em recusa ou pânico o estado e o relógio voltam.
+    /// In a timed game, in `ws.py`'s order: the clock charges the time and applies what already
+    /// expired (the `TIMER_EXPIRED` go ahead of the move's events); if the decision lost the
+    /// race against the deadline, it is refused; otherwise the clock stops charging while the server
+    /// works, the move runs, and the clock is reconciled and written before the sending. Each move is
+    /// a transaction: on a refusal or panic the state and the clock come back.
     fn transact(&mut self, hero: u8, mutation: &Mutation) -> Outcome {
-        // O teto de registros (desligado por padrão): a partida para de aceitar jogadas, e o que
-        // já está no log continua se refazendo.
+        // The records cap (off by default): the game stops accepting moves, and what
+        // is already in the log can still be redone.
         if self.log.as_ref().is_some_and(GameLog::is_full) {
             return Outcome::LogFull;
         }
         let hero_id = self.game.heroes[hero as usize].id.clone();
         let at = (self.now)();
 
-        // O relógio cobra o tempo e aplica as decisões vencidas antes da jogada.
+        // The clock charges the time and applies the expired decisions before the move.
         let mut before = self.snapshot();
         let timer_events = match self.prepare_clock(at) {
             Ok(events) => events,
@@ -1420,11 +1420,11 @@ impl Live {
             }
         };
         if !timer_events.is_empty() {
-            // As decisões automáticas já valem: o que a jogada desfizer não as desfaz.
+            // The automatic decisions already count: what the move undoes does not undo them.
             before = self.snapshot();
         }
 
-        // A decisão chegou depois de o prazo vencer: perdeu a corrida.
+        // The decision arrived after the deadline expired: lost the race.
         let request_id = match mutation {
             Mutation::Submit { request_id, .. } => Some(request_id.clone().unwrap_or_default()),
             _ => None,
@@ -1443,9 +1443,9 @@ impl Live {
             };
         }
 
-        // A rodada e o turno de **antes** da jogada, como o Python grava.
+        // The round and turn from **before** the move, as Python writes them.
         let (round, turn) = (self.st.round, self.st.turn);
-        // A carta que um `UNCOMMIT_CARD` devolve, para o log de texto.
+        // The card an `UNCOMMIT_CARD` gives back, for the text log.
         let taken_back = matches!(mutation, Mutation::Uncommit)
             .then(|| {
                 self.st
@@ -1480,8 +1480,8 @@ impl Live {
                     Applied::action(result)
                 }
                 Mutation::Uncommit => {
-                    // Depois de uma decisão automática por tempo o planejamento não se desfaz
-                    // (a fase vem antes: `InvalidPhaseError` é o primeiro erro do Python).
+                    // After an automatic decision by time the planning is not undone
+                    // (the phase comes first: `InvalidPhaseError` is Python's first error).
                     if st.phase == Phase::Planning
                         && clock
                             .as_deref()
@@ -1521,7 +1521,7 @@ impl Live {
                     Applied::action(result)
                 }
                 Mutation::Advance => {
-                    // O Python não grava no log, nem para o relógio: só roda a pilha.
+                    // Python does not write to the log, nor stop the clock: it only runs the stack.
                     let result = session.advance_none(game, st)?;
                     mark_action(&mut clock);
                     Applied {
@@ -1530,7 +1530,7 @@ impl Live {
                     }
                 }
                 Mutation::StartingPosition(data) => {
-                    // Só a mudança aceita vai para o log: pedir e cancelar não.
+                    // Only the accepted change goes to the log: requesting and canceling does not.
                     let logged = match session.starting_position(game, st, hero, data)? {
                         Some(change) => Logged::Custom(change.to_record(game)),
                         None => Logged::Nothing,
@@ -1560,9 +1560,9 @@ impl Live {
         }));
         match applied {
             Ok(Ok(Applied { reply, logged })) => {
-                // Os pedidos de troca antes do log: se a queda vier entre os dois, o pedido que a
-                // jogada apagou não volta como pendente (o contrário deixaria uma troca já feita
-                // pedir de novo).
+                // The swap requests before the log: if a crash comes between the two, the request that the
+                // move erased does not come back as pending (the opposite would let a swap already made
+                // ask again).
                 self.save_swaps();
                 match logged {
                     Logged::Standard => self.record(mutation, hero, round, turn),
@@ -1570,7 +1570,7 @@ impl Live {
                     Logged::Nothing => {}
                 }
                 self.text_accepted(mutation, &hero_id, taken_back.as_deref(), &reply);
-                // O relógio depois da jogada, antes do envio: a visão leva o relógio de agora.
+                // The clock after the move, before the sending: the view carries the current clock.
                 self.finalize_clock();
                 Outcome::Accepted {
                     reply,
@@ -1578,14 +1578,14 @@ impl Live {
                 }
             }
             Ok(Err::<Applied, CommandError>(e)) => {
-                // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
-                // descarta a foto velha antes de recusar (`GameSession.rollback`), e isso fica. O
-                // relógio volta com o estado: o `stop_clock` da jogada recusada não vale.
+                // Only the state comes back: a refusal does not change the session, except `ROLLBACK`, which
+                // discards the old snapshot before refusing (`GameSession.rollback`), and that stays. The
+                // clock comes back with the state: the refused move's `stop_clock` does not count.
                 self.st = before.st;
                 self.restore_clock(before.clock);
                 self.finalize_clock();
-                // O Python registra a resposta antes de o motor a recusar (a vez e o
-                // `request_id` do tipo errado saem antes; o resto, não).
+                // Python registers the answer before the engine refuses it (the turn and the
+                // `request_id` of the wrong type come out first; the rest does not).
                 if let Mutation::Submit { selection, .. } = mutation
                     && matches!(
                         e,
@@ -1608,7 +1608,7 @@ impl Live {
                 self.restore(before);
                 self.finalize_clock();
                 error(&format!(
-                    "partida {}: pânico num comando, estado restaurado: {}",
+                    "game {}: panic in a command, state restored: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -1617,9 +1617,9 @@ impl Live {
         }
     }
 
-    // ---- Relógio -------------------------------------------------------------------------------
+    // ---- Clock ------------------------------------------------------------------------------------
 
-    /// Uma foto do que um comando pode mexer.
+    /// A snapshot of what a command may touch.
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             st: self.st.clone(),
@@ -1628,7 +1628,7 @@ impl Live {
         }
     }
 
-    /// Desfaz tudo o que um comando mexeu (pânico, ou o relógio que recusou a jogada).
+    /// Undoes everything a command touched (panic, or the clock that refused the move).
     fn restore(&mut self, snapshot: Snapshot) {
         self.st = snapshot.st;
         self.session = snapshot.session;
@@ -1641,7 +1641,7 @@ impl Live {
         }
     }
 
-    /// Roda uma operação do coordenador do relógio sobre a partida. `None` sem relógio.
+    /// Runs an operation of the clock coordinator on the game. `None` without a clock.
     fn clock_op<R>(
         &mut self,
         f: impl FnOnce(&mut Timed<'_>, &mut dyn FnMut(usize) -> usize) -> R,
@@ -1676,11 +1676,11 @@ impl Live {
         Some((result, out))
     }
 
-    /// Grava o que a operação do relógio produziu: as linhas do log de decisões (`timer_timeout`,
-    /// `clock`, `clock_turn`) e os lances automáticos no log de texto. Devolve os eventos
-    /// (`TIMER_EXPIRED` e os dos lances), que vão na frente dos da jogada.
+    /// Writes what the clock operation produced: the decision log lines (`timer_timeout`,
+    /// `clock`, `clock_turn`) and the automatic moves in the text log. Returns the events
+    /// (`TIMER_EXPIRED` and those of the moves), which go ahead of the move's.
     fn absorb(&mut self, out: Emitted) -> Vec<Value> {
-        // Cada `clock` do log de decisões é também uma linha `CLOCK:` do log de texto.
+        // Each decision log `clock` is also a `CLOCK:` line of the text log.
         let clock_events: Vec<String> = out
             .records
             .iter()
@@ -1703,8 +1703,8 @@ impl Live {
         out.events
     }
 
-    /// `prepare_timed_mutation`: cobra o tempo e aplica as decisões vencidas. O erro é o texto do
-    /// `ERROR` (partida pausada, suspensa ou esperando os jogadores). Quem chama restaura a foto.
+    /// `prepare_timed_mutation`: charges the time and applies the expired decisions. The error is the
+    /// `ERROR` text (game paused, suspended or waiting for the players). Whoever calls restores the snapshot.
     fn prepare_clock(&mut self, at: i64) -> Result<Vec<Value>, String> {
         if self.timed.is_none() {
             return Ok(Vec::new());
@@ -1716,8 +1716,8 @@ impl Live {
             Ok(Some((Ok(()), out))) => {
                 let events = self.absorb(out);
                 if !events.is_empty() {
-                    // Um erro de validação da jogada, depois, não pode deixar a decisão automática
-                    // sem gravar nem sem prazo novo.
+                    // A move validation error, afterwards, cannot leave the automatic decision
+                    // unwritten nor without a new deadline.
                     self.persist_clock();
                     self.arm_clock(at);
                 }
@@ -1727,7 +1727,7 @@ impl Live {
             Ok(None) => Ok(Vec::new()),
             Err(payload) => {
                 error(&format!(
-                    "partida {}: pânico ao cobrar o tempo, estado restaurado: {}",
+                    "game {}: panic while charging the time, state restored: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -1739,8 +1739,8 @@ impl Live {
         }
     }
 
-    /// `finalize_timed_mutation`: reconcilia o relógio com o que a partida está pedindo agora,
-    /// grava o relógio e arma o prazo seguinte.
+    /// `finalize_timed_mutation`: reconciles the clock with what the game is asking now,
+    /// writes the clock and arms the next deadline.
     fn finalize_clock(&mut self) {
         self.check_replay();
         if self.timed.is_none() {
@@ -1754,7 +1754,7 @@ impl Live {
             }
             Ok(None) => {}
             Err(payload) => error(&format!(
-                "partida {}: pânico ao reconciliar o relógio: {}",
+                "game {}: panic while reconciling the clock: {}",
                 self.id,
                 panic_message(payload.as_ref())
             )),
@@ -1763,15 +1763,15 @@ impl Live {
         self.arm_clock(at);
     }
 
-    /// Guarda o relógio no `meta.json` (só numa partida com tempo e com log).
+    /// Stores the clock in `meta.json` (only in a timed game with a log).
     fn persist_clock(&mut self) {
         if let (Some(t), Some(gl)) = (&self.timed, &mut self.log) {
             gl.save_clock(t.clock.to_json());
         }
     }
 
-    /// O prazo do próximo jogador ativo sem tempo. Com o teto de registros atingido não há como
-    /// gravar a decisão automática, então não se arma.
+    /// The deadline of the next active player without time. With the records cap reached there is no way to
+    /// write the automatic decision, so it is not armed.
     fn arm_clock(&mut self, at: i64) {
         let full = self.log.as_ref().is_some_and(GameLog::is_full);
         if let Some(t) = &mut self.timed {
@@ -1783,8 +1783,8 @@ impl Live {
         }
     }
 
-    /// O prazo único do relógio venceu (`_deadline_worker`): aplica a decisão automática de quem
-    /// ficou sem tempo, não cobra o tempo da própria máquina, grava e avisa todos.
+    /// The clock's single deadline expired (`_deadline_worker`): applies the automatic decision of whoever
+    /// ran out of time, does not charge the machine's own time, writes and warns everyone.
     fn clock_deadline(&mut self) {
         let now = (self.now)();
         let Some(due) = self
@@ -1803,7 +1803,7 @@ impl Live {
         match ran {
             Ok(Some((Ok(()), out))) => {
                 let events = self.absorb(out);
-                // O trabalho do servidor aqui não é de ninguém: o relógio recomeça de agora.
+                // The server's work here is nobody's: the clock restarts from now.
                 let after = (self.now)();
                 if let Some(t) = &mut self.timed {
                     t.clock.last_settled_at_ms = Some(after);
@@ -1819,11 +1819,11 @@ impl Live {
                     _ => String::new(),
                 };
                 error(&format!(
-                    "partida {}: o prazo do relógio falhou, estado restaurado: {why}",
+                    "game {}: the clock deadline failed, state restored: {why}",
                     self.id
                 ));
                 self.restore(before);
-                // Sem prazo até o próximo comando: tentar de novo já falharia do mesmo jeito.
+                // No deadline until the next command: trying again would fail the same way.
                 if let Some(t) = &mut self.timed {
                     t.deadline = None;
                     t.due_at_ms = None;
@@ -1832,15 +1832,15 @@ impl Live {
         }
     }
 
-    /// `SET_READY` (`_handle_set_ready`): a conferência de prontos antes de a partida com tempo
-    /// começar (ou voltar de uma pausa ou suspensão). A resposta é `READY_UPDATED`.
+    /// `SET_READY` (`_handle_set_ready`): the check of the ready ones before the timed game
+    /// starts (or comes back from a pause or suspension). The answer is `READY_UPDATED`.
     fn set_ready(&mut self, ci: usize, data: &Map<String, Value>, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
         };
         let started = Instant::now();
         let hero_id = self.game.heroes[hero as usize].id.clone();
-        // Todo erro levantado pelo tratador passa pelo `finalize_timed_mutation` antes de ir ao autor.
+        // Every error raised by the handler goes through `finalize_timed_mutation` before going to the author.
         let Some(Value::Bool(ready)) = data.get("ready") else {
             self.finalize_clock();
             return self.raised(ci, &hero_id, "ready must be a boolean");
@@ -1857,8 +1857,8 @@ impl Live {
         match ran {
             Ok(Some((Ok(_), out))) => {
                 let mut events = self.absorb(out);
-                // Os bots da mesa marcam "pronto" junto (F13): sem isso a partida com humano e
-                // bot esperaria para sempre quem não tem como clicar.
+                // The table's bots mark "ready" together (F13): without this the game with a human and a
+                // bot would wait forever for someone who has no way to click.
                 if ready && let Some(more) = self.auto_ready_bots(at) {
                     events.extend(more);
                 }
@@ -1889,7 +1889,7 @@ impl Live {
             Err(payload) => {
                 self.restore(before);
                 error(&format!(
-                    "partida {}: pânico em SET_READY, estado restaurado: {}",
+                    "game {}: panic in SET_READY, state restored: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -1901,9 +1901,9 @@ impl Live {
         }
     }
 
-    // ---- Log de texto --------------------------------------------------------------------------
+    // ---- Text log -------------------------------------------------------------------------------
 
-    /// Um erro **levantado** pelo tratador (`log_error` e o `ERROR` só ao autor).
+    /// An error **raised** by the handler (`log_error` and the `ERROR` only to the author).
     fn raised(&mut self, ci: usize, hero_id: &str, detail: &str) {
         if let Some(text) = &mut self.text {
             text.error(detail, Some(hero_id));
@@ -1911,7 +1911,7 @@ impl Live {
         self.error(ci, detail);
     }
 
-    /// O que o tratador escreve no log de texto de uma jogada aceita, na ordem do Python.
+    /// What the handler writes to the text log for an accepted move, in Python's order.
     fn text_accepted(
         &mut self,
         mutation: &Mutation,
@@ -1940,7 +1940,7 @@ impl Live {
         }
     }
 
-    /// `log_timing`: uma linha por jogada que chegou ao envio.
+    /// `log_timing`: one line per move that reached the sending.
     fn text_timing(&mut self, mutation: &Mutation, started: Instant, action_id: Option<&str>) {
         let clients = self.conns.len();
         if let Some(text) = &mut self.text {
@@ -1953,15 +1953,15 @@ impl Live {
         }
     }
 
-    /// Grava a jogada aceita no log (`record_commit`, `record_pass`, `record_uncommit`,
-    /// `record_finish_planning`, `record_input`, `record_rollback`), antes do envio. Sem log, não
-    /// faz nada. Erro de disco não derruba a partida (como no Python): o log para e o servidor
-    /// avisa.
+    /// Writes the accepted move to the log (`record_commit`, `record_pass`, `record_uncommit`,
+    /// `record_finish_planning`, `record_input`, `record_rollback`), before the sending. Without a log, it
+    /// does nothing. A disk error does not take the game down (as in Python): the log stops and the server
+    /// warns.
     fn record(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8) {
         self.record_as(mutation, hero, round, turn, false);
     }
 
-    /// `record`; `automatic` marca a resposta de pedido que um bot deu (`"automatic": true`).
+    /// `record`; `automatic` marks the answer to a request that a bot gave (`"automatic": true`).
     fn record_as(&mut self, mutation: &Mutation, hero: u8, round: u16, turn: u8, automatic: bool) {
         let mut record = Map::new();
         let (kind, extra) = match mutation {
@@ -1971,7 +1971,7 @@ impl Live {
             Mutation::FinishPlanning => ("finish_planning", None),
             Mutation::Submit { selection, .. } => ("input", Some(("sel", selection.clone()))),
             Mutation::Rollback => ("rollback", None),
-            // Estas gravam um registro próprio (`Logged::Custom`), ou nenhum (`advance`).
+            // These write a record of their own (`Logged::Custom`), or none (`advance`).
             Mutation::StartingPosition(_) | Mutation::CheatsGold(_) | Mutation::Advance => return,
         };
         record.insert("type".into(), json!(kind));
@@ -1992,13 +1992,13 @@ impl Live {
             return;
         };
         if let Err(why) = gl.append(record, true) {
-            log(&format!("partida {}: {why}", self.id));
+            log(&format!("game {}: {why}", self.id));
         }
     }
 
-    // ---- Votação e rewind -----------------------------------------------------------------------
+    // ---- Voting and rewind ----------------------------------------------------------------------
 
-    /// Os jogadores com uma conexão aberta, em ordem. Espectador não conta.
+    /// The players with an open connection, in order. A spectator does not count.
     fn connected_heroes(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
             .conns
@@ -2013,8 +2013,8 @@ impl Live {
         ids
     }
 
-    /// `PROPOSE_OVERRIDE`, `VOTE_OVERRIDE` e `CANCEL_OVERRIDE` (`_handle_override_message`). O
-    /// erro é o texto do `ERROR` ao autor.
+    /// `PROPOSE_OVERRIDE`, `VOTE_OVERRIDE` and `CANCEL_OVERRIDE` (`_handle_override_message`). The
+    /// error is the `ERROR` text to the author.
     fn override_message(
         &mut self,
         ci: usize,
@@ -2057,11 +2057,11 @@ impl Live {
         Ok(())
     }
 
-    /// `PROPOSE_OVERRIDE` (`create_proposal` e a conferência do alvo). Existem o rewind e a pausa.
+    /// `PROPOSE_OVERRIDE` (`create_proposal` and the target check). The rewind and the pause exist.
     fn propose(&mut self, hero: &str, data: &Map<String, Value>) -> Result<(), String> {
         let family = data.get("family").and_then(Value::as_str);
-        // O relógio vem antes de tudo (`_handle_override_message`): uma partida pausada só volta
-        // por consenso de prontos, não por proposta.
+        // The clock comes before everything (`_handle_override_message`): a paused game only comes back
+        // through ready consensus, not through a proposal.
         let status = self.timed.as_ref().map(|t| t.clock.status);
         if status == Some(ClockStatus::Paused) && family != Some("reveal_player") {
             return Err("The match is paused; every player must ready up to resume".into());
@@ -2115,8 +2115,8 @@ impl Live {
         if !eligible.iter().any(|h| h == hero) {
             return Err("Proposer must be a connected player".into());
         }
-        // Com o log ligado o alvo tem de existir; sem ele a proposta segue e é recusada na hora de
-        // aplicar, com `no_replay` (como no Python).
+        // With the log on the target must exist; without it the proposal goes ahead and is refused at the time of
+        // applying, with `no_replay` (as in Python).
         if let (Some(log), Some(to)) = (&self.log, to)
             && to > log.decisions
         {
@@ -2137,31 +2137,31 @@ impl Live {
         let proposed = proposal.proposed_msg();
         let decided = proposal.outcome();
         self.proposal = Some(proposal);
-        // Enquanto a mesa decide, nenhum relógio anda (a negociação não é obra de quem joga).
+        // While the table decides, no clock runs (the negotiation is not the players' doing).
         self.finalize_clock();
         self.relay(&proposed, None);
-        // Com um só jogador conectado, o "sim" do proponente já é a maioria.
+        // With only one player connected, the proposer's "yes" is already the majority.
         if decided == Some("applied") {
             self.resolve_override("applied");
         }
         Ok(())
     }
 
-    /// `_resolve_override`: fecha a proposta aberta. Aprovada, aplica (o rewind refaz do log e
-    /// troca a partida; a pausa congela o relógio); se não der (sem log, log danificado, regra que
-    /// mudou), a recusa leva o motivo e a partida fica como estava. Em qualquer desfecho os
-    /// relógios que a proposta parou voltam a andar (a menos que a pausa os tenha congelado).
+    /// `_resolve_override`: closes the open proposal. Approved, it applies (the rewind redoes from the log and
+    /// swaps the game; the pause freezes the clock); if it cannot (no log, damaged log, rule that
+    /// changed), the refusal carries the reason and the game stays as it was. In any outcome the
+    /// clocks that the proposal stopped run again (unless the pause froze them).
     fn resolve_override(&mut self, outcome: &str) {
         let Some(proposal) = self.proposal.take() else {
             return;
         };
         let mut outcome = outcome;
         let mut reason = None;
-        // O que a operação aplicada devolve para a `STATE_UPDATE` (os eventos do pedido refeito).
+        // What the applied operation gives back for the `STATE_UPDATE` (the events of the redone request).
         let mut events: Vec<Value> = Vec::new();
         if outcome == "applied" && proposal.family == "reveal_player" {
-            // Revelar não muda a partida e não cobra o relógio de ninguém: pula a conta do tempo,
-            // o que também deixa a mesa recuperar um lugar com a partida pausada por quem saiu.
+            // Revealing does not change the game and does not charge anyone's clock: it skips the time computation,
+            // which also lets the table recover a seat in a game paused by whoever left.
             self.finalize_clock();
             self.relay(&proposal.resolved_msg(outcome, None), None);
             if let Some(hero) = proposal.args.get("hero_id").and_then(Value::as_str) {
@@ -2170,9 +2170,9 @@ impl Live {
             return;
         }
         if outcome == "applied" {
-            // O que já venceu vale antes de a decisão da mesa (`prepare_timed_mutation`). Com o
-            // relógio parado (esperando, suspenso, pausado) não há o que cobrar e a proposta
-            // segue: o Python recusa aí com um `ERROR` ao último voto e perde a proposta.
+            // What already expired counts before the table's decision (`prepare_timed_mutation`). With the
+            // clock stopped (waiting, suspended, paused) there is nothing to charge and the proposal
+            // goes ahead: Python refuses there with an `ERROR` to the last vote and loses the proposal.
             let running = self
                 .timed
                 .as_ref()
@@ -2198,18 +2198,18 @@ impl Live {
                 reason = Some(json!({"code": code, "message": message}));
             }
         }
-        // Os relógios voltam a andar (ou ficam pausados, se a pausa foi aplicada).
+        // The clocks run again (or stay paused, if the pause was applied).
         self.finalize_clock();
-        // O resultado primeiro, depois o estado novo.
+        // The result first, then the new state.
         self.relay(&proposal.resolved_msg(outcome, reason), None);
         if outcome == "applied" {
             self.broadcast_events(&events);
         }
     }
 
-    /// `PLAYER_LINK_REVEALED`: o token do lugar vai só aos jogadores conectados. A arquibancada
-    /// assiste à votação como qualquer outra, mas o token é um assento na mesa: nunca sai por uma
-    /// conexão de espectador.
+    /// `PLAYER_LINK_REVEALED`: the seat's token goes only to the connected players. The stands
+    /// watch the vote like any other, but the token is a seat at the table: it never goes out through a
+    /// spectator connection.
     fn reveal_link(&mut self, hero: &str) {
         let Some((_, token)) = self.player_tokens.iter().find(|(h, _)| h == hero) else {
             return;
@@ -2224,7 +2224,7 @@ impl Live {
         self.drop_conns(&dead);
     }
 
-    /// `reveal_player` na criação da proposta: o herói tem de ser desta partida.
+    /// `reveal_player` at proposal creation: the hero must be from this game.
     fn reveal_draft(&self, data: &Map<String, Value>) -> Result<Draft, String> {
         // `str((data.get("args") or {}).get("hero_id", ""))`.
         let hero = match data.get("args") {
@@ -2234,7 +2234,7 @@ impl Live {
         if !self.game.heroes.iter().any(|h| h.id == hero) {
             return Err("reveal_player requires a hero_id from this match".into());
         }
-        // `_hero_label`: o nome que o jogador deu, senão o do herói.
+        // `_hero_label`: the name the player gave, otherwise the hero's.
         let label = self
             .hero_names
             .get(&hero)
@@ -2258,10 +2258,10 @@ impl Live {
         })
     }
 
-    /// Uma operação de `patch` ou `unstick` aprovada: o motor a aplica e refaz o pedido em aberto,
-    /// o log ganha o `ov_patch`/`ov_unstick` (com a rodada e o turno de **antes**) e os eventos do
-    /// pedido refeito voltam para a `STATE_UPDATE`. Qualquer falha desfaz a operação, o log inclusive
-    /// (o registro só entra depois de a operação passar).
+    /// An approved `patch` or `unstick` operation: the engine applies it and redoes the open request,
+    /// the log gets the `ov_patch`/`ov_unstick` (with the round and turn from **before**) and the events of the
+    /// redone request go back to the `STATE_UPDATE`. Any failure undoes the operation, the log included
+    /// (the record only enters after the operation passes).
     fn apply_patch(&mut self, proposal: &Proposal) -> Result<Vec<Value>, (&'static str, String)> {
         let Some(name) = proposal.op.as_deref() else {
             return Err(("invalid_op", "an override needs an op".into()));
@@ -2285,7 +2285,7 @@ impl Live {
             }
             Err(payload) => {
                 error(&format!(
-                    "partida {}: pânico ao aplicar o override {name}: {}",
+                    "game {}: panic while applying the override {name}: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -2313,8 +2313,8 @@ impl Live {
         Ok(events)
     }
 
-    /// `pause_game_for_consensus`: a mesa votou a pausa. O relógio congela e só volta quando
-    /// todos marcarem pronto de novo.
+    /// `pause_game_for_consensus`: the table voted the pause. The clock freezes and only comes back when
+    /// everybody marks ready again.
     fn apply_pause(&mut self, proposal: &Proposal, at: i64) -> Result<(), (&'static str, String)> {
         let ran = catch_unwind(AssertUnwindSafe(|| {
             self.clock_op(|t, _| t.pause_for_consensus(&proposal.proposer, at))
@@ -2336,9 +2336,9 @@ impl Live {
         }
     }
 
-    /// O rewind aprovado: refaz do arquivo até `to` **sem tocar na partida**, grava o `ov_rewind`
-    /// (o log nunca é cortado) e só então troca `game`, `st` e `session`. Qualquer falha antes da
-    /// troca deixa a partida e o log como estavam.
+    /// The approved rewind: redoes from the file up to `to` **without touching the game**, writes the `ov_rewind`
+    /// (the log is never cut) and only then swaps `game`, `st` and `session`. Any failure before the
+    /// swap leaves the game and the log as they were.
     fn apply_rewind(&mut self, proposal: &Proposal) -> Result<(), (&'static str, String)> {
         let Some(gl) = self.log.as_mut() else {
             return Err(("no_replay", "This game has no replay log to rewind".into()));
@@ -2371,7 +2371,7 @@ impl Live {
             Ok(Err(e)) => return Err(("invalid_op", e.to_string())),
             Err(payload) => {
                 error(&format!(
-                    "partida {}: pânico ao refazer o log no rewind: {}",
+                    "game {}: panic while redoing the log on rewind: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -2389,16 +2389,16 @@ impl Live {
         record.insert("voters".into(), json!(proposal.voters()));
         record.insert("to".into(), json!(to));
         gl.append(record, false).map_err(|m| ("invalid_op", m))?;
-        // Só estes três são trocados. O relógio é um campo de `Live`, fora do `State`, e **continua
-        // o mesmo**, com o que cada jogador já gastou: o defeito 2 do Python
-        // (`docs/defeitos-do-python.md`) nasce de o relógio morar dentro da sessão refeita. O
-        // que o rewind muda é o turno em que a mesa está (`after_rewind`).
+        // Only these three are swapped. The clock is a field of `Live`, outside the `State`, and **stays
+        // the same**, with what each player already spent: Python's defect 2
+        // (`docs/defeitos-do-python.md`) comes from the clock living inside the redone session. What
+        // the rewind changes is the turn the table is on (`after_rewind`).
         self.game = Arc::new(rebuilt.game);
         self.st = rebuilt.st;
         self.session = rebuilt.session;
-        // Os pedaços guardados são de um `Game`: o refeito começa do zero.
+        // The stored pieces belong to a `Game`: the redone one starts from zero.
         self.view.clear();
-        // A partida voltou no tempo: a decisão que um bot ainda calculava era sobre o futuro.
+        // The game went back in time: the decision a bot was still computing was about the future.
         self.reset_bots();
         self.save_swaps();
         let at = (self.now)();
@@ -2408,7 +2408,7 @@ impl Live {
         Ok(())
     }
 
-    /// Guarda no disco os pedidos de troca da sessão (ver `GameLog::save_swaps`). Sem log, nada.
+    /// Stores on disk the session's swap requests (see `GameLog::save_swaps`). Without a log, nothing.
     fn save_swaps(&mut self) {
         let Live { session, log, .. } = self;
         if let Some(gl) = log {
@@ -2417,8 +2417,8 @@ impl Live {
         }
     }
 
-    /// A `STATE_UPDATE` de cada conexão, com `events` (vazios: a chave some). É o envio depois de um
-    /// rewind, de uma pausa e de um prazo do relógio. A arquibancada recebe uma mensagem só.
+    /// Each connection's `STATE_UPDATE`, with `events` (empty: the key disappears). It is the send after a
+    /// rewind, a pause and a clock deadline. The stands receive a single message.
     fn broadcast_events(&mut self, events: &[Value]) {
         let shared = self.shared();
         let mut spectators: Option<Bytes> = None;
@@ -2438,8 +2438,8 @@ impl Live {
         self.drop_conns(&dead);
     }
 
-    /// `GET /games/{id}/overrides/history`: as decisões do log com o rótulo do ponto de vista de
-    /// quem pergunta. Sem log (ou sem arquivo ainda), a lista vazia.
+    /// `GET /games/{id}/overrides/history`: the log's decisions with the label from the point of view of
+    /// whoever asks. Without a log (or without a file yet), the empty list.
     fn history(&self, seat: Seat) -> Result<Value, String> {
         let viewer = match seat {
             Seat::Hero(h) => Some(h),
@@ -2452,7 +2452,7 @@ impl Live {
         Ok(history::build(&self.game, &self.st, &decisions, viewer))
     }
 
-    // ---- PING e POINTER (repasse, sem tocar no jogo) -------------------------------------------
+    // ---- PING and POINTER (relay, without touching the game) -----------------------------------
 
     fn ping(&mut self, ci: usize, data: &Map<String, Value>) {
         let now = Instant::now();
@@ -2483,8 +2483,8 @@ impl Live {
         }
     }
 
-    /// `_normalize_ping_target`: o alvo do `PING`, validado. Carta é por lugar na mesa, e não por id,
-    /// para apontar uma carta virada sem revelar qual é.
+    /// `_normalize_ping_target`: the `PING` target, validated. A card is by place at the table, not by id,
+    /// to point at a face-down card without revealing which it is.
     fn ping_target(&self, data: &Map<String, Value>) -> Result<Value, &'static str> {
         let target = data
             .get("target")
@@ -2530,8 +2530,8 @@ impl Live {
                 let mut normalized = json!({"kind": "CARD", "hero_id": hero_id, "zone": zone});
                 let exists = match zone {
                     "CURRENT" => hero.current.is_some(),
-                    // A segunda carta (Emmitt): no planejamento, a confirmada que espera a
-                    // segunda; depois, a revelada (`ws.py`, `_normalize_ping_target`).
+                    // The second card (Emmitt): in planning, the confirmed one that waits for the
+                    // second; afterwards, the revealed one (`ws.py`, `_normalize_ping_target`).
                     "EXTRA" => {
                         if self.st.phase == Phase::Planning && hero.pending_second.is_some() {
                             self.st
@@ -2553,7 +2553,7 @@ impl Live {
                         match zone {
                             "PLAYED" => hero.played.get(index).is_some_and(Option::is_some),
                             "DISCARD" => index < hero.discard.len(),
-                            // Magias lançadas (`CAST`): as do herói fora do livro (`cast_spells`).
+                            // Cast spells (`CAST`): the hero's ones outside the book (`cast_spells`).
                             _ => {
                                 self.game.heroes[h]
                                     .spells
@@ -2628,7 +2628,7 @@ impl Live {
         self.relay(&Value::Object(message), Some(ci));
     }
 
-    /// Manda a mesma mensagem a todos (menos `except`).
+    /// Sends the same message to everyone (except `except`).
     fn relay(&mut self, message: &Value, except: Option<usize>) {
         let msg = encode(message);
         let mut dead = Vec::new();
@@ -2641,7 +2641,7 @@ impl Live {
     }
 }
 
-/// `str.title()` do Python: a primeira letra de cada palavra em maiúscula, o resto em minúscula.
+/// Python's `str.title()`: the first letter of each word in uppercase, the rest in lowercase.
 fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut after_letter = false;
@@ -2661,8 +2661,8 @@ fn title_case(text: &str) -> String {
     out
 }
 
-/// `patch` e `unstick` na criação da proposta (`create_proposal`): a operação existe e é da
-/// família, os argumentos passam na validação do Pydantic e o resumo sai deles, crus.
+/// `patch` and `unstick` at proposal creation (`create_proposal`): the operation exists and is of the
+/// family, the arguments pass Pydantic's validation and the summary comes from them, raw.
 fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, String> {
     let name = data.get("op").map(py_str).unwrap_or_default();
     let Some(op) = ops::find_op(&name) else {
@@ -2690,18 +2690,18 @@ fn op_draft(family: &'static str, data: &Map<String, Value>) -> Result<Draft, St
     })
 }
 
-/// O que é igual para todos os destinatários de um envio.
+/// What is the same for all the recipients of a send.
 struct Shared {
     request: Option<Value>,
     awaiting: Vec<String>,
-    /// A visão em pedaços: o que é igual para todos, pronto, e o tabuleiro e os heróis guardados.
+    /// The view in pieces: what is the same for everyone, ready, and the stored board and heroes.
     parts: ViewParts,
-    /// O que vem depois da visão e é igual para todos, já em texto: `,"awaiting_input":…`, o
-    /// `winner` e os `hero_names`.
+    /// What comes after the view and is the same for everyone, already as text: `,"awaiting_input":…`, the
+    /// `winner` and the `hero_names`.
     fixed: String,
 }
 
-/// Dorme até `deadline`; sem prazo, nunca acorda.
+/// Sleeps until `deadline`; without a deadline, never wakes.
 async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
@@ -2709,10 +2709,10 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-/// A tarefa da partida: um comando por vez, até todos os remetentes sumirem (ou até ela mesma sair
-/// da memória, a pedido do registro). O que muda a partida já está numa transação
-/// (`Live::mutate`); esta rede de segurança cobre o resto (montar uma mensagem, entrar uma
-/// conexão): um pânico ali perde aquele comando e a partida segue.
+/// The game task: one command at a time, until all the senders vanish (or until it leaves
+/// memory itself, at the registry's request). What changes the game is already in a transaction
+/// (`Live::mutate`); this safety net covers the rest (building a message, a
+/// connection coming in): a panic there loses that command and the game goes on.
 pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
     loop {
         let cmd = tokio::select! {
@@ -2720,7 +2720,7 @@ pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
             () = sleep_until(live.next_deadline()) => {
                 if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.on_deadline())) {
                     error(&format!(
-                        "partida {}: pânico no prazo, ignorado: {}",
+                        "game {}: panic at the deadline, ignored: {}",
                         live.id,
                         panic_message(payload.as_ref())
                     ));
@@ -2732,9 +2732,9 @@ pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
             return;
         };
         if let Cmd::Evict(reply) = cmd {
-            // Sair da memória: só parada, sem conexão e sem fila de comandos. Aceitando, a fila
-            // fecha (quem mandar depois recebe erro e pede a partida de novo ao registro); quem
-            // entrou na fila entre a conferência e o fechamento é mandado tentar mais tarde.
+            // Leaving memory: only idle, with no connection and no command queue. If accepted, the queue
+            // closes (whoever sends afterwards gets an error and asks the registry for the game again); whoever
+            // got into the queue between the check and the closing is told to try later.
             if live.can_evict() && commands.is_empty() {
                 commands.close();
                 while let Ok(late) = commands.try_recv() {
@@ -2750,7 +2750,7 @@ pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
         }
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.handle(cmd))) {
             error(&format!(
-                "partida {}: pânico fora da transação, comando perdido: {}",
+                "game {}: panic outside the transaction, command lost: {}",
                 live.id,
                 panic_message(payload.as_ref())
             ));

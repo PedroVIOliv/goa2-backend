@@ -1,6 +1,6 @@
-//! O servidor de verdade, numa porta qualquer, falado por um cliente mínimo (só a biblioteca
-//! padrão): rotas REST, os fechamentos de link inválido (4001, 4003), jogar por WebSocket e a
-//! substituição de socket (4002). A sonda de sessão (`tools/servidor/`) confere o resto contra o
+//! The real server, on any port, spoken to by a minimal client (just the standard
+//! library): REST routes, invalid link closes (4001, 4003), playing over WebSocket and
+//! socket replacement (4002). The session probe (`tools/servidor/`) checks the rest against
 //! Python.
 
 use goa2_server::config::Config;
@@ -17,7 +17,7 @@ async fn rest_routes() {
     assert_eq!(status, 200);
     let names: Vec<String> = serde_json::from_value(json_of(&body)).unwrap();
     assert!(names.contains(&"Arien".to_string()) && !names.contains(&"Cordelia".to_string()));
-    // `include_playtest` devolve a mesma lista: o herói beta está fora do plano.
+    // `include_playtest` returns the same list: the beta hero is out of the plan.
     assert_eq!(
         http(addr, "GET", "/heroes?include_playtest=true", None, None).1,
         body
@@ -34,7 +34,7 @@ async fn rest_routes() {
             .contains(&json!("forgotten_island"))
     );
 
-    // O catálogo de overrides: o corpo do Python, 19 operações ordenadas por (família, nome).
+    // The overrides catalog: Python's body, 19 operations sorted by (family, name).
     let (status, body) = http(addr, "GET", "/overrides/schema", None, None);
     assert_eq!(status, 200);
     let schema = json_of(&body);
@@ -50,7 +50,7 @@ async fn rest_routes() {
     assert_eq!(
         http(addr, "POST", "/overrides/schema", None, None).0,
         405,
-        "só GET"
+        "only GET"
     );
 
     assert_eq!(
@@ -106,7 +106,7 @@ async fn create_game_and_spectator_token() {
     let path = format!("/games/{game}/spectator-token");
     assert_eq!(http(addr, "GET", &path, None, None).0, 401);
     assert_eq!(
-        http(addr, "GET", &path, None, Some("nada")),
+        http(addr, "GET", &path, None, Some("nothing")),
         (401, r#"{"detail":"Invalid token"}"#.into())
     );
     let (status, body) = http(addr, "GET", &path, None, Some(player));
@@ -127,7 +127,7 @@ async fn invalid_links_are_accepted_then_closed_with_the_right_code() {
     let spectator = created["spectator_token"].as_str().unwrap();
 
     assert_eq!(
-        Ws::connect(addr, &ws_path(game, "nada")).recv(),
+        Ws::connect(addr, &ws_path(game, "nothing")).recv(),
         Err((4001, "Invalid token".into()))
     );
     assert_eq!(
@@ -135,7 +135,7 @@ async fn invalid_links_are_accepted_then_closed_with_the_right_code() {
         Err((4001, "Invalid token".into()))
     );
     assert_eq!(
-        Ws::connect(addr, &ws_path("outra", spectator)).recv(),
+        Ws::connect(addr, &ws_path("other", spectator)).recv(),
         Err((4003, "Token does not match game".into()))
     );
 }
@@ -156,19 +156,19 @@ async fn play_over_websocket_and_replace_the_socket() {
     let mut s = Ws::connect(addr, &ws_path(game, spectator));
     assert_eq!(s.recv().unwrap()["type"], "STATE_UPDATE");
 
-    // Espectador só olha.
+    // Spectator only watches.
     s.send(&json!({"type": "PASS_TURN"}));
     assert_eq!(
         s.recv().unwrap(),
         json!({"type": "ERROR", "detail": "Spectators can only GET_VIEW"})
     );
-    // Tipo desconhecido e JSON ruim.
+    // Unknown type and bad JSON.
     a.send(&json!({"type": "NAO_EXISTE", "client_action_id": "x1"}));
     assert_eq!(
         a.recv().unwrap(),
         json!({"type": "ERROR", "detail": "Unknown message type: NAO_EXISTE", "client_action_id": "x1"})
     );
-    // Jogar uma carta: ACTION_RESULT, depois a STATE_UPDATE do autor; o espectador recebe a dele.
+    // Playing a card: ACTION_RESULT, then the author's STATE_UPDATE; the spectator receives theirs.
     let card = first["view"]["teams"]["RED"]["heroes"][0]["hand"][0]["id"]
         .as_str()
         .unwrap();
@@ -180,11 +180,11 @@ async fn play_over_websocket_and_replace_the_socket() {
     assert_eq!(update["type"], "STATE_UPDATE");
     assert_eq!(update["client_action_id"], "c1");
     assert_eq!(s.recv().unwrap()["type"], "STATE_UPDATE");
-    // A mesma carta de novo: o motor recusa.
+    // The same card again: the engine refuses.
     a.send(&json!({"type": "COMMIT_CARD", "card_id": card}));
     assert_eq!(a.recv().unwrap()["type"], "ERROR");
 
-    // Um socket novo no mesmo token derruba o antigo com 4002 e recebe o estado inteiro.
+    // A new socket on the same token drops the old one with 4002 and receives the whole state.
     let mut b = Ws::connect(addr, &ws_path(game, arien));
     assert_eq!(b.recv().unwrap()["type"], "STATE_UPDATE");
     assert_eq!(
@@ -202,7 +202,7 @@ async fn cheats_enabled_turns_cheats_gold_on_for_that_game_only() {
     let on = json_of(&body);
     let off = create(addr);
 
-    // Entra como Arien e pede ouro: devolve o socket, a marca da visão e a primeira resposta.
+    // Joins as Arien and asks for gold: returns the socket, the view mark and the first answer.
     let gold = |game: &Value| {
         let mine = game["player_tokens"][0]["token"].as_str().unwrap();
         let id = game["game_id"].as_str().unwrap();
@@ -229,7 +229,7 @@ async fn cheats_enabled_turns_cheats_gold_on_for_that_game_only() {
         json!({"type": "ERROR", "detail": "Cheats are not enabled for this game",
                "client_action_id": "g1"})
     );
-    // A recusa é devolvida, não levantada: a `STATE_UPDATE` ainda chega.
+    // The refusal is returned, not raised: the `STATE_UPDATE` still arrives.
     assert_eq!(ws.recv().unwrap()["type"], "STATE_UPDATE");
 }
 
@@ -244,16 +244,16 @@ async fn overrides_history_needs_a_token_of_this_game() {
 
     assert_eq!(http(addr, "GET", &path, None, None).0, 401);
     assert_eq!(
-        http(addr, "GET", &path, None, Some("nada")),
+        http(addr, "GET", &path, None, Some("nothing")),
         (401, r#"{"detail":"Invalid token"}"#.into())
     );
-    // Sem log (a configuração da biblioteca deixa o disco desligado): lista vazia, para todos.
+    // No log (the library's configuration leaves the disk off): empty list, for everyone.
     for token in [player, spectator] {
         let (status, body) = http(addr, "GET", &path, None, Some(token));
         assert_eq!(status, 200);
         assert_eq!(json_of(&body), json!({"total": 0, "decisions": []}));
     }
-    // Um token de outra partida não lê esta (o Python deixa; é uma diferença de propósito).
+    // A token from another game does not read this one (Python allows it; it is an intentional difference).
     let other = create(addr);
     let stranger = other["spectator_token"].as_str().unwrap();
     assert_eq!(http(addr, "GET", &path, None, Some(stranger)).0, 403);
@@ -269,7 +269,7 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
         )
     };
 
-    // Campo obrigatório que falta, negativo e banco máximo menor que o inicial: 422 no formato do Pydantic.
+    // Missing required field, negative and max bank smaller than the initial: 422 in Pydantic's format.
     let (status, body) = http(addr, "POST", "/games", Some(&timed("{}")), None);
     assert_eq!(status, 422);
     let detail = json_of(&body)["detail"].clone();
@@ -290,12 +290,12 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
     assert_eq!(status, 422, "{body}");
     assert_eq!(json_of(&body)["detail"][0]["type"], "value_error");
 
-    // Valor que não é objeto: o tipo do corpo de uma requisição (conferido contra o Python).
+    // A value that is not an object: the type of a request body (checked against Python).
     let (status, body) = http(addr, "POST", "/games", Some(&timed("7")), None);
     assert_eq!(status, 422);
     assert_eq!(json_of(&body)["detail"][0]["type"], "model_attributes_type");
 
-    // Válido: 201, e a visão traz o `time_control` e o relógio esperando os jogadores.
+    // Valid: 201, and the view carries the `time_control` and the clock waiting for the players.
     let (status, body) = http(addr, "POST", "/games", Some(&timed(&base(30, 0, 0))), None);
     assert_eq!(status, 201, "{body}");
     let created = json_of(&body);
@@ -309,7 +309,7 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
     assert_eq!(first["view"]["time_control"]["automatic_turn_limit"], 2);
     assert_eq!(first["view"]["clock"]["status"], "WAITING_FOR_PLAYERS");
 
-    // Sem `time_control`: os dois campos continuam `null` e `SET_READY` é recusado.
+    // Without `time_control`: both fields stay `null` and `SET_READY` is refused.
     let plain = create(addr);
     let game = plain["game_id"].as_str().unwrap();
     let token = plain["player_tokens"][0]["token"].as_str().unwrap();
@@ -323,9 +323,9 @@ async fn time_control_is_validated_and_shows_up_in_the_view() {
     );
 }
 
-/// O CORS opcional (`GOA2_CORS_ORIGINS`, `GOA2_CORS_ORIGIN_REGEX`) responde como o
-/// `CORSMiddleware` do Starlette; a sonda `tools/servidor/sonda_cors.py` confere o roteiro inteiro
-/// contra o Python (270 linhas iguais). Desligado, nenhum cabeçalho CORS aparece.
+/// The optional CORS (`GOA2_CORS_ORIGINS`, `GOA2_CORS_ORIGIN_REGEX`) answers like Starlette's
+/// `CORSMiddleware`; the probe `tools/servidor/sonda_cors.py` checks the whole script
+/// against Python (270 equal lines). Off, no CORS header appears.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
     use goa2_server::cors::Cors;
@@ -340,7 +340,7 @@ async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
     let preflight = [
         ("Origin", "http://app.test"),
         ("Access-Control-Request-Method", "POST"),
-        ("Access-Control-Request-Headers", "content-type, x-outro"),
+        ("Access-Control-Request-Headers", "content-type, x-other"),
     ];
 
     let off = start(Config::default()).await;
@@ -360,7 +360,7 @@ async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
         ..Config::default()
     };
     let on = start(config).await;
-    // Preflight: 200 `OK`, a origem e os cabeçalhos pedidos devolvidos, todos os métodos.
+    // Preflight: 200 `OK`, the origin and the requested headers returned, all the methods.
     let (status, head, body) = http_full(on, "OPTIONS", "/games", None, None, &preflight);
     assert_eq!((status, body.as_str()), (200, "OK"));
     let get = |name: &str| header(&head, name);
@@ -374,7 +374,7 @@ async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
     );
     assert_eq!(
         get("access-control-allow-headers").as_deref(),
-        Some("content-type, x-outro")
+        Some("content-type, x-other")
     );
     assert_eq!(get("access-control-max-age").as_deref(), Some("600"));
     assert_eq!(get("vary").as_deref(), Some("Origin"));
@@ -382,7 +382,7 @@ async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
         get("access-control-allow-methods").as_deref(),
         Some("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT")
     );
-    // Origem fora da lista e método que o servidor não tem: 400 com o que foi recusado.
+    // Origin outside the list and a method the server does not have: 400 with what was refused.
     let bad = [
         ("Origin", "http://evil.test"),
         ("Access-Control-Request-Method", "FOO"),
@@ -393,8 +393,8 @@ async fn cors_is_off_by_default_and_follows_the_starlette_middleware_when_on() {
         (400, "Disallowed CORS origin, method")
     );
     assert_eq!(header(&head, "access-control-allow-origin"), None);
-    // Resposta comum: as credenciais sempre que há `Origin`, a origem só se permitida (regex
-    // inclusive), e o 404 também leva.
+    // Ordinary response: the credentials whenever there is an `Origin`, the origin only if allowed (regex
+    // included), and the 404 carries it too.
     for (origin, allowed) in [
         ("http://app.test", true),
         ("https://x.dev.test", true),

@@ -1,32 +1,32 @@
-//! Conferência de regras e do contrato pelas partidas gravadas do Python
+//! Parity check of rules and contract by the games recorded from Python
 //! (`tools/conferencia/trace_games.py`).
 //!
-//! Cada partida é refeita decisão a decisão, com as mesmas escolhas. Em cada decisão compara:
-//! - as regras: o resumo do estado e o que foi oferecido (tipo, quem responde, pode pular e o
-//!   conjunto das opções). Diferença é falha;
-//! - o contrato: os eventos emitidos desde a decisão anterior (completos e na ordem) e o pedido
-//!   inteiro como o frontend o recebe (texto, campos e as opções na ordem do Python). Diferença
-//!   é falha quando todos os heróis da partida estão prontos (`effects::hero_is_ready`); senão
-//!   entra no relatório.
+//! Each game is redone decision by decision, with the same choices. At each decision it compares:
+//! - the rules: the state summary and what was offered (type, who answers, can skip and the
+//!   set of options). A difference is a failure;
+//! - the contract: the events emitted since the previous decision (complete and in order) and the
+//!   whole request as the frontend receives it (text, fields and the options in Python's order). A difference
+//!   is a failure when all the heroes of the game are ready (`effects::hero_is_ready`); otherwise
+//!   it goes into the report.
 //!
-//! - a visão por jogador: quando a decisão gravada tem `vh`, monta a mensagem de cada destinatário
-//!   (cada herói e o espectador: `view`, `input_request`, `awaiting_input`, `events`) e compara
-//!   o CRC-32 dos bytes. O canônico (chaves ordenadas) diferente é falha; o cru (a ordem das
-//!   chaves) diferente com o canônico igual entra no relatório e passa a falhar quando a
-//!   conferência bater inteira (`RAW_VIEW_STRICT`). Decisão sem `vh` não compara a visão. Com
-//!   `VIEW_DUMP=pasta` o teste escreve a mensagem do Rust (`rust-<n>-<destinatário>.json`, chaves
-//!   ordenadas) da primeira decisão que diferir, para um `diff` contra `dump_view.py`.
+//! - the per-player view: when the recorded decision has `vh`, it builds each recipient's message
+//!   (each hero and the spectator: `view`, `input_request`, `awaiting_input`, `events`) and compares
+//!   the CRC-32 of the bytes. A different canonical (sorted keys) is a failure; a different raw (the order of the
+//!   keys) with an equal canonical goes into the report and starts failing when the
+//!   parity check matches entirely (`RAW_VIEW_STRICT`). A decision without `vh` does not compare the view. With
+//!   `VIEW_DUMP=folder` the test writes Rust's message (`rust-<n>-<recipient>.json`, keys
+//!   sorted) of the first decision that differs, for a `diff` against `dump_view.py`.
 //!
-//! Trecho ainda não portado encerra aquela partida sem falhar e entra no relatório: é a
-//! fronteira da construção.
+//! A stretch not yet ported ends that game without failing and goes into the report: it is the
+//! construction frontier.
 //!
-//! Além do replay desde o começo, cada ponto de retomada gravado (começo de turno, fim do
-//! turno 4) é carregado (`goa2::engine::snapshot`) e refeito até o ponto seguinte: assim um efeito
-//! não portado na rodada 1 não esconde o resto da partida.
+//! Besides the replay from the start, each recorded resume point (turn start, end of
+//! turn 4) is loaded (`goa2::engine::snapshot`) and redone up to the next point: that way an effect
+//! not ported in round 1 does not hide the rest of the game.
 //!
-//! As partidas são lidas por uma fila e refeitas em paralelo (uma por fio, no máximo 8): só
-//! as que estão em andamento ficam na memória (~130 MB cada; `TRACE_JOBS=n` limita), e o relatório
-//! sai na ordem dos arquivos.
+//! The games are read through a queue and redone in parallel (one per thread, at most 8): only
+//! those in progress stay in memory (~130 MB each; `TRACE_JOBS=n` limits), and the report
+//! comes out in file order.
 
 use flate2::Crc;
 use goa2::data::{CardState, HeroDef, Stat};
@@ -41,13 +41,13 @@ use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, Once};
 
-/// O CRC cru (a ordem das chaves) diferente com o canônico igual é falha, não só relatório.
-/// Virou `true` quando Arien × Brogan bateu inteiro (07/12): a ordem das chaves é conferida.
+/// A different raw CRC (the key order) with an equal canonical is a failure, not just a report.
+/// Became `true` when Arien × Brogan matched fully (2026-12-07): the key order is checked.
 const RAW_VIEW_STRICT: bool = true;
 
-/// As partidas gravadas, uma por vez: (arquivo, partida). Com `TRACE=rowenna` no ambiente, só
-/// os arquivos com esse texto no nome: é o ciclo de quem porta um herói. `TRACE_DIR=pasta` lê
-/// outra pasta (as candidatas de `gravar_cobertura.py --salvar-todas`), para caçar divergência.
+/// The recorded games, one at a time: (file, game). With `TRACE=rowenna` in the environment, only
+/// the files with that text in the name: it is the cycle of whoever ports a hero. `TRACE_DIR=folder` reads
+/// another folder (the candidates from `gravar_cobertura.py --salvar-todas`), to hunt for divergence.
 fn traces() -> impl Iterator<Item = (String, Value)> {
     let only = std::env::var("TRACE").unwrap_or_default();
     let dir = std::env::var("TRACE_DIR").unwrap_or_else(|_| "tests/fixtures/traces".into());
@@ -96,10 +96,10 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
 fn canon(v: &Value) -> String {
     let mut out = Vec::new();
     canon_into(v, &mut out);
-    String::from_utf8(out).expect("JSON é UTF-8")
+    String::from_utf8(out).expect("JSON is UTF-8")
 }
 
-/// Igual ao json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False) do gravador.
+/// Same as the recorder's json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False).
 fn canon_into(v: &Value, out: &mut Vec<u8>) {
     match v {
         Value::Object(m) => {
@@ -110,7 +110,7 @@ fn canon_into(v: &Value, out: &mut Vec<u8>) {
                 if i > 0 {
                     out.push(b',');
                 }
-                serde_json::to_writer(&mut *out, k).expect("escrever em Vec");
+                serde_json::to_writer(&mut *out, k).expect("write to Vec");
                 out.push(b':');
                 canon_into(v, out);
             }
@@ -126,11 +126,11 @@ fn canon_into(v: &Value, out: &mut Vec<u8>) {
             }
             out.push(b']');
         }
-        _ => serde_json::to_writer(&mut *out, v).expect("escrever em Vec"),
+        _ => serde_json::to_writer(&mut *out, v).expect("write to Vec"),
     }
 }
 
-/// `v` com as chaves ordenadas em todos os níveis (para escrever o arquivo de `diff`).
+/// `v` with the keys sorted at every level (to write the `diff` file).
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
@@ -148,14 +148,14 @@ fn sorted(v: &Value) -> Value {
     }
 }
 
-/// O primeiro lugar em que dois JSON diferem (caminho e os dois valores), para a mensagem.
+/// The first place where two JSONs differ (path and the two values), for the message.
 fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
     let short = |v: &Value| v.to_string().chars().take(300).collect::<String>();
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
             for (k, v) in x {
                 match y.get(k) {
-                    None => return Some(format!("{path}/{k}: só no rust: {}", short(v))),
+                    None => return Some(format!("{path}/{k}: only in rust: {}", short(v))),
                     Some(w) => {
                         if let Some(d) = first_diff(v, w, &format!("{path}/{k}")) {
                             return Some(d);
@@ -165,7 +165,7 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
             }
             y.keys()
                 .find(|k| !x.contains_key(*k))
-                .map(|k| format!("{path}/{k}: só no python: {}", short(&y[k])))
+                .map(|k| format!("{path}/{k}: only in python: {}", short(&y[k])))
         }
         (Value::Array(x), Value::Array(y)) => {
             for (i, (v, w)) in x.iter().zip(y).enumerate() {
@@ -174,15 +174,15 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
                 }
             }
             (x.len() != y.len())
-                .then(|| format!("{path}: {} itens no rust, {} no python", x.len(), y.len()))
+                .then(|| format!("{path}: {} items in rust, {} in python", x.len(), y.len()))
         }
         _ if a == b => None,
         _ => Some(format!("{path}: rust {} × python {}", short(a), short(b))),
     }
 }
 
-/// A mensagem de um destinatário, como o servidor a monta (`view`, o pedido que ele pode ver, quem
-/// é esperado e os eventos já filtrados); `pieces` diz de onde vêm o tabuleiro e os heróis.
+/// A recipient's message, as the server builds it (`view`, the request they can see, who
+/// is awaited and the events already filtered); `pieces` says where the board and the heroes come from.
 fn message(
     game: &Game,
     st: &State,
@@ -209,11 +209,11 @@ fn message(
     Value::Object(m)
 }
 
-/// Roda a pilha até a próxima decisão (pedido em aberto ou planejamento).
+/// Runs the stack to the next decision (an open request or planning).
 fn advance(game: &Game, st: &mut State) -> Result<(), String> {
     while st.phase != Phase::Planning && st.request.is_none() && st.phase != Phase::GameOver {
         if st.stack.is_empty() {
-            return Err("pilha vazia sem decisão".into());
+            return Err("empty stack with no decision".into());
         }
         process_stack(game, st);
     }
@@ -228,7 +228,7 @@ fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_default()
 }
 
-/// O pânico de "não portado" é o fim esperado de um trecho: não suja a saída.
+/// The "not ported" panic is the expected end of a stretch: it does not dirty the output.
 fn quiet_not_ported() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -239,15 +239,15 @@ fn quiet_not_ported() {
                 .downcast_ref::<String>()
                 .map(String::as_str)
                 .unwrap_or("");
-            if !msg.starts_with("não portado") {
+            if !msg.starts_with("not ported") {
                 default(info);
             }
         }));
     });
 }
 
-/// Uma parte da visão já serializada: dela só interessa o CRC (cru e canônico), que se junta aos
-/// das outras partes com `Crc::combine`.
+/// A part of the already serialized view: only its CRC matters (raw and canonical), which is joined with those
+/// of the other parts through `Crc::combine`.
 struct PieceCrc {
     raw: Crc,
     canon: Crc,
@@ -255,7 +255,7 @@ struct PieceCrc {
 
 fn piece_crc(v: &Value) -> PieceCrc {
     let mut raw = Crc::new();
-    raw.update(&serde_json::to_vec(v).expect("serializar"));
+    raw.update(&serde_json::to_vec(v).expect("serialize"));
     let mut bytes = Vec::new();
     canon_into(v, &mut bytes);
     let mut canon = Crc::new();
@@ -263,20 +263,20 @@ fn piece_crc(v: &Value) -> PieceCrc {
     PieceCrc { raw, canon }
 }
 
-/// Do que o tabuleiro depende além do que não muda: quem está em cada casa e a ordem de
+/// What the board depends on besides what does not change: who is on each tile and the order of
 /// `entity_locations`.
 type BoardKey = (Vec<Option<EntityId>>, Vec<EntityId>);
 
-/// Do que a visão de um herói depende (`view::hero_view`): o estado dele, o das cartas dele, quais
-/// têm efeito ativo, as runas e os itens de antes da fase de upgrades.
+/// What a hero's view depends on (`view::hero_view`): their state, that of their cards, which
+/// have an active effect, the runes and the items from before the upgrade phase.
 #[derive(PartialEq)]
 struct HeroKey {
     hand: Vec<CardId>,
     discard: Vec<CardId>,
     played: Vec<Option<CardId>>,
     current: Option<CardId>,
-    /// A segunda carta (Emmitt): a revelada, a confirmada no planejamento e a primeira do par, e
-    /// se o herói ainda pode jogar a segunda.
+    /// The second card (Emmitt): the revealed one, the one confirmed in planning and the first of the pair, and
+    /// whether the hero can still play the second.
     extra: (Option<CardId>, Option<CardId>, Option<CardId>, bool, bool),
     gold: u16,
     level: u8,
@@ -335,15 +335,15 @@ fn hero_key(game: &Game, st: &State, h: u8) -> HeroKey {
     }
 }
 
-/// O herói visto pelo dono e por quem não é.
+/// The hero as seen by the owner and by whoever is not.
 struct HeroPieces {
     key: HeroKey,
     own: PieceCrc,
     other: PieceCrc,
 }
 
-/// O texto que fica no lugar de uma parte enquanto a mensagem é serializada, como o JSON o escreve
-/// (o CRC de antes e de depois dele é combinado com o da parte).
+/// The text left in place of a part while the message is serialized, as the JSON writes it
+/// (the CRC from before and after it is combined with the part's).
 const BOARD_MARK: &str = "\u{1}board\u{1}";
 
 fn hero_mark(h: u8, own: bool) -> String {
@@ -351,10 +351,10 @@ fn hero_mark(h: u8, own: bool) -> String {
 }
 
 fn mark_json(mark: &str) -> String {
-    serde_json::to_string(mark).expect("serializar")
+    serde_json::to_string(mark).expect("serialize")
 }
 
-/// As partes trocadas por marcas.
+/// The parts replaced by marks.
 struct Marks;
 
 impl Pieces for Marks {
@@ -367,13 +367,13 @@ impl Pieces for Marks {
     }
 }
 
-/// O CRC-32 de `text` com cada marca trocada pelo trecho de CRC dela.
+/// The CRC-32 of `text` with each mark replaced by its CRC chunk.
 fn crc_spliced(text: &str, marks: &[(String, &Crc)]) -> u32 {
     let mut at: Vec<(usize, usize, &Crc)> = marks
         .iter()
         .map(|(m, piece)| {
             (
-                text.find(m.as_str()).expect("marca na mensagem"),
+                text.find(m.as_str()).expect("mark in the message"),
                 m.len(),
                 *piece,
             )
@@ -395,24 +395,24 @@ fn crc_spliced(text: &str, marks: &[(String, &Crc)]) -> u32 {
     crc.sum()
 }
 
-/// O `VIEW_DUMP` escreve só a primeira divergência do processo.
+/// `VIEW_DUMP` writes only the first divergence of the process.
 static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A conferência da visão por jogador de uma partida. O tabuleiro e a visão de cada herói são
-/// iguais para todos os destinatários e quase nunca mudam de uma decisão para a outra: o teste os
-/// serializa uma vez e guarda só o CRC (refeito quando a chave de cada um muda).
+/// The per-player view check of a game. The board and each hero's view are
+/// equal for all recipients and almost never change from one decision to the next: the test
+/// serializes them once and keeps only the CRC (redone when each one's key changes).
 #[derive(Default)]
 struct ViewCheck {
     board: Option<(BoardKey, PieceCrc)>,
     heroes: Vec<Option<HeroPieces>>,
-    /// Mensagens comparadas e, entre elas, as de CRC cru diferente (canônico igual).
+    /// Messages compared and, among them, those with a different raw CRC (equal canonical).
     compared: usize,
     raw_differ: usize,
     first_raw: Option<String>,
 }
 
 impl ViewCheck {
-    /// Põe em dia o tabuleiro e a visão de cada herói para o estado `st`.
+    /// Brings the board and each hero's view up to date for state `st`.
     fn refresh(&mut self, game: &Game, st: &State) {
         let key = (st.occupant.to_vec(), st.board_order());
         if self.board.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -433,10 +433,10 @@ impl ViewCheck {
     }
 }
 
-/// Com `VIEW_DUMP=pasta`, escreve a mensagem do Rust de cada destinatário na decisão `n`:
-/// `rust-<n>-<destinatário>.json` (chaves ordenadas, para `diff` contra `dump_view.py --out`) e
-/// `.raw.json` (na ordem em que o Rust escreve, contra `dump_view.py --raw`). Só a primeira vez
-/// do processo: a primeira divergência, ou a decisão de `VIEW_DUMP_AT`. Devolve se escreveu.
+/// With `VIEW_DUMP=folder`, writes Rust's message for each recipient at decision `n`:
+/// `rust-<n>-<recipient>.json` (sorted keys, for `diff` against `dump_view.py --out`) and
+/// `.raw.json` (in the order Rust writes it, against `dump_view.py --raw`). Only the first time
+/// in the process: the first divergence, or the decision of `VIEW_DUMP_AT`. Returns whether it wrote.
 fn dump_views(
     game: &Game,
     st: &State,
@@ -457,7 +457,7 @@ fn dump_views(
         let msg = message(game, st, *viewer, request, events, &mut view::Full);
         let name = viewer_name(game, *viewer);
         let write = |suffix: &str, v: &Value| {
-            let text = serde_json::to_string_pretty(v).expect("serializar") + "\n";
+            let text = serde_json::to_string_pretty(v).expect("serialize") + "\n";
             let _ = std::fs::write(dir.join(format!("rust-{n}-{name}{suffix}.json")), text);
         };
         write("", &sorted(&msg));
@@ -466,28 +466,28 @@ fn dump_views(
     true
 }
 
-/// A conferência do contrato (eventos e pedidos) de uma partida.
+/// The contract check (events and requests) of a game.
 struct Contract {
-    /// Todos os heróis da partida estão prontos: diferença é falha.
+    /// All the heroes of the game are ready: a difference is a failure.
     strict: bool,
-    /// Comparações que bateram e que não bateram.
+    /// Comparisons that matched and that did not.
     same: usize,
     different: usize,
-    /// A primeira diferença, para o relatório.
+    /// The first difference, for the report.
     first: Option<String>,
     views: ViewCheck,
 }
 
 impl Contract {
-    /// A visão de cada destinatário na decisão `n` (`d`) contra os CRC gravados (`vh`). Os eventos
-    /// da mensagem são os gravados: a conferência dos eventos é a de `events`, e assim o replay
-    /// que começa num ponto de retomada também compara a primeira decisão dele.
+    /// Each recipient's view at decision `n` (`d`) against the recorded CRCs (`vh`). The message's
+    /// events are the recorded ones: the events check is `events`'s, and that way a replay
+    /// that starts at a resume point also compares its first decision.
     fn views(&mut self, game: &Game, st: &State, n: usize, d: &Value) -> Result<(), String> {
         let Some(vh) = d.get("vh") else {
             return Ok(());
         };
         let (Some(want_raw), Some(want_canon)) = (vh[0].as_array(), vh[1].as_array()) else {
-            return Err("vh malformado".into());
+            return Err("malformed vh".into());
         };
         let viewers: Vec<Viewer> = (0..game.heroes.len() as u8)
             .map(Viewer::Hero)
@@ -495,7 +495,7 @@ impl Contract {
             .collect();
         if want_raw.len() != viewers.len() || want_canon.len() != viewers.len() {
             return Err(format!(
-                "vh tem {} destinatários, a partida tem {}",
+                "vh has {} recipients, the game has {}",
                 want_raw.len(),
                 viewers.len()
             ));
@@ -507,15 +507,15 @@ impl Contract {
         }
         self.views.refresh(game, st);
         let check = &mut self.views;
-        let board = &check.board.as_ref().expect("recém-calculado").1;
+        let board = &check.board.as_ref().expect("just computed").1;
         let mut bad = None;
         for (i, viewer) in viewers.iter().enumerate() {
             let msg = message(game, st, *viewer, request.as_ref(), events, &mut Marks);
-            // As partes que a mensagem leva: o tabuleiro e, de cada herói, a visão do dono ou a
-            // de quem não é.
+            // The parts the message carries: the board and, for each hero, the owner's view or
+            // the non-owner's.
             let mut parts: Vec<(String, &PieceCrc)> = vec![(mark_json(BOARD_MARK), board)];
             for (h, pieces) in check.heroes.iter().enumerate() {
-                let pieces = pieces.as_ref().expect("recém-calculado");
+                let pieces = pieces.as_ref().expect("just computed");
                 let own = *viewer == Viewer::Hero(h as u8);
                 let piece = if own { &pieces.own } else { &pieces.other };
                 parts.push((mark_json(&hero_mark(h as u8, own)), piece));
@@ -524,10 +524,7 @@ impl Contract {
                 parts.iter().map(|(m, p)| (m.clone(), &p.raw)).collect();
             let canon_parts: Vec<(String, &Crc)> =
                 parts.iter().map(|(m, p)| (m.clone(), &p.canon)).collect();
-            let raw = crc_spliced(
-                &serde_json::to_string(&msg).expect("serializar"),
-                &raw_parts,
-            );
+            let raw = crc_spliced(&serde_json::to_string(&msg).expect("serialize"), &raw_parts);
             let canon = crc_spliced(&canon(&msg), &canon_parts);
             check.compared += 1;
             if u64::from(canon) != want_canon[i].as_u64().unwrap_or(u64::MAX) {
@@ -537,7 +534,7 @@ impl Contract {
             if u64::from(raw) != want_raw[i].as_u64().unwrap_or(u64::MAX) {
                 check.raw_differ += 1;
                 let what = format!(
-                    "decisão {n}, {}: mesma visão com as chaves em outra ordem (CRC cru)",
+                    "decision {n}, {}: same view with the keys in another order (raw CRC)",
                     viewer_name(game, *viewer)
                 );
                 if RAW_VIEW_STRICT {
@@ -549,25 +546,25 @@ impl Contract {
         let Some((i, viewer)) = bad else {
             return Ok(());
         };
-        // Diferiu: a mensagem inteira do Rust, para comparar e para escrever.
+        // It differed: Rust's whole message, to compare and to write.
         let whole = |v: Viewer| message(game, st, v, request.as_ref(), events, &mut view::Full);
         let name = viewer_name(game, viewer);
-        let mut why = format!("destinatário {name}: visão diferente (CRC canônico)");
+        let mut why = format!("recipient {name}: different view (canonical CRC)");
         match d.get("vf").and_then(|f| f.get(i)) {
             Some(want) => {
                 let got = whole(viewer);
                 why += &format!(
                     "\n  {}",
-                    first_diff(&got, want, "").unwrap_or("só a ordem das chaves".into())
+                    first_diff(&got, want, "").unwrap_or("only the key order".into())
                 );
             }
             None => {
-                why += "\n  sem a visão inteira gravada nesta decisão: tools/conferencia/dump_view.py \
-                        --decision N e VIEW_DUMP=pasta mostram as duas";
+                why += "\n  without the whole view recorded at this decision: tools/conferencia/dump_view.py \
+                        --decision N and VIEW_DUMP=folder show both";
             }
         }
         if dump_views(game, st, n, &viewers, request.as_ref(), events) {
-            why += "\n  mensagens do rust escritas em VIEW_DUMP";
+            why += "\n  rust messages written to VIEW_DUMP";
         }
         Err(why)
     }
@@ -581,9 +578,9 @@ impl Contract {
         Ok(())
     }
 
-    /// Os eventos emitidos desde a comparação anterior contra os gravados. `whole` falso: o
-    /// replay começou num ponto de retomada, e os eventos de antes dele ficaram de fora; o que
-    /// o Rust emitiu tem de ser o fim da lista gravada.
+    /// The events emitted since the previous comparison against the recorded ones. `whole` false: the
+    /// replay started at a resume point, and the events from before it were left out; what
+    /// Rust emitted must be the end of the recorded list.
     fn events(
         &mut self,
         game: &Game,
@@ -596,7 +593,7 @@ impl Contract {
             .iter()
             .map(|e| event_json(game, st, e))
             .collect();
-        // Partida gravada antes de os eventos entrarem no gravador.
+        // A game recorded before the events entered the recorder.
         let Some(want) = want.as_array() else {
             return Ok(());
         };
@@ -605,13 +602,13 @@ impl Contract {
             return Ok(());
         }
         self.differs(format!(
-            "eventos diferentes\n  rust:   {}\n  python: {}",
+            "different events\n  rust:   {}\n  python: {}",
             json!(got),
             json!(want)
         ))
     }
 
-    /// O pedido como o frontend o recebe contra o `to_dict()` gravado.
+    /// The request as the frontend receives it against the recorded `to_dict()`.
     fn request(&mut self, game: &Game, st: &State, want: &Value) -> Result<(), String> {
         if want.is_null() {
             return Ok(());
@@ -622,15 +619,15 @@ impl Contract {
             return Ok(());
         }
         self.differs(format!(
-            "pedido (JSON) diferente\n  rust:   {got}\n  python: {want}"
+            "different request (JSON)\n  rust:   {got}\n  python: {want}"
         ))
     }
 
     fn summary(&self) -> String {
         let mut line = match &self.first {
-            None => format!("contrato igual em {} comparações", self.same),
+            None => format!("same contract in {} comparisons", self.same),
             Some(first) => format!(
-                "contrato: {} iguais, {} diferentes; a primeira: {}",
+                "contract: {} equal, {} different; the first: {}",
                 self.same,
                 self.different,
                 first
@@ -641,10 +638,10 @@ impl Contract {
             ),
         };
         if self.views.compared > 0 {
-            line += &format!("; visões: {} mensagens", self.views.compared);
+            line += &format!("; views: {} messages", self.views.compared);
             if let Some(first) = &self.views.first_raw {
                 line += &format!(
-                    ", {} com o CRC cru diferente (a primeira: {first})",
+                    ", {} with a different raw CRC (the first: {first})",
                     self.views.raw_differ
                 );
             }
@@ -653,7 +650,7 @@ impl Contract {
     }
 }
 
-/// O nome do destinatário nas mensagens e nos arquivos de `VIEW_DUMP`.
+/// The recipient's name in the messages and in the `VIEW_DUMP` files.
 fn viewer_name(game: &Game, viewer: Viewer) -> String {
     match viewer {
         Viewer::Hero(h) => game.heroes[h as usize].id.clone(),
@@ -662,9 +659,9 @@ fn viewer_name(game: &Game, viewer: Viewer) -> String {
     }
 }
 
-/// Refaz decisões gravadas; devolve quantas concordaram e onde parou. `first` é o número
-/// da primeira delas na partida (para as mensagens). `whole`: o replay vem desde o começo da
-/// partida (os eventos da primeira decisão estão inteiros).
+/// Redoes recorded decisions; returns how many agreed and where it stopped. `first` is the number
+/// of the first of them in the game (for the messages). `whole`: the replay comes from the start of the
+/// game (the first decision's events are whole).
 fn replay(
     game: &Game,
     st: &mut State,
@@ -673,19 +670,19 @@ fn replay(
     contract: &mut Contract,
     mut whole: bool,
 ) -> Result<(usize, String), String> {
-    // A visão: todas as decisões do replay desde o começo; nos trechos, só a primeira, que é a
-    // que sai direto da foto carregada (as outras andam pelo motor, já conferido no replay).
+    // The view: all the decisions of the replay from the start; in the stretches, only the first, which is the one
+    // that comes straight from the loaded snapshot (the others go through the engine, already checked in the replay).
     let every_view = whole;
     for (i, d) in decisions.iter().enumerate() {
-        // A decisão concordou (resumo e ofertas) e foi respondida; um "não portado" depois
-        // disso ainda a conta.
+        // The decision agreed (summary and offers) and was answered; a "not ported" after
+        // that still counts it.
         let mut agreed = false;
         let step = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
             advance(game, st)?;
             let got = digest(game, st);
             if got != d["state"] {
                 return Err(format!(
-                    "resumo diferente\n  rust:   {got}\n  python: {}",
+                    "different summary\n  rust:   {got}\n  python: {}",
                     d["state"]
                 ));
             }
@@ -696,7 +693,7 @@ fn replay(
             }
             if d["kind"] == "planning" {
                 if st.phase != Phase::Planning {
-                    return Err(format!("python planeja, rust está em {:?}", st.phase));
+                    return Err(format!("python plans, rust is at {:?}", st.phase));
                 }
                 let hid = d["hero"].as_str().unwrap();
                 let h = game.heroes.iter().position(|g| g.id == hid).unwrap() as u8;
@@ -707,7 +704,7 @@ fn replay(
                     .collect();
                 hand.sort();
                 if json!(hand) != d["options"] {
-                    return Err(format!("mão diferente: {hand:?} × {}", d["options"]));
+                    return Err(format!("different hand: {hand:?} × {}", d["options"]));
                 }
                 agreed = true;
                 let before = st.phase;
@@ -715,7 +712,7 @@ fn replay(
                     None => {
                         goa2::engine::phases::pass_turn(game, st, h).map_err(|e| e.to_string())?
                     }
-                    // O "terminei" de quem joga duas cartas (Emmitt com a ultimate).
+                    // The "done" of whoever plays two cards (Emmitt with the ultimate).
                     Some("FINISH") => goa2::engine::phases::finish_planning(game, st, h)
                         .map_err(|e| e.to_string())?,
                     Some(cid) => {
@@ -735,7 +732,10 @@ fn replay(
                 return Ok(());
             }
             let Some(req) = st.request.clone() else {
-                return Err(format!("python pede {} e o rust não tem pedido", d["type"]));
+                return Err(format!(
+                    "python asks for {} and rust has no request",
+                    d["type"]
+                ));
             };
             let player = match req.player {
                 Player::Hero(h) => game.heroes[h as usize].id.clone(),
@@ -743,14 +743,14 @@ fn replay(
                 Player::Simultaneous => "simultaneous".into(),
             };
             if req.kind == ReqKind::UpgradePhase {
-                // O gravador escreve [[herói, pares ordenados]]; o Rust oferece as cartas dos
-                // pares em sequência, par a par.
+                // The recorder writes [[hero, ordered pairs]]; Rust offers the pairs' cards
+                // in sequence, pair by pair.
                 let mut by_hero: std::collections::BTreeMap<String, Vec<Vec<String>>> =
                     Default::default();
                 for pair in req.options.chunks(2) {
                     let ids = |s: &Sel| match s {
                         Sel::Card(c) => (*c, game.cards[*c as usize].id.clone()),
-                        _ => panic!("opção de upgrade sem carta"),
+                        _ => panic!("upgrade option with no card"),
                     };
                     let (c0, id0) = ids(&pair[0]);
                     let mut ids = vec![id0, ids(&pair[1]).1];
@@ -776,14 +776,14 @@ fn replay(
                     )
                 {
                     return Err(format!(
-                        "pedido de upgrade diferente\n  rust:   {player} {got}\n  python: {} {}",
+                        "different upgrade request\n  rust:   {player} {got}\n  python: {} {}",
                         d["player"], d["options"]
                     ));
                 }
                 contract.request(game, st, &d["request"])?;
                 let cid = d["answer"]["card_id"]
                     .as_str()
-                    .ok_or("upgrade sem resposta")?;
+                    .ok_or("upgrade with no answer")?;
                 let sel = *req
                     .options
                     .iter()
@@ -794,7 +794,7 @@ fn replay(
                 process_stack(game, st);
                 return Ok(());
             }
-            // As regras: o conjunto das opções (em ordem canônica, como o gravador as escreve).
+            // The rules: the set of options (in canonical order, as the recorder writes them).
             let mut options: Vec<(String, Sel)> = req
                 .options
                 .iter()
@@ -816,15 +816,15 @@ fn replay(
             );
             if got_req != want_req {
                 return Err(format!(
-                    "pedido diferente\n  rust:   {got_req:?}\n  python: {want_req:?}"
+                    "different request\n  rust:   {got_req:?}\n  python: {want_req:?}"
                 ));
             }
-            // O contrato: o pedido inteiro, com o texto e as opções na ordem do Python.
+            // The contract: the whole request, with the text and the options in Python's order.
             contract.request(game, st, &d["request"])?;
-            // Uma resposta torta (`gravar_situacoes.py`): uma casa, carta, unidade ou número que o
-            // pedido não ofereceu. O passo a recusa e repete o pedido, como o Python.
+            // A malformed answer (`gravar_situacoes.py`): a tile, card, unit or number that the
+            // request did not offer. The step refuses it and repeats the request, like Python.
             if d["crooked"] == true {
-                // Uma casa ({q, r, s}), um número, uma carta ou uma unidade (o id).
+                // A tile ({q, r, s}), a number, a card or a unit (the id).
                 let c = |k: &str| d["answer"][k].as_i64().map(|v| v as i8);
                 let sel = match (d["answer"].as_str(), d["answer"].as_i64(), c("q"), c("r")) {
                     (_, Some(n), _, _) => Some(Sel::Int(n)),
@@ -839,10 +839,10 @@ fn replay(
                                 .position(|e| game.entity_py_id(e) == id)
                                 .map(|e| Sel::Entity(e as EntityId))
                         })
-                        // Um texto que não é número (`int("abc")` falha no Python): o motor do Rust
-                        // não tem como guardá-lo (o servidor o recusa antes, diferença de propósito
-                        // da seção 7 do desenho do servidor); chega ao passo qualquer escolha que
-                        // não é número, e o desfecho é o mesmo: o pedido se repete.
+                        // A text that is not a number (`int("abc")` fails in Python): Rust's engine
+                        // has no way to store it (the server refuses it earlier, an intentional difference
+                        // in section 7 of the server design); any choice that is not a number
+                        // reaches the step, and the outcome is the same: the request repeats.
                         .or_else(|| {
                             (req.kind == ReqKind::SelectNumber).then_some(Sel::Choice(Choice::Skip))
                         }),
@@ -850,7 +850,7 @@ fn replay(
                     _ => None,
                 };
                 let sel =
-                    sel.ok_or_else(|| format!("resposta torta sem valor: {}", d["answer"]))?;
+                    sel.ok_or_else(|| format!("malformed answer with no value: {}", d["answer"]))?;
                 agreed = true;
                 submit_input(st, sel).map_err(|e| e.to_string())?;
                 process_stack(game, st);
@@ -861,7 +861,7 @@ fn replay(
                 Some(o) => o.1,
                 None if d["answer"] == "SKIP" && req.can_skip => Sel::Choice(Choice::Skip),
                 None if d["answer"] == "DONE" && req.can_skip => Sel::Choice(Choice::Done),
-                None => return Err(format!("resposta {answer} fora das opções")),
+                None => return Err(format!("answer {answer} outside the options")),
             };
             agreed = true;
             submit_input(st, sel).map_err(|e| e.to_string())?;
@@ -870,20 +870,20 @@ fn replay(
         }));
         match step {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("decisão {}: {e}", first + i)),
+            Ok(Err(e)) => return Err(format!("decision {}: {e}", first + i)),
             Err(panic) => {
                 let msg = panic_message(panic);
-                if msg.starts_with("não portado") {
+                if msg.starts_with("not ported") {
                     return Ok((i + agreed as usize, msg));
                 }
-                return Err(format!("decisão {}: pânico: {msg}", first + i));
+                return Err(format!("decision {}: panic: {msg}", first + i));
             }
         }
     }
-    Ok((decisions.len(), "fim da partida".into()))
+    Ok((decisions.len(), "end of game".into()))
 }
 
-/// Compara dois estados por inteiro (o `Debug`), apontando a primeira linha diferente.
+/// Compares two states in full (the `Debug`), pointing at the first different line.
 fn same_state(got: &State, want: &State) -> Result<(), String> {
     let (a, b) = (format!("{got:#?}"), format!("{want:#?}"));
     if a == b {
@@ -897,7 +897,7 @@ fn same_state(got: &State, want: &State) -> Result<(), String> {
         .unwrap_or(a.len().min(b.len()));
     let context = |v: &[&str]| v[i.saturating_sub(8)..(i + 3).min(v.len())].join("\n");
     Err(format!(
-        "estado diferente na linha {i}\n--- rust:\n{}\n--- foto:\n{}",
+        "different state at line {i}\n--- rust:\n{}\n--- snapshot:\n{}",
         context(&a),
         context(&b)
     ))
@@ -905,12 +905,12 @@ fn same_state(got: &State, want: &State) -> Result<(), String> {
 
 fn point_name(p: &Value) -> String {
     match p["point"].as_str().unwrap() {
-        "end_phase" => format!("rodada {} (fim do turno 4)", p["round"]),
-        _ => format!("rodada {} turno {}", p["round"], p["turn"]),
+        "end_phase" => format!("round {} (end of turn 4)", p["round"]),
+        _ => format!("round {} turn {}", p["round"], p["turn"]),
     }
 }
 
-/// Roda até o fim da partida (ou até o ponto seguinte), tratando o "não portado".
+/// Runs to the end of the game (or to the next point), handling the "not ported".
 fn finish(game: &Game, st: &mut State) -> Result<Option<String>, String> {
     match catch_unwind(AssertUnwindSafe(|| {
         if st.phase == Phase::GameOver {
@@ -922,18 +922,18 @@ fn finish(game: &Game, st: &mut State) -> Result<Option<String>, String> {
         Ok(r) => r.map(|()| None),
         Err(panic) => {
             let msg = panic_message(panic);
-            if msg.starts_with("não portado") {
+            if msg.starts_with("not ported") {
                 Ok(Some(msg))
             } else {
-                Err(format!("pânico: {msg}"))
+                Err(format!("panic: {msg}"))
             }
         }
     }
 }
 
-/// Refaz um trecho: do ponto `p` até o próximo ponto (ou até o fim da partida). Ao chegar a
-/// um começo de turno, onde o Rust para sozinho, confere o estado inteiro contra a foto; ao
-/// chegar ao fim da partida, o vencedor, o resumo final e os eventos do fim.
+/// Redoes a stretch: from point `p` to the next point (or to the end of the game). On reaching
+/// a turn start, where Rust stops by itself, it checks the whole state against the snapshot; on
+/// reaching the end of the game, the winner, the final summary and the end events.
 fn segment(
     game: &Game,
     p: &Value,
@@ -944,11 +944,11 @@ fn segment(
 ) -> Result<String, String> {
     let mut st = match goa2::engine::snapshot::load(game, p) {
         Ok(st) => st,
-        Err(why) => return Ok(format!("pulado: {why}")),
+        Err(why) => return Ok(format!("skipped: {why}")),
     };
     if digest(game, &st) != p["digest"] {
         return Err(format!(
-            "foto carregada com resumo diferente\n  rust:   {}\n  python: {}",
+            "snapshot loaded with a different summary\n  rust:   {}\n  python: {}",
             digest(game, &st),
             p["digest"]
         ));
@@ -964,10 +964,10 @@ fn segment(
         }))
     {
         let msg = panic_message(panic);
-        if msg.starts_with("não portado") {
-            return Ok(format!("0 de {} decisões; {msg}", end - start));
+        if msg.starts_with("not ported") {
+            return Ok(format!("0 of {} decisions; {msg}", end - start));
         }
-        return Err(format!("start_end_phase: pânico: {msg}"));
+        return Err(format!("start_end_phase: panic: {msg}"));
     }
     let (n, stop) = replay(
         game,
@@ -977,21 +977,21 @@ fn segment(
         contract,
         false,
     )?;
-    // Um "não portado" ao processar a resposta da última decisão do trecho também encerra o
-    // trecho: o passo que entrou em pânico já saiu da pilha e o estado não vale mais.
-    if n < end - start || stop.starts_with("não portado") {
-        return Ok(format!("{n} de {} decisões; {stop}", end - start));
+    // A "not ported" when processing the answer to the stretch's last decision also ends the
+    // stretch: the step that panicked has already left the stack and the state is no longer valid.
+    if n < end - start || stop.starts_with("not ported") {
+        return Ok(format!("{n} of {} decisions; {stop}", end - start));
     }
-    // O ponto arrumado pelo gravador de situações (`gravar_situacoes.py`) vem de uma arrumação do
-    // Python sem decisão: o trecho que chega a ele não tem estado para comparar.
+    // The point set up by the situations recorder (`gravar_situacoes.py`) comes from a Python setup
+    // with no decision: the stretch that reaches it has no state to compare.
     if next.is_some_and(|x| x["point"] == "end_phase" || x["arranged"] == true) {
-        return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
+        return Ok(format!("{n} of {n} decisions; reached the next point"));
     }
     if let Some(msg) =
-        finish(game, &mut st).map_err(|e| format!("a caminho do ponto seguinte: {e}"))?
+        finish(game, &mut st).map_err(|e| format!("on the way to the next point: {e}"))?
     {
         return Ok(format!(
-            "{n} de {n} decisões; {msg} (antes do ponto seguinte)"
+            "{n} of {n} decisions; {msg} (before the next point)"
         ));
     }
     let Some(next) = next else {
@@ -999,8 +999,8 @@ fn segment(
             Some(h) => Some(game.heroes[h as usize].id.as_str()),
             None => st.winner.map(|t| t.name()),
         };
-        // A partida cortada por `--max-rounds` (os cenários) ou pelo teto de passos do Python (uma
-        // caça que não acaba) para sem vencedor: só o resumo final conta.
+        // A game cut off by `--max-rounds` (the scenarios) or by Python's step cap (a
+        // hunt that never ends) stops with no winner: only the final summary counts.
         let capped = matches!(
             end_of_game["reason"].as_str(),
             Some("max_rounds" | "max_steps")
@@ -1009,7 +1009,7 @@ fn segment(
             || digest(game, &st) != end_of_game["final"]
         {
             return Err(format!(
-                "fim da partida diferente\n  rust:   {:?} {winner:?} {}\n  python: {} {}",
+                "different end of game\n  rust:   {:?} {winner:?} {}\n  python: {} {}",
                 st.phase,
                 digest(game, &st),
                 end_of_game["winner"],
@@ -1018,26 +1018,26 @@ fn segment(
         }
         contract
             .events(game, &mut st, &end_of_game["events"], n > 0)
-            .map_err(|e| format!("no fim da partida: {e}"))?;
+            .map_err(|e| format!("at the end of the game: {e}"))?;
         if capped {
-            return Ok(format!("{n} de {n} decisões; corte da partida igual"));
+            return Ok(format!("{n} of {n} decisions; same game cut-off"));
         }
         return Ok(format!(
-            "{n} de {n} decisões; fim da partida igual (vencedor {})",
+            "{n} of {n} decisions; same end of game (winner {})",
             end_of_game["winner"]
         ));
     };
-    // Os eventos ficam fora da comparação: a foto não os tem.
+    // The events stay out of the comparison: the snapshot does not have them.
     st.events = Events::default();
     match goa2::engine::snapshot::load(game, next) {
-        Ok(want) => same_state(&st, &want).map_err(|e| format!("no ponto seguinte: {e}"))?,
+        Ok(want) => same_state(&st, &want).map_err(|e| format!("at the next point: {e}"))?,
         Err(_) if digest(game, &st) != next["digest"] => {
-            return Err("no ponto seguinte: resumo diferente".into());
+            return Err("at the next point: different summary".into());
         }
         Err(_) => {}
     }
     Ok(format!(
-        "{n} de {n} decisões; chegou ao ponto seguinte, estado igual"
+        "{n} of {n} decisions; reached the next point, same state"
     ))
 }
 
@@ -1045,8 +1045,8 @@ fn segment(
 fn games_follow_the_reference() {
     quiet_not_ported();
     let heroes = goa2::data::heroes().unwrap();
-    // Cada partida em andamento ocupa ~130 MB: 8 ao mesmo tempo chegam a ~930 MB. `TRACE_JOBS=n`
-    // limita (1 é uma por vez, ~140 MB).
+    // Each game in progress takes ~130 MB: 8 at the same time reach ~930 MB. `TRACE_JOBS=n`
+    // limits it (1 is one at a time, ~140 MB).
     let workers = std::env::var("TRACE_JOBS")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -1057,7 +1057,7 @@ fn games_follow_the_reference() {
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    // A leitura da partida fica sob a trava; a conferência, fora dela.
+                    // Reading the game happens under the lock; the check, outside it.
                     let next = queue.lock().unwrap().next();
                     let Some((i, (file, g))) = next else { break };
                     let outcome = check_game(&heroes, &file, &g);
@@ -1078,23 +1078,23 @@ fn games_follow_the_reference() {
         compared += o.compared;
     }
     report.push(format!(
-        "{games} partidas; contrato (eventos e pedidos) igual em {compared} comparações do replay desde o começo"
+        "{games} games; same contract (events and requests) in {compared} comparisons of the replay from the start"
     ));
     println!("{}", report.join("\n"));
     assert!(games > 0);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// O que a conferência de uma partida deixa para o relatório.
+/// What one game's check leaves for the report.
 #[derive(Default)]
 struct Outcome {
     report: Vec<String>,
     failures: Vec<String>,
-    /// Comparações de contrato que bateram no replay desde o começo.
+    /// Contract comparisons that matched in the replay from the start.
     compared: usize,
 }
 
-/// Refaz uma partida gravada: o replay desde o começo e depois trecho a trecho.
+/// Redoes a recorded game: the replay from the start and then stretch by stretch.
 fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
     let ready = |name: &Value| {
         let def = heroes.iter().find(|h| h.name == name.as_str().unwrap());
@@ -1103,10 +1103,10 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
     let mut report = Vec::new();
     let mut failures = Vec::new();
     let mut compared = 0;
-    // `loop` de uma volta: cada saída antecipada da partida é um `break`.
+    // A one-lap `loop`: each early exit from the game is a `break`.
     'game: {
         let head = &g["game"];
-        // A mesa e o jogador entram no nome da partida: numa caça em escala a semente se repete.
+        // The table and the player go into the game's name: in a large-scale hunt the seed repeats.
         let names = |side: &str| {
             let list: Vec<&str> = head[side]
                 .as_array()
@@ -1123,16 +1123,16 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
             head["agent"].as_str().unwrap_or("random"),
         );
         let (game, mut st) = new_game(heroes, head);
-        // A criação: o resumo, e a foto do começo carrega no mesmo estado que `create_game`.
+        // The creation: the summary, and the start snapshot loads into the same state as `create_game`.
         if digest(&game, &st) != head["initial"] {
             failures.push(format!(
-                "{file} semente {seed}: criação com resumo diferente"
+                "{file} seed {seed}: creation with a different summary"
             ));
             break 'game;
         }
         let loaded = goa2::engine::snapshot::load(&game, &g["points"][0]).unwrap();
         if let Err(e) = same_state(&loaded, &st) {
-            failures.push(format!("{file} semente {seed}: foto inicial: {e}"));
+            failures.push(format!("{file} seed {seed}: initial snapshot: {e}"));
             break 'game;
         }
         let decisions = g["decisions"].as_array().unwrap();
@@ -1148,24 +1148,24 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
             views: ViewCheck::default(),
         };
         st.events = Events::on();
-        // Cenário (`gravar_empurrao.py`): o Python arrumou o estado no meio da partida, sem
-        // decisão, então o replay desde o começo não vale; só os trechos a partir das fotos.
+        // Scenario (`gravar_empurrao.py`): Python set up the state in the middle of the game, with no
+        // decision, so the replay from the start does not hold; only the stretches from the snapshots.
         if head["scenario"].is_null() {
             match replay(&game, &mut st, decisions, 0, &mut contract, true) {
                 Ok((n, stop)) => {
-                    // Herói pronto não chega a um `not_ported!`: parar antes do fim é falha.
-                    if contract.strict && stop != "fim da partida" {
+                    // A ready hero does not reach a `not_ported!`: stopping before the end is a failure.
+                    if contract.strict && stop != "end of game" {
                         failures.push(format!(
-                            "{file} semente {seed}: partida de heróis prontos parou em {n} de {} decisões: {stop}",
+                            "{file} seed {seed}: game of ready heroes stopped at {n} of {} decisions: {stop}",
                             decisions.len()
                         ));
                     }
                     let mut line = format!(
-                        "{file} semente {seed}: {n} de {} decisões; {stop}",
+                        "{file} seed {seed}: {n} of {} decisions; {stop}",
                         decisions.len()
                     );
-                    // A partida inteira: os eventos de depois da última decisão.
-                    if stop == "fim da partida" {
+                    // The whole game: the events after the last decision.
+                    if stop == "end of game" {
                         let end = finish(&game, &mut st).and_then(|stopped| match stopped {
                             Some(msg) => Ok(format!("; {msg}")),
                             None => contract
@@ -1174,20 +1174,20 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
                         });
                         match end {
                             Ok(more) => line += &more,
-                            Err(e) => failures.push(format!("{file} semente {seed}: no fim: {e}")),
+                            Err(e) => failures.push(format!("{file} seed {seed}: at the end: {e}")),
                         }
                     }
                     report.push(format!("{line}; {}", contract.summary()));
                 }
-                Err(e) => failures.push(format!("{file} semente {seed}: {e}")),
+                Err(e) => failures.push(format!("{file} seed {seed}: {e}")),
             }
         }
         compared += contract.same;
-        // Trecho a trecho, a partir de cada ponto de retomada.
+        // Stretch by stretch, from each resume point.
         let points = g["points"].as_array().unwrap();
         let (mut reached, mut skipped) = (0, 0);
         for (i, p) in points.iter().enumerate() {
-            let name = format!("{file} semente {seed} trecho {i}, {}", point_name(p));
+            let name = format!("{file} seed {seed} stretch {i}, {}", point_name(p));
             match segment(
                 &game,
                 p,
@@ -1197,22 +1197,20 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
                 &mut contract,
             ) {
                 Ok(line) => {
-                    if contract.strict && line.contains("não portado") {
-                        failures.push(format!(
-                            "{name}: heróis prontos chegaram a um não portado: {line}"
-                        ));
+                    if contract.strict && line.contains("not ported") {
+                        failures.push(format!("{name}: ready heroes reached a not ported: {line}"));
                     }
-                    reached += (line.contains("chegou ao ponto seguinte")
-                        || line.contains("fim da partida igual"))
+                    reached += (line.contains("reached the next point")
+                        || line.contains("same end of game"))
                         as usize;
-                    skipped += line.starts_with("pulado") as usize;
+                    skipped += line.starts_with("skipped") as usize;
                     report.push(format!("  {name}: {line}"));
                 }
                 Err(e) => failures.push(format!("{name}: {e}")),
             }
         }
         report.push(format!(
-            "{file} semente {seed}: {} trechos, {reached} chegaram ao ponto seguinte (ou ao fim igual), {skipped} pulados; {} mensagens de visão comparadas no replay e nos trechos",
+            "{file} seed {seed}: {} stretches, {reached} reached the next point (or the same end), {skipped} skipped; {} view messages compared in the replay and in the stretches",
             points.len(),
             contract.views.compared
         ));

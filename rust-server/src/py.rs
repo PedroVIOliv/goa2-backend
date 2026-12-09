@@ -1,11 +1,11 @@
-//! Imitações exatas de comportamentos do CPython de que o motor de referência depende.
+//! Exact imitations of CPython behaviors that the reference engine depends on.
 //!
-//! - a ordem em que um `set` é percorrido (os lacaios iniciais são numerados nela);
-//! - o gerador `random.Random` (Mersenne Twister), usado só na criação da partida.
+//! - the order in which a `set` is walked (the initial minions are numbered in it);
+//! - the `random.Random` generator (Mersenne Twister), used only at game creation.
 
-/// `hash(str)` do CPython 3.14 com `PYTHONHASHSEED=0` (a conferência roda assim): SipHash-1-3 com
-/// a chave zerada. Só serve a ids de texto curtos; a ordem de um `set` de ids das minas depende
-/// disto (`find_reachable_with_mines`).
+/// CPython 3.14's `hash(str)` with `PYTHONHASHSEED=0` (the parity check runs that way): SipHash-1-3 with
+/// the key zeroed. It only serves short text ids; the order of a `set` of mine ids depends
+/// on this (`find_reachable_with_mines`).
 pub fn str_hash(s: &str) -> i64 {
     fn round(v: &mut [u64; 4]) {
         v[0] = v[0].wrapping_add(v[1]);
@@ -52,12 +52,12 @@ pub fn str_hash(s: &str) -> i64 {
     if h == -1 { -2 } else { h }
 }
 
-/// `hash(n)` de um inteiro pequeno no CPython: o próprio valor, exceto -1, que vira -2.
+/// CPython's `hash(n)` of a small integer: the value itself, except -1, which becomes -2.
 fn int_hash(n: i64) -> u64 {
     (if n == -1 { -2 } else { n }) as u64
 }
 
-/// `hash((q, r, s))` no CPython 3.8+ (xxHash), que é o `Hex.__hash__` da referência.
+/// CPython 3.8+'s `hash((q, r, s))` (xxHash), which is the reference's `Hex.__hash__`.
 pub fn hex_hash(q: i8, r: i8, s: i8) -> i64 {
     const P1: u64 = 11400714785074694791;
     const P2: u64 = 14029467366897019727;
@@ -79,9 +79,9 @@ pub fn hex_hash(q: i8, r: i8, s: i8) -> i64 {
 const LINEAR_PROBES: usize = 9;
 const PERTURB_SHIFT: u32 = 5;
 
-/// Um `set` do CPython sem remoções, só no que decide a ordem em que ele é percorrido
+/// A CPython `set` without removals, only in what decides the order it is walked in
 /// (`setobject.c`: `set_add_entry`, `set_table_resize`, `set_insert_clean`, `set_merge`).
-/// A tabela guarda (hash, chave); `fill` e `used` são iguais porque nada sai do conjunto.
+/// The table stores (hash, key); `fill` and `used` are equal because nothing leaves the set.
 #[derive(Clone)]
 pub struct PySet<T> {
     table: Vec<Option<(i64, T)>>,
@@ -144,8 +144,8 @@ impl<T: Copy + PartialEq> PySet<T> {
         }
     }
 
-    /// `set_table_resize`: a menor potência de 2 (a partir de 8) acima de `minused`; as entradas
-    /// vão para a tabela nova na ordem da antiga.
+    /// `set_table_resize`: the smallest power of 2 (from 8) above `minused`; the entries
+    /// go to the new table in the old one's order.
     fn resize(&mut self, minused: usize) {
         let mut size = 8;
         while size <= minused {
@@ -157,7 +157,7 @@ impl<T: Copy + PartialEq> PySet<T> {
         }
     }
 
-    /// `set.update(other)` com `other` um `set` (`set_merge`).
+    /// `set.update(other)` with `other` a `set` (`set_merge`).
     fn merge(&mut self, other: &PySet<T>) {
         if other.used == 0 {
             return;
@@ -180,14 +180,14 @@ impl<T: Copy + PartialEq> PySet<T> {
         }
     }
 
-    /// As chaves na ordem em que o `for` do Python as percorre.
+    /// The keys in the order Python's `for` walks them.
     pub fn order(&self) -> Vec<T> {
         self.table.iter().flatten().map(|(_, k)| *k).collect()
     }
 }
 
-/// Ordem em que o CPython percorre um `set` montado com `add` nesta ordem de inserção,
-/// sem remoções.
+/// The order in which CPython walks a `set` built with `add` in this insertion order,
+/// without removals.
 pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
     let mut set = PySet::new();
     for &(hash, key) in inserted {
@@ -196,8 +196,8 @@ pub fn set_order<T: Copy + PartialEq>(inserted: &[(i64, T)]) -> Vec<T> {
     set.order()
 }
 
-/// Ordem em que o CPython percorre `a | b`, com `a` e `b` montados com `add` nas ordens dadas
-/// (`set_or`: uma cópia de `a`, que recebe `b` por `update`).
+/// The order in which CPython walks `a | b`, with `a` and `b` built with `add` in the given orders
+/// (`set_or`: a copy of `a`, which receives `b` through `update`).
 pub fn union_order<T: Copy + PartialEq>(a: &[(i64, T)], b: &[(i64, T)]) -> Vec<T> {
     let (mut first, mut second) = (PySet::new(), PySet::new());
     for &(hash, key) in a {
@@ -206,7 +206,7 @@ pub fn union_order<T: Copy + PartialEq>(a: &[(i64, T)], b: &[(i64, T)]) -> Vec<T
     for &(hash, key) in b {
         second.add(hash, key);
     }
-    let mut result = PySet::new(); // `set_copy`: um conjunto novo que recebe `a` por `update`
+    let mut result = PySet::new(); // `set_copy`: a new set that receives `a` through `update`
     result.merge(&first);
     result.merge(&second);
     result.order()
@@ -235,39 +235,39 @@ fn insert_clean<T: Copy>(table: &mut [Option<(i64, T)>], hash: i64, key: T) {
     }
 }
 
-/// Erro de um sorteio que o CPython recusa (`ValueError` ou `IndexError`).
+/// Error of a draw that CPython refuses (`ValueError` or `IndexError`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyRandomError {
-    /// `randrange`/`randint` sem nenhum valor possível.
+    /// `randrange`/`randint` with no possible value.
     EmptyRange,
-    /// `randrange` com passo zero.
+    /// `randrange` with a zero step.
     ZeroStep,
-    /// `choice`/`choices` numa população vazia.
+    /// `choice`/`choices` on an empty population.
     EmptySequence,
-    /// `sample` com k negativo ou maior que a população.
+    /// `sample` with k negative or larger than the population.
     SampleSize,
-    /// `choices` com número de pesos diferente do da população.
+    /// `choices` with a number of weights different from the population's.
     WeightCount,
-    /// `choices` com soma de pesos zero, negativa ou não finita.
+    /// `choices` with a zero, negative or non-finite sum of weights.
     WeightTotal,
-    /// A conta passou de `i128` (o CPython não tem teto; aqui o teto é este).
+    /// The computation went past `i128` (CPython has no cap; here the cap is this one).
     Overflow,
 }
 
-/// `random.Random` do CPython: Mersenne Twister MT19937, com os métodos que o bot usa.
+/// CPython's `random.Random`: Mersenne Twister MT19937, with the methods the bot uses.
 ///
-/// Cada método gasta as mesmas palavras de 32 bits, na mesma ordem, que o do CPython 3.14;
-/// `words_drawn` conta as gastas desde a semeadura (a conferência compara a posição, não só o valor).
+/// Each method spends the same 32-bit words, in the same order, as CPython 3.14's;
+/// `words_drawn` counts those spent since seeding (the parity check compares the position, not just the value).
 #[derive(Clone)]
 pub struct PyRandom {
     mt: [u32; 624],
     index: usize,
-    /// Quantas vezes o bloco de 624 palavras foi regenerado (a posição sai disto e de `index`, sem
-    /// custo nenhum por sorteio).
+    /// How many times the 624-word block was regenerated (the position comes from this and from `index`, at
+    /// no cost per draw).
     blocks: u64,
 }
 
-/// Divisão com piso, como o `//` do Python (a de Rust trunca para zero).
+/// Floor division, like Python's `//` (Rust's truncates toward zero).
 fn floor_div(a: i128, b: i128) -> i128 {
     let q = a / b;
     if a % b != 0 && ((a < 0) != (b < 0)) {
@@ -278,28 +278,28 @@ fn floor_div(a: i128, b: i128) -> i128 {
 }
 
 impl PyRandom {
-    /// `random.Random(n)` com um inteiro de até 128 bits (use `from_magnitude_be` para maiores).
-    /// Inteiro negativo: o CPython usa o valor absoluto.
+    /// `random.Random(n)` with an integer of up to 128 bits (use `from_magnitude_be` for larger ones).
+    /// Negative integer: CPython uses the absolute value.
     pub fn from_int(seed: u128) -> PyRandom {
         PyRandom::from_magnitude_be(&seed.to_be_bytes())
     }
 
-    /// `random.Random(n)` com um inteiro de qualquer tamanho (a semente de 256 bits que o gerador
-    /// de produção deriva por SHA-256, por exemplo): `magnitude` é o valor absoluto de `n` em
-    /// bytes, o mais significativo primeiro.
+    /// `random.Random(n)` with an integer of any size (the 256-bit seed that the production
+    /// generator derives by SHA-256, for example): `magnitude` is the absolute value of `n` in
+    /// bytes, most significant first.
     pub fn from_magnitude_be(magnitude: &[u8]) -> PyRandom {
         PyRandom::from_key(&key_from_be_bytes(magnitude))
     }
 
-    /// `random.Random(b)` com `bytes` (versão 2): os bytes seguidos do SHA-512 deles, lidos como
-    /// um inteiro grande.
+    /// `random.Random(b)` with `bytes` (version 2): the bytes followed by their SHA-512, read as
+    /// a big integer.
     pub fn from_bytes(b: &[u8]) -> PyRandom {
         let mut all = b.to_vec();
         all.extend_from_slice(&sha512(b));
         PyRandom::from_magnitude_be(&all)
     }
 
-    /// `random.Random(s)` com um texto (versão 2): como `from_bytes` sobre o UTF-8 do texto.
+    /// `random.Random(s)` with a string (version 2): like `from_bytes` over the text's UTF-8.
     pub fn from_text(s: &str) -> PyRandom {
         PyRandom::from_bytes(s.as_bytes())
     }
@@ -344,7 +344,7 @@ impl PyRandom {
         }
     }
 
-    /// Palavras de 32 bits que o gerador já entregou desde a semeadura.
+    /// 32-bit words the generator has delivered since seeding.
     pub fn words_drawn(&self) -> u64 {
         if self.blocks == 0 {
             0
@@ -371,7 +371,7 @@ impl PyRandom {
         y ^ (y >> 18)
     }
 
-    /// `getrandbits(k)` para k ≤ 32 (k = 0 não gasta palavra e dá 0).
+    /// `getrandbits(k)` for k <= 32 (k = 0 spends no word and gives 0).
     fn bits32(&mut self, k: u32) -> u32 {
         if k == 0 {
             0
@@ -380,7 +380,7 @@ impl PyRandom {
         }
     }
 
-    /// `getrandbits(k)` para k ≤ 128.
+    /// `getrandbits(k)` for k <= 128.
     fn bits128(&mut self, k: u32) -> u128 {
         if k <= 32 {
             return self.bits32(k) as u128;
@@ -398,8 +398,8 @@ impl PyRandom {
         out
     }
 
-    /// `getrandbits(k)` de qualquer tamanho: o inteiro em palavras de 32 bits, da menos para a
-    /// mais significativa (a última, parcial, já deslocada como no CPython).
+    /// `getrandbits(k)` of any size: the integer in 32-bit words, from least to
+    /// most significant (the last, partial one, already shifted as in CPython).
     pub fn getrandbits(&mut self, k: u32) -> Vec<u32> {
         let mut out = Vec::with_capacity((k as usize).div_ceil(32));
         let mut left = k;
@@ -414,13 +414,13 @@ impl PyRandom {
         out
     }
 
-    /// `getrandbits(k)` como inteiro, para k ≤ 128 (`None` acima disso).
+    /// `getrandbits(k)` as an integer, for k <= 128 (`None` above that).
     pub fn getrandbits_u128(&mut self, k: u32) -> Option<u128> {
         (k <= 128).then(|| self.bits128(k))
     }
 
-    /// `_randbelow(n)`: sorteia k = bits de n e repete até cair abaixo de n. Com n = 0 o CPython
-    /// não termina; aqui dá 0 sem gastar palavra.
+    /// `_randbelow(n)`: draws k = bits of n and repeats until it falls below n. With n = 0 CPython
+    /// does not terminate; here it gives 0 without spending a word.
     pub fn randbelow(&mut self, n: u32) -> u32 {
         let k = 32 - n.leading_zeros();
         if n == 0 {
@@ -434,7 +434,7 @@ impl PyRandom {
         }
     }
 
-    /// `_randbelow(n)` para n até 2^128 - 1 (com n = 0, 0 sem gastar palavra).
+    /// `_randbelow(n)` for n up to 2^128 - 1 (with n = 0, 0 without spending a word).
     pub fn randbelow_u128(&mut self, n: u128) -> u128 {
         if n == 0 {
             return 0;
@@ -448,12 +448,12 @@ impl PyRandom {
         }
     }
 
-    /// `choice(seq)`. Quem chama garante `seq` não vazia (use `choice_index` se não garante).
+    /// `choice(seq)`. The caller guarantees `seq` is not empty (use `choice_index` if it does not).
     pub fn choice<T: Copy>(&mut self, seq: &[T]) -> T {
         seq[self.randbelow(seq.len() as u32) as usize]
     }
 
-    /// O índice de `choice(seq)` para uma sequência de `len` elementos (`IndexError` se vazia).
+    /// The index of `choice(seq)` for a sequence of `len` elements (`IndexError` if empty).
     pub fn choice_index(&mut self, len: usize) -> Result<usize, PyRandomError> {
         if len == 0 {
             return Err(PyRandomError::EmptySequence);
@@ -514,7 +514,7 @@ impl PyRandom {
             .ok_or(overflow)
     }
 
-    /// `randint(a, b)`: os dois extremos entram.
+    /// `randint(a, b)`: both ends are included.
     pub fn randint(&mut self, a: i128, b: i128) -> Result<i128, PyRandomError> {
         self.randrange(a, b.checked_add(1).ok_or(PyRandomError::Overflow)?, 1)
     }
@@ -539,7 +539,7 @@ impl PyRandom {
         Ok(out)
     }
 
-    /// `sample(population, k)`: k elementos distintos (por posição), na ordem sorteada.
+    /// `sample(population, k)`: k distinct elements (by position), in the drawn order.
     pub fn sample<T: Clone>(
         &mut self,
         population: &[T],
@@ -549,8 +549,8 @@ impl PyRandom {
         if k > n {
             return Err(PyRandomError::SampleSize);
         }
-        // O CPython troca de método quando uma lista de n é maior que um conjunto de k:
-        // setsize = 21 + 4^ceil(log4(3k)) para k > 5 (a menor potência de 4 que cobre 3k).
+        // CPython switches method when a list of n is larger than a set of k:
+        // setsize = 21 + 4^ceil(log4(3k)) for k > 5 (the smallest power of 4 that covers 3k).
         let mut setsize: u128 = 21;
         if k > 5 {
             let mut power: u128 = 1;
@@ -581,8 +581,8 @@ impl PyRandom {
         Ok(result)
     }
 
-    /// `choices(population, weights, k=k)`: k sorteios com reposição, uniformes (`weights = None`)
-    /// ou pelos pesos.
+    /// `choices(population, weights, k=k)`: k draws with replacement, uniform (`weights = None`)
+    /// or by the weights.
     pub fn choices<T: Clone>(
         &mut self,
         population: &[T],
@@ -634,8 +634,8 @@ impl PyRandom {
     }
 }
 
-/// O inteiro `bytes` (big-endian) como chave do `init_by_array`: palavras de 32 bits, da menos
-/// para a mais significativa, sem palavras zero sobrando no topo (mínimo uma).
+/// The `bytes` integer (big-endian) as the `init_by_array` key: 32-bit words, from least
+/// to most significant, with no zero words left over at the top (minimum one).
 fn key_from_be_bytes(bytes: &[u8]) -> Vec<u32> {
     let mut key: Vec<u32> = bytes
         .rchunks(4)
@@ -650,7 +650,7 @@ fn key_from_be_bytes(bytes: &[u8]) -> Vec<u32> {
     key
 }
 
-/// SHA-512 (FIPS 180-4), só para semear `random.Random` com texto.
+/// SHA-512 (FIPS 180-4), only to seed `random.Random` with text.
 fn sha512(data: &[u8]) -> [u8; 64] {
     const K: [u64; 80] = [
         0x428a2f98d728ae22,
@@ -797,9 +797,9 @@ fn sha512(data: &[u8]) -> [u8; 64] {
     out
 }
 
-/// `sum()` de floats do CPython 3.12 em diante: a soma compensada de Neumaier, que dá um último
-/// bit diferente da soma ingênua da esquerda para a direita (`sum([0.1] * 10)` é exatamente `1.0`).
-/// O bot usa `sum` onde normaliza notas (`_normalize_weights`) e pesa riscos.
+/// CPython 3.12+'s `sum()` of floats: Neumaier's compensated sum, which gives a different last
+/// bit from the naive left-to-right sum (`sum([0.1] * 10)` is exactly `1.0`).
+/// The bot uses `sum` where it normalizes scores (`_normalize_weights`) and weighs risks.
 pub fn float_sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let (mut total, mut compensation) = (0.0f64, 0.0f64);
     for x in values {
@@ -811,7 +811,7 @@ pub fn float_sum(values: impl IntoIterator<Item = f64>) -> f64 {
         };
         total = t;
     }
-    // Sem perder o sinal de um resultado negativo, nem trocar um estouro por NaN.
+    // Without losing the sign of a negative result, nor trading an overflow for NaN.
     if compensation != 0.0 && compensation.is_finite() {
         total += compensation;
     }
@@ -822,7 +822,7 @@ pub fn float_sum(values: impl IntoIterator<Item = f64>) -> f64 {
 mod tests {
     use super::*;
 
-    // Valores do `sum` do CPython 3.14.
+    // Values of CPython 3.14's `sum`.
     #[test]
     fn float_sum_is_compensated_like_cpython() {
         assert_eq!(float_sum([0.1; 10]), 1.0);
@@ -831,7 +831,7 @@ mod tests {
         assert_eq!(float_sum([0.1, 0.2, 0.3]), 0.6);
     }
 
-    // `hash(str)` com PYTHONHASHSEED=0, lido do CPython 3.14.
+    // `hash(str)` with PYTHONHASHSEED=0, read from CPython 3.14.
     #[test]
     fn str_hash_matches_cpython_with_seed_zero() {
         assert_eq!(str_hash("mine_1"), -2299353883016060811);
@@ -841,7 +841,7 @@ mod tests {
         assert_eq!(str_hash("hero_arien"), -8510292273803004414);
     }
 
-    // Valores conferidos no CPython 3.14 (ver tools/conferencia/py_values.py).
+    // Values checked on CPython 3.14 (see tools/conferencia/py_values.py).
     #[test]
     fn matches_cpython() {
         let v: serde_json::Value = serde_json::from_str(
@@ -912,8 +912,8 @@ mod tests {
         f64::from_bits(u64::from_str_radix(s, 16).unwrap())
     }
 
-    /// Os bits de `getrandbits` (palavras da menos para a mais significativa) em hexa, como o
-    /// `format(n, "x")` do Python.
+    /// The bits of `getrandbits` (words from least to most significant) in hex, like Python's
+    /// `format(n, "x")`.
     fn limbs_hex(limbs: &[u32]) -> String {
         let s: String = limbs.iter().rev().map(|w| format!("{w:08x}")).collect();
         let t = s.trim_start_matches('0');
@@ -928,9 +928,9 @@ mod tests {
         r.map_or("err".to_string(), |v| v.to_string())
     }
 
-    // Sequências misturadas de chamadas, geradas no CPython 3.14 por
-    // tools/conferencia/bot/gravar_sorteios.py: mesmo valor e mesma posição (palavras de 32 bits
-    // gastas) depois de cada chamada, para sementes inteiras de 1 a 256 bits, texto e bytes.
+    // Mixed sequences of calls, generated on CPython 3.14 by
+    // tools/conferencia/bot/gravar_sorteios.py: same value and same position (32-bit words
+    // spent) after each call, for integer seeds of 1 to 256 bits, text and bytes.
     #[test]
     fn matches_cpython_bot() {
         let v: serde_json::Value = serde_json::from_str(
@@ -952,12 +952,12 @@ mod tests {
             for (i, op) in case["ops"].as_array().unwrap().iter().enumerate() {
                 let want = &outs[i];
                 let name = op[0].as_str().unwrap();
-                let at = format!("semente {seed}, chamada {i} ({op})");
+                let at = format!("seed {seed}, call {i} ({op})");
                 let got: serde_json::Value = match name {
                     "random" => format!("{:016x}", r.random().to_bits()).into(),
                     "getrandbits" => {
                         let k = op[1].as_u64().unwrap() as u32;
-                        // O caminho de inteiro (k ≤ 128) anda junto com o de palavras.
+                        // The integer path (k <= 128) goes along with the words path.
                         let mut twin = r.clone();
                         let limbs = r.getrandbits(k);
                         if let Some(n) = twin.getrandbits_u128(k) {
@@ -1028,15 +1028,19 @@ mod tests {
                             .collect::<String>()
                             .into()
                     }
-                    other => panic!("operação desconhecida {other}"),
+                    other => panic!("unknown operation {other}"),
                 };
                 assert_eq!(&got, want, "{at}");
-                assert_eq!(r.words_drawn(), words[i].as_u64().unwrap(), "posição, {at}");
+                assert_eq!(
+                    r.words_drawn(),
+                    words[i].as_u64().unwrap(),
+                    "position, {at}"
+                );
                 calls += 1;
             }
         }
-        assert!(calls > 9000, "a tabela encolheu: {calls} chamadas");
-        // Os erros não gastam palavra: `choices` com pesos zerados, `randrange` vazio, passo zero.
+        assert!(calls > 9000, "the table shrank: {calls} calls");
+        // Errors spend no word: `choices` with zeroed weights, empty `randrange`, zero step.
         let mut r = PyRandom::from_int(1);
         assert_eq!(r.randrange(5, 5, 1), Err(PyRandomError::EmptyRange));
         assert_eq!(r.randrange(0, 5, 0), Err(PyRandomError::ZeroStep));
@@ -1054,7 +1058,7 @@ mod tests {
         assert_eq!(r.words_drawn(), 0);
     }
 
-    // A posição conta também o que passa de uma regeneração do bloco (624 palavras).
+    // The position also counts what goes past a block regeneration (624 words).
     #[test]
     fn words_drawn_counts_across_blocks() {
         let mut r = PyRandom::from_int(7);

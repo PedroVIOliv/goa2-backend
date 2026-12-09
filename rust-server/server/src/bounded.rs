@@ -1,25 +1,25 @@
-//! A decisão de bot que custa caro, com teto (`goa2/server/bounded_compute.py`).
+//! The costly bot decision, with a cap (`goa2/server/bounded_compute.py`).
 //!
-//! Só o `ismcts` é limitado (`is_bounded_compute_agent`); o `heuristic` e o `random` decidem direto.
-//! Uma decisão do `ismcts`:
+//! Only `ismcts` is bounded (`is_bounded_compute_agent`); `heuristic` and `random` decide directly.
+//! A decision of `ismcts`:
 //!
-//! 1. espera uma vaga das `GOA2_BOT_SEARCHES` do processo por até `PROD_QUEUE_TIMEOUT_SECONDS`
-//!    (1 s); sem vaga, **cai** para a regra de bolso (`fallback=queue_timeout`);
-//! 2. busca numa thread à parte, com o prazo do `search` (`decision_timeout_seconds`); a busca para
-//!    sozinha em 90% dele e devolve o que simulou, e se nenhuma simulação acabou o erro é o prazo
-//!    (`fallback=search_timeout source=internal_deadline`); se a thread nem devolve a tempo, a
-//!    decisão cai (`fallback=search_timeout`) e a busca abandonada recebe o pedido de parar: o
-//!    resultado dela, quando chega, é descartado (`late_completion`);
-//! 3. uma jogada que não serve ao pedido cai (`fallback=invalid_decision`) e qualquer outro erro,
-//!    inclusive pânico, também (`fallback=error`).
+//! 1. waits for a slot from the process's `GOA2_BOT_SEARCHES` for up to `PROD_QUEUE_TIMEOUT_SECONDS`
+//!    (1 s); with no slot, it **falls back** to the rule of thumb (`fallback=queue_timeout`);
+//! 2. searches on a separate thread, with the `search` deadline (`decision_timeout_seconds`); the search stops
+//!    by itself at 90% of it and returns what it simulated, and if no simulation finished the error is the deadline
+//!    (`fallback=search_timeout source=internal_deadline`); if the thread does not even return in time, the
+//!    decision falls back (`fallback=search_timeout`) and the abandoned search receives the request to stop: its
+//!    result, when it arrives, is discarded (`late_completion`);
+//! 3. a move that does not fit the request falls back (`fallback=invalid_decision`) and any other error,
+//!    including a panic, also does (`fallback=error`).
 //!
-//! A queda é a regra de bolso simples (`HeuristicAgent(seed)`, `game_entropy ^ sha1(hero_id)`),
-//! decidida na hora, **sem** vaga. Se ela também falha, o bot para (`heuristic fallback also failed`).
-//! As linhas de log têm o texto do Python, e as métricas (`BoundedComputeMetrics`) são do processo.
+//! The fallback is the simple rule of thumb (`HeuristicAgent(seed)`, `game_entropy ^ sha1(hero_id)`),
+//! decided on the spot, **without** a slot. If it also fails, the bot stops (`heuristic fallback also failed`).
+//! The log lines have Python's text, and the metrics (`BoundedComputeMetrics`) are the process's.
 //!
-//! O que o Python não faz e aqui vale: a busca abandonada **para** (o pedido de parar a acorda a
-//! cada 8 passos do simulador), em vez de seguir até o fim na thread; e a partida que fecha no
-//! meio de uma busca a para do mesmo jeito, sem esperar a resposta.
+//! What Python does not do and holds here: the abandoned search **stops** (the stop request wakes it
+//! every 8 simulator steps), instead of continuing to the end on the thread; and the game that closes in the
+//! middle of a search stops it the same way, without waiting for the answer.
 
 use crate::bots::Choice;
 use crate::brain::{Brain, Ctx, Failure, decide, fallback_thumb};
@@ -32,19 +32,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-/// `PROD_QUEUE_TIMEOUT_SECONDS`: quanto uma decisão espera uma vaga antes de cair.
+/// `PROD_QUEUE_TIMEOUT_SECONDS`: how long a decision waits for a slot before falling back.
 pub const QUEUE_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Os dois prazos de uma decisão limitada.
+/// The two deadlines of a bounded decision.
 #[derive(Copy, Clone, Debug)]
 pub struct Bounds {
-    /// A espera pela vaga.
+    /// The wait for the slot.
     pub queue: Duration,
-    /// O prazo da busca (`decision_timeout_seconds` do `search`).
+    /// The search's deadline (`decision_timeout_seconds` of `search`).
     pub search: Duration,
 }
 
-/// `BoundedComputeMetrics`, do processo todo.
+/// `BoundedComputeMetrics`, for the whole process.
 struct Metrics {
     total_calls: AtomicU64,
     fallback_queue_timeout: AtomicU64,
@@ -71,7 +71,7 @@ static METRICS: Metrics = Metrics {
     late_completions: AtomicU64::new(0),
 };
 
-/// Uma foto das métricas (os mesmos nomes do Python, os tempos em segundos).
+/// A snapshot of the metrics (the same names as Python, times in seconds).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub total_calls: u64,
@@ -137,31 +137,31 @@ fn say(level: Level, message: &str) {
     logging::emit(level, message);
 }
 
-/// O que uma decisão leva para a thread e traz de volta.
+/// What a decision takes to the thread and brings back.
 pub struct Play {
     pub ctx: Ctx,
     pub brain: Box<Brain>,
-    /// O agente de reserva do herói, se já nasceu (nasce na primeira queda).
+    /// The hero's fallback agent, if it was already born (born on the first fallback).
     pub fallback: Option<Box<Thumb>>,
     pub fallback_seed: u64,
-    /// O pedido de parar desta decisão (a partida fechou, o rewind a trocou, o prazo passou).
+    /// This decision's stop request (the game closed, the rewind swapped it, the deadline passed).
     pub cancel: Arc<AtomicBool>,
     pub game_id: String,
-    /// O id do herói que decide, como o Python o escreve no log (`owner=`).
+    /// The id of the hero who decides, as Python writes it in the log (`owner=`).
     pub owner: String,
-    /// `Some` só no `ismcts`: o `heuristic` decide direto.
+    /// `Some` only in `ismcts`: `heuristic` decides directly.
     pub bounds: Option<Bounds>,
 }
 
-/// O que volta de uma decisão. O agente volta com ela, para o próximo lance do herói; `None` se a
-/// thread se perdeu (o servidor o refaz da semente).
+/// What comes back from a decision. The agent comes back with it, for the hero's next move; `None` if the
+/// thread was lost (the server rebuilds it from the seed).
 pub struct Finished {
     pub brain: Option<Box<Brain>>,
     pub fallback: Option<Box<Thumb>>,
     pub outcome: Result<Choice, String>,
 }
 
-/// O motivo de uma falha, como o texto que o servidor loga ao parar os bots.
+/// The reason for a failure, as the text the server logs when stopping the bots.
 fn describe(failure: Failure, owner: &str) -> String {
     match failure {
         Failure::Deadline => "the search deadline passed with no simulation done".into(),
@@ -172,7 +172,7 @@ fn describe(failure: Failure, owner: &str) -> String {
     }
 }
 
-/// A decisão na thread: o agente decide, e o pânico dele vira erro (a partida segue).
+/// The decision on the thread: the agent decides, and its panic becomes an error (the game goes on).
 fn compute(brain: &mut Brain, ctx: &Ctx, cancel: &Arc<AtomicBool>) -> Result<Choice, Failure> {
     brain.set_cancel(cancel);
     let decided = catch_unwind(AssertUnwindSafe(|| brain.decide(ctx)));
@@ -188,7 +188,7 @@ fn compute(brain: &mut Brain, ctx: &Ctx, cancel: &Arc<AtomicBool>) -> Result<Cho
     }
 }
 
-/// `heuristic` e `random`: decidem direto, depois de uma vaga e sem prazo nem queda.
+/// `heuristic` and `random`: decide directly, after a slot and with no deadline or fallback.
 pub async fn run_plain(permits: Arc<Semaphore>, play: Play) -> Finished {
     let Play {
         ctx,
@@ -206,7 +206,7 @@ pub async fn run_plain(permits: Arc<Semaphore>, play: Play) -> Finished {
         };
     };
     let joined = tokio::task::spawn_blocking(move || {
-        // A vaga volta quando a decisão acaba, com ou sem pânico.
+        // The slot comes back when the decision ends, with or without a panic.
         let _permit = permit;
         let result = compute(&mut brain, &ctx, &cancel);
         (brain, result)
@@ -226,8 +226,8 @@ pub async fn run_plain(permits: Arc<Semaphore>, play: Play) -> Finished {
     }
 }
 
-/// A regra de bolso simples decide no lugar da busca (`_fallback_inspect`). Sem vaga: o Python também
-/// não pede.
+/// The simple rule of thumb decides in place of the search (`_fallback_inspect`). No slot: Python does not
+/// ask for one either.
 async fn fall_back(
     ctx: Ctx,
     fallback: Option<Box<Thumb>>,
@@ -269,7 +269,7 @@ async fn fall_back(
     }
 }
 
-/// `bounded_inspect_next_decision` para um agente de busca.
+/// `bounded_inspect_next_decision` for a search agent.
 pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
     let Play {
         ctx,
@@ -330,7 +330,7 @@ pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
         }
         Ok(Ok(permit)) => permit,
     };
-    // A partida fechou enquanto esperava a vaga: nada a calcular.
+    // The game closed while waiting for the slot: nothing to compute.
     if cancel.load(Ordering::Relaxed) {
         return Finished {
             brain: Some(brain),
@@ -342,7 +342,7 @@ pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
     let started = Instant::now();
     let (job_ctx, job_cancel) = (ctx.clone(), Arc::clone(&cancel));
     let mut handle = tokio::task::spawn_blocking(move || {
-        // A vaga fica com a thread até ela acabar, mesmo abandonada: é o teto de buscas.
+        // The slot stays with the thread until it ends, even abandoned: it is the cap on searches.
         let _permit = permit;
         let result = compute(&mut brain, &job_ctx, &job_cancel);
         (brain, result)
@@ -351,7 +351,7 @@ pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
     let wall = |t: Instant| t.elapsed().as_secs_f64();
 
     match tokio::time::timeout(bounds.search, &mut handle).await {
-        // A thread devolveu a tempo.
+        // The thread returned in time.
         Ok(Ok((brain, result))) => {
             let search_wall = started.elapsed();
             add_time(&m.search_micros, search_wall);
@@ -431,7 +431,7 @@ pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
                 outcome,
             }
         }
-        // A thread se perdeu (o `catch_unwind` da decisão não pega isto): o agente foi com ela.
+        // The thread was lost (the decision's `catch_unwind` does not catch this): the agent went with it.
         Ok(Err(joined)) => {
             let search_wall = started.elapsed();
             add_time(&m.search_micros, search_wall);
@@ -452,8 +452,8 @@ pub async fn run_bounded(permits: Arc<Semaphore>, play: Play) -> Finished {
                 outcome,
             }
         }
-        // O prazo passou e a thread ainda busca: a decisão cai, a busca recebe o pedido de parar e
-        // o resultado dela, quando vier, é descartado.
+        // The deadline passed and the thread is still searching: the decision falls back, the search receives the request to stop and
+        // its result, when it comes, is discarded.
         Err(_) => {
             bump(&m.fallback_search_timeout);
             say(

@@ -1,21 +1,21 @@
-//! Os overrides de consenso (`goa2/engine/overrides.py`): as 19 operações que a mesa aprova por
-//! votação para consertar uma partida (`patch`, valores e peças) ou destravá-la (`unstick`, fluxo).
+//! The consensus overrides (`goa2/engine/overrides.py`): the 19 operations that the table approves by
+//! vote to fix a game (`patch`, values and pieces) or unblock it (`unstick`, flow).
 //!
-//! Aqui só mora o que muda o jogo, puro: nenhuma votação, relógio ou rede (isso é do servidor). O
-//! caminho é um só, ao vivo e no refazer do log (`apply_override_decision`): lê os argumentos como o
-//! Pydantic do Python (inteiro vindo de texto, de `true` ou de `5.0`; chaves a mais ignoradas; o
-//! texto do erro igual), aplica, e **refaz o pedido em aberto** contra o tabuleiro novo (o
-//! `request_id` antigo deixa de valer). Falha em qualquer ponto devolve o estado como estava.
+//! Only what changes the game lives here, pure: no vote, clock or network (that belongs to the server). The
+//! path is a single one, live and in the log redo (`apply_override_decision`): it reads the arguments like
+//! Python's Pydantic (integer coming from text, from `true` or from `5.0`; extra keys ignored; the
+//! error text the same), applies, and **redoes the open request** against the new board (the old
+//! `request_id` stops being valid). Failure at any point returns the state as it was.
 //!
-//! Diferenças de propósito (modelo compacto do Rust, ver `docs/pesquisa/servidor-rust.md`):
-//! - ouro acima de 65535, onda ou vida acima de 255, item ou marcador fora de -128..127 são
-//!   recusados (`invalid_result`): os campos são `u16`, `u8` e `i8`;
-//! - `add_effect` só entende o modelo reduzido do `ActiveEffect` (id `eff_e_N`, sem passos de
-//!   encerramento, topologia, ficha ligada...); o resto é recusado com `invalid_args`;
-//! - um marcador não aceita `source_id` que não seja uma unidade da partida (o `"system"` do Python
-//!   não existe aqui);
-//! - `end_turn` e a retomada de `set_life_counters` precisam de um herói como ator (o Python aceita
-//!   um lacaio e segue sem herói); com lacaio, a operação é recusada.
+//! Intentional differences (the Rust compact model, see `docs/pesquisa/servidor-rust.md`):
+//! - gold above 65535, wave or life above 255, item or marker outside -128..127 are
+//!   refused (`invalid_result`): the fields are `u16`, `u8` and `i8`;
+//! - `add_effect` only understands the reduced `ActiveEffect` model (id `eff_e_N`, no closing
+//!   steps, topology, bound token...); the rest is refused with `invalid_args`;
+//! - a marker does not accept a `source_id` that is not a unit of the game (Python's `"system"`
+//!   does not exist here);
+//! - `end_turn` and the resumption of `set_life_counters` need a hero as the actor (Python accepts
+//!   a minion and continues without a hero); with a minion, the operation is refused.
 
 use crate::data::{CardState, Color, Stat, Tier};
 use crate::domain::board::{Hex, MinionType, Team};
@@ -31,7 +31,7 @@ use crate::engine::{process_stack, process_stack_anchored};
 use serde_json::{Map, Value};
 use std::fmt;
 
-/// Uma operação recusada: `code` é o texto de máquina que o cliente lê (`reason.code`).
+/// A refused operation: `code` is the machine text that the client reads (`reason.code`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverrideError {
     pub code: &'static str,
@@ -53,7 +53,7 @@ fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, Override
     })
 }
 
-/// A família de uma operação (`family` do `OverrideOp`).
+/// An operation's family (`family` of `OverrideOp`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Family {
     Patch,
@@ -69,8 +69,8 @@ impl Family {
     }
 }
 
-/// Uma operação do registro: o nome, a família, o rótulo (que aparece quando o resumo falha) e o
-/// modelo do resumo (`summary_template`, com `{campo}`).
+/// A registry operation: the name, the family, the label (which appears when the summary fails) and the
+/// summary template (`summary_template`, with `{field}`).
 #[derive(Debug)]
 pub struct OpInfo {
     pub name: &'static str,
@@ -93,7 +93,7 @@ const fn op(
     }
 }
 
-/// `OVERRIDE_OPS`: as 19 operações.
+/// `OVERRIDE_OPS`: the 19 operations.
 pub const OPS: [OpInfo; 19] = [
     op(
         "move_entity",
@@ -211,12 +211,12 @@ pub const OPS: [OpInfo; 19] = [
     ),
 ];
 
-/// `get_op`: a operação pelo nome.
+/// `get_op`: the operation by name.
 pub fn find_op(name: &str) -> Option<&'static OpInfo> {
     OPS.iter().find(|o| o.name == name)
 }
 
-/// O erro de `get_op` para um nome que não existe.
+/// The error of `get_op` for a name that does not exist.
 pub fn unknown_op(name: &str) -> OverrideError {
     OverrideError {
         code: "unknown_op",
@@ -224,9 +224,9 @@ pub fn unknown_op(name: &str) -> OverrideError {
     }
 }
 
-/// `summarize_op`: o modelo do resumo com os argumentos **crus** (como o cliente os mandou). Uma
-/// chave que falta cai no `"{rótulo}: {args}"`. `None` quando os argumentos nem são um objeto (o
-/// `format(**args)` do Python levanta; o rótulo do histórico trata isso).
+/// `summarize_op`: the summary template with the **raw** arguments (as the client sent them). A
+/// missing key falls back to `"{label}: {args}"`. `None` when the arguments are not even an object (Python's
+/// `format(**args)` raises; the history label handles that).
 pub fn summarize(op: &OpInfo, args: &Value) -> Option<String> {
     let Value::Object(map) = args else {
         return None;
@@ -236,7 +236,7 @@ pub fn summarize(op: &OpInfo, args: &Value) -> Option<String> {
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
-        // Os modelos são nossos: todo `{` tem o seu `}`.
+        // The templates are ours: every `{` has its `}`.
         let close = after.find('}')?;
         match map.get(&after[..close]) {
             Some(value) => out.push_str(&py_str(value)),
@@ -248,9 +248,9 @@ pub fn summarize(op: &OpInfo, args: &Value) -> Option<String> {
     Some(out)
 }
 
-// ---- Os argumentos, lidos como o Pydantic do Python ---------------------------------------------
+// ---- The arguments, read like Python's Pydantic ---------------------------------------------------
 
-/// Um erro de validação do Pydantic: onde, de que tipo, o texto e o valor recebido.
+/// A Pydantic validation error: where, of what type, the text and the received value.
 struct PyErr {
     loc: Vec<&'static str>,
     ty: &'static str,
@@ -258,7 +258,7 @@ struct PyErr {
     input: Value,
 }
 
-/// `repr()` do valor, que é o que o Pydantic mostra em `input_value`.
+/// `repr()` of the value, which is what Pydantic shows in `input_value`.
 fn repr_value(value: &Value) -> String {
     match value {
         Value::String(s) => py_repr(s),
@@ -266,8 +266,8 @@ fn repr_value(value: &Value) -> String {
     }
 }
 
-/// O `repr` do Pydantic para `input_value`: acima de 50 bytes fica o começo (25), `...` e o fim
-/// (24), cortados em fronteira de caractere.
+/// Pydantic's `repr` for `input_value`: above 50 bytes the start (25) stays, `...` and the end
+/// (24), cut at a character boundary.
 fn truncated(value: &Value) -> String {
     let text = repr_value(value);
     if text.len() <= 50 {
@@ -284,7 +284,7 @@ fn truncated(value: &Value) -> String {
     format!("{}...{}", &text[..head], &text[tail..])
 }
 
-/// O nome do tipo do Python (`input_type`).
+/// The Python type name (`input_type`).
 fn py_type(value: &Value) -> &'static str {
     match value {
         Value::Null => "NoneType",
@@ -297,7 +297,7 @@ fn py_type(value: &Value) -> &'static str {
     }
 }
 
-/// O texto do `ValidationError` do Pydantic 2.13.
+/// The text of Pydantic 2.13's `ValidationError`.
 fn pydantic_text(model: &str, errors: &[PyErr]) -> String {
     let n = errors.len();
     let mut out = format!(
@@ -322,7 +322,7 @@ fn pydantic_text(model: &str, errors: &[PyErr]) -> String {
     out
 }
 
-/// "'A'", "'A' or 'B'" ou "'A', 'B' or 'C'": a lista de valores que o Pydantic aceita.
+/// "'A'", "'A' or 'B'" or "'A', 'B' or 'C'": the list of values Pydantic accepts.
 fn one_of(items: &[String]) -> String {
     match items {
         [] => String::new(),
@@ -331,8 +331,8 @@ fn one_of(items: &[String]) -> String {
     }
 }
 
-/// Um inteiro como o Pydantic o lê no modo padrão: inteiro, `true`/`false`, decimal sem fração
-/// (`5.0`) ou texto (`"5"`, `" 5 "`, `"+5"`, `"1_0"`, `"5.0"`). `Err((tipo, texto))` se não der.
+/// An integer as Pydantic reads it in the default mode: integer, `true`/`false`, decimal without a fraction
+/// (`5.0`) or text (`"5"`, `" 5 "`, `"+5"`, `"1_0"`, `"5.0"`). `Err((type, text))` if it cannot.
 fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
     const PARSING: (&str, &str) = (
         "int_parsing",
@@ -348,7 +348,7 @@ fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
             } else {
                 let f = n.as_f64().unwrap_or(f64::NAN);
                 if f.is_finite() && f.fract() == 0.0 {
-                    // Acima do `i128` o valor é só "enorme": os limites dos campos o recusam.
+                    // Above `i128` the value is just "huge": the fields' limits refuse it.
                     Ok(f as i128)
                 } else {
                     Err((
@@ -365,7 +365,7 @@ fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
                 Some(b'+') => (false, &text[1..]),
                 _ => (false, text),
             };
-            // `5.0` vale, `5.5` e `5e0` não.
+            // `5.0` is valid, `5.5` and `5e0` are not.
             let whole = match digits.split_once('.') {
                 Some((whole, frac)) if !frac.is_empty() && frac.bytes().all(|b| b == b'0') => whole,
                 Some(_) => return Err(PARSING),
@@ -389,19 +389,19 @@ fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
     }
 }
 
-/// Lê os campos de um objeto de argumentos e junta os erros, como o Pydantic.
+/// Reads the fields of an argument object and gathers the errors, like Pydantic.
 struct Reader<'a> {
     model: &'static str,
     obj: &'a Map<String, Value>,
-    /// O objeto inteiro: é o `input_value` de um campo que falta.
+    /// The whole object: it is the `input_value` of a missing field.
     whole: &'a Value,
-    /// O prefixo do caminho (`hex` dentro de `hex.q`).
+    /// The path prefix (`hex` inside `hex.q`).
     prefix: Vec<&'static str>,
     errors: Vec<PyErr>,
 }
 
 impl<'a> Reader<'a> {
-    /// `Err(texto)` se os argumentos nem são um objeto.
+    /// `Err(text)` if the arguments are not even an object.
     fn new(model: &'static str, args: &'a Value) -> Result<Reader<'a>, String> {
         match args {
             Value::Object(obj) => Ok(Reader {
@@ -459,7 +459,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Um inteiro com limites; `required` diz se a falta é erro (senão devolve `default`).
+    /// An integer with limits; `required` says whether absence is an error (otherwise returns `default`).
     fn int(
         &mut self,
         name: &'static str,
@@ -505,7 +505,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `int | None = None`: a falta e o `null` valem `None`.
+    /// `int | None = None`: absence and `null` are `None`.
     fn opt_int(&mut self, name: &'static str, ge: i128, le: i128) -> Option<Option<i128>> {
         match self.obj.get(name) {
             None | Some(Value::Null) => Some(None),
@@ -513,8 +513,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Um valor de um conjunto de textos. `literal` troca o tipo do erro (`Literal` e `Enum` têm
-    /// tipos diferentes no Pydantic) e `shown` o texto de cada valor na mensagem.
+    /// A value from a set of texts. `literal` changes the error type (`Literal` and `Enum` have
+    /// different types in Pydantic) and `shown` the text of each value in the message.
     fn choice<T: Copy>(
         &mut self,
         name: &'static str,
@@ -601,7 +601,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// `HexArg`: três inteiros que ainda não são uma casa (a soma é conferida ao aplicar).
+/// `HexArg`: three integers that are not yet a tile (the sum is checked on apply).
 #[derive(Copy, Clone, Debug)]
 struct HexArg {
     q: i128,
@@ -609,7 +609,7 @@ struct HexArg {
     s: i128,
 }
 
-/// A zona de `move_card`.
+/// The zone of `move_card`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Zone {
     Hand,
@@ -618,7 +618,7 @@ enum Zone {
     Deck,
 }
 
-/// Os argumentos de uma operação, já lidos.
+/// An operation's arguments, already read.
 #[derive(Debug)]
 enum Args {
     MoveEntity {
@@ -705,9 +705,9 @@ const MARKERS: [(&str, MarkerType); 3] = [
     ("bounty", MarkerType::Bounty),
 ];
 
-/// `Model.model_validate(args)`: os argumentos da operação, ou o texto do `ValidationError`.
+/// `Model.model_validate(args)`: the operation's arguments, or the text of the `ValidationError`.
 fn parse(op: &OpInfo, args: &Value) -> Result<Args, String> {
-    // O nome da classe do Pydantic (sai na primeira linha do erro).
+    // The Pydantic class name (comes out on the first line of the error).
     let model = match op.name {
         "move_entity" => "MoveEntityArgs",
         "remove_entity" => "RemoveEntityArgs",
@@ -728,7 +728,7 @@ fn parse(op: &OpInfo, args: &Value) -> Result<Args, String> {
         _ => "NoArgs",
     };
     let mut r = Reader::new(model, args)?;
-    // Cada campo é lido mesmo que um antes dele tenha falhado: o Pydantic junta todos os erros.
+    // Each field is read even if one before it failed: Pydantic gathers all the errors.
     let parsed = match op.name {
         "move_entity" => {
             let (entity_id, hex) = (r.string("entity_id"), r.hex("hex"));
@@ -913,12 +913,12 @@ fn parse(op: &OpInfo, args: &Value) -> Result<Args, String> {
     parsed.ok_or_else(|| format!("unknown override op {}", op.name))
 }
 
-/// O `args_model.model_validate(args)` da criação da proposta: só confere, sem aplicar.
+/// The `args_model.model_validate(args)` of proposal creation: only checks, without applying.
 pub fn validate_args(op: &OpInfo, args: &Value) -> Result<(), String> {
     parse(op, args).map(drop)
 }
 
-// ---- Buscas -------------------------------------------------------------------------------------
+// ---- Lookups -------------------------------------------------------------------------------------
 
 fn hero_index(game: &Game, id: &str) -> Option<u8> {
     game.heroes.iter().position(|h| h.id == id).map(|h| h as u8)
@@ -932,8 +932,8 @@ fn require_hero(game: &Game, id: &str) -> Result<u8, OverrideError> {
     }
 }
 
-/// A entidade pelo id do Python. A Turret só vale (`get_entity`) depois da primeira colocação;
-/// com `registered` falso ela vale sempre (a posição dela, ausente, é que responde).
+/// The entity by Python id. The Turret only counts (`get_entity`) after the first placement;
+/// with `registered` false it always counts (its absent position is what answers).
 fn find_entity(game: &Game, st: &State, id: &str, registered: bool) -> Option<EntityId> {
     st.entities
         .iter()
@@ -945,9 +945,9 @@ fn find_entity(game: &Game, st: &State, id: &str, registered: bool) -> Option<En
         .map(|e| e as EntityId)
 }
 
-/// `_resolve_board_entity_id`: o id do herói de várias peças vale pela única peça dele no
-/// tabuleiro; com nenhuma ou mais de uma a operação é recusada (`ambiguous_entity`). Os demais
-/// ids passam como estão.
+/// `_resolve_board_entity_id`: the multi-piece hero's id counts as its single piece on the
+/// board; with none or more than one the operation is refused (`ambiguous_entity`). The other
+/// ids pass as they are.
 fn resolve_board_entity(
     game: &Game,
     st: &State,
@@ -986,12 +986,12 @@ fn py_id(game: &Game, st: &State, e: EntityId) -> String {
     game.entity_py_id(&st.entities[e as usize])
 }
 
-/// `str(Hex)` do Python: uma tupla `(q, r, s)`.
+/// Python's `str(Hex)`: a tuple `(q, r, s)`.
 fn hex_text(hex: HexArg) -> String {
     format!("({}, {}, {})", hex.q, hex.r, hex.s)
 }
 
-/// `HexArg.to_hex()`: o `Hex(q, r, s)` do Python, que recusa o que não soma zero.
+/// `HexArg.to_hex()`: Python's `Hex(q, r, s)`, which refuses what does not sum to zero.
 fn to_hex(hex: HexArg) -> Result<HexArg, OverrideError> {
     if hex.q + hex.r + hex.s == 0 {
         return Ok(hex);
@@ -1008,7 +1008,7 @@ fn to_hex(hex: HexArg) -> Result<HexArg, OverrideError> {
     fail("invalid_result", pydantic_text("Hex", &[error]))
 }
 
-/// `state.place_entity`: a casa tem de estar no mapa e livre (ou ser da própria entidade).
+/// `state.place_entity`: the tile must be on the map and free (or be the entity's own).
 fn place_entity(
     game: &Game,
     st: &mut State,
@@ -1044,9 +1044,9 @@ fn place_entity(
     Ok(())
 }
 
-// ---- As operações -------------------------------------------------------------------------------
+// ---- The operations ----------------------------------------------------------------------------
 
-/// Cabe no campo do Rust ou a operação é recusada (o Python guarda inteiros sem limite).
+/// It fits in the Rust field or the operation is refused (Python stores unbounded integers).
 fn narrow<T: TryFrom<i128>>(value: i128, what: &str, max: &str) -> Result<T, OverrideError> {
     T::try_from(value).or_else(|_| {
         fail(
@@ -1056,7 +1056,7 @@ fn narrow<T: TryFrom<i128>>(value: i128, what: &str, max: &str) -> Result<T, Ove
     })
 }
 
-/// A carta do herói que tem este id (`c.id == card_id`) numa lista de cartas.
+/// The hero's card that has this id (`c.id == card_id`) in a list of cards.
 fn card_named(game: &Game, c: CardId, id: &str) -> bool {
     game.cards[c as usize].id == id
 }
@@ -1182,7 +1182,7 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
                 value,
                 source: Some(source),
             });
-            // `get_marker`: a primeira colocação cria a entrada, que a visão lista depois.
+            // `get_marker`: the first placement creates the entry, which the view lists afterwards.
             st.marker_order.insert(*marker_type);
             Ok(())
         }
@@ -1211,9 +1211,9 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
             if st.request.is_none() || st.stack.is_empty() {
                 return fail("nothing_pending", "No pending input request to skip");
             }
-            // `submit_input(state, {"selection": "SKIP"})`: grava a resposta no passo do topo, sem
-            // conferir nada. Um pedido que não lê "SKIP" (escolher o ator, o upgrade) o ignora no
-            // Python e pergunta de novo: aqui a resposta fica sem gravar e o pedido refeito é o mesmo.
+            // `submit_input(state, {"selection": "SKIP"})`: records the answer in the top step, without
+            // checking anything. A request that does not read "SKIP" (choosing the actor, the upgrade) ignores it in
+            // Python and asks again: here the answer is left unrecorded and the redone request is the same.
             let _ = crate::engine::submit_input(
                 st,
                 crate::engine::Sel::Choice(crate::engine::Choice::Skip),
@@ -1283,7 +1283,7 @@ fn set_life_counters(
     let old = st.lives[team.index()];
     st.lives[team.index()] = value;
     if value == 0 && !was_finished {
-        // Zerar um time tem de acabar a partida com vencedor (o outro time).
+        // Zeroing a team must end the game with a winner (the other team).
         st.stack.push(
             Step::TriggerGameOver {
                 winner: Winner::Team(team.other()),
@@ -1292,14 +1292,14 @@ fn set_life_counters(
             .into(),
         );
         if st.phase == Phase::Planning {
-            // `advance` não vale no planejamento: o fim de jogo se resolve aqui.
+            // `advance` does not apply in planning: the end of the game is resolved here.
             process_stack(game, st);
         }
         return Ok(());
     }
     if was_finished && old == 0 && value > 0 {
-        // O único conserto que ressuscita uma partida acabada: a fase sai de GAME_OVER e o turno
-        // retoma pelo caminho normal (a pilha foi esvaziada pelo fim).
+        // The only fix that resurrects a finished game: the phase leaves GAME_OVER and the turn
+        // resumes through the normal path (the stack was emptied by the end).
         let resume = match st.current_actor {
             None => Step::FindNextActor,
             Some(a) => match st.hero_of(a) {
@@ -1336,8 +1336,8 @@ fn move_card(
     let mut slot = slot.map(|s| s as usize);
     if zone == Zone::Played {
         let hero = &st.heroes[h as usize];
-        // Uma vaga depois do último turno resolvido é de um turno que ainda não veio: o motor a
-        // sobrescreve ao resolver e a carta se perde.
+        // A slot after the last resolved turn belongs to a turn that has not come yet: the engine
+        // overwrites it on resolving and the card is lost.
         let held = |n: usize| hero.played.get(n - 1).copied().flatten();
         let open: Vec<usize> = (1..=usize::from(hero.resolved_turn_count))
             .filter(|&n| held(n).is_none_or(|c| card_named(game, c, card_id)))
@@ -1394,7 +1394,7 @@ fn move_card(
     match zone {
         Zone::Hand => hero.hand.push(card),
         Zone::Discard => hero.discard.push(card),
-        // `hero.deck` é a lista mestra: uma carta que nenhuma zona viva guarda está no baralho.
+        // `hero.deck` is the master list: a card that no live zone holds is in the deck.
         Zone::Deck => {}
         Zone::Played => {
             let slot = slot.unwrap_or(1);
@@ -1407,7 +1407,7 @@ fn move_card(
     Ok(())
 }
 
-/// `_detach_card`: tira a carta de toda zona viva que a guarda, na ordem do Python.
+/// `_detach_card`: removes the card from every live zone that holds it, in Python's order.
 fn detach_card(game: &Game, st: &mut State, h: u8, id: &str) -> Option<CardId> {
     let hero = &mut st.heroes[h as usize];
     if let Some(i) = hero.hand.iter().position(|&c| card_named(game, c, id)) {
@@ -1432,8 +1432,8 @@ fn detach_card(game: &Game, st: &mut State, h: u8, id: &str) -> Option<CardId> {
     None
 }
 
-/// `_take_from_deck`: uma carta do baralho que nenhuma zona viva guarda (melhoria não comprada,
-/// carta aposentada). Item e passiva ficam de fora: `hero.items` e a ultimate as leem no lugar.
+/// `_take_from_deck`: a card from the deck that no live zone holds (an unbought upgrade,
+/// a retired card). Item and passive stay out: `hero.items` and the ultimate read them instead.
 fn take_from_deck(game: &Game, st: &State, h: u8, id: &str) -> Option<CardId> {
     game.heroes[h as usize].deck.clone().find(|&c| {
         card_named(game, c, id)
@@ -1494,7 +1494,7 @@ fn swap_item_card(
 
 // ---- add_effect ---------------------------------------------------------------------------------
 
-/// O objeto do `ActiveEffect` que o cliente mandou, no modelo reduzido do Rust.
+/// The `ActiveEffect` object the client sent, in Rust's reduced model.
 fn add_effect(game: &Game, st: &mut State, raw: &Map<String, Value>) -> Result<(), OverrideError> {
     let effect = effect_from_payload(game, st, raw)?;
     if st.active_effects.iter().any(|e| e.id == effect.id) {
@@ -1518,7 +1518,7 @@ fn invalid_effect(why: impl fmt::Display) -> OverrideError {
     }
 }
 
-/// Um campo de texto opcional (`None` se falta ou é `null`).
+/// An optional text field (`None` if missing or `null`).
 fn payload_str<'a>(
     raw: &'a Map<String, Value>,
     key: &str,
@@ -1554,7 +1554,7 @@ fn payload_bool(raw: &Map<String, Value>, key: &str, default: bool) -> Result<bo
     }
 }
 
-/// Um valor de enum do `serde` (`"RED"`, `"snake_case"`...), ou erro com o campo.
+/// A `serde` enum value (`"RED"`, `"snake_case"`...), or an error with the field.
 fn payload_enum<T: serde::de::DeserializeOwned>(
     value: &Value,
     key: &str,
@@ -1573,7 +1573,7 @@ fn payload_list<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Uma casa `{q, r, s}` (o `Hex` do Python: a soma tem de dar zero) ou `None` se falta ou é nula.
+/// A `{q, r, s}` tile (Python's `Hex`: the sum must be zero) or `None` if missing or null.
 fn payload_hex(raw: &Map<String, Value>, key: &str) -> Result<Option<Hex>, OverrideError> {
     let object = match raw.get(key) {
         None | Some(Value::Null) => return Ok(None),
@@ -1598,7 +1598,7 @@ fn payload_hex(raw: &Map<String, Value>, key: &str) -> Result<Option<Hex>, Overr
     Ok(Some(Hex::new(small(q)?, small(r)?)))
 }
 
-/// O que o modelo reduzido não guarda: um valor diferente do padrão é recusado.
+/// What the reduced model does not keep: a value different from the default is refused.
 fn unsupported(raw: &Map<String, Value>, key: &str, default: &Value) -> Result<(), OverrideError> {
     match raw.get(key) {
         None => Ok(()),
@@ -1653,12 +1653,12 @@ fn effect_from_payload(
             ))
         })?),
     };
-    // A passiva concedida e o contador dela (Cordelia, beta) e os passos de encerramento (que o
-    // Rust guarda como passos de verdade, sem leitor de JSON) ficam recusados.
+    // The granted passive and its counter (Cordelia, beta) and the closing steps (which
+    // Rust keeps as real steps, with no JSON reader) are refused.
     unsupported(raw, "granted_passive_effect_id", &Value::Null)?;
     unsupported(raw, "passive_uses_this_turn", &Value::from(0))?;
     unsupported(raw, "finishing_steps", &Value::Array(Vec::new()))?;
-    // `marker_type` só ancora o efeito a um marcador no modelo do Python: nenhuma regra o lê.
+    // `marker_type` only anchors the effect to a marker in Python's model: no rule reads it.
     match payload_str(raw, "marker_type")? {
         None | Some("venom" | "poison" | "bounty") => {}
         Some(_) => return Err(invalid_effect("marker_type is not valid")),
@@ -1676,7 +1676,7 @@ fn effect_from_payload(
         Value::Object(s) => s,
         _ => return Err(invalid_effect("scope must be an object")),
     };
-    // `direction` (0 a 5, só a forma LINE o cita) nenhuma regra o lê: só se confere que é inteiro.
+    // `direction` (0 to 5, only the LINE shape cites it) no rule reads it: it is only checked to be an integer.
     payload_opt_int(scope, "direction")?;
     let origin_hex = payload_hex(scope, "origin_hex")?;
     let shape: Shape = payload_enum(
@@ -1830,13 +1830,13 @@ fn effect_from_payload(
     Ok(e)
 }
 
-// ---- O caminho único ----------------------------------------------------------------------------
+// ---- The single path ----------------------------------------------------------------------------
 
-/// `apply_override_decision`: valida, aplica e refaz o pedido em aberto. O caminho de verdade, ao
-/// vivo e no refazer do log. Devolve o resultado da pilha refeita (o pedido novo, se havia um) ou
-/// `None` no planejamento, onde `advance` não vale e os clientes contam com a visão enviada.
+/// `apply_override_decision`: validates, applies and redoes the open request. The real path, live
+/// and in the log redo. Returns the result of the redone stack (the new request, if there was one) or
+/// `None` in planning, where `advance` does not apply and the clients rely on the view sent.
 ///
-/// Em erro o estado fica como estava (a sessão só muda depois do último ponto de falha).
+/// On error the state stays as it was (the session only changes after the last failure point).
 pub fn apply_override_decision(
     session: &mut Session,
     game: &Game,
@@ -1854,8 +1854,8 @@ pub fn apply_override_decision(
         *st = baseline;
         return Err(e);
     }
-    // O que a operação emitiu pelo caminho (a troca de item, o fim de jogo no planejamento) não
-    // chega a ninguém: o Python o descarta.
+    // What the operation emitted along the way (the item swap, the game end in planning) does not
+    // reach anyone: Python discards it.
     drop(st.take_events());
     session.forget_request();
     if st.phase == Phase::Planning {

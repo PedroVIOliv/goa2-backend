@@ -1,42 +1,42 @@
-//! A conta do relógio da partida (`goa2/domain/time_control.py`): as configurações, o estado de cada
-//! jogador e a aritmética em milissegundos. **Pura**: o instante vem de fora (`now_ms`), nada aqui
-//! lê a hora nem dorme. Quem decide quais relógios andam e o que fazer quando o tempo acaba é o
-//! coordenador (`timed.rs`, a tradução de `goa2/server/time_control.py`).
+//! The game clock's accounting (`goa2/domain/time_control.py`): the configurations, each
+//! player's state and the arithmetic in milliseconds. **Pure**: the instant comes from outside (`now_ms`), nothing here
+//! reads the time or sleeps. The one who decides which clocks run and what to do when time runs out is the
+//! coordinator (`timed.rs`, the translation of `goa2/server/time_control.py`).
 //!
-//! O relógio **não está no `State`**: é um campo da partida ao vivo do servidor, ao lado dele. O
-//! treino não o cria e não paga nada. Como o rewind troca só o `State` e a sessão, o relógio
-//! sobrevive a ele (o defeito 2 do Python, `docs/defeitos-do-python.md`).
+//! The clock is **not in the `State`**: it is a field of the server's live game, next to it. Training
+//! does not create it and pays nothing. Since rewind only swaps the `State` and the session, the clock
+//! survives it (Python's defect 2, `docs/defeitos-do-python.md`).
 //!
-//! Os `ms` são `i64` (o `int` do Python); os ids de herói são o texto do Python (`hero_arien`),
-//! porque o estado do relógio vai inteiro para o disco e para a visão.
+//! The `ms` are `i64` (Python's `int`); the hero ids are Python's text (`hero_arien`),
+//! because the clock's state goes whole to disk and to the view.
 
 use serde_json::{Map, Value, json};
 
-/// `MAX_TIME_CONTROL_SECONDS`: 24 horas.
+/// `MAX_TIME_CONTROL_SECONDS`: 24 hours.
 pub const MAX_SECONDS: i64 = 24 * 60 * 60;
 
 pub mod timed;
 
-/// `TimeControlConfig`: os tempos de uma partida com relógio, em segundos.
+/// `TimeControlConfig`: the times of a game with a clock, in seconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimeControl {
     pub planning_allowance_seconds: i64,
     pub resolution_allowance_seconds: i64,
-    /// Bônus de uso único do primeiro ator primário da resolução de cada turno compartilhado.
+    /// One-time bonus for the first primary actor of the resolution of each shared turn.
     pub initiative_bonus_seconds: i64,
     pub response_grant_seconds: i64,
     pub initial_time_bank_seconds: i64,
     pub time_bank_increment_seconds: i64,
     pub max_time_bank_seconds: i64,
     pub upgrade_allowance_seconds: i64,
-    /// Turnos compartilhados seguidos sem decisão humana antes de suspender a partida; 0 desliga.
+    /// Consecutive shared turns without a human decision before suspending the game; 0 turns it off.
     pub automatic_turn_limit: i64,
-    /// Falso: os relógios só avisam. Ninguém decide por quem estoura, e o excesso se acumula.
+    /// False: the clocks only warn. Nobody decides for whoever runs out, and the excess accumulates.
     pub enforce_timeouts: bool,
 }
 
-/// Um erro de validação no formato do Pydantic (`type`, `loc`, `msg`, `input`, `ctx`). O `loc` é
-/// relativo ao objeto (o REST põe `body` e `time_control` na frente).
+/// A validation error in Pydantic's format (`type`, `loc`, `msg`, `input`, `ctx`). The `loc` is
+/// relative to the object (REST puts `body` and `time_control` in front).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
     pub kind: &'static str,
@@ -47,10 +47,10 @@ pub struct Issue {
 }
 
 impl Issue {
-    /// O erro como o FastAPI o devolve, com `prefix` na frente do `loc`. Dois formatos mudam no
-    /// corpo de uma requisição (conferido contra o Python): um valor que não é objeto vira
-    /// `model_attributes_type` (o campo é validado a partir de atributos), e o `ctx.error` de um
-    /// `ValueError` sai como `{}` (o FastAPI serializa a exceção, não o texto dela).
+    /// The error as FastAPI returns it, with `prefix` in front of the `loc`. Two formats change in a
+    /// request body (checked against Python): a value that is not an object becomes
+    /// `model_attributes_type` (the field is validated from attributes), and the `ctx.error` of a
+    /// `ValueError` comes out as `{}` (FastAPI serializes the exception, not its text).
     pub fn to_json(&self, prefix: &[&str]) -> Value {
         let loc: Vec<Value> = prefix
             .iter()
@@ -78,8 +78,8 @@ impl Issue {
     }
 }
 
-/// `int` do Pydantic no modo padrão: inteiro, decimal sem parte fracionária, texto numérico
-/// (com sinal, ou decimal de fração zero) e `bool`.
+/// Pydantic's `int` in the default mode: integer, decimal with no fractional part, numeric text
+/// (with a sign, or a zero-fraction decimal) and `bool`.
 fn lax_int(value: &Value) -> Result<i64, (&'static str, &'static str)> {
     const NOT_INT: (&str, &str) = (
         "int_parsing",
@@ -92,7 +92,7 @@ fn lax_int(value: &Value) -> Result<i64, (&'static str, &'static str)> {
                 return Ok(i);
             }
             if n.as_u64().is_some() {
-                // Acima de `i64`: o Python aceita e o teto da faixa recusa depois.
+                // Above `i64`: Python accepts it and the range cap refuses afterwards.
                 return Ok(i64::MAX);
             }
             match n.as_f64() {
@@ -122,7 +122,7 @@ fn lax_int(value: &Value) -> Result<i64, (&'static str, &'static str)> {
     }
 }
 
-/// `bool` do Pydantic no modo padrão.
+/// Pydantic's `bool` in the default mode.
 fn lax_bool(value: &Value) -> Result<bool, (&'static str, &'static str)> {
     const UNKNOWN: (&str, &str) = (
         "bool_parsing",
@@ -146,8 +146,8 @@ fn lax_bool(value: &Value) -> Result<bool, (&'static str, &'static str)> {
 }
 
 impl TimeControl {
-    /// `TimeControlConfig.model_validate`: os campos, os limites e o teto do banco, com os erros
-    /// no formato do Pydantic. Campo a mais é ignorado, como no Python.
+    /// `TimeControlConfig.model_validate`: the fields, the limits and the database cap, with the errors
+    /// in Pydantic's format. An extra field is ignored, as in Python.
     pub fn validate(value: &Value) -> Result<TimeControl, Vec<Issue>> {
         let Value::Object(obj) = value else {
             return Err(vec![Issue {
@@ -159,7 +159,7 @@ impl TimeControl {
             }]);
         };
         let mut issues = Vec::new();
-        // (campo, obrigatório, padrão, teto)
+        // (field, required, default, cap)
         const FIELDS: [(&str, bool, i64, i64); 9] = [
             ("planning_allowance_seconds", true, 0, MAX_SECONDS),
             ("resolution_allowance_seconds", true, 0, MAX_SECONDS),
@@ -250,7 +250,7 @@ impl TimeControl {
         })
     }
 
-    /// `model_dump(mode="json")`: as chaves na ordem do Python.
+    /// `model_dump(mode="json")`: the keys in Python's order.
     pub fn to_json(&self) -> Value {
         json!({
             "planning_allowance_seconds": self.planning_allowance_seconds,
@@ -336,7 +336,7 @@ impl ClockStatus {
         .find(|s| s.name() == name)
     }
 
-    /// A partida ainda espera os jogadores (início, suspensão ou pausa): ninguém joga.
+    /// The game is still waiting for the players (start, suspension or pause): nobody plays.
     pub fn is_waiting(self) -> bool {
         matches!(
             self,
@@ -377,7 +377,7 @@ impl ClockKind {
         .find(|k| k.name() == name)
     }
 
-    /// `_spending_fields`: de onde o tempo sai, na ordem.
+    /// `_spending_fields`: where the time comes from, in order.
     fn spends(self) -> &'static [Pool] {
         match self {
             ClockKind::Planning => &[Pool::Planning, Pool::Bank],
@@ -398,7 +398,7 @@ enum Pool {
     Bank,
 }
 
-/// `PlayerClockState`. Todos os tempos são `>= 0`.
+/// `PlayerClockState`. All times are `>= 0`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlayerClock {
     pub planning_allowance_ms: i64,
@@ -407,8 +407,8 @@ pub struct PlayerClock {
     pub response_time_ms: i64,
     pub upgrade_allowance_ms: i64,
     pub time_bank_ms: i64,
-    /// O que passou depois de todos os bancos secarem, numa partida só de aviso. Aparece como
-    /// banco negativo; fica à parte para cada banco manter o piso em zero.
+    /// What went past after all the banks ran dry, in a warning-only game. It shows up as a
+    /// negative bank; kept apart so each bank keeps its floor at zero.
     pub overrun_ms: i64,
     pub planning_complete: bool,
     pub planning_locked_by_timeout: bool,
@@ -437,12 +437,12 @@ impl PlayerClock {
         }
     }
 
-    /// `usable_time_ms`: tudo o que `kind` pode gastar.
+    /// `usable_time_ms`: everything `kind` can spend.
     pub fn usable_ms(&self, kind: ClockKind) -> i64 {
         kind.spends().iter().map(|p| self.pool_value(*p)).sum()
     }
 
-    /// `spend_time`: gasta de cada reserva na ordem; o que sobra vai para o excesso se `overrun`.
+    /// `spend_time`: spends from each reserve in order; what is left goes to the excess if `overrun`.
     pub fn spend(&mut self, kind: ClockKind, elapsed_ms: i64, overrun: bool) {
         let mut remaining = elapsed_ms.max(0);
         for pool in kind.spends() {
@@ -479,22 +479,22 @@ impl PlayerClock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clock {
     pub status: ClockStatus,
-    /// Copiado da configuração na criação: o assentamento só recebe o relógio.
+    /// Copied from the configuration at creation: the settling only receives the clock.
     pub enforce_timeouts: bool,
     pub ready_hero_ids: Vec<String>,
     pub turn_round: u32,
     pub turn_number: u32,
     pub initiative_bonus_hero_id: Option<String>,
     pub level_up_round: Option<u32>,
-    /// Na ordem da mesa (vermelhos, depois azuis).
+    /// In table order (reds, then blues).
     pub players: Vec<(String, PlayerClock)>,
     pub active_kind: Option<ClockKind>,
-    /// Quem está gastando tempo agora.
+    /// Whoever is spending time now.
     pub active_hero_ids: Vec<String>,
-    /// Quem deve decidir (pode ser mais gente que a que gasta, num pedido de time).
+    /// Whoever must decide (can be more people than those spending, in a team request).
     pub active_decision_hero_ids: Vec<String>,
     pub active_request_id: Option<String>,
-    /// Os pedidos que já deram tempo de resposta: um por turno compartilhado, esvazia na virada.
+    /// The requests that have already given response time: one per shared turn, emptied at the turn change.
     pub credited_response_request_ids: Vec<String>,
     pub pause_requested_by: Option<String>,
     pub paused_at_ms: Option<i64>,
@@ -505,7 +505,7 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// `create_game_clock`: o relógio de uma partida com tempo, esperando os jogadores.
+    /// `create_game_clock`: the clock of a timed game, waiting for the players.
     pub fn new(
         config: &TimeControl,
         hero_ids: impl IntoIterator<Item = String>,
@@ -589,8 +589,8 @@ impl Clock {
         self.revision += 1;
     }
 
-    /// `begin_shared_turn`: zera as reservas do turno e dá o incremento do banco, uma vez por
-    /// turno. `false` se o turno já era o do relógio.
+    /// `begin_shared_turn`: zeroes the turn's reserves and gives the bank increment, once per
+    /// turn. `false` if the turn was already the clock's.
     pub fn begin_shared_turn(
         &mut self,
         config: &TimeControl,
@@ -601,9 +601,9 @@ impl Clock {
         self.enter_turn(config, round, turn, now_ms, true)
     }
 
-    /// O mesmo que `begin_shared_turn`, sem o incremento do banco: a mesa volta a um turno que
-    /// já jogou (rewind) e joga de novo com as reservas do turno cheias, mas o banco que cada um
-    /// gastou continua gasto. Não existe no Python, que perde o relógio no rewind.
+    /// The same as `begin_shared_turn`, without the bank increment: the table goes back to a turn that
+    /// already played (rewind) and plays again with the turn's reserves full, but the bank each one
+    /// spent stays spent. It does not exist in Python, which loses the clock on rewind.
     pub fn restart_turn(
         &mut self,
         config: &TimeControl,
@@ -640,7 +640,7 @@ impl Clock {
             p.upgrade_allowance_ms = 0;
             p.planning_complete = false;
             p.planning_locked_by_timeout = false;
-            // Banco negativo é dívida: o incremento a paga antes de encher a reserva.
+            // A negative bank is debt: the increment pays it before filling the reserve.
             let credit = if increment {
                 config.bank_increment_ms()
             } else {
@@ -656,7 +656,7 @@ impl Clock {
         true
     }
 
-    /// `grant_initiative_bonus`: o bônus do primeiro ator primário da resolução.
+    /// `grant_initiative_bonus`: the bonus of the resolution's first primary actor.
     pub fn grant_initiative_bonus(&mut self, config: &TimeControl, hero_id: &str) -> bool {
         if self.initiative_bonus_hero_id.is_some() {
             return false;
@@ -680,7 +680,7 @@ impl Clock {
         self.revision += 1;
     }
 
-    /// `pause_game_clock`: a mesa votou pausar; só uma conferência de prontos inteira retoma.
+    /// `pause_game_clock`: the table voted to pause; only a full ready check resumes.
     pub fn pause(&mut self, now_ms: i64, requested_by: &str) {
         self.settle(now_ms);
         self.status = ClockStatus::Paused;
@@ -692,7 +692,7 @@ impl Clock {
         self.revision += 1;
     }
 
-    /// `begin_level_up`: um tempo de upgrade por jogador nesta fase.
+    /// `begin_level_up`: one upgrade time per player in this phase.
     pub fn begin_level_up(&mut self, config: &TimeControl, round: u32) -> bool {
         if self.level_up_round == Some(round) {
             return false;
@@ -705,7 +705,7 @@ impl Clock {
         true
     }
 
-    /// `grant_response_time`: credita um pedido de verdade uma vez, não uma por visão.
+    /// `grant_response_time`: credits a real request once, not once per view.
     pub fn grant_response_time(
         &mut self,
         config: &TimeControl,
@@ -730,8 +730,8 @@ impl Clock {
         true
     }
 
-    /// `activate_clocks`: assenta os alvos de antes e troca pelos novos. `decision`: quem decide, se
-    /// diferente de quem gasta (`None` é o mesmo grupo).
+    /// `activate_clocks`: settles the previous targets and swaps in the new ones. `decision`: who decides, if
+    /// different from whoever spends (`None` is the same group).
     pub fn activate(
         &mut self,
         kind: Option<ClockKind>,
@@ -764,7 +764,7 @@ impl Clock {
         }
     }
 
-    /// `settle_clock`: cobra de cada relógio ativo o tempo até `now_ms`. Devolve o que passou.
+    /// `settle_clock`: charges each active clock for the time up to `now_ms`. Returns what went by.
     pub fn settle(&mut self, now_ms: i64) -> i64 {
         let elapsed = self
             .last_settled_at_ms
@@ -789,7 +789,7 @@ impl Clock {
         elapsed
     }
 
-    /// `exhausted_active_hero_ids`: quem está ativo e já não tem tempo.
+    /// `exhausted_active_hero_ids`: who is active and no longer has time.
     pub fn exhausted_active(&self) -> Vec<String> {
         let Some(kind) = self.active_kind else {
             return Vec::new();
@@ -801,8 +801,8 @@ impl Clock {
             .collect()
     }
 
-    /// `milliseconds_until_next_exhaustion`: quando o próximo jogador ativo fica sem tempo, ou
-    /// `None` se nada age sobre isso (partida só de aviso, parada, ninguém ativo).
+    /// `milliseconds_until_next_exhaustion`: when the next active player runs out of time, or
+    /// `None` if nothing acts on that (warning-only game, stopped, nobody active).
     pub fn ms_until_next_exhaustion(&self) -> Option<i64> {
         if !self.enforce_timeouts || self.status != ClockStatus::Running {
             return None;
@@ -815,7 +815,7 @@ impl Clock {
             .min()
     }
 
-    /// `public_clock_view`: a foto pública, extrapolada até `now_ms`, sem mexer no estado.
+    /// `public_clock_view`: the public snapshot, extrapolated up to `now_ms`, without touching the state.
     pub fn public_view(&self, now_ms: i64) -> Value {
         let mut projected = self.clone();
         projected.settle(now_ms);
@@ -855,7 +855,7 @@ impl Clock {
         })
     }
 
-    /// O estado inteiro para o disco (o que um reinício precisa para continuar a conta).
+    /// The whole state to disk (what a restart needs to continue the accounting).
     pub fn to_json(&self) -> Value {
         let players: Map<String, Value> = self
             .players
@@ -891,8 +891,8 @@ impl Clock {
         })
     }
 
-    /// A volta de `to_json`. `None` se o arquivo não é um relógio (o servidor recria o relógio
-    /// do zero e avisa).
+    /// The inverse of `to_json`. `None` if the file is not a clock (the server recreates the clock
+    /// from scratch and warns).
     pub fn from_json(value: &Value) -> Option<Clock> {
         let o = value.as_object()?;
         let strings = |key: &str| -> Option<Vec<String>> {
@@ -969,7 +969,7 @@ mod tests {
             "upgrade_allowance_seconds": 6,
             "initiative_bonus_seconds": 2,
         }))
-        .expect("válida")
+        .expect("valid")
     }
 
     fn running() -> Clock {
@@ -989,7 +989,7 @@ mod tests {
         assert_eq!((p.planning_allowance_ms, p.time_bank_ms), (0, 30));
         p.spend(ClockKind::Planning, 100, false);
         assert_eq!((p.time_bank_ms, p.overrun_ms), (0, 0));
-        // Só de aviso: o que não coube vira excesso.
+        // Warning only: what did not fit becomes excess.
         p.spend(ClockKind::Planning, 40, true);
         assert_eq!(p.overrun_ms, 40);
         assert_eq!(p.usable_ms(ClockKind::Planning), 0);
@@ -1008,10 +1008,10 @@ mod tests {
         assert_eq!(c.settle(1_400), 400);
         assert_eq!(c.player("a").map(|p| p.planning_allowance_ms), Some(9_600));
         assert_eq!(c.player("b").map(|p| p.planning_allowance_ms), Some(10_000));
-        // O instante andando para trás não cobra nem devolve nada (e reancora, como o Python).
+        // An instant going backwards neither charges nor gives back anything (and re-anchors, like Python).
         assert_eq!(c.settle(1_000), 0);
         assert_eq!(c.player("a").map(|p| p.planning_allowance_ms), Some(9_600));
-        // Pausado, o tempo passa e ninguém paga.
+        // Paused, time passes and nobody pays.
         c.pause(1_000, "a");
         c.settle(5_000);
         assert_eq!(c.player("a").map(|p| p.planning_allowance_ms), Some(9_600));
@@ -1024,15 +1024,15 @@ mod tests {
         c.players[0].1.overrun_ms = 1_500;
         c.players[0].1.time_bank_ms = 0;
         assert!(c.begin_shared_turn(&cfg, 1, 2, 2_000));
-        // Incremento de 4 s: paga 1,5 s de dívida e põe 2,5 s no banco.
+        // Increment of 4 s: pays 1.5 s of debt and puts 2.5 s in the bank.
         let a = c.player("a").expect("a");
         assert_eq!((a.overrun_ms, a.time_bank_ms), (0, 2_500));
-        // O teto do banco vale.
+        // The bank's cap applies.
         assert_eq!(c.player("b").map(|p| p.time_bank_ms), Some(24_000));
         c.begin_shared_turn(&cfg, 2, 1, 3_000);
         c.begin_shared_turn(&cfg, 2, 2, 4_000);
         assert_eq!(c.player("b").map(|p| p.time_bank_ms), Some(30_000));
-        // Mesmo turno: nada.
+        // Same turn: nothing.
         assert!(!c.begin_shared_turn(&cfg, 2, 2, 5_000));
     }
 
@@ -1047,11 +1047,11 @@ mod tests {
             None,
         );
         c.settle(1_000 + 25_000);
-        // `a` e `b` gastaram 10 s da reserva e 15 s do banco: restam 5 s de banco.
+        // `a` and `b` spent 10 s of the reserve and 15 s of the bank: 5 s of bank remain.
         assert_eq!(c.ms_until_next_exhaustion(), Some(5_000));
         c.settle(1_000 + 30_000);
         assert_eq!(c.exhausted_active(), ["a", "b"]);
-        // Partida só de aviso: sem prazo.
+        // Warning-only game: no deadline.
         c.enforce_timeouts = false;
         assert_eq!(c.ms_until_next_exhaustion(), None);
     }
@@ -1069,7 +1069,7 @@ mod tests {
         c.grant_response_time(&config(), "r1", &["a".to_string()]);
         c.ready_hero_ids = vec!["a".into()];
         c.players[1].1.planning_locked_by_timeout = true;
-        let back = Clock::from_json(&c.to_json()).expect("volta");
+        let back = Clock::from_json(&c.to_json()).expect("round trip");
         assert_eq!(back, c);
     }
 
@@ -1081,7 +1081,7 @@ mod tests {
             "time_bank_increment_seconds": 5, "max_time_bank_seconds": 120,
             "upgrade_allowance_seconds": 30,
         });
-        let ok = TimeControl::validate(&full).expect("válida");
+        let ok = TimeControl::validate(&full).expect("valid");
         assert_eq!(ok.automatic_turn_limit, 2);
         assert!(ok.enforce_timeouts);
         assert_eq!(
@@ -1146,7 +1146,7 @@ mod tests {
             kinds(with("max_time_bank_seconds", json!(10))),
             ["value_error"]
         );
-        // Aceitos no modo padrão: decimal inteiro, texto numérico, booleano.
+        // Accepted in the default mode: integer decimal, numeric text, boolean.
         for v in [json!(2.0), json!("7"), json!(true)] {
             assert!(TimeControl::validate(&with("planning_allowance_seconds", v)).is_ok());
         }
