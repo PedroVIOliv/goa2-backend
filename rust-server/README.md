@@ -11,7 +11,7 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 | Rules engine, 32 heroes (Cordelia, still in beta, is left out) | Done. Checked decision by decision against the Python engine |
 | Server: REST, WebSocket, draft, undo, rewind, clock, replays, share links, bug reports | Done. Checked against the Python server, and played from the real frontend |
 | Bots on the server: `random`, `heuristic`, `ismcts`, `ismcts` with the trained network | Done |
-| Training-game generator (`gerar`), network checks (`portao`) and the style league (`league`) | Done |
+| Training-game generator (`gerar`), network checks (`portao`), the style league (`league`) and the human yardstick (`human_benchmark`) | Done |
 | Linux x86_64 | Built, tested and measured |
 | macOS on Apple Silicon | Built, tested and measured (MacBook Pro M3 Pro) |
 | Raspberry Pi 4 (Linux aarch64, 1 GB) | **Not tested yet.** The steps below are the plan |
@@ -265,6 +265,19 @@ often it pushes the wave, how games end.
 ./target/release/league --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
 ```
 
+`human_benchmark` is the other half: it redoes games that people played (replays, rules version 12),
+and at every decision a person made it asks a bot what it would have picked. It prints the share of
+agreement by kind of decision (plan card, action, target, zone and tile, card effect, upgrade) next
+to what picking at random would score, and a behaviour table of the people against the bots.
+
+```bash
+# The people's games against the four presets and the classic search
+./target/release/human_benchmark tests/fixtures/replays \
+    --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9
+```
+
+The six replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
+
 ## Repository layout
 
 | Path | What is there |
@@ -272,7 +285,7 @@ often it pushes the wave, how games end.
 | `src/` | The rules engine (crate `goa2`) |
 | `data/` | Heroes, cards, effects and maps, compiled into the binary |
 | `server/` | The REST and WebSocket server (crate `goa2-server`) |
-| `bot/` | Bots, search, the network, and the `gerar`, `portao` and `league` binaries (crate `goa2-bot`) |
+| `bot/` | Bots, search, the network, and the `gerar`, `portao`, `league` and `human_benchmark` binaries (crate `goa2-bot`) |
 | `tests/` | Engine tests and recorded Python games (`tests/fixtures/`) |
 | `tools/` | Python scripts that record Python games and compare the two servers |
 | `docs/` | Design, progress and decisions. Start with `docs/construcao.md` |

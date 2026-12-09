@@ -27,6 +27,8 @@
 //!   the sampled styles, one per hero.
 //! - `behaviour`: what the players of a game do, as counters (whom they hit, how fast they level,
 //!   how often they push, how games end): the league's behaviour table.
+//! - `human`: the human yardstick (`human_benchmark`): recorded games redone, and at each decision a
+//!   person made, what a bot would have picked.
 
 pub mod agent;
 mod answer;
@@ -35,6 +37,7 @@ pub mod determinize;
 mod dodge;
 pub mod driver;
 pub mod generate;
+pub mod human;
 mod knowledge;
 pub mod moves;
 pub mod net;

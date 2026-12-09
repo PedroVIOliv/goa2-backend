@@ -1,6 +1,6 @@
 # The bot in Rust: design
 
-> Version 15 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`) and the league (`league`) plays styles against each other with a behaviour table: new section 9.
+> Version 15 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`) the league (`league`) plays styles against each other with a behaviour table, and the human yardstick (`human_benchmark`) asks a bot what it would pick at every decision a person made in recorded games: new section 9.
 >
 > Version 14 · 09/12/2026 · B12 done (two parts, both only in the Rust; Python is untouched). **The hidden-card draw** (`goa2_bot::determinize`) **keeps what the perspective sees on the table**: Python's draw took off the table a card the hero had played face up in 833 of 4,879 recorded calls (777 lost a card, 56 reordered the discard pile), a defect the Rust had copied on purpose to draw the same; it is fixed on 09/12/2026 and the 4,879 calls now change nothing the perspective sees (3,634 of them have a card on the table); the expected values of `oculto-jogos.jsonl.gz` were recorded again from the Rust (1,008 calls changed) and the search proofs against Python (proofs 1 to 3, the search agent, the hybrid leaf) stayed equal, because no draw moves in their games. **The live server's bots share one set of text notebooks per game** (`Memos`), as the generator's agent does: policy, root prior, decision, network leaf and fallback of every bot hero. The 30-in-60 gate after the fix is 55/60 (B10: 54/60) and the 600-game run against the classic search is a **mirror**, 328/600 (54.7%, interval 50.7% to 58.6%; B10: 315/600), with no conclusion about strength (the lock makes both sides play the rule of thumb); rulers and recipes are in `docs/construcao.md` ("What B12 delivered" and "B12 on the benchmark"); section 8 has the slice (the former B12, the batch evaluator, is now B13).
 >
@@ -887,6 +887,165 @@ What the numbers say:
   54% in 2v2), so a training game that draws a style per hero gets opponents of every strength, and
   some of them (`sampled:1`, `sampled:4`) lose to every preset.
 - A rule-of-thumb game lasts 7 to 8 rounds in 3v3 and 8 to 9 in 2v2; none reached the round cap.
+
+**The same presets inside the classic search (09/12, `--bot classic --pairs 96`, 192 games a cell,
++-7 points).** One material-score search per team with 9 simulations per decision, the team's rules
+of thumb playing the style inside it. The thumb runs above are the plain rule of thumb; here the
+search chooses the card and the actions and the style only shapes what the search assumes and
+continues with. 3v3 took 36.8 minutes on eight threads and 2v2 17.7.
+
+`3v3, classic bot (9 simulations), 96 seeds per pair, first seed 50000, 36.8 min`
+
+```
+row beats col         brawler          farmer          pusher        cautious      all others
+brawler                -  71.4±6.3 (192)  66.0±6.7 (191)  47.1±7.0 (191)  61.5±4.0 (574)
+farmer    28.6±6.3 (192)               -  43.8±6.9 (192)  39.8±6.9 (191)  37.4±3.9 (575)
+pusher    34.0±6.7 (191)  56.2±6.9 (192)               -  46.6±7.0 (191)  45.6±4.1 (574)
+cautious  52.9±7.0 (191)  60.2±6.9 (191)  53.4±7.0 (191)               -  55.5±4.1 (573)
+1148 games (0 without a winner, 4 failed); each cell is the row's win rate, 95% interval, decided games
+
+player     games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
+brawler      574    26.1%    2.71   4.14   5.22    0.94     6.5      84.0%       1.9%      14.1%       0.0%       0.0%
+farmer       575    47.6%    2.68   3.90   5.10    1.58     7.0      70.3%       8.9%      20.9%       0.0%       0.0%
+pusher       574    41.1%    2.70   4.00   5.18    1.53     7.1      72.5%       9.4%      18.1%       0.0%       0.0%
+cautious     573    26.7%    2.62   3.98   5.06    0.94     6.7      77.1%       4.5%      18.3%       0.0%       0.0%
+```
+
+`2v2, classic bot (9 simulations), 96 seeds per pair, first seed 50000, 17.7 min`
+
+```
+row beats col         brawler          farmer          pusher        cautious      all others
+brawler                -  68.8±6.5 (192)  66.1±6.6 (192)  53.6±7.0 (192)  62.8±3.9 (576)
+farmer    31.2±6.5 (192)               -  49.0±7.0 (192)  46.9±7.0 (192)  42.4±4.0 (576)
+pusher    33.9±6.6 (192)  51.0±7.0 (192)               -  47.9±7.0 (192)  44.3±4.0 (576)
+cautious  46.4±7.0 (192)  53.1±7.0 (192)  52.1±7.0 (192)               -  50.5±4.1 (576)
+1152 games (0 without a winner, 0 failed); each cell is the row's win rate, 95% interval, decided games
+
+player     games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
+brawler      576    32.6%    2.63   3.92   4.96    1.09     7.6      83.3%       4.2%      12.5%       0.0%       0.0%
+farmer       576    57.0%    2.73   3.90   5.01    1.67     8.1      61.5%      15.1%      23.4%       0.0%       0.0%
+pusher       576    50.4%    2.70   3.95   5.06    1.61     8.2      67.4%      12.2%      20.5%       0.0%       0.0%
+cautious     576    33.4%    2.62   3.81   4.93    0.97     7.7      73.6%       5.4%      21.0%       0.0%       0.0%
+```
+
+- **The order is the same as with the plain rule of thumb**: the brawler wins 62% of its games
+  against the others (3v3: 61.5 +-4.0; 2v2: 62.8 +-3.9), the cautious style 55% and 51%, the pusher
+  46% and 44%, the farmer 37% and 42%. The search does not make the styles equal.
+- **The search widens the gap of the farmer** (48% against the others with the plain rule of thumb,
+  37% with the search in 3v3) and leaves the cautious style close to the brawler (the brawler wins
+  47.1 +-7.0 of the games against it in 3v3 and 53.6 +-7.0 in 2v2).
+- **The styles still show in the table**: the share of minions among the picks (26%, 48%, 41%, 27%
+  in 3v3) and the pushes per game (0.9 to 1.6) are what they were with the plain rule of thumb.
+- **4 of the 1,152 games in 3v3 failed** with the search's own guard, `the simulation does not
+  advance (unchanged ACTION_COMPLETE)`: phase `RESOLUTION`, stack empty, no request, in rounds 5 to
+  7 (seeds 50020, 50057 twice and 50094; the 2v2 ran with none). The league drops a failed game
+  (it is counted in the totals line, not in the matrix). One reproduction:
+  `league --styles brawler,pusher --bot classic --pairs 1 --first-seed 50020` (the pair fails; the
+  brawler mirror at seed 50057 does not). Not investigated here: whether a style's trajectory
+  reaches a state that the search cannot leave (the same guard guards the production search) or the
+  styles' plumbing causes it is open. The league of the plain rule of thumb, with no search, ran 21,504
+  games with none.
+
+**The human yardstick (`human_benchmark`).** The league measures bots against bots. Nothing yet
+measured them against people, and that is the point of the styles: a bot that wins the league may
+still play nothing like the table it will sit at. `human_benchmark` reads recorded games (the
+server's replay `.jsonl`, rules version 12; `.jsonl.gz` is read as it is), redoes each one with the
+engine's own replay code and, at every decision a person made, rebuilds the state just before it and
+asks each bot what it would have picked.
+
+- **Who is the person.** The server marks a decision it made for a bot with `"automatic": true`. A
+  hero with at least one `input` record without the flag is a human hero, and all its decisions
+  count: the card it committed in planning and its inputs. A hero with none is a bot (or had nothing
+  to choose) and is not counted.
+- **Agreement.** A decision agrees when the bot picks exactly what the person did. For a tile there
+  are two rows: the same zone and the exact tile. The `chance` column is what picking at random among
+  the options would agree (the mean of 1 over the options; for the zone row, the share of the options
+  that lie in the person's zone; skipping counts as one more option where the request lets the player
+  skip). The kinds: the card committed in planning (`plan`), the action on a card (`action`), a unit
+  or token picked (`target`), a tile (`hex`), a card inside an effect (`card`), the upgrade
+  (`upgrade`) and the rest (`other`).
+- **Which bot.** `thumb[:STYLE]`, `classic[:STYLE]` or `hybrid[:STYLE]` (`--model`). A search bot is
+  asked as it plays: one search per decision, determinizing what the hero cannot see, so no bot reads
+  a hidden card.
+- **The behaviour table** has the league's columns and a row for the people: the same requests
+  answered by each bot (whom it hits: the share of minions among the units it picks), the levels at
+  rounds 3, 5 and 7 of the people's heroes next to the other heroes of the same games, and, with
+  `--play N`, the bot's own games (both seats, seeds from `--first-seed`) for the columns that need a
+  whole game.
+- **Memory.** One replay at a time (its records, its state and one agent per bot) and counters.
+- A game that stops halfway (a record the engine does not accept) is counted, its first reason is
+  printed, and the others go on. A replay that cannot be read at all is reported on stderr.
+
+```bash
+cargo build --release -p goa2-bot --bins
+# the six recorded games in tests/fixtures/replays against the four presets and the classic search
+./target/release/human_benchmark tests/fixtures/replays \
+    --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9 --play 20
+# the production search with the network
+./target/release/human_benchmark tests/fixtures/replays --bot hybrid --model tests/fixtures/rede/h3-b.goa2net
+```
+
+The six games are the ones in `tests/fixtures/replays/`. Five replay to the end (one of them with
+rewinds and rollbacks). The sixth, `8ea6a1597695`, stops in round 1, turn 2: after Neb'Kher's `NO`
+the engine asks him a number (options `[2]`) where the record goes on to Razzle. It is a recorded
+game the Rust engine does not follow (not looked into here), and it is kept as the test that a game
+that does not replay is counted and explained, not fatal.
+
+**First results (09/12, six games, one person at the table in each).** 125 plan decisions, 217
+actions, 93 targets, 82 tiles; one game stopped in round 1, so it brings only its first decisions.
+The intervals are wide (a few hundred decisions): they say where a bot is clearly away from the
+people, not who is closer.
+
+```
+kind                  n   chance     thumb:brawler      thumb:farmer      thumb:pusher    thumb:cautious           classic
+plan (card)         125    36.1%    46.4±8.6 (125)    48.8±8.6 (125)    48.0±8.6 (125)    52.0±8.6 (125)    42.4±8.5 (125)
+action              217    60.2%    89.4±4.1 (217)    89.4±4.1 (217)    89.4±4.1 (217)    89.4±4.1 (217)    90.3±4.0 (217)
+target               93    64.3%     67.7±9.3 (93)     64.5±9.5 (93)     64.5±9.5 (93)     67.7±9.3 (93)     68.8±9.3 (93)
+hex (zone)           82    57.7%     82.9±8.1 (82)     81.7±8.3 (82)     81.7±8.3 (82)     82.9±8.1 (82)     84.1±7.9 (82)
+hex (tile)           82    10.8%    32.9±10.0 (82)    35.4±10.1 (82)    35.4±10.1 (82)    32.9±10.0 (82)     30.5±9.8 (82)
+card (effect)        23    57.4%    91.3±12.2 (23)    91.3±12.2 (23)    91.3±12.2 (23)    91.3±12.2 (23)    95.7±10.1 (23)
+upgrade              26    28.5%    15.4±13.7 (26)    34.6±17.2 (26)    26.9±16.2 (26)    19.2±14.7 (26)    19.2±14.7 (26)
+other                12    54.9%    75.0±22.2 (12)    75.0±22.2 (12)    75.0±22.2 (12)    75.0±22.2 (12)    83.3±20.1 (12)
+6 games; 0 human records unreadable, 1 games stopped early; each cell is the share of the person's decisions the bot would have picked the same way (95% interval)
+
+player                           games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
+human                                5    50.0%    3.20   5.20   7.00    1.60     6.4     100.0%       0.0%       0.0%       0.0%       0.0%
+bots in those games                  0        -    2.68   4.12   5.20       -       -          -          -          -          -          -
+thumb:brawler (same requests)        0    60.3%       -      -      -       -       -          -          -          -          -          -
+thumb:farmer (same requests)         0    66.2%       -      -      -       -       -          -          -          -          -          -
+thumb:pusher (same requests)         0    66.2%       -      -      -       -       -          -          -          -          -          -
+thumb:cautious (same requests)       0    60.3%       -      -      -       -       -          -          -          -          -          -
+classic (same requests)              0    54.4%       -      -      -       -       -          -          -          -          -          -
+thumb:brawler (own games)           40    23.2%    2.60   3.88   5.10    1.02     6.8     100.0%       0.0%       0.0%       0.0%       0.0%
+thumb:farmer (own games)            40    48.3%    2.83   4.14   5.33    1.82     8.2      60.0%      25.0%      15.0%       0.0%       0.0%
+thumb:pusher (own games)            40    42.2%    2.74   4.02   5.20    1.62     8.0      60.0%      20.0%      20.0%       0.0%       0.0%
+thumb:cautious (own games)          40    24.5%    2.51   3.85   4.92    1.05     7.0     100.0%       0.0%       0.0%       0.0%       0.0%
+classic (own games)                 40    20.8%    2.52   4.00   5.08    1.00     6.5     100.0%       0.0%       0.0%       0.0%       0.0%
+```
+
+- **A bot agrees with a person where the options are many, and not where they are few.** The
+  card committed in planning: 42% (classic) to 52% (cautious) against 36% by chance; the zone of a
+  tile: 82 to 84% against 58%; the exact tile 30 to 35% against 11%; the action 89 to 90% against
+  60% (and the same for every preset). The target:
+  65 to 69% against 64%, no better than chance: a person picks a hero or a minion on purpose and the
+  rule of thumb scores the two the same unless a style tells it otherwise, and no preset
+  reproduces the choice. The upgrade (26 decisions): 15% to 35% against 28%, nothing to say.
+- **The people pick heroes more than any preset does at the same requests**: 50.0% of the enemy
+  units they picked were minions, against 60.3% (brawler, cautious), 66.2% (farmer, pusher) and
+  54.4% (classic). Compare the rows "same requests" only with the person's row, not with
+  "own games": those are other situations (a bot's own games reach positions that a
+  person's games do not).
+- **The people level faster than any style does.** The person's hero reached 3.20, 5.20 and 7.00
+  at the start of rounds 3, 5 and 7, the bots of the same games 2.68, 4.12 and 5.20, and the bots in
+  their own games 2.5 to 2.8, 3.9 to 4.1 and 4.9 to 5.3 for every preset and the classic search.
+  This is five games with one person each, so it is a direction and not a measure; but it is
+  the largest gap in the whole table, and the styles do not span it: their levels differ by less than half a level.
+  A style that values the experience (the kills and the minions that pay for it) is the first knob to
+  look for.
+- **No preset is the person.** The cautious style has the best plan agreement (52%) and the classic
+  search the worst (42%); within the intervals (+-8.6), nobody can be ranked. The yardstick is
+  for the day there are more recorded games: the command takes a folder, and the counters keep nothing
+  else.
 
 ## Not confirmed
 
