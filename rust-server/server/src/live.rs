@@ -203,6 +203,9 @@ pub struct GameLog {
     header: Option<String>,
     /// O `meta.json` mudou e a gravação falhou: a próxima tentativa o escreve de novo.
     meta_dirty: bool,
+    /// Uma escrita de linha falhou: o fim do arquivo pode ter uma linha pela metade, que a próxima
+    /// gravação apara antes de escrever (`store::trim_partial_line`).
+    torn: bool,
     /// O teto do backlog estourou: nada mais é escrito (o arquivo continua um prefixo que se
     /// refaz) e o rewind é recusado, porque refazer do arquivo daria outra partida.
     failed: bool,
@@ -232,6 +235,7 @@ impl GameLog {
             backlog: VecDeque::new(),
             header: None,
             meta_dirty: false,
+            torn: false,
             failed: false,
         }
     }
@@ -267,8 +271,15 @@ impl GameLog {
             })?;
             self.header = None;
         }
+        if self.torn {
+            store::trim_partial_line(&self.path)?;
+            self.torn = false;
+        }
         while let Some(line) = self.backlog.front() {
-            store::append_line(&self.path, line)?;
+            if let Err(e) = store::append_line(&self.path, line) {
+                self.torn = true;
+                return Err(e);
+            }
             self.backlog.pop_front();
         }
         if self.meta_dirty {
@@ -279,13 +290,14 @@ impl GameLog {
     }
 
     /// `flush`, avisando só quando o estado do disco muda (falhou agora, ou voltou).
-    fn try_flush(&mut self, game: &str) -> bool {
+    fn try_flush(&mut self) -> bool {
         let before = self.is_behind();
         match self.flush() {
             Ok(()) => {
                 if before {
                     log(&format!(
-                        "partida {game}: o disco voltou a gravar, o log está em dia"
+                        "partida {}: o disco voltou a gravar, o log está em dia",
+                        self.meta.game_id
                     ));
                 }
                 true
@@ -293,7 +305,8 @@ impl GameLog {
             Err(e) => {
                 if !before {
                     log(&format!(
-                        "partida {game}: não consegui gravar em {}: {e}; a partida segue e o log espera o disco",
+                        "partida {}: não consegui gravar em {}: {e}; a partida segue e o log espera o disco",
+                        self.meta.game_id,
                         self.path.display()
                     ));
                 }
@@ -331,8 +344,7 @@ impl GameLog {
         }
         let waiting = self.backlog.len();
         self.backlog.push_back(line);
-        let game = self.meta.game_id.clone();
-        if self.try_flush(&game) {
+        if self.try_flush() {
             self.decisions += usize::from(decision);
             return Ok(());
         }

@@ -45,6 +45,8 @@ As partidas:
 - `efeitos-completos`: o `add_effect` com o `ActiveEffect` inteiro (ficha, escopo de linha e de
   zona, casa de origem, divisão e isolamento da topologia, barreira, cor nomeada) e o
   BASIC_ACTION_STAT_BONUS, com a rodada jogada por cima para os efeitos pesarem nas contas;
+- `efeitos-piso` (lote D): o piso `apply_stat_value_only_if_result_at_least` de um efeito de valor
+  (`get_computed_stat`), que só a Cordelia (herói beta) usa;
 - `melhoria-sem-opcoes`: o `UPGRADE_PHASE` com todo herói pendente só com cartas de nível III
   (montado com `move_card`): o pedido sai sem opção e a resposta o repete;
 - `aborto-combate`, `repeticao-razzle-*`, `necromancia-refeita` (lote C): o `force_actor`, o
@@ -762,6 +764,35 @@ async def efeitos_completos(ref, workdir, full):
     return t
 
 
+async def efeitos_piso(ref, workdir, full):
+    """O piso `apply_stat_value_only_if_result_at_least` de um efeito de valor (`get_computed_stat`):
+    só a Cordelia (herói beta) o usa, e o `add_effect` do override o monta. O bônus vale se o valor já
+    somado com ele chega ao piso, e o seguinte confere o resultado do anterior; o que não chega é
+    recusado sem mexer no valor. Movimento e iniciativa, com a rodada jogada por cima: os pedidos de
+    casa (o alcance) e a ordem dos turnos pesam o valor."""
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "efeitos-piso", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261208, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    add = lambda eid, source, **kw: ap("patch", "add_effect",  # noqa: E731
+                                       {"effect": effect_payload(f"eff_e_{eid}", source, **kw)})
+    for eid, stat, value, floor in ((150, "MOVEMENT", 2, -50), (151, "MOVEMENT", -1, 99),
+                                    (152, "MOVEMENT", 1, 4), (153, "INITIATIVE", 3, -50),
+                                    (154, "INITIATIVE", -2, 20), (155, "INITIATIVE", -3, 1)):
+        await add(eid, A, stat_type=stat, stat_value=value,
+                  apply_stat_value_only_if_result_at_least=floor)
+    t.watch_next = True
+    for hero in (A, B):  # uma carta com movimento: o pedido de casa mostra o alcance já somado
+        card = next(str(c.id) for c in sorted(hero_of(t, hero).hand, key=lambda c: str(c.id))
+                    if "MOVEMENT" in {a.name for a in c.secondary_actions}
+                    or c.primary_action.name == "MOVEMENT")
+        await t.say(hero, {"type": "COMMIT_CARD", "card_id": card})
+    await t.play_round(choose=lambda req: "MOVEMENT" if req["type"] == "CHOOSE_ACTION"
+                       and any(o["id"] == "MOVEMENT" for o in req["options"]) else None)
+    t.close()
+    return t
+
+
 async def melhoria_sem_opcoes(ref, workdir, full):
     """`ResolveUpgradesStep` com herói pendente e só cartas de nível III na mão: o pedido sai sem
     opção alguma e qualquer resposta o faz sair de novo (só um override monta o caso)."""
@@ -1134,7 +1165,7 @@ async def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
         for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2,
-                     efeitos_completos, melhoria_sem_opcoes, aborto_combate,
+                     efeitos_completos, efeitos_piso, melhoria_sem_opcoes, aborto_combate,
                      repeticao_razzle_negada, repeticao_razzle_livre,
                      repeticao_razzle_sem_pecas, necromancia_refeita,
                      torta_machado_corpo_a_corpo, torta_machado_a_distancia, torta_movimento,

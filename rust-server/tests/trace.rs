@@ -821,18 +821,32 @@ fn replay(
             }
             // O contrato: o pedido inteiro, com o texto e as opções na ordem do Python.
             contract.request(game, st, &d["request"])?;
-            // Uma resposta torta (`gravar_situacoes.py`): uma casa que o pedido não ofereceu. O
-            // passo a recusa e repete o pedido, como o Python.
+            // Uma resposta torta (`gravar_situacoes.py`): uma casa, carta, unidade ou número que o
+            // pedido não ofereceu. O passo a recusa e repete o pedido, como o Python.
             if d["crooked"] == true {
-                // Uma casa ({q, r, s}) ou uma carta (o id).
+                // Uma casa ({q, r, s}), um número, uma carta ou uma unidade (o id).
                 let c = |k: &str| d["answer"][k].as_i64().map(|v| v as i8);
-                let sel = match (d["answer"].as_str(), c("q"), c("r")) {
-                    (Some(id), _, _) => game
+                let sel = match (d["answer"].as_str(), d["answer"].as_i64(), c("q"), c("r")) {
+                    (_, Some(n), _, _) => Some(Sel::Int(n)),
+                    (Some(id), _, _, _) => game
                         .cards
                         .iter()
                         .position(|card| card.id == id)
-                        .map(|i| Sel::Card(i as CardId)),
-                    (None, Some(q), Some(r)) => Some(Sel::Hex(Hex::new(q, r))),
+                        .map(|i| Sel::Card(i as CardId))
+                        .or_else(|| {
+                            st.entities
+                                .iter()
+                                .position(|e| game.entity_py_id(e) == id)
+                                .map(|e| Sel::Entity(e as EntityId))
+                        })
+                        // Um texto que não é número (`int("abc")` falha no Python): o motor do Rust
+                        // não tem como guardá-lo (o servidor o recusa antes, diferença de propósito
+                        // da seção 7 do desenho do servidor); chega ao passo qualquer escolha que
+                        // não é número, e o desfecho é o mesmo: o pedido se repete.
+                        .or_else(|| {
+                            (req.kind == ReqKind::SelectNumber).then_some(Sel::Choice(Choice::Skip))
+                        }),
+                    (None, None, Some(q), Some(r)) => Some(Sel::Hex(Hex::new(q, r))),
                     _ => None,
                 };
                 let sel =

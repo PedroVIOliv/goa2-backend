@@ -248,8 +248,7 @@ NAO_COBERTO = {
         "3", "inalcançável na versão 12: só o caminho legado (`rules_version` abaixo de `SHARED_ACTION_LIFECYCLE`) monta o movimento primário "
              "da defesa forçada; o `defesa-forcada-impedida` de `situacoes-acao` conferiu o resto"),
     "goa2/domain/hex.py::Hex._round": (
-        "1", "arredondamento do hex fracionário (linha de visão e alcance diagonal); o Rust refaz com inteiros. "
-             "Alcançar: um filtro de linha reta ou de visão com ponto fracionário"),
+        "3", "código morto: nenhum chamador em `goa2/` nem em `automata/` (só a definição); o Rust não tem o arredondamento do hex fracionário"),
     "goa2/domain/time_control.py::finish_game_clock": (
         "1", "para o relógio da partida no fim do jogo. Alcançar: partida com relógio que acaba por `GAME_OVER` "
              "(a sonda `--relogio` parou antes)"),
@@ -413,18 +412,15 @@ _ALC_LINHAS = {
     "engine/phases.py::commit_card": "`COMMIT_CARD` fora da fase, herói ausente, terceira carta ou depois de passar (avisos e `ValueError`)",
     "engine/phases.py::uncommit_card": "desfazer a carta fora da fase, de herói ausente ou a segunda carta pendente (152-157)",
     "engine/rules.py::_controller_id": "controlador de ficha pelo dono (`owner_id`)",
-    "engine/rules.py::_entity_team": "time de uma peça pelo dono e de um herói pelo id (197-203)",
     "engine/rules.py::can_perform_card_primary": "carta só de habilidade (`ActionType.SKILL`)",
     "engine/rules.py::find_reachable_hexes": "alcance sem vizinhos livres e obstáculo no caminho",
     "engine/rules.py::find_reachable_with_mines": "alcance com mina inimiga no caminho (`is_enemy_mine`)",
-    "engine/rules.py::validate_movement_path": "caminho com obstáculo passável por ficha e destino obstáculo (114-174)",
     "engine/session.py::GameSession._determine_winner": "vencedor pelos contadores de vida (a função inteira nunca roda: o fim por contador vem de outro caminho)",
     "engine/session.py::GameSession.rollback": "desfazer sem snapshot levanta `ValueError` (REST 400, WS `ERROR`)",
     "engine/setup.py::_normalize_game_type": "`game_type` fora de QUICK/LONG levanta `ValueError`; o Rust confere no `POST /games`",
     "engine/setup.py::GameSetup.create_game": "semente derivada do id quando não vem `seed` (146, 155) e mapa sem faixa (160)",
     "engine/stats.py::_matches_affects_filter": "conferido na versão 5 (`efeitos-filtros`: os nove `affects`, fonte aliada e inimiga, com o pedido que ficou em aberto de cada jogada conferido); sobram 102 (fonte ou alvo sumido) e 141 (filtro desconhecido): guardas",
-    "engine/stats.py::get_computed_stat": "piso `minimum_result` que corta o bônus (323-325) e bônus condicionais",
-    "engine/steps/cards.py::CountCardsStep.resolve": "contar cartas na mão, no baralho e jogadas (só o descarte foi contado)",
+    "engine/stats.py::get_computed_stat": "conferido na versão 6 (`efeitos-piso`: o piso `apply_stat_value_only_if_result_at_least`, aceito e recusado, em movimento e iniciativa); sobram 262 (o bônus de ação básica, só da carta `is_basic`: a família Broom da Cordelia, beta) e as guardas 169, 229, 279 e 286",
     "engine/steps/cards.py::DiscardCardStep.resolve": "descartar a carta do turno (`discard_source = current_turn`)",
     "engine/steps/cards.py::DiscardCardStep.resolve._find": "achar a carta no slot do turno",
     "engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve": "matador vindo do contexto (`killer_key`)",
@@ -449,7 +445,7 @@ _ALC_LINHAS = {
     "engine/steps/effects.py::OfferPassiveStep.resolve": "passiva concedida por efeito de outra carta (`provider_effect`)",
     "engine/steps/markers.py::PlaceTokenStep.resolve": "casa com ficha já posta reaproveita a ficha (`output_key`)",
     "engine/steps/markers.py::PlaceTokensInLineStep.resolve": "origem de `origin_key` ou do ator",
-    "engine/steps/markers.py::PlaceTurretStep.resolve": "dono vindo do contexto e casa ocupada",
+    "engine/steps/markers.py::PlaceTurretStep.resolve": "conferido na leitura da versão 6: as duas montagens (Trinkets, Salvage e Redeploy) levam `owner_id`, vêm de um `SelectStep` obrigatório de casa livre; sobra 796 (o passo pulado por `active_if_key` quando a opção escolhida não é a de pôr a Turret: alcançável, falta a mesa do Trinkets que escolhe a opção 2 ou 3); 800, 807-808, 812 e 814 são guarda",
     "engine/steps/markers.py::RemoveTurretStep.resolve": "saída `output_key` com a Turret retirada",
     "engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id": "quem anda vindo de `unit_key`",
     "engine/steps/movement.py::MinePathChoiceStep.resolve": "sem mina no caminho e escolha torta pede de novo",
@@ -459,8 +455,7 @@ _ALC_LINHAS = {
     "engine/steps/movement.py::TriggerMineStep.resolve": "minas e vítima vindas do contexto",
     "engine/steps/phases.py::EndPhaseCleanupStep._retrieve_cards": "carta do turno ainda jogada no fim da rodada expira seus efeitos (215)",
     "engine/steps/pieces.py::ChooseActingPieceStep.resolve": "escolha inválida da peça (Razzle) pede de novo",
-    "engine/steps/pieces.py::RazzleMirroredPushStep._preview_push": "prévia do empurrão espelhado da Razzle (402-431)",
-    "engine/steps/pieces.py::RazzleMirroredPushStep.resolve": "empurrão espelhado da Razzle (249-285)",
+    "engine/steps/pieces.py::RazzleMirroredPushStep._preview_push": "conferido na versão 6 (`situacoes-razzle`: a mina no meio do caminho e a mina no fim, que o empurrão solta); sobra 415 (`are_connected` falso: só um efeito de topologia dividindo a linha do empurrão) e guardas 402, 406 (alvo sem casa, direção que não é de vizinho) e 413 (o fim do mapa: o contorno dos 6 mapas é terreno, nunca casa livre)",
     "engine/steps/pieces.py::RemoveHeroPieceStep.resolve": "Razzle com uma só peça e remoção inválida (512, 541-542)",
     "engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex": "origem vinda de `origin_key`",
     "engine/steps/pieces.py::SpawnHeroPieceStep.resolve": "casa inválida de nascimento da peça pede de novo",
@@ -526,6 +521,18 @@ _ALC_LINHAS = {
 for _k, _n in _ALC_LINHAS.items():
     _veredito("1", ALC + _n, _k)
 
+_veredito("3", V12 + "114 e 117 nenhum dos 3 chamadores (`MoveUnitStep`, o passo da ficha e o respawn do lacaio) leva à saída: cada um separa antes o `start == end` e o alcance vem de uma casa já escolhida num `SelectStep` (com alcance 0 não há casa); "
+          "124-125, 155 e 160-174 só rodam sem `state` (o `topology` é nulo): os 3 chamadores passam `state`, e todo `GameState` tem `validator`. Lido, não provado por partida",
+          "engine/rules.py::validate_movement_path")
+_veredito("3", V12 + "197-200 só com uma ficha como quem age (o jogo só põe herói, peça ou lacaio em `current_actor_id` e `source_id`; o `add_effect` do override com ficha de fonte o Rust recusa, diferença de propósito de `efeitos-completos`); "
+          "202-203 só com um id que não é entidade mas é herói, e todo herói é entidade",
+          "engine/rules.py::_entity_team")
+_veredito("3", V12 + "as seis montagens do jogo (Takahide, Garrus, Rowenna, Brogan) contam só o descarte (`CardContainerType.DISCARD`); a mão, o baralho e as jogadas (1479-1489) e as guardas (1464-1465, 1474-1475, 1491) nenhuma carta monta",
+          "engine/steps/cards.py::CountCardsStep.resolve")
+_veredito("3", GUARDA + "conferido na versão 6 (`situacoes-razzle`: a Magic Trick com o inimigo ao lado e uma mina atrás dele, empurrão de 1 casa e de 2, a resposta torta a `SELECT_UNIT` e a `SELECT_NUMBER` em número e em texto; "
+          "a mutação do Rust que aceita o alvo que o pedido não ofereceu, a que não solta a mina do fim e a que a trata como parede derrubam o teste). Sobram 249 (`should_skip`: o passo não leva `active_if_key`), 254 (a peça que age fora do tabuleiro: "
+          "o herói derrotado não joga), 273 e 277 (o alvo está escolhido e a distância 0 é sempre legal)",
+          "engine/steps/pieces.py::RazzleMirroredPushStep.resolve")
 _veredito("3", V12 + "legado (`rules_version` abaixo de `SHARED_ACTION_LIFECYCLE`): o movimento primário da defesa forçada e a guarda do herói e da carta (1822-1883)",
           "engine/steps/movement.py::ForceDefenseCardMovementStep.resolve")
 _veredito("3", V12 + "1034 e 1084-1088 são do legado (antes da versão 11 a ficha não bloqueava a casa e era limpa no respawn); 1051-1052 (nenhuma casa vazia) e 1072-1073 (casa que não monta um `Hex`) são guarda; o resto foi conferido em `situacoes-respawn`",
