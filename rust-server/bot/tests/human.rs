@@ -1,0 +1,149 @@
+//! The human yardstick: recorded games are redone, every human decision is asked of the bots.
+
+use flate2::read::GzDecoder;
+use goa2::data::heroes;
+use goa2::domain::state::GameType;
+use goa2_bot::generate::league::{Bot, Setup};
+use goa2_bot::generate::plan::{PRODUCTION_POOL, parse_pool};
+use goa2_bot::human::{Kind, Report, Spec, parse_spec, replay_game};
+use std::io::Read;
+use std::path::PathBuf;
+
+/// Recorded games that the engine redoes to the end (rewinds, rollbacks and uncommits included).
+const REPLAYS: [&str; 5] = [
+    "076f224b79f2",
+    "4aa7a270ccab",
+    "ab482f6d7775",
+    "e0c5bcd33d9f",
+    "fd88f5cd1711",
+];
+
+/// A recorded game that stops halfway: the engine asks a number where the record has `NO`
+/// (round 1, turn 2). Kept to check that a game that does not replay is counted and explained,
+/// not fatal.
+const STOPPING: &str = "8ea6a1597695";
+
+fn replay(name: &str) -> String {
+    let path: PathBuf = [
+        env!("CARGO_MANIFEST_DIR"),
+        "..",
+        "tests",
+        "fixtures",
+        "replays",
+        &format!("{name}.jsonl.gz"),
+    ]
+    .iter()
+    .collect();
+    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut text = String::new();
+    GzDecoder::new(file)
+        .read_to_string(&mut text)
+        .expect("a gzip file");
+    text
+}
+
+fn template() -> Setup {
+    Setup {
+        bot: Bot::Thumb,
+        size: 3,
+        pool: parse_pool(PRODUCTION_POOL),
+        heroes: heroes().expect("the heroes"),
+        map: "forgotten_island".into(),
+        game_type: GameType::Long,
+        iterations: 9,
+        max_rounds: 40,
+        max_steps: 50_000,
+        net: None,
+    }
+}
+
+fn specs(list: &[&str]) -> Vec<Spec> {
+    list.iter()
+        .map(|t| parse_spec(t, &template()).expect("a bot"))
+        .collect()
+}
+
+fn run(names: &[&str], bots: &[&str]) -> Report {
+    let specs = specs(bots);
+    let mut report = Report::new(&specs);
+    let heroes = heroes().expect("the heroes");
+    for name in names {
+        replay_game(&mut report, &replay(name), &specs, &heroes)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    report
+}
+
+/// All five recorded games are redone to the end, every human record becomes a choice the engine
+/// offered, and the counters add up.
+#[test]
+fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
+    let report = run(&REPLAYS, &["thumb:brawler", "thumb:farmer"]);
+    assert_eq!(report.games, 5);
+    assert_eq!((report.unreadable, report.stopped), (0, 0));
+    for k in Kind::ALL {
+        let n = report.decisions[k as usize];
+        for same in &report.same {
+            assert!(same[k as usize] <= n, "{}", k.name());
+        }
+        assert!(report.chance[k as usize] <= f64::from(n) + 1e-9);
+    }
+    // One human hero a game: a plan every turn, and choices of every kind but the rare ones.
+    assert!(report.decisions[Kind::Plan as usize] >= 5 * 15);
+    assert!(report.decisions[Kind::Action as usize] > 0);
+    assert!(report.decisions[Kind::Target as usize] > 0);
+    assert!(report.decisions[Kind::Zone as usize] > 0);
+    // A tile row counts the zone row's decisions too, and the zone is as easy to hit or easier.
+    assert_eq!(
+        report.decisions[Kind::Zone as usize],
+        report.decisions[Kind::Tile as usize]
+    );
+    assert!(report.chance[Kind::Zone as usize] >= report.chance[Kind::Tile as usize]);
+    // The person's row: his picks, and the games of his team.
+    assert!(report.human.enemy_minions + report.human.enemy_heroes > 0);
+    assert_eq!(report.human.games, 5);
+    assert!(report.stops.is_empty());
+    assert!(report.agreement_table().contains("target"));
+}
+
+/// The yardstick is a function of the replay: the same games asked twice count the same, and a
+/// bot's answer does not depend on which bots were asked before it.
+#[test]
+fn the_counters_repeat_and_do_not_depend_on_the_other_bots() {
+    let names = ["e0c5bcd33d9f", "076f224b79f2"];
+    let both = run(&names, &["thumb:brawler", "thumb:cautious"]);
+    let alone = run(&names, &["thumb:cautious"]);
+    assert_eq!(both.decisions, alone.decisions);
+    assert_eq!(both.same[1], alone.same[0]);
+    let again = run(&names, &["thumb:brawler", "thumb:cautious"]);
+    assert_eq!(both.same, again.same);
+}
+
+/// A game that does not replay to the end is counted, explained, and does not stop the others.
+#[test]
+fn a_game_that_stops_is_counted_and_explained() {
+    let report = run(&[STOPPING, REPLAYS[0]], &["thumb:brawler"]);
+    assert_eq!(report.games, 2);
+    assert_eq!(report.stops.len(), report.stopped as usize);
+    assert!(report.stopped <= 1);
+    assert!(report.decisions[Kind::Plan as usize] > 0);
+}
+
+/// A rule of thumb agrees with a person more than picking at random does, where the options are
+/// many: the card committed in planning, the action and the zone of the tile. (Not the target: a
+/// person picks a hero or a minion on purpose, and the rule of thumb scores them the same.)
+#[test]
+fn the_rule_of_thumb_beats_chance_on_plans_actions_and_zones() {
+    let report = run(&REPLAYS, &["thumb:brawler"]);
+    for kind in [Kind::Plan, Kind::Action, Kind::Zone] {
+        let k = kind as usize;
+        let n = f64::from(report.decisions[k]);
+        let agreement = f64::from(report.same[0][k]) / n;
+        let chance = report.chance[k] / n;
+        assert!(
+            agreement > chance,
+            "{}: {agreement:.3} against chance {chance:.3}",
+            kind.name()
+        );
+    }
+}
