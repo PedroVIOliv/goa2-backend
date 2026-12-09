@@ -1,18 +1,18 @@
-# Como o jogo ao vivo usa o motor Rust
+# How live play uses the Rust engine
 
 Type: grilling
 Status: closed
 
 ## Question
 
-Quando o Pedro decidir trocar, como o servidor do jogo ao vivo passa a usar o Rust: fica em Python chamando o motor por uma ponte, ou também vai para o Rust? E o que acontece com o que hoje mora no servidor:
-- as regras, como o empate de iniciativa;
-- os 2 acessos ao interior do motor;
-- a visão por jogador e os eventos para o frontend;
-- a persistência e o replay?
+When Pedro decides to switch, how does the live-play server start using Rust: does it stay in Python calling the engine through a bridge, or does it also go to Rust? And what happens to what lives in the server today:
+- the rules, such as the initiative tie;
+- the 2 accesses to the engine's interior;
+- the per-player view and the events for the frontend;
+- persistence and replay?
 
-Pelo inventário, essa resposta decide metade das linhas "fica igual". Trocar de fato é decisão do Pedro e está fora do escopo; aqui se decide só como seria.
+According to the inventory, this answer decides half of the "stays the same" lines. The actual switch is Pedro's decision and is out of scope; here we decide only how it would be.
 
 ## Answer
 
-Decidido pelas regras fundamentais do Jonathan (07/12/2026, `CLAUDE.md`): o backend Rust substitui o backend Python 100%, servidor incluído, e tem de funcionar com o frontend da main sem mudar o frontend. Não há ponte com o Python. O que o frontend espera está em `docs/pesquisa/contrato-frontend.md`. No empate de iniciativa fica a regra da referência (só os empatados escolhem), e o defeito de tela do frontend `master` foi aceito (`docs/diferencas-de-regra.md`). Desfazer, rewind e o resto do que é só do jogo ao vivo são liga/desliga por partida.
+Decided by Jonathan's fundamental rules (07/12/2026, `CLAUDE.md`): the Rust backend replaces the Python backend 100%, server included, and has to work with the main frontend without changing the frontend. There is no bridge to Python. What the frontend expects is in `docs/pesquisa/contrato-frontend.md`. For the initiative tie, the reference's rule stays (only the tied players choose), and the screen defect of the `master` frontend was accepted (`docs/diferencas-de-regra.md`). Undo, rewind and the rest of what is only for live play are on/off per game.

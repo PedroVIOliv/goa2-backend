@@ -1,6 +1,6 @@
-//! O que os testes do bot dividem: onde ficam as fixtures do B0 e do B2 e como ler uma.
+//! What the bot's tests share: where the B0 and B2 fixtures live and how to read one.
 
-#![allow(dead_code)] // cada teste usa um pedaço
+#![allow(dead_code)] // each test uses a piece
 
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, GameType, State};
@@ -13,17 +13,17 @@ pub fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/bot")
 }
 
-/// As linhas de um `.jsonl.gz` das fixtures, cada uma como JSON (a primeira é o cabeçalho).
+/// The rows of a fixtures `.jsonl.gz`, each as JSON (the first is the header).
 pub fn lines(file: &str) -> Vec<Value> {
     let path = fixtures().join(file);
     let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     BufReader::new(flate2::read::GzDecoder::new(f))
         .lines()
-        .map(|l| serde_json::from_str(&l.expect("linha")).expect("JSON"))
+        .map(|l| serde_json::from_str(&l.expect("row")).expect("JSON"))
         .collect()
 }
 
-/// O `meta.json` da pasta `train/<dir>` de uma partida gravada.
+/// The `meta.json` of the `train/<dir>` folder of a recorded game.
 pub fn meta(dir: &str) -> Value {
     let path = fixtures().join("train").join(dir).join("meta.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -31,14 +31,14 @@ pub fn meta(dir: &str) -> Value {
 }
 
 pub fn heroes() -> Vec<HeroDef> {
-    goa2::data::heroes().expect("heróis")
+    goa2::data::heroes().expect("heroes")
 }
 
 pub fn names(v: &Value) -> Vec<&str> {
     v.as_array()
-        .expect("lista")
+        .expect("list")
         .iter()
-        .map(|n| n.as_str().expect("texto"))
+        .map(|n| n.as_str().expect("text"))
         .collect()
 }
 
@@ -46,26 +46,26 @@ pub fn game_type(v: &Value) -> GameType {
     match v.as_str() {
         Some("QUICK") => GameType::Quick,
         Some("LONG") => GameType::Long,
-        other => panic!("tipo de partida {other:?}"),
+        other => panic!("game type {other:?}"),
     }
 }
 
-/// A partida de um registro de fixture: mapa, mesa, tipo e semente.
+/// The game of a fixture record: map, table, type and seed.
 pub fn start(heroes: &[HeroDef], rec: &Value) -> (Game, State, u64) {
-    let seed = rec["world_seed"].as_u64().expect("semente");
+    let seed = rec["world_seed"].as_u64().expect("seed");
     let (game, st) = goa2_bot::create(
         heroes,
-        rec["map"].as_str().expect("mapa"),
+        rec["map"].as_str().expect("map"),
         &names(&rec["red"]),
         &names(&rec["blue"]),
         game_type(&rec["game_type"]),
         seed,
     )
-    .unwrap_or_else(|e| panic!("criação de {}: {e}", rec["name"]));
+    .unwrap_or_else(|e| panic!("creation of {}: {e}", rec["name"]));
     (game, st, seed)
 }
 
-/// Onde duas listas de lances começam a diferir, com a vizinhança, ou `None` se são iguais.
+/// Where two lists of moves start to differ, with the neighborhood, or `None` if they are equal.
 pub fn first_difference(mine: &[Value], theirs: &[Value]) -> Option<String> {
     let at = mine.iter().zip(theirs).position(|(a, b)| a != b);
     let at = match at {
@@ -80,7 +80,7 @@ pub fn first_difference(mine: &[Value], theirs: &[Value]) -> Option<String> {
             .join("\n")
     };
     Some(format!(
-        "primeira diferença no lance {at} (Rust {} lances, Python {}):\nRust:\n{}\nPython:\n{}",
+        "first difference at move {at} (Rust {} moves, Python {}):\nRust:\n{}\nPython:\n{}",
         mine.len(),
         theirs.len(),
         show(mine),
@@ -90,13 +90,13 @@ pub fn first_difference(mine: &[Value], theirs: &[Value]) -> Option<String> {
 
 pub fn strings(v: &Value) -> Vec<String> {
     v.as_array()
-        .expect("lista")
+        .expect("list")
         .iter()
-        .map(|s| s.as_str().expect("texto").to_string())
+        .map(|s| s.as_str().expect("text").to_string())
         .collect()
 }
 
-/// `UPGRADE_PHASE`: por herói com upgrade a fazer, na ordem do pedido, os pares de cartas.
+/// `UPGRADE_PHASE`: per hero with an upgrade to make, in the request's order, the card pairs.
 pub fn upgrades(req: &Value) -> Seen {
     let players = req["players"].as_object().expect("players");
     Seen::Upgrades(
@@ -106,7 +106,7 @@ pub fn upgrades(req: &Value) -> Seen {
             .map(|(hero, info)| {
                 let pairs = info["options"]
                     .as_array()
-                    .expect("ofertas")
+                    .expect("offers")
                     .iter()
                     .map(|group| {
                         let pair = strings(&group["pair"]);
@@ -119,7 +119,7 @@ pub fn upgrades(req: &Value) -> Seen {
     )
 }
 
-/// A chave de ação da busca (`["hex", q, r, s]`) como o `selection_value` do pedido.
+/// The search's action key (`["hex", q, r, s]`) as the request's `selection_value`.
 pub fn selection_of(key: &Value) -> Value {
     match key.as_array() {
         Some(k) if k.first().is_some_and(|t| t == "hex") => {
@@ -129,7 +129,7 @@ pub fn selection_of(key: &Value) -> Value {
     }
 }
 
-/// Uma decisão gravada, de qualquer um dos três gravadores.
+/// A recorded decision, from any of the three recorders.
 pub fn recorded(x: &Value) -> Recorded {
     let who = x["who"].as_str().expect("who").to_string();
     let answer = x["answer"].clone();
@@ -137,11 +137,11 @@ pub fn recorded(x: &Value) -> Recorded {
         (Some("planning"), _) | (Some("search"), Some("CARD")) => Seen::Hand(strings(&x["hand"])),
         (Some("input"), _) if x["req"]["type"] == "UPGRADE_PHASE" => upgrades(&x["req"]),
         (Some("input"), _) => Seen::Options {
-            kind: x["req"]["type"].as_str().expect("tipo").to_string(),
+            kind: x["req"]["type"].as_str().expect("type").to_string(),
             options: x["opts"].as_array().expect("opts").clone(),
             can_skip: x["skip"].as_bool().expect("skip"),
         },
-        // Na busca, as opções são as chaves de ação, com o "SKIP" no fim quando o pedido deixa pular.
+        // In the search, the options are the action keys, with the "SKIP" at the end when the request allows skipping.
         (Some("search"), Some("INPUT")) => {
             let can_skip = x["req"]["can_skip"].as_bool().unwrap_or(false);
             let mut options: Vec<Value> = x["legal"]
@@ -154,12 +154,12 @@ pub fn recorded(x: &Value) -> Recorded {
                 options.pop();
             }
             Seen::Options {
-                kind: x["request_type"].as_str().expect("tipo").to_string(),
+                kind: x["request_type"].as_str().expect("type").to_string(),
                 options,
                 can_skip,
             }
         }
-        other => panic!("decisão gravada de um tipo que o teste não conhece: {other:?}"),
+        other => panic!("recorded decision of a type the test does not know: {other:?}"),
     };
     Recorded { who, seen, answer }
 }

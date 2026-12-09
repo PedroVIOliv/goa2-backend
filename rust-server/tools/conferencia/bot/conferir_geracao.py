@@ -1,24 +1,24 @@
-"""O lado Python da conferência do gerador do Rust (B10 de `docs/pesquisa/bot-no-rust.md`).
+"""The Python side of the Rust generator's check (B10 of `docs/pesquisa/bot-no-rust.md`).
 
-Compara duas pastas de saída do gerador, a do Python (`gen1_selfplay_npz --hybrid`) e a do Rust
-(`gerar`), geradas com as mesmas sementes, o mesmo modelo e as mesmas opções:
+Compares two generator output folders, Python's (`gen1_selfplay_npz --hybrid`) and Rust's
+(`gerar`), generated with the same seeds, the same model and the same options:
 
-  1. as partidas que as duas têm (`train/<semente>-<n>v<n>/`): o `meta.json` (as mesmas chaves, na
-     mesma ordem e os mesmos valores, **menos** `game` e `game_id`, que carregam a revisão da fonte
-     e os digests de configuração de cada gerador), com a lista de lances (`moves`, a nota do
-     ensaio de cada upgrade inclusive) igual lance a lance;
-  2. os `.npz`: as mesmas chaves na mesma ordem, o mesmo tipo e a mesma forma, e os arrays
-     **idênticos** (`array_equal`, bit a bit nos `float32`, o alvo da jogada inclusive);
-  3. onde uma partida difere, o primeiro lance diferente (com a vizinhança) e o primeiro tensor
-     diferente, para dizer se é um empate apertado da busca (B9, prova 3) ou outra coisa;
-  4. `--treino`: o leitor do treino (`NpzGame`, com a conferência dos digests de esquema) lê as
-     partidas do Rust e **um punhado de passos de treino em CPU** (`train_gen1_npz.py`) roda sobre
-     elas numa pasta própria, sem tocar na pasta do Rust.
+  1. the games both have (`train/<seed>-<n>v<n>/`): the `meta.json` (the same keys, in the
+     same order and the same values, **except** `game` and `game_id`, which carry the source revision
+     and the configuration digests of each generator), with the list of moves (`moves`, the upgrade
+     rehearsal's score included) equal move by move;
+  2. the `.npz` files: the same keys in the same order, the same type and the same shape, and the arrays
+     **identical** (`array_equal`, bit for bit in the `float32`, the move target included);
+  3. where a game differs, the first different move (with the neighborhood) and the first different
+     tensor, to say whether it is a tight search tie (B9, proof 3) or something else;
+  4. `--treino`: the training reader (`NpzGame`, with the schema digests check) reads the
+     Rust games and **a handful of CPU training steps** (`train_gen1_npz.py`) run over
+     them in a folder of their own, without touching the Rust folder.
 
-Uso (da raiz do repositório; só CPU, nas cpus livres):
+Usage (from the repo root; CPU only, on the free cpus):
   PYTHONHASHSEED=0 CUDA_VISIBLE_DEVICES= PYTHONPATH=<ref>/src \\
     taskset -c <cpus> nice -n 19 <ref>/.venv/bin/python tools/conferencia/bot/conferir_geracao.py \\
-      --python <saida do Python> --rust <saida do Rust> [--revisao <prefixo>] [--treino --tmp <pasta vazia>]
+      --python <Python output> --rust <Rust output> [--revisao <prefix>] [--treino --tmp <empty folder>]
 """
 
 import argparse
@@ -66,7 +66,7 @@ def diferenca_de_lances(a: list, b: list) -> str | None:
         f" | Rust {resumir(b[i]) if i < len(b) else '-'}"
         for i in vizinhos
     ]
-    return f"primeiro lance diferente: {quando} (Python {len(a)} lances, Rust {len(b)})\n" + "\n".join(linhas)
+    return f"first different move: {quando} (Python {len(a)} moves, Rust {len(b)})\n" + "\n".join(linhas)
 
 
 def diferenca_de_meta(a: dict, b: dict) -> list[str]:
@@ -74,7 +74,7 @@ def diferenca_de_meta(a: dict, b: dict) -> list[str]:
     ka = [k for k in a if k not in IGNORADAS]
     kb = [k for k in b if k not in IGNORADAS]
     if ka != kb:
-        erros.append(f"chaves do meta.json diferem: Python {ka} | Rust {kb}")
+        erros.append(f"meta.json keys differ: Python {ka} | Rust {kb}")
     for k in ka:
         if k == "moves" or k not in b:
             continue
@@ -93,12 +93,12 @@ def diferenca_de_arrays(a: Path, b: Path) -> tuple[int, int, list[str]]:
     na = sorted(p.name for p in a.glob("*.npz"))
     nb = sorted(p.name for p in b.glob("*.npz"))
     if na != nb:
-        erros.append(f"arquivos diferentes: Python {len(na)} | Rust {len(nb)} ({set(na) ^ set(nb)})")
+        erros.append(f"different files: Python {len(na)} | Rust {len(nb)} ({set(na) ^ set(nb)})")
     for nome in sorted(set(na) & set(nb)):
         x, y = np.load(a / nome), np.load(b / nome)
         arquivos += 1
         if list(x.keys()) != list(y.keys()):
-            erros.append(f"{nome}: chaves ou ordem diferentes")
+            erros.append(f"{nome}: different keys or order")
             continue
         for chave in x.keys():
             u, v = x[chave], y[chave]
@@ -108,9 +108,9 @@ def diferenca_de_arrays(a: Path, b: Path) -> tuple[int, int, list[str]]:
             elif not np.array_equal(u, v) or (u.dtype.kind == "f" and u.tobytes() != v.tobytes()):
                 onde = np.argwhere(u != v)
                 erros.append(
-                    f"{nome}/{chave}: {len(onde)} elementos diferem, o primeiro em {onde[0].tolist()}"
+                    f"{nome}/{chave}: {len(onde)} elements differ, the first at {onde[0].tolist()}"
                     if len(onde)
-                    else f"{nome}/{chave}: bits diferentes"
+                    else f"{nome}/{chave}: different bits"
                 )
             if len(erros) >= 4:
                 return arquivos, tensores, erros
@@ -134,7 +134,7 @@ def passos_de_treino(tmp: Path, rust: Path, passos: int) -> None:
     raiz = tmp / "treino"
     jogos = sorted(partidas(rust).values(), key=lambda p: p.name)
     if len(jogos) < 2:
-        raise SystemExit("o treino precisa de pelo menos 2 partidas do Rust (uma fica na validação)")
+        raise SystemExit("training needs at least 2 Rust games (one stays for validation)")
     for pasta, grupo in (("train", jogos[1:]), ("validation", jogos[:1])):
         (raiz / pasta).mkdir(parents=True)
         for j in grupo:
@@ -151,16 +151,16 @@ def passos_de_treino(tmp: Path, rust: Path, passos: int) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--python", type=Path, required=True, help="saída do gerador do Python")
-    ap.add_argument("--rust", type=Path, required=True, help="saída do gerador do Rust")
+    ap.add_argument("--python", type=Path, required=True, help="output of Python's generator")
+    ap.add_argument("--rust", type=Path, required=True, help="output of Rust's generator")
     ap.add_argument(
         "--revisao",
-        help="só as partidas do Python gravadas por esta revisão da fonte (prefixo de "
-        "`game.source_revision`); uma pasta de produção mistura revisões",
+        help="only the Python games recorded by this source revision (prefix of "
+        "`game.source_revision`); a production folder mixes revisions",
     )
-    ap.add_argument("--treino", action="store_true", help="também o leitor e os passos de treino")
+    ap.add_argument("--treino", action="store_true", help="also the reader and the training steps")
     ap.add_argument("--passos", type=int, default=3)
-    ap.add_argument("--tmp", type=Path, help="pasta vazia para o treino")
+    ap.add_argument("--tmp", type=Path, help="empty folder for the training")
     args = ap.parse_args()
     comum.referencia()
 
@@ -172,7 +172,7 @@ def main() -> None:
             for n in comuns
             if meta_de(py[n]).get("game", {}).get("source_revision", "").startswith(args.revisao)
         ]
-    print(f"Python {len(py)} partidas, Rust {len(rs)}, em comum {len(comuns)}")
+    print(f"Python {len(py)} games, Rust {len(rs)}, in common {len(comuns)}")
     iguais, diferentes, tensores = 0, [], 0
     for nome in comuns:
         erros = diferenca_de_meta(meta_de(py[nome]), meta_de(rs[nome]))
@@ -181,22 +181,22 @@ def main() -> None:
         erros += mais
         if erros:
             diferentes.append(nome)
-            print(f"DIFERE {nome}:")
+            print(f"DIFFERS {nome}:")
             for e in erros:
                 print("  " + e.replace("\n", "\n  "))
         else:
             iguais += 1
     print(
-        f"{iguais} de {len(comuns)} partidas idênticas (meta.json fora a identidade, lances e "
-        f"{tensores} tensores bit a bit); diferem: {diferentes or 'nenhuma'}"
+        f"{iguais} of {len(comuns)} identical games (meta.json except the identity, moves and "
+        f"{tensores} tensors bit for bit); differ: {diferentes or 'none'}"
     )
     if args.treino:
         pedacos = sum(leitor_do_treino(d) for d in rs.values())
-        print(f"NpzGame leu {pedacos} pedaços de {len(rs)} partidas do Rust")
+        print(f"NpzGame read {pedacos} chunks of {len(rs)} Rust games")
         if args.tmp is None:
-            raise SystemExit("--treino pede --tmp")
+            raise SystemExit("--treino needs --tmp")
         if args.tmp.exists() and any(args.tmp.iterdir()):
-            raise SystemExit(f"{args.tmp} não está vazia")
+            raise SystemExit(f"{args.tmp} is not empty")
         args.tmp.mkdir(parents=True, exist_ok=True)
         passos_de_treino(args.tmp, args.rust, args.passos)
     if diferentes:

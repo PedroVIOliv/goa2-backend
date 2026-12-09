@@ -1,45 +1,45 @@
-# Bibliotecas Rust para as peças do motor e do bot
+# Rust libraries for the engine and bot parts
 
 Type: research
 Status: resolved
-Pesquisa: branch `research/bibliotecas-rust`, arquivo `docs/pesquisa/bibliotecas-rust.md`
+Research: branch `research/bibliotecas-rust`, file `docs/pesquisa/bibliotecas-rust.md`
 
 ## Question
 
-Quais bibliotecas (crates) usar para cada peça?
-- **Rede exportada do PyTorch:** comparar `ort` (ONNX Runtime), `tract`, `candle` e `tch` em maturidade, latência na CPU com lotes pequenos, suporte a Linux x86 e macOS ARM, licença e instalação.
-- Conjuntos de bits de tamanho fixo.
-- Listas sem alocação.
-- Paralelismo.
-- Sorteio rápido e reproduzível.
-- Medição de desempenho.
-- Leitura e escrita de `.npz`.
-- Ponte com o Python, caso um dia seja preciso.
+Which libraries (crates) to use for each part?
+- **Network exported from PyTorch:** compare `ort` (ONNX Runtime), `tract`, `candle` and `tch` on maturity, CPU latency with small batches, Linux x86 and macOS ARM support, license and installation.
+- Fixed-size bit sets.
+- Lists with no allocation.
+- Parallelism.
+- Fast, reproducible random draws.
+- Performance measurement.
+- Reading and writing `.npz`.
+- A bridge to Python, in case one is ever needed.
 
-E também: como motores de jogo rápidos em Rust (xadrez, Go, jogos de cartas com MCTS) organizam o estado e as cópias?
+And also: how do fast game engines in Rust (chess, Go, card games with MCTS) organize the state and the copies?
 
 ## Answer
 
-Documento: [docs/pesquisa/bibliotecas-rust.md](../../../docs/pesquisa/bibliotecas-rust.md) (pesquisa de 07/12/2026, branch `research/bibliotecas-rust`, commit `4f2d015`; versões vistas nessa data).
+Document: [docs/pesquisa/bibliotecas-rust.md](../../../docs/pesquisa/bibliotecas-rust.md) (research of 07/12/2026, branch `research/bibliotecas-rust`, commit `4f2d015`; versions seen on that date).
 
-Recomendações:
+Recommendations:
 
-| Peça | Escolha | Alternativa |
+| Part | Choice | Alternative |
 |---|---|---|
-| rede | `ort` 2.0.0-rc.15 (ONNX Runtime 1.31), versão fixada | `tract` (Rust puro; a prova de conceito decide entre os dois) |
-| conjuntos de bits | `[u64; 4]` escrito à mão | — |
-| listas sem alocação | `tinyvec` | — |
-| paralelismo | threads da biblioteca padrão (`std::thread::scope`) | `rayon` |
-| sorteio | `rand_pcg` (`Pcg64Mcg`) | — |
-| medição | `criterion`, que guarda uma linha de base para comparar antes e depois | — |
+| network | `ort` 2.0.0-rc.15 (ONNX Runtime 1.31), pinned version | `tract` (pure Rust; the proof of concept decides between the two) |
+| bit sets | `[u64; 4]` written by hand | — |
+| lists with no allocation | `tinyvec` | — |
+| parallelism | standard-library threads (`std::thread::scope`) | `rayon` |
+| random draw | `rand_pcg` (`Pcg64Mcg`) | — |
+| measurement | `criterion`, which keeps a baseline to compare before and after | — |
 | `.npz` | `ndarray-npy` | — |
-| ponte com Python, se um dia for preciso | PyO3 + maturin, com custo de dezenas de ns por chamada | — |
+| bridge to Python, if one is ever needed | PyO3 + maturin, at a cost of tens of ns per call | — |
 
-O estado se organiza como nos motores rápidos de xadrez e Go: copiar e jogar, conjuntos de bits, índices em vez de ponteiros e `enum` para passos. Ficaram de fora: `candle` (faltam operações da nossa rede), `tch` (129 MB e TorchScript depreciado), `fixedbitset` e `smallvec`.
+The state is organized as in the fast chess and Go engines: copy and play, bit sets, indices instead of pointers and `enum` for steps. Left out: `candle` (operations of our network are missing), `tch` (129 MB and deprecated TorchScript), `fixedbitset` and `smallvec`.
 
-Riscos e aonde foram:
-- **A rede não exporta como está.** A camada de mensagens monta um laço que depende dos dados (`torch.unique(...).tolist()`), e o exportador não captura isso. Conferido em `src/automata/models/shared_encoder/model.py`. A correção mantém a matemática, mas mexe no modelo Python da `ludoroo-ai`. Anotado no ticket 05.
-- **Ninguém publica latência para uma rede do nosso tamanho.** Formas fixas ou dinâmicas, `ort`, `tract` ou cálculo à mão: só a medição decide. Anotado no ticket 06.
-- **Os binários do `ort` precisam de libc++, que o PC não tem** (conferido: só libstdc++). O plano B é carregar o ONNX Runtime oficial dinamicamente. Anotado no ticket 06.
-- **Sorteio fora do estado.** Pelo inventário, as regras só sorteiam na criação da partida, então o gerador da busca pode ficar fora do estado.
-- **Partidas reproduzíveis por muito tempo** exigem escrever à mão os sorteios sobre o gerador, porque as bibliotecas mudam valores entre versões. Anotado no ticket 09.
+Risks and where they went:
+- **The network does not export as it is.** The message layer builds a loop that depends on the data (`torch.unique(...).tolist()`), and the exporter does not capture that. Checked in `src/automata/models/shared_encoder/model.py`. The fix keeps the math, but touches the Python model of `ludoroo-ai`. Noted in ticket 05.
+- **Nobody publishes latency for a network of our size.** Fixed or dynamic shapes, `ort`, `tract` or arithmetic by hand: only measurement decides. Noted in ticket 06.
+- **The `ort` binaries need libc++, which the PC does not have** (checked: only libstdc++). Plan B is to load the official ONNX Runtime dynamically. Noted in ticket 06.
+- **Random draw outside the state.** According to the inventory, the rules only draw at game creation, so the search's generator can stay outside the state.
+- **Games reproducible for a long time** require writing the draws on top of the generator by hand, because libraries change values between versions. Noted in ticket 09.

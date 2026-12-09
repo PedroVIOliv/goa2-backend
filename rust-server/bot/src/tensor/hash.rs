@@ -1,41 +1,41 @@
-//! O hash de texto das colunas `hashed` (`TensorFeatureSchema._hashed_string` do Python): um
-//! texto vira um vetor de `dimension` posições com os n-gramas de caracteres, cada um por um
-//! BLAKE2b de 16 bytes sobre o JSON canônico `[espaço, [[tipo, símbolo], ...]]`.
+//! The text hash of the `hashed` columns (Python's `TensorFeatureSchema._hashed_string`): a
+//! text becomes a vector of `dimension` positions with the character n-grams, each one by a
+//! 16-byte BLAKE2b over the canonical JSON `[space, [[kind, symbol], ...]]`.
 //!
-//! Receita (versão 1 do esquema): os símbolos são `START`, um por caractere Unicode e `END`; para
-//! cada tamanho `n` de `min_n` a `max_n` e cada janela de `n` símbolos, o índice sai dos 8 primeiros
-//! bytes do digest (big-endian) módulo `dimension` e o sinal do bit de baixa ordem do 9º byte; o
-//! vetor é dividido pela norma L2 em `f64` e vira `f32`.
+//! Recipe (schema version 1): the symbols are `START`, one per Unicode character and `END`; for
+//! each size `n` from `min_n` to `max_n` and each window of `n` symbols, the index comes from the first 8
+//! bytes of the digest (big-endian) modulo `dimension` and the sign from the low-order bit of the 9th byte; the
+//! vector is divided by the L2 norm in `f64` and becomes `f32`.
 //!
-//! Sem alocação por texto conhecido: o resultado vai para um cache limitado (`MAX_CACHED`); texto
-//! novo usa os buffers de `Scratch`, que ficam entre as chamadas.
+//! No allocation per known text: the result goes to a bounded cache (`MAX_CACHED`); a new text
+//! uses the `Scratch` buffers, which stay between calls.
 
 use super::blake2b::blake2b;
 use super::schema::{FxMap, HashedCol, SchemaError, schema_err};
 
-/// Quantos textos distintos um cache guarda (os ids de ação e de opção do jogo são umas centenas;
-/// passou disso, o texto é calculado de novo a cada vez, sem crescer).
+/// How many distinct texts a cache keeps (the game's action and option ids are a few hundred;
+/// past that, the text is computed again each time, without growing).
 pub const MAX_CACHED: usize = 4096;
 
-/// Os buffers do cálculo: o JSON de cada símbolo e a carga de cada janela.
+/// The computation's buffers: each symbol's JSON and each window's payload.
 #[derive(Default)]
 pub struct Scratch {
     symbols: Vec<u8>,
     ends: Vec<usize>,
     payload: Vec<u8>,
     counts: Vec<i32>,
-    /// O texto de trabalho da numeração das cartas (`card_refs`): reaproveitado a cada tradução.
+    /// The card-numbering working text (`card_refs`): reused at each translation.
     pub(super) text: String,
 }
 
-/// Um cache de vetores por texto, para uma coluna.
+/// A cache of vectors per text, for one column.
 #[derive(Default)]
 pub struct HashCache {
     map: FxMap<Box<str>, Box<[f32]>>,
 }
 
 impl HashCache {
-    /// O vetor do texto: do cache, ou calculado agora (e guardado enquanto houver lugar).
+    /// The text's vector: from the cache, or computed now (and stored while there is room).
     pub fn vector<'a>(
         &'a mut self,
         col: &HashedCol,
@@ -86,7 +86,7 @@ fn push_symbol(buf: &mut Vec<u8>, kind: &str, text: &str) {
     buf.extend_from_slice(b"\"],");
 }
 
-/// O vetor (normalizado) de `text` para a coluna `col`, em `out` (`col.dimension` posições).
+/// The (normalized) vector of `text` for column `col`, in `out` (`col.dimension` positions).
 pub fn hash_text(
     col: &HashedCol,
     text: &str,
@@ -94,7 +94,7 @@ pub fn hash_text(
     out: &mut [f32],
 ) -> Result<(), SchemaError> {
     if text.is_empty() {
-        return schema_err(format!("{}: texto vazio não tem hash", col.source));
+        return schema_err(format!("{}: empty text has no hash", col.source));
     }
     debug_assert_eq!(out.len(), col.dimension);
     let Scratch {
@@ -129,7 +129,7 @@ pub fn hash_text(
             payload.extend_from_slice(b"[\"");
             payload.extend_from_slice(namespace.as_bytes());
             payload.extend_from_slice(b"\",[");
-            // O último símbolo da janela perde a vírgula de depois.
+            // The window's last symbol loses the comma that follows.
             payload.extend_from_slice(&symbols[ends[start]..ends[start + size] - 1]);
             payload.extend_from_slice(b"]]");
             let digest = blake2b(payload, 16);
@@ -145,7 +145,7 @@ pub fn hash_text(
         .sum::<f64>()
         .sqrt();
     if norm == 0.0 {
-        return schema_err(format!("{}: o texto gerou um vetor vazio", col.source));
+        return schema_err(format!("{}: the text produced an empty vector", col.source));
     }
     for (slot, &c) in out.iter_mut().zip(counts.iter()) {
         *slot = (f64::from(c) / norm) as f32;

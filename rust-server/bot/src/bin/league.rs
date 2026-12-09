@@ -1,8 +1,8 @@
-//! `liga`: styles of the rule of thumb playing each other.
+//! `league`: styles of the rule of thumb playing each other.
 //!
 //! Every pair of styles plays on the same seeds with the seats swapped (the gate's tables: the
 //! heroes come from the seed, the map is `forgotten_island`, `LONG`). The output is the matrix of
-//! win rates with 95% intervals and a table of how each style plays. Options: `liga --help`. The
+//! win rates with 95% intervals and a table of how each style plays. Options: `league --help`. The
 //! design is in `bot/src/generate/league.rs` and `docs/pesquisa/bot-no-rust.md`.
 
 use goa2::data::heroes;
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const HELP: &str = "\
-liga [options]
+league [options]
 
   --styles A,B,...     who plays: brawler, farmer, pusher, cautious (the presets), sampled:K (a
                        style drawn once from seed K) or mixed (every hero draws its own, every
@@ -178,7 +178,7 @@ fn league(a: &Args, setup: &Setup) -> Tallies {
                         Ok(game) => all.add(job.red, job.blue, &game),
                         Err(e) => {
                             all.failed += 1;
-                            eprintln!("liga: seed {} failed: {e}", job.seed);
+                            eprintln!("league: seed {} failed: {e}", job.seed);
                         }
                     }
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -255,7 +255,7 @@ fn real_main() -> Result<(), GenerateError> {
 
 fn main() {
     if let Err(e) = real_main() {
-        eprintln!("liga: {e}");
+        eprintln!("league: {e}");
         std::process::exit(2);
     }
 }

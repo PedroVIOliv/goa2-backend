@@ -1,26 +1,26 @@
-// Roteiro completo do frontend (`master`) contra o servidor Rust (F14, docs/pesquisa/servidor-rust.md).
+// Complete script of the frontend (`master`) against the Rust server (F14, docs/pesquisa/servidor-rust.md).
 //
-// Faz, pela interface de verdade (cliques e teclas, nada de WebSocket à mão):
-//   1. cria uma partida na tela "Create Game" (Arien x Brogan, Quick), abre o link de cada jogador
-//      numa aba e joga até o GAME_OVER escolhendo ao acaso entre o que a tela oferece (mão, opções,
-//      hexágonos, número, upgrade);
-//   2. no meio da partida: desfazer (botão Undo), PING (passar o mouse num hexágono e Tab), recusa e
-//      aprovação de um rewind por votação ("Fix game state" > Rewind), desconfirmar a carta, relatório
-//      de bug ("Report bug");
-//   3. no fim: "Share replay", o link `/shared/<token>`, o replay `/replay/<id>` e a lista de relatórios;
-//   4. o draft pela tela até o `claim`: abrir a mesa, entrar, times, capitães, bans e picks, escolher o
-//      herói e ver a partida abrir.
-// Falha de um passo não derruba os outros (o relatório do fim diz o que passou). Sai com 1 se algum
-// passo falhou ou se o console do navegador teve erro.
+// Does, through the real interface (clicks and keys, no hand-made WebSocket):
+//   1. creates a game on the "Create Game" screen (Arien x Brogan, Quick), opens each player's link
+//      in a tab and plays to the GAME_OVER choosing at random among what the screen offers (hand, options,
+//      hexagons, number, upgrade);
+//   2. in the middle of the game: undo (Undo button), PING (hovering the mouse over a hexagon and Tab), refusal and
+//      approval of a rewind by vote ("Fix game state" > Rewind), unconfirming the card, bug
+//      report ("Report bug");
+//   3. at the end: "Share replay", the `/shared/<token>` link, the `/replay/<id>` replay and the list of reports;
+//   4. the draft through the screen up to the `claim`: opening the table, joining, teams, captains, bans and picks, choosing the
+//      hero and seeing the game open.
+// A failing step does not bring the others down (the report at the end says what passed). Exits with 1 if any
+// step failed or if the browser console had an error.
 //
 // Uso:
-//   PW_NODE_MODULES=<pasta node_modules com playwright-core> CHROMIUM_PATH=<chrome> \
-//   node tools/servidor/playwright_fecho.mjs --base http://127.0.0.1:3320 --out <pasta> \
+//   PW_NODE_MODULES=<node_modules folder with playwright-core> CHROMIUM_PATH=<chrome> \
+//   node tools/servidor/playwright_fecho.mjs --base http://127.0.0.1:3320 --out <folder> \
 //        [--max 6000] [--seed 7] [--so-draft] [--sem-draft]
 //
-// O servidor Rust tem de subir com `GOA2_REPLAY_API=1` (o replay `/replay/<id>` e `/reports` são de
-// administração) e o frontend com o proxy `/api` apontando para ele (`BACKEND_ORIGIN` no `.dev.vars`).
-// O tabuleiro é o 2D (`&3d=0`): é o que se pode clicar sem WebGL.
+// The Rust server has to come up with `GOA2_REPLAY_API=1` (the `/replay/<id>` replay and `/reports` are
+// admin) and the frontend with the `/api` proxy pointing to it (`BACKEND_ORIGIN` in `.dev.vars`).
+// The board is the 2D one (`&3d=0`): it is what can be clicked without WebGL.
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -67,7 +67,7 @@ async function step(name, fn) {
   } catch (e) {
     const msg = String(e.message ?? e).split('\n')[0].slice(0, 300);
     results.push({ name, ok: false, detail: msg, s: Math.round((Date.now() - started) / 1000) });
-    log('FALHOU ' + name + ': ' + msg);
+    log('FAILED ' + name + ': ' + msg);
     return false;
   }
 }
@@ -80,7 +80,7 @@ function watchConsole(page, who) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Uma conexão de jogador: guarda o último STATE_UPDATE e o que mais chegou.
+// A player connection: keeps the last STATE_UPDATE and whatever else arrived.
 
 class Seat {
   constructor(hero, page) {
@@ -148,16 +148,16 @@ async function pickOption(seat, req) {
   try {
     await btns.first().waitFor({ timeout: 6000 });
   } catch (e) {
-    // Um pedido que a tela responde no tabuleiro (os hexágonos acesos) e que não está na lista acima.
+    // A request that the screen answers on the board (the lit hexagons) and that is not in the list above.
     if (await seat.page.locator('svg polygon[stroke="#4caf50"]').count()) return await pickOnBoard(seat, req);
     throw e;
   }
   const texts = (await btns.allTextContents()).map((t) => t.trim());
   const cand = texts.map((t, i) => [t, i]).filter(([t]) => !/^(Undo|Skip)$/.test(t));
-  // Escolha com um empurrão para a habilidade (é ela que pede número, hexágono, alvo).
+  // A choice with a push toward the ability (it is the one that asks for a number, hexagon, target).
   const skills = cand.filter(([t]) => /^Primary/.test(t));
   const pool = req.type === 'CHOOSE_ACTION' && skills.length && rnd(3) > 0 ? skills : cand.length ? cand : texts.map((t, i) => [t, i]);
-  if (!pool.length) return null; // os botões sumiram entre a espera e a leitura (a tela redesenhou); tenta de novo
+  if (!pool.length) return null; // the buttons vanished between the wait and the read (the screen redrew); tries again
   const [text, i] = pool[rnd(pool.length)];
   await btns.nth(i).click();
   return `${req.type} "${text.slice(0, 30)}"`;
@@ -167,9 +167,9 @@ async function pickOnBoard(seat, req) {
   const hexes = seat.page.locator('svg polygon[stroke="#4caf50"]');
   await hexes.first().waitFor({ timeout: 6000 });
   const n = await hexes.count();
-  // O polígono translúcido por cima recebe o clique e o repassa ao <g> (onClick está nele).
+  // The translucent polygon on top receives the click and passes it to the <g> (onClick is on it).
   await hexes.nth(rnd(n)).click({ force: true });
-  return `${req.type} (${n} válidos)`;
+  return `${req.type} (${n} valid)`;
 }
 
 async function pickUpgrade(seat) {
@@ -178,25 +178,25 @@ async function pickUpgrade(seat) {
   const n = await cards.count();
   await cards.nth(rnd(n)).click();
   await seat.page.getByRole('button', { name: 'Confirm', exact: true }).click();
-  return `UPGRADE_PHASE (${n} cartas)`;
+  return `UPGRADE_PHASE (${n} cards)`;
 }
 
 async function plan(seat, view, allSeats, ctl) {
   const me = ownHero(view, seat.hero);
   if (!me || me.current_turn_card || !me.hand.length) return null;
-  // Brogan: as cartas que pedem número primeiro (Brutal Jab, Mighty Punch, Savage Kick).
+  // Brogan: the cards that ask for a number first (Brutal Jab, Mighty Punch, Savage Kick).
   const wanted = me.hand.map((c, i) => [c, i]).filter(([c]) => /Brutal Jab|Mighty Punch|Savage Kick/.test(c.name));
   const k = wanted.length && seen.number === 0 ? wanted[0][1] : rnd(me.hand.length);
   await seat.page.keyboard.press(String(k + 1));
   await seat.page.getByRole('button', { name: /Commit/ }).click();
-  // De vez em quando, desconfirma e confirma outra (só se alguém ainda não confirmou).
+  // Now and then, unconfirms and confirms another (only if someone has not confirmed yet).
   const others = allSeats.filter((s) => s !== seat && s.latest && !ownHero(s.latest.view, s.hero)?.current_turn_card);
   if (ctl.steps >= 30 && uncommits < 2 && others.length && rnd(5) === 0) {
     await seat.page.getByRole('button', { name: /Take back card/ }).click({ timeout: 4000 });
     uncommits++;
-    return `carta ${me.hand[k].name} confirmada e devolvida`;
+    return `card ${me.hand[k].name} confirmed and returned`;
   }
-  return `carta ${me.hand[k].name}`;
+  return `card ${me.hand[k].name}`;
 }
 
 async function actSeat(seat, allSeats, ctl) {
@@ -207,7 +207,7 @@ async function actSeat(seat, allSeats, ctl) {
   if (req) {
     seen.types[req.type] = (seen.types[req.type] ?? 0) + 1;
     if (req.type === 'UPGRADE_PHASE') {
-      if (!req.players?.[seat.hero]) return null; // já escolheu; espera os outros
+      if (!req.players?.[seat.hero]) return null; // already chose; waits for the others
       seen.upgrade++;
       return await pickUpgrade(seat);
     }
@@ -216,7 +216,7 @@ async function actSeat(seat, allSeats, ctl) {
       if (await undo.count()) {
         ctl.wantUndo = false;
         undos++;
-        log(`   Undo clicado por ${seat.hero} (${req.type})`);
+        log(`   Undo clicked by ${seat.hero} (${req.type})`);
         await undo.first().click();
         return `Undo (${req.type})`;
       }
@@ -232,12 +232,12 @@ async function actSeat(seat, allSeats, ctl) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Cenários no meio da partida.
+// Scenarios in the middle of the game.
 
 async function pingScenario(seats) {
   const [a, b] = seats;
   const before = b.pings;
-  // O hexágono mais perto do centro da tela (o `pointerenter` do <g> do hexágono marca o alvo do PING).
+  // The hexagon closest to the center of the screen (the `pointerenter` of the hexagon's <g> sets the PING's target).
   const at = await a.page.evaluate(() => {
     let best = null;
     for (const p of document.querySelectorAll('svg polygon[stroke="#222"]')) {
@@ -249,16 +249,16 @@ async function pingScenario(seats) {
     }
     return best;
   });
-  if (!at) throw new Error('nenhum hexágono na tela');
+  if (!at) throw new Error('no hexagon on the screen');
   await a.page.mouse.move(at.x - 30, at.y - 30);
   await a.page.mouse.move(at.x, at.y, { steps: 6 });
   await sleep(150);
   await a.page.keyboard.press('Tab');
   const start = Date.now();
   while (b.pings === before && Date.now() - start < 4000) await sleep(50);
-  if (b.pings === before) throw new Error('o PING não chegou ao outro jogador');
-  await shot(b.page, 'ping-no-outro-jogador');
-  return `PING enviado por ${a.hero} e recebido por ${b.hero} (enviados: ${a.sent.PING ?? 0})`;
+  if (b.pings === before) throw new Error('the PING did not reach the other player');
+  await shot(b.page, 'ping-on-the-other-player');
+  return `PING sent by ${a.hero} and received by ${b.hero} (sent: ${a.sent.PING ?? 0})`;
 }
 
 async function bugReportScenario(seat) {
@@ -268,13 +268,13 @@ async function bugReportScenario(seat) {
     await shot(seat.page, 'bug-botao-bloqueado');
     throw e;
   }
-  await seat.page.getByPlaceholder(/Short summary/).fill('F14: relatório de teste do roteiro Playwright');
-  await seat.page.getByPlaceholder(/What did you do/).fill('Gerado pelo roteiro playwright_fecho.mjs no meio da partida.');
-  await shot(seat.page, 'relatorio-de-bug');
+  await seat.page.getByPlaceholder(/Short summary/).fill('F14: test report from the Playwright script');
+  await seat.page.getByPlaceholder(/What did you do/).fill('Generated by the playwright_fecho.mjs script in the middle of the game.');
+  await shot(seat.page, 'bug-report');
   await seat.page.getByRole('button', { name: 'Submit report' }).click();
   await seat.page.getByText('the report was saved').waitFor({ timeout: 8000 });
   await seat.page.getByRole('button', { name: 'Back to the game' }).click();
-  return 'relatório salvo';
+  return 'report saved';
 }
 
 async function openRewindProposal(seat, fromEnd) {
@@ -283,7 +283,7 @@ async function openRewindProposal(seat, fromEnd) {
   const rows = seat.page.locator('ul[class*="historyList"] li button:not([disabled])');
   await rows.first().waitFor({ timeout: 8000 });
   const n = await rows.count();
-  if (n < fromEnd + 1) throw new Error(`histórico curto demais (${n} decisões)`);
+  if (n < fromEnd + 1) throw new Error(`history too short (${n} decisions)`);
   const row = rows.nth(n - 1 - fromEnd);
   const label = (await row.textContent()).trim().slice(0, 50);
   await row.click();
@@ -296,7 +296,7 @@ async function rewindScenario(seats) {
   const [a, b] = seats;
   const first = await openRewindProposal(a, 3);
   await b.page.getByRole('button', { name: 'Reject', exact: true }).waitFor({ timeout: 8000 });
-  await shot(b.page, 'rewind-votacao-no-outro-jogador');
+  await shot(b.page, 'rewind-vote-on-the-other-player');
   await b.page.getByRole('button', { name: 'Reject', exact: true }).click();
   await quiet(seats, 400);
   const second = await openRewindProposal(a, 2);
@@ -309,12 +309,12 @@ async function rewindScenario(seats) {
   await quiet(seats, 400);
   await shot(a.page, 'rewind-aplicado');
   const resolved = a.overrides.filter((m) => m.type === 'OVERRIDE_RESOLVED').map((m) => m.outcome ?? m.status ?? m.result ?? JSON.stringify(m).slice(0, 80));
-  if (a.su === suBefore) throw new Error('nenhuma visão nova depois do rewind aprovado');
-  return `rejeitado (${first}); aprovado (${second}); desfechos: ${resolved.join(', ')}; rodada*100+turno antes ${roundBefore}`;
+  if (a.su === suBefore) throw new Error('no new view after the approved rewind');
+  return `rejected (${first}); approved (${second}); outcomes: ${resolved.join(', ')}; round*100+turn before ${roundBefore}`;
 }
 
 // ---------------------------------------------------------------------------------------------
-// 1. A partida criada na tela "Create Game".
+// 1. The game created on the "Create Game" screen.
 
 async function createGame(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -348,9 +348,9 @@ async function playGame(browser, links) {
   }
   const start = Date.now();
   while (seats.some((s) => !s.latest) && Date.now() - start < 15000) await sleep(100);
-  if (seats.some((s) => !s.latest)) throw new Error('uma aba não recebeu a primeira STATE_UPDATE');
+  if (seats.some((s) => !s.latest)) throw new Error('a tab did not receive the first STATE_UPDATE');
   await quiet(seats, 600);
-  for (const s of seats) await shot(s.page, 'partida-' + s.hero);
+  for (const s of seats) await shot(s.page, 'game-' + s.hero);
 
   let steps = 0;
   let idle = 0;
@@ -370,18 +370,18 @@ async function playGame(browser, links) {
       if (marks[name] || steps < at) continue;
       if (name.startsWith('undo')) {
         marks[name] = true;
-        ctl.wantUndo = true; // o próximo pedido com can_rollback é desfeito pela tela
+        ctl.wantUndo = true; // the next request with can_rollback is undone through the screen
       } else if (name === 'ping' && seats[0].latest.view.phase === 'PLANNING') {
         marks[name] = true;
-        await step('PING (mouse num hexágono + Tab)', () => pingScenario(seats));
+        await step('PING (mouse on a hexagon + Tab)', () => pingScenario(seats));
         await quiet(seats, 250);
       } else if (name === 'bug' && seats.every((x) => x.latest.view.phase === 'PLANNING' && !x.latest.input_request)) {
         marks[name] = true;
-        await step('relatório de bug no meio da partida', () => bugReportScenario(seats[0]));
+        await step('bug report in the middle of the game', () => bugReportScenario(seats[0]));
         await quiet(seats, 250);
       } else if (name === 'rewind' && seats.every((x) => x.latest.view.phase === 'PLANNING' && !x.latest.input_request)) {
         marks[name] = true;
-        await step('rewind por votação (rejeitado e depois aprovado)', () => rewindScenario(seats));
+        await step('rewind by vote (rejected and then approved)', () => rewindScenario(seats));
         await quiet(seats, 400);
       }
     }
@@ -390,21 +390,21 @@ async function playGame(browser, links) {
       try {
         acted = await actSeat(s, seats, ctl);
       } catch (e) {
-        log(`   aviso (${s.hero}, passo ${steps}): ${String(e.message).split('\n')[0].slice(0, 160)}`);
-        await shot(s.page, 'aviso-' + steps);
-        acted = 'erro';
+        log(`   warning (${s.hero}, step ${steps}): ${String(e.message).split('\n')[0].slice(0, 160)}`);
+        await shot(s.page, 'warning-' + steps);
+        acted = 'error';
       }
       if (acted) {
         steps++;
         ctl.steps = steps;
-        if (steps % 25 === 0 || steps < 6) log(`   passo ${steps} ${s.hero}: ${acted}`);
+        if (steps % 25 === 0 || steps < 6) log(`   step ${steps} ${s.hero}: ${acted}`);
         break;
       }
     }
     if (!acted) {
       if (++idle > 12) {
-        await shot(seats[0].page, 'parado');
-        throw new Error(`a partida parou no passo ${steps} (fase ${seats[0].latest.view.phase})`);
+        await shot(seats[0].page, 'stalled');
+        throw new Error(`the game stopped at step ${steps} (phase ${seats[0].latest.view.phase})`);
       }
       await sleep(250);
     } else idle = 0;
@@ -412,22 +412,22 @@ async function playGame(browser, links) {
   await quiet(seats, 500);
   const over = seats.every((s) => s.latest?.view.phase === 'GAME_OVER' || s.latest?.winner);
   for (const s of seats) await shot(s.page, 'game-over-' + s.hero);
-  if (!over) throw new Error(`não chegou ao GAME_OVER em ${steps} passos`);
+  if (!over) throw new Error(`did not reach GAME_OVER in ${steps} steps`);
   return { ctx, seats, steps, winner: seats[0].latest.winner };
 }
 
-// O visualizador de replay só tem o tabuleiro 3D (WebGL): espera o `canvas` e anda pelas posições.
+// The replay viewer only has the 3D board (WebGL): waits for the `canvas` and walks through the positions.
 async function browseReplay(p, title, shotName) {
   await p.getByText(title).first().waitFor({ timeout: 30000 });
   await p.locator('canvas').first().waitFor({ timeout: 30000 });
   await sleep(1500);
-  await shot(p, shotName + '-inicio');
-  // O WebGL por software de uma máquina carregada leva segundos por quadro: o clique espera até 60 s.
+  await shot(p, shotName + '-start');
+  // Software WebGL on a loaded machine takes seconds per frame: the click waits up to 60 s.
   await p.getByTitle('Next decision', { exact: true }).click({ timeout: 60000 });
   await sleep(300);
   await p.getByTitle('Last', { exact: true }).click({ timeout: 60000 });
   await sleep(2000);
-  await shot(p, shotName + '-fim');
+  await shot(p, shotName + '-end');
   const winner = await p.getByText(/WINNER: \w+/).first().textContent({ timeout: 10000 }).catch(() => null);
   return `${p.url().replace(BASE, '')}${winner ? ' (' + winner.trim() + ')' : ''}`;
 }
@@ -444,43 +444,43 @@ async function afterGame(browser, game, gameId) {
       }
     }
   });
-  await step('"Share replay" no fim da partida', async () => {
+  await step('"Share replay" at the end of the game', async () => {
     await a.page.getByRole('button', { name: /Share replay/ }).click();
     const start = Date.now();
     while (!shareUrl && Date.now() - start < 30000) await sleep(100);
-    if (!shareUrl) throw new Error('o POST /share não respondeu');
+    if (!shareUrl) throw new Error('the POST /share did not answer');
     await shot(a.page, 'share-replay');
     return shareUrl;
   });
   const fresh = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   if (shareUrl) {
-    await step('link público /shared/<token> (contexto limpo, sem token de jogador)', async () => {
+    await step('public link /shared/<token> (clean context, no player token)', async () => {
       const p = await fresh.newPage();
       watchConsole(p, 'shared');
       await p.goto(BASE + shareUrl);
       return await browseReplay(p, 'Shared replay', 'shared-replay');
     });
   }
-  await step('replay /replay/<id> (API de administração)', async () => {
+  await step('replay /replay/<id> (admin API)', async () => {
     const p = await fresh.newPage();
     watchConsole(p, 'replay');
     await p.goto(`${BASE}/replay/${gameId}`);
     return await browseReplay(p, gameId, 'replay-admin');
   });
-  await step('lista de relatórios /reports com o relatório do jogo', async () => {
+  await step('report list /reports with the game report', async () => {
     const p = await fresh.newPage();
     watchConsole(p, 'reports');
     await p.goto(`${BASE}/reports`);
-    await p.getByText('F14: relatório de teste do roteiro Playwright').first().waitFor({ timeout: 15000 });
+    await p.getByText('F14: test report from the Playwright script').first().waitFor({ timeout: 15000 });
     await shot(p, 'reports');
-    return 'relatório listado';
+    return 'report listed';
   });
   await fresh.close();
   void b;
 }
 
 // ---------------------------------------------------------------------------------------------
-// 2. O draft pela tela, até o `claim`.
+// 2. The draft through the screen, up to the `claim`.
 
 async function draftFlow(browser) {
   const mk = async (who) => {
@@ -492,9 +492,9 @@ async function draftFlow(browser) {
   const host = await mk('draft-host');
   const guest = await mk('draft-guest');
   let draftId;
-  await step('draft: abrir a mesa ("Create draft lobby")', async () => {
+  await step('draft: open the table ("Create draft lobby")', async () => {
     await host.page.goto(BASE + '/draft/create');
-    await host.page.getByPlaceholder('Your name').fill('Anfitriao');
+    await host.page.getByPlaceholder('Your name').fill('Host');
     await host.page.getByRole('button', { name: 'Create draft lobby' }).click();
     await host.page.waitForURL(/\/draft\/(?!create)[^/?]+/, { timeout: 15000 });
     draftId = new URL(host.page.url()).pathname.split('/')[2];
@@ -503,14 +503,14 @@ async function draftFlow(browser) {
     return draftId;
   });
   if (!draftId) return;
-  await step('draft: o segundo jogador entra pelo link', async () => {
+  await step('draft: the second player joins through the link', async () => {
     await guest.page.goto(`${BASE}/draft/${draftId}`);
-    await guest.page.getByPlaceholder('Your name').fill('Convidado');
+    await guest.page.getByPlaceholder('Your name').fill('Guest');
     await guest.page.getByRole('button', { name: 'Join lobby' }).click();
     await guest.page.getByText('Game settings').first().waitFor({ timeout: 10000 });
-    return 'entrou';
+    return 'joined';
   });
-  await step('draft: times, capitães e "Start draft"', async () => {
+  await step('draft: teams, captains and "Start draft"', async () => {
     await host.page.getByRole('button', { name: 'Join Red' }).click();
     await guest.page.getByRole('button', { name: 'Join Blue' }).click();
     for (let i = 0; i < 4; i++) {
@@ -524,9 +524,9 @@ async function draftFlow(browser) {
     for (let i = 0; i < 40 && (await start.isDisabled()); i++) await sleep(150);
     await shot(host.page, 'draft-times-e-capitaes');
     await start.click();
-    return 'draft iniciado';
+    return 'draft started';
   });
-  await step('draft: bans e picks pela tela', async () => {
+  await step('draft: bans and picks through the screen', async () => {
     const pages = [host.page, guest.page];
     let acts = 0;
     for (let i = 0; i < 60; i++) {
@@ -543,7 +543,7 @@ async function draftFlow(browser) {
           await p.getByRole('button', { name: /Confirm (ban|pick)/ }).click();
           acts++;
           did = true;
-          if (acts === 1) await shot(p, 'draft-primeira-escolha');
+          if (acts === 1) await shot(p, 'draft-first-pick');
           break;
         }
       }
@@ -553,7 +553,7 @@ async function draftFlow(browser) {
     await shot(guest.page, 'draft-claim-convidado');
     return `${acts} bans/picks`;
   });
-  await step('draft: "claim" dos dois e a partida abre', async () => {
+  await step('draft: "claim" of both and the game opens', async () => {
     for (const p of [host.page, guest.page]) {
       const cards = p.locator('button[aria-pressed]:not([disabled])');
       await cards.first().waitFor({ timeout: 10000 });
@@ -564,8 +564,8 @@ async function draftFlow(browser) {
     await host.page.waitForURL(/\/game\//, { timeout: 20000 });
     await guest.page.waitForURL(/\/game\//, { timeout: 20000 });
     await sleep(2500);
-    await shot(host.page, 'draft-partida-aberta-anfitriao');
-    await shot(guest.page, 'draft-partida-aberta-convidado');
+    await shot(host.page, 'draft-open-game-host');
+    await shot(guest.page, 'draft-open-game-guest');
     return host.page.url().replace(/token=[^&]+/, 'token=...');
   });
   await host.ctx.close();
@@ -581,34 +581,34 @@ const browser = await chromium.launch({
 try {
   if (!flag('so-draft')) {
     let created;
-    if (await step('criar a partida na tela "Create Game" (Arien x Brogan, Quick)', async () => {
+    if (await step('create the game on the "Create Game" screen (Arien x Brogan, Quick)', async () => {
       created = await createGame(browser);
       return created.links.map((l) => l.href.replace(/token=[^&]+/, 'token=...')).join(' | ');
     })) {
       const gameId = new URL(created.links[0].href).pathname.split('/').pop();
       let game;
-      if (await step('jogar até o GAME_OVER pela interface', async () => {
+      if (await step('play to GAME_OVER through the interface', async () => {
         game = await playGame(browser, created.links);
-        return `${game.steps} escolhas pela tela; vencedor ${game.winner}; pedidos vistos ${JSON.stringify(seen.types)}`;
+        return `${game.steps} choices through the screen; winner ${game.winner}; requests seen ${JSON.stringify(seen.types)}`;
       })) {
-        await step('o jogo pediu NÚMERO, HEX e UPGRADE e a tela respondeu', async () => {
+        await step('the game asked for NUMBER, HEX and UPGRADE and the screen answered', async () => {
           const miss = ['number', 'hex', 'upgrade'].filter((k) => seen[k] === 0);
-          if (miss.length) throw new Error('não apareceu: ' + miss.join(', '));
-          return `número ${seen.number}, hexágono ${seen.hex}, unidade ${seen.unit}, upgrade ${seen.upgrade}, defesa ${seen.defense}`;
+          if (miss.length) throw new Error('did not appear: ' + miss.join(', '));
+          return `number ${seen.number}, hexagon ${seen.hex}, unit ${seen.unit}, upgrade ${seen.upgrade}, defense ${seen.defense}`;
         });
-        await step('desfazer pelo botão Undo', async () => {
-          if (undos === 0) throw new Error('nenhum Undo foi clicado');
-          return `${undos} Undo clicado(s)`;
+        await step('undo through the Undo button', async () => {
+          if (undos === 0) throw new Error('no Undo was clicked');
+          return `${undos} Undo clicked`;
         });
-        await step('desconfirmar a carta ("Take back card")', async () => {
-          if (uncommits === 0) throw new Error('nenhuma carta foi devolvida');
-          return `${uncommits} carta(s) devolvida(s)`;
+        await step('unconfirm the card ("Take back card")', async () => {
+          if (uncommits === 0) throw new Error('no card was returned');
+          return `${uncommits} card(s) returned`;
         });
         await afterGame(browser, game, gameId);
         const erros = game.seats.flatMap((s) => s.errors);
-        await step('mensagens ERROR recebidas pelas abas', async () => {
+        await step('ERROR messages received by the tabs', async () => {
           if (erros.length) throw new Error(`${erros.length} ERROR: ${[...new Set(erros)].slice(0, 3).join(' | ')}`);
-          return 'nenhuma';
+          return 'none';
         });
       }
     }
@@ -619,12 +619,12 @@ try {
 }
 
 results.push({
-  name: 'console do navegador sem erro',
+  name: 'browser console without errors',
   ok: consoleErrors.length === 0,
-  detail: consoleErrors.length ? `${consoleErrors.length} erro(s): ${[...new Set(consoleErrors)].slice(0, 4).join(' || ')}` : 'nenhum erro',
+  detail: consoleErrors.length ? `${consoleErrors.length} error(s): ${[...new Set(consoleErrors)].slice(0, 4).join(' || ')}` : 'no errors',
   s: 0,
 });
 fs.writeFileSync(path.join(OUT, 'resultado.json'), JSON.stringify({ results, consoleErrors, seen, undos, uncommits }, null, 1));
-console.log('\n=== resumo ===');
-for (const r of results) console.log(`${r.ok ? 'OK    ' : 'FALHOU'} ${r.name}${r.detail ? ' - ' + r.detail : ''}`);
+console.log('\n=== summary ===');
+for (const r of results) console.log(`${r.ok ? 'OK    ' : 'FAILED'} ${r.name}${r.detail ? ' - ' + r.detail : ''}`);
 process.exit(results.every((r) => r.ok) ? 0 : 1);

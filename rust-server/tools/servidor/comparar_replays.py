@@ -1,26 +1,26 @@
-"""Confere as rotas de replay, compartilhamento e relatório de bug do servidor Rust contra o Python.
+"""Checks the replay, sharing and bug-report routes of the Rust server against Python.
 
-Os dois servidores sobem com `GOA2_REPLAY_API=1` (`subir_python.py` já deixa os diretórios no
-lugar; o Rust usa as variáveis `GOA2_REPLAY_DIR`, `GOA2_SHARE_DIR`, `GOA2_BUG_REPORT_DIR`). O mesmo
-log de uma partida acabada (`<dir>/replays/<id>.jsonl`) tem de estar nos dois: aí cada rota de
-administração devolve o mesmo conteúdo. Depois, com as partidas vivas de cada servidor
-(`jogar_ate_o_fim.py`), confere o link do jogador e os relatórios de bug (status e corpo, sem os
-campos que mudam de partida para partida).
+Both servers come up with `GOA2_REPLAY_API=1` (`subir_python.py` already puts the directories in
+place; Rust uses the variables `GOA2_REPLAY_DIR`, `GOA2_SHARE_DIR`, `GOA2_BUG_REPORT_DIR`). The same
+log of a finished game (`<dir>/replays/<id>.jsonl`) must be on both: then each admin
+route returns the same content. Then, with each server's live games
+(`jogar_ate_o_fim.py`), it checks the player link and the bug reports (status and body, without the
+fields that change from game to game).
 
-Uso (o Python da referência tem o `brotli`):
+Usage (the reference's Python has `brotli`):
   $REF/.venv/bin/python tools/servidor/comparar_replays.py --py 8031 --rs 8032 \
-      --replay <id da partida acabada> --parcial <id de uma sem vencedor> \
+      --replay <id of the finished game> --parcial <id of one without a winner> \
       --vivas-py vivas-py.jsonl --vivas-rs vivas-rs.jsonl [--passo 7]
 
-Com `--so-estado` só as rotas `/replays` rodam (um log sem vencedor, como o das sondas com
-`--rollback-a-cada` e `--rewind-em`, que traz `rollback` e `ov_rewind`).
+With `--so-estado` only the `/replays` routes run (a log without a winner, like that of the probes with
+`--rollback-a-cada` and `--rewind-em`, which brings `rollback` and `ov_rewind`).
 
-Cada arquivo de `--vivas-*` tem duas linhas de `jogar_ate_o_fim.py`: a partida acabada e a parada
-cedo (sem vencedor).
+Each `--vivas-*` file has two lines from `jogar_ate_o_fim.py`: the finished game and the one stopped
+early (without a winner).
 
-O conteúdo é comparado depois de descomprimir (gzip ou brotli) e de aplicar os patches até a
-posição: os bytes dos grupos podem diferir entre os dois (outro compressor), o conteúdo não.
-Sai com 1 se alguma conferência diferir.
+The content is compared after decompressing (gzip or brotli) and applying the patches up to the
+position: the groups' bytes may differ between the two (another compressor), the content does not.
+Exits with 1 if any check differs.
 """
 
 import argparse
@@ -40,7 +40,7 @@ p.add_argument("--parcial", default="")
 p.add_argument("--vivas-py", default="")
 p.add_argument("--vivas-rs", default="")
 p.add_argument("--passo", type=int, default=7)
-p.add_argument("--so-estado", action="store_true", help="só /replays e /replays/{id}/state (log sem vencedor, com rollback e ov_rewind)")
+p.add_argument("--so-estado", action="store_true", help="only /replays and /replays/{id}/state (log without a winner, with rollback and ov_rewind)")
 opts = p.parse_args()
 PORTS = {"py": opts.py, "rs": opts.rs}
 failures = []
@@ -80,7 +80,7 @@ def both(method, path, body=None, headers=None):
 
 
 def same(label, method, path, body=None, headers=None, only=None):
-    """O mesmo pedido nos dois: status e corpo (ou só as chaves de `only`)."""
+    """The same request on both: status and body (or only the keys of `only`)."""
     (sp, _, bp), (sr, _, br) = both(method, path, body, headers)
     jp, jr = body_json(bp), body_json(br)
     if only and isinstance(jp, dict) and isinstance(jr, dict):
@@ -155,10 +155,10 @@ def replays_section():
     (_, _, lp), (_, _, lr) = both("GET", "/replays")
     row = lambda raw: next((r for r in json.loads(raw) if r["game_id"] == rid), None)  # noqa: E731
     rp, rr = row(lp), row(lr)
-    check("GET /replays: chaves da linha", sorted(rp or []), sorted(rr or []))
+    check("GET /replays: line keys", sorted(rp or []), sorted(rr or []))
     drop = {"mtime", "created_at", "size_bytes", "modified_at"}
     check(
-        "GET /replays: linha (sem as horas e o tamanho)",
+        "GET /replays: line (without the times and the size)",
         {k: v for k, v in (rp or {}).items() if k not in drop},
         {k: v for k, v in (rr or {}).items() if k not in drop},
     )
@@ -167,16 +167,16 @@ def replays_section():
     positions = sorted({*range(0, total + 1, opts.passo), total})
     for n in positions:
         same(f"GET /replays/{{id}}/state?decision={n}", "GET", f"/replays/{rid}/state?decision={n}")
-    same("state sem posição (o fim)", "GET", f"/replays/{rid}/state")
-    same("state decision=-5 (preso)", "GET", f"/replays/{rid}/state?decision=-5")
-    same("state decision=999999 (preso)", "GET", f"/replays/{rid}/state?decision=999999")
+    same("state without a position (the end)", "GET", f"/replays/{rid}/state")
+    same("state decision=-5 (clamped)", "GET", f"/replays/{rid}/state?decision=-5")
+    same("state decision=999999 (clamped)", "GET", f"/replays/{rid}/state?decision=999999")
     same("state round=2&turn=2", "GET", f"/replays/{rid}/state?round=2&turn=2")
     same("state round=3", "GET", f"/replays/{rid}/state?round=3")
     same("state decision=abc (422)", "GET", f"/replays/{rid}/state?decision=abc")
     same("state turn=x (422)", "GET", f"/replays/{rid}/state?round=2&turn=x")
-    same("GET /replays/nao-existe", "GET", "/replays/nao-existe")
-    same("GET /replays/nao-existe/state", "GET", "/replays/nao-existe/state")
-    same("POST /replays/nao-existe/share", "POST", "/replays/nao-existe/share")
+    same("GET /replays/does-not-exist", "GET", "/replays/does-not-exist")
+    same("GET /replays/does-not-exist/state", "GET", "/replays/does-not-exist/state")
+    same("POST /replays/does-not-exist/share", "POST", "/replays/does-not-exist/share")
     same("GET /shared/nada", "GET", "/shared/nada")
     same("GET /shared/nada/state", "GET", "/shared/nada/state")
     same("DELETE /shares/nada", "DELETE", "/shares/nada")
@@ -187,63 +187,63 @@ def replays_section():
 
 
 def shares_section(rid, total, positions):
-    print("== compartilhamento ==")
+    print("== sharing ==")
     made = {}
     for side in ("py", "rs"):
         status, _, raw = call(side, "POST", f"/replays/{rid}/share")
         made[side] = (status, body_json(raw))
-    check("POST /replays/{id}/share: status e chaves", (made["py"][0], sorted(made["py"][1])), (made["rs"][0], sorted(made["rs"][1])))
+    check("POST /replays/{id}/share: status and keys", (made["py"][0], sorted(made["py"][1])), (made["rs"][0], sorted(made["rs"][1])))
     tokens = {s: made[s][1]["token"] for s in made}
     for side in made:
-        check(f"  url de {side}", made[side][1]["url"], f"/shared/{tokens[side]}")
-        check(f"  token de {side} tem 43 caracteres", len(tokens[side]), 43)
+        check(f"  url of {side}", made[side][1]["url"], f"/shared/{tokens[side]}")
+        check(f"  {side}'s token has 43 characters", len(tokens[side]), 43)
     again = {s: body_json(call(s, "POST", f"/replays/{rid}/share")[2])["token"] for s in made}
-    check("POST de novo devolve o mesmo link (idempotente)", [again[s] == tokens[s] for s in again], [True, True])
+    check("POST again returns the same link (idempotent)", [again[s] == tokens[s] for s in again], [True, True])
     ok, meta_py, meta_rs = None, None, None
     (sp, _, bp), (sr, _, br) = call("py", "GET", f"/shared/{tokens['py']}"), call("rs", "GET", f"/shared/{tokens['rs']}")
-    check("GET /shared/{token}: status e conteúdo", (sp, json.loads(bp)), (sr, json.loads(br)))
-    # Semente de 128 bits: o texto cru tem de trazer a semente inteira.
+    check("GET /shared/{token}: status and content", (sp, json.loads(bp)), (sr, json.loads(br)))
+    # 128-bit seed: the raw text has to bring the whole seed.
     seed = json.loads(bp)["setup"].get("seed")
-    check("  semente no texto cru", str(seed) in br.decode(), True)
+    check("  seed in the raw text", str(seed) in br.decode(), True)
     for accept in ("br", "gzip"):
         for n in positions:
             sp, dp, hp = shared_position("py", tokens["py"], n, accept)
             sr, dr, hr = shared_position("rs", tokens["rs"], n, accept)
-            check(f"/shared/state?decision={n} [{accept}]: conteúdo", (sp, dp), (sr, dr))
+            check(f"/shared/state?decision={n} [{accept}]: content", (sp, dp), (sr, dr))
             if n in (0, total):
                 keep = ("content-encoding", "vary", "cache-control", "x-replay-position")
-                check(f"  cabeçalhos em {n} [{accept}]", {k: hp.get(k) for k in keep}, {k: hr.get(k) for k in keep})
-    # O conteúdo compartilhado é o do visualizador de administrador.
+                check(f"  headers at {n} [{accept}]", {k: hp.get(k) for k in keep}, {k: hr.get(k) for k in keep})
+    # The shared content is the admin viewer's.
     direct = body_json(call("rs", "GET", f"/replays/{rid}/state?decision={total}")[2])
     _, doc, _ = shared_position("rs", tokens["rs"], total, "br")
-    check("compartilhado no fim == /replays/state no fim (Rust)", doc, direct)
+    check("shared at the end == /replays/state at the end (Rust)", doc, direct)
     same_pos = lambda s: shared_position(s, tokens[s], 0, "br")[2]  # noqa: E731
     hp, hr = same_pos("py"), same_pos("rs")
-    check("  x-replay-group-start em 0", hp.get("x-replay-group-start"), hr.get("x-replay-group-start"))
-    # Por rodada e turno e sem posição.
+    check("  x-replay-group-start at 0", hp.get("x-replay-group-start"), hr.get("x-replay-group-start"))
+    # By round and turn and without a position.
     for q in ("round=2&turn=1", "round=3", ""):
         label = f"/shared/state?{q}"
         for accept in ("gzip",):
             rp = call("py", "GET", f"/shared/{tokens['py']}/state?{q}", headers={"Accept-Encoding": accept})
             rr = call("rs", "GET", f"/shared/{tokens['rs']}/state?{q}", headers={"Accept-Encoding": accept})
-            check(label + ": posição", rp[1].get("x-replay-position"), rr[1].get("x-replay-position"))
-    # A lista de links e a revogação.
+            check(label + ": position", rp[1].get("x-replay-position"), rr[1].get("x-replay-position"))
+    # The list of links and the revocation.
     (_, _, lp), (_, _, lr) = both("GET", "/shares")
     pick_row = lambda raw, side: next(r for r in json.loads(raw) if r["token"] == tokens[side])  # noqa: E731
     rp, rr = pick_row(lp, "py"), pick_row(lr, "rs")
-    check("GET /shares: chaves", sorted(rp), sorted(rr))
+    check("GET /shares: keys", sorted(rp), sorted(rr))
     drop = {"token", "created_at", "size_bytes", "groups"}
-    check("GET /shares: linha", {k: v for k, v in rp.items() if k not in drop}, {k: v for k, v in rr.items() if k not in drop})
+    check("GET /shares: row", {k: v for k, v in rp.items() if k not in drop}, {k: v for k, v in rr.items() if k not in drop})
     for side in ("py", "rs"):
         status, _, raw = call(side, "DELETE", f"/shares/{tokens[side]}")
-        check(f"DELETE /shares/{{token}} em {side}", (status, raw), (204, b""))
-        check(f"  link some em {side}", call(side, "GET", f"/shared/{tokens[side]}")[0], 404)
+        check(f"DELETE /shares/{{token}} on {side}", (status, raw), (204, b""))
+        check(f"  link disappears on {side}", call(side, "GET", f"/shared/{tokens[side]}")[0], 404)
 
 
 def live_section():
     if not (opts.vivas_py and opts.vivas_rs):
         return
-    print("== partidas vivas: link do jogador e relatórios de bug ==")
+    print("== live games: player link and bug reports ==")
     games = {}
     for side, path in (("py", opts.vivas_py), ("rs", opts.vivas_rs)):
         with open(path) as f:
@@ -261,30 +261,30 @@ def live_section():
         g = done[side]
         status, _, raw = call(side, "POST", f"/games/{g['game_id']}/share", headers=bearer(first(g)))
         out[side] = (status, shape(body_json(raw)))
-    check("POST /games/{id}/share (partida acabada, jogador)", out["py"], out["rs"])
+    check("POST /games/{id}/share (finished game, player)", out["py"], out["rs"])
     for side in ("py", "rs"):
         g = done[side]
         status, _, raw = call(side, "POST", f"/games/{g['game_id']}/share", headers=bearer(g["spectator"]))
         out[side] = (status, body_json(raw))
-    check("POST /games/{id}/share (espectador)", out["py"], out["rs"])
+    check("POST /games/{id}/share (spectator)", out["py"], out["rs"])
     for side in ("py", "rs"):
         g = done[side]
         status, _, raw = call(side, "POST", "/games/ffffffffffff/share", headers=bearer(first(g)))
         out[side] = (status, body_json(raw))
-    check("POST /games/outra/share (token de outra partida)", out["py"], out["rs"])
+    check("POST /games/outra/share (another game's token)", out["py"], out["rs"])
     for side in ("py", "rs"):
         g = done[side]
         status, _, raw = call(side, "POST", f"/games/{g['game_id']}/share")
         out[side] = (status, body_json(raw))
-    check("POST /games/{id}/share (sem token)", out["py"], out["rs"])
+    check("POST /games/{id}/share (no token)", out["py"], out["rs"])
     if early:
         for side in ("py", "rs"):
             g = early[side]
             status, _, raw = call(side, "POST", f"/games/{g['game_id']}/share", headers=bearer(first(g)))
             out[side] = (status, body_json(raw))
-        check("POST /games/{id}/share (sem vencedor, 409)", out["py"], out["rs"])
+        check("POST /games/{id}/share (no winner, 409)", out["py"], out["rs"])
 
-    # Relatórios de bug na partida parada cedo (a mesma posição nos dois: mesma contagem de decisões).
+    # Bug reports on the game stopped early (the same position on both: same decision count).
     src = early or done
 
     def report(side, body, token=None, raw_body=None):
@@ -307,33 +307,33 @@ def live_section():
         check(label, a, b)
         return a, b
 
-    pair("bug-report: título e descrição aparados", {"title": "  Carta sumiu  ", "description": " na rodada 1 "})
-    pair("bug-report: só o título", {"title": "x"})
-    pair("bug-report: título vazio (422)", {"title": "   "})
-    pair("bug-report: sem título (422)", {"description": "x"})
-    pair("bug-report: título comprido (422)", {"title": "t" * 121})
-    pair("bug-report: descrição comprida (422)", {"title": "t", "description": "d" * 4001})
-    pair("bug-report: JSON ruim (422)", raw_body="{nao")
-    pair("bug-report: título não é texto (422)", {"title": 3})
-    pair("bug-report: sem token (401)", {"title": "x"}, token="")
-    pair("bug-report: espectador", {"title": "visto de fora"}, token=src["py"]["spectator"] if src["py"]["spectator"] == src["rs"]["spectator"] else None)
+    pair("bug-report: trimmed title and description", {"title": "  Card vanished  ", "description": " in round 1 "})
+    pair("bug-report: title only", {"title": "x"})
+    pair("bug-report: empty title (422)", {"title": "   "})
+    pair("bug-report: no title (422)", {"description": "x"})
+    pair("bug-report: long title (422)", {"title": "t" * 121})
+    pair("bug-report: long description (422)", {"title": "t", "description": "d" * 4001})
+    pair("bug-report: bad JSON (422)", raw_body="{not")
+    pair("bug-report: title is not text (422)", {"title": 3})
+    pair("bug-report: no token (401)", {"title": "x"}, token="")
+    pair("bug-report: spectator", {"title": "seen from outside"}, token=src["py"]["spectator"] if src["py"]["spectator"] == src["rs"]["spectator"] else None)
 
-    # A triagem.
+    # The triage.
     (_, _, lp), (_, _, lr) = both("GET", "/bug-reports")
     lp, lr = json.loads(lp), json.loads(lr)
     mine_p = [r for r in lp if r["game_id"] == src["py"]["game_id"]]
     mine_r = [r for r in lr if r["game_id"] == src["rs"]["game_id"]]
-    check("GET /bug-reports: quantos desta partida", len(mine_p), len(mine_r))
+    check("GET /bug-reports: how many from this game", len(mine_p), len(mine_r))
     strip = lambda r: {k: v for k, v in r.items() if k not in ("id", "game_id", "created_at", "resolved_at")}  # noqa: E731
-    check("GET /bug-reports: do mais novo ao mais velho", [strip(r) for r in mine_p], [strip(r) for r in mine_r])
-    check("GET /bug-reports: chaves", sorted(mine_p[0]), sorted(mine_r[0]))
+    check("GET /bug-reports: from newest to oldest", [strip(r) for r in mine_p], [strip(r) for r in mine_r])
+    check("GET /bug-reports: keys", sorted(mine_p[0]), sorted(mine_r[0]))
     ids = {"py": mine_p[0]["id"], "rs": mine_r[0]["id"]}
     for label, body in [
         ("PATCH resolved", {"status": "resolved"}),
         ("PATCH open", {"status": "open"}),
-        ("PATCH inválido", {"status": "fechado"}),
-        ("PATCH sem status", {}),
-        ("PATCH lista", [1]),
+        ("PATCH invalid", {"status": "closed"}),
+        ("PATCH without status", {}),
+        ("PATCH list", [1]),
     ]:
         out = {}
         for side in ("py", "rs"):
@@ -347,7 +347,7 @@ def live_section():
     for side in ("py", "rs"):
         status, _, raw = call(side, "PATCH", "/bug-reports/br_nao", json.dumps({"status": "open"}))
         out[side] = (status, body_json(raw))
-    check("PATCH de relatório que não existe", out["py"], out["rs"])
+    check("PATCH of a report that does not exist", out["py"], out["rs"])
     for side in ("py", "rs"):
         status, _, raw = call(side, "DELETE", f"/bug-reports/{ids[side]}")
         out[side] = (status, raw)
@@ -355,15 +355,15 @@ def live_section():
     for side in ("py", "rs"):
         status, _, raw = call(side, "DELETE", f"/bug-reports/{ids[side]}")
         out[side] = (status, body_json(raw) and {"detail": body_json(raw)["detail"].replace(ids[side], "ID")})
-    check("DELETE de novo (404)", out["py"], out["rs"])
-    # Limite por partida: 10 e depois 429.
+    check("DELETE again (404)", out["py"], out["rs"])
+    # Limit per game: 10 and then 429.
     last = None
     for n in range(12):
         a, b = norm(report("py", {"title": f"r{n}"})), norm(report("rs", {"title": f"r{n}"}))
         if a[0] != 201 or b[0] != 201:
             last = (a, b)
             break
-    check("limite por partida (429 e texto)", last[0] if last else None, last[1] if last else None)
+    check("limit per game (429 and text)", last[0] if last else None, last[1] if last else None)
 
 
 rid, total, positions = replays_section()
@@ -371,7 +371,7 @@ if not opts.so_estado:
     shares_section(rid, total, positions)
     live_section()
 print()
-print("DIFERENÇAS:" if failures else "tudo igual", len(failures) or "")
+print("DIFFERENCES:" if failures else "all equal", len(failures) or "")
 for f in failures:
     print(" -", f)
 sys.exit(1 if failures else 0)

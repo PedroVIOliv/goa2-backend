@@ -1,4 +1,4 @@
-//! The league (`liga`): styles of the rule of thumb playing each other.
+//! The league (`league`): styles of the rule of thumb playing each other.
 //!
 //! The gate and the 600-game yardstick (`arena`) measure a network against the rule of thumb
 //! itself: a mirror. A bot can be good against that and bad against people. The league puts

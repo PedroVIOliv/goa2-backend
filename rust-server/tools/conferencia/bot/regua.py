@@ -1,24 +1,24 @@
-"""A régua do Python para o bot (B0): tempo por partida e por decisão, num núcleo, sem instrumentação.
+"""Python's benchmark for the bot (B0): time per game and per decision, on one core, without instrumentation.
 
-Joga de novo, pelo caminho de produção (`gen1_selfplay_npz._play`), as mesmas partidas que os
-gravadores gravam, mas **sem nenhum gancho**: o tempo é o do gerador de hoje. Para cada partida diz o
-número de decisões aplicadas (as `moves` do `meta.json`), os segundos e os milissegundos por decisão, e se
-a lista de lances saiu igual à da partida gravada (a prova de que o gravador não muda o jogo).
+Plays again, through the production path (`gen1_selfplay_npz._play`), the same games that the
+recorders record, but **with no hook at all**: the time is that of today's generator. For each game it gives the
+number of decisions applied (the `moves` of the `meta.json`), the seconds and the milliseconds per decision, and whether
+the list of moves came out equal to the recorded game's (the proof that the recorder does not change the game).
 
-Rode um processo por núcleo (`taskset -c 4`, `-c 5`...), com `nice -n 19`, e a mesma `--pasta-gravada` do
-gravador. O grupo `aleatorio` (B2) joga as partidas do bot aleatório (`gravar_aleatorio.py`), sem o contador
-de sorteios, `--passadas` vezes, e dá partidas por segundo; sem `--pasta-gravada` usa `tests/fixtures/bot`.
-Os tempos dependem da máquina e do que mais roda nela (a geração de produção ocupa as cpus 0-3 e 8-11): a
-tabela é uma ordem de grandeza, não um valor para conferir.
+Run one process per core (`taskset -c 4`, `-c 5`...), with `nice -n 19`, and the same `--pasta-gravada` as the
+recorder. The `aleatorio` group (B2) plays the random bot's games (`gravar_aleatorio.py`), without the draw
+counter, `--passadas` times, and gives games per second; without `--pasta-gravada` it uses `tests/fixtures/bot`.
+The times depend on the machine and on what else runs on it (production generation takes cpus 0-3 and 8-11): the
+table is an order of magnitude, not a value to check.
 
   taskset -c 4 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
-      --grupo regra --pasta-gravada <pasta do gravador> --out regua-4.json [--jogos nome,nome]
+      --grupo regra --pasta-gravada <recorder folder> --out regua-4.json [--jogos name,name]
   taskset -c 5 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
       --grupo aleatorio --out regua-aleatorio.json [--passadas 3]
   taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
-      --grupo planejamento --out regua-planejamento.json [--passadas 3]   # B3a: só o `choose_planning`
+      --grupo planejamento --out regua-planejamento.json [--passadas 3]   # B3a: only `choose_planning`
   taskset -c 7 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua.py \\
-      --grupo traducao --out regua-traducao.json [--passadas 3]           # B4: só a tradução da posição
+      --grupo traducao --out regua-traducao.json [--passadas 3]           # B4: only the position translation
 """
 
 import argparse
@@ -37,8 +37,8 @@ comum.exigir_ambiente()
 
 
 def regua_aleatorio(args, ref) -> None:
-    """Partidas aleatórias por segundo: as do `gravar_aleatorio.py`, sem o contador de sorteios, e os
-    lances comparados com os gravados."""
+    """Random games per second: those of `gravar_aleatorio.py`, without the draw counter, and the
+    moves compared with the recorded ones."""
     import gravar_aleatorio as g
 
     gravada = args.pasta_gravada or Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "bot"
@@ -79,20 +79,20 @@ def regua_aleatorio(args, ref) -> None:
 
 
 def regua_planejamento(args, ref) -> None:
-    """Decisões de planejamento por segundo da regra de bolso (B3a): as partidas da regra de bolso
-    pelo caminho de produção, cronometrando só o `choose_planning` das decisões da partida (o resto
-    dela fica de fora, e os planejamentos dos ensaios de upgrade e de defesa vão à parte, em
-    `inner_*`). Os caches por efeito são esvaziados no começo de cada partida, como no gravador e como o `Thumb` do
-    Rust, que começa cada partida com as tabelas vazias."""
+    """Rule-of-thumb planning decisions per second (B3a): the rule-of-thumb games
+    through the production path, timing only the `choose_planning` of the game's decisions (the rest
+    of it stays out, and the plannings of the upgrade and defense rehearsals go apart, in
+    `inner_*`). The per-effect caches are emptied at the start of each game, as in the recorder and as Rust's `Thumb` does, which starts
+    each game with empty tables."""
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.scripts.gen1_selfplay_npz import _play
     import gravar_regra_de_bolso as g
 
     comum.publicar_partida_cortada()
     original, original_input = HeuristicAgent.choose_planning, HeuristicAgent.choose_input
-    # `nivel` conta os `choose_input` em andamento: o ensaio de upgrade e o de defesa jogam agentes de
-    # dentro dele, e os planejamentos desses agentes (estados de rodadas futuras, em cópias) não são
-    # as decisões da partida. Só as de fora (`nivel == 0`) entram na régua; as de dentro vão à parte.
+    # `nivel` counts the `choose_input` calls in progress: the upgrade rehearsal and the defense one play agents from
+    # inside it, and those agents' plannings (states of future rounds, on copies) are not
+    # the game's decisions. Only the outer ones (`nivel == 0`) enter the benchmark; the inner ones go apart.
     acumulado = {"segundos": 0.0, "decisoes": 0, "segundos_dentro": 0.0, "decisoes_dentro": 0, "nivel": 0}
 
     def cronometrado(self, state, hero):
@@ -146,11 +146,11 @@ def regua_planejamento(args, ref) -> None:
 
 
 def regua_traducao(args, ref) -> None:
-    """Traduções por segundo (B4): as partidas da regra de bolso que levam `.npz`, pelo caminho de produção,
-    cronometrando só o que vira linha de treino: da posição ao `DecisionObservation`/`StableValueObservation`
-    (`encode_decision`, `encode_stable_value`: a visão do jogador, o grafo) e dele aos tensores
-    (`collate_*` e `batch_arrays`). O Rust (`traducao.rs`, `translation_ruler`) cronometra as mesmas
-    posições da posição até as tabelas da rede, que é o que a rede lê."""
+    """Translations per second (B4): the rule-of-thumb games that carry an `.npz`, through the production path,
+    timing only what becomes a training row: from the position to the `DecisionObservation`/`StableValueObservation`
+    (`encode_decision`, `encode_stable_value`: the player's view, the graph) and from it to the tensors
+    (`collate_*` and `batch_arrays`). Rust (`traducao.rs`, `translation_ruler`) times the same
+    positions from the position to the network's tables, which is what the network reads."""
     from automata.scripts.gen1_selfplay_npz import _play
     from automata.training import native_generation as ng
     from automata.training import native_npz as nn
@@ -215,10 +215,10 @@ def regua_traducao(args, ref) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--grupo", choices=("regra", "busca", "aleatorio", "planejamento", "traducao"), required=True)
-    ap.add_argument("--pasta-gravada", type=Path, help="a pasta `--out` do gravador (aleatorio: tests/fixtures/bot)")
+    ap.add_argument("--pasta-gravada", type=Path, help="the recorder's `--out` folder (aleatorio: tests/fixtures/bot)")
     ap.add_argument("--passadas", type=int, default=1, help="aleatorio e planejamento: quantas vezes jogar o conjunto")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: os da pasta gravada)")
+    ap.add_argument("--jogos", help="comma-separated names (default: those of the recorded folder)")
     args = ap.parse_args()
 
     ref = comum.referencia()
@@ -229,11 +229,11 @@ def main() -> None:
     if args.grupo == "traducao":
         return regua_traducao(args, ref)
     if args.pasta_gravada is None:
-        raise SystemExit("--pasta-gravada é obrigatório nos grupos regra e busca")
+        raise SystemExit("--pasta-gravada is required in the regra and busca groups")
     from automata.scripts.gen1_selfplay_npz import _play
     from automata.training import native_generation as ng
 
-    comum.publicar_partida_cortada()  # o mesmo recorder do gravador (publica a partida cortada)
+    comum.publicar_partida_cortada()  # the same recorder as the recording script (publishes the cut game)
     if args.grupo == "regra":
         import gravar_regra_de_bolso as g
 
@@ -242,8 +242,8 @@ def main() -> None:
         import gravar_busca as g
 
         jogos = [(j[0], j, j[6]) for j in g.JOGOS]
-    # Sem `--jogos`: as partidas que o gravador gravou nesta pasta (a da rede e a de material ficam em
-    # pastas separadas).
+    # Without `--jogos`: the games that the recorder recorded in this folder (the network one and the material one stay in
+    # separate folders).
     arquivo = "regra-de-bolso.jsonl.gz" if args.grupo == "regra" else "busca.jsonl.gz"
     if args.jogos:
         escolhidos = set(args.jogos.split(","))
@@ -262,7 +262,7 @@ def main() -> None:
         tmp = Path(tempfile.mkdtemp(prefix="regua-", dir=os.environ.get("TMPDIR")))
         try:
             job = g.job_de(jogo, tmp)
-            # a CPU de verdade: relógio de parede e de processo
+            # the real CPU: wall clock and process clock
             p0, c0 = time.perf_counter(), time.process_time()
             _play(job)
             segundos, cpu = time.perf_counter() - p0, time.process_time() - c0

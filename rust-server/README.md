@@ -11,7 +11,7 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 | Rules engine, 32 heroes (Cordelia, still in beta, is left out) | Done. Checked decision by decision against the Python engine |
 | Server: REST, WebSocket, draft, undo, rewind, clock, replays, share links, bug reports | Done. Checked against the Python server, and played from the real frontend |
 | Bots on the server: `random`, `heuristic`, `ismcts`, `ismcts` with the trained network | Done |
-| Training-game generator (`gerar`), network checks (`portao`) and the style league (`liga`) | Done |
+| Training-game generator (`gerar`), network checks (`portao`) and the style league (`league`) | Done |
 | Linux x86_64 | Built, tested and measured |
 | macOS on Apple Silicon | Built, tested and measured (MacBook Pro M3 Pro) |
 | Raspberry Pi 4 (Linux aarch64, 1 GB) | **Not tested yet.** The steps below are the plan |
@@ -252,17 +252,17 @@ On the yardstick, h3-b won 315 of 600 games (52.5%, from 48.5% to 56.5%).
 
 Those two measure a network against one opponent that plays one way. The rule of thumb's way of
 playing is data (`Style`: presets `brawler`, `farmer`, `pusher`, `cautious`, and sampled ones), and
-`liga` plays every pair of styles on the same seeds with the seats swapped. It prints a matrix of
+`league` plays every pair of styles on the same seeds with the seats swapped. It prints a matrix of
 win rates with 95% intervals and, per style, how it plays: whom it hits, how fast it levels, how
 often it pushes the wave, how games end.
 
 ```bash
 # League: four presets and four sampled styles, 3v3 and 2v2, plus or minus 5 points per cell
-./target/release/liga --styles brawler,farmer,pusher,cautious,sampled:1,sampled:2,sampled:3,sampled:4 \
+./target/release/league --styles brawler,farmer,pusher,cautious,sampled:1,sampled:2,sampled:3,sampled:4 \
     --pairs 192 --format 3v3,2v2 --threads 8
 
 # The same presets inside the classic search (--bot hybrid --model FILE for the network)
-./target/release/liga --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
+./target/release/league --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
 ```
 
 ## Repository layout
@@ -272,7 +272,7 @@ often it pushes the wave, how games end.
 | `src/` | The rules engine (crate `goa2`) |
 | `data/` | Heroes, cards, effects and maps, compiled into the binary |
 | `server/` | The REST and WebSocket server (crate `goa2-server`) |
-| `bot/` | Bots, search, the network, and the `gerar`, `portao` and `liga` binaries (crate `goa2-bot`) |
+| `bot/` | Bots, search, the network, and the `gerar`, `portao` and `league` binaries (crate `goa2-bot`) |
 | `tests/` | Engine tests and recorded Python games (`tests/fixtures/`) |
 | `tools/` | Python scripts that record Python games and compare the two servers |
 | `docs/` | Design, progress and decisions. Start with `docs/construcao.md` |

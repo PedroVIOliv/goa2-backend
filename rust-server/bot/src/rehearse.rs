@@ -1,15 +1,15 @@
-//! Os ensaios da regra de bolso: jogar uma opção numa cópia do estado e ler o que ela fez.
+//! The rule of thumb's rehearsals: play an option on a copy of the state and read what it did.
 //!
-//! Referência: `heuristic_agent.py` (`_option_trials`, `_play_out`, `_rehearse_defense`,
+//! Reference: `heuristic_agent.py` (`_option_trials`, `_play_out`, `_rehearse_defense`,
 //! `_rehearsed_defense`, `_upgrade_trial`, `_piece_choice_score`).
 //!
-//! O Python joga o ensaio numa `GameSession` sobre `clone_state`, com `stop_before_step` para
-//! parar onde a ação acaba (`FinalizeHeroTurnStep`) ou onde o combate resolve
-//! (`ResolveCombatStep`). Aqui é `State::clone`, `submit_input` e `process_stack_until`; os eventos
-//! (`UNIT_DEFEATED`) são dados que o ensaio lê (`Events::on`), e nenhum ensaio escreve no estado
-//! vivo: o estado chega por referência. O agente de dentro do ensaio é um `HeuristicAgent(seed=0)`
-//! novo, que aqui é o mesmo `Thumb` com a configuração trocada e o gerador de uma cópia do
-//! gerador recém-semeado; `Thumb::depth` diz que é um ensaio (nada do que ele lê é gravado).
+//! Python plays the rehearsal in a `GameSession` over `clone_state`, with `stop_before_step` to
+//! stop where the action ends (`FinalizeHeroTurnStep`) or where the combat resolves
+//! (`ResolveCombatStep`). Here it is `State::clone`, `submit_input` and `process_stack_until`; the events
+//! (`UNIT_DEFEATED`) are data that the rehearsal reads (`Events::on`), and no rehearsal writes to the live
+//! state: the state arrives by reference. The agent inside the rehearsal is a new
+//! `HeuristicAgent(seed=0)`, which here is the same `Thumb` with the configuration swapped and the generator a copy of the
+//! freshly seeded generator; `Thumb::depth` says it is a rehearsal (nothing it reads is recorded).
 
 use crate::agent::Answer;
 use crate::answer::{Foes, Scene, max_or, minion_advantage, threats_of, unit_id_score};
@@ -27,15 +27,15 @@ use goa2::engine::{
 };
 use goa2::py::PyRandom;
 
-/// `_PLAY_OUT_STEPS`: a ação de uma opção ensaiada raramente faz mais que umas poucas perguntas.
+/// `_PLAY_OUT_STEPS`: the action of a rehearsed option rarely asks more than a few questions.
 const PLAY_OUT_STEPS: u32 = 30;
-// `_TRIAL_ZONE_SCALE` is `Style::trial_zone_scale` (20): uma zona mais perto da luta (10 pontos de
-// posição) vale meia vida, mais ou menos um lacaio comum com as moedas dele: um modo que derrota
-// algo agora ainda ganha de um que só muda de lugar (o Magic Missile do Gydion sobre o Expeditious
+// `_TRIAL_ZONE_SCALE` is `Style::trial_zone_scale` (20): a zone closer to the fight (10 position
+// points) is worth half a life, more or less an ordinary minion with its coins: a mode that defeats
+// something now still beats one that only changes place (Gydion's Magic Missile over Expeditious
 // Retreat).
 
-/// `_action_over`: o ensaio para onde a ação acaba; o fim do turno (a onda, o próximo herói) não é
-/// o que a opção fez, e custava a maior parte do tempo.
+/// `_action_over`: the rehearsal stops where the action ends; the end of the turn (the wave, the next hero) is not
+/// what the option did, and it cost most of the time.
 fn action_over(_: &State, top: &Frame) -> bool {
     matches!(top.step, Step::FinalizeHeroTurn { .. })
 }
@@ -45,7 +45,7 @@ fn at_combat(_: &State, top: &Frame) -> bool {
     matches!(top.step, Step::ResolveCombat { .. })
 }
 
-/// A resposta de dentro do ensaio como o motor a recebe.
+/// The answer from inside the rehearsal as the engine receives it.
 fn selection(answer: Answer) -> Sel {
     match answer {
         Answer::Sel(sel) => sel,
@@ -55,8 +55,8 @@ fn selection(answer: Answer) -> Sel {
 }
 
 impl Thumb {
-    /// Roda `body` como o agente de dentro de um ensaio: configuração dada, nada gravado. A
-    /// configuração de fora volta, aconteça o que acontecer dentro.
+    /// Runs `body` as the agent inside a rehearsal: given configuration, nothing recorded. The
+    /// outside configuration comes back, whatever happens inside.
     fn inside<R>(&mut self, config: Config, body: impl FnOnce(&mut Thumb) -> R) -> R {
         let outer = std::mem::replace(&mut self.config, config);
         self.depth += 1;
@@ -66,22 +66,22 @@ impl Thumb {
         out
     }
 
-    /// A resposta do agente de dentro do ensaio ao pedido em aberto de `trial`.
+    /// The inside agent's answer to `trial`'s open request.
     fn inner_answer(&mut self, rng: &mut PyRandom, game: &Game, trial: &State) -> Option<Sel> {
         let req = trial.request.as_ref()?;
         self.choose_input(rng, game, trial, req, None)
             .map(selection)
     }
 
-    // --- as opções de um pedido ensaiado --------------------------------------------------------
+    // --- the options of a rehearsed request --------------------------------------------------------
 
-    /// `_option_trials`: cada opção jogada numa cópia até a ação do herói acabar (as escolhas dele
-    /// dali em diante pela regra de bolso, que não ensaia opções), nota pelo que a ação fez, nas
-    /// unidades de material da busca: vidas, moedas, lacaios derrotados (não os que o empurrão da
-    /// onda tira do tabuleiro, que o material lia como perda: derrotar o último lacaio inimigo
-    /// valia menos que andar), mais o quanto mais perto da luta o herói chegou. O "derrote um
-    /// lacaio adjacente" do Rapid Redeployment ganha de "ande e ponha a Turret"; entre dois modos
-    /// que só preparam algo, empate (05/12).
+    /// `_option_trials`: each option played on a copy until the hero's action ends (their choices
+    /// from there on by the rule of thumb, which does not rehearse options), scored by what the action did, in the
+    /// search's material units: lives, coins, minions defeated (not the ones the wave
+    /// push takes off the board, which the material read as a loss: defeating the last enemy minion
+    /// was worth less than walking), plus how much closer to the fight the hero got. Rapid Redeployment's "defeat an
+    /// adjacent minion" beats "walk and place the Turret"; between two modes
+    /// that only prepare something, a tie (05/12).
     pub(crate) fn option_trials(&mut self, sc: &mut Scene<'_>, i: usize) -> f64 {
         if sc.trials.is_none() {
             let scores = self.trials_for(sc);
@@ -103,8 +103,8 @@ impl Thumb {
             crate::answer::asking_step(st),
             Some(Step::ChooseActingPiece { .. })
         ) {
-            // Um ataque se lê no tabuleiro: sem alvo, não faz nada de peça nenhuma, e ensaiar cada
-            // uma numa cópia só custa tempo.
+            // An attack is read on the board: with no target, it does nothing of any piece, and rehearsing each
+            // one on a copy only costs time.
             self.covered(|c| c.hit("answer:trials:piece_choice"));
             return req
                 .options
@@ -119,9 +119,9 @@ impl Thumb {
             .collect()
     }
 
-    /// `_piece_choice_score`: qual peça da Razzle ataca: o melhor alvo que ela acerta (0 sem
-    /// nenhum). Sorteada, 18 de 38 ataques com várias peças iam para uma peça sem nada a acertar
-    /// (varredura de 05/12). As outras ações se ensaiam numa cópia (`option_trials`).
+    /// `_piece_choice_score`: which of Razzle's pieces attacks: the best target it hits (0 with
+    /// none). Drawn, 18 of 38 multi-piece attacks went to a piece with nothing to hit
+    /// (sweep of 05/12). The other actions are rehearsed on a copy (`option_trials`).
     fn piece_choice_score(&mut self, game: &Game, st: &State, option: Sel, hero: u8) -> f64 {
         let Some(card) = st.heroes[hero as usize].current else {
             return 0.0;
@@ -141,7 +141,7 @@ impl Thumb {
         )
     }
 
-    /// `_play_out`: a opção jogada numa cópia, nota pelo que a ação mudou.
+    /// `_play_out`: the option played on a copy, scored by what the action changed.
     fn play_out(&mut self, game: &Game, st: &State, option: Sel, hero: u8) -> f64 {
         let team = game.heroes[hero as usize].team;
         let style = *self.style_of(hero);
@@ -188,10 +188,10 @@ impl Thumb {
             Some(())
         });
         if ran.is_none() {
-            return 0.0; // um erro do motor deixa a opção sem nota, nunca derruba
+            return 0.0; // an engine error leaves the option without a score, never brings down
         }
-        // Onde o herói terminou, contra a luta como estava: uma onda que a ação empurrou move a
-        // luta, não o herói.
+        // Where the hero finished, against the fight as it was: a wave that the action pushed moves the
+        // fight, not the hero.
         let end = max_or(
             position_of(self, &hero_positions(game, &trial, hero)),
             start,
@@ -199,10 +199,10 @@ impl Thumb {
         trial_value(&style, game, st, &trial, team, &defeated, end - start)
     }
 
-    // --- a defesa -----------------------------------------------------------------------------
+    // --- the defense -----------------------------------------------------------------------------
 
-    /// `_rehearsed_defense`: se cada carta de defesa com texto bloqueia este ataque, jogada numa
-    /// cópia até a resolução do combate. Cartas sem texto ficam de fora (`None`).
+    /// `_rehearsed_defense`: whether each defense card with text blocks this attack, played on a
+    /// copy until the combat resolution. Cards without text are left out (`None`).
     pub(crate) fn rehearsed_defense(&mut self, sc: &mut Scene<'_>, i: usize) -> Option<bool> {
         if sc.defense.is_none() {
             let (game, st, req) = (sc.game, sc.st, sc.req);
@@ -226,9 +226,9 @@ impl Thumb {
         sc.defense.as_ref().and_then(|d| d[i])
     }
 
-    /// `_rehearse_defense`: joga a carta de defesa numa cópia até o combate, resolve só esse passo
-    /// e lê se o ataque foi bloqueado. `None`: não deu para jogar até lá (um erro do motor, ou
-    /// perguntas demais no caminho).
+    /// `_rehearse_defense`: plays the defense card on a copy until the combat, resolves only that step
+    /// and reads whether the attack was blocked. `None`: it was not possible to play up to there (an engine error, or
+    /// too many questions on the way).
     fn rehearse_defense(
         &mut self,
         game: &Game,
@@ -280,9 +280,9 @@ impl Thumb {
 
     // --- o upgrade ----------------------------------------------------------------------------
 
-    /// `_upgrade_trial`: leva `card` numa cópia e joga até o fim da rodada seguinte, todo herói pela
-    /// regra de bolso com as mesmas sementes para toda opção: as vidas que o time do herói saiu à
-    /// frente (as perdidas pelo inimigo menos as dele).
+    /// `_upgrade_trial`: takes `card` on a copy and plays to the end of the next round, every hero by the
+    /// rule of thumb with the same seeds for every option: the lives the hero's team came out
+    /// ahead by (those lost by the enemy minus its own).
     pub(crate) fn upgrade_trial(&mut self, game: &Game, st: &State, hero: u8, card: CardId) -> f64 {
         let team = game.heroes[hero as usize].team;
         let enemy = team.other();
@@ -293,7 +293,7 @@ impl Thumb {
             try_upgrades: false,
             ..self.config
         };
-        // Os heróis do Python são numerados na ordem da mesa, com a semente igual ao número.
+        // Python's heroes are numbered in table order, with the seed equal to the number.
         let mut inner = Thumb::sharing(game, 0, config, self.memos.clone());
         inner.styles.clone_from(&self.styles);
         inner.depth = self.depth + 1;
@@ -315,7 +315,7 @@ impl Thumb {
                 .ok()
             });
         if ran.is_none() {
-            return 0.0; // um erro do motor deixa a opção sem nota, nunca derruba
+            return 0.0; // an engine error leaves the option without a score, never brings down
         }
         let lives = |s: &State, t: goa2::domain::board::Team| i32::from(s.lives[t.index()]);
         f64::from(
@@ -354,7 +354,7 @@ fn trial_value(
         .sum();
     score += style.trial_gold * f64::from(gold);
     for &unit in defeated {
-        // Os heróis contam pelas vidas, acima.
+        // The heroes count by lives, above.
         if let EntityKind::Minion {
             team: minion_team,
             kind,
@@ -372,7 +372,7 @@ fn trial_value(
     score + progress / style.trial_zone_scale
 }
 
-/// Guarda as unidades derrotadas desde a última vez (os eventos `UNIT_DEFEATED`), na ordem.
+/// Stores the units defeated since the last time (the `UNIT_DEFEATED` events), in order.
 fn note_defeats(trial: &mut State, defeated: &mut Vec<goa2::domain::state::EntityId>) {
     defeated.extend(
         trial

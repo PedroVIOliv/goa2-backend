@@ -1,20 +1,20 @@
-//! O agente de produção do gerador (B10): o `_hybrid_agent` de `native_generation.py`.
+//! The generator's production agent (B10): `_hybrid_agent` from `native_generation.py`.
 //!
-//! Um `SearchBot` por time (o Python cria um `ISMCTSAgent` por lado e o entrega a todos os heróis
-//! do lado), com a configuração de `SearchConfig::production(n)` (busca com o prior da regra de
-//! bolso, continuação de 2 rodadas pela regra de bolso, trava de evidência e, com menos de 16
-//! simulações, `skip_settled_roots`) e a folha hybrid (`HybridLeaf`: a regra de bolso joga até a
-//! fronteira estável e a rede dá a nota). Cada time tem **três** regras de bolso, todas nascidas da
-//! mesma semente de ambiente do time e cada uma com o seu gerador, como as três
-//! `HeuristicAgent(seed, live_hints=True)` do Python:
+//! One `SearchBot` per team (Python creates one `ISMCTSAgent` per side and hands it to all the heroes
+//! of the side), with the configuration of `SearchConfig::production(n)` (search with the rule of
+//! thumb's prior, a 2-round continuation by the rule of thumb, evidence lock and, with fewer than 16
+//! simulations, `skip_settled_roots`) and the hybrid leaf (`HybridLeaf`: the rule of thumb plays up to the
+//! stable boundary and the network gives the score). Each team has **three** rules of thumb, all born from the
+//! team's same environment seed and each with its own generator, like the three
+//! `HeuristicAgent(seed, live_hints=True)` of Python:
 //!
-//! - a do ambiente, da continuação e do prior (`policy`, sem `try_upgrades`);
-//! - a da folha (`HybridLeaf`, a mesma configuração);
-//! - a do que se decide sem busca, o upgrade (`decision`, com `try_upgrades`).
+//! - the environment's, the continuation's and the prior's (`policy`, without `try_upgrades`);
+//! - the leaf's (`HybridLeaf`, the same configuration);
+//! - the one for what is decided without search, the upgrade (`decision`, with `try_upgrades`).
 //!
-//! O erro da busca derruba a partida (no Python a exceção sobe até o laço do gerador): o
-//! `SearchBot` guarda a falha e devolve uma jogada que o condutor recusa; quem joga lê
-//! `Production::take_failure` e descarta a partida, sem seguir com uma jogada inventada.
+//! The search's error brings the game down (in Python the exception goes up to the generator's loop): the
+//! `SearchBot` keeps the failure and returns a move that the conductor refuses; whoever plays reads
+//! `Production::take_failure` and discards the game, without going on with an invented move.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
 use crate::generate::GenerateError;
@@ -27,21 +27,21 @@ use goa2::domain::state::{CardId, Game, State};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// A nota do último upgrade que a regra de bolso ensaiou: o herói e as vidas à frente de cada carta
-/// oferecida (`upgrade_scores`).
+/// The score of the last upgrade that the rule of thumb rehearsed: the hero and the lives ahead of each card
+/// offered (`upgrade_scores`).
 pub type Note = (u8, Vec<(CardId, f64)>);
 
-/// Onde o agente deixa a nota do último upgrade para quem grava a jogada ver. Fica `None` depois de
-/// qualquer outra resposta (e depois de um upgrade sorteado, que não tem nota).
+/// Where the agent leaves the score of the last upgrade for whoever records the move to see. It stays `None` after
+/// any other answer (and after a drawn upgrade, which has no score).
 pub type Notes = Rc<RefCell<Option<Note>>>;
 
-/// O `SearchBot` hybrid de um time: as três regras de bolso, a semente da busca e a folha.
+/// A team's hybrid `SearchBot`: the three rules of thumb, the search seed and the leaf.
 ///
-/// `search` é a configuração da busca (`SearchConfig::production(n)` no gerador). `leaf` recebe a
-/// regra de bolso da folha e devolve a folha (a rede, no gerador). `env_seed` e `search_seed` são
-/// inteiros em bytes (o mais significativo primeiro). `memos` são os cadernos de texto da partida,
-/// que o Python guarda em globais do processo: as três regras de bolso do time (e as do outro
-/// time e dos ensaios) leem e escrevem os mesmos.
+/// `search` is the search configuration (`SearchConfig::production(n)` in the generator). `leaf` receives the
+/// leaf's rule of thumb and returns the leaf (the network, in the generator). `env_seed` and `search_seed` are
+/// integers in bytes (most significant first). `memos` are the game's text notebooks,
+/// which Python keeps in process globals: the team's three rules of thumb (and those of the other
+/// team and of the rehearsals) read and write the same ones.
 pub fn hybrid_bot<L: Leaf + Send>(
     game: &Game,
     search: SearchConfig,
@@ -82,15 +82,15 @@ pub fn hybrid_bot_styled<L: Leaf + Send>(
     Ok(SearchBot::single(cfg, policy, None, decision, leaf))
 }
 
-/// O agente de uma partida: um `SearchBot` por time, e cada herói é respondido pelo do seu time.
+/// A game's agent: one `SearchBot` per team, and each hero is answered by their team's.
 pub struct Production<L: Leaf + Send> {
     bots: [SearchBot<L>; 2],
     notes: Notes,
 }
 
 impl<L: Leaf + Send> Production<L> {
-    /// Monta os dois times com as sementes derivadas (`derive_native_generation_seed`). `leaf` é
-    /// chamada uma vez por time com a regra de bolso da folha.
+    /// Builds the two teams with the derived seeds (`derive_native_generation_seed`). `leaf` is
+    /// called once per team with the leaf's rule of thumb.
     pub fn new(
         game: &Game,
         namespace: &str,
@@ -118,14 +118,14 @@ impl<L: Leaf + Send> Production<L> {
         })
     }
 
-    /// O primeiro erro que um dos times guardou (e de qual time), uma vez.
+    /// The first error that one of the teams stored (and from which team), once.
     pub fn take_failure(&mut self) -> Option<(Team, BotError)> {
         [Team::Red, Team::Blue]
             .into_iter()
             .find_map(|team| Some((team, self.bots[team.index()].take_failure()?)))
     }
 
-    /// Os bytes que os dois times seguram entre as decisões (árvores e espaços de trabalho).
+    /// The bytes the two teams hold between decisions (trees and workspaces).
     pub fn bytes(&self) -> usize {
         self.bots.iter().map(SearchBot::bytes).sum()
     }
@@ -141,7 +141,7 @@ impl<L: Leaf + Send> Agent for Production<L> {
         let team = game.heroes[ask.owner as usize].team.index();
         let bot = &mut self.bots[team];
         let answer = bot.answer(game, st, ask);
-        // A nota é do upgrade que acabou de sair; qualquer outra resposta a apaga.
+        // The score is of the upgrade that just came out; any other answer erases it.
         *self.notes.borrow_mut() = match answer {
             Some(Answer::Upgrade { .. }) => bot.upgrade_scores().cloned(),
             _ => None,

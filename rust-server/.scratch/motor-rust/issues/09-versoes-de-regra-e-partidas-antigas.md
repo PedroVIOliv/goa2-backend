@@ -1,4 +1,4 @@
-# Versões de regra e partidas antigas
+# Rule versions and old games
 
 Type: grilling
 Status: open
@@ -6,12 +6,12 @@ Blocked by: 01
 
 ## Question
 
-O motor de referência guarda uma versão de regras por partida (de 0 a 12). Partidas antigas mantêm a regra antiga, e quatro perguntas foram removidas sem versão, o que impede partidas gravadas antes de serem refeitas iguais. Daí duas perguntas:
-- O Rust implementa todas as versões ou só a atual?
-- O Rust precisa abrir e refazer partidas e replays gravados pelo Python? E quais: os do jogo ao vivo, os do bot, os dos testes?
+The reference engine keeps a rules version per game (from 0 to 12). Old games keep the old rule, and four questions were removed without a version, which prevents games recorded before from being redone identically. Hence two questions:
+- Does Rust implement all the versions or only the current one?
+- Does Rust need to open and redo games and replays recorded by Python? And which ones: those of live play, of the bot, of the tests?
 
-Notas do inventário:
-- O servidor salva as partidas em JSON com a pilha de passos dentro. O Rust precisa abrir esses saves? Recomendação do inventário: na hora da troca, refazer as partidas em andamento a partir do replay.
-- O único sorteio das regras acontece na criação da partida (moeda do desempate e ordem das minas), com o Mersenne Twister do Python e semente inteira ou em texto. Para refazer partidas antigas, ou o Rust copia esse gerador exatamente, ou o replay passa a gravar o resultado do sorteio.
+Notes from the inventory:
+- The server saves games as JSON with the step stack inside. Does Rust need to open these saves? Inventory recommendation: at switch time, redo the games in progress from the replay.
+- The only random draw of the rules happens at game creation (tie-break coin and order of the mines), with Python's Mersenne Twister and an integer or text seed. To redo old games, either Rust copies this generator exactly, or the replay starts recording the result of the draw.
 
-Nota da pesquisa de bibliotecas: os geradores das bibliotecas podem mudar valores entre versões. Para repetir partidas por muito tempo, os sorteios (faixa, embaralhar) precisam ser escritos à mão sobre um gerador fixo.
+Note from the libraries research: the libraries' generators may change values between versions. To repeat games for a long time, the draws (range, shuffle) have to be written by hand on top of a fixed generator.

@@ -1,22 +1,22 @@
-//! B3 do bot: a regra de bolso (planejamento e respostas a pedidos) em modo guiado.
+//! Bot B3: the rule of thumb (planning and answers to requests) in guided mode.
 //!
-//! As partidas gravadas do B0 são refeitas pelo condutor com a fita (as respostas do Python
-//! aplicadas). Em cada decisão o `Thumb` do Rust decide também, sobre o mesmo estado, e se confere
-//! com o que o Python gravou. No planejamento:
+//! B0's recorded games are redone by the conductor with the tape (Python's answers
+//! applied). At each decision Rust's `Thumb` also decides, on the same state, and is checked
+//! against what Python recorded. In planning:
 //!
-//! - nas 16 partidas da regra de bolso: a nota de cada carta da mão (os 64 bits do f64), a
-//!   carta escolhida, as palavras que o gerador do herói gastou (a posição dele depois) e as
-//!   respostas de `_text_open` que a decisão pediu (`internos`, na ordem em que o Python as deu);
-//! - nas partidas da busca com a nota de material: as notas viram o prior da busca
-//!   (`HeuristicPrior`), gravado como a distribuição `softmax`; o Rust refaz a conta e compara os
-//!   64 bits de cada prior (a rede não deixa a nota: o prior dela é o da rede).
+//! - in the 16 rule-of-thumb games: the score of each hand card (the 64 bits of the f64), the
+//!   card chosen, the words that the hero's generator spent (its position afterwards) and the
+//!   `_text_open` answers that the decision asked for (`internos`, in the order in which Python gave them);
+//! - in the search games with the material score: the scores become the search's prior
+//!   (`HeuristicPrior`), recorded as the `softmax` distribution; Rust redoes the computation and compares the
+//!   64 bits of each prior (the network does not leave the score: its prior is the network's).
 //!
-//! Em cada decisão de pedido (as 16 partidas da regra de bolso): a nota de cada opção (os 64 bits
-//! do f64, `null` onde o Python não calculou nota), a resposta, a posição do gerador do herói antes
-//! e depois da decisão (o sorteio que não decide nada também conta), as leituras de texto e os
-//! ensaios de defesa que a decisão pediu (`internos`) e, no upgrade, as notas do ensaio. Nada leva
-//! o gerador à posição gravada: uma divergência de sorteio aparece onde nasce e a partida segue
-//! com a resposta do Python.
+//! At each request decision (the 16 rule-of-thumb games): each option's score (the 64 bits
+//! of the f64, `null` where Python computed no score), the answer, the hero generator's position before
+//! and after the decision (a draw that decides nothing also counts), the text readings and
+//! defense rehearsals that the decision asked for (`internos`) and, in the upgrade, the rehearsal scores. Nothing leads
+//! the generator to the recorded position: a draw divergence shows up where it is born and the game goes on
+//! with Python's answer.
 
 mod support;
 
@@ -29,50 +29,50 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use support::{heroes, lines, recorded, start};
 
-/// O que o teste guiado conta e o que diverge.
+/// What the guided test counts and what diverges.
 #[derive(Default)]
 struct Report {
     decisions: u32,
     cards: u32,
     equal: u32,
-    /// Decisões em que a carta escolhida pelo Rust é a gravada.
+    /// Decisions in which the card Rust chose is the recorded one.
     chosen: u32,
-    /// Decisões em que o gerador terminou na posição gravada.
+    /// Decisions in which the generator ended at the recorded position.
     words: u32,
-    /// Decisões em que os `internos` (respostas do `_text_open`) são os gravados.
+    /// Decisions in which the `internos` (the `_text_open` answers) are the recorded ones.
     texts: u32,
-    /// As notas do agente do servidor ao vivo (`exact_cards=True`): cartas conferidas e iguais.
+    /// The live server agent's scores (`exact_cards=True`): cards checked and equal.
     exact_cards: u32,
     exact_equal: u32,
-    /// Cartas pontuadas sem nota gravada para conferir (a busca com a rede).
+    /// Cards scored with no recorded score to check (the search with the network).
     unchecked: u32,
-    /// As consultas de herói gravadas (`sondas`: `_enraged`, `_rune_active`): quantas, quantas
-    /// iguais, e quantas deram verdadeiro (a conferência quer os dois lados).
+    /// The recorded hero queries (`sondas`, probes: `_enraged`, `_rune_active`): how many, how many
+    /// equal, and how many came out true (the check wants both sides).
     probes: u32,
     probes_equal: u32,
     probes_true: u32,
     diverged: Vec<String>,
-    /// O mesmo, nas decisões de pedido.
+    /// The same, in the request decisions.
     input_diverged: Vec<String>,
     coverage: Coverage,
-    /// A régua: o tempo gasto só dentro de `plan_scored`.
+    /// The benchmark: the time spent only inside `plan_scored`.
     spent: std::time::Duration,
-    /// Decisões de pedido conferidas, e quantas por tipo de pedido.
+    /// Request decisions checked, and how many per request type.
     inputs: u32,
     kinds: BTreeMap<String, u32>,
-    /// As opções pontuadas e quantas notas (ou ausências de nota) iguais às gravadas.
+    /// The options scored and how many scores (or absences of a score) equal to the recorded ones.
     options: u32,
     options_equal: u32,
-    /// Respostas iguais; posição do gerador antes e depois iguais; `internos` iguais.
+    /// Equal answers; equal generator position before and after; equal `internos`.
     answers: u32,
     words_before: u32,
     words_after: u32,
     internals: u32,
-    /// Ensaios de defesa feitos, e quantos bloquearam; ensaios de upgrade conferidos.
+    /// Defense rehearsals done, and how many blocked; upgrade rehearsals checked.
     rehearsals: u32,
     rehearsals_blocking: u32,
     upgrade_trials: u32,
-    /// A régua: o tempo gasto só dentro de `answer_scored`.
+    /// The benchmark: the time spent only inside `answer_scored`.
     spent_inputs: std::time::Duration,
 }
 
@@ -100,8 +100,8 @@ fn hex(x: f64) -> String {
     format!("{:016x}", x.to_bits())
 }
 
-/// A conta é a mesma bit a bit no Linux (a libm do Python é a do Rust); em outro sistema o `exp`
-/// pode diferir no último bit, então aí vale a tolerância.
+/// The computation is the same bit for bit on Linux (Python's libm is Rust's); on another system `exp`
+/// may differ in the last bit, so there the tolerance holds.
 fn same(mine: f64, theirs: f64) -> bool {
     if cfg!(target_os = "linux") {
         mine.to_bits() == theirs.to_bits()
@@ -110,24 +110,24 @@ fn same(mine: f64, theirs: f64) -> bool {
     }
 }
 
-/// `_normalize_weights`: o softmax das notas, deslocado pelo maior, na ordem das chaves.
+/// `_normalize_weights`: the softmax of the scores, shifted by the largest, in the order of the keys.
 fn softmax(scores: &[f64]) -> Vec<f64> {
     let hi = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let exps: Vec<f64> = scores.iter().map(|w| (w - hi).exp()).collect();
-    // O `sum` do Python é compensado (3.12 em diante), não a soma da esquerda para a direita.
+    // Python's `sum` is compensated (3.12 onward), not the left-to-right sum.
     let total = float_sum(exps.iter().copied());
     exps.iter().map(|e| e / total).collect()
 }
 
-/// A fita com um `Thumb` ao lado: em cada planejamento o Rust decide também e confere.
+/// The tape with a `Thumb` beside it: in each planning Rust also decides and checks.
 struct Guided<'a> {
     tape: Tape,
     thumb: Thumb,
-    /// O agente do servidor ao vivo, só para as notas (não sorteia).
+    /// The live server's agent, only for the scores (does not draw).
     live: Thumb,
     decisions: &'a [Value],
     name: &'a str,
-    /// A busca com a nota de material tem os priors da regra de bolso; a com a rede, os da rede.
+    /// The search with the material score has the rule of thumb's priors; the one with the network, the network's.
     material_priors: bool,
     report: Report,
 }
@@ -141,7 +141,7 @@ impl Guided<'_> {
             self.report.words_before += 1;
         } else {
             self.report.diverge(format!(
-                "{} decisão {at}: gerador Rust em {before} palavras antes do planejamento, Python em {}",
+                "{} decision {at}: Rust generator at {before} words before planning, Python at {}",
                 self.name,
                 words(0)
             ));
@@ -168,7 +168,7 @@ impl Guided<'_> {
                 Some(t) if same(*m, t) => r.equal += 1,
                 other => {
                     r.diverge(format!(
-                        "{} decisão {at} (rodada {} turno {}), {}: nota de {} Rust {m} ({}), Python {} ({})",
+                        "{} decision {at} (round {} turn {}), {}: score of {} Rust {m} ({}), Python {} ({})",
                         self.name,
                         rec["round"],
                         rec["turn"],
@@ -181,7 +181,7 @@ impl Guided<'_> {
                 }
             }
         }
-        // O agente do servidor ao vivo, sobre o mesmo estado: pergunta ao menu do motor.
+        // The live server's agent, over the same state: asks the engine's menu.
         if let Some(recorded) = rec["scores_exatas"].as_array() {
             let mut exact = Vec::new();
             self.live.score_hand(game, st, hero, &mut exact);
@@ -191,7 +191,7 @@ impl Guided<'_> {
                 match recorded.get(i).and_then(bits) {
                     Some(t) if same(*m, t) => r.exact_equal += 1,
                     other => r.diverge(format!(
-                        "{} decisão {at} (exact_cards), {}: nota de {} Rust {m} ({}), Python {}",
+                        "{} decision {at} (exact_cards), {}: score of {} Rust {m} ({}), Python {}",
                         self.name,
                         rec["who"],
                         ids[i],
@@ -201,8 +201,8 @@ impl Guided<'_> {
                 }
             }
         }
-        // As consultas de herói do texto (`_enraged` da Ursafar, `_rune_active` do Snorri), em toda
-        // decisão deles e não só onde a leitura do texto chega a elas.
+        // The text's hero queries (Ursafar's `_enraged`, Snorri's `_rune_active`), in every
+        // decision of theirs and not only where the text reading reaches them.
         let mut probes: Vec<(String, bool, bool)> = Vec::new();
         if let Some(enraged) = rec["sondas"]["enraged"].as_bool() {
             probes.push((
@@ -229,7 +229,7 @@ impl Guided<'_> {
                 r.probes_equal += 1;
             } else {
                 r.diverge(format!(
-                    "{} decisão {at}, {}: {what} Rust {mine}, Python {theirs}",
+                    "{} decision {at}, {}: {what} Rust {mine}, Python {theirs}",
                     self.name, rec["who"]
                 ));
             }
@@ -242,7 +242,7 @@ impl Guided<'_> {
             r.chosen += 1;
         } else {
             r.diverge(format!(
-                "{} decisão {at}: carta Rust {chosen:?}, Python {}",
+                "{} decision {at}: card Rust {chosen:?}, Python {}",
                 self.name, rec["answer"]
             ));
         }
@@ -251,7 +251,7 @@ impl Guided<'_> {
             r.words += 1;
         } else {
             r.diverge(format!(
-                "{} decisão {at}: gerador Rust em {drawn} palavras, Python em {}",
+                "{} decision {at}: Rust generator at {drawn} words, Python at {}",
                 self.name,
                 words(1)
             ));
@@ -273,13 +273,13 @@ impl Guided<'_> {
             r.texts += 1;
         } else {
             r.diverge(format!(
-                "{} decisão {at}: leituras de texto Rust {got:?}, Python {expected:?}",
+                "{} decision {at}: text readings Rust {got:?}, Python {expected:?}",
                 self.name
             ));
         }
     }
 
-    /// Uma decisão de pedido: o Rust decide sobre o mesmo estado e se confere com o gravado.
+    /// A request decision: Rust decides over the same state and is checked against the recorded one.
     fn rule_of_thumb_input(
         &mut self,
         game: &Game,
@@ -301,7 +301,7 @@ impl Guided<'_> {
         let kind = ask.request.kind.name();
         let r = &mut self.report;
         let place = format!(
-            "{} decisão {at} ({kind}, rodada {} turno {}), {}",
+            "{} decision {at} ({kind}, round {} turn {}), {}",
             self.name, rec["round"], rec["turn"], rec["who"]
         );
         r.inputs += 1;
@@ -310,7 +310,7 @@ impl Guided<'_> {
             r.words_before += 1;
         } else {
             r.diverge_input(format!(
-                "{place}: gerador Rust em {before} palavras antes da decisão, Python em {}",
+                "{place}: Rust generator at {before} words before the decision, Python at {}",
                 words(0)
             ));
         }
@@ -320,7 +320,7 @@ impl Guided<'_> {
             .unwrap_or_default();
         if recorded.len() != scores.len() {
             r.diverge_input(format!(
-                "{place}: {} notas no Rust, {} no Python",
+                "{place}: {} scores in Rust, {} in Python",
                 scores.len(),
                 recorded.len()
             ));
@@ -337,7 +337,7 @@ impl Guided<'_> {
                 r.options_equal += 1;
             } else {
                 r.diverge_input(format!(
-                    "{place}: nota da opção {i} ({}) Rust {} ({}), Python {} ({})",
+                    "{place}: score of option {i} ({}) Rust {} ({}), Python {} ({})",
                     rec["opts"][i],
                     m.map_or("-".into(), |m| m.to_string()),
                     m.map_or("-".into(), hex),
@@ -350,7 +350,7 @@ impl Guided<'_> {
             r.answers += 1;
         } else {
             r.diverge_input(format!(
-                "{place}: resposta Rust {mine:?}, Python {} ({theirs:?})",
+                "{place}: answer Rust {mine:?}, Python {} ({theirs:?})",
                 rec["answer"]
             ));
         }
@@ -359,11 +359,11 @@ impl Guided<'_> {
             r.words_after += 1;
         } else {
             r.diverge_input(format!(
-                "{place}: gerador Rust em {drawn} palavras depois, Python em {}",
+                "{place}: Rust generator at {drawn} words after, Python at {}",
                 words(1)
             ));
         }
-        // `internos`: as leituras de texto e os ensaios de defesa, na ordem em que o Python os deu.
+        // `internos`: the text readings and the defense rehearsals, in the order in which Python gave them.
         let recorded_internals = |what: &str| -> Vec<(String, Option<bool>)> {
             rec["internos"]
                 .as_array()
@@ -390,12 +390,12 @@ impl Guided<'_> {
             r.internals += 1;
         } else {
             r.diverge_input(format!(
-                "{place}: internos Rust texto {texts:?} defesa {defenses:?}, Python texto {:?} defesa {:?}",
+                "{place}: internos Rust text {texts:?} defense {defenses:?}, Python text {:?} defense {:?}",
                 recorded_internals("text_open"),
                 recorded_internals("rehearse_defense")
             ));
         }
-        // O ensaio do upgrade: as vidas à frente de cada carta oferecida.
+        // The upgrade rehearsal: the lives ahead of each card offered.
         if ask.request.kind != goa2::engine::ReqKind::UpgradePhase {
             return;
         }
@@ -419,12 +419,12 @@ impl Guided<'_> {
                 });
                 if !equal {
                     r.diverge_input(format!(
-                        "{place}: notas do upgrade Rust {mine:?}, Python {expected:?}"
+                        "{place}: upgrade scores Rust {mine:?}, Python {expected:?}"
                     ));
                 }
             }
             (expected, trial) => r.diverge_input(format!(
-                "{place}: ensaio de upgrade Rust {trial:?}, Python {expected:?}"
+                "{place}: upgrade rehearsal Rust {trial:?}, Python {expected:?}"
             )),
         }
     }
@@ -434,13 +434,13 @@ impl Guided<'_> {
         let mut scores = Vec::new();
         self.thumb.score_hand(game, st, hero, &mut scores);
         if !self.material_priors {
-            // O prior da busca com a rede é o da rede: não há nota da regra de bolso para conferir.
-            // O Rust pontua a mão mesmo assim (o caminho não pode quebrar nem dar nota que não é número).
+            // The search's prior with the network is the network's: there is no rule-of-thumb score to check.
+            // Rust scores the hand anyway (the path must not break nor give a score that is not a number).
             self.report.decisions += 1;
             self.report.unchecked += scores.len() as u32;
             if scores.iter().any(|s| !s.is_finite()) {
                 self.report.diverge(format!(
-                    "{} decisão {at}: nota não finita {scores:?}",
+                    "{} decision {at}: non-finite score {scores:?}",
                     self.name
                 ));
             }
@@ -449,7 +449,7 @@ impl Guided<'_> {
         let r = &mut self.report;
         r.decisions += 1;
         let hand = &st.heroes[hero as usize].hand;
-        // A busca ordena por `legal`; aqui é a mão, e o teste confere que são a mesma lista.
+        // The search sorts by `legal`; here it is the hand, and the test checks that they are the same list.
         let legal: Vec<&str> = rec["legal"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -460,12 +460,12 @@ impl Guided<'_> {
             .collect();
         if legal != ids {
             r.diverge(format!(
-                "{} decisão {at}: legal {legal:?} não é a mão {ids:?}",
+                "{} decision {at}: legal {legal:?} is not the hand {ids:?}",
                 self.name
             ));
             return;
         }
-        // Uma só carta na mão: a busca nem calcula o prior (`len(root_legal) == 1`).
+        // A single card in the hand: the search does not even compute the prior (`len(root_legal) == 1`).
         if legal.len() == 1 {
             return;
         }
@@ -479,7 +479,7 @@ impl Guided<'_> {
             match theirs.get(i).copied().flatten() {
                 Some(t) if same(*m, t) => r.equal += 1,
                 other => r.diverge(format!(
-                    "{} decisão {at}: prior de {} Rust {} (nota {}), Python {}",
+                    "{} decision {at}: prior of {} Rust {} (score {}), Python {}",
                     self.name,
                     ids[i],
                     hex(*m),
@@ -524,11 +524,11 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
     let games = lines(file);
     let mut total = Report::default();
     for rec in &games[1..] {
-        let name = rec["name"].as_str().expect("nome");
+        let name = rec["name"].as_str().expect("name");
         let (game, mut st, seed) = start(&heroes, rec);
-        let decisions = rec["decisions"].as_array().expect("decisões");
+        let decisions = rec["decisions"].as_array().expect("decisions");
         let mut thumb = Thumb::new(&game, seed, Config::production());
-        // A régua mede sem a conferência (o rastro e a cobertura custam tempo).
+        // The benchmark measures without the check (the trace and the coverage cost time).
         thumb.trace_text(checking);
         thumb.track_coverage(checking);
         let mut guided = Guided {
@@ -553,8 +553,8 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
         );
         outcome.unwrap_or_else(|e| panic!("{file} {name}: {e}"));
         let mut r = guided.report;
-        // A cobertura é a do `Thumb` no fim da partida (as respostas a pedidos depois do último
-        // planejamento também contam).
+        // The coverage is the `Thumb`'s at the end of the game (the answers to requests after the last
+        // planning count too).
         if let Some(c) = guided.thumb.coverage() {
             r.coverage = c.clone();
         }
@@ -593,7 +593,7 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
     total
 }
 
-/// As 16 partidas da regra de bolso, uma vez só para os dois testes que as conferem.
+/// The 16 rule-of-thumb games, once only for the two tests that check them.
 fn rule_of_thumb_games() -> &'static Report {
     static RUN: OnceLock<Report> = OnceLock::new();
     RUN.get_or_init(|| follow("regra-de-bolso.jsonl.gz", 16, true))
@@ -603,8 +603,8 @@ fn rule_of_thumb_games() -> &'static Report {
 fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
     let r = rule_of_thumb_games();
     eprintln!(
-        "regra de bolso: {} decisões de planejamento, {} cartas ({} notas iguais), {} cartas escolhidas iguais, \
-         {} posições do gerador iguais, {} leituras de texto iguais, {} divergências",
+        "rule of thumb: {} planning decisions, {} cards ({} equal scores), {} equal cards chosen, \
+         {} equal generator positions, {} equal text readings, {} divergences",
         r.decisions,
         r.cards,
         r.equal,
@@ -620,7 +620,7 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
     }
     assert!(
         r.diverged.is_empty(),
-        "{} divergências; as primeiras:\n{}",
+        "{} divergences; the first ones:\n{}",
         r.diverged.len(),
         r.diverged.join("\n")
     );
@@ -628,18 +628,21 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
     assert_eq!(r.chosen, r.decisions);
     assert_eq!(r.words, r.decisions);
     assert_eq!(r.texts, r.decisions);
-    // As notas do agente do servidor ao vivo: uma por carta, gravadas pelo Python.
+    // The live server agent's scores: one per card, recorded by Python.
     eprintln!(
-        "servidor ao vivo (exact_cards): {} cartas, {} notas iguais",
+        "live server (exact_cards): {} cards, {} equal scores",
         r.exact_cards, r.exact_equal
     );
-    assert_eq!(r.exact_cards, r.cards, "o fixture não traz `scores_exatas`");
+    assert_eq!(
+        r.exact_cards, r.cards,
+        "the fixture does not bring `scores_exatas`"
+    );
     assert_eq!(r.exact_equal, r.exact_cards);
     eprintln!(
-        "consultas de herói (`_enraged`, `_rune_active`): {} gravadas, {} iguais, {} verdadeiras",
+        "hero queries (`_enraged`, `_rune_active`): {} recorded, {} equal, {} true",
         r.probes, r.probes_equal, r.probes_true
     );
-    assert!(r.probes > 0, "o fixture não traz `sondas`");
+    assert!(r.probes > 0, "the fixture does not bring `sondas`");
     assert_eq!(r.probes_equal, r.probes);
 }
 
@@ -647,8 +650,8 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
 fn the_rule_of_thumb_answers_match_the_recorded_ones() {
     let r = rule_of_thumb_games();
     eprintln!(
-        "regra de bolso: {} decisões de pedido, {} opções pontuadas ({} notas iguais), {} respostas iguais, \
-         {} posições do gerador iguais antes e {} depois, {} internos iguais, {} divergências",
+        "rule of thumb: {} request decisions, {} scored options ({} equal scores), {} equal answers, \
+         {} equal generator positions before and {} after, {} equal internos, {} divergences",
         r.inputs,
         r.options,
         r.options_equal,
@@ -659,20 +662,20 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
         r.input_diverged.len()
     );
     eprintln!(
-        "ensaios de defesa: {} ({} bloquearam); ensaios de upgrade conferidos: {}",
+        "defense rehearsals: {} ({} blocked); upgrade rehearsals checked: {}",
         r.rehearsals, r.rehearsals_blocking, r.upgrade_trials
     );
     for (kind, n) in &r.kinds {
-        eprintln!("pedido {kind}: {n} decisões");
+        eprintln!("request {kind}: {n} decisions");
     }
     assert!(
         r.input_diverged.is_empty(),
-        "{} divergências; as primeiras:\n{}",
+        "{} divergences; the first ones:\n{}",
         r.input_diverged.len(),
         r.input_diverged.join("\n")
     );
-    // Todos os tipos de pedido do motor aparecem nas partidas gravadas (o `CONFIRM_PASSIVE` só nas
-    // partidas até o nível 8, que abre a passiva opcional da carta suprema).
+    // All the engine's request types appear in the recorded games (`CONFIRM_PASSIVE` only in the
+    // games up to level 8, which opens the supreme card's optional passive).
     for kind in [
         "CHOOSE_ACTION",
         "CHOOSE_ACTOR",
@@ -688,13 +691,10 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
         "CHOOSE_RESPAWN_HEX",
         "UPGRADE_PHASE",
     ] {
-        assert!(
-            r.kinds.contains_key(kind),
-            "nenhuma partida gravada tem {kind}"
-        );
+        assert!(r.kinds.contains_key(kind), "no recorded game has {kind}");
     }
-    // Os caminhos de `choose_input` que só algumas partidas trazem (as `h-1v1-mortimer-swift` e
-    // `h-1v1-rowenna-nebkher` existem por eles), mais o ensaio de cada tipo e o da defesa.
+    // The `choose_input` paths that only some games bring (`h-1v1-mortimer-swift` and
+    // `h-1v1-rowenna-nebkher` exist for them), plus the rehearsal of each kind and the defense's.
     for path in [
         "answer:unit:clear_targets",
         "answer:unit:token_closes_text",
@@ -709,14 +709,14 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
     ] {
         assert!(
             r.coverage.0.contains_key(path),
-            "nenhuma decisão gravada passa por {path}"
+            "no recorded decision goes through {path}"
         );
     }
     assert_eq!(r.options_equal, r.options);
     assert_eq!(r.answers, r.inputs);
     assert_eq!(r.words_after, r.inputs);
     assert_eq!(r.internals, r.inputs);
-    // Os planejamentos também começam com o gerador na posição gravada (nada o leva até lá).
+    // The plannings also start with the generator at the recorded position (nothing leads it there).
     assert_eq!(r.words_before, r.inputs + r.decisions);
 }
 
@@ -724,7 +724,7 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
 fn the_search_planning_with_the_network_leaf_scores_every_hand() {
     let r = follow("busca-rede.jsonl.gz", 5, true);
     eprintln!(
-        "busca com a rede: {} decisões de planejamento, {} cartas pontuadas (o prior é o da rede: nada a conferir), {} problemas",
+        "search with the network: {} planning decisions, {} scored cards (the prior is the network's: nothing to check), {} problems",
         r.decisions,
         r.unchecked,
         r.diverged.len()
@@ -737,7 +737,7 @@ fn the_search_planning_with_the_network_leaf_scores_every_hand() {
 fn the_search_priors_with_the_material_leaf_match_the_recorded_ones() {
     let r = follow("busca-material.jsonl.gz", 5, true);
     eprintln!(
-        "busca com a nota de material: {} decisões de planejamento, {} priors ({} iguais), {} divergências",
+        "search with the material score: {} planning decisions, {} priors ({} equal), {} divergences",
         r.decisions,
         r.cards,
         r.equal,
@@ -745,19 +745,19 @@ fn the_search_priors_with_the_material_leaf_match_the_recorded_ones() {
     );
     assert!(
         r.diverged.is_empty(),
-        "{} divergências; as primeiras:\n{}",
+        "{} divergences; the first ones:\n{}",
         r.diverged.len(),
         r.diverged.join("\n")
     );
     assert_eq!(r.equal, r.cards);
 }
 
-/// A régua: decisões de planejamento por segundo nas 16 partidas da regra de bolso, medindo só o
-/// `plan_scored` (o motor entre as decisões fica de fora). Rode num núcleo:
+/// The benchmark: planning decisions per second in the 16 rule-of-thumb games, measuring only
+/// `plan_scored` (the engine between decisions stays out). Run on one core:
 /// `taskset -c 4 nice -n 19 cargo test --release -p goa2-bot --test guided planning_ruler -- --ignored --nocapture`.
-/// O equivalente do Python é `tools/conferencia/bot/regua.py --grupo planejamento`.
+/// Python's equivalent is `tools/conferencia/bot/regua.py --grupo planejamento`.
 #[test]
-#[ignore = "régua de velocidade, não confere nada"]
+#[ignore = "speed benchmark, checks nothing"]
 fn planning_ruler() {
     let passes = 7;
     let mut rates = Vec::new();
@@ -768,7 +768,7 @@ fn planning_ruler() {
         let seconds = r.spent.as_secs_f64();
         rates.push(f64::from(r.decisions) / seconds);
         eprintln!(
-            "passada {pass}: {} decisões em {:.4} s: {:.0} decisões/s ({:.1} us por decisão)",
+            "pass {pass}: {} decisions in {:.4} s: {:.0} decisions/s ({:.1} us per decision)",
             r.decisions,
             seconds,
             rates[pass],
@@ -777,7 +777,7 @@ fn planning_ruler() {
     }
     rates.sort_by(f64::total_cmp);
     eprintln!(
-        "régua: {decisions} decisões de planejamento por passada; mediana {:.0} decisões/s, melhor {:.0}, pior {:.0}",
+        "benchmark: {decisions} planning decisions per pass; median {:.0} decisions/s, best {:.0}, worst {:.0}",
         rates[passes / 2],
         rates[passes - 1],
         rates[0]

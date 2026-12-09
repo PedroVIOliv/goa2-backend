@@ -1,12 +1,12 @@
-//! `.npz` e `.npy`: o formato que o `np.savez_compressed` grava e o treino lê (B6).
+//! `.npz` and `.npy`: the format that `np.savez_compressed` writes and training reads (B6).
 //!
-//! Um `.npz` é um zip em que cada tensor é um arquivo `<chave>.npy` comprimido com deflate. Aqui
-//! ficam só os três tipos que o gerador grava (`float32`, `int64`, `bool`), em ordem de linha (C),
-//! e o zip de 32 bits (cada pedaço tem uns 200 KB). O escritor reproduz o que o numpy faz: o
-//! mesmo `.npy` byte a byte (versão 1.0, cabeçalho preenchido até 64 bytes), data 1980-01-01 no
-//! zip, as chaves na ordem recebida. Só os bytes do deflate podem diferir (outro compressor).
+//! An `.npz` is a zip in which each tensor is a `<key>.npy` file compressed with deflate. Here
+//! only the three types the generator writes are kept (`float32`, `int64`, `bool`), in row (C) order,
+//! and the 32-bit zip (each chunk is about 200 KB). The writer reproduces what numpy does: the
+//! same `.npy` byte for byte (version 1.0, header padded to 64 bytes), date 1980-01-01 in the
+//! zip, the keys in the order received. Only the deflate bytes may differ (another compressor).
 //!
-//! Referência: `numpy/lib/_format_impl.py` e `automata/training/native_npz.py`.
+//! Reference: `numpy/lib/_format_impl.py` and `automata/training/native_npz.py`.
 
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -14,7 +14,7 @@ use flate2::{Compression, Crc};
 use std::fmt;
 use std::io::{self, Read, Write};
 
-/// Erro de leitura ou escrita: de E/S, ou de um arquivo que não é o que o gerador grava.
+/// Read or write error: from I/O, or from a file that is not what the generator writes.
 #[derive(Debug)]
 pub enum NpzError {
     Io(io::Error),
@@ -42,7 +42,7 @@ fn bad<T>(msg: impl Into<String>) -> Result<T, NpzError> {
     Err(NpzError::Format(msg.into()))
 }
 
-/// Os elementos de um tensor, em ordem de linha.
+/// A tensor's elements, in row order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Data {
     F32(Vec<f32>),
@@ -50,7 +50,7 @@ pub enum Data {
     Bool(Vec<bool>),
 }
 
-/// Um tensor: forma e elementos.
+/// A tensor: shape and elements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Array {
     pub shape: Vec<usize>,
@@ -58,17 +58,17 @@ pub struct Array {
 }
 
 impl Array {
-    /// Confere que a forma e o número de elementos combinam.
+    /// Checks that the shape and the number of elements match.
     pub fn new(shape: Vec<usize>, data: Data) -> Result<Array, NpzError> {
         let n: usize = shape.iter().product();
         let len = data.len();
         if n != len {
-            return bad(format!("forma {shape:?} pede {n} elementos, vieram {len}"));
+            return bad(format!("shape {shape:?} needs {n} elements, got {len}"));
         }
         Ok(Array { shape, data })
     }
 
-    /// O número de elementos.
+    /// The number of elements.
     pub fn len(&self) -> usize {
         self.data.len()
     }
@@ -77,7 +77,7 @@ impl Array {
         self.data.len() == 0
     }
 
-    /// O tamanho em bytes dos elementos (sem o cabeçalho do `.npy`).
+    /// The size in bytes of the elements (without the `.npy` header).
     pub fn bytes(&self) -> usize {
         self.data.len() * self.data.item_size()
     }
@@ -85,30 +85,30 @@ impl Array {
     pub fn f32s(&self) -> Result<&[f32], NpzError> {
         match &self.data {
             Data::F32(v) => Ok(v),
-            _ => bad("esperava float32"),
+            _ => bad("expected float32"),
         }
     }
 
     pub fn i64s(&self) -> Result<&[i64], NpzError> {
         match &self.data {
             Data::I64(v) => Ok(v),
-            _ => bad("esperava int64"),
+            _ => bad("expected int64"),
         }
     }
 
     pub fn bools(&self) -> Result<&[bool], NpzError> {
         match &self.data {
             Data::Bool(v) => Ok(v),
-            _ => bad("esperava bool"),
+            _ => bad("expected bool"),
         }
     }
 
-    /// `true` se for ponto flutuante com algum valor que não é finito.
+    /// `true` if it is floating point with some value that is not finite.
     pub fn has_non_finite(&self) -> bool {
         matches!(&self.data, Data::F32(v) if v.iter().any(|x| !x.is_finite()))
     }
 
-    /// Os bytes de um `.npy` (versão 1.0), como o numpy grava.
+    /// The bytes of a `.npy` (version 1.0), as numpy writes it.
     pub fn to_npy(&self) -> Vec<u8> {
         let shape = match self.shape.as_slice() {
             [] => "()".to_string(),
@@ -125,7 +125,7 @@ impl Array {
             "{{'descr': '{}', 'fortran_order': False, 'shape': {shape}, }}",
             self.data.descr()
         );
-        // `_wrap_header`: o cabeçalho (com o `\n` final) termina num múltiplo de 64 bytes.
+        // `_wrap_header`: the header (with the final `\n`) ends at a multiple of 64 bytes.
         let hlen = header.len() + 1;
         let pad = 64 - ((10 + hlen) % 64);
         let mut out = Vec::with_capacity(10 + hlen + pad + self.bytes());
@@ -146,10 +146,10 @@ impl Array {
         out
     }
 
-    /// Lê um `.npy` (versões 1.0 a 3.0, só `<f4`, `<i8` e `|b1`, em ordem de linha).
+    /// Reads a `.npy` (versions 1.0 to 3.0, only `<f4`, `<i8` and `|b1`, in row order).
     pub fn from_npy(bytes: &[u8]) -> Result<Array, NpzError> {
         if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
-            return bad("não é um .npy");
+            return bad("not an .npy");
         }
         let (hstart, hlen) = match bytes[6] {
             1 => (10, usize::from(u16::from_le_bytes([bytes[8], bytes[9]]))),
@@ -157,18 +157,18 @@ impl Array {
                 12,
                 u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
             ),
-            v => return bad(format!(".npy versão {v} desconhecida")),
+            v => return bad(format!("unknown .npy version {v}")),
         };
         let body = hstart + hlen;
         let Some(header) = bytes
             .get(hstart..body)
             .and_then(|h| std::str::from_utf8(h).ok())
         else {
-            return bad("cabeçalho do .npy truncado");
+            return bad("truncated .npy header");
         };
         let descr = quoted_after(header, "'descr':")?;
         if !header.contains("'fortran_order': False") {
-            return bad("só ordem de linha (fortran_order: False)");
+            return bad("only row order (fortran_order: False)");
         }
         let shape = shape_of(header)?;
         let n: usize = shape.iter().product();
@@ -178,7 +178,7 @@ impl Array {
                 Ok(())
             } else {
                 bad(format!(
-                    "{} bytes de dados, a forma {shape:?} pede {}",
+                    "{} bytes of data, shape {shape:?} needs {}",
                     raw.len(),
                     n * size
                 ))
@@ -209,7 +209,7 @@ impl Array {
                 want(1)?;
                 Data::Bool(raw.iter().map(|&b| b != 0).collect())
             }
-            other => return bad(format!("tipo {other:?} não suportado")),
+            other => return bad(format!("type {other:?} not supported")),
         };
         Ok(Array { shape, data })
     }
@@ -245,29 +245,29 @@ impl Data {
     }
 }
 
-/// O texto entre aspas simples depois de `key` no cabeçalho do `.npy`.
+/// The text between single quotes after `key` in the `.npy` header.
 fn quoted_after<'a>(header: &'a str, key: &str) -> Result<&'a str, NpzError> {
     let Some(at) = header.find(key) else {
-        return bad(format!("cabeçalho sem {key}"));
+        return bad(format!("header without {key}"));
     };
     let rest = &header[at + key.len()..];
     let Some(open) = rest.find('\'') else {
-        return bad("cabeçalho do .npy malformado");
+        return bad("malformed .npy header");
     };
     let rest = &rest[open + 1..];
     match rest.find('\'') {
         Some(close) => Ok(&rest[..close]),
-        None => bad("cabeçalho do .npy malformado"),
+        None => bad("malformed .npy header"),
     }
 }
 
 fn shape_of(header: &str) -> Result<Vec<usize>, NpzError> {
     let Some(at) = header.find("'shape':") else {
-        return bad("cabeçalho sem 'shape'");
+        return bad("header without 'shape'");
     };
     let rest = &header[at..];
     let (Some(open), Some(close)) = (rest.find('('), rest.find(')')) else {
-        return bad("'shape' malformado");
+        return bad("malformed 'shape'");
     };
     rest[open + 1..close]
         .split(',')
@@ -275,7 +275,7 @@ fn shape_of(header: &str) -> Result<Vec<usize>, NpzError> {
         .filter(|d| !d.is_empty())
         .map(|d| {
             d.parse::<usize>()
-                .map_err(|_| NpzError::Format(format!("dimensão {d:?} inválida")))
+                .map_err(|_| NpzError::Format(format!("invalid dimension {d:?}")))
         })
         .collect()
 }
@@ -286,7 +286,7 @@ fn shape_of(header: &str) -> Result<Vec<usize>, NpzError> {
 const LOCAL: u32 = 0x0403_4b50;
 const CENTRAL: u32 = 0x0201_4b50;
 const END: u32 = 0x0605_4b50;
-/// 1980-01-01 00:00:00, a data que o numpy põe em todo arquivo (reprodutível).
+/// 1980-01-01 00:00:00, the date numpy puts on every file (reproducible).
 const DOS_DATE: u16 = 0x0021;
 
 fn u16_at(b: &[u8], at: usize) -> Result<u16, NpzError> {
@@ -303,23 +303,23 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32, NpzError> {
     }
 }
 
-/// Os arquivos de um zip (só deflate ou armazenado, sem zip64), na ordem do diretório central,
-/// já descomprimidos e com o CRC conferido.
+/// The files of a zip (only deflate or stored, no zip64), in the central directory's order,
+/// already decompressed and with the CRC checked.
 pub fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, NpzError> {
-    // O registro final fica nos últimos 22 bytes (mais o comentário, que o numpy não escreve).
+    // The final record sits in the last 22 bytes (plus the comment, which numpy does not write).
     let floor = bytes.len().saturating_sub(22 + 65_535);
     let Some(end) = (floor..=bytes.len().saturating_sub(22))
         .rev()
         .find(|&i| u32_at(bytes, i).is_ok_and(|s| s == END))
     else {
-        return bad("zip sem registro final");
+        return bad("zip without an end record");
     };
     let count = usize::from(u16_at(bytes, end + 10)?);
     let mut at = u32_at(bytes, end + 16)? as usize;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         if u32_at(bytes, at)? != CENTRAL {
-            return bad("diretório central malformado");
+            return bad("malformed central directory");
         }
         let method = u16_at(bytes, at + 10)?;
         let (crc, csize, usize_, offset) = (
@@ -329,7 +329,7 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, NpzError> {
             u32_at(bytes, at + 42)?,
         );
         if [csize, usize_, offset].contains(&u32::MAX) {
-            return bad("zip64 não suportado");
+            return bad("zip64 not supported");
         }
         let (nlen, xlen, clen) = (
             usize::from(u16_at(bytes, at + 28)?),
@@ -340,20 +340,20 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, NpzError> {
             .get(at + 46..at + 46 + nlen)
             .and_then(|n| std::str::from_utf8(n).ok())
         else {
-            return bad("nome de arquivo inválido no zip");
+            return bad("invalid file name in the zip");
         };
         at += 46 + nlen + xlen + clen;
 
         let local = offset as usize;
         if u32_at(bytes, local)? != LOCAL {
-            return bad(format!("{name}: cabeçalho local malformado"));
+            return bad(format!("{name}: malformed local header"));
         }
         let start = local
             + 30
             + usize::from(u16_at(bytes, local + 26)?)
             + usize::from(u16_at(bytes, local + 28)?);
         let Some(packed) = bytes.get(start..start + csize as usize) else {
-            return bad(format!("{name}: dados truncados"));
+            return bad(format!("{name}: truncated data"));
         };
         let mut raw = Vec::with_capacity(usize_ as usize);
         match method {
@@ -363,25 +363,25 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, NpzError> {
                     .take(u64::from(usize_) + 1)
                     .read_to_end(&mut raw)?;
             }
-            m => return bad(format!("{name}: método de compressão {m} não suportado")),
+            m => return bad(format!("{name}: compression method {m} not supported")),
         }
         let mut sum = Crc::new();
         sum.update(&raw);
         if raw.len() != usize_ as usize || sum.sum() != crc {
-            return bad(format!("{name}: tamanho ou CRC não conferem"));
+            return bad(format!("{name}: size or CRC do not match"));
         }
         out.push((name.to_string(), raw));
     }
     Ok(out)
 }
 
-/// Um `.npz`: as chaves (sem o `.npy`) e os tensores, na ordem do arquivo.
+/// An `.npz`: the keys (without the `.npy`) and the tensors, in the file's order.
 pub fn read_npz(bytes: &[u8]) -> Result<Vec<(String, Array)>, NpzError> {
     read_zip(bytes)?
         .into_iter()
         .map(|(name, raw)| {
             let Some(key) = name.strip_suffix(".npy") else {
-                return bad(format!("{name}: esperava um .npy"));
+                return bad(format!("{name}: expected an .npy"));
             };
             Ok((
                 key.to_string(),
@@ -391,8 +391,8 @@ pub fn read_npz(bytes: &[u8]) -> Result<Vec<(String, Array)>, NpzError> {
         .collect()
 }
 
-/// Escreve um zip arquivo a arquivo, deflate no nível padrão do zlib (6), sem guardar nada além
-/// do diretório central (um registro pequeno por arquivo).
+/// Writes a zip file by file, deflate at zlib's default level (6), keeping nothing besides
+/// the central directory (a small record per file).
 pub struct ZipWriter<W: Write> {
     out: W,
     pos: u64,
@@ -418,29 +418,28 @@ impl<W: Write> ZipWriter<W> {
         }
     }
 
-    /// Comprime `raw` e grava como o arquivo `name`.
+    /// Compresses `raw` and writes it as the file `name`.
     pub fn add(&mut self, name: &str, raw: &[u8]) -> Result<(), NpzError> {
         let too_big =
-            |what: &str| NpzError::Format(format!("{name}: {what} passa de 4 GiB (zip64)"));
-        let size = u32::try_from(raw.len()).map_err(|_| too_big("o arquivo"))?;
+            |what: &str| NpzError::Format(format!("{name}: {what} exceeds 4 GiB (zip64)"));
+        let size = u32::try_from(raw.len()).map_err(|_| too_big("the file"))?;
         let offset = u32::try_from(self.pos).map_err(|_| too_big("o zip"))?;
         let nlen =
-            u16::try_from(name.len()).map_err(|_| NpzError::Format("nome longo demais".into()))?;
+            u16::try_from(name.len()).map_err(|_| NpzError::Format("name too long".into()))?;
         let mut crc = Crc::new();
         crc.update(raw);
         self.packed.clear();
         let mut enc = DeflateEncoder::new(std::mem::take(&mut self.packed), Compression::new(6));
         enc.write_all(raw)?;
         self.packed = enc.finish()?;
-        let csize =
-            u32::try_from(self.packed.len()).map_err(|_| too_big("o arquivo comprimido"))?;
+        let csize = u32::try_from(self.packed.len()).map_err(|_| too_big("the compressed file"))?;
 
         let mut head = Vec::with_capacity(30 + name.len());
         head.extend_from_slice(&LOCAL.to_le_bytes());
-        head.extend_from_slice(&20u16.to_le_bytes()); // versão necessária
+        head.extend_from_slice(&20u16.to_le_bytes()); // version needed
         head.extend_from_slice(&0u16.to_le_bytes()); // flags
         head.extend_from_slice(&8u16.to_le_bytes()); // deflate
-        head.extend_from_slice(&0u16.to_le_bytes()); // hora
+        head.extend_from_slice(&0u16.to_le_bytes()); // time
         head.extend_from_slice(&DOS_DATE.to_le_bytes());
         head.extend_from_slice(&crc.sum().to_le_bytes());
         head.extend_from_slice(&csize.to_le_bytes());
@@ -461,16 +460,16 @@ impl<W: Write> ZipWriter<W> {
         Ok(())
     }
 
-    /// Grava o diretório central e devolve o destino.
+    /// Writes the central directory and returns the destination.
     pub fn finish(mut self) -> Result<W, NpzError> {
         let count = u16::try_from(self.files.len())
-            .map_err(|_| NpzError::Format("arquivos demais (zip64)".into()))?;
+            .map_err(|_| NpzError::Format("too many files (zip64)".into()))?;
         let start = u32::try_from(self.pos)
-            .map_err(|_| NpzError::Format("o zip passa de 4 GiB (zip64)".into()))?;
+            .map_err(|_| NpzError::Format("the zip exceeds 4 GiB (zip64)".into()))?;
         let mut dir = Vec::new();
         for f in &self.files {
             dir.extend_from_slice(&CENTRAL.to_le_bytes());
-            dir.extend_from_slice(&0x0314u16.to_le_bytes()); // criado no Unix, versão 2.0
+            dir.extend_from_slice(&0x0314u16.to_le_bytes()); // created on Unix, version 2.0
             dir.extend_from_slice(&20u16.to_le_bytes());
             dir.extend_from_slice(&0u16.to_le_bytes());
             dir.extend_from_slice(&8u16.to_le_bytes());
@@ -480,8 +479,8 @@ impl<W: Write> ZipWriter<W> {
             dir.extend_from_slice(&f.csize.to_le_bytes());
             dir.extend_from_slice(&f.size.to_le_bytes());
             dir.extend_from_slice(&(f.name.len() as u16).to_le_bytes());
-            dir.extend_from_slice(&[0; 8]); // extra, comentário, disco, atributos internos
-            dir.extend_from_slice(&0u32.to_le_bytes()); // atributos externos
+            dir.extend_from_slice(&[0; 8]); // extra, comment, disk, internal attributes
+            dir.extend_from_slice(&0u32.to_le_bytes()); // external attributes
             dir.extend_from_slice(&f.offset.to_le_bytes());
             dir.extend_from_slice(f.name.as_bytes());
         }
@@ -492,14 +491,14 @@ impl<W: Write> ZipWriter<W> {
         dir.extend_from_slice(&count.to_le_bytes());
         dir.extend_from_slice(&size.to_le_bytes());
         dir.extend_from_slice(&start.to_le_bytes());
-        dir.extend_from_slice(&0u16.to_le_bytes()); // comentário
+        dir.extend_from_slice(&0u16.to_le_bytes()); // comment
         self.out.write_all(&dir)?;
         self.out.flush()?;
         Ok(self.out)
     }
 }
 
-/// Grava um `.npz` inteiro (as chaves na ordem recebida, cada uma com o sufixo `.npy`).
+/// Writes a whole `.npz` (the keys in the order received, each with the `.npy` suffix).
 pub fn write_npz<W: Write>(out: W, arrays: &[(String, Array)]) -> Result<W, NpzError> {
     let mut zip = ZipWriter::new(out);
     for (key, array) in arrays {
