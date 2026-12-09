@@ -1,0 +1,14 @@
+[package]
+name = "goa2-bot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Os bots do Guards of Atlantis II sobre o motor goa2: o laço da partida, o condutor e os agentes"
+
+[dependencies]
+goa2 = { path = ".." }
+# Só para escrever a lista de lances (`meta.json`) e ler as fitas de conferência.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+flate2 = "1"

@@ -3,11 +3,11 @@
 #
 #   tools/conferencia/bot/regravar_bot.sh <pasta temporária vazia> [<pasta da referência>]
 #
-# Só CPU, `PYTHONHASHSEED=0`, nas cpus livres (`taskset -c 4-7,12-15 nice -n 19`). Roda os quatro
-# gravadores em ordem; a busca com a rede e a de material correm juntas (2 processos). Leva uns
-# 20 minutos. O resultado tem de sair igual ao já versionado (`git status` limpo): é a prova de que a
-# gravação é reproduzível. Se a referência andou, o commit dela muda em todo arquivo, e o material
-# todo deve ser regravado junto, nunca um arquivo só.
+# Só CPU, `PYTHONHASHSEED=0`, nas cpus livres (`taskset -c 4-7,12-15 nice -n 19`). Roda os
+# gravadores em ordem; a regra de bolso, a busca com a rede, a de material e o bot aleatório correm
+# juntos (4 processos). Leva uns 20 minutos. O resultado tem de sair igual ao já versionado
+# (`git status` limpo): é a prova de que a gravação é reproduzível. Se a referência andou, o
+# commit dela muda em todo arquivo, e o material todo deve ser regravado junto, nunca um arquivo só.
 set -euo pipefail
 
 tmp=${1:?pasta temporária vazia}
@@ -25,9 +25,10 @@ mkdir -p "$tmp" "$dest/train"
 "${py[@]}" "$here/gravar_regra_de_bolso.py" --out "$tmp/regra" &
 "${py[@]}" "$here/gravar_busca.py" --out "$tmp/rede" --folha rede --arquivo busca-rede.jsonl.gz &
 "${py[@]}" "$here/gravar_busca.py" --out "$tmp/material" --folha material --arquivo busca-material.jsonl.gz &
+"${py[@]}" "$here/gravar_aleatorio.py" --out "$tmp/aleatorio" &
 wait
 
-for d in regra rede material; do
+for d in regra rede material aleatorio; do
   cp "$tmp/$d"/*.jsonl.gz "$dest/"
   cp -r "$tmp/$d/train/." "$dest/train/"
 done

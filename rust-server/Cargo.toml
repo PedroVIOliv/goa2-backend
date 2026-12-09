@@ -1,7 +1,9 @@
 [workspace]
-# O motor é o pacote da raiz; o servidor é membro à parte. `cargo build`/`test`/`tree` na raiz
-# (ou `-p goa2`) não compilam tokio nem axum: o treino do bot só usa o motor.
-members = ["server"]
+# O motor é o pacote da raiz; o servidor e o bot são membros à parte. `cargo build`/`test`/`tree`
+# na raiz (ou `-p goa2`) não compilam tokio nem axum: o treino do bot só usa o motor. O bot
+# (`goa2-bot`) depende só do motor e enxerga só o que ele deixa público; o `cargo tree -p goa2-bot`
+# também não pode ter tokio, axum nem hyper.
+members = ["server", "bot"]
 
 [package]
 name = "goa2"

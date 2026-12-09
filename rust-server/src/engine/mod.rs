@@ -471,7 +471,7 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
 
 /// `process_stack`: roda a pilha até pedir decisão ou esvaziar.
 pub fn process_stack(game: &Game, st: &mut State) {
-    run_stack::<false>(game, st);
+    run_stack::<false, false>(game, st, &mut |_, _| false);
 }
 
 /// `process_stack` para a sessão do jogo ao vivo: diz se a marca de fronteira
@@ -479,15 +479,63 @@ pub fn process_stack(game: &Game, st: &mut State) {
 /// `manage_rollback` apagá-la. É o que a sessão precisa para saber se a foto de desfazer ficou
 /// antes de uma fronteira (mina disparada, palpite revelado). O treino chama `process_stack`.
 pub fn process_stack_anchored(game: &Game, st: &mut State) -> bool {
-    run_stack::<true>(game, st)
+    run_stack::<true, false>(game, st, &mut |_, _| false)
 }
 
-fn run_stack<const ANCHORED: bool>(game: &Game, st: &mut State) -> bool {
+/// Por que `process_stack_until` voltou.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// Um passo pediu decisão: o pedido está em `State::request`.
+    Asked,
+    /// A pilha esvaziou, ou a partida já tinha acabado.
+    Empty,
+    /// `stop` disse sim para o passo do topo, que continua na pilha, intacto.
+    Stopped,
+}
+
+/// `process_stack(stop_before_step=...)`: roda a pilha como `process_stack`, mas antes de cada
+/// passo pergunta a `stop` (com o estado e o passo do topo, que ainda não saiu da pilha); se a
+/// resposta é sim, para ali. O passo fica no topo: para seguir, chame `process_stack` (ou esta
+/// função com outra condição; com a mesma, o passo do topo para de novo na hora). Como no Python,
+/// a pergunta vem antes de a regra de pular o passo ser olhada. A condição é um parâmetro de tipo,
+/// então `process_stack` e `process_stack_anchored`, que não têm condição, não pagam nada por ela.
+pub fn process_stack_until(
+    game: &Game,
+    st: &mut State,
+    mut stop: impl FnMut(&State, &Frame) -> bool,
+) -> Halt {
+    let mut stopped = false;
+    run_stack::<false, true>(game, st, &mut |st, top| {
+        stopped = stop(st, top);
+        stopped
+    });
+    if stopped {
+        Halt::Stopped
+    } else if st.request.is_some() {
+        Halt::Asked
+    } else {
+        Halt::Empty
+    }
+}
+
+/// `STOPPING` liga a pergunta a `stop` antes de cada passo; com `false` o laço é o de sempre, sem
+/// o `stop` (a condição de `process_stack` é um fecho que não faz nada e some na compilação).
+fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
+    game: &Game,
+    st: &mut State,
+    stop: &mut impl FnMut(&State, &Frame) -> bool,
+) -> bool {
     if st.phase == crate::domain::state::Phase::GameOver {
         return false;
     }
     let mut count = 0;
-    while let Some(mut frame) = st.stack.pop() {
+    loop {
+        if STOPPING && st.stack.last().is_some_and(|top| stop(st, top)) {
+            return false;
+        }
+        let Some(mut frame) = st.stack.pop() else {
+            break;
+        };
         count += 1;
         assert!(count <= 1000, "laço infinito na pilha de passos");
         if frame.should_skip(&st.ctx) {

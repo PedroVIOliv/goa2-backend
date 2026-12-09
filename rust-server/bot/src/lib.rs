@@ -1,0 +1,39 @@
+//! Os bots do Guards of Atlantis II sobre o motor `goa2`.
+//!
+//! Desenho em `docs/pesquisa/bot-no-rust.md`. Este crate depende só do motor e só enxerga o que o
+//! motor deixa público (é o que o M4 do desenho pede): sem tokio, axum nem hyper.
+//!
+//! - `agent`: o que um agente decide (`Plan`, `Answer`, `Move`) e o `trait Agent`;
+//! - `driver`: o laço da partida e o condutor (`play`), com os tetos, o observador e o resultado;
+//! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
+//! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
+//! - `moves`: a lista de lances no formato do `meta.json`.
+
+pub mod agent;
+pub mod driver;
+pub mod moves;
+pub mod random;
+pub mod tape;
+
+pub use agent::{Agent, Answer, Ask, Move, Plan};
+pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
+pub use random::RandomBot;
+
+use goa2::data::HeroDef;
+use goa2::domain::board::Board;
+use goa2::domain::state::{Game, GameType, State, create_game};
+use goa2::error::SetupError;
+
+/// Cria a partida pela semente, como o gerador de produção (`GameSetup.create_game`): o mapa
+/// embutido, os heróis de cada time pelo nome, o tipo e a semente do mundo.
+pub fn create(
+    heroes: &[HeroDef],
+    map: &str,
+    red: &[&str],
+    blue: &[&str],
+    game_type: GameType,
+    world_seed: u64,
+) -> Result<(Game, State), SetupError> {
+    let board = Board::builtin(map)?;
+    create_game(board, heroes, red, blue, game_type, u128::from(world_seed))
+}
