@@ -4,14 +4,14 @@
 //! aplicadas). Em cada decisão o `Thumb` do Rust decide também, sobre o mesmo estado, e se confere
 //! com o que o Python gravou. No planejamento:
 //!
-//! - nas 12 partidas da regra de bolso: a nota de cada carta da mão (os 64 bits do f64), a
+//! - nas 16 partidas da regra de bolso: a nota de cada carta da mão (os 64 bits do f64), a
 //!   carta escolhida, as palavras que o gerador do herói gastou (a posição dele depois) e as
 //!   respostas de `_text_open` que a decisão pediu (`internos`, na ordem em que o Python as deu);
 //! - nas partidas da busca com a nota de material: as notas viram o prior da busca
 //!   (`HeuristicPrior`), gravado como a distribuição `softmax`; o Rust refaz a conta e compara os
 //!   64 bits de cada prior (a rede não deixa a nota: o prior dela é o da rede).
 //!
-//! Em cada decisão de pedido (as 12 partidas da regra de bolso): a nota de cada opção (os 64 bits
+//! Em cada decisão de pedido (as 16 partidas da regra de bolso): a nota de cada opção (os 64 bits
 //! do f64, `null` onde o Python não calculou nota), a resposta, a posição do gerador do herói antes
 //! e depois da decisão (o sorteio que não decide nada também conta), as leituras de texto e os
 //! ensaios de defesa que a decisão pediu (`internos`) e, no upgrade, as notas do ensaio. Nada leva
@@ -276,9 +276,6 @@ impl Guided<'_> {
                 "{} decisão {at}: leituras de texto Rust {got:?}, Python {expected:?}",
                 self.name
             ));
-        }
-        if let Some(c) = self.thumb.coverage() {
-            r.coverage = c.clone();
         }
     }
 
@@ -555,7 +552,12 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
             guided.tape.mismatches.join("\n")
         );
         outcome.unwrap_or_else(|e| panic!("{file} {name}: {e}"));
-        let r = guided.report;
+        let mut r = guided.report;
+        // A cobertura é a do `Thumb` no fim da partida (as respostas a pedidos depois do último
+        // planejamento também contam).
+        if let Some(c) = guided.thumb.coverage() {
+            r.coverage = c.clone();
+        }
         total.decisions += r.decisions;
         total.cards += r.cards;
         total.equal += r.equal;
@@ -591,10 +593,10 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
     total
 }
 
-/// As 12 partidas da regra de bolso, uma vez só para os dois testes que as conferem.
+/// As 16 partidas da regra de bolso, uma vez só para os dois testes que as conferem.
 fn rule_of_thumb_games() -> &'static Report {
     static RUN: OnceLock<Report> = OnceLock::new();
-    RUN.get_or_init(|| follow("regra-de-bolso.jsonl.gz", 12, true))
+    RUN.get_or_init(|| follow("regra-de-bolso.jsonl.gz", 16, true))
 }
 
 #[test]
@@ -669,6 +671,47 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
         r.input_diverged.len(),
         r.input_diverged.join("\n")
     );
+    // Todos os tipos de pedido do motor aparecem nas partidas gravadas (o `CONFIRM_PASSIVE` só nas
+    // partidas até o nível 8, que abre a passiva opcional da carta suprema).
+    for kind in [
+        "CHOOSE_ACTION",
+        "CHOOSE_ACTOR",
+        "SELECT_UNIT",
+        "SELECT_HEX",
+        "SELECT_CARD",
+        "SELECT_CARD_OR_PASS",
+        "SELECT_NUMBER",
+        "SELECT_OPTION",
+        "SELECT_UNIT_OR_TOKEN",
+        "CONFIRM_PASSIVE",
+        "CHOOSE_RESPAWN",
+        "CHOOSE_RESPAWN_HEX",
+        "UPGRADE_PHASE",
+    ] {
+        assert!(
+            r.kinds.contains_key(kind),
+            "nenhuma partida gravada tem {kind}"
+        );
+    }
+    // Os caminhos de `choose_input` que só algumas partidas trazem (as `h-1v1-mortimer-swift` e
+    // `h-1v1-rowenna-nebkher` existem por eles), mais o ensaio de cada tipo e o da defesa.
+    for path in [
+        "answer:unit:clear_targets",
+        "answer:unit:token_closes_text",
+        "answer:trials:piece_choice",
+        "answer:trials:play_out:SELECT_NUMBER",
+        "answer:trials:play_out:SELECT_CARD",
+        "answer:trials:play_out:SELECT_UNIT",
+        "answer:defense:rehearsed:true",
+        "answer:defense:rehearsed:false",
+        "answer:upgrade:trial",
+        "answer:CONFIRM_PASSIVE",
+    ] {
+        assert!(
+            r.coverage.0.contains_key(path),
+            "nenhuma decisão gravada passa por {path}"
+        );
+    }
     assert_eq!(r.options_equal, r.options);
     assert_eq!(r.answers, r.inputs);
     assert_eq!(r.words_after, r.inputs);
@@ -709,7 +752,7 @@ fn the_search_priors_with_the_material_leaf_match_the_recorded_ones() {
     assert_eq!(r.equal, r.cards);
 }
 
-/// A régua: decisões de planejamento por segundo nas 12 partidas da regra de bolso, medindo só o
+/// A régua: decisões de planejamento por segundo nas 16 partidas da regra de bolso, medindo só o
 /// `plan_scored` (o motor entre as decisões fica de fora). Rode num núcleo:
 /// `taskset -c 4 nice -n 19 cargo test --release -p goa2-bot --test guided planning_ruler -- --ignored --nocapture`.
 /// O equivalente do Python é `tools/conferencia/bot/regua.py --grupo planejamento`.
@@ -720,7 +763,7 @@ fn planning_ruler() {
     let mut rates = Vec::new();
     let mut decisions = 0;
     for pass in 0..passes {
-        let r = follow("regra-de-bolso.jsonl.gz", 12, false);
+        let r = follow("regra-de-bolso.jsonl.gz", 16, false);
         decisions = r.decisions;
         let seconds = r.spent.as_secs_f64();
         rates.push(f64::from(r.decisions) / seconds);

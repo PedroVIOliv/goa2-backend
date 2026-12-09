@@ -7,7 +7,7 @@
 //!   2. **num passo escolhido**: para antes de cada `ResolveCombat` e de cada
 //!      `ConfirmResolution`, confere que o passo está no topo e que não há pedido em aberto, e segue.
 //!
-//! As partidas são as 12 da regra de bolso do B0 (seguindo os lances gravados) e as 9 do bot
+//! As partidas são as 16 da regra de bolso do B0 (seguindo os lances gravados) e as 9 do bot
 //! aleatório (3 delas aqui, para o teste não pesar); o estado inteiro é comparado pelo `Debug`.
 
 mod support;
