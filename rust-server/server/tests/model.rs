@@ -389,6 +389,36 @@ fn the_server_decides_like_the_crate_with_four_workers() {
 }
 
 /// Oito trabalhadores: no Mac e no PC com todas as cpus (`--ignored`).
+/// A régua do pool, à mão (`--ignored --nocapture`): a mesma partida (as mesmas jogadas, conferido)
+/// com o agente do servidor (a folha empresta a `NetValue` de um pool) e com o montado direto (uma
+/// `NetValue` por folha), alternados, e a mediana do tempo de cada um.
+#[test]
+#[ignore = "régua: roda à mão (docs/construcao.md)"]
+fn the_pool_costs_the_same_as_a_direct_net() {
+    let dir = Dir::new("ruler");
+    let ceiling = Some((2048, 12_288));
+    let env = model_env(&dir, 1, ceiling);
+    let (mut pooled, mut direct) = (Vec::new(), Vec::new());
+    for _ in 0..7 {
+        let start = Instant::now();
+        let (server, _) = server_moves(GameType::Long, &env, 60, 3);
+        pooled.push(start.elapsed().as_secs_f64());
+        let start = Instant::now();
+        let crate_side = crate_moves(1, ceiling, 60, 3);
+        direct.push(start.elapsed().as_secs_f64());
+        assert_eq!(server, crate_side);
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let (pooled, direct) = (median(&mut pooled), median(&mut direct));
+    println!(
+        "pool {pooled:.3} s, direta {direct:.3} s, razão {:.3}",
+        pooled / direct
+    );
+}
+
 #[test]
 #[ignore = "oito threads de busca: roda no Mac (docs/construcao.md)"]
 fn the_server_decides_like_the_crate_with_eight_workers() {
@@ -473,7 +503,8 @@ async fn hybrid_games_reach_the_end(
         ..dir.config()
     })
     .await;
-    let search = json!({"iterations": iterations, "decision_timeout_seconds": 15});
+    let timeout = knob("GOA2_B11B_TIMEOUT", 15);
+    let search = json!({"iterations": iterations, "decision_timeout_seconds": timeout});
     let watchers: Vec<_> = (0..games)
         .map(|_| {
             let (status, text) = http(addr, "POST", "/games", Some(&long_bots_body(&search)), None);
@@ -494,30 +525,30 @@ async fn hybrid_games_reach_the_end(
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "uma partida inteira com a rede: minutos (docs/construcao.md)"]
-async fn a_hybrid_game_of_bots_reaches_the_end() {
-    hybrid_games_reach_the_end(1, 2, 2, 9).await;
+/// Um número de uma variável de ambiente, ou o padrão.
+fn knob(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
-/// A prova de memória do B11b, à mão (`--ignored`, sob `/usr/bin/time -v` no Linux ou `-l` no
-/// macOS): oito partidas LONG só de `ismcts` com a rede ao mesmo tempo, cada uma até o fim.
-/// `GOA2_B11B_WORKERS` (padrão 2), `GOA2_B11B_SEARCHES` (padrão 8) e `GOA2_B11B_ITERATIONS`
-/// (padrão 9) escolhem os trabalhadores, as buscas simultâneas e as simulações.
+/// A partida inteira de bots com a rede, à mão (`--ignored`): `GOA2_B11B_GAMES` partidas ao mesmo
+/// tempo (padrão 1), `GOA2_B11B_WORKERS` trabalhadores (padrão 2), `GOA2_B11B_SEARCHES` buscas
+/// simultâneas (padrão 2), `GOA2_B11B_ITERATIONS` simulações (padrão 9) e `GOA2_B11B_TIMEOUT` o prazo
+/// de cada decisão em segundos (padrão 15, o máximo que o `POST /games` aceita). Com `GOA2_B11B_LOG=1` o
+/// servidor loga cada decisão (`search_wall=`) no `stderr`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "pesado: a prova de memória das oito partidas (docs/construcao.md)"]
-async fn eight_hybrid_games_at_once_reach_the_end() {
-    let env = |name: &str, default: usize| {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    };
+#[ignore = "uma partida inteira com a rede: minutos (docs/construcao.md)"]
+async fn hybrid_games_of_bots_reach_the_end() {
+    if knob("GOA2_B11B_LOG", 0) == 1 {
+        goa2_server::logging::set_level(goa2_server::logging::Level::Debug);
+    }
     hybrid_games_reach_the_end(
-        8,
-        env("GOA2_B11B_SEARCHES", 8),
-        env("GOA2_B11B_WORKERS", 2),
-        env("GOA2_B11B_ITERATIONS", 9) as u32,
+        knob("GOA2_B11B_GAMES", 1),
+        knob("GOA2_B11B_SEARCHES", 2),
+        knob("GOA2_B11B_WORKERS", 2),
+        knob("GOA2_B11B_ITERATIONS", 9) as u32,
     )
     .await;
 }

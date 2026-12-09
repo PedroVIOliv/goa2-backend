@@ -63,6 +63,15 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        if let Some(spec) = &config.hybrid_model {
+            let ceiling = match config.hybrid_ceiling {
+                Some((records, edges)) => format!("{records} registros e {edges} arestas"),
+                None => "o da própria rede".to_string(),
+            };
+            goa2_server::live::info(&format!(
+                "folha hybrid ligada ({spec}); teto de entrada: {ceiling}"
+            ));
+        }
         goa2_server::live::info(&format!("ouvindo em {}", config.bind));
         // A limpeza do disco (partidas paradas, não abertas, replays vencidos).
         registry.spawn_sweeper(goa2_server::registry::SWEEP_EVERY);
