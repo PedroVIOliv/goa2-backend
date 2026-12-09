@@ -361,9 +361,9 @@ fn asked(message: &Value) -> Value {
 /// recusa com `ERROR "Invalid selection"` e o estado fica (diferença de propósito, seção 7 de
 /// `docs/pesquisa/servidor-rust.md`). Vale: (1) o mesmo erro, ou a mesma saída, nos dois; (2) o Rust
 /// recusa o que o Python re-pergunta, sem mexer no estado nem no log; (3) a resposta que o `int()` ou o
-/// `Hex` do Python entende como uma escolha (`true` como o número 1) andaria o passo só no Python: o
-/// Rust a recusa, e a escolha certa (`resync`) leva as duas partidas ao mesmo lugar, com o log do
-/// Python trocando a seleção torta pela certa.
+/// `Hex` do Python entende como uma escolha andaria o passo só no Python: no `SELECT_NUMBER` o Rust a lê
+/// como o `int()` (`true`, `1.5`, `"1"`) e anda igual; nos outros tipos o Rust a recusa, e a escolha certa
+/// (`resync`) leva as duas partidas ao mesmo lugar, com o log do Python trocando a seleção torta pela certa.
 fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
     let (n, label) = (step["n"].as_u64().unwrap(), step["label"].as_str().unwrap());
     let at = |what: &str| format!("{name} passo {n} (resposta torta `{label}`): {what}");
@@ -403,6 +403,12 @@ fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
             assert_eq!(Value::Array(logged), step["log"], "{}", at("log"));
         }
         ("ACTION_RESULT", Some(detail), _) => {
+            // O número a Rust lê como o `int()` do Python (`true`, `1.5`, `"1"`): não recusa.
+            assert!(
+                step["asked"][0] != "SELECT_NUMBER" || step.get("resync").is_none(),
+                "{}",
+                at(&format!("o Rust recusou ({detail}) o que o `int()` aceita"))
+            );
             assert_eq!(
                 detail,
                 "Invalid selection",
@@ -545,6 +551,22 @@ fn replay_fixture(name: &str) {
             }
         }
 
+        // O pedido que ficou em aberto (`next`, quando o roteiro o grava): tipo, texto e ids.
+        if let Some(want) = step.get("next") {
+            let seen = got
+                .iter()
+                .flatten()
+                .map(|m| &m["input_request"])
+                .find(|r| !r.is_null())
+                .map_or(Value::Null, |r| {
+                    let ids: Vec<&Value> = r["options"].as_array().map_or_else(Vec::new, |o| {
+                        o.iter().map(|o| o.get("id").unwrap_or(o)).collect()
+                    });
+                    json!([r["type"], r["prompt"], ids])
+                });
+            assert_eq!(&seen, want, "{}", at("o pedido que ficou em aberto"));
+        }
+
         // O estado e o log.
         assert_eq!(
             digest(&rig.live.game, &rig.live.st),
@@ -637,4 +659,20 @@ fn crooked_answers_to_a_card_request_match_python() {
 #[test]
 fn crooked_answers_to_a_hex_request_match_python() {
     replay_fixture("torta-movimento");
+}
+
+#[test]
+fn every_affects_filter_of_stat_and_target_effects_matches_python() {
+    replay_fixture("efeitos-filtros");
+}
+
+#[test]
+fn numbers_answered_as_decimals_and_padded_text_match_python() {
+    for fixture in [
+        "torta-numero-decimal",
+        "torta-numero-decimal-inteiro",
+        "torta-numero-texto-com-espacos",
+    ] {
+        replay_fixture(fixture);
+    }
 }
