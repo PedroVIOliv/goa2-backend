@@ -11,7 +11,7 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::engine::session::GameOptions;
-use goa2_bot::{Answer, Ask, Plan};
+use goa2_bot::{Answer, Ask, Memos, Plan};
 use goa2_server::bot_spec::{BotKind, BotSpec, Search};
 use goa2_server::bots::{self, Choice, Owed};
 use goa2_server::bounded::{self, Bounds, Finished, Play};
@@ -87,6 +87,7 @@ fn planning_ctx() -> Ctx {
         turn: st.turn,
     };
     Ctx {
+        memos: Memos::new(&game),
         game: Arc::new(game),
         st: Arc::new(st),
         owed,
@@ -109,7 +110,7 @@ fn play(ctx: &Ctx, game_id: &str, act: Act, bounds: Bounds) -> Play {
 
 /// The reserve move of a new agent: the one Python gives with `HeuristicAgent(seed)`.
 fn reserve_move(ctx: &Ctx) -> Choice {
-    let mut thumb = fallback_thumb(&ctx.game, 99);
+    let mut thumb = fallback_thumb(&ctx.game, 99, ctx.memos.clone());
     decide(&mut *thumb, ctx).expect("the rule of thumb plays")
 }
 
