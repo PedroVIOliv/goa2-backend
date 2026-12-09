@@ -8,12 +8,14 @@
 //! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
 //! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
 //! - `moves`: a lista de lances no formato do `meta.json`;
+//! - `net`: a rede (B5), a conta à mão sobre os pesos de um arquivo simples;
 //! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
 //! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`).
 
 pub mod agent;
 pub mod driver;
 pub mod moves;
+pub mod net;
 pub mod npz;
 pub mod random;
 pub mod record;
