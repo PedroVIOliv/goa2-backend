@@ -237,7 +237,8 @@ async fn fall_back(
     reason: &str,
 ) -> (Option<Box<Thumb>>, Result<Choice, String>) {
     let joined = tokio::task::spawn_blocking(move || {
-        let mut thumb = fallback.unwrap_or_else(|| fallback_thumb(&ctx.game, seed));
+        let mut thumb =
+            fallback.unwrap_or_else(|| fallback_thumb(&ctx.game, seed, ctx.memos.clone()));
         let decided = catch_unwind(AssertUnwindSafe(|| decide(&mut *thumb, &ctx)));
         (thumb, decided)
     })

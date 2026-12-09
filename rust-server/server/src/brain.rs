@@ -11,6 +11,13 @@
 //!   `search` deadline; `GOA2_SEARCH_WORKERS` workers; with `GOA2_HYBRID_VALUE_MODEL`, the
 //!   network's leaf in place of the material one (B11b);
 //!
+//! **The text notebooks (`Memos`) are one per game** and every rule of thumb the server builds for the
+//! game drinks from the same ones (`Thumb::for_team_sharing`), as the generator's agent does (B10/B12)
+//! and as Python's process-global caches do: the policy, the root prior, the decision and the leaf of
+//! each bot hero, and the fallback. (Only the search workers' leaves keep a table of their own, as
+//! each Python worker process does: sharing it between threads would make a worker's answer depend on
+//! which thread asked first.) The notebooks live in `BotSide` and die with the game.
+//!
 //! Each hero's seed is `game_entropy(game_id) ^ position among the bot heroes` (that of
 //! `random`); the fallback agent's (the simple rule of thumb that `bounded_compute` uses when the
 //! search falls back) is `game_entropy ^ sha1(hero_id)[:8]`.
@@ -24,7 +31,7 @@ use goa2_bot::search::{
     BotError, HybridLeaf, Leaf, LeafAt, MAX_WORKERS, Material, PooledNet, SearchBot,
     SearchBotConfig, SearchConfig, SearchError,
 };
-use goa2_bot::{Agent, Answer, Ask, Config, Plan, Thumb};
+use goa2_bot::{Agent, Answer, Ask, Config, Memos, Plan, Thumb};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -149,17 +156,18 @@ impl ServerLeaf {
     /// scope (`HybridModel::scope`); otherwise the material one. The network leaf's rule of thumb is
     /// `HeuristicAgent(seed, live_hints=True)`, with the agent's seed; a worker's
     /// restarts from the seed at each decision.
-    fn new(env: &BotEnv, game: &Game, magnitude: &[u8], worker: bool) -> ServerLeaf {
+    fn new(env: &BotEnv, game: &Game, magnitude: &[u8], memos: Memos, worker: bool) -> ServerLeaf {
         let Some(model) = env.hybrid.as_ref().filter(|m| m.scope(game).is_ok()) else {
             return ServerLeaf::Material(Material);
         };
-        let thumb = Thumb::for_team(
+        let thumb = Thumb::for_team_sharing(
             game,
             magnitude,
             Config {
                 try_upgrades: false,
                 ..Config::production()
             },
+            memos,
         );
         let mut leaf = HybridLeaf::new(thumb, PooledNet::new(Arc::clone(model.pool())));
         if worker {
@@ -181,18 +189,21 @@ pub fn fallback_config() -> Config {
     }
 }
 
-/// A hero's fallback agent (`fallback_agent_for_hero`): seed `game_entropy ^ salt`.
-pub fn fallback_thumb(game: &Game, seed: u64) -> Box<Thumb> {
-    Box::new(Thumb::for_team(
+/// A hero's fallback agent (`fallback_agent_for_hero`): seed `game_entropy ^ salt`, drinking from
+/// the game's text notebooks.
+pub fn fallback_thumb(game: &Game, seed: u64, memos: Memos) -> Box<Thumb> {
+    Box::new(Thumb::for_team_sharing(
         game,
         &seed.to_be_bytes(),
         fallback_config(),
+        memos,
     ))
 }
 
 impl Brain {
     /// Assembles a bot type's agent (`agent_for_spec`) with only the search workers: material
-    /// leaf and no artifact (the tests). `None` for `random`, which is not an agent.
+    /// leaf, no artifact and text notebooks of its own (the tests). `None` for `random`, which is not
+    /// an agent.
     pub fn build(
         game: &Game,
         kind: BotKind,
@@ -200,33 +211,50 @@ impl Brain {
         seed: u64,
         workers: usize,
     ) -> Option<Brain> {
-        Brain::build_in(game, kind, search, seed, &BotEnv::with_workers(workers))
+        Brain::build_in(
+            game,
+            kind,
+            search,
+            seed,
+            &BotEnv::with_workers(workers),
+            &Memos::new(game),
+        )
     }
 
     /// Assembles a bot type's agent (`agent_for_spec`). `seed` is the hero's; `env` what the
-    /// process gives (workers, hybrid model, artifacts root). `None` for `random`.
+    /// process gives (workers, hybrid model, artifacts root); `memos` the game's text notebooks,
+    /// the same for every bot hero of the game. `None` for `random`.
     pub fn build_in(
         game: &Game,
         kind: BotKind,
         search: &Search,
         seed: u64,
         env: &BotEnv,
+        memos: &Memos,
     ) -> Option<Brain> {
         let magnitude = seed.to_be_bytes();
         match kind {
             BotKind::Random => None,
-            BotKind::Heuristic => Some(Brain::Heuristic(Box::new(Thumb::for_team(
+            BotKind::Heuristic => Some(Brain::Heuristic(Box::new(Thumb::for_team_sharing(
                 game,
                 &magnitude,
                 Config::live(),
+                memos.clone(),
             )))),
-            BotKind::Ismcts => Some(Brain::ismcts(game, search, &magnitude, env)),
+            BotKind::Ismcts => Some(Brain::ismcts(game, search, &magnitude, env, memos)),
         }
     }
 
     /// The `ismcts`: the three rules of thumb of `agent_for_spec` (all from the hero's
-    /// seed), the timeout guard and, with `GOA2_SEARCH_WORKERS` above 1, the workers.
-    fn ismcts(game: &Game, search: &Search, magnitude: &[u8; 8], env: &BotEnv) -> Brain {
+    /// seed, all from the game's text notebooks), the timeout guard and, with `GOA2_SEARCH_WORKERS`
+    /// above 1, the workers.
+    fn ismcts(
+        game: &Game,
+        search: &Search,
+        magnitude: &[u8; 8],
+        env: &BotEnv,
+        memos: &Memos,
+    ) -> Brain {
         let base = Config {
             try_upgrades: false,
             ..Config::production()
@@ -237,28 +265,22 @@ impl Brain {
             workers: env.workers.clamp(1, MAX_WORKERS),
             timeout: Some(Duration::from_secs_f64(search.timeout_seconds)),
         };
+        let thumb = |config| Thumb::for_team_sharing(game, magnitude, config, memos.clone());
         Brain::Search(Box::new(SearchBot::build(
             game,
             cfg,
-            Thumb::for_team(game, magnitude, base),
-            Some(Thumb::for_team(
-                game,
-                magnitude,
-                Config {
-                    exact_cards: true,
-                    ..base
-                },
-            )),
-            Thumb::for_team(
-                game,
-                magnitude,
-                Config {
-                    try_upgrades: true,
-                    ..base
-                },
-            ),
-            ServerLeaf::new(env, game, magnitude, false),
-            || ServerLeaf::new(env, game, magnitude, true),
+            thumb(base),
+            Some(thumb(Config {
+                exact_cards: true,
+                ..base
+            })),
+            thumb(Config {
+                try_upgrades: true,
+                ..base
+            }),
+            ServerLeaf::new(env, game, magnitude, memos.clone(), false),
+            // A worker's leaf keeps a table of its own (see the module notes).
+            || ServerLeaf::new(env, game, magnitude, Memos::new(game), true),
         )))
     }
 
@@ -298,6 +320,8 @@ impl Brain {
 #[derive(Clone)]
 pub struct Ctx {
     pub game: Arc<Game>,
+    /// The game's text notebooks (shared by all its bots' rules of thumb, the fallback included).
+    pub memos: Memos,
     pub st: Arc<State>,
     pub owed: Owed,
     /// `owned_hero_ids`: the bot heroes that can answer the request, in table order.
