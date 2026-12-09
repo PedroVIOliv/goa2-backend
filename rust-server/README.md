@@ -11,7 +11,7 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 | Rules engine, 32 heroes (Cordelia, still in beta, is left out) | Done. Checked decision by decision against the Python engine |
 | Server: REST, WebSocket, draft, undo, rewind, clock, replays, share links, bug reports | Done. Checked against the Python server, and played from the real frontend |
 | Bots on the server: `random`, `heuristic`, `ismcts`, `ismcts` with the trained network | Done |
-| Training-game generator | In progress, on branch `bot-b10` |
+| Training-game generator (`gerar`) and network checks (`portao`) | Done |
 | Linux x86_64 | Built, tested and measured |
 | macOS on Apple Silicon | Built, tested and measured (MacBook Pro M3 Pro) |
 | Raspberry Pi 4 (Linux aarch64, 1 GB) | **Not tested yet.** The steps below are the plan |
@@ -214,12 +214,41 @@ cargo run --release -p goa2-bot --example regua_rede      # network evaluation
 
 How to measure fairly (pinned core, alternating builds) is in `docs/construcao.md`.
 
-## Training games (in progress)
+## Training games
 
-The training-game generator for the network is being finished on branch `bot-b10`. It plays bot
-against bot with the trained network and writes the same `.npz` files the PyTorch training reads.
-Training stays in PyTorch on the GPU, in the Python repository. This section will get the commands
-once the branch is merged.
+`gerar` plays bot against bot with the trained network and writes one folder per game. Each folder
+holds the `.npz` files and `meta.json` that the PyTorch training reads unchanged. Training itself stays
+in PyTorch on the GPU, in the Python repository.
+
+```bash
+cargo build --release -p goa2-bot --bins
+
+# Play 6,000 games with the h3-b network, 9 simulations per move, on 8 threads
+./target/release/gerar --out runs/d2c --model tests/fixtures/rede/h3-b.goa2net \
+    --games 6000 --validation-games 0 --first-seed 420000 --threads 8 \
+    --iterations 9 --formats 3v3,3v3,2v2 --pool todos
+```
+
+- **Resuming:** run the same command again. A finished game is never played twice.
+- **Splitting across machines:** give each machine its own `--first-seed` range, then copy the game
+  folders together.
+- **Broken games:** a game that errors is written to `falhas.jsonl`, and the run goes on.
+- **Speed and memory:** about 2,100 games an hour on 4 threads of a Ryzen 5700X3D, and about 4,500 on
+  6 threads of an M3 Pro. Each thread holds about 40 MB.
+
+Two checks of a network come with the generator:
+
+```bash
+# Gate: at least 30 wins in 60 games against the plain rule of thumb
+./target/release/portao --model tests/fixtures/rede/h3-b.goa2net --pairs 30 --first-seed 50000 \
+    --iterations 9 --format 3v3 --threads 3
+
+# Yardstick: 600 games against the classic search, with a 95% interval
+./target/release/portao --model tests/fixtures/rede/h3-b.goa2net --pairs 300 --first-seed 50000 \
+    --format 3v3 --iterations 9 --threads 4 --opponent classic
+```
+
+On the yardstick, h3-b won 315 of 600 games (52.5%, from 48.5% to 56.5%).
 
 ## Repository layout
 
@@ -228,7 +257,7 @@ once the branch is merged.
 | `src/` | The rules engine (crate `goa2`) |
 | `data/` | Heroes, cards, effects and maps, compiled into the binary |
 | `server/` | The REST and WebSocket server (crate `goa2-server`) |
-| `bot/` | Bots, search, the network and the training-game generator (crate `goa2-bot`) |
+| `bot/` | Bots, search, the network, and the `gerar` and `portao` binaries (crate `goa2-bot`) |
 | `tests/` | Engine tests and recorded Python games (`tests/fixtures/`) |
 | `tools/` | Python scripts that record Python games and compare the two servers |
 | `docs/` | Design, progress and decisions. Start with `docs/construcao.md` |
