@@ -7,6 +7,7 @@
 //! pedido, as opções (menos um "SKIP" explícito quando o pedido já deixa pular) e o "SKIP" no fim.
 
 use super::boundary::{Boundary, BoundaryKind};
+use super::direct::{Direct, build_value_graph};
 use super::hash::Scratch;
 use super::kinds::Kinds;
 use super::map::MapCache;
@@ -139,6 +140,7 @@ pub struct Translator {
     maps: Vec<MapCache>,
     scratch: Scratch,
     tmp: Vec<f32>,
+    direct: Direct,
     digests: (String, String),
 }
 
@@ -198,6 +200,7 @@ impl Translator {
             maps: Vec::new(),
             scratch: Scratch::default(),
             tmp: Vec::new(),
+            direct: Direct::default(),
             digests: (
                 schemas.decision.digest.clone(),
                 schemas.value.digest.clone(),
@@ -380,8 +383,61 @@ impl Translator {
         )
     }
 
-    /// A posição para a cabeça de valor numa fronteira estável, vista por `viewer`.
+    /// Os bytes que o tradutor segura entre as chamadas, fora os planos: os rascunhos do grafo de
+    /// valor (a leitura direta), o do hash e o das colunas, e os mapas guardados.
+    pub fn scratch_bytes(&self) -> usize {
+        self.direct.bytes() + self.tmp.capacity() * std::mem::size_of::<f32>()
+    }
+
+    /// A posição para a cabeça de valor numa fronteira estável, vista por `viewer`: o grafo lido
+    /// direto do `State` (`direct.rs`), sem montar a visão em JSON. É o que a folha usa.
     pub fn value(
+        &mut self,
+        game: &Game,
+        st: &State,
+        boundary: &Boundary,
+        viewer: u8,
+        out: &mut Translated,
+    ) -> Result<(), TranslateError> {
+        out.clear();
+        let m = self.map_index(game, Head::Value)?;
+        build_value_graph(
+            &mut self.direct,
+            &mut self.graphs[1],
+            &self.maps[m],
+            &mut self.scratch,
+            &mut self.tmp,
+            game,
+            st,
+            viewer,
+            boundary.actor,
+            out,
+        )?;
+        self.push_value_context(boundary, out)
+    }
+
+    fn push_value_context(
+        &mut self,
+        boundary: &Boundary,
+        out: &mut Translated,
+    ) -> Result<(), TranslateError> {
+        let mut v = blank();
+        v[ValueCtx::BoundaryKind as usize] = V::Str(match boundary.kind {
+            BoundaryKind::ActorReady => "ACTOR_READY",
+            BoundaryKind::PlanningReady => "PLANNING_READY",
+        });
+        push_context(
+            &mut self.value_ctx,
+            &v,
+            &mut self.scratch,
+            &mut self.tmp,
+            out,
+        )
+    }
+
+    /// `value` pelo caminho da visão em JSON (`Snap` + `build_graph`): a referência que a conferência
+    /// compara com a leitura direta, e o que a régua mede como "antes".
+    pub fn value_json(
         &mut self,
         game: &Game,
         st: &State,
@@ -422,18 +478,7 @@ impl Translator {
             &cx,
             out,
         )?;
-        let mut v = blank();
-        v[ValueCtx::BoundaryKind as usize] = V::Str(match boundary.kind {
-            BoundaryKind::ActorReady => "ACTOR_READY",
-            BoundaryKind::PlanningReady => "PLANNING_READY",
-        });
-        push_context(
-            &mut self.value_ctx,
-            &v,
-            &mut self.scratch,
-            &mut self.tmp,
-            out,
-        )
+        self.push_value_context(boundary, out)
     }
 }
 

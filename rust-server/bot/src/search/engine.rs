@@ -27,13 +27,72 @@ use goa2::py::PyRandom;
 
 /// `DecisionDescriptor`: o que o simulador entrega à busca.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub(crate) enum Decision {
+pub enum Decision {
     /// O planejamento de um herói nosso; `window` é a janela da segunda carta (o "terminei").
     Card { hero: u8, window: bool },
     /// O pedido em aberto (`State::request`), dirigido a um herói nosso.
     Input,
     /// O jogo acabou.
     Over,
+}
+
+/// `terminal_reward`: 1 se `team` ganhou, 0 se perdeu; falha fechada sem vencedor.
+pub(crate) fn terminal_reward(game: &Game, st: &State, team: Team) -> Result<f64, SearchError> {
+    let side = match winner_of(st) {
+        Some(Winner::Team(t)) => t,
+        Some(Winner::Hero(h)) => {
+            team_of(game, h).ok_or(SearchError::Internal("an unknown winning hero"))?
+        }
+        None => return Err(SearchError::NoWinner),
+    };
+    Ok(if side == team { 1.0 } else { 0.0 })
+}
+
+/// `AgentContinuationPolicy.choose`: o lance que `thumb` escolhe numa decisão; tem de ser um dos
+/// `legal` (a ordem e a chave são as da árvore). A folha hybrid usa a mesma conta com a regra de
+/// bolso dela.
+pub(crate) fn continuation_key(
+    thumb: &mut Thumb,
+    game: &Game,
+    st: &State,
+    decision: Decision,
+    legal: &[Key],
+) -> Result<Key, SearchError> {
+    let key = match decision {
+        Decision::Card { hero, .. } => match thumb.choose_planning(game, st, hero) {
+            Plan::Commit(card) => Key::Card(card),
+            Plan::Finish | Plan::Pass => Key::Finish,
+        },
+        Decision::Input => {
+            let req = st
+                .request
+                .as_ref()
+                .ok_or(SearchError::Internal("an input decision without a request"))?;
+            match thumb.respond(game, st, req) {
+                Some(Answer::Sel(sel)) => Key::of(sel),
+                Some(Answer::Skip) => Key::Skip,
+                _ => return Err(SearchError::NoAnswer("the continuation")),
+            }
+        }
+        Decision::Over => return Err(SearchError::Internal("a continuation after the end")),
+    };
+    if legal.contains(&key) {
+        Ok(key)
+    } else {
+        Err(SearchError::IllegalContinuation)
+    }
+}
+
+/// `legal_keys(decision)`: os lances da decisão, na ordem do motor (`out` é limpo antes).
+pub(crate) fn legal_keys(st: &State, decision: Decision, out: &mut Vec<Key>) {
+    match decision {
+        Decision::Card { hero, window } => hand_keys(&st.heroes[hero as usize].hand, window, out),
+        Decision::Input => match st.request.as_ref() {
+            Some(req) => request_keys(req, out),
+            None => out.clear(),
+        },
+        Decision::Over => out.clear(),
+    }
 }
 
 /// O que uma simulação devolve para quem conta.
@@ -51,7 +110,7 @@ fn branchable(req: &Request) -> bool {
 
 /// `_next_uncommitted` (a ordem de `_inspect_planning`): o primeiro herói, na ordem da mesa, que
 /// deve uma carta, uma segunda carta ou o "terminei".
-fn next_uncommitted(game: &Game, st: &State) -> Option<(u8, bool)> {
+pub(crate) fn next_uncommitted(game: &Game, st: &State) -> Option<(u8, bool)> {
     for hero in 0..st.heroes.len() as u8 {
         if planning_open_for_second_card(game, st, hero) {
             return Some((hero, true));
@@ -267,16 +326,7 @@ impl Engine<'_> {
 
     /// `legal_keys(decision)`.
     fn legal_of(&self, st: &State, decision: Decision, out: &mut Vec<Key>) {
-        match decision {
-            Decision::Card { hero, window } => {
-                hand_keys(&st.heroes[hero as usize].hand, window, out);
-            }
-            Decision::Input => match st.request.as_ref() {
-                Some(req) => request_keys(req, out),
-                None => out.clear(),
-            },
-            Decision::Over => out.clear(),
-        }
+        legal_keys(st, decision, out);
     }
 
     /// `_decision_owner_id`: o dono da decisão. Num pedido de time, quem já era o dono, se é do
@@ -305,14 +355,7 @@ impl Engine<'_> {
 
     /// `terminal_reward`: 1 se o time que busca ganhou, 0 se perdeu; falha fechada sem vencedor.
     fn terminal_reward(&self, st: &State) -> Result<f64, SearchError> {
-        let side = match winner_of(st) {
-            Some(Winner::Team(t)) => t,
-            Some(Winner::Hero(h)) => {
-                team_of(self.game, h).ok_or(SearchError::Internal("an unknown winning hero"))?
-            }
-            None => return Err(SearchError::NoWinner),
-        };
-        Ok(if side == self.team { 1.0 } else { 0.0 })
+        terminal_reward(self.game, st, self.team)
     }
 
     // --- a continuação ----------------------------------------------------------------------
@@ -325,29 +368,7 @@ impl Engine<'_> {
         decision: Decision,
         legal: &[Key],
     ) -> Result<Key, SearchError> {
-        let key = match decision {
-            Decision::Card { hero, .. } => match self.thumb.choose_planning(self.game, st, hero) {
-                Plan::Commit(card) => Key::Card(card),
-                Plan::Finish | Plan::Pass => Key::Finish,
-            },
-            Decision::Input => {
-                let req = st
-                    .request
-                    .as_ref()
-                    .ok_or(SearchError::Internal("an input decision without a request"))?;
-                match self.thumb.respond(self.game, st, req) {
-                    Some(Answer::Sel(sel)) => Key::of(sel),
-                    Some(Answer::Skip) => Key::Skip,
-                    _ => return Err(SearchError::NoAnswer("the continuation")),
-                }
-            }
-            Decision::Over => return Err(SearchError::Internal("a continuation after the end")),
-        };
-        if legal.contains(&key) {
-            Ok(key)
-        } else {
-            Err(SearchError::IllegalContinuation)
-        }
+        continuation_key(self.thumb, self.game, st, decision, legal)
     }
 
     /// `_rollout` (`BOUNDED_CONTINUATION`): a regra de bolso joga por nós até `cutoff_rounds`
@@ -402,6 +423,7 @@ impl Engine<'_> {
             perspective: self.team,
             root_viewer: self.owner,
             owner: self.cur_owner,
+            decision,
         };
         let value = self.leaf.value(&at)?;
         if !(value.is_finite() && (-1.0..=1.0).contains(&value)) {

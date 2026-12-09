@@ -53,12 +53,12 @@ def without_request_ids(value):
     return value
 
 
-@allowed("pastas de dados e de logs sem nenhuma permissão (lote D): o Python não sobe (`PermissionError` na limpeza "
-         "dos logs órfãos, \"Application startup failed\"); o Rust sobe com o registro vazio, avisa no log e cria "
-         "a partida só na memória")
-def sem_permissao_nenhuma(a, b):
-    corpo = a["corpo"] or {}
-    return ("games+replays+logs sem permissão" in a["rotulo"] or "com as pastas sem permissão" in a["rotulo"]) and (
+@allowed("pastas de partidas e de replays sem nenhuma permissão, a de logs boa (decisão do Jonathan, 09/12): o "
+         "Python sobe vazio e as partidas somem (401 `Invalid token`, a criação segue); o Rust não sobe e diz qual "
+         "pasta não se lê. Com a de logs também sem permissão os dois não sobem")
+def sem_permissao_nas_partidas(a, b):
+    corpo = b["corpo"] or {}
+    return ("games+replays sem permissão" in a["rotulo"] or "com as pastas sem permissão" in a["rotulo"]) and (
         corpo.get("subiu") is False or corpo.get("_erro") == "URLError")
 
 
