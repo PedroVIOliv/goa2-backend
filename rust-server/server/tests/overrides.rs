@@ -474,3 +474,13 @@ fn multi_piece_hero_overrides_match_python() {
 fn voting_with_four_players_matches_python() {
     replay_fixture("votacao-2x2");
 }
+
+#[test]
+fn full_effect_overrides_match_python() {
+    replay_fixture("efeitos-completos");
+}
+
+#[test]
+fn upgrade_without_options_matches_python() {
+    replay_fixture("melhoria-sem-opcoes");
+}

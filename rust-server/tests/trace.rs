@@ -30,7 +30,7 @@
 
 use flate2::Crc;
 use goa2::data::{CardState, HeroDef, Stat};
-use goa2::domain::board::Board;
+use goa2::domain::board::{Board, Hex};
 use goa2::domain::state::{CardId, EntityId, Game, GameType, Phase, State, create_game, digest};
 use goa2::domain::view::{self, Pieces, Viewer};
 use goa2::domain::visibility;
@@ -821,6 +821,27 @@ fn replay(
             }
             // O contrato: o pedido inteiro, com o texto e as opções na ordem do Python.
             contract.request(game, st, &d["request"])?;
+            // Uma resposta torta (`gravar_situacoes.py`): uma casa que o pedido não ofereceu. O
+            // passo a recusa e repete o pedido, como o Python.
+            if d["crooked"] == true {
+                // Uma casa ({q, r, s}) ou uma carta (o id).
+                let c = |k: &str| d["answer"][k].as_i64().map(|v| v as i8);
+                let sel = match (d["answer"].as_str(), c("q"), c("r")) {
+                    (Some(id), _, _) => game
+                        .cards
+                        .iter()
+                        .position(|card| card.id == id)
+                        .map(|i| Sel::Card(i as CardId)),
+                    (None, Some(q), Some(r)) => Some(Sel::Hex(Hex::new(q, r))),
+                    _ => None,
+                };
+                let sel =
+                    sel.ok_or_else(|| format!("resposta torta sem valor: {}", d["answer"]))?;
+                agreed = true;
+                submit_input(st, sel).map_err(|e| e.to_string())?;
+                process_stack(game, st);
+                return Ok(());
+            }
             let answer = canon(&d["answer"]);
             let sel = match options.iter().find(|o| o.0 == answer) {
                 Some(o) => o.1,
@@ -947,7 +968,9 @@ fn segment(
     if n < end - start || stop.starts_with("não portado") {
         return Ok(format!("{n} de {} decisões; {stop}", end - start));
     }
-    if next.is_some_and(|x| x["point"] == "end_phase") {
+    // O ponto arrumado pelo gravador de situações (`gravar_situacoes.py`) vem de uma arrumação do
+    // Python sem decisão: o trecho que chega a ele não tem estado para comparar.
+    if next.is_some_and(|x| x["point"] == "end_phase" || x["arranged"] == true) {
         return Ok(format!("{n} de {n} decisões; chegou ao ponto seguinte"));
     }
     if let Some(msg) =

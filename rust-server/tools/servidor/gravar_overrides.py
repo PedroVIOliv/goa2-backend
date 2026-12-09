@@ -41,7 +41,12 @@ As partidas:
 - `pecas-razzle`: Razzle contra Brogan: o id do herói de várias peças vale pela única peça no
   tabuleiro, e com nenhuma ou mais de uma a operação é recusada (`ambiguous_entity`);
 - `votacao-2x2`: dois contra dois conectados: o limiar de 3, votos, recusa por impossibilidade,
-  cancelar e o espectador que só assiste.
+  cancelar e o espectador que só assiste;
+- `efeitos-completos`: o `add_effect` com o `ActiveEffect` inteiro (ficha, escopo de linha e de
+  zona, casa de origem, divisão e isolamento da topologia, barreira, cor nomeada) e o
+  BASIC_ACTION_STAT_BONUS, com a rodada jogada por cima para os efeitos pesarem nas contas;
+- `melhoria-sem-opcoes`: o `UPGRADE_PHASE` com todo herói pendente só com cartas de nível III
+  (montado com `move_card`): o pedido sai sem opção e a resposta o repete.
 """
 
 import argparse
@@ -79,9 +84,9 @@ class OvTable(gp.Table):
         step["kind"] = "ws"
         return reply, raised
 
-    async def play_round(self, limit=800):
+    async def play_round(self, limit=800, stop_at_upgrade=False):
         """Responde a tudo com a primeira opção (na melhoria, o primeiro par) até o próximo
-        planejamento ou o fim."""
+        planejamento ou o fim; com `stop_at_upgrade`, para diante do pedido de melhoria."""
         for _ in range(limit):
             result = self.game.last_result
             request = result.input_request if result else None
@@ -89,6 +94,8 @@ class OvTable(gp.Table):
                 return
             req = request.to_dict()
             if req["type"] == "UPGRADE_PHASE":
+                if stop_at_upgrade:
+                    return
                 hero = str(next(iter(self.state.pending_upgrades)))
                 pair = request.context["players"][hero]["options"][0]["pair"]
                 await self.say(hero, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
@@ -556,6 +563,109 @@ async def votacao_2x2(ref, workdir, full):
     return t
 
 
+async def efeitos_completos(ref, workdir, full):
+    """O `add_effect` com o modelo inteiro: o Python aceita tudo o que o `ActiveEffect` tem."""
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "efeitos-completos", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261206, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    hx = free_hexes(t)
+    # A ficha vem da reserva; o id sai do contador global de entidades (`totem_18` neste mapa).
+    totem = str(next(k for ty, ks in t.state.token_pool.items() if ty.value == "totem"
+                     for k in ks).id)
+    add = lambda eid, source, **kw: ap("patch", "add_effect",  # noqa: E731
+                                       {"effect": effect_payload(f"eff_e_{eid}", source, **kw)})
+
+    def scope(shape, **kw):
+        return {"scope": {"shape": shape, "affects": "all_units", **kw}}
+
+    # Escopos: linha (direção só informada), zona, casa fixa e casa fora do mapa.
+    await add(100, A, **scope("line", range=4, origin_id=A, direction=1))
+    await add(101, B, **scope("line", range=3, origin_id=B), stat_type="DEFENSE", stat_value=1)
+    await add(102, A, **scope("zone", origin_id=A), stat_type="DEFENSE", stat_value=2)
+    await add(103, A, **scope("radius", range=2, origin_hex=hx[0]), stat_type="MOVEMENT",
+              stat_value=1)
+    await add(104, A, **scope("zone", origin_hex={"q": 50, "r": 50, "s": -100}))
+    await add(105, B, **scope("point", origin_hex=where(t, A)), stat_type="INITIATIVE",
+              stat_value=3)
+    await add(106, A, **scope("adjacent", origin_id=B, origin_hex=where(t, B)))
+    # BASIC_ACTION_STAT_BONUS: o mesmo valor em todas as ações básicas de quem está no escopo.
+    for eid, stat, value, sc in ((110, "ATTACK", 2, scope("global")),
+                                 (111, "MOVEMENT", 1, scope("radius", range=3, origin_id=A)),
+                                 (112, "DEFENSE", -1, scope("adjacent", origin_id=B))):
+        await add(eid, A, effect_type="basic_action_stat_bonus", stat_type=stat,
+                  stat_value=value, **sc)
+    # Preso a uma ficha: sobrevive à duração e sai com ela. A ficha vem da reserva.
+    await ap("patch", "place_entity", {"entity_id": totem, "hex": hx[1]})
+    await add(120, A, token_id=totem, duration="PASSIVE",
+              **scope("adjacent", origin_id=totem), stat_type="DEFENSE", stat_value=1)
+    await add(122, A, token_id=totem, effect_type="minion_protection",
+              duration="THIS_ROUND", sacrifice_origin_token=True,
+              protected_minion_types=["MELEE"], **scope("adjacent", origin_id=totem))
+    # Topologia, barreira da Wasp e cor nomeada.
+    await add(130, A, effect_type="static_barrier", barrier_radius=2, barrier_origin_id=B,
+              **scope("radius", range=3, origin_id=A))
+    await add(132, A, effect_type="topology_split", split_axis="q", split_value=0,
+              **scope("global", origin_id=A))
+    await add(133, A, effect_type="topology_isolation", split_axis="r", split_value=1,
+              isolated_hex=where(t, A), **scope("global", origin_id=A))
+    await add(135, B, named_color="GOLD", marker_type="venom", **scope("global"))
+    await add(136, B, named_color="PURPLE", **scope("global"))
+    # Fora daqui, por serem recusados pelo Rust (o texto do Pydantic não se reproduz, e o modelo
+    # reduzido não guarda): `finishing_steps`, `granted_passive_effect_id`, um id que não é de
+    # unidade e um `split_axis` fora de q, r e s.
+    await ap("patch", "remove_effect", {"effect_id": "eff_e_120"})
+    # Os efeitos pesam nas contas da rodada: pedidos, valores e movimentos mudam.
+    await commit_all(t, [A, B])
+    await t.play_round()
+    await ap("patch", "remove_entity", {"entity_id": totem})
+    await commit_all(t, [A, B])
+    await t.play_round()
+    t.close()
+    return t
+
+
+async def melhoria_sem_opcoes(ref, workdir, full):
+    """`ResolveUpgradesStep` com herói pendente e só cartas de nível III na mão: o pedido sai sem
+    opção alguma e qualquer resposta o faz sair de novo (só um override monta o caso)."""
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "melhoria-sem-opcoes", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261207, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    for hero in (A, B):
+        await t.say(hero, {"type": "CHEATS_GOLD", "hero_id": hero, "amount": 20})
+    for _ in range(4):
+        await commit_all(t, [A, B])
+        await t.play_round(stop_at_upgrade=True)
+    assert t.state.pending_upgrades, "a rodada não chegou à melhoria"
+    # Cada cor da mão (nível I) vai ao descarte e a de nível III do baralho entra no lugar.
+    for hero in (A, B):
+        h = hero_of(t, hero)
+        for color in ("RED", "BLUE", "GREEN"):
+            old = next(c.id for c in h.hand if c.color.value == color)
+            new = next(c.id for c in h.deck if c.color.value == color and c.tier.value == "III"
+                       and c.state.value == "DECK")
+            await ap("patch", "move_card", {"hero_id": hero, "card_id": old, "zone": "discard"})
+            await ap("patch", "move_card", {"hero_id": hero, "card_id": new, "zone": "hand"})
+    # Sem opção: o pedido sai igual, e a resposta (de carta da mão, de quem não deve ou sem
+    # sentido) o faz sair de novo.
+    new = next(c.id for c in hero_of(t, A).hand if c.tier.value == "III")
+
+    async def answer(hero, selection):
+        request = t.game.last_result.input_request.to_dict()
+        await t.say(hero, {"type": "SUBMIT_INPUT", "request_id": request["request_id"],
+                           "selection": selection})
+
+    await answer(A, {"hero_id": A, "card_id": new})
+    await answer(A, {"hero_id": A, "card_id": "carta_que_nao_existe"})
+    await answer(B, None)
+    # Um override refaz o pedido (de volta com opções quando uma carta de nível I volta).
+    old = next(c.id for c in hero_of(t, A).deck if c.color.value == "RED" and c.tier.value == "I")
+    await ap("patch", "move_card", {"hero_id": A, "card_id": old, "zone": "hand"})
+    t.close()
+    return t
+
+
 async def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, type=Path)
@@ -568,7 +678,8 @@ async def main():
     register_all_effects()
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
-        for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2):
+        for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2,
+                     efeitos_completos, melhoria_sem_opcoes):
             name = make.__name__.replace("_", "-")
             if a.only and a.only != name:
                 continue

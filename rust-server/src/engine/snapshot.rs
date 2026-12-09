@@ -574,7 +574,8 @@ fn active_effect(
             .as_bool()
             .unwrap_or(false),
         discard_or_defeat: v["discard_or_defeat"].as_bool().unwrap_or(false),
-        token_bound: !v["token_id"].is_null(),
+        token: opt(&v["token_id"], entity),
+        origin_hex: None,
         sacrifice_origin_token: v["sacrifice_origin_token"].as_bool().unwrap_or(false),
         subject: opt(&v["subject_id"], entity),
         controlled_card: opt(&v["controlled_card_id"], card),

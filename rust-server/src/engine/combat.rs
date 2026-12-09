@@ -462,7 +462,8 @@ pub fn reaction_window(
             }
             Sel::Card(c) if valid.contains(&c) => {
                 let base_def = rules::base_stat(game, st, c, block_stat);
-                let total = rules::computed_stat(game, st, target, block_stat, base_def);
+                let total =
+                    rules::computed_stat_card(game, st, target, block_stat, base_def, Some(c));
                 let primary = !block_primary
                     && matches!(
                         rules::current_primary(game, st, c),
@@ -534,7 +535,7 @@ pub fn reaction_window(
     options.push(Sel::Choice(Choice::Pass));
     let card_info = |&c: &CardId| {
         let base_def = rules::base_stat(game, st, c, block_stat);
-        let total = rules::computed_stat(game, st, target, block_stat, base_def);
+        let total = rules::computed_stat_card(game, st, target, block_stat, base_def, Some(c));
         OptionInfo::new(Prompt::with(label, &[V::CardName(c), V::Int(total)]))
             .meta("defense_value", total)
             .meta("base_defense", base_def)
