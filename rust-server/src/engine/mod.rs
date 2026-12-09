@@ -241,8 +241,9 @@ impl Request {
         self
     }
 
-    /// O que só quem mostra o pedido usa (`info` e `context`): `fill` só roda com a partida ao
-    /// vivo (`State::live`), e o treino e a busca não pagam por isso.
+    /// O que só quem mostra ou pontua o pedido usa (`info` e `context`): `fill` só roda com os
+    /// números ligados (`State::numbers`: a partida ao vivo, ou `Events::numbers_only`), e o
+    /// treino e a busca não pagam por isso.
     #[inline]
     pub fn live(self, st: &State, fill: impl FnOnce(Request) -> Request) -> Request {
         /// Fora de linha e fria, como `State::collect`.
@@ -251,7 +252,7 @@ impl Request {
         fn filled(r: Request, fill: impl FnOnce(Request) -> Request) -> Request {
             fill(r)
         }
-        if st.live() { filled(self, fill) } else { self }
+        if st.numbers() { filled(self, fill) } else { self }
     }
 
     /// O texto e os números de cada opção, na ordem de `options`. Dentro de `live`.
@@ -694,11 +695,11 @@ fn remap_to_controller(st: &mut State, player: Player) {
     else {
         return;
     };
-    let live = st.live();
+    let numbers = st.numbers();
     if let Some(request) = st.request.as_mut() {
         request.player = Player::Hero(controller);
         request.controlled = Some(controlled);
-        if live {
+        if numbers {
             request
                 .context
                 .push(("controlled_hero_id", V::Hero(controlled).into()));

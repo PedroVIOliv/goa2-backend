@@ -423,17 +423,32 @@ pub struct Events {
     /// Saiu algum evento desde que alguém baixou esta marca. É só o que o ensaio (`engine/probe.rs`)
     /// precisa saber.
     pub seen: bool,
+    /// Os números do pedido (`Request::context` e `Request::option_info`) são preenchidos: o que
+    /// o bot de regra de bolso lê para pontuar uma opção. É a chave própria deles, separada da
+    /// coleta de eventos: o jogo ao vivo liga as duas, a regra de bolso só esta. Desligada, o
+    /// pedido nasce sem eles e não custa nada.
+    pub numbers: bool,
     /// Com alguém coletando (o jogo ao vivo): os eventos, na ordem, até alguém os levar
     /// (`State::take_events`).
     pub list: Option<Vec<GameEvent>>,
 }
 
 impl Events {
-    /// Coleta ligada: `st.events = Events::on()`.
+    /// Coleta ligada: `st.events = Events::on()`. Liga também os números do pedido.
     pub fn on() -> Events {
         Events {
             seen: false,
+            numbers: true,
             list: Some(Vec::new()),
+        }
+    }
+
+    /// Só os números do pedido, sem coletar eventos: `st.events = Events::numbers_only()`.
+    pub fn numbers_only() -> Events {
+        Events {
+            seen: false,
+            numbers: true,
+            list: None,
         }
     }
 }
