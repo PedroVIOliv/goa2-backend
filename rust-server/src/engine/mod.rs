@@ -252,7 +252,11 @@ impl Request {
         fn filled(r: Request, fill: impl FnOnce(Request) -> Request) -> Request {
             fill(r)
         }
-        if st.numbers() { filled(self, fill) } else { self }
+        if st.numbers() {
+            filled(self, fill)
+        } else {
+            self
+        }
     }
 
     /// O texto e os números de cada opção, na ordem de `options`. Dentro de `live`.

@@ -21,6 +21,18 @@ fn is_enraged(play: &Play) -> bool {
             .any(|e| e.effect_type == EffectType::Enraged && e.source == play.me && e.is_active)
 }
 
+/// `is_enraged(state, hero)` sem uma carta em jogo: o que o bot lê no planejamento.
+pub(super) fn is_enraged_hero(game: &Game, st: &State, hero: u8) -> bool {
+    let me = st.hero_entity(hero);
+    is_enraged(&Play {
+        game,
+        st,
+        hero,
+        me,
+        card: 0,
+    })
+}
+
 /// `_enraged_effect_step`: "Esta rodada: você está enfurecido."
 fn enraged_effect(play: &Play) -> Frame {
     let scope = EffectScope {

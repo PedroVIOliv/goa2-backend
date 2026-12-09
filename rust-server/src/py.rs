@@ -797,9 +797,39 @@ fn sha512(data: &[u8]) -> [u8; 64] {
     out
 }
 
+/// `sum()` de floats do CPython 3.12 em diante: a soma compensada de Neumaier, que dá um último
+/// bit diferente da soma ingênua da esquerda para a direita (`sum([0.1] * 10)` é exatamente `1.0`).
+/// O bot usa `sum` onde normaliza notas (`_normalize_weights`) e pesa riscos.
+pub fn float_sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let (mut total, mut compensation) = (0.0f64, 0.0f64);
+    for x in values {
+        let t = total + x;
+        compensation += if total.abs() >= x.abs() {
+            (total - t) + x
+        } else {
+            (x - t) + total
+        };
+        total = t;
+    }
+    // Sem perder o sinal de um resultado negativo, nem trocar um estouro por NaN.
+    if compensation != 0.0 && compensation.is_finite() {
+        total += compensation;
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Valores do `sum` do CPython 3.14.
+    #[test]
+    fn float_sum_is_compensated_like_cpython() {
+        assert_eq!(float_sum([0.1; 10]), 1.0);
+        assert_eq!(float_sum([1e100, 1.0, -1e100]), 1.0);
+        assert_eq!(float_sum([]), 0.0);
+        assert_eq!(float_sum([0.1, 0.2, 0.3]), 0.6);
+    }
 
     // `hash(str)` com PYTHONHASHSEED=0, lido do CPython 3.14.
     #[test]

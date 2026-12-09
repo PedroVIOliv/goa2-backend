@@ -226,6 +226,10 @@ pub struct Game {
     /// Alguma carta da mesa lê o `turn_discard_log` (Time Capsule, Future Proof, do Emmitt): só
     /// então o descarte do turno vai para `HeroState::turn_discards`.
     pub tracks_turn_discards: bool,
+    /// Alguém na mesa lê as cartas reveladas em público (`public_revealed_cards`): o bot de
+    /// regra de bolso, pelo risco de esquiva. Só então a revelação, o descarte e o palpite
+    /// escrevem em `HeroState::revealed`: o treino sem bot e o jogo ao vivo sem bot não pagam.
+    pub tracks_reveals: bool,
     /// Alguma carta da mesa tem aura de valor (`EffectInfo::stat_auras`): sem ela o cálculo de
     /// um atributo não percorre as cartas ativas dos heróis (só 3 cartas do jogo têm).
     pub has_stat_auras: bool,
@@ -300,7 +304,7 @@ impl<'a, T: Clone> IntoIterator for &'a CowList<T> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HeroState {
     pub entity: EntityId,
     pub hand: Vec<CardId>,
@@ -324,6 +328,9 @@ pub struct HeroState {
     /// `turn_discard_log[hero]`: as cartas que ele descartou neste turno (qualquer origem). Só se
     /// escreve com `Game::tracks_turn_discards`: o treino sem Emmitt não paga nada.
     pub turn_discards: Vec<CardId>,
+    /// As cartas deste herói reveladas em público até agora (o `public_revealed_cards` do Python,
+    /// sem repetir), na ordem da primeira revelação. Só se escreve com `Game::tracks_reveals`.
+    pub revealed: Vec<CardId>,
     /// `wish_cast_count` (Gydion): quantas vezes ele lançou o Wish; no terceiro o time vence.
     pub wish_cast_count: u8,
 }
@@ -828,6 +835,16 @@ impl State {
         Arc::make_mut(&mut self.pos)[e as usize] = Some(t);
     }
 
+    /// `record_public_revealed_card(hero, card)`: a carta de `h` foi revelada em público (virada
+    /// para cima na revelação, descartada, mostrada por uma carta ou revelada por um palpite).
+    /// Só escreve com `Game::tracks_reveals`; a mesma carta não entra duas vezes.
+    #[inline]
+    pub fn record_reveal(&mut self, game: &Game, h: u8, card: CardId) {
+        if game.tracks_reveals && !self.heroes[h as usize].revealed.contains(&card) {
+            self.heroes[h as usize].revealed.push(card);
+        }
+    }
+
     /// Emite um evento (o `events=[GameEvent(...)]` de um `StepResult` do Python). O evento só
     /// é montado se alguém coleta; o ensaio só fica sabendo que saiu um.
     #[inline]
@@ -907,6 +924,7 @@ pub fn create_game(
         starting_lives: lives,
         cheats_enabled: false,
         tracks_turn_discards: false,
+        tracks_reveals: false,
         has_stat_auras: false,
         has_action_preventer: false,
         card_index: std::sync::OnceLock::new(),
@@ -1046,6 +1064,7 @@ pub fn create_game(
                 pending_second: None,
                 planning_done: false,
                 turn_discards: Vec::new(),
+                revealed: Vec::new(),
                 wish_cast_count: 0,
             });
             let spot = spawns
