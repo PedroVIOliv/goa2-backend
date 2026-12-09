@@ -7,12 +7,16 @@
 //! - `driver`: o laço da partida e o condutor (`play`), com os tetos, o observador e o resultado;
 //! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
 //! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
-//! - `moves`: a lista de lances no formato do `meta.json`.
+//! - `moves`: a lista de lances no formato do `meta.json`;
+//! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
+//! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`).
 
 pub mod agent;
 pub mod driver;
 pub mod moves;
+pub mod npz;
 pub mod random;
+pub mod record;
 pub mod tape;
 
 pub use agent::{Agent, Answer, Ask, Move, Plan};
