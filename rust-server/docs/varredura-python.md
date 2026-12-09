@@ -1,10 +1,12 @@
 # Varredura do Python (F15)
 
+> Versão 4 · 09/12/2026 · varredura final (`varredura-final`): inventário e cobertura refeitos com **todas** as fixtures (212 execuções, com as `situacoes-*` e a `efeitos-completos`), a caça nos 6 mapas (600 de 600 sem falha) e todas as sondas de `tools/servidor/` (linhas executadas 87,0% -> **89,0%**; classe 1 de 1.135 -> **564** linhas); cada função de classe 1 ganhou veredito escrito (alcançável sem prova, guarda ou inalcançável na versão 12); o teste "efeito sem braço" (`tests/effect_arms.rs`) achou 5 braços que faltavam, e o `clear` sem quem age no tabuleiro, alcançável por override, deixou de abortar; uma passada de entrada torta por WebSocket e REST contra o Rust vivo, sem diferença fora da lista, e o defeito 8 do Python (`docs/defeitos-do-python.md`). O que sobra por portar é só decisão do Jonathan (ver "Veredito final").
+>
 > Versão 3 · 08/12/2026 · lote de consertos B (`consertos-b`): "Falta portar" 2, 4, 6, 7 e 8 resolvidos (CORS, as dez rotas REST de jogada e o relógio delas, a autoverificação do log, os relatórios de bug antigos, `GOA2_LOG_LEVEL`; `/docs`, `/redoc` e `/openapi.json` ficam de fora de propósito) e os itens 9 a 12 de "Regra não conferida" conferidos contra o Python (reinício, relógio, refazer o log, `PING`). Uma divergência achada e corrigida: a visão do replay de uma partida com relógio perdia o `time_control`; outra no `Session::advance_none` (o pedido aberto perdia o `request_id`).
 >
 > Versão 2 · 08/12/2026 · lote de consertos A (`consertos-a`): os itens 1 a 3 e 5 a 8 de "Regra não conferida" ganharam partida gravada no Python e conferida decisão a decisão (cinco fixtures `situacoes-*`, mais a `efeitos-completos` do servidor), sem divergência de regra; o item 4 não foi alcançado; "Falta portar" 3 e 9 resolvidos (o `add_effect` com o `ActiveEffect` inteiro, o `BASIC_ACTION_STAT_BONUS` e o `UPGRADE_PHASE` sem opções). Versão 1: inventário do `src/goa2/` contra o Rust (tipos, efeitos, API, símbolos, versões de regra), cobertura de linha de regra pelas fixtures, pela caça e pelas sondas do servidor, e os três itens pendentes conferidos.
 
-Levantamento do que o Python de referência (`ludoroo-ai`, `src/goa2/`) faz e o Rust ainda não, e do que o Rust faz sem nunca ter sido comparado com o Python. O método e os scripts estão abaixo; o veredito de cada linha das tabelas está em `tools/varredura/julgamentos.py`. A versão 1 não alterou nada em `src/`, `server/src/`, `tests/` nem nas fixtures; a versão 2 mexeu no motor (`src/engine/`, `src/effects/`), em `tests/` e nas fixtures (itens riscados abaixo).
+Levantamento do que o Python de referência (`ludoroo-ai`, `src/goa2/`) faz e o Rust ainda não, e do que o Rust faz sem nunca ter sido comparado com o Python. O método e os scripts estão abaixo; o veredito de cada linha das tabelas está em `tools/varredura/julgamentos.py`. A versão 1 não alterou nada em `src/`, `server/src/`, `tests/` nem nas fixtures; a versão 2 mexeu no motor (`src/engine/`, `src/effects/`), em `tests/` e nas fixtures (itens riscados abaixo); a versão 4 mexeu em `src/effects/arien.rs`, `src/effects/wuk.rs` e `src/engine/steps/cards.rs` (o `clear`), em `tests/` e em `tools/`, e não tocou no caminho quente (`run_stack`/`process_stack*`).
 
 ## Resumo
 
@@ -13,16 +15,14 @@ Levantamento do que o Python de referência (`ludoroo-ai`, `src/goa2/`) faz e o 
 | Valores de `Enum` de regra (33 tipos) | 435, **410 com par no Rust**; os 25 sem par são 9 do `InputRequestType`, 9 do `StepType`, 3 do `ResolutionStep` e 4 do `CardKnowledgeStatus`: nenhum é alcançável no jogo (morto, só da IA, só da Cordelia ou legado) |
 | Efeitos de carta (`effect_id`) | 618; **597 com texto no gancho do Rust**; os 21 sem são 18 da Cordelia (beta) e 3 do herói de teste `rogue` |
 | Rotas REST | 42 no Python: **42 têm dono no Rust** (as 10 rotas REST de jogada entraram no `consertos-b`: `GET /games/{id}`, `ready`, `cards`, `uncommit`, `pass`, `planning-done`, `input`, `advance`, `rollback`, `cheats/gold`, em `server/src/rest_game.rs`; `/docs`, `/redoc` e `/openapi.json` do FastAPI não contam e ficam de fora de propósito). As 2 rotas de WebSocket, todos os tipos de mensagem e todos os campos de pedido têm dono; o Rust não tem rota que o Python não tenha |
-| Símbolos de `src/goa2/` (módulos, classes, funções, métodos) | 1.854: **1.652 (a) portados**, **(b) faltavam portar 12 (as 10 rotas REST de jogada, o relógio delas e o `_result_to_response`), todos portados no `consertos-b`**, **167 (c) fora de propósito** (beta, IA, ferramenta, legado, formato de save do Python), **23 (d) mortos no Python** |
-| `not_ported!` no Rust | 31 pontos (33 na versão 1: os 2 alcançáveis por caminho raro, item 9 de "Falta portar", saíram na versão 2). Os 7 de `src/effects/mod.rs` com "efeito {id}: ..." são o ramo "efeito sem braço" (a regra do projeto é que nenhum herói pronto chegue lá; esta varredura não conferiu isso); os outros 24 são entrada que o motor não monta (ator "system", quem não é herói, ficha fora do tabuleiro) |
+| Símbolos de `src/goa2/` (módulos, classes, funções, métodos) | 1.854: **1.666 (a) portados**, **0 (b) faltam portar** (eram 12 na versão 1: as 10 rotas REST de jogada, o relógio delas e o `_result_to_response`, portados no `consertos-b`; a versão 1 contava 1.652 (a), 12 (b), 167 (c), 23 (d)), **165 (c) fora de propósito** (beta, IA, ferramenta, legado, formato de save do Python), **23 (d) mortos no Python** |
+| `not_ported!` no Rust | 30 pontos (31 na versão 3, 33 na versão 1: os 2 alcançáveis por caminho raro saíram na versão 2 e o do `clear` sem quem age na versão 4). Os 7 de `src/effects/mod.rs` com "efeito {id}: ..." são o ramo "efeito sem braço": **conferido na versão 4** (`tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair ali). Os outros 23 têm uma linha cada em "Tabelas geradas": invariante do programa (quem não é herói, ficha ou casa fora do tabuleiro, tipo errado no contexto), dado embutido conferido, ou o caso do `MultiSelectStep` de `HEX`, que nenhuma carta monta; nenhum é alcançável por WebSocket, REST, override ou log de replay |
 | Versões de regra | o Python mantém 12 (28 pontos de leitura); o Rust só joga a 12 (um log de versão menor dá `ReplayError::Rules`) |
-| Linhas de regra (`engine/`, `domain/`, `scripts/` dos heróis, `server/`, `draft/`) | 23.109; **20.105 executadas (87,0%)** por 119 execuções de fixtures, 1.200 partidas da caça (6 mapas) e as sondas do servidor |
-| Linhas não executadas (3.004) | **classe 1, regra alcançável nunca exercitada: 1.135** (engine 431, domain 78, heróis 28, draft 1, servidor 597: reinício e limpeza 203, REST de jogada 127, outros 267); **classe 2, beta: 54**; **classe 3, defesa ou morto: 1.549** (933 em funções inteiras mortas ou legadas e 616 em linhas de guarda dentro de funções vivas: `raise`, retorno vazio, log); **classe 4, só ferramenta ou IA: 266** |
-| Linhas dos heróis (`scripts/`, 4.571) | **4.439 executadas (97,1%)**; as 132 sem execução são 28 de classe 1 (em 16 funções, lista no item 5 de "Regra não conferida"), 20 da Cordelia, 60 em código morto ou legado, 17 de guarda e 7 só de IA |
+| Linhas de regra (`engine/`, `domain/`, `scripts/` dos heróis, `server/`, `draft/`) | 23.109 (as mesmas da versão 1); **hoje 20.563 executadas (89,0%)**, contra 20.105 (87,0%) na versão 1, por 212 execuções de fixtures (119 na versão 1), 1.200 partidas da caça (6 mapas) e todas as sondas do servidor |
+| Linhas não executadas | **hoje 2.546** (3.004 na versão 1): **classe 1, regra alcançável nunca exercitada: 564** (1.135 na versão 1; engine 276, `engine/persistence.py` 11, domain 41, heróis 9, draft 1, servidor 226: reinício e limpeza 91, REST de jogada 10, outros 125); **classe 2, beta: 61** (54); **classe 3, defesa, morto ou inalcançável na versão 12: 1.613** (1.549; 1.231 em funções inteiras e 382 em linhas de guarda dentro de funções vivas); **classe 4, só ferramenta ou IA: 308** (266; a diferença é sobretudo `replay_game`, `load_clock_telemetry` e a autoverificação do log, que a versão 4 julgou ferramenta) |
+| Linhas dos heróis (`scripts/`, 4.571) | **4.439 executadas (97,1%)**, o mesmo da versão 1; as 132 sem execução são hoje 9 de classe 1 (em 9 funções, antes 28 em 16), 20 da Cordelia, 96 em código morto, legado, inalcançável na versão 12 ou guarda (62 e 17 na versão 1, mais o que a leitura desta rodada tirou da classe 1) e 7 só de IA |
 
-Na versão 3 (`consertos-b`), as linhas de classe 1 das rotas REST de jogada, do reinício e da limpeza, do relógio, de refazer o log e de `PING` (itens 9 a 12 de "Regra não conferida") passaram a ser exercidas por sondas contra o Python (`gravar_rest.py`, `reiniciar.py`, `gravar_sessao.py --passa`, `comparar_replays.py`); a cobertura de linha não foi medida de novo, e os totais acima continuam os da versão 1.
-
-Na versão 2, 46 linhas de classe 1 (itens 1 a 3, 6 a 8 e a topologia do item 7 de "Regra não conferida") passaram a ser executadas por partida gravada no Python e refeita no Rust; os totais acima continuam os da versão 1.
+Na versão 4 (`varredura-final`) a cobertura foi **medida de novo do zero** (inventário com `--cobertura`, 212 execuções de fixtures, a caça de 600 execuções, as sondas do servidor em todos os grupos: sessão com as respostas tortas, draft, os três cenários de bots, replays, limite, REST (com e sem relógio), reinício, CORS, fechamento da partida e as rotas que sobem sem servidor). Em conta líquida: 458 linhas a mais executadas (as fixtures `situacoes-*` e `efeitos-completos` das versões 2 e 3 e as sondas de REST, reinício e relógio da versão 3, que nunca tinham sido medidas) e 113 linhas que saíram da classe 1 pela leitura função a função desta rodada (7 para o beta, 64 para guarda ou inalcançável na versão 12, 42 para ferramenta); 458 + 113 = 571, a queda da classe 1 (1.135 -> 564).
 
 A caça (600 execuções, duas sementes cada, `--seed-base 900`, 200 partidas por mapa) acabou sem uma falha. O achado mais importante é o item 1 de "Falta portar": o frontend `master` responde as perguntas de número com o id como **texto**, e o Rust só aceita o **número** (a prova está em "Itens pendentes conferidos").
 
@@ -44,7 +44,23 @@ Em ordem do que um grupo encontra primeiro numa partida normal. Tamanho: pequeno
 
 O expurgo de replays por idade (`cleanup_old_replays`, `server/replay.py:838`) já existe no Rust (`Registry::sweep_at`, `server/src/registry.rs`, com `GOA2_REPLAY_TTL_DAYS` e a exceção de partida viva, relatório aberto e link): a lista "Deixado de fora" de `docs/pesquisa/servidor-rust.md` (seção 8, F12) está velha nesse ponto. O Python nunca executou essa limpeza nas sondas (14 linhas de classe 1, item 9 de "Regra não conferida"), então a regra do Rust não foi comparada.
 
-Fora de propósito, não conta como falta: a Cordelia (beta, 18 efeitos e 54 linhas), o herói de teste `rogue`, a IA (`automata/`, `server/bots.py`, `bounded_compute.py`, `workers.py`, `bot_factory.py`, com dono em `docs/pesquisa/bot-no-rust.md`), o save do estado em JSON (`engine/persistence.py`, o Rust guarda o log), a lista de eventos `<id>.json` do `GameLogger` e a migração de links e relatórios de versões antigas do Python.
+Fora de propósito, não conta como falta: a Cordelia (beta, 18 efeitos e 61 linhas), o herói de teste `rogue`, a IA (`automata/`, `server/bots.py`, `bounded_compute.py`, `workers.py`, `bot_factory.py`, com dono em `docs/pesquisa/bot-no-rust.md`), o save do estado em JSON (`engine/persistence.py`, o Rust guarda o log), a lista de eventos `<id>.json` do `GameLogger` e a migração de links e relatórios de versões antigas do Python.
+
+### Veredito final (versão 4)
+
+**O que falta portar: só decisão do Jonathan.** Nenhuma linha da tabela "Falta portar" está aberta por falta de trabalho: os itens 1 a 4 e 6 a 9 estão resolvidos (riscados), e o inventário dá 0 símbolos (b), 42 de 42 rotas com dono, todas as mensagens e campos de pedido com dono e 597 de 618 efeitos com texto (os 21 sem são 18 da Cordelia e 3 do herói de teste). Sobra:
+
+1. **Versões de regra 1 a 11** (item 5), em aberto: o Jonathan vai levantar se há replay ou link antigo a manter.
+2. **Draft 4x4 e 5x5**, segurado por decisão do Jonathan (a varredura não mexeu nele).
+3. **Bots de busca** (a IA em `automata/`, `server/bots.py`, `bounded_compute.py`, `workers.py`, `bot_factory.py`), em andamento, com dono em `docs/pesquisa/bot-no-rust.md`.
+4. A **Cordelia** (beta) entra quando sair oficialmente.
+
+**O que segue sem conferência contra o Python, e por quê** (nada disso falha por regra conhecida; é o que nenhuma gravação alcançou):
+
+- **564 linhas de classe 1 em 196 funções** (a tabela "Classe 1" em "Tabelas geradas" lista cada função com o tamanho e a nota; a seção "Classe 1 que sobrou" abaixo agrupa por tamanho e por assunto). Cada uma tem veredito escrito em `tools/varredura/julgamentos.py`, nenhuma está como "candidata sem veredito" (a classe `1?` tem 0). São regra alcançável que pede uma mesa dirigida nova no Python (`tools/conferencia/gravar_situacoes.py`) ou uma sonda nova de servidor; **a versão 4 não fechou nenhuma** (a lista é de ramos pequenos e dispersos, 117 das 196 funções com 1 ou 2 linhas, e cada fecho pede um cenário novo gravado no Python e refeito no Rust).
+- **Servidor: 226 linhas** (reinício e limpeza por idade 91, REST de jogada 10, o resto 125): a descarga de partida acabada da memória, a limpeza por idade (`cleanup_stale_games`, `cleanup_old_replays`, `GOA2_GAME_TTL_DAYS`), os logs órfãos, os erros de disco e o token de admin (`require_admin` roda com o token ligado; as sondas usam `GOA2_REPLAY_API=1`, e o Rust confere o token em `server/tests/share.rs`). O Rust tem a regra e testes próprios, mas o Python nunca a executou numa sonda, então os dois lados não foram comparados.
+- **Cobertura do Rust: fica de fora.** O `cargo llvm-cov` não está instalado nesta máquina e a regra do trabalho é não baixar nada; as tabelas dizem o que o Python faz sem par no Rust, não o que o Rust executa sem ter sido conferido.
+- **Cobertura de linha, não de ramo nem de valor**, e logs de versões de regra antigas (1 a 11), que toda gravação evita (seção "O que a varredura não olhou").
 
 ## Regra não conferida
 
@@ -65,7 +81,7 @@ O que o Python executa e **nenhuma** gravação, caça ou sonda exercitou, e o q
 | 11 | ~~**Refazer o log com decisão `starting_position`, `pass`, `finish_planning`, `uncommit`, `rollback`, `timer_timeout`, `ov_patch`, `ov_unstick`, `cheat_gold`**~~ **(conferido no `consertos-b`: `comparar_replays.py --so-estado --passo 1` abre cada posição de `/replays/{id}/state` nos dois servidores com o mesmo log, gravado pelo Python, e as visões saem iguais, 0 diferenças, em três logs. (a) `gravar_sessao.py --prejogo --varia --rollback-a-cada 7 --overrides-em 60 --rewind-em 90`: `starting_position` (4), `commit`, `cheat_gold` (3), `finish_planning` (2), `uncommit` (2), `input`, `rollback` (7), `ov_patch` (16), `ov_unstick` (3); (b) `--relogio --varia`: `timer_timeout` (2), com as linhas `clock` e `clock_turn` que o replay ignora; (c) `--passa` (novo): a mão do primeiro herói vai para o descarte por overrides e ele passa a vez, `pass`. Divergência achada e corrigida: a visão de um replay de partida com relógio traz o `time_control` (as regras, para inspeção) e `clock` nulo, como `build_session_from_setup` do Python; o Rust trazia `time_control` nulo (`replays::state_body` recebe o `time_control` do cabeçalho; o teste `a_replay_of_a_timed_game_shows_its_time_control_and_no_clock` falha sem isso). O compartilhamento (`/shared/{token}/state`) usa a mesma função)** | 25 | médio | `server/replay.py:753-830` (`_apply_decision`) |
 | 12 | ~~**`PING` com alvo de carta nas zonas `EXTRA`, `ULTIMATE`, `PLAYED`, `DISCARD`, `CAST` e os erros de alvo torto**~~ **(conferido no `consertos-b` contra o Python: `gravar_sessao.py --sala` ganhou 61 alvos de `PING` (as seis zonas dos dois times, índices bons e ruins, zona e herói tortos, casas fora do mapa, com a soma errada, sem `s`, decimais, booleanas e enormes), cada um em uma conexão nova por causa do limite de frequência, e `--razzle` repete com a Razzle (a magia lançada e a segunda carta) contra o Brogan; 0 diferenças fora da lista. A lista tem só três diferenças de texto do erro (o tipo e quem recebe batem): o `ValidationError` do Pydantic para um hex com a soma errada, e o inteiro além de 64 bits numa casa e num índice (seção 7). `server/tests/ping.rs` ganhou o teste com a Razzle)** | 23 | pequeno | `server/ws.py:112-173` |
 
-Do lado do Rust que o Python nunca viu (as diferenças que o comparador exclui de propósito; cada uma já está nas listas (a) a (h) de `docs/pesquisa/servidor-rust.md`, seção 7): 22 variáveis `GOA2_*` que só o Rust lê (por busca no texto: `GOA2_MAX_*`, `GOA2_UNDO`, `GOA2_REPLAY*`, `GOA2_TEXT_LOG*`, `GOA2_COMMAND_QUEUE`, `GOA2_OUT_QUEUE`, `GOA2_BOT_PACE_MS`...), os tetos novos (64 rascunhos, 5.000 relatórios, 10.000 replays na lista, 64 KiB por relatório), os códigos de fechamento 4001 a 4003 e o teto de mensagens por segundo no WebSocket, o isolamento de partida por `catch_unwind`, os limites do modelo compacto (ouro até 65.535, vida e onda até 255) e os `not_ported!`. Não medi a cobertura do Rust (`llvm-cov`): o inverso (linha de Rust que nenhuma fixture executa) fica para a próxima rodada.
+Do lado do Rust que o Python nunca viu (as diferenças que o comparador exclui de propósito; cada uma já está nas listas (a) a (h) de `docs/pesquisa/servidor-rust.md`, seção 7): 22 variáveis `GOA2_*` que só o Rust lê (por busca no texto: `GOA2_MAX_*`, `GOA2_UNDO`, `GOA2_REPLAY*`, `GOA2_TEXT_LOG*`, `GOA2_COMMAND_QUEUE`, `GOA2_OUT_QUEUE`, `GOA2_BOT_PACE_MS`...), os tetos novos (64 rascunhos, 5.000 relatórios, 10.000 replays na lista, 64 KiB por relatório), os códigos de fechamento 4001 a 4003 e o teto de mensagens por segundo no WebSocket, o isolamento de partida por `catch_unwind`, os limites do modelo compacto (ouro até 65.535, vida e onda até 255) e os `not_ported!`. A cobertura do Rust (linha de Rust que nenhuma fixture executa) ficou de fora: o `cargo llvm-cov` não está instalado nesta máquina e a regra do trabalho é não baixar nada.
 
 ## Itens pendentes conferidos
 
@@ -76,6 +92,41 @@ Do lado do Rust que o Python nunca viu (as diferenças que o comparador exclui d
 **Resolvido no `consertos-a`** (item 3 de "Falta portar"): o Rust aceita `token_id`, `barrier_origin_id`, `marker_type`, `named_color`, `scope.origin_hex`, `scope.direction`, as formas `line` e `zone`, a topologia (`split_axis`, `split_value`, `isolated_hex`) e o id `eff_e_<número>`, e passou a calcular o `BASIC_ACTION_STAT_BONUS` como o Python (que não o recusa, ao contrário do que este item supunha). Seguem recusados `granted_passive_effect_id`, `passive_uses_this_turn` e `finishing_steps`. A prova é a fixture `efeitos-completos` (`server/tests/overrides.rs::full_effect_overrides_match_python`).
 
 **(iii) `RecursionError` na topologia (defeito 7).** Nada de novo: a caça (1.200 partidas nos 6 mapas, com a NebKher em muitas mesas) acabou sem uma única falha (600 de 600 execuções, 0 falharam): o estouro de pilha de `topology.py` não apareceu. O defeito é raro (1 mesa em 96 na caça que o achou: Widget, NebKher e Hanu contra Takahide, Emmitt e Bain, jogador `group`); esta varredura não verificou se essa mesa saiu no sorteio, só que nenhuma execução falhou. A cobertura não traz nada de novo: o caminho do defeito (`distance`, `are_connected`, `_ignored_for_units`) foi executado, e o que sobra sem execução em `topology.py` são 9 linhas de `hex_in_scope` (as formas `LINE` e `ZONE`, item 7 de "Regra não conferida"). O defeito continua como está em `docs/defeitos-do-python.md`.
+
+## Classe 1 que sobrou (versão 4)
+
+Depois da cobertura refeita, cada função com linha de regra alcançável não executada foi lida linha a linha e recebeu veredito em `tools/varredura/julgamentos.py` (`NAO_COBERTO`, por função; `PADROES_COBERTURA`, por módulo, para o que ficou como "alcançável" no servidor). São três vereditos, escritos na coluna "Nota" da tabela gerada:
+
+- **Alcançável, sem prova** (classe 1): regra que um jogo pode montar e nenhuma gravação montou. É a lista abaixo.
+- **Guarda** (classe 3): saída defensiva (retorno vazio, `raise`, `except`, `continue`, log, variável de ambiente torta, arquivo ilegível, socket que caiu). O Rust tem o equivalente em `Result` ou em retorno vazio; nenhuma delas muda a regra.
+- **Inalcançável na versão 12** (classe 3): formato antigo de save (uma `lane` só), validador Pydantic de construção, serialização de filtro em JSON, legado de `rules_version`, função sem chamador, ramo de mapa próprio que nenhum dos 6 mapas usa, `TargetType.HEX` do `MultiSelectStep`, e o que a versão 3 já provou que o fim da rodada impede (a Silver do Takahide no descarte, o respawn sobre ficha, o movimento primário da defesa forçada).
+
+O que sobra, **564 linhas em 196 funções** (a tabela "Classe 1" abaixo lista as 150 maiores com a nota e o JSON tem as demais):
+
+| Tamanho | Funções | Linhas | Onde |
+|---|---|---|---|
+| 11 linhas ou mais | 7 | 97 | `server/registry.py` (`unload_idle_finished_games` 17, `remove` 14, `cleanup_stale_games` 14, `_load_unloaded` 12), `server/replay.py::cleanup_old_replays` 14, `engine/validation_actions.py::can_repeat_action` 15 (a Razzle), `server/ws.py::game_ws` 11 |
+| 6 a 10 linhas | 15 | 110 | `Hex._round` 10, `_delete_unjoined_files` 10, `restore_from_save` 10, `routes_games.pass_turn` 9, `_clear_to_pending_combat` 8, `validate_movement_path` 8, `_apply_decision` 7, `_entity_team` 6, `_matches_affects_filter` 6, `CountCardsStep.resolve` 6, `_resolve_lane_bound` 6, `RazzleMirroredPushStep.resolve` 6, `_cleanup_loop` 6, `_get_cursor` 6, `_expire_override` 6 |
+| 3 a 5 linhas | 57 | 202 | engine 40, domain 5, servidor 12 |
+| 1 ou 2 linhas | 117 | 155 | engine 62, servidor 33, domain 12, heróis 9, draft 1 |
+
+Por assunto: **servidor 226** (a descarga de partida acabada da memória e a limpeza por idade, que só rodam com `GOA2_GAME_TTL_DAYS` e tempo; o `restore_from_save` e o `_load_unloaded` do reinício com partida já acabada; o `pass` por REST com relógio; os erros de rota de replay, share e bug report para arquivo ou índice inexistente; o `game_ws` com `POINTER` de `target_hero_id` e `zone` e a expiração do override); **engine 276** (a linha de visão por hex fracionário `Hex._round`, a Razzle e o herói de várias peças, o `_clear_to_pending_combat`, o piso de `minimum_result`, o filtro `affects` das auras, o lacaio de outra faixa no limbo, as respostas tortas que o passo pede de novo); **domain 41** (acessos e conversões do modelo que o jogo não usa na forma completa: `InputOption.from_value`, `get_base_stat_value`, `swap_cards`); **heróis 9** (a ultimate Wish do Gydion, o `defense_invalid` das defesas da Min, da Tigerclaw e da Wasp, a variante `ign_{slot}_v1` da Ignatia, o `_is_empty_for` do Dodger e a `RuneSigils` do Snorri).
+
+**A versão 4 não fechou nenhuma delas.** O que é pequeno é disperso (117 funções com 1 ou 2 linhas) e cada fecho pede um cenário novo gravado no Python (`tools/conferencia/gravar_situacoes.py`) e refeito no Rust (`tests/trace.rs`); os que mais valem, em ordem: `can_repeat_action` da Razzle (a única regra de jogo grande, e só por override), `_clear_to_pending_combat` (8 linhas, sem carta que monte o caso), `_resolve_lane_bound` com dois lados do mapa de duas faixas, o piso `minimum_result` do `get_computed_stat` e a limpeza por idade do Python (para conferir a regra do `Registry::sweep_at` do Rust, que tem teste próprio).
+
+## Passada final (versão 4)
+
+**Efeito sem braço.** `tests/effect_arms.rs` chama, para cada carta dos 32 heróis prontos e cada gancho que o Python implementa (`build_steps`, `build_defense_steps`, `build_on_block_steps`, `should_offer_passive`, `on_ultimate_unlocked`, `get_passive_steps`, `get_action_prevention_reason`, lista em `tests/fixtures/ganchos.json`, exportada do Python por `tools/conferencia/export_ganchos.py`), o gancho do Rust e falha se ele cair no `not_ported!` de `src/effects/mod.rs`. Achou **5 braços que faltavam**, todos de carta que o Python deixa sem `build_steps` (o padrão do `CardEffect` é a lista vazia, e nenhum caminho do turno joga a carta como ação primária): as três defesas (`aspiring_duelist`, `expert_duelist`, `master_duelist`) e a ultimate passiva (`living_tsunami`) da Arien, e a ultimate passiva do Wuk (`march_of_nature`); entraram como braço vazio. Nenhum efeito de herói pronto chega mais aos 7 `not_ported!` de "efeito {id}".
+
+**Os outros `not_ported!`.** Os 23 que sobram têm uma linha cada na tabela gerada (veredito em `NAO_PORTADO`). Um era alcançável por entrada de fora: o `clear` (Fast Travel e Clear) sem quem age no tabuleiro, que um override (`force_actor` mais `remove_entity` no meio do passo) monta. Agora grava a lista vazia como o Python (sem origem, o `RangeFilter` não acha ficha) e o passo termina; `tests/overrides.rs::clear_without_an_acting_unit_on_the_board_selects_nothing_instead_of_panicking` cobre, e `tests/random_games.rs` ganhou a fuzz de overrides (`OVERRIDE_GAMES`: partidas sorteadas com overrides sorteados, inclusive `force_actor` e `remove_entity`); foi ela que achou o `clear`, e em 8.000 partidas não chegou aos demais.
+
+**Entrada torta no Rust vivo (WebSocket e REST), contra o Python.** Sem derrubar a partida nem o processo em nenhum caso, e o servidor seguiu respondendo depois de cada rodada.
+
+- *WebSocket.* `gravar_sessao.py --sala` já mandava 58 conexões tortas (JSON quebrado, vazio, lixo no fim, aninhado fundo e aberto, sem `type`, `type` número, nulo, lista ou objeto, `NaN`, quadro binário, não objeto, espectador mandando o que só jogador pode) e ganhou o cenário `--torta`: com um pedido em aberto, uma conexão nova para cada resposta torta (as últimas da sessão), seguida de um `GET_VIEW` que prova que o estado não mudou. A bateria (`tools/servidor/selecoes_tortas.py`) tem `null`, booleanos, decimais, inteiros além de 64 bits, texto vazio, longo, com NUL e Unicode, listas e objetos aninhados até 120 níveis, casas com a soma errada, sem `s`, em texto e enormes, ids e cartas que não existem, `request_id` ausente, nulo, número, lista, objeto, vazio e de 900 caracteres, `client_action_id` torto, `selection` ausente, 200 KB de texto e, por tipo de pedido, a forma certa embrulhada do jeito errado. Rodado no estado final contra os dois servidores com a mesma semente: **66 casos num `CHOOSE_ACTION`** (45 decisões) e **63 num `UPGRADE_PHASE`** (`--torta-tipo UPGRADE_PHASE`), 0 diferenças fora da lista, e o Rust vivo e respondendo depois de cada rodada. Os pedidos de `SELECT_UNIT`, `SELECT_NUMBER`, `SELECT_HEX` e `SELECT_CARD` têm casos na bateria, mas a partida sorteada (Arien contra Brogan) não chegou a um deles em 400 decisões a mais, e o cenário foi pulado: esses tipos de pedido ficaram sem prova ao vivo contra o Python (a recusa do Rust sai do mesmo `selection_from_json` para todo tipo, `Invalid selection`).
+- *REST.* `gravar_rest.py` ganhou, no meio da partida e no fim, o `request_id` torto em `input`, as respostas tortas aos pedidos (`torta_final`), o JSON aninhado (aberto, 100 e 150 níveis), o corpo de 100 KB e o de 3 MB: 648 pedidos, 0 diferenças fora da lista.
+- *Diferenças de propósito* (cada uma na lista de `comparar_sessoes.py` e `comparar_rest.py` e na seção 7 de `docs/pesquisa/servidor-rust.md`): a resposta torta a um pedido em aberto. O Python aceita qualquer seleção e pergunta de novo com `request_id` novo (200, `INPUT_NEEDED`, `STATE_UPDATE` a todos); o Rust recusa (`ERROR` `Invalid selection` no WebSocket, 400 no REST) e deixa o estado como estava. A exceção é o `UPGRADE_PHASE`: o Rust pergunta de novo como o Python (`ResolveUpgradesStep`). Mensagem de mais de 64 KiB fecha o WebSocket com 1009 (o Python aceita); corpo REST de mais de 2 MiB dá 413; JSON de mais de 128 níveis dá 422 `json_invalid` ("recursion limit exceeded", o limite do `serde_json`).
+- *Defeito do Python achado* (defeito 8 em `docs/defeitos-do-python.md`): num `UPGRADE_PHASE`, uma resposta com `card_id` em lista (em vez de texto) levanta uma exceção dentro do passo, e como o `process_stack` já tirou o passo da pilha, a partida fica presa para sempre. É a única resposta torta que o Python não perdoa; o Rust a trata como o resto (pergunta de novo, sem estado perdido). A conexão `torta-dif-upgrade-carta-lista` é a última da sessão por isso.
+- *O que as sondas que já existiam cobrem de entrada torta* (nenhuma foi duplicada): `gravar_sessao.py --sala` (58 conexões, acima), `gravar_rest.py` (as 17 de corpo torto por rota e a bateria de autorização), `gravar_draft.py` (as mensagens do draft), `gravar_bots.py` (a tabela de 132 criações com valor torto), `sonda_limite.py` (o limite de criação por IP, com o corpo torto na frente dele) e `server/tests/room.rs` (os tetos da sala: espectadores, mensagens por segundo, tamanho), `gravar_overrides.py` (`valores-e-tabuleiro`: valor torto e casa fora do mapa em cada operação) com `server/tests/overrides.rs`, e `server/tests/panic.rs` (a partida que entra em pânico é isolada).
 
 ## Método
 
@@ -92,25 +143,25 @@ Referência: `/var/www/html/goa2/goa2-backend.wt/ludoroo-ai` (`src/goa2/`, o mes
 
 **Parte 2, cobertura** (`cobertura_partidas.py`, `cobertura_servidor.py`, `relatorio_cobertura.py`). `coverage.py` em modo paralelo (`core = sysmon`, sem custo mensurável no Python 3.14: as saídas das partidas ficaram idênticas às de antes), um arquivo de dados por processo, juntado com `coverage combine --keep` numa pasta temporária. Três fontes:
 
-- **fixtures**: as 119 execuções do `FIXTURES` de `tools/conferencia/regravar_fixtures.py` (com as visões ligadas, como no original) mais o `gravar_empurrao.py`, com a saída num temporário;
+- **fixtures**: as execuções do `FIXTURES` de `tools/conferencia/regravar_fixtures.py` (com as visões ligadas, como no original) mais o `gravar_empurrao.py`, com a saída num temporário; a versão 4 roda também as fixtures sem receita (`situacoes-*`, `efeitos-completos`, lendo o cabeçalho de cada uma) e os temas de `gravar_situacoes.py`, 212 execuções ao todo (119 na versão 1);
 - **caça**: `--seed-base 900`, 200 partidas por mapa nos 6 mapas (100 execuções de 2 sementes por mapa), com 1 a 3 heróis por lado nos mapas de uma faixa e até 5 nos de duas, `QUICK` e `LONG`, e os 4 jogadores do `--agent` do `trace_games.py`, sem as visões;
-- **servidor**: o servidor Python sobe sob o `coverage` e recebe as sondas de `tools/servidor/`: `gravar_sessao.py` (jogo, desfazer, rewind, relógio, pré-jogo, sala e overrides), `gravar_draft.py`, `gravar_bots.py` (os 3 cenários), `comparar_replays.py` e `jogar_ate_o_fim.py` contra o mesmo servidor (só para exercitar replay, link e relatório), `sonda_limite.py`; e `gravar_prejogo.py`, `gravar_relogio.py` e `gravar_overrides.py`, que montam o jogo à mão e rodam sob o `coverage run` direto.
+- **servidor**: o servidor Python sobe sob o `coverage` e recebe as sondas de `tools/servidor/`: `gravar_sessao.py` (jogo, desfazer, rewind, relógio, pré-jogo, sala e overrides), `gravar_draft.py`, `gravar_bots.py` (os 3 cenários), `comparar_replays.py` e `jogar_ate_o_fim.py` contra o mesmo servidor (só para exercitar replay, link e relatório), `sonda_limite.py`; e `gravar_prejogo.py`, `gravar_relogio.py` e `gravar_overrides.py`, que montam o jogo à mão e rodam sob o `coverage run` direto. A versão 4 acrescentou os grupos `rest` (`gravar_rest.py`, com e sem `--relogio` e a partida inteira em `QUICK`), `reinicio` (`reiniciar.py` e `reiniciar.py --relogio`), `cors` (`sonda_cors.py`), `fecho` (a sonda do fecho da partida) e as sessões `--passa`, `--sala`, `--sala --razzle` e `--torta` (inclusive `--torta-tipo UPGRADE_PHASE`).
 
-Cada função de `engine/`, `domain/`, `scripts/` dos heróis, `server/` e `draft/` recebe a conta de linhas executáveis não executadas e uma classe: **1** regra alcançável que nunca foi exercitada; **2** beta (Cordelia); **3** defesa ou código morto (só `raise`, retorno vazio, log; ou sem referência em `src/`); **4** só de ferramenta ou de IA (referenciada só por `automata/`). A classe sai, nesta ordem, de `julgamentos.NAO_COBERTO` (veredito à mão, com o motivo e como alcançar), do módulo e de regras automáticas; o que sobra aparece como `1?` e é revisado antes de ir para o relatório.
+Cada função de `engine/`, `domain/`, `scripts/` dos heróis, `server/` e `draft/` recebe a conta de linhas executáveis não executadas e uma classe: **1** regra alcançável que nunca foi exercitada; **2** beta (Cordelia); **3** defesa ou código morto (só `raise`, retorno vazio, log; ou sem referência em `src/`); **4** só de ferramenta ou de IA (referenciada só por `automata/`). A classe sai, nesta ordem, de `julgamentos.NAO_COBERTO` (veredito à mão, com o motivo e como alcançar), do módulo e de regras automáticas; o que sobra aparece como `1?` e é revisado antes de ir para o relatório (na versão 4 a classe `1?` ficou em 0: cada função de classe 1 tem veredito escrito, e a tabela mostra a nota de cada uma).
 
 **Parte 3, itens pendentes**: lidos no código do Rust e do frontend `master`, e o primeiro conferido rodando o motor (um programa de teste fora do repo, que monta um pedido `SelectNumber` e passa a ele o texto e o número).
 
 ## O que a varredura não olhou
 
-- **O reinício do Python** (registro, save em JSON, limpeza por idade): nenhuma sonda reinicia o servidor Python; o `matar_e_continuar.py` só roda no Rust. São 203 linhas de classe 1.
+- **O reinício do Python** (registro, save em JSON, limpeza por idade): a versão 4 mediu o reinício com partida em andamento (`reiniciar.py` sob o `coverage`); sobram 91 linhas em `server/` e 11 em `engine/persistence.py`, que são a descarga de partida acabada da memória, a limpeza por idade (`cleanup_stale_games`, `cleanup_old_replays`), os logs órfãos, o reaproveitamento de partida carregada do save e os erros de disco: nenhuma sonda espera dias nem fecha a partida com o servidor de pé. O Rust tem a regra (`Registry::sweep_at` e os testes de `server/tests/persist.rs`), e não foi comparada com o Python.
 - **Logs de versões de regra antigas** (1 a 11): as 12 portas ficam no código, mas toda gravação é da versão 12. A cobertura de um caminho legado não prova nada sobre o Rust, que só joga a 12.
 - **Cobertura de linha, não de ramo nem de valor**: uma linha executada pode ter tomado só um dos caminhos, e a conferência compara decisão a decisão, não todo valor possível. Medir ramo (`branch = True`) custa mais e não foi feito.
 - **Código que roda fora do processo medido.** O servidor assa links e confere o log em processos filhos; para esses medi com `concurrency = multiprocessing`, mas só nas sondas de replay (as outras sondas, que também disparam a conferência no fim da partida, rodaram antes e sem isso). O que a IA roda em processos de busca (`bounded_compute.py`, `workers.py`) não foi medido e está na classe 4.
-- **A IA** (`automata/`, bots de busca): fora de propósito, com dono em `docs/pesquisa/bot-no-rust.md`. As linhas de `server/bots.py` e do resto de `server/` que só a IA chama são a classe 4 (266 linhas).
-- **O Rust**: não medi `llvm-cov`. As tabelas dizem o que o Python faz sem par no Rust, não o que o Rust executa sem ter sido conferido.
+- **A IA** (`automata/`, bots de busca): fora de propósito, com dono em `docs/pesquisa/bot-no-rust.md`. As linhas de `server/bots.py` e do resto de `server/` que só a IA chama, mais `replay_game`, `load_clock_telemetry` e a autoverificação do log (`verify_replay*`, 30 linhas que nenhuma rota usa), são a classe 4 (308 linhas).
+- **O Rust**: sem `llvm-cov`. O `cargo llvm-cov` não está instalado nesta máquina e a regra do trabalho é não baixar nada, então a cobertura de linha do Rust ficou de fora. As tabelas dizem o que o Python faz sem par no Rust, não o que o Rust executa sem ter sido conferido; o que as substitui, em parte, são os testes de prova de cobertura por construção (`tests/effect_arms.rs` para os ganchos de efeito, a fuzz de overrides e a de partidas de `tests/random_games.rs`).
 - **O frontend**: li o código do `master` (`OptionPicker.tsx`, `PickerDock.tsx`, `useGameSocket.ts`, `src/api/`) e não o rodei contra o Rust; a recusa do texto numérico foi provada rodando o motor, não o navegador.
 - **Os nomes**: o inventário procura nomes e literais no Rust. Um valor que o Rust escreve de outro jeito sem nenhum dos dois cai como "sem par" (falso positivo, revisto à mão nesta rodada); o contrário (um nome que existe no Rust mas faz outra coisa) o inventário não vê, e a conferência das partidas é quem pega. Os 1.652 símbolos "portados" são por nome, por módulo dono ou por terem sido executados nas gravações que o Rust refaz.
-- **O servidor do Rust contra o Python nas sondas**: as sondas desta varredura rodaram só contra o Python. A conferência Rust contra Python é a das sondas de `tools/servidor/`, já feita nas fatias F4 a F13.
+- **O servidor do Rust contra o Python nas sondas**: as sondas de cobertura (as de `cobertura_servidor.py`) rodaram só contra o Python. A conferência Rust contra Python é a das sondas de `tools/servidor/`, feita nas fatias F4 a F13 e, na versão 4, nos pares da entrada torta (cada sonda no Python e no Rust com a mesma semente, comparada por `comparar_sessoes.py` e `comparar_rest.py`).
 - **Rogue** (herói de teste do Python, fora do registro) e a **Cordelia** (beta): fora.
 
 ## Tabelas geradas
@@ -240,20 +291,20 @@ As rotas do Python vêm do `app.openapi()` e das rotas de WebSocket do FastAPI; 
 | `POST /drafts/{draft_id}/start` | Start Draft | `server/src/rest_draft.rs (rest_draft::start)` |
 | `POST /drafts/{draft_id}/team` | Set Team | `server/src/rest_draft.rs (rest_draft::team)` |
 | `POST /games` | Create Game | `server/src/rest.rs (rest::create_game)` |
-| `GET /games/{game_id}` | Get Game View | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/advance` | Advance | `server/src/rest_game.rs` |
+| `GET /games/{game_id}` | Get Game View | `server/src/rest_game.rs (rest_game::view)` |
+| `POST /games/{game_id}/advance` | Advance | `server/src/rest_game.rs (rest_game::advance)` |
 | `POST /games/{game_id}/bug-reports` | Submit Bug Report | `server/src/rest_bugs.rs (rest_bugs::submit)` |
-| `POST /games/{game_id}/cards` | Commit Card | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/cheats/gold` | Give Gold Cheat | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/input` | Submit Input | `server/src/rest_game.rs` |
+| `POST /games/{game_id}/cards` | Commit Card | `server/src/rest_game.rs (rest_game::commit_card)` |
+| `POST /games/{game_id}/cheats/gold` | Give Gold Cheat | `server/src/rest_game.rs (rest_game::cheats_gold)` |
+| `POST /games/{game_id}/input` | Submit Input | `server/src/rest_game.rs (rest_game::input)` |
 | `GET /games/{game_id}/overrides/history` | Get Override History | `server/src/rest.rs (rest::overrides_history)` |
-| `POST /games/{game_id}/pass` | Pass Turn | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/planning-done` | Planning Done | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/ready` | Set Ready | `server/src/rest_game.rs` |
-| `POST /games/{game_id}/rollback` | Rollback Action | `server/src/rest_game.rs` |
+| `POST /games/{game_id}/pass` | Pass Turn | `server/src/rest_game.rs (rest_game::pass)` |
+| `POST /games/{game_id}/planning-done` | Planning Done | `server/src/rest_game.rs (rest_game::planning_done)` |
+| `POST /games/{game_id}/ready` | Set Ready | `server/src/rest_game.rs (rest_game::ready)` |
+| `POST /games/{game_id}/rollback` | Rollback Action | `server/src/rest_game.rs (rest_game::rollback)` |
 | `POST /games/{game_id}/share` | Create Player Share | `server/src/rest_replay.rs (rest_replay::create_player_share)` |
 | `GET /games/{game_id}/spectator-token` | Get Spectator Token | `server/src/rest.rs (rest::spectator_token)` |
-| `POST /games/{game_id}/uncommit` | Uncommit Card | `server/src/rest_game.rs` |
+| `POST /games/{game_id}/uncommit` | Uncommit Card | `server/src/rest_game.rs (rest_game::uncommit)` |
 | `GET /heroes` | List Heroes | `server/src/rest.rs (rest::heroes)` |
 | `GET /heroes/metadata` | List Hero Metadata | `server/src/rest.rs (rest::heroes_metadata)` |
 | `GET /overrides/schema` | Get Override Schema | `server/src/rest.rs (rest::overrides_schema)` |
@@ -488,7 +539,7 @@ Cada classe, função de módulo e método (fora os triviais: `__x__`, `model_*`
 | `scripts/mortimer_effects.py` | 1091 | 18 | 18 | 0 | 0 | 0 | `src/effects/mortimer.rs` (1) |
 | `scripts/mrak_effects.py` | 524 | 11 | 11 | 0 | 0 | 0 | `src/effects/mrak.rs` (1) |
 | `scripts/nebkher_effects.py` | 884 | 2 | 2 | 0 | 0 | 0 | `src/effects/nebkher.rs` (1), `src/engine/context.rs` (1) |
-| `scripts/playtest.py` | 1324 | 43 | 7 | 0 | 36 | 0 | - |
+| `scripts/playtest.py` | 1324 | 43 | 8 | 0 | 35 | 0 | - |
 | `scripts/razzle_effects.py` | 614 | 13 | 13 | 0 | 0 | 0 | `src/effects/razzle.rs` (1), `src/engine/context.rs` (1) |
 | `scripts/replay.py` | 73 | 1 | 1 | 0 | 0 | 0 | - |
 | `scripts/rogue_effects.py` | 108 | 0 | 0 | 0 | 0 | 0 | - |
@@ -509,13 +560,13 @@ Cada classe, função de módulo e método (fora os triviais: `__x__`, `model_*`
 | `scripts/xargatha_effects.py` | 731 | 0 | 0 | 0 | 0 | 0 | `src/effects/xargatha.rs` (1) |
 | `server/__init__.py` | 1 | 0 | 0 | 0 | 0 | 0 | - |
 | `server/admin.py` | 54 | 4 | 4 | 0 | 0 | 0 | `server/src/config.rs` (1) |
-| `server/app.py` | 231 | 6 | 6 | 0 | 0 | 0 | - |
+| `server/app.py` | 231 | 6 | 6 | 0 | 0 | 0 | `server/src/logging.rs` (1), `server/src/cors.rs` (1) |
 | `server/auth.py` | 52 | 3 | 1 | 0 | 2 | 0 | - |
 | `server/bot_factory.py` | 263 | 7 | 1 | 0 | 6 | 0 | - |
 | `server/bot_models.py` | 129 | 6 | 6 | 0 | 0 | 0 | - |
 | `server/bots.py` | 1208 | 25 | 3 | 0 | 22 | 0 | `server/src/live/bot_side.rs` (1) |
 | `server/bounded_compute.py` | 384 | 13 | 0 | 0 | 13 | 0 | - |
-| `server/bug_reports.py` | 195 | 13 | 12 | 0 | 1 | 0 | `server/src/bugs.rs` (1) |
+| `server/bug_reports.py` | 195 | 13 | 13 | 0 | 0 | 0 | `server/src/bugs.rs` (1) |
 | `server/draft_registry.py` | 79 | 6 | 6 | 0 | 0 | 0 | `server/src/draft_registry.rs` (1) |
 | `server/draft_ws.py` | 144 | 5 | 5 | 0 | 0 | 0 | `server/src/draft_ws.rs` (1) |
 | `server/errors.py` | 104 | 8 | 8 | 0 | 0 | 0 | `src/engine/session.rs` (1) |
@@ -526,11 +577,11 @@ Cada classe, função de módulo e método (fora os triviais: `__x__`, `model_*`
 | `server/player_names.py` | 32 | 1 | 1 | 0 | 0 | 0 | - |
 | `server/rate_limit.py` | 108 | 9 | 9 | 0 | 0 | 0 | `server/src/rate_limit.rs` (1) |
 | `server/registry.py` | 473 | 20 | 20 | 0 | 0 | 0 | - |
-| `server/replay.py` | 868 | 35 | 35 | 0 | 0 | 0 | `src/engine/replay.rs` (1) |
+| `server/replay.py` | 868 | 35 | 35 | 0 | 0 | 0 | `server/src/verify.rs` (1), `src/engine/replay.rs` (1) |
 | `server/result_logging.py` | 25 | 1 | 1 | 0 | 0 | 0 | `server/src/textlog.rs` (1) |
 | `server/routes_bug_reports.py` | 80 | 4 | 4 | 0 | 0 | 0 | `server/src/live.rs` (1), `server/src/rest_bugs.rs` (1) |
 | `server/routes_draft.py` | 381 | 22 | 22 | 0 | 0 | 0 | `server/src/registry.rs` (1), `server/src/rest_draft.rs` (1) |
-| `server/routes_games.py` | 612 | 15 | 4 | 11 | 0 | 0 | `server/src/rest_replay.rs` (1) |
+| `server/routes_games.py` | 612 | 15 | 15 | 0 | 0 | 0 | `server/src/live/rest_side.rs` (1), `server/src/rest_replay.rs` (1), `server/src/rest_game.rs` (1) |
 | `server/routes_heroes.py` | 20 | 2 | 2 | 0 | 0 | 0 | - |
 | `server/routes_overrides.py` | 137 | 4 | 4 | 0 | 0 | 0 | `server/src/history.rs` (1) |
 | `server/routes_replays.py` | 231 | 8 | 8 | 0 | 0 | 0 | `server/src/replays.rs` (1), `server/src/rest_replay.rs` (1) |
@@ -538,12 +589,12 @@ Cada classe, função de módulo e método (fora os triviais: `__x__`, `model_*`
 | `server/share_bake.py` | 101 | 1 | 1 | 0 | 0 | 0 | `server/src/shares.rs` (1) |
 | `server/share_mint.py` | 130 | 6 | 6 | 0 | 0 | 0 | `server/src/shares.rs` (1) |
 | `server/shares.py` | 581 | 25 | 23 | 0 | 2 | 0 | `server/src/shares.rs` (1) |
-| `server/time_control.py` | 844 | 28 | 27 | 1 | 0 | 0 | `src/engine/clock/timed.rs` (1), `src/engine/clock.rs` (1) |
+| `server/time_control.py` | 844 | 28 | 28 | 0 | 0 | 0 | `src/engine/clock/timed.rs` (1), `src/engine/clock.rs` (1) |
 | `server/visibility.py` | 269 | 9 | 9 | 0 | 0 | 0 | `src/domain/visibility.rs` (1) |
 | `server/workers.py` | 121 | 7 | 0 | 0 | 7 | 0 | - |
 | `server/ws.py` | 1280 | 26 | 26 | 0 | 0 | 0 | `src/engine/session.rs` (2), `server/src/live.rs` (1) |
 
-Total: a=1652, b=12, c=167, d=23.
+Total: a=1666, b=0, c=165, d=23.
 
 #### Falta portar (b) e morto (d), por módulo
 
@@ -630,67 +681,42 @@ Total: a=1652, b=12, c=167, d=23.
 | `AskConfirmationStep` | 746 | 36 | d | só um teste do Python monta o passo |
 | `AskConfirmationStep.resolve` | 757 | 25 | d | só um teste do Python monta o passo |
 
-**`server/routes_games.py`**
-
-| Símbolo | Linha | Linhas | Classe | Nota |
-|---|---|---|---|---|
-| `_result_to_response` | 73 | 13 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `set_ready` | 168 | 44 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `get_game_view` | 251 | 18 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `commit_card` | 272 | 53 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `uncommit_card` | 328 | 46 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `pass_turn` | 377 | 32 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `planning_done` | 412 | 32 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `submit_input` | 447 | 50 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `advance` | 500 | 16 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `rollback_action` | 519 | 35 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-| `give_gold_cheat` | 557 | 56 | b | rota REST de jogada sem par no Rust (decisão de 08/12, `servidor-rust.md`: o frontend `master` joga só por WebSocket); o guia `docs/CLIENT_INTEGRATION_GUIDE.md` do Python as documenta |
-
-**`server/time_control.py`**
-
-| Símbolo | Linha | Linhas | Classe | Nota |
-|---|---|---|---|---|
-| `timed_rest_mutation` | 685 | 39 | b | relógio nas rotas REST de jogada, sem par (ver a tabela de rotas) |
-
 ### `not_ported!` no Rust
 
-33 pontos que ainda abortam a partida (o `not_ported!` é o que falta portar; o servidor isola a partida).
+30 pontos que ainda abortam a partida (o `not_ported!` é o que falta portar; o servidor isola a partida).
 
-| Local | Mensagem |
-|---|---|
-| `src/effects/mod.rs:419` | "aura de valor com filtro de contagem sem tradução" |
-| `src/effects/mod.rs:529` | "efeito {id}: build_steps" |
-| `src/effects/mod.rs:570` | "efeito {id}: build_defense_steps" |
-| `src/effects/mod.rs:579` | "efeito {id}: build_on_block_steps" |
-| `src/effects/mod.rs:593` | "efeito {id}: should_offer_passive" |
-| `src/effects/mod.rs:602` | "efeito {id}: on_ultimate_unlocked" |
-| `src/effects/mod.rs:617` | "efeito {id}: get_passive_steps" |
-| `src/effects/mod.rs:686` | "efeito {id}: get_action_prevention_reason" |
-| `src/effects/trinkets.rs:38` | "carta da Trinkets sem a Trinkets na partida" |
-| `src/engine/active.rs:959` | "CreateEffectStep sem ator (source_id \"system\")" |
-| `src/engine/combat.rs:96` | "bônus de ataque com {v:?}" |
-| `src/engine/end_phase.rs:559` | "ResolveDisplacementStep de não lacaio" |
-| `src/engine/end_phase.rs:931` | "UPGRADE_PHASE sem opções (todo herói pendente só com nível III)" |
-| `src/engine/end_phase.rs:1182` | "RespawnMinionAtHexStep de quem não é herói" |
-| `src/engine/filters/mod.rs:423` | "chave de contexto {k} com valor {v:?} no lugar de entidade" |
-| `src/engine/filters/mod.rs:508` | "viagem rápida de quem não é herói" |
-| `src/engine/rules.rs:234` | "BASIC_ACTION_STAT_BONUS (performing_card)" |
-| `src/engine/steps/cards.rs:499` | "limpar sem quem age no tabuleiro" |
-| `src/engine/steps/cards.rs:1455` | (próxima linha) |
-| `src/engine/steps/markers.rs:143` | "PlaceTokenStep para fora do tabuleiro" |
-| `src/engine/steps/markers.rs:206` | "ficha de quem não é herói" |
-| `src/engine/steps/markers.rs:262` | "MoveTokenStep para fora do tabuleiro" |
-| `src/engine/steps/markers.rs:415` | "PlaceMarkerStep sem quem age (\"system\")" |
-| `src/engine/steps/markers.rs:985` | "PlaceTurretStep sem a Trinkets na partida" |
-| `src/engine/steps/movement.rs:187` | "chave {k} com {v:?} no lugar de casa" |
-| `src/engine/steps/movement.rs:195` | "deslocamento sem quem age (\"system\")" |
-| `src/engine/steps/movement.rs:255` | "MoveUnitStep para fora do tabuleiro" |
-| `src/engine/steps/movement.rs:480` | "MinePathChoiceStep sem ator" |
-| `src/engine/steps/movement.rs:705` | "distância de empurrão {v:?}" |
-| `src/engine/steps/selection.rs:382` | "SelectStep sem herói agindo" |
-| `src/engine/steps/selection.rs:589` | "MultiSelectStep de {:?}" |
-| `src/engine/steps/selection.rs:659` | "MultiSelectStep de quem não é herói" |
-| `src/engine/steps/utility.rs:605` | "MayRepeatOnceStep de quem não é herói" |
+| Local | Mensagem | Quem valida antes, ou como se chega lá |
+|---|---|---|
+| `src/effects/mod.rs:428` | "aura de valor com filtro de contagem sem tradução" | dado do herói: o mesmo teste confere que toda aura dos 32 heróis prontos tem bônus fixo ou filtro traduzido |
+| `src/effects/mod.rs:540` | "efeito {id}: build_steps" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:581` | "efeito {id}: build_defense_steps" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:590` | "efeito {id}: build_on_block_steps" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:604` | "efeito {id}: should_offer_passive" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:613` | "efeito {id}: on_ultimate_unlocked" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:628` | "efeito {id}: get_passive_steps" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/mod.rs:697` | "efeito {id}: get_action_prevention_reason" | efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem) |
+| `src/effects/trinkets.rs:38` | "carta da Trinkets sem a Trinkets na partida" | invariante: só a mão da Trinkets tem essas cartas, e a Turret nasce com ela (`State::turret`); nenhum efeito passa carta de um herói a outro |
+| `src/engine/active.rs:969` | "CreateEffectStep sem ator (source_id \"system\")" | invariante: só carta de herói monta o passo, com o herói como ator; o `force_actor` do override só aceita herói (a fuzz de overrides não chegou aqui em 8.000 partidas) |
+| `src/engine/combat.rs:96` | "bônus de ataque com {v:?}" | invariante: as chaves de bônus só recebem inteiro ou booleano dos passos; o contexto nunca vem de fora |
+| `src/engine/end_phase.rs:559` | "ResolveDisplacementStep de não lacaio" | invariante: a lista de deslocados do fim da rodada só tem lacaios |
+| `src/engine/end_phase.rs:1181` | "RespawnMinionAtHexStep de quem não é herói" | invariante: passo de carta de herói (Dodger, Gydion), com o herói como ator |
+| `src/engine/filters/mod.rs:423` | "chave de contexto {k} com valor {v:?} no lugar de entidade" | invariante: as chaves de entidade só recebem `Val::Entity`; a resposta de quem joga passa antes pela validação do `SelectStep` (`REJECT_ANSWERS_OUTSIDE_THE_OFFER`) |
+| `src/engine/filters/mod.rs:508` | "viagem rápida de quem não é herói" | invariante: o filtro só é montado por cartas de herói (Fast Travel, Clear) com o herói como ator |
+| `src/engine/steps/cards.rs:1459` | "ResolveCardTextStep sem efeito registrado ({})" | dado embutido: as cartas dos heróis prontos têm efeito (conferido por `tests/effect_arms.rs`); só a ultimate da Brynn não tem, e ela nunca é jogada |
+| `src/engine/steps/markers.rs:143` | "PlaceTokenStep para fora do tabuleiro" | invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles) |
+| `src/engine/steps/markers.rs:206` | "ficha de quem não é herói" | invariante: dono da ficha é o herói que age |
+| `src/engine/steps/markers.rs:262` | "MoveTokenStep para fora do tabuleiro" | invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles) |
+| `src/engine/steps/markers.rs:415` | "PlaceMarkerStep sem quem age (\"system\")" | invariante: só carta de herói monta o passo, com o herói como ator |
+| `src/engine/steps/markers.rs:985` | "PlaceTurretStep sem a Trinkets na partida" | invariante: só a carta da Trinkets monta o passo, e a Turret nasce com ela |
+| `src/engine/steps/movement.rs:187` | "chave {k} com {v:?} no lugar de casa" | invariante: as chaves de casa só recebem `Val::Hex` dos passos de seleção |
+| `src/engine/steps/movement.rs:195` | "deslocamento sem quem age (\"system\")" | invariante: o deslocamento vem de carta de herói, com o herói como ator |
+| `src/engine/steps/movement.rs:255` | "MoveUnitStep para fora do tabuleiro" | invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles) |
+| `src/engine/steps/movement.rs:480` | "MinePathChoiceStep sem ator" | invariante: o caminho de mina é escolha de um herói que anda |
+| `src/engine/steps/movement.rs:705` | "distância de empurrão {v:?}" | invariante: as chaves de distância só recebem inteiro dos passos |
+| `src/engine/steps/selection.rs:382` | "SelectStep sem herói agindo" | invariante: todo `SelectStep` é de carta de herói; o `force_actor` só aceita herói |
+| `src/engine/steps/selection.rs:589` | "MultiSelectStep de {:?}" | o Python trata também `HEX` (as casas do tabuleiro), mas as 14 montagens de `MultiSelectStep` das cartas usam só unidade ou unidade-ou-ficha; passo de carta, nada de fora o monta |
+| `src/engine/steps/selection.rs:659` | "MultiSelectStep de quem não é herói" | invariante: passo de carta de herói, com o herói como ator |
+| `src/engine/steps/utility.rs:605` | "MayRepeatOnceStep de quem não é herói" | invariante: passo de carta de herói, com o herói como ator |
 
 ### Versões de regra do Python
 
@@ -716,132 +742,132 @@ O Python carrega a versão de regra no log (`rules_version`) e mantém o caminho
 <!-- cobertura:inicio -->
 ### Cobertura das linhas de regra (`coverage.py`)
 
-Linhas de regra (comandos executáveis em `engine/`, `domain/`, `scripts/` dos heróis, `server/` e `draft/`): **23109**. Executadas por alguma gravação: **20105** (87.0%). Não executadas: **3004**.
+Linhas de regra (comandos executáveis em `engine/`, `domain/`, `scripts/` dos heróis, `server/` e `draft/`): **23109**. Executadas por alguma gravação: **20563** (89.0%). Não executadas: **2546**.
 
 | Classe | Linhas | O que é |
 |---|---|---|
-| 1 | 1135 | regra alcançável que nunca foi exercitada (precisa de partida ou teste novo) |
-| 1? | 0 | candidata a 1, sem veredito ainda |
-| 2 | 54 | beta (Cordelia) |
-| 3 | 1549 | defesa ou código morto |
-| 4 | 266 | só de ferramenta ou de IA |
+| 1 | 564 | regra alcançável, sem prova: nunca foi exercitada (precisa de partida, teste ou sonda nova) |
+| 1? | 0 | candidata a 1, sem veredito ainda (deve ser 0) |
+| 2 | 61 | beta (Cordelia) |
+| 3 | 1613 | guarda, código morto ou inalcançável na versão 12 |
+| 4 | 308 | só de ferramenta ou de IA |
 
 Por área:
 
 | Área | Linhas | Não executadas | % |
 |---|---|---|---|
-| `domain/` | 2378 | 196 | 8.2 |
+| `domain/` | 2378 | 183 | 7.7 |
 | `draft/` | 311 | 5 | 1.6 |
-| `engine/` | 10913 | 1530 | 14.0 |
+| `engine/` | 10913 | 1436 | 13.2 |
 | `scripts/` | 4571 | 132 | 2.9 |
-| `server/` | 4936 | 1141 | 23.1 |
+| `server/` | 4936 | 790 | 16.0 |
 
 Por módulo (só os com linha não executada):
 
 | Módulo | Linhas | Executadas | 1 | 1? | 2 | 3 | 4 |
 |---|---|---|---|---|---|---|---|
-| `engine/steps/cards.py` | 1252 | 1028 | 36 | 0 | 34 | 154 | 0 |
-| `server/routes_games.py` | 293 | 87 | 112 | 0 | 0 | 94 | 0 |
-| `engine/steps/combat.py` | 1045 | 852 | 40 | 0 | 0 | 153 | 0 |
-| `server/replay.py` | 385 | 225 | 116 | 0 | 0 | 44 | 0 |
+| `engine/steps/cards.py` | 1252 | 1031 | 31 | 0 | 34 | 156 | 0 |
+| `engine/steps/combat.py` | 1045 | 872 | 14 | 0 | 0 | 159 | 0 |
 | `server/bots.py` | 448 | 298 | 0 | 0 | 0 | 0 | 150 |
-| `server/registry.py` | 281 | 138 | 108 | 0 | 0 | 35 | 0 |
-| `engine/steps/movement.py` | 897 | 756 | 57 | 0 | 0 | 84 | 0 |
-| `engine/filters_geometry.py` | 474 | 390 | 21 | 0 | 0 | 63 | 0 |
-| `engine/steps/effects.py` | 365 | 281 | 9 | 0 | 0 | 75 | 0 |
-| `server/ws.py` | 707 | 625 | 64 | 0 | 0 | 18 | 0 |
-| `server/time_control.py` | 444 | 371 | 44 | 0 | 0 | 29 | 0 |
-| `engine/steps/utility.py` | 591 | 519 | 19 | 0 | 0 | 53 | 0 |
-| `server/shares.py` | 286 | 217 | 19 | 0 | 0 | 50 | 0 |
-| `engine/filters_hex.py` | 488 | 425 | 22 | 0 | 0 | 41 | 0 |
-| `engine/rules.py` | 325 | 269 | 22 | 0 | 0 | 34 | 0 |
-| `engine/steps/markers.py` | 476 | 421 | 15 | 0 | 0 | 40 | 0 |
-| `engine/steps/selection.py` | 608 | 559 | 15 | 0 | 0 | 34 | 0 |
-| `engine/filters_units.py` | 319 | 274 | 2 | 0 | 0 | 28 | 15 |
-| `engine/persistence.py` | 73 | 34 | 24 | 0 | 0 | 15 | 0 |
-| `engine/phases.py` | 266 | 227 | 10 | 0 | 0 | 29 | 0 |
-| `engine/session.py` | 200 | 161 | 20 | 0 | 0 | 19 | 0 |
-| `engine/steps/pieces.py` | 297 | 259 | 18 | 0 | 0 | 20 | 0 |
-| `domain/input.py` | 165 | 129 | 13 | 0 | 0 | 23 | 0 |
-| `domain/models/unit.py` | 189 | 154 | 7 | 0 | 0 | 28 | 0 |
-| `domain/state.py` | 386 | 351 | 18 | 0 | 0 | 17 | 0 |
-| `server/bounded_compute.py` | 167 | 132 | 0 | 0 | 0 | 0 | 35 |
-| `server/bot_factory.py` | 113 | 79 | 0 | 0 | 0 | 0 | 34 |
-| `server/app.py` | 143 | 113 | 20 | 0 | 0 | 10 | 0 |
-| `engine/stats.py` | 243 | 214 | 15 | 0 | 0 | 14 | 0 |
+| `engine/steps/movement.py` | 897 | 772 | 19 | 0 | 0 | 106 | 0 |
+| `server/registry.py` | 281 | 162 | 85 | 0 | 0 | 34 | 0 |
+| `server/replay.py` | 385 | 269 | 36 | 0 | 0 | 41 | 39 |
+| `engine/filters_geometry.py` | 474 | 390 | 13 | 0 | 0 | 71 | 0 |
+| `engine/steps/effects.py` | 365 | 282 | 8 | 0 | 0 | 75 | 0 |
+| `engine/steps/utility.py` | 591 | 519 | 17 | 0 | 0 | 55 | 0 |
+| `server/shares.py` | 286 | 217 | 6 | 0 | 0 | 63 | 0 |
+| `engine/filters_hex.py` | 488 | 425 | 16 | 0 | 0 | 47 | 0 |
+| `engine/rules.py` | 325 | 269 | 21 | 0 | 0 | 35 | 0 |
+| `engine/steps/markers.py` | 476 | 421 | 10 | 0 | 0 | 45 | 0 |
+| `engine/steps/selection.py` | 608 | 561 | 12 | 0 | 0 | 35 | 0 |
+| `engine/filters_units.py` | 319 | 274 | 1 | 0 | 0 | 29 | 15 |
+| `server/ws.py` | 707 | 664 | 27 | 0 | 0 | 16 | 0 |
+| `server/bounded_compute.py` | 167 | 128 | 0 | 0 | 0 | 0 | 39 |
+| `engine/steps/pieces.py` | 297 | 259 | 17 | 0 | 0 | 21 | 0 |
+| `server/time_control.py` | 444 | 406 | 11 | 0 | 0 | 27 | 0 |
+| `domain/input.py` | 165 | 130 | 11 | 0 | 0 | 24 | 0 |
+| `domain/models/unit.py` | 189 | 154 | 5 | 0 | 0 | 30 | 0 |
+| `domain/state.py` | 386 | 351 | 8 | 0 | 0 | 27 | 0 |
+| `server/bot_factory.py` | 113 | 78 | 0 | 0 | 0 | 0 | 35 |
+| `engine/phases.py` | 266 | 232 | 6 | 0 | 0 | 28 | 0 |
+| `engine/session.py` | 200 | 173 | 9 | 0 | 0 | 18 | 0 |
+| `engine/persistence.py` | 73 | 47 | 11 | 0 | 0 | 15 | 0 |
 | `engine/validation_effects.py` | 102 | 77 | 8 | 0 | 0 | 17 | 0 |
-| `server/bug_reports.py` | 113 | 88 | 6 | 0 | 0 | 19 | 0 |
-| `engine/validation_actions.py` | 124 | 100 | 19 | 0 | 0 | 5 | 0 |
-| `engine/map_logic.py` | 107 | 84 | 2 | 0 | 0 | 21 | 0 |
-| `server/game_logger.py` | 144 | 121 | 11 | 0 | 0 | 12 | 0 |
-| `domain/hex.py` | 143 | 121 | 12 | 0 | 0 | 10 | 0 |
-| `engine/effect_manager.py` | 173 | 152 | 3 | 0 | 0 | 18 | 0 |
+| `server/bug_reports.py` | 113 | 88 | 1 | 0 | 0 | 24 | 0 |
+| `engine/map_logic.py` | 107 | 84 | 0 | 0 | 0 | 23 | 0 |
+| `engine/stats.py` | 243 | 220 | 11 | 0 | 0 | 12 | 0 |
+| `domain/hex.py` | 143 | 121 | 10 | 0 | 0 | 12 | 0 |
+| `server/routes_games.py` | 293 | 271 | 10 | 0 | 0 | 12 | 0 |
+| `engine/effect_manager.py` | 173 | 152 | 2 | 0 | 0 | 19 | 0 |
+| `engine/validation_actions.py` | 124 | 104 | 15 | 0 | 0 | 5 | 0 |
 | `scripts/cordelia_effects.py` | 153 | 133 | 0 | 0 | 20 | 0 | 0 |
-| `domain/models/card.py` | 179 | 161 | 6 | 0 | 0 | 12 | 0 |
+| `domain/models/card.py` | 179 | 161 | 5 | 0 | 0 | 13 | 0 |
 | `engine/steps/spells.py` | 152 | 134 | 10 | 0 | 0 | 8 | 0 |
-| `engine/topology.py` | 141 | 123 | 14 | 0 | 0 | 4 | 0 |
-| `engine/handler.py` | 132 | 116 | 9 | 0 | 0 | 7 | 0 |
-| `server/routes_replays.py` | 104 | 88 | 11 | 0 | 0 | 5 | 0 |
-| `engine/overrides.py` | 340 | 325 | 10 | 0 | 0 | 5 | 0 |
+| `server/app.py` | 143 | 125 | 6 | 0 | 0 | 12 | 0 |
+| `server/game_logger.py` | 144 | 126 | 7 | 0 | 0 | 11 | 0 |
+| `server/routes_replays.py` | 104 | 88 | 9 | 0 | 0 | 7 | 0 |
+| `engine/handler.py` | 132 | 117 | 8 | 0 | 0 | 7 | 0 |
+| `engine/overrides.py` | 340 | 325 | 8 | 0 | 0 | 7 | 0 |
 | `engine/validation_terrain.py` | 121 | 106 | 4 | 0 | 0 | 11 | 0 |
-| `server/draft_ws.py` | 84 | 70 | 11 | 0 | 0 | 3 | 0 |
+| `server/draft_ws.py` | 84 | 70 | 2 | 0 | 0 | 12 | 0 |
 | `domain/card_knowledge.py` | 129 | 116 | 0 | 0 | 0 | 0 | 13 |
-| `engine/map_loader.py` | 178 | 165 | 4 | 0 | 0 | 9 | 0 |
+| `engine/map_loader.py` | 178 | 165 | 0 | 0 | 0 | 13 | 0 |
 | `engine/steps/reactions.py` | 181 | 168 | 1 | 0 | 0 | 12 | 0 |
-| `server/routes_overrides.py` | 68 | 55 | 11 | 0 | 0 | 2 | 0 |
 | `engine/filters_cards.py` | 86 | 74 | 2 | 0 | 0 | 10 | 0 |
 | `scripts/dodger_effects.py` | 204 | 192 | 1 | 0 | 0 | 11 | 0 |
-| `server/workers.py` | 47 | 35 | 0 | 0 | 0 | 0 | 12 |
-| `scripts/tali_effects.py` | 155 | 144 | 6 | 0 | 0 | 5 | 0 |
-| `scripts/tigerclaw_effects.py` | 143 | 132 | 5 | 0 | 0 | 6 | 0 |
-| `domain/board.py` | 77 | 67 | 7 | 0 | 0 | 3 | 0 |
-| `server/rate_limit.py` | 68 | 58 | 8 | 0 | 0 | 2 | 0 |
-| `domain/time_control.py` | 248 | 239 | 8 | 0 | 0 | 1 | 0 |
-| `engine/validation_displacement.py` | 68 | 59 | 8 | 0 | 0 | 1 | 0 |
-| `scripts/min_effects.py` | 170 | 161 | 3 | 0 | 0 | 6 | 0 |
-| `server/admin.py` | 21 | 12 | 7 | 0 | 0 | 2 | 0 |
-| `domain/views.py` | 172 | 164 | 5 | 0 | 0 | 3 | 0 |
+| `scripts/tali_effects.py` | 155 | 144 | 0 | 0 | 0 | 11 | 0 |
+| `scripts/tigerclaw_effects.py` | 143 | 132 | 2 | 0 | 0 | 9 | 0 |
+| `server/rate_limit.py` | 68 | 58 | 6 | 0 | 0 | 4 | 0 |
+| `server/workers.py` | 47 | 37 | 0 | 0 | 0 | 0 | 10 |
+| `engine/validation_displacement.py` | 68 | 59 | 0 | 0 | 0 | 9 | 0 |
+| `scripts/min_effects.py` | 170 | 161 | 1 | 0 | 0 | 8 | 0 |
+| `domain/views.py` | 172 | 164 | 0 | 0 | 7 | 1 | 0 |
 | `engine/setup.py` | 138 | 130 | 3 | 0 | 0 | 5 | 0 |
-| `engine/effects.py` | 149 | 142 | 3 | 0 | 0 | 4 | 0 |
-| `engine/steps/phases.py` | 208 | 201 | 5 | 0 | 0 | 2 | 0 |
+| `engine/topology.py` | 141 | 133 | 0 | 0 | 0 | 8 | 0 |
+| `server/routes_overrides.py` | 68 | 60 | 6 | 0 | 0 | 2 | 0 |
+| `engine/effects.py` | 149 | 142 | 1 | 0 | 0 | 6 | 0 |
+| `engine/steps/phases.py` | 208 | 201 | 4 | 0 | 0 | 3 | 0 |
 | `scripts/gydion_effects.py` | 173 | 166 | 1 | 0 | 0 | 6 | 0 |
 | `scripts/rogue_effects.py` | 21 | 14 | 0 | 0 | 0 | 0 | 7 |
-| `scripts/takahide_effects.py` | 163 | 156 | 4 | 0 | 0 | 3 | 0 |
-| `engine/filters_base.py` | 33 | 27 | 4 | 0 | 0 | 2 | 0 |
-| `engine/filters_composite.py` | 91 | 85 | 3 | 0 | 0 | 3 | 0 |
-| `server/errors.py` | 48 | 42 | 0 | 0 | 0 | 6 | 0 |
+| `scripts/takahide_effects.py` | 163 | 156 | 0 | 0 | 0 | 7 | 0 |
+| `server/admin.py` | 21 | 14 | 5 | 0 | 0 | 2 | 0 |
+| `domain/board.py` | 77 | 71 | 1 | 0 | 0 | 5 | 0 |
+| `engine/filters_base.py` | 33 | 27 | 0 | 0 | 0 | 6 | 0 |
+| `engine/filters_composite.py` | 91 | 85 | 1 | 0 | 0 | 5 | 0 |
 | `engine/starting_positions.py` | 113 | 108 | 0 | 0 | 0 | 5 | 0 |
-| `engine/validation_targeting.py` | 30 | 25 | 2 | 0 | 0 | 3 | 0 |
+| `engine/validation_targeting.py` | 30 | 25 | 0 | 0 | 0 | 5 | 0 |
 | `scripts/ignatia_effects.py` | 247 | 242 | 2 | 0 | 0 | 3 | 0 |
-| `scripts/snorri_effects.py` | 223 | 218 | 3 | 0 | 0 | 2 | 0 |
-| `server/overrides.py` | 99 | 94 | 1 | 0 | 0 | 4 | 0 |
-| `server/routes_shares.py` | 48 | 43 | 3 | 0 | 0 | 2 | 0 |
+| `scripts/snorri_effects.py` | 223 | 218 | 1 | 0 | 0 | 4 | 0 |
+| `server/overrides.py` | 99 | 94 | 0 | 0 | 0 | 5 | 0 |
+| `server/routes_shares.py` | 48 | 43 | 0 | 0 | 0 | 5 | 0 |
 | `server/share_mint.py` | 70 | 65 | 2 | 0 | 0 | 3 | 0 |
-| `domain/models/spell.py` | 41 | 37 | 1 | 0 | 0 | 3 | 0 |
-| `engine/step_types.py` | 98 | 94 | 1 | 0 | 0 | 3 | 0 |
+| `domain/models/spell.py` | 41 | 37 | 0 | 0 | 0 | 4 | 0 |
 | `engine/validation_movement.py` | 35 | 31 | 3 | 0 | 0 | 1 | 0 |
 | `scripts/sabina_effects.py` | 105 | 101 | 0 | 0 | 0 | 4 | 0 |
 | `scripts/ursafar_effects.py` | 171 | 167 | 0 | 0 | 0 | 4 | 0 |
 | `server/routes_bug_reports.py` | 39 | 35 | 4 | 0 | 0 | 0 | 0 |
 | `domain/factory.py` | 17 | 14 | 0 | 0 | 0 | 3 | 0 |
 | `draft/service.py` | 156 | 153 | 1 | 0 | 0 | 2 | 0 |
-| `engine/steps/base.py` | 61 | 58 | 1 | 0 | 0 | 2 | 0 |
+| `engine/step_types.py` | 98 | 95 | 0 | 0 | 0 | 3 | 0 |
+| `engine/steps/base.py` | 61 | 58 | 0 | 0 | 0 | 3 | 0 |
 | `scripts/bain_effects.py` | 132 | 129 | 0 | 0 | 0 | 3 | 0 |
 | `scripts/garrus_effects.py` | 112 | 109 | 0 | 0 | 0 | 3 | 0 |
 | `scripts/wasp_effects.py` | 120 | 117 | 1 | 0 | 0 | 2 | 0 |
+| `server/errors.py` | 48 | 45 | 0 | 0 | 0 | 3 | 0 |
 | `server/visibility.py` | 139 | 136 | 2 | 0 | 0 | 1 | 0 |
 | `domain/models/spawn.py` | 22 | 20 | 0 | 0 | 0 | 2 | 0 |
 | `draft/modes.py` | 86 | 84 | 0 | 0 | 0 | 2 | 0 |
 | `engine/hero_pieces.py` | 21 | 19 | 1 | 0 | 0 | 1 | 0 |
 | `scripts/cutter_effects.py` | 116 | 114 | 0 | 0 | 0 | 2 | 0 |
-| `scripts/hanu_effects.py` | 114 | 112 | 1 | 0 | 0 | 1 | 0 |
+| `scripts/hanu_effects.py` | 114 | 112 | 0 | 0 | 0 | 2 | 0 |
 | `scripts/nebkher_effects.py` | 128 | 126 | 0 | 0 | 0 | 2 | 0 |
-| `scripts/silverarrow_effects.py` | 110 | 108 | 1 | 0 | 0 | 1 | 0 |
+| `scripts/silverarrow_effects.py` | 110 | 108 | 0 | 0 | 0 | 2 | 0 |
 | `scripts/swift_effects.py` | 128 | 126 | 0 | 0 | 0 | 2 | 0 |
 | `scripts/widget_effects.py` | 127 | 125 | 0 | 0 | 0 | 2 | 0 |
 | `server/draft_registry.py` | 55 | 53 | 1 | 0 | 0 | 1 | 0 |
-| `server/share_bake.py` | 25 | 23 | 2 | 0 | 0 | 0 | 0 |
+| `server/share_bake.py` | 25 | 23 | 0 | 0 | 0 | 2 | 0 |
 | `domain/models/marker.py` | 37 | 36 | 1 | 0 | 0 | 0 | 0 |
+| `domain/time_control.py` | 248 | 247 | 0 | 0 | 0 | 1 | 0 |
 | `engine/probe.py` | 57 | 56 | 0 | 0 | 0 | 1 | 0 |
 | `scripts/arien_effects.py` | 86 | 85 | 0 | 0 | 0 | 1 | 0 |
 | `scripts/brogan_effects.py` | 85 | 84 | 0 | 0 | 0 | 1 | 0 |
@@ -852,7 +878,6 @@ Por módulo (só os com linha não executada):
 | `scripts/whisper_effects.py` | 106 | 105 | 0 | 0 | 0 | 1 | 0 |
 | `scripts/wuk_effects.py` | 141 | 140 | 0 | 0 | 0 | 1 | 0 |
 | `scripts/xargatha_effects.py` | 83 | 82 | 0 | 0 | 0 | 1 | 0 |
-| `server/auth.py` | 28 | 27 | 0 | 0 | 0 | 1 | 0 |
 | `server/bot_models.py` | 42 | 41 | 0 | 0 | 0 | 1 | 0 |
 | `server/map_paths.py` | 14 | 13 | 0 | 0 | 0 | 1 | 0 |
 | `server/player_names.py` | 13 | 12 | 0 | 0 | 0 | 1 | 0 |
@@ -860,248 +885,249 @@ Por módulo (só os com linha não executada):
 
 #### Classe 1: regra alcançável nunca exercitada
 
-325 funções, 1135 linhas (fora as linhas de defesa de cada uma, contadas na classe 3).
+196 funções, 564 linhas (fora as linhas de defesa de cada uma, contadas na classe 3).
 
 | Função | Não exec./total | Linhas | Nota |
 |---|---|---|---|
-| `server/replay.py::_apply_decision` | 25/51 | 758-759,763-768,771-772,774-776,785,788,794,796,798,803-805,810,814-815,817-822,824-825,82... | as decisões do log que a sonda não grava (`timer_timeout`, `ov_patch`, `ov_unstick`, `ov_rewind`) quando o log é refeito pelo replay. Alcançar: abrir `/replays/{id}/state` de uma partida com essas decisões |
-| `server/routes_games.py::commit_card` | 24/32 | 278-280,282-287,289-291,293-295,297,300,302,307,309-310,315-324 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/ws.py::_normalize_ping_target` | 23/52 | 117,125,138-139,141-143,145,150-158,160-167,169,171-173 | alvo de `POINTER` mal formado (hex fora do tabuleiro, unidade escondida). Alcançar: sonda de sala com `POINTER` torto |
-| `server/routes_games.py::uncommit_card` | 22/27 | 337-339,341-346,352-358,363-364,366-373 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/routes_games.py::submit_input` | 22/25 | 453-455,457-458,463,465-468,471,475,479-480,483-484,489-496 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/routes_games.py::pass_turn` | 18/22 | 382-384,386-391,393-394,399-408 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/registry.py::GameRegistry.unload_idle_finished_games` | 17/22 | 322-332,336-345 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `engine/validation_actions.py::ActionValidationMixin.can_repeat_action` | 16/26 | 224,234-248,254 | o `deny` por efeito que impede a repetição (linha 224) e o herói sem posição própria (234-254: a Razzle, `piece_supply > 0`, que age pelas peças). Alcançar: a Razzle numa carta que repete a ação; uma carta que repete com efeito de proibição ativo |
-| `server/routes_games.py::planning_done` | 16/20 | 419-421,423-428,430-431,436-443 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/time_control.py::timed_rest_mutation` | 15/20 | 697-703,705-707,709,713-715,717-718,720-721,723 | relógio nas rotas REST de jogada (idem `routes_games.py`) |
-| `server/registry.py::GameRegistry.remove` | 14/16 | 203-216,218 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/registry.py::GameRegistry.cleanup_stale_games` | 14/17 | 394-395,397-399,401-406,411-412,415-416,418 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/replay.py::cleanup_old_replays` | 14/21 | 848-849,851-868 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/persistence.py::load_game_payload` | 13/14 | 110-111,115-116,121-124,127-129,133,135 | save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/steps/combat.py::CheckMinionProtectionStep.resolve` | 13/47 | 788,825,828-833,835,837-839,841,844,902-903,911 | a proteção de lacaio que sacrifica a ficha (`sacrifice_origin_token`, o Totem da Tali). Alcançar: Tali com o Totem na mesa e um ataque a lacaio aliado dentro do alcance |
-| `engine/steps/movement.py::PushUnitStep.resolve` | 13/116 | 1206,1214-1215,1226,1237-1238,1241-1242,1253,1257,1260,1306-1307,1309,1356-1362,1366-1368 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `server/registry.py::GameRegistry._managed_from_save` | 13/18 | 284-300 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/registry.py::GameRegistry._load_unloaded` | 12/18 | 164,166-181 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/replay.py::_read_log_records` | 12/23 | 148-165 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/replay.py::ReplayRecorder.restore_from_save` | 12/16 | 200-201,206-218 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/steps/movement.py::ForceDefenseCardMovementStep._build_primary_movement_steps` | 11/15 | 1964-1965,1967-1970,1972-1973,1976-1980,1982 | monta o movimento da carta de defesa forçada (a carta joga o movimento como ação principal). Alcançar: um efeito que force uma defesa e a carta jogada ser de movimento |
-| `server/replay.py::load_clock_telemetry` | 11/14 | 412-414,416-425 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/replay.py::replay_game` | 11/14 | 497-498,500-502,505-507,510-512,514,516 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/ws.py::game_ws` | 11/225 | 921-923,991,1016,1020,1040-1041,1116,1154,1201-1202,1260,1266 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
+| `server/registry.py::GameRegistry.unload_idle_finished_games` | 17/22 | 322-332,336-345 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `engine/validation_actions.py::ActionValidationMixin.can_repeat_action` | 15/26 | 234-248,254 | alcançável, sem prova: o herói sem posição própria (234-254: a Razzle, `piece_supply > 0`, que age pelas peças); o efeito que impede a repetição (213-224) foi conferido em `situacoes-acao`. Nenhuma carta da Razzle repete a ação (as que repetem são de Min, Tigerclaw e dos `MayRepeat*Step`), então só um override monta o caso; o `can_repeat_action_pieces` do Rust segue sem conferência |
+| `server/registry.py::GameRegistry.remove` | 14/16 | 203-216,218 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/registry.py::GameRegistry.cleanup_stale_games` | 14/17 | 394-395,397-399,401-406,411-412,415-416,418 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/replay.py::cleanup_old_replays` | 14/21 | 848-849,851-868 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `server/registry.py::GameRegistry._load_unloaded` | 12/18 | 164,166-181 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/ws.py::game_ws` | 11/225 | 921-923,991,1016,1020,1040-1041,1116,1154,1201-1202,1260,1266 | alcançável, sem prova: jogo inexistente fecha com 4004 (921-923), `POINTER` com `target_hero_id` e `zone` (1040-1041), relógio vencido na jogada (1116, 1154) e erros de mensagem fora de ordem (991, 1016, 1020, 1201-1202, 1260-1266) |
 | `domain/hex.py::Hex._round` | 10/11 | 248-251,253-256,258-259 | arredondamento do hex fracionário (linha de visão e alcance diagonal); o Rust refaz com inteiros. Alcançar: um filtro de linha reta ou de visão com ponto fracionário |
-| `engine/session.py::GameSession.reapply_rollback_flag` | 10/16 | 338-352 | reaplica o desfazer depois de recarregar a partida do save; caminho do reinício do servidor |
-| `server/registry.py::GameRegistry.restore_all` | 10/24 | 255,260-264,268-276,279 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/registry.py::GameRegistry._delete_unjoined_files` | 10/16 | 372-374,376-387 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/time_control.py::resume_timers` | 10/14 | 800-805,815-819 | retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override |
-| `engine/topology.py::TopologyService.hex_in_scope` | 9/20 | 320,332-336,338,341-343,345 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `server/replay.py::verify_replay` | 9/24 | 534-535,549-550,563-565,569-570 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/routes_games.py::advance` | 9/11 | 505-507,509-515 | rota REST de jogada: sem par no Rust (decisão de 08/12: o frontend `master` só joga por WebSocket). Alcançar: chamar a rota com `curl`, como `tests/server/test_server_rest.py` do Python |
-| `server/routes_overrides.py::_decision_label` | 9/34 | 70,72,74,82,85,87,93-94,97 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `domain/time_control.py::finish_game_clock` | 8/9 | 166-173 | para o relógio da partida no fim do jogo. Alcançar: partida com relógio que acaba por `GAME_OVER` (a sonda `--relogio` parou antes) |
-| `engine/handler.py::_clear_to_pending_combat` | 8/25 | 154-155,160-163,167,169-172 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/rules.py::validate_movement_path` | 8/36 | 114,117,124-125,155,162-163,165,167-168,173-174 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/stats.py::get_computed_stat` | 8/95 | 169,229,239,261-265,279,286,323-325 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `server/draft_ws.py::broadcast_draft` | 8/21 | 62-63,66,69,73-74,76-78 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/ws.py::_handle_pass_turn` | 8/15 | 605-612 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
-| `engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound` | 7/49 | 1323,1334-1335,1340-1341,1345-1346,1365-1366,1373-1376 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/movement.py::ForceDefenseCardMovementStep.resolve` | 7/41 | 1822,1831,1840-1843,1845,1853-1854,1877,1879,1882-1883 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `server/registry.py::GameRegistry._cleanup_orphaned_logs` | 7/15 | 428-431,433-434,439-441 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `engine/rules.py::_entity_team` | 6/11 | 197-200,202-203 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/stats.py::_matches_affects_filter` | 6/31 | 96,102,124,130,135-136,138-139,141 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/steps/cards.py::CountCardsStep.resolve` | 6/28 | 1464-1465,1474-1475,1479-1480,1483,1486-1489,1491 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/combat.py::RespawnHeroStep.resolve` | 6/60 | 1007,1034,1051-1052,1072-1073,1078-1079,1084,1086-1088 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/pieces.py::RazzleMirroredPushStep.resolve` | 6/42 | 249,254,267,273,277,284-285 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `scripts/tali_effects.py::ReignOfWinterEffect.should_offer_passive` | 6/18 | 651,663-664,666-668,673-676 | ramo da carta que nenhuma partida de 1.200 + as fixtures exercitou. Alcançar: `tools/conferencia/gravar_cobertura.py <Herói>` com mais candidatas, ou uma mesa dirigida |
-| `server/app.py::_cleanup_loop` | 6/13 | 70-75,78-80 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/app.py::create_app` | 6/39 | 191,196-200 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/replay.py::rebuild_session_for_rewind` | 6/8 | 646-652 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/routes_replays.py::_get_cursor` | 6/23 | 111-113,115-116,123 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/ws.py::_expire_override` | 6/16 | 823,829-835 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
-| `domain/views.py::_build_card_reveal_view` | 5/11 | 480-483,495-496,498 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/session.py::GameSession._determine_winner` | 5/14 | 429-437 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id` | 5/8 | 647-651 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/utility.py::ComputeDistanceStep.resolve` | 5/29 | 306,310-311,314-315,322-323,325,328-329,332-333 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve` | 5/45 | 1029,1038,1058,1071-1076 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `server/admin.py::require_admin` | 5/10 | 48-54 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/registry.py::GameRegistry.expire_unjoined_games` | 5/14 | 360-361,364-366,368 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/ws.py::_send_captured_broadcast` | 5/29 | 366-367,370-371,383-384 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
-| `domain/input.py::InputRequest.get` | 4/5 | 205-208 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState.active_zone_id` | 4/8 | 376-377,381,385-386,390 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState.wave_counter` | 4/8 | 395-396,400,404-405,409 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/filters_geometry.py::MaxEmptySpacesInLineFilter.apply` | 4/27 | 447,451,453,455,459,463-464,469,475 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/map_loader.py::load_map` | 4/115 | 147,195-196,198,210,242,256,265-266,269,272 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/persistence.py::delete_game_save` | 4/7 | 176-181 | save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/phases.py::uncommit_card` | 4/25 | 137,141,148,152-154,157 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/rules.py::find_reachable_hexes` | 4/34 | 33,57,68,80-81 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/session.py::GameSession.rollback` | 4/23 | 153,155-157,159,161-163 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/steps/cards.py::build_card_action_steps` | 4/32 | 2239-2243 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/combat.py::ReturnMinionToZoneStep.resolve` | 4/40 | 2055,2061,2105-2106,2123-2124 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/markers.py::PlaceTurretStep.resolve` | 4/26 | 796,800,807-808,812,814 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/movement.py::MoveUnitStep.resolve` | 4/93 | 71,77,84-85,97-98,110,117,127-130 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/movement.py::FastTravelStep.resolve` | 4/7 | 483-485,487-488,490 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/movement.py::ResolveDisplacementStep.resolve` | 4/65 | 1667,1680,1720,1740,1745-1746,1763-1764 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/selection.py::SelectStep.resolve` | 4/159 | 155,158,349,378,384-385,403 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/validation_effects.py::EffectValidationMixin._matches_affects_filter` | 4/34 | 139,145,177-180,182 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/validation_terrain.py::TerrainValidationMixin.is_passable_token` | 4/18 | 197-201 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `scripts/takahide_effects.py::ReadyForWarEffect.on_ultimate_unlocked` | 4/23 | 679,687,689-690,692 | ramo da carta que nenhuma partida de 1.200 + as fixtures exercitou. Alcançar: `tools/conferencia/gravar_cobertura.py <Herói>` com mais candidatas, ou uma mesa dirigida |
-| `server/app.py::_game_ttl_days` | 4/5 | 58-61 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/app.py::lifespan` | 4/31 | 98,103,130-132 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL). Alcançar: reiniciar o Python no meio de uma partida e reabrir (o `matar_e_continuar.py` só existe para o Rust), com `GOA2_GAME_TTL_DAYS` pequeno para a limpeza |
-| `server/game_logger.py::delete_game_logs` | 4/6 | 295-299 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `server/rate_limit.py::CreationLimiter._maybe_sweep` | 4/7 | 75-78 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/replay.py::_replay_ttl_days` | 4/5 | 110-113 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `server/shares.py::bake_share` | 4/22 | 347-352 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/time_control.py::_apply_planning_timeout` | 4/31 | 368,386-389 | retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override |
-| `server/time_control.py::stop_timers` | 4/14 | 832-834,836 | retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override |
-| `server/time_control.py::merge_timer_events` | 4/5 | 841-844 | retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override |
-| `server/ws.py::_capture_broadcast` | 4/34 | 292-293,297,313 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
-| `server/ws.py::broadcast` | 4/5 | 399-402 | mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
-| `domain/board.py::Board.get_zone_for_hex` | 3/7 | 117-120 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/input.py::InputOption.from_value` | 3/12 | 116-117,123 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/input.py::InputRequest.to_dict` | 3/48 | 261,308-309 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/models/card.py::Card.get_base_stat_value` | 3/22 | 289,294,296,315 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState.get_performing_card` | 3/16 | 656-658,663 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/filters_geometry.py::SpaceBehindEmptyFilter.apply` | 3/25 | 496,502-503,505,507,511,516,524 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::AdjacentToTerrainFilter.apply` | 3/20 | 307,318-319,323-324 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::AdjacentToObstaclesFilter.apply` | 3/21 | 351,355,368-369 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::AdjacentSpawnPointFilter.apply` | 3/29 | 546-547,550,579-580 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/overrides.py::_detach_card` | 3/20 | 426-428 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/persistence.py::save_game` | 3/18 | 79,81-83 | save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/persistence.py::load_game` | 3/4 | 98-100 | save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `engine/phases.py::pass_turn` | 3/15 | 104,108,117,119-121,123 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/steps/cards.py::SetCardInitiativeStep._overwrite_until_end_of_turn` | 3/7 | 143-145,147-149 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/cards.py::ResolvePreActionDiscardStep.resolve` | 3/45 | 334,340,345,349-352,360,362,366,386,390 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/cards.py::PerformCardActionStep.resolve` | 3/72 | 2020,2026,2029,2041-2042,2046,2059-2060,2153,2160,2163-2164 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/combat.py::SpendAdditionalLifeCounterStep.resolve` | 3/22 | 2165,2169,2173,2177,2200,2202-2203,2212 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/effects.py::OfferPassiveStep.resolve` | 3/34 | 703,707,719-720,729-730,733,737 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/effects.py::MarkPassiveUsedStep.resolve` | 3/16 | 836,844-846,850 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/markers.py::PlaceTokenStep.resolve` | 3/45 | 136-137,158,160-162,166,192 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/movement.py::TriggerMineStep.resolve` | 3/27 | 761,763,767-768 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/phases.py::FinalizeHeroTurnStep.resolve` | 3/26 | 116,122,131 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex` | 3/6 | 132-134 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/pieces.py::SpawnHeroPieceStep.resolve` | 3/28 | 178-179,207,210 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/selection.py::MultiSelectStep.resolve` | 3/39 | 560-561,566-567,582,586,606,621,624 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/selection.py::ResolveTieBreakerStep.resolve` | 3/64 | 802,827-828,847,863,881,884 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/spells.py::WishSequenceStep.resolve` | 3/20 | 159,173-174,179 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/utility.py::CheckUnitTypeStep.resolve` | 3/18 | 632-634,641-642,644-645 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/steps/utility.py::CombineBooleanContextStep.resolve` | 3/12 | 674-675,677-678 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/validation_actions.py::ActionValidationMixin.can_repeat_action.blocking_effect` | 3/14 | 210,213-216 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex` | 3/5 | 127-130 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/validation_movement.py::MovementValidationMixin.can_move` | 3/28 | 55,60,73,84 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `scripts/tigerclaw_effects.py::CloakAndDaggersEffect.get_passive_steps` | 3/37 | 1043,1048,1054,1069,1079-1080,1109,1111 | ramo da carta que nenhuma partida de 1.200 + as fixtures exercitou. Alcançar: `tools/conferencia/gravar_cobertura.py <Herói>` com mais candidatas, ou uma mesa dirigida |
-| `server/bug_reports.py::_count_replay_decisions` | 3/28 | 61,64,72,75-76,82-85 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/game_logger.py::GameLogger.close` | 3/4 | 282-284 | caminho do reinício do servidor com partida em andamento e da limpeza por idade (TTL) |
-| `server/replay.py::ReplayCursor.seek` | 3/14 | 731-733 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/routes_shares.py::get_shared_state` | 3/22 | 104-107,118 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/shares.py::_remove_game_index` | 3/11 | 148-152 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/shares.py::share_for_game` | 3/24 | 566-568,571 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/shares.py::share_for_game.indexed` | 3/16 | 522-524,536-537 | ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
-| `server/time_control.py::reconcile_game_clock` | 3/64 | 155,158-160,251-252 | retomada e prazo do relógio (`resume_timers`, prazo de planejamento). Alcançar: pausar e retomar a partida com relógio pelo override |
-| `domain/board.py::Board.lane` | 2/6 | 80-81,85 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/input.py::parse_hex_selection` | 2/9 | 39,41,44-45 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/models/unit.py::Hero.resolve_current_card` | 2/15 | 170-172,174 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/models/unit.py::Hero.swap_cards.get_loc` | 2/11 | 220,227 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState._migrate_legacy_lane_fields` | 2/9 | 344,347 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState.unify_card_references` | 2/26 | 474,485 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `domain/state.py::GameState.get_card_by_id` | 2/23 | 611,616-617 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/effect_manager.py::EffectManager.create_effect` | 2/26 | 106,112 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/effects.py::CardEffectRegistry._register` | 2/7 | 431-433 | ramo de regra que nenhuma partida exercitou. Alcançar: mesa dirigida |
-| `engine/filters_base.py::revalidate_filter` | 2/6 | 63,65 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_cards.py::CardsInContainerFilter.apply` | 2/21 | 97,107-108,110 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_geometry.py::LineBehindTargetFilter.apply` | 2/33 | 47,49,53,57,62,67,73 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_geometry.py::FarthestEmptyAdjacentFilter.apply` | 2/25 | 332,336,338,340,346 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_geometry.py::ClearLineOfSightFilter.apply` | 2/39 | 618,623,627,631,634,638-639,644 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_geometry.py::BetweenHexesFilter.apply` | 2/22 | 821,825,830,834,840-841 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::HexBatchCompletableFilter._chosen_hexes` | 2/13 | 207-208,210,212 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::TerrainFilter.apply` | 2/8 | 277,284 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
-| `engine/filters_hex.py::HasEmptyNeighborFilter.apply` | 2/16 | 677-678,680,693 | ramo do passo ou filtro que nenhuma partida exercitou (em geral um alvo ou uma entrada rara). Alcançar: mesa dirigida da carta que o monta |
+| `server/registry.py::GameRegistry._delete_unjoined_files` | 10/16 | 372-374,376-387 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/replay.py::ReplayRecorder.restore_from_save` | 10/16 | 207-218 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `server/routes_games.py::pass_turn` | 9/22 | 388,400-408 | alcançável, sem prova: `PASS` com relógio vencido (388) e o caminho feliz do `pass` por REST (400-408) |
+| `engine/handler.py::_clear_to_pending_combat` | 8/25 | 154-155,160-163,167,169-172 | alcançável, sem prova: abortar a ação com o combate já na pilha: descarta os passos até o combate; a procura não achou carta que monte o caso (defesa primária com passo obrigatório sem candidato); o `clear_to_pending_combat` do Rust segue sem conferência |
+| `engine/rules.py::validate_movement_path` | 8/36 | 114,117,124-125,155,162-163,165,167-168,173-174 | alcançável, sem prova: caminho com obstáculo passável por ficha e destino obstáculo (114-174) |
+| `server/replay.py::_apply_decision` | 7/51 | 771-772,774-776,785,788,794,819,821-822,824-825,828,830 | alcançável, sem prova: as decisões do log que a sonda não grava (`timer_timeout`, `ov_patch`, `ov_unstick`, `ov_rewind`) quando o log é refeito pelo replay. Alcançar: abrir `/replays/{id}/state` de uma partida com essas decisões |
+| `engine/rules.py::_entity_team` | 6/11 | 197-200,202-203 | alcançável, sem prova: time de uma peça pelo dono e de um herói pelo id (197-203) |
+| `engine/stats.py::_matches_affects_filter` | 6/31 | 102,124,130,135-136,138-139,141 | alcançável, sem prova: `affects` de aura: aliados, inimigos, todos os heróis, todos os lacaios |
+| `engine/steps/cards.py::CountCardsStep.resolve` | 6/28 | 1464-1465,1474-1475,1479-1480,1483,1486-1489,1491 | alcançável, sem prova: contar cartas na mão, no baralho e jogadas (só o descarte foi contado) |
+| `engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound` | 6/49 | 1323,1334-1335,1345-1346,1365-1366,1373-1376 | alcançável, sem prova: mapa de duas faixas com lacaio de outra faixa no limbo (1345-1346, 1364-1367, 1373-1376); nenhum dos 6 mapas montou |
+| `engine/steps/pieces.py::RazzleMirroredPushStep.resolve` | 6/42 | 249,254,267,273,277,284-285 | alcançável, sem prova: empurrão espelhado da Razzle (249-285) |
+| `server/app.py::_cleanup_loop` | 6/13 | 70-75,78-80 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/routes_replays.py::_get_cursor` | 6/23 | 111-113,115-116,123 | alcançável, sem prova: cursor reaproveitado quando o log só cresceu (111-116) e expulsão do cache (123) |
+| `server/ws.py::_expire_override` | 6/16 | 823,829-835 | alcançável, sem prova: mensagem do cliente fora de ordem ou malformada, ou expiração de override. Alcançar: sonda de sala (`sala-dif-*`) com o caso |
+| `engine/session.py::GameSession._determine_winner` | 5/14 | 429-437 | alcançável, sem prova: vencedor pelos contadores de vida (a função inteira nunca roda: o fim por contador vem de outro caminho) |
+| `engine/stats.py::get_computed_stat` | 5/95 | 169,229,239,262,279,286,323-325 | alcançável, sem prova: piso `minimum_result` que corta o bônus (323-325) e bônus condicionais |
+| `engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id` | 5/8 | 647-651 | alcançável, sem prova: quem anda vindo de `unit_key` |
+| `engine/steps/utility.py::ComputeDistanceStep.resolve` | 5/29 | 306,310-311,314-315,322-323,325,328-329,332-333 | alcançável, sem prova: distância até hex literal ou até outra unidade (322-333) |
+| `engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve` | 5/45 | 1029,1038,1058,1071-1076 | alcançável, sem prova: alvo gravado como o defensor (1071-1076) |
+| `server/admin.py::require_admin` | 5/10 | 48-54 | alcançável, sem prova: ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
+| `server/registry.py::GameRegistry._managed_from_save` | 5/18 | 288-289,293-299 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/registry.py::GameRegistry.expire_unjoined_games` | 5/14 | 360-361,364-366,368 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `domain/input.py::InputRequest.get` | 4/5 | 205-208 | alcançável, sem prova: `request.get(chave, padrão)`, acesso tipo dicionário ao pedido |
+| `engine/persistence.py::delete_game_save` | 4/7 | 176-181 | alcançável, sem prova: save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `engine/phases.py::uncommit_card` | 4/25 | 137,141,148,152-154,157 | alcançável, sem prova: desfazer a carta fora da fase, de herói ausente ou a segunda carta pendente (152-157) |
+| `engine/rules.py::find_reachable_hexes` | 4/34 | 33,57,68,80-81 | alcançável, sem prova: alcance sem vizinhos livres e obstáculo no caminho |
+| `engine/steps/combat.py::ReturnMinionToZoneStep.resolve` | 4/40 | 2055,2061,2105-2106,2123-2124 | alcançável, sem prova: sem destino legal e hex inválido pede de novo |
+| `engine/steps/markers.py::PlaceTurretStep.resolve` | 4/26 | 796,800,807-808,812,814 | alcançável, sem prova: dono vindo do contexto e casa ocupada |
+| `engine/steps/movement.py::MoveUnitStep.resolve` | 4/93 | 71,77,84-85,97-98,110,117,127-130 | alcançável, sem prova: movimento bloqueado pela validação (`move_validation`), com aborto se obrigatório |
+| `engine/steps/movement.py::ResolveDisplacementStep.resolve` | 4/65 | 1667,1680,1720,1740,1745-1746,1763-1764 | alcançável, sem prova: casa escolhida no deslocamento e sem espaço na zona (1680-1764) |
+| `engine/validation_effects.py::EffectValidationMixin._matches_affects_filter` | 4/34 | 139,145,177-180,182 | alcançável, sem prova: `affects` de efeito: todos os heróis e todos os lacaios |
+| `engine/validation_terrain.py::TerrainValidationMixin.is_passable_token` | 4/18 | 197-201 | alcançável, sem prova: ficha de `token_pool` passável (`token.is_passable`) |
+| `server/game_logger.py::delete_game_logs` | 4/6 | 295-299 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `server/rate_limit.py::CreationLimiter._maybe_sweep` | 4/7 | 75-78 | alcançável, sem prova: varredura do limitador depois de crescer |
+| `server/routes_overrides.py::_decision_label` | 4/34 | 70,82,93-94 | alcançável, sem prova: rótulos de decisão `pass`, carta escondida e falha de leitura |
+| `server/time_control.py::_apply_planning_timeout` | 4/31 | 368,386-389 | alcançável, sem prova: prazo de planejamento esgotado: o herói passa a vez (386-389) |
+| `server/ws.py::broadcast` | 4/5 | 399-402 | alcançável, sem prova: difusão avulsa (`broadcast`), sem chamador nas rotas das sondas |
+| `domain/input.py::InputOption.from_value` | 3/12 | 116-117,123 | alcançável, sem prova: opção montada de hex em dict ou de valor que não é texto (as opções dos passos já chegam prontas) |
+| `domain/input.py::InputRequest.to_dict` | 3/48 | 261,308-309 | alcançável, sem prova: `valid_hexes` e `options` do pedido na forma legada |
+| `domain/models/card.py::Card.get_base_stat_value` | 3/22 | 289,294,296,315 | alcançável, sem prova: valor base de `RADIUS` e das ações de movimento e ataque da carta |
+| `domain/state.py::GameState.get_performing_card` | 3/16 | 656-658,663 | alcançável, sem prova: achar a carta em jogo pelo `card_id` do contexto |
+| `engine/filters_geometry.py::MaxEmptySpacesInLineFilter.apply` | 3/27 | 447,451,453,455,459,463-464,469,475 | alcançável, sem prova: origem por `origin_key`, linha que passa por casa de obstáculo (`is_obstacle`) |
+| `engine/filters_geometry.py::SpaceBehindEmptyFilter.apply` | 3/25 | 496,502-503,505,507,511,516,524 | alcançável, sem prova: origem por `origin_key` ou pelo ator |
+| `engine/filters_hex.py::AdjacentToTerrainFilter.apply` | 3/20 | 307,318-319,323-324 | alcançável, sem prova: casa vizinha de terreno e candidata em outra forma |
+| `engine/filters_hex.py::AdjacentToObstaclesFilter.apply` | 3/21 | 351,355,368-369 | alcançável, sem prova: candidata como `Hex` e vizinha que é obstáculo |
+| `engine/filters_hex.py::AdjacentSpawnPointFilter.apply` | 3/29 | 546-547,550,579-580 | alcançável, sem prova: candidata como id de entidade e vizinha com ponto de renascimento |
+| `engine/overrides.py::_detach_card` | 3/20 | 426-428 | alcançável, sem prova: tirar a carta do slot da carta extra do turno |
+| `engine/persistence.py::save_game` | 3/18 | 79,81-83 | alcançável, sem prova: save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `engine/persistence.py::load_game` | 3/4 | 98-100 | alcançável, sem prova: save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `engine/steps/cards.py::SetCardInitiativeStep._overwrite_until_end_of_turn` | 3/7 | 143-145,147-149 | alcançável, sem prova: iniciativa reescrita até o fim do turno (efeito com duração) |
+| `engine/steps/cards.py::ResolvePreActionDiscardStep.resolve` | 3/45 | 334,340,345,349-352,360,362,366,386,390 | alcançável, sem prova: o Disruptor sem carta para descartar derrota o herói; `abort_on_defeat` |
+| `engine/steps/cards.py::PerformCardActionStep.resolve` | 3/72 | 2020,2026,2029,2041-2042,2046,2059-2060,2153,2160,2163-2164 | alcançável, sem prova: carta de outro slot sem efeito, ação restrita e a mesma oferta repetida (2160-2164) |
+| `engine/steps/effects.py::OfferPassiveStep.resolve` | 3/34 | 703,707,719-720,729-730,733,737 | alcançável, sem prova: passiva concedida por efeito de outra carta (`provider_effect`) |
+| `engine/steps/effects.py::MarkPassiveUsedStep.resolve` | 3/16 | 836,844-846,850 | alcançável, sem prova: passiva concedida por efeito de outra carta (`provider_effect`) |
+| `engine/steps/markers.py::PlaceTokenStep.resolve` | 3/45 | 136-137,158,160-162,166,192 | alcançável, sem prova: casa com ficha já posta reaproveita a ficha (`output_key`) |
+| `engine/steps/movement.py::TriggerMineStep.resolve` | 3/27 | 761,763,767-768 | alcançável, sem prova: minas e vítima vindas do contexto |
+| `engine/steps/phases.py::FinalizeHeroTurnStep.resolve` | 3/26 | 116,122,131 | alcançável, sem prova: zera `passive_uses_this_turn` da carta e do efeito que concedeu a passiva (116, 122); a linha 131 é do beta (`card_reveal`) |
+| `engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex` | 3/6 | 132-134 | alcançável, sem prova: origem vinda de `origin_key` |
+| `engine/steps/pieces.py::SpawnHeroPieceStep.resolve` | 3/28 | 178-179,207,210 | alcançável, sem prova: casa inválida de nascimento da peça pede de novo |
+| `engine/steps/selection.py::SelectStep.resolve` | 3/159 | 155,158,349,384-385 | alcançável, sem prova: metadado da carta escolhida e resposta que não converte |
+| `engine/steps/selection.py::MultiSelectStep.resolve` | 3/39 | 560-561,566-567,582,586,606,621,624 | alcançável, sem prova: seleção preenchida de antemão, resposta inválida e aborto obrigatório |
+| `engine/steps/selection.py::ResolveTieBreakerStep.resolve` | 3/64 | 802,827-828,847,863,881,884 | alcançável, sem prova: empate com um só time representado e vencedor desconhecido |
+| `engine/steps/spells.py::WishSequenceStep.resolve` | 3/20 | 159,173-174,179 | alcançável, sem prova: a sequência do Wish (dono do grimório e magias permitidas) |
+| `engine/steps/utility.py::CheckUnitTypeStep.resolve` | 3/18 | 632-634,641-642,644-645 | alcançável, sem prova: tipo esperado `MINION` e tipo desconhecido (padrão falso) |
+| `engine/steps/utility.py::CombineBooleanContextStep.resolve` | 3/12 | 674-675,677-678 | alcançável, sem prova: operação `OR` e operação desconhecida (padrão `AND`) |
+| `engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex` | 3/5 | 127-130 | alcançável, sem prova: zona da casa de um efeito de escopo de zona |
+| `engine/validation_movement.py::MovementValidationMixin.can_move` | 3/28 | 55,60,73,84 | alcançável, sem prova: ação negada e efeito que impede o movimento (84) |
+| `server/game_logger.py::GameLogger.close` | 3/4 | 282-284 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `server/replay.py::ReplayCursor.seek` | 3/14 | 731-733 | alcançável, sem prova: ramo de servidor que as sondas não alcançam (erro de disco, TTL, token de outro jogo). Alcançar: sonda de erro dirigida |
+| `server/shares.py::share_for_game` | 3/24 | 566-568,571 | alcançável, sem prova: índice do share existente que falha ao gravar (566-571) |
+| `server/time_control.py::timed_rest_mutation` | 3/20 | 707,709,715,717,721,723 | alcançável, sem prova: relógio nas rotas REST de jogada (idem `routes_games.py`) |
+| `domain/models/unit.py::Hero.swap_cards.get_loc` | 2/11 | 220,227 | alcançável, sem prova: localizar a carta no descarte e fora de qualquer pilha |
+| `domain/state.py::GameState.unify_card_references` | 2/26 | 474,485 | alcançável, sem prova: revalidação do estado depois de override: `extra_turn_card` e `pending_second_cards` |
+| `domain/state.py::GameState.get_card_by_id` | 2/23 | 611,616-617 | alcançável, sem prova: achar a ultimate pelo id |
+| `engine/effect_manager.py::EffectManager.create_effect` | 2/26 | 106,112 | alcançável, sem prova: efeito com origem de tabuleiro (`origin_id`) e com barreira (`barrier_origin_id`) |
+| `engine/filters_cards.py::CardsInContainerFilter.apply` | 2/21 | 97,107-108,110 | alcançável, sem prova: contêiner `DECK` do filtro de cartas |
+| `engine/filters_geometry.py::FarthestEmptyAdjacentFilter.apply` | 2/25 | 332,336,338,340,346 | alcançável, sem prova: origem por `origin_key` ou pelo ator |
+| `engine/filters_geometry.py::ClearLineOfSightFilter.apply` | 2/39 | 618,623,627,631,634,638-639,644 | alcançável, sem prova: origem vinda de `origin_key` do contexto em vez do ator |
+| `engine/filters_hex.py::TerrainFilter.apply` | 2/8 | 277,284 | alcançável, sem prova: candidata que não é casa (`return self.is_terrain`) |
+| `engine/filters_hex.py::HasEmptyNeighborFilter.apply` | 2/16 | 677-678,680,693 | alcançável, sem prova: candidata como `Hex` em vez de id |
+| `engine/overrides.py::_apply_end_turn` | 2/11 | 782-783 | alcançável, sem prova: override `end_turn`: zera o contexto e empilha `FindNextActorStep` |
+| `engine/phases.py::commit_card` | 2/41 | 35-36,40-41,48,50,53,58,62-64,75,80,86-88 | alcançável, sem prova: `COMMIT_CARD` fora da fase, herói ausente, terceira carta ou depois de passar (avisos e `ValueError`) |
+| `engine/session.py::GameSession.rollback` | 2/23 | 153,159,161-163 | alcançável, sem prova: desfazer sem snapshot levanta `ValueError` (REST 400, WS `ERROR`) |
+| `engine/session.py::GameSession.reapply_rollback_flag` | 2/16 | 339,341-343,345,347,350 | reaplica o desfazer depois de recarregar a partida do save; caminho do reinício do servidor |
+| `engine/setup.py::GameSetup.create_game` | 2/37 | 146,155,160 | alcançável, sem prova: semente derivada do id quando não vem `seed` (146, 155) e mapa sem faixa (160) |
+| `engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve` | 2/27 | 586,590,595,617-618 | alcançável, sem prova: matador vindo do contexto (`killer_key`) |
+| `engine/steps/cards.py::ResolveCardStep.resolve` | 2/63 | 744,909,911 | alcançável, sem prova: carta de defesa jogada no lugar da ação (909-911) |
+| `engine/steps/cards.py::SwapCardStep.resolve.find_card` | 2/8 | 972-974 | alcançável, sem prova: achar a carta do turno pelo id |
+| `engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero` | 2/9 | 1032,1034,1036 | alcançável, sem prova: herói vindo de `hero_key` ou do ator |
+| `engine/steps/combat.py::_token_on_hex` | 2/6 | 991-992 | alcançável, sem prova: ficha na casa de renascimento |
+| `engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve` | 2/21 | 2231,2235,2237,2239,2243,2246 | alcançável, sem prova: herói vindo de `hero_key` ou do ator |
+| `engine/steps/effects.py::CreateEffectStep.resolve.resolve_steps` | 2/15 | 168-169 | alcançável, sem prova: passos aninhados dentro de passos do efeito (168-169) |
+| `engine/steps/markers.py::PlaceTokensInLineStep.resolve` | 2/41 | 545,550,552,559,562 | alcançável, sem prova: origem de `origin_key` ou do ator |
+| `engine/steps/movement.py::MinePathChoiceStep.resolve` | 2/43 | 656-657,663-664,670-671,675-676,693-694,704 | alcançável, sem prova: sem mina no caminho e escolha torta pede de novo |
+| `engine/steps/pieces.py::RazzleMirroredPushStep._preview_push` | 2/25 | 402,406,413,415,425-426,431 | alcançável, sem prova: prévia do empurrão espelhado da Razzle (402-431) |
+| `engine/steps/pieces.py::RemoveHeroPieceStep.resolve` | 2/26 | 512,541-542 | alcançável, sem prova: Razzle com uma só peça e remoção inválida (512, 541-542) |
+| `engine/steps/spells.py::CastSpellStep._caster_id` | 2/9 | 51,53,55 | alcançável, sem prova: conjurador vindo de `caster_key` ou do ator |
+| `engine/steps/spells.py::RemovePreparedSpellsStep._caster_id` | 2/7 | 266,268 | alcançável, sem prova: conjurador vindo de `caster_key` ou do ator |
+| `engine/steps/spells.py::RemovePreparedSpellsStep.resolve` | 2/29 | 290,294,304,324 | alcançável, sem prova: pedido de escolha das magias a remover (304) e fim com eventos (324) |
+| `server/draft_ws.py::draft_ws` | 2/40 | 103-105 | alcançável, sem prova: WebSocket em draft inexistente fecha com 4004 |
+| `server/registry.py::GameRegistry.get` | 2/8 | 154-156 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/registry.py::GameRegistry.restore_all` | 2/24 | 255,264,268,270-272,279 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/registry.py::GameRegistry._cleanup_orphaned_logs` | 2/15 | 431,439-441 | alcançável, sem prova: descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo. Alcançar: `reiniciar.py` com `GOA2_GAME_TTL_DAYS` e o tempo ocioso pequenos, a partida acabada parada e o reinício depois do prazo |
+| `server/routes_bug_reports.py::update_bug_report` | 2/11 | 66-67 | alcançável, sem prova: relatório inexistente (`report=None`) |
+| `server/routes_bug_reports.py::delete_bug_report` | 2/7 | 77-78 | alcançável, sem prova: relatório inexistente (`deleted=False`) |
+| `server/routes_overrides.py::get_override_history` | 2/14 | 114-115,118 | alcançável, sem prova: jogo inexistente (404) e histórico vazio |
+| `server/share_mint.py::_mint_replay_share` | 2/21 | 100-101,105-106,119 | alcançável, sem prova: falha do `bake` (422) e do pool de processos (500) |
+| `server/ws.py::_normalize_ping_target` | 2/52 | 155,173 | alcançável, sem prova: alvo de `POINTER` mal formado (hex fora do tabuleiro, unidade escondida). Alcançar: sonda de sala com `POINTER` torto |
+| `server/ws.py::_capture_broadcast` | 2/34 | 297,313 | alcançável, sem prova: o jogador da vez vai primeiro (297) e `client_action_id` na mensagem (313) |
+| `domain/board.py::Board.get_zone_for_hex` | 1/7 | 119 | alcançável, sem prova: a zona de uma casa que está numa zona (`return z.id`); mesa dirigida que consulte a zona de um hex de batalha |
+| `domain/input.py::selection_value` | 1/11 | 147 | alcançável, sem prova: resposta que já é `Hex` volta como `{q, r, s}` |
+| `domain/models/card.py::Card.current_tier` | 1/4 | 110 | alcançável, sem prova: tier sem carta melhorada (`return self.tier`) |
+| `domain/models/card.py::Card.current_effect_text` | 1/4 | 149 | alcançável, sem prova: texto sem carta melhorada (`return self.effect_text`) |
+| `domain/models/marker.py::Marker.get_stat_effects` | 1/8 | 104 | alcançável, sem prova: marcador com efeito de valor fixo (`fixed_value`) |
+| `domain/models/unit.py::Hero.discard_card` | 1/14 | 192,196 | alcançável, sem prova: descartar a carta do turno (`current_turn_card = None`) |
+| `domain/models/unit.py::Hero.swap_cards` | 1/24 | 233,235,251-252 | alcançável, sem prova: troca com carta que está no slot da carta do turno ou da extra |
+| `domain/models/unit.py::Hero.retrieve_cards` | 1/11 | 271 | alcançável, sem prova: recolher a carta do turno que ainda está jogada |
+| `domain/state.py::GameState._set_tile_occupant` | 1/7 | 523 | alcançável, sem prova: ocupante gravado na casa |
+| `draft/service.py::_ensure_captains` | 1/13 | 68 | alcançável, sem prova: capitão duplicado no mesmo time depois da saída de um jogador |
+| `engine/effects.py::_defense_stats_unit_id` | 1/8 | 125 | alcançável, sem prova: quem defende em carta de defesa jogada por outro (`return defender.id`) |
+| `engine/filters_composite.py::CountMatchFilter.apply` | 1/35 | 96,99,115,131 | alcançável, sem prova: restaura a casa de origem do contexto depois da contagem aninhada |
+| `engine/filters_geometry.py::NotInStraightLineFilter.apply` | 1/21 | 111,117,121,131 | alcançável, sem prova: origem vinda de `origin_key` do contexto em vez do ator |
+| `engine/filters_geometry.py::SameDirectionFromOriginFilter.apply` | 1/33 | 389,391,399,404,408,411,415,421 | alcançável, sem prova: origem vinda de `origin_key` do contexto em vez do ator |
+| `engine/filters_geometry.py::RelativeDistanceFilter.apply` | 1/29 | 550,554,557,561,564,572 | alcançável, sem prova: origem vinda de `origin_key` do contexto em vez do ator |
+| `engine/filters_hex.py::ObstacleFilter.apply` | 1/12 | 53 | alcançável, sem prova: candidata que não é casa (`return self.is_obstacle`) |
+| `engine/filters_hex.py::RangeFilter._resolve` | 1/32 | 466 | alcançável, sem prova: alcance sem mínimo nem máximo explícitos |
+| `engine/filters_hex.py::SpawnPointTeamFilter.apply` | 1/30 | 626,630,638,649,653,657,662 | alcançável, sem prova: ponto de renascimento do outro time (`return not is_same_team`) |
+| `engine/filters_units.py::AdjacentToTokenFilter.apply` | 1/27 | 547,552,556,559 | alcançável, sem prova: candidata como `Hex` em vez de id |
+| `engine/hero_pieces.py::create_hero_pieces` | 1/12 | 26-27 | alcançável, sem prova: peça que já existe é reaproveitada (partida recarregada de save) |
+| `engine/overrides.py::apply_override_decision` | 1/23 | 93-94 | alcançável, sem prova: argumentos do override rejeitados pela validação do Pydantic (`invalid_args`) |
+| `engine/overrides.py::_apply_move_card` | 1/33 | 503 | alcançável, sem prova: mover carta para o slot jogado vazio (`played_cards.append(None)`) |
+| `engine/overrides.py::_apply_add_effect` | 1/10 | 650-651 | alcançável, sem prova: payload de efeito inválido no override `add_effect` (`invalid_args`); o Rust devolve o mesmo código (`server/tests/overrides.rs`) |
+| `engine/persistence.py::load_game_payload` | 1/14 | 133 | alcançável, sem prova: save do estado em JSON, do Python (o Rust guarda o log, `servidor-rust.md` 5.2). descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) não alcança sem esperar o prazo |
+| `engine/rules.py::_controller_id` | 1/6 | 187 | alcançável, sem prova: controlador de ficha pelo dono (`owner_id`) |
+| `engine/rules.py::can_perform_card_primary` | 1/7 | 385,387 | alcançável, sem prova: carta só de habilidade (`ActionType.SKILL`) |
+| `engine/rules.py::find_reachable_with_mines` | 1/51 | 551,582,584,605 | alcançável, sem prova: alcance com mina inimiga no caminho (`is_enemy_mine`) |
+| `engine/setup.py::_normalize_game_type` | 1/7 | 33-34 | alcançável, sem prova: `game_type` fora de QUICK/LONG levanta `ValueError`; o Rust confere no `POST /games` |
+| `engine/steps/cards.py::_clear_steps` | 1/6 | 78 | alcançável, sem prova: limpar sem quem age no tabuleiro (o Rust grava a lista vazia, corrigido na F15; `tests/overrides.rs`) |
+| `engine/steps/cards.py::DiscardCardStep.resolve` | 1/47 | 193,201,205,214,250-251,265 | alcançável, sem prova: descartar a carta do turno (`discard_source = current_turn`) |
+| `engine/steps/cards.py::DiscardCardStep.resolve._find` | 1/9 | 231,233 | alcançável, sem prova: achar a carta no slot do turno |
+| `engine/steps/cards.py::ResolveCardStep.resolve.compute_option` | 1/14 | 781 | alcançável, sem prova: opção de defesa (`StatType.DEFENSE`) |
+| `engine/steps/cards.py::SwapWithDeckCardStep.resolve` | 1/25 | 1041,1045,1049,1052,1056-1057,1061-1062 | alcançável, sem prova: carta que sai vinda do contexto; cartas fora do baralho ou do jogo |
 
-(mais 175 funções menores, no JSON)
+(mais 46 funções menores, no JSON)
 
 #### Classe 2: beta
 
-6 funções, 54 linhas.
+7 funções, 61 linhas.
 
 | Função | Não exec./total | Linhas | Nota |
 |---|---|---|---|
 | `engine/steps/cards.py::RevealHandCardStep.resolve` | 20/21 | 1587-1588,1590-1593,1595-1600,1602,1609-1612,1614-1615,1623 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
 | `engine/steps/cards.py::LoseCoinsStep.resolve` | 14/15 | 1540-1541,1543-1548,1550-1554,1556 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
 | `scripts/cordelia_effects.py::JinxEffect.should_offer_passive` | 11/12 | 635,645-646,648-651,658,660,662,670 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
+| `domain/views.py::_build_card_reveal_view` | 7/11 | 480-483,495-496,498 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente (só a `RevealHandCardStep` da Cordelia preenche `card_reveal`) |
 | `scripts/cordelia_effects.py::WitchingHourEffect.get_action_prevention_reason` | 5/26 | 746,757-760 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
 | `scripts/cordelia_effects.py::JinxEffect.get_passive_steps` | 3/4 | 680-682 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
 | `scripts/cordelia_effects.py::_TroubleBrewingEffect.build_steps` | 1/5 | 524 | beta (`is_playtest`): a Cordelia só entra quando sair oficialmente |
 
-#### Classe 3: defesa ou código morto
+#### Classe 3: guarda, código morto ou inalcançável na versão 12
 
-328 funções, 933 linhas.
+427 funções, 1231 linhas.
 
 | Função | Não exec./total | Linhas | Nota |
 |---|---|---|---|
 | `engine/steps/combat.py::RespawnMinionAtHexStep._resolve_legacy` | 45/46 | 1407-1409,1412-1415,1418-1420,1422-1426,1428-1430,1433-1439,1442,1445-1447,1458,1463-1473,... | legado: ninguém monta o passo sem `lane_bound=True` (Dodger e Gydion usam o modo da faixa) |
 | `engine/steps/combat.py::RespawnMinionStep.resolve` | 33/34 | 1134-1136,1138-1140,1142,1145-1147,1149-1150,1155-1156,1158,1160-1162,1164-1170,1173,1175-... | a classe nunca é montada (o jogo usa `RespawnMinionAtHexStep`) |
 | `engine/steps/cards.py::ResolveCardTextStep.resolve` | 25/40 | 662,676,686-688,690,695,697,699-701,703,705-706,708,710-712,714,716-720,722 | o ramo é a carta sem efeito registrado; as 618 do jogo têm (o Rust aborta num `not_ported!`, que nenhuma carta alcança) |
-| `server/routes_games.py::give_gold_cheat` | 24/25 | 563-565,567-568,570-571,573-574,576-578,580-581,583,588-591,595,601,609-610,612 | nenhuma referência em `src/`: código morto |
-| `server/routes_games.py::rollback_action` | 23/24 | 524-526,528-531,534-538,543-553 | nenhuma referência em `src/`: código morto |
 | `engine/steps/effects.py::CancelEffectsStep.resolve.effect_matches` | 22/22 | 478-480,482,486,488-489,491-497,499-505,507 | só o exemplo da docstring monta o passo |
 | `engine/map_logic.py::count_enemies` | 17/18 | 120-122,124-130,132-137,139 | nenhuma referência em `src/`: código morto |
-| `server/routes_games.py::set_ready` | 17/18 | 174-185,204,206,208,210-211 | nenhuma referência em `src/`: código morto |
 | `domain/input.py::InputResponse.from_legacy` | 16/17 | 343,345-358,360 | nenhum chamador (só aparece em comentário) |
 | `engine/rules.py::validate_attack_target` | 14/15 | 450-451,463-464,467-474,476-477 | nenhuma referência em `src/`: código morto |
+| `engine/steps/movement.py::ForceDefenseCardMovementStep._build_primary_movement_steps` | 14/15 | 1964-1965,1967-1970,1972-1973,1976-1980,1982 | inalcançável na versão 12: só o caminho legado (`rules_version` abaixo de `SHARED_ACTION_LIFECYCLE`) monta o movimento primário da defesa forçada; o `defesa-forcada-impedida` de `situacoes-acao` conferiu o resto |
 | `server/shares.py::migrate_share_to_groups` | 14/15 | 447-450,452-453,462,464-467,469-471 | migração de dado gravado por versão antiga do Python |
 | `engine/persistence.py::load_all_games` | 12/13 | 158-161,163-169,171 | nenhuma referência em `src/`: código morto |
+| `engine/map_loader.py::load_map` | 11/115 | 147,195-196,198,210,242,256,265-266,269,272 | inalcançável na versão 12: ramo de mapa próprio (obstáculo solto no JSON, `battle_zones` de faixa desconhecida): nenhum dos 6 mapas do jogo usa |
 | `engine/steps/effects.py::CancelEffectsStep.resolve` | 11/12 | 475-476,509-514,516-517,519 | só o exemplo da docstring monta o passo |
+| `engine/steps/movement.py::ForceDefenseCardMovementStep.resolve` | 11/41 | 1822,1831,1840-1843,1845,1877,1879,1882-1883 | inalcançável na versão 12: legado (`rules_version` abaixo de `SHARED_ACTION_LIFECYCLE`): o movimento primário da defesa forçada e a guarda do herói e da carta (1822-1883) |
+| `engine/steps/combat.py::RespawnHeroStep.resolve` | 10/60 | 1007,1034,1051-1052,1072-1073,1084,1086-1088 | inalcançável na versão 12: 1034 e 1084-1088 são do legado (antes da versão 11 a ficha não bloqueava a casa e era limpa no respawn); 1051-1052 (nenhuma casa vazia) e 1072-1073 (casa que não monta um `Hex`) são guarda; o resto foi conferido em `situacoes-respawn` |
+| `engine/steps/movement.py::PushUnitStep.resolve` | 10/116 | 1206,1214-1215,1226,1237-1238,1241-1242,1257,1260 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
 | `engine/steps/selection.py::AskConfirmationStep.resolve` | 10/11 | 758-761,763-764,766-768,770 | só um teste do Python monta o passo |
-| `server/game_logger.py::GameLogger.__init__` | 10/34 | 39-40,49-53,65-67 | método especial de utilidade |
+| `scripts/tali_effects.py::ReignOfWinterEffect.should_offer_passive` | 10/18 | 651,663-664,666-668,673-676 | inalcançável na versão 12: 651 é guarda e 663-676 só rodam com `rules_version` abaixo de `TARGET_DEFEAT_LOG` |
 | `server/shares.py::_ensure_legacy_shares_indexed` | 10/26 | 165,168,174-179,188,194 | migração de dado gravado por versão antiga do Python |
+| `server/bug_reports.py::_count_replay_decisions` | 9/28 | 61,64,72,75-76,82-85 | guarda: log ilegível ou linha torta: `None`/`continue` |
+| `server/draft_ws.py::broadcast_draft` | 9/21 | 62-63,66,69,73-74,76-78 | guarda: socket que caiu na hora do envio é tirado do draft |
 | `domain/models/unit.py::Hero.initialize_state` | 8/9 | 321-323,326-327,331-332,334 | nenhuma referência em `src/`: código morto |
-| `engine/steps/markers.py::MoveTokenStep.resolve` | 8/29 | 893,898,902-903,917-918,927-928 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/movement.py::DirectionalMoveUnitsStep.resolve` | 8/73 | 1507,1511,1518,1524,1545,1563,1570,1572 | só defesa (`raise`, retorno vazio, log) |
+| `engine/steps/markers.py::MoveTokenStep.resolve` | 8/29 | 893,898,902-903,917-918,927-928 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/movement.py::DirectionalMoveUnitsStep.resolve` | 8/73 | 1507,1511,1518,1524,1545,1563,1570,1572 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `scripts/tigerclaw_effects.py::CloakAndDaggersEffect.get_passive_steps` | 8/37 | 1043,1048,1054,1069,1079-1080,1109,1111 | guarda: só guarda ou legado (item 5 de "Regra não conferida"); o resto foi conferido em `situacoes-ultimatos` |
 | `server/bug_reports.py::_normalize_decision_index` | 8/11 | 93-100 | migração de dado gravado por versão antiga do Python |
-| `engine/steps/cards.py::ConvertCardToItemStep.resolve` | 7/22 | 2433,2437,2442,2446-2447,2451-2452 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/combat.py::DefeatUnitStep.resolve` | 7/91 | 506,520,528,531,537-538,547 | só defesa (`raise`, retorno vazio, log) |
+| `server/replay.py::_read_log_records` | 8/23 | 148-149,151,153,158,161,163-164 | guarda: log ilegível ou vazio devolve `None`/lista vazia |
+| `engine/filters_geometry.py::LineBehindTargetFilter.apply` | 7/33 | 47,49,53,57,62,67,73 | guarda: alvo, casa ou linha ausente devolve `False`; a entrada como `Hex` em vez de id é a mesma conta |
+| `engine/steps/cards.py::ConvertCardToItemStep.resolve` | 7/22 | 2433,2437,2442,2446-2447,2451-2452 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/combat.py::DefeatUnitStep.resolve` | 7/91 | 506,520,528,531,537-538,547 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
 | `engine/steps/effects.py::CancelEffectsStep._get_scope_origin` | 7/8 | 528-534 | só o exemplo da docstring monta o passo |
 | `engine/validation_effects.py::EffectValidationMixin._is_card_in_played_state` | 7/8 | 57-59,62-63,65,67 | nenhuma referência em `src/`: código morto |
-| `server/routes_games.py::get_game_view` | 7/8 | 256-262 | nenhuma referência em `src/`: código morto |
+| `scripts/min_effects.py::FlurryOfBlowsEffect.get_passive_steps` | 7/32 | 863,868,874,882,884,887,892 | guarda: só guarda ou legado (item 5 de "Regra não conferida"); o resto foi conferido em `situacoes-ultimatos` |
+| `server/game_logger.py::GameLogger.__init__` | 7/34 | 39-40,49-53 | método especial de utilidade |
 | `domain/hex.py::parse_hex_key` | 6/7 | 26,28-32 | nenhuma referência em `src/`: código morto |
 | `domain/models/unit.py::Hero.return_card_to_deck` | 6/7 | 308-313 | nenhum chamador (só aparece em comentário) |
-| `engine/filters_hex.py::FastTravelDestinationFilter._origin` | 6/22 | 805,811,815,819,823,828 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::SwapCardStep.resolve` | 6/33 | 952,956,964-965,983-984 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::SwapResolvedCardsStep.resolve` | 6/25 | 1228,1236,1240,1245,1256,1262 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/combat.py::ResolveCombatStep.resolve` | 6/45 | 299-301,307-309 | só defesa (`raise`, retorno vazio, log) |
+| `domain/state.py::GameState.active_zone_id` | 6/8 | 376-377,381,385-386,390 | inalcançável na versão 12: propriedade da faixa única do formato antigo (levanta `RuntimeError` com mais de uma faixa); as regras usam `battle_zones`/`wave_counters` por `lane_id` |
+| `domain/state.py::GameState.wave_counter` | 6/8 | 395-396,400,404-405,409 | inalcançável na versão 12: propriedade da faixa única do formato antigo (levanta `RuntimeError` com mais de uma faixa); as regras usam `battle_zones`/`wave_counters` por `lane_id` |
+| `engine/filters_geometry.py::StraightLinePathFilter.apply` | 6/30 | 202,215,219,228-229,236 | guarda: origem, destino ou linha ausente devolve `False` |
+| `engine/filters_geometry.py::BetweenHexesFilter.apply` | 6/22 | 821,825,830,834,840-841 | guarda: extremo ausente ou fora da linha devolve `False` |
+| `engine/filters_hex.py::FastTravelDestinationFilter._origin` | 6/22 | 805,811,815,819,823,828 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/cards.py::SwapCardStep.resolve` | 6/33 | 952,956,964-965,983-984 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/cards.py::SwapResolvedCardsStep.resolve` | 6/25 | 1228,1236,1240,1245,1256,1262 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/combat.py::ResolveCombatStep.resolve` | 6/45 | 299-301,307-309 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
 | `engine/steps/effects.py::CancelEffectsStep._hex_in_scope` | 6/7 | 537-540,543-544 | só o exemplo da docstring monta o passo |
-| `engine/steps/reactions.py::ResolveDefenseTextStep.resolve` | 6/37 | 282,290-291,301-302,342 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/utility.py::ComputeHexStep.resolve` | 6/23 | 924,929,933,938,942,948 | só defesa (`raise`, retorno vazio, log) |
+| `engine/steps/movement.py::FastTravelStep.resolve` | 6/7 | 483-485,487-488,490 | inalcançável na versão 12: passo marcado como obsoleto no próprio código; a viagem rápida usa `FastTravelSequenceStep` |
+| `engine/steps/movement.py::MoveTowardTargetStep.resolve` | 6/23 | 1134,1141,1146,1153,1157-1158 | guarda: sem alvo, sem caminho ou `ValueError` do caminho termina o passo |
+| `engine/steps/reactions.py::ResolveDefenseTextStep.resolve` | 6/37 | 282,290-291,301-302,342 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/utility.py::ComputeHexStep.resolve` | 6/23 | 924,929,933,938,942,948 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `server/shares.py::bake_share` | 6/22 | 347-352 | guarda: limpeza do share pela metade quando o `bake` falha no meio |
 | `server/shares.py::migrate_share_to_groups.render` | 6/6 | 455-460 | migração de dado gravado por versão antiga do Python |
+| `server/time_control.py::_deadline_worker` | 6/30 | 756,760,787,789,792-793 | guarda: partida removida ou sem prazo: `return`; erro do prazo é registrado |
+| `server/ws.py::_send_captured_broadcast` | 6/29 | 366-367,370-371,383-384 | guarda: socket que caiu na hora do envio é tirado da sala |
 | `domain/models/unit.py::Hero.get_effective_initiative` | 5/6 | 118-119,121-123 | nenhuma referência em `src/`: código morto |
-| `engine/filters_hex.py::HexBatchCompletableFilter.apply` | 5/17 | 108,110,112,118,121 | só defesa (`raise`, retorno vazio, log) |
-| `engine/rules.py::is_immune_to_actor` | 5/44 | 225,229,232,236,272 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::RetrieveCardStep.resolve` | 5/41 | 1299,1305,1310,1314,1337 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/effects.py::ScheduleActionControlStep.resolve` | 5/20 | 394,397,405,408,411 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/movement.py::SwapUnitsStep.resolve` | 5/36 | 1040,1065,1068,1079,1088 | só defesa (`raise`, retorno vazio, log) |
-| `engine/validation_terrain.py::TerrainValidationMixin.is_obstacle_for_actor` | 5/48 | 75,89,94,100,110 | só defesa (`raise`, retorno vazio, log) |
-| `server/shares.py::position_path` | 5/6 | 380-384 | migração de dado gravado por versão antiga do Python |
-| `domain/input.py::InputRequest.__getitem__` | 4/5 | 194-197 | método especial de utilidade |
-| `engine/effect_manager.py::EffectManager.activate_effect_by_id` | 4/5 | 376-379 | nenhum chamador (só aparece em comentário) |
-| `engine/effect_manager.py::EffectManager.deactivate_effect_by_id` | 4/5 | 384-387 | nenhum chamador (só aparece em comentário) |
-| `engine/filters_geometry.py::CoMoverValidHexFilter.apply` | 4/27 | 701,706,711,714 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::RestoreCardInitiativeStep.resolve` | 4/5 | 171-174 | legado: só com `rules_version` abaixo de 3 (`HURRY_UP_INITIATIVE_OVERRIDE`) |
-| `engine/steps/cards.py::StealCoinsStep.resolve` | 4/23 | 1726,1730,1734,1739 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::ResolveUpgradesStep._is_legal_upgrade` | 4/9 | 2522-2523,2528,2533 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/cards.py::ResolveUpgradesStep._get_upgrade_options` | 4/23 | 2545,2549,2557,2563 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/combat.py::SnapshotAdjacentHeroesStep.resolve` | 4/28 | 78-79,94,98 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/combat.py::LanePushStep.resolve` | 4/33 | 1795-1796,1800-1801 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/effects.py::CancelEffectsStep._get_effect_origin` | 4/5 | 522-525 | só o exemplo da docstring monta o passo |
-| `engine/steps/effects.py::CancelEffectsStep._get_zone_for_hex` | 4/5 | 554-557 | só o exemplo da docstring monta o passo |
-| `engine/steps/movement.py::MoveSequenceStep.resolve` | 4/52 | 337,383,385,389 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/pieces.py::RazzleMirroredPushStep._mirror_destination` | 4/20 | 453,461,468,470 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/selection.py::RevealAndResolveGuessStep.resolve` | 4/27 | 1169,1176,1180,1185 | só defesa (`raise`, retorno vazio, log) |
-| `engine/steps/utility.py::CountAdjacentEnemiesStep.resolve` | 4/21 | 585-586,592-593 | só defesa (`raise`, retorno vazio, log) |
-| `scripts/gydion_effects.py::TheArchwizardEffect.should_offer_passive` | 4/12 | 131,133,136,142 | só defesa (`raise`, retorno vazio, log) |
+| `engine/filters_hex.py::HexBatchCompletableFilter.apply` | 5/17 | 108,110,112,118,121 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/rules.py::is_immune_to_actor` | 5/44 | 225,229,232,236,272 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/cards.py::SetCardInitiativeStep.resolve` | 5/17 | 106,110,113,117,124 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/cards.py::RetrieveCardStep.resolve` | 5/41 | 1299,1305,1310,1314,1337 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
+| `engine/steps/cards.py::build_card_action_steps` | 5/32 | 2239-2243 | inalcançável na versão 12: carta sem efeito registrado: as 618 cartas do jogo têm (mesmo caso de `ResolveCardTextStep`) |
+| `engine/steps/combat.py::CheckMinionProtectionStep.resolve` | 5/47 | 788,825,830,833,839 | guarda: o Totem da Tali salvando o lacaio foi conferido em `situacoes-protecao`; sobram lacaio sumido, herói sem ficha e ficha que não é ficha ou está fora do tabuleiro (788, 825, 830, 833, 839) |
+| `engine/steps/effects.py::ScheduleActionControlStep.resolve` | 5/20 | 394,397,405,408,411 | só defesa (`raise`, retorno vazio, log) ou porta de versão antiga |
 
-(mais 268 funções menores, no JSON)
+(mais 367 funções menores, no JSON)
 
 #### Classe 4: ferramenta ou IA
 
-39 funções, 266 linhas.
+44 funções, 308 linhas.
 
 | Função | Não exec./total | Linhas | Nota |
 |---|---|---|---|
@@ -1113,26 +1139,31 @@ Por módulo (só os com linha não executada):
 | `server/bots.py::auto_ready_bot_heroes` | 17/23 | 1066,1071-1076,1080,1085-1092,1097 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
 | `server/bots.py::cancel_all_bot_tasks` | 16/29 | 1141-1143,1145,1159,1164-1165,1175-1176,1179,1183-1186,1197,1203 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
 | `engine/filters_units.py::is_attack_immune_to_actor` | 15/16 | 265-266,268-269,274-284 | só `automata/` (IA) chama |
+| `server/replay.py::load_clock_telemetry` | 13/14 | 412-414,416-425 | ferramenta: só `scripts/replay.py` (e a telemetria do relógio para análise) usa; nenhuma rota chama |
+| `server/replay.py::replay_game` | 13/14 | 497-498,500-502,505-507,510-512,514,516 | ferramenta: só `scripts/replay.py` (e a telemetria do relógio para análise) usa; nenhuma rota chama |
 | `server/bots.py::_is_decision_still_valid` | 11/31 | 181,185,189,194,197,204,207,209,211,217,219 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
 | `server/bot_factory.py::_runtime_requirements` | 8/9 | 57,62-63,65-69 | IA com dono em `docs/pesquisa/bot-no-rust.md` |
 | `server/bots.py::start_bot_lifecycle` | 7/21 | 1007,1014,1021,1027,1029,1032,1034 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
-| `server/workers.py::run_heavy` | 6/11 | 90,94-96,101-102 | IA com dono em `docs/pesquisa/bot-no-rust.md`: pré-aquecimento dos processos de busca |
+| `server/bounded_compute.py::bounded_inspect_next_decision.release` | 6/11 | 252-253,260-263 | IA com dono em `docs/pesquisa/bot-no-rust.md`: processos de busca do bot |
+| `server/replay.py::verify_replay` | 6/24 | 534-535,549-550,569-570 | diagnóstico interno do Python (reabre o log no fim da partida e só escreve no log de erro); sem efeito na resposta de nenhuma rota |
 | `domain/card_knowledge.py::_ordinary_hypotheses` | 5/31 | 81,90,99,109,116 | IA com dono em `docs/pesquisa/bot-no-rust.md`: o sorteio da mão escondida (`determinize`) |
+| `server/bot_factory.py::_resolve_artifact_reference` | 5/7 | 48-50,52-53 | IA com dono em `docs/pesquisa/bot-no-rust.md` |
 | `server/bounded_compute.py::get_compute_semaphore` | 5/12 | 83-87 | IA com dono em `docs/pesquisa/bot-no-rust.md`: processos de busca do bot |
 | `server/workers.py::_discard_heavy_pool` | 5/6 | 71-74,78 | IA com dono em `docs/pesquisa/bot-no-rust.md`: pré-aquecimento dos processos de busca |
 | `scripts/rogue_effects.py::VenomStrikeEffect.get_steps` | 4/5 | 41,43-44,46 | herói de teste do Python (fora do registro de heróis; só `tests/` o cria) |
-| `server/bot_factory.py::_resolve_artifact_reference` | 4/7 | 49-50,52-53 | IA com dono em `docs/pesquisa/bot-no-rust.md` |
 | `server/bots.py::_record_replay` | 4/15 | 311,318-319,321 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
+| `server/replay.py::verify_replay_in_background._run` | 4/10 | 613-614,618,625 | diagnóstico interno do Python (reabre o log no fim da partida e só escreve no log de erro); sem efeito na resposta de nenhuma rota |
+| `server/workers.py::run_heavy` | 4/11 | 94-95,101-102 | IA com dono em `docs/pesquisa/bot-no-rust.md`: pré-aquecimento dos processos de busca |
 | `domain/card_knowledge.py::_matches_reveals` | 3/16 | 154-156 | IA com dono em `docs/pesquisa/bot-no-rust.md`: o sorteio da mão escondida (`determinize`) |
 | `server/bots.py::_log_action_specific` | 3/14 | 357,364-365 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
 | `server/bounded_compute.py::reset_bounded_compute_metrics` | 3/4 | 64-66 | IA com dono em `docs/pesquisa/bot-no-rust.md`: processos de busca do bot |
 | `server/bounded_compute.py::_fallback_inspect` | 3/6 | 180-181,187 | IA com dono em `docs/pesquisa/bot-no-rust.md`: processos de busca do bot |
+| `server/replay.py::verify_replay_in_background` | 3/10 | 603,606-607 | diagnóstico interno do Python (reabre o log no fim da partida e só escreve no log de erro); sem efeito na resposta de nenhuma rota |
 | `domain/card_knowledge.py::_owner_commitments` | 2/9 | 213,216 | IA com dono em `docs/pesquisa/bot-no-rust.md`: o sorteio da mão escondida (`determinize`) |
 | `domain/card_knowledge.py::build_public_card_knowledge` | 2/23 | 250,257 | IA com dono em `docs/pesquisa/bot-no-rust.md`: o sorteio da mão escondida (`determinize`) |
 | `scripts/rogue_effects.py::RogueSkillGoldEffect.get_steps` | 2/3 | 86,88 | herói de teste do Python (fora do registro de heróis; só `tests/` o cria) |
 | `server/bots.py::_registry_still_owns` | 2/5 | 462-463 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
 | `server/bots.py::_is_runnable_for_bots` | 2/9 | 909,915 | IA com dono em `docs/pesquisa/bot-no-rust.md` (o `random` já está em `server/src/bots.rs`) |
-| `server/bounded_compute.py::bounded_inspect_next_decision.release` | 2/11 | 252-253 | IA com dono em `docs/pesquisa/bot-no-rust.md`: processos de busca do bot |
 | `domain/card_knowledge.py::enumerate_static_loadout_hypotheses` | 1/6 | 185 | IA com dono em `docs/pesquisa/bot-no-rust.md`: o sorteio da mão escondida (`determinize`) |
 | `scripts/rogue_effects.py::SlipperyGroundEffect.get_steps` | 1/2 | 65 | herói de teste do Python (fora do registro de heróis; só `tests/` o cria) |
 | `server/bot_factory.py::get_or_build_agents` | 1/13 | 244 | IA com dono em `docs/pesquisa/bot-no-rust.md` |
