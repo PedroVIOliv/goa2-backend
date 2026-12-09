@@ -5,7 +5,7 @@ roteiro nos dois, com a mesma semente (`GOA2_TEST_SEED`), tem de dar as mesmas r
 (`docs/pesquisa/servidor-rust.md`, seção 7). Compare as duas saídas com `comparar_rest.py`.
 
 Uso (só a biblioteca padrão):
-  python3 tools/servidor/gravar_rest.py <porta> <saida.jsonl> [decisoes] [--relogio]
+  python3 tools/servidor/gravar_rest.py <porta> <saida.jsonl> [decisoes] [--relogio] [--tipo LONG|QUICK]
 
 O roteiro tem três partes, todas só por REST:
 1. **A entrada**: token ausente, inválido e de outra partida, JSON torto, campos do tipo errado, o
@@ -20,7 +20,8 @@ O roteiro tem três partes, todas só por REST:
 
 `--relogio`: a partida nasce com `time_control` (prazos longos: nada vence durante a sonda) e a
 sonda confere o `ready` (o que só vale com relógio), jogar antes de todos estarem prontos, o relógio
-andando depois, e o fim da partida (o relógio para).
+andando depois, e o fim da partida (o relógio para). A partida `LONG` não acaba em poucas centenas de
+jogadas; para ver o fim use `--tipo QUICK` e um teto alto (a sonda para no `winner`).
 
 Cada linha do arquivo é `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`. Os ids sorteados
 (`request_id`, 32 hexadecimais) viram `<id1>`, `<id2>`... na ordem em que aparecem **na própria
@@ -41,6 +42,7 @@ _args.add_argument("port", type=int)
 _args.add_argument("saida")
 _args.add_argument("decisoes", type=int, nargs="?", default=150)
 _args.add_argument("--relogio", action="store_true")
+_args.add_argument("--tipo", choices=["LONG", "QUICK"], default="LONG")
 _opts = _args.parse_args()
 PORT = _opts.port
 MAX_DECISIONS = _opts.decisoes
@@ -64,7 +66,7 @@ NEW = {
     "red_heroes": ["Arien"],
     "blue_heroes": ["Brogan"],
     "cheats_enabled": True,
-    "game_type": "LONG",
+    "game_type": _opts.tipo,
     "time_control": TIME_CONTROL if RELOGIO else None,
     "player_names": {},
 }

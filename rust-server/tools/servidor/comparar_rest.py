@@ -1,7 +1,7 @@
 """Compara duas gravações de `gravar_rest.py` (a do Python e a do Rust), pedido a pedido.
 
 Uso:
-  python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl>
+  python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl> [--tolerancia-ms N]
 
 Cada pedido tem de dar o mesmo status e o mesmo corpo. As diferenças de propósito (seção 7 de
 `docs/pesquisa/servidor-rust.md`) estão na tabela `ALLOWED`: cada entrada diz o que o Rust responde
@@ -19,6 +19,15 @@ import sys
 from collections import Counter
 
 CLOCK_TOLERANCE_MS = 3000
+# Uma partida inteira (`gravar_rest.py --tipo QUICK`) dura minutos, e o Python é bem mais lento que o
+# Rust: o tempo gasto em cada jogada, e com ele o relógio de cada jogador, se afasta um do outro. Para
+# esse roteiro, `--tolerancia-ms` alarga a tolerância; a forma do relógio (estado, ativo, prontos,
+# pausa) segue exata.
+if "--tolerancia-ms" in sys.argv:
+    i = sys.argv.index("--tolerancia-ms")
+    CLOCK_TOLERANCE_MS = int(sys.argv[i + 1])
+    del sys.argv[i : i + 2]
+max_clock_gap = [0]
 TIME_KEYS = re.compile(r"(_ms|_at|_seconds)$")
 EPOCH_MS = 10**12  # acima disto, o número é um instante (ms desde 1970), não uma duração
 offset = [None]
@@ -87,6 +96,7 @@ def deep(py, rs, path, out):
                     offset[0] = rs - py
                 py += offset[0]
             if abs(py - rs) <= CLOCK_TOLERANCE_MS:
+                max_clock_gap[0] = max(max_clock_gap[0], abs(py - rs))
                 return
         for name, fits in LEAVES:
             if fits(path):
@@ -101,8 +111,15 @@ def main():
     diffs = []
     if len(py) != len(rs):
         diffs.append(("<arquivo>", f"{len(py)} pedidos", f"{len(rs)} pedidos"))
+    boot = None
     for a, b in zip(py, rs):
         head = f"#{a['n']} {a['rotulo']} [{a['metodo']} {a['caminho']}]"
+        # A subida de cada servidor leva um tempo (o Python importa o mundo, o Rust não): o instante
+        # absoluto de depois de um reinício é ancorado de novo; as durações (`*_allowance_ms`) não.
+        m = re.search(r"depois do reinício (\d+)", a["rotulo"])
+        if m and m.group(1) != boot:
+            boot = m.group(1)
+            offset[0] = None
         if (a["rotulo"], a["metodo"], a["caminho"]) != (b["rotulo"], b["metodo"], b["caminho"]):
             diffs.append((head, "o roteiro saiu do compasso", f"{b['rotulo']}"))
             break
@@ -127,6 +144,7 @@ def main():
                 diffs.append((head, f"... e mais {len(leafs) - 8} folhas", ""))
     total = len(py)
     print(f"{total} pedidos comparados; {len(diffs)} diferenças fora da lista")
+    print(f"  maior distância entre dois tempos do relógio aceitos: {max_clock_gap[0]} ms (teto {CLOCK_TOLERANCE_MS} ms)")
     used.update(leaf_used)
     for name, n in sorted(used.items()):
         print(f"  permitida x{n}: {name}")

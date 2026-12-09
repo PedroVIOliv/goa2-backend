@@ -428,3 +428,44 @@ async fn a_rest_move_is_not_broadcast_to_the_sockets() {
     assert_eq!(view["type"], "STATE_UPDATE");
     assert!(view["view"]["teams"].to_string().contains("hero_arien"));
 }
+
+/// O replay de uma partida com relógio mostra as regras dele (`view.time_control`) e nenhum relógio
+/// (`view.clock` nulo): `build_session_from_setup` do Python. Sem isso a visão do replay perdia o
+/// `time_control` que a conferência de `/replays/{id}/state` achou no Python.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replay_of_a_timed_game_shows_its_time_control_and_no_clock() {
+    use goa2_server::config::Admin;
+    use goa2_server::store::Store;
+    let dir = std::env::temp_dir().join(format!("goa2-replay-clock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config {
+        store: Some(Store {
+            replays: dir.join("replays"),
+            games: dir.join("games"),
+        }),
+        admin: Admin::Open,
+        ..Config::default()
+    };
+    let addr = start(config).await;
+    let control = json!({
+        "planning_allowance_seconds": 30, "resolution_allowance_seconds": 3,
+        "initiative_bonus_seconds": 0, "response_grant_seconds": 3,
+        "initial_time_bank_seconds": 0, "time_bank_increment_seconds": 0,
+        "max_time_bank_seconds": 0, "upgrade_allowance_seconds": 3,
+        "automatic_turn_limit": 0, "enforce_timeouts": true,
+    });
+    let body = json!({
+        "map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"],
+        "game_type": "LONG", "time_control": control,
+    })
+    .to_string();
+    let (status, created) = http(addr, "POST", "/games", Some(&body), None);
+    assert_eq!(status, 201, "{created}");
+    let id = json_of(&created)["game_id"].as_str().unwrap().to_string();
+    let (status, text) = http(addr, "GET", &format!("/replays/{id}/state"), None, None);
+    assert_eq!(status, 200, "{text}");
+    let view = &json_of(&text)["view"];
+    assert_eq!(view["time_control"], control);
+    assert!(view["clock"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
+}

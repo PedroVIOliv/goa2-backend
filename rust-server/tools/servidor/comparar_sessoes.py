@@ -234,6 +234,8 @@ def cmp_value(path, py, rs, ctx):
     ):
         # F11: o texto do `ValidationError` do Pydantic para um `destination` que não é um hex.
         allow("STARTING_POSITION: texto do ValidationError do Pydantic para um destino que não é hex")
+    elif path.endswith(".ERROR.detail") and isinstance(py, str) and isinstance(rs, str) and ping_diff(path, py, rs):
+        pass
     elif py != rs:
         # Um texto com ids sorteados dentro (o `ERROR` de `request_id` velho cita o pedido em
         # aberto): igual se o resto bate e cada id é o mesmo, pelo primeiro aparecimento.
@@ -243,6 +245,30 @@ def cmp_value(path, py, rs, ctx):
                 check_id(path, "request_id", x, y)
         else:
             differ(path, py, rs)
+
+
+# Lote B, `PING` de carta e de casa: onde o texto do erro difere de propósito (seção 7). O status é o mesmo
+# (`ERROR`, a conexão segue); muda o texto, e só nestes casos: o do `ValidationError` do Pydantic para um hex
+# cuja soma não dá zero, e o inteiro além de 64 bits (o Python lê como `int`; o `serde_json`, sem a
+# precisão arbitrária, lê como número fracionário, como o `1e30`).
+PING_DIFFS = (
+    ("ping-casa-s-errado", "1 validation error for Hex", "PING hex is not on the board",
+     "PING: texto do ValidationError do Pydantic para um hex cuja soma não é zero"),
+    ("ping-casa-enorme", "PING hex is not on the board", "PING hex coordinates must be integers",
+     "PING: coordenada inteira além de 64 bits (o Rust a lê como número fracionário)"),
+    ("ping-indice-enorme", "PING card target is not currently on the table",
+     "PING card target zone requires a non-negative index",
+     "PING: índice inteiro além de 64 bits (o Rust o lê como número fracionário)"),
+)
+
+
+def ping_diff(path, py, rs):
+    """Registra e devolve `True` se `py` e `rs` são uma das diferenças de texto do `PING` da lista."""
+    for label, py_text, rs_text, note in PING_DIFFS:
+        if label in path and py.startswith(py_text) and rs == rs_text:
+            allow(note)
+            return True
+    return False
 
 
 def cmp_events(path, py, rs):
@@ -390,6 +416,28 @@ def probe_sections(path):
     return sections
 
 
+DETAIL = re.compile(r"'detail': '(.*?)'\}")
+
+
+def same_but_ping_texts(la, lb):
+    """As linhas `erros:` da sonda só diferem nos textos de `PING` de `PING_DIFFS` (item a item, na ordem).
+
+    Os quadros já foram conferidos um a um, com o rótulo da conexão (`cmp_value`); aqui o rótulo não existe,
+    então vale o par de textos. O que sobra da linha, fora dos `detail`, tem de ser igual.
+    """
+    if len(la) != len(lb):
+        return False
+    for x, y in zip(la, lb):
+        if DETAIL.sub("<d>", x) != DETAIL.sub("<d>", y):
+            return False
+        for a, b in zip(DETAIL.findall(x), DETAIL.findall(y)):
+            # `norm` já trocou o texto do Pydantic para um hex pelo marcador (`BAD_DESTINATION`).
+            a = "1 validation error for Hex" if a == "<destino que não é hex>" else a
+            if a != b and not any(a.startswith(p) and b == r for _, p, r, _ in PING_DIFFS):
+                return False
+    return True
+
+
 def compare_probes(py_path, rs_path):
     py, rs = probe_sections(py_path), probe_sections(rs_path)
 
@@ -491,7 +539,7 @@ def compare_probes(py_path, rs_path):
         )
         la = [norm(ln) for k in py for ln in py[k] if ln.startswith(name)]
         lb = [norm(ln) for k in rs for ln in rs[k] if ln.startswith(name)]
-        if la != lb:
+        if la != lb and not same_but_ping_texts(la, lb):
             differ(f"sonda '{name}'", la, lb)
 
 
