@@ -303,12 +303,55 @@ pub fn is_immune_to_actor(
             && e.is_active
             && (enemy || e.blocks_friendly_actors)
             && if e.scope.shape == crate::engine::active::Shape::Radius {
-                st.pos[target as usize]
-                    .is_some_and(|t| crate::engine::active::is_in_scope(game, st, e, target, t))
+                st.pos[target as usize].is_some_and(|t| {
+                    // Medir o raio passa pela topologia, que pergunta se o alvo é imune ao dono do
+                    // efeito de topologia, que mede o raio de novo: com os dois efeitos em jogo a
+                    // pergunta se repete sem fim (o Python estoura a pilha com `RecursionError`).
+                    // Dentro da própria medida, a mesma aura para o mesmo alvo não vale.
+                    let key = (std::ptr::from_ref(e) as usize, target);
+                    AuraProbe::enter(key).is_some_and(|_probe| {
+                        crate::engine::active::is_in_scope(game, st, e, target, t)
+                    })
+                })
             } else {
                 e.protected_unit() == target
             }
     })
+}
+
+thread_local! {
+    /// As auras de raio que estão sendo medidas para um alvo agora, nesta thread (a medida de uma
+    /// aura é uma pilha de chamadas dentro de uma só partida, então não há o que misturar).
+    static AURA_PROBES: std::cell::RefCell<Vec<(usize, EntityId)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Marca que a aura `key.0` está sendo medida para o alvo `key.1`; sai da lista ao ser largada.
+struct AuraProbe((usize, EntityId));
+
+impl AuraProbe {
+    /// `None` se essa mesma medida já está em curso mais acima na pilha.
+    fn enter(key: (usize, EntityId)) -> Option<AuraProbe> {
+        AURA_PROBES.with(|probes| {
+            let mut probes = probes.borrow_mut();
+            if probes.contains(&key) {
+                return None;
+            }
+            probes.push(key);
+            Some(AuraProbe(key))
+        })
+    }
+}
+
+impl Drop for AuraProbe {
+    fn drop(&mut self) {
+        AURA_PROBES.with(|probes| {
+            let mut probes = probes.borrow_mut();
+            if let Some(i) = probes.iter().rposition(|k| *k == self.0) {
+                probes.swap_remove(i);
+            }
+        });
+    }
 }
 
 /// `calculate_minion_defense_modifier`: +1 por lacaio aliado de perto (corpo a corpo ou

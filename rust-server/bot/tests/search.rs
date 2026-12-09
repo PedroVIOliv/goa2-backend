@@ -31,7 +31,7 @@ use goa2_bot::tape::Tape;
 use goa2_bot::tensor::boundary::Boundary;
 use goa2_bot::tensor::decision::Translator;
 use goa2_bot::tensor::schema::Schemas;
-use goa2_bot::{Agent, Answer, Ask, Config, Limits, MoveLog, Plan, Thumb, play};
+use goa2_bot::{Agent, Answer, Ask, Config, Limits, Memos, MoveLog, Plan, Thumb, play};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -736,13 +736,14 @@ impl Agent for Replay<'_> {
 }
 
 /// A regra de bolso de um time, como a do Python: `HeuristicAgent(semente_de_ambiente,
-/// live_hints=True)`, sem `try_upgrades` (o upgrade tem agente à parte).
-fn team_thumb(game: &Game, seed: &str) -> Thumb {
+/// live_hints=True)`, sem `try_upgrades` (o upgrade tem agente à parte). `memos`: os cadernos de
+/// texto da partida (globais do processo no Python, de onde todos os agentes bebem).
+fn team_thumb(game: &Game, seed: &str, memos: &Memos) -> Thumb {
     let config = Config {
         try_upgrades: false,
         ..Config::production()
     };
-    Thumb::for_team(game, &decimal_to_be(seed), config)
+    Thumb::for_team_sharing(game, &decimal_to_be(seed), config, memos.clone())
 }
 
 /// A nota que a folha da busca dá.
@@ -770,7 +771,7 @@ fn weights() -> Arc<Net> {
 }
 
 /// A folha hybrid de um time, com a nota que `leaves` pede.
-fn hybrid_judge(game: &Game, env: &str, leaves: Leaves) -> Judge {
+fn hybrid_judge(game: &Game, env: &str, leaves: Leaves, memos: &Memos) -> Judge {
     let source = if leaves == Leaves::Net {
         let schemas = Schemas::load(&fixtures().join("../rede")).expect("esquemas");
         let translator = Translator::new(&schemas).expect("tradutor");
@@ -780,7 +781,7 @@ fn hybrid_judge(game: &Game, env: &str, leaves: Leaves) -> Judge {
     } else {
         Source::Feed(None)
     };
-    Judge::new(team_thumb(game, env), source)
+    Judge::new(team_thumb(game, env, memos), source)
 }
 
 /// `follow` com a configuração mexida; com `errors`, os erros da busca voltam em vez de divergir.
@@ -798,6 +799,7 @@ fn follow_with(
     for rec in &games[1..] {
         let name = rec["name"].as_str().expect("nome");
         let (game, mut st, _) = start(&heroes, rec);
+        let memos = Memos::new(&game);
         let decisions = rec["decisions"].as_array().expect("decisões");
         let seeds = &rec["seeds"];
         let text = |k: &str| seeds[k].as_str().expect("semente").to_string();
@@ -813,15 +815,15 @@ fn follow_with(
                 decimal_to_be(&text("BLUE_SEARCH")),
             ],
             thumbs: [
-                team_thumb(&game, &text("RED_ENVIRONMENT")),
-                team_thumb(&game, &text("BLUE_ENVIRONMENT")),
+                team_thumb(&game, &text("RED_ENVIRONMENT"), &memos),
+                team_thumb(&game, &text("BLUE_ENVIRONMENT"), &memos),
             ],
             search: Search::new(),
             cfg,
             judges: (leaves != Leaves::Material).then(|| {
                 [
-                    hybrid_judge(&game, &text("RED_ENVIRONMENT"), leaves),
-                    hybrid_judge(&game, &text("BLUE_ENVIRONMENT"), leaves),
+                    hybrid_judge(&game, &text("RED_ENVIRONMENT"), leaves, &memos),
+                    hybrid_judge(&game, &text("BLUE_ENVIRONMENT"), leaves, &memos),
                 ]
             }),
             errors: errors.map(|()| Vec::new()),
@@ -1111,7 +1113,10 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
     let (mut over, mut asked) = (0, 0);
     for (state, decision, owner) in all.0.iter().rev().take(60) {
         let team = game.heroes[*owner as usize].team;
-        let mut leaf = HybridLeaf::new(team_thumb(&game, "12345"), Source::Feed(Some(0.25)));
+        let mut leaf = HybridLeaf::new(
+            team_thumb(&game, "12345", &Memos::new(&game)),
+            Source::Feed(Some(0.25)),
+        );
         let at = LeafAt {
             game: &game,
             st: state,
