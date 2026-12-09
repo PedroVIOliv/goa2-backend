@@ -1,8 +1,9 @@
 //! A regra de bolso (`HeuristicAgent`): o bot que escolhe por notas fixas, sem busca.
 //!
-//! Referência: `automata/agents/heuristic_agent.py`. Esta é a parte 1 (B3a): o planejamento
-//! inteiro (`choose_planning`, `score_card`, `card_actions` e o que eles chamam). A parte 2
-//! traz as respostas a pedidos (`choose_input`, `score_option`, os ensaios de opção e de upgrade).
+//! Referência: `automata/agents/heuristic_agent.py`. Aqui está o planejamento inteiro
+//! (`choose_planning`, `score_card`, `card_actions` e o que eles chamam); as respostas a pedidos
+//! (`choose_input`, `score_option`) estão em `answer.rs` e os ensaios (opções, defesa, upgrade) em
+//! `rehearse.rs`.
 //!
 //! O sorteio é o do Python, na mesma ordem: um gerador por herói, semeado como a produção
 //! (`semente_da_partida * 16 + índice`). Cada carta da mão gasta um `random()` (2 palavras de 32
@@ -25,7 +26,7 @@ use goa2::engine::{rules, topology};
 use goa2::py::PyRandom;
 
 /// `CHOOSE_ACTION` priority: o que cada ação vale quando nenhuma regra própria a pontua.
-fn action_priority(action: Action) -> f64 {
+pub(crate) fn action_priority(action: Action) -> f64 {
     match action {
         Action::Attack => 5.0,
         Action::Skill => 4.0,
@@ -36,6 +37,11 @@ fn action_priority(action: Action) -> f64 {
         Action::Clear => 1.0,
         Action::Hold | Action::DefenseSkill => 0.0,
     }
+}
+
+/// A carta é uma das de abertura que os heróis do jogo ao vivo querem na rodada 1?
+pub(crate) fn is_live_opening_card(id: &str) -> bool {
+    LIVE_OPENING_CARD_IDS.contains(&id)
 }
 
 /// `_CONTACT_DISTANCE`: sem herói inimigo a esta distância não há luta a preparar.
@@ -131,14 +137,79 @@ pub(crate) struct Memos {
     pub(crate) plain: Vec<Option<bool>>,
 }
 
+/// `_battle_zone_distances`: a distância, em zonas, entre cada par de zonas do mapa (passos pelos
+/// vizinhos). O Python guarda um dicionário por (mapa, zonas de batalha) que cresce sem teto;
+/// aqui é uma tabela por mapa, de tamanho fixo (zonas ao quadrado), feita uma vez. As zonas de
+/// batalha mudam a cada onda e a distância "até a luta" é o menor valor da linha delas.
+#[derive(Clone, Debug)]
+pub(crate) struct ZoneTable {
+    zones: usize,
+    /// `dist[a * zones + b]`; `UNREACHED` quando não há caminho.
+    dist: Box<[u8]>,
+}
+
+const UNREACHED: u8 = u8::MAX;
+
+impl ZoneTable {
+    fn new(game: &Game) -> ZoneTable {
+        let n = game.board.zones.len();
+        let mut dist = vec![UNREACHED; n * n].into_boxed_slice();
+        let mut frontier: Vec<usize> = Vec::with_capacity(n);
+        for from in 0..n {
+            dist[from * n + from] = 0;
+            frontier.clear();
+            frontier.push(from);
+            let mut head = 0;
+            while let Some(&at) = frontier.get(head) {
+                head += 1;
+                let next = dist[from * n + at].saturating_add(1);
+                for &nb in &game.board.zones[at].neighbors {
+                    let nb = nb as usize;
+                    if nb < n && dist[from * n + nb] == UNREACHED {
+                        dist[from * n + nb] = next;
+                        frontier.push(nb);
+                    }
+                }
+            }
+        }
+        ZoneTable { zones: n, dist }
+    }
+
+    /// Zonas de distância da zona `zone` até a zona de batalha mais perto; `zonas` do mapa se
+    /// nenhuma alcança (`distances.get(zone_id, len(zones))`).
+    pub(crate) fn fight_distance(&self, st: &State, zone: u8) -> usize {
+        st.battle_zones
+            .iter()
+            .filter_map(|&b| {
+                let d = self.dist[b as usize * self.zones + zone as usize];
+                (d != UNREACHED).then_some(d as usize)
+            })
+            .min()
+            .unwrap_or(self.zones)
+    }
+}
+
 /// A regra de bolso: um gerador por herói e a configuração.
 pub struct Thumb {
     pub(crate) rngs: Vec<PyRandom>,
     pub config: Config,
     pub(crate) memos: Memos,
+    /// `_battle_zone_distances` como tabela fixa.
+    pub(crate) zones: ZoneTable,
+    /// O gerador de um agente de ensaio (`HeuristicAgent(seed=0)`) como ele sai do `__init__`: cada
+    /// ensaio começa de uma cópia dele.
+    pub(crate) pristine: PyRandom,
+    /// Quantos ensaios estão abertos: com 0, é a decisão de fora. Só ela é gravada (rastro,
+    /// cobertura), como o `G.profundidade == 1` da conferência.
+    pub(crate) depth: u8,
+    /// As notas do último upgrade ensaiado: (herói, cada carta oferecida e as vidas à frente).
+    pub(crate) upgrade_scores: Option<(u8, Vec<(CardId, f64)>)>,
     /// Com a conferência ligada (`Thumb::trace_text`), cada resposta de `text_open` na ordem em
     /// que o Python a devolveu (as de dentro de outra antes da de fora): o `internos` gravado.
     pub(crate) text_trace: Option<Vec<(CardId, Option<bool>)>>,
+    /// Idem para `_rehearse_defense`: a carta de defesa ensaiada e se bloqueou (`None`: não deu
+    /// para ensaiar).
+    pub(crate) defense_trace: Option<Vec<(CardId, Option<bool>)>>,
     /// Contadores de cobertura (só para a conferência): quantas vezes cada caminho específico de
     /// herói foi percorrido.
     pub(crate) coverage: Option<Coverage>,
@@ -182,14 +253,29 @@ impl Thumb {
                 copies: vec![None; cards],
                 plain: vec![None; cards],
             },
+            zones: ZoneTable::new(game),
+            pristine: PyRandom::from_int(0),
+            depth: 0,
+            upgrade_scores: None,
             text_trace: None,
+            defense_trace: None,
             coverage: None,
         }
     }
 
-    /// Liga a gravação das respostas de `text_open` (para a conferência com o Python).
+    /// Liga a gravação das respostas de `text_open` e dos ensaios de defesa (para a conferência
+    /// com o Python).
     pub fn trace_text(&mut self, on: bool) {
         self.text_trace = on.then(Vec::new);
+        self.defense_trace = on.then(Vec::new);
+    }
+
+    /// Os ensaios de defesa gravados desde a última vez, na ordem.
+    pub fn take_defense_trace(&mut self) -> Vec<(CardId, Option<bool>)> {
+        self.defense_trace
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// As respostas de `text_open` gravadas desde a última vez, na ordem.
@@ -210,23 +296,30 @@ impl Thumb {
     }
 
     pub(crate) fn covered(&mut self, hit: impl FnOnce(&mut Coverage)) {
-        if let Some(c) = self.coverage.as_mut() {
+        if self.depth == 0
+            && let Some(c) = self.coverage.as_mut()
+        {
             hit(c);
         }
+    }
+
+    /// Roda `f` com o gerador do herói à parte do resto do agente (o `HeuristicAgent` de um herói:
+    /// o sorteio e as contas dele são coisas separadas, e as contas precisam do agente inteiro).
+    pub(crate) fn with_rng<R>(
+        &mut self,
+        hero: u8,
+        f: impl FnOnce(&mut Thumb, &mut PyRandom) -> R,
+    ) -> R {
+        // Tira a lista toda (três palavras), não o gerador: nada dentro de `f` sorteia por ela.
+        let mut rngs = std::mem::take(&mut self.rngs);
+        let out = f(self, &mut rngs[hero as usize]);
+        self.rngs = rngs;
+        out
     }
 
     /// Palavras de 32 bits que o gerador do herói já gastou.
     pub fn words_drawn(&self, hero: u8) -> u64 {
         self.rngs[hero as usize].words_drawn()
-    }
-
-    /// Gasta palavras do gerador do herói até ele ter gasto `words` (a conferência leva o gerador
-    /// ao ponto gravado quando as decisões de pedido, da parte 2, ainda não o gastam).
-    pub fn advance_to(&mut self, hero: u8, words: u64) {
-        let rng = &mut self.rngs[hero as usize];
-        while rng.words_drawn() < words {
-            rng.getrandbits(32);
-        }
     }
 
     // --- planejamento ---------------------------------------------------------------------
@@ -527,7 +620,7 @@ impl Thumb {
     /// `_engaged`: perto o bastante da luta para uma habilidade valer mais que andar: um herói
     /// inimigo a menos que a distância de contato. Nunca na base do próprio herói enquanto a luta
     /// não está ao lado dela.
-    fn engaged(&self, game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
+    pub(crate) fn engaged(&self, game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
         if idle_in_base(game, st, hero, positions) {
             return false;
         }

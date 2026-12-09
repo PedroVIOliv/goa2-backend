@@ -287,6 +287,9 @@ pub fn play<A: Agent + ?Sized, O: Observer>(
     observer: &mut O,
 ) -> Result<Outcome, DriveError> {
     let round_limit = limits.max_rounds.map(|m| st.round.saturating_add(m));
+    if agent.wants_numbers() {
+        st.events.numbers = true;
+    }
     let mut owned: Vec<u8> = Vec::with_capacity(game.heroes.len());
     let mut steps = 0u32;
     let finish = |st: &State, reason: Reason, steps: u32| Outcome {
