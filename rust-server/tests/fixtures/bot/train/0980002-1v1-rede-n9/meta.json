@@ -1,0 +1,672 @@
+{
+ "red": [
+  "Razzle"
+ ],
+ "blue": [
+  "NebKher"
+ ],
+ "split": "training",
+ "world_seed": 980002,
+ "moves": [
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "tightrope"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "mind_grip"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -5,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -3,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "alleyoop"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "fleeting_image"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -5,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "SKIP"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "phantom_strike"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "diabolical_laughter"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   3
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_razzle_piece_1"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "tightrope"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "phantom_strike"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   3
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_razzle_piece_1"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "phantom_strike"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "alleyoop"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "stunt_doubles"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_sentry"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -5,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_razzle",
+    "card_id": "hit_and_gone"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    -1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_nebkher",
+    "card_id": "crack_in_reality"
+   },
+   [
+    1.0,
+    1.0,
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "alleyoop"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "fleeting_image"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -5,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -5,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "SKIP"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "hit_and_gone"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_sentry"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_UNIT",
+   "minion_45"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_razzle_piece_1"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_CARD_OR_PASS",
+   "PASS"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "tightrope"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "crack_in_reality"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_RESPAWN",
+   "RESPAWN"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_RESPAWN_HEX",
+   {
+    "q": -6,
+    "r": -3,
+    "s": 9
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -10,
+    "s": 6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "stunt_doubles"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "diabolical_laughter"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -9,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   3
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_razzle_piece_1"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "hit_and_gone"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD",
+   "alleyoop"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "minion_46"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_razzle",
+    "card_id": "group_performance"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_nebkher",
+    "card_id": "twist_fate"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "5c6e0f4aeef424ffc577bc19849566339b488975f7ee8848114394f6ad2d4a5a",
+ "game": {
+  "game_id": "5c6e0f4aeef424ffc577bc19849566339b488975f7ee8848114394f6ad2d4a5a",
+  "world_seed": 980002,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Razzle"
+  ],
+  "blue_composition": [
+   "NebKher"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37",
+  "search_config_id": "44c181405f61ab80995365f057488ed102ab75ed5bfb80421aeab90bda0be15b",
+  "generator_config_id": "6b16f7485eefad9a77a1c42b8308682d6c449341bbb0464e134526fef58269f7"
+ },
+ "winner": null,
+ "rounds": 3,
+ "policy_rows": 91,
+ "value_rows": 35,
+ "policy_chunks": 2,
+ "value_chunks": 1,
+ "boundaries": 24,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}

@@ -1,0 +1,294 @@
+{
+ "red": [
+  "Gydion"
+ ],
+ "blue": [
+  "Tali"
+ ],
+ "split": "training",
+ "world_seed": 980003,
+ "moves": [
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "prepare_spells"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "cold_snap"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -4,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "elementary_abjuration"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "glacial_barrier"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -4,
+    "s": 6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "cantrip"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "ice_blast"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_CARD",
+   "magic_missile"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "elementary_evocation"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "winter_dagger"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -2,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -3,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_gydion",
+    "card_id": "lesser_enchantment"
+   },
+   [
+    1.0,
+    1.0,
+    -1.0,
+    -1.0,
+    -1.0,
+    1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_tali",
+    "card_id": "guardian_spirit"
+   },
+   [
+    2.0,
+    1.0,
+    -1.0,
+    -1.0,
+    -1.0,
+    1.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "058b95233d8ad9327d2623f811ea4c6dd647a9d8f19cb9e4bf986ec5a9aa054e",
+ "game": {
+  "game_id": "058b95233d8ad9327d2623f811ea4c6dd647a9d8f19cb9e4bf986ec5a9aa054e",
+  "world_seed": 980003,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Gydion"
+  ],
+  "blue_composition": [
+   "Tali"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37",
+  "search_config_id": "b4465c8ed4e644531479fed1f025df08b17277bd8edce1032bc9474640ac50fc",
+  "generator_config_id": "587e65c85004a82cdb0f37ccad5205d113511a6a7dda2382d934f48a0af27907"
+ },
+ "winner": null,
+ "rounds": 2,
+ "policy_rows": 35,
+ "value_rows": 17,
+ "policy_chunks": 1,
+ "value_chunks": 1,
+ "boundaries": 12,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}

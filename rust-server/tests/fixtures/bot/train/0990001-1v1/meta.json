@@ -1,0 +1,755 @@
+{
+ "red": [
+  "Arien"
+ ],
+ "blue": [
+  "Brogan"
+ ],
+ "split": "training",
+ "world_seed": 990001,
+ "agent": "heuristic",
+ "moves": [
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "liquid_leap"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "brogan_shield"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -3,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -2,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "aspiring_duelist"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "mad_dash"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "dangerous_current"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "bulwark"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "spell_break"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "brutal_jab"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_arien",
+    "card_id": "arcane_whirlpool"
+   },
+   [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    -1.0,
+    -1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_brogan",
+    "card_id": "war_drummer"
+   },
+   [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "spell_break"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "bulwark"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "HOLD"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "arcane_whirlpool"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "brutal_jab"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "minion_45"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "dangerous_current"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "mad_dash"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -7,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 0,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_UNIT",
+   "minion_36"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "noble_blade"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "war_drummer"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "minion_38"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -2,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_arien",
+    "card_id": "raging_stream"
+   },
+   [
+    0.0,
+    -1.0,
+    0.0,
+    1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_brogan",
+    "card_id": "mighty_punch"
+   },
+   [
+    -2.0,
+    1.0,
+    0.0,
+    1.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "spell_break"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "onslaught"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_UNIT",
+   "minion_47"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "aspiring_duelist"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "mighty_punch"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -4,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -5,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "raging_stream"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "bulwark"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "hero_brogan"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_CARD_OR_PASS",
+   "PASS"
+  ],
+  [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "arcane_whirlpool"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "war_drummer"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_RESPAWN",
+   "RESPAWN"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_RESPAWN_HEX",
+   {
+    "q": 9,
+    "r": -4,
+    "s": -5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -5,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "minion_45"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "SELECT_UNIT",
+   "minion_40"
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_arien",
+    "card_id": "expert_duelist"
+   },
+   [
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_brogan",
+    "card_id": "bullrush"
+   },
+   [
+    0.0,
+    0.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "71597f00b78a6a1f787e9e634ca4405c97f5cc7345e507e52cd3c65cea6a48c6",
+ "game": {
+  "game_id": "71597f00b78a6a1f787e9e634ca4405c97f5cc7345e507e52cd3c65cea6a48c6",
+  "world_seed": 990001,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Arien"
+  ],
+  "blue_composition": [
+   "Brogan"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": null,
+  "search_config_id": "none",
+  "generator_config_id": "89e6826d0f541891d75fc4df6bad881fe927c3c96e6b7313fbfdd2d447226e5d"
+ },
+ "winner": null,
+ "rounds": 4,
+ "policy_rows": 69,
+ "value_rows": 52,
+ "policy_chunks": 2,
+ "value_chunks": 1,
+ "boundaries": 36,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}
