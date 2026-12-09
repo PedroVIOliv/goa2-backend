@@ -289,9 +289,9 @@ impl GameLog {
         Ok(())
     }
 
-    /// `flush`, avisando só quando o estado do disco muda (falhou agora, ou voltou).
-    fn try_flush(&mut self) -> bool {
-        let before = self.is_behind();
+    /// `flush`, avisando só quando o estado do disco muda (falhou agora, ou voltou). `before` é o
+    /// `is_behind` de antes da linha nova entrar na fila: medido aqui, daria sempre verdadeiro.
+    fn try_flush(&mut self, before: bool) -> bool {
         match self.flush() {
             Ok(()) => {
                 if before {
@@ -342,17 +342,18 @@ impl GameLog {
             log(&why);
             return Err(why);
         }
-        let waiting = self.backlog.len();
+        let before = self.is_behind();
         self.backlog.push_back(line);
-        if self.try_flush() {
+        // Fila vazia depois de uma falha: a linha foi gravada e só o `meta.json` falhou (fica
+        // marcado e volta na próxima gravação).
+        if self.try_flush(before) || queue || self.backlog.is_empty() {
             self.decisions += usize::from(decision);
             return Ok(());
         }
-        if queue {
-            self.decisions += usize::from(decision);
-            return Ok(());
-        }
-        self.backlog.truncate(waiting);
+        // A linha recusada é a última da fila e não chegou ao disco (o `flush` para na primeira
+        // falha). O `flush` já pode ter tirado linhas da frente, então um tamanho guardado antes
+        // não serve.
+        self.backlog.pop_back();
         Err(format!(
             "could not write the replay log {}",
             self.path.display()
