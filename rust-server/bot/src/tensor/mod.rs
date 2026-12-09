@@ -11,6 +11,7 @@ pub mod blake2b;
 pub mod boundary;
 pub mod canon;
 pub mod decision;
+pub mod direct;
 pub mod hash;
 pub mod kinds;
 pub mod map;
