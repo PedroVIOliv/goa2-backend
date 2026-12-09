@@ -1,25 +1,25 @@
-//! A árvore da busca, numa arena de tamanho certo.
+//! The search tree, in an arena of the right size.
 //!
-//! Referência: `search/node.py` (`Node`: `update`, `should_expand`, `expand`, `select`). Todo nó é
-//! uma decisão do time que busca (um nó MAX): guarda só visitas e a soma e a soma dos quadrados dos
-//! valores. Os filhos são arestas numa lista encadeada dentro de uma arena; nada é alocado por nó.
+//! Reference: `search/node.py` (`Node`: `update`, `should_expand`, `expand`, `select`). Every node is
+//! a decision of the searching team (a MAX node): it keeps only visits and the sum and the sum of squares of the
+//! values. The children are edges in a linked list inside an arena; nothing is allocated per node.
 //!
-//! **Teto.** Cada simulação revela no máximo um filho novo (a expansão encerra a descida), então a
-//! árvore tem no máximo `iterações + 1` nós e `iterações` arestas. `reset` fixa o teto de nós; passar
-//! dele é `SearchError::TreeFull` (nunca acontece com o laço de `Search::run`, é só a rede de
-//! segurança). A arena é reaproveitada de uma decisão para a outra (`clear` guarda a capacidade).
+//! **Cap.** Each simulation reveals at most one new child (the expansion ends the descent), so the
+//! tree has at most `iterations + 1` nodes and `iterations` edges. `reset` sets the node cap; going past
+//! it is `SearchError::TreeFull` (it never happens with `Search::run`'s loop, it is only the safety
+//! net). The arena is reused from one decision to the next (`clear` keeps the capacity).
 
 use super::SearchError;
 use super::key::Key;
 use goa2::py::PyRandom;
 
-/// O índice de um nó na arena. O nó 0 é a raiz.
+/// The index of a node in the arena. Node 0 is the root.
 pub(crate) type NodeId = u32;
 
 pub(crate) const ROOT: NodeId = 0;
 const NONE: u32 = u32::MAX;
 
-/// Um nó: `visits`, `total_value` e `total_squared_value` do Python.
+/// A node: Python's `visits`, `total_value` and `total_squared_value`.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct Node {
     pub(crate) visits: u32,
@@ -40,7 +40,7 @@ impl Node {
         }
     }
 
-    /// `Node.q`: a média, 0 sem visita.
+    /// `Node.q`: the mean, 0 with no visit.
     #[inline]
     pub(crate) fn q(&self) -> f64 {
         if self.visits > 0 {
@@ -51,12 +51,12 @@ impl Node {
     }
 }
 
-/// A regra de seleção de um nó.
+/// A node's selection rule.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct Rule<'a> {
     pub uct_c: f64,
     pub puct_c: f64,
-    /// Os priors alinhados a `legal`; só valem com `puct_c > 0`.
+    /// The priors aligned with `legal`; they only count with `puct_c > 0`.
     pub priors: Option<&'a [f64]>,
 }
 
@@ -67,7 +67,7 @@ struct Edge {
     next: u32,
 }
 
-/// A arena de nós e arestas.
+/// The arena of nodes and edges.
 #[derive(Debug, Default)]
 pub(crate) struct Tree {
     nodes: Vec<Node>,
@@ -76,7 +76,7 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// Esvazia a árvore (guardando a capacidade), fixa o teto de nós e cria a raiz.
+    /// Empties the tree (keeping the capacity), sets the node cap and creates the root.
     pub(crate) fn reset(&mut self, max_nodes: usize) {
         self.nodes.clear();
         self.edges.clear();
@@ -91,17 +91,17 @@ impl Tree {
         &self.nodes[id as usize]
     }
 
-    /// Quantos nós a árvore tem agora.
+    /// How many nodes the tree has now.
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Os bytes que a arena ocupa agora (a capacidade reservada, o que de fato pesa).
+    /// The bytes the arena occupies now (the reserved capacity, what actually weighs).
     pub(crate) fn bytes(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>() + self.edges.capacity() * size_of::<Edge>()
     }
 
-    /// O filho de `node` que o lance `key` leva, se já foi revelado.
+    /// The child of `node` that move `key` leads to, if it has already been revealed.
     #[inline]
     pub(crate) fn child(&self, node: NodeId, key: Key) -> Option<NodeId> {
         let mut at = self.nodes[node as usize].head;
@@ -124,7 +124,7 @@ impl Tree {
         n.total_sq += value * value;
     }
 
-    /// `Node.should_expand`: a abertura progressiva deixa revelar mais um filho agora?
+    /// `Node.should_expand`: does progressive widening let one more child be revealed now?
     pub(crate) fn should_expand(
         &self,
         node: NodeId,
@@ -145,9 +145,9 @@ impl Tree {
         (expanded as f64) < limit
     }
 
-    /// `Node.expand`: revela um filho novo e devolve o índice dele em `legal`. Com `order` (os
-    /// índices de `legal`, do melhor para o pior), o primeiro ainda não revelado; sem, um sorteio
-    /// entre os não revelados.
+    /// `Node.expand`: reveals a new child and returns its index in `legal`. With `order` (the
+    /// indices of `legal`, from best to worst), the first not yet revealed; without, a draw
+    /// among the unrevealed.
     pub(crate) fn expand(
         &mut self,
         node: NodeId,
@@ -162,7 +162,7 @@ impl Tree {
         }) {
             Some(i) => i,
             None => {
-                // Sem ordem (ou uma ordem que não cobre todos): sorteia entre os não revelados.
+                // Without an order (or an order that does not cover all): draws among the unrevealed.
                 let open: Vec<usize> = (0..legal.len())
                     .filter(|&i| self.child(node, legal[i]).is_none())
                     .collect();
@@ -195,11 +195,11 @@ impl Tree {
         Ok(child)
     }
 
-    /// `Node.select`: entre os filhos já revelados (na ordem de `legal`), o de maior pontuação; o
-    /// empate vai a sorteio (`rng.choice(top)`, que gasta palavras mesmo com um candidato só).
-    /// Devolve o índice em `legal`. Com `priors` (alinhados a `legal`) e `puct_c > 0` a pontuação é a
-    /// do PUCT, `Q + c * P * sqrt(N + 1) / (1 + n)`; senão a do UCB1, com o filho sem visita valendo
-    /// infinito. `top` é um espaço de trabalho reaproveitado.
+    /// `Node.select`: among the already revealed children (in the order of `legal`), the one with the highest score; the
+    /// tie goes to a draw (`rng.choice(top)`, which spends words even with a single candidate).
+    /// Returns the index in `legal`. With `priors` (aligned with `legal`) and `puct_c > 0` the score is
+    /// PUCT's, `Q + c * P * sqrt(N + 1) / (1 + n)`; otherwise UCB1's, with the unvisited child worth
+    /// infinity. `top` is a reused workspace.
     pub(crate) fn select(
         &self,
         node: NodeId,
@@ -231,7 +231,7 @@ impl Tree {
                 for (i, &key) in legal.iter().enumerate() {
                     if let Some(c) = self.child(node, key) {
                         let child = &self.nodes[c as usize];
-                        // `puct_c * p * sqrt_n / (1 + visits)`, da esquerda para a direita.
+                        // `puct_c * p * sqrt_n / (1 + visits)`, from left to right.
                         let score =
                             child.q() + puct_c * priors[i] * sqrt_n / f64::from(1 + child.visits);
                         consider(i, score, top);
@@ -274,7 +274,7 @@ mod tests {
         tree.reset(16);
         let legal = keys(4);
         let mut rng = PyRandom::from_int(1);
-        // Sem visita: o limite é 1 (`max(1, ceil(0))`) e nada foi revelado.
+        // No visit: the limit is 1 (`max(1, ceil(0))`) and nothing was revealed.
         assert!(tree.should_expand(ROOT, &legal, 1.0, 0.5));
         let (i, child) = tree
             .expand(ROOT, &legal, &mut rng, Some(&[2, 0, 1, 3]))
@@ -282,12 +282,12 @@ mod tests {
         assert_eq!(i, 2);
         tree.update(ROOT, 0.5);
         tree.update(child, 0.5);
-        // Uma visita: ceil(1 * 1^0.5) = 1, já tem 1 filho: não abre.
+        // One visit: ceil(1 * 1^0.5) = 1, it already has 1 child: does not open.
         assert!(!tree.should_expand(ROOT, &legal, 1.0, 0.5));
-        // 2 visitas: ceil(sqrt 2) = 2.
+        // 2 visits: ceil(sqrt 2) = 2.
         tree.update(ROOT, 0.5);
         assert!(tree.should_expand(ROOT, &legal, 1.0, 0.5));
-        // A ordem segue o melhor ainda fechado.
+        // The order follows the best one still closed.
         let (i, _) = tree
             .expand(ROOT, &legal, &mut rng, Some(&[2, 0, 1, 3]))
             .unwrap();
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(top, [0]);
         assert!(
             rng.words_drawn() > before,
-            "choice gasta palavra com um só candidato"
+            "choice spends a word with a single candidate"
         );
     }
 
@@ -353,7 +353,7 @@ mod tests {
                 &mut top,
             )
             .unwrap();
-        assert_eq!(pick, 1, "o filho sem visita vale infinito");
+        assert_eq!(pick, 1, "the unvisited child is worth infinity");
     }
 
     #[test]

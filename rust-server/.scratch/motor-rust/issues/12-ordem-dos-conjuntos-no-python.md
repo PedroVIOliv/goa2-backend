@@ -1,10 +1,10 @@
-# Onde a ordem dos conjuntos muda o resultado no Python
+# Where the order of sets changes the result in Python
 
 Type: research
 Status: open
 
 ## Question
 
-A geração e as conferências rodam com `PYTHONHASHSEED=0`, o que indica que a ordem de iteração de algum `set` pode mudar os lances oferecidos ou o resultado. Onde isso acontece no motor de referência? É defeito (a ordem deveria ser definida pela regra) ou é inofensivo?
+Generation and the parity checks run with `PYTHONHASHSEED=0`, which indicates that the iteration order of some `set` may change the moves offered or the result. Where does this happen in the reference engine? Is it a defect (the order should be defined by the rule) or is it harmless?
 
-A conferência de regras precisa de uma referência determinística. Por isso a resposta pode exigir uma correção no Python.
+The rules parity check needs a deterministic reference. So the answer may require a fix in Python.

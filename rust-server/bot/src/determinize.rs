@@ -1,5 +1,5 @@
-//! O sorteio do oculto: a busca joga numa cópia do estado em que o que o herói da perspectiva não
-//! vê foi sorteado de novo entre as hipóteses que o público sustenta.
+//! The hidden draw: the search plays on a copy of the state in which what the perspective hero does not
+//! see was drawn again among the hypotheses the public supports.
 //!
 //! Reference: `automata/runtime/determinize.py` (`determinize`, `_determinize_hero`,
 //! `_apply_loadout_hypothesis`) and `goa2/domain/card_knowledge.py` (the hypotheses, in
@@ -8,15 +8,15 @@
 //! where Python's was wrong: see "What the perspective sees stays" below. The Rust is the reference
 //! for the bot and the generation; the draw is checked against its own record (`tests/hidden.rs`).
 //!
-//! **O que é sorteado.** Só no planejamento (a única fase com compromissos escondidos); em
-//! qualquer outra é só uma cópia, sem gastar palavra. Para cada herói que não é a perspectiva,
-//! colegas inclusive, na ordem da mesa: (1) as cartas que ele confirmou e a perspectiva não vê
-//! voltam à mão (`uncommit_card`, a volta do motor); (2) sorteia um baralho entre as hipóteses de
-//! upgrade que o nível, os itens e as cartas reveladas em público permitem (a mão, o descarte, as
-//! vagas jogadas e o estado de cada carta comum são refeitos); (3) cada carta que ele tinha
-//! confirmado é sorteada de novo da mão nova e confirmada (`commit_card`). A confirmação da
-//! própria perspectiva sai da lista enquanto os outros recomprometem e volta no fim: sem isso a
-//! última confirmação fecharia o planejamento e revelaria as cartas na cópia.
+//! **What is drawn.** Only in planning (the only phase with hidden commitments); in
+//! any other it is just a copy, without spending a word. For each hero who is not the perspective,
+//! teammates included, in table order: (1) the cards they confirmed and the perspective does not see
+//! go back to the hand (`uncommit_card`, the engine's undo); (2) draws a deck among the upgrade hypotheses
+//! that the level, the items and the cards revealed in public allow (the hand, the discard, the
+//! played slots and the state of each ordinary card are redone); (3) each card they had
+//! confirmed is drawn again from the new hand and confirmed (`commit_card`). The perspective's
+//! own confirmation leaves the list while the others recommit and comes back at the end: without that, the
+//! last confirmation would close planning and reveal the cards on the copy.
 //!
 //! **What the perspective sees stays (B12).** The cards a hero has played face up (the played slots)
 //! or discarded this round are public, and the hypotheses of `knowledge::hypotheses` only look at the
@@ -28,16 +28,16 @@
 //! leaves the discard pile in its order (it is public). Where no hypothesis is contradicted the draw
 //! is the same words as before.
 //!
-//! **Uma regra só de "o que o herói X vê".** A regra é `visibility::card_visible_to`, a mesma que
-//! filtra os eventos do servidor; o frontend esconde as mesmas cartas na visão (`view::build`).
-//! Aqui ela decide quais confirmações são segredo para a perspectiva. O teste (`tests/hidden.rs`)
-//! confere o inverso: o que a perspectiva vê (cada carta com `Some(true)` e a visão do frontend
-//! dela) é igual na cópia e no estado verdadeiro.
+//! **A single rule for "what hero X sees".** The rule is `visibility::card_visible_to`, the same one that
+//! filters the server's events; the frontend hides the same cards in the view (`view::build`).
+//! Here it decides which confirmations are secret for the perspective. The test (`tests/hidden.rs`)
+//! checks the inverse: what the perspective sees (each card with `Some(true)` and the frontend view
+//! of it) is equal in the copy and in the true state.
 //!
-//! **Quem chama.** Precisa de `Game::tracks_reveals` ligado (`goa2_bot::create` liga) para as
-//! cartas reveladas limitarem as hipóteses; sem ele o público parece não ter visto nada e as
-//! hipóteses ficam mais largas (o resultado é válido, só menos informado que o do Python). O
-//! estado verdadeiro nunca muda (`st` é uma referência compartilhada).
+//! **Who calls.** It needs `Game::tracks_reveals` on (`goa2_bot::create` turns it on) for the
+//! revealed cards to limit the hypotheses; without it the public seems to have seen nothing and the
+//! hypotheses are wider (the result is valid, only less informed than Python's). The
+//! true state never changes (`st` is a shared reference).
 
 use crate::knowledge::{self, Hypothesis, Items};
 use goa2::data::{CardState, Color, Tier};
@@ -48,24 +48,24 @@ use goa2::error::InputError;
 use goa2::py::PyRandom;
 use std::fmt;
 
-/// Por que o sorteio não saiu. Nenhum dos dois acontece numa partida de verdade: o Python levanta
-/// `ValueError` e `IndexError` nos mesmos casos.
+/// Why the draw did not come out. Neither happens in a real game: Python raises
+/// `ValueError` and `IndexError` in the same cases.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// A perspectiva não é um herói da partida.
+    /// The perspective is not a hero of the game.
     UnknownHero(u8),
-    /// A mão sorteada ficou vazia com uma carta por confirmar.
+    /// The drawn hand ended up empty with a card left to confirm.
     EmptyHand(u8),
-    /// O motor recusou voltar ou confirmar uma carta.
+    /// The engine refused to go back or to confirm a card.
     Engine(InputError),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::UnknownHero(h) => write!(f, "perspectiva desconhecida: herói {h}"),
-            Error::EmptyHand(h) => write!(f, "o herói {h} ficou sem mão para confirmar a carta"),
-            Error::Engine(e) => write!(f, "o motor recusou o sorteio: {e}"),
+            Error::UnknownHero(h) => write!(f, "unknown perspective: hero {h}"),
+            Error::EmptyHand(h) => write!(f, "hero {h} has no hand left to confirm the card"),
+            Error::Engine(e) => write!(f, "the engine refused the draw: {e}"),
         }
     }
 }
@@ -78,9 +78,9 @@ impl From<InputError> for Error {
     }
 }
 
-/// `determinize`: uma cópia de `st` em que o que `perspective` não vê foi sorteado de `rng`.
+/// `determinize`: a copy of `st` in which what `perspective` does not see was drawn from `rng`.
 ///
-/// Fora do planejamento é só a cópia (nenhuma palavra gasta).
+/// Outside planning it is just the copy (no word spent).
 pub fn determinize(
     game: &Game,
     st: &State,
@@ -90,10 +90,10 @@ pub fn determinize(
     draw(game, st, perspective, rng, 0)
 }
 
-/// `determinize` fingindo que as `skipped` primeiras tentativas de achar hipóteses (itens exatos,
-/// depois itens com sobra de efeito) não acharam nenhuma. Os dois caminhos de reserva são defesas
-/// que um jogo de verdade quase nunca aciona; o teste de regressão (`tests/hidden.rs`) os força
-/// para que fiquem cobertos. Não é para uso da busca.
+/// `determinize` pretending that the first `skipped` attempts to find hypotheses (exact items,
+/// then items with leftover effect) found none. The two fallback paths are defenses
+/// that a real game almost never triggers; the regression test (`tests/hidden.rs`) forces them
+/// so that they stay covered. Not for the search's use.
 #[doc(hidden)]
 pub fn determinize_after_failed_attempts(
     game: &Game,
@@ -119,8 +119,8 @@ fn draw(
     if perspective as usize >= game.heroes.len() {
         return Err(Error::UnknownHero(perspective));
     }
-    // A vaga da perspectiva fica aberta: re-confirmar a última carta escondida não pode fechar o
-    // planejamento na cópia (`pending_inputs.pop` do Python; a volta é no fim da lista).
+    // The perspective's slot stays open: re-confirming the last hidden card cannot close
+    // planning on the copy (Python's `pending_inputs.pop`; the return is at the end of the list).
     let own = world
         .pending_inputs
         .iter()
@@ -137,7 +137,7 @@ fn draw(
     Ok(world)
 }
 
-/// `_determinize_hero`: o baralho e as cartas confirmadas de `hero`, sorteados de novo.
+/// `_determinize_hero`: `hero`'s deck and confirmed cards, drawn again.
 fn resample_hero(
     game: &Game,
     st: &mut State,
@@ -153,13 +153,13 @@ fn resample_hero(
         .and_then(|entry| entry.1);
     let second = st.heroes[hero as usize].pending_second;
     let was_done = st.heroes[hero as usize].planning_done;
-    // Só o que a perspectiva não vê é sorteado de novo: no planejamento toda confirmação é segredo.
+    // Only what the perspective does not see is drawn again: in planning every confirmation is secret.
     let hidden = [first, second]
         .into_iter()
         .flatten()
         .filter(|&c| card_visible_to(game, st, c, Some(perspective)) != Some(true))
         .count();
-    // A volta do motor em ordem (a segunda carta antes da primeira): fica tudo coerente.
+    // The engine's return in order (the second card before the first): everything stays coherent.
     for _ in 0..hidden {
         uncommit_card(st, hero)?;
     }
@@ -177,8 +177,8 @@ fn resample_hero(
     };
     let name = game.heroes[hero as usize].name.as_str();
     let hypotheses = if knowledge::has_standard_loadout(name) {
-        // O público (itens e cartas reveladas) limita o baralho; se nada bate, tenta aceitar item
-        // vindo de efeito e, por último, só as cartas reveladas.
+        // The public (items and revealed cards) limits the deck; if nothing matches, it tries to accept an item
+        // coming from an effect and, last, only the revealed cards.
         let mut found = Some(Vec::new());
         for (rung, items) in [Items::Exactly, Items::AtMost, Items::Any]
             .into_iter()
@@ -194,7 +194,7 @@ fn resample_hero(
         }
         found
     } else {
-        // Min, Dodger e Snorri trocam ou derivam cartas: reveladas e itens não dizem o baralho.
+        // Min, Dodger and Snorri swap or derive cards: revealed ones and items do not say the deck.
         fit(knowledge::hypotheses(game, st, hero, Items::Any, false))
     };
     if let Some(list) = hypotheses
@@ -203,8 +203,8 @@ fn resample_hero(
         let pick = rng.randbelow(list.len() as u32) as usize;
         apply(game, st, hero, &list[pick]);
     }
-    // Estrutura que o público não explica: o baralho fica como está e só as confirmações são
-    // sorteadas, da mão que o herói já tem.
+    // A structure the public does not explain: the deck stays as it is and only the confirmations are
+    // drawn, from the hand the hero already has.
 
     for _ in 0..hidden {
         let hand = &st.heroes[hero as usize].hand;
@@ -258,8 +258,8 @@ fn seen_on_table(game: &Game, st: &State, hero: u8, perspective: u8) -> Vec<Card
         .collect()
 }
 
-/// `_apply_loadout_hypothesis`: refaz as cartas comuns (as três cores, níveis I a III) do herói
-/// pelo baralho sorteado, mantendo as especiais e o que já foi jogado ou descartado.
+/// `_apply_loadout_hypothesis`: redoes the hero's ordinary cards (the three colors, levels I to III)
+/// from the drawn deck, keeping the special ones and what was already played or discarded.
 fn apply(game: &Game, st: &mut State, hero: u8, hypothesis: &Hypothesis) {
     let def = |c: CardId| &game.cards[c as usize];
     let ordinary = |c: CardId| ordinary(game, c);
@@ -281,7 +281,7 @@ fn apply(game: &Game, st: &mut State, hero: u8, hypothesis: &Hypothesis) {
     }
 
     let hs = &mut st.heroes[hero as usize];
-    // Onde estava cada carta ativa já jogada (a vaga).
+    // Where each already-played active card was (the slot).
     let played_at: Vec<(CardId, usize)> = hs
         .played
         .iter()

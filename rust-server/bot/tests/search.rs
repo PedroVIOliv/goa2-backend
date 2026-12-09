@@ -1,23 +1,23 @@
-//! B8 do bot: a busca conferida contra o Python.
+//! Bot B8: the search checked against Python.
 //!
-//! **Prova 1** (as 5 partidas da busca com a nota de material, gravadas no B0 com 9, 16 e 32
-//! simulações): o condutor refaz cada partida com a fita (as respostas do Python aplicadas) e, em
-//! cada decisão de busca, o Rust busca também, sobre o mesmo estado, com a regra de bolso do time
-//! semeada como a do Python e o gerador da busca nascido da mesma semente de 256 bits. Confere-se,
-//! decisão a decisão:
+//! **Proof 1** (the 5 search games with the material score, recorded in B0 with 9, 16 and 32
+//! simulations): the conductor redoes each game with the tape (Python's answers applied) and, at
+//! each search decision, Rust also searches, on the same state, with the team's rule of thumb
+//! seeded like Python's and the search generator born from the same 256-bit seed. The following is checked,
+//! decision by decision:
 //!
-//! - o prior de cada opção da raiz (os 64 bits do f64);
-//! - em cada simulação: as palavras que o gerador da busca gastou (antes e depois), as que a regra
-//!   de bolso do time gastou, a opção da raiz que levou a visita, a profundidade, a nota de cada
-//!   folha pedida e o valor devolvido à raiz (os 64 bits);
-//! - por opção da raiz: visitas, soma e soma dos quadrados dos valores, e as mesmas da raiz;
-//! - o filho mais robusto, o lance depois da trava e se a busca nem simulou (um lance só, ou o
-//!   favorito sozinho com menos de 16 simulações).
+//! - the prior of each root option (the 64 bits of the f64);
+//! - in each simulation: the words the search generator spent (before and after), those the team's rule
+//!   of thumb spent, the root option that took the visit, the depth, the score of each
+//!   leaf asked for and the value returned to the root (the 64 bits);
+//! - per root option: visits, sum and sum of squares of the values, and the same for the root;
+//! - the most robust child, the move after the lock and whether the search did not even simulate (a single move, or the
+//!   favorite alone with fewer than 16 simulations).
 //!
-//! A mensagem de falha nomeia a partida, a decisão, a simulação e a opção. Nada leva um gerador à
-//! posição gravada: uma divergência aparece onde nasce e a partida segue com a resposta do Python.
-//! O Linux confere os bits; em outro sistema a conta pode diferir no último bit (`exp`, `tanh`,
-//! `ln` são da libm de cada um) e o teste só relata.
+//! The failure message names the game, the decision, the simulation and the option. Nothing leads a generator to the
+//! recorded position: a divergence shows up where it is born and the game goes on with Python's answer.
+//! Linux checks the bits; on another system the computation may differ in the last bit (`exp`, `tanh`,
+//! `ln` come from each one's libm) and the test only reports.
 
 mod support;
 
@@ -39,11 +39,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use support::{fixtures, heroes, lines, recorded, start};
 
-/// O inteiro decimal de uma semente (até 256 bits) em bytes, o mais significativo primeiro.
+/// The decimal integer of a seed (up to 256 bits) in bytes, most significant first.
 fn decimal_to_be(text: &str) -> Vec<u8> {
     let mut bytes: Vec<u8> = vec![0];
     for digit in text.bytes() {
-        assert!(digit.is_ascii_digit(), "semente {text:?}");
+        assert!(digit.is_ascii_digit(), "seed {text:?}");
         let mut carry = u32::from(digit - b'0');
         for b in bytes.iter_mut().rev() {
             let v = u32::from(*b) * 10 + carry;
@@ -68,8 +68,8 @@ fn hex(x: f64) -> String {
     format!("{:016x}", x.to_bits())
 }
 
-/// No Linux a conta é a mesma bit a bit (a libm do Python é a do Rust); em outro sistema o último
-/// bit pode diferir.
+/// On Linux the computation is the same bit for bit (Python's libm is Rust's); on another system the last
+/// bit may differ.
 fn same(mine: f64, theirs: f64) -> bool {
     if cfg!(target_os = "linux") {
         mine.to_bits() == theirs.to_bits()
@@ -78,8 +78,8 @@ fn same(mine: f64, theirs: f64) -> bool {
     }
 }
 
-/// De onde a folha hybrid tira a nota da rede: a gravada pelo Python (prova 2, a rede fora da
-/// conta) ou a rede de verdade (prova 3).
+/// Where the hybrid leaf takes the network's score from: the one recorded by Python (proof 2, the network out of the
+/// computation) or the real network (proof 3).
 enum Source {
     Feed(Option<f64>),
     Net(Box<NetValue>),
@@ -102,19 +102,19 @@ impl StableValue for Source {
     }
 }
 
-/// O que a folha de um time viu numa folha da busca.
+/// What a team's leaf saw in a search leaf.
 struct LeafSeen {
-    /// A nota que o Python gravou e a que a folha deu.
+    /// The score Python recorded and the one the leaf gave.
     note: f64,
     mine: f64,
-    /// As palavras da regra de bolso da folha, antes e depois, no Rust e no Python.
+    /// The words of the leaf's rule of thumb, before and after, in Rust and in Python.
     words: (u64, u64),
     theirs: (u64, u64),
     reach: Reach,
 }
 
-/// A folha hybrid de um time com as notas gravadas da decisão ao lado: dá a nota e guarda o que
-/// a conferência precisa (o gerador da regra de bolso da folha, folha a folha).
+/// A team's hybrid leaf with the decision's recorded scores beside it: gives the score and keeps what
+/// the check needs (the leaf's rule-of-thumb generator, leaf by leaf).
 struct Judge {
     leaf: HybridLeaf<Source>,
     notes: VecDeque<(f64, u64, u64)>,
@@ -130,7 +130,7 @@ impl Judge {
         }
     }
 
-    /// As folhas gravadas da decisão, na ordem em que as simulações as pedem.
+    /// The decision's recorded leaves, in the order in which the simulations ask for them.
     fn load(&mut self, rec: &Value) {
         self.notes.clear();
         self.seen.clear();
@@ -172,14 +172,14 @@ impl Leaf for Judge {
     }
 }
 
-/// O erro que a conferência tolera na nota da rede (`|a - b| / max(1, |b|)`, o de `rede.json`).
+/// The error the check tolerates in the network's score (`|a - b| / max(1, |b|)`, that of `rede.json`).
 const NET_TOLERANCE: f64 = 1e-5;
 
 fn close(mine: f64, theirs: f64) -> bool {
     (mine - theirs).abs() / theirs.abs().max(1.0) <= NET_TOLERANCE
 }
 
-/// O que cada simulação deixou, na ordem.
+/// What each simulation left, in order.
 #[derive(Default)]
 struct Collector {
     sims: Vec<Sim>,
@@ -207,7 +207,7 @@ impl Watch for Collector {
     }
 }
 
-/// O que o teste conta e o que diverge.
+/// What the test counts and what diverges.
 #[derive(Default)]
 struct Report {
     decisions: u32,
@@ -223,30 +223,30 @@ struct Report {
     priors_equal: u32,
     chosen: u32,
     chosen_equal: u32,
-    /// As raízes em que a trava trocou o lance do filho mais robusto.
+    /// The roots where the lock swapped the most robust child's move.
     lock_changed: u32,
     spent: std::time::Duration,
     diverged: Vec<String>,
-    /// Com a rede de verdade (prova 3) os bits da nota diferem do Python por natureza: o que
-    /// diverge vai para `soft`, para ser lido, e só as folhas e os lances são julgados.
+    /// With the real network (proof 3) the score's bits differ from Python's by nature: what
+    /// diverges goes to `soft`, to be read, and only the leaves and the moves are judged.
     soft_mode: bool,
     soft: Vec<String>,
-    /// As folhas pedidas e o que a folha hybrid fez com cada uma.
+    /// The leaves asked for and what the hybrid leaf did with each.
     leaves: u32,
     leaves_words_equal: u32,
     leaves_already: u32,
     leaves_played: u32,
     leaves_over: u32,
-    /// Prova 3: as folhas cuja nota da rede ficou dentro da tolerância da gravada e a maior diferença.
+    /// Proof 3: the leaves whose network score stayed within the recorded one's tolerance and the largest difference.
     leaves_close: u32,
     leaves_compared: u32,
     leaf_worst: f64,
-    /// Prova 3: decisões em que todas as simulações seguiram o caminho do Python, e as outras.
+    /// Proof 3: decisions in which all the simulations followed Python's path, and the others.
     decisions_same_path: u32,
     decisions_other_path: u32,
-    /// Prova 3: uma linha por decisão em que o lance saiu diferente do Python.
+    /// Proof 3: one line per decision in which the move came out different from Python's.
     moved: Vec<String>,
-    /// Dessas, as que o empate explica (a diferença das médias cabe na tolerância da rede).
+    /// Of those, the ones that the tie explains (the difference of the means fits in the network's tolerance).
     moved_by_tie: u32,
 }
 
@@ -299,15 +299,15 @@ struct Replay<'a> {
     tape: Tape,
     decisions: &'a [Value],
     name: &'a str,
-    /// Por time (índice de `Team`): a semente da busca e a regra de bolso.
+    /// Per team (`Team` index): the search seed and the rule of thumb.
     seeds: [Vec<u8>; 2],
     thumbs: [Thumb; 2],
     search: Search,
     cfg: SearchConfig,
-    /// Provas 2 e 3: a folha é a hybrid (a regra de bolso da folha de cada time e a nota da rede,
-    /// a gravada ou a de verdade), não a de material.
+    /// Proofs 2 and 3: the leaf is the hybrid (each team's leaf rule of thumb and the network's score,
+    /// the recorded one or the real one), not the material one.
     judges: Option<[Judge; 2]>,
-    /// Guarda os erros da busca em vez de contá-los como divergência (o teste do laço).
+    /// Keeps the search's errors instead of counting them as a divergence (the loop test).
     errors: Option<Vec<SearchError>>,
     report: Report,
 }
@@ -324,7 +324,7 @@ impl Replay<'_> {
         let n = rec["n"].as_u64().unwrap_or(0);
         let name = self.name.to_string();
         let team = game.heroes[root.owner as usize].team.index();
-        // O agente do Python de regra de bolso do time: o índice 0 (vermelho) ou 3 (azul).
+        // Python's team rule-of-thumb agent: index 0 (red) or 3 (blue).
         let agent_index = (team * 3) as u64;
         let mut collector = Collector::default();
         let before = self.thumbs[team].words_drawn(root.owner);
@@ -346,7 +346,7 @@ impl Replay<'_> {
                     .run(&query, &mut self.thumbs[team], judge, &mut collector);
                 if out.is_ok() && !judge.notes.is_empty() {
                     self.report.diverge(format!(
-                        "{name} decisão {n}: sobraram {} notas de folha gravadas",
+                        "{name} decision {n}: {} recorded leaf scores left over",
                         judge.notes.len()
                     ));
                 }
@@ -368,7 +368,7 @@ impl Replay<'_> {
             Err(e) => {
                 match self.errors.as_mut() {
                     Some(errors) => errors.push(e),
-                    None => r.diverge(format!("{name} decisão {n}: a busca falhou: {e}")),
+                    None => r.diverge(format!("{name} decision {n}: the search failed: {e}")),
                 }
                 return;
             }
@@ -376,14 +376,14 @@ impl Replay<'_> {
         let theirs_legal = rec["legal"].as_array().map_or(0, Vec::len);
         if theirs_legal != legal.len() {
             r.diverge(format!(
-                "{name} decisão {n}: {} opções no Rust, {theirs_legal} no Python",
+                "{name} decision {n}: {} options in Rust, {theirs_legal} in Python",
                 legal.len()
             ));
             return;
         }
         let option_name = |j: usize| format!("{} ({})", j, rec["legal"][j]);
 
-        // Se a busca nem simulou.
+        // Whether the search did not even simulate.
         let skipped = match outcome.skipped {
             Some(Skipped::Singleton) => Some("singleton"),
             Some(Skipped::Settled) => Some("settled"),
@@ -391,7 +391,7 @@ impl Replay<'_> {
         };
         if skipped != rec["skipped"].as_str() {
             r.diverge(format!(
-                "{name} decisão {n}: pulou? Rust {skipped:?}, Python {}",
+                "{name} decision {n}: skipped? Rust {skipped:?}, Python {}",
                 rec["skipped"]
             ));
             return;
@@ -402,7 +402,7 @@ impl Replay<'_> {
             None => r.simulated += 1,
         }
 
-        // Os priors de cada opção.
+        // The priors of each option.
         let priors = self.search.priors();
         for (j, theirs) in rec["priors"].as_array().expect("priors").iter().enumerate() {
             let mine = priors.get(j).copied();
@@ -411,7 +411,7 @@ impl Replay<'_> {
                 (Some(m), Some(t)) if same(m, t) => r.priors_equal += 1,
                 (None, None) => r.priors_equal += 1,
                 (m, t) => r.diverge(format!(
-                    "{name} decisão {n} opção {}: prior Rust {}, Python {}",
+                    "{name} decision {n} option {}: prior Rust {}, Python {}",
                     option_name(j),
                     m.map_or("-".into(), hex),
                     t.map_or("-".into(), hex)
@@ -419,7 +419,7 @@ impl Replay<'_> {
             }
         }
 
-        // Cada simulação. Com a nota da rede de verdade os bits diferem: compara-se na tolerância dela.
+        // Each simulation. With the real network's score the bits differ: it is compared within its tolerance.
         let soft = r.soft_mode;
         let eq = move |mine: f64, theirs: f64| {
             if soft {
@@ -429,11 +429,11 @@ impl Replay<'_> {
             }
         };
         let sims = rec["sims"].as_array().expect("sims");
-        // Todas as simulações seguiram o caminho do Python (palavras sorteadas, opção, profundidade).
+        // All the simulations followed Python's path (words drawn, option, depth).
         let mut path_ok = collector.sims.len() == sims.len();
         if collector.sims.len() != sims.len() {
             r.diverge(format!(
-                "{name} decisão {n}: {} simulações no Rust, {} no Python",
+                "{name} decision {n}: {} simulations in Rust, {} in Python",
                 collector.sims.len(),
                 sims.len()
             ));
@@ -446,7 +446,7 @@ impl Replay<'_> {
                     r.sim_fields_equal += 1;
                 } else {
                     r.diverge(format!(
-                        "{name} decisão {n} simulação {i}: {what} Rust {mine}, Python {theirs}"
+                        "{name} decision {n} simulation {i}: {what} Rust {mine}, Python {theirs}"
                     ));
                 }
             };
@@ -456,12 +456,12 @@ impl Replay<'_> {
                 w[1].as_u64().unwrap_or(u64::MAX),
             );
             check(
-                "palavras da busca",
+                "search words",
                 mine.words == (w0, w1),
                 format!("{:?}", mine.words),
                 format!("({w0}, {w1})"),
             );
-            // As palavras da regra de bolso do time: as dela na lista `ag`, ou nenhuma gasta.
+            // The team's rule-of-thumb words: its own in the `ag` list, or none spent.
             let theirs_agent = theirs["ag"]
                 .as_array()
                 .and_then(|l| l.iter().find(|a| a[0].as_u64() == Some(agent_index)))
@@ -473,7 +473,7 @@ impl Replay<'_> {
                 });
             let agent_ok = theirs_agent.map_or(mine.agent.0 == mine.agent.1, |t| t == mine.agent);
             check(
-                "palavras da regra de bolso",
+                "rule-of-thumb words",
                 agent_ok,
                 format!("{:?}", mine.agent),
                 format!("{theirs_agent:?}"),
@@ -483,18 +483,18 @@ impl Replay<'_> {
                 && mine.child == theirs["child"].as_u64().map(|c| c as usize)
                 && Some(mine.depth as u64) == theirs["depth"].as_u64();
             check(
-                "opção da raiz",
+                "root option",
                 mine.child == theirs["child"].as_u64().map(|c| c as usize),
                 format!("{:?}", mine.child),
                 theirs["child"].to_string(),
             );
             check(
-                "profundidade",
+                "depth",
                 Some(mine.depth as u64) == theirs["depth"].as_u64(),
                 mine.depth.to_string(),
                 theirs["depth"].to_string(),
             );
-            // Com a rede, cada folha é `[nota, palavras da folha antes, depois]`.
+            // With the network, each leaf is `[score, leaf words before, after]`.
             let leaves: Vec<Option<f64>> = theirs["leaves"]
                 .as_array()
                 .expect("leaves")
@@ -502,7 +502,7 @@ impl Replay<'_> {
                 .map(|l| if l.is_array() { bits(&l[0]) } else { bits(l) })
                 .collect();
             check(
-                "folhas",
+                "leaves",
                 leaves.len() == mine.leaves.len()
                     && leaves
                         .iter()
@@ -522,7 +522,7 @@ impl Replay<'_> {
             );
         }
 
-        // A folha hybrid, folha a folha: as palavras da regra de bolso da folha e como chegou à nota.
+        // The hybrid leaf, leaf by leaf: the leaf's rule-of-thumb words and how it reached the score.
         if let Some(judges) = self.judges.as_ref() {
             let seen = &judges[team].seen;
             for (k, l) in seen.iter().enumerate() {
@@ -536,15 +536,15 @@ impl Replay<'_> {
                     r.leaves_words_equal += 1;
                 } else if !soft || path_ok {
                     r.diverge(format!(
-                        "{name} decisão {n} folha {k}: palavras da folha Rust {:?}, Python {:?}",
+                        "{name} decision {n} leaf {k}: leaf words Rust {:?}, Python {:?}",
                         l.words, l.theirs
                     ));
                 }
-                // O fim de jogo vale exatamente -1 ou 1, e a rede nunca dá isso.
+                // The end of the game is worth exactly -1 or 1, and the network never gives that.
                 let python_over = l.note.abs() == 1.0;
                 if (l.reach == Reach::Over) != python_over && (!soft || path_ok) {
                     r.diverge(format!(
-                        "{name} decisão {n} folha {k}: fim de jogo? Rust {:?}, nota do Python {}",
+                        "{name} decision {n} leaf {k}: game over? Rust {:?}, Python score {}",
                         l.reach,
                         hex(l.note)
                     ));
@@ -557,7 +557,7 @@ impl Replay<'_> {
                         r.leaves_close += 1;
                     } else {
                         r.diverge(format!(
-                            "{name} decisão {n} folha {k}: nota da rede Rust {} Python {} (diferença {diff:.2e})",
+                            "{name} decision {n} leaf {k}: network score Rust {} Python {} (difference {diff:.2e})",
                             l.mine, l.note
                         ));
                     }
@@ -572,7 +572,7 @@ impl Replay<'_> {
             }
         }
 
-        // As estatísticas de cada opção e da raiz.
+        // The statistics of each option and of the root.
         let stats = self.search.root_stats();
         for (j, theirs) in rec["stats"].as_array().expect("stats").iter().enumerate() {
             r.options += 1;
@@ -595,7 +595,7 @@ impl Replay<'_> {
                 r.options_equal += 1;
             } else {
                 r.diverge(format!(
-                    "{name} decisão {n} opção {}: visitas/soma/quadrados Rust {:?}, Python {theirs}",
+                    "{name} decision {n} option {}: visits/sum/squares Rust {:?}, Python {theirs}",
                     option_name(j),
                     mine.map(|m| (m.visits, hex(m.total), hex(m.total_sq)))
                 ));
@@ -611,28 +611,28 @@ impl Replay<'_> {
             r.options_equal += 1;
         } else {
             r.diverge(format!(
-                "{name} decisão {n} raiz: Rust ({}, {}, {}), Python {theirs_root}",
+                "{name} decision {n} root: Rust ({}, {}, {}), Python {theirs_root}",
                 root_total.visits,
                 hex(root_total.total),
                 hex(root_total.total_sq)
             ));
         }
 
-        // O filho mais robusto e o lance depois da trava.
+        // The most robust child and the move after the lock.
         for (what, mine, theirs) in [
-            ("filho mais robusto", outcome.best, &rec["best"]),
-            ("lance depois da trava", outcome.selected, &rec["selected"]),
+            ("most robust child", outcome.best, &rec["best"]),
+            ("move after the lock", outcome.selected, &rec["selected"]),
         ] {
             r.chosen += 1;
             if theirs.as_u64() == Some(mine as u64) {
                 r.chosen_equal += 1;
             } else {
                 r.diverge(format!(
-                    "{name} decisão {n}: {what} Rust {} Python {theirs}",
+                    "{name} decision {n}: {what} Rust {} Python {theirs}",
                     option_name(mine.min(legal.len() - 1))
                 ));
-                if soft && what == "lance depois da trava" {
-                    // As duas opções, vistas pelo Python e pelo Rust: visitas e média do prêmio.
+                if soft && what == "move after the lock" {
+                    // The two options, as seen by Python and by Rust: visits and mean reward.
                     let python = |j: usize| {
                         rec["stats"][j].as_array().map(|s| {
                             let visits = s[0].as_u64().unwrap_or(0);
@@ -657,7 +657,7 @@ impl Replay<'_> {
                         r.moved_by_tie += 1;
                     }
                     r.moved.push(format!(
-                        "{name} decisão {n}: Python {} (visitas, média {:?}), Rust {} ({:?}); no Python a diferença das médias é {gap:.2e}; no Rust {:?} e {:?}",
+                        "{name} decision {n}: Python {} (visits, mean {:?}), Rust {} ({:?}); in Python the difference of the means is {gap:.2e}; in Rust {:?} and {:?}",
                         option_name(theirs_pick.min(legal.len() - 1)),
                         python(theirs_pick),
                         option_name(mine.min(legal.len() - 1)),
@@ -672,7 +672,7 @@ impl Replay<'_> {
             r.lock_changed += 1;
         }
 
-        // As palavras que a regra de bolso do time gastou na decisão inteira.
+        // The words the team's rule of thumb spent in the whole decision.
         let theirs_agent = rec["ag"]
             .as_array()
             .and_then(|l| l.iter().find(|a| a[0].as_u64() == Some(agent_index)))
@@ -685,7 +685,7 @@ impl Replay<'_> {
         let ok = theirs_agent.map_or(before == after, |t| t == (before, after));
         if !ok {
             r.diverge(format!(
-                "{name} decisão {n}: palavras da regra de bolso na decisão Rust ({before}, {after}), Python {theirs_agent:?}"
+                "{name} decision {n}: rule-of-thumb words in the decision Rust ({before}, {after}), Python {theirs_agent:?}"
             ));
         }
     }
@@ -737,9 +737,9 @@ impl Agent for Replay<'_> {
     }
 }
 
-/// A regra de bolso de um time, como a do Python: `HeuristicAgent(semente_de_ambiente,
-/// live_hints=True)`, sem `try_upgrades` (o upgrade tem agente à parte). `memos`: os cadernos de
-/// texto da partida (globais do processo no Python, de onde todos os agentes bebem).
+/// A team's rule of thumb, like Python's: `HeuristicAgent(environment_seed,
+/// live_hints=True)`, without `try_upgrades` (the upgrade has a separate agent). `memos`: the game's text
+/// notebooks (process globals in Python, from which all the agents drink).
 fn team_thumb(game: &Game, seed: &str, memos: &Memos) -> Thumb {
     let config = Config {
         try_upgrades: false,
@@ -748,15 +748,15 @@ fn team_thumb(game: &Game, seed: &str, memos: &Memos) -> Thumb {
     Thumb::for_team_sharing(game, &decimal_to_be(seed), config, memos.clone())
 }
 
-/// A nota que a folha da busca dá.
+/// The score the search leaf gives.
 #[derive(Copy, Clone, PartialEq)]
 enum Leaves {
-    /// A de material (prova 1).
+    /// The material one (proof 1).
     Material,
-    /// A folha hybrid com a nota da rede **gravada** (prova 2): a regra de bolso da folha, a
-    /// fronteira estável e o gerador da folha são os do Rust; só a conta da rede é do Python.
+    /// The hybrid leaf with the **recorded** network score (proof 2): the leaf's rule of thumb, the
+    /// stable boundary and the leaf's generator are Rust's; only the network's computation is Python's.
     Notes,
-    /// A folha hybrid com a rede do Rust (prova 3).
+    /// The hybrid leaf with Rust's network (proof 3).
     Net,
 }
 
@@ -764,21 +764,21 @@ fn follow(file: &str, expected_games: usize, leaves: Leaves) -> Report {
     follow_with(file, expected_games, leaves, |_| (), None).0
 }
 
-/// Os pesos de produção da rede (h3-b), carregados uma vez.
+/// The network's production weights (h3-b), loaded once.
 fn weights() -> Arc<Net> {
     static NET: std::sync::OnceLock<Arc<Net>> = std::sync::OnceLock::new();
     Arc::clone(NET.get_or_init(|| {
-        Arc::new(Net::load(&fixtures().join("../rede/h3-b.goa2net")).expect("rede"))
+        Arc::new(Net::load(&fixtures().join("../rede/h3-b.goa2net")).expect("network"))
     }))
 }
 
-/// A folha hybrid de um time, com a nota que `leaves` pede.
+/// A team's hybrid leaf, with the score that `leaves` asks for.
 fn hybrid_judge(game: &Game, env: &str, leaves: Leaves, memos: &Memos) -> Judge {
     let source = if leaves == Leaves::Net {
-        let schemas = Schemas::load(&fixtures().join("../rede")).expect("esquemas");
-        let translator = Translator::new(&schemas).expect("tradutor");
+        let schemas = Schemas::load(&fixtures().join("../rede")).expect("schemas");
+        let translator = Translator::new(&schemas).expect("translator");
         Source::Net(Box::new(
-            NetValue::new(weights(), translator).expect("os esquemas da rede"),
+            NetValue::new(weights(), translator).expect("the network's schemas"),
         ))
     } else {
         Source::Feed(None)
@@ -786,7 +786,7 @@ fn hybrid_judge(game: &Game, env: &str, leaves: Leaves, memos: &Memos) -> Judge 
     Judge::new(team_thumb(game, env, memos), source)
 }
 
-/// `follow` com a configuração mexida; com `errors`, os erros da busca voltam em vez de divergir.
+/// `follow` with the configuration tweaked; with `errors`, the search's errors come back instead of diverging.
 fn follow_with(
     file: &str,
     expected_games: usize,
@@ -799,13 +799,13 @@ fn follow_with(
     let mut total = Report::default();
     let mut failed = Vec::new();
     for rec in &games[1..] {
-        let name = rec["name"].as_str().expect("nome");
+        let name = rec["name"].as_str().expect("name");
         let (game, mut st, _) = start(&heroes, rec);
         let memos = Memos::new(&game);
-        let decisions = rec["decisions"].as_array().expect("decisões");
+        let decisions = rec["decisions"].as_array().expect("decisions");
         let seeds = &rec["seeds"];
-        let text = |k: &str| seeds[k].as_str().expect("semente").to_string();
-        let iterations = rec["iterations"].as_u64().expect("simulações") as u32;
+        let text = |k: &str| seeds[k].as_str().expect("seed").to_string();
+        let iterations = rec["iterations"].as_u64().expect("simulations") as u32;
         let mut cfg = SearchConfig::production(iterations);
         tweak(&mut cfg);
         let mut replay = Replay {
@@ -902,10 +902,10 @@ fn decimal_seeds_become_the_python_integers() {
 
 fn show(label: &str, r: &Report) {
     eprintln!(
-        "{label}: {} decisões de busca ({} simuladas, {} de um lance só, {} com o favorito sozinho), \
-         {} simulações ({} de {} campos iguais), {} de {} priors iguais, {} de {} opções e raízes \
-         iguais, {} de {} lances iguais ({} em que a trava trocou o filho mais robusto), {} divergências; \
-         {:.2} s de busca",
+        "{label}: {} search decisions ({} simulated, {} with a single move, {} with the favorite alone), \
+         {} simulations ({} of {} equal fields), {} of {} equal priors, {} of {} equal options and roots \
+         equal, {} of {} equal moves ({} in which the lock swapped the most robust child), {} divergences; \
+         {:.2} s of search",
         r.decisions,
         r.simulated,
         r.skipped_singleton,
@@ -925,7 +925,7 @@ fn show(label: &str, r: &Report) {
     );
 }
 
-/// No Linux a conta é a mesma bit a bit: qualquer divergência falha; em outro sistema só se mostra.
+/// On Linux the computation is the same bit for bit: any divergence fails; on another system it is only shown.
 fn judge(r: &Report, decisions: u32) {
     if cfg!(target_os = "linux") {
         assert!(r.diverged.is_empty(), "{}", r.diverged.join("\n"));
@@ -938,27 +938,27 @@ fn judge(r: &Report, decisions: u32) {
     }
 }
 
-/// A prova 1: a busca com a nota de material, nas 5 partidas gravadas.
+/// Proof 1: the search with the material score, on the 5 recorded games.
 #[test]
 fn proof_1_the_material_search_matches_python_decision_by_decision() {
     let r = follow("busca-material.jsonl.gz", 5, Leaves::Material);
-    show("prova 1", &r);
+    show("proof 1", &r);
     judge(&r, 307);
 }
 
-/// A prova 2: a busca com a folha hybrid de produção, com a nota da rede **gravada** (a conta da
-/// rede fica de fora; ela é a prova 3), nas 5 partidas da rede. A fronteira estável, a regra de bolso
-/// da folha (com o gerador semeado como o do Python e vivo a partida inteira), a árvore, o sorteio,
-/// a trava e a regra de bolso jogando por todos têm de dar o mesmo que o Python com a rede: as
-/// palavras que o gerador da folha gasta em cada folha, o fim de jogo (nota exata de -1 ou 1) e os
-/// bits de tudo o que a prova 1 confere.
+/// Proof 2: the search with the production hybrid leaf, with the **recorded** network score (the network's
+/// computation stays out; that is proof 3), on the 5 network games. The stable boundary, the leaf's rule of thumb
+/// (with the generator seeded like Python's and alive the whole game), the tree, the draw,
+/// the lock and the rule of thumb playing for everyone have to give the same as Python with the network: the
+/// words that the leaf's generator spends at each leaf, the end of the game (an exact score of -1 or 1) and the
+/// bits of everything proof 1 checks.
 #[test]
 fn proof_2_the_hybrid_leaf_with_the_recorded_net_notes_matches_python() {
     let r = follow("busca-rede.jsonl.gz", 5, Leaves::Notes);
-    show("prova 2", &r);
+    show("proof 2", &r);
     eprintln!(
-        "prova 2: {} folhas ({} já na fronteira, {} jogadas até a fronteira, {} de fim de jogo); \
-         {} com as palavras da regra de bolso da folha iguais",
+        "proof 2: {} leaves ({} already at the boundary, {} played to the boundary, {} game over); \
+         {} with equal leaf rule-of-thumb words",
         r.leaves, r.leaves_already, r.leaves_played, r.leaves_over, r.leaves_words_equal
     );
     judge(&r, 357);
@@ -968,19 +968,19 @@ fn proof_2_the_hybrid_leaf_with_the_recorded_net_notes_matches_python() {
     }
 }
 
-/// A prova 3: a mesma busca com a rede **do Rust** no lugar da nota gravada. A nota da rede difere
-/// da do PyTorch na tolerância dela (`rede.json`), então os bits da árvore não batem; o que se
-/// confere é cada folha dentro da tolerância e o lance escolhido. Cada decisão em que o lance sai
-/// diferente é listada, com as visitas e a média de cada opção; só vale um empate em que as médias
-/// diferem menos que a tolerância da rede.
+/// Proof 3: the same search with **Rust's** network in place of the recorded score. The network's score differs
+/// from PyTorch's within its tolerance (`rede.json`), so the tree's bits do not match; what is
+/// checked is each leaf within the tolerance and the move chosen. Each decision in which the move comes out
+/// different is listed, with the visits and the mean of each option; only a tie in which the means
+/// differ by less than the network's tolerance is accepted.
 #[test]
 fn proof_3_the_hybrid_leaf_with_the_rust_net_picks_the_same_moves() {
     let r = follow("busca-rede.jsonl.gz", 5, Leaves::Net);
-    show("prova 3", &r);
+    show("proof 3", &r);
     eprintln!(
-        "prova 3: {} folhas ({} já na fronteira, {} jogadas até a fronteira, {} de fim de jogo), \
-         {} com as palavras da regra de bolso da folha iguais; {} decisões seguiram o caminho do \
-         Python, {} saíram dele; {} folhas comparadas, {} dentro da tolerância, pior diferença {:.2e}",
+        "proof 3: {} leaves ({} already at the boundary, {} played to the boundary, {} game over), \
+         {} with equal leaf rule-of-thumb words; {} decisions followed Python's \
+         path, {} left it; {} leaves compared, {} within the tolerance, worst difference {:.2e}",
         r.leaves,
         r.leaves_already,
         r.leaves_played,
@@ -993,13 +993,13 @@ fn proof_3_the_hybrid_leaf_with_the_rust_net_picks_the_same_moves() {
         r.leaf_worst
     );
     for m in &r.moved {
-        eprintln!("prova 3, lance diferente: {m}");
+        eprintln!("proof 3, different move: {m}");
     }
     for d in r.soft.iter().take(40) {
-        eprintln!("prova 3, divergência: {d}");
+        eprintln!("proof 3, divergence: {d}");
     }
     eprintln!(
-        "prova 3: {} lances diferentes, {} explicados pelo empate",
+        "proof 3: {} different moves, {} explained by the tie",
         r.moved.len(),
         r.moved_by_tie
     );
@@ -1008,10 +1008,10 @@ fn proof_3_the_hybrid_leaf_with_the_rust_net_picks_the_same_moves() {
     assert_eq!(r.moved.len() as u32, r.moved_by_tie);
 }
 
-/// O que o Python faz num laço: a guarda dispara, o erro sobe pela busca e derruba a decisão (e,
-/// no gerador, a partida), sem uma jogada de reserva. Aqui o teto de voltas do laço de uma
-/// simulação vai a 1, o que toda simulação estoura: cada decisão simulada volta com
-/// `AdvanceLimit`, nunca com um lance.
+/// What Python does in a loop: the guard fires, the error goes up through the search and brings down the decision (and,
+/// in the generator, the game), with no fallback move. Here the cap of loop turns of a
+/// simulation goes to 1, which every simulation blows: each simulated decision comes back with
+/// `AdvanceLimit`, never with a move.
 #[test]
 fn a_runaway_simulation_aborts_the_decision_with_an_error() {
     let (r, errors) = follow_with(
@@ -1021,8 +1021,8 @@ fn a_runaway_simulation_aborts_the_decision_with_an_error() {
         |cfg| cfg.max_advance_steps = 1,
         Some(()),
     );
-    assert!(r.diverged.is_empty() || r.diverged.iter().all(|d| !d.contains("a busca falhou")));
-    assert!(!errors.is_empty(), "nenhuma busca estourou o teto");
+    assert!(r.diverged.is_empty() || r.diverged.iter().all(|d| !d.contains("the search failed")));
+    assert!(!errors.is_empty(), "no search blew the cap");
     assert!(
         errors
             .iter()
@@ -1031,7 +1031,7 @@ fn a_runaway_simulation_aborts_the_decision_with_an_error() {
     );
 }
 
-/// O `Tape` que liga os números do pedido (a regra de bolso do time os lê nas posições guardadas).
+/// The `Tape` that turns on the request's numbers (the team's rule of thumb reads them in the stored positions).
 struct Numbered(Tape);
 
 impl Agent for Numbered {
@@ -1048,7 +1048,7 @@ impl Agent for Numbered {
     }
 }
 
-/// Guarda o estado de cada decisão de planejamento, com o herói que decide.
+/// Stores the state of each planning decision, with the hero who decides.
 struct Positions(Vec<(State, u8)>);
 
 impl goa2_bot::Observer for Positions {
@@ -1059,7 +1059,7 @@ impl goa2_bot::Observer for Positions {
     }
 }
 
-/// Guarda o estado de toda decisão (planejamento e pedido), com a decisão da busca que ela é.
+/// Stores the state of every decision (planning and request), with the search decision it is.
 struct Everything(Vec<(State, goa2_bot::search::Decision, u8)>);
 
 impl goa2_bot::Observer for Everything {
@@ -1072,8 +1072,8 @@ impl goa2_bot::Observer for Everything {
                 self.0
                     .push((st.clone(), Decision::Card { hero, window }, hero));
             }
-            // A busca só ramifica onde a escolha está nas opções (o upgrade e os pedidos sem opção
-            // não são decisão dela).
+            // The search only branches where the choice is in the options (the upgrade and requests without an option
+            // are not its decision).
             Move::Input { hero, kind, .. } => {
                 if kind != goa2::engine::ReqKind::UpgradePhase
                     && st.request.as_ref().is_some_and(|r| !r.options.is_empty())
@@ -1085,9 +1085,9 @@ impl goa2_bot::Observer for Everything {
     }
 }
 
-/// O fim de jogo no caminho da folha: numa partida completa gravada (o Python a jogou até o fim),
-/// a folha hybrid, partindo das últimas decisões, chega ao fim de jogo antes da próxima fronteira
-/// estável e dá exatamente -1 ou 1 sem pedir a rede; as outras chegam a uma fronteira e pedem.
+/// The end of the game on the leaf's path: in a complete recorded game (Python played it to the end),
+/// the hybrid leaf, starting from the last decisions, reaches the end of the game before the next stable
+/// boundary and gives exactly -1 or 1 without asking for the network; the others reach a boundary and ask.
 #[test]
 fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
     let heroes = heroes();
@@ -1095,12 +1095,12 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
     let rec = source[1..]
         .iter()
         .find(|g| g["name"] == "h-1v1-arien-brogan-completa")
-        .expect("a partida completa");
+        .expect("the complete game");
     let (game, mut st, _) = start(&heroes, rec);
     let mut tape = Numbered(Tape::new(
         rec["decisions"]
             .as_array()
-            .expect("decisões")
+            .expect("decisions")
             .iter()
             .map(recorded)
             .collect(),
@@ -1110,7 +1110,7 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
         max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
         ..Limits::default()
     };
-    play(&game, &mut st, &mut tape, limits, &mut all).expect("joga");
+    play(&game, &mut st, &mut tape, limits, &mut all).expect("plays");
     assert_eq!(st.phase, goa2::domain::state::Phase::GameOver);
     let (mut over, mut asked) = (0, 0);
     for (state, decision, owner) in all.0.iter().rev().take(60) {
@@ -1127,7 +1127,7 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
             owner: *owner,
             decision: *decision,
         };
-        let value = leaf.value(&at).expect("a folha");
+        let value = leaf.value(&at).expect("the leaf");
         match leaf.last() {
             Some((Reach::Over, None)) => {
                 over += 1;
@@ -1141,22 +1141,22 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
         }
     }
     eprintln!(
-        "fim de jogo: das últimas 60 decisões, {over} dão ±1 sem a rede e {asked} pedem a rede"
+        "game over: of the last 60 decisions, {over} give ±1 without the network and {asked} ask for the network"
     );
     assert!(
         over > 0 && asked > 0,
-        "{over} de fim de jogo, {asked} na rede"
+        "{over} game over, {asked} on the network"
     );
 }
 
-/// A régua da busca: simulações de 2 rodadas por segundo e milissegundos por decisão, num núcleo,
-/// nas posições de planejamento que o Python mede em `tools/conferencia/bot/regua_busca.py` (as
-/// mesmas três partidas da regra de bolso, as mesmas constantes de amostragem). A busca é a de
-/// produção com a nota de material; a regra de bolso do time vive a passada inteira, como o agente
-/// do Python. Rode num núcleo só:
+/// The search benchmark: simulations of 2 rounds per second and milliseconds per decision, on one core,
+/// on the planning positions that Python measures in `tools/conferencia/bot/regua_busca.py` (the
+/// same three rule-of-thumb games, the same sampling constants). The search is the
+/// production one with the material score; the team's rule of thumb lives the whole pass, like Python's
+/// agent. Run on a single core:
 /// `taskset -c 5 nice -n 19 cargo test --release -p goa2-bot --test search search_ruler -- --ignored --nocapture`.
 #[test]
-#[ignore = "régua: mede, não confere"]
+#[ignore = "benchmark: measures, does not check"]
 fn search_ruler() {
     const GAMES: [&str; 3] = [
         "h-1v1-arien-brogan",
@@ -1174,12 +1174,12 @@ fn search_ruler() {
         let rec = source[1..]
             .iter()
             .find(|g| g["name"] == name)
-            .unwrap_or_else(|| panic!("a partida {name}"));
+            .unwrap_or_else(|| panic!("the game {name}"));
         let (game, mut st, _) = start(&heroes, rec);
         let mut tape = Numbered(Tape::new(
             rec["decisions"]
                 .as_array()
-                .expect("decisões")
+                .expect("decisions")
                 .iter()
                 .map(recorded)
                 .collect(),
@@ -1189,18 +1189,18 @@ fn search_ruler() {
             max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
             ..Limits::default()
         };
-        play(&game, &mut st, &mut tape, limits, &mut all).expect("joga");
+        play(&game, &mut st, &mut tape, limits, &mut all).expect("plays");
         let sample: Vec<_> = all.0.into_iter().step_by(STEP).take(CAP).collect();
-        let size = rec["red"].as_array().expect("time").len();
+        let size = rec["red"].as_array().expect("team").len();
         tables.push((format!("{size}v{size}"), game, sample));
     }
     let config = Config {
         try_upgrades: false,
         ..Config::production()
     };
-    // Cada passada mede a mesma busca duas vezes, uma a seguir à outra: sem prazo nem pedido de
-    // parar (o `Control` vazio, o caminho de antes do B11a) e com os dois ligados (um prazo de uma
-    // hora e o sinal desligado), que é o custo da conferência a cada 8 passos do simulador.
+    // Each pass measures the same search twice, one after the other: with no deadline nor stop
+    // request (the empty `Control`, the path from before B11a) and with both on (a one-hour
+    // deadline and the signal off), which is the cost of the check every 8 simulator steps.
     let stop = std::sync::atomic::AtomicBool::new(false);
     for iterations in [9u32, 16, 32] {
         let cfg = SearchConfig::production(iterations);
@@ -1248,7 +1248,7 @@ fn search_ruler() {
                         let t0 = std::time::Instant::now();
                         let out = search
                             .run_with(&query, thumbs, &mut Material, &mut (), control)
-                            .expect("busca");
+                            .expect("search");
                         let dt = t0.elapsed().as_secs_f64();
                         secs += dt;
                         if out.simulations > 0 {
@@ -1270,10 +1270,10 @@ fn search_ruler() {
             let (secs, sims, searched, positions) = runs[0];
             let median = runs[runs.len() / 2].0;
             eprintln!(
-                "{} {iterations:>2} simulações{}: {positions} posições, {searched} buscadas, {sims} simulações; \
-                 melhor passada {:.3} s ({:.1} simulações/s, {:.2} ms por posição), mediana {:.3} s",
+                "{} {iterations:>2} simulations{}: {positions} positions, {searched} searched, {sims} simulations; \
+                 best pass {:.3} s ({:.1} simulations/s, {:.2} ms per position), median {:.3} s",
                 tables[i / 2].0,
-                if i % 2 == 1 { " com prazo" } else { "" },
+                if i % 2 == 1 { " with deadline" } else { "" },
                 secs,
                 f64::from(sims) / secs,
                 1e3 * secs / f64::from(positions),

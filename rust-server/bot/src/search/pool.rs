@@ -1,15 +1,15 @@
-//! A rede dividida entre as threads de busca do servidor ao vivo (B11b).
+//! The network shared among the live server's search threads (B11b).
 //!
-//! Os pesos (`Net`) e os esquemas (`Schemas`) são só leitura e carregam **uma vez por processo**.
-//! O que cada avaliação gasta de memória (o tradutor com os caches dele, a posição traduzida e o
-//! rascunho da rede) é de **quem está avaliando**: uma `NetValue` por thread de busca em atividade,
-//! não uma por partida nem por herói. As `NetValue` ficam numa lista que as threads emprestam por
-//! avaliação (`PooledNet`): quantas existem é o maior número de threads que avaliaram ao mesmo
-//! tempo (no servidor, `GOA2_BOT_SEARCHES × (1 + trabalhadores)` no pior caso), e não cresce com o
-//! número de partidas, de bots ou de decisões. Cada uma tem o teto de entrada
-//! (`NetValue::with_ceiling`), então o rascunho de cada uma também tem teto.
+//! The weights (`Net`) and the schemas (`Schemas`) are read only and load **once per process**.
+//! What each evaluation spends in memory (the translator with its caches, the translated position and the
+//! network's scratch) belongs to **whoever is evaluating**: one `NetValue` per active search thread,
+//! not one per game nor per hero. The `NetValue`s stay in a list that the threads borrow per
+//! evaluation (`PooledNet`): how many exist is the largest number of threads that evaluated at the same
+//! time (on the server, `GOA2_BOT_SEARCHES × (1 + workers)` in the worst case), and it does not grow with the
+//! number of games, bots or decisions. Each one has the input cap
+//! (`NetValue::with_ceiling`), so each one's scratch also has a cap.
 //!
-//! O empréstimo custa um `Mutex` sem disputa por folha (uns 20 ns, contra os ~2 ms da rede).
+//! The loan costs an uncontended `Mutex` per leaf (about 20 ns, against the network's ~2 ms).
 
 use super::SearchError;
 use super::hybrid::{NetValue, StableValue};
@@ -20,24 +20,24 @@ use crate::tensor::schema::Schemas;
 use goa2::domain::state::{Game, State};
 use std::sync::{Arc, Mutex};
 
-/// Quantas `NetValue` paradas a lista guarda. Passou disso, a que volta é solta: o pico de
-/// threads simultâneas não deixa memória parada para sempre.
+/// How many idle `NetValue`s the list keeps. Past that, the one that comes back is dropped: the peak of
+/// simultaneous threads does not leave memory parked forever.
 const KEEP: usize = 64;
 
-/// Os pesos e os esquemas de um processo, e as `NetValue` emprestáveis.
+/// A process's weights and schemas, and the lendable `NetValue`s.
 pub struct NetPool {
     net: Arc<Net>,
     schemas: Schemas,
     ceiling: Option<(usize, usize)>,
     free: Mutex<Vec<NetValue>>,
-    /// Quantas `NetValue` já foram feitas (a conta do pico de threads).
+    /// How many `NetValue`s have been made (the peak-of-threads count).
     made: std::sync::atomic::AtomicUsize,
 }
 
 impl NetPool {
-    /// Confere que os esquemas são os que a rede foi treinada com (uma `NetValue` de prova).
-    /// `ceiling`: o teto de entrada de cada avaliação (registros e ligações), ou `None` para o da
-    /// própria rede.
+    /// Checks that the schemas are those the network was trained with (a test `NetValue`).
+    /// `ceiling`: the input cap of each evaluation (records and edges), or `None` for the network's
+    /// own.
     pub fn new(
         net: Arc<Net>,
         schemas: Schemas,
@@ -82,17 +82,17 @@ impl NetPool {
         }
     }
 
-    /// A rede (os pesos).
+    /// The network (the weights).
     pub fn net(&self) -> &Arc<Net> {
         &self.net
     }
 
-    /// Quantas `NetValue` o pool já fez: o maior número de avaliações ao mesmo tempo.
+    /// How many `NetValue`s the pool has made: the largest number of evaluations at the same time.
     pub fn made(&self) -> usize {
         self.made.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Os bytes de rascunho da rede que as `NetValue` paradas seguram agora.
+    /// The network scratch bytes that the idle `NetValue`s hold now.
     pub fn idle_scratch_bytes(&self) -> usize {
         self.free
             .lock()
@@ -100,7 +100,7 @@ impl NetPool {
     }
 }
 
-/// A folha que empresta uma `NetValue` do pool a cada avaliação.
+/// The leaf that borrows a `NetValue` from the pool at each evaluation.
 #[derive(Clone)]
 pub struct PooledNet {
     pool: Arc<NetPool>,
@@ -120,7 +120,7 @@ impl StableValue for PooledNet {
         boundary: &Boundary,
         viewer: u8,
     ) -> Result<f64, SearchError> {
-        // Devolve a `NetValue` mesmo se a conta entrar em pânico: o `Drop` da guarda a põe de volta.
+        // Returns the `NetValue` even if the computation panics: the guard's `Drop` puts it back.
         struct Lease<'a> {
             pool: &'a NetPool,
             value: Option<NetValue>,

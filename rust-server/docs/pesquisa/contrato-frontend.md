@@ -1,105 +1,105 @@
-# Contrato do frontend com o backend
+# The frontend's contract with the backend
 
-**v1 · 07/12/2026**: primeira versão (REST, WebSocket, visão, eventos, pedidos, voltar a partida, ciclo de vida, ludoroo-ai × main, requisitos do servidor Rust).
+**v1 · 07/12/2026**: first version (REST, WebSocket, view, events, requests, rewinding the game, life cycle, ludoroo-ai × main, requirements for the Rust server).
 
-## Fontes e como ler
+## Sources and how to read
 
-- **Frontend:** `goa2-frontend`, ramo `master`, commit `973340e` (24/10/2026). A cópia local foi atualizada em 07/12 com `fetch` do `master` e continua nesse commit. Caminhos do frontend começam com `fe:` e são relativos à raiz do repositório (`fe:src/hooks/useGameSocket.ts:170`). Não há `CLAUDE.md` no frontend `master`.
-- **Backend de referência (o que o Rust substitui):** `goa2-backend`, ramo `ludoroo-ai`, commit `dc95744`. Caminhos sem prefixo são relativos a `src/goa2/` dessa árvore (`server/ws.py:895`).
-- **Backend main (produção):** o checkout local `/var/www/html/goa2/goa2-backend` está em `14dfefc` (10/09), **atrasado**. O `main` real do repositório original (`PedroVIOliv/goa2-backend`) é `0f9f937` (01/11), conferido com `git ls-remote` em 07/12. Comparei contra `0f9f937`. Ele é exatamente o ponto de partida da `ludoroo-ai` (`merge-base` = `0f9f937`).
-- O backend tem um guia próprio, `docs/CLIENT_INTEGRATION_GUIDE.md` (2.353 linhas). Usei como pista. Tudo abaixo foi conferido no código.
-- **Medidas:** feitas com o Python de referência em partidas aleatórias. O script fica em `/home/jonathan/.claude/jobs/fb16804f/tmp/contrato-frontend/measure.py`. Valores em bytes de JSON compacto (`pydantic_core.to_json`, o mesmo serializador do servidor, `server/ws.py:252`).
-- O que não consegui confirmar no código está marcado **não confirmado**.
+- **Frontend:** `goa2-frontend`, branch `master`, commit `973340e` (24/10/2026). The local copy was updated on 07/12 with a `fetch` of `master` and stays at that commit. Frontend paths start with `fe:` and are relative to the repository root (`fe:src/hooks/useGameSocket.ts:170`). There is no `CLAUDE.md` in the `master` frontend.
+- **Reference backend (what Rust replaces):** `goa2-backend`, branch `ludoroo-ai`, commit `dc95744`. Paths with no prefix are relative to `src/goa2/` of that tree (`server/ws.py:895`).
+- **Main backend (production):** the local checkout `/var/www/html/goa2/goa2-backend` is at `14dfefc` (10/09), **behind**. The real `main` of the original repository (`PedroVIOliv/goa2-backend`) is `0f9f937` (01/11), checked with `git ls-remote` on 07/12. I compared against `0f9f937`. It is exactly the starting point of `ludoroo-ai` (`merge-base` = `0f9f937`).
+- The backend has its own guide, `docs/CLIENT_INTEGRATION_GUIDE.md` (2,353 lines). I used it as a lead. Everything below was checked in the code.
+- **Measurements:** made with the reference Python in random games. The script lives at `/home/jonathan/.claude/jobs/fb16804f/tmp/contrato-frontend/measure.py`. Values in bytes of compact JSON (`pydantic_core.to_json`, the same serializer as the server, `server/ws.py:252`).
+- What I could not confirm in the code is marked **unconfirmed**.
 
-## Resumo: o que muda o desenho do Rust
+## Summary: what changes the Rust design
 
-1. **O frontend fala com o jogo só pelo WebSocket.** Do REST de jogo ele usa só criar partida, link de espectador, compartilhar replay, histórico de decisões e relatório de bug. As rotas REST de jogada (`/cards`, `/input`, `/rollback`...) existem, mas o frontend não chama nenhuma (seção 2).
-2. **Cada mudança gera uma `STATE_UPDATE` com a visão inteira, para cada destinatário.** A visão tem de 90 a 130 KB, e 73 KB dela são o tabuleiro, que é quase todo fixo. O frontend troca a visão inteira a cada mensagem (`fe:src/hooks/useGameSocket.ts:208`), então o tabuleiro tem de ir sempre (seção 4).
-3. **Os eventos são o que o frontend anima e escreve no log.** Ele lê `event_type`, `actor_id`, `target_id`, `from_hex`, `to_hex` e chaves de `metadata` por tipo. Os 38 tipos e as 70 construções estão catalogados na seção 5. Para o motor isso quer dizer:
-   - cada passo tem de produzir o evento completo, não só "houve evento";
-   - na mesma ordem, inclusive os de passos que abortaram;
-   - inclusive o evento que sai junto com um pedido de decisão (`CARD_SELECTED_FOR_GUESS`).
-4. **A visão por jogador e o filtro de eventos são regra de informação oculta.** Os dois rodam sobre o estado **depois** da mudança. O filtro de eventos troca por `null` qualquer texto do `metadata` que seja o id de uma carta escondida do destinatário (seção 5.3). O Rust precisa do mesmo filtro, ou de eventos que já saiam com a visibilidade marcada.
-5. **Os pedidos de decisão têm um formato por tipo** (`InputRequest.to_dict`, `domain/input.py:210`). As chaves de contexto de cada passo viram chaves de topo. O frontend reconhece dois pedidos pelo **texto do prompt** (`direction` e `line of spaces`), então os textos fazem parte do contrato (seção 6).
-6. **Há dois "voltar":**
-   - o **desfazer** (`ROLLBACK`): uma foto do estado por partida, só durante a vez de quem age;
-   - o **voltar a partida** (`rewind`, por votação): refaz a partida da semente e do log de decisões.
+1. **The frontend talks to the game only through the WebSocket.** From the game's REST it only uses create game, spectator link, share replay, decision history and bug report. The REST move routes (`/cards`, `/input`, `/rollback`...) exist, but the frontend calls none of them (section 2).
+2. **Each change generates a `STATE_UPDATE` with the whole view, for each recipient.** The view is 90 to 130 KB, and 73 KB of it is the board, which is almost entirely fixed. The frontend replaces the whole view on every message (`fe:src/hooks/useGameSocket.ts:208`), so the board always has to go (section 4).
+3. **Events are what the frontend animates and writes to the log.** It reads `event_type`, `actor_id`, `target_id`, `from_hex`, `to_hex` and `metadata` keys by type. The 38 types and the 70 constructions are cataloged in section 5. For the engine this means:
+   - each step has to produce the complete event, not just "there was an event";
+   - in the same order, including those of steps that aborted;
+   - including the event that comes out together with a decision request (`CARD_SELECTED_FOR_GUESS`).
+4. **The per-player view and the event filter are hidden-information rules.** Both run over the state **after** the change. The event filter replaces with `null` any `metadata` text that is the id of a card hidden from the recipient (section 5.3). Rust needs the same filter, or events that already come out with the visibility marked.
+5. **Decision requests have one format per type** (`InputRequest.to_dict`, `domain/input.py:210`). The context keys of each step become top-level keys. The frontend recognizes two requests by the **prompt text** (`direction` and `line of spaces`), so the texts are part of the contract (section 6).
+6. **There are two "go backs":**
+   - the **undo** (`ROLLBACK`): a snapshot of the state per game, only during the acting player's turn;
+   - the **game rewind** (`rewind`, by vote): rebuilds the game from the seed and the decision log.
 
-   Nenhum dos dois guarda uma lista de estados. O rewind exige log de decisões e motor determinístico. Desligar o desfazer não pode tirar o pedido "Confirm your action.", que o Python mantém mesmo sem foto (seção 7).
-7. **Entre a ludoroo-ai e o main, o frontend só nota 3 regras e 7 cortes de menu.** São os itens de `docs/diferencas-de-regra.md`. O formato das mensagens não muda (seção 10).
+   Neither keeps a list of states. The rewind requires a decision log and a deterministic engine. Turning off the undo cannot remove the "Confirm your action." request, which Python keeps even without a snapshot (section 7).
+7. **Between ludoroo-ai and main, the frontend only notices 3 rules and 7 menu cuts.** They are the items of `docs/diferencas-de-regra.md`. The message format does not change (section 10).
 
-## 1. Transporte
+## 1. Transport
 
-- O navegador chama tudo em `/api/...` na mesma origem do app. O Worker do Cloudflare (`fe:worker/index.ts:20-75`) faz o seguinte:
-  - tira o prefixo `/api` e repassa ao `BACKEND_ORIGIN`;
-  - repassa o pedido de upgrade do WebSocket intacto (`/games/{id}/ws`) e devolve a resposta 101 como veio;
-  - acrescenta `CF-Access-Client-Id`/`Secret` quando configurado;
-  - descarta `Set-Cookie`;
-  - reescreve no `Location` qualquer cabeçalho que cite o backend.
-- `VITE_API_URL` tem `/api` como padrão (`fe:src/api/rest.ts:6`). A URL do WebSocket é montada com `ws(s)://<host>/api/games/{id}/ws?token=<token>` (`fe:src/hooks/useGameSocket.ts:156-168`).
-- O backend não precisa de CORS atrás do Worker. Ele ainda aceita `GOA2_CORS_ORIGINS` e `GOA2_CORS_ORIGIN_REGEX` (`server/app.py:186-200`).
-- **Não confirmado:** a configuração de produção do uvicorn (o repositório não tem `docker-compose` nem `Dockerfile`). Os padrões do uvicorn `[standard]` são:
-  - ping de WebSocket a cada 20 s;
-  - `permessage-deflate` ligado.
+- The browser calls everything at `/api/...` on the same origin as the app. The Cloudflare Worker (`fe:worker/index.ts:20-75`) does the following:
+  - strips the `/api` prefix and forwards to `BACKEND_ORIGIN`;
+  - forwards the WebSocket upgrade request intact (`/games/{id}/ws`) and returns the 101 response as it came;
+  - adds `CF-Access-Client-Id`/`Secret` when configured;
+  - discards `Set-Cookie`;
+  - rewrites in `Location` any header that cites the backend.
+- `VITE_API_URL` defaults to `/api` (`fe:src/api/rest.ts:6`). The WebSocket URL is built as `ws(s)://<host>/api/games/{id}/ws?token=<token>` (`fe:src/hooks/useGameSocket.ts:156-168`).
+- The backend does not need CORS behind the Worker. It still accepts `GOA2_CORS_ORIGINS` and `GOA2_CORS_ORIGIN_REGEX` (`server/app.py:186-200`).
+- **Unconfirmed:** the production uvicorn configuration (the repository has no `docker-compose` or `Dockerfile`). The `[standard]` uvicorn defaults are:
+  - WebSocket ping every 20 s;
+  - `permessage-deflate` on.
 
-  Os dois importam para o Cloudflare (conexão ociosa) e para a banda.
+  Both matter for Cloudflare (idle connection) and for bandwidth.
 
 ## 2. REST
 
-Erros saem como `{"detail": "<texto>"}`. As exceções de domínio têm status fixo (`server/app.py:202-229`):
+Errors come out as `{"detail": "<text>"}`. The domain exceptions have a fixed status (`server/app.py:202-229`):
 
-| Exceção | Status |
+| Exception | Status |
 |---|---|
 | `GameNotFoundError` | 404 |
 | `AlreadyCommittedError` | 409 |
 | `CardNotInHandError` | 404 |
 | `InvalidPhaseError` | 409 |
 | `NotYourTurnError` | 403 |
-| `DraftError` | o status próprio |
+| `DraftError` | its own status |
 | `ValueError` | 400 |
 
-A validação do corpo dá 422 do FastAPI, com `detail` em lista. O frontend aceita `detail` de qualquer forma e cai num texto genérico (`fe:src/api/rest.ts:59-61`, `fe:src/api/bugReports.ts:38-40`).
+Body validation gives FastAPI's 422, with `detail` as a list. The frontend accepts `detail` in any form and falls back to a generic text (`fe:src/api/rest.ts:59-61`, `fe:src/api/bugReports.ts:38-40`).
 
-**Autenticação.** `Authorization: Bearer <token>` (`server/auth.py:27-49`):
+**Authentication.** `Authorization: Bearer <token>` (`server/auth.py:27-49`):
 
-| Situação | Status |
+| Situation | Status |
 |---|---|
-| Sem cabeçalho | 401 `"Missing or invalid Authorization header"` |
-| Token desconhecido | 401 `"Invalid token"` |
-| Token de outra partida | 403 `"Token does not match this game"` |
+| No header | 401 `"Missing or invalid Authorization header"` |
+| Unknown token | 401 `"Invalid token"` |
+| Token of another game | 403 `"Token does not match this game"` |
 
-O token é um `uuid4().hex` (32 caracteres hexadecimais) por herói, mais um de espectador por partida (`server/registry.py:113-121`).
+The token is a `uuid4().hex` (32 hexadecimal characters) per hero, plus one spectator token per game (`server/registry.py:113-121`).
 
-### 2.1 Endpoints que o frontend `master` chama
+### 2.1 Endpoints that the `master` frontend calls
 
-| Método e caminho | Corpo / parâmetros | Resposta | Erros relevantes | Quem chama no frontend | Backend |
+| Method and path | Body / parameters | Response | Relevant errors | Who calls it in the frontend | Backend |
 |---|---|---|---|---|---|
-| `GET /heroes/metadata?include_playtest=true\|false` | — | `[{"id": "<nome do herói>", "difficulty_stars": int}]`, na ordem da tabela de estrelas; playtest no fim | — | `fe:src/components/pages/CreateGame.tsx:44` | `server/routes_heroes.py:18-20`, `data/heroes/registry.py:121-141` |
-| `POST /games` | `{map_name, red_heroes:[nome], blue_heroes:[nome], cheats_enabled, game_type:"QUICK"\|"LONG", time_control: TimeControlConfig\|null, player_names:{nome do herói: nome do jogador}}` (`fe:src/api/rest.ts:35-63`) | 201 `{game_id, player_tokens:[{hero_id, token}], spectator_token}` | 400 (tipo de partida, herói inválido), 404 (mapa), 429 com `Retry-After` (5 criações por hora por IP, somando partidas e drafts, `server/rate_limit.py:13`, `:87-104`) | `fe:src/components/pages/CreateGame.tsx:102` | `server/routes_games.py:91-164` |
-| `GET /games/{id}/spectator-token` | Bearer de jogador ou espectador | `{game_id, spectator_token}` | 401/403/404 | `fe:src/components/ui/ShareLinksPanel.tsx:76` | `server/routes_games.py:214-227` |
-| `POST /games/{id}/share` | Bearer de jogador | 201 `{token, url:"/shared/<token>"}` | 403 (espectador), 404 (sem replay), 409 (partida sem vencedor) | `fe:src/components/ui/ReplayShareButton.tsx:45` | `server/routes_games.py:230-247`, `server/share_mint.py` |
-| `GET /games/{id}/overrides/history` | Bearer | `{total, decisions:[{index, type, round, turn, hero_id, label, superseded}]}`; o `label` esconde carta virada | 404 | `fe:src/components/ui/OverridePanel.tsx:864` | `server/routes_overrides.py:100-137` |
-| `GET /overrides/schema` | — | `{ops:[{name, family:"patch"\|"unstick", label, description, args_schema:<JSON Schema do Pydantic>}]}`, 19 operações, ordem (family, name) | — | `fe:src/components/ui/OverridePanel.tsx:664` (monta formulário de `args_schema.properties[*].type/anyOf` e `required`, `:681-710`) | `server/routes_overrides.py:25-43`, `engine/overrides.py:162-812` |
-| `POST /games/{id}/bug-reports` | Bearer; `{title (1-120), description (até 4000)}` | 201 `{id, game_id, title, description, reporter_hero, decision_index, round, turn, status, created_at, resolved_at}` | 429 (limite por partida) | `fe:src/components/ui/BugReportModal.tsx:41` | `server/routes_bug_reports.py:28-51` |
+| `GET /heroes/metadata?include_playtest=true\|false` | — | `[{"id": "<hero name>", "difficulty_stars": int}]`, in the order of the stars table; playtest at the end | — | `fe:src/components/pages/CreateGame.tsx:44` | `server/routes_heroes.py:18-20`, `data/heroes/registry.py:121-141` |
+| `POST /games` | `{map_name, red_heroes:[name], blue_heroes:[name], cheats_enabled, game_type:"QUICK"\|"LONG", time_control: TimeControlConfig\|null, player_names:{hero name: player name}}` (`fe:src/api/rest.ts:35-63`) | 201 `{game_id, player_tokens:[{hero_id, token}], spectator_token}` | 400 (game type, invalid hero), 404 (map), 429 with `Retry-After` (5 creations per hour per IP, adding up games and drafts, `server/rate_limit.py:13`, `:87-104`) | `fe:src/components/pages/CreateGame.tsx:102` | `server/routes_games.py:91-164` |
+| `GET /games/{id}/spectator-token` | Bearer of a player or spectator | `{game_id, spectator_token}` | 401/403/404 | `fe:src/components/ui/ShareLinksPanel.tsx:76` | `server/routes_games.py:214-227` |
+| `POST /games/{id}/share` | Bearer of a player | 201 `{token, url:"/shared/<token>"}` | 403 (spectator), 404 (no replay), 409 (game with no winner) | `fe:src/components/ui/ReplayShareButton.tsx:45` | `server/routes_games.py:230-247`, `server/share_mint.py` |
+| `GET /games/{id}/overrides/history` | Bearer | `{total, decisions:[{index, type, round, turn, hero_id, label, superseded}]}`; the `label` hides a face-down card | 404 | `fe:src/components/ui/OverridePanel.tsx:864` | `server/routes_overrides.py:100-137` |
+| `GET /overrides/schema` | — | `{ops:[{name, family:"patch"\|"unstick", label, description, args_schema:<Pydantic JSON Schema>}]}`, 19 operations, order (family, name) | — | `fe:src/components/ui/OverridePanel.tsx:664` (builds a form from `args_schema.properties[*].type/anyOf` and `required`, `:681-710`) | `server/routes_overrides.py:25-43`, `engine/overrides.py:162-812` |
+| `POST /games/{id}/bug-reports` | Bearer; `{title (1-120), description (up to 4000)}` | 201 `{id, game_id, title, description, reporter_hero, decision_index, round, turn, status, created_at, resolved_at}` | 429 (per-game limit) | `fe:src/components/ui/BugReportModal.tsx:41` | `server/routes_bug_reports.py:28-51` |
 | `GET /drafts/modes` | — | `[{name, description}]` | — | `fe:src/components/draft/LobbyPhase.tsx:58` | `server/routes_draft.py:159-161` |
-| `GET /drafts/maps` | — | `[nome do mapa]` | — | `fe:src/components/draft/LobbyPhase.tsx:61`, `fe:src/components/pages/CreateGame.tsx:48` | `server/routes_draft.py:164-167` |
-| `POST /drafts` | `{host_name, map_name?, game_type?, draft_mode?, cheats_enabled?, max_hero_stars?, time_control?}` | 201 `{draft_id, player_id:"p1", player_token, spectator_token}` | 400, 404 (mapa), 429 | `fe:src/components/pages/DraftCreate.tsx:26` | `server/routes_draft.py:170-202` |
-| `POST /drafts/{id}/join` | `{display_name}` (cortado em 20 caracteres) | `{draft_id, player_id, player_token}` | — | `fe:src/components/draft/JoinScreen.tsx:21` | `server/routes_draft.py:240-249` |
-| `GET /drafts/{id}` | Bearer do draft | `DraftView = {draft, you, game_id, game_token}` | — | `fe:src/components/pages/DraftLobby.tsx:38` | `server/routes_draft.py:252-257` |
-| `PATCH /drafts/{id}/settings` | Bearer do anfitrião; campos opcionais (`time_control: null` explícito desliga) | `DraftView` | 400, 403 | `fe:src/components/draft/LobbyPhase.tsx:79` | `server/routes_draft.py:205-237` |
+| `GET /drafts/maps` | — | `[map name]` | — | `fe:src/components/draft/LobbyPhase.tsx:61`, `fe:src/components/pages/CreateGame.tsx:48` | `server/routes_draft.py:164-167` |
+| `POST /drafts` | `{host_name, map_name?, game_type?, draft_mode?, cheats_enabled?, max_hero_stars?, time_control?}` | 201 `{draft_id, player_id:"p1", player_token, spectator_token}` | 400, 404 (map), 429 | `fe:src/components/pages/DraftCreate.tsx:26` | `server/routes_draft.py:170-202` |
+| `POST /drafts/{id}/join` | `{display_name}` (cut at 20 characters) | `{draft_id, player_id, player_token}` | — | `fe:src/components/draft/JoinScreen.tsx:21` | `server/routes_draft.py:240-249` |
+| `GET /drafts/{id}` | Draft Bearer | `DraftView = {draft, you, game_id, game_token}` | — | `fe:src/components/pages/DraftLobby.tsx:38` | `server/routes_draft.py:252-257` |
+| `PATCH /drafts/{id}/settings` | Host Bearer; optional fields (an explicit `time_control: null` turns it off) | `DraftView` | 400, 403 | `fe:src/components/draft/LobbyPhase.tsx:79` | `server/routes_draft.py:205-237` |
 | `POST /drafts/{id}/team` · `/leave-team` · `/randomize-teams` · `/captain` · `/start` · `/action` · `/claim` | `{team}` · — · — · `{player_id}` · — · `{hero}` · `{hero}` | `DraftView` | 400, 403 | `fe:src/components/draft/LobbyPhase.tsx:131-376`, `fe:src/components/draft/DraftingPhase.tsx:51`, `fe:src/components/draft/ClaimingPhase.tsx:36` | `server/routes_draft.py:260-381` |
 | `GET /shared/{token}` | — | `{setup, decisions}` | 404 | `fe:src/api/replay.ts:191` (`ReplayViewer`) | `server/routes_shares.py:61-65` |
-| `GET /shared/{token}/state?decision=N` | — | grupo `{start, keyframe:{view, position, winner}, patches:[[RFC 6902]]}` em brotli (ou gzip, compartilhamentos antigos) | 404, 500 | `fe:src/api/replay.ts:214` | `server/routes_shares.py:68-130` |
+| `GET /shared/{token}/state?decision=N` | — | group `{start, keyframe:{view, position, winner}, patches:[[RFC 6902]]}` in brotli (or gzip, old shares) | 404, 500 | `fe:src/api/replay.ts:214` | `server/routes_shares.py:68-130` |
 
-O `claim` que completa o draft cria a partida dentro do pedido. O `DraftView` passa a trazer `game_id`, e o `game_token` de cada jogador vem de `md.player_game_tokens` (`server/routes_draft.py:107-153`, `server/draft_ws.py:22-37`).
+The `claim` that completes the draft creates the game inside the request. The `DraftView` then carries `game_id`, and each player's `game_token` comes from `md.player_game_tokens` (`server/routes_draft.py:107-153`, `server/draft_ws.py:22-37`).
 
-**Rotas de administração** (só existem com `GOA2_REPLAY_API` ou `GOA2_ADMIN_TOKEN`; Bearer de administrador; `server/admin.py`, `server/app.py:170-184`). O frontend as usa nas páginas `/replays` e `/reports`:
+**Administration routes** (they only exist with `GOA2_REPLAY_API` or `GOA2_ADMIN_TOKEN`; administrator Bearer; `server/admin.py`, `server/app.py:170-184`). The frontend uses them in the `/replays` and `/reports` pages:
 
-| Rota | Quem chama | Backend |
+| Route | Who calls it | Backend |
 |---|---|---|
 | `GET /replays` | `fe:src/components/pages/ReplayList.tsx:37` | `server/routes_replays.py:127` |
 | `GET /replays/{id}` | `fe:src/api/replay.ts:111` | `:163` |
-| `GET /replays/{id}/state?decision=\|round=&turn=` (devolve a visão **onisciente**, `reveal_all`) | `fe:src/api/replay.ts:115` | `:199` |
+| `GET /replays/{id}/state?decision=\|round=&turn=` (returns the **omniscient** view, `reveal_all`) | `fe:src/api/replay.ts:115` | `:199` |
 | `POST /replays/{id}/share` | `fe:src/components/ui/ShareCell.tsx:38` | `:188` |
 | `GET /shares` | `fe:src/components/pages/ReplayList.tsx:42` | `server/routes_shares.py:31` |
 | `DELETE /shares/{token}` | `fe:src/components/ui/ShareCell.tsx:69` | `:47` |
@@ -107,134 +107,134 @@ O `claim` que completa o draft cria a partida dentro do pedido. O `DraftView` pa
 | `PATCH /bug-reports/{id}` | `fe:src/components/pages/BugReports.tsx:44` | `:59` |
 | `DELETE /bug-reports/{id}` | `fe:src/components/pages/BugReports.tsx:57` | `:73` |
 
-### 2.2 Endpoints que o frontend não usa
+### 2.2 Endpoints that the frontend does not use
 
-| Rota | O que faz | Observação |
+| Route | What it does | Note |
 |---|---|---|
-| `GET /heroes` | lista de nomes | `fetchHeroes` existe em `fe:src/api/rest.ts:23`, mas nenhum componente chama. O `CLAUDE.md` raiz usa a rota como teste de vida do proxy |
+| `GET /heroes` | list of names | `fetchHeroes` exists in `fe:src/api/rest.ts:23`, but no component calls it. The root `CLAUDE.md` uses the route as the proxy's liveness test |
 | `GET /games/{id}` | `{view, input_request, awaiting_input, winner, hero_names}` | `server/routes_games.py:250-268` |
-| `POST /games/{id}/ready` | o mesmo que `SET_READY`, mas **avisa** os WebSockets | `:167-211` |
-| `POST /games/{id}/cards`, `/uncommit`, `/pass`, `/planning-done`, `/input`, `/advance`, `/rollback`, `/cheats/gold` | as mesmas jogadas do WebSocket | `:271-612`. **Não avisam os WebSockets**: só repassam eventos de relógio vencido (`server/time_control.py:685-723`). Servem a testes e scripts |
-| `POST /games` com `bots: {hero_id: {kind:"random"\|"heuristic"\|"ismcts", search?}}` | partida com bots no servidor | só na `ludoroo-ai` (`server/models.py:16-53`). O frontend `master` não manda `bots` |
+| `POST /games/{id}/ready` | the same as `SET_READY`, but it **notifies** the WebSockets | `:167-211` |
+| `POST /games/{id}/cards`, `/uncommit`, `/pass`, `/planning-done`, `/input`, `/advance`, `/rollback`, `/cheats/gold` | the same moves as the WebSocket | `:271-612`. **They do not notify the WebSockets**: they only relay expired-clock events (`server/time_control.py:685-723`). They serve tests and scripts |
+| `POST /games` with `bots: {hero_id: {kind:"random"\|"heuristic"\|"ismcts", search?}}` | game with bots on the server | only in `ludoroo-ai` (`server/models.py:16-53`). The `master` frontend does not send `bots` |
 
-## 3. WebSocket da partida
+## 3. Game WebSocket
 
-### 3.1 Conexão e identidade
+### 3.1 Connection and identity
 
-- `GET /games/{game_id}/ws?token=<token>` (`server/ws.py:895-925`). O token vai na query, não em cabeçalho.
-- Antes de aceitar, o servidor fecha com código próprio. O cliente trata 4001-4004 como finais e não tenta de novo (`fe:src/api/socket.ts:3-6`):
+- `GET /games/{game_id}/ws?token=<token>` (`server/ws.py:895-925`). The token goes in the query, not in a header.
+- Before accepting, the server closes with its own code. The client treats 4001-4004 as final and does not retry (`fe:src/api/socket.ts:3-6`):
 
-| Código | Razão |
+| Code | Reason |
 |---|---|
 | 4001 | `"Invalid token"` |
 | 4003 | `"Token does not match game"` |
 | 4004 | `"Game not found"` |
 
-- **Um socket por token de jogador.** Um socket novo do mesmo token substitui o antigo. O antigo é fechado com 4002 `"Connection superseded by a newer session"` (`server/ws.py:245-249`, `:932-952`). O token de espectador aceita **qualquer número** de sockets (`:936-937`).
-- Ao conectar, o servidor manda logo uma `STATE_UPDATE` **sem eventos**, montada para aquele destinatário (`:943-944`). Na primeira conexão de um jogador, marca a partida como "entrou alguém" e grava (`:954-956`).
-- **Quem é quem.** O cliente descobre o próprio herói pela visão: é o único herói cujo `deck` vem como lista. Para os outros, vem `{count}` (`fe:src/hooks/useGameSocket.ts:604-613`). O servidor não manda o `hero_id` explicitamente.
+- **One socket per player token.** A new socket with the same token replaces the old one. The old one is closed with 4002 `"Connection superseded by a newer session"` (`server/ws.py:245-249`, `:932-952`). The spectator token accepts **any number** of sockets (`:936-937`).
+- On connecting, the server immediately sends a `STATE_UPDATE` **with no events**, built for that recipient (`:943-944`). On a player's first connection, it marks the game as "someone joined" and saves (`:954-956`).
+- **Who is who.** The client discovers its own hero from the view: it is the only hero whose `deck` comes as a list. For the others, it comes as `{count}` (`fe:src/hooks/useGameSocket.ts:604-613`). The server does not send the `hero_id` explicitly.
 
-### 3.2 Mensagens do cliente para o servidor
+### 3.2 Client to server messages
 
-Todo texto é JSON. JSON inválido recebe `{"type":"ERROR","detail":"Invalid JSON"}` (`server/ws.py:967-974`). Espectador só pode mandar `GET_VIEW`. Qualquer outra coisa recebe `ERROR "Spectators can only GET_VIEW"` (`:978-983`).
+All text is JSON. Invalid JSON gets `{"type":"ERROR","detail":"Invalid JSON"}` (`server/ws.py:967-974`). A spectator can only send `GET_VIEW`. Anything else gets `ERROR "Spectators can only GET_VIEW"` (`:978-983`).
 
-| `type` | Campos | Quem manda no frontend | Tratamento |
+| `type` | Fields | Who sends it in the frontend | Handling |
 |---|---|---|---|
 | `COMMIT_CARD` | `card_id`, `client_action_id?` | `fe:src/hooks/useGameSocket.ts:417` | `server/ws.py:443-474` |
 | `UNCOMMIT_CARD` | — | `:424` | `:477-507` |
 | `PASS_TURN` | — | `:429` | `:592-612` |
 | `FINISH_PLANNING` | — | `:436` | `:570-589` |
-| `SUBMIT_INPUT` | `selection`, `request_id` (eco do pedido) | `:446-461` | `:405-440` |
+| `SUBMIT_INPUT` | `selection`, `request_id` (echo of the request) | `:446-461` | `:405-440` |
 | `ROLLBACK` | — | `:441` | `:615-638` |
 | `STARTING_POSITION` | `op:"move", destination:{q,r,s}` · `op:"request_swap", target` · `op:"respond_swap", request_id, accept` · `op:"cancel"` | `:411` | `:510-546` |
 | `SET_READY` | `ready: bool` | `:468` | `:549-567` |
 | `CHEATS_GOLD` | `hero_id`, `amount` | `:560` | `:641-690` |
 | `GET_VIEW` | — | `:463` | `:1135-1137` |
 | `PING` | `target: {kind:"HEX", hex} \| {kind:"CARD", hero_id, zone, index?}` | `:473` | `:988-1006` |
-| `POINTER` | `x, z` (números de -100 a 100) · `target_hero_id, zone` · `hidden:true` | `:483-533` | `:1013-1055` |
+| `POINTER` | `x, z` (numbers from -100 to 100) · `target_hero_id, zone` · `hidden:true` | `:483-533` | `:1013-1055` |
 | `PROPOSE_OVERRIDE` | `family`, `op?`, `args?`, `to?` | `:537`, `:549` | `:838-876` |
 | `VOTE_OVERRIDE` | `proposal_id`, `approve` | `:543` | `:882-887` |
 | `CANCEL_OVERRIDE` | `proposal_id` | `:555` | `:889-892` |
 
-Detalhes que o frontend aproveita:
+Details that the frontend takes advantage of:
 
-- **`client_action_id`.** O frontend anexa às 9 mutações medidas (`fe:src/hooks/useGameSocket.ts:61-71`, `:400-402`). O servidor aceita só `[A-Za-z0-9._:-]{1,64}` (`server/ws.py:95`) e devolve o valor na resposta e na `STATE_UPDATE` do próprio autor (`:1172-1176`, `:312-313`). Serve só para medir latência.
-- **Limites de ritmo no servidor.**
-  - `PING` com menos de 0,45 s entre um e outro é descartado em silêncio (`server/ws.py:62`, `:989-992`). `PING` também é descartado nas fases RESOLUTION e LEVEL_UP (`:80`, `:996-997`).
-  - `POINTER` com menos de 0,06 s é descartado (`:63`).
-  - O cliente já limita a 500 ms e 60 ms (`fe:src/hooks/useGameSocket.ts:57-58`).
-- **Zonas válidas.**
-  - `POINTER`: `COMMIT PLAYED ULTIMATE DECK DISCARD SPELLBOOK STATUS WISH HAND SHEET`, e `target_hero_id` tem de começar com `hero_` (`server/ws.py:64-77`, `:1033-1041`).
-  - `PING` de carta: `CURRENT EXTRA PLAYED DISCARD ULTIMATE CAST` (`:78`). O alvo tem de existir na mesa (`:101-173`).
+- **`client_action_id`.** The frontend attaches it to the 9 measured mutations (`fe:src/hooks/useGameSocket.ts:61-71`, `:400-402`). The server only accepts `[A-Za-z0-9._:-]{1,64}` (`server/ws.py:95`) and returns the value in the response and in the author's own `STATE_UPDATE` (`:1172-1176`, `:312-313`). It only serves to measure latency.
+- **Rate limits on the server.**
+  - A `PING` less than 0.45 s after the previous one is silently dropped (`server/ws.py:62`, `:989-992`). `PING` is also dropped in the RESOLUTION and LEVEL_UP phases (`:80`, `:996-997`).
+  - A `POINTER` under 0.06 s is dropped (`:63`).
+  - The client already limits to 500 ms and 60 ms (`fe:src/hooks/useGameSocket.ts:57-58`).
+- **Valid zones.**
+  - `POINTER`: `COMMIT PLAYED ULTIMATE DECK DISCARD SPELLBOOK STATUS WISH HAND SHEET`, and `target_hero_id` has to start with `hero_` (`server/ws.py:64-77`, `:1033-1041`).
+  - Card `PING`: `CURRENT EXTRA PLAYED DISCARD ULTIMATE CAST` (`:78`). The target has to exist at the table (`:101-173`).
 
-### 3.3 Mensagens do servidor para o cliente
+### 3.3 Server to client messages
 
-| `type` | Formato | Quando | O frontend |
+| `type` | Format | When | The frontend |
 |---|---|---|---|
-| `STATE_UPDATE` | `{type, view, input_request?, awaiting_input:[hero_id], winner?, hero_names?, events?, client_action_id?}` (`server/ws.py:210-239`) | ao conectar; em `GET_VIEW`; depois de toda mutação, para todos; depois de prazo vencido, de jogada de bot e de override aplicado | troca `view`, `inputRequest`, `awaitingInput` e `winner`; manda `events` para a animação e para o log (só os últimos 100) (`fe:src/hooks/useGameSocket.ts:174-231`) |
-| `ACTION_RESULT` | `{type, result_type:"INPUT_NEEDED"\|"ACTION_COMPLETE"\|"PHASE_CHANGED"\|"GAME_OVER", current_phase, events, input_request, awaiting_input, winner, client_action_id?}` (`server/ws.py:193-207`) | só para quem mandou a mutação | usa `input_request`, `awaiting_input` e `winner`. **Ignora os eventos**, que chegam de novo na `STATE_UPDATE` (`fe:src/hooks/useGameSocket.ts:233-244`) |
-| `READY_UPDATED` | `{type, hero_id, ready}` | resposta ao `SET_READY` | ignora (`:246-249`) |
-| `STARTING_POSITION_UPDATED` | `{type}` | resposta ao `STARTING_POSITION` | não tratado (cai fora do `switch`) |
-| `PING` | `{type, ping_id: uuid hex, hero_id, target}` | para todos, inclusive quem mandou e os espectadores (`server/ws.py:176-190`) | mostra por 3,6 s, guarda até 8 (`fe:src/hooks/useGameSocket.ts:251-271`) |
-| `POINTER` | `{type, hero_id, x?, z?, target_hero_id?, zone?, hidden?}` | para todos **menos** quem mandou (`server/ws.py:1044-1052`) | apaga ponteiro parado há mais de 4 s (`fe:src/hooks/useGameSocket.ts:141-154`) |
-| `OVERRIDE_PROPOSED` | `{type, proposal_id (12 hex), proposer_hero_id, family, op, args, to, summary, eligible_voters, threshold, tally:{yes,no}, expires_at (segundos de época, float)}` (`server/overrides.py:153-167`) | para todos, inclusive espectadores | |
-| `OVERRIDE_UPDATED` | `{type, proposal_id, tally}` | voto que não decide | |
-| `OVERRIDE_RESOLVED` | `{type, proposal_id, outcome:"applied"\|"rejected"\|"expired"\|"cancelled", tally, reason?:{code, message}}` | decisão | mostra por 6 s |
-| `PLAYER_LINK_REVEALED` | `{type, hero_id, token}` | `reveal_player` aprovado; **só para jogadores**, nunca espectadores (`server/ws.py:705-715`) | |
-| `ERROR` | `{type, detail}` | erro de validação ou de regra | mostra por 5 s |
+| `STATE_UPDATE` | `{type, view, input_request?, awaiting_input:[hero_id], winner?, hero_names?, events?, client_action_id?}` (`server/ws.py:210-239`) | on connecting; on `GET_VIEW`; after every mutation, to everyone; after an expired deadline, a bot move and an applied override | replaces `view`, `inputRequest`, `awaitingInput` and `winner`; sends `events` to the animation and to the log (only the last 100) (`fe:src/hooks/useGameSocket.ts:174-231`) |
+| `ACTION_RESULT` | `{type, result_type:"INPUT_NEEDED"\|"ACTION_COMPLETE"\|"PHASE_CHANGED"\|"GAME_OVER", current_phase, events, input_request, awaiting_input, winner, client_action_id?}` (`server/ws.py:193-207`) | only to whoever sent the mutation | uses `input_request`, `awaiting_input` and `winner`. **Ignores the events**, which arrive again in the `STATE_UPDATE` (`fe:src/hooks/useGameSocket.ts:233-244`) |
+| `READY_UPDATED` | `{type, hero_id, ready}` | response to `SET_READY` | ignores (`:246-249`) |
+| `STARTING_POSITION_UPDATED` | `{type}` | response to `STARTING_POSITION` | not handled (falls out of the `switch`) |
+| `PING` | `{type, ping_id: uuid hex, hero_id, target}` | to everyone, including the sender and the spectators (`server/ws.py:176-190`) | shows for 3.6 s, keeps up to 8 (`fe:src/hooks/useGameSocket.ts:251-271`) |
+| `POINTER` | `{type, hero_id, x?, z?, target_hero_id?, zone?, hidden?}` | to everyone **except** the sender (`server/ws.py:1044-1052`) | erases a pointer that has stood still for more than 4 s (`fe:src/hooks/useGameSocket.ts:141-154`) |
+| `OVERRIDE_PROPOSED` | `{type, proposal_id (12 hex), proposer_hero_id, family, op, args, to, summary, eligible_voters, threshold, tally:{yes,no}, expires_at (epoch seconds, float)}` (`server/overrides.py:153-167`) | to everyone, including spectators | |
+| `OVERRIDE_UPDATED` | `{type, proposal_id, tally}` | a vote that does not decide | |
+| `OVERRIDE_RESOLVED` | `{type, proposal_id, outcome:"applied"\|"rejected"\|"expired"\|"cancelled", tally, reason?:{code, message}}` | decision | shows for 6 s |
+| `PLAYER_LINK_REVEALED` | `{type, hero_id, token}` | `reveal_player` approved; **only to players**, never spectators (`server/ws.py:705-715`) | |
+| `ERROR` | `{type, detail}` | validation or rule error | shows for 5 s |
 
-### 3.4 Ordem e garantias
+### 3.4 Order and guarantees
 
-- **Duas travas por partida** (`server/registry.py:49-50`):
-  - `outbound_lock` serializa todo envio daquela partida;
-  - `lock` serializa as mudanças de estado.
+- **Two locks per game** (`server/registry.py:49-50`):
+  - `outbound_lock` serializes all sending of that game;
+  - `lock` serializes the state changes.
 
-  A ordem é sempre `outbound_lock` e depois `lock`.
-- **Ordem numa mutação** (`server/ws.py:1082-1237`):
-  1. Debita o tempo do relógio e aplica os prazos já vencidos. Isso gera eventos `TIMER_EXPIRED` (`:1093-1097`).
-  2. Executa o comando.
-  3. Põe os eventos de relógio **na frente** dos eventos da resposta (`:1152-1157`).
-  4. Grava a partida e agenda o próximo prazo (`finalize_timed_mutation`, `:1159-1160`).
-  5. Manda ao autor a resposta (`ACTION_RESULT`, `READY_UPDATED`, `STARTING_POSITION_UPDATED` ou `ERROR`), com os eventos filtrados para ele.
-  6. Manda a `STATE_UPDATE` do autor.
-  7. Manda a `STATE_UPDATE` de cada outro jogador e dos espectadores. Todas são montadas do **mesmo** estado, sob a mesma trava (`:1205-1232`).
-- **Erros de regra.** `NotYourTurnError`, `InvalidPhaseError`, `CardNotInHandError` e `ValueError` viram `ERROR` só para o autor. Se havia prazo vencido, os eventos de relógio vão para todos numa `STATE_UPDATE` (`:1253-1266`). Qualquer outra exceção derruba o laço do socket. Quem cai é a conexão do autor, não a partida. O cliente reconecta, porque o código de fechamento não é final.
-- **Resposta inválida não é erro.**
-  - Uma `selection` fora das opções faz o passo pedir de novo. Sai uma `ACTION_RESULT` com um pedido novo e **outro** `request_id` (`engine/handler.py:26-44`, `:83-95`).
-  - Um `request_id` velho é erro: `ValueError` "does not match pending request", que vira `ERROR`.
-- **Mutações que não vêm de um cliente** também mandam `STATE_UPDATE` a todos:
-  - prazo vencido (`server/time_control.py:747-793`);
-  - jogada de bot (`server/bots.py:252-257`);
-  - override aplicado (`server/ws.py:803-808`);
-  - `ready` por REST (`server/routes_games.py:200-210`).
-- **Espectadores recebem uma mensagem só.** A mensagem de espectador é a mesma para todos e é serializada uma vez (`server/ws.py:315-319`, `:352-371`).
-- **Sockets mortos.** São retirados no envio, sem derrubar o resto (`:374-384`).
+  The order is always `outbound_lock` and then `lock`.
+- **Order in a mutation** (`server/ws.py:1082-1237`):
+  1. Debits the clock time and applies the deadlines already expired. This generates `TIMER_EXPIRED` events (`:1093-1097`).
+  2. Runs the command.
+  3. Puts the clock events **in front of** the response's events (`:1152-1157`).
+  4. Saves the game and schedules the next deadline (`finalize_timed_mutation`, `:1159-1160`).
+  5. Sends the author the response (`ACTION_RESULT`, `READY_UPDATED`, `STARTING_POSITION_UPDATED` or `ERROR`), with the events filtered for them.
+  6. Sends the author's `STATE_UPDATE`.
+  7. Sends the `STATE_UPDATE` of each other player and of the spectators. All are built from the **same** state, under the same lock (`:1205-1232`).
+- **Rule errors.** `NotYourTurnError`, `InvalidPhaseError`, `CardNotInHandError` and `ValueError` become `ERROR` only for the author. If a deadline had expired, the clock events go to everyone in a `STATE_UPDATE` (`:1253-1266`). Any other exception brings down the socket loop. What falls is the author's connection, not the game. The client reconnects, because the close code is not final.
+- **An invalid answer is not an error.**
+  - A `selection` outside the options makes the step ask again. An `ACTION_RESULT` comes out with a new request and a **different** `request_id` (`engine/handler.py:26-44`, `:83-95`).
+  - An old `request_id` is an error: `ValueError` "does not match pending request", which becomes `ERROR`.
+- **Mutations that do not come from a client** also send `STATE_UPDATE` to everyone:
+  - expired deadline (`server/time_control.py:747-793`);
+  - bot move (`server/bots.py:252-257`);
+  - applied override (`server/ws.py:803-808`);
+  - `ready` through REST (`server/routes_games.py:200-210`).
+- **Spectators receive a single message.** The spectator message is the same for all and is serialized once (`server/ws.py:315-319`, `:352-371`).
+- **Dead sockets.** They are removed on sending, without bringing down the rest (`:374-384`).
 
-### 3.5 Reconexão (cliente)
+### 3.5 Reconnection (client)
 
-- O cliente desiste de um handshake depois de 10 s (`fe:src/api/socket.ts:9`).
-- A espera entre tentativas começa em 1 s e dobra até 10 s (`:10-11`, `:162-168`).
-- Ao voltar a aba ou a rede, tenta de novo na hora (`:120-127`).
-- Os códigos 4001-4004 param as tentativas. Há um botão para tentar de novo (`fe:src/hooks/useGameSocket.ts:569-572`).
-- Na reconexão, o estado inteiro chega na `STATE_UPDATE` inicial. Nada é reenviado. O log de eventos do cliente fica com o que ele já tinha visto.
+- The client gives up on a handshake after 10 s (`fe:src/api/socket.ts:9`).
+- The wait between attempts starts at 1 s and doubles up to 10 s (`:10-11`, `:162-168`).
+- When the tab or the network comes back, it tries again immediately (`:120-127`).
+- The codes 4001-4004 stop the attempts. There is a button to try again (`fe:src/hooks/useGameSocket.ts:569-572`).
+- On reconnection, the whole state arrives in the initial `STATE_UPDATE`. Nothing is resent. The client's event log keeps what it had already seen.
 
-### 3.6 Draft (WebSocket só de leitura)
+### 3.6 Draft (read-only WebSocket)
 
-- `GET /drafts/{id}/ws?token=` (`server/draft_ws.py:81-144`). Os códigos de fechamento são os mesmos (4001, 4003, 4004). Não há substituição de socket por token.
-- O servidor manda `{"type":"STATE_UPDATE", draft, you, game_id, game_token}` ao conectar e depois de cada mudança feita por REST (`:53-78`).
-- Do cliente, só `GET_VIEW` é aceito. O resto recebe `ERROR`.
-- Quem usa no frontend: `fe:src/hooks/useDraftSocket.ts:30-60`.
+- `GET /drafts/{id}/ws?token=` (`server/draft_ws.py:81-144`). The close codes are the same (4001, 4003, 4004). There is no socket replacement per token.
+- The server sends `{"type":"STATE_UPDATE", draft, you, game_id, game_token}` on connecting and after each change made through REST (`:53-78`).
+- From the client, only `GET_VIEW` is accepted. The rest gets `ERROR`.
+- Who uses it in the frontend: `fe:src/hooks/useDraftSocket.ts:30-60`.
 
-## 4. Visão por jogador
+## 4. Per-player view
 
-**Quem monta:** `build_view(state, for_hero_id)` (`domain/views.py:25-131`). O tabuleiro sai de `_build_board_view` (`:508-569`), montado **uma vez por envio** e reaproveitado para todos (`server/ws.py:300-304`). Quem chama:
+**Who builds it:** `build_view(state, for_hero_id)` (`domain/views.py:25-131`). The board comes from `_build_board_view` (`:508-569`), built **once per send** and reused for all (`server/ws.py:300-304`). Who calls it:
 
 - `_build_state_update` (`server/ws.py:210-239`);
 - REST (`server/routes_games.py:186`, `:259`);
-- replay e compartilhamento, com `reveal_all=True` (`server/replay.py:677-696`);
-- o bot (`automata/observation/projector.py:100`).
+- replay and sharing, with `reveal_all=True` (`server/replay.py:677-696`);
+- the bot (`automata/observation/projector.py:100`).
 
-**Estrutura** (ordem das chaves como no Python):
+**Structure** (key order as in Python):
 
 ```
 phase, round, turn, current_actor_id, unresolved_hero_ids, unresolved_cards,
@@ -243,55 +243,55 @@ teams{RED,BLUE}, board, effects, markers, tokens, board_entities, hero_pieces,
 card_guess, card_reveal, starting_position, time_control, clock
 ```
 
-- **`teams[cor]`** (`:210-220`): `color, life_counters, starting_life_counters, heroes[], minions[]`.
-  - Herói (`:257-328`): `id, name, title, team, level, gold, items, wish_cast_count, rune_slots, hand, hand_size, deck, spellbook, cast_spells, played_cards, current_turn_card, extra_turn_card, can_commit_second_card, discard_pile, ultimate_card`.
-  - Lacaio (`:331-339`): `id, type, team, value, is_heavy`.
-- **Carta, visão completa** (`:356-395`): `id, name, image_id, tier, color, primary_action, primary_action_value, secondary_actions, effect_id, effect_text, initiative, state, is_facedown, is_ranged, range_value, radius_value, item, is_active` e, nas magias, `spell_rank`.
-- **Carta virada vista por outro** (`:396-415`): sem `id`, `name`, `image_id`, `is_ranged`, `range_value`, `radius_value`; `item: null`. Os valores vêm da face visível (`current_*`).
+- **`teams[color]`** (`:210-220`): `color, life_counters, starting_life_counters, heroes[], minions[]`.
+  - Hero (`:257-328`): `id, name, title, team, level, gold, items, wish_cast_count, rune_slots, hand, hand_size, deck, spellbook, cast_spells, played_cards, current_turn_card, extra_turn_card, can_commit_second_card, discard_pile, ultimate_card`.
+  - Minion (`:331-339`): `id, type, team, value, is_heavy`.
+- **Card, full view** (`:356-395`): `id, name, image_id, tier, color, primary_action, primary_action_value, secondary_actions, effect_id, effect_text, initiative, state, is_facedown, is_ranged, range_value, radius_value, item, is_active` and, on spells, `spell_rank`.
+- **Face-down card seen by another** (`:396-415`): without `id`, `name`, `image_id`, `is_ranged`, `range_value`, `radius_value`; `item: null`. The values come from the visible face (`current_*`).
 - **`board`**: `map`, `tiles{"q_r_s": {hex, zone_id, is_terrain, occupant_id, spawn_point}}`, `zones{id: {id, neighbors, spawn_points}}`, `entity_locations{id: hex}`.
-- **`unresolved_cards`**: só na RESOLUTION. `[{hero_id, initiative, card}]` na ordem real de ação. A ordem leva em conta a moeda, empates entre times e o Reverse Time do Emmitt (`:134-207`).
-- **`tokens`**: ordenados por id. `{id, name, token_type, owner_id, is_facedown, is_passable, hex}` (`:609-644`).
-- **`clock`**: `public_clock_view` extrapolado para o instante do envio (`domain/time_control.py:413-451`). O frontend anota `client_received_at_ms` ao receber (`fe:src/hooks/useGameSocket.ts:202-207`).
-- **`starting_position`**: `{destinations, swap_targets, requests:[{id, from, to}]}`. Só para o próprio herói, e só em R1T1 PLANNING sem carta comprometida (`engine/starting_positions.py:175-193`).
+- **`unresolved_cards`**: only in RESOLUTION. `[{hero_id, initiative, card}]` in the real order of action. The order takes into account the coin, ties between teams and Emmitt's Reverse Time (`:134-207`).
+- **`tokens`**: sorted by id. `{id, name, token_type, owner_id, is_facedown, is_passable, hex}` (`:609-644`).
+- **`clock`**: `public_clock_view` extrapolated to the instant of sending (`domain/time_control.py:413-451`). The frontend notes `client_received_at_ms` on receiving (`fe:src/hooks/useGameSocket.ts:202-207`).
+- **`starting_position`**: `{destinations, swap_targets, requests:[{id, from, to}]}`. Only for the hero itself, and only in R1T1 PLANNING with no committed card (`engine/starting_positions.py:175-193`).
 
-**O que fica escondido de quem não é o dono** (`domain/views.py:223-415`; regra: visibilidade depende da face da carta, não do time):
+**What stays hidden from whoever is not the owner** (`domain/views.py:223-415`; rule: visibility depends on the card's face, not on the team):
 
-| Item | Dono vê | Outros jogadores e espectador veem |
+| Item | Owner sees | Other players and spectator see |
 |---|---|---|
-| `hand` | as cartas | `[]` e `hand_size` |
-| `deck` | lista de cartas | `{count}` |
-| `spellbook` | as magias | `{count}` (`null` para quem não tem magia) |
-| `current_turn_card`, `extra_turn_card`, `ultimate_card` | completa | completa se virada para cima; senão, a face mascarada |
-| `played_cards`, `discard_pile` | carta virada para baixo também mascarada | idem |
-| `items` | os atuais | durante o LEVEL_UP, a foto de antes da fase (`state.upgrade_reveal_snapshot`), para não revelar o upgrade escolhido (`:236-238`, `:267`) |
-| `can_commit_second_card` | verdadeiro na janela de duas cartas (Emmitt) | sempre `false` |
-| `extra_turn_card` em PLANNING | a primeira carta comprometida de quem joga duas (`:249-255`) | mascarada, se virada |
-| fichas viradas (minas) | o tipo real | `token_type:"mine"`, `name:"Mine"` (`:627-632`) |
-| `starting_position` | o seu | `null` |
-| `card_guess`, `card_reveal` | públicos; a carta aparece só depois de revelada | idem |
+| `hand` | the cards | `[]` and `hand_size` |
+| `deck` | list of cards | `{count}` |
+| `spellbook` | the spells | `{count}` (`null` for whoever has no spells) |
+| `current_turn_card`, `extra_turn_card`, `ultimate_card` | full | full if face up; otherwise, the masked face |
+| `played_cards`, `discard_pile` | a face-down card also masked | same |
+| `items` | the current ones | during LEVEL_UP, the snapshot from before the phase (`state.upgrade_reveal_snapshot`), so as not to reveal the chosen upgrade (`:236-238`, `:267`) |
+| `can_commit_second_card` | true in the two-card window (Emmitt) | always `false` |
+| `extra_turn_card` in PLANNING | the first committed card of whoever plays two (`:249-255`) | masked, if face down |
+| face-down tokens (mines) | the real type | `token_type:"mine"`, `name:"Mine"` (`:627-632`) |
+| `starting_position` | their own | `null` |
+| `card_guess`, `card_reveal` | public; the card shows up only after being revealed | same |
 
-O espectador recebe `build_view(state, None)`: ninguém é dono (`server/ws.py:316`).
+The spectator receives `build_view(state, None)`: nobody is the owner (`server/ws.py:316`).
 
-**Pedido de decisão por destinatário** (`server/visibility.py:21-78`):
+**Decision request per recipient** (`server/visibility.py:21-78`):
 
-- O `input_request` vai só a quem pode responder: o próprio herói, todos do time se o pedido for `"team:COR"`, ou todos se for `"simultaneous"`.
-- No pedido simultâneo de upgrade, cada um recebe só a sua entrada de `players`. Quem não tem upgrade pendente não recebe pedido.
-- O espectador nunca recebe.
-- `awaiting_input` (quem está sendo esperado) é público e vai a todos.
+- The `input_request` goes only to whoever can answer: the hero itself, everyone on the team if the request is `"team:COLOR"`, or everyone if it is `"simultaneous"`.
+- In the simultaneous upgrade request, each one receives only their own entry of `players`. Whoever has no pending upgrade receives no request.
+- The spectator never receives it.
+- `awaiting_input` (who is being waited for) is public and goes to everyone.
 
-**Medidas** (partida aleatória, visão a cada 10 decisões):
+**Measurements** (random game, view every 10 decisions):
 
-| | 3×3 (2.894 decisões) | 5×5 (3.018 decisões) |
+| | 3×3 (2,894 decisions) | 5×5 (3,018 decisions) |
 |---|---|---|
-| visão de jogador | mediana 99 KB, máx. 105 KB | mediana 110 KB, máx. 129 KB |
-| visão de espectador | 89 KB / 96 KB | 99 KB / 120 KB |
-| tabuleiro dentro da visão | 73 KB (quase fixo) | 73 KB |
+| player view | median 99 KB, max. 105 KB | median 110 KB, max. 129 KB |
+| spectator view | 89 KB / 96 KB | 99 KB / 120 KB |
+| board inside the view | 73 KB (almost fixed) | 73 KB |
 
-## 5. Eventos
+## 5. Events
 
-### 5.1 Formato
+### 5.1 Format
 
-`GameEvent` (`domain/events.py:80-88`), serializado com `model_dump()` em todo lugar. As chaves aparecem sempre, nesta ordem, e valem `null` quando vazias:
+`GameEvent` (`domain/events.py:80-88`), serialized with `model_dump()` everywhere. The keys always appear, in this order, and are `null` when empty:
 
 ```json
 {"event_type": "UNIT_MOVED", "actor_id": "hero_arien", "target_id": null,
@@ -299,76 +299,76 @@ O espectador recebe `build_view(state, None)`: ninguém é dono (`server/ws.py:3
  "metadata": {"range": 3}}
 ```
 
-- `event_type` é texto: o valor do `GameEventType`, 38 valores (`domain/events.py:19-70`).
-- `from_hex` e `to_hex` são `{q,r,s}`, não objetos `Hex`.
-- Em `metadata` vão ids em texto, valores de enum em texto, inteiros, booleanos, listas e um dicionário (`rune_slots`).
-- O tipo no frontend (`fe:src/types/game.ts:557-605`) espelha os mesmos 38 tipos e aceita tipo desconhecido.
+- `event_type` is text: the value of `GameEventType`, 38 values (`domain/events.py:19-70`).
+- `from_hex` and `to_hex` are `{q,r,s}`, not `Hex` objects.
+- In `metadata` go ids as text, enum values as text, integers, booleans, lists and a dictionary (`rune_slots`).
+- The type in the frontend (`fe:src/types/game.ts:557-605`) mirrors the same 38 types and accepts an unknown type.
 
-### 5.2 Regras de emissão (o que o motor Rust tem de reproduzir)
+### 5.2 Emission rules (what the Rust engine has to reproduce)
 
-- **Quase todo evento nasce num passo.** O passo devolve a lista em `StepResult.events`. O laço junta tudo até a próxima decisão (`engine/handler.py:47-101`). Por construção (`GameEvent(` no código):
+- **Almost every event is born in a step.** The step returns the list in `StepResult.events`. The loop gathers everything up to the next decision (`engine/handler.py:47-101`). By construction (`GameEvent(` in the code):
 
-| Onde | Construções |
+| Where | Constructions |
 |---|---|
-| passos do motor e `effect_manager` | 66 |
+| engine steps and `effect_manager` | 66 |
 | `takahide_effects` | 2 |
-| servidor (2 de ouro de trapaça, 1 de relógio) | 3 |
+| server (2 cheat gold, 1 clock) | 3 |
 
-- **Eventos de passos abortados também saem** (`engine/handler.py:76-77`).
-- **Um passo pode emitir e pedir decisão no mesmo resultado.** Os eventos saem com o pedido: `GuessCardColorStep` emite `CARD_SELECTED_FOR_GUESS` uma única vez, controlado por `selection_announced` (`engine/steps/selection.py:1015-1030`).
-- **Os eventos de um comando são todos os do processamento até parar.** Parar é: próxima decisão, pilha vazia ou fim de jogo. Esses eventos vão no `SessionResult.events` (`engine/session.py:30-37`, `:387-419`).
-- **Comandos de planejamento não têm eventos**, exceto o último, que dispara a revelação e a resolução (`engine/session.py:364-385`).
-- **Eventos de relógio vêm na frente** (`server/ws.py:1152-1157`, `server/time_control.py:839-844`).
-- **O ensaio de opções usa "saiu algum evento?" como sinal de efeito** (`engine/probe.py`). Então o conjunto de eventos até a primeira decisão também é regra de menu (`docs/pesquisa/inventario-do-motor.md`, área 9).
+- **Events of aborted steps also come out** (`engine/handler.py:76-77`).
+- **A step can emit and ask for a decision in the same result.** The events come out with the request: `GuessCardColorStep` emits `CARD_SELECTED_FOR_GUESS` only once, controlled by `selection_announced` (`engine/steps/selection.py:1015-1030`).
+- **The events of a command are all those of the processing until it stops.** Stopping is: next decision, empty stack or end of game. These events go in `SessionResult.events` (`engine/session.py:30-37`, `:387-419`).
+- **Planning commands have no events**, except the last one, which triggers the reveal and the resolution (`engine/session.py:364-385`).
+- **Clock events come in front** (`server/ws.py:1152-1157`, `server/time_control.py:839-844`).
+- **The option rehearsal uses "did any event come out?" as the signal of effect** (`engine/probe.py`). So the set of events up to the first decision is also a menu rule (`docs/pesquisa/inventario-do-motor.md`, area 9).
 
-### 5.3 Filtro por destinatário
+### 5.3 Per-recipient filter
 
-`events_for_viewer(events, state_depois, hero_id)` (`server/visibility.py:216-269`) é aplicado:
+`events_for_viewer(events, state_after, hero_id)` (`server/visibility.py:216-269`) is applied:
 
-- na `STATE_UPDATE` de cada destinatário (`server/ws.py:310-311`, `:317-318`);
-- na `ACTION_RESULT` do autor (`:1165-1171`);
-- nas respostas REST (`server/routes_games.py:81`).
+- in each recipient's `STATE_UPDATE` (`server/ws.py:310-311`, `:317-318`);
+- in the author's `ACTION_RESULT` (`:1165-1171`);
+- in the REST responses (`server/routes_games.py:81`).
 
-O que o filtro faz:
+What the filter does:
 
-1. `GUESSED_CARD_REVEALED` e `CARD_REVEALED` passam inteiros. São revelações públicas de propósito (`:229-243`).
-2. Nos outros, `metadata` é percorrido em profundidade (`:165-207`). Toda string que for id de uma carta **que o destinatário não vê no estado depois da mudança** vira `null`.
-   - Em chaves que contêm `card` ou `spell`, também vira `null` uma string igual ao **nome** de uma carta escondida.
-   - Em chaves que contêm `card` ou `spell`, as listas perdem os `null`.
-3. `TOKEN_PLACED` de ficha virada que não é do destinatário sai com `token_type:"mine"` (`:258-265`). O `MINE_TRIGGERED` revela de propósito.
+1. `GUESSED_CARD_REVEALED` and `CARD_REVEALED` pass through whole. They are public reveals on purpose (`:229-243`).
+2. In the others, `metadata` is walked in depth (`:165-207`). Every string that is the id of a card **that the recipient does not see in the state after the change** becomes `null`.
+   - In keys that contain `card` or `spell`, a string equal to the **name** of a hidden card also becomes `null`.
+   - In keys that contain `card` or `spell`, the lists lose the `null`s.
+3. `TOKEN_PLACED` of a face-down token that does not belong to the recipient comes out with `token_type:"mine"` (`:258-265`). `MINE_TRIGGERED` reveals on purpose.
 
-A visibilidade de carta segue `_card_visible_to` (`:118-132`):
+Card visibility follows `_card_visible_to` (`:118-132`):
 
-- mão, baralho e livro de magias: só o dono;
-- jogadas e descarte: se virada para cima;
-- carta do turno e ultimate: o dono, ou se virada para cima.
+- hand, deck and spellbook: only the owner;
+- played and discard: if face up;
+- turn card and ultimate: the owner, or if face up.
 
-### 5.4 Catálogo
+### 5.4 Catalog
 
-Legenda das colunas:
+Legend of the columns:
 
-- **Campos:** quais de `actor_id` (A), `target_id` (T), `from_hex` (F) e `to_hex` (P) o passo preenche.
-- **Frontend:** **anim** = animação 3D; **log** = texto do log (`fe:src/utils/eventLogText.ts:111-317`); **outro** = outra tela.
+- **Fields:** which of `actor_id` (A), `target_id` (T), `from_hex` (F) and `to_hex` (P) the step fills in.
+- **Frontend:** **anim** = 3D animation; **log** = log text (`fe:src/utils/eventLogText.ts:111-317`); **other** = another screen.
 
-Os caminhos do Python são relativos a `src/goa2/`; `steps/` é `engine/steps/`.
+The Python paths are relative to `src/goa2/`; `steps/` is `engine/steps/`.
 
-| Tipo | Emitido em (passo) | Campos | `metadata` | Frontend |
+| Type | Emitted in (step) | Fields | `metadata` | Frontend |
 |---|---|---|---|---|
-| UNIT_MOVED | `steps/movement.py:277` `MoveUnitStep` (A = unidade movida) | A F P | `range` | log (distância de F a P) |
+| UNIT_MOVED | `steps/movement.py:277` `MoveUnitStep` (A = the moved unit) | A F P | `range` | log (distance from F to P) |
 | | `steps/movement.py:1618` `DirectionalMoveUnitsStep` | A F P | `direction`, `simultaneous` | log |
 | TOKEN_MOVED | `steps/markers.py:936` `MoveTokenStep` | A T F P | `range` | log |
-| | `steps/markers.py:170` `PlaceTokenStep` (ficha trocada de lugar) | A T F P | `token_type`, `replaced: true` | log (`replaced` muda o texto) |
-| | `steps/movement.py:1005` `PlaceUnitStep` (quando o colocado é ficha; A = quem age, T = ficha) | A T F P | — | log |
-| UNIT_PLACED | `steps/movement.py:1013` `PlaceUnitStep` (A = unidade) | A F P | — | log |
+| | `steps/markers.py:170` `PlaceTokenStep` (token moved to another place) | A T F P | `token_type`, `replaced: true` | log (`replaced` changes the text) |
+| | `steps/movement.py:1005` `PlaceUnitStep` (when the placed one is a token; A = who acts, T = token) | A T F P | — | log |
+| UNIT_PLACED | `steps/movement.py:1013` `PlaceUnitStep` (A = unit) | A F P | — | log |
 | | `steps/movement.py:538` `FastTravelUnitStep` | A F P | — | log |
 | | `steps/combat.py:1299` `RespawnMinionAtHexStep._place_minion` | A F P | — | log |
 | | `steps/combat.py:1450` `RespawnMinionAtHexStep._resolve_legacy` | A F P | — | log |
 | | `steps/pieces.py:187` `SpawnHeroPieceStep` | A T P | `owner_hero_id` | log |
-| TOKEN_PLACED | `steps/markers.py:237` `PlaceTokenStep` | A T P | `token_type` (vira `"mine"` no filtro) | log |
-| BOARD_ENTITY_PLACED | `steps/markers.py:831` `PlaceTurretStep` | A T F P | `entity_kind`, `is_obstacle` | log (F presente = "moved") |
-| UNIT_PUSHED / TOKEN_PUSHED | `steps/movement.py:1386` `PushUnitStep` (A = quem empurra, T = empurrado) | A T F P | `distance`, `collision` | log |
+| TOKEN_PLACED | `steps/markers.py:237` `PlaceTokenStep` | A T P | `token_type` (becomes `"mine"` in the filter) | log |
+| BOARD_ENTITY_PLACED | `steps/markers.py:831` `PlaceTurretStep` | A T F P | `entity_kind`, `is_obstacle` | log (F present = "moved") |
+| UNIT_PUSHED / TOKEN_PUSHED | `steps/movement.py:1386` `PushUnitStep` (A = who pushes, T = pushed) | A T F P | `distance`, `collision` | log |
 | UNITS_SWAPPED | `steps/movement.py:1104` `SwapUnitsStep` | A T F P | — | log |
-| COMBAT_RESOLVED | `steps/combat.py:320` `ResolveCombatStep` (5 saídas, `:345-406`) | A T | `attack_value`, `defense_value` (int ou `null`), `modifier_value`, `outcome: "DEFEATED"\|"BLOCKED"` | **anim** (avanço do atacante, `fe:src/components/board3d/anim/AnimatedUnit.tsx:116-128`; número ou BLOCKED flutuando, `fe:src/components/board3d/anim/CombatEffects.tsx:145-155`), log |
+| COMBAT_RESOLVED | `steps/combat.py:320` `ResolveCombatStep` (5 outcomes, `:345-406`) | A T | `attack_value`, `defense_value` (int or `null`), `modifier_value`, `outcome: "DEFEATED"\|"BLOCKED"` | **anim** (attacker's advance, `fe:src/components/board3d/anim/AnimatedUnit.tsx:116-128`; number or BLOCKED floating, `fe:src/components/board3d/anim/CombatEffects.tsx:145-155`), log |
 | UNIT_DEFEATED | `steps/combat.py:573` `DefeatUnitStep` | A T | — | log |
 | | `steps/combat.py:950` `CheckMinionProtectionStep._defeat_events` | A T | — | log |
 | UNIT_REMOVED | `steps/combat.py:480` `RemoveUnitStep` | T F | — | log |
@@ -378,33 +378,33 @@ Os caminhos do Python são relativos a `src/goa2/`; `steps/` é `engine/steps/`.
 | | `steps/combat.py:1089` `RespawnHeroStep` | A T F | `reason: "respawn"` | log |
 | | `steps/phases.py:229` `EndPhaseCleanupStep._clear_tokens` | A T F | `effects_removed` | log |
 | BOARD_ENTITY_REMOVED | `steps/markers.py:866` `RemoveTurretStep` | A T F | `entity_kind: "turret"` | log |
-| EFFECT_CREATED | `steps/effects.py:257` `CreateEffectStep` (A = quem age ou `"system"`) | A | `effect_type`, `duration`, mais `split_axis`/`split_value` (fenda do NebKher) e `named_color` | log |
+| EFFECT_CREATED | `steps/effects.py:257` `CreateEffectStep` (A = who acts or `"system"`) | A | `effect_type`, `duration`, plus `split_axis`/`split_value` (NebKher's rift) and `named_color` | log |
 | | `steps/cards.py:129` `SetCardInitiativeStep` | A T | `effect: "initiative_override"`, `card_id`, `value` | log |
 | | `steps/effects.py:369` `ScheduleJourneyReturnStep` | A T | `effect_type: "immunity_enemy_actions"` | log |
 | | `steps/effects.py:426` `ScheduleActionControlStep` | A T | `effect: "action_control"`, `controller_id`, `card_id` | log |
 | MARKER_PLACED | `steps/markers.py:1019` `PlaceMarkerStep` | A T | `marker_type`, `value` | log |
 | MARKER_REMOVED | `steps/markers.py:1054` `RemoveMarkerStep` | — | `marker_type` | log |
-| GOLD_GAINED | `steps/combat.py:648` `DefeatUnitStep` | A | `amount`, `reason: "kill"` | **anim** (+N sobre A, `fe:src/components/board3d/anim/CombatEffects.tsx:156-160`), log (`reason` vira texto, `fe:src/utils/eventLogText.ts:102-109`) |
+| GOLD_GAINED | `steps/combat.py:648` `DefeatUnitStep` | A | `amount`, `reason: "kill"` | **anim** (+N over A, `fe:src/components/board3d/anim/CombatEffects.tsx:156-160`), log (`reason` becomes text, `fe:src/utils/eventLogText.ts:102-109`) |
 | | `steps/combat.py:668` `DefeatUnitStep` | A | `reason: "assist"` | anim, log |
-| | `steps/combat.py:730` e `:961` | A | `reason: "minion_kill"` | anim, log |
+| | `steps/combat.py:730` and `:961` | A | `reason: "minion_kill"` | anim, log |
 | | `engine/effect_manager.py:70` `award_minion_defeat_bounties` | A T | `amount: 1`, `reason: "minion_defeat_bounty"` | anim, log |
 | | `steps/cards.py:1521` `GainCoinsStep` | A | `reason: "effect"` | anim, log |
 | | `steps/cards.py:1757` `StealCoinsStep` | A T | `reason: "steal"` | anim, log |
-| | `server/ws.py:674`, `server/routes_games.py:595` (trapaça) | A | `reason: "cheat"` | anim, log |
+| | `server/ws.py:674`, `server/routes_games.py:595` (cheat) | A | `reason: "cheat"` | anim, log |
 | GOLD_LOST | `steps/cards.py:1559` `LoseCoinsStep` | A T | `amount`, `owner_id`, `reason: "effect"` | log |
 | ITEM_GAINED | `steps/cards.py:1703` `GainItemStep` | A | `stat_type`, `amount` | log |
 | | `steps/cards.py:1192` `SwapItemCardStep` | A | `stat_type`, `amount`, `source_card_id` | log |
 | | `steps/cards.py:2461` `ConvertCardToItemStep` | A | `stat_type`, `amount`, `source_card_id` | log |
-| LIFE_COUNTER_CHANGED | `steps/combat.py:690` `DefeatUnitStep` | — | `team` (nome), `change` (negativo), `remaining` | **outro** (pisca a barra do time, `fe:src/components/ui/PhaseBar.tsx:63-70`), log |
-| | `steps/combat.py:2187` `SpendAdditionalLifeCounterStep` | T | o mesmo + `reason: "additional_life_counter"` | outro, log |
-| | `steps/combat.py:2256` `RestoreSpentLifeCounterStep` | A | o mesmo + `reason: "life_counter_restored"` | outro, log |
-| CARD_RETRIEVED | `steps/cards.py:1326` e `:1369` `RetrieveCardStep` | A | `card_id`, `card_name` | log |
+| LIFE_COUNTER_CHANGED | `steps/combat.py:690` `DefeatUnitStep` | — | `team` (name), `change` (negative), `remaining` | **other** (flashes the team's bar, `fe:src/components/ui/PhaseBar.tsx:63-70`), log |
+| | `steps/combat.py:2187` `SpendAdditionalLifeCounterStep` | T | the same + `reason: "additional_life_counter"` | other, log |
+| | `steps/combat.py:2256` `RestoreSpentLifeCounterStep` | A | the same + `reason: "life_counter_restored"` | other, log |
+| CARD_RETRIEVED | `steps/cards.py:1326` and `:1369` `RetrieveCardStep` | A | `card_id`, `card_name` | log |
 | | `steps/cards.py:1415` `RetrieveUnresolvedCardStep` | A | `card_id`, `card_name`, `kept_card_id`, `source: "alternative_timelines"` | log |
 | | `scripts/takahide_effects.py:713` | A | `card_id`, `source: "ready_for_war"` | log |
-| CARD_SELECTED_FOR_GUESS | `steps/selection.py:1018` `GuessCardColorStep` (sai **junto** com o pedido) | A T | `attempt` | log |
+| CARD_SELECTED_FOR_GUESS | `steps/selection.py:1018` `GuessCardColorStep` (comes out **together** with the request) | A T | `attempt` | log |
 | GUESSED_CARD_REVEALED | `steps/selection.py:1222` `RevealAndResolveGuessStep` | A T | `attempt`, `card_id`, `card_name`, `card_color`, `guessed_color`, `guess_correct` | log |
 | CARD_REVEALED | `steps/cards.py:1626` `RevealHandCardStep` | A T | `owner_id`, `card_id`, `card_name`, `card_color`, `card_tier`, `tier_value` | log |
-| SPELL_CAST | `steps/spells.py:127` `CastSpellStep` | A | `spell_id`, `owner_id`, `caster_id` | **outro** (carta grande por 6 s, `fe:src/hooks/useSpellCastReveal.ts:28-44`), log |
+| SPELL_CAST | `steps/spells.py:127` `CastSpellStep` | A | `spell_id`, `owner_id`, `caster_id` | **other** (large card for 6 s, `fe:src/hooks/useSpellCastReveal.ts:28-44`), log |
 | SPELL_REMOVED_FROM_SPELLBOOK | `steps/spells.py:310` `RemovePreparedSpellsStep` | A | `spell_id`, `owner_id`, `caster_id` | log |
 | SPELLBOOK_PREPARED | `steps/spells.py:233` `PrepareSpellbookStep` | A | `returned_spell_ids`, `spellbook_count` | log |
 | WISH_CAST_COUNT_CHANGED | `steps/spells.py:187` `WishSequenceStep` | A | `count`, `required` | log |
@@ -413,400 +413,400 @@ Os caminhos do Python são relativos a `src/goa2/`; `steps/` é `engine/steps/`.
 | | `scripts/takahide_effects.py:700` | A | `outgoing_card_id`, `incoming_card_id`, `source: "ready_for_war"` | log |
 | MINION_PROTECTED | `steps/combat.py:927` | A T | `discarded_card_id`, `effect_id` | log |
 | | `steps/combat.py:854` | A T | `sacrificed_token_id`, `effect_id` | log |
-| TURN_ENDED | `steps/phases.py:147` `FinalizeHeroTurnStep` | A | — | log (separador de turno) |
-| GAME_OVER | `steps/combat.py:2309` `TriggerGameOverStep` | — | `winner`, `winner_type: "TEAM"\|"HERO"`, `condition` (`ANNIHILATION`, `LANE_PUSH`, `LAST_PUSH`, `WISH`, `A_FISTFUL_OF_COINS`, `override_life_counters`) | outro, log |
-| | `steps/combat.py:2204` `SpendAdditionalLifeCounterStep` | — | **outro formato:** `reason: "annihilation"`, `winning_team` (sem `winner`; o log mostra só "Game over") | log |
-| TIMER_EXPIRED | `server/time_control.py:308` `_timer_event` (A = herói) | A | `clock_kind`, `automatic_action`, mais `request_id`, `selection`, `card_id`, `team`, `eligible_hero_ids` | log (`fe:src/utils/eventLogText.ts:330-351`) |
-| MINE_TRIGGERED | `steps/movement.py:783` `TriggerMineStep` (T = mina) | A T F | `token_type`, `is_blast` | **anim** (anel em T, `fe:src/components/board3d/anim/CombatEffects.tsx:161-165`), log |
+| TURN_ENDED | `steps/phases.py:147` `FinalizeHeroTurnStep` | A | — | log (turn separator) |
+| GAME_OVER | `steps/combat.py:2309` `TriggerGameOverStep` | — | `winner`, `winner_type: "TEAM"\|"HERO"`, `condition` (`ANNIHILATION`, `LANE_PUSH`, `LAST_PUSH`, `WISH`, `A_FISTFUL_OF_COINS`, `override_life_counters`) | other, log |
+| | `steps/combat.py:2204` `SpendAdditionalLifeCounterStep` | — | **another format:** `reason: "annihilation"`, `winning_team` (no `winner`; the log shows only "Game over") | log |
+| TIMER_EXPIRED | `server/time_control.py:308` `_timer_event` (A = hero) | A | `clock_kind`, `automatic_action`, plus `request_id`, `selection`, `card_id`, `team`, `eligible_hero_ids` | log (`fe:src/utils/eventLogText.ts:330-351`) |
+| MINE_TRIGGERED | `steps/movement.py:783` `TriggerMineStep` (T = mine) | A T F | `token_type`, `is_blast` | **anim** (ring at T, `fe:src/components/board3d/anim/CombatEffects.tsx:161-165`), log |
 | HERO_LAUGHED | `steps/effects.py:818` `LaughStep` | A | — | log |
 | TIE_BREAKER_FLIPPED | `steps/utility.py:61` `FlipTieBreakerCoinStep` | — | `tie_breaker_team`, `coin_face` | log |
 | RUNES_PLACED | `steps/markers.py:1111` `PlaceRunesStep` | A | `rune_slots: {"1": "axe", ...}` | log |
 
-O log do frontend guarda nomes. Para isso, ele resolve `actor_id`, `target_id` e as chaves `owner_id`, `caster_id`, `controller_id` e `owner_hero_id` contra a visão nova e a anterior (`fe:src/utils/eventLogText.ts:25-67`). Um id que some do estado na mesma mudança (lacaio derrotado) ainda é achado na visão anterior.
+The frontend's log keeps names. For that, it resolves `actor_id`, `target_id` and the keys `owner_id`, `caster_id`, `controller_id` and `owner_hero_id` against the new view and the previous one (`fe:src/utils/eventLogText.ts:25-67`). An id that disappears from the state in the same change (defeated minion) is still found in the previous view.
 
-**Frequência medida** (partidas aleatórias; jogo humano tem mais combate):
+**Measured frequency** (random games; human play has more combat):
 
-- Mediana de 0 eventos por mutação; máximo de 5 (3×3) e de 10 (5×5).
-- Em bytes, a mediana é a lista vazia (`[]`); o máximo foi 1,4 KB por mutação.
-- Os tipos mais comuns: `TURN_ENDED`, `UNIT_MOVED`, `TIE_BREAKER_FLIPPED`, `UNIT_PLACED`, `EFFECT_CREATED`.
+- Median of 0 events per mutation; maximum of 5 (3×3) and of 10 (5×5).
+- In bytes, the median is the empty list (`[]`); the maximum was 1.4 KB per mutation.
+- The most common types: `TURN_ENDED`, `UNIT_MOVED`, `TIE_BREAKER_FLIPPED`, `UNIT_PLACED`, `EFFECT_CREATED`.
 
-## 6. Pedidos de decisão
+## 6. Decision requests
 
-### 6.1 Modelo e formato
+### 6.1 Model and format
 
 - **`InputRequest`** (`domain/input.py:154-180`): `id` (uuid hex), `request_type`, `player_id`, `prompt`, `options: [InputOption{id, text, metadata}]`, `can_skip`, `can_rollback`, `context`.
-- **`player_id`** pode ser um herói, `"team:RED"`/`"team:BLUE"` ou `"simultaneous"`.
-- **No fio** vai `to_dict()` (`:210-318`). As chaves fixas são `request_id, type, prompt, player_id`.
-  - `can_skip: true` e `can_rollback: true` só aparecem quando verdadeiros.
-  - As chaves de `context` entram no topo sem sobrescrever (`:313-316`).
-- **Formato das opções por tipo:**
+- **`player_id`** can be a hero, `"team:RED"`/`"team:BLUE"` or `"simultaneous"`.
+- **On the wire** goes `to_dict()` (`:210-318`). The fixed keys are `request_id, type, prompt, player_id`.
+  - `can_skip: true` and `can_rollback: true` only appear when true.
+  - The `context` keys come in at the top level without overwriting (`:313-316`).
+- **Option format by type:**
 
-| Tipo | Opções no fio |
+| Type | Options on the wire |
 |---|---|
-| `SELECT_UNIT`, `SELECT_UNIT_OR_TOKEN`, `SELECT_NUMBER`, `SELECT_CARD` | `valid_options: [valor]` e `candidates` (cópia). Em `SELECT_NUMBER` e `SELECT_CARD`, também `options: [{id, text}]` se algum rótulo diferir do id |
-| `SELECT_HEX` | `valid_options` e `valid_hexes`: `[{q,r,s}]` |
-| `CHOOSE_RESPAWN` | `valid_hexes` (casas) ou `options: [id]`; `valid_hexes` do contexto prevalece |
+| `SELECT_UNIT`, `SELECT_UNIT_OR_TOKEN`, `SELECT_NUMBER`, `SELECT_CARD` | `valid_options: [value]` and `candidates` (copy). In `SELECT_NUMBER` and `SELECT_CARD`, also `options: [{id, text}]` if some label differs from the id |
+| `SELECT_HEX` | `valid_options` and `valid_hexes`: `[{q,r,s}]` |
+| `CHOOSE_RESPAWN` | `valid_hexes` (hexes) or `options: [id]`; the context's `valid_hexes` prevails |
 | `CHOOSE_RESPAWN_HEX` | `valid_hexes` |
-| `CONFIRM_PASSIVE` | `options: ["YES", "NO"]` (só ids) |
-| `CHOOSE_ACTION`, `SELECT_OPTION`, `SELECT_CARD_OR_PASS` e os demais | `options: [{id, text, **metadata}]` |
-| `CHOOSE_ACTOR` | `player_ids: [hero_id]` e `team` |
+| `CONFIRM_PASSIVE` | `options: ["YES", "NO"]` (ids only) |
+| `CHOOSE_ACTION`, `SELECT_OPTION`, `SELECT_CARD_OR_PASS` and the rest | `options: [{id, text, **metadata}]` |
+| `CHOOSE_ACTOR` | `player_ids: [hero_id]` and `team` |
 | `UPGRADE_PHASE` | `players: {hero_id: {remaining, options: [{color, tier, pair: [id, id], card_details: [Card.model_dump(), Card.model_dump()]}]}}` (`engine/steps/cards.py:2502-2515`, `:2577-2578`) |
 
-- **Valor de uma opção** (`selection_value`, `domain/input.py:140-151`):
-  - casa: `{q,r,s}`;
-  - `metadata.raw`, se houver;
-  - id numérico: inteiro;
-  - senão, o id em texto.
-- **Opção de casa** criada a partir de `Hex`: `id = "hex_q_r_s"`, `text = "(q,r,s)"` (`:116-134`).
-- **`request_id` estável.** Enquanto o passo espera, o `request_id` não muda (`pending_request_id`, `engine/handler.py:85-89`). Esse campo fica no passo e é gravado com a partida. Resposta inválida ou novo pedido geram outro id.
-- **Contradição no código.** O comentário em `server/time_control.py:807-809` diz que os ids "são refeitos ao restaurar o save". O handler reaproveita o id gravado. Na prática o id sobrevive ao restart; **não testei**.
-- **Controle do Hanu.** Quando há controle, `player_id` vira o controlador e `context.controlled_hero_id` guarda o controlado (`engine/handler.py:90-94`).
-- **`can_rollback`.** É ligado pela sessão, não pelo passo (`engine/session.py:304`, `:178`).
+- **Value of an option** (`selection_value`, `domain/input.py:140-151`):
+  - hex: `{q,r,s}`;
+  - `metadata.raw`, if any;
+  - numeric id: integer;
+  - otherwise, the id as text.
+- **Hex option** created from `Hex`: `id = "hex_q_r_s"`, `text = "(q,r,s)"` (`:116-134`).
+- **Stable `request_id`.** While the step waits, the `request_id` does not change (`pending_request_id`, `engine/handler.py:85-89`). This field stays in the step and is saved with the game. An invalid answer or a new request generates another id.
+- **Contradiction in the code.** The comment in `server/time_control.py:807-809` says the ids "are rebuilt when restoring the save". The handler reuses the saved id. In practice the id survives the restart; **I did not test it**.
+- **Hanu's control.** When there is control, `player_id` becomes the controller and `context.controlled_hero_id` holds the controlled one (`engine/handler.py:90-94`).
+- **`can_rollback`.** It is turned on by the session, not by the step (`engine/session.py:304`, `:178`).
 
-### 6.2 Catálogo (quem pede o quê)
+### 6.2 Catalog (who asks for what)
 
-Caminhos relativos a `src/goa2/engine/steps/`.
+Paths relative to `src/goa2/engine/steps/`.
 
-| Passo | Tipo | `player_id` | `can_skip` | Contexto extra |
+| Step | Type | `player_id` | `can_skip` | Extra context |
 |---|---|---|---|---|
-| `SelectStep` (`selection.py:459`), o mais usado (540 construções nos efeitos) | `SELECT_UNIT` \| `SELECT_HEX` \| `SELECT_CARD` \| `SELECT_NUMBER` \| `SELECT_UNIT_OR_TOKEN` \| `SELECT_OPTION`, conforme o alvo | quem age (ou `prompt_player_id`) | `not is_mandatory` | — |
-| `MultiSelectStep` (`selection.py:632`) | `SELECT_UNIT` | quem age | quando já pode terminar; termina com `"DONE"` | — |
-| `ChooseMinionRemovalStep` (`selection.py:737`) | `SELECT_UNIT` | `team:<perdedor>` | não | — |
-| `AskConfirmationStep` (`selection.py:772`) | `SELECT_OPTION` | | não | — |
-| `ResolveTieBreakerStep` (`selection.py:870`) | `CHOOSE_ACTOR` | `team:<cor>` | não | `team` |
-| `GuessCardColorStep` (`selection.py:1030`), `ChooseCardColorStep` (`:1076`), `ChooseRuneStep` (`:1140`) | `SELECT_OPTION` | | não | — |
-| `ResolveCardStep` (`cards.py:922`) | `CHOOSE_ACTION`; opções `{id: "ATTACK"..., text: "Primary: ATTACK (4)", type, value}` (`:768-830`) | o herói | não | — |
-| `PerformPrimaryActionStep` (`cards.py:1895`), `PerformCardActionStep` (`cards.py:2133`) | `CHOOSE_ACTION` | | não | — |
-| `RetrieveUnresolvedCardStep` (`cards.py:1432`) | `SELECT_CARD` | | não | — |
-| `ResolveUpgradesStep` (`cards.py:2510`) | `UPGRADE_PHASE`; resposta `{hero_id, card_id}` | `simultaneous` | não | `players` |
-| `ConfirmResolutionStep` (`reactions.py:434`) | `CHOOSE_ACTION`, `"Confirm your action."`, opção `CONFIRM` | o dono do turno | não | — |
-| `ReactionWindowStep` (`reactions.py:241`) | `SELECT_CARD_OR_PASS`; opções com `defense_value`, `base_defense` | o defensor | não | `attack_value`, `minion_modifier`, `defense_needed` |
-| `RespawnHeroStep` (`combat.py:1113`, `:1057`) | `CHOOSE_RESPAWN` / `CHOOSE_RESPAWN_HEX` | | não | `valid_hexes` |
-| `RespawnMinionStep` (`combat.py:1185`), `RespawnMinionAtHexStep` (`:1395`, `:1481`), `ReturnMinionToZoneStep` (`:2143`, `team:<cor>`) | `SELECT_HEX` | | não | — |
-| `RespawnMinionAtHexStep._minion_request` (`combat.py:1312`) | `SELECT_OPTION` | | não | — |
-| `CheckMinionProtectionStep` (`combat.py:887`) | `SELECT_CARD` | | **sim** | — |
-| `OfferPassiveStep` (`effects.py:775`) | `CONFIRM_PASSIVE` | | não | `card_id`, `card_name` |
-| `PlaceRunesStep` (`markers.py:1130`) | `SELECT_OPTION` | | não | — |
-| `MinePathChoiceStep` (`movement.py:729`) | `SELECT_OPTION` | | não | — |
-| `ResolveDisplacementStep` (`movement.py:1709`, `:1722`, `:1782`) | `SELECT_HEX` / `SELECT_UNIT` | `team:<cor>` | não | `context_unit_id` (no `:1782`) |
-| `ChooseActingPieceStep` (`pieces.py:83`), `RazzleMirroredPushStep` (`:309`, `:328` `SELECT_NUMBER`), `RemoveHeroPieceStep` (`:548`, pulável), `SpawnHeroPieceStep` (`:214` `SELECT_HEX`, pulável) | | | | — |
-| `CastSpellStep` (`spells.py:62`), `RemovePreparedSpellsStep` (`:274`, pulável) | `SELECT_CARD`; opções com `metadata.revealed_to_chooser` | | | — |
-| `MayRepeatNTimesStep` (`utility.py:424`) | `SELECT_OPTION` | | não | — |
+| `SelectStep` (`selection.py:459`), the most used (540 constructions in the effects) | `SELECT_UNIT` \| `SELECT_HEX` \| `SELECT_CARD` \| `SELECT_NUMBER` \| `SELECT_UNIT_OR_TOKEN` \| `SELECT_OPTION`, depending on the target | who acts (or `prompt_player_id`) | `not is_mandatory` | — |
+| `MultiSelectStep` (`selection.py:632`) | `SELECT_UNIT` | who acts | when it can already finish; finishes with `"DONE"` | — |
+| `ChooseMinionRemovalStep` (`selection.py:737`) | `SELECT_UNIT` | `team:<loser>` | no | — |
+| `AskConfirmationStep` (`selection.py:772`) | `SELECT_OPTION` | | no | — |
+| `ResolveTieBreakerStep` (`selection.py:870`) | `CHOOSE_ACTOR` | `team:<color>` | no | `team` |
+| `GuessCardColorStep` (`selection.py:1030`), `ChooseCardColorStep` (`:1076`), `ChooseRuneStep` (`:1140`) | `SELECT_OPTION` | | no | — |
+| `ResolveCardStep` (`cards.py:922`) | `CHOOSE_ACTION`; options `{id: "ATTACK"..., text: "Primary: ATTACK (4)", type, value}` (`:768-830`) | the hero | no | — |
+| `PerformPrimaryActionStep` (`cards.py:1895`), `PerformCardActionStep` (`cards.py:2133`) | `CHOOSE_ACTION` | | no | — |
+| `RetrieveUnresolvedCardStep` (`cards.py:1432`) | `SELECT_CARD` | | no | — |
+| `ResolveUpgradesStep` (`cards.py:2510`) | `UPGRADE_PHASE`; answer `{hero_id, card_id}` | `simultaneous` | no | `players` |
+| `ConfirmResolutionStep` (`reactions.py:434`) | `CHOOSE_ACTION`, `"Confirm your action."`, option `CONFIRM` | the turn's owner | no | — |
+| `ReactionWindowStep` (`reactions.py:241`) | `SELECT_CARD_OR_PASS`; options with `defense_value`, `base_defense` | the defender | no | `attack_value`, `minion_modifier`, `defense_needed` |
+| `RespawnHeroStep` (`combat.py:1113`, `:1057`) | `CHOOSE_RESPAWN` / `CHOOSE_RESPAWN_HEX` | | no | `valid_hexes` |
+| `RespawnMinionStep` (`combat.py:1185`), `RespawnMinionAtHexStep` (`:1395`, `:1481`), `ReturnMinionToZoneStep` (`:2143`, `team:<color>`) | `SELECT_HEX` | | no | — |
+| `RespawnMinionAtHexStep._minion_request` (`combat.py:1312`) | `SELECT_OPTION` | | no | — |
+| `CheckMinionProtectionStep` (`combat.py:887`) | `SELECT_CARD` | | **yes** | — |
+| `OfferPassiveStep` (`effects.py:775`) | `CONFIRM_PASSIVE` | | no | `card_id`, `card_name` |
+| `PlaceRunesStep` (`markers.py:1130`) | `SELECT_OPTION` | | no | — |
+| `MinePathChoiceStep` (`movement.py:729`) | `SELECT_OPTION` | | no | — |
+| `ResolveDisplacementStep` (`movement.py:1709`, `:1722`, `:1782`) | `SELECT_HEX` / `SELECT_UNIT` | `team:<color>` | no | `context_unit_id` (at `:1782`) |
+| `ChooseActingPieceStep` (`pieces.py:83`), `RazzleMirroredPushStep` (`:309`, `:328` `SELECT_NUMBER`), `RemoveHeroPieceStep` (`:548`, skippable), `SpawnHeroPieceStep` (`:214` `SELECT_HEX`, skippable) | | | | — |
+| `CastSpellStep` (`spells.py:62`), `RemovePreparedSpellsStep` (`:274`, skippable) | `SELECT_CARD`; options with `metadata.revealed_to_chooser` | | | — |
+| `MayRepeatNTimesStep` (`utility.py:424`) | `SELECT_OPTION` | | no | — |
 
-Os tipos `NONE`, `ACTION_CHOICE`, `MOVEMENT_HEX`, `DEFENSE_CARD`, `TIE_BREAKER`, `SELECT_ALLY`, `FAST_TRAVEL_DESTINATION`, `SELECT_ENEMY` e `UPGRADE_CHOICE` existem no enum (`domain/input.py:52-60`), mas **nenhum passo os emite**. O `ACTION_CHOICE` só aparece como comparação em `server/time_control.py:269`.
+The types `NONE`, `ACTION_CHOICE`, `MOVEMENT_HEX`, `DEFENSE_CARD`, `TIE_BREAKER`, `SELECT_ALLY`, `FAST_TRAVEL_DESTINATION`, `SELECT_ENEMY` and `UPGRADE_CHOICE` exist in the enum (`domain/input.py:52-60`), but **no step emits them**. `ACTION_CHOICE` only appears as a comparison in `server/time_control.py:269`.
 
-### 6.3 Respostas
+### 6.3 Answers
 
 - WebSocket `{"type":"SUBMIT_INPUT", "request_id", "selection"}`.
-- A `selection` é um destes:
-  - id em texto;
-  - inteiro;
+- The `selection` is one of these:
+  - id as text;
+  - integer;
   - `{q,r,s}`;
   - `{hero_id, card_id}` (upgrade);
   - `null`;
-  - os textos reservados `"SKIP"` (pular opcional) e `"DONE"` (terminar seleção múltipla) (`domain/input.py:26-27`).
+  - the reserved texts `"SKIP"` (skip an optional) and `"DONE"` (finish a multiple selection) (`domain/input.py:26-27`).
 
-  **`null` não pula**: o passo pede de novo.
-- O servidor confere, antes do motor (`server/errors.py`, `server/ws.py:410-418`):
-  - se é a vez de quem responde (`validate_input_turn`);
-  - se a resposta de `CHOOSE_ACTOR` vem de um herói empatado (só na `ludoroo-ai`);
-  - no upgrade simultâneo, se o jogador responde pelo próprio herói.
+  **`null` does not skip**: the step asks again.
+- The server checks, before the engine (`server/errors.py`, `server/ws.py:410-418`):
+  - whether it is the answerer's turn (`validate_input_turn`);
+  - whether the answer to `CHOOSE_ACTOR` comes from a tied hero (only in `ludoroo-ai`);
+  - in the simultaneous upgrade, whether the player answers for their own hero.
 
-### 6.4 Como o frontend mostra
+### 6.4 How the frontend shows it
 
-- O tipo decide onde a escolha acontece (`fe:src/components/pages/GameView.tsx:71-86`, `:465-514`):
+- The type decides where the choice happens (`fe:src/components/pages/GameView.tsx:71-86`, `:465-514`):
 
-| Onde | Tipos |
+| Where | Types |
 |---|---|
-| no tabuleiro | `SELECT_HEX`, `SELECT_UNIT`, `SELECT_UNIT_OR_TOKEN`, `CHOOSE_RESPAWN_HEX` |
-| no painel de escolha | `CHOOSE_ACTION`, `SELECT_OPTION`, `SELECT_NUMBER`, `CONFIRM_PASSIVE`, `CHOOSE_ACTOR`, `CHOOSE_RESPAWN` |
-| nas cartas | `SELECT_CARD`, `SELECT_CARD_OR_PASS` (defesa, com `defense_needed`, `attack_value` e `minion_modifier`, `:669-713`) |
-| tela própria | `UPGRADE_PHASE` |
+| on the board | `SELECT_HEX`, `SELECT_UNIT`, `SELECT_UNIT_OR_TOKEN`, `CHOOSE_RESPAWN_HEX` |
+| in the choice panel | `CHOOSE_ACTION`, `SELECT_OPTION`, `SELECT_NUMBER`, `CONFIRM_PASSIVE`, `CHOOSE_ACTOR`, `CHOOSE_RESPAWN` |
+| on the cards | `SELECT_CARD`, `SELECT_CARD_OR_PASS` (defense, with `defense_needed`, `attack_value` and `minion_modifier`, `:669-713`) |
+| its own screen | `UPGRADE_PHASE` |
 
-- **É minha vez?** Sim se `player_id` é o seu herói ou `team:<seu time>` (`:465-469`). O botão de desfazer e o atalho `u` aparecem com `can_rollback` (`:820-821`, `:1197-1249`).
-- **Dependência de texto.** O frontend reconhece pedidos pelo texto (`fe:src/utils/direction.ts:26-31`, `fe:src/utils/realitySplit.ts:13-28`):
-  - `SELECT_NUMBER` com "direction" no prompt e 6 opções `"0".."5"` vira setas;
-  - `SELECT_NUMBER` com "line of spaces" no prompt e 3 opções cujo texto tem `q-axis`, `r-axis` ou `s-axis` vira linhas no tabuleiro.
-- **Unidades fora do tabuleiro.** Um `SELECT_UNIT` cujas unidades estão todas fora do tabuleiro vira lista (`fe:src/utils/offBoardUnitChoice.ts:11-50`).
+- **Is it my turn?** Yes if `player_id` is your hero or `team:<your team>` (`:465-469`). The undo button and the `u` shortcut appear with `can_rollback` (`:820-821`, `:1197-1249`).
+- **Dependence on text.** The frontend recognizes requests by their text (`fe:src/utils/direction.ts:26-31`, `fe:src/utils/realitySplit.ts:13-28`):
+  - `SELECT_NUMBER` with "direction" in the prompt and 6 options `"0".."5"` becomes arrows;
+  - `SELECT_NUMBER` with "line of spaces" in the prompt and 3 options whose text has `q-axis`, `r-axis` or `s-axis` becomes lines on the board.
+- **Units off the board.** A `SELECT_UNIT` whose units are all off the board becomes a list (`fe:src/utils/offBoardUnitChoice.ts:11-50`).
 
-## 7. Voltar a partida: desfazer e rewind
+## 7. Going back in the game: undo and rewind
 
-O frontend tem duas funções diferentes. Nenhuma guarda uma lista de estados.
+The frontend has two different functions. Neither keeps a list of states.
 
-### 7.1 Desfazer (`ROLLBACK`)
+### 7.1 Undo (`ROLLBACK`)
 
-- **Mensagem.** WebSocket `{"type":"ROLLBACK"}` (`fe:src/hooks/useGameSocket.ts:441-444`). Existe também `POST /games/{id}/rollback`, que o frontend não usa.
-- **Quem pode.** Só quem responde ao pedido atual (`ManagedGame.current_responder`, `server/registry.py:75-90`), e só se o pedido veio com `can_rollback` (`server/ws.py:615-638`).
-- **Até onde.** Até a "âncora": o **primeiro pedido acionável do dono do turno** no trecho atual (`engine/session.py:212-304`). A âncora cai:
-  - quando chega um pedido para outro jogador (defesa, por exemplo), que é uma fronteira de trecho;
-  - quando algo escondido é revelado: mina disparada (`engine/steps/movement.py:804`), revelação de palpite (`engine/steps/selection.py:1204`), carta revelada (`engine/steps/cards.py:1611`);
-  - quando muda o dono do turno.
+- **Message.** WebSocket `{"type":"ROLLBACK"}` (`fe:src/hooks/useGameSocket.ts:441-444`). There is also `POST /games/{id}/rollback`, which the frontend does not use.
+- **Who can.** Only whoever answers the current request (`ManagedGame.current_responder`, `server/registry.py:75-90`), and only if the request came with `can_rollback` (`server/ws.py:615-638`).
+- **How far.** Up to the "anchor": the **first actionable request of the turn's owner** in the current stretch (`engine/session.py:212-304`). The anchor falls:
+  - when a request arrives for another player (defense, for example), which is a stretch boundary;
+  - when something hidden is revealed: a mine triggered (`engine/steps/movement.py:804`), a guess reveal (`engine/steps/selection.py:1204`), a revealed card (`engine/steps/cards.py:1611`);
+  - when the turn's owner changes.
 
-  Escolha automática por fim de tempo (`server/time_control.py:427`) ou por bot (`server/bots.py:393`) **congela** o desfazer até o fim da resolução.
-- **O que restaura.** O estado da foto. O relógio fica como está: voltar não devolve tempo (`engine/session.py:165-170`). A foto continua, para poder voltar de novo. Gera o registro `{"type":"rollback"}` no log de replay.
-- **O que guarda.** **Uma** foto por partida (`GameSession._rollback_snapshot`). É o estado em JSON sem tabuleiro, relógio e configuração de tempo (`engine/session.py:183-196`).
-  - Vai inteira no save (`engine/persistence.py:59-60`).
-  - Some quando o turno acaba (`:245-248`).
-  - Medida: mediana de 114 KB (3×3) e 191 KB (5×5) em JSON. Na memória do Python é um dicionário, bem maior que isso.
-- **O pedido de confirmar.** No fim de cada ação de herói o motor empilha `ConfirmResolutionStep` (`engine/phases.py:440`, `engine/steps/selection.py:897`). Ele pede `"Confirm your action."` com a opção `CONFIRM` (`engine/steps/reactions.py:405-440`). É ali que se desfaz a ação inteira.
-  - Ele pula sozinho se o desfazer está congelado ou se uma fronteira derrubou a âncora.
-  - **Com as fotos desligadas, o Python mantém o pedido.** O bot usa `create_rollback_snapshots=False`, e a sessão continua tratando âncoras e fronteiras, só não tira a foto (`engine/session.py:295-302`).
+  An automatic choice by timeout (`server/time_control.py:427`) or by a bot (`server/bots.py:393`) **freezes** the undo until the end of the resolution.
+- **What it restores.** The snapshot's state. The clock stays as it is: going back does not give time back (`engine/session.py:165-170`). The snapshot stays, so that it is possible to go back again. It generates the record `{"type":"rollback"}` in the replay log.
+- **What it keeps.** **One** snapshot per game (`GameSession._rollback_snapshot`). It is the state as JSON without the board, clock and time configuration (`engine/session.py:183-196`).
+  - It goes whole into the save (`engine/persistence.py:59-60`).
+  - It disappears when the turn ends (`:245-248`).
+  - Measured: median of 114 KB (3×3) and 191 KB (5×5) as JSON. In Python's memory it is a dictionary, much bigger than that.
+- **The confirm request.** At the end of each hero action the engine stacks `ConfirmResolutionStep` (`engine/phases.py:440`, `engine/steps/selection.py:897`). It asks `"Confirm your action."` with the option `CONFIRM` (`engine/steps/reactions.py:405-440`). That is where the whole action is undone.
+  - It skips by itself if the undo is frozen or if a boundary dropped the anchor.
+  - **With the snapshots off, Python keeps the request.** The bot uses `create_rollback_snapshots=False`, and the session still handles anchors and boundaries, it just does not take the snapshot (`engine/session.py:295-302`).
 
-  Ou seja, desligar o desfazer no Rust **não pode** tirar o "Confirm": o bot o responde e a conferência de regras compara esse pedido.
+  That is, turning off the undo in Rust **cannot** remove the "Confirm": the bot answers it and the rules parity check compares that request.
 
-### 7.2 Rewind (voltar por votação)
+### 7.2 Rewind (go back by vote)
 
-- **No frontend.** Aba "Rewind" do painel de overrides (`fe:src/components/ui/OverridePanel.tsx:884-915`). Ela lista `GET /games/{id}/overrides/history`. Clicar numa decisão manda `PROPOSE_OVERRIDE {family:"rewind", to:<índice>}`. Isso significa "voltar ao momento **antes** dessa decisão". As linhas já desfeitas por um rewind anterior ficam cinza (`superseded`), e o registro `ov_rewind` não pode ser escolhido.
-- **Votação** (`server/overrides.py:79-147`):
-  - Uma proposta por vez.
-  - Votam os jogadores **conectados** no momento da proposta. O proponente conta como sim.
-  - Passa com mais da metade.
-  - Vence em 120 s (`GOA2_OVERRIDE_TIMEOUT_SECONDS`) e expira como rejeitada (`server/ws.py:819-835`).
-  - O relógio pausa enquanto a proposta está aberta (`:867`).
-- **Quem e até onde.**
-  - Qualquer jogador conectado propõe.
-  - O alvo é qualquer índice de `0` a `len(decisões)` do log (`server/ws.py:861-865`).
-  - `0` volta ao início da partida.
-- **Como aplica** (`server/ws.py:757-771`, `server/replay.py:640-652`):
-  1. Lê o log de replay **do disco**.
-  2. Refaz a partida do zero: a semente do cabeçalho e as decisões "efetivas" até `to`. Um `ov_rewind` anterior conta como movimento de cursor (`effective_indices`, `:452-468`).
-  3. Isso roda num **processo separado** (`run_heavy`, pool de 3 processos, `server/workers.py:42-102`).
-  4. Troca a `GameSession` inteira.
-  5. Acrescenta `{"type":"ov_rewind", "to", "voters"}` ao log. O log **nunca é cortado**.
-  6. Manda `OVERRIDE_RESOLVED` e uma `STATE_UPDATE` sem eventos.
-- **O que guarda.** Nada além do log de replay. Não há fotos para o rewind. O log fica em três lugares:
-  - no arquivo `data/replays/<id>.jsonl` (uma linha por decisão, acrescentada a cada jogada, sem `fsync`, `server/replay.py:222-231`);
-  - numa cópia em memória (`ReplayRecorder.records`, `:180-188`);
-  - numa cópia dentro de cada save (`engine/persistence.py:63-64`).
-- **Quanto cresce.**
-  - Uma decisão tem uns 80 bytes de JSON. A partida aleatória de 2.894 decisões deu cerca de 228 KB.
-  - Partidas humanas citadas no código têm de 249 a 703 decisões (`server/shares.py:20-31`), ou seja, de 20 a 60 KB.
-  - O arquivo dura 30 dias (`GOA2_REPLAY_TTL_DAYS`) e sobrevive ao fim da partida.
-- **Quanto custa.** CPU. No Raspberry, refazer custa 0,82 s para montar a sessão vazia mais 18,4 ms por decisão: uns 5,4 s para 249 decisões (`server/shares.py:31-35`). Na memória, um processo inteiro do Python a mais enquanto refaz.
-- **Dependências.** O rewind só funciona com o log de replay ligado (sem log: rejeitado com `no_replay`, `server/ws.py:758-761`) e com motor determinístico a partir da semente. O log inclui registros que o refazer tem de reproduzir:
-  - `rollback`, que exige o mecanismo de desfazer durante o refazer;
-  - `timer_timeout` e `input` com `"automatic": true`, que congelam o desfazer (`server/replay.py:753-834`).
-- **Achado.** `build_session_from_setup` zera o relógio (`server/replay.py:443-448`). Assim, depois de um rewind ao vivo numa partida com tempo, a sessão nova fica **sem relógio**. Nada no caminho do rewind o restaura (`server/ws.py:764-771`). Os testes comparam o estado excluindo `clock` (`tests/server/test_override_replay.py:91-92`). **Não confirmado** se é intencional.
+- **In the frontend.** "Rewind" tab of the overrides panel (`fe:src/components/ui/OverridePanel.tsx:884-915`). It lists `GET /games/{id}/overrides/history`. Clicking a decision sends `PROPOSE_OVERRIDE {family:"rewind", to:<index>}`. This means "go back to the moment **before** that decision". The lines already undone by an earlier rewind go gray (`superseded`), and the `ov_rewind` record cannot be chosen.
+- **Vote** (`server/overrides.py:79-147`):
+  - One proposal at a time.
+  - The players **connected** at the moment of the proposal vote. The proposer counts as yes.
+  - It passes with more than half.
+  - It expires in 120 s (`GOA2_OVERRIDE_TIMEOUT_SECONDS`) and expires as rejected (`server/ws.py:819-835`).
+  - The clock pauses while the proposal is open (`:867`).
+- **Who and how far.**
+  - Any connected player proposes.
+  - The target is any index from `0` to `len(decisions)` of the log (`server/ws.py:861-865`).
+  - `0` goes back to the start of the game.
+- **How it applies** (`server/ws.py:757-771`, `server/replay.py:640-652`):
+  1. Reads the replay log **from disk**.
+  2. Rebuilds the game from scratch: the header's seed and the "effective" decisions up to `to`. An earlier `ov_rewind` counts as a cursor move (`effective_indices`, `:452-468`).
+  3. This runs in a **separate process** (`run_heavy`, pool of 3 processes, `server/workers.py:42-102`).
+  4. Swaps the whole `GameSession`.
+  5. Appends `{"type":"ov_rewind", "to", "voters"}` to the log. The log is **never cut**.
+  6. Sends `OVERRIDE_RESOLVED` and a `STATE_UPDATE` with no events.
+- **What it keeps.** Nothing besides the replay log. There are no snapshots for the rewind. The log lives in three places:
+  - in the file `data/replays/<id>.jsonl` (one line per decision, appended on each move, no `fsync`, `server/replay.py:222-231`);
+  - in a copy in memory (`ReplayRecorder.records`, `:180-188`);
+  - in a copy inside each save (`engine/persistence.py:63-64`).
+- **How much it grows.**
+  - A decision is about 80 bytes of JSON. The random game of 2,894 decisions came to about 228 KB.
+  - Human games cited in the code have from 249 to 703 decisions (`server/shares.py:20-31`), that is, 20 to 60 KB.
+  - The file lasts 30 days (`GOA2_REPLAY_TTL_DAYS`) and survives the end of the game.
+- **How much it costs.** CPU. On the Raspberry, rebuilding costs 0.82 s to build the empty session plus 18.4 ms per decision: about 5.4 s for 249 decisions (`server/shares.py:31-35`). In memory, one whole extra Python process while it rebuilds.
+- **Dependencies.** The rewind only works with the replay log on (without a log: rejected with `no_replay`, `server/ws.py:758-761`) and with an engine that is deterministic from the seed. The log includes records that the rebuild has to reproduce:
+  - `rollback`, which requires the undo mechanism during the rebuild;
+  - `timer_timeout` and `input` with `"automatic": true`, which freeze the undo (`server/replay.py:753-834`).
+- **Finding.** `build_session_from_setup` zeroes the clock (`server/replay.py:443-448`). So, after a live rewind in a timed game, the new session is left **without a clock**. Nothing in the rewind path restores it (`server/ws.py:764-771`). The tests compare the state excluding `clock` (`tests/server/test_override_replay.py:91-92`). **Unconfirmed** whether this is intentional.
 
-### 7.3 Outras funções que leem o log de replay
+### 7.3 Other functions that read the replay log
 
-- o histórico de decisões (`server/routes_overrides.py:100-137`), que lê o arquivo a cada chamada;
-- o índice da decisão no relatório de bug (`server/routes_bug_reports.py:47`);
-- a verificação do replay em segundo plano no fim da partida (`server/result_logging.py:25`);
-- o visualizador de administrador (`server/routes_replays.py`, com cache de 8 cursores);
-- o compartilhamento (`server/share_bake.py`). O compartilhamento refaz a partida inteira em processo separado e grava grupos brotli em `data/shares/<token>/`.
+- the decision history (`server/routes_overrides.py:100-137`), which reads the file on each call;
+- the decision index in the bug report (`server/routes_bug_reports.py:47`);
+- the background replay check at the end of the game (`server/result_logging.py:25`);
+- the administrator viewer (`server/routes_replays.py`, with a cache of 8 cursors);
+- sharing (`server/share_bake.py`). Sharing rebuilds the whole game in a separate process and writes brotli groups in `data/shares/<token>/`.
 
-## 8. Ciclo de vida da partida no servidor
+## 8. Game life cycle on the server
 
-- **Criação.**
-  - Por `POST /games` ou pelo último `claim` do draft.
-  - A semente é `int(uuid4().hex, 16)`, de **128 bits**. O `game_id` é o começo do mesmo uuid, 12 caracteres hexadecimais (`server/routes_games.py:102-104`).
-  - O draft passa a moeda do primeiro time (`tie_breaker_team=state.first_team`, `server/routes_draft.py:123`).
-  - A criação grava o save, o cabeçalho do replay e o log de texto.
-- **Lobby e escolha de heróis.**
-  - No draft, a escolha é feita por REST, com WebSocket só de leitura.
-  - Na criação manual, o próprio formulário (`fe:src/components/pages/CreateGame.tsx`).
-  - Lugares e posições iniciais: na rodada 1, turno 1, em PLANNING, cada herói sem carta pode mover a peça ou trocar com um colega por pedido e aceite (`engine/starting_positions.py`). Só a mudança aceita vai para o replay (`server/ws.py:543-544`).
-- **Início.**
-  - Sem tempo, a partida já nasce em PLANNING.
-  - Com tempo, o relógio espera todos darem `SET_READY` (`WAITING_FOR_PLAYERS`, `server/time_control.py:85-137`).
-  - Duas rodadas compartilhadas seguidas sem decisão humana suspendem a partida por inatividade (`automatic_turn_limit`, padrão 2, `domain/time_control.py:31`).
-- **Bots ao vivo** (só `ludoroo-ai`; o frontend `master` não cria; `server/bots.py`):
-  - Uma tarefa por partida.
-  - O bot calcula numa cópia do estado, fora das travas, numa thread ou num processo de busca.
-  - Aplica pela mesma sessão, grava e manda `STATE_UPDATE` a todos.
-  - Espera 0,5 s entre jogadas quando há humano na mesa (`:83`, `:427-435`).
-  - Responde pronto automaticamente (`:1043-1080`).
-- **Fim.** `phase = GAME_OVER`, `winner` na `STATE_UPDATE` e na `ACTION_RESULT`. O replay é verificado em segundo plano (`server/result_logging.py:22-25`).
-- **Persistência.**
-  - **Não há banco de dados.**
-  - Depois de **toda** mutação, o servidor grava o JSON inteiro de forma atômica em `data/games/<id>.json` (`server/registry.py:220-246`, `engine/persistence.py:29-85`). O arquivo leva: estado com a pilha de passos, tokens, nomes, a foto do desfazer, o log de replay e as especificações dos bots. Tem de 197 a 283 KB.
-  - Também grava o log de replay (seção 7.2) e o log de texto mais JSON em `logs/games/<id>.log/.json` (`server/game_logger.py`).
-  - Draft: só memória (`server/draft_registry.py:32-79`).
+- **Creation.**
+  - By `POST /games` or by the draft's last `claim`.
+  - The seed is `int(uuid4().hex, 16)`, of **128 bits**. The `game_id` is the beginning of the same uuid, 12 hexadecimal characters (`server/routes_games.py:102-104`).
+  - The draft passes the first team's coin (`tie_breaker_team=state.first_team`, `server/routes_draft.py:123`).
+  - Creation writes the save, the replay header and the text log.
+- **Lobby and hero choice.**
+  - In the draft, the choice is made through REST, with a read-only WebSocket.
+  - In manual creation, the form itself (`fe:src/components/pages/CreateGame.tsx`).
+  - Slots and starting positions: in round 1, turn 1, in PLANNING, each hero with no card can move the piece or swap with a teammate by request and acceptance (`engine/starting_positions.py`). Only the accepted change goes into the replay (`server/ws.py:543-544`).
+- **Start.**
+  - With no time control, the game is born already in PLANNING.
+  - With time control, the clock waits for everyone to give `SET_READY` (`WAITING_FOR_PLAYERS`, `server/time_control.py:85-137`).
+  - Two shared rounds in a row with no human decision suspend the game for inactivity (`automatic_turn_limit`, default 2, `domain/time_control.py:31`).
+- **Live bots** (only `ludoroo-ai`; the `master` frontend does not create them; `server/bots.py`):
+  - One task per game.
+  - The bot computes on a copy of the state, outside the locks, in a thread or in a search process.
+  - Applies through the same session, saves and sends `STATE_UPDATE` to everyone.
+  - Waits 0.5 s between moves when there is a human at the table (`:83`, `:427-435`).
+  - Answers ready automatically (`:1043-1080`).
+- **End.** `phase = GAME_OVER`, `winner` in the `STATE_UPDATE` and in the `ACTION_RESULT`. The replay is checked in the background (`server/result_logging.py:22-25`).
+- **Persistence.**
+  - **There is no database.**
+  - After **every** mutation, the server writes the whole JSON atomically to `data/games/<id>.json` (`server/registry.py:220-246`, `engine/persistence.py:29-85`). The file carries: state with the step stack, tokens, names, the undo snapshot, the replay log and the bots' specifications. It is 197 to 283 KB.
+  - It also writes the replay log (section 7.2) and the text log plus JSON in `logs/games/<id>.log/.json` (`server/game_logger.py`).
+  - Draft: memory only (`server/draft_registry.py:32-79`).
 - **Restart.**
-  - Recarrega todas as partidas não terminadas. Cada pedido pendente é refeito rodando a pilha (`engine/persistence.py:117-131`).
-  - As terminadas ficam no disco até alguém acessar (`server/registry.py:248-281`).
-  - Os prazos são retomados sem cobrar o tempo em que o servidor ficou fora (`server/time_control.py:796-819`).
-  - As propostas de override abertas se perdem (`server/registry.py:57-62`).
-- **Limpeza** (`server/app.py:45-89`, `server/registry.py:26-27`):
+  - Reloads all the unfinished games. Each pending request is rebuilt by running the stack (`engine/persistence.py:117-131`).
+  - Finished ones stay on disk until someone accesses them (`server/registry.py:248-281`).
+  - Deadlines are resumed without charging the time the server was down (`server/time_control.py:796-819`).
+  - Open override proposals are lost (`server/registry.py:57-62`).
+- **Cleanup** (`server/app.py:45-89`, `server/registry.py:26-27`):
 
-| O quê | Quando |
+| What | When |
 |---|---|
-| partida em que ninguém entrou | apagada depois de 24 h; varredura a cada 5 min |
-| partida sem mudança | apagada depois de 5 dias de `mtime` do save (`GOA2_GAME_TTL_DAYS`); varredura a cada hora |
-| partida terminada e ociosa | sai da memória depois de 1 h |
-| replay | apagado depois de 30 dias, exceto os presos a relatório aberto ou a compartilhamento |
-| draft | **nunca** é retirado da memória: `DraftRegistry.remove` não tem quem chame |
+| game nobody joined | deleted after 24 h; sweep every 5 min |
+| game with no change | deleted after 5 days of the save's `mtime` (`GOA2_GAME_TTL_DAYS`); sweep every hour |
+| finished and idle game | leaves memory after 1 h |
+| replay | deleted after 30 days, except those tied to an open report or to a share |
+| draft | is **never** removed from memory: `DraftRegistry.remove` has no caller |
 
-- **Várias partidas e concorrência.**
-  - Um único processo, um único laço de eventos, para todas as partidas.
-  - O motor roda **dentro do laço**, sob a trava da partida. O código anota uns 17 ms por mudança (`server/workers.py:10`). Durante esse tempo, as outras mesas esperam.
-  - Trabalho de segundos vai para o pool de 3 processos: rewind e compartilhamento.
-  - Não há teto de partidas simultâneas além de 5 criações por hora por IP.
-  - O registro procura token percorrendo todas as partidas (`server/registry.py:183-200`).
+- **Several games and concurrency.**
+  - A single process, a single event loop, for all the games.
+  - The engine runs **inside the loop**, under the game's lock. The code notes about 17 ms per change (`server/workers.py:10`). During that time, the other tables wait.
+  - Work of seconds goes to the pool of 3 processes: rewind and sharing.
+  - There is no cap on simultaneous games besides 5 creations per hour per IP.
+  - The registry looks up a token by walking all the games (`server/registry.py:183-200`).
 
-## 9. Funções que só o frontend usa (candidatas ao liga/desliga)
+## 9. Functions only the frontend uses (candidates for the on/off switch)
 
-O treino roda pelo motor e pelo bot e não usa nenhuma destas (o bot usa `GameSession(..., create_rollback_snapshots=False)`, `automata/harness/game_runner.py`). A exceção é a visão por jogador, que **o bot também usa** (`automata/observation/projector.py:100`). Ela fica sempre.
+Training runs through the engine and the bot and uses none of these (the bot uses `GameSession(..., create_rollback_snapshots=False)`, `automata/harness/game_runner.py`). The exception is the per-player view, which **the bot also uses** (`automata/observation/projector.py:100`). It stays always on.
 
-| Função | O que guarda | Custo por partida no Python |
+| Function | What it keeps | Cost per game in Python |
 |---|---|---|
-| Desfazer (foto) | 1 estado | 114-191 KB de JSON, mais o dicionário em memória; repetido no save |
-| Log de replay | 1 linha por decisão (arquivo + memória + save) | uns 80 B por decisão; habilita rewind, histórico, compartilhamento e relatório de bug |
-| Rewind por votação | nada; refaz do log | segundos de CPU e um processo enquanto refaz |
-| Overrides (patch, unstick, pause, reveal_player) | a proposta aberta, em memória | pequeno; o esquema é fixo |
-| Log de texto e JSON (`GameLogger`) | **lista em memória com tudo**: eventos, pedidos inteiros, tempos, conexões. O JSON é gravado no fim da partida (`server/game_logger.py:254-277`) | cresce sem teto durante a partida; cada pedido de upgrade entra inteiro (até 42 KB em 5×5) |
-| Save a cada mutação | arquivo de 197-283 KB | uma escrita de disco por jogada (cartão SD no Pi) |
-| Relógio e prazos | estado do relógio, uma tarefa por partida | pequeno |
-| Espectador | 1 token e sockets sem limite | uma visão a mais por envio |
-| PING e ponteiro | nada | repasse |
-| Nomes, relatório de bug, compartilhamento, draft | arquivos e memória | pequeno; draft cresce sem teto |
-| Verificação do replay no fim | nada | refaz a partida inteira em segundo plano |
+| Undo (snapshot) | 1 state | 114-191 KB of JSON, plus the dictionary in memory; repeated in the save |
+| Replay log | 1 line per decision (file + memory + save) | about 80 B per decision; enables rewind, history, sharing and bug report |
+| Rewind by vote | nothing; rebuilds from the log | seconds of CPU and a process while it rebuilds |
+| Overrides (patch, unstick, pause, reveal_player) | the open proposal, in memory | small; the schema is fixed |
+| Text and JSON log (`GameLogger`) | **a list in memory with everything**: events, whole requests, times, connections. The JSON is written at the end of the game (`server/game_logger.py:254-277`) | grows with no cap during the game; each upgrade request goes in whole (up to 42 KB in 5×5) |
+| Save on every mutation | file of 197-283 KB | one disk write per move (SD card on the Pi) |
+| Clock and deadlines | clock state, one task per game | small |
+| Spectator | 1 token and unlimited sockets | one more view per send |
+| PING and pointer | nothing | relay |
+| Names, bug report, sharing, draft | files and memory | small; draft grows with no cap |
+| Replay check at the end | nothing | rebuilds the whole game in the background |
 
-## 10. Diferenças ludoroo-ai × main (`0f9f937`) que afetam o frontend
+## 10. Differences ludoroo-ai × main (`0f9f937`) that affect the frontend
 
-O diff de `server/` e de `domain/views.py`, `domain/events.py`, `server/visibility.py` e `domain/input.py` é pequeno (`git diff upstream/main ludoroo-ai`). **A API REST e o WebSocket que o frontend usa têm o mesmo formato.** As diferenças:
+The diff of `server/` and of `domain/views.py`, `domain/events.py`, `server/visibility.py` and `domain/input.py` is small (`git diff upstream/main ludoroo-ai`). **The REST API and the WebSocket that the frontend uses have the same format.** The differences:
 
-1. **`CHOOSE_ACTOR`: só os empatados respondem** (`server/errors.py:75-86`, `server/ws.py:413`, `server/routes_games.py:468`). Os efeitos no frontend:
-   - o pedido continua indo para `team:COR`;
-   - o frontend continua mostrando a escolha a todo o time (`fe:src/components/pages/GameView.tsx:465-469`);
-   - um colega fora do empate que responder recebe `ERROR` "não é sua vez".
+1. **`CHOOSE_ACTOR`: only the tied ones answer** (`server/errors.py:75-86`, `server/ws.py:413`, `server/routes_games.py:468`). The effects on the frontend:
+   - the request still goes to `team:COLOR`;
+   - the frontend still shows the choice to the whole team (`fe:src/components/pages/GameView.tsx:465-469`);
+   - a teammate outside the tie who answers receives `ERROR` "not your turn".
 
-   É o item 1 de `docs/diferencas-de-regra.md`.
-2. **NebKher ri sem perguntar.** O `CONFIRM_PASSIVE` "Laugh diabolically?" deixa de existir (`engine/steps/effects.py:789-824`). Item 3.
-3. **Investidas e versão de regra 12** (`domain/rules_version.py`): a âncora da investida tem de ser alvejável. Item 2. As partidas novas nascem com `rules_version` 12 no replay.
-4. **Menus mais curtos** (itens 4 a 9). O motor ensaia cada opção (`engine/probe.py`, novo) e não oferece:
-   - ataque ou habilidade sem alvo;
-   - magia sem efeito;
-   - "repetir?" sem nada a repetir;
-   - modo de "escolha um" sem alvo;
-   - viagem rápida sem destino.
+   It is item 1 of `docs/diferencas-de-regra.md`.
+2. **NebKher laughs without asking.** The `CONFIRM_PASSIVE` "Laugh diabolically?" ceases to exist (`engine/steps/effects.py:789-824`). Item 3.
+3. **Charges and rules version 12** (`domain/rules_version.py`): the charge's anchor has to be targetable. Item 2. New games are born with `rules_version` 12 in the replay.
+4. **Shorter menus** (items 4 to 9). The engine rehearses each option (`engine/probe.py`, new) and does not offer:
+   - an attack or skill with no target;
+   - a spell with no effect;
+   - "repeat?" with nothing to repeat;
+   - a "choose one" mode with no target;
+   - fast travel with no destination.
 
-   O frontend só vê menos opções.
-5. **Renascimento de lacaio refeito pede o lacaio de novo** (item 10).
-6. **`revealed_to_chooser` nas opções de magia** (item 11). É uma chave a mais em `metadata`. Como `SELECT_CARD` só manda `{id, text}`, essa chave não chega ao frontend (`domain/input.py:247-250`).
-7. **Caminho das minas aceita número** (item 12). Para um cliente que manda texto, nada muda.
-8. **Só servidor, invisível ao frontend:**
-   - `bots` no `POST /games`;
-   - `bot_specs` no save;
-   - `"automatic": true` no registro de input de bot;
-   - bots prontos automaticamente;
-   - aquecimento do pool de busca no início (`server/app.py:110-116`);
-   - o servidor importa `automata`;
-   - `Hex`, `Card` e `Token` mais rápidos de copiar.
-9. **Memória.** A `ludoroo-ai` medida aqui ocupa 123 MB só para importar o servidor (x86-64). Medido com `rss.py` no diretório temporário. O `main` não foi medido.
+   The frontend only sees fewer options.
+5. **A redone minion respawn asks for the minion again** (item 10).
+6. **`revealed_to_chooser` on the spell options** (item 11). It is one more key in `metadata`. Since `SELECT_CARD` only sends `{id, text}`, this key does not reach the frontend (`domain/input.py:247-250`).
+7. **The mines path accepts a number** (item 12). For a client that sends text, nothing changes.
+8. **Server only, invisible to the frontend:**
+   - `bots` in `POST /games`;
+   - `bot_specs` in the save;
+   - `"automatic": true` in the bot's input record;
+   - bots ready automatically;
+   - warm-up of the search pool at start (`server/app.py:110-116`);
+   - the server imports `automata`;
+   - `Hex`, `Card` and `Token` faster to copy.
+9. **Memory.** The `ludoroo-ai` measured here takes 123 MB just to import the server (x86-64). Measured with `rss.py` in the temporary directory. `main` was not measured.
 
-## 11. O que o servidor Rust precisa ter
+## 11. What the Rust server needs to have
 
-### 11.1 Lista objetiva
+### 11.1 Objective list
 
-1. **Rotas REST da seção 2.1, com os mesmos caminhos, corpos, códigos e o formato `{"detail": ...}` dos erros.** Também:
-   - o 429 com `Retry-After`;
-   - os 201 nas criações;
-   - o 204 nos `DELETE`;
-   - as rotas de administração atrás de token.
+1. **REST routes of section 2.1, with the same paths, bodies, codes and the `{"detail": ...}` format of the errors.** Also:
+   - the 429 with `Retry-After`;
+   - the 201s on creations;
+   - the 204 on the `DELETE`s;
+   - the administration routes behind a token.
 
-   As rotas da 2.2 só se algum outro cliente precisar. O bot do treino não usa REST.
+   The routes of 2.2 only if some other client needs them. The training bot does not use REST.
 2. **WebSocket `/games/{id}/ws?token=`:**
-   - fechamentos 4001, 4002, 4003 e 4004, com a mesma semântica;
-   - um socket por token de jogador, com substituição;
-   - espectadores sem limite;
-   - `STATE_UPDATE` inicial sem eventos.
-3. **Todas as mensagens das seções 3.2 e 3.3, com os mesmos nomes de campo.** Inclui o eco de `client_action_id` (com a validação do formato) e os limites de ritmo de `PING`/`POINTER`.
-4. **A ordem da seção 3.4:** resposta ao autor, `STATE_UPDATE` do autor, depois a dos outros. Todas do mesmo estado, e os eventos de relógio na frente.
-5. **`build_view` idêntico** (seção 4), por destinatário. Inclui `card_reveal`, `is_passable` e `is_facedown` das fichas, que o frontend não lê mas o bot e a paridade pedem. O relógio é extrapolado para o instante do envio.
-6. **`input_request_for_viewer`, `awaiting_input_hero_ids` e `events_for_viewer` idênticos** (seções 4 e 5.3).
-7. **O motor emite os 38 tipos de evento completos e na ordem da seção 5.4**, com as mesmas regras de emissão (seção 5.2).
-8. **`InputRequest.to_dict` idêntico** (seção 6.1). Inclui:
-   - as chaves de contexto no topo;
-   - os ids `hex_q_r_s`;
-   - os inteiros em `valid_options` de número;
-   - `card_details` como o `model_dump` completo da carta do Python;
-   - os **textos de prompt e de opção** iguais aos do Python.
-9. **`request_id` estável enquanto o passo espera**, e outro id depois de resposta inválida.
-10. **Desfazer com as mesmas âncoras, fronteiras e congelamentos.** O "Confirm your action." continua mesmo com a foto desligada.
-11. **Rewind a partir do log** (se ligado), com o registro `ov_rewind` e `effective_indices`. Requer motor determinístico a partir da semente de 128 bits.
-12. **Relógio:**
-    - pronto e suspensão;
-    - pausa por votação;
-    - prazos com escolha automática: `HOLD`, depois `SKIP`, depois `PASS`, senão sorteio (`server/time_control.py:266-285`);
-    - eventos `TIMER_EXPIRED`;
-    - não cobrar o tempo de processamento (`stop_clock_for_accepted_decision`).
-13. **Overrides.** As 19 operações. O `/overrides/schema` precisa de um JSON Schema com `properties[*].type` ou `anyOf` e `required`, porque o frontend monta o formulário a partir dele. O mais simples é servir o JSON que o Python gera hoje.
-14. **Draft** com o mesmo `DraftView` e o WebSocket só de leitura.
-15. **Persistência que sobrevive a restart.** O formato pode ser outro: o frontend não lê o save. Mais limpeza por TTL e 5 criações por hora por IP.
-16. **Ping de WebSocket periódico** e, de preferência, `permessage-deflate`, como o uvicorn faz por padrão (**não confirmado** em produção).
+   - closes 4001, 4002, 4003 and 4004, with the same semantics;
+   - one socket per player token, with replacement;
+   - unlimited spectators;
+   - initial `STATE_UPDATE` with no events.
+3. **All the messages of sections 3.2 and 3.3, with the same field names.** Includes the echo of `client_action_id` (with the format validation) and the rate limits of `PING`/`POINTER`.
+4. **The order of section 3.4:** response to the author, author's `STATE_UPDATE`, then the others'. All from the same state, and the clock events in front.
+5. **Identical `build_view`** (section 4), per recipient. Includes `card_reveal`, `is_passable` and `is_facedown` of the tokens, which the frontend does not read but the bot and the parity check ask for. The clock is extrapolated to the instant of sending.
+6. **Identical `input_request_for_viewer`, `awaiting_input_hero_ids` and `events_for_viewer`** (sections 4 and 5.3).
+7. **The engine emits the 38 event types complete and in the order of section 5.4**, with the same emission rules (section 5.2).
+8. **Identical `InputRequest.to_dict`** (section 6.1). Includes:
+   - the context keys at the top level;
+   - the `hex_q_r_s` ids;
+   - the integers in the `valid_options` of a number;
+   - `card_details` as the full `model_dump` of Python's card;
+   - the **prompt and option texts** equal to Python's.
+9. **Stable `request_id` while the step waits**, and another id after an invalid answer.
+10. **Undo with the same anchors, boundaries and freezes.** The "Confirm your action." stays even with the snapshot off.
+11. **Rewind from the log** (if on), with the `ov_rewind` record and `effective_indices`. Requires an engine that is deterministic from the 128-bit seed.
+12. **Clock:**
+    - ready and suspension;
+    - pause by vote;
+    - deadlines with an automatic choice: `HOLD`, then `SKIP`, then `PASS`, otherwise a draw (`server/time_control.py:266-285`);
+    - `TIMER_EXPIRED` events;
+    - not charging the processing time (`stop_clock_for_accepted_decision`).
+13. **Overrides.** The 19 operations. `/overrides/schema` needs a JSON Schema with `properties[*].type` or `anyOf` and `required`, because the frontend builds the form from it. The simplest is to serve the JSON that Python generates today.
+14. **Draft** with the same `DraftView` and the read-only WebSocket.
+15. **Persistence that survives a restart.** The format may be different: the frontend does not read the save. Plus TTL cleanup and 5 creations per hour per IP.
+16. **Periodic WebSocket ping** and, preferably, `permessage-deflate`, as uvicorn does by default (**unconfirmed** in production).
 
-### 11.2 Riscos de serialização
+### 11.2 Serialization risks
 
-- **Nomes de campo e enums em texto.** O texto exato vale em todos os lugares. Os enums do domínio misturam maiúsculas (`"PLANNING"`, `"ATTACK"`, `"RED"`) e minúsculas (fichas: `"smoke_bomb"`, `"mine_blast"`; runas: `"axe"`; tipos de efeito: `"topology_split"`, `"immunity_enemy_actions"`). O frontend compara alguns literais:
+- **Field names and enums as text.** The exact text holds everywhere. The domain enums mix upper case (`"PLANNING"`, `"ATTACK"`, `"RED"`) and lower case (tokens: `"smoke_bomb"`, `"mine_blast"`; runes: `"axe"`; effect types: `"topology_split"`, `"immunity_enemy_actions"`). The frontend compares some literals:
   - `TOPOLOGY_EFFECT_TYPES` (`fe:src/utils/realitySplit.ts:6`);
   - `outcome === "BLOCKED"`;
   - `meta.team === "RED"`;
   - `GOLD_REASONS`.
 - **Ids.**
-  - Entidades: `"{prefixo}_{contador}"`, com **um contador só** para todas (`domain/state.py:305-312`): `minion_36`, `mine_12`, `smoke_bomb_40`, efeitos `eff_e_57`.
-  - Heróis: `hero_<nome>`.
-  - Cartas: ids fixos dos dados.
-  - Como as seleções do log de replay guardam esses ids, refazer um log exige criar as entidades **na mesma ordem**. Para logs do próprio Rust basta ser consistente. Para logs do Python, é preciso a mesma ordem.
-- **Chaves de objeto com aparência numérica.**
-  - `rune_slots` usa `"1".."4"`.
-  - `tiles` usa `"q_r_s"`, que pode começar com `-`.
-  - Um objeto JS põe primeiro as chaves que parecem inteiros. A ordem de iteração do frontend então não é a do JSON nesses casos, mas isso já acontece com o Python.
-  - Nos outros objetos, manter a ordem do Python é a escolha segura: o frontend itera `Object.values(view.teams)` e `Object.values(board.tiles)`.
-- **`null` × ausente.** Há os dois casos:
-  - chaves sempre presentes com `null`: os eventos e a maior parte da visão;
-  - chaves omitidas quando falsas: `input_request`, `winner` e `hero_names` na `STATE_UPDATE`; `can_skip` e `can_rollback` no pedido.
+  - Entities: `"{prefix}_{counter}"`, with a **single counter** for all (`domain/state.py:305-312`): `minion_36`, `mine_12`, `smoke_bomb_40`, effects `eff_e_57`.
+  - Heroes: `hero_<name>`.
+  - Cards: fixed ids from the data.
+  - Since the replay log's selections keep these ids, rebuilding a log requires creating the entities **in the same order**. For Rust's own logs it is enough to be consistent. For Python's logs, the same order is needed.
+- **Object keys that look numeric.**
+  - `rune_slots` uses `"1".."4"`.
+  - `tiles` uses `"q_r_s"`, which may start with `-`.
+  - A JS object puts the keys that look like integers first. The frontend's iteration order is then not the JSON's in these cases, but that already happens with Python.
+  - In the other objects, keeping Python's order is the safe choice: the frontend iterates `Object.values(view.teams)` and `Object.values(board.tiles)`.
+- **`null` × absent.** Both cases exist:
+  - keys always present with `null`: the events and most of the view;
+  - keys omitted when false: `input_request`, `winner` and `hero_names` in the `STATE_UPDATE`; `can_skip` and `can_rollback` in the request.
 
-  O frontend aceita ausente em quase tudo (`?? null`, `?? []`). Mesmo assim, copiar o padrão evita surpresa.
-- **Números.**
-  - `expires_at` e `created_at` são floats em segundos.
-  - O relógio usa inteiros em milissegundos.
-  - `x` e `z` do ponteiro são floats repassados.
-  - A semente tem 128 bits. Ela aparece no `ReplaySummary.seed` (`fe:src/api/replay.ts:20`) e não cabe num `u64` nem num número exato do JS. Essa perda de precisão no JS já acontece hoje.
-- **Textos com regex no frontend:**
-  - prompts com "direction" e "line of spaces";
-  - opções com "q-axis";
+  The frontend accepts absent in almost everything (`?? null`, `?? []`). Even so, copying the pattern avoids surprises.
+- **Numbers.**
+  - `expires_at` and `created_at` are floats in seconds.
+  - The clock uses integers in milliseconds.
+  - The pointer's `x` and `z` are floats relayed as they are.
+  - The seed has 128 bits. It appears in `ReplaySummary.seed` (`fe:src/api/replay.ts:20`) and fits neither in a `u64` nor in an exact JS number. This loss of precision in JS already happens today.
+- **Texts with a regex in the frontend:**
+  - prompts with "direction" and "line of spaces";
+  - options with "q-axis";
   - `"Confirm your action."`.
 
-  Os 580 efeitos definem prompts próprios. Precisam ser copiados à letra.
-- **Tamanho das mensagens.**
-  - Visão de 90 a 130 KB por destinatário.
-  - Pedido de upgrade sem filtro de até 42 KB em 5×5. Filtrado por destinatário, é menor.
-  - O frontend não impõe limite.
-  - O uvicorn aceita até 16 MiB de entrada por padrão. As mensagens do cliente são pequenas.
+  The 580 effects define their own prompts. They need to be copied to the letter.
+- **Message size.**
+  - View of 90 to 130 KB per recipient.
+  - Unfiltered upgrade request of up to 42 KB in 5×5. Filtered per recipient, it is smaller.
+  - The frontend imposes no limit.
+  - uvicorn accepts up to 16 MiB of input by default. The client's messages are small.
 
-### 11.3 Memória no Raspberry Pi 4 de 1 GB
+### 11.3 Memory on the 1 GB Raspberry Pi 4
 
-Medido no Python, em x86-64:
+Measured in Python, on x86-64:
 
-- **Processo.** 123 MB só para importar o servidor (`ludoroo-ai`); mais uns 1,1 MB por partida 5×5 recém-criada, sem foto nem logs.
-- **Pool de processos.** É criado com `spawn`, e cada processo reimporta o motor. Pelo número acima, uns 100 MB cada. Com 3 processos, **cerca de 300 MB** (estimativa, não medido). No Pi de 1 GB, isso é o maior peso fixo do servidor de hoje.
+- **Process.** 123 MB just to import the server (`ludoroo-ai`); plus about 1.1 MB per freshly created 5×5 game, with no snapshot or logs.
+- **Process pool.** It is created with `spawn`, and each process reimports the engine. From the number above, about 100 MB each. With 3 processes, **about 300 MB** (estimate, not measured). On the 1 GB Pi, this is the largest fixed weight of today's server.
 
-Onde o Rust gasta memória por partida:
+Where Rust spends memory per game:
 
-| Item | Python hoje | Rust |
+| Item | Python today | Rust |
 |---|---|---|
-| Estado | 197-283 KB em JSON; muito mais como objetos | uma estrutura compacta |
-| Foto do desfazer | 1 estado | 1 cópia do estado; zero se desligado |
-| Log de replay em memória | cresce por decisão | pode ficar só no arquivo, ou ser desligado |
-| `GameLogger.events` | cresce **sem teto** até o fim da partida | limitar ou desligar |
-| Drafts | nunca saem da memória | dar TTL |
-| Envio | monta **todas** as mensagens antes de mandar: 10 jogadores × ~110 KB = ~1,1 MB por envio, mais 1 cópia para espectadores (`server/ws.py:306-323`) | serializar o tabuleiro uma vez e emendar nas visões; mandar uma por vez; ou limitar envios simultâneos |
-| Buffers de socket | por conexão | limitar o que fica na fila de um socket lento; o Python não limita (**não confirmado**) |
+| State | 197-283 KB as JSON; much more as objects | a compact structure |
+| Undo snapshot | 1 state | 1 copy of the state; zero if off |
+| Replay log in memory | grows per decision | may stay only in the file, or be turned off |
+| `GameLogger.events` | grows **with no cap** until the end of the game | limit or turn off |
+| Drafts | never leave memory | give a TTL |
+| Sending | builds **all** the messages before sending: 10 players × ~110 KB = ~1.1 MB per send, plus 1 copy for spectators (`server/ws.py:306-323`) | serialize the board once and splice it into the views; send one at a time; or limit simultaneous sends |
+| Socket buffers | per connection | limit what stays queued for a slow socket; Python does not limit (**unconfirmed**) |
 
-Teto global: hoje só 5 criações por hora por IP e os TTLs. Para "zero estouro de memória", o Rust precisa de um teto explícito:
+Global cap: today only 5 creations per hour per IP and the TTLs. For "zero memory overflow", Rust needs an explicit cap:
 
-- de partidas carregadas;
-- de espectadores por partida;
-- de drafts.
+- on loaded games;
+- on spectators per game;
+- on drafts.
 
-O processo separado para rewind e compartilhamento pode virar uma thread com prioridade baixa, com a mesma cópia do motor.
+The separate process for rewind and sharing can become a low-priority thread, with the same copy of the engine.
 
-## 12. Não confirmado
+## 12. Unconfirmed
 
-- A configuração do uvicorn e do Cloudflare em produção: ping de WebSocket, `permessage-deflate`, tempo de conexão ociosa.
-- Se o `request_id` sobrevive ao restart. O código diz que sim (`engine/handler.py:85-89`); o comentário em `server/time_control.py:807-809` diz que não. Não testei.
-- Se a perda do relógio depois do rewind (seção 7.2) é intencional.
-- O peso real, no Pi, de cada processo do pool e do pool de busca da `ludoroo-ai`.
-- Qual servidor a produção roda hoje. Segundo o `CLAUDE.md` raiz é o `main` do Pedro, num Raspberry atrás de um túnel do Cloudflare (`fe:worker/index.ts:1-5`). O commit exato em produção não está neste código.
+- The uvicorn and Cloudflare configuration in production: WebSocket ping, `permessage-deflate`, idle connection time.
+- Whether the `request_id` survives the restart. The code says yes (`engine/handler.py:85-89`); the comment in `server/time_control.py:807-809` says no. I did not test it.
+- Whether the loss of the clock after the rewind (section 7.2) is intentional.
+- The real weight, on the Pi, of each process of the pool and of `ludoroo-ai`'s search pool.
+- Which server production runs today. According to the root `CLAUDE.md` it is Pedro's `main`, on a Raspberry behind a Cloudflare tunnel (`fe:worker/index.ts:1-5`). The exact commit in production is not in this code.

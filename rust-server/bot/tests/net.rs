@@ -1,14 +1,14 @@
-//! B5: a rede escrita à mão contra o PyTorch.
+//! B5: the hand-written network against PyTorch.
 //!
-//! `tests/fixtures/bot/rede.json` guarda a saída do `Gen1PolicyValueModel` de produção (h3-b, CPU,
-//! `float32`, uma thread) para 536 linhas dos `.npz` do B0: a nota (logit) de cada candidato na
-//! cabeça de jogada e o valor na de valor. Aqui o Rust lê os mesmos `.npz`, corta cada linha sem
-//! o enchimento, roda a conta sobre os pesos exportados (`tests/fixtures/rede/h3-b.goa2net`) e
-//! tem de dar a mesma nota até 1e-5 nas duas cabeças.
+//! `tests/fixtures/bot/rede.json` keeps the output of the production `Gen1PolicyValueModel` (h3-b, CPU,
+//! `float32`, one thread) for 536 rows of B0's `.npz`: the score (logit) of each candidate in the
+//! move head and the value in the value head. Here Rust reads the same `.npz`, cuts each row without
+//! the padding, runs the computation over the exported weights (`tests/fixtures/rede/h3-b.goa2net`) and
+//! has to give the same score to 1e-5 in both heads.
 //!
-//! Também: o arquivo de pesos corresponde ao manifesto do modelo (digest e sha256 do
-//! `weights.pt`), um peso trocado faz a conferência falhar (mutação de sanidade), e um arquivo
-//! corrompido ou de outra arquitetura é recusado.
+//! Also: the weights file matches the model's manifest (digest and sha256 of
+//! `weights.pt`), a swapped weight makes the check fail (sanity mutation), and a
+//! corrupted file or one of another architecture is refused.
 
 mod support;
 
@@ -32,7 +32,7 @@ fn hex32(v: &Value) -> f32 {
     f32::from_bits(u32::from_str_radix(v.as_str().expect("hex"), 16).expect("hex"))
 }
 
-/// Uma linha da amostra: a posição pronta e a nota que o PyTorch deu (uma por candidato, ou uma só).
+/// A row of the sample: the ready position and the score PyTorch gave (one per candidate, or a single one).
 struct Sample {
     game: String,
     policy: bool,
@@ -44,20 +44,20 @@ fn samples(net: &Net) -> (Vec<Sample>, f32) {
     let rede: Value =
         serde_json::from_str(&fs::read_to_string(fixtures().join("rede.json")).expect("rede.json"))
             .expect("JSON");
-    let tolerance = rede["tolerance"].as_f64().expect("tolerância") as f32;
+    let tolerance = rede["tolerance"].as_f64().expect("tolerance") as f32;
     let mut out = Vec::new();
-    for game in rede["games"].as_array().expect("jogos") {
+    for game in rede["games"].as_array().expect("games") {
         let dir = game["dir"].as_str().expect("dir");
         for (head, policy) in [("policy", true), ("value", false)] {
-            for chunk in game[head].as_array().expect("pedaços") {
-                let name = chunk["chunk"].as_str().expect("pedaço");
+            for chunk in game[head].as_array().expect("chunks") {
+                let name = chunk["chunk"].as_str().expect("chunk");
                 let bytes = fs::read(fixtures().join("train").join(dir).join(name)).expect("npz");
-                let rows = split_rows(&read_npz(&bytes).expect("npz")).expect("linhas");
-                let picked = chunk["rows"].as_array().expect("linhas");
-                let outs = chunk["out"].as_array().expect("saídas");
+                let rows = split_rows(&read_npz(&bytes).expect("npz")).expect("rows");
+                let picked = chunk["rows"].as_array().expect("rows");
+                let outs = chunk["out"].as_array().expect("outputs");
                 assert_eq!(picked.len(), outs.len());
                 for (r, o) in picked.iter().zip(outs) {
-                    let row = &rows[r.as_u64().expect("índice") as usize];
+                    let row = &rows[r.as_u64().expect("index") as usize];
                     let expected = if policy {
                         o.as_array().expect("logits").iter().map(hex32).collect()
                     } else {
@@ -66,7 +66,7 @@ fn samples(net: &Net) -> (Vec<Sample>, f32) {
                     out.push(Sample {
                         game: dir.to_string(),
                         policy,
-                        position: Position::from_row(net, row, policy).expect("posição"),
+                        position: Position::from_row(net, row, policy).expect("position"),
                         expected,
                     });
                 }
@@ -76,22 +76,22 @@ fn samples(net: &Net) -> (Vec<Sample>, f32) {
     (out, tolerance)
 }
 
-/// A diferença da rede para o PyTorch numa nota: absoluta até |nota| = 1 e relativa daí em diante
-/// (`|a - b| / max(1, |b|)`, o `allclose` do numpy com `atol = rtol`). As notas de jogada chegam a
-/// -99, onde um `float32` tem passo de 7,6e-6: uma tolerância absoluta de 1e-5 ali pede o mesmo
-/// último bit do PyTorch, que nem o próprio PyTorch tem (contra a mesma conta em `float64` ele
-/// erra até 3,7e-5 nestas linhas, como o Rust erra até 4,7e-5).
+/// The network's difference from PyTorch in a score: absolute up to |score| = 1 and relative from there on
+/// (`|a - b| / max(1, |b|)`, numpy's `allclose` with `atol = rtol`). The move scores reach
+/// -99, where a `float32` has a step of 7.6e-6: an absolute tolerance of 1e-5 there asks for the same
+/// last bit as PyTorch, which not even PyTorch itself has (against the same computation in `float64` it
+/// errs up to 3.7e-5 on these rows, as Rust errs up to 4.7e-5).
 fn scaled(a: f32, b: f32) -> f32 {
     (a - b).abs() / b.abs().max(1.0)
 }
 
-/// As maiores diferenças da rede contra o PyTorch nas linhas dadas.
+/// The largest differences of the network against PyTorch in the given rows.
 struct Diff {
-    /// Jogada, escalada (`scaled`).
+    /// Move, scaled (`scaled`).
     policy: f32,
-    /// Jogada, absoluta.
+    /// Move, absolute.
     policy_abs: f32,
-    /// Valor (as saídas da `tanh` cabem em [-1, 1]: absoluta é a escalada).
+    /// Value (the `tanh` outputs fit in [-1, 1]: absolute is the scale).
     value: f32,
 }
 
@@ -107,7 +107,7 @@ fn max_diff<'a>(net: &Net, samples: impl Iterator<Item = &'a Sample>) -> Diff {
         if s.policy {
             net.policy(&s.position, &mut sc, &mut logits)
                 .unwrap_or_else(|e| panic!("{}: {e}", s.game));
-            assert_eq!(logits.len(), s.expected.len(), "{}: candidatos", s.game);
+            assert_eq!(logits.len(), s.expected.len(), "{}: candidates", s.game);
             for (a, b) in logits.iter().zip(&s.expected) {
                 d.policy = d.policy.max(scaled(*a, *b));
                 d.policy_abs = d.policy_abs.max((a - b).abs());
@@ -124,7 +124,7 @@ fn max_diff<'a>(net: &Net, samples: impl Iterator<Item = &'a Sample>) -> Diff {
 
 #[test]
 fn net_matches_pytorch_on_536_rows() {
-    let mut net = Net::load(&weights_path()).expect("pesos");
+    let mut net = Net::load(&weights_path()).expect("weights");
     let (all, tolerance) = samples(&net);
     assert_eq!(all.len(), 536);
     assert_eq!(tolerance, 1e-5);
@@ -132,33 +132,33 @@ fn net_matches_pytorch_on_536_rows() {
         .iter()
         .filter(|s| s.policy)
         .fold((0, 0), |(r, c), s| (r + 1, c + s.expected.len()));
-    // O caminho com AVX2 (o que esta CPU escolhe, se tiver) e o portátil (o do Mac e o do Pi).
+    // The AVX2 path (what this CPU chooses, if it has it) and the portable one (the Mac's and the Pi's).
     for portable in [false, true] {
         net.set_portable(portable);
         let d = max_diff(&net, all.iter());
         eprintln!(
-            "{} linhas ({policy_rows} de jogada com {candidates} candidatos, {} de valor), conta {}: maior diferença escalada {:.3e} na jogada (absoluta {:.3e}) e {:.3e} no valor",
+            "{} rows ({policy_rows} move with {candidates} candidates, {} value), computation {}: largest scaled difference {:.3e} on the move (absolute {:.3e}) and {:.3e} on the value",
             all.len(),
             all.len() - policy_rows,
-            if portable { "portátil" } else { "padrão" },
+            if portable { "portable" } else { "default" },
             d.policy,
             d.policy_abs,
             d.value
         );
         assert!(
             d.policy <= tolerance,
-            "jogada: {:e} > {tolerance:e}",
+            "move: {:e} > {tolerance:e}",
             d.policy
         );
-        assert!(d.value <= tolerance, "valor: {:e} > {tolerance:e}", d.value);
+        assert!(d.value <= tolerance, "value: {:e} > {tolerance:e}", d.value);
     }
 }
 
-/// O caminho com AVX2 só muda a largura dos registradores, não a ordem das somas: as duas contas
-/// dão os mesmos bits.
+/// The AVX2 path only changes the width of the registers, not the order of the sums: the two computations
+/// give the same bits.
 #[test]
 fn the_portable_path_gives_the_same_bits() {
-    let mut net = Net::load(&weights_path()).expect("pesos");
+    let mut net = Net::load(&weights_path()).expect("weights");
     let (all, _) = samples(&net);
     let run = |net: &Net| -> Vec<u32> {
         let mut sc = Scratch::new();
@@ -166,11 +166,10 @@ fn the_portable_path_gives_the_same_bits() {
         let mut bits = Vec::new();
         for s in all.iter().step_by(3) {
             if s.policy {
-                net.policy(&s.position, &mut sc, &mut logits)
-                    .expect("jogada");
+                net.policy(&s.position, &mut sc, &mut logits).expect("move");
                 bits.extend(logits.iter().map(|x| x.to_bits()));
             } else {
-                bits.push(net.value(&s.position, &mut sc).expect("valor").to_bits());
+                bits.push(net.value(&s.position, &mut sc).expect("value").to_bits());
             }
         }
         bits
@@ -186,7 +185,7 @@ fn weights_file_matches_the_model_manifest() {
         &fs::read_to_string(rede_dir().join("manifest.json")).expect("manifest.json"),
     )
     .expect("JSON");
-    let net = Net::load(&weights_path()).expect("pesos");
+    let net = Net::load(&weights_path()).expect("weights");
     let source = net.source();
     let weights = &manifest["files"]["weights.pt"];
     assert_eq!(
@@ -213,30 +212,30 @@ fn weights_file_matches_the_model_manifest() {
             .as_str()
             .unwrap()
     );
-    // A amostra do PyTorch é deste mesmo modelo.
+    // PyTorch's sample is from this same model.
     let rede: Value =
         serde_json::from_str(&fs::read_to_string(fixtures().join("rede.json")).expect("rede.json"))
             .expect("JSON");
     assert_eq!(rede["model_digest"], manifest["model_digest"]);
-    // O arquivo cabe no teto do desenho.
-    let size = fs::metadata(weights_path()).expect("arquivo").len();
+    // The file fits under the design's cap.
+    let size = fs::metadata(weights_path()).expect("file").len();
     assert!(size <= 4_000_000, "{size} bytes");
 }
 
-/// Uma cópia do arquivo de pesos com `delta` somado ao primeiro peso do tensor `name` (ou a todos,
-/// com `whole`: um peso sozinho pode ser de uma unidade apagada pela ReLU nas linhas da amostra),
-/// com o CRC do bloco recalculado no cabeçalho (senão o carregador recusaria o arquivo antes da
-/// conta).
+/// A copy of the weights file with `delta` added to the first weight of tensor `name` (or to all of them,
+/// with `whole`: a single weight may belong to a unit erased by the ReLU in the sample rows),
+/// with the block's CRC recomputed in the header (otherwise the loader would refuse the file before the
+/// computation).
 fn mutated(name: &str, whole: bool, delta: f32) -> Vec<u8> {
-    let mut bytes = fs::read(weights_path()).expect("pesos");
+    let mut bytes = fs::read(weights_path()).expect("weights");
     let hlen = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    let header: Value = serde_json::from_slice(&bytes[12..12 + hlen]).expect("cabeçalho");
+    let header: Value = serde_json::from_slice(&bytes[12..12 + hlen]).expect("header");
     let tensor = header["tensors"]
         .as_array()
         .unwrap()
         .iter()
         .find(|t| t["name"] == name)
-        .unwrap_or_else(|| panic!("sem {name}"));
+        .unwrap_or_else(|| panic!("no {name}"));
     let offset = tensor["offset"].as_u64().unwrap() as usize;
     let count = if whole {
         tensor["shape"]
@@ -266,62 +265,62 @@ fn mutated(name: &str, whole: bool, delta: f32) -> Vec<u8> {
 
 #[test]
 fn a_single_changed_weight_fails_the_comparison() {
-    let net = Net::load(&weights_path()).expect("pesos");
+    let net = Net::load(&weights_path()).expect("weights");
     let (all, tolerance) = samples(&net);
     let bad = Net::from_bytes(&mutated(
         "token_encoders.GLOBAL.network.0.weight",
         false,
         0.5,
     ))
-    .expect("carrega");
+    .expect("loads");
     let d = max_diff(&bad, all.iter().step_by(11));
     assert!(
         d.policy > tolerance,
-        "um peso trocado passou: {:e}",
+        "a swapped weight went through: {:e}",
         d.policy
     );
 }
 
 #[test]
 fn a_changed_tensor_fails_the_comparison() {
-    let net = Net::load(&weights_path()).expect("pesos");
+    let net = Net::load(&weights_path()).expect("weights");
     let (all, tolerance) = samples(&net);
-    // Um peso de cada parte da rede, trocado por outro: a conferência tem de acusar. As linhas são
-    // espaçadas para o teste não custar uma avaliação inteira por mutação.
+    // One weight of each part of the network, swapped for another: the check has to flag it. The rows are
+    // spaced so the test does not cost a whole evaluation per mutation.
     let spaced = || all.iter().step_by(11);
     let d0 = max_diff(&net, spaced());
     assert!(
         d0.policy <= tolerance && d0.value <= tolerance,
-        "sem mutação: {:e} {:e}",
+        "no mutation: {:e} {:e}",
         d0.policy,
         d0.value
     );
     for (name, head) in [
-        ("token_encoders.GLOBAL.network.0.weight", "ambas"),
-        ("token_encoders.TILE.embeddings.0.weight", "ambas"),
-        ("edge_encoders.UNIT_TO_UNIT.network.3.bias", "ambas"),
-        ("message_layers.0.messages.HEX_ADJACENT.0.weight", "ambas"),
-        ("message_layers.1.messages.HEX_ADJACENT.3.bias", "ambas"),
-        ("message_layers.1.updates.UNIT.0.bias", "ambas"),
-        ("state_encoder.3.weight", "ambas"),
-        ("decision_encoder.network.0.weight", "jogada"),
-        ("candidate_encoders.ACTION.network.3.weight", "jogada"),
-        ("policy_head.0.weight", "jogada"),
-        ("policy_head.3.bias", "jogada"),
-        ("value_context_encoder.network.3.bias", "valor"),
-        ("value_head.0.weight", "valor"),
-        ("value_head.3.weight", "valor"),
+        ("token_encoders.GLOBAL.network.0.weight", "both"),
+        ("token_encoders.TILE.embeddings.0.weight", "both"),
+        ("edge_encoders.UNIT_TO_UNIT.network.3.bias", "both"),
+        ("message_layers.0.messages.HEX_ADJACENT.0.weight", "both"),
+        ("message_layers.1.messages.HEX_ADJACENT.3.bias", "both"),
+        ("message_layers.1.updates.UNIT.0.bias", "both"),
+        ("state_encoder.3.weight", "both"),
+        ("decision_encoder.network.0.weight", "move"),
+        ("candidate_encoders.ACTION.network.3.weight", "move"),
+        ("policy_head.0.weight", "move"),
+        ("policy_head.3.bias", "move"),
+        ("value_context_encoder.network.3.bias", "value"),
+        ("value_head.0.weight", "value"),
+        ("value_head.3.weight", "value"),
     ] {
-        let bad = Net::from_bytes(&mutated(name, true, 0.01)).expect("carrega");
+        let bad = Net::from_bytes(&mutated(name, true, 0.01)).expect("loads");
         let d = max_diff(&bad, spaced());
         let seen = match head {
-            "jogada" => d.policy > tolerance,
-            "valor" => d.value > tolerance,
+            "move" => d.policy > tolerance,
+            "value" => d.value > tolerance,
             _ => d.policy > tolerance || d.value > tolerance,
         };
         assert!(
             seen,
-            "{name}: o peso trocado passou ({:e}, {:e})",
+            "{name}: the swapped weight went through ({:e}, {:e})",
             d.policy, d.value
         );
     }
@@ -329,21 +328,21 @@ fn a_changed_tensor_fails_the_comparison() {
 
 #[test]
 fn corrupt_or_foreign_files_are_refused() {
-    let good = fs::read(weights_path()).expect("pesos");
+    let good = fs::read(weights_path()).expect("weights");
     let file_err = |bytes: &[u8]| matches!(Net::from_bytes(bytes), Err(NetError::File(_)));
     assert!(file_err(&good[..good.len() - 4]), "truncado");
-    assert!(file_err(&good[..100]), "cabeçalho cortado");
-    assert!(file_err(b"nao e um arquivo de pesos"), "assinatura");
+    assert!(file_err(&good[..100]), "truncated header");
+    assert!(file_err(b"not a weights file"), "signature");
     let mut flipped = good.clone();
     let last = flipped.len() - 1;
     flipped[last] ^= 1;
-    assert!(file_err(&flipped), "bit trocado no bloco (CRC)");
-    // Peso NaN com o CRC refeito: o cabeçalho está certo, o conteúdo não presta.
+    assert!(file_err(&flipped), "flipped bit in the block (CRC)");
+    // A NaN weight with the CRC redone: the header is right, the content is no good.
     assert!(
         file_err(&mutated("policy_head.3.bias", false, f32::NAN)),
-        "peso NaN"
+        "NaN weight"
     );
-    // Arquitetura que o Rust não implementa: o cabeçalho diz outra, com o CRC certo.
+    // An architecture that Rust does not implement: the header says another, with the right CRC.
     let hlen = u32::from_le_bytes(good[8..12].try_into().unwrap()) as usize;
     let text = std::str::from_utf8(&good[12..12 + hlen]).unwrap();
     for (from, to) in [
@@ -362,44 +361,44 @@ fn corrupt_or_foreign_files_are_refused() {
         other[12..12 + hlen].copy_from_slice(text.replace(from, to).as_bytes());
         assert!(file_err(&other), "{to}");
     }
-    // Um tensor a mais ou uma forma diferente no cabeçalho.
+    // One tensor too many or a different shape in the header.
     let extra = text.replace(
         "\"name\":\"value_head.3.bias\"",
         "\"name\":\"value_head.3.biaz\"",
     );
     let mut other = good.clone();
     other[12..12 + hlen].copy_from_slice(extra.as_bytes());
-    assert!(file_err(&other), "tensor com outro nome");
+    assert!(file_err(&other), "tensor with another name");
 }
 
 #[test]
 fn a_position_of_the_wrong_shape_is_an_error_not_a_panic() {
-    let net = Net::load(&weights_path()).expect("pesos");
+    let net = Net::load(&weights_path()).expect("weights");
     let (all, _) = samples(&net);
     let mut sc = Scratch::new();
-    let good = &all.iter().find(|s| !s.policy).expect("valor").position;
+    let good = &all.iter().find(|s| !s.policy).expect("value").position;
     assert!(net.value(good, &mut sc).is_ok());
     let mut input_err = |p: &Position| matches!(net.value(p, &mut sc), Err(NetError::Input(_)));
 
     let mut p = good.clone();
     p.tokens.pop();
-    assert!(input_err(&p), "tipo de peça a menos");
+    assert!(input_err(&p), "one piece type fewer");
     let mut p = good.clone();
     let k = (0..p.tokens.len())
         .find(|&k| !p.tokens[k].categorical.is_empty())
         .unwrap();
     p.tokens[k].categorical[0] = u32::MAX;
-    assert!(input_err(&p), "categoria fora do vocabulário");
+    assert!(input_err(&p), "category outside the vocabulary");
     let mut p = good.clone();
     p.tokens[0].numeric[0] = f32::NAN;
-    assert!(input_err(&p), "valor não finito");
+    assert!(input_err(&p), "non-finite value");
     let mut p = good.clone();
     p.tokens[0].numeric.pop();
-    assert!(input_err(&p), "largura numérica errada");
+    assert!(input_err(&p), "wrong numeric width");
     let mut p = good.clone();
     p.context.rows = 2;
-    assert!(input_err(&p), "contexto com duas linhas");
-    // O teto vale para a posição inteira, não só para cada tipo de peça.
+    assert!(input_err(&p), "context with two rows");
+    // The cap holds for the whole position, not only for each piece type.
     let mut p = good.clone();
     for (t, shape) in p.tokens.iter_mut().zip(net.tokens()).take(2) {
         let rows = 10_000;
@@ -408,8 +407,8 @@ fn a_position_of_the_wrong_shape_is_an_error_not_a_panic() {
         t.valid = vec![false; rows * shape.numeric];
         t.categorical = vec![0; rows * shape.vocab.len()];
     }
-    assert!(input_err(&p), "registros demais no total");
-    // Extremo fora da posição: a ligação é ignorada, como no Python (não é erro).
+    assert!(input_err(&p), "too many records in total");
+    // An endpoint outside the position: the edge is ignored, as in Python (it is not an error).
     let mut p = good.clone();
     let r = (0..p.edges.len())
         .find(|&r| !p.edges[r].source.is_empty())
@@ -417,6 +416,6 @@ fn a_position_of_the_wrong_shape_is_an_error_not_a_panic() {
     p.edges[r].source[0] = u32::MAX;
     assert!(
         net.value(&p, &mut sc).is_ok(),
-        "ligação com extremo fora é ignorada"
+        "an edge with an endpoint outside is ignored"
     );
 }

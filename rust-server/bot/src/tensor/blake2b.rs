@@ -1,8 +1,8 @@
-//! BLAKE2b (RFC 7693) à mão, sem chave, sal nem personalização: o `hashlib.blake2b(payload,
-//! digest_size=16)` que o Python usa no hash de texto (`feature_schema.py`, `_hashed_string`).
+//! BLAKE2b (RFC 7693) by hand, with no key, salt nor personalization: the `hashlib.blake2b(payload,
+//! digest_size=16)` that Python uses in the text hash (`feature_schema.py`, `_hashed_string`).
 //!
-//! Só o que a tradução pede: a entrada inteira de uma vez e uma saída de até 64 bytes. A conferência
-//! contra o `hashlib` está em `bot/tests/tensor.rs` (os vetores do RFC e todos os textos do material).
+//! Only what the translation asks for: the whole input at once and an output of up to 64 bytes. The check
+//! against `hashlib` is in `bot/tests/tensor.rs` (the RFC's vectors and all the material's texts).
 
 const IV: [u64; 8] = [
     0x6a09_e667_f3bc_c908,
@@ -40,7 +40,7 @@ fn mix(v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64
     v[b] = (v[b] ^ v[c]).rotate_right(63);
 }
 
-/// A função de compressão `F` sobre um bloco de 128 bytes.
+/// The compression function `F` over a 128-byte block.
 fn compress(h: &mut [u64; 8], block: &[u8; 128], counter: u128, last: bool) {
     let mut m = [0u64; 16];
     for (word, bytes) in m.iter_mut().zip(block.as_chunks::<8>().0) {
@@ -70,14 +70,14 @@ fn compress(h: &mut [u64; 8], block: &[u8; 128], counter: u128, last: bool) {
     }
 }
 
-/// Os `out_len` primeiros bytes (1 a 64) do BLAKE2b de `data`, devolvidos num bloco de 64.
+/// The first `out_len` bytes (1 to 64) of the BLAKE2b of `data`, returned in a 64-byte block.
 pub fn blake2b(data: &[u8], out_len: usize) -> [u8; 64] {
     debug_assert!((1..=64).contains(&out_len));
     let mut h = IV;
     h[0] ^= 0x0101_0000 ^ out_len as u64;
     let mut block = [0u8; 128];
     let mut counter = 0u128;
-    // Todo bloco completo menos o último (o último leva a marca e pode ser o único, até vazio).
+    // Every complete block except the last (the last carries the mark and may be the only one, even empty).
     let mut rest = data;
     while rest.len() > 128 {
         block.copy_from_slice(&rest[..128]);
@@ -93,7 +93,7 @@ pub fn blake2b(data: &[u8], out_len: usize) -> [u8; 64] {
     for (bytes, word) in out.as_chunks_mut::<8>().0.iter_mut().zip(h) {
         *bytes = word.to_le_bytes();
     }
-    // Só os `out_len` primeiros bytes valem: o resto é zerado como o `digest_size` faz.
+    // Only the first `out_len` bytes count: the rest is zeroed as `digest_size` does.
     out[out_len..].fill(0);
     out
 }
@@ -106,7 +106,7 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// O vetor do RFC 7693, apêndice A: BLAKE2b-512("abc").
+    /// The RFC 7693 vector, appendix A: BLAKE2b-512("abc").
     #[test]
     fn rfc_vector_abc() {
         let out = blake2b(b"abc", 64);
@@ -117,7 +117,7 @@ mod tests {
         );
     }
 
-    /// BLAKE2b-512 da entrada vazia (vetor conhecido).
+    /// BLAKE2b-512 of the empty input (a known vector).
     #[test]
     fn empty_input() {
         let out = blake2b(b"", 64);

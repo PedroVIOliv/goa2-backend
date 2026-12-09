@@ -1,8 +1,8 @@
-# Respostas fora da oferta
+# Answers outside the offer
 
 Type: grilling
 Status: open
 
 ## Question
 
-Hoje o servidor não confere se a resposta do jogador estava entre as opções oferecidas. Nas mudanças de menu da referência, só a oferta muda, e uma resposta fora dela ainda é aceita. O Rust deve aceitar uma resposta que não estava na oferta, como o Python, ou recusar?
+Today the server does not check whether the player's answer was among the options offered. In the reference's menu changes, only the offer changes, and an answer outside it is still accepted. Should Rust accept an answer that was not in the offer, like Python, or refuse it?

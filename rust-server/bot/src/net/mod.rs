@@ -1,29 +1,29 @@
-//! A rede do bot, com a conta escrita à mão (B5): as duas cabeças do `Gen1PolicyValueModel`
-//! (jogada e valor) sobre os pesos de um arquivo simples, sem nenhuma biblioteca de redes.
+//! The bot's network, with the computation written by hand (B5): the two heads of `Gen1PolicyValueModel`
+//! (move and value) over the weights of a simple file, without any network library.
 //!
-//! Desenho em `docs/pesquisa/bot-no-rust.md` (seções 3.4, 4 e 6.2). O Python é o juiz: a conta
-//! reproduz `automata/models/shared_encoder/gen1_model.py` e `model.py` (arquivo de pesos escrito
-//! por `tools/conferencia/bot/exportar_rede.py`, que recusa uma arquitetura que o Rust não
-//! implementa). Cada peça e cada ligação vira um vetor; duas rodadas de mensagens pelas ligações;
-//! um resumo (média por tipo de peça mais o contexto); duas cabeças.
+//! Design in `docs/pesquisa/bot-no-rust.md` (sections 3.4, 4 and 6.2). Python is the referee: the computation
+//! reproduces `automata/models/shared_encoder/gen1_model.py` and `model.py` (weights file written
+//! by `tools/conferencia/bot/exportar_rede.py`, which refuses an architecture that Rust does not
+//! implement). Each piece and each edge becomes a vector; two rounds of messages over the edges;
+//! a summary (mean per piece type plus the context); two heads.
 //!
-//! **Um ponto de entrada só:** a folha da busca chama [`Net::value`] (ou [`Net::policy`]) com a
-//! posição já traduzida ([`Position`]) e um [`Scratch`] seu, e recebe a nota. O rascunho guarda
-//! todos os buffers entre as chamadas (nada é alocado por avaliação depois da primeira posição do
-//! tamanho). É o único lugar que mudaria para lotes numa placa de vídeo.
+//! **A single entry point:** the search's leaf calls [`Net::value`] (or [`Net::policy`]) with the
+//! already translated position ([`Position`]) and its own [`Scratch`], and receives the score. The scratch keeps
+//! all the buffers between calls (nothing is allocated per evaluation after the first position of
+//! the size). It is the only place that would change for batches on a graphics card.
 //!
-//! **Mesma matemática, outra ordem de somas** (por isso a conferência é por tolerância, 1e-5):
-//! - cada coluna categórica já entra na primeira camada do registro como `embedding × pesos`,
-//!   uma tabela `vocabulário × largura` feita ao carregar;
-//! - a primeira camada de cada mensagem é linear nas três partes (origem, destino, ligação): a
-//!   parte da origem e a do destino se calculam uma vez por peça, e a da ligação uma vez por tipo
-//!   (ou por ligação, no tipo que tem colunas);
-//! - a segunda camada da mensagem é linear e o destino só soma as mensagens: soma-se o que sai da
-//!   primeira camada por destino e aplica-se a segunda camada uma vez por peça (mais a contagem
-//!   vezes o viés).
+//! **Same math, another order of sums** (hence the check is by tolerance, 1e-5):
+//! - each categorical column already enters the record's first layer as `embedding × weights`,
+//!   a `vocabulary × width` table built on load;
+//! - each message's first layer is linear in the three parts (origin, destination, edge): the
+//!   origin part and the destination part are computed once per piece, and the edge's once per type
+//!   (or per edge, in the type that has columns);
+//! - the message's second layer is linear and the destination only sums the messages: what comes out of the
+//!   first layer is summed per destination and the second layer is applied once per piece (plus the count
+//!   times the bias).
 //!
-//! Memória: os pesos ficam transpostos (3,4 MB no `h3-b`); o rascunho de uma posição 3×3 tem
-//! poucos MB e só cresce até a maior posição vista, que `Position::check` limita.
+//! Memory: the weights stay transposed (3.4 MB in `h3-b`); the scratch of a 3×3 position has
+//! a few MB and only grows up to the largest position seen, which `Position::check` limits.
 
 mod forward;
 mod load;
@@ -33,20 +33,20 @@ pub use load::Source;
 use crate::record::Row;
 use std::fmt;
 
-/// Tetos que `Net::check` impõe, somando todos os tipos: uma posição de 3×3 tem uns 1.000
-/// registros e 6.000 ligações; o que passa daqui é defeito de quem traduziu. Eles limitam o
-/// rascunho (no teto, uns 90 MB; numa posição real, 3 MB).
+/// Caps that `Net::check` imposes, summing all the types: a 3×3 position has about 1,000
+/// records and 6,000 edges; what goes past this is the translator's defect. They limit the
+/// scratch (at the cap, about 90 MB; in a real position, 3 MB).
 pub const MAX_RECORDS: usize = 1 << 14;
 pub const MAX_EDGES: usize = 1 << 16;
 pub const MAX_CANDIDATES: usize = 1 << 12;
 
-/// Erro ao carregar a rede ou ao avaliar uma posição.
+/// Error loading the network or evaluating a position.
 #[derive(Debug)]
 pub enum NetError {
     Io(std::io::Error),
-    /// O arquivo de pesos não é o que este código implementa.
+    /// The weights file is not what this code implements.
     File(String),
-    /// A posição não combina com a rede (larguras, vocabulário, tetos).
+    /// The position does not match the network (widths, vocabulary, caps).
     Input(String),
 }
 
@@ -54,8 +54,8 @@ impl fmt::Display for NetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "{e}"),
-            Self::File(m) => write!(f, "arquivo de pesos: {m}"),
-            Self::Input(m) => write!(f, "posição: {m}"),
+            Self::File(m) => write!(f, "weights file: {m}"),
+            Self::Input(m) => write!(f, "position: {m}"),
         }
     }
 }
@@ -76,8 +76,8 @@ pub(crate) fn input_err<T>(m: impl Into<String>) -> Result<T, NetError> {
     Err(NetError::Input(m.into()))
 }
 
-/// A forma de um tipo de registro (peça, ligação, candidato ou contexto): o nome, as colunas
-/// numéricas (cada uma com a sua marca de válida) e o vocabulário de cada coluna categórica.
+/// The shape of a record type (piece, edge, candidate or context): the name, the numeric
+/// columns (each with its valid mark) and the vocabulary of each categorical column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindShape {
     pub name: String,
@@ -85,15 +85,15 @@ pub struct KindShape {
     pub vocab: Vec<usize>,
 }
 
-/// Uma camada linear guardada transposta (`entrada × saída`), com viés opcional.
+/// A linear layer stored transposed (`input × output`), with an optional bias.
 struct Linear {
     wt: Vec<f32>,
     bias: Vec<f32>,
 }
 
-/// O `_RecordEncoder` do Python: `[1, numérico, válido, embeddings] → camada → ReLU → camada`, com
-/// a primeira camada aberta em colunas (a constante, o numérico, o válido e uma tabela por coluna
-/// categórica).
+/// Python's `_RecordEncoder`: `[1, numeric, valid, embeddings] → layer → ReLU → layer`, with
+/// the first layer opened into columns (the constant, the numeric, the valid and one table per
+/// categorical column).
 struct Encoder {
     shape: KindShape,
     width: usize,
@@ -104,7 +104,7 @@ struct Encoder {
     second: Linear,
 }
 
-/// A mensagem de um tipo de ligação: a primeira camada aberta em origem, destino e ligação.
+/// The message of an edge type: the first layer opened into origin, destination and edge.
 struct Message {
     w_src: Vec<f32>,
     w_dst: Vec<f32>,
@@ -113,7 +113,7 @@ struct Message {
     second: Linear,
 }
 
-/// A atualização de um tipo de peça: `valor + ReLU(W·[valor, média das mensagens] + b)`.
+/// The update of a piece type: `value + ReLU(W·[value, mean of the messages] + b)`.
 struct Update {
     w_val: Vec<f32>,
     w_agg: Vec<f32>,
@@ -125,7 +125,7 @@ struct Layer {
     updates: Vec<Update>,
 }
 
-/// A rede carregada: só leitura, pode ser compartilhada entre threads.
+/// The loaded network: read only, can be shared between threads.
 pub struct Net {
     token_width: usize,
     state_width: usize,
@@ -138,7 +138,7 @@ pub struct Net {
     layers: Vec<Layer>,
     state1: Linear,
     state2: Linear,
-    /// `policy_head.0` aberta: candidato, alvo, "alvo válido" e estado.
+    /// `policy_head.0` opened: candidate, target, "valid target" and state.
     pol_cand: Vec<f32>,
     pol_target: Vec<f32>,
     pol_valid: Vec<f32>,
@@ -155,28 +155,28 @@ pub struct Net {
     value_digest: String,
     model_digest: String,
     source: Source,
-    /// Só o x86_64 tem um caminho a mais (AVX2) para desligar.
+    /// Only x86_64 has one more path (AVX2) to turn off.
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     portable: bool,
 }
 
 impl Net {
-    /// Os tipos de peça, na ordem do esquema (o índice que as ligações e os alvos usam).
+    /// The piece types, in the schema's order (the index that the edges and the targets use).
     pub fn tokens(&self) -> impl Iterator<Item = &KindShape> {
         self.tokens.iter().map(|e| &e.shape)
     }
 
-    /// Os tipos de ligação, na ordem do esquema.
+    /// The edge types, in the schema's order.
     pub fn relationships(&self) -> impl Iterator<Item = &KindShape> {
         self.edges.iter().map(|e| &e.shape)
     }
 
-    /// Os tipos de candidato, na ordem do esquema (o `kind_indices` do `.npz`).
+    /// The candidate types, in the schema's order (the `.npz`'s `kind_indices`).
     pub fn candidate_kinds(&self) -> impl Iterator<Item = &KindShape> {
         self.candidates.iter().map(|e| &e.shape)
     }
 
-    /// O contexto da decisão (cabeça de jogada) e o do valor.
+    /// The decision's context (move head) and the value's.
     pub fn decision_context(&self) -> &KindShape {
         &self.decision.shape
     }
@@ -185,30 +185,30 @@ impl Net {
         &self.value_context.shape
     }
 
-    /// A largura das colunas numéricas e categóricas da tabela de candidatos (a maior de todos os
-    /// tipos; cada tipo lê as primeiras que ele declara).
+    /// The width of the numeric and categorical columns of the candidate table (the largest of all the
+    /// types; each type reads the first ones it declares).
     pub fn candidate_widths(&self) -> (usize, usize) {
         (self.candidate_numeric, self.candidate_categorical)
     }
 
-    /// Os digests dos dois esquemas de tensores que o modelo foi treinado com (vão no `meta.json`).
+    /// The digests of the two tensor schemas the model was trained with (they go in `meta.json`).
     pub fn schema_digests(&self) -> (&str, &str) {
         (&self.decision_digest, &self.value_digest)
     }
 
-    /// O digest do modelo (o do `manifest.json`).
+    /// The model's digest (the `manifest.json` one).
     pub fn model_digest(&self) -> &str {
         &self.model_digest
     }
 
-    /// Com `true`, a conta não usa as instruções AVX2 mesmo que a CPU tenha: é o caminho dos
-    /// outros processadores (Mac, Pi), para conferir e medir aqui. O resultado é o mesmo.
+    /// With `true`, the computation does not use the AVX2 instructions even if the CPU has them: it is the path of
+    /// the other processors (Mac, Pi), to check and measure here. The result is the same.
     pub fn set_portable(&mut self, portable: bool) {
         self.portable = portable;
     }
 
-    /// Quantos bytes os pesos ocupam na memória (as tabelas de embedding já foram dobradas na
-    /// primeira camada, então é um pouco diferente do arquivo).
+    /// How many bytes the weights occupy in memory (the embedding tables were already folded into the
+    /// first layer, so it is a little different from the file).
     pub fn weight_bytes(&self) -> usize {
         let lin = |l: &Linear| l.wt.len() + l.bias.len();
         let enc = |e: &Encoder| {
@@ -258,9 +258,9 @@ impl Net {
     }
 }
 
-/// Os registros de um tipo: `rows` linhas, em ordem de linha. As larguras vêm da rede
-/// (`KindShape::numeric` e o número de colunas categóricas); `numeric` e `valid` têm
-/// `rows × largura numérica`, `categorical` tem `rows × colunas categóricas`.
+/// The records of a type: `rows` rows, in row order. The widths come from the network
+/// (`KindShape::numeric` and the number of categorical columns); `numeric` and `valid` have
+/// `rows × numeric width`, `categorical` has `rows × categorical columns`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub rows: usize,
@@ -278,9 +278,9 @@ impl Table {
     }
 }
 
-/// As ligações de um tipo: as colunas de cada uma (se o tipo tem) e os extremos. `source` e
-/// `target` são linhas da tabela do tipo de peça `source_kind`/`target_kind` (o índice do
-/// esquema). Uma ligação com extremo fora da posição não conta, como no Python.
+/// The edges of a type: each one's columns (if the type has them) and the endpoints. `source` and
+/// `target` are rows of the table of piece type `source_kind`/`target_kind` (the schema's
+/// index). An edge with an endpoint outside the position does not count, as in Python.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edges {
     pub table: Table,
@@ -300,9 +300,9 @@ impl Edges {
     }
 }
 
-/// Os candidatos da decisão (cabeça de jogada), na ordem do motor. A tabela tem a largura
-/// numérica e categórica **máxima** (`Net::candidate_widths`); `kind` é o índice do tipo e
-/// `target` a peça a que o candidato se refere (a primeira referência dele), se houver.
+/// The decision's candidates (move head), in the engine's order. The table has the **maximum**
+/// numeric and categorical width (`Net::candidate_widths`); `kind` is the type index and
+/// `target` the piece the candidate refers to (its first reference), if any.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Candidates {
     pub table: Table,
@@ -318,22 +318,22 @@ impl Candidates {
     }
 }
 
-/// Uma posição traduzida, pronta para a rede. Os vetores guardam a capacidade entre as posições:
-/// `clear` e preencher de novo não aloca.
+/// A translated position, ready for the network. The vectors keep their capacity between positions:
+/// `clear` and filling again does not allocate.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Position {
-    /// Um por tipo de peça, na ordem de `Net::tokens`.
+    /// One per piece type, in the order of `Net::tokens`.
     pub tokens: Vec<Table>,
-    /// Um por tipo de ligação, na ordem de `Net::relationships`.
+    /// One per edge type, in the order of `Net::relationships`.
     pub edges: Vec<Edges>,
-    /// Uma linha: o contexto da decisão (para `policy`) ou o do valor (para `value`).
+    /// One row: the decision's context (for `policy`) or the value's (for `value`).
     pub context: Table,
-    /// Só para `policy`.
+    /// Only for `policy`.
     pub candidates: Candidates,
 }
 
 impl Position {
-    /// Uma posição vazia com uma tabela para cada tipo da rede.
+    /// An empty position with a table for each of the network's types.
     pub fn new(net: &Net) -> Self {
         Self {
             tokens: vec![Table::default(); net.tokens.len()],
@@ -350,22 +350,22 @@ impl Position {
         self.candidates.clear();
     }
 
-    /// Lê uma linha do `.npz` (a saída de `record::split_rows`, sem enchimento) como posição: o
-    /// contexto é `d/*` (cabeça de jogada) ou `v/*` (valor), e os candidatos, `c/*`. É a ponte
-    /// entre os tensores do treino e a rede, para os testes de conferência.
+    /// Reads a row of the `.npz` (the output of `record::split_rows`, without padding) as a position: the
+    /// context is `d/*` (move head) or `v/*` (value), and the candidates, `c/*`. It is the bridge
+    /// between the training tensors and the network, for the check tests.
     pub fn from_row(net: &Net, row: &Row, policy: bool) -> Result<Self, NetError> {
         let get = |k: &str| {
             row.iter()
                 .find(|(n, _)| n == k)
                 .map(|(_, a)| a)
-                .ok_or_else(|| NetError::Input(format!("a linha não tem {k}")))
+                .ok_or_else(|| NetError::Input(format!("the row has no {k}")))
         };
         let table = |prefix: &str, masked: bool| -> Result<Table, NetError> {
             let rows = get(&format!("{prefix}/mask"))?;
             let bad = |e: crate::npz::NpzError| NetError::Input(format!("{prefix}: {e}"));
             let mask = rows.bools().map_err(bad)?;
             if masked && mask.iter().any(|&m| !m) {
-                return input_err(format!("{prefix}: linha com enchimento (use split_rows)"));
+                return input_err(format!("{prefix}: row with padding (use split_rows)"));
             }
             let categorical = get(&format!("{prefix}/categorical"))?
                 .i64s()
