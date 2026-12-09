@@ -9,6 +9,8 @@
 //! - `plan`: quais partidas (heróis, formato, semente, pasta) a partir das opções;
 //! - `agent`: o agente de produção, um `SearchBot` hybrid por time;
 //! - `arena`: o portão do gerador, o agente contra a regra de bolso pura;
+//! - `league`: the league (`liga`), styles of the rule of thumb (or searches built on them) playing
+//!   each other on the same seeds, with the seats swapped;
 //! - `writer`: o observador que grava as linhas de jogada e de valor e a lista de lances;
 //! - `game`: uma partida inteira, do `create` à pasta publicada;
 //! - `run`: as threads, a retomada e o registro das partidas quebradas.
@@ -31,6 +33,7 @@
 pub mod agent;
 pub mod arena;
 pub mod game;
+pub mod league;
 pub mod plan;
 pub mod run;
 pub mod seed;

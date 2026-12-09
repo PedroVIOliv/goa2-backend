@@ -25,9 +25,12 @@
 //!   `rehearse`.
 //! - `style`: the numbers that shape how the rule of thumb plays (`Style`), as data: the presets,
 //!   the sampled styles, one per hero.
+//! - `behaviour`: what the players of a game do, as counters (whom they hit, how fast they level,
+//!   how often they push, how games end): the league's behaviour table.
 
 pub mod agent;
 mod answer;
+pub mod behaviour;
 pub mod determinize;
 mod dodge;
 pub mod driver;

@@ -1,6 +1,6 @@
 # O bot no Rust: desenho
 
-> Version 14 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`): new section 9.
+> Version 14 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`) and the league (`liga`) plays styles against each other with a behaviour table: new section 9.
 
 > Version 13 · 09/12/2026 · B10 done (the game generator, `goa2_bot::generate` and the `gerar` and `portao` binaries: the production agent is one hybrid `SearchBot` per team with the Rust net, it plays and writes the `.npz` and `meta.json` that Python training reads unchanged, with threads, resume, a broken game recorded in `falhas.jsonl` and memory bounded by construction; PyTorch training reads what Rust generates and trains on it (200 CPU steps, held-out loss drops); 30-in-60 gate: 54/60 (the generator's search) and 52/60 (the `d2_vs_heuristic.py` search); a long run of 1,500 games on 4 threads with no failure, at 2,110 games/hour and a 174 MB peak; one PC core does 356, 973-1,084 and 521-562 games/hour at 1v1, 2v2 and 3v3 (157x to 238x Python on the same seeds); the rule of thumb's text notebooks, process-global in Python, became one table per game (`Memos`), which took the Python production games that come out identical from 104 to 124 of 158; a stack overflow (radius aura vs topology) was fixed in the engine; `portao --opponent classic` is the pairwise strength ruler (300-pair ruler: the h3-b agent won 315 of 600 against the classic material search, 52.5%, 95% interval 48.5% to 56.5%); **scope changed by Jonathan's decision on 09/12: Rust is the reference for the bot and generation, the check against Python stays as a record**): numbers in sections 3.6 and 3.7, sections 8 and "Não confirmado" updated.
 >
@@ -773,6 +773,115 @@ draw can answer illegally; which card defends is not a knob).
 **Speed.** The same within noise: `regua_bot --regra` (one pinned core, base and new binaries
 alternated, 5 runs) 12.9 against 13.2 games/s; `regua_geracao` (h3-b, 9 games 3v3,3v3,2v2, 3 runs)
 72.6 s against 73.9 s per 9 games (a spread of 11% between runs of the same binary).
+
+**The league (`liga`).** The gate and the 600-game yardstick (`portao`) measure a network against
+one opponent that plays one way. `liga` puts several styles at the same table and plays every pair
+of them on the same seeds with the seats swapped: seed `S` is played twice per pair of styles, once
+with the first on red and once with it on blue, so each hero draw is played from both sides. The
+heroes come from the seed as in the gate (`random.Random(seed).sample(pool, 2n)`, the first half
+red); the map is `forgotten_island`, `LONG`. Memory is counters only: a game's result is added and
+dropped.
+
+```bash
+cargo build --release -p goa2-bot --bins
+# the four presets and four sampled styles, plain rule of thumb, 3v3 and 2v2, +-5 points per cell
+./target/release/liga --styles brawler,farmer,pusher,cautious,sampled:1,sampled:2,sampled:3,sampled:4 \
+    --pairs 192 --format 3v3,2v2 --threads 8
+# the same presets inside the classic material search (9 simulations per decision)
+./target/release/liga --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
+```
+
+- `--styles` entrants: a preset name, `sampled:K` (one style drawn from seed `K`, the same in every
+  game) or `mixed` (every hero draws its own style from the game seed, `Style::for_hero`).
+- `--bot thumb|classic|hybrid`: who plays a side. `thumb` is the plain rule of thumb, one agent
+  for the table; `classic` and `hybrid` are one search per team (as in `portao --opponent
+  classic` and the production agent), and the team's rules of thumb (the favourite, the
+  continuation, the prior, the upgrade) play the style, for every hero of the table: a style assumes
+  everybody plays like it. `hybrid` needs `--model`.
+- The matrix cell is the row's win rate against the column, with the half width of the 95% Wilson
+  interval and the number of decided games; the last column pools a row against all the others.
+  192 pairs are 384 games a cell: +-5 points.
+- The behaviour table, per style over all its games: the share of the enemy units it picked that
+  were minions (attack, push and pull targets); the mean hero level at the start of rounds 3, 5 and
+  7; wave pushes per game; rounds per game; and how games ended (a team out of lives, the last wave
+  pushed, the throne reached, a special win, no winner by the round cap). The endings are read off
+  the final state, and a push that ends the game moves no battle zone, so it is counted for the
+  winner.
+
+**First results (09/12, plain rule of thumb, 192 seed pairs a cell, 384 games, the same seeds in every
+pair).** Each cell is the row's win rate against the column, with the half width of the 95%
+interval, and the games decided. Commit `b6501be` (the styles) plus the league; the command is the
+first one above.
+
+`3v3, thumb bot, 192 seeds per pair, first seed 50000, 6.0 min`
+
+```
+row beats col         brawler          farmer          pusher        cautious       sampled:1       sampled:2       sampled:3       sampled:4      all others
+brawler                 -  65.9±4.7 (384)  59.4±4.9 (384)  49.0±5.0 (384)  70.6±4.5 (384)  52.3±5.0 (384)  59.9±4.9 (384)  70.1±4.6 (384)  61.0±1.8 (2688)
+farmer     34.1±4.7 (384)               -  50.8±5.0 (384)  41.1±4.9 (384)  63.3±4.8 (384)  39.8±4.9 (384)  43.5±4.9 (384)  64.1±4.8 (384)  48.1±1.9 (2688)
+pusher     40.6±4.9 (384)  49.2±5.0 (384)               -  41.9±4.9 (384)  62.2±4.8 (384)  45.1±5.0 (384)  45.6±5.0 (384)  62.2±4.8 (384)  49.6±1.9 (2688)
+cautious   51.0±5.0 (384)  58.9±4.9 (384)  58.1±4.9 (384)               -  67.4±4.7 (384)  59.4±4.9 (384)  55.2±4.9 (384)  62.0±4.8 (384)  58.9±1.9 (2688)
+sampled:1  29.4±4.5 (384)  36.7±4.8 (384)  37.8±4.8 (384)  32.6±4.7 (384)               -  30.5±4.6 (384)  35.9±4.8 (384)  39.1±4.9 (384)  34.6±1.8 (2688)
+sampled:2  47.7±5.0 (384)  60.2±4.9 (384)  54.9±5.0 (384)  40.6±4.9 (384)  69.5±4.6 (384)               -  52.3±5.0 (384)  64.8±4.8 (384)  55.7±1.9 (2688)
+sampled:3  40.1±4.9 (384)  56.5±4.9 (384)  54.4±5.0 (384)  44.8±4.9 (384)  64.1±4.8 (384)  47.7±5.0 (384)               -  62.0±4.8 (384)  52.8±1.9 (2688)
+sampled:4  29.9±4.6 (384)  35.9±4.8 (384)  37.8±4.8 (384)  38.0±4.8 (384)  60.9±4.9 (384)  35.2±4.8 (384)  38.0±4.8 (384)               -  39.4±1.8 (2688)
+10752 games (0 without a winner, 0 failed); each cell is the row's win rate, 95% interval, decided games
+
+player      games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
+brawler      2688    24.4%    2.68   4.00   5.02    1.12     7.1      85.7%       4.2%      10.0%       0.0%       0.0%
+farmer       2688    44.1%    2.76   3.93   5.07    1.74     7.3      62.5%      12.4%      25.2%       0.0%       0.0%
+pusher       2688    37.8%    2.73   3.95   5.04    1.63     7.5      70.0%      10.7%      19.3%       0.0%       0.0%
+cautious     2688    23.8%    2.60   3.88   4.92    1.06     7.2      82.7%       5.5%      11.8%       0.0%       0.0%
+sampled:1    2688    31.1%    2.60   3.67   4.74    1.06     7.5      80.1%       6.5%      13.4%       0.0%       0.0%
+sampled:2    2688    28.5%    2.62   3.90   5.00    1.14     7.2      85.1%       5.1%       9.8%       0.0%       0.0%
+sampled:3    2688    31.7%    2.71   3.96   5.06    1.31     7.1      82.3%       5.6%      12.1%       0.0%       0.0%
+sampled:4    2688    40.1%    2.57   3.66   4.78    1.54     8.2      61.3%      18.2%      20.5%       0.0%       0.0%
+```
+
+`2v2, thumb bot, 192 seeds per pair, first seed 50000, 2.9 min`
+
+```
+row beats col         brawler          farmer          pusher        cautious       sampled:1       sampled:2       sampled:3       sampled:4      all others
+brawler                 -  66.9±4.7 (384)  60.9±4.9 (384)  47.7±5.0 (384)  66.7±4.7 (384)  53.9±5.0 (384)  59.6±4.9 (384)  65.1±4.7 (384)  60.1±1.8 (2688)
+farmer     33.1±4.7 (384)               -  49.5±5.0 (384)  41.7±4.9 (384)  60.2±4.9 (384)  41.9±4.9 (384)  43.2±4.9 (384)  63.5±4.8 (384)  47.6±1.9 (2688)
+pusher     39.1±4.9 (384)  50.5±5.0 (384)               -  41.9±4.9 (384)  60.7±4.9 (384)  47.9±5.0 (384)  44.3±4.9 (384)  60.7±4.9 (384)  49.3±1.9 (2688)
+cautious   52.3±5.0 (384)  58.3±4.9 (384)  58.1±4.9 (384)               -  64.6±4.8 (384)  52.9±5.0 (384)  54.4±5.0 (384)  62.0±4.8 (384)  57.5±1.9 (2688)
+sampled:1  33.3±4.7 (384)  39.8±4.9 (384)  39.3±4.9 (384)  35.4±4.8 (384)               -  37.0±4.8 (384)  41.4±4.9 (384)  39.8±4.9 (384)  38.0±1.8 (2688)
+sampled:2  46.1±5.0 (384)  58.1±4.9 (384)  52.1±5.0 (384)  47.1±5.0 (384)  63.0±4.8 (384)               -  53.6±5.0 (384)  59.1±4.9 (384)  54.2±1.9 (2688)
+sampled:3  40.4±4.9 (384)  56.8±4.9 (384)  55.7±4.9 (384)  45.6±5.0 (384)  58.6±4.9 (384)  46.4±5.0 (384)               -  62.2±4.8 (384)  52.2±1.9 (2688)
+sampled:4  34.9±4.7 (384)  36.5±4.8 (384)  39.3±4.9 (384)  38.0±4.8 (384)  60.2±4.9 (384)  40.9±4.9 (384)  37.8±4.8 (384)               -  41.1±1.9 (2688)
+10752 games (0 without a winner, 0 failed); each cell is the row's win rate, 95% interval, decided games
+
+player      games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
+brawler      2688    29.8%    2.65   3.84   4.80    1.14     7.9      85.7%       5.6%       8.7%       0.0%       0.0%
+farmer       2688    52.2%    2.80   3.95   5.00    1.73     8.3      64.1%      15.2%      20.7%       0.0%       0.0%
+pusher       2688    45.9%    2.75   3.91   4.98    1.64     8.4      67.9%      14.1%      17.9%       0.0%       0.0%
+cautious     2688    29.7%    2.59   3.73   4.71    1.11     8.2      81.7%       7.7%      10.6%       0.0%       0.0%
+sampled:1    2688    36.7%    2.64   3.63   4.62    1.05     8.3      80.8%       7.3%      11.9%       0.0%       0.0%
+sampled:2    2688    33.5%    2.63   3.78   4.80    1.13     8.0      83.7%       6.3%      10.0%       0.0%       0.0%
+sampled:3    2688    37.4%    2.71   3.86   4.90    1.30     8.1      80.8%       7.8%      11.4%       0.0%       0.0%
+sampled:4    2688    47.6%    2.57   3.65   4.70    1.54     9.1      59.6%      20.4%      20.0%       0.0%       0.0%
+```
+
+What the numbers say:
+
+- **The default is the strongest of the eight, and the farmer and the pusher are clearly weaker.** The
+  brawler (today's rule of thumb) wins 61% (3v3) and 60% (2v2) of its games
+  against the others, and beats the farmer 66-67% and the pusher 59-61%. A style that picks minions
+  and the wave over heroes loses to the one that fights.
+  The cautious preset ties the brawler (51.0 +-5.0 in 3v3, 52.3 +-5.0 in 2v2) and beats the farmer and
+  the pusher.
+- **The styles differ in how they play, not only in how they score.** The share of the enemy units
+  picked that were minions goes from 24% (brawler, cautious) to 44% (farmer) in 3v3 and from 30% to
+  52% in 2v2; pushes per game from 1.1 to 1.7; the share of games that ended by the wave reaching the
+  throne from 10% to 25%, and by lives from 86% to 62%. The levels hardly move (the mean at the start of
+  round 7 is 4.6 to 5.1 for every style).
+- **The cautious style looks like the brawler in the table** (same share of minions, same pushes): it
+  differs in where it stands and what it keeps in hand, which the counters do not see.
+- **The sampled styles span the range** (win rate against the others from 35% to 56% in 3v3, 38% to
+  54% in 2v2), so a training game that draws a style per hero gets opponents of every strength, and
+  some of them (`sampled:1`, `sampled:4`) lose to every preset.
+- A rule-of-thumb game lasts 7 to 8 rounds in 3v3 and 8 to 9 in 2v2; none reached the round cap.
 
 ## Não confirmado
 

@@ -7,6 +7,7 @@
 
 use goa2::domain::state::GameType;
 use goa2_bot::generate::arena::{ArenaGame, Opponent, Pairing, Variant, play_pairing};
+use goa2_bot::generate::league::wilson;
 use goa2_bot::generate::plan::{PRODUCTION_POOL, parse_pool};
 use goa2_bot::generate::{GenerateError, Shared};
 use goa2_bot::net::Net;
@@ -143,20 +144,6 @@ fn python_results(path: &Path) -> Result<Vec<(u64, bool, Option<String>)>, Gener
             ))
         })
         .collect())
-}
-
-/// The 95% Wilson interval for `won` out of `total` (as `_wilson` in the Python script).
-fn wilson(won: usize, total: usize) -> (f64, f64) {
-    if total == 0 {
-        return (0.0, 1.0);
-    }
-    let (n, p, z) = (total as f64, won as f64 / total as f64, 1.96_f64);
-    let center = p + z * z / (2.0 * n);
-    let margin = z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt();
-    (
-        (center - margin) / (1.0 + z * z / n),
-        (center + margin) / (1.0 + z * z / n),
-    )
 }
 
 fn real_main() -> Result<(), GenerateError> {
