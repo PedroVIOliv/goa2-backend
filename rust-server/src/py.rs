@@ -235,41 +235,73 @@ fn insert_clean<T: Copy>(table: &mut [Option<(i64, T)>], hash: i64, key: T) {
     }
 }
 
-/// `random.Random` do CPython: Mersenne Twister MT19937.
+/// Erro de um sorteio que o CPython recusa (`ValueError` ou `IndexError`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyRandomError {
+    /// `randrange`/`randint` sem nenhum valor possível.
+    EmptyRange,
+    /// `randrange` com passo zero.
+    ZeroStep,
+    /// `choice`/`choices` numa população vazia.
+    EmptySequence,
+    /// `sample` com k negativo ou maior que a população.
+    SampleSize,
+    /// `choices` com número de pesos diferente do da população.
+    WeightCount,
+    /// `choices` com soma de pesos zero, negativa ou não finita.
+    WeightTotal,
+    /// A conta passou de `i128` (o CPython não tem teto; aqui o teto é este).
+    Overflow,
+}
+
+/// `random.Random` do CPython: Mersenne Twister MT19937, com os métodos que o bot usa.
+///
+/// Cada método gasta as mesmas palavras de 32 bits, na mesma ordem, que o do CPython 3.14;
+/// `words_drawn` conta as gastas desde a semeadura (a conferência compara a posição, não só o valor).
+#[derive(Clone)]
 pub struct PyRandom {
     mt: [u32; 624],
     index: usize,
+    /// Quantas vezes o bloco de 624 palavras foi regenerado (a posição sai disto e de `index`, sem
+    /// custo nenhum por sorteio).
+    blocks: u64,
+}
+
+/// Divisão com piso, como o `//` do Python (a de Rust trunca para zero).
+fn floor_div(a: i128, b: i128) -> i128 {
+    let q = a / b;
+    if a % b != 0 && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    }
 }
 
 impl PyRandom {
-    /// `random.Random(n)` com um inteiro: a semente vira palavras de 32 bits (`init_by_array`).
+    /// `random.Random(n)` com um inteiro de até 128 bits (use `from_magnitude_be` para maiores).
+    /// Inteiro negativo: o CPython usa o valor absoluto.
     pub fn from_int(seed: u128) -> PyRandom {
-        let mut key = Vec::new();
-        let mut n = seed;
-        while n > 0 {
-            key.push(n as u32);
-            n >>= 32;
-        }
-        if key.is_empty() {
-            key.push(0);
-        }
-        PyRandom::from_key(&key)
+        PyRandom::from_magnitude_be(&seed.to_be_bytes())
     }
 
-    /// `random.Random(s)` com um texto (versão 2): os bytes do texto seguidos do SHA-512 deles,
-    /// lidos como um inteiro grande.
+    /// `random.Random(n)` com um inteiro de qualquer tamanho (a semente de 256 bits que o gerador
+    /// de produção deriva por SHA-256, por exemplo): `magnitude` é o valor absoluto de `n` em
+    /// bytes, o mais significativo primeiro.
+    pub fn from_magnitude_be(magnitude: &[u8]) -> PyRandom {
+        PyRandom::from_key(&key_from_be_bytes(magnitude))
+    }
+
+    /// `random.Random(b)` com `bytes` (versão 2): os bytes seguidos do SHA-512 deles, lidos como
+    /// um inteiro grande.
+    pub fn from_bytes(b: &[u8]) -> PyRandom {
+        let mut all = b.to_vec();
+        all.extend_from_slice(&sha512(b));
+        PyRandom::from_magnitude_be(&all)
+    }
+
+    /// `random.Random(s)` com um texto (versão 2): como `from_bytes` sobre o UTF-8 do texto.
     pub fn from_text(s: &str) -> PyRandom {
-        let mut bytes = s.as_bytes().to_vec();
-        bytes.extend_from_slice(&sha512(s.as_bytes()));
-        // Inteiro grande (big-endian) → palavras de 32 bits, da menos significativa para a mais.
-        let mut key: Vec<u32> = bytes
-            .rchunks(4)
-            .map(|c| c.iter().fold(0u32, |acc, b| (acc << 8) | *b as u32))
-            .collect();
-        while key.len() > 1 && *key.last().unwrap() == 0 {
-            key.pop();
-        }
-        PyRandom::from_key(&key)
+        PyRandom::from_bytes(s.as_bytes())
     }
 
     fn from_key(key: &[u32]) -> PyRandom {
@@ -305,7 +337,20 @@ impl PyRandom {
             }
         }
         mt[0] = 0x8000_0000;
-        PyRandom { mt, index: 624 }
+        PyRandom {
+            mt,
+            index: 624,
+            blocks: 0,
+        }
+    }
+
+    /// Palavras de 32 bits que o gerador já entregou desde a semeadura.
+    pub fn words_drawn(&self) -> u64 {
+        if self.blocks == 0 {
+            0
+        } else {
+            (self.blocks - 1) * 624 + self.index as u64
+        }
     }
 
     fn next_u32(&mut self) -> u32 {
@@ -316,6 +361,7 @@ impl PyRandom {
                     self.mt[(k + 397) % 624] ^ (y >> 1) ^ if y & 1 == 1 { 0x9908_b0df } else { 0 };
             }
             self.index = 0;
+            self.blocks += 1;
         }
         let mut y = self.mt[self.index];
         self.index += 1;
@@ -325,24 +371,94 @@ impl PyRandom {
         y ^ (y >> 18)
     }
 
-    /// `getrandbits(k)` para k ≤ 32.
-    fn getrandbits(&mut self, k: u32) -> u32 {
-        self.next_u32() >> (32 - k)
+    /// `getrandbits(k)` para k ≤ 32 (k = 0 não gasta palavra e dá 0).
+    fn bits32(&mut self, k: u32) -> u32 {
+        if k == 0 {
+            0
+        } else {
+            self.next_u32() >> (32 - k)
+        }
     }
 
-    /// `_randbelow(n)`: sorteia k = bits de n e repete até cair abaixo de n.
+    /// `getrandbits(k)` para k ≤ 128.
+    fn bits128(&mut self, k: u32) -> u128 {
+        if k <= 32 {
+            return self.bits32(k) as u128;
+        }
+        let (mut out, mut left, mut shift) = (0u128, k, 0);
+        while left > 0 {
+            let mut r = self.next_u32();
+            if left < 32 {
+                r >>= 32 - left;
+            }
+            out |= (r as u128) << shift;
+            shift += 32;
+            left = left.saturating_sub(32);
+        }
+        out
+    }
+
+    /// `getrandbits(k)` de qualquer tamanho: o inteiro em palavras de 32 bits, da menos para a
+    /// mais significativa (a última, parcial, já deslocada como no CPython).
+    pub fn getrandbits(&mut self, k: u32) -> Vec<u32> {
+        let mut out = Vec::with_capacity((k as usize).div_ceil(32));
+        let mut left = k;
+        while left > 0 {
+            let mut r = self.next_u32();
+            if left < 32 {
+                r >>= 32 - left;
+            }
+            out.push(r);
+            left = left.saturating_sub(32);
+        }
+        out
+    }
+
+    /// `getrandbits(k)` como inteiro, para k ≤ 128 (`None` acima disso).
+    pub fn getrandbits_u128(&mut self, k: u32) -> Option<u128> {
+        (k <= 128).then(|| self.bits128(k))
+    }
+
+    /// `_randbelow(n)`: sorteia k = bits de n e repete até cair abaixo de n. Com n = 0 o CPython
+    /// não termina; aqui dá 0 sem gastar palavra.
     pub fn randbelow(&mut self, n: u32) -> u32 {
         let k = 32 - n.leading_zeros();
+        if n == 0 {
+            return 0;
+        }
         loop {
-            let r = self.getrandbits(k);
+            let r = self.bits32(k);
             if r < n {
                 return r;
             }
         }
     }
 
+    /// `_randbelow(n)` para n até 2^128 - 1 (com n = 0, 0 sem gastar palavra).
+    pub fn randbelow_u128(&mut self, n: u128) -> u128 {
+        if n == 0 {
+            return 0;
+        }
+        let k = 128 - n.leading_zeros();
+        loop {
+            let r = self.bits128(k);
+            if r < n {
+                return r;
+            }
+        }
+    }
+
+    /// `choice(seq)`. Quem chama garante `seq` não vazia (use `choice_index` se não garante).
     pub fn choice<T: Copy>(&mut self, seq: &[T]) -> T {
         seq[self.randbelow(seq.len() as u32) as usize]
+    }
+
+    /// O índice de `choice(seq)` para uma sequência de `len` elementos (`IndexError` se vazia).
+    pub fn choice_index(&mut self, len: usize) -> Result<usize, PyRandomError> {
+        if len == 0 {
+            return Err(PyRandomError::EmptySequence);
+        }
+        Ok(self.randbelow_u128(len as u128) as usize)
     }
 
     pub fn shuffle<T>(&mut self, v: &mut [T]) {
@@ -358,6 +474,180 @@ impl PyRandom {
         let b = (self.next_u32() >> 6) as f64;
         (a * 67108864.0 + b) * (1.0 / 9007199254740992.0)
     }
+
+    /// `randrange(stop)`.
+    pub fn randrange_to(&mut self, stop: i128) -> Result<i128, PyRandomError> {
+        if stop > 0 {
+            Ok(self.randbelow_u128(stop as u128) as i128)
+        } else {
+            Err(PyRandomError::EmptyRange)
+        }
+    }
+
+    /// `randrange(start, stop, step)`.
+    pub fn randrange(
+        &mut self,
+        start: i128,
+        stop: i128,
+        step: i128,
+    ) -> Result<i128, PyRandomError> {
+        let overflow = PyRandomError::Overflow;
+        let width = stop.checked_sub(start).ok_or(overflow)?;
+        if step == 1 {
+            if width > 0 {
+                let r = self.randbelow_u128(width as u128) as i128;
+                return start.checked_add(r).ok_or(overflow);
+            }
+            return Err(PyRandomError::EmptyRange);
+        }
+        let n = match step {
+            0 => return Err(PyRandomError::ZeroStep),
+            s if s > 0 => floor_div(width.checked_add(s - 1).ok_or(overflow)?, s),
+            s => floor_div(width.checked_add(s + 1).ok_or(overflow)?, s),
+        };
+        if n <= 0 {
+            return Err(PyRandomError::EmptyRange);
+        }
+        let r = self.randbelow_u128(n as u128) as i128;
+        start
+            .checked_add(step.checked_mul(r).ok_or(overflow)?)
+            .ok_or(overflow)
+    }
+
+    /// `randint(a, b)`: os dois extremos entram.
+    pub fn randint(&mut self, a: i128, b: i128) -> Result<i128, PyRandomError> {
+        self.randrange(a, b.checked_add(1).ok_or(PyRandomError::Overflow)?, 1)
+    }
+
+    /// `uniform(a, b)`.
+    pub fn uniform(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.random()
+    }
+
+    /// `randbytes(n)`.
+    pub fn randbytes(&mut self, n: usize) -> Result<Vec<u8>, PyRandomError> {
+        let bits = u32::try_from(n)
+            .ok()
+            .and_then(|n| n.checked_mul(8))
+            .ok_or(PyRandomError::Overflow)?;
+        let mut out: Vec<u8> = self
+            .getrandbits(bits)
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        out.truncate(n);
+        Ok(out)
+    }
+
+    /// `sample(population, k)`: k elementos distintos (por posição), na ordem sorteada.
+    pub fn sample<T: Clone>(
+        &mut self,
+        population: &[T],
+        k: usize,
+    ) -> Result<Vec<T>, PyRandomError> {
+        let n = population.len();
+        if k > n {
+            return Err(PyRandomError::SampleSize);
+        }
+        // O CPython troca de método quando uma lista de n é maior que um conjunto de k:
+        // setsize = 21 + 4^ceil(log4(3k)) para k > 5 (a menor potência de 4 que cobre 3k).
+        let mut setsize: u128 = 21;
+        if k > 5 {
+            let mut power: u128 = 1;
+            while power < 3 * k as u128 {
+                power *= 4;
+            }
+            setsize += power;
+        }
+        let mut result = Vec::with_capacity(k);
+        if n as u128 <= setsize {
+            let mut pool = population.to_vec();
+            for i in 0..k {
+                let j = self.randbelow_u128((n - i) as u128) as usize;
+                result.push(pool[j].clone());
+                pool[j] = pool[n - i - 1].clone();
+            }
+        } else {
+            let mut selected = vec![false; n];
+            for _ in 0..k {
+                let mut j = self.randbelow_u128(n as u128) as usize;
+                while selected[j] {
+                    j = self.randbelow_u128(n as u128) as usize;
+                }
+                selected[j] = true;
+                result.push(population[j].clone());
+            }
+        }
+        Ok(result)
+    }
+
+    /// `choices(population, weights, k=k)`: k sorteios com reposição, uniformes (`weights = None`)
+    /// ou pelos pesos.
+    pub fn choices<T: Clone>(
+        &mut self,
+        population: &[T],
+        weights: Option<&[f64]>,
+        k: usize,
+    ) -> Result<Vec<T>, PyRandomError> {
+        let n = population.len();
+        let mut out = Vec::with_capacity(k);
+        let Some(weights) = weights else {
+            for _ in 0..k {
+                let i = (self.random() * n as f64).floor() as usize;
+                out.push(
+                    population
+                        .get(i)
+                        .ok_or(PyRandomError::EmptySequence)?
+                        .clone(),
+                );
+            }
+            return Ok(out);
+        };
+        if weights.len() != n {
+            return Err(PyRandomError::WeightCount);
+        }
+        let mut cumulative = Vec::with_capacity(n);
+        let mut sum = 0.0f64;
+        for (i, w) in weights.iter().enumerate() {
+            sum = if i == 0 { *w } else { sum + w };
+            cumulative.push(sum);
+        }
+        let total = *cumulative.last().ok_or(PyRandomError::EmptySequence)? + 0.0;
+        if total <= 0.0 || !total.is_finite() {
+            return Err(PyRandomError::WeightTotal);
+        }
+        for _ in 0..k {
+            let x = self.random() * total;
+            // bisect_right(cumulative, x, 0, n - 1)
+            let (mut lo, mut hi) = (0, n - 1);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if x < cumulative[mid] {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            out.push(population[lo].clone());
+        }
+        Ok(out)
+    }
+}
+
+/// O inteiro `bytes` (big-endian) como chave do `init_by_array`: palavras de 32 bits, da menos
+/// para a mais significativa, sem palavras zero sobrando no topo (mínimo uma).
+fn key_from_be_bytes(bytes: &[u8]) -> Vec<u32> {
+    let mut key: Vec<u32> = bytes
+        .rchunks(4)
+        .map(|c| c.iter().fold(0u32, |acc, b| (acc << 8) | *b as u32))
+        .collect();
+    while key.len() > 1 && key.last() == Some(&0) {
+        key.pop();
+    }
+    if key.is_empty() {
+        key.push(0);
+    }
+    key
 }
 
 /// SHA-512 (FIPS 180-4), só para semear `random.Random` com texto.
@@ -574,6 +864,179 @@ mod tests {
                 .collect();
             assert_eq!(xs, want, "seed {}", case["seed"]);
         }
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        let s = if s.len() % 2 == 1 {
+            format!("0{s}")
+        } else {
+            s.to_string()
+        };
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn unhex_f64(s: &str) -> f64 {
+        f64::from_bits(u64::from_str_radix(s, 16).unwrap())
+    }
+
+    /// Os bits de `getrandbits` (palavras da menos para a mais significativa) em hexa, como o
+    /// `format(n, "x")` do Python.
+    fn limbs_hex(limbs: &[u32]) -> String {
+        let s: String = limbs.iter().rev().map(|w| format!("{w:08x}")).collect();
+        let t = s.trim_start_matches('0');
+        if t.is_empty() { "0" } else { t }.to_string()
+    }
+
+    fn big(s: &serde_json::Value) -> i128 {
+        s.as_str().unwrap().parse().unwrap()
+    }
+
+    fn ok_or_err<T: ToString>(r: Result<T, PyRandomError>) -> String {
+        r.map_or("err".to_string(), |v| v.to_string())
+    }
+
+    // Sequências misturadas de chamadas, geradas no CPython 3.14 por
+    // tools/conferencia/bot/gravar_sorteios.py: mesmo valor e mesma posição (palavras de 32 bits
+    // gastas) depois de cada chamada, para sementes inteiras de 1 a 256 bits, texto e bytes.
+    #[test]
+    fn matches_cpython_bot() {
+        let v: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string("tests/fixtures/bot/sorteios.json").unwrap(),
+        )
+        .unwrap();
+        let mut calls = 0;
+        for case in v["cases"].as_array().unwrap() {
+            let seed = &case["seed"];
+            let mut r = if let Some(h) = seed.get("int") {
+                PyRandom::from_magnitude_be(&unhex(h.as_str().unwrap()))
+            } else if let Some(t) = seed.get("text") {
+                PyRandom::from_text(t.as_str().unwrap())
+            } else {
+                PyRandom::from_bytes(&unhex(seed["bytes"].as_str().unwrap()))
+            };
+            let outs = case["out"].as_array().unwrap();
+            let words = case["words"].as_array().unwrap();
+            for (i, op) in case["ops"].as_array().unwrap().iter().enumerate() {
+                let want = &outs[i];
+                let name = op[0].as_str().unwrap();
+                let at = format!("semente {seed}, chamada {i} ({op})");
+                let got: serde_json::Value = match name {
+                    "random" => format!("{:016x}", r.random().to_bits()).into(),
+                    "getrandbits" => {
+                        let k = op[1].as_u64().unwrap() as u32;
+                        // O caminho de inteiro (k ≤ 128) anda junto com o de palavras.
+                        let mut twin = r.clone();
+                        let limbs = r.getrandbits(k);
+                        if let Some(n) = twin.getrandbits_u128(k) {
+                            assert_eq!(format!("{n:x}"), limbs_hex(&limbs), "{at}");
+                            assert_eq!(twin.words_drawn(), r.words_drawn(), "{at}");
+                        }
+                        limbs_hex(&limbs).into()
+                    }
+                    "randbelow" => {
+                        let n: u128 = op[1].as_str().unwrap().parse().unwrap();
+                        r.randbelow_u128(n).to_string().into()
+                    }
+                    "randrange" => {
+                        let (a, step) = (big(&op[1]), big(&op[3]));
+                        let res = match op[2].as_str() {
+                            None => r.randrange_to(a),
+                            Some(b) => r.randrange(a, b.parse().unwrap(), step),
+                        };
+                        ok_or_err(res).into()
+                    }
+                    "randint" => ok_or_err(r.randint(big(&op[1]), big(&op[2]))).into(),
+                    "choice" => r
+                        .choice_index(op[1].as_u64().unwrap() as usize)
+                        .unwrap()
+                        .into(),
+                    "shuffle" => {
+                        let mut xs: Vec<u64> = (0..op[1].as_u64().unwrap()).collect();
+                        r.shuffle(&mut xs);
+                        xs.into()
+                    }
+                    "sample" => {
+                        let pop: Vec<u64> = (0..op[1].as_u64().unwrap()).collect();
+                        r.sample(&pop, op[2].as_u64().unwrap() as usize)
+                            .unwrap()
+                            .into()
+                    }
+                    "choices_uniform" => {
+                        let pop: Vec<u64> = (0..op[1].as_u64().unwrap()).collect();
+                        r.choices(&pop, None, op[2].as_u64().unwrap() as usize)
+                            .unwrap()
+                            .into()
+                    }
+                    "choices" => {
+                        let w: Vec<f64> = op[1]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|x| unhex_f64(x.as_str().unwrap()))
+                            .collect();
+                        let pop: Vec<u64> = (0..w.len() as u64).collect();
+                        match r.choices(&pop, Some(&w), op[2].as_u64().unwrap() as usize) {
+                            Ok(xs) => xs.into(),
+                            Err(_) => "err".into(),
+                        }
+                    }
+                    "uniform" => {
+                        let (a, b) = (
+                            unhex_f64(op[1].as_str().unwrap()),
+                            unhex_f64(op[2].as_str().unwrap()),
+                        );
+                        format!("{:016x}", r.uniform(a, b).to_bits()).into()
+                    }
+                    "randbytes" => {
+                        let bytes = r.randbytes(op[1].as_u64().unwrap() as usize).unwrap();
+                        bytes
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>()
+                            .into()
+                    }
+                    other => panic!("operação desconhecida {other}"),
+                };
+                assert_eq!(&got, want, "{at}");
+                assert_eq!(r.words_drawn(), words[i].as_u64().unwrap(), "posição, {at}");
+                calls += 1;
+            }
+        }
+        assert!(calls > 9000, "a tabela encolheu: {calls} chamadas");
+        // Os erros não gastam palavra: `choices` com pesos zerados, `randrange` vazio, passo zero.
+        let mut r = PyRandom::from_int(1);
+        assert_eq!(r.randrange(5, 5, 1), Err(PyRandomError::EmptyRange));
+        assert_eq!(r.randrange(0, 5, 0), Err(PyRandomError::ZeroStep));
+        assert_eq!(r.randrange_to(0), Err(PyRandomError::EmptyRange));
+        assert_eq!(r.choice_index(0), Err(PyRandomError::EmptySequence));
+        assert_eq!(r.sample(&[1, 2], 3), Err(PyRandomError::SampleSize));
+        assert_eq!(
+            r.choices(&[1, 2], Some(&[0.0, 0.0]), 1),
+            Err(PyRandomError::WeightTotal)
+        );
+        assert_eq!(
+            r.choices(&[1, 2], Some(&[1.0]), 1),
+            Err(PyRandomError::WeightCount)
+        );
+        assert_eq!(r.words_drawn(), 0);
+    }
+
+    // A posição conta também o que passa de uma regeneração do bloco (624 palavras).
+    #[test]
+    fn words_drawn_counts_across_blocks() {
+        let mut r = PyRandom::from_int(7);
+        assert_eq!(r.words_drawn(), 0);
+        for i in 1..=1500u64 {
+            r.getrandbits(32);
+            assert_eq!(r.words_drawn(), i);
+        }
+        r.random();
+        assert_eq!(r.words_drawn(), 1502);
+        assert_eq!(r.getrandbits(0), Vec::<u32>::new());
+        assert_eq!(r.words_drawn(), 1502);
     }
 
     mod hex {
