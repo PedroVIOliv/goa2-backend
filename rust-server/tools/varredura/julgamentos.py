@@ -410,7 +410,6 @@ _ALC_LINHAS = {
     "engine/overrides.py::_apply_move_card": "moving a card to the empty played slot (`played_cards.append(None)`)",
     "engine/overrides.py::_detach_card": "taking the card out of the turn's extra card slot",
     "engine/overrides.py::apply_override_decision": "override arguments rejected by Pydantic validation (`invalid_args`)",
-    "engine/phases.py::commit_card": "`COMMIT_CARD` out of phase, missing hero, third card or after passing (warnings and `ValueError`)",
     "engine/phases.py::uncommit_card": "undoing the card out of phase, of a missing hero or the second pending card (152-157)",
     "engine/rules.py::_controller_id": "token controller by the owner (`owner_id`)",
     "engine/rules.py::can_perform_card_primary": "skill-only card (`ActionType.SKILL`)",
@@ -485,9 +484,6 @@ _ALC_LINHAS = {
     "scripts/tigerclaw_effects.py::EvadeEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/tigerclaw_effects.py::SidestepEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/wasp_effects.py::ReflectProjectilesEffect.build_defense_steps": "defense marked `defense_invalid`",
-    "server/rate_limit.py::CreationLimiter._expire": "an old hit leaves the one-hour window",
-    "server/rate_limit.py::CreationLimiter._maybe_sweep": "the limiter's sweep after growing",
-    "server/rate_limit.py::CreationLimiter.retry_after": "an IP with no hit in the window is forgotten",
     "server/routes_bug_reports.py::delete_bug_report": "nonexistent report (`deleted=False`)",
     "server/routes_bug_reports.py::update_bug_report": "nonexistent report (`report=None`)",
     "server/routes_games.py::pass_turn": "`PASS` with an expired clock (388) and the happy path of `pass` through REST (400-408)",
@@ -506,7 +502,6 @@ _ALC_LINHAS = {
     "server/visibility.py::events_for_viewer": "event that passes whole to the spectator (242-243)",
     "server/visibility.py::input_request_for_viewer": "a request with nothing to hide comes back as it is (52)",
     "server/ws.py::_capture_broadcast": "the player whose turn it is goes first (297) and `client_action_id` in the message (313)",
-    "server/ws.py::_handle_commit_card": "missing hero answers `Hero not found` (454)",
     "server/ws.py::_handle_override_message": "pausing with no clock, pausing a stopped game and applying the proposal (857-875)",
 }
 for _k, _n in _ALC_LINHAS.items():
@@ -574,6 +569,14 @@ _veredito("3", RIG + "1116 (the decision that lost the race to the deadline answ
           "1154 (the automatic events of the deadline go into the `ACTION_RESULT`), 1260 and 1266 (the same events broadcast when the "
           "message is refused). 1201-1202 is a guard: the sender's own socket is in `ws_connections`, so the `else` of the fan-out "
           "never runs", "server/ws.py::game_ws")
+
+_veredito("3", V12 + "62 and 86 (`except ValueError` of `Hero.play_card`): the card was just checked to be in the hand "
+          "(53-58 and 74-80), and `play_card` only raises for a card that is not in it or an ultimate, which never sits in the hand; the "
+          "other missing lines are the out-of-phase, absent hero and already-committed refusals, which the transports answer first "
+          "(`InvalidPhaseError` and `CardNotInHandError` in `ws.py`) or the second commit that the table probe recorded (refused, WS and REST)",
+          "engine/phases.py::commit_card")
+_veredito("3", V12 + "454: `hero_id` comes from the token that the game minted for one of its heroes, and no override removes a hero from the game",
+          "server/ws.py::_handle_commit_card")
 
 _veredito("4", "tool: only `scripts/replay.py` (and the clock telemetry for analysis) uses it; no route calls it",
           "server/replay.py::replay_game", "server/replay.py::load_clock_telemetry")
