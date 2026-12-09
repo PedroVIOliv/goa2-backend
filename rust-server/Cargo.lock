@@ -405,6 +405,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "goa2",
+ "serde",
  "serde_json",
 ]
 

@@ -8,6 +8,9 @@
 //! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
 //! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
 //! - `moves`: a lista de lances no formato do `meta.json`;
+//! - `net`: a rede (B5), a conta à mão sobre os pesos de um arquivo simples;
+//! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
+//! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`);
 //! - `thumb`: a regra de bolso (`HeuristicAgent`): o planejamento e as respostas a todos os
 //!   pedidos. Lê o texto das cartas (`text`), o risco de esquiva (`dodge`) e o que se sabe em
 //!   público do baralho inimigo (`knowledge`); decide cada pedido em `answer` (`choose_input`,
@@ -20,7 +23,10 @@ mod dodge;
 pub mod driver;
 mod knowledge;
 pub mod moves;
+pub mod net;
+pub mod npz;
 pub mod random;
+pub mod record;
 mod rehearse;
 pub mod tape;
 mod text;
