@@ -192,6 +192,10 @@ impl ZoneTable {
 /// A regra de bolso: um gerador por herói e a configuração.
 pub struct Thumb {
     pub(crate) rngs: Vec<PyRandom>,
+    /// Qual gerador de `rngs` cada herói usa: o próprio (a regra de bolso do `--heuristic`, um
+    /// agente por herói) ou o único do time (a regra de bolso da busca: um `HeuristicAgent` por
+    /// time, que responde por todos os heróis da simulação e gasta o mesmo gerador).
+    pub(crate) slots: Vec<u8>,
     pub config: Config,
     pub(crate) memos: Memos,
     /// `_battle_zone_distances` como tabela fixa.
@@ -247,6 +251,7 @@ impl Thumb {
             rngs: (0..game.heroes.len())
                 .map(|i| PyRandom::from_int(u128::from(world_seed) * 16 + i as u128))
                 .collect(),
+            slots: (0..game.heroes.len() as u8).collect(),
             config,
             memos: Memos {
                 target_rules: vec![None; cards],
@@ -261,6 +266,17 @@ impl Thumb {
             defense_trace: None,
             coverage: None,
         }
+    }
+
+    /// A regra de bolso de um time inteiro: **um** gerador, semeado com a semente de 256 bits do
+    /// time (`magnitude`, o valor absoluto em bytes, o mais significativo primeiro), que responde
+    /// por todos os heróis da mesa. É o `HeuristicAgent(environment_seed, ...)` que a geração
+    /// hybrid cria por time e entrega à busca como ambiente, continuação e prior.
+    pub fn for_team(game: &Game, magnitude: &[u8], config: Config) -> Thumb {
+        let mut thumb = Thumb::new(game, 0, config);
+        thumb.rngs = vec![PyRandom::from_magnitude_be(magnitude)];
+        thumb.slots = vec![0; game.heroes.len()];
+        thumb
     }
 
     /// Liga a gravação das respostas de `text_open` e dos ensaios de defesa (para a conferência
@@ -311,15 +327,16 @@ impl Thumb {
         f: impl FnOnce(&mut Thumb, &mut PyRandom) -> R,
     ) -> R {
         // Tira a lista toda (três palavras), não o gerador: nada dentro de `f` sorteia por ela.
+        let slot = self.slots[hero as usize] as usize;
         let mut rngs = std::mem::take(&mut self.rngs);
-        let out = f(self, &mut rngs[hero as usize]);
+        let out = f(self, &mut rngs[slot]);
         self.rngs = rngs;
         out
     }
 
     /// Palavras de 32 bits que o gerador do herói já gastou.
     pub fn words_drawn(&self, hero: u8) -> u64 {
-        self.rngs[hero as usize].words_drawn()
+        self.rngs[self.slots[hero as usize] as usize].words_drawn()
     }
 
     // --- planejamento ---------------------------------------------------------------------
@@ -351,7 +368,7 @@ impl Thumb {
                 out.push(score);
             }
             // Cada carta gasta o sorteio dela, mesmo quando a nota já decidiu (a ordem do Python).
-            let tie = self.rngs[hero as usize].random();
+            let tie = self.rngs[self.slots[hero as usize] as usize].random();
             if best.is_none_or(|(_, s, t)| (score, tie) > (s, t)) {
                 best = Some((card, score, tie));
             }
