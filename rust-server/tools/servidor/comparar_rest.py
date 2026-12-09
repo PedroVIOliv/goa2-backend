@@ -94,6 +94,45 @@ def corpo_grande(a, b):
     return a["rotulo"].startswith("3 MB body") and b["status"] == 413
 
 
+@allowed("log that the server did not write (batch E, `sonda_admin.py`, `ruim-*`): both refuse and fail at the same decision, "
+         "with another text. Rust says `decision N (kind) does not replay: ...` and `replay setup is unusable: ...`, and answers "
+         "422 to the state of a log with no usable header, where Python answers 400 (and writes the log's path in the text)")
+def log_estragado(a, b):
+    if not (a["rotulo"].startswith("ruim-") and b["status"] == 422 and a["status"] in (400, 422)):
+        return False
+    da, db = (a["corpo"] or {}).get("detail"), (b["corpo"] or {}).get("detail")
+    if not (isinstance(da, str) and isinstance(db, str)):
+        return False
+    if da.startswith("Replay reconstruction failed at decision"):
+        return da.split(":")[0] == db.split(":")[0]  # the same decision
+    return da.startswith("Replay file has no setup header") and db.startswith("replay setup is unusable")
+
+
+@allowed("restart with the disk still full (batch E, `disco.py --roteiro cheio --reiniciar-cheio`): Python goes back to the "
+         "last whole save (the moves the full disk refused are lost with it) and Rust to the last move its log kept, so the game "
+         "comes back at the same point or further along in Rust, never behind")
+def reinicio_com_disco_cheio(a, b):
+    if not (a["rotulo"].startswith("game `a` after the restart with the disk full") and a["status"] == b["status"] == 200):
+        return False
+    where = lambda r: (r["corpo"]["rodada"], r["corpo"]["turno"])  # noqa: E731
+    return where(b) >= where(a)
+
+
+@allowed("finished game out of memory whose save was ruined (batch E, `disco.py --roteiro acabada --arruina-descarregada`): "
+         "Python forgets the game at the failed load (the WebSocket is refused with 403, and from then on the token is "
+         "unknown: 401 `Invalid token`); Rust marks it `Broken` with the reason until the server restarts (WebSocket: `ERROR` "
+         "and close 1011; REST: 500 with the reason), as for any log that cannot be rebuilt (`servidor-rust.md`, 5.3)")
+def save_arruinado_descarregada(a, b):
+    ruined = ("websocket of the game with the ruined save", "player asks for the game with the ruined save",
+              "the same player asks again", "the spectator asks")
+    if a["rotulo"] not in ruined:
+        return False
+    if a["rotulo"].startswith("websocket"):
+        return a["corpo"].get("handshake") == "403" and b["corpo"].get("handshake") == "101"
+    return (a["status"] == 401 and a["corpo"] == {"detail": "Invalid token"} and b["status"] == 500
+            and "could not be restored from its log" in (b["corpo"] or {}).get("detail", ""))
+
+
 # Leaves that differ on purpose: (name, path function).
 LEAVES = [
     (

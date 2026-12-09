@@ -167,7 +167,7 @@ impl Live {
                 self.broadcast_timer_events(&events);
                 Err(self.refusal(hero, mutation, &refused))
             }
-            Outcome::Panicked => Err(RestFailure::internal()),
+            Outcome::Failed => Err(RestFailure::internal()),
         }
     }
 
