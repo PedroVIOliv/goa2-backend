@@ -9,6 +9,10 @@ description = "Os bots do Guards of Atlantis II sobre o motor goa2: o laço da p
 goa2 = { path = ".." }
 # Só para escrever a lista de lances (`meta.json`) e ler as fitas de conferência.
 serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"
+# O `.npz` (B6): o zip e o deflate à mão sobre o que já está no `Cargo.lock`.
+flate2 = "1"
 
 [dev-dependencies]
-flate2 = "1"
+# O teste de ida e volta lê o `meta.json` do Python; sem isso o `serde_json` pode errar 1 ULP num decimal.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
