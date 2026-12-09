@@ -11,10 +11,11 @@
 //! Raspberry com relatórios.
 
 use crate::ids;
+use goa2::engine::replay::is_decision;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -80,9 +81,53 @@ fn write(dir: &Path, report: &Report) -> io::Result<()> {
     })
 }
 
+/// `_count_replay_decisions(game_id, legacy_index=...)`: traduz a contagem antiga de linhas que
+/// não são `setup` para a posição do cursor, pelo próprio prefixo do log. Log que falta, ou curto
+/// demais para o índice antigo, não decide nada (`None`): o relatório fica como está.
+fn translate_legacy_index(replays: &Path, game_id: &str, legacy: usize) -> Option<usize> {
+    if legacy == 0 {
+        return Some(0);
+    }
+    if game_id.contains(['/', '\\', '\0']) || game_id.starts_with('.') {
+        return None;
+    }
+    let file = fs::File::open(replays.join(format!("{game_id}.jsonl"))).ok()?;
+    let (mut count, mut non_setup) = (0, 0);
+    for line in BufReader::new(file).lines() {
+        let line = line.ok()?;
+        // Linha em branco ou que não se lê: o Python a pula sem contar.
+        let Ok(record) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        count += usize::from(is_decision(&record));
+        non_setup += usize::from(record.get("type").and_then(Value::as_str) != Some("setup"));
+        if non_setup == legacy {
+            return Some(count);
+        }
+    }
+    None
+}
+
+/// `_normalize_decision_index`: um relatório gravado antes da `decision_index_version` guarda a
+/// contagem de linhas do log, não a posição do cursor; o replay abriria no lugar errado. Corrige
+/// na memória (quem grava o relatório de novo, como `set_status`, grava o corrigido).
+fn normalize(mut report: Report, replays: Option<&Path>) -> Report {
+    if report.decision_index_version.is_some() {
+        return report;
+    }
+    if let (Some(replays), Some(legacy)) = (replays, report.decision_index)
+        && let Some(index) = translate_legacy_index(replays, &report.game_id, legacy)
+    {
+        report.decision_index = Some(index);
+        report.decision_index_version = Some(DECISION_INDEX_VERSION);
+    }
+    report
+}
+
 /// Todos, do mais novo para o mais velho. Arquivo que não se lê, ou que não é um relatório, sai da
-/// lista.
-pub fn list(dir: &Path) -> Vec<Report> {
+/// lista. Com `replays` (a pasta dos logs) os relatórios de versões antigas saem corrigidos
+/// (`list_reports`); sem ela, como estão.
+pub fn list(dir: &Path, replays: Option<&Path>) -> Vec<Report> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -92,6 +137,7 @@ pub fn list(dir: &Path) -> Vec<Report> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| fs::read(p).ok())
         .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .map(|report| normalize(report, replays))
         .collect();
     found.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
     found
@@ -133,7 +179,7 @@ pub fn create(dir: &Path, max_total: Option<usize>, new: NewReport<'_>) -> Resul
     // passariam do teto.
     static GATE: Mutex<()> = Mutex::new(());
     let _one_at_a_time = GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let existing = list(dir);
+    let existing = list(dir, None);
     if existing.iter().filter(|r| r.game_id == new.game_id).count() >= MAX_PER_GAME {
         return Err(Refused::GameFull);
     }
@@ -163,14 +209,20 @@ pub fn create(dir: &Path, max_total: Option<usize>, new: NewReport<'_>) -> Resul
     Ok(report)
 }
 
-pub fn load(dir: &Path, id: &str) -> Option<Report> {
+pub fn load(dir: &Path, id: &str, replays: Option<&Path>) -> Option<Report> {
     let path = path_of(dir, id)?;
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    let report = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    Some(normalize(report, replays))
 }
 
 /// `set_status`: `open` ou `resolved` (com a hora). `None` se o relatório não existe.
-pub fn set_status(dir: &Path, id: &str, status: &str) -> io::Result<Option<Report>> {
-    let Some(mut report) = load(dir, id) else {
+pub fn set_status(
+    dir: &Path,
+    id: &str,
+    status: &str,
+    replays: Option<&Path>,
+) -> io::Result<Option<Report>> {
+    let Some(mut report) = load(dir, id, replays) else {
         return Ok(None);
     };
     report.status = status.to_string();
@@ -207,7 +259,7 @@ mod tests {
         assert!(first.id.starts_with("br_") && first.id.len() == 11);
         assert_eq!(first.status, "open");
         // O `f64` do `serde_json` pode voltar com 1 ULP de diferença: a hora não entra na igualdade.
-        let loaded = load(&dir, &first.id).unwrap();
+        let loaded = load(&dir, &first.id, None).unwrap();
         assert!((loaded.created_at - first.created_at).abs() < 1e-3);
         assert_eq!(
             Report {
@@ -235,19 +287,22 @@ mod tests {
         );
         assert_eq!(create(&dir, None, new("g2", "c")).unwrap().game_id, "g2");
 
-        let done = set_status(&dir, &first.id, "resolved").unwrap().unwrap();
+        let done = set_status(&dir, &first.id, "resolved", None)
+            .unwrap()
+            .unwrap();
         assert_eq!(done.status, "resolved");
         assert!(done.resolved_at.is_some());
-        let reopened = set_status(&dir, &first.id, "open").unwrap().unwrap();
+        let reopened = set_status(&dir, &first.id, "open", None).unwrap().unwrap();
         assert_eq!(reopened.resolved_at, None);
-        assert!(set_status(&dir, "br_nope", "open").unwrap().is_none());
-        assert_eq!(list(&dir).len(), 13);
+        assert!(set_status(&dir, "br_nope", "open", None).unwrap().is_none());
+        assert_eq!(list(&dir, None).len(), 13);
         assert!(delete(&dir, &first.id));
         assert!(!delete(&dir, &first.id));
         assert!(!delete(&dir, "../x"));
-        assert!(load(&dir, ".hidden").is_none());
+        assert!(load(&dir, ".hidden", None).is_none());
         // O arquivo é o do Python: as chaves na ordem dele.
-        let text = fs::read_to_string(dir.join(format!("{}.json", list(&dir)[0].id))).unwrap();
+        let text =
+            fs::read_to_string(dir.join(format!("{}.json", list(&dir, None)[0].id))).unwrap();
         let keys: Vec<&str> = text
             .lines()
             .filter(|l| l.starts_with("  \""))
@@ -271,5 +326,65 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+    /// Um relatório de antes da `decision_index_version` guardava a contagem de linhas que não são
+    /// `setup` (telemetria do relógio inclusive); a posição do cursor é a contagem de decisões do
+    /// mesmo prefixo do log.
+    #[test]
+    fn a_legacy_report_gets_the_cursor_index_of_its_log_prefix() {
+        let root = std::env::temp_dir().join(format!("goa2-bugs-legacy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (reports, replays) = (root.join("reports"), root.join("replays"));
+        fs::create_dir_all(&reports).unwrap();
+        fs::create_dir_all(&replays).unwrap();
+        fs::write(
+            replays.join("g1.jsonl"),
+            "{\"type\":\"setup\"}\n{\"type\":\"commit\"}\n\nnot json\n{\"type\":\"clock\"}\n{\"type\":\"input\"}\n",
+        )
+        .unwrap();
+        let old = |id: &str, game: &str, index: Value| {
+            let report = json!({
+                "id": id, "game_id": game, "title": "t", "description": "", "reporter_hero": null,
+                "decision_index": index, "round": 1, "turn": 1, "status": "open",
+                "created_at": 1.0, "resolved_at": null,
+            });
+            fs::write(reports.join(format!("{id}.json")), report.to_string()).unwrap();
+        };
+        // commit, clock e input contam 1, 2 e 3 linhas; o relógio não é uma decisão.
+        old("br_a", "g1", json!(1));
+        old("br_b", "g1", json!(2));
+        old("br_c", "g1", json!(3));
+        old("br_zero", "g1", json!(0));
+        old("br_short", "g1", json!(9));
+        old("br_nolog", "g2", json!(2));
+        old("br_null", "g1", Value::Null);
+        let index = |id: &str| load(&reports, id, Some(&replays)).unwrap().decision_index;
+        assert_eq!(
+            ["br_a", "br_b", "br_c", "br_zero"].map(index),
+            [Some(1), Some(1), Some(2), Some(0)]
+        );
+        // Sem como saber (log curto, sem log, sem índice, sem a pasta): fica como está.
+        assert_eq!(["br_short", "br_nolog"].map(index), [Some(9), Some(2)]);
+        assert_eq!(index("br_null"), None);
+        let raw = load(&reports, "br_b", None).unwrap();
+        assert_eq!(
+            (raw.decision_index, raw.decision_index_version),
+            (Some(2), None)
+        );
+        // Uma vez corrigido e gravado (`set_status`), o relatório não é traduzido de novo.
+        let saved = set_status(&reports, "br_c", "resolved", Some(&replays))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.decision_index_version, Some(DECISION_INDEX_VERSION));
+        fs::remove_file(replays.join("g1.jsonl")).unwrap();
+        assert_eq!(
+            load(&reports, "br_c", Some(&replays))
+                .unwrap()
+                .decision_index,
+            Some(2)
+        );
+        let listed = list(&reports, Some(&replays));
+        assert_eq!(listed.len(), 7);
+        let _ = fs::remove_dir_all(&root);
     }
 }

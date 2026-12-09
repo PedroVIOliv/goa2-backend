@@ -410,7 +410,7 @@ pub async fn create_game(
         Err(CreateError::Invalid(text)) => detail(StatusCode::BAD_REQUEST, text),
         Err(CreateError::Full) => detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full"),
         Err(CreateError::Internal(why)) => {
-            crate::live::log(&format!("falha ao criar partida: {why}"));
+            crate::live::error(&format!("falha ao criar partida: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the game",

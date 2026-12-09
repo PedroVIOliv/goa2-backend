@@ -22,15 +22,19 @@
 //! relógio no `meta.json` e arma o prazo) e quando o prazo único do `select!` vence.
 
 mod bot_side;
+mod rest_side;
 
 pub use bot_side::BotSide;
+pub use rest_side::{RestFailure, RestOp, RestReply};
 
 use crate::bots::Answer;
 use crate::history;
+use crate::logging::{self, Level};
 use crate::overrides::{self, Draft, FAMILIES, Proposal};
 use crate::store::{self, Meta, Store, SwapMeta};
 use crate::textlog::TextLog;
 use crate::timed::{NowMs, Pick, TimedGame, wall_ms};
+use crate::verify::Hook;
 use bytes::Bytes;
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, Phase, State};
@@ -103,6 +107,13 @@ pub enum Cmd {
     /// Ao subir a tarefa de uma partida com bot (criada ou voltada do disco): os bots marcam
     /// "pronto" e olham se devem jogar.
     Poke,
+    /// Uma rota REST da partida (`GET /games/{id}`, `ready`, `cards`, `input`...): a mesma
+    /// transação do WebSocket, com a resposta do REST do Python.
+    Rest {
+        seat: Seat,
+        op: RestOp,
+        reply: oneshot::Sender<RestReply>,
+    },
 }
 
 /// Onde a partida está, para o relatório de bug (`routes_bug_reports.py`).
@@ -256,7 +267,7 @@ impl GameLog {
         }
         self.meta.swaps = SwapMeta::of(issued, requests);
         if let Err(e) = self.meta.write(&self.meta_path) {
-            log(&format!(
+            error(&format!(
                 "não consegui gravar {}: {e}",
                 self.meta_path.display()
             ));
@@ -272,7 +283,7 @@ impl GameLog {
         }
         self.meta.clock = Some(clock);
         if let Err(e) = self.meta.write(&self.meta_path) {
-            log(&format!(
+            error(&format!(
                 "não consegui gravar {}: {e}",
                 self.meta_path.display()
             ));
@@ -286,7 +297,7 @@ impl GameLog {
         }
         self.meta.joined = true;
         if let Err(e) = self.meta.write(&self.meta_path) {
-            log(&format!(
+            error(&format!(
                 "não consegui gravar {}: {e}",
                 self.meta_path.display()
             ));
@@ -334,6 +345,8 @@ enum Mutation {
     StartingPosition(Map<String, Value>),
     /// `CHEATS_GOLD`: a mensagem inteira (`hero_id`, `amount`).
     CheatsGold(Map<String, Value>),
+    /// `POST /games/{id}/advance` (só o REST): roda a pilha de novo, sem resposta nenhuma.
+    Advance,
 }
 
 impl Mutation {
@@ -348,6 +361,7 @@ impl Mutation {
             Mutation::Rollback => "ROLLBACK",
             Mutation::StartingPosition(_) => "STARTING_POSITION",
             Mutation::CheatsGold(_) => "CHEATS_GOLD",
+            Mutation::Advance => "ADVANCE",
         }
     }
 }
@@ -385,6 +399,26 @@ impl Applied {
             logged: Logged::Standard,
         }
     }
+}
+
+/// O que a transação de uma jogada deu, antes de ir a quem a pediu. Cada porta (WebSocket, REST)
+/// manda isso do jeito do Python dela.
+enum Outcome {
+    /// O teto de registros do log foi atingido.
+    LogFull,
+    /// O relógio recusou a jogada (partida pausada, suspensa ou esperando os jogadores): o texto.
+    Raised(String),
+    /// A decisão chegou depois de o prazo vencer; `events` são os avisos do relógio.
+    TimedOut { events: Vec<Value> },
+    /// A jogada vale. `events` são os avisos do relógio, que vão na frente dos da jogada.
+    Accepted { reply: Reply, events: Vec<Value> },
+    /// O motor recusou; o estado e o relógio já voltaram.
+    Refused {
+        error: CommandError,
+        events: Vec<Value>,
+    },
+    /// Pânico dentro da transação; o estado e o relógio já voltaram.
+    Panicked,
 }
 
 /// O `client_action_id` no fim da mensagem, como o `ws.py` faz com a resposta ao autor.
@@ -427,6 +461,12 @@ pub struct Live {
     view: ViewCache,
     /// O tamanho da última mensagem montada (a reserva da próxima, em `state_update`).
     last_message: Cell<usize>,
+    /// O que fazer quando a partida acaba: refazer o log e conferir (`GOA2_VERIFY_REPLAYS`).
+    /// `None` sem log, sem registro e com a conferência desligada.
+    verify: Option<Hook>,
+    /// A conferência já foi pedida (uma só por partida, ainda que mais de uma resposta traga o
+    /// vencedor).
+    verified: bool,
 }
 
 /// O que um comando pode mexer, para desfazer em erro ou pânico: o estado, a sessão e o relógio.
@@ -459,8 +499,19 @@ fn mark_action(clock: &mut Option<&mut Clock>) {
 /// `GOA2_OVERRIDE_TIMEOUT_SECONDS`: o prazo de uma proposta (padrão 120 s).
 pub const OVERRIDE_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Uma linha de aviso (`WARNING`); `GOA2_LOG_LEVEL` diz se sai. As falhas usam `error`.
 pub fn log(message: &str) {
-    eprintln!("goa2-server: {message}");
+    logging::emit(Level::Warning, message);
+}
+
+/// Uma linha informativa (`INFO`, o nível padrão).
+pub fn info(message: &str) {
+    logging::emit(Level::Info, message);
+}
+
+/// Uma falha (`ERROR`).
+pub fn error(message: &str) {
+    logging::emit(Level::Error, message);
 }
 
 pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -531,6 +582,31 @@ impl Live {
             bot: None,
             view: ViewCache::new(),
             last_message: Cell::new(0),
+            verify: None,
+            verified: false,
+        }
+    }
+
+    /// Liga a conferência do log no fim da partida (`GOA2_VERIFY_REPLAYS`).
+    pub fn with_verify(mut self, hook: Option<Hook>) -> Live {
+        self.verify = hook;
+        self
+    }
+
+    /// `verify_replay_in_background`: a primeira vez que a partida aparece terminada, o log é
+    /// refeito numa thread à parte. Uma partida que volta (rewind) e termina de novo é conferida
+    /// de novo, como no Python, que confere a cada resposta com vencedor.
+    fn check_replay(&mut self) {
+        if self.st.phase != Phase::GameOver {
+            self.verified = false;
+            return;
+        }
+        if self.verified {
+            return;
+        }
+        self.verified = true;
+        if let (Some(hook), Some(log)) = (&self.verify, &self.log) {
+            hook(&self.id, log.path.clone());
         }
     }
 
@@ -714,6 +790,9 @@ impl Live {
             }
             Cmd::Bot(answer) => self.bot_answer(answer),
             Cmd::Poke => self.bot_lifecycle(),
+            Cmd::Rest { seat, op, reply } => {
+                let _ = reply.send(self.rest(seat, op));
+            }
         }
         self.flush_text();
         self.sync_stats();
@@ -1121,22 +1200,91 @@ impl Live {
     }
 
     /// As jogadas de mesa (`COMMIT_CARD`, `PASS_TURN`, `UNCOMMIT_CARD`, `FINISH_PLANNING`,
-    /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`): a transação do comando.
-    ///
-    /// Numa partida com tempo, na ordem do `ws.py`: o relógio cobra o tempo e aplica o que já
-    /// venceu (os `TIMER_EXPIRED` vão na frente dos eventos da jogada); se a decisão perdeu a
-    /// corrida contra o prazo, ela é recusada; senão o relógio para de cobrar enquanto o servidor
-    /// trabalha, a jogada roda, e o relógio é reconciliado e gravado antes do envio.
+    /// `SUBMIT_INPUT`, `ROLLBACK`, `STARTING_POSITION`, `CHEATS_GOLD`) pelo WebSocket: a transação
+    /// (`transact`) e o envio do que ela deu à conexão `ci` e às outras.
     fn mutate(&mut self, ci: usize, mutation: Mutation, action_id: Option<String>) {
         let Seat::Hero(hero) = self.conns[ci].seat else {
             return;
         };
+        let started = Instant::now();
+        let hero_id = self.game.heroes[hero as usize].id.clone();
+        let id = action_id.as_deref();
+        match self.transact(hero, &mutation) {
+            Outcome::LogFull => self.error(ci, "Game log is full; no more moves are accepted"),
+            Outcome::Raised(why) => self.raised(ci, &hero_id, &why),
+            Outcome::TimedOut { events } => {
+                // Perdeu a corrida (resposta, não erro levantado).
+                let shared = self.shared();
+                let message = echo_action_id(error_message("Decision already timed out"), id);
+                self.deliver(ci, &shared, message, &events, id);
+                self.text_timing(&mutation, started, id);
+            }
+            Outcome::Accepted {
+                reply,
+                events: timer_events,
+            } => {
+                match reply {
+                    Reply::Action(mut result) => {
+                        // `merge_timer_events`: os avisos do relógio na frente dos da jogada.
+                        result.events.splice(0..0, timer_events);
+                        self.fan_out(ci, &result, id);
+                    }
+                    Reply::Gold(mut result) => {
+                        result.events.splice(0..0, timer_events);
+                        let shared = self.shared();
+                        let viewer = Self::viewer(self.conns[ci].seat);
+                        let message = self.gold_result(&result, viewer, id);
+                        self.deliver(ci, &shared, message, &result.events, id);
+                    }
+                    Reply::PositionUpdated => {
+                        let shared = self.shared();
+                        let message =
+                            echo_action_id(json!({"type": "STARTING_POSITION_UPDATED"}), id);
+                        self.deliver(ci, &shared, message, &timer_events, id);
+                    }
+                }
+                self.text_timing(&mutation, started, id);
+            }
+            Outcome::Refused {
+                error: e,
+                events: timer_events,
+            } => {
+                if e.is_returned() {
+                    // O Python devolve este erro como resposta (não o levanta): como toda mutação,
+                    // ele ainda manda a `STATE_UPDATE` a todos, com os avisos do relógio, se houver.
+                    let shared = self.shared();
+                    let message = echo_action_id(error_message(&e.to_string()), id);
+                    self.deliver(ci, &shared, message, &timer_events, id);
+                    self.text_timing(&mutation, started, id);
+                } else {
+                    self.raised(ci, &hero_id, &e.to_string());
+                    // Os avisos do relógio já valeram: todos os veem, inclusive quem errou.
+                    if !timer_events.is_empty() {
+                        self.broadcast_events(&timer_events);
+                    }
+                }
+            }
+            Outcome::Panicked => self.error(
+                ci,
+                "Internal error while processing the command; the game state was not changed",
+            ),
+        }
+    }
+
+    /// A transação de uma jogada de mesa, **sem enviar nada**: o WebSocket (`mutate`) e o REST
+    /// (`rest_mutate`) mandam cada um o que `Outcome` diz, do jeito do Python de cada porta.
+    ///
+    /// Numa partida com tempo, na ordem do `ws.py`: o relógio cobra o tempo e aplica o que já
+    /// venceu (os `TIMER_EXPIRED` vão na frente dos eventos da jogada); se a decisão perdeu a
+    /// corrida contra o prazo, ela é recusada; senão o relógio para de cobrar enquanto o servidor
+    /// trabalha, a jogada roda, e o relógio é reconciliado e gravado antes do envio. Cada jogada é
+    /// uma transação: em recusa ou pânico o estado e o relógio voltam.
+    fn transact(&mut self, hero: u8, mutation: &Mutation) -> Outcome {
         // O teto de registros (desligado por padrão): a partida para de aceitar jogadas, e o que
         // já está no log continua se refazendo.
         if self.log.as_ref().is_some_and(GameLog::is_full) {
-            return self.error(ci, "Game log is full; no more moves are accepted");
+            return Outcome::LogFull;
         }
-        let started = Instant::now();
         let hero_id = self.game.heroes[hero as usize].id.clone();
         let at = (self.now)();
 
@@ -1146,7 +1294,7 @@ impl Live {
             Ok(events) => events,
             Err(why) => {
                 self.restore(before);
-                return self.raised(ci, &hero_id, &why);
+                return Outcome::Raised(why);
             }
         };
         if !timer_events.is_empty() {
@@ -1154,8 +1302,8 @@ impl Live {
             before = self.snapshot();
         }
 
-        // A decisão chegou depois de o prazo vencer: perdeu a corrida (resposta, não erro levantado).
-        let request_id = match &mutation {
+        // A decisão chegou depois de o prazo vencer: perdeu a corrida.
+        let request_id = match mutation {
             Mutation::Submit { request_id, .. } => Some(request_id.clone().unwrap_or_default()),
             _ => None,
         };
@@ -1168,11 +1316,9 @@ impl Live {
                 | Mutation::Submit { .. }
         );
         if races && client_decision_timed_out(&timer_events, &hero_id, request_id.as_deref()) {
-            let id = action_id.as_deref();
-            let shared = self.shared();
-            let message = echo_action_id(error_message("Decision already timed out"), id);
-            self.deliver(ci, &shared, message, &timer_events, id);
-            return self.text_timing(&mutation, started, id);
+            return Outcome::TimedOut {
+                events: timer_events,
+            };
         }
 
         // A rodada e o turno de **antes** da jogada, como o Python grava.
@@ -1198,7 +1344,7 @@ impl Live {
         let hero_name = hero_id.as_str();
         let mut clock = timed.as_mut().map(|t| &mut t.clock);
         let applied = catch_unwind(AssertUnwindSafe(|| {
-            Ok(match &mutation {
+            Ok(match mutation {
                 Mutation::Commit(card_id) => {
                     stop_clock(&mut clock, hero_name, None, true, at);
                     let result = session.commit_card(game, st, hero, card_id)?;
@@ -1252,6 +1398,15 @@ impl Live {
                     mark_action(&mut clock);
                     Applied::action(result)
                 }
+                Mutation::Advance => {
+                    // O Python não grava no log, nem para o relógio: só roda a pilha.
+                    let result = session.advance_none(game, st)?;
+                    mark_action(&mut clock);
+                    Applied {
+                        reply: Reply::Action(result),
+                        logged: Logged::Nothing,
+                    }
+                }
                 Mutation::StartingPosition(data) => {
                     // Só a mudança aceita vai para o log: pedir e cancelar não.
                     let logged = match session.starting_position(game, st, hero, data)? {
@@ -1288,35 +1443,17 @@ impl Live {
                 // pedir de novo).
                 self.save_swaps();
                 match logged {
-                    Logged::Standard => self.record(&mutation, hero, round, turn),
+                    Logged::Standard => self.record(mutation, hero, round, turn),
                     Logged::Custom(record) => self.append_record(record),
                     Logged::Nothing => {}
                 }
-                self.text_accepted(&mutation, &hero_id, taken_back.as_deref(), &reply);
+                self.text_accepted(mutation, &hero_id, taken_back.as_deref(), &reply);
                 // O relógio depois da jogada, antes do envio: a visão leva o relógio de agora.
                 self.finalize_clock();
-                let id = action_id.as_deref();
-                match reply {
-                    Reply::Action(mut result) => {
-                        // `merge_timer_events`: os avisos do relógio na frente dos da jogada.
-                        result.events.splice(0..0, timer_events);
-                        self.fan_out(ci, &result, id);
-                    }
-                    Reply::Gold(mut result) => {
-                        result.events.splice(0..0, timer_events);
-                        let shared = self.shared();
-                        let viewer = Self::viewer(self.conns[ci].seat);
-                        let message = self.gold_result(&result, viewer, id);
-                        self.deliver(ci, &shared, message, &result.events, id);
-                    }
-                    Reply::PositionUpdated => {
-                        let shared = self.shared();
-                        let message =
-                            echo_action_id(json!({"type": "STARTING_POSITION_UPDATED"}), id);
-                        self.deliver(ci, &shared, message, &timer_events, id);
-                    }
+                Outcome::Accepted {
+                    reply,
+                    events: timer_events,
                 }
-                self.text_timing(&mutation, started, id);
             }
             Ok(Err::<Applied, CommandError>(e)) => {
                 // Só o estado volta: uma recusa não muda a sessão, a não ser o `ROLLBACK`, que
@@ -1325,49 +1462,35 @@ impl Live {
                 self.st = before.st;
                 self.restore_clock(before.clock);
                 self.finalize_clock();
-                let id = action_id.as_deref();
-                if e.is_returned() {
-                    // O Python devolve este erro como resposta (não o levanta): como toda mutação,
-                    // ele ainda manda a `STATE_UPDATE` a todos, com os avisos do relógio, se houver.
-                    let shared = self.shared();
-                    let message = echo_action_id(error_message(&e.to_string()), id);
-                    self.deliver(ci, &shared, message, &timer_events, id);
-                    self.text_timing(&mutation, started, id);
-                } else {
-                    // O Python registra a resposta antes de o motor a recusar (a vez e o
-                    // `request_id` do tipo errado saem antes; o resto, não).
-                    if let Mutation::Submit { selection, .. } = &mutation
-                        && matches!(
-                            e,
-                            CommandError::AdvanceInPlanning
-                                | CommandError::NoPendingStep
-                                | CommandError::NoIssuedRequest
-                                | CommandError::RequestIdMismatch { .. }
-                                | CommandError::InvalidSelection
-                        )
-                        && let Some(text) = &mut self.text
-                    {
-                        text.input_response(&hero_id, selection);
-                    }
-                    self.raised(ci, &hero_id, &e.to_string());
-                    // Os avisos do relógio já valeram: todos os veem, inclusive quem errou.
-                    if !timer_events.is_empty() {
-                        self.broadcast_events(&timer_events);
-                    }
+                // O Python registra a resposta antes de o motor a recusar (a vez e o
+                // `request_id` do tipo errado saem antes; o resto, não).
+                if let Mutation::Submit { selection, .. } = mutation
+                    && matches!(
+                        e,
+                        CommandError::AdvanceInPlanning
+                            | CommandError::NoPendingStep
+                            | CommandError::NoIssuedRequest
+                            | CommandError::RequestIdMismatch { .. }
+                            | CommandError::InvalidSelection
+                    )
+                    && let Some(text) = &mut self.text
+                {
+                    text.input_response(&hero_id, selection);
+                }
+                Outcome::Refused {
+                    error: e,
+                    events: timer_events,
                 }
             }
             Err(payload) => {
                 self.restore(before);
                 self.finalize_clock();
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico num comando, estado restaurado: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
-                self.error(
-                    ci,
-                    "Internal error while processing the command; the game state was not changed",
-                );
+                Outcome::Panicked
             }
         }
     }
@@ -1481,7 +1604,7 @@ impl Live {
             Ok(Some((Err(e), _))) => Err(e.to_string()),
             Ok(None) => Ok(Vec::new()),
             Err(payload) => {
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico ao cobrar o tempo, estado restaurado: {}",
                     self.id,
                     panic_message(payload.as_ref())
@@ -1497,6 +1620,7 @@ impl Live {
     /// `finalize_timed_mutation`: reconcilia o relógio com o que a partida está pedindo agora,
     /// grava o relógio e arma o prazo seguinte.
     fn finalize_clock(&mut self) {
+        self.check_replay();
         if self.timed.is_none() {
             return;
         }
@@ -1507,7 +1631,7 @@ impl Live {
                 let _ = self.absorb(out);
             }
             Ok(None) => {}
-            Err(payload) => log(&format!(
+            Err(payload) => error(&format!(
                 "partida {}: pânico ao reconciliar o relógio: {}",
                 self.id,
                 panic_message(payload.as_ref())
@@ -1572,7 +1696,7 @@ impl Live {
                     Err(payload) => panic_message(payload.as_ref()),
                     _ => String::new(),
                 };
-                log(&format!(
+                error(&format!(
                     "partida {}: o prazo do relógio falhou, estado restaurado: {why}",
                     self.id
                 ));
@@ -1642,7 +1766,7 @@ impl Live {
             Ok(None) => {}
             Err(payload) => {
                 self.restore(before);
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico em SET_READY, estado restaurado: {}",
                     self.id,
                     panic_message(payload.as_ref())
@@ -1725,8 +1849,8 @@ impl Live {
             Mutation::FinishPlanning => ("finish_planning", None),
             Mutation::Submit { selection, .. } => ("input", Some(("sel", selection.clone()))),
             Mutation::Rollback => ("rollback", None),
-            // Estas gravam um registro próprio (`Logged::Custom`).
-            Mutation::StartingPosition(_) | Mutation::CheatsGold(_) => return,
+            // Estas gravam um registro próprio (`Logged::Custom`), ou nenhum (`advance`).
+            Mutation::StartingPosition(_) | Mutation::CheatsGold(_) | Mutation::Advance => return,
         };
         record.insert("type".into(), json!(kind));
         record.insert("r".into(), json!(round));
@@ -2038,7 +2162,7 @@ impl Live {
                 return Err((e.code, e.message));
             }
             Err(payload) => {
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico ao aplicar o override {name}: {}",
                     self.id,
                     panic_message(payload.as_ref())
@@ -2115,7 +2239,7 @@ impl Live {
             Ok(Ok(rebuilt)) => rebuilt,
             Ok(Err(e)) => return Err(("invalid_op", e.to_string())),
             Err(payload) => {
-                log(&format!(
+                error(&format!(
                     "partida {}: pânico ao refazer o log no rewind: {}",
                     self.id,
                     panic_message(payload.as_ref())
@@ -2464,7 +2588,7 @@ pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
             cmd = commands.recv() => cmd,
             () = sleep_until(live.next_deadline()) => {
                 if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.on_deadline())) {
-                    log(&format!(
+                    error(&format!(
                         "partida {}: pânico no prazo, ignorado: {}",
                         live.id,
                         panic_message(payload.as_ref())
@@ -2494,7 +2618,7 @@ pub async fn run(mut live: Live, mut commands: mpsc::Receiver<Cmd>) {
             continue;
         }
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| live.handle(cmd))) {
-            log(&format!(
+            error(&format!(
                 "partida {}: pânico fora da transação, comando perdido: {}",
                 live.id,
                 panic_message(payload.as_ref())

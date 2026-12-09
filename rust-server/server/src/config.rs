@@ -4,10 +4,13 @@
 //! a memória contra um cliente defeituoso (tamanho do quadro, filas, mensagens por segundo)
 //! nascem ligados com folga. Todos mudam por variável (decisão 5 do Jonathan, 07/12/2026).
 
+use crate::cors::Cors;
+use crate::logging::Level;
 use crate::store::Store;
 use crate::textlog::{self, TextLogConfig};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Teto de produto: `None` é desligado.
@@ -130,6 +133,14 @@ pub struct Config {
     /// mais rápido) a 9; `0` não aceita a compressão (o servidor responde sem a extensão). O
     /// uvicorn usa o nível 6; o 2 custa 1/3 do tempo e 18% a mais de bytes (seção 4.1 do desenho).
     pub ws_deflate_level: u32,
+    /// `GOA2_CORS_ORIGINS` e `GOA2_CORS_ORIGIN_REGEX`: o CORS do Starlette (`cors.rs`). `None`
+    /// (o padrão, como no Python) é desligado: nenhum cabeçalho CORS e nenhum preflight.
+    pub cors: Option<Arc<Cors>>,
+    /// `GOA2_LOG_LEVEL` (padrão `INFO`, como o Python): quais linhas do processo saem no `stderr`.
+    pub log_level: Level,
+    /// `GOA2_VERIFY_REPLAYS` (padrão ligado; só o texto `0` desliga, como no Python): no fim da
+    /// partida o servidor refaz o log do começo e avisa no log do processo se não confere.
+    pub verify_replays: bool,
 }
 
 impl Default for Config {
@@ -166,6 +177,9 @@ impl Default for Config {
             bot_pace: Duration::from_millis(500),
             bot_searches: 2,
             ws_deflate_level: 2,
+            cors: None,
+            log_level: Level::Info,
+            verify_replays: true,
         }
     }
 }
@@ -267,6 +281,15 @@ impl Config {
             }
             c.ws_deflate_level = level;
         }
+        c.verify_replays = std::env::var("GOA2_VERIFY_REPLAYS").map_or(true, |v| v != "0");
+        if let Some(level) = var("GOA2_LOG_LEVEL") {
+            c.log_level = Level::parse(&level)?;
+        }
+        c.cors = Cors::from_vars(
+            &var("GOA2_CORS_ORIGINS").unwrap_or_default(),
+            &var("GOA2_CORS_ORIGIN_REGEX").unwrap_or_default(),
+        )?
+        .map(Arc::new);
         if let Some(ms) = number::<u64>("GOA2_BOT_PACE_MS")? {
             c.bot_pace = Duration::from_millis(ms);
         }

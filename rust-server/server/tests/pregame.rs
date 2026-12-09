@@ -413,3 +413,10 @@ fn without_cheats_matches_python() {
 fn three_against_three_starting_walk_matches_python() {
     replay_fixture("tres-contra-tres");
 }
+
+/// A Razzle (o herói de várias peças) na mesa, com a Arien contra o Brogan e a Misa: a posição
+/// inicial por peça, a carta confirmada, o primeiro turno e o segundo planejamento.
+#[test]
+fn razzle_on_the_table_matches_python() {
+    replay_fixture("razzle-na-mesa");
+}

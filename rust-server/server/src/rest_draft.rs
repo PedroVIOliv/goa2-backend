@@ -27,7 +27,7 @@ use std::net::SocketAddr;
 // ---- O corpo ----
 
 /// O corpo como o FastAPI o entrega: vazio, JSON (com `Content-Type` de JSON) ou o texto cru.
-enum Body {
+pub(crate) enum Body {
     Empty,
     Json(Value),
     Text(String),
@@ -50,7 +50,7 @@ fn json_content_type(headers: &HeaderMap) -> bool {
 
 /// A primeira etapa: JSON que não se lê é 422 antes mesmo da autenticação. Sem `Content-Type` de
 /// JSON o corpo vai cru e o modelo o recusa (`model_attributes_type`).
-fn read_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Body, Response> {
+pub(crate) fn read_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Body, Response> {
     if bytes.is_empty() {
         return Ok(Body::Empty);
     }
@@ -63,7 +63,7 @@ fn read_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Body, Response> {
 }
 
 /// O corpo de um modelo do Pydantic: tem de ser um objeto.
-fn model(body: Body) -> Result<Map<String, Value>, Response> {
+pub(crate) fn model(body: Body) -> Result<Map<String, Value>, Response> {
     let wrong_type = |input: Value| {
         unprocessable(vec![json!({
             "type": "model_attributes_type",
@@ -84,7 +84,7 @@ fn model(body: Body) -> Result<Map<String, Value>, Response> {
 }
 
 /// Os campos de um modelo, um a um, juntando os erros na ordem em que o Pydantic os acha.
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     map: &'a Map<String, Value>,
     errors: Vec<Value>,
 }
@@ -156,7 +156,7 @@ fn lax_bool(value: &Value) -> Result<bool, (&'static str, &'static str)> {
 }
 
 impl<'a> Fields<'a> {
-    fn new(map: &'a Map<String, Value>) -> Fields<'a> {
+    pub(crate) fn new(map: &'a Map<String, Value>) -> Fields<'a> {
         Fields {
             map,
             errors: Vec::new(),
@@ -175,7 +175,7 @@ impl<'a> Fields<'a> {
     }
 
     /// `campo: str` (obrigatório) ou `campo: str = padrão`.
-    fn string(&mut self, field: &str, default: Option<&str>) -> Option<String> {
+    pub(crate) fn string(&mut self, field: &str, default: Option<&str>) -> Option<String> {
         match self.map.get(field) {
             None => match default {
                 Some(d) => Some(d.to_string()),
@@ -195,6 +195,44 @@ impl<'a> Fields<'a> {
                 None
             }
         }
+    }
+
+    /// `campo: str = Field(min_length=1)`: texto obrigatório e não vazio.
+    pub(crate) fn nonempty_string(&mut self, field: &str) -> Option<String> {
+        let value = self.string(field, None)?;
+        if value.is_empty() {
+            self.errors.push(json!({
+                "type": "string_too_short",
+                "loc": ["body", field],
+                "msg": "String should have at least 1 character",
+                "input": "",
+                "ctx": {"min_length": 1},
+            }));
+            return None;
+        }
+        Some(value)
+    }
+
+    /// `campo: int` obrigatório.
+    pub(crate) fn required_integer(&mut self, field: &str) -> Option<i64> {
+        match self.map.get(field) {
+            None => {
+                self.missing(field);
+                None
+            }
+            Some(v) => match lax_int(v) {
+                Ok(n) => Some(n),
+                Err((kind, msg)) => {
+                    self.fail(field, kind, msg, v);
+                    None
+                }
+            },
+        }
+    }
+
+    /// `campo: Any = None`: o valor como veio, `null` se faltou.
+    pub(crate) fn any(&self, field: &str) -> Value {
+        self.map.get(field).cloned().unwrap_or(Value::Null)
     }
 
     /// `campo: str | None = None`: ausente e `null` são os dois "não mudar".
@@ -230,7 +268,7 @@ impl<'a> Fields<'a> {
         cleaned
     }
 
-    fn boolean(&mut self, field: &str, default: bool) -> bool {
+    pub(crate) fn boolean(&mut self, field: &str, default: bool) -> bool {
         match self.map.get(field) {
             None => default,
             Some(v) => lax_bool(v).unwrap_or_else(|(kind, msg)| {
@@ -293,7 +331,7 @@ impl<'a> Fields<'a> {
     }
 
     /// 422 se algum campo falhou.
-    fn done(self) -> Result<(), Response> {
+    pub(crate) fn done(self) -> Result<(), Response> {
         if self.errors.is_empty() {
             Ok(())
         } else {
@@ -501,7 +539,7 @@ pub async fn create(
         }
         Err(CreateFault::Draft(error)) => draft_error(error),
         Err(CreateFault::Internal(why)) => {
-            crate::live::log(&format!("falha ao criar o rascunho: {why}"));
+            crate::live::error(&format!("falha ao criar o rascunho: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the draft",
@@ -601,7 +639,7 @@ pub async fn join(
         ),
         Err(JoinFault::Draft(error)) => draft_error(error),
         Err(JoinFault::Internal(why)) => {
-            crate::live::log(&format!("falha ao entrar no rascunho: {why}"));
+            crate::live::error(&format!("falha ao entrar no rascunho: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not join the draft",
@@ -830,7 +868,7 @@ pub async fn claim(
             return detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full");
         }
         Err(CreateError::Internal(why)) => {
-            crate::live::log(&format!("falha ao criar a partida do rascunho: {why}"));
+            crate::live::error(&format!("falha ao criar a partida do rascunho: {why}"));
             return detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the game",

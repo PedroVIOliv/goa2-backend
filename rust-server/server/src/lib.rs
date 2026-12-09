@@ -8,12 +8,14 @@ pub mod bot_spec;
 pub mod bots;
 pub mod bugs;
 pub mod config;
+pub mod cors;
 pub mod draft;
 pub mod draft_registry;
 pub mod draft_ws;
 pub mod history;
 pub mod ids;
 pub mod live;
+pub mod logging;
 pub mod overrides;
 pub mod rate_limit;
 pub mod registry;
@@ -21,12 +23,14 @@ pub mod replays;
 pub mod rest;
 pub mod rest_bugs;
 pub mod rest_draft;
+pub mod rest_game;
 pub mod rest_replay;
 pub mod shares;
 pub mod socket;
 pub mod store;
 pub mod textlog;
 pub mod timed;
+pub mod verify;
 pub mod ws;
 
 use axum::Router;
@@ -59,6 +63,16 @@ pub fn app(registry: Arc<Registry>) -> Router {
         .route("/drafts/{id}/claim", post(rest_draft::claim))
         .route("/drafts/{id}/ws", get(draft_ws::draft_ws))
         .route("/games", post(rest::create_game))
+        .route("/games/{id}", get(rest_game::view))
+        .route("/games/{id}/ready", post(rest_game::ready))
+        .route("/games/{id}/cards", post(rest_game::commit_card))
+        .route("/games/{id}/uncommit", post(rest_game::uncommit))
+        .route("/games/{id}/pass", post(rest_game::pass))
+        .route("/games/{id}/planning-done", post(rest_game::planning_done))
+        .route("/games/{id}/input", post(rest_game::input))
+        .route("/games/{id}/advance", post(rest_game::advance))
+        .route("/games/{id}/rollback", post(rest_game::rollback))
+        .route("/games/{id}/cheats/gold", post(rest_game::cheats_gold))
         .route("/games/{id}/spectator-token", get(rest::spectator_token))
         .route("/overrides/schema", get(rest::overrides_schema))
         .route(
@@ -90,8 +104,14 @@ pub fn app(registry: Arc<Registry>) -> Router {
     } else {
         router
     };
-    router
+    let cors = registry.config.cors.clone();
+    let router = router
         .fallback(rest::not_found)
-        .method_not_allowed_fallback(rest::method_not_allowed)
-        .with_state(registry)
+        .method_not_allowed_fallback(rest::method_not_allowed);
+    // O CORS fica por fora de tudo, inclusive do 404 e do 405 (`app.add_middleware` do Python).
+    let router = match cors {
+        Some(cors) => router.layer(axum::middleware::from_fn_with_state(cors, cors::layer)),
+        None => router,
+    };
+    router.with_state(registry)
 }

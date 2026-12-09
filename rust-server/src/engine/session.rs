@@ -562,12 +562,27 @@ impl Session {
 
     /// `_build_result` depois de rodar a pilha; `boundary` vem de `process_stack_anchored`.
     fn build_result(&mut self, game: &Game, st: &mut State, boundary: bool) -> SessionResult {
+        self.build_result_keeping(game, st, boundary, None)
+    }
+
+    /// `build_result`; com `keep`, um pedido que continua aberto leva o mesmo `request_id` (o passo
+    /// que pergunta de novo guarda o `pending_request_id`).
+    fn build_result_keeping(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+        boundary: bool,
+        keep: Option<u128>,
+    ) -> SessionResult {
         let events: Vec<Value> = st
             .take_events()
             .iter()
             .map(|e| event_json(game, st, e))
             .collect();
-        self.request_id = st.request.as_ref().map(|_| self.next_request_id());
+        self.request_id = st
+            .request
+            .as_ref()
+            .map(|_| keep.unwrap_or_else(|| self.next_request_id()));
         self.manage_rollback(st, boundary);
         self.result(game, st, events)
     }
@@ -1036,6 +1051,22 @@ impl Session {
             return Err(CommandError::NoPendingStep);
         }
         self.answer(game, st, hero, selection)
+    }
+
+    /// `GameSession.advance()` sem resposta (a rota `POST /games/{id}/advance`): roda a pilha de
+    /// novo, sem entregar nada a nenhum passo. No planejamento não há pilha para rodar.
+    pub fn advance_none(
+        &mut self,
+        game: &Game,
+        st: &mut State,
+    ) -> Result<SessionResult, CommandError> {
+        if st.phase == Phase::Planning {
+            return Err(CommandError::AdvanceInPlanning);
+        }
+        // Um pedido em aberto que continua em aberto é o mesmo passo perguntando de novo.
+        let open = self.request_id.filter(|_| st.request.is_some());
+        let boundary = process_stack_anchored(game, st);
+        Ok(self.build_result_keeping(game, st, boundary, open))
     }
 
     /// O fim comum de `submit` e `advance`: lê a resposta, entrega ao passo e roda a pilha.

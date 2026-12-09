@@ -649,7 +649,8 @@ fn bake_into(
         })?;
     let mut groups = Vec::new();
     let mut size_bytes = 0u64;
-    let mut previous = replays::state_body(&game.game, &game.st, 0, total);
+    let mut previous =
+        replays::state_body(&game.game, &game.st, 0, total, setup.time_control.as_ref());
     let mut group = Group::open(0, &previous);
     for index in 1..=total {
         // Um só passeio para a frente: nenhuma posição é refeita da semente.
@@ -658,7 +659,13 @@ fn bake_into(
             error: e.to_string(),
         })?;
         let _ = game.st.take_events();
-        let body = replays::state_body(&game.game, &game.st, index, total);
+        let body = replays::state_body(
+            &game.game,
+            &game.st,
+            index,
+            total,
+            setup.time_control.as_ref(),
+        );
         group.patches.push(make_patch(&previous, &body));
         previous = body;
         if group.over_budget() {
