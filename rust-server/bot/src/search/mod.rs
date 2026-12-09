@@ -322,6 +322,26 @@ pub(crate) struct Scratch {
     pub(crate) root_stats: Vec<Option<Stat>>,
 }
 
+impl Scratch {
+    /// Os bytes que os espaços de trabalho seguram (a capacidade reservada).
+    pub(crate) fn bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.guard.bytes()
+            + (self.legal.capacity() + self.legal_roll.capacity()) * size_of::<Key>()
+            + (self.weights.capacity()
+                + self.root_weights.capacity()
+                + self.node_priors.capacity()
+                + self.option_scores.capacity()
+                + self.priors.capacity()
+                + self.leaves.capacity())
+                * size_of::<f64>()
+            + self.order.capacity() * size_of::<u32>()
+            + self.top.capacity() * size_of::<usize>()
+            + self.path.capacity() * size_of::<tree::NodeId>()
+            + self.root_stats.capacity() * size_of::<Option<Stat>>()
+    }
+}
+
 /// A busca: a árvore e os espaços de trabalho, reaproveitados de uma decisão para a outra.
 #[derive(Debug, Default)]
 pub struct Search {
@@ -365,6 +385,12 @@ impl Search {
     /// Nós e bytes da árvore da última decisão (a capacidade reservada, o que de fato pesa).
     pub fn tree_size(&self) -> (usize, usize) {
         (self.tree.len(), self.tree.bytes())
+    }
+
+    /// Os bytes que a busca segura entre as decisões: a árvore e os espaços de trabalho (a
+    /// capacidade reservada). Sobe até o teto da maior decisão vista e daí não passa.
+    pub fn bytes(&self) -> usize {
+        self.tree.bytes() + self.scratch.bytes()
     }
 
     /// Uma decisão: a busca de `cfg.iterations` simulações a partir de `st` e a trava.
