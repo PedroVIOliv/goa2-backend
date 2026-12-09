@@ -116,7 +116,7 @@ def main():
     ap.add_argument("--porta", type=int, default=8360)
     ap.add_argument("--silencio", default="0.7")
     ap.add_argument("--so", action="append", help="só estes grupos: sessao, draft, bots, replays, limite, "
-                    "sem-servidor, rest, reinicio, cors, fecho")
+                    "sem-servidor, rest, reinicio, cors, fecho, ou o nome de uma sessão (sessao-torta-upgrade)")
     a = ap.parse_args()
     work = a.work.resolve()
     (work / "servidor").mkdir(parents=True, exist_ok=True)
@@ -132,11 +132,12 @@ def main():
     want = lambda g: not a.so or g in a.so  # noqa: E731
 
     # --- um servidor para as sondas de sessão, draft, bots e replays
-    if any(want(g) for g in ("sessao", "draft", "bots")):
+    so_sessoes = [x for x in (a.so or []) if x.startswith("sessao-")]  # uma sessão só: `--so sessao-torta-upgrade`
+    if any(want(g) for g in ("sessao", "draft", "bots")) or so_sessoes:
         srv = Servidor(work, P, "principal", {"GOA2_TEST_DRAFT_SEED": "1", "GOA2_TEST_SEED": "7"})
         try:
             g = lambda *c: [PY, str(SONDAS / c[0]), str(P), *map(str, c[1:])]  # noqa: E731
-            if want("sessao"):
+            if want("sessao") or so_sessoes:
                 sess = [
                     ("sessao-base", ["sessao-base.jsonl", 300]),
                     ("sessao-desfazer", ["sessao-desfazer.jsonl", 300, "--rollback-a-cada", 7, "--varia"]),
@@ -159,6 +160,8 @@ def main():
                                               "--torta-tipo", "UPGRADE_PHASE"]),
                 ]
                 for name, args in sess:
+                    if a.so and "sessao" not in a.so and name not in a.so:
+                        continue
                     args[0] = str(out / args[0])
                     run(work, name, g("gravar_sessao.py", *args, "--silencio", s))
             if want("draft"):

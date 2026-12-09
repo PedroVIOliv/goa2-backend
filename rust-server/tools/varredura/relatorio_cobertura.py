@@ -287,10 +287,10 @@ def render(rows, detail, total):
            f"`draft/`): **{total['stmts']}**. Executadas por alguma gravação: **{total['covered']}** "
            f"({100 * total['covered'] / max(1, total['stmts']):.1f}%). Não executadas: **{miss}**.\n",
            md_table(["Classe", "Linhas", "O que é"], [
-               ("1", total["1"], "regra alcançável que nunca foi exercitada (precisa de partida ou teste novo)"),
-               ("1?", total["1?"], "candidata a 1, sem veredito ainda"),
+               ("1", total["1"], "regra alcançável, sem prova: nunca foi exercitada (precisa de partida, teste ou sonda nova)"),
+               ("1?", total["1?"], "candidata a 1, sem veredito ainda (deve ser 0)"),
                ("2", total["2"], "beta (Cordelia)"),
-               ("3", total["3"], "defesa ou código morto"),
+               ("3", total["3"], "guarda, código morto ou inalcançável na versão 12"),
                ("4", total["4"], "só de ferramenta ou de IA"),
            ]), ""]
     areas = sorted({k.split(":")[1] for k in total if k.startswith("area:")})
@@ -307,7 +307,7 @@ def render(rows, detail, total):
     for cls, title in (("1", "Classe 1: regra alcançável nunca exercitada"),
                        ("1?", "Classe 1?: candidatas sem veredito"),
                        ("2", "Classe 2: beta"),
-                       ("3", "Classe 3: defesa ou código morto"),
+                       ("3", "Classe 3: guarda, código morto ou inalcançável na versão 12"),
                        ("4", "Classe 4: ferramenta ou IA")):
         shown = (lambda f: f.get("real", f["missing"])) if cls in ("1", "1?") else (lambda f: f["missing"])
         fs = sorted(detail.get(cls, []), key=lambda f: -shown(f))
