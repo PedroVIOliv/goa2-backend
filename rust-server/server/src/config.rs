@@ -5,6 +5,7 @@
 //! nascem ligados com folga. Todos mudam por variável (decisão 5 do Jonathan, 07/12/2026).
 
 use crate::cors::Cors;
+use crate::logging::Level;
 use crate::store::Store;
 use crate::textlog::{self, TextLogConfig};
 use std::net::SocketAddr;
@@ -135,6 +136,11 @@ pub struct Config {
     /// `GOA2_CORS_ORIGINS` e `GOA2_CORS_ORIGIN_REGEX`: o CORS do Starlette (`cors.rs`). `None`
     /// (o padrão, como no Python) é desligado: nenhum cabeçalho CORS e nenhum preflight.
     pub cors: Option<Arc<Cors>>,
+    /// `GOA2_LOG_LEVEL` (padrão `INFO`, como o Python): quais linhas do processo saem no `stderr`.
+    pub log_level: Level,
+    /// `GOA2_VERIFY_REPLAYS` (padrão ligado; só o texto `0` desliga, como no Python): no fim da
+    /// partida o servidor refaz o log do começo e avisa no log do processo se não confere.
+    pub verify_replays: bool,
 }
 
 impl Default for Config {
@@ -172,6 +178,8 @@ impl Default for Config {
             bot_searches: 2,
             ws_deflate_level: 2,
             cors: None,
+            log_level: Level::Info,
+            verify_replays: true,
         }
     }
 }
@@ -272,6 +280,10 @@ impl Config {
                 ));
             }
             c.ws_deflate_level = level;
+        }
+        c.verify_replays = std::env::var("GOA2_VERIFY_REPLAYS").map_or(true, |v| v != "0");
+        if let Some(level) = var("GOA2_LOG_LEVEL") {
+            c.log_level = Level::parse(&level)?;
         }
         c.cors = Cors::from_vars(
             &var("GOA2_CORS_ORIGINS").unwrap_or_default(),
