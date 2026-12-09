@@ -133,7 +133,10 @@ TIME_CONTROL = (
     if RELOGIO
     else None
 )
-EXPIRE_WAIT = 3 + 2.5  # a resolução de 3 s e uma folga
+# Dois prazos de resolução de 3 s em seguida (o do herói que a sonda deixa vencer e o do outro) e uma folga: com
+# menos, a volta da sonda cai na hora do segundo prazo e quem chega primeiro (a resposta da sonda ou o prazo)
+# muda de uma gravação para outra, com a decisão automática do segundo prazo sorteada em vez de `HOLD`.
+EXPIRE_WAIT = 3 + 3 + 2.5
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
