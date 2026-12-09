@@ -16,6 +16,7 @@
 //! (`0.5 * (v + 1)`).
 
 use super::SearchError;
+use super::engine::Decision;
 use goa2::domain::board::{MinionType, Team};
 use goa2::domain::state::{EntityKind, Game, State};
 
@@ -31,6 +32,8 @@ pub struct LeafAt<'a> {
     pub root_viewer: u8,
     /// O herói dono da decisão em que a continuação parou (`current_owner_id`).
     pub owner: u8,
+    /// A decisão em que a continuação parou: nunca `Over` (o fim de jogo vale 0 ou 1 sem folha).
+    pub decision: Decision,
 }
 
 /// Quem dá a nota da folha.
