@@ -1,10 +1,10 @@
 # O bot no Rust: desenho
 
-> Versão 1 · 07/12/2026 · primeira versão: o caminho quente medido no Python, o que portar, como conferir, a rede nos três alvos, a interface com o motor, as decisões e o plano em fatias.
+> Versão 2 · 09/12/2026 · refeito contra o motor de hoje (32 heróis, pedidos, eventos e visões já conferidos): tabela 6.1 e fatias M1 a M4 com o arquivo e a função de cada item, a referência anda para o `bd1adbe` (a busca agora pula a raiz que a regra de bolso já decidiu, seção 2), B0 e B1 prontos (seção 3.7). Versão 1 · 07/12/2026: o caminho quente medido no Python, o que portar, como conferir, a rede nos três alvos, a interface com o motor, as decisões e o plano em fatias.
 
 Desenho da parte quente do bot no Rust (busca, regra de bolso, tradução da posição para a rede, a rede e a geração de partidas), antes de soltar devs nela.
 
-**Fontes.** O código da referência (`/var/www/html/goa2/goa2-backend.wt/ludoroo-ai`, commit `dc95744`; caminhos `automata/...` e `goa2/...` são relativos a `src/` de lá), `docs/ia/bot-goa2-por-dentro.md` da referência, o motor Rust deste repositório no commit `4577b32` (outro agente está reorganizando `src/`, então os nomes Rust citados podem mudar) e os tickets 03, 05 e 07.
+**Fontes.** O código da referência (`/var/www/html/goa2/goa2-backend.wt/ludoroo-ai`; caminhos `automata/...` e `goa2/...` são relativos a `src/` de lá). A versão 1 leu o commit `dc95744`; a versão 2 grava e confere contra o `bd1adbe` (o HEAD do worktree em 09/12: o primeiro commit novo, `6f73357`, mexe em `automata/search/ismcts/engine.py`, `strategy.py` e `training/native_generation.py`; os outros dois só em `docs/`; as regras, `src/goa2`, são idênticas às do `dc95744`). Também `docs/ia/bot-goa2-por-dentro.md` da referência, o motor Rust deste repositório (a versão 1 leu o `4577b32`; a 2, o `18ab20b` da `main`) e os tickets 03, 05 e 07. Os nomes de arquivo e função do Rust citados na seção 6.1 são os de 09/12.
 
 **Como medi.** Tudo no PC, nas cpus 4-7,12-15, com `nice 19`, enquanto a geração de produção ocupava as cpus 0-3,8-11. Os scripts ficaram fora do git; o que cada um faz está em "Como medi", no fim. O que não confirmei no código ou por medição está marcado **não confirmado**; o que é conta minha está marcado **estimativa**.
 
@@ -14,10 +14,10 @@ Desenho da parte quente do bot no Rust (busca, regra de bolso, tradução da pos
 2. **Onde o tempo vai (medido):** 94% na busca. Dentro dela, o motor avançando regras é ~38% do total, a regra de bolso ~32% (com o que ela pede ao motor) e a folha ~20% (tradução 10%, rede 7%). Gravar as linhas de treino é 3%.
 3. **Achado sobre a produção:** com 9 simulações, a trava nunca deixa a busca contrariar a regra de bolso. Em 91 de 91 decisões medidas o lance ficou entre as favoritas da regra de bolso; em 53 delas a favorita era única e as 9 simulações não mudaram nada (decisão 4).
 4. **Portar:** o laço da partida, a regra de bolso, a busca com a trava, o sorteio do oculto, a tradução, a conta da rede e a gravação. São cerca de 14 mil das 46 mil linhas de `src/automata`. **Fica no Python:** o treino, a definição da rede, as tabelas da tradução e os gravadores da conferência.
-5. **Conferir:** com partidas gravadas pelo próprio gerador de produção (semente, lista de lances e tensores), que já sai em 1v1 Arien × Brogan. Regra de bolso e busca: lances idênticos, com o mesmo sorteio do Python. Tradução: tensores idênticos bit a bit. Rede: mesma nota com tolerância de 1e-5.
+5. **Conferir:** com partidas gravadas pelo próprio gerador de produção (semente, lista de lances e tensores), agora em 1v1, 2v2 e 3v3 com os 32 heróis (B0, seção 3.7). Regra de bolso e busca: lances idênticos, com o mesmo sorteio do Python. Tradução: tensores idênticos bit a bit. Rede: mesma nota com tolerância de 1e-5.
 6. **Rede:** escrever a conta à mão no Rust, lendo os pesos de um arquivo simples. Roda igual nas três máquinas, não exige mexer no modelo Python e cabe com folga no Pi. Placa de vídeo só depois de medir.
 7. **Formato de troca:** não muda. O Rust grava os mesmos `.npz` e o mesmo `meta.json`; o treino lê sem alteração.
-8. **O motor precisa ganhar** quatro coisas para o bot: oferecer as opções na mesma ordem do Python, eventos como dado, parada antes de um passo e os números que acompanham cada pedido.
+8. **O motor precisa ganhar** (versão 2, conferido no código de 09/12): a ordem crua das opções e os eventos como dado **já existem e já são conferidos**; faltam a parada antes de um passo (M2), uma chave só para os números do pedido, hoje presa à de eventos e textos (M3), e as consultas isoladas e o sorteio do oculto (M4). A seção 8 tem o tamanho de cada uma.
 
 ## 1. O caminho quente no Python
 
@@ -83,7 +83,7 @@ A cabeça de jogadas da rede não é chamada na geração hybrid. A busca guiada
 **Contagens por simulação** (do perfil): 41 cópias do estado (31 do ensaio do menu do motor, ~8 dos ensaios da regra de bolso, 2 da busca), 100 avanços do motor, 1 avaliação da rede.
 
 **Outras medidas:**
-- Cópia do estado: 0,95 ms no Python (partida 3v3 da regra de bolso). No Rust de hoje, **894 ns e ~32 alocações** (1v1 Arien × Brogan, média de 368 pontos de retomada, pilha vazia).
+- Cópia do estado: 0,95 ms no Python (partida 3v3 da regra de bolso). No Rust, na versão 1: **894 ns e ~32 alocações** (1v1 Arien × Brogan, média de 368 pontos de retomada, pilha vazia); na versão 2, depois da passada `performance-1`: **0,31 µs e 4 blocos** (outra medida, o `--diag` da régua).
 - Uma opção de upgrade ensaiada: 0,30 s, 35 cópias, 79 avanços e 642 passos do motor. Numa partida 3v3 só de regra de bolso (29,9 s com os contadores ligados), os 94 ensaios somam ~28 s.
 - A rede sozinha (h3-b, lote de 1, 1 thread), medida fora da geração: 26 a 31 ms por avaliação (dentro da geração, 24 ms em média). Desses, 28 ms são das 2 camadas de mensagens e 16,5 ms só das 3.242 ligações fixas de vizinhança do tabuleiro. Lote de 64 na CPU dá 31 a 36 ms por posição: juntar em lote não ajuda sem placa de vídeo.
 - Memória: cada processo de trabalho da geração ocupa **735 a 742 MB** (15 processos, 4 h de execução; o número inclui páginas compartilhadas entre eles, então a soma exagera). Cada processo de busca do servidor de teste, 400 a 580 MB.
@@ -123,13 +123,15 @@ A cabeça de jogadas da rede não é chamada na geração hybrid. A busca guiada
 | Página de status, scripts de análise | `runs/scripts/*` | **Python** | leem arquivos; o que cada um exige do `meta.json` é **não confirmado** |
 | Gravadores da conferência | novos, em `tools/conferencia/` | **Python** | rodam o Python de referência, que é o juiz |
 
+**O que mudou na referência desde a versão 1 (`dc95744` para `bd1adbe`).** Um commit de código, `6f73357` (07/12, achado da sessão do motor Rust): **a busca não simula a raiz que a regra de bolso já decidiu.** Com menos de 16 simulações (`2 × EVIDENCE_MIN_VISITS`) a trava nunca desfaz a favorita, então, quando a regra de bolso tem uma favorita só, `search(skip_settled_root=True)` devolve essa favorita sem rodar nenhuma simulação (`effective_iterations=0`, raiz com 0 visitas, `search/ismcts/engine.py`) e `ISMCTSStrategy(skip_settled_roots=True)` (`strategy.py`) pula o `choose_root_action` nesse caso e **recusa ligar a opção** com `evidence_z=None` ou com 16 simulações ou mais (`ValueError`). O gerador hybrid liga a opção e monta o alvo de jogada do lance jogado sem as visitas (`native_generation.py`, `_PlayedRootRecorder`). Medido por eles em duas partidas 3v3: 171 de 307 decisões decididas, 0 lances diferentes, tempo de busca de 1.156 s para 519 s. **Para o Rust:** a raiz decidida não é simulada (não há sorteio do oculto nem folha ali), então o laço da busca começa depois de calcular as notas da regra de bolso e olhar quantas favoritas há; o B8 reproduz a regra e a recusa. Os outros dois commits (`f6e69c6`, `bd1adbe`) só mexem em `docs/`; as regras (`src/goa2`) não mudaram. O B0 grava a busca neste commit, com as raízes decididas incluídas (visitas zero).
+
 No código, o bot entra como módulo `bot` do mesmo crate, com um binário para a geração. Separar em outro crate só se o tempo de compilação ou o peso das dependências incomodar.
 
 ## 3. Como conferir cada peça contra o Python
 
 O estilo é o da conferência de regras: o Python grava, o Rust refaz e compara, decisão a decisão.
 
-**O material já existe no formato de produção.** Desde 04/12 cada partida gerada guarda a semente, a lista de lances (`moves` no `meta.json`) e os tensores de cada linha. O gerador de produção aceita 1v1 Arien × Brogan, os dois heróis que o Rust já tem: gerei uma (`--heuristic --formats 1v1 --pool Arien,Brogan`, 16 rodadas, 501 lances, 351 linhas de jogada e 264 de valor, 30 s). Conforme os heróis forem portados, as partidas 2v2 e 3v3 já gravadas (h3, d2b) viram material sem jogar de novo, desde que tenham sido geradas com as mesmas regras e a mesma regra de bolso do commit conferido; as mais antigas servem só para a tradução.
+**O material já existe no formato de produção, e desde o B0 (09/12) está versionado.** Desde 04/12 cada partida gerada guarda a semente, a lista de lances (`moves` no `meta.json`) e os tensores de cada linha. O gerador de produção aceita todo herói e as mesas 1v1, 2v2 e 3v3 (a versão 1 só tinha Arien × Brogan, os dois que o Rust tinha). O B0 gravou, com o `bd1adbe`, 10 partidas da regra de bolso, 5 da busca com a rede e 5 da busca com a nota de material, os 32 heróis, 1v1 a 3v3, em `tests/fixtures/bot/` (seção 3.7). As partidas 2v2 e 3v3 já gravadas em `runs/` (h3, d2b) continuam servindo só para a tradução, e só as feitas com as mesmas regras e a mesma regra de bolso do commit conferido.
 
 | Peça | Igualdade exigida | O Python grava | O Rust faz |
 |---|---|---|---|
@@ -156,7 +158,7 @@ Dois modos de teste, como nos pontos de retomada:
 
 As notas são somas de constantes pequenas em `float` de 64 bits; feitas na mesma ordem, saem iguais bit a bit. O gravador confere peças internas à parte: carta aberta ou fechada (`_text_open`), resultado do ensaio de defesa, notas do ensaio de upgrade (essas já vão no lance, 5º item).
 
-Cuidado na gravação: a regra de bolso guarda, por id de efeito e para o processo inteiro, três respostas sobre a receita da carta (`_TARGET_RULE_EFFECTS`, `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, `heuristic_agent.py:1475`). Se a receita de algum efeito variar com o estado, o resultado depende das partidas anteriores do processo. Que algum efeito varie é **não confirmado**; o gravador limpa esses três no começo de cada partida, e uma diferença contra a produção vira achado.
+Cuidado na gravação: a regra de bolso guarda, por id de efeito e para o processo inteiro, três respostas sobre a receita da carta (`_TARGET_RULE_EFFECTS`, `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, `heuristic_agent.py:1475`). Se a receita de algum efeito variar com o estado, o resultado depende das partidas anteriores do processo. Que algum efeito varie é **não confirmado**. O gravador limpa esses três no começo de cada partida (`--sem-limpar` não limpa), e **o B0 mediu a diferença: as 10 partidas (32 heróis) saíram byte a byte iguais com e sem a limpeza** (só o campo `limpa_caches` do cabeçalho muda). A produção não limpa e roda várias partidas por processo, então o Rust, que cria o agente de cada partida do zero, reproduz o mesmo resultado; se um dia um herói novo variar, a diferença aparece nesse par de gravações.
 
 ### 3.3 Tradução: mesmos tensores, bit a bit
 
@@ -187,6 +189,68 @@ O bot do servidor usa prazo de relógio e vários processos, então não é repe
 - O portão que já existe: o gerador novo contra a regra de bolso pura, pelo menos 30 de 60.
 - As mesmas medidas da página de status nos dois lados, em algumas centenas de partidas com as mesmas sementes: vitórias de vermelho e azul, rodadas por partida, linhas por partida, fração de decisões em que o lance é a favorita única.
 - Uma partida escrita pelo Rust carregada pelo `NpzGame` do Python, com um passo de treino rodando sobre ela.
+
+### 3.7 O material do B0 (09/12)
+
+Tudo em `tests/fixtures/bot/`, gravado pelo caminho de produção do gerador (`gen1_selfplay_npz._play`) com os gravadores de `tools/conferencia/bot/`, **sem editar a referência**: o que instrumenta é trocado no processo do gravador (monkeypatch) e os sorteios são contados por uma subclasse de `random.Random`. **Juiz:** o `bd1adbe`, o HEAD do worktree da referência na hora da gravação, escrito em `ref.commit` de todo arquivo (`tests/bot_fixtures.rs` confere que é um só). O worktree andou de `f6e69c6` para `bd1adbe` durante o trabalho (só `docs/`), então tudo foi gravado de novo no `bd1adbe`. Só CPU, `PYTHONHASHSEED=0`, Python 3.14.10, torch 2.14.0 (1 thread), numpy 2.5.2. Os números de ponto flutuante vão como 16 dígitos hexadecimais (os bits do `float64`; 8 para o `float32` da rede), porque o `serde_json` sem `float_roundtrip` pode errar 1 ULP ao ler um decimal.
+
+| Arquivo | O que tem | Partidas e linhas | Prova do desenho |
+|---|---|---|---|
+| `sorteios.json` | 10.880 chamadas misturadas de `random.Random` do CPython 3.14 (37 sementes: inteiros de 0 a mais de 256 bits, negativos, as sementes de 256 bits de produção, texto e bytes) com a posição em palavras de 32 bits | 37 sementes | B1; `src/py.rs` |
+| `regra-de-bolso.jsonl.gz` | por decisão: o pedido (`to_dict()`) e as opções **na ordem crua**, a nota de cada opção onde a regra de bolso dá nota (`null` onde não), a resposta, as palavras que o sorteio do agente gastou (antes e depois), o CRC do estado, e as respostas internas de `_text_open` e do ensaio de defesa; por partida: sementes e palavras de cada agente | 12 partidas (4 de 1v1, 5 de 2v2, 3 de 3v3; 2 até o fim), 3.045 decisões, 12 tipos de pedido e o planejamento (todos os do motor menos `CONFIRM_PASSIVE`, que nenhuma das 12 teve) | 3.1 e 3.2 |
+| `busca-rede.jsonl.gz` | por decisão de busca: as opções na ordem do motor, a sugestão (prior) da regra de bolso para cada uma, visitas, soma e soma dos quadrados do filho de cada opção e da raiz, o filho mais robusto, o lance depois da trava, a causa de a busca nem rodar (`singleton` ou `settled`), e por simulação as palavras do sorteio da busca, a opção descida, o valor e as notas das folhas na ordem pedida (com as palavras que a regra de bolso gastou até a fronteira); `seeds` de 256 bits de cada lado | 5 partidas, 371 decisões (357 de busca; 1.268 simulações e notas de folha) | 3.5, provas 2 e 3 (a rede do Python no meio; vale também como "folha gravada") |
+| `busca-material.jsonl.gz` | o mesmo, com a nota de material (`HeuristicLeafEvaluator`, `tanh(material/5)`) no lugar da rede | 5 partidas, 317 decisões (307 de busca; 1.828 simulações) | 3.5, prova 1 |
+| `rede.json` | a saída do PyTorch (CPU, float32) nas duas cabeças: a nota de cada candidato (a máscara dos válidos) e o valor de uma amostra de linhas dos `.npz` guardados; tolerância 1e-5 | 536 linhas de 9 partidas (320 de jogada, 216 de valor) | 3.4 |
+| `train/<partida>/meta.json`, `*.npz` | o que o gerador grava: `meta.json` (lances, vencedor, sementes, contagens) sempre; os `.npz` (as linhas de jogada e de valor) nas partidas marcadas no gravador | 22 pastas, 46 `.npz` em 9 delas | 3.3 e B6 |
+
+**Mesas.** 1v1, 2v2 e 3v3, os 32 heróis (os 8 pedidos estão: Razzle, Min, NebKher, Gydion, Emmitt, Tali, Dodger e Mortimer), no `forgotten_island` (o único mapa que o gerador de produção joga: `gen1_selfplay_npz.py:113`) e uma partida de regra de bolso no `magma_and_ice`, que o bot do servidor ao vivo também joga. Tipo `LONG`. As partidas são cortadas em 3 rodadas (`max_rounds=3`; o gerador de produção descartaria uma partida cortada, o gravador a publica com `winner: null` e `partial: true`) para caber no git; **duas** partidas da regra de bolso vão até o fim (1v1 Arien × Brogan e 2v2 Min, Emmitt, Dodger e Mortimer), com vencedor e fim de partida. As da busca têm de 2 a 3 rodadas e 9 simulações (o valor de produção), mais uma de 16 e (só com material) uma de 32, em que a trava (8 visitas por opção) e a recusa de `skip_settled_roots` (16 simulações ou mais) agem.
+
+**Do que a busca nem roda.** Nas 4 partidas de 9 simulações com a rede, **de 326 decisões de busca, 226 (69%) saíram sem simulação**: 96 com uma opção só (`singleton`) e 130 com favorita única da regra de bolso (`settled`, o `6f73357`); na de 16 simulações, 8 de 31 (só as de opção única, porque a opção é desligada). O B8 reproduz as duas causas.
+
+**Reprodutível.** Gravações independentes deram o mesmo conteúdo, byte a byte depois de descomprimir (regra de bolso 4, busca com a rede 3, com material 2, na ordem em que o B0 as fez; a regravação de `regravar_bot.sh` é a última de cada) (o gzip leva o nome do arquivo no cabeçalho; os `.npz` são reempacotados com data fixa e `compresslevel=9`). Com `PYTHONHASHSEED=12345` (`BOT_B0_HASHSEED_LIVRE=1`) saiu igual na regra de bolso (10 partidas) e na busca com a rede (2 partidas): **a gravação não depende do hash de texto**, o que confirma o dado do ticket 12 da seção 3.1. Os agentes da busca e da regra de bolso não usam `numpy` nem `torch` para decidir: todo sorteio de decisão sai de `random.Random` (a busca recria o dela a cada decisão com a semente de 256 bits; os da regra de bolso duram a partida); o `torch` só entra na conta da rede. **Limpar os três caches da regra de bolso** (`_TARGET_RULE_EFFECTS`, `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`) a cada partida **não mudou nada** nas 10 partidas cortadas (`--sem-limpar` dá o mesmo arquivo, só o campo `limpa_caches` do cabeçalho difere).
+
+**O gravador não muda o jogo.** A régua abaixo joga de novo as mesmas partidas, sem gancho nenhum, e a lista de lances sai igual à gravada em todas.
+
+**A régua do Python** (uma partida por vez num núcleo, `taskset -c <n>`, `nice -n 19`, sem nenhum gancho, pelo caminho de produção; "decisões" são as aplicadas, o `moves` do `meta.json`; a máquina estava com a geração de produção nas cpus 0-3 e 8-11 e carga média perto de 18: **ordem de grandeza**, não valor para conferir). `tools/conferencia/bot/regua.py`:
+
+| Tipo de partida | Mesa | Partida | Decisões | Segundos | ms por decisão | Lances iguais aos gravados |
+|---|---|---|---|---|---|---|
+| regra de bolso, `--heuristic` | 1v1 | arien-brogan | 101 | 11.6 | 115 | sim |
+| regra de bolso, `--heuristic` | 1v1 | arien-brogan-completa | 307 | 21.3 | 69 | sim |
+| regra de bolso, `--heuristic` | 1v1 | gydion-tali | 115 | 13.0 | 113 | sim |
+| regra de bolso, `--heuristic` | 1v1 | razzle-nebkher | 135 | 15.5 | 115 | sim |
+| regra de bolso, `--heuristic` | 2v2 | cutter-swift-silverarrow-ignatia | 217 | 30.5 | 141 | sim |
+| regra de bolso, `--heuristic` | 2v2 | magma-wasp-sabina-garrus-whisper | 211 | 40.1 | 190 | sim |
+| regra de bolso, `--heuristic` | 2v2 | min-emmitt-dodger-mortimer | 235 | 40.5 | 172 | sim |
+| regra de bolso, `--heuristic` | 2v2 | min-emmitt-dodger-mortimer-completa | 465 | 57.9 | 124 | sim |
+| regra de bolso, `--heuristic` | 2v2 | snorri-hanu-wuk-xargatha | 219 | 24.6 | 113 | sim |
+| regra de bolso, `--heuristic` | 3v3 | dodger-mortimer-ursafar-trinkets-misa-bain | 350 | 69.0 | 197 | sim |
+| regra de bolso, `--heuristic` | 3v3 | mrak-widget-brynn-rowenna-takahide-tigerclaw | 340 | 75.0 | 221 | sim |
+| regra de bolso, `--heuristic` | 3v3 | razzle-min-gydion-nebkher-tali-emmitt | 350 | 77.3 | 221 | sim |
+| hybrid com a rede, 9 simulações | 1v1 | arien-brogan-n9 | 62 | 35.9 | 578 | sim |
+| hybrid com a rede, 16 simulações | 1v1 | gydion-tali-n16 | 33 | 132.0 | 4001 | sim |
+| hybrid com a rede, 9 simulações | 1v1 | razzle-nebkher-n9 | 91 | 73.7 | 810 | sim |
+| hybrid com a rede, 9 simulações | 2v2 | min-emmitt-dodger-mortimer-n9 | 73 | 177.8 | 2436 | sim |
+| hybrid com a rede, 9 simulações | 3v3 | razzle-min-gydion-nebkher-tali-emmitt-n9 | 112 | 374.9 | 3347 | sim |
+| hybrid com a nota de material, 9 simulações | 1v1 | arien-brogan-n9 | 68 | 35.5 | 523 | sim |
+| hybrid com a nota de material, 16 simulações | 1v1 | gydion-tali-n16 | 35 | 101.9 | 2912 | sim |
+| hybrid com a nota de material, 32 simulações | 1v1 | razzle-nebkher-n32 | 35 | 207.0 | 5915 | sim |
+| hybrid com a nota de material, 9 simulações | 2v2 | min-emmitt-dodger-mortimer-n9 | 70 | 154.8 | 2212 | sim |
+| hybrid com a nota de material, 9 simulações | 3v3 | razzle-min-gydion-nebkher-tali-emmitt-n9 | 109 | 296.2 | 2717 | sim |
+
+Em resumo, **ms por decisão aplicada, por mesa** (a conta soma todas as decisões da partida, também as que a busca nem simulou, por isso é uma média que muda com a fração decidida pela regra de bolso):
+
+| | 1v1 | 2v2 | 3v3 |
+|---|---|---|---|
+| regra de bolso (`--heuristic`) | 93 ms (4 partidas) | 144 ms (5) | 213 ms (3) |
+| hybrid com a rede, 9 simulações | 716 ms (2) | 2.436 ms (1) | 3.347 ms (1) |
+| hybrid com a nota de material, 9 simulações | 523 ms (1) | 2.212 ms (1) | 2.717 ms (1) |
+| hybrid com a rede, 16 simulações | 4.001 ms (1) | | |
+| hybrid com a nota de material, 16 / 32 simulações | 2.912 / 5.915 ms (1 cada) | | |
+
+A nota de material custa de 81% (3v3) a 91% (2v2) do que custa a partida com a rede nas mesas iguais (são partidas diferentes: a folha muda os lances), então **no Python a rede não domina o tempo**, o que bate com a seção 1.2 (rede ~7%). O custo por decisão cresce com a mesa: o 3v3 custa de 4 a 5 vezes o 1v1 nas duas folhas. As duas partidas da regra de bolso até o fim (307 decisões em 21 s no 1v1, 69 ms cada; 465 em 58 s no 2v2, 125 ms cada) saem mais baratas por decisão que as cortadas em 3 rodadas (115 e 172 ms), e por isso a média acima mistura os dois tamanhos de partida: use a coluna da partida, não só a média.
+
+**A rede.** `runs/gen1/h3-b-model` da referência (`/var/www/html/goa2/goa2-backend.wt/ludoroo-ai/runs/gen1/h3-b-model`, 3.570.160 bytes, `weights.pt` com 3.479.141; digest `e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37`). **Os pesos não vão para o git.** O escopo do modelo lista **34 heróis**, os 32 jogáveis mais `Knight` e `Rogue` (heróis de teste que `register_all_effects()` registra e o gerador conta no escopo): o vocabulário e o `hero_adapter_versions` da tradução têm de aceitar os dois.
 
 ## 4. A rede nos três alvos
 
@@ -258,20 +322,22 @@ No sentido contrário (do treino para o Rust) entra um arquivo novo por modelo: 
 
 ### 6.1 O que o bot precisa do motor
 
+Conferido contra o código de `18ab20b` (09/12). "Hoje" cita arquivo e função; "falta" é só o que o bot ainda pede ao motor, e a fatia (M1 a M4, seção 8) que o entrega. Em branco no "falta": nada.
+
 | Necessidade | Quem usa | No Rust hoje | O que falta |
 |---|---|---|---|
-| Copiar o estado | busca (1 por decisão, 1 por simulação, até 1 por folha), ensaios | `State: Clone`, 894 ns e ~32 alocações | nada para começar; ver 6.2 |
-| Listar as opções | todos | `State::request` (tipo, jogador, opções, pode pular) e a mão no planejamento | **a mesma ordem do Python** (3.1) |
-| Números do pedido | tradução (tabela v4), regra de bolso, frontend | não existem | valor do ataque, defesa necessária, modificador dos lacaios; por opção, o valor da ação e a defesa com e sem bônus |
-| Aplicar e avançar | todos | `commit_card`, `pass_turn`, `submit_input`, `process_stack` | uma função "avance até a próxima decisão" pública |
-| Parar antes de um passo | fronteira estável, `_play_out`, `_rehearse_defense`, folha | não existe | `process_stack` com uma condição de parada sobre o passo do topo |
-| Eventos como dado | `_play_out` (soma o que aconteceu), servidor | só "houve evento" (`StepResult::event`) | tipo, autor, alvo e valor; desligado, não custa nada |
-| Ensaio do motor | menu de ação | `probe::choice_does_something` | nada |
-| Ler a receita da carta | regra de bolso (3 pontos constroem, 2 leem a pilha, 6 funções interpretam) | os efeitos devolvem `Vec<Frame>` de `Step` e `Filter`, que são dados | acesso público ao alcance e aos filtros do ataque, à chave de saída, ao tipo e à obrigatoriedade da seleção, ao limite do filtro de alcance; resolver um passo isolado numa cópia |
-| Consultas de regra | regra de bolso | parte em `rules.rs`, `filters.rs`, `active.rs` | `can_perform_action_on_card`, casas alcançáveis, zonas seguras da viagem rápida, imunidade, alvo válido, valores calculados da carta, distância com topologia, iniciativa invertida, janela da segunda carta |
-| Informação oculta | sorteio do oculto, tradução | cartas viradas no estado | `uncommit_card`; cartas reveladas para sempre; as hipóteses de mão (`card_knowledge`); a regra "o que o herói X vê", uma só para a tradução e para a visão do frontend |
-| Topo da pilha | busca, fronteira estável | `State::stack` | tipo do passo, se espera resposta, se seria pulado |
-| Sem pânico | geração e jogo ao vivo | `not_ported!` é `panic` | o bot só joga heróis completos; a geração isola cada partida, e uma partida que quebra é registrada e pulada |
+| Copiar o estado | busca (1 por decisão, 1 por simulação, até 1 por folha), ensaios | `State: Clone` (`src/domain/state.rs:332`); `heroes` em `CowList`, tabuleiro, posições, ondas e minions em `Arc`. Medido no `--diag` de `performance-1` (`docs/construcao.md`, "Régua de velocidade"): `State` de 552 bytes no lugar, 479 bytes e 4 blocos no heap, **0,31 µs por cópia** (0,21 com a máquina livre); eram 894 ns e ~32 alocações na versão 1 (outra medida, ponto de retomada de Arien × Brogan) | nada (ver 6.2) |
+| Listar as opções | todos | `State::request: Option<Request>` (`engine/mod.rs:193`): tipo, jogador, `options: Vec<Sel>`, `can_skip`. **A ordem crua já é conferida:** em toda decisão `input` o gravador de regras guarda o `InputRequest.to_dict()` e `Contract::request` (`tests/trace.rs:615-627`, estrito nos heróis prontos) compara `wire::request_json` com ele por igualdade de `Value`, em que a ordem do array conta; a mão do planejamento entra pelo CRC cru da visão do dono (`:529-546`) e a oferta de upgrade pelo mesmo `request` (`:783`). Planejamento: a mão é `State::heroes[h].hand` | **M1, o que sobra:** só a comparação direta das opções gravadas pelo B0 (`opts`, ordem crua) com `selection_json` de `Request::options`: o teste da decisão ainda ordena os dois lados (`tests/trace.rs:703-710, 745-763, 797-821`) e é o `request` que carrega a ordem. A ordem da mão e das ofertas de upgrade que **o bot** enxerga (`planning`, `UPGRADE_PHASE`) é igual à do JSON só por construção: conferir com o material do B0 |
+| Números do pedido | tradução (`REQUEST_NUMBERS` = `attack_value`, `defense_needed`, `minion_modifier`; `OPTION_NUMBERS`: carta `defense_value` e `base_defense`, ação `value`), regra de bolso (`defense_value`, `type`, `value`), frontend | `Request::context` e `OptionInfo.metadata`, com os nomes do Python, preenchidos em `engine/combat.rs:510-548` (`attack_value`, `defense_needed`, `minion_modifier`) e `:526-541` (`defense_value`, `base_defense`), mais `valid_hexes` e o resto; conferidos no JSON do pedido. Só saem com a partida "ao vivo" (`Request::live`, `engine/mod.rs:247`, que lê `State::live()`) | **M3:** uma chave própria para os números do pedido, separada da chave dos textos e dos eventos (hoje é a mesma `State::live()`, que também liga a coleta de eventos), e a medida do custo na régua. Fora do ar, `option_info` e `context` ficam vazios |
+| Aplicar e avançar | todos | `phases::commit_card`, `pass_turn`, `finish_planning`, `uncommit_card` (`engine/phases.rs`); `engine::submit_input`, `engine::process_stack` (`engine/mod.rs:447,473`); para o jogo ao vivo, `Session::advance` (`engine/session.rs:1040`) | o laço "avance até a próxima decisão e diga quem decide" vive só em `tests/random_games.rs::decide` (quem falta confirmar a carta, segunda carta do Emmitt); vira função pública no B2 |
+| Parar antes de um passo | fronteira estável, `_play_out`, `_rehearse_defense`, folha | `run_stack` (`engine/mod.rs:485`) roda até pedir decisão ou esvaziar; não há parada. No Python é `session.advance(stop_before_step=...)` | **M2:** `run_stack` com uma condição de parada sobre o passo do topo, sem custo quando não há condição (const genérica, como o `ANCHORED` de hoje) |
+| Eventos como dado | `_play_out` (soma o que aconteceu), servidor | `GameEvent` com tipo, autor, alvo, de/para e `metadata` tipada (`domain/wire.rs:366`; os tipos saem da macro de `EventType`, `:308`); `State::emit` só monta o evento se `State::live()`; ligar é `st.events = Events::on()`, `State::take_events` entrega; desligado a régua não muda (+1%, `docs/construcao.md`, "Ligado e desligado") | **M2:** a mesma chave `live` liga eventos, textos e números do pedido; o bot de busca quer eventos sem textos, ou só a marca `events.seen` (que o ensaio já usa) |
+| Ensaio do motor | menu de ação | `probe::choice_does_something`, `_from`, `_asking` (`engine/probe.rs:14-39`) | |
+| Ler a receita da carta | regra de bolso (3 pontos constroem, 2 leem a pilha, 6 funções interpretam) | `effects::get_steps`, `get_defense_steps`, `get_on_block_steps`, `get_passive_steps`, `finishing_steps_of` (`effects/mod.rs:535-618`) devolvem `Vec<Frame>`; `Step`, `SelectStep` (`engine/steps/selection.rs:156`, campos `pub`: alvo, chave de saída, filtros, obrigatoriedade), `Filter` e `Bound` (`engine/filters/mod.rs:67,388`) são `pub`, e `Bound::tiles` dá o alcance | **M4:** resolver um passo isolado numa cópia, hoje só como miolo de `probe::choice_does_something_asking` (`probe.rs:32`), e um acessor de "alcance do filtro" para a regra de bolso sem montar o `Bound` |
+| Consultas de regra | regra de bolso | todas `pub`: `rules::can_perform_action` (`:323`), `find_reachable` (`:726`), `safe_zones_for_fast_travel` (`:434`), `fast_travel_has_safe_zone`, `current_primary`, `current_primary_value`, `current_secondary`, `effective_initiative`, `base_stat`, `computed_stat_card`; `effects::compute_card_stats`; `topology::distance` (`engine/topology.rs:105`); `combat::is_immune_to_actor` (`:261`), `active::is_immune_to_attack` (`:691`); `phases::initiative_is_reversed` (`:259`), `planning_open_for_second_card` (`:153`) | **M4:** "esta unidade é alvo válido deste passo" como pergunta isolada (os candidatos nascem dentro de `SelectStep::resolve`); a distância até a zona de batalha por mapa (`heuristic_agent.py:1442`) é **não confirmado**: não achei tabela equivalente |
+| Informação oculta | sorteio do oculto, tradução | `phases::uncommit_card` (`:114`) e `Session::uncommit_card` (`session.rs:776`); cartas viradas no estado; para o frontend, `visibility::card_visible_to` (`domain/visibility.rs:82`) e `view::hero_view`/`card_view` (JSON) | **M4/B7:** nada de `card_knowledge` (as hipóteses de mão, `enumerate_static_loadout_hypotheses`, `build_public_card_knowledge`) nem de `determinize`; "cartas reveladas para sempre": no `State` só há o `upgrade_reveal` (a foto dos itens da fase de upgrades) e os eventos `CARD_REVEALED` e `GUESSED_CARD_REVEALED` (`domain/wire.rs:345`); um campo de "quem viu o quê" **não achei** (**não confirmado**); a regra "o que o herói X vê" existe só como JSON do frontend, não como dado tipado para a tradução |
+| Topo da pilha | busca, fronteira estável | `State::stack: Vec<Frame>` `pub`; `Frame { base, step }`, `Step` é enum, `Frame::should_skip(&ctx)` diz se seria pulado; `st.request.is_some()` diz se espera resposta | |
+| Sem pânico | geração e jogo ao vivo | `not_ported!` ainda é `panic!` (`engine/mod.rs:38`, 33 ocorrências em `src/`), e `effects::hero_is_ready` só deixa jogar heróis em que nenhum caminho chega a ele; o servidor isola cada comando com `catch_unwind` (`server/src/live/bot_side.rs:381`, `rest_side.rs:236`) | `run_stack` tem `assert!(count <= 1000)` ("laço infinito") e `expect("pediu sem pedido")`: virar erro. O gerador (B10) precisa do seu próprio isolamento por partida |
 
 O ticket 07 perguntava se a receita continuaria legível. Na forma atual do Rust continua: um efeito é uma função que monta a lista de passos com os filtros dentro (`src/effects/arien.rs`).
 
@@ -284,7 +350,7 @@ O que a regra de bolso faz no Python e muda de forma no Rust:
 
 ### 6.2 O que isso pede de desempenho
 
-- **Cópia.** Uma simulação faz ~41 cópias; a 894 ns são ~37 microssegundos, contra 0,30 s da simulação inteira no Python. A cópia de hoje já não é o gargalo. O estado plano e sem alocação (ticket 03) vira otimização com número antes e depois, não pré-requisito.
+- **Cópia.** Uma simulação faz ~41 cópias; a 894 ns eram ~37 microssegundos (a 310 ns de hoje, ~13), contra 0,30 s da simulação inteira no Python. A cópia de hoje já não é o gargalo. O estado plano e sem alocação (ticket 03) vira otimização com número antes e depois, não pré-requisito.
 - **Régua do bot.** Além das partidas aleatórias por segundo: partidas da regra de bolso por segundo num núcleo e simulações de 2 rodadas por segundo, contra o Python no mesmo núcleo, com os mesmos lances.
 - **Threads.** `Game` (o que não muda) é compartilhado por referência; cada thread tem o seu `State`, o seu rascunho da rede e o seu gerador de sorteio. Os pesos da rede são só leitura. Na geração, uma thread joga uma partida por vez; no servidor, as threads de uma decisão somam as visitas no fim, como o `root_parallel` faz hoje com processos.
 - **A rede num ponto só.** A folha chama uma função que recebe a posição traduzida e devolve a nota. É o único lugar que mudaria para lotes na placa de vídeo. Não construir o avaliador em lote agora.
@@ -319,25 +385,25 @@ Recomendo **adiar com um gatilho medido**: quando a geração estiver no Rust, s
 
 ## 8. Plano em fatias
 
-Cada fatia tem um teste de conferência que diz quando acabou. Hoje só Arien × Brogan estão no motor, então todo material de conferência é 1v1 com esses dois até mais heróis chegarem; a geração de produção (2v2 e 3v3, 32 heróis) só troca para o Rust quando os 32 estiverem portados.
+Cada fatia tem um teste de conferência que diz quando acabou. **Desde 08/12 os 32 heróis estão no motor** (a Cordelia, beta, fica de fora; `effects::hero_is_ready`), com mapas, faixas, pedidos, eventos e a visão por jogador conferidos partida a partida; então o material de conferência do bot já cobre 1v1, 2v2 e 3v3 com qualquer herói, e o gerador de produção pode trocar para o Rust assim que o bot estiver pronto (B10). O tamanho de cada item é **estimativa** minha pelo que o código tem hoje, em dias de um dev (D); o "hoje" cita arquivo e função da seção 6.1.
 
 ### Fatias do motor (bloqueiam o bot)
 
-| Fatia | Entrega | Pronta quando |
-|---|---|---|
-| M1 | opções na mesma ordem do Python | a conferência de regras compara a ordem crua nas 18 partidas gravadas |
-| M2 | parada antes de um passo e eventos como dado, desligáveis | um teste para num passo escolhido; a régua não piora com eventos desligados |
-| M3 | pedido com os números que o Python manda junto | os números batem com os gravados em cada decisão |
-| M4 | consultas públicas para o bot (seção 6.1) e `uncommit_card` | usadas pela fatia B3 sem acesso a campo privado |
+| Fatia | Entrega | Hoje no motor | O que falta (tamanho) | Pronta quando |
+|---|---|---|---|---|
+| M1 | opções na mesma ordem do Python | **Feito pelo contrato.** `Request::options` é "na ordem do Python" (`engine/mod.rs:198`) e `Contract::request` (`tests/trace.rs:615`) compara `request_json` com o `to_dict()` gravado, array a array, em todas as decisões `input` das partidas gravadas em `tests/fixtures/traces` (79 arquivos); a mão do planejamento vai pelo CRC cru da visão (`trace.rs:529-546`) | só o teste do bot: refazer as decisões do B0 e comparar `opts` cru com `selection_json(Request::options)`, incluindo `planning` (mão em `State::heroes[h].hand`) e `UPGRADE_PHASE` (0,5 D, no B2) | o teste do B2 passa nas partidas do B0 |
+| M2 | parada antes de um passo; eventos como dado, desligáveis | **Eventos feitos:** `GameEvent` tipado (`domain/wire.rs:366`), `Events::on()`, `State::take_events`, desligado sem custo (`State::emit` não monta o evento; `docs/construcao.md`, "Ligado e desligado"). **Parada: não existe**: `run_stack` (`engine/mod.rs:485`) só para ao pedir decisão ou esvaziar a pilha | a condição de parada sobre o passo do topo em `run_stack` (const genérica, como o `ANCHORED`), com uma entrada pública para o bot (nome sugerido: `process_stack_until`) e a régua antes e depois (1 a 2 D); separar "coletar eventos" de "montar textos" para o `_play_out` do bot querer os eventos sem pagar o texto (0,5 D) | um teste para num passo escolhido; a régua não piora com a condição desligada |
+| M3 | pedido com os números que o Python manda junto | `Request::context` e `OptionInfo` (`engine/mod.rs:207-210`), com os nomes do Python (`attack_value`, `defense_needed`, `minion_modifier`, `defense_value`, `base_defense`...), preenchidos em `engine/combat.rs:510-548` e conferidos no JSON; **só com `State::live()`** (a mesma chave dos eventos): fora do ar `option_info` e `context` ficam vazios | uma chave própria (nome sugerido: `Events`-irmã, `State::numbers`) para ligar os números sem ligar eventos nem textos, e medir a régua com ela ligada (a busca roda "fora do ar" e o bot precisa dos números); confirmar com o B0 que os números do `REQUEST_NUMBERS`/`OPTION_NUMBERS` batem decisão a decisão, inclusive os pedidos de defesa e de ação com `OptionInfo` de 2 metadados no máximo (1 D) | os números batem com os gravados em cada decisão do B0 |
+| M4 | consultas públicas para o bot (seção 6.1) e `uncommit_card` | `phases::uncommit_card` (`engine/phases.rs:114`) e `Session::uncommit_card` (`session.rs:776`); as consultas de regra são `pub` (`rules::can_perform_action`, `find_reachable`, `safe_zones_for_fast_travel`, `current_primary`..., `effects::compute_card_stats`, `topology::distance`, `combat::is_immune_to_actor`, `active::is_immune_to_attack`); `effects::get_steps` e os tipos `Step`, `SelectStep`, `Filter`, `Bound` são `pub` | (a) resolver um passo isolado numa cópia e devolver o que ele ofereceu (`probe.rs` já faz o miolo: 1 D); (b) "esta unidade é alvo válido deste passo", hoje só dentro de `SelectStep::resolve` (1 a 2 D); (c) conhecimento público das cartas (`card_knowledge`: hipóteses de mão, cartas reveladas para sempre) e o sorteio do oculto: **não existe no Rust**, é o B7 (3 a 5 D); (d) a distância até a zona de batalha por mapa: **não confirmado** se já existe | usadas pela fatia B3 sem acesso a campo privado |
 
-M1 a M3 também servem ao servidor (ordem do menu, eventos e números do pedido vão para o frontend).
+M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do pedido vão para o frontend). **O que mudou da versão 1 para a 2:** M1 deixou de ser uma fatia (o contrato já compara a ordem crua); M2 perdeu a metade dos eventos; M3 virou "separar uma chave" em vez de "calcular os números"; M4 ficou com o que o bot de fato pede (passo isolado, alvo válido, oculto) e perdeu `uncommit_card`, que já existe. O que impede o bot de começar hoje é só M2 (parada) e as partes (a) e (b) do M4; B2 já pode começar.
 
 ### Fatias do bot
 
 | Fatia | Entrega | Depende de | Pronta quando |
 |---|---|---|---|
 | B0 | gravadores Python: partidas da regra de bolso com notas e sorteios; partidas hybrid com árvore por decisão e notas das folhas; entradas e saídas da rede | nada | material 1v1 Arien × Brogan versionado em `tests/fixtures/` |
-| B1 | sorteio do Python completo: semente de 256 bits, `random`, `choice`, `sample`, `getrandbits` | nada | valores iguais aos do CPython 3.14 |
+| B1 | sorteio do Python completo: semente de 256 bits, `random`, `choice`, `sample`, `getrandbits` | nada | **Pronto (09/12).** `PyRandom` em `src/py.rs` semeia por inteiro de qualquer tamanho (256 bits e mais), texto e bytes, e faz `getrandbits(k)` para qualquer k, `randrange`, `randint`, `choice`, `shuffle`, `sample`, `choices` com e sem pesos, `uniform`, `randbytes` e `words_drawn()` (a posição, em palavras de 32 bits); 10.880 chamadas misturadas de 37 sementes batem com a tabela `tests/fixtures/bot/sorteios.json` gravada pelo CPython 3.14 |
 | B2 | laço da partida, condutor e bot aleatório | M1, B1 | partidas aleatórias saem iguais às do Python sem receber os lances; régua de partidas aleatórias por segundo |
 | B3 | regra de bolso, em quatro partes: (a) nota das cartas e leitura da receita, (b) nota das opções por tipo de pedido, (c) ensaios, (d) upgrade | M1 a M4, B0, B1, B2 | modo guiado e depois modo solto (3.2); régua de partidas da regra de bolso por segundo |
 | B4 | tradução: (a) números a partir do esquema JSON e hash de texto, (b) visão do jogador e grafo, (c) candidatos da decisão | (a) nada; (b) e (c) M1, M3, B0 | tensores idênticos às linhas gravadas |
@@ -360,13 +426,13 @@ M1 a M3 também servem ao servidor (ordem do menu, eventos e números do pedido 
 ## Não confirmado
 
 - Contagens de peças e ligações em 3v3, e o tamanho do `State` do Rust em 3v3.
-- Se a receita de algum efeito varia com o estado (o que tornaria os caches por efeito da regra de bolso dependentes das partidas anteriores).
 - O que a busca faz ao detectar laço numa simulação.
 - Falha do exportador ONNX propriamente dito (só o `torch.export` foi rodado) e desempenho de `tract` e `ort` na nossa rede.
 - Binário do `ort` para o Pi (Linux aarch64).
 - O que a página de status e os scripts de análise exigem do `meta.json`.
 - Tempo da conta à mão em qualquer das três máquinas: só há a linha de base do PyTorch no PC.
-- Velocidade do motor Rust: a régua ainda não foi medida (`docs/construcao.md`, item 2 de "Próximo"), então todo ganho esperado no bot é estimativa.
+- Velocidade do motor Rust no caminho do bot: a régua de partidas aleatórias existe (`docs/construcao.md`, "Régua de velocidade"), mas nenhum tempo de regra de bolso, de busca ou de folha foi medido no Rust, então todo ganho esperado no bot é estimativa até o B2 e o B3.
+- Se algum efeito de carta tem receita que varia com o estado: nas 10 partidas do B0 (32 heróis em 1v1, 2v2 e 3v3) a gravação saiu **idêntica com e sem** esvaziar os três caches da regra de bolso, então não apareceu variação, mas isso não prova que não exista.
 - A trava com 9 simulações foi medida em 2 rodadas de uma partida; a regra vem do código.
 
 ## Como medi
