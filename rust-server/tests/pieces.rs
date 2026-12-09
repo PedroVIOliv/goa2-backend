@@ -2809,6 +2809,102 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
     );
 }
 
+/// A hero who has not acted yet and discards the card that was to be resolved has nothing to play: the turn goes
+/// on without him. Mrak's Rock Solid can do it: forced to perform its movement as a defense card (Whisper's Swift
+/// Attack), it retrieves itself and leaves its DISCARD_SHIELD bound to a card that is back in hand; played as the
+/// next turn card, it is offered as a defense before Mrak acts, and discarding it leaves Mrak in the list of
+/// unresolved heroes with no card. `resolve_next_action` found no one to act and returned with an empty stack and
+/// no request: the game hung in RESOLUTION (found by the league's search, seed 50020).
+#[test]
+fn an_unresolved_hero_who_discards_his_turn_card_does_not_stall_the_turn() {
+    use goa2::data::CardState;
+    use goa2::domain::state::Phase;
+    let setup = || {
+        let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+        let me = st.hero_entity(0);
+        let line = free_line(&g, &st, 2);
+        st.place(me, line[0]);
+        st.place(st.hero_entity(1), line[1]);
+        let rock = card_by_effect(&g, 0, "rock_solid");
+        st.heroes[0].hand.retain(|c| *c != rock);
+        st.heroes[0].current = Some(rock);
+        st.cards[rock as usize].state = CardState::Unresolved;
+        st.cards[rock as usize].facedown = false;
+        let scope = EffectScope {
+            shape: Shape::Point,
+            range: 0,
+            origin: Some(me),
+            affects: AffectsFilter::AllUnits,
+        };
+        let shield = ActiveEffect {
+            source: me,
+            source_card: Some(rock),
+            is_active: true,
+            ..ActiveEffect::new(EffectType::DiscardShield, scope, DurationType::ThisRound)
+        };
+        create_effect(&g, &mut st, shield);
+        st.phase = Phase::Resolution;
+        st.turn = 2;
+        st.unresolved = vec![0];
+        // Brogan is attacking Mrak, who has not acted yet.
+        st.current_actor = Some(st.hero_entity(1));
+        st.resolution_owner = Some(1);
+        st.ctx.set(Key::VictimId, Val::Entity(me));
+        st.ctx.set(Key::AttackDamage, Val::Int(3));
+        (g, st, rock)
+    };
+
+    // The only one left: the turn ends.
+    let (g, mut st, rock) = setup();
+    st.stack.push(Step::FindNextActor.into());
+    run(
+        &g,
+        &mut st,
+        vec![Step::ReactionWindow {
+            target_key: Key::VictimId,
+        }],
+    );
+    let request = st.request.clone().unwrap();
+    assert!(
+        request.options.contains(&Sel::Card(rock)),
+        "the shield card in the turn slot is offered as a defense"
+    );
+    submit_input(&mut st, Sel::Card(rock)).unwrap();
+    process_stack(&g, &mut st);
+    assert!(st.heroes[0].current.is_none());
+    assert!(st.heroes[0].discard.contains(&rock));
+    assert!(st.unresolved.is_empty());
+    assert!(st.request.is_none() && st.stack.is_empty());
+    assert_eq!(
+        (st.phase, st.turn),
+        (Phase::Planning, 3),
+        "the turn moved on to the next planning"
+    );
+    assert_eq!(
+        st.heroes[0].played,
+        vec![None, None],
+        "the turn's slot is closed with no card"
+    );
+
+    // Another hero still to act: he acts, and Mrak is not left in the list.
+    let (g, mut st, rock) = setup();
+    let brogan = st.heroes[1].hand[0];
+    st.heroes[1].hand.retain(|c| *c != brogan);
+    st.heroes[1].current = Some(brogan);
+    st.cards[brogan as usize].facedown = false;
+    st.unresolved = vec![0, 1];
+    st.heroes[0].current = None;
+    st.heroes[0].discard.push(rock);
+    st.stack.push(Step::FindNextActor.into());
+    process_stack(&g, &mut st);
+    assert_eq!(st.current_actor, Some(st.hero_entity(1)));
+    assert!(st.unresolved.is_empty(), "Mrak left the list, Brogan acts");
+    assert_eq!(
+        st.request.as_ref().map(|r| r.player),
+        Some(goa2::engine::Player::Hero(1))
+    );
+}
+
 /// Mrak, ultimate (Rock and a Hard Place): only from level 8, once per turn, and each enemy hero
 /// next to a Rock of the group discards a card (immune ones, no).
 #[test]
