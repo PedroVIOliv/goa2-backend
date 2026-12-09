@@ -52,6 +52,10 @@ _args.add_argument("--roteiro", required=True, choices=["acabada", "corrompida",
 _args.add_argument("--semente", type=int, default=0)
 _args.add_argument("--binario", default=os.path.join(ROOT, "target/release/goa2-server"))
 _args.add_argument("--livre", type=int, default=2048, help="free bytes in the tmpfs of the `cheio` scenario")
+_args.add_argument("--arruina-descarregada", action="store_true",
+                   help="`acabada` only: ruin the save of the finished game once it is out of memory (batch E)")
+_args.add_argument("--reiniciar-cheio", action="store_true",
+                   help="`cheio` only: restart once with the disk still full, before freeing it (batch E)")
 _args.add_argument("--no-namespace", action="store_true", help=argparse.SUPPRESS)
 opts = _args.parse_args()
 
@@ -222,6 +226,33 @@ def pick(req, hero_id, i=0):
     raise ValueError(f"request type with no rule: {t}")
 
 
+def ws_door(path):
+    """What a browser finds at the WebSocket's door: the status of the handshake and, if the upgrade was accepted, the
+    code of the close frame that comes right after (Python refuses the handshake with 403; Rust accepts and closes)."""
+    import socket
+
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    s.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    buf = b""
+    try:
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+            _, sep, rest = buf.partition(b"\r\n\r\n")
+            if sep and (not buf.startswith(b"HTTP/1.1 101") or len(rest) >= 4):
+                break
+    except OSError:
+        pass
+    s.close()
+    head, _, rest = buf.partition(b"\r\n\r\n")
+    status = head.split(b"\r\n")[0].decode(errors="replace").split(" ")
+    close = int.from_bytes(rest[2:4], "big") if len(rest) >= 4 and rest[0] & 0x0F == 8 else None
+    return {"handshake": status[1] if len(status) > 1 else None, "close_code": close}
+
+
 def own_hero(view, hero_id):
     for team in view["teams"].values():
         for hero in team["heroes"]:
@@ -355,6 +386,21 @@ def roteiro_acabada():
     call("creates after the restart", "POST", "/games", body={
         "map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"],
         "cheats_enabled": False, "game_type": "LONG", "time_control": None, "player_names": {}})
+    if opts.arruina_descarregada:
+        # Batch E: the finished game is out of memory (Python: the test route; Rust: the one that was created
+        # pushed it out) and its save is ruined before anyone asks for it: what the next request finds.
+        if PY:
+            _, r = call("descarga", "POST", "/_test/unload", quiet=True)
+            print("memory unload (Python): games unloaded =", r.get("unloaded"))
+        estraga(saves(g), "lixo")
+        note("the finished game's save was ruined while the game was out of memory", {})
+        # The WebSocket is the first to ask: the token still holds (the game is only indexed), the load fails, and
+        # the failed load forgets the game, so what comes after finds no token at all.
+        note("websocket of the game with the ruined save", ws_door(f"/games/{g.id}/ws?token={g.me['hero_arien']}"))
+        call("player asks for the game with the ruined save", "GET", g.path, token=g.me["hero_arien"], show=resume)
+        call("the same player asks again", "GET", g.path, token=g.me["hero_arien"], show=resume)
+        call("the spectator asks", "GET", g.path, token=g.spectator, show=resume)
+        h.view("the other game carries on", "hero_arien", resume)
 
 
 def estraga(path, how):
@@ -500,6 +546,16 @@ def roteiro_cheio():
         b.play(6)
         b.view("a nova segue", "hero_arien", resume)
     call("rollback with the disk full", "POST", a.path + "/rollback", token=a.me["hero_arien"])
+    if opts.reiniciar_cheio:
+        # Batch E: the restart with the disk still full. The decision log that missed lines (the disk was full
+        # when they were written) has to be rewritten from the save, and there is no room for the new file.
+        restart("restart with the disk still full (SIGKILL)", signal.SIGKILL)
+        call("game `a` after the restart with the disk full", "GET", a.path, token=a.me["hero_arien"], show=resume)
+        if b.ok:
+            call("game `b` after the restart with the disk full", "GET", b.path, token=b.me["hero_arien"], show=resume)
+        # Python goes back to the last whole save and Rust to the last line its log kept: the two stories part here,
+        # so what comes after (more moves, the disk freed) is not comparable and the script ends.
+        return
     os.remove(filler)
     note("the disk was freed (without restarting)", {})
     a.play(10)

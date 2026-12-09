@@ -28,7 +28,7 @@ use crate::domain::wire::{Meta, Prompt, V};
 use crate::engine::active::{EffectType, has_type};
 use crate::engine::context::{Ctx, Key, Val};
 use crate::engine::steps::Step;
-use crate::error::InputError;
+use crate::error::{EngineError, InputError};
 
 /// A stretch of the reference that Rust does not have yet: a development marker, like
 /// `todo!()`. The parity check stops here, with the name, instead of going on with a guess. A hero is only
@@ -474,9 +474,20 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
     Ok(())
 }
 
-/// `process_stack`: runs the stack until it asks for a decision or empties.
+/// The cap on steps one run of the stack may execute (Python's `MAX_STEPS`): past it the stack is
+/// taken for an infinite loop.
+pub const MAX_STEPS_PER_RUN: usize = 1000;
+
+/// `process_stack`: runs the stack until it asks for a decision or empties. An engine defect
+/// panics here (training, bots and tests); the live game uses `try_process_stack`.
 pub fn process_stack(game: &Game, st: &mut State) {
-    run_stack::<false, false>(game, st, &mut |_, _| false);
+    try_process_stack(game, st).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `process_stack` that reports an engine defect as an `Err` instead of panicking. After an `Err`
+/// the state is unspecified: the caller discards it.
+pub fn try_process_stack(game: &Game, st: &mut State) -> Result<(), EngineError> {
+    run_stack::<false, false>(game, st, &mut |_, _| false).map(drop)
 }
 
 /// `process_stack` for the live game's session: says whether the boundary mark
@@ -484,6 +495,11 @@ pub fn process_stack(game: &Game, st: &mut State) {
 /// `manage_rollback` erased it. It is what the session needs to know whether the undo snapshot was left
 /// before a boundary (mine triggered, guess revealed). Training calls `process_stack`.
 pub fn process_stack_anchored(game: &Game, st: &mut State) -> bool {
+    try_process_stack_anchored(game, st).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `process_stack_anchored` that reports an engine defect as an `Err` (see `try_process_stack`).
+pub fn try_process_stack_anchored(game: &Game, st: &mut State) -> Result<bool, EngineError> {
     run_stack::<true, false>(game, st, &mut |_, _| false)
 }
 
@@ -507,20 +523,29 @@ pub enum Halt {
 pub fn process_stack_until(
     game: &Game,
     st: &mut State,
-    mut stop: impl FnMut(&State, &Frame) -> bool,
+    stop: impl FnMut(&State, &Frame) -> bool,
 ) -> Halt {
+    try_process_stack_until(game, st, stop).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `process_stack_until` that reports an engine defect as an `Err` (see `try_process_stack`).
+pub fn try_process_stack_until(
+    game: &Game,
+    st: &mut State,
+    mut stop: impl FnMut(&State, &Frame) -> bool,
+) -> Result<Halt, EngineError> {
     let mut stopped = false;
     run_stack::<false, true>(game, st, &mut |st, top| {
         stopped = stop(st, top);
         stopped
-    });
-    if stopped {
+    })?;
+    Ok(if stopped {
         Halt::Stopped
     } else if st.request.is_some() {
         Halt::Asked
     } else {
         Halt::Empty
-    }
+    })
 }
 
 /// `STOPPING` turns on the question to `stop` before each step; with `false` the loop is the usual one, without
@@ -529,20 +554,22 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
     game: &Game,
     st: &mut State,
     stop: &mut impl FnMut(&State, &Frame) -> bool,
-) -> bool {
+) -> Result<bool, EngineError> {
     if st.phase == crate::domain::state::Phase::GameOver {
-        return false;
+        return Ok(false);
     }
     let mut count = 0;
     loop {
         if STOPPING && st.stack.last().is_some_and(|top| stop(st, top)) {
-            return false;
+            return Ok(false);
         }
         let Some(mut frame) = st.stack.pop() else {
             break;
         };
         count += 1;
-        assert!(count <= 1000, "infinite loop in the step stack");
+        if count > MAX_STEPS_PER_RUN {
+            return Err(EngineError::StackLoop);
+        }
         if frame.should_skip(&st.ctx) {
             frame.step.on_skip(st);
             continue;
@@ -553,7 +580,7 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
             continue;
         }
         if result.asked {
-            let player = st.request.as_ref().expect("asked with no request").player;
+            let player = asked_player(st)?;
             if has_type(st, EffectType::ControlNextAction) {
                 remap_to_controller(st, player);
             }
@@ -561,14 +588,22 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
             st.stack.push(frame);
             let boundary = ANCHORED && st.ctx.truthy(Key::RollbackReanchorPending);
             manage_rollback(st, player, confirm_only);
-            return boundary;
+            return Ok(boundary);
         }
         if result.unfinished {
             st.stack.push(frame);
         }
         st.stack.extend(result.new_steps.into_iter().rev());
     }
-    false
+    Ok(false)
+}
+
+/// Who the open request is for, once a step said it asked (`State::ask` always leaves the request).
+fn asked_player(st: &State) -> Result<Player, EngineError> {
+    st.request
+        .as_ref()
+        .map(|r| r.player)
+        .ok_or(EngineError::AskedWithoutRequest)
 }
 
 /// `_clear_to_pending_combat`: an abort during a primary defense, before the battle resolves,
@@ -708,5 +743,31 @@ fn remap_to_controller(st: &mut State, player: Player) {
                 .context
                 .push(("controlled_hero_id", V::Hero(controlled).into()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::board::Board;
+    use crate::domain::state::{GameType, create_game};
+    use crate::engine::phases::commit_card;
+
+    /// `State::ask` always leaves the request, so no step can say "asked" with none open; the loop
+    /// still checks, and a step that broke it would come back as an error instead of a panic.
+    #[test]
+    fn a_step_that_asked_without_a_request_is_an_engine_error() {
+        let heroes = crate::data::heroes().unwrap();
+        let board = Board::builtin("forgotten_island").unwrap();
+        let (game, mut st) =
+            create_game(board, &heroes, &["Arien"], &["Brogan"], GameType::Quick, 1).unwrap();
+        assert_eq!(asked_player(&st), Err(EngineError::AskedWithoutRequest));
+        for hero in 0..2 {
+            let card = st.heroes[hero].hand[0];
+            commit_card(&game, &mut st, hero as u8, card).unwrap();
+        }
+        process_stack(&game, &mut st);
+        let asked = st.request.as_ref().unwrap().player;
+        assert_eq!(asked_player(&st), Ok(asked));
     }
 }

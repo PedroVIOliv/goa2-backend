@@ -14,6 +14,10 @@ Usage (from the repo root; nothing is written outside the given folder):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 4-7,12-15 nice -n 19 \\
       $REF/.venv/bin/python tools/servidor/gravar_limpeza.py /tmp/limpeza tests/fixtures/limpeza.json
+
+With `--loop` the sweep goes through the real `_unjoined_sweep_loop` and `_cleanup_loop` of `app.py` (one pass each, the
+`asyncio.sleep` of the loop replaced) instead of calling the routines directly: the recording has to be identical to the
+direct one (batch E: it is what proves the loops do nothing but call the routines, in this order).
 """
 
 import asyncio
@@ -26,6 +30,7 @@ from pathlib import Path
 
 WORK = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2])
+LOOP = "--loop" in sys.argv  # run the real background loops of `app.py` instead of calling their routines
 H = 3600
 D = 24 * H
 
@@ -195,7 +200,34 @@ def play(run):
         await reg.unload_idle_finished_games()
         cleanup_old_replays()
 
-    asyncio.run(sweep())
+    async def sweep_by_the_loops():
+        """The same sweep through the **real** `_unjoined_sweep_loop` and `_cleanup_loop` of `app.py`:
+        each one's first `asyncio.sleep` returns at once and the second cancels it, so a loop runs one pass."""
+
+        class OnePass:
+            def __init__(self):
+                self.slept = {}
+
+            async def sleep(self, seconds):
+                self.slept[seconds] = self.slept.get(seconds, 0) + 1
+                if self.slept[seconds] > 1:
+                    raise asyncio.CancelledError
+
+            def __getattr__(self, name):
+                return getattr(asyncio, name)
+
+        real = app.asyncio
+        app.asyncio = OnePass()
+        try:
+            for loop in (app._unjoined_sweep_loop, app._cleanup_loop):  # the 5-minute one first
+                try:
+                    await loop(reg)
+                except asyncio.CancelledError:
+                    pass
+        finally:
+            app.asyncio = real
+
+    asyncio.run(sweep_by_the_loops() if LOOP else sweep())
     for sc in run["scenarios"]:
         game_id = sc["game_id"]
         token = tokens.get(game_id)

@@ -27,7 +27,8 @@ use crate::engine::active::{
 use crate::engine::combat::{Victory, Winner};
 use crate::engine::session::{Session, SessionResult, py_repr, py_str};
 use crate::engine::steps::Step;
-use crate::engine::{process_stack, process_stack_anchored};
+use crate::engine::{try_process_stack, try_process_stack_anchored};
+use crate::error::EngineError;
 use serde_json::{Map, Value};
 use std::fmt;
 
@@ -45,6 +46,15 @@ impl fmt::Display for OverrideError {
 }
 
 impl std::error::Error for OverrideError {}
+
+/// The step loop found a defect while the operation ran the stack. The server restores the copy it
+/// took before the operation, so the proposal fails and the game goes on.
+fn engine_failure(e: EngineError) -> OverrideError {
+    OverrideError {
+        code: "invalid_result",
+        message: e.to_string(),
+    }
+}
 
 fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, OverrideError> {
     Err(OverrideError {
@@ -1293,7 +1303,7 @@ fn set_life_counters(
         );
         if st.phase == Phase::Planning {
             // `advance` does not apply in planning: the end of the game is resolved here.
-            process_stack(game, st);
+            try_process_stack(game, st).map_err(engine_failure)?;
         }
         return Ok(());
     }
@@ -1862,6 +1872,6 @@ pub fn apply_override_decision(
         return Ok(None);
     }
     st.request = None;
-    let boundary = process_stack_anchored(game, st);
+    let boundary = try_process_stack_anchored(game, st).map_err(engine_failure)?;
     Ok(Some(session.finish_result(game, st, boundary)))
 }

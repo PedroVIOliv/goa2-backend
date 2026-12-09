@@ -544,6 +544,28 @@ _veredito("3", GUARDA + "only guard or legacy (item 5 of \"Unchecked rule\"); th
           "scripts/tigerclaw_effects.py::CloakAndDaggersEffect.get_passive_steps")
 _veredito("3", V12 + "legacy: nobody builds the step without `lane_bound=True`, and the old branch only runs with it off",
           "engine/steps/combat.py::RespawnMinionAtHexStep.resolve")
+# Batch E (version 7): five engine functions proved unreachable in version 12 by reading the only builders.
+_veredito("3", V12 + "the life-counter fallback (429-437) only runs when `GAME_OVER` has no recorded winner, and `GAME_OVER` is only set by "
+          "`TriggerGameOverStep` (`combat.py:2300`), which demands exactly one winner (team or hero) and records it in `state.winner` / "
+          "`individual_winner_id` in the same step; the one patch that leaves `GAME_OVER` (`set_life_counters`) also clears both",
+          "engine/session.py::GameSession._determine_winner")
+_veredito("3", V12 + "the only builder (`MoveUnitStep`, `movement.py:227`) always passes `unit_id=target_unit_id`, already checked as not empty "
+          "(80-82), so the `unit_key` and `current_actor_id` branches (647-651) never run",
+          "engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id")
+_veredito("3", V12 + "the only builder (Silverarrow's Lead Astray family, `silverarrow_effects.py:420`) passes `unit_key` and `hex_key`, and the hex "
+          "comes from `RecordHexStep`, which stores a dictionary (`model_dump()`): the `Hex` instance (322-323) and the `other_unit_*` "
+          "branch (325-329) never run; the exits with 0 are defense",
+          "engine/steps/utility.py::ComputeDistanceStep.resolve")
+_veredito("3", V12 + "the only builder (Min's red card, `min_effects.py:466`) looks for a red card of Min herself, and none of Min's "
+          "`AttackSequenceStep` (211, 252, 310, 367, 400, 461) sets `target_id_key` or `target_output_key`, so the propagation of the "
+          "defender (1071-1076) never runs",
+          "engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve")
+_veredito("3", V12 + "the two builders (Trinkets' Salvage and Redeploy, `trinkets_effects.py:565` and `677`) put the step right after a mandatory "
+          "`SelectStep` of the same key with `ObstacleFilter(is_obstacle=False)` (every occupied tile is excluded: `Tile.is_obstacle` is "
+          "`is_terrain or is_occupied`) and carry `active_if_key` equal to `hex_key`; so an empty key (800), an occupied tile (807-808) and a "
+          "step skipped inside `resolve` (796, `process_stack` already skips it) never happen, and both builders pass `owner_id` (812, 814)",
+          "engine/steps/markers.py::PlaceTurretStep.resolve")
+
 _veredito("4", "tool: only `scripts/replay.py` (and the clock telemetry for analysis) uses it; no route calls it",
           "server/replay.py::replay_game", "server/replay.py::load_clock_telemetry")
 _veredito("4", "Python's internal diagnostic (reopens the log at the end of the game and only writes to the error log); no effect on any route's answer",
