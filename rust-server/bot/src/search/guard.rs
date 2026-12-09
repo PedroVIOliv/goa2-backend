@@ -116,6 +116,19 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
+    /// Os bytes que os espaços da guarda seguram (a capacidade reservada). O conjunto de resumos
+    /// vistos cresce no máximo até `max_steps` entradas por simulação.
+    pub(crate) fn bytes(&self) -> usize {
+        use std::mem::size_of;
+        // Uma entrada do `HashSet` pesa o `u64` mais o byte de controle da tabela.
+        self.seen_cheap.capacity() * (size_of::<u64>() + 1)
+            + self.planning.capacity() * size_of::<(Fingerprint, u8, bool)>()
+            + (self.inputs.capacity()
+                + self.forced_path.capacity()
+                + self.forced_rollout.capacity())
+                * size_of::<Fingerprint>()
+    }
+
     /// Uma simulação nova (`_Simulator.__init__`): os resumos baratos vistos e as voltas zeram.
     pub(crate) fn begin_sim(&mut self) {
         self.seen_cheap.clear();

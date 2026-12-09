@@ -23,8 +23,8 @@ mod support;
 
 use goa2::domain::state::{Game, State};
 use goa2_bot::search::{
-    Key, Material, Query, Root, RootKind, Search, SearchConfig, SimTrace, Skipped, Watch,
-    hand_keys, request_keys,
+    Key, Material, Query, Recorded, Root, RootKind, Search, SearchConfig, SearchError, SimTrace,
+    Skipped, Watch, hand_keys, request_keys,
 };
 use goa2_bot::tape::Tape;
 use goa2_bot::{Agent, Answer, Ask, Config, Limits, MoveLog, Plan, Thumb, play};
@@ -156,6 +156,10 @@ struct Replay<'a> {
     thumbs: [Thumb; 2],
     search: Search,
     cfg: SearchConfig,
+    /// Prova 2: a folha é a nota gravada do Python (a rede), não a de material.
+    net: Option<Recorded>,
+    /// Guarda os erros da busca em vez de contá-los como divergência (o teste do laço).
+    errors: Option<Vec<SearchError>>,
     report: Report,
 }
 
@@ -184,12 +188,34 @@ impl Replay<'_> {
             cfg: &self.cfg,
             seed: &self.seeds[team],
         };
-        let outcome = self.search.run(
-            &query,
-            &mut self.thumbs[team],
-            &mut Material,
-            &mut collector,
-        );
+        let outcome = match self.net.as_mut() {
+            Some(recorded) => {
+                // As notas da decisão inteira, na ordem em que as simulações as pedem.
+                let notes = rec["sims"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|s| s["leaves"].as_array().into_iter().flatten())
+                    .map(|l| bits(&l[0]).unwrap_or(f64::NAN));
+                recorded.load(notes);
+                let out = self
+                    .search
+                    .run(&query, &mut self.thumbs[team], recorded, &mut collector);
+                if recorded.left() != 0 {
+                    self.report.diverge(format!(
+                        "{name} decisão {n}: sobraram {} notas de folha gravadas",
+                        recorded.left()
+                    ));
+                }
+                out
+            }
+            None => self.search.run(
+                &query,
+                &mut self.thumbs[team],
+                &mut Material,
+                &mut collector,
+            ),
+        };
         self.report.spent += started.elapsed();
         let after = self.thumbs[team].words_drawn(root.owner);
         let r = &mut self.report;
@@ -197,7 +223,10 @@ impl Replay<'_> {
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
-                r.diverge(format!("{name} decisão {n}: a busca falhou: {e}"));
+                match self.errors.as_mut() {
+                    Some(errors) => errors.push(e),
+                    None => r.diverge(format!("{name} decisão {n}: a busca falhou: {e}")),
+                }
                 return;
             }
         };
@@ -307,11 +336,12 @@ impl Replay<'_> {
                 mine.depth.to_string(),
                 theirs["depth"].to_string(),
             );
+            // Com a rede, cada folha é `[nota, palavras da folha antes, depois]`.
             let leaves: Vec<Option<f64>> = theirs["leaves"]
                 .as_array()
                 .expect("leaves")
                 .iter()
-                .map(bits)
+                .map(|l| if l.is_array() { bits(&l[0]) } else { bits(l) })
                 .collect();
             check(
                 "folhas",
@@ -474,10 +504,22 @@ fn team_thumb(game: &Game, seed: &str) -> Thumb {
     Thumb::for_team(game, &decimal_to_be(seed), config)
 }
 
-fn follow(file: &str, expected_games: usize) -> Report {
+fn follow(file: &str, expected_games: usize, net: bool) -> Report {
+    follow_with(file, expected_games, net, |_| (), None).0
+}
+
+/// `follow` com a configuração mexida; com `errors`, os erros da busca voltam em vez de divergir.
+fn follow_with(
+    file: &str,
+    expected_games: usize,
+    net: bool,
+    tweak: impl Fn(&mut SearchConfig),
+    errors: Option<()>,
+) -> (Report, Vec<SearchError>) {
     let heroes = heroes();
     let games = lines(file);
     let mut total = Report::default();
+    let mut failed = Vec::new();
     for rec in &games[1..] {
         let name = rec["name"].as_str().expect("nome");
         let (game, mut st, _) = start(&heroes, rec);
@@ -485,7 +527,8 @@ fn follow(file: &str, expected_games: usize) -> Report {
         let seeds = &rec["seeds"];
         let text = |k: &str| seeds[k].as_str().expect("semente").to_string();
         let iterations = rec["iterations"].as_u64().expect("simulações") as u32;
-        let cfg = SearchConfig::production(iterations);
+        let mut cfg = SearchConfig::production(iterations);
+        tweak(&mut cfg);
         let mut replay = Replay {
             tape: Tape::new(decisions.iter().map(recorded).collect()),
             decisions,
@@ -500,6 +543,8 @@ fn follow(file: &str, expected_games: usize) -> Report {
             ],
             search: Search::new(),
             cfg,
+            net: net.then(Recorded::default),
+            errors: errors.map(|()| Vec::new()),
             report: Report::default(),
         };
         let limits = Limits {
@@ -515,9 +560,10 @@ fn follow(file: &str, expected_games: usize) -> Report {
         );
         outcome.unwrap_or_else(|e| panic!("{file} {name}: {e}"));
         total.merge(replay.report);
+        failed.extend(replay.errors.unwrap_or_default());
     }
     assert_eq!(games.len() - 1, expected_games, "{file}");
-    total
+    (total, failed)
 }
 
 #[test]
@@ -567,12 +613,9 @@ fn decimal_seeds_become_the_python_integers() {
     );
 }
 
-/// A prova 1: a busca com a nota de material, nas 5 partidas gravadas.
-#[test]
-fn proof_1_the_material_search_matches_python_decision_by_decision() {
-    let r = follow("busca-material.jsonl.gz", 5);
+fn show(label: &str, r: &Report) {
     eprintln!(
-        "prova 1: {} decisões de busca ({} simuladas, {} de um lance só, {} com o favorito sozinho), \
+        "{label}: {} decisões de busca ({} simuladas, {} de um lance só, {} com o favorito sozinho), \
          {} simulações ({} de {} campos iguais), {} de {} priors iguais, {} de {} opções e raízes \
          iguais, {} de {} lances iguais ({} em que a trava trocou o filho mais robusto), {} divergências; \
          {:.2} s de busca",
@@ -593,13 +636,59 @@ fn proof_1_the_material_search_matches_python_decision_by_decision() {
         r.diverged.len(),
         r.spent.as_secs_f64()
     );
+}
+
+/// No Linux a conta é a mesma bit a bit: qualquer divergência falha; em outro sistema só se mostra.
+fn judge(r: &Report, decisions: u32) {
     if cfg!(target_os = "linux") {
         assert!(r.diverged.is_empty(), "{}", r.diverged.join("\n"));
-        assert_eq!(r.decisions, 307);
+        assert_eq!(r.decisions, decisions);
         assert_eq!(r.sim_fields, r.sim_fields_equal);
     } else {
         for d in &r.diverged {
             eprintln!("{d}");
         }
     }
+}
+
+/// A prova 1: a busca com a nota de material, nas 5 partidas gravadas.
+#[test]
+fn proof_1_the_material_search_matches_python_decision_by_decision() {
+    let r = follow("busca-material.jsonl.gz", 5, false);
+    show("prova 1", &r);
+    judge(&r, 307);
+}
+
+/// A prova 2, adiantada: a busca com a nota da rede **gravada** no lugar da folha, nas 5 partidas
+/// da rede. A árvore, o sorteio, a trava e a regra de bolso jogando por todos têm de dar o mesmo
+/// que o Python com a rede; a rede em si (e a regra de bolso da folha, que tem sorteio à parte) fica
+/// para o B9.
+#[test]
+fn proof_2_the_search_with_the_recorded_net_notes_matches_python() {
+    let r = follow("busca-rede.jsonl.gz", 5, true);
+    show("prova 2", &r);
+    judge(&r, 357);
+}
+
+/// O que o Python faz num laço: a guarda dispara, o erro sobe pela busca e derruba a decisão (e,
+/// no gerador, a partida), sem uma jogada de reserva. Aqui o teto de voltas do laço de uma
+/// simulação vai a 1, o que toda simulação estoura: cada decisão simulada volta com
+/// `AdvanceLimit`, nunca com um lance.
+#[test]
+fn a_runaway_simulation_aborts_the_decision_with_an_error() {
+    let (r, errors) = follow_with(
+        "busca-material.jsonl.gz",
+        5,
+        false,
+        |cfg| cfg.max_advance_steps = 1,
+        Some(()),
+    );
+    assert!(r.diverged.is_empty() || r.diverged.iter().all(|d| !d.contains("a busca falhou")));
+    assert!(!errors.is_empty(), "nenhuma busca estourou o teto");
+    assert!(
+        errors
+            .iter()
+            .all(|e| matches!(e, SearchError::AdvanceLimit { .. })),
+        "{errors:?}"
+    );
 }
