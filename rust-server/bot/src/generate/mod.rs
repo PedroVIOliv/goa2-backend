@@ -1,32 +1,32 @@
-//! O gerador de partidas (B10): o `gen1_selfplay_npz.py --hybrid` em Rust.
+//! The game generator (B10): `gen1_selfplay_npz.py --hybrid` in Rust.
 //!
-//! Referência: `automata/scripts/gen1_selfplay_npz.py` (o plano, o laço, a retomada),
+//! Reference: `automata/scripts/gen1_selfplay_npz.py` (the plan, the loop, the resume),
 //! `automata/training/native_generation.py` (`generate_npz_game`, `_hybrid_agent`,
-//! `_PlayedRootRecorder`, `_HeuristicChoiceRecorder`) e `automata/training/native_npz.py` (o que se
-//! grava). Desenho em `docs/pesquisa/bot-no-rust.md`, seção 8.
+//! `_PlayedRootRecorder`, `_HeuristicChoiceRecorder`) and `automata/training/native_npz.py` (what is
+//! recorded). Design in `docs/pesquisa/bot-no-rust.md`, section 8.
 //!
-//! - `seed`: as sementes dos times (SHA-256) e a identidade da partida;
-//! - `plan`: quais partidas (heróis, formato, semente, pasta) a partir das opções;
-//! - `agent`: o agente de produção, um `SearchBot` hybrid por time;
-//! - `arena`: o portão do gerador, o agente contra a regra de bolso pura;
-//! - `writer`: o observador que grava as linhas de jogada e de valor e a lista de lances;
-//! - `game`: uma partida inteira, do `create` à pasta publicada;
-//! - `run`: as threads, a retomada e o registro das partidas quebradas.
+//! - `seed`: the teams' seeds (SHA-256) and the game's identity;
+//! - `plan`: which games (heroes, format, seed, folder) from the options;
+//! - `agent`: the production agent, a hybrid `SearchBot` per team;
+//! - `arena`: the generator's gate, the agent against the pure rule of thumb;
+//! - `writer`: the observer that records the move and value rows and the list of moves;
+//! - `game`: a whole game, from `create` to the published folder;
+//! - `run`: the threads, the resume and the record of the broken games.
 //!
-//! **Memória.** Cada thread toca uma partida por vez, e uma partida segura: os dois times (árvore
-//! de no máximo `simulações + 1` nós e espaços reaproveitados, três regras de bolso, uma folha com
-//! a rede), o gravador (no máximo `2 × CHUNK_ROWS` linhas esperando, cada uma de até `MAX_ROW_BYTES`)
-//! e o estado. Nada guarda o que veio das partidas anteriores e nada cresce com o número de
-//! partidas: os pesos da rede são uma cópia só para todas as threads.
+//! **Memory.** Each thread plays one game at a time, and a game holds: the two teams (a tree
+//! of at most `simulations + 1` nodes and reused workspaces, three rules of thumb, a leaf with
+//! the network), the recorder (at most `2 × CHUNK_ROWS` rows waiting, each up to `MAX_ROW_BYTES`)
+//! and the state. Nothing keeps what came from the previous games and nothing grows with the number of
+//! games: the network's weights are a single copy for all the threads.
 //!
-//! **Os cadernos de texto.** No Python, o que a regra de bolso aprende lendo o texto de uma carta
-//! (`_PLAIN_TEXT_EFFECTS` e dois outros) fica em dicionários globais do processo, que todos os
-//! agentes leem e escrevem, e `_PLAIN_TEXT_EFFECTS` não é puro (a Crimson Trail, por exemplo, abre
-//! com um passo ou com outro conforme os pontos de nascimento vazios, e a primeira vez vale para
-//! sempre). Aqui são de uma partida (`Memos`, uma por partida, dividida pelas seis regras de
-//! bolso dos dois times): o resultado de uma semente não depende de qual partida a thread jogou
-//! antes nem da retomada. As partidas do Python que dependem do que os trabalhadores jogaram
-//! antes (processo de vários jogos) não se refazem; uma partida num processo novo, sim.
+//! **The text notebooks.** In Python, what the rule of thumb learns by reading a card's text
+//! (`_PLAIN_TEXT_EFFECTS` and two others) lives in process-global dictionaries, which all the
+//! agents read and write, and `_PLAIN_TEXT_EFFECTS` is not pure (Crimson Trail, for example, opens
+//! with one step or another depending on the empty spawn points, and the first time holds
+//! forever). Here they belong to a game (`Memos`, one per game, shared by the six rules of
+//! thumb of the two teams): a seed's result does not depend on which game the thread played
+//! before nor on the resume. Python games that depend on what the workers played
+//! before (a multi-game process) cannot be redone; a game in a new process can.
 
 pub mod agent;
 pub mod arena;
@@ -49,35 +49,35 @@ use serde_json::json;
 use std::fmt;
 use std::sync::Arc;
 
-/// O que quebra uma partida ou o gerador. O texto é o que vai para `falhas.jsonl`.
+/// What breaks a game or the generator. The text is what goes to `falhas.jsonl`.
 #[derive(Debug)]
 pub enum GenerateError {
-    /// Opção de linha de comando ou plano que não vale.
+    /// A command-line option or plan that is not valid.
     Option(String),
-    /// A partida, o modelo ou os esquemas não montam.
+    /// The game, the model or the schemas do not assemble.
     Setup(String),
-    /// A tradução da posição ou a escrita do `.npz` falhou.
+    /// The position's translation or the `.npz` write failed.
     Record(String),
-    /// A busca de um time falhou (a partida é descartada).
+    /// A team's search failed (the game is discarded).
     Search(String),
-    /// O condutor recusou uma decisão ou o motor recusou a entrada.
+    /// The conductor refused a decision or the engine refused the input.
     Drive(String),
-    /// A partida acabou de um jeito que o gerador não publica sem erro (sem vencedor, pânico).
+    /// The game ended in a way that the generator does not publish without an error (no winner, panic).
     Game(String),
-    /// O disco.
+    /// The disk.
     Io(String),
 }
 
 impl fmt::Display for GenerateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, text) = match self {
-            GenerateError::Option(t) => ("opção", t),
-            GenerateError::Setup(t) => ("montagem", t),
-            GenerateError::Record(t) => ("gravação", t),
-            GenerateError::Search(t) => ("busca", t),
-            GenerateError::Drive(t) => ("partida", t),
-            GenerateError::Game(t) => ("jogo", t),
-            GenerateError::Io(t) => ("disco", t),
+            GenerateError::Option(t) => ("option", t),
+            GenerateError::Setup(t) => ("setup", t),
+            GenerateError::Record(t) => ("recording", t),
+            GenerateError::Search(t) => ("search", t),
+            GenerateError::Drive(t) => ("drive", t),
+            GenerateError::Game(t) => ("game", t),
+            GenerateError::Io(t) => ("disk", t),
         };
         write!(f, "{kind}: {text}")
     }
@@ -106,31 +106,31 @@ from_error! {
     std::io::Error => Io,
 }
 
-/// O que todas as partidas e threads dividem: o modelo (uma cópia dos pesos), os esquemas, os
-/// heróis e a identidade da geração. Só leitura.
+/// What all the games and threads share: the model (one copy of the weights), the schemas, the
+/// heroes and the generation's identity. Read only.
 pub struct Shared {
     pub net: Arc<Net>,
     pub schemas: Schemas,
     pub heroes: Vec<HeroDef>,
     pub namespace: String,
-    /// Simulações por decisão (9 na produção).
+    /// Simulations per decision (9 in production).
     pub iterations: u32,
     pub map: String,
     pub game_type: GameType,
-    /// O teto de rodadas da partida (`--max-rounds`, 40 na produção).
+    /// The game's round cap (`--max-rounds`, 40 in production).
     pub max_rounds: u16,
-    /// O teto de voltas do laço (`max_steps` de `generate_npz_game`, 50 000).
+    /// The loop-turn cap (`max_steps` of `generate_npz_game`, 50,000).
     pub max_steps: u32,
     pub generation_id: String,
     pub source_revision: String,
     pub dirty_tree_hash: String,
-    /// O digest do modelo que julga as folhas (`source_model_digest`).
+    /// The digest of the model that judges the leaves (`source_model_digest`).
     pub model_digest: String,
 }
 
 impl Shared {
-    /// O `search_config_id` desta geração: o SHA-256 do que configura a busca (a configuração, o
-    /// modo de folha e a receita das sementes).
+    /// This generation's `search_config_id`: the SHA-256 of what configures the search (the configuration, the
+    /// leaf mode and the seed recipe).
     pub fn search_config_id(&self) -> String {
         let c = SearchConfig::production(self.iterations);
         let identity = json!({"search_config": {
@@ -156,8 +156,8 @@ impl Shared {
         seed::sha256_hex(&seed::canonical(&identity))
     }
 
-    /// O `generator_config_id`: o SHA-256 do que descreve o gerador (o modelo, a receita das
-    /// sementes, os tetos e o `search_config_id`).
+    /// The `generator_config_id`: the SHA-256 of what describes the generator (the model, the
+    /// seed recipe, the caps and the `search_config_id`).
     pub fn generator_config_id(&self) -> String {
         let identity = json!({
             "implementation": "goa2-bot-rust",

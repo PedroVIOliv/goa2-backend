@@ -1,29 +1,29 @@
-"""Inventário do Python de referência contra o Rust (parte 1 da varredura, `docs/varredura-python.md`).
+"""Inventory of the reference Python against Rust (part 1 of the sweep, `docs/varredura-python.md`).
 
-Lê o `src/goa2/` da referência (por `ast`, e pelo próprio Python para o que só existe em execução:
-os `Enum`, o registro de efeitos e o OpenAPI do FastAPI) e o Rust deste repo (`rust_index.py`) e
-gera as tabelas do relatório, por assunto:
+Reads the reference's `src/goa2/` (through `ast`, and through Python itself for what only exists at run time:
+the `Enum`s, the effect registry and FastAPI's OpenAPI) and this repo's Rust (`rust_index.py`) and
+generates the report's tables, by subject:
 
-  tipos     os `Enum` de regra: cada valor contra a variante ou o texto no Rust
-  efeitos   todo `effect_id` registrado (cartas, itens, feitiços, fichas) contra os braços do Rust
-  api       rotas REST (OpenAPI), mensagens do WebSocket da partida e do draft, campos do `POST /games`
-  simbolos  módulos, classes e funções: dono no Rust, ou a classe (a) portado, (b) falta portar,
-            (c) fora de propósito, (d) morto no Python (a lista de motivos é `julgamentos.py`)
-  naoportado  os `not_ported!` do Rust: o que ainda aborta
-  versoes   as 12 versões de regra do Python (`rules_version.py`): onde cada porta é lida; o Rust só joga a 12
+  tipos     the rule `Enum`s: each value against the variant or the text in Rust
+  efeitos   every registered `effect_id` (cards, items, spells, tokens) against Rust's arms
+  api       REST routes (OpenAPI), WebSocket messages of the game and of the draft, `POST /games` fields
+  simbolos  modules, classes and functions: owner in Rust, or the class (a) ported, (b) still to port,
+            (c) left out on purpose, (d) dead in Python (the list of reasons is `julgamentos.py`)
+  naoportado  the `not_ported!` of Rust: what still aborts
+  versoes   the 12 rules versions of Python (`rules_version.py`): where each gate is read; Rust only plays the 12
 
-Uso (da raiz do repo; precisa do Python da referência, que tem FastAPI e Pydantic):
+Usage (from the repo root; needs the reference's Python, which has FastAPI and Pydantic):
 
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/varredura/inventario.py \\
       --out /tmp/f15/tabelas.md --json /tmp/f15/inventario.json
-  # só alguns assuntos:  ... inventario.py tipos efeitos --out /tmp/f15/tabelas.md
-  # atualizar o corpo do relatório (entre as marcas <!-- varredura:inicio --> e <!-- varredura:fim -->):
+  # only some subjects:  ... inventario.py tipos efeitos --out /tmp/f15/tabelas.md
+  # update the report's body (between the marks <!-- varredura:inicio --> and <!-- varredura:fim -->):
   ... inventario.py --atualizar docs/varredura-python.md
 
-Sem argumento de assunto, roda todos. O que o script não sabe decidir sozinho (um símbolo sem par
-no Rust que não é morto) entra como (b) "falta portar", e quem revisa grava o veredito em
-`julgamentos.py`; a próxima rodada já sai com ele.
+With no subject argument, it runs all of them. What the script cannot decide on its own (a symbol with no pair
+in Rust that is not dead) comes in as (b) "still to port", and the reviewer records the verdict in
+`julgamentos.py`; the next round already comes out with it.
 """
 
 import argparse
@@ -60,7 +60,7 @@ def camel(name):
 
 
 def strip_suffix(n):
-    """`selectstep` -> `select`, `rangefilter` -> `range` (o Rust tira o sufixo)."""
+    """`selectstep` -> `select`, `rangefilter` -> `range` (Rust drops the suffix)."""
     for suf in ("step", "filter"):
         if n.endswith(suf) and len(n) > len(suf):
             return n[:-len(suf)]
@@ -68,7 +68,7 @@ def strip_suffix(n):
 
 
 class Rust:
-    """O índice mais as consultas que a varredura faz."""
+    """The index plus the queries that the sweep makes."""
 
     def __init__(self):
         self.idx = RustIndex(REPO)
@@ -80,16 +80,16 @@ class Rust:
             self.norm_comment.setdefault(norm(w), (w, locs[0]))
 
     def where_name(self, name, loose=True):
-        """Acha um nome do Python no Rust: a palavra exata, ou normalizada (sem `_`, sem o sufixo
-        `Step`/`Filter`). Devolve ('código'|'comentário', 'arquivo:linha', palavra) ou None."""
-        for table, kind in ((self.idx.code_words, "código"), (self.idx.comment_words, "comentário")):
+        """Finds a Python name in Rust: the exact word, or normalized (without `_`, without the suffix
+        `Step`/`Filter`). Returns ('code'|'comment', 'file:line', word) or None."""
+        for table, kind in ((self.idx.code_words, "code"), (self.idx.comment_words, "comment")):
             if table.get(name):
                 f, n = table[name][0]
                 return kind, f"{f}:{n}", name
         if not loose:
             return None
         cands = [norm(name), strip_suffix(norm(name))]
-        for table, kind in ((self.norm_code, "código"), (self.norm_comment, "comentário")):
+        for table, kind in ((self.norm_code, "code"), (self.norm_comment, "comment")):
             for c in cands:
                 if c in table:
                     w, (f, n) = table[c]
@@ -97,7 +97,7 @@ class Rust:
         return None
 
     def variant_of(self, value_name):
-        """Variante de enum no Rust cujo nome bate (sem `_`, sem sufixo)."""
+        """Rust enum variant whose name matches (without `_`, without suffix)."""
         for c in (norm(value_name), strip_suffix(norm(value_name))):
             if self.idx.variants.get(c):
                 e, f, n = self.idx.variants[c][0]
@@ -105,11 +105,11 @@ class Rust:
         return None
 
 
-# ---------------------------------------------------------------- tipos fechados
+# ---------------------------------------------------------------- closed types
 
 
 def py_enums():
-    """Todos os `Enum` do goa2, com os membros (nome -> valor), carregados de verdade."""
+    """All of goa2's `Enum`s, with the members (name -> value), loaded for real."""
     import enum
     import pkgutil
 
@@ -120,7 +120,7 @@ def py_enums():
             continue
         try:
             importlib.import_module(m.name)
-        except Exception:  # módulo que exige o servidor ou a CLI
+        except Exception:  # module that requires the server or the CLI
             pass
     found = {}
 
@@ -135,8 +135,8 @@ def py_enums():
 
 
 def classes_do_tipo():
-    """`StepType.X` / `FilterType.X` -> nome da classe do Python que usa o valor como `type`."""
-    from goa2.engine import filters  # noqa: F401  (registra as classes)
+    """`StepType.X` / `FilterType.X` -> name of the Python class that uses the value as `type`."""
+    from goa2.engine import filters  # noqa: F401  (registers the classes)
     from goa2.engine.steps import GameStep
     from goa2.engine.filters_base import FilterCondition
 
@@ -158,8 +158,8 @@ def tipos(rust):
     rows, details, data = [], [], []
     cls_of = classes_do_tipo()
     for (mod, name), members in sorted(py_enums().items(), key=lambda kv: (kv[0][1])):
-        # Enums do Rust que têm variantes deste: só valem os com pelo menos 2 (1 se o enum do Python
-        # tem 2 valores ou menos), para uma variante solta de outro enum não contar como par.
+        # Rust enums that have variants of this one: only the ones with at least 2 count (1 if the Python enum
+        # has 2 values or fewer), so a loose variant of another enum does not count as a pair.
         per_enum = collections.defaultdict(set)
         for k, v in members.items():
             for cand in (k, str(v)):
@@ -175,25 +175,25 @@ def tipos(rust):
             if not (lit or any(k in ks for ks in good.values()) or (by_class and rust.where_name(by_class))):
                 miss.append(k)
         best = ", ".join(f"`{e}` ({len(ks)})" for e, ks in sorted(good.items(), key=lambda kv: -len(kv[1]))[:3]) \
-            or "só em texto"
+            or "text only"
         data.append({"enum": name, "module": mod, "members": len(members), "missing": miss})
         rows.append((f"`{name}`", f"`{mod.removeprefix('goa2.')}`", len(members), len(members) - len(miss),
                      best, len(miss)))
         if miss:
             details.append((name, miss, members))
-    out = ["### Tipos fechados (os `Enum` do Python)\n",
-           "Cada valor é procurado no Rust como variante de `enum` (nome sem `_`, sem o sufixo `Step` ou "
-           "`Filter`) ou como texto entre aspas (o valor ou o nome). Quem não tem nenhum dos dois é um "
-           "achado, listado abaixo com a classificação.\n",
-           md_table(["Enum", "Módulo", "Valores", "Com par", "Enum Rust (valores)", "Sem par"], rows), ""]
+    out = ["### Closed types (Python's `Enum`s)\n",
+           "Each value is searched for in Rust as an `enum` variant (name without `_`, without the suffix `Step` or "
+           "`Filter`) or as text between quotes (the value or the name). Whatever has neither is a "
+           "finding, listed below with the classification.\n",
+           md_table(["Enum", "Module", "Values", "With a pair", "Rust enum (values)", "Without a pair"], rows), ""]
     for name, miss, members in details:
-        out.append(f"**`{name}` sem par ({len(miss)}):** " + ", ".join(
+        out.append(f"**`{name}` without a pair ({len(miss)}):** " + ", ".join(
             f"`{k}`" + (f" ({julgamentos.valor_enum(name, k)})" if julgamentos.valor_enum(name, k) else "")
             for k in miss) + "\n")
     return "\n".join(out), data
 
 
-# ---------------------------------------------------------------- efeitos
+# ---------------------------------------------------------------- effects
 
 
 def py_effects():
@@ -203,7 +203,7 @@ def py_effects():
     register_all_effects()
     base = {n for n, _ in inspect.getmembers(CardEffect, inspect.isfunction)}
     out = []
-    for kind, table in (("carta", CardEffectRegistry._effects), ("feitiço", CardEffectRegistry._spell_effects)):
+    for kind, table in (("card", CardEffectRegistry._effects), ("spell", CardEffectRegistry._spell_effects)):
         for eid, inst in table.items():
             cls = inst if inspect.isclass(inst) else type(inst)
             hooks = sorted(n for n, f in cls.__dict__.items()
@@ -225,7 +225,7 @@ HOOK_TO_RUST = {
 
 
 def rust_arms(rust):
-    """Para cada arquivo `src/effects/<herói>.rs`: gancho -> texto do corpo da função do gancho."""
+    """For each file `src/effects/<hero>.rs`: hook -> text of the hook function's body."""
     from rust_index import split_code_comments
 
     out = {}
@@ -268,7 +268,7 @@ def efeitos(rust):
                 if rs is not None and lit in rs.get(rh, ""):
                     continue
                 if rs is not None and lit in rs["_arquivo"] or (rs is None and rust.idx.literals.get(e["id"])):
-                    loose += 1  # o id está no arquivo do herói, fora do corpo do gancho (tabela, `if id !=`)
+                    loose += 1  # the id is in the hero's file, outside the hook's body (table, `if id !=`)
                     continue
                 missing.append((e["id"], e["kind"], h))
         cls = julgamentos.classe_modulo(f"goa2/scripts/{mod}.py")
@@ -279,20 +279,20 @@ def efeitos(rust):
         for eid, kind, h in missing:
             miss_rows.append((f"`{mod}`", f"`{eid}`", kind, f"`{h}`", cls[0] if cls else "b", cls[1] if cls else ""))
     total = len(effs)
-    out = ["### Efeitos de carta (os `effect_id` registrados)\n",
-           f"{total} ids registrados no Python (cartas, itens, feitiços e fichas; `CardEffectRegistry`). Para "
-           "cada gancho que o efeito sobrescreve (`build_steps`, `build_defense_steps`, "
+    out = ["### Card effects (the registered `effect_id`s)\n",
+           f"{total} ids registered in Python (cards, items, spells and tokens; `CardEffectRegistry`). For "
+           "each hook that the effect overrides (`build_steps`, `build_defense_steps`, "
            "`build_on_block_steps`, `get_passive_steps`, `should_offer_passive`, "
-           "`get_action_prevention_reason`, `on_ultimate_unlocked`), procura-se o id como texto no corpo da "
-           "função do gancho no `HeroEffects` do herói. \"Ids com texto\" são os ids que aparecem como texto "
-           "no Rust; \"Gancho fora do corpo\" conta os ganchos cujo id está no arquivo do herói mas não no "
-           "corpo da função (tabela de ids, `if id != ...`; a conferência das partidas é quem confirma); "
-           "\"Sem gancho\" são os que não aparecem em lugar nenhum.\n",
-           md_table(["Módulo", "Efeitos", "Ganchos (Py)", "Ids com texto", "Gancho fora do corpo", "Sem gancho",
-                     "Nota"], rows), ""]
+           "`get_action_prevention_reason`, `on_ultimate_unlocked`), the id is searched for as text in the body of the "
+           "hook function in the hero's `HeroEffects`. \"Ids with text\" are the ids that appear as text "
+           "in Rust; \"Hook outside the body\" counts the hooks whose id is in the hero's file but not in the "
+           "function body (table of ids, `if id != ...`; the game check is what confirms it); "
+           "\"No hook\" are the ones that do not appear anywhere.\n",
+           md_table(["Module", "Effects", "Hooks (Py)", "Ids with text", "Hook outside the body", "No hook",
+                     "Note"], rows), ""]
     if miss_rows:
-        out += ["Ganchos sem nenhum texto no Rust:\n",
-                md_table(["Módulo", "Efeito", "Tipo", "Gancho", "Classe", "Nota"], miss_rows[:300]), ""]
+        out += ["Hooks with no text at all in Rust:\n",
+                md_table(["Module", "Effect", "Type", "Hook", "Class", "Note"], miss_rows[:300]), ""]
     return "\n".join(out), data
 
 
@@ -300,8 +300,8 @@ def efeitos(rust):
 
 
 def ws_types(path):
-    """Tipos de mensagem de um tratador de WebSocket: o que chega (comparado com `msg_type` ou
-    `data.get("type")`) e o que sai (`{"type": "X", ...}`), por `ast`."""
+    """Message types of a WebSocket handler: what arrives (compared with `msg_type` or
+    `data.get("type")`) and what goes out (`{"type": "X", ...}`), through `ast`."""
     tree = ast.parse(path.read_text())
     came, went = set(), set()
 
@@ -335,7 +335,7 @@ def ws_types(path):
 def api(rust):
     import os
 
-    os.environ["GOA2_REPLAY_API"] = "1"  # liga as rotas de administração (replays, shares, relatórios)
+    os.environ["GOA2_REPLAY_API"] = "1"  # turns on the admin routes (replays, shares, reports)
     from goa2.server.app import create_app
 
     app = create_app()
@@ -348,25 +348,25 @@ def api(rust):
             key = (m.upper(), re.sub(r"\{[^}]+\}", "{}", p))
             owner = next((f for mm, pp, f in rrs if (mm, re.sub(r"\{[^}]+\}", "{}", pp)) == key), None)
             summ = ops[m].get("summary", "")
-            rows.append((f"`{m.upper()} {p}`", summ, f"`{owner}`" if owner else "**falta**"))
+            rows.append((f"`{m.upper()} {p}`", summ, f"`{owner}`" if owner else "**missing**"))
             data.append({"route": f"{m.upper()} {p}", "rust": owner})
     wsr = [r for r in app.routes if r.__class__.__name__ == "APIWebSocketRoute"]
     for r in wsr:
         key = ("GET", re.sub(r"\{[^}]+\}", "{}", r.path))
         owner = next((f for mm, pp, f in rrs if (mm, re.sub(r"\{[^}]+\}", "{}", pp)) == key), None)
-        rows.append((f"`WS {r.path}`", "WebSocket", f"`{owner}`" if owner else "**falta**"))
+        rows.append((f"`WS {r.path}`", "WebSocket", f"`{owner}`" if owner else "**missing**"))
         data.append({"route": f"WS {r.path}", "rust": owner})
     py_keys = {(m.upper(), re.sub(r"\{[^}]+\}", "{}", pp)) for pp, ops in schema["paths"].items() for m in ops}
     py_keys |= {("GET", re.sub(r"\{[^}]+\}", "{}", r.path)) for r in wsr}
     extra = sorted(f"{m} {p}" for m, p in rs_set if (m, p) not in py_keys)
-    out = ["### API: rotas REST e WebSocket\n", "As rotas do Python vêm do `app.openapi()` e das rotas de "
-           "WebSocket do FastAPI; as do Rust, dos `.route(...)` do axum (`server/src/lib.rs`).\n",
-           md_table(["Rota (Python)", "Resumo", "Dono no Rust"], rows), ""]
+    out = ["### API: REST routes and WebSocket\n", "Python's routes come from `app.openapi()` and from FastAPI's "
+           "WebSocket routes; Rust's, from axum's `.route(...)` (`server/src/lib.rs`).\n",
+           md_table(["Route (Python)", "Summary", "Owner in Rust"], rows), ""]
     if extra:
-        out += ["Rotas só do Rust (sem par no Python): " + ", ".join(f"`{e}`" for e in extra) + "\n"]
+        out += ["Routes only in Rust (no pair in Python): " + ", ".join(f"`{e}`" for e in extra) + "\n"]
 
     ws_rows = []
-    for label, files in (("partida", ("ws.py", "overrides.py")), ("draft", ("draft_ws.py",))):
+    for label, files in (("game", ("ws.py", "overrides.py")), ("draft", ("draft_ws.py",))):
         came, went = set(), set()
         for f in files:
             c, w = ws_types(GOA2 / "server" / f)
@@ -374,15 +374,15 @@ def api(rust):
             went |= set(w)
         came, went = sorted(came), sorted(went)
         for t in came:
-            ws_rows.append((label, "cliente -> servidor", f"`{t}`", "ok" if rust.idx.has_literal(t) else "**falta**"))
+            ws_rows.append((label, "client -> server", f"`{t}`", "ok" if rust.idx.has_literal(t) else "**missing**"))
         for t in went:
-            ws_rows.append((label, "servidor -> cliente", f"`{t}`", "ok" if rust.idx.has_literal(t) else "**falta**"))
+            ws_rows.append((label, "server -> client", f"`{t}`", "ok" if rust.idx.has_literal(t) else "**missing**"))
             data.append({"ws": label, "type": t, "rust": rust.idx.has_literal(t)})
-    out += ["### API: mensagens do WebSocket\n", "Tipos de `type` tratados (`msg_type == ...`) e enviados "
-            "(`{\"type\": ...}`) em `server/ws.py` e `server/draft_ws.py`, procurados como texto no Rust.\n",
-            md_table(["Socket", "Sentido", "Tipo", "Rust"], ws_rows), ""]
+    out += ["### API: WebSocket messages\n", "`type`s handled (`msg_type == ...`) and sent "
+            "(`{\"type\": ...}`) in `server/ws.py` and `server/draft_ws.py`, searched for as text in Rust.\n",
+            md_table(["Socket", "Direction", "Type", "Rust"], ws_rows), ""]
 
-    # Campos dos corpos de POST /games e do draft
+    # Fields of the POST /games and draft bodies
     from goa2.server import models as M
 
     body_rows = []
@@ -392,17 +392,17 @@ def api(rust):
                 M.GiveGoldRequest, M.ReadyRequest):
         for fname in cls.model_fields:
             ok = rust.idx.has_literal(fname) or bool(rust.idx.code_words.get(fname))
-            body_rows.append((f"`{cls.__name__}`", f"`{fname}`", "ok" if ok else "**falta**"))
-    out += ["### API: campos dos corpos\n", "Campo de cada modelo de pedido, procurado como texto ou "
-            "identificador no Rust (`server/src/`).\n", md_table(["Modelo", "Campo", "Rust"], body_rows), ""]
+            body_rows.append((f"`{cls.__name__}`", f"`{fname}`", "ok" if ok else "**missing**"))
+    out += ["### API: body fields\n", "Field of each request model, searched for as text or "
+            "identifier in Rust (`server/src/`).\n", md_table(["Model", "Field", "Rust"], body_rows), ""]
     return "\n".join(out), data
 
 
-# ---------------------------------------------------------------- símbolos
+# ---------------------------------------------------------------- symbols
 
 
 def py_symbols():
-    """Módulos, classes e funções de `src/goa2/` (fora de testes), por `ast`."""
+    """Modules, classes and functions of `src/goa2/` (outside tests), through `ast`."""
     mods = {}
     for p in sorted(GOA2.rglob("*.py")):
         if "__pycache__" in p.parts:
@@ -430,8 +430,8 @@ def py_symbols():
 
 
 def py_references():
-    """Quantas vezes cada palavra aparece no código do Python (`src/goa2` e `src/automata`, e à
-    parte `tests/`), para achar o que ninguém chama."""
+    """How many times each word appears in Python's code (`src/goa2` and `src/automata`, and apart from
+    `tests/`), to find what nobody calls."""
     count_src, count_tests = collections.Counter(), collections.Counter()
     for base, counter in ((SRC, count_src), (REF / "tests", count_tests)):
         for p in base.rglob("*.py"):
@@ -442,7 +442,7 @@ def py_references():
 
 
 def citations_for(rust, mods):
-    """Arquivos Rust que citam cada módulo Python (`steps/cards.py`, `goa2/engine/rules.py`...)."""
+    """Rust files that cite each Python module (`steps/cards.py`, `goa2/engine/rules.py`...)."""
     owners = collections.defaultdict(collections.Counter)
     for cited, files in rust.idx.citations.items():
         tail = cited.removeprefix("goa2/").lstrip("/")
@@ -457,10 +457,10 @@ def citations_for(rust, mods):
 
 
 def executados(path):
-    """(arquivo, função) -> linhas executadas, do JSON de `relatorio_cobertura.py`."""
+    """(file, function) -> executed lines, from the JSON of `relatorio_cobertura.py`."""
     if not path:
         return {}
-    # Menos 1: a linha do `def` roda ao importar o módulo, mesmo que o corpo nunca rode.
+    # Minus 1: the `def` line runs when the module is imported, even if the body never runs.
     return {(f["file"], f["func"]): f["stmts"] - f["missing"] - 1 for f in json.loads(Path(path).read_text())["funcs"]}
 
 
@@ -479,7 +479,7 @@ def simbolos(rust):
         for s in info["symbols"]:
             name = s["name"]
             if any(d.startswith("register_") for d in s.get("deco", [])):
-                continue  # um efeito de carta: vai na tabela de efeitos, gancho a gancho
+                continue  # a card effect: goes in the effects table, hook by hook
             hit = rust.where_name(name)
             if s["kind"] == "class":
                 if hit:
@@ -500,31 +500,31 @@ def simbolos(rust):
                     hit_m = None
                     for f in owner_files:
                         if short in rust.idx.words_by_file.get(f, ()):
-                            hit_m = ("código", f, short)
+                            hit_m = ("code", f, short)
                             break
                     if not hit_m and len(short) >= 8 and "_" in short:
                         hit_m = rust.where_name(short, loose=False)
                     if not hit_m and short.startswith("_") and owner_files:
-                        hit_m = ("código", sorted(owner_files)[0], "auxiliar de classe portada")
+                        hit_m = ("code", sorted(owner_files)[0], "helper of a ported class")
                     if not hit_m and short.startswith("_apply_") and rust.idx.has_literal(short[7:]):
-                        hit_m = ("código", "src/engine/overrides.rs", short[7:])
+                        hit_m = ("code", "src/engine/overrides.rs", short[7:])
                     hit_s = hit_m
                 else:
                     hit_s = rust.where_name(short)
                     if not hit_s and short.startswith("_apply_") and rust.idx.has_literal(short[7:]):
-                        hit_s = ("código", "src/engine/overrides.rs", short[7:])
+                        hit_s = ("code", "src/engine/overrides.rs", short[7:])
                     if not hit_s and name.endswith("Mixin") and owners.get(rel):
-                        hit_s = ("comentário", owners[rel].most_common(1)[0][0], "módulo citado")
+                        hit_s = ("comment", owners[rel].most_common(1)[0][0], "cited module")
                 refs = refs_src[short] - (1 if kind != "method" or True else 0)
                 dead = refs <= 0 and not deco and not short.startswith("test_")
                 dead_tests = dead and refs_tests[short] > 0
                 cls = julgamentos.classificar(rel, full, kind, bool(hit_s), dead, mod_class, size)
                 if cls[0] == "b" and ran:
-                    # Executado por alguma gravação que o Rust refaz: está portado, só não tem nome igual.
+                    # Executed by some recording that Rust redoes: it is ported, it just has no identical name.
                     pre = full + "."
                     n = ran.get((rel, full), 0) + sum(v for (f, fn), v in ran.items() if f == rel and fn.startswith(pre))
                     if n > 0:
-                        cls = ("a", "executado nas gravações conferidas (o Rust refaz a partida); sem nome igual no Rust")
+                        cls = ("a", "executed in the checked recordings (Rust redoes the game); no identical name in Rust")
                 cls_counter[cls[0]] += 1
                 totals[cls[0]] += 1
                 rows.append((full, line, size, kind, cls[0], cls[1], hit_s, dead_tests))
@@ -533,24 +533,24 @@ def simbolos(rust):
                          cls_counter["b"], cls_counter["c"], cls_counter["d"], owner_files or "-"))
         detail.append((rel, rows))
 
-    out = ["### Módulos, classes e funções de `src/goa2/`\n",
-           "Cada classe, função de módulo e método (fora os triviais: `__x__`, `model_*` e os de até 2 "
-           "linhas) é procurado no Rust: a palavra exata, ou sem `_`/sem o sufixo `Step`/`Filter`, em código "
-           "ou em comentário (o Rust cita o nome do Python). Método sem nome único conta como portado se o "
-           "nome aparece num arquivo que cita a classe. Classes: **a** portado, **b** falta portar, "
-           "**c** fora de propósito, **d** código morto no Python (nenhuma referência em `src/`); as do tipo "
-           "**c** e **d** levam o motivo. \"Dono no Rust\" são os arquivos que citam o módulo "
-           "(entre parênteses, quantas citações).\n",
-           md_table(["Módulo", "Linhas", "Símbolos", "a", "b", "c", "d", "Dono no Rust (citações)"], rows_mod),
+    out = ["### Modules, classes and functions of `src/goa2/`\n",
+           "Each class, module function and method (apart from the trivial ones: `__x__`, `model_*` and those of up to 2 "
+           "lines) is searched for in Rust: the exact word, or without `_`/without the suffix `Step`/`Filter`, in code "
+           "or in a comment (Rust cites Python's name). A method with no unique name counts as ported if the "
+           "name appears in a file that cites the class. Classes: **a** ported, **b** still to port, "
+           "**c** left out on purpose, **d** dead code in Python (no reference in `src/`); the **c** and **d** "
+           "ones carry the reason. \"Owner in Rust\" are the files that cite the module "
+           "(in parentheses, how many citations).\n",
+           md_table(["Module", "Lines", "Symbols", "a", "b", "c", "d", "Owner in Rust (citations)"], rows_mod),
            "",
            f"Total: a={totals['a']}, b={totals['b']}, c={totals['c']}, d={totals['d']}.\n"]
-    out += ["#### Falta portar (b) e morto (d), por módulo\n"]
+    out += ["#### Still to port (b) and dead (d), by module\n"]
     for rel, rows in detail:
         sel = [r for r in rows if r[4] in ("b", "d")]
         if not sel:
             continue
         out.append(f"**`{rel.removeprefix('goa2/')}`**\n")
-        out.append(md_table(["Símbolo", "Linha", "Linhas", "Classe", "Nota"],
+        out.append(md_table(["Symbol", "Line", "Lines", "Class", "Note"],
                             [(f"`{r[0]}`", r[1], r[2], r[4], r[5] or "") for r in sel]))
         out.append("")
     return "\n".join(out), {"totals": dict(totals), "modules": {
@@ -569,14 +569,14 @@ def naoportado(rust):
             if "not_ported!(" in line and "macro_rules" not in line and not line.lstrip().startswith(("//", "///", "//!")):
                 msg = re.search(r'not_ported!\(\s*("(?:[^"\\]|\\.)*")?', line)
                 text = msg.group(1) if msg else None
-                if msg and not text:  # a mensagem fica na linha de baixo
+                if msg and not text:  # the message stays on the line below
                     nxt = re.match(r'\s*("(?:[^"\\]|\\.)*")', text_lines[n]) if n < len(text_lines) else None
                     text = nxt.group(1) if nxt else None
-                shown = text or (line.strip() if not msg else "(próxima linha)")
+                shown = text or (line.strip() if not msg else "(next line)")
                 rows.append((f"`{rel}:{n}`", shown, julgamentos.veredito_nao_portado(shown)))
-    out = ["### `not_ported!` no Rust\n", f"{len(rows)} pontos que ainda abortam a partida (o `not_ported!` "
-           "é o que falta portar; o servidor isola a partida).\n",
-           md_table(["Local", "Mensagem", "Quem valida antes, ou como se chega lá"], rows), ""]
+    out = ["### `not_ported!` in Rust\n", f"{len(rows)} points that still abort the game (the `not_ported!` "
+           "is what is left to port; the server isolates the game).\n",
+           md_table(["Place", "Message", "Who validates beforehand, or how to get there"], rows), ""]
     return "\n".join(out), [{"at": r[0], "msg": r[1], "why": r[2]} for r in rows]
 
 
@@ -584,7 +584,7 @@ def naoportado(rust):
 
 
 def versoes(rust):
-    """Cada constante de `domain/rules_version.py` e os lugares onde o motor a lê."""
+    """Each constant of `domain/rules_version.py` and the places where the engine reads it."""
     gates = {}
     for n, line in enumerate((GOA2 / "domain/rules_version.py").read_text().splitlines(), 1):
         m = re.match(r"^([A-Z_]+) = (\d+)(?:\s*#\s*(.*))?$", line)
@@ -604,11 +604,11 @@ def versoes(rust):
     rows = [(f"`{g}`", v, why, ", ".join(uses[g][:4]) + (f" (+{len(uses[g]) - 4})" if len(uses[g]) > 4 else "") or "-")
             for g, (v, why) in sorted(gates.items(), key=lambda kv: kv[1][0])]
     supported = re.search(r"RULES_VERSION: u\d+ = (\d+)", rust.idx.text.get("src/engine/replay.rs", ""))
-    out = ["### Versões de regra do Python\n",
-           f"O Python carrega a versão de regra no log (`rules_version`) e mantém o caminho de cada versão antiga; o Rust "
-           f"só joga a `{supported.group(1) if supported else '?'}` (`ReplayError::Rules` para as outras). Um log "
-           "gravado em versão menor não abre no Rust.\n",
-           md_table(["Porta", "Versão", "O que muda (comentário do Python)", "Onde é lida"], rows), ""]
+    out = ["### Python rules versions\n",
+           f"Python carries the rules version in the log (`rules_version`) and keeps the path of each old version; Rust "
+           f"only plays `{supported.group(1) if supported else '?'}` (`ReplayError::Rules` for the others). A log "
+           "recorded in a lower version does not open in Rust.\n",
+           md_table(["Gate", "Version", "What changes (Python's comment)", "Where it is read"], rows), ""]
     return "\n".join(out), [{"gate": r[0], "version": r[2]} for r in rows]
 
 
@@ -622,12 +622,12 @@ ARGS = None
 def main():
     global ARGS
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--cobertura", type=Path, help="JSON do relatorio_cobertura.py: o que as gravações executaram "
-                    "vira (a) em vez de (b)")
+    ap.add_argument("--cobertura", type=Path, help="JSON of relatorio_cobertura.py: what the recordings executed "
+                    "becomes (a) instead of (b)")
     ap.add_argument("assuntos", nargs="*", choices=[*SECTIONS, []], default=[])
     ap.add_argument("--out", type=Path)
     ap.add_argument("--json", type=Path)
-    ap.add_argument("--atualizar", type=Path, help="troca o trecho entre as marcas varredura:inicio e fim")
+    ap.add_argument("--atualizar", type=Path, help="replaces the stretch between the varredura:inicio and fim marks")
     a = ap.parse_args()
     ARGS = a
     rust = Rust()

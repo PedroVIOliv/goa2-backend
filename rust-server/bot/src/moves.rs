@@ -1,17 +1,17 @@
-//! A lista de lances no formato do `meta.json` do gerador (`moves`).
+//! The list of moves in the generator's `meta.json` format (`moves`).
 //!
-//! Referência: `_HeuristicChoiceRecorder.record_decision` em `automata/training/native_generation.py`:
-//! `["PLANNING", herói, "COMMIT" | "FINISH" | "PASS", carta ou null]` e
-//! `["INPUT", herói, tipo do pedido, seleção]`, em que a seleção é o `selection_value` da opção,
-//! `"SKIP"` ou, no upgrade, `{"hero_id": ..., "card_id": ...}`.
+//! Reference: `_HeuristicChoiceRecorder.record_decision` in `automata/training/native_generation.py`:
+//! `["PLANNING", hero, "COMMIT" | "FINISH" | "PASS", card or null]` and
+//! `["INPUT", hero, request type, selection]`, where the selection is the option's `selection_value`,
+//! `"SKIP"` or, in the upgrade, `{"hero_id": ..., "card_id": ...}`.
 
 use crate::agent::{Answer, Move, Plan};
 use goa2::domain::state::{Game, State};
 use goa2::domain::wire::selection_json;
 use serde_json::{Value, json};
 
-/// Um lance como o `meta.json` o escreve. `st` serve só para dar nome às unidades (os ids dos
-/// lacaios e das fichas não mudam durante a partida, então o estado final serve).
+/// A move as `meta.json` writes it. `st` only serves to give names to the units (the minions' and tokens'
+/// ids do not change during the game, so the final state serves).
 pub fn move_json(game: &Game, st: &State, mv: &Move) -> Value {
     match *mv {
         Move::Plan { hero, plan } => {
@@ -41,7 +41,7 @@ pub fn move_json(game: &Game, st: &State, mv: &Move) -> Value {
     }
 }
 
-/// A lista inteira.
+/// The whole list.
 pub fn moves_json(game: &Game, st: &State, moves: &[Move]) -> Value {
     Value::Array(moves.iter().map(|m| move_json(game, st, m)).collect())
 }

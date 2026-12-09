@@ -1,4 +1,4 @@
-//! Uma partida do gerador, do `create` à pasta publicada (`generate_npz_game`).
+//! A generator game, from `create` to the published folder (`generate_npz_game`).
 
 use crate::driver::{Limits, Reason, play};
 use crate::generate::agent::{Notes, Production};
@@ -12,22 +12,22 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// O que uma partida deu.
+/// What a game gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Played {
-    /// A pasta está publicada.
+    /// The folder is published.
     Published {
         published: Published,
         winner: &'static str,
         rounds: u16,
         decisions: u32,
     },
-    /// A partida acabou sem vencedor publicável (passou do teto de rodadas ou de voltas): nada foi
-    /// gravado, como no Python.
+    /// The game ended without a publishable winner (went past the round or loop cap): nothing was
+    /// recorded, as in Python.
     Cut { reason: &'static str, rounds: u16 },
 }
 
-/// A identidade da partida (`_game_identity`).
+/// The game's identity (`_game_identity`).
 pub fn identity(shared: &Shared, spec: &GameSpec) -> Identity {
     Identity {
         world_seed: spec.seed,
@@ -48,8 +48,8 @@ pub fn identity(shared: &Shared, spec: &GameSpec) -> Identity {
     }
 }
 
-/// Joga e grava a partida `spec`. Um erro (da busca, do condutor, da gravação) descarta a partida:
-/// a pasta escondida some e nada é publicado.
+/// Plays and records the game `spec`. An error (from the search, the conductor, the recording) discards the game:
+/// the hidden folder goes away and nothing is published.
 pub fn play_game(shared: &Shared, spec: &GameSpec) -> Result<Played, GenerateError> {
     let red: Vec<&str> = spec.red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = spec.blue.iter().map(String::as_str).collect();
@@ -86,7 +86,7 @@ pub fn play_game(shared: &Shared, spec: &GameSpec) -> Result<Played, GenerateErr
         max_rounds: Some(shared.max_rounds),
     };
     let played = play(&game, &mut st, &mut agent, limits, &mut writer);
-    // A causa vem antes do sintoma: a busca que falhou deixa uma jogada que o condutor recusa.
+    // The cause comes before the symptom: the search that failed leaves a move that the conductor refuses.
     if let Some((team, e)) = agent.take_failure() {
         return Err(GenerateError::Search(format!("{}: {e}", team.name())));
     }

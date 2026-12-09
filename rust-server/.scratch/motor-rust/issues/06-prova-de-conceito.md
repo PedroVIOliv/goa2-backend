@@ -1,23 +1,23 @@
-# Prova de conceito: uma fatia do motor e o medidor
+# Proof of concept: a slice of the engine and the meter
 
 Type: prototype
 Status: closed
 
 ## Question
 
-Numa fatia mínima do motor, qual é o ganho real sobre o Python na mesma situação, medido pelo critério do ticket 04? E o desenho orientado a dados se sustenta?
+On a minimal slice of the engine, what is the real gain over Python in the same situation, measured by the criterion of ticket 04? And does the data-oriented design hold up?
 
-A fatia tem:
-- tabuleiro pré-calculado;
-- estado compacto e copiável;
-- pilha de passos com mover, atacar e escolher;
-- 2 heróis simples.
+The slice has:
+- precomputed board;
+- compact, copyable state;
+- step stack with move, attack and choose;
+- 2 simple heroes.
 
-Notas da pesquisa de bibliotecas, que a medição tem de responder:
-- a rede com `ort` ou com `tract`, ou o cálculo escrito à mão, com lotes de 1 a 64;
-- formas fixas ou dinâmicas no lote;
-- os binários do `ort` precisam de libc++, que o PC não tem. Confirmar, e se for o caso usar o plano B: carregar dinamicamente o ONNX Runtime oficial.
+Notes from the libraries research, which the measurement has to answer:
+- the network with `ort` or with `tract`, or the arithmetic written by hand, with batches from 1 to 64;
+- fixed or dynamic shapes in the batch;
+- the `ort` binaries need libc++, which the PC does not have. Confirm, and if so use plan B: dynamically load the official ONNX Runtime.
 
 ## Answer
 
-**Fechado sem fazer (07/12/2026):** o Jonathan decidiu ir sem prova de conceito (ver o critério do vai/não vai). A fatia vira o começo do motor de verdade: o esqueleto com 2 heróis, medido pela régua de velocidade e conferido contra o Python. As perguntas da rede (`ort` × `tract` × cálculo à mão, lotes de 1 a 64, formas fixas ou dinâmicas, libc++) passam para o ticket da tradução para a rede.
+**Closed without being done (07/12/2026):** Jonathan decided to go without a proof of concept (see the go/no-go criterion). The slice becomes the start of the real engine: the skeleton with 2 heroes, measured by the speed benchmark and checked against Python. The network questions (`ort` × `tract` × arithmetic by hand, batches from 1 to 64, fixed or dynamic shapes, libc++) move to the ticket on translation for the network.

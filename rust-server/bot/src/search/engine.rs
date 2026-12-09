@@ -1,8 +1,8 @@
-//! O laço da busca: o simulador, a descida, a continuação, a retropropagação e a trava.
+//! The search loop: the simulator, the descent, the continuation, the backpropagation and the lock.
 //!
-//! Referência: `ismcts/engine.py` (`_Simulator.advance`, `apply_ours`, `_rollout`, `_simulate`,
-//! `search`) e `strategy.py` (`ISMCTSStrategy.select`). Os nomes do Python estão nos comentários
-//! onde a conta é a mesma.
+//! Reference: `ismcts/engine.py` (`_Simulator.advance`, `apply_ours`, `_rollout`, `_simulate`,
+//! `search`) and `strategy.py` (`ISMCTSStrategy.select`). Python's names are in the comments
+//! where the computation is the same.
 
 use super::guard::progress;
 use super::key::{Key, hand_keys, request_keys};
@@ -25,18 +25,18 @@ use goa2::engine::phases::{
 use goa2::engine::{Choice, Player, ReqKind, Request, Sel, process_stack, submit_input};
 use goa2::py::PyRandom;
 
-/// `DecisionDescriptor`: o que o simulador entrega à busca.
+/// `DecisionDescriptor`: what the simulator hands to the search.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Decision {
-    /// O planejamento de um herói nosso; `window` é a janela da segunda carta (o "terminei").
+    /// The planning of one of our heroes; `window` is the second card's window (the "I'm done").
     Card { hero: u8, window: bool },
-    /// O pedido em aberto (`State::request`), dirigido a um herói nosso.
+    /// The open request (`State::request`), addressed to one of our heroes.
     Input,
-    /// O jogo acabou.
+    /// The game ended.
     Over,
 }
 
-/// `terminal_reward`: 1 se `team` ganhou, 0 se perdeu; falha fechada sem vencedor.
+/// `terminal_reward`: 1 if `team` won, 0 if it lost; fails closed with no winner.
 pub(crate) fn terminal_reward(game: &Game, st: &State, team: Team) -> Result<f64, SearchError> {
     let side = match winner_of(st) {
         Some(Winner::Team(t)) => t,
@@ -48,9 +48,9 @@ pub(crate) fn terminal_reward(game: &Game, st: &State, team: Team) -> Result<f64
     Ok(if side == team { 1.0 } else { 0.0 })
 }
 
-/// `AgentContinuationPolicy.choose`: o lance que `thumb` escolhe numa decisão; tem de ser um dos
-/// `legal` (a ordem e a chave são as da árvore). A folha hybrid usa a mesma conta com a regra de
-/// bolso dela.
+/// `AgentContinuationPolicy.choose`: the move that `thumb` chooses in a decision; it has to be one of the
+/// `legal` (the order and the key are the tree's). The hybrid leaf uses the same computation with its own rule of
+/// thumb.
 pub(crate) fn continuation_key(
     thumb: &mut Thumb,
     game: &Game,
@@ -83,7 +83,7 @@ pub(crate) fn continuation_key(
     }
 }
 
-/// `legal_keys(decision)`: os lances da decisão, na ordem do motor (`out` é limpo antes).
+/// `legal_keys(decision)`: the decision's moves, in the engine's order (`out` is cleared first).
 pub(crate) fn legal_keys(st: &State, decision: Decision, out: &mut Vec<Key>) {
     match decision {
         Decision::Card { hero, window } => hand_keys(&st.heroes[hero as usize].hand, window, out),
@@ -95,21 +95,21 @@ pub(crate) fn legal_keys(st: &State, decision: Decision, out: &mut Vec<Key>) {
     }
 }
 
-/// O que uma simulação devolve para quem conta.
+/// What a simulation returns for whoever counts.
 struct SimOut {
     child: Option<usize>,
     value: f64,
     depth: usize,
 }
 
-/// `_branchable`: a busca só ramifica onde a escolha está nas opções. O pedido de upgrade do
-/// Python não tem opções (o do motor lista as cartas de todos os pares): nunca é nó.
+/// `_branchable`: the search only branches where the choice is in the options. Python's upgrade
+/// request has no options (the engine's lists the cards of all the pairs): it is never a node.
 fn branchable(req: &Request) -> bool {
     !req.options.is_empty() && req.kind != ReqKind::UpgradePhase
 }
 
-/// `_next_uncommitted` (a ordem de `_inspect_planning`): o primeiro herói, na ordem da mesa, que
-/// deve uma carta, uma segunda carta ou o "terminei".
+/// `_next_uncommitted` (the order of `_inspect_planning`): the first hero, in table order, who
+/// owes a card, a second card or the "I'm done".
 pub(crate) fn next_uncommitted(game: &Game, st: &State) -> Option<(u8, bool)> {
     for hero in 0..st.heroes.len() as u8 {
         if planning_open_for_second_card(game, st, hero) {
@@ -123,16 +123,16 @@ pub(crate) fn next_uncommitted(game: &Game, st: &State) -> Option<(u8, bool)> {
     None
 }
 
-/// O simulador e a busca de uma decisão. Vive o tempo de uma chamada de `Search::run`.
+/// The simulator and the search of one decision. It lives the time of one `Search::run` call.
 pub(crate) struct Engine<'a> {
     pub(crate) game: &'a Game,
     pub(crate) thumb: &'a mut Thumb,
-    /// A regra de bolso só do prior da raiz (`root_prior` do Python), se o agente tem uma.
+    /// The rule of thumb only for the root's prior (Python's `root_prior`), if the agent has one.
     pub(crate) root_thumb: Option<&'a mut Thumb>,
     pub(crate) leaf: &'a mut dyn Leaf,
-    /// O prazo e o pedido de parar (do servidor ao vivo).
+    /// The deadline and the stop request (from the live server).
     pub(crate) control: Control<'a>,
-    /// Quantas conferências de prazo já passaram: o relógio só é lido a cada 8.
+    /// How many deadline checks have already gone by: the clock is only read every 8.
     pub(crate) ticks: u32,
     pub(crate) cfg: &'a SearchConfig,
     pub(crate) tree: &'a mut Tree,
@@ -142,16 +142,16 @@ pub(crate) struct Engine<'a> {
     pub(crate) owner: u8,
     /// `our_team`.
     pub(crate) team: Team,
-    /// `context.current_owner_id`: o dono da última decisão vista.
+    /// `context.current_owner_id`: the owner of the last decision seen.
     pub(crate) cur_owner: u8,
 }
 
 impl Engine<'_> {
-    // --- o prazo ------------------------------------------------------------------------------
+    // --- the deadline ------------------------------------------------------------------------------
 
-    /// `_check_deadline` e o pedido de parar, a cada passo do simulador. Sem prazo nem pedido
-    /// (a geração) é um desvio só; com, o relógio é lido a cada 8 passos (um passo custa
-    /// microssegundos, e a leitura uns 20 ns).
+    /// `_check_deadline` and the stop request, at each simulator step. With no deadline nor request
+    /// (the generation) it is a single branch; with one, the clock is read every 8 steps (a step costs
+    /// microseconds, and the read about 20 ns).
     #[inline]
     fn check(&mut self) -> Result<(), SearchError> {
         if !self.control.active() {
@@ -164,7 +164,7 @@ impl Engine<'_> {
         self.check_now()
     }
 
-    /// A conferência de verdade: o pedido de parar e depois o prazo.
+    /// The real check: the stop request and then the deadline.
     fn check_now(&self) -> Result<(), SearchError> {
         use std::sync::atomic::Ordering;
         if self
@@ -184,10 +184,10 @@ impl Engine<'_> {
         Ok(())
     }
 
-    // --- o simulador ---------------------------------------------------------------------
+    // --- the simulator ---------------------------------------------------------------------
 
-    /// `_is_owned_request`: o pedido é de um herói que o time busca controla (num pedido de time,
-    /// basta um deles estar nele). O pedido simultâneo (upgrade) nunca é nosso.
+    /// `_is_owned_request`: the request is from a hero that the searching team controls (in a team request,
+    /// it is enough that one of them is in it). The simultaneous request (upgrade) is never ours.
     fn owned_request(&self, req: &Request) -> bool {
         match req.player {
             Player::Hero(h) => self.owned.contains(&h),
@@ -196,14 +196,14 @@ impl Engine<'_> {
         }
     }
 
-    /// `_Simulator.advance`: anda até uma decisão nossa ou o fim do jogo. O que não é nosso
-    /// (o planejamento dos outros, os pedidos que não são nossos ou não ramificam) a regra de
-    /// bolso do time responde. `resp` é a resposta que o avanço aplica primeiro.
+    /// `_Simulator.advance`: walks to a decision of ours or the end of the game. What is not ours
+    /// (the others' planning, the requests that are not ours or do not branch) the team's rule of
+    /// thumb answers. `resp` is the answer that the advance applies first.
     fn advance(&mut self, st: &mut State, mut resp: Option<Sel>) -> Result<Decision, SearchError> {
         self.s.guard.begin_advance();
         loop {
             self.s.guard.step()?;
-            // `_check_deadline` dentro do laço do simulador (`engine.py:603`).
+            // `_check_deadline` inside the simulator loop (`engine.py:603`).
             self.check()?;
             if let Some(sel) = resp.take() {
                 self.s.guard.transition(st)?;
@@ -217,8 +217,8 @@ impl Engine<'_> {
                 if self.owned_request(req) && branchable(req) {
                     return Ok(Decision::Input);
                 }
-                // Pedido de outro (ou sem ramo, como o upgrade): a regra de bolso responde. A
-                // resposta só é aplicada na volta seguinte (o `known_fingerprint` do Python).
+                // Someone else's request (or one with no branch, like the upgrade): the rule of thumb answers. The
+                // answer is only applied on the next turn (Python's `known_fingerprint`).
                 let fp = self.s.guard.fingerprint(st);
                 self.s.guard.transition(st)?;
                 if self.s.guard.repeated_input(fp) {
@@ -229,8 +229,8 @@ impl Engine<'_> {
                     Some(Answer::Sel(sel)) => resp = Some(sel),
                     Some(Answer::Skip) => resp = Some(Sel::Choice(Choice::Skip)),
                     Some(Answer::Upgrade { card, .. }) => resp = Some(Sel::Card(card)),
-                    // O upgrade se abstém quando não há o que oferecer agora: o condutor avança a
-                    // pilha e pergunta de novo (a guarda acima pega o laço).
+                    // The upgrade abstains when there is nothing to offer right now: the conductor advances the
+                    // stack and asks again (the guard above catches the loop).
                     None if kind == ReqKind::UpgradePhase => process_stack(self.game, st),
                     None => return Err(SearchError::NoAnswer("an environment request")),
                 }
@@ -242,7 +242,7 @@ impl Engine<'_> {
                 if self.owned.contains(&hero) {
                     return Ok(Decision::Card { hero, window });
                 }
-                // O compromisso de quem não é nosso (colega ou inimigo): a regra de bolso do time.
+                // The commitment of someone who is not ours (a teammate or an enemy): the team's rule of thumb.
                 let fp = self.s.guard.fingerprint(st);
                 self.s.guard.transition(st)?;
                 if self.s.guard.repeated_planning(fp, hero, window) {
@@ -252,7 +252,7 @@ impl Engine<'_> {
                 self.apply_plan(st, hero, plan)?;
                 continue;
             }
-            // Ninguém deve nada: empurra a pilha (`session.advance()` sem resposta).
+            // Nobody owes anything: pushes the stack (`session.advance()` without an answer).
             self.s.guard.transition(st)?;
             let before = self.s.guard.fingerprint(st);
             process_stack(self.game, st);
@@ -265,8 +265,8 @@ impl Engine<'_> {
         }
     }
 
-    /// Aplica o planejamento de `hero` (o da regra de bolso ou o nosso) e, se fechou a fase, roda a
-    /// pilha: o que o condutor faz em `apply`.
+    /// Applies `hero`'s planning (the rule of thumb's or ours) and, if it closed the phase, runs the
+    /// stack: what the conductor does in `apply`.
     fn apply_plan(&mut self, st: &mut State, hero: u8, plan: Plan) -> Result<(), SearchError> {
         match plan {
             Plan::Commit(card) => commit_card(self.game, st, hero, card),
@@ -280,8 +280,8 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// `_Simulator.apply_ours`: aplica o lance `key` da decisão (`None`: a decisão forçada, o
-    /// passe da mão vazia) e anda até a próxima.
+    /// `_Simulator.apply_ours`: applies the decision's move `key` (`None`: the forced decision, the
+    /// empty-hand pass) and walks to the next.
     fn apply_ours(
         &mut self,
         st: &mut State,
@@ -329,8 +329,8 @@ impl Engine<'_> {
         legal_keys(st, decision, out);
     }
 
-    /// `_decision_owner_id`: o dono da decisão. Num pedido de time, quem já era o dono, se é do
-    /// time, senão o dono da raiz.
+    /// `_decision_owner_id`: the decision's owner. In a team request, whoever was already the owner, if they are on the
+    /// team, otherwise the root's owner.
     fn track_owner(&mut self, st: &State, decision: Decision) {
         match decision {
             Decision::Card { hero, .. } => self.cur_owner = hero,
@@ -353,15 +353,15 @@ impl Engine<'_> {
         }
     }
 
-    /// `terminal_reward`: 1 se o time que busca ganhou, 0 se perdeu; falha fechada sem vencedor.
+    /// `terminal_reward`: 1 if the searching team won, 0 if it lost; fails closed with no winner.
     fn terminal_reward(&self, st: &State) -> Result<f64, SearchError> {
         terminal_reward(self.game, st, self.team)
     }
 
-    // --- a continuação ----------------------------------------------------------------------
+    // --- the continuation ----------------------------------------------------------------------
 
-    /// `AgentContinuationPolicy.choose`: o lance da regra de bolso numa decisão nossa; tem de ser
-    /// um dos legais.
+    /// `AgentContinuationPolicy.choose`: the rule of thumb's move in a decision of ours; it has to be
+    /// one of the legal ones.
     fn continuation(
         &mut self,
         st: &State,
@@ -371,8 +371,8 @@ impl Engine<'_> {
         continuation_key(self.thumb, self.game, st, decision, legal)
     }
 
-    /// `_rollout` (`BOUNDED_CONTINUATION`): a regra de bolso joga por nós até `cutoff_rounds`
-    /// rodadas passarem; depois a folha dá a nota. Devolve a recompensa em [0, 1].
+    /// `_rollout` (`BOUNDED_CONTINUATION`): the rule of thumb plays for us until `cutoff_rounds`
+    /// rounds go by; then the leaf gives the score. Returns the reward in [0, 1].
     fn rollout(&mut self, st: &mut State, decision: Decision) -> Result<f64, SearchError> {
         self.s.guard.begin_rollout();
         let mut legal = std::mem::take(&mut self.s.legal_roll);
@@ -402,8 +402,8 @@ impl Engine<'_> {
             let key = self.continuation(st, decision, legal)?;
             decision = self.apply_ours(st, decision, Some(key))?;
         }
-        // O passe forçado da mão vazia é transição do motor, não decisão: passa por ele mesmo com
-        // a continuação encerrada, para a folha nunca avaliar uma posição antes dele.
+        // The forced pass of the empty hand is an engine transition, not a decision: it passes through it even with
+        // the continuation ended, so that the leaf never evaluates a position before it.
         while decision != Decision::Over {
             self.track_owner(st, decision);
             self.legal_of(st, decision, legal);
@@ -436,10 +436,10 @@ impl Engine<'_> {
 
     // --- o prior -----------------------------------------------------------------------------
 
-    /// `HeuristicPrior.score`: a nota estática da regra de bolso para cada lance de `legal`
-    /// (0 onde o lance não tem nota: o "terminei", o "SKIP" de `can_skip`). `out` é limpo antes.
+    /// `HeuristicPrior.score`: the rule of thumb's static score for each move in `legal`
+    /// (0 where the move has no score: the "I'm done", the `can_skip` "SKIP"). `out` is cleared first.
     ///
-    /// `root`: a nota é a do prior da raiz, que pode ter regra de bolso própria (`root_prior`).
+    /// `root`: the score is that of the root's prior, which may have its own rule of thumb (`root_prior`).
     fn scores_for(
         &mut self,
         st: &State,
@@ -475,7 +475,7 @@ impl Engine<'_> {
                 };
                 thumb.score_options(self.game, st, req, &mut self.s.option_scores);
                 for key in legal {
-                    // A primeira opção com a chave (`key not in scores`).
+                    // The first option with the key (`key not in scores`).
                     let score = req
                         .options
                         .iter()
@@ -488,15 +488,15 @@ impl Engine<'_> {
         }
     }
 
-    /// `sorted(legal, key=weights, reverse=True)`: os índices de `legal` do maior ao menor peso,
-    /// os empatados na ordem de `legal` (a ordenação é estável).
+    /// `sorted(legal, key=weights, reverse=True)`: the indices of `legal` from the largest to the smallest weight,
+    /// ties in the order of `legal` (the sort is stable).
     fn order_by(weights: &[f64], order: &mut Vec<u32>) {
         order.clear();
         order.extend(0..weights.len() as u32);
         order.sort_by(|&a, &b| weights[b as usize].total_cmp(&weights[a as usize]));
     }
 
-    // --- uma simulação -----------------------------------------------------------------------
+    // --- a simulation -----------------------------------------------------------------------
 
     fn matches_root(&self, st: &State, decision: Decision, kind: RootKind) -> bool {
         match (kind, decision) {
@@ -509,7 +509,7 @@ impl Engine<'_> {
         }
     }
 
-    /// `_simulate`: uma iteração do ISMCTS numa cópia sorteada do estado.
+    /// `_simulate`: one ISMCTS iteration on a drawn copy of the state.
     fn simulate(
         &mut self,
         st: &State,
@@ -557,7 +557,7 @@ impl Engine<'_> {
                 self.legal_of(&world, decision, legal);
             }
             if legal.is_empty() {
-                // Decisão forçada (a mão vazia): sem ramo, só avança.
+                // Forced decision (the empty hand): no branch, it only advances.
                 let fp = self.s.guard.fingerprint(&world);
                 self.s.guard.forced(fp, false, &world)?;
                 decision = self.apply_ours(&mut world, decision, None)?;
@@ -576,7 +576,7 @@ impl Engine<'_> {
             };
 
             if self.tree.should_expand(node, legal, widen_c, widen_alpha) {
-                // A abertura mostra primeiro o lance que o prior nota mais alto.
+                // The opening shows first the move that the prior scores highest.
                 let ordered = if self.cfg.use_prior {
                     if is_root {
                         Self::order_by(&self.s.root_weights, &mut self.s.order);
@@ -596,14 +596,14 @@ impl Engine<'_> {
                 if is_root {
                     child_of_root = Some(at);
                 }
-                // `_evaluate_selected_edge`: o lance e a continuação.
+                // `_evaluate_selected_edge`: the move and the continuation.
                 let reached = self.apply_ours(&mut world, decision, Some(legal[at]))?;
                 value = Some(self.rollout(&mut world, reached)?);
                 break;
             }
 
-            // `node.select`: o root usa o prior (PUCT); fora dele, o UCB1 (ou o PUCT, com
-            // `puct_c` positivo, sobre o softmax das notas do nó).
+            // `node.select`: the root uses the prior (PUCT); outside it, UCB1 (or PUCT, with
+            // positive `puct_c`, over the softmax of the node's scores).
             let (puct_c, use_priors) = if is_root {
                 (
                     self.cfg.root_puct_c.unwrap_or(self.cfg.puct_c),
@@ -664,10 +664,10 @@ impl Engine<'_> {
         })
     }
 
-    // --- a busca -----------------------------------------------------------------------------
+    // --- the search -----------------------------------------------------------------------------
 
-    /// `search` e `ISMCTSStrategy.select`: valida a raiz, pontua o prior, roda as simulações e
-    /// aplica a trava.
+    /// `search` and `ISMCTSStrategy.select`: validates the root, scores the prior, runs the simulations and
+    /// applies the lock.
     pub(crate) fn search<W: Watch>(
         &mut self,
         st: &State,
@@ -683,8 +683,8 @@ impl Engine<'_> {
         self.s.root_stats.clear();
         self.s.root_stats.resize(legal.len(), None);
 
-        // A raiz é validada numa cópia só: o simulador tem de chegar à decisão dita, e os lances
-        // de quem chama têm de ser os do motor (o mesmo conjunto, em qualquer ordem).
+        // The root is validated on a single copy: the simulator has to reach the stated decision, and the caller's
+        // moves have to be the engine's (the same set, in any order).
         let mut validation = st.clone();
         self.s.guard.begin_sim();
         let surfaced = self.advance(&mut validation, None)?;
@@ -715,7 +715,7 @@ impl Engine<'_> {
             });
         }
 
-        // O prior da raiz, uma vez, na posição de verdade.
+        // The root's prior, once, on the real position.
         if self.cfg.use_prior {
             let mut weights = std::mem::take(&mut self.s.root_weights);
             self.scores_for(&validation, surfaced, legal, &mut weights, true);
@@ -740,7 +740,7 @@ impl Engine<'_> {
         let root_has_prior = *has_priors;
         let mut simulations = 0;
         for _ in 0..self.cfg.iterations {
-            // Cada simulação começa conferindo o prazo (`_check_deadline` do laço de `search`).
+            // Each simulation starts by checking the deadline (`search`'s loop `_check_deadline`).
             let sim = if self.control.active() {
                 self.check_now().and_then(|()| {
                     self.simulate_watched(st, root.kind, legal, root_has_prior, watch)
@@ -750,14 +750,14 @@ impl Engine<'_> {
             };
             match sim {
                 Ok(()) => simulations += 1,
-                // O prazo passou no meio da busca: fica o que já foi somado (a retropropagação só
-                // acontece depois de uma simulação inteira), a não ser que nada tenha acabado.
+                // The deadline passed in the middle of the search: what was already summed stays (the backpropagation only
+                // happens after a whole simulation), unless nothing finished.
                 Err(SearchError::Deadline) if self.tree.node(ROOT).visits > 0 => break,
                 Err(e) => return Err(e),
             }
         }
 
-        // `choose_root_action(root, legal, None, None)`: o filho mais robusto.
+        // `choose_root_action(root, legal, None, None)`: the most robust child.
         for (i, key) in legal.iter().enumerate() {
             self.s.root_stats[i] = self.tree.child(ROOT, *key).map(|c| {
                 let n = self.tree.node(c);
@@ -798,7 +798,7 @@ impl Engine<'_> {
         })
     }
 
-    /// Uma simulação e o aviso a quem a observa.
+    /// A simulation and the notice to whoever observes it.
     fn simulate_watched<W: Watch>(
         &mut self,
         st: &State,

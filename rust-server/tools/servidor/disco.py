@@ -1,31 +1,31 @@
-"""Partida acabada depois do reinício, descarga da memória e erros de disco (lote D da varredura).
+"""Game finished after the restart, memory unload and disk errors (batch D of the sweep).
 
-O mesmo roteiro no servidor Python de referência e no Rust, com a mesma semente, tem de dar as
-mesmas respostas (`comparar_rest.py` compara as duas saídas). Tudo vai pelo REST. O servidor é
-subido e morto por aqui; a pasta de dados é a mesma entre os reinícios.
+The same script on the reference Python server and on Rust, with the same seed, must give the
+same answers (`comparar_rest.py` compares the two outputs). Everything goes through REST. The server is
+brought up and killed from here; the data folder is the same across restarts.
 
-Uso (da raiz do repo; só a biblioteca padrão, o Python da referência só sobe o servidor dele):
-  python3 tools/servidor/disco.py python 8480 <pasta> <saida.jsonl> --roteiro acabada
-  python3 tools/servidor/disco.py rust 8481 <pasta> <saida.jsonl> --roteiro acabada --semente <a do Python>
+Usage (from the repo root; standard library only, the reference's Python only brings up its own server):
+  python3 tools/servidor/disco.py python 8480 <folder> <output.jsonl> --roteiro acabada
+  python3 tools/servidor/disco.py rust 8481 <folder> <output.jsonl> --roteiro acabada --semente <Python's>
   python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl>
 
-Os roteiros (`--roteiro`):
-- `acabada`: uma partida `QUICK` jogada até o `winner`; as três visões; as recusas depois do fim; a
-  descarga da memória (no Python, `unload_idle_finished_games` pela rota de teste `/_test/unload` de
-  `subir_python.py`; no Rust, `GOA2_MAX_GAMES=1` e uma partida nova tira a acabada da memória); as
-  visões de novo (a partida volta do disco); SIGKILL e as visões; o link; SIGTERM e as visões.
-- `corrompida`: oito partidas em andamento (uma sã); o arquivo de save de cada uma estragado de um
-  jeito (vazio, lixo, cortado, `{}`, lista, JSON sem a chave principal, e a pasta inteira trocada por
-  um arquivo); o reinício; o que cada token responde, e a partida sã e uma nova seguem.
-- `permissao`: as pastas de dados viram só leitura (chmod 555) no meio da partida, e depois sem nenhuma
-  permissão (000) antes de um reinício.
-- `cheio`: as pastas de dados num `tmpfs` quase cheio (o script se refaz dentro de `unshare -Urm`, o
-  espaço livre acaba de verdade: `ENOSPC`); a partida segue, e o que sobrou volta depois do reinício.
+The scripts (`--roteiro`):
+- `acabada`: a `QUICK` game played to the `winner`; the three views; the refusals after the end; the
+  memory unload (in Python, `unload_idle_finished_games` through the `/_test/unload` test route of
+  `subir_python.py`; in Rust, `GOA2_MAX_GAMES=1` and a new game takes the finished one out of memory); the
+  views again (the game comes back from disk); SIGKILL and the views; the link; SIGTERM and the views.
+- `corrompida`: eight games in progress (one healthy); each one's save file ruined in a
+  different way (empty, garbage, truncated, `{}`, list, JSON without the main key, and the whole folder replaced by
+  a file); the restart; what each token answers, and the healthy game and a new one carry on.
+- `permissao`: the data folders become read-only (chmod 555) in the middle of the game, and then without any
+  permission (000) before a restart.
+- `cheio`: the data folders on an almost full `tmpfs` (the script redoes itself inside `unshare -Urm`, the free
+  space really runs out: `ENOSPC`); the game goes on, and what is left comes back after the restart.
 
-Cada linha da saída é `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`; ids sorteados viram
-`<id1>`... na ordem de aparição, o id da partida `<partida>` (e `<partida-k>` nas outras).
+Each line of the output is `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`; drawn ids become
+`<id1>`... in order of appearance, the game's id `<game>` (and `<game-k>` in the others).
 
-Respeita a regra do PC de trabalho: o servidor sobe com `taskset -c 4-7,12-15 nice -n 19`.
+Respects the work PC's rule: the server comes up with `taskset -c 4-7,12-15 nice -n 19`.
 """
 
 import argparse
@@ -51,7 +51,7 @@ _args.add_argument("saida")
 _args.add_argument("--roteiro", required=True, choices=["acabada", "corrompida", "permissao", "cheio"])
 _args.add_argument("--semente", type=int, default=0)
 _args.add_argument("--binario", default=os.path.join(ROOT, "target/release/goa2-server"))
-_args.add_argument("--livre", type=int, default=2048, help="bytes livres no tmpfs do roteiro `cheio`")
+_args.add_argument("--livre", type=int, default=2048, help="free bytes in the tmpfs of the `cheio` scenario")
 _args.add_argument("--no-namespace", action="store_true", help=argparse.SUPPRESS)
 opts = _args.parse_args()
 
@@ -61,8 +61,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 PY = opts.servidor == "python"
 
 if opts.roteiro == "cheio" and not opts.no_namespace:
-    # O espaço livre acaba de verdade: um `tmpfs` pequeno montado dentro de um espaço de nomes de
-    # usuário (sem root). O roteiro inteiro roda lá dentro, para o servidor reiniciado ver o mesmo disco.
+    # The free space really runs out: a small `tmpfs` mounted inside a user namespace (no root). The
+    # whole script runs in there, so the restarted server sees the same disk.
     os.makedirs(DIR, exist_ok=True)
     inner = " ".join(shlex.quote(a) for a in [sys.executable, *sys.argv, "--no-namespace"])
     os.execvp("unshare", ["unshare", "-Urm", "sh", "-c",
@@ -72,7 +72,7 @@ ID_RE = re.compile(r"\b[0-9a-f]{32}\b")
 out = open(opts.saida, "w")
 seen_ids = {}
 counter = 0
-GAMES = {}  # id da partida -> rótulo (`<partida>`, `<partida-2>`...)
+GAMES = {}  # game id -> label (`<game>`, `<game-2>`...)
 proc = None
 
 
@@ -96,7 +96,7 @@ def server_env():
 def start():
     global proc
     os.makedirs(DIR, exist_ok=True)
-    log = open(DIR + ".server.log", "ab")  # fora da pasta: no `cheio` ela é um tmpfs que some
+    log = open(DIR + ".server.log", "ab")  # outside the folder: in `cheio` it is a tmpfs that disappears
     pin = ["taskset", "-c", "4-7,12-15", "nice", "-n", "19"]
     if PY:
         env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src", "GOA2_TEST_UNLOAD": "1"}
@@ -109,7 +109,7 @@ def start():
         if opts.semente:
             env["GOA2_TEST_SEED"] = str(opts.semente)
         if opts.roteiro == "acabada":
-            env["GOA2_MAX_GAMES"] = "1"  # a partida nova tira a acabada da memória (a descarga do Rust)
+            env["GOA2_MAX_GAMES"] = "1"  # the new game takes the finished one out of memory (Rust's unload)
         cmd = pin + [opts.binario]
         cwd = DIR
     proc = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=log, stderr=log)
@@ -126,7 +126,7 @@ def start():
 
 
 def stop(sig):
-    if PY and os.environ.get("GOA2_PY_COV"):  # a medição de cobertura grava antes do SIGKILL
+    if PY and os.environ.get("GOA2_PY_COV"):  # the coverage measurement records before the SIGKILL
         try:
             http("POST", "/_test/cov")
         except Exception:
@@ -142,7 +142,7 @@ def stop(sig):
 def restart(label, sig):
     stop(sig)
     up = start()
-    note(f"{label}: o servidor voltou", {"subiu": up})
+    note(f"{label}: the server came back", {"subiu": up})
     return up
 
 
@@ -158,12 +158,12 @@ def http(method, path, body=None, token=None, timeout=60):
             return res.status, res.read().decode()
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
-    except OSError as e:  # o servidor caiu no meio: é um resultado, não um erro da sonda
+    except OSError as e:  # the server went down in the middle: it is a result, not a probe error
         return 0, json.dumps({"_erro": type(e).__name__})
 
 
 def note(label, shown):
-    """Uma linha sem pedido (o que o roteiro quer registrar)."""
+    """A line without a request (what the script wants to record)."""
     global counter
     counter += 1
     line = {"n": counter, "rotulo": label, "metodo": "-", "caminho": "-", "status": 0,
@@ -173,7 +173,7 @@ def note(label, shown):
 
 
 def call(label, method, path, token=None, body=None, show=None, quiet=False, timeout=60):
-    """Um pedido: grava a resposta (ids anônimos) e devolve `(status, corpo lido)`."""
+    """A request: records the answer (anonymous ids) and returns `(status, body read)`."""
     global counter
     status, text = http(method, path, body, token, timeout)
     try:
@@ -184,7 +184,7 @@ def call(label, method, path, token=None, body=None, show=None, quiet=False, tim
         return status, parsed
     shown = parsed
     if method == "POST" and path == "/games" and status == 201:
-        shown = {"game_id": "<partida>", "player_tokens": [{**p, "token": "<token>"} for p in parsed["player_tokens"]],
+        shown = {"game_id": "<game>", "player_tokens": [{**p, "token": "<token>"} for p in parsed["player_tokens"]],
                  "spectator_token": "<token>"}
     if method == "GET" and path == "/heroes":
         shown = {"heroes": isinstance(parsed, list) and len(parsed) > 0}
@@ -219,7 +219,7 @@ def pick(req, hero_id, i=0):
     if t == "UPGRADE_PHASE":
         mine = req["players"][hero_id]
         return {"hero_id": hero_id, "card_id": mine["options"][i % len(mine["options"])]["pair"][0]}
-    raise ValueError(f"tipo de pedido sem regra: {t}")
+    raise ValueError(f"request type with no rule: {t}")
 
 
 def own_hero(view, hero_id):
@@ -231,17 +231,17 @@ def own_hero(view, hero_id):
 
 
 class Game:
-    """Uma partida criada por aqui: tokens e o jogo dos dois heróis."""
+    """A game created from here: tokens and the game of the two heroes."""
 
     def __init__(self, name, tipo="QUICK", **extra):
         body = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"],
                 "cheats_enabled": True, "game_type": tipo, "time_control": None, "player_names": {}, **extra}
-        status, created = call(f"cria {name}", "POST", "/games", body=body)
+        status, created = call(f"creates {name}", "POST", "/games", body=body)
         self.ok = status == 201
         if not self.ok:
             return
         self.id = created["game_id"]
-        GAMES[self.id] = f"<partida{'' if not GAMES else '-' + str(len(GAMES) + 1)}>"
+        GAMES[self.id] = f"<game{'' if not GAMES else '-' + str(len(GAMES) + 1)}>"
         self.me = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
         self.spectator = created["spectator_token"]
         self.path = f"/games/{self.id}"
@@ -252,11 +252,11 @@ class Game:
         return call(label, "GET", self.path, token=token, show=show, quiet=quiet)
 
     def views(self, tag, show=None):
-        return {w: self.view(f"vê {w[5:] if w.startswith('hero_') else w} ({tag})", w, show)[1]
+        return {w: self.view(f"sees {w[5:] if w.startswith('hero_') else w} ({tag})", w, show)[1]
                 for w in ("hero_arien", "hero_brogan", "espectador")}
 
     def step(self, quiet=True):
-        """Uma decisão de quem pode (primeiro Arien, depois Brogan): `fim`, `respondeu`, `planejou` ou `parado`."""
+        """A decision by whoever can (first Arien, then Brogan): `fim`, `respondeu`, `planejou` or `parado`."""
         self.i += 1
         for hero in ("hero_arien", "hero_brogan"):
             status, body = self.view("", hero, quiet=True)
@@ -268,13 +268,13 @@ class Game:
             mine = own_hero(body["view"], hero)
             tag = hero[5:]
             if request:
-                s, _ = call(f"responde {tag}", "POST", self.path + "/input", token=self.me[hero], quiet=quiet,
+                s, _ = call(f"answers {tag}", "POST", self.path + "/input", token=self.me[hero], quiet=quiet,
                             body={"request_id": request["request_id"], "selection": pick(request, hero, self.i)})
                 if s == 200:
                     return "respondeu"
             elif body["view"]["phase"] == "PLANNING" and mine["current_turn_card"] is None:
                 if mine["hand"]:
-                    call(f"joga {tag}", "POST", self.path + "/cards", token=self.me[hero], quiet=quiet,
+                    call(f"plays {tag}", "POST", self.path + "/cards", token=self.me[hero], quiet=quiet,
                          body={"card_id": mine["hand"][self.i % len(mine["hand"])]["id"]})
                 else:
                     call(f"passa {tag}", "POST", self.path + "/pass", token=self.me[hero], quiet=quiet)
@@ -297,7 +297,7 @@ class Game:
 
 
 def resume(body):
-    """O que importa de uma resposta de `GET /games/{id}` sem depender da semente."""
+    """What matters from an answer of `GET /games/{id}` without depending on the seed."""
     if not isinstance(body, dict) or "view" not in body:
         return body
     request = body.get("input_request")
@@ -306,21 +306,21 @@ def resume(body):
 
 
 def saves(game):
-    """O arquivo de save de cada servidor (o que o reinício lê)."""
+    """Each server's save file (what the restart reads)."""
     sub = f"{game.id}.json" if PY else f"{game.id}.meta.json"
     return os.path.join(DIR, "games", sub)
 
 
 def post_end_refusals(g):
     for label, method, sub, token, body in [
-        ("joga carta depois do fim", "POST", "/cards", g.me["hero_arien"], {"card_id": "x"}),
-        ("passa depois do fim", "POST", "/pass", g.me["hero_arien"], None),
-        ("desfaz carta depois do fim", "POST", "/uncommit", g.me["hero_arien"], None),
-        ("responde depois do fim", "POST", "/input", g.me["hero_arien"], {"request_id": "x", "selection": "x"}),
-        ("rollback depois do fim", "POST", "/rollback", g.me["hero_arien"], None),
-        ("advance depois do fim", "POST", "/advance", g.me["hero_arien"], None),
-        ("ouro depois do fim", "POST", "/cheats/gold", g.me["hero_arien"], {"hero_id": "hero_arien", "amount": 1}),
-        ("pronto depois do fim", "POST", "/ready", g.me["hero_arien"], {"ready": True}),
+        ("plays card after the end", "POST", "/cards", g.me["hero_arien"], {"card_id": "x"}),
+        ("passes after the end", "POST", "/pass", g.me["hero_arien"], None),
+        ("undoes card after the end", "POST", "/uncommit", g.me["hero_arien"], None),
+        ("answers after the end", "POST", "/input", g.me["hero_arien"], {"request_id": "x", "selection": "x"}),
+        ("rollback after the end", "POST", "/rollback", g.me["hero_arien"], None),
+        ("advance after the end", "POST", "/advance", g.me["hero_arien"], None),
+        ("gold after the end", "POST", "/cheats/gold", g.me["hero_arien"], {"hero_id": "hero_arien", "amount": 1}),
+        ("ready after the end", "POST", "/ready", g.me["hero_arien"], {"ready": True}),
     ]:
         call(label, method, g.path + sub, token=token, body=body)
 
@@ -328,37 +328,37 @@ def post_end_refusals(g):
 def roteiro_acabada():
     g = Game("a")
     chegou = g.play_to_end()
-    note("a partida chegou ao fim", {"fim": chegou})
-    shown = g.views("no fim", resume)
+    note("the game reached the end", {"fim": chegou})
+    shown = g.views("at the end", resume)
     post_end_refusals(g)
-    call("partida que não existe", "GET", "/games/" + "0" * 32, token=g.me["hero_arien"])
-    call("sem token", "GET", g.path)
-    # A descarga da memória. Python: `unload_idle_finished_games` por uma rota de teste (a rotina de
-    # verdade, sem esperar a hora ociosa). Rust: o teto de uma partida na memória (`GOA2_MAX_GAMES=1`): a
-    # criação de outra partida tira a acabada (parada, sem conexão) do índice carregado.
+    call("game that does not exist", "GET", "/games/" + "0" * 32, token=g.me["hero_arien"])
+    call("no token", "GET", g.path)
+    # The memory unload. Python: `unload_idle_finished_games` through a test route (the real routine,
+    # without waiting for the idle time). Rust: the cap of one game in memory (`GOA2_MAX_GAMES=1`): creating
+    # another game takes the finished one (stopped, without a connection) out of the loaded index.
     if PY:
         _, r = call("descarga", "POST", "/_test/unload", quiet=True)
-        print("descarga da memória (Python): partidas descarregadas =", r.get("unloaded"))
-    h = Game("b (empurra a descarga no Rust)")
-    after = g.views("depois da descarga", resume)
-    note("as visões não mudaram com a descarga", {"iguais": after == shown})
-    h.view("a partida nova segue", "hero_arien", resume)
-    restart("reinício 1 (SIGKILL com a partida acabada no disco)", signal.SIGKILL)
-    g.views("depois do reinício 1", resume)
+        print("memory unload (Python): games unloaded =", r.get("unloaded"))
+    h = Game("b (pushes the unload in Rust)")
+    after = g.views("after the unload", resume)
+    note("the views did not change with the unload", {"iguais": after == shown})
+    h.view("the new game carries on", "hero_arien", resume)
+    restart("restart 1 (SIGKILL with the finished game on disk)", signal.SIGKILL)
+    g.views("after restart 1", resume)
     post_end_refusals(g)
-    # O Python assa o link refazendo as 1.100 decisões (minutos); o Rust, em segundos.
-    call("link da partida acabada", "POST", g.path + "/share", token=g.me["hero_arien"], timeout=900,
+    # Python bakes the link by redoing the 1,100 decisions (minutes); Rust, in seconds.
+    call("finished game's link", "POST", g.path + "/share", token=g.me["hero_arien"], timeout=900,
          show=lambda b: {"chaves": sorted(b) if isinstance(b, dict) else b})
-    call("a outra partida depois do reinício", "GET", h.path, token=h.me["hero_arien"], show=resume)
-    restart("reinício 2 (SIGTERM)", signal.SIGTERM)
-    g.views("depois do reinício 2", resume)
-    call("cria depois do reinício", "POST", "/games", body={
+    call("the other game after the restart", "GET", h.path, token=h.me["hero_arien"], show=resume)
+    restart("restart 2 (SIGTERM)", signal.SIGTERM)
+    g.views("after restart 2", resume)
+    call("creates after the restart", "POST", "/games", body={
         "map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"],
         "cheats_enabled": False, "game_type": "LONG", "time_control": None, "player_names": {}})
 
 
 def estraga(path, how):
-    """Estraga o arquivo de save. `how` diz o jeito."""
+    """Ruins the save file. `how` says the way."""
     if how == "vazio":
         open(path, "w").close()
     elif how == "lixo":
@@ -398,25 +398,25 @@ def roteiro_corrompida():
         if k != "sa":
             estraga(saves(g), k)
     up = start()
-    note("o servidor subiu com os saves estragados", {"subiu": up})
+    note("the server came up with the ruined saves", {"subiu": up})
     if not up:
         return
     files = {k: {"save": os.path.exists(saves(g)),
                  "replay": os.path.exists(os.path.join(DIR, "replays", f"{g.id}.jsonl"))}
              for k, g in games.items()}
-    note("os arquivos de cada partida depois da subida (nada é apagado)", files)
+    note("each game's files after the start-up (nothing is deleted)", files)
     for k, g in games.items():
-        call(f"partida `{k}`", "GET", g.path, token=g.me["hero_arien"], show=resume)
-        call(f"partida `{k}` (espectador)", "GET", g.path, token=g.spectator, show=resume)
+        call(f"game `{k}`", "GET", g.path, token=g.me["hero_arien"], show=resume)
+        call(f"game `{k}` (spectator)", "GET", g.path, token=g.spectator, show=resume)
     games["sa"].play(4)
-    games["sa"].view("a sã segue", "hero_arien", resume)
-    n = Game("nova depois dos estragos")
+    games["sa"].view("the healthy one carries on", "hero_arien", resume)
+    n = Game("new after the ruin")
     n.play(4)
     n.view("a nova segue", "hero_arien", resume)
-    restart("reinício depois dos estragos (SIGKILL)", signal.SIGKILL)
+    restart("restart after the ruin (SIGKILL)", signal.SIGKILL)
     for k, g in games.items():
-        call(f"partida `{k}` depois do segundo reinício", "GET", g.path, token=g.me["hero_arien"], show=resume)
-    call("a nova depois do segundo reinício", "GET", n.path, token=n.me["hero_arien"], show=resume)
+        call(f"game `{k}` after the second restart", "GET", g.path, token=g.me["hero_arien"], show=resume)
+    call("the new one after the second restart", "GET", n.path, token=n.me["hero_arien"], show=resume)
 
 
 def modo(path, mode):
@@ -426,95 +426,95 @@ def modo(path, mode):
 def roteiro_permissao():
     a = Game("a")
     a.play(6)
-    a.views("sã", resume)
+    a.views("healthy", resume)
     subs = ["games", "replays", "logs"]
     data = ["games", "replays"]
-    # Só leitura: as pastas da partida e os arquivos que já existem nelas (o Rust acrescenta ao log
-    # existente, que uma pasta sem escrita não impede; o arquivo sem escrita, sim).
+    # Read only: the game's folders and the files that already exist in them (Rust appends to the
+    # existing log, which a folder without write permission does not prevent; a file without write permission does).
     files = [os.path.join(DIR, sub, f) for sub in data for f in os.listdir(os.path.join(DIR, sub))]
     for path in files:
         modo(path, 0o444)
     for sub in data:
         modo(os.path.join(DIR, sub), 0o555)
-    note("as pastas e os arquivos de dados viraram só leitura", {"modo": "555/444"})
+    note("the folders and data files became read-only", {"modo": "555/444"})
     try:
         a.play(6)
-        a.view("a partida segue", "hero_arien", resume)
-        b = Game("b com os dados só leitura")
+        a.view("the game carries on", "hero_arien", resume)
+        b = Game("b with read-only data")
         if b.ok:
             b.play(4)
             b.view("a nova segue", "hero_arien", resume)
-        call("rollback com os dados só leitura", "POST", a.path + "/rollback", token=a.me["hero_arien"])
-        call("link com os dados só leitura", "POST", a.path + "/share", token=a.me["hero_arien"],
+        call("rollback with read-only data", "POST", a.path + "/rollback", token=a.me["hero_arien"])
+        call("link with read-only data", "POST", a.path + "/share", token=a.me["hero_arien"],
              show=lambda x: {"chaves": sorted(x) if isinstance(x, dict) else x})
     finally:
         for sub in data:
             modo(os.path.join(DIR, sub), 0o755)
         for path in files:
             modo(path, 0o644)
-    note("os dados voltaram a gravar", {"modo": "755/644"})
+    note("the data can be written again", {"modo": "755/644"})
     a.play(2)
     here = resume(a.view("", "hero_arien", quiet=True)[1])
-    restart("reinício com os dados bons (SIGKILL)", signal.SIGKILL)
-    _, back = call("a partida `a` depois do reinício", "GET", a.path, token=a.me["hero_arien"], show=resume)
-    note("a partida `a` voltou no mesmo ponto em que estava", {"igual": resume(back) == here})
+    restart("restart with good data (SIGKILL)", signal.SIGKILL)
+    _, back = call("game `a` after the restart", "GET", a.path, token=a.me["hero_arien"], show=resume)
+    note("game `a` came back at the same point it was at", {"igual": resume(back) == here})
     if b.ok:
-        call("a partida `b` depois do reinício", "GET", b.path, token=b.me["hero_arien"], show=resume)
+        call("game `b` after the restart", "GET", b.path, token=b.me["hero_arien"], show=resume)
     new_game = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"],
                 "cheats_enabled": False, "game_type": "LONG", "time_control": None, "player_names": {}}
-    # (a) só as pastas da partida (save e log de decisões) sem permissão; (b) todas, as de log também.
+    # (a) only the game's folders (save and decision log) without permission; (b) all, the log ones too.
     for names in (["games", "replays"], subs):
         for sub in names:
             modo(os.path.join(DIR, sub), 0o000)
-        note(f"as pastas {'+'.join(names)} ficaram sem nenhuma permissão", {"modo": "000"})
+        note(f"the folders {'+'.join(names)} were left with no permission at all", {"modo": "000"})
         try:
-            restart(f"reinício com {'+'.join(names)} sem permissão (SIGKILL)", signal.SIGKILL)
-            call("a partida `a` com as pastas sem permissão", "GET", a.path, token=a.me["hero_arien"], show=resume)
-            call("cria com as pastas sem permissão", "POST", "/games", body=new_game)
+            restart(f"restart with {'+'.join(names)} without permission (SIGKILL)", signal.SIGKILL)
+            call("game `a` with the folders without permission", "GET", a.path, token=a.me["hero_arien"], show=resume)
+            call("creates with the folders without permission", "POST", "/games", body=new_game)
         finally:
             for sub in subs:
                 modo(os.path.join(DIR, sub), 0o755)
-        restart("reinício, pastas liberadas de novo (SIGKILL)", signal.SIGKILL)
-        call("a partida `a` com as pastas liberadas", "GET", a.path, token=a.me["hero_arien"], show=resume)
+        restart("restart, folders released again (SIGKILL)", signal.SIGKILL)
+        call("game `a` with the folders released", "GET", a.path, token=a.me["hero_arien"], show=resume)
 
 
 def roteiro_cheio():
-    # O tmpfs de 1 MiB cabe a gravação inteira do Python (~150 KB, mais o arquivo temporário). A partida
-    # `a` nasce sã; depois um arquivo de enchimento deixa só `--livre` bytes; ela segue jogando com o disco
-    # cheio; o disco é liberado SEM reiniciar (o Python grava o estado inteiro na jogada seguinte; o log do
-    # Rust parou e não volta); mais jogadas; o reinício mostra até onde cada servidor guardou.
+    # The 1 MiB tmpfs fits Python's whole recording (~150 KB, plus the temporary file). Game
+    # `a` starts healthy; then a filler file leaves only `--livre` bytes; it keeps playing with the disk
+    # full; the disk is freed WITHOUT restarting (Python writes the whole state on the next move; Rust's
+    # log stopped and does not come back); more moves; the restart shows how far each server kept it.
     for sub in ("games", "replays", "logs", "shares", "bug_reports"):
         os.makedirs(os.path.join(DIR, sub), exist_ok=True)
     a = Game("a")
     a.play(4)
-    a.views("sã", resume)
+    a.views("healthy", resume)
     filler = os.path.join(DIR, "enchimento")
     free = os.statvfs(DIR).f_bavail * os.statvfs(DIR).f_frsize
     with open(filler, "wb") as f:
         f.write(b"\0" * max(0, free - opts.livre))
-    note("o disco encheu", {"livre_bytes_aprox": opts.livre})
+    note("the disk filled up", {"livre_bytes_aprox": opts.livre})
     a.play(40)
-    a.view("a partida segue com o disco cheio", "hero_arien", resume)
-    b = Game("b com o disco cheio")
+    a.view("the game carries on with the disk full", "hero_arien", resume)
+    b = Game("b with the disk full")
     if b.ok:
         b.play(6)
         b.view("a nova segue", "hero_arien", resume)
-    call("rollback com o disco cheio", "POST", a.path + "/rollback", token=a.me["hero_arien"])
+    call("rollback with the disk full", "POST", a.path + "/rollback", token=a.me["hero_arien"])
     os.remove(filler)
-    note("o disco foi liberado (sem reiniciar)", {})
+    note("the disk was freed (without restarting)", {})
     a.play(10)
-    a.view("a partida segue com o disco liberado", "hero_arien", resume)
+    a.view("the game carries on with the disk freed", "hero_arien", resume)
     here = resume(a.view("", "hero_arien", quiet=True)[1])
-    restart("reinício com o disco liberado (SIGKILL)", signal.SIGKILL)
-    _, back = call("a partida `a` depois do reinício", "GET", a.path, token=a.me["hero_arien"], show=resume)
-    note("a partida `a` voltou no mesmo ponto em que estava", {"igual": resume(back) == here})
+    restart("restart with the disk freed (SIGKILL)", signal.SIGKILL)
+    _, back = call("game `a` after the restart", "GET", a.path, token=a.me["hero_arien"], show=resume)
+    note("game `a` came back at the same point it was at", {"igual": resume(back) == here})
     if b.ok:
-        call("a partida `b` depois do reinício", "GET", b.path, token=b.me["hero_arien"], show=resume)
+        call("game `b` after the restart", "GET", b.path, token=b.me["hero_arien"], show=resume)
 
 
 def main():
     if not start():
-        print("o servidor não subiu", file=sys.stderr)
+        print("the server did not come up", file=sys.stderr)
         sys.exit(1)
     globals()[f"roteiro_{opts.roteiro}"]()
     stop(signal.SIGTERM)
@@ -522,10 +522,10 @@ def main():
         first = next(iter(GAMES))
         try:
             head = open(os.path.join(DIR, "replays", f"{first}.jsonl")).readline()
-            print("semente:", json.loads(head).get("seed"))
+            print("seed:", json.loads(head).get("seed"))
         except (OSError, ValueError):
-            print("semente: (log ilegível)")
-    print(f"{counter} linhas gravadas em {opts.saida}")
+            print("seed: (unreadable log)")
+    print(f"{counter} lines recorded in {opts.saida}")
 
 
 try:

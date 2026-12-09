@@ -1,43 +1,43 @@
-"""Grava partidas da busca de produção (o degrau 2, `--hybrid`) para a conferência do bot (B0).
+"""Records games of the production search (step 2, `--hybrid`) for the bot check (B0).
 
-O caminho é o de produção: `automata.scripts.gen1_selfplay_npz._play` com a configuração que
-`--hybrid --iterations N --parent <modelo>` monta, que chama `generate_npz_game` (um `ISMCTSAgent` por
-lado: busca de N simulações de 2 rodadas, regra de bolso jogando por todos, folha `HybridLeaf`, a
-trava `choose_root_action` com z = 3, `skip_settled_roots` com menos de 16 simulações) e grava o
-`.npz` e o `meta.json`. Nada é editado na referência: tudo é trocado neste processo
-(`comum.instrumentar_regra_de_bolso`, mais os ganchos daqui).
+The path is the production one: `automata.scripts.gen1_selfplay_npz._play` with the configuration that
+`--hybrid --iterations N --parent <model>` builds, which calls `generate_npz_game` (an `ISMCTSAgent` per
+side: search of N simulations of 2 rounds, rule of thumb playing for everyone, `HybridLeaf` leaf, the
+`choose_root_action` lock with z = 3, `skip_settled_roots` with fewer than 16 simulations) and records the
+`.npz` and the `meta.json`. Nothing is edited in the reference: everything is swapped in this process
+(`comum.instrumentar_regra_de_bolso`, plus the hooks here).
 
-Dois modos (`--folha`):
-- `rede`: a folha de produção (`HybridLeaf`: a regra de bolso joga até a fronteira estável e a rede
-  `runs/gen1/h3-b-model` dá a nota). Os pesos não vão para o git.
-- `material`: a mesma construção de `_hybrid_agent`, com a nota de material
-  (`HeuristicLeafEvaluator`, a folha do bot de referência, sem rede) no lugar da rede. É a prova 1 da
-  seção 3.5 do desenho: nada de rede para mexer no último bit.
+Two modes (`--folha`):
+- `rede`: the production leaf (`HybridLeaf`: the rule of thumb plays to the stable boundary and the network
+  `runs/gen1/h3-b-model` gives the score). The weights do not go to git.
+- `material`: the same construction as `_hybrid_agent`, with the material score
+  (`HeuristicLeafEvaluator`, the reference bot's leaf, without a network) in place of the network. It is proof 1 of
+  section 3.5 of the design: no network to disturb the last bit.
 
-Por decisão de busca (uma por raiz que passou por `ISMCTSStrategy.select`) grava:
-- `legal`: as opções na ordem em que o motor as entrega (as chaves de ação), e `req` (o pedido como o
-  frontend o recebe) ou a mão (`hand`) no planejamento;
-- `priors`: a sugestão da regra de bolso para cada opção (bits do float64, `null` se não houve);
-- `stats`: por opção `[visitas, soma, soma dos quadrados]` do filho da raiz (`null`: sem filho);
-  `root`: o mesmo para a raiz; `best`: o filho mais robusto da busca; `selected`: o lance depois da
-  trava; `skipped`: `singleton` ou `settled` quando a busca nem simulou;
-- `sims`: uma por simulação: `w` (palavras do sorteio da busca antes e depois), `child` (índice da
-  opção que levou a visita, ou `null`), `v` (o valor devolvido à raiz), `depth` (nós abaixo da raiz),
-  `leaves` (as notas das folhas, na ordem em que foram pedidas; com a rede, `[nota, palavras do sorteio
-  da regra de bolso da folha antes, depois]`) e `ag` (agentes de regra de bolso que gastaram sorteio
-  na simulação: `[índice, antes, depois]`);
-- `ag`: as palavras de cada agente de regra de bolso antes e depois da decisão inteira;
-- `crc`: o CRC do resumo do estado (`trace_games.digest`) quando o agente decidiu (antes de aplicar).
-As decisões que a busca não decide (o upgrade, `decision_policy`) saem como no gravador da regra de
-bolso (`tipo: input`, com notas); as sem opção, como `tipo: forced`.
+Per search decision (one per root that went through `ISMCTSStrategy.select`) it records:
+- `legal`: the options in the order in which the engine hands them over (the action keys), and `req` (the request as the
+  frontend receives it) or the hand (`hand`) in planning;
+- `priors`: the rule of thumb's suggestion for each option (float64 bits, `null` if there was none);
+- `stats`: per option `[visits, sum, sum of squares]` of the root's child (`null`: no child);
+  `root`: the same for the root; `best`: the search's most robust child; `selected`: the move after the
+  lock; `skipped`: `singleton` or `settled` when the search did not even simulate;
+- `sims`: one per simulation: `w` (the search draw's words before and after), `child` (index of the
+  option that took the visit, or `null`), `v` (the value returned to the root), `depth` (nodes below the root),
+  `leaves` (the leaves' scores, in the order they were asked for; with the network, `[score, words of the
+  leaf's rule-of-thumb draw before, after]`) and `ag` (rule-of-thumb agents that spent a draw
+  in the simulation: `[index, before, after]`);
+- `ag`: the words of each rule-of-thumb agent before and after the whole decision;
+- `crc`: the CRC of the state summary (`trace_games.digest`) when the agent decided (before applying).
+The decisions that the search does not decide (the upgrade, `decision_policy`) come out as in the rule-of-thumb
+recorder (`tipo: input`, with scores); those without options, as `tipo: forced`.
 
-No começo do jogo, `agents` lista os agentes de regra de bolso na ordem em que nascem: por lado
-(vermelho, azul), o de ambiente/prior/continuação, o da folha e o de decisão (upgrade), cada um com
-a semente e, no fim do jogo, as palavras gastas; `seeds` traz as sementes de 256 bits (`SEARCH` de cada
-lado, em decimal), que `random.Random(semente)` consome a cada decisão.
+At the start of the game, `agents` lists the rule-of-thumb agents in the order they are born: per side
+(red, blue), the environment/prior/continuation one, the leaf's and the decision's (upgrade), each with
+the seed and, at the end of the game, the words spent; `seeds` brings the 256-bit seeds (each side's `SEARCH`,
+in decimal), which `random.Random(seed)` consumes at each decision.
 
-Uso (da raiz deste repo): ver `gravar_regra_de_bolso.py`; aqui,
-  ... gravar_busca.py --out <pasta temporária> [--jogos nome,nome] [--folha rede|material]
+Usage (from the root of this repo): see `gravar_regra_de_bolso.py`; here,
+  ... gravar_busca.py --out <temporary folder> [--jogos name,name] [--folha rede|material]
 """
 
 import argparse
@@ -53,13 +53,13 @@ import comum
 
 comum.exigir_ambiente()
 
-SEMENTE_BASE = 980000  # no intervalo de treino (abaixo de 1.000.000), longe do da regra de bolso
+SEMENTE_BASE = 980000  # in the training range (below 1,000,000), far from the rule of thumb's
 
 FI = "forgotten_island"
-# (nome, semente, vermelho, azul, simulações, rodadas, folha, leva o .npz?). A produção joga 9
-# simulações; 16 e 32 deixam a trava (8 visitas por opção, z = 3) e a recusa de `skip_settled_roots`
-# agirem. O `.npz` pesa ~3,3 KB por linha e o material vai para o git (teto de 15 MB): só alguns jogos
-# o levam.
+# (name, seed, red, blue, simulations, rounds, leaf, carries the .npz?). Production plays 9
+# simulations; 16 and 32 let the lock (8 visits per option, z = 3) and the refusal of `skip_settled_roots`
+# act. The `.npz` weighs ~3.3 KB per row and the material goes to git (15 MB cap): only a few games
+# carry it.
 JOGOS = [
     ("b-1v1-arien-brogan-n9", SEMENTE_BASE + 1, ["Arien"], ["Brogan"], 9, 2, "rede", True),
     ("b-1v1-razzle-nebkher-n9", SEMENTE_BASE + 2, ["Razzle"], ["NebKher"], 9, 2, "rede", False),
@@ -75,13 +75,13 @@ JOGOS = [
 
 
 class Busca:
-    """O que os ganchos da busca acumulam (um por processo)."""
+    """What the search hooks accumulate (one per process)."""
 
     def __init__(self):
-        self.atualizacoes = []  # (id do nó, valor) de cada `Node.update` da simulação em curso
-        self.folhas = []  # as notas das folhas da simulação em curso
-        self.simulacoes = []  # as simulações da busca em curso
-        self.config = None  # a configuração da busca (a do primeiro lado que decidiu)
+        self.atualizacoes = []  # (node id, value) of each `Node.update` of the simulation in progress
+        self.folhas = []  # the leaves' scores of the simulation in progress
+        self.simulacoes = []  # the simulations of the search in progress
+        self.config = None  # the search configuration (that of the first side that decided)
 
 
 B = Busca()
@@ -113,10 +113,10 @@ def instrumentar_busca(folha: str) -> None:
     from automata.search.learned import HybridLeaf
     from goa2.domain.types import HeroID
 
-    # 1. O sorteio da busca (`random.Random(cfg.seed)` por decisão) passa a contar palavras.
+    # 1. The search draw (`random.Random(cfg.seed)` per decision) starts counting words.
     engine.random = types.SimpleNamespace(Random=comum.CountingRandom)
 
-    # 2. Cada simulação: palavras gastas, a opção que levou a visita e as notas das folhas.
+    # 2. Each simulation: words spent, the option that took the visit and the leaves' scores.
     original_update = nodemod.Node.update
 
     def update(self, value):
@@ -132,7 +132,7 @@ def instrumentar_busca(folha: str) -> None:
         antes, w0 = agentes_agora(), rng.words
         original_simulate(*args, **kwargs)
         if not rng.posicao_confere(args[11].seed):
-            raise RuntimeError("o contador de sorteios não explica o estado do gerador da busca")
+            raise RuntimeError("the draw counter does not explain the state of the search generator")
         depois = agentes_agora()
         filhos = {id(c): i for i, k in enumerate(root_legal) if (c := root.children.get(k))}
         child = filhos.get(B.atualizacoes[1][0]) if len(B.atualizacoes) > 1 else None
@@ -147,7 +147,7 @@ def instrumentar_busca(folha: str) -> None:
 
     engine._simulate = simulate
 
-    # 3. As notas das folhas, na ordem em que a busca as pede.
+    # 3. The leaves' scores, in the order the search asks for them.
     original_hybrid, original_material = HybridLeaf.evaluate, HeuristicLeafEvaluator.evaluate
 
     def hybrid_evaluate(self, context, state):
@@ -165,7 +165,7 @@ def instrumentar_busca(folha: str) -> None:
     HybridLeaf.evaluate = hybrid_evaluate
     HeuristicLeafEvaluator.evaluate = material_evaluate
 
-    # 4. A decisão inteira: a raiz, as estatísticas e o lance depois da trava.
+    # 4. The whole decision: the root, the statistics and the move after the lock.
     original_select = ISMCTSStrategy.select
 
     def select(self, state, perspective_team, root_target, legal_candidates):
@@ -221,8 +221,8 @@ def instrumentar_busca(folha: str) -> None:
 
 
 def agente_de_material():
-    """`native_generation._hybrid_agent` com a nota de material no lugar da rede (copiado de lá,
-    commit da referência; só a linha da folha muda). Devolve a função."""
+    """`native_generation._hybrid_agent` with the material score in place of the network (copied from there,
+    reference commit; only the leaf line changes). Returns the function."""
     from dataclasses import replace
 
     from automata.agents.heuristic_agent import HeuristicAgent
@@ -240,7 +240,7 @@ def agente_de_material():
         policy = HeuristicAgent(seed, live_hints=True)
         prior = HeuristicPrior(policy)
         continuation = AgentContinuationPolicy(policy)
-        HeuristicAgent(seed, live_hints=True)  # o agente da folha do hybrid (sem uso aqui)
+        HeuristicAgent(seed, live_hints=True)  # the hybrid leaf's agent (unused here)
         leaf = HeuristicLeafEvaluator()
         strategy = ISMCTSStrategy(
             environment_policy=policy,
@@ -265,7 +265,7 @@ def agente_de_material():
 
 
 def job_de(jogo, saida: Path):
-    """O trabalho que `gen1_selfplay_npz._play` recebe para esta partida (`--hybrid --parent`)."""
+    """The job that `gen1_selfplay_npz._play` receives for this game (`--hybrid --parent`)."""
     from automata.training.native_generation import NativeGenerationGame
 
     nome, semente, vermelho, azul, n, rodadas, modo, _ = jogo
@@ -301,13 +301,13 @@ def gravar_jogo(jogo, saida: Path, folha: str) -> dict:
 
     def gravar(self, state, decision):
         if len(comum.G.pendentes) > 1:
-            raise RuntimeError(f"{nome}: {len(comum.G.pendentes)} registros para uma decisão só")
+            raise RuntimeError(f"{nome}: {len(comum.G.pendentes)} records for a single decision")
         rec = comum.G.pendentes.pop() if comum.G.pendentes else {"tipo": "forced"}
         rec.pop("agent", None)
         rec["n"] = len(decisoes)
         rec["round"], rec["turn"] = state.round, state.turn
         rec["who"] = str(decision.hero_id)
-        rec["crc"] = comum.crc(digest(state))  # o estado em que o agente decidiu (antes de aplicar)
+        rec["crc"] = comum.crc(digest(state))  # the state in which the agent decided (before applying)
         if decision.kind.name == "PLANNING":
             plano = decision.planning
             aplicado = [plano.kind.value, plano.card.id if plano.card else None]
@@ -318,9 +318,9 @@ def gravar_jogo(jogo, saida: Path, folha: str) -> dict:
         if rec["tipo"] == "search":
             escolhida = rec["legal"][rec["selected"]]
             if (real if rec["kind"] == "INPUT" else aplicado[1]) != escolhida:
-                raise RuntimeError(f"{nome}: decisão {rec['n']}: a busca escolheu {escolhida!r}, o harness aplicou {aplicado!r}")
+                raise RuntimeError(f"{nome}: decision {rec['n']}: the search chose {escolhida!r}, the harness applied {aplicado!r}")
         elif rec["tipo"] != "forced" and rec["answer"] != aplicado:
-            raise RuntimeError(f"{nome}: decisão {rec['n']}: o registro diz {rec['answer']!r}, o harness aplicou {aplicado!r}")
+            raise RuntimeError(f"{nome}: decision {rec['n']}: the record says {rec['answer']!r}, the harness applied {aplicado!r}")
         rec["answer"] = aplicado
         decisoes.append(rec)
         return original(self, state, decision)
@@ -342,10 +342,10 @@ def gravar_jogo(jogo, saida: Path, folha: str) -> dict:
 
     ruins = comum.conferir_agentes()
     if ruins:
-        raise RuntimeError(f"{nome}: o contador de sorteios não explica o estado do gerador: sementes {ruins}")
+        raise RuntimeError(f"{nome}: the draw counter does not explain the generator's state: seeds {ruins}")
     meta = json.loads((pasta / "meta.json").read_text())
     agentes = [{"seed": seed, "words": ag._rng.words} for ag, seed in comum.G.agentes]
-    print(f"{nome}: {len(decisoes)} decisões, {segundos:.0f} s; {linha}", flush=True)
+    print(f"{nome}: {len(decisoes)} decisions, {segundos:.0f} s; {linha}", flush=True)
     return {
         "type": "game",
         "name": nome,
@@ -370,9 +370,9 @@ def gravar_jogo(jogo, saida: Path, folha: str) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, required=True, help="pasta temporária (cria train/ dentro)")
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: todos)")
-    ap.add_argument("--folha", choices=("rede", "material"), help="só os jogos deste modo")
+    ap.add_argument("--out", type=Path, required=True, help="temporary folder (creates train/ inside)")
+    ap.add_argument("--jogos", help="comma-separated names (default: all)")
+    ap.add_argument("--folha", choices=("rede", "material"), help="only the games of this mode")
     ap.add_argument("--arquivo", default="busca.jsonl.gz")
     args = ap.parse_args()
 
@@ -398,7 +398,7 @@ def main() -> None:
             pasta = args.out / "train" / registro["dir"]
             if jogo[7]:
                 comum.regravar_npz(pasta)
-            else:  # fica só o meta.json (as jogadas); os `.npz` pesam
+            else:  # only the meta.json stays (the moves); the `.npz` files weigh
                 for npz in pasta.glob("*.npz"):
                     npz.unlink()
 

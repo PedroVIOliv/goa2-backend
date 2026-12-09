@@ -1,7 +1,7 @@
-"""Índice do código Rust para a varredura: palavras (em código e em comentário), literais de texto,
-variantes de `enum` e rotas do axum. Sem dependência fora da biblioteca padrão.
+"""Index of the Rust code for the sweep: words (in code and in comments), text literals,
+`enum` variants and axum routes. No dependency outside the standard library.
 
-É importado por `inventario.py`; roda sozinho só para conferir o índice:
+It is imported by `inventario.py`; it runs on its own only to check the index:
   python3 tools/varredura/rust_index.py
 """
 
@@ -16,9 +16,9 @@ RAW = re.compile(r'r(#+)"(.*?)"\1', re.S)
 
 
 def split_code_comments(text):
-    """Separa o texto em (código, comentários), cada um com as linhas no lugar (o resto em branco).
+    """Splits the text into (code, comments), each one with the lines in place (the rest blank).
 
-    Entende `//`, `/* */`, textos com `"..."` e `r#"..."#`. Os literais de texto ficam no código.
+    Understands `//`, `/* */`, texts with `"..."` and `r#"..."#`. The text literals stay in the code.
     """
     code, comm = [], []
     i, n, line_c, line_m = 0, len(text), [], []
@@ -93,13 +93,13 @@ class RustIndex:
     def __init__(self, repo=REPO):
         self.repo = repo
         self.files = sorted(p for d in ("src", "server/src") for p in (repo / d).rglob("*.rs"))
-        self.code_words = defaultdict(list)     # palavra -> [(arquivo, linha)] em código
-        self.comment_words = defaultdict(list)  # palavra -> [(arquivo, linha)] em comentário
-        self.literals = defaultdict(list)       # texto de literal -> [(arquivo, linha)]
-        self.variants = defaultdict(list)       # norm(variante) -> [(enum, arquivo, linha)]
-        self.enums = {}                         # enum -> (arquivo, [variantes])
+        self.code_words = defaultdict(list)     # word -> [(file, line)] in code
+        self.comment_words = defaultdict(list)  # word -> [(file, line)] in comments
+        self.literals = defaultdict(list)       # literal text -> [(file, line)]
+        self.variants = defaultdict(list)       # norm(variant) -> [(enum, file, line)]
+        self.enums = {}                         # enum -> (file, [variants])
         self.words_by_file = {}
-        self.citations = defaultdict(set)       # caminho .py citado -> {arquivos}
+        self.citations = defaultdict(set)       # cited .py path -> {files}
         self.text = {}
         for path in self.files:
             rel = str(path.relative_to(repo))
@@ -117,8 +117,8 @@ class RustIndex:
                     self.comment_words[w].append((rel, n))
                     words.add(w)
             self.words_by_file[rel] = words
-            # JSON escrito à mão num `r#"..."#` (`r#""type":"STATE_UPDATE","#`): as aspas de dentro
-            # desalinham o `STRING` acima, então os textos entre aspas do conteúdo entram à parte.
+            # hand-written JSON in an `r#"..."#` (`r#""type":"STATE_UPDATE","#`): the inner quotes
+            # misalign the `STRING` above, so the quoted texts of the content come in separately.
             for m in RAW.finditer(text):
                 line = text.count("\n", 0, m.start()) + 1
                 for lit in STRING.findall(m.group(2)):
@@ -159,7 +159,7 @@ class RustIndex:
                 self.variants[norm(v)].append((m.group(1), rel, line))
 
     def _macro_variants(self, rel, code):
-        """`event_types! { UnitMoved = "UNIT_MOVED", ... }` (o enum sai de uma macro)."""
+        """`event_types! { UnitMoved = "UNIT_MOVED", ... }` (the enum comes out of a macro)."""
         text = "\n".join(code)
         names = re.findall(r"^\s*(\w+)\s*=\s*\"[A-Z_]+\",", text, re.M)
         if names:
@@ -171,8 +171,8 @@ class RustIndex:
         return bool(self.literals.get(text))
 
     def first(self, word):
-        """Onde a palavra aparece: o primeiro em código, senão o primeiro em comentário."""
-        for table, kind in ((self.code_words, "código"), (self.comment_words, "comentário")):
+        """Where the word appears: the first in code, otherwise the first in a comment."""
+        for table, kind in ((self.code_words, "code"), (self.comment_words, "comment")):
             if table.get(word):
                 f, n = table[word][0]
                 return f"{f}:{n}", kind
@@ -180,9 +180,9 @@ class RustIndex:
 
 
 def routes(index):
-    """As rotas do axum: [(método, caminho, tratador)] lidas dos `.route("/x", get(h).post(h2))`.
+    """The axum routes: [(method, path, handler)] read from the `.route("/x", get(h).post(h2))`.
 
-    O tratador é o caminho da função (`rest::heroes`); o arquivo vem do `use` do módulo (`server/src/<m>.rs`).
+    The handler is the function's path (`rest::heroes`); the file comes from the module's `use` (`server/src/<m>.rs`).
     """
     out = []
     for rel, text in index.text.items():
@@ -197,6 +197,6 @@ def routes(index):
 
 if __name__ == "__main__":
     idx = RustIndex()
-    print(len(idx.files), "arquivos;", len(idx.enums), "enums;", len(idx.code_words), "palavras de código")
+    print(len(idx.files), "files;", len(idx.enums), "enums;", len(idx.code_words), "code words")
     print(sorted(idx.enums["EventType"][1])[:5], len(idx.enums["EventType"][1]))
     print(len(routes(idx)), "rotas")

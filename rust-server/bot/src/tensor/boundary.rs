@@ -1,23 +1,23 @@
-//! As fronteiras estáveis da cabeça de valor (`automata/runtime/value_boundary.py` e
-//! `automata/harness/value_boundaries.py`): os dois instantes em que a posição é avaliada, o
-//! começo da vez de um herói e o planejamento assentado, e o acompanhamento que as acha na
-//! trajetória jogada, sem pausá-la.
+//! The value head's stable boundaries (`automata/runtime/value_boundary.py` and
+//! `automata/harness/value_boundaries.py`): the two instants at which the position is evaluated, the
+//! start of a hero's turn and the settled planning, and the tracker that finds them in the
+//! played trajectory, without pausing it.
 
 use goa2::domain::state::{EntityKind, Game, Phase, State};
 use goa2::engine::Frame;
 use goa2::engine::steps::Step;
 
-/// Os dois estados assentados em que uma posição pode ser avaliada.
+/// The two settled states in which a position can be evaluated.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BoundaryKind {
-    /// Logo antes de o herói sorteado começar a resolver (o passo de renascer ou de resolver a
-    /// carta ainda intacto no topo da pilha).
+    /// Right before the drawn hero starts to resolve (the respawn or card-resolution step
+    /// still intact on top of the stack).
     ActorReady,
-    /// Planejamento assentado: pilha vazia e nenhuma carta confirmada (só passes de mão vazia).
+    /// Settled planning: empty stack and no confirmed card (only empty-hand passes).
     PlanningReady,
 }
 
-/// Uma fronteira: o tipo, a rodada e o turno, e o herói que vai agir (só em `ActorReady`).
+/// A boundary: the kind, the round and the turn, and the hero who is about to act (only in `ActorReady`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Boundary {
     pub kind: BoundaryKind,
@@ -26,14 +26,14 @@ pub struct Boundary {
     pub actor: Option<u8>,
 }
 
-/// `detect_stable_value_boundary`, com o passo do topo da pilha à vista.
+/// `detect_stable_value_boundary`, with the step on top of the stack in view.
 pub fn detect(st: &State) -> Option<Boundary> {
     if st.phase == Phase::Resolution && !st.stack.is_empty() {
         let top: &Frame = st.stack.last()?;
         let (Step::RespawnHero { hero } | Step::ResolveCard { hero }) = top.step else {
             return None;
         };
-        // O passo que já pediu ou já recebeu a resposta está dentro da resolução do herói.
+        // The step that has already asked or already received the answer is inside the hero's resolution.
         if top.base.pending.is_some() || st.request.is_some() {
             return None;
         }
@@ -75,7 +75,7 @@ pub fn detect(st: &State) -> Option<Boundary> {
     })
 }
 
-/// A origem de uma transição (`StableTransitionAnchor`).
+/// A transition's origin (`StableTransitionAnchor`).
 #[derive(Copy, Clone, Debug)]
 pub struct Anchor {
     phase: Phase,
@@ -94,7 +94,7 @@ impl Anchor {
         }
     }
 
-    /// `transition_reached`: a fronteira além desta origem, se `st` está numa.
+    /// `transition_reached`: the boundary beyond this origin, if `st` is on one.
     pub fn reached(&self, st: &State) -> Option<Boundary> {
         let boundary = detect(st)?;
         let later = (boundary.round, boundary.turn) > (self.round, self.turn);
@@ -116,8 +116,8 @@ impl Anchor {
     }
 }
 
-/// `StableBoundaryTracker`: quem decidiu desde a fronteira anterior e a origem da próxima. Os
-/// `viewers` têm teto: o número de heróis da mesa (cada um entra uma vez).
+/// `StableBoundaryTracker`: who decided since the previous boundary and the origin of the next. The
+/// `viewers` have a cap: the number of heroes at the table (each enters once).
 #[derive(Debug)]
 pub struct Tracker {
     anchor: Anchor,
@@ -139,9 +139,9 @@ impl Tracker {
         }
     }
 
-    /// `observe`: se `st` chegou a uma fronteira, chama `record` com ela e com quem decidiu desde
-    /// a anterior, em ordem de id (o `sorted` do Python, por texto), e recomeça. Sem ninguém que
-    /// tenha decidido a origem anda, mas nada é gravado.
+    /// `observe`: if `st` reached a boundary, calls `record` with it and with whoever decided since
+    /// the previous one, in id order (Python's `sorted`, by text), and restarts. With nobody who
+    /// decided the origin moves, but nothing is recorded.
     pub fn observe<E>(
         &mut self,
         game: &Game,

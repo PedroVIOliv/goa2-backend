@@ -1,7 +1,7 @@
-//! Uma posição traduzida como a linha do `.npz` (`native_npz.batch_arrays`): as mesmas chaves, na
-//! mesma ordem, com os mesmos tipos e formas de uma linha cortada por `record::split_rows`. É o que
-//! o teste de conferência compara com o que o Python gravou, tensor por tensor; a rede não passa
-//! por aqui (lê `Translated::position`).
+//! A translated position as the `.npz` row (`native_npz.batch_arrays`): the same keys, in the
+//! same order, with the same types and shapes as a row cut by `record::split_rows`. It is what
+//! the check test compares with what Python recorded, tensor by tensor; the network does not go
+//! through here (it reads `Translated::position`).
 
 use super::decision::{Head, Translator};
 use super::translate::{RefTable, Translated};
@@ -9,7 +9,7 @@ use crate::net::{Edges, Table};
 use crate::npz::{Array, Data, NpzError};
 use crate::record::Row;
 
-/// As larguras (numérica, categórica, de referências) de um tipo.
+/// The widths (numeric, categorical, references) of a type.
 type Widths = (usize, usize, usize);
 
 fn i64s(v: &[u32]) -> Vec<i64> {
@@ -78,7 +78,7 @@ fn push_edges(
 }
 
 impl Translator {
-    /// A linha do `.npz` de uma posição da cabeça `head`, sem o alvo (`policy_targets`) nem o `red`.
+    /// The `.npz` row of a position of head `head`, without the target (`policy_targets`) nor the `red`.
     pub fn to_row(&self, head: Head, x: &Translated) -> Result<Row, NpzError> {
         let g = &self.graphs[head as usize];
         let mut row = Row::new();

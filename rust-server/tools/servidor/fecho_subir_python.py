@@ -1,13 +1,13 @@
-"""Sobe o servidor Python de referência para a conferência de partida inteira (F14).
+"""Brings up the reference Python server for the whole-game check (F14).
 
-Como `subir_python.py` (tudo em <dir de saída>, padrões do uvicorn), mais um gancho de teste: com
-`GOA2_TEST_SEED=<n>` toda partida criada usa a semente `n`, como o `GOA2_TEST_SEED` do servidor Rust
-(que usa a mesma semente em todas as partidas). A primeira partida tem o `game_id` dos 12 primeiros
-dígitos da semente, como no Rust; as seguintes têm um id sorteado (duas partidas com a mesma semente
-não podem repartir o id). O código da referência não é tocado: o gancho troca o `uuid` do módulo
-`routes_games` por um que devolve um texto cujo `int(.., 16)` é a semente e cujo corte `[:12]` é o id.
+Like `subir_python.py` (everything in <output dir>, uvicorn defaults), plus a test hook: with
+`GOA2_TEST_SEED=<n>` every game created uses the seed `n`, like the Rust server's `GOA2_TEST_SEED`
+(which uses the same seed in all games). The first game has the `game_id` of the first 12
+digits of the seed, as in Rust; the following ones have a drawn id (two games with the same seed
+cannot share the id). The reference's code is not touched: the hook swaps the `uuid` of the `routes_games`
+module for one that returns a text whose `int(.., 16)` is the seed and whose `[:12]` cut is the id.
 
-Uso (da raiz do repo, com o Python da referência; só nas cpus livres):
+Usage (from the repo root, with the reference's Python; only on the free cpus):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   GOA2_TEST_SEED=12345 PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 4-7,12-15 nice -n 19 \
       $REF/.venv/bin/python tools/servidor/fecho_subir_python.py 8320 /tmp/py
@@ -36,7 +36,7 @@ os.environ.update(
     }
 )
 
-from goa2.server import routes_games  # noqa: E402  (depois das variáveis de ambiente)
+from goa2.server import routes_games  # noqa: E402  (after the environment variables)
 from goa2.server.app import create_app  # noqa: E402
 
 
@@ -48,7 +48,7 @@ def pin_seed():
     used = []
 
     class _Hex(str):
-        """A semente em hexadecimal; o corte `[:12]` (o `game_id`) é outro nas partidas seguintes."""
+        """The seed in hexadecimal; the `[:12]` cut (the `game_id`) is another one in the following games."""
 
         game_id = seed_hex[:12]
 

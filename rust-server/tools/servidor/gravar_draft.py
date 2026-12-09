@@ -1,44 +1,44 @@
-"""Sonda o draft de um servidor do jogo como o navegador o usaria e grava o que viu (F10).
+"""Probes the draft of a game server as the browser would use it and records what it saw (F10).
 
-Serve para o servidor Python de referência (`subir_python.py`) e para o servidor Rust: a mesma
-sonda nos dois, com as mesmas sementes, tem de dar as mesmas respostas, os mesmos erros e as
-mesmas mensagens do WebSocket (`docs/pesquisa/servidor-rust.md`, seção 7). Quem compara é
-`comparar_draft.py`.
+Serves the reference Python server (`subir_python.py`) and the Rust server: the same
+probe on both, with the same seeds, has to give the same answers, the same errors and the
+same WebSocket messages (`docs/pesquisa/servidor-rust.md`, section 7). `comparar_draft.py`
+does the comparing.
 
-Uso (o Python da referência tem o `websockets`). Os dois servidores sobem com as mesmas sementes
-e o mesmo elenco (`GOA2_TEST_DRAFT_SEED`, `GOA2_TEST_SEED`, `GOA2_TEST_DRAFT_HEROES`: o Python
-lê da própria `subir_python.py`; o Rust, do ambiente) e com um limite de criação folgado:
-  $REF/.venv/bin/python tools/servidor/gravar_draft.py <porta> <saida.jsonl> [--silencio S]
+Usage (the reference's Python has `websockets`). The two servers come up with the same seeds
+and the same cast (`GOA2_TEST_DRAFT_SEED`, `GOA2_TEST_SEED`, `GOA2_TEST_DRAFT_HEROES`: Python
+reads them in `subir_python.py` itself; Rust, from the environment) and with a generous creation limit:
+  $REF/.venv/bin/python tools/servidor/gravar_draft.py <port> <output.jsonl> [--silencio S]
 
-O que a sonda faz, na ordem (cada trecho é uma seção que o comparador nomeia):
+What the probe does, in order (each stretch is a section that the comparator names):
 
-1. `criar`: o `POST /drafts` com cada defeito possível (JSON torto, sem `Content-Type` de JSON,
-   corpo que não é objeto, campo ausente, de tipo errado, nome em branco, `time_control` inválido,
-   `game_type`, modo, estrelas e mapa errados, todos juntos para a ordem das conferências, o caos
-   sem o elenco inteiro) e os mapas e os modos;
-2. `saguao`: um saguão de seis jogadores: ver sem credencial, com credencial torta, de outro
-   rascunho, como espectador; entrar com nome em branco, comprido e com acento, o sétimo recusado;
-   times (certo, inválido, espectador), capitão (o anfitrião, o convidado, quem não existe, quem
-   saiu do time), sortear os times, mudar cada configuração (e cada defeito dela, na ordem das
-   conferências), e todas as recusas do `start` (não é o anfitrião, total que não é de partida,
-   time vazio, times desequilibrados, caos com times diferentes, estrelas demais cortadas, o que
-   fica no saguão depois de um `start` recusado); o `start`; e tudo o que deixa de valer depois;
-3. `partida-*`: um draft de cada modo, de ponta a ponta, com dois ou três sockets abertos (o
-   anfitrião, um convidado, o espectador) e cada mensagem que chega: as recusas de ação (espectador,
-   time e capitão errados, herói fora do elenco, já banido, já escolhido), as ações, as recusas de
-   `claim` (espectador, herói que não é do time, herói de outro jogador), os `claim` e, no último, a
-   criação da partida. Na primeira (a partida de semente fixa) a sonda ainda entra na partida
-   criada pelo WebSocket da partida, de jogador e de espectador, e grava a primeira mensagem;
-4. `ws`: o WebSocket do draft: os handshakes recusados, `GET_VIEW`, texto que não é JSON, tipos
-   desconhecidos, e as entradas em que o Rust responde diferente do Python de propósito (conexões
-   `dif-*`, tabela em `comparar_draft.py`).
+1. `create`: the `POST /drafts` with every possible defect (crooked JSON, without a JSON `Content-Type`,
+   a body that is not an object, missing field, wrong type, blank name, invalid `time_control`,
+   wrong `game_type`, mode, stars and map, all together for the order of the checks, the chaos
+   without the whole cast) and the maps and the modes;
+2. `lobby`: a six-player lobby: viewing with no credential, with a crooked credential, from another
+   draft, as a spectator; joining with a blank, long and accented name, the seventh refused;
+   teams (right, invalid, spectator), captain (the host, the guest, who does not exist, who
+   left the team), shuffling the teams, changing each setting (and each defect of it, in the order of the
+   checks), and all the refusals of `start` (not the host, total that is not a game size,
+   empty team, unbalanced teams, chaos with different teams, too many stars cut, what
+   stays in the lobby after a refused `start`); the `start`; and everything that stops being valid afterwards;
+3. `game-*`: a draft of each mode, end to end, with two or three open sockets (the
+   host, a guest, the spectator) and each message that arrives: the action refusals (spectator,
+   wrong team and captain, hero outside the cast, already banned, already chosen), the actions, the refusals of
+   `claim` (spectator, hero that is not the team's, another player's hero), the `claim`s and, in the last, the
+   creation of the game. In the first (the fixed-seed game) the probe also enters the game
+   created by the game's WebSocket, as player and as spectator, and records the first message;
+4. `ws`: the draft's WebSocket: the refused handshakes, `GET_VIEW`, text that is not JSON, unknown
+   types, and the inputs where Rust answers differently from Python on purpose (connections
+   `dif-*`, table in `comparar_draft.py`).
 
-Cada quadro vai para <saida.jsonl>, uma linha por quadro:
-- `{"dir": "rest", ...}`: o pedido (`as` quem, método, caminho, corpo, `Content-Type`) e a resposta
-  (status, `Content-Type`, corpo);
-- `{"dir": "recv"|"send"|"close"|"reject", "conn": nome, ...}`: o WebSocket.
-Os ids e os tokens sorteados saem trocados por rótulos (`D1`, `D1:p2`, `D1:spec`, `G1`...) no
-fim, pela ordem em que a sonda os conheceu; `created_at` vira `TS`.
+Each frame goes to <output.jsonl>, one line per frame:
+- `{"dir": "rest", ...}`: the request (`as` who, method, path, body, `Content-Type`) and the response
+  (status, `Content-Type`, body);
+- `{"dir": "recv"|"send"|"close"|"reject", "conn": name, ...}`: the WebSocket.
+The drawn ids and tokens come out swapped for labels (`D1`, `D1:p2`, `D1:spec`, `G1`...) at the
+end, in the order the probe got to know them; `created_at` becomes `TS`.
 """
 
 import argparse
@@ -62,7 +62,7 @@ QUIET = _opts.silencio
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
-# Duas faixas: os dois servidores aceitam o mapa no draft (desde o empurrão de várias faixas).
+# Two lanes: both servers accept the map in the draft (since the multi-lane push).
 MULTI_LANE_MAP = "across_the_river"
 TIME_CONTROL = {
     "planning_allowance_seconds": 30,
@@ -77,14 +77,14 @@ TIME_CONTROL = {
     "enforce_timeouts": True,
 }
 
-LOG = []  # os quadros, na ordem em que chegaram
-LABELS = {}  # valor sorteado -> rótulo
-SECTION = ["início"]
-conns = {}  # nome -> a conexão aberta
+LOG = []  # the frames, in the order they arrived
+LABELS = {}  # drawn value -> label
+SECTION = ["start"]
+conns = {}  # name -> the open connection
 
 
 class Lobby:
-    """Um rascunho: o número, o id e o token de cada um (`p1`, `p2`..., `spec`)."""
+    """A draft: the number, the id and the token of each one (`p1`, `p2`..., `spec`)."""
 
     count = 0
 
@@ -131,8 +131,8 @@ def parse(text):
 
 
 async def call(lobby, who, method, sub, body=None, raw=None, ctype="application/json", dif=None):
-    """Um pedido REST. `who`: `p1`, `p2`..., `spec`, `none` (sem credencial), `bad` (token que não
-    existe), `basic` (esquema errado) ou `other` (o anfitrião de outro rascunho, `lobby.other`)."""
+    """A REST request. `who`: `p1`, `p2`..., `spec`, `none` (no credential), `bad` (a token that does
+    not exist), `basic` (wrong scheme) or `other` (another draft's host, `lobby.other`)."""
     path = (f"/drafts/{lobby.id}" if lobby else "/drafts") + sub
     token = header = None
     if who == "bad":
@@ -167,7 +167,7 @@ async def call(lobby, who, method, sub, body=None, raw=None, ctype="application/
 
 
 async def create(body=None, **kw):
-    """`POST /drafts`; guarda o rascunho se ele nasceu."""
+    """`POST /drafts`; keeps the draft if it was created."""
     status, resp = await call(None, "none", "POST", "", body, **kw)
     return Lobby(resp) if status == 201 else None
 
@@ -201,7 +201,7 @@ async def reader(name, socket):
 
 
 async def open_ws(name, url_path, token, query=True):
-    """Abre um socket. O handshake recusado (HTTP) vira `reject`; o resto, as mensagens e o `close`."""
+    """Opens a socket. The refused handshake (HTTP) becomes `reject`; the rest, the messages and the `close`."""
     url = f"{WS}{url_path}" + (f"?token={token}" if query else "")
     try:
         socket = await connect(url, max_size=None)
@@ -251,62 +251,62 @@ async def close_ws(name):
 
 
 async def settle():
-    """Espera as mensagens assentarem: nada novo por `QUIET` segundos."""
+    """Waits for the messages to settle: nothing new for `QUIET` seconds."""
     last = -1
     while last != len(LOG):
         last = len(LOG)
         await asyncio.sleep(QUIET)
 
 
-# ---- A conversa de cada seção ----
+# ---- The conversation of each section ----
 
 
 async def section_criar():
-    SECTION[0] = "criar"
+    SECTION[0] = "create"
     await call(None, "none", "GET", "/modes")
     await call(None, "none", "GET", "/maps")
     base = {"host_name": "Ana"}
     bad = [
-        ("JSON torto", {"raw": b"{"}),
-        ("JSON torto sem Content-Type", {"raw": b"{", "ctype": None}),
-        ("objeto sem Content-Type de JSON", {"raw": b'{"host_name":"Ana"}', "ctype": "text/plain"}),
-        ("sem corpo", {}),
-        ("lista", {"body": []}),
-        ("texto", {"body": "Ana"}),
-        ("número", {"body": 7}),
+        ("malformed JSON", {"raw": b"{"}),
+        ("malformed JSON without Content-Type", {"raw": b"{", "ctype": None}),
+        ("object without a JSON Content-Type", {"raw": b'{"host_name":"Ana"}', "ctype": "text/plain"}),
+        ("no body", {}),
+        ("list", {"body": []}),
+        ("text", {"body": "Ana"}),
+        ("number", {"body": 7}),
         ("null", {"raw": b"null"}),
-        ("objeto vazio", {"body": {}}),
-        ("nome que não é texto", {"body": {"host_name": 5}}),
-        ("nome em branco", {"body": {"host_name": "   "}}),
-        ("nome vazio", {"body": {"host_name": ""}}),
-        ("mapa que não é texto", {"body": {**base, "map_name": 3}}),
-        ("estrelas texto", {"body": {**base, "max_hero_stars": "abc"}}),
-        ("estrelas fracionárias", {"body": {**base, "max_hero_stars": 2.5}}),
-        ("estrelas enormes", {"body": {**base, "max_hero_stars": 1e30}}),
-        ("estrelas nulas", {"body": {**base, "max_hero_stars": None}}),
-        ("cheats que não é bool", {"body": {**base, "cheats_enabled": "maybe"}}),
-        ("cheats lista", {"body": {**base, "cheats_enabled": []}}),
-        ("tipo de partida que não é texto", {"body": {**base, "game_type": 1}}),
-        ("time_control não é objeto", {"body": {**base, "time_control": 5}}),
-        ("time_control negativo", {"body": {**base, "time_control": {**TIME_CONTROL, "planning_allowance_seconds": -1}}}),
-        ("time_control campo extra", {"body": {**base, "time_control": {**TIME_CONTROL, "x": 1}}}),
-        ("time_control vazio", {"body": {**base, "time_control": {}}}),
-        ("tudo errado de uma vez (422 antes dos 400)", {"body": {"host_name": " ", "game_type": 1, "max_hero_stars": "x"}}),
-        ("tipo de partida", {"body": {**base, "game_type": "MEDIUM"}}),
-        ("tipo de partida em minúsculas", {"body": {**base, "game_type": "long"}}),
-        ("modo", {"body": {**base, "draft_mode": "random"}}),
-        ("estrelas 0", {"body": {**base, "max_hero_stars": 0}}),
-        ("estrelas 5", {"body": {**base, "max_hero_stars": 5}}),
-        ("mapa", {"body": {**base, "map_name": "nope"}}),
-        ("a ordem: tipo, modo, estrelas, mapa", {"body": {**base, "game_type": "X", "draft_mode": "x", "max_hero_stars": 9, "map_name": "nope"}}),
-        ("a ordem: modo, estrelas, mapa", {"body": {**base, "draft_mode": "x", "max_hero_stars": 9, "map_name": "nope"}}),
-        ("a ordem: estrelas, mapa", {"body": {**base, "max_hero_stars": 9, "map_name": "nope"}}),
-        ("caos sem o elenco inteiro", {"body": {**base, "draft_mode": "chaos", "max_hero_stars": 3}}),
-        ("caos com mapa que não existe (o mapa vem antes)", {"body": {**base, "draft_mode": "chaos", "max_hero_stars": 3, "map_name": "nope"}}),
+        ("empty object", {"body": {}}),
+        ("name that is not text", {"body": {"host_name": 5}}),
+        ("blank name", {"body": {"host_name": "   "}}),
+        ("empty name", {"body": {"host_name": ""}}),
+        ("map that is not text", {"body": {**base, "map_name": 3}}),
+        ("stars as text", {"body": {**base, "max_hero_stars": "abc"}}),
+        ("fractional stars", {"body": {**base, "max_hero_stars": 2.5}}),
+        ("huge stars", {"body": {**base, "max_hero_stars": 1e30}}),
+        ("null stars", {"body": {**base, "max_hero_stars": None}}),
+        ("cheats that is not a bool", {"body": {**base, "cheats_enabled": "maybe"}}),
+        ("cheats list", {"body": {**base, "cheats_enabled": []}}),
+        ("game type that is not text", {"body": {**base, "game_type": 1}}),
+        ("time_control is not an object", {"body": {**base, "time_control": 5}}),
+        ("negative time_control", {"body": {**base, "time_control": {**TIME_CONTROL, "planning_allowance_seconds": -1}}}),
+        ("time_control extra field", {"body": {**base, "time_control": {**TIME_CONTROL, "x": 1}}}),
+        ("empty time_control", {"body": {**base, "time_control": {}}}),
+        ("everything wrong at once (422 before the 400s)", {"body": {"host_name": " ", "game_type": 1, "max_hero_stars": "x"}}),
+        ("game type", {"body": {**base, "game_type": "MEDIUM"}}),
+        ("game type in lowercase", {"body": {**base, "game_type": "long"}}),
+        ("mode", {"body": {**base, "draft_mode": "random"}}),
+        ("stars 0", {"body": {**base, "max_hero_stars": 0}}),
+        ("stars 5", {"body": {**base, "max_hero_stars": 5}}),
+        ("map", {"body": {**base, "map_name": "nope"}}),
+        ("the order: type, mode, stars, map", {"body": {**base, "game_type": "X", "draft_mode": "x", "max_hero_stars": 9, "map_name": "nope"}}),
+        ("the order: mode, stars, map", {"body": {**base, "draft_mode": "x", "max_hero_stars": 9, "map_name": "nope"}}),
+        ("the order: stars, map", {"body": {**base, "max_hero_stars": 9, "map_name": "nope"}}),
+        ("chaos without the whole cast", {"body": {**base, "draft_mode": "chaos", "max_hero_stars": 3}}),
+        ("chaos with a map that does not exist (the map comes first)", {"body": {**base, "draft_mode": "chaos", "max_hero_stars": 3, "map_name": "nope"}}),
     ]
     for _label, kw in bad:
         await create(**kw)
-    # Os que passam, com os valores que o Pydantic aceita (texto numérico, 1/0, `yes`).
+    # The ones that pass, with the values Pydantic accepts (numeric text, 1/0, `yes`).
     accepted = [
         {"body": {**base, "max_hero_stars": "3"}},
         {"body": {**base, "max_hero_stars": 2.0}},
@@ -315,21 +315,21 @@ async def section_criar():
         {"body": {**base, "cheats_enabled": 1}},
         {"body": {**base, "time_control": TIME_CONTROL}},
         {"body": {**base, "time_control": None}},
-        {"body": {**base, "extra": "ignorado"}},
+        {"body": {**base, "extra": "ignored"}},
         {"body": {"host_name": "  " + "x" * 30 + "  "}},
         {"body": {"host_name": "Ana", "game_type": "QUICK", "map_name": "narrow_passages"}},
         {"body": {"host_name": "Ana", "draft_mode": "chaos", "max_hero_stars": 4}},
     ]
     for kw in accepted:
         await create(**kw)
-    # O mapa de várias faixas, na criação e pelo `PATCH` (num rascunho só para isso).
+    # The multi-lane map, at creation and through the `PATCH` (in a draft just for that).
     await create({**base, "map_name": MULTI_LANE_MAP})
     spare = await create(base)
     await call(spare, "p1", "PATCH", "/settings", {"map_name": MULTI_LANE_MAP})
 
 
 async def section_saguao():
-    SECTION[0] = "saguão"
+    SECTION[0] = "lobby"
     lobby = await create({"host_name": "Ana", "draft_mode": "simple_draft"})
     other = await create({"host_name": "Zeca"})
     lobby.other = other
@@ -338,11 +338,11 @@ async def section_saguao():
     assert ws_host and ws_spec
     for who in ("p1", "spec", "none", "bad", "basic", "other"):
         await call(lobby, who, "GET", "")
-    # Barra no fim: o Python redireciona (307) e o `urllib` segue; o Rust não redireciona.
+    # Trailing slash: Python redirects (307) and `urllib` follows; Rust does not redirect.
     await call(lobby, "p1", "GET", "/", dif="barra-final")
     await call(lobby, "p1", "GET", "/team")
     await call(lobby, "p1", "DELETE", "")
-    # Entrar.
+    # Joining.
     await join(lobby, "Bia")
     for name in (" ", "", "x" * 30, "Cris", "Dani", "  Édu  ", "Fê"):
         await join(lobby, name)
@@ -357,7 +357,7 @@ async def section_saguao():
     await call(ghost, "none", "POST", "/join", {"display_name": "Gus"})
     await call(ghost, "none", "POST", "/join", raw=b"{")
     await call(ghost, "bad", "GET", "")
-    # Times.
+    # Teams.
     for who, body in (
         ("spec", {"team": "RED"}),
         ("p1", {"team": "GREEN"}),
@@ -376,14 +376,14 @@ async def section_saguao():
     for pid, team in (("p1", "RED"), ("p2", "BLUE"), ("p3", "RED"), ("p4", "BLUE"), ("p5", "RED"), ("p6", "BLUE")):
         await call(lobby, pid, "POST", "/team", {"team": team})
     await call(lobby, "p3", "POST", "/team", {"team": "RED"})
-    # Sair do time e entrar de novo.
+    # Leaving the team and joining again.
     await call(lobby, "spec", "POST", "/leave-team")
     await call(lobby, "p6", "POST", "/leave-team")
     await call(lobby, "p6", "POST", "/leave-team")
     await call(lobby, "p6", "POST", "/captain", {"player_id": "p6"})
     await call(lobby, "p1", "POST", "/captain", {"player_id": "p6"})
     await call(lobby, "p6", "POST", "/team", {"team": "BLUE"})
-    # Capitão.
+    # Captain.
     await call(lobby, "p2", "POST", "/captain", {"player_id": "p4"})
     await call(lobby, "spec", "POST", "/captain", {"player_id": "p1"})
     await call(lobby, "p1", "POST", "/captain", {"player_id": "p9"})
@@ -391,13 +391,13 @@ async def section_saguao():
     await call(lobby, "p1", "POST", "/captain", {})
     await call(lobby, "p1", "POST", "/captain", {"player_id": "p4"})
     await call(lobby, "p1", "POST", "/captain", {"player_id": "p3"})
-    # Sortear os times.
+    # Shuffling the teams.
     await call(lobby, "p2", "POST", "/randomize-teams")
     await call(lobby, "spec", "POST", "/randomize-teams")
     await call(lobby, "none", "POST", "/randomize-teams")
     await call(lobby, "p1", "POST", "/randomize-teams")
     await call(lobby, "p1", "POST", "/randomize-teams")
-    # Configurações.
+    # Settings.
     settings = [
         ("p2", {"game_type": "QUICK"}),
         ("p2", {"game_type": "X"}),
@@ -435,37 +435,37 @@ async def section_saguao():
     await call(lobby, "none", "PATCH", "/settings", raw=b"{")
     await call(lobby, "p1", "PATCH", "/settings")
     await call(lobby, "p1", "PATCH", "/settings", [])
-    # Recusas do `start`, uma a uma.
+    # The refusals of `start`, one by one.
     await call(lobby, "p2", "POST", "/start")
     await call(lobby, "spec", "POST", "/start")
     await call(lobby, "none", "POST", "/start")
-    await call(lobby, "p1", "POST", "/team", {"team": "RED"})  # (o sorteio pode ter posto o anfitrião no azul)
+    await call(lobby, "p1", "POST", "/team", {"team": "RED"})  # (the shuffle may have put the host on blue)
     for pid in ("p6", "p5", "p4", "p3", "p2"):
         await call(lobby, pid, "POST", "/leave-team")
-    await call(lobby, "p1", "POST", "/start")  # 1 jogador: não é tamanho de partida
+    await call(lobby, "p1", "POST", "/start")  # 1 player: not a game size
     await call(lobby, "p2", "POST", "/team", {"team": "RED"})
     await call(lobby, "p3", "POST", "/team", {"team": "RED"})
-    await call(lobby, "p1", "POST", "/start")  # 3 jogadores
+    await call(lobby, "p1", "POST", "/start")  # 3 players
     await call(lobby, "p4", "POST", "/team", {"team": "RED"})
-    await call(lobby, "p1", "POST", "/start")  # 4 no vermelho: o azul sem ninguém
+    await call(lobby, "p1", "POST", "/start")  # 4 on red: blue with nobody
     await call(lobby, "p1", "GET", "")
     await call(lobby, "p5", "POST", "/team", {"team": "BLUE"})
-    await call(lobby, "p1", "POST", "/start")  # 4 contra 1: desequilibrado
-    await call(lobby, "p1", "GET", "")  # o que o `start` recusado deixou no saguão
-    await call(lobby, "p4", "POST", "/team", {"team": "BLUE"})  # 3 contra 2
+    await call(lobby, "p1", "POST", "/start")  # 4 against 1: unbalanced
+    await call(lobby, "p1", "GET", "")  # what the refused `start` left in the lobby
+    await call(lobby, "p4", "POST", "/team", {"team": "BLUE"})  # 3 against 2
     await call(lobby, "p1", "PATCH", "/settings", {"draft_mode": "chaos"})
-    await call(lobby, "p1", "POST", "/start")  # caos com 3 contra 2
+    await call(lobby, "p1", "POST", "/start")  # chaos with 3 against 2
     await call(lobby, "p1", "GET", "")
-    await call(lobby, "p6", "POST", "/team", {"team": "BLUE"})  # 3 contra 3
+    await call(lobby, "p6", "POST", "/team", {"team": "BLUE"})  # 3 against 3
     await call(lobby, "p1", "PATCH", "/settings", {"draft_mode": "sequential_ban_pick", "max_hero_stars": 1})
-    await call(lobby, "p1", "POST", "/start")  # poucos heróis de uma estrela
+    await call(lobby, "p1", "POST", "/start")  # few one-star heroes
     await call(lobby, "p1", "GET", "")
     await call(lobby, "p1", "PATCH", "/settings", {"max_hero_stars": 4})
-    # O saguão está cheio: o sétimo não entra.
+    # The lobby is full: the seventh does not get in.
     await join(lobby, "Gus")
     await call(lobby, "p1", "POST", "/start")
-    # Depois do `start`, nada do saguão vale.
-    await join(lobby, "Tarde")
+    # After `start`, nothing in the lobby holds.
+    await join(lobby, "Late")
     for who, sub, body in (
         ("p1", "/team", {"team": "BLUE"}),
         ("p1", "/leave-team", None),
@@ -483,9 +483,9 @@ async def section_saguao():
 
 
 async def play(label, mode, red, blue, game_type="LONG", cheats=False, tc=None, stars=4, first=False, sort_teams=False):
-    """Um draft de ponta a ponta no modo `mode`, `red` contra `blue` (o primeiro jogador é o
-    anfitrião). Com `sort_teams`, o anfitrião sorteia os times em vez de os escolher."""
-    SECTION[0] = f"partida-{label}"
+    """A draft end to end in mode `mode`, `red` against `blue` (the first player is the
+    host). With `sort_teams`, the host shuffles the teams instead of choosing them."""
+    SECTION[0] = f"game-{label}"
     lobby = await create(
         {
             "host_name": "Ana",
@@ -526,7 +526,7 @@ async def play(label, mode, red, blue, game_type="LONG", cheats=False, tc=None, 
         team, other_team = step["team"], "BLUE" if step["team"] == "RED" else "RED"
         hero = available(draft)[0]
         if step_no == 0:
-            # Todas as recusas de uma ação.
+            # All the refusals of an action.
             await call(lobby, "spec", "POST", "/action", {"hero": hero})
             await call(lobby, "none", "POST", "/action", {"hero": hero})
             await call(lobby, captain[other_team], "POST", "/action", {"hero": hero})
@@ -548,7 +548,7 @@ async def play(label, mode, red, blue, game_type="LONG", cheats=False, tc=None, 
         if step_no == 3:
             await call(lobby, "p1", "GET", "")
     assert draft["status"] == "CLAIMING", draft["status"]
-    # Quem pega qual herói: o k-ésimo jogador do time, o k-ésimo escolhido.
+    # Who takes which hero: the k-th player of the team, the k-th chosen.
     mine = {}
     for team in ("RED", "BLUE"):
         team_players = [p["id"] for p in players if p["team"] == team]
@@ -565,20 +565,20 @@ async def play(label, mode, red, blue, game_type="LONG", cheats=False, tc=None, 
     await call(lobby, first_pid, "POST", "/start")
     for k, pid in enumerate(pids):
         if k == 1:
-            # Um herói que já é de outro jogador do mesmo time.
+            # A hero that already belongs to another player on the same team.
             same_team = [q for q in pids if q != pid and next(p["team"] for p in players if p["id"] == q) == next(p["team"] for p in players if p["id"] == pid)]
             if same_team and mine[same_team[0]] != mine[pid]:
                 await call(lobby, pid, "POST", "/claim", {"hero": mine[same_team[0]]})
         status, view = await call(lobby, pid, "POST", "/claim", {"hero": mine[pid]})
         assert status == 200, view
         if k == 0:
-            await call(lobby, pid, "POST", "/claim", {"hero": mine[pid]})  # de novo
+            await call(lobby, pid, "POST", "/claim", {"hero": mine[pid]})  # again
             await call(lobby, "spec", "GET", "")
     draft = view["draft"]
     assert draft["status"] == "COMPLETE", draft["status"]
     learn(view["game_id"], f"G{lobby.n}")
     learn(view["game_token"], f"G{lobby.n}:{pids[-1]}")
-    # O que cada um vê com a partida criada.
+    # What each one sees with the game created.
     game_tokens = {}
     for pid in pids:
         status, v = await call(lobby, pid, "GET", "")
@@ -587,13 +587,13 @@ async def play(label, mode, red, blue, game_type="LONG", cheats=False, tc=None, 
     status, v = await call(lobby, "spec", "GET", "")
     learn(v["game_token"], f"G{lobby.n}:spec")
     if first:
-        # A partida criada pelo último `claim`: a primeira mensagem de um jogador e do espectador.
+        # The game created by the last `claim`: the first message of a player and of the spectator.
         await open_ws(f"{label}-jogo-p1", f"/games/{v['game_id']}/ws", game_tokens["p1"])
         await open_ws(f"{label}-jogo-spec", f"/games/{v['game_id']}/ws", v["game_token"])
         for name in (f"{label}-jogo-p1", f"{label}-jogo-spec"):
             await close_ws(name)
-    # Depois de completo: nada mais aceita mudança.
-    await join(lobby, "Tarde")
+    # After it is complete: nothing accepts changes anymore.
+    await join(lobby, "Late")
     for who, sub, body in (
         ("p1", "/team", {"team": "BLUE"}),
         ("p1", "/start", None),
@@ -614,12 +614,12 @@ async def section_ws():
     lobby.other = await create({"host_name": "Zeca"})
     await join(lobby, "Bia")
     await join(lobby, "Cris")
-    # Os handshakes que o Python recusa com HTTP 403 e o Rust fecha com 4001/4003 (decisão 3).
+    # The handshakes that Python refuses with HTTP 403 and Rust closes with 4001/4003 (decision 3).
     await draft_ws("dif-sem-token", lobby, "empty", query=False)
     await draft_ws("dif-token-vazio", lobby, "empty")
     await draft_ws("dif-token-ruim", lobby, "bad")
     await draft_ws("dif-token-de-outro", lobby, "other")
-    # Os certos.
+    # The right ones.
     await draft_ws("ws-host", lobby, "p1")
     await draft_ws("ws-p2", lobby, "p2")
     await draft_ws("ws-spec", lobby, "spec")
@@ -640,8 +640,8 @@ async def section_ws():
     ):
         await send("ws-host", text)
     await send("ws-spec", '{"type": "GET_VIEW"}')
-    # Entradas que o Rust trata diferente de propósito: o Python as deixa estourar no servidor
-    # (`data.get` num valor que não é objeto) ou lê o `NaN` que o JSON não tem; cada uma na sua conexão.
+    # Inputs that Rust treats differently on purpose: Python lets them blow up in the server
+    # (`data.get` on a value that is not an object) or reads the `NaN` that JSON does not have; each on its own connection.
     for name, text in (
         ("dif-json-lista", "[]"),
         ("dif-json-null", "null"),
@@ -652,12 +652,12 @@ async def section_ws():
         await draft_ws(name, lobby, "spec")
         await send(name, text)
         await close_ws(name)
-    # Mudanças pelo REST chegam a todos, cada um do seu ponto de vista.
+    # REST changes reach everyone, each from their own point of view.
     await call(lobby, "p1", "POST", "/team", {"team": "RED"})
     await call(lobby, "p2", "POST", "/team", {"team": "BLUE"})
     await call(lobby, "p1", "PATCH", "/settings", {"game_type": "QUICK"})
-    # Um socket novo do mesmo token de jogador: o Python deixa o velho aberto e mudo; o Rust o
-    # fecha (4002), como na partida.
+    # A new socket with the same player token: Python leaves the old one open and mute; Rust
+    # closes it (4002), as in the game.
     await draft_ws("dif-velho", lobby, "p3")
     await draft_ws("dif-mesmo-token", lobby, "p3")
     await call(lobby, "p3", "POST", "/team", {"team": "RED"})
@@ -672,7 +672,7 @@ async def section_ws():
     await call(lobby, captain, "POST", "/action", {"hero": draft["hero_pool"][0]})
     for name in list(conns):
         await close_ws(name)
-    # Fechou: o rascunho continua, e uma conexão nova recebe o estado de agora.
+    # Closed: the draft goes on, and a new connection receives the state of now.
     await draft_ws("ws-depois", lobby, "p1")
     await close_ws("ws-depois")
 
@@ -680,7 +680,7 @@ async def section_ws():
 async def main():
     await section_criar()
     await section_saguao()
-    # Os modos, com tamanhos e jeitos diferentes de formar os times.
+    # The modes, with different sizes and ways of forming the teams.
     await play("sbp-2x2", "sequential_ban_pick", 2, 2, game_type="LONG", cheats=True, tc=TIME_CONTROL, first=True)
     await play("sbp-1x1", "sequential_ban_pick", 1, 1, game_type="QUICK")
     await play("sbp-3x2", "sequential_ban_pick", 3, 2, sort_teams=True)
@@ -702,4 +702,4 @@ asyncio.run(main())
 with open(OUT, "w") as out:
     for entry in LOG:
         out.write(scrub(json.dumps(entry, ensure_ascii=False)) + "\n")
-print(f"{len(LOG)} quadros em {OUT}")
+print(f"{len(LOG)} frames in {OUT}")

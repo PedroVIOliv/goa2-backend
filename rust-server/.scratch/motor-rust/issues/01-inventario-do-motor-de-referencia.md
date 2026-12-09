@@ -1,49 +1,49 @@
-# Inventário das funções do motor de referência
+# Inventory of the reference engine's functions
 
 Type: research
 Status: resolved
-Pesquisa: branch `research/inventario`, arquivo `docs/pesquisa/inventario-do-motor.md`
+Research: branch `research/inventario`, file `docs/pesquisa/inventario-do-motor.md`
 
 ## Question
 
-O que o motor de referência oferece hoje, quem usa cada função (servidor ao vivo, bot, scripts, testes) e qual a proposta para cada uma no Rust: fica igual, muda de forma ou deixa de existir (com justificativa)?
+What does the reference engine offer today, who uses each function (live server, bot, scripts, tests) and what is the proposal for each one in Rust: stays the same, changes shape or ceases to exist (with justification)?
 
-O inventário cobre:
-- regras e fases;
-- a pilha de passos (~138 tipos);
-- filtros e validação;
-- os 580 efeitos em 34 arquivos;
-- os dados dos 38 heróis e os mapas;
-- persistência e sessões;
+The inventory covers:
+- rules and phases;
+- the step stack (~138 types);
+- filters and validation;
+- the 580 effects in 34 files;
+- the data of the 38 heroes and the maps;
+- persistence and sessions;
 - replays;
-- visões por jogador e informação oculta;
-- eventos para o frontend;
-- o ensaio de cartas usado pela regra de bolso;
-- draft, estatísticas, sorteio e sementes.
+- per-player views and hidden information;
+- events for the frontend;
+- the card rehearsal used by the rule of thumb;
+- draft, statistics, random draws and seeds.
 
 ## Answer
 
-Documento: [docs/pesquisa/inventario-do-motor.md](../../../docs/pesquisa/inventario-do-motor.md) (pesquisa de 07/12/2026, branch `research/inventario`, commit `5d687a9`, sobre a referência em `dc95744`).
+Document: [docs/pesquisa/inventario-do-motor.md](../../../docs/pesquisa/inventario-do-motor.md) (research of 07/12/2026, branch `research/inventario`, commit `5d687a9`, on the reference at `dc95744`).
 
-Em resumo:
-- **Interpretador de pilha de passos.** Um passo que precisa de escolha devolve um pedido e o laço para. A resposta faz o passo rodar de novo desde o começo. O Rust não precisa de nenhum mecanismo especial de pausa.
-- **Passos:** 137 tipos em 11 famílias. O enum tem 139 valores: 2 estão mortos e 1 é apelido. Os efeitos usam cerca de 100 deles.
-- **Filtros e validação:** 53 filtros e o serviço de validação, com 1.158 linhas.
-- **Efeitos:** 580 efeitos e 22 magias.
-  - 82% são receita fixa: não leem o estado ao montar os passos.
-  - Nenhum efeito define passo ou filtro próprio.
-  - As ultimates de Brynn, Ignatia e Mrak ficam dentro do motor.
-- **Sorteio:** só na criação da partida (a moeda do desempate e a ordem das minas), com o `random.Random` do Python. O servidor usa sementes de 128 bits.
-- **Versões de regra:** 12, com cerca de 25 portões no código. O bot e a geração usam só a versão atual.
-- **Cópias de estado:** 7 caminhos de cópia (cópia profunda, JSON para o desfazer, pickle, cópia de passos). O código anota 1,4 ms por cópia.
-- **O ensaio é regra do motor:** uma ação sem candidato não aparece no menu. Ele depende de uma profundidade guardada fora do estado (uma variável de contexto, `probe.py:28`) e do sinal "saiu algum evento?". Ou seja, os eventos fazem parte da regra.
-- **O bot entra fundo no motor:** lê o tipo do passo no topo da pilha e a receita das cartas (filtros de alvo e de alcance). Já o servidor usa uma API estreita (criar partida, sessão, visão por jogador, persistência, replay) mais 2 acessos internos.
-- **Deixa de existir no Rust:** o registro de passos na importação, a cópia automática de passos aninhados, a religação de cartas e fichas compartilhadas, os truques de cópia barata e os ids aleatórios com o conserto deles a cada lance.
+In short:
+- **Step-stack interpreter.** A step that needs a choice returns a request and the loop stops. The answer makes the step run again from the start. Rust needs no special pause mechanism.
+- **Steps:** 137 types in 11 families. The enum has 139 values: 2 are dead and 1 is an alias. The effects use about 100 of them.
+- **Filters and validation:** 53 filters and the validation service, with 1,158 lines.
+- **Effects:** 580 effects and 22 spells.
+  - 82% are a fixed recipe: they do not read the state when building the steps.
+  - No effect defines its own step or filter.
+  - The ultimates of Brynn, Ignatia and Mrak live inside the engine.
+- **Random draw:** only at game creation (the tie-break coin and the order of the mines), with Python's `random.Random`. The server uses 128-bit seeds.
+- **Rule versions:** 12, with about 25 gates in the code. The bot and the generation use only the current version.
+- **State copies:** 7 copy paths (deep copy, JSON for undo, pickle, step copy). The code notes 1.4 ms per copy.
+- **The rehearsal is an engine rule:** an action with no candidate does not appear in the menu. It depends on a depth kept outside the state (a context variable, `probe.py:28`) and on the signal "did any event come out?". That is, the events are part of the rule.
+- **The bot goes deep into the engine:** it reads the type of the step on top of the stack and the cards' recipe (target and range filters). The server, on the other hand, uses a narrow API (create game, session, per-player view, persistence, replay) plus 2 internal accesses.
+- **Ceases to exist in Rust:** the registration of steps at import, the automatic copy of nested steps, the rewiring of shared cards and tokens, the cheap-copy tricks and the random ids with their fix-up on every move.
 
-Perguntas que isso abriu:
-- Viraram tickets: [Dados dos heróis e mapas no Rust](11-dados-dos-herois-e-mapas.md), [Onde a ordem dos conjuntos muda o resultado no Python](12-ordem-dos-conjuntos-no-python.md) e [Como o jogo ao vivo usa o motor Rust](13-jogo-ao-vivo-usa-o-rust.md).
-- Foram anotadas em tickets existentes:
-  - no 09: os saves do Python e o sorteio da criação;
-  - no 07: a regra de bolso lê a receita das cartas;
-  - no 08: copiar o ensaio à risca ou fixar uma regra mais limpa.
-- Foi para a névoa: draft e posição inicial como decisões do bot.
+Questions this opened:
+- They became tickets: [Hero and map data in Rust](11-dados-dos-herois-e-mapas.md), [Where the order of sets changes the result in Python](12-ordem-dos-conjuntos-no-python.md) and [How live play uses the Rust engine](13-jogo-ao-vivo-usa-o-rust.md).
+- They were noted in existing tickets:
+  - in 09: Python's saves and the draw at creation;
+  - in 07: the rule of thumb reads the cards' recipe;
+  - in 08: copy the rehearsal to the letter or fix a cleaner rule.
+- It went into the fog: draft and starting position as bot decisions.

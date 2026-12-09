@@ -1,30 +1,30 @@
-"""Grava partidas do `ismcts` do servidor (`agent_for_spec`) para a conferência do B11a.
+"""Records games of the server's `ismcts` (`agent_for_spec`) for the B11a check.
 
-O B8 conferiu a busca com a configuração do gerador (`_hybrid_agent`). O servidor monta outro
-agente: `ISMCTSAgent` com `ISMCTSStrategy`, três regras de bolso (`HeuristicAgent(seed,
-live_hints=True)` de ambiente, o prior da raiz com `exact_cards=True` e a `decision_policy` com
-`try_upgrades=True`), a folha de material, a trava com z = 3 e **sem** `skip_settled_roots`. Aqui o
-agente é construído **pela fábrica do servidor** (`goa2.server.bot_factory.agent_for_spec`, sem
-editar nada) e joga a partida pelo `run_game` com **um agente só por todos os heróis** (o Rust
-confere com um `SearchBot` só); a lista de lances (`moves`, o formato do `meta.json`) sai pelo
-mesmo `_HeuristicChoiceRecorder` do gerador. A busca é só por simulações: o prazo da decisão é
-absurdo (1.000.000 s), porque o Python devolve o que já simulou quando o prazo passa e, numa máquina
-carregada, o resultado dependeria do relógio (o servidor recusa mais de 15 s, mas a fábrica não
-confere, e `SearchSettings.model_construct` passa o prazo sem a validação). Os jogos com 1 trabalhador são a
-`ISMCTSStrategy` (uma busca por decisão); os de 2 são a `RootParallelStrategy`
-(`GOA2_SEARCH_WORKERS=2`, a reserva de processos do Python, com a soma dos trabalhadores na ordem do
-envio). A reserva de processos nasce na primeira partida com mais de um trabalhador, e todas as
-com mais de um usam o mesmo número.
+B8 checked the search with the generator's configuration (`_hybrid_agent`). The server builds another
+agent: `ISMCTSAgent` with `ISMCTSStrategy`, three rules of thumb (`HeuristicAgent(seed,
+live_hints=True)` for the environment, the root's prior with `exact_cards=True` and the `decision_policy` with
+`try_upgrades=True`), the material leaf, the lock with z = 3 and **without** `skip_settled_roots`. Here the
+agent is built **by the server's factory** (`goa2.server.bot_factory.agent_for_spec`, without
+editing anything) and plays the game through `run_game` with **a single agent for all the heroes** (Rust
+checks with a single `SearchBot`); the list of moves (`moves`, the `meta.json` format) comes out through the
+same `_HeuristicChoiceRecorder` as the generator's. The search is by simulations only: the decision deadline is
+absurd (1,000,000 s), because Python returns what it has already simulated when the deadline passes and, on a
+loaded machine, the result would depend on the clock (the server refuses more than 15 s, but the factory does not
+check, and `SearchSettings.model_construct` passes the deadline without validation). The games with 1 worker are the
+`ISMCTSStrategy` (one search per decision); those with 2 are the `RootParallelStrategy`
+(`GOA2_SEARCH_WORKERS=2`, Python's process reserve, with the sum of the workers in the order of
+submission). The process reserve is born in the first game with more than one worker, and all
+those with more than one use the same number.
 
-Grava `agente-busca.jsonl.gz`: um registro por partida (mesa, semente do agente, simulações,
-horizonte, rodadas e os lances). `bot/tests/search_bot.rs` joga a mesma partida a partir da
-semente e a lista tem de sair igual, lance a lance.
+Records `agente-busca.jsonl.gz`: one record per game (table, agent seed, simulations,
+horizon, rounds and the moves). `bot/tests/search_bot.rs` plays the same game from the
+seed and the list has to come out equal, move by move.
 
-Uso (da raiz deste repo):
+Usage (from the root of this repo):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src \\
       taskset -c 4-7,12-15 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/gravar_agente_busca.py \\
-      --out <pasta temporária> [--jogos nome,nome]
+      --out <temporary folder> [--jogos name,name]
 """
 
 import argparse
@@ -38,27 +38,27 @@ import comum
 
 comum.exigir_ambiente()
 
-SEMENTE_BASE = 990000  # abaixo de 1.000.000 (o intervalo de treino), longe das outras gravações
+SEMENTE_BASE = 990000  # below 1,000,000 (the training range), far from the other recordings
 
 FI = "forgotten_island"
-# (nome, semente do mundo, vermelho, azul, simulações, horizonte, rodadas, trabalhadores). A semente do agente é a
-# do mundo mais 500: o servidor usa `sha1(game_id) ^ índice`, mas o que se confere é a busca, que
-# só vê a semente. 16 simulações deixam a trava agir (8 visitas por opção); horizonte 0 é a folha
-# na hora (o `leaf_mode` "immediate" do Python faz o mesmo sem a "aresta imediata", que não vem
-# para o Rust); o 2v2 tem o herói de duas cartas (Emmitt).
+# (name, world seed, red, blue, simulations, horizon, rounds, workers). The agent seed is the
+# world's plus 500: the server uses `sha1(game_id) ^ index`, but what is checked is the search, which
+# only sees the seed. 16 simulations let the lock act (8 visits per option); horizon 0 is the leaf
+# right away (Python's `leaf_mode` "immediate" does the same without the "immediate edge", which does not come
+# to Rust); the 2v2 has the two-card hero (Emmitt).
 JOGOS = [
     ("s-1v1-arien-brogan-n9", SEMENTE_BASE + 1, ["Arien"], ["Brogan"], 9, 2, 2, 1),
     ("s-1v1-razzle-nebkher-n16", SEMENTE_BASE + 2, ["Razzle"], ["NebKher"], 16, 2, 1, 1),
     ("s-1v1-gydion-tali-h0-n9", SEMENTE_BASE + 3, ["Gydion"], ["Tali"], 9, 0, 2, 1),
     ("s-2v2-min-emmitt-dodger-mortimer-n9", SEMENTE_BASE + 4, ["Min", "Emmitt"], ["Dodger", "Mortimer"], 9, 2, 1, 1),
-    # Com 2 trabalhadores cada um busca as simulações do pedido: o orçamento é por trabalhador.
+    # With 2 workers each one searches the request's simulations: the budget is per worker.
     ("s-1v1-arien-brogan-n9-w2", SEMENTE_BASE + 1, ["Arien"], ["Brogan"], 9, 2, 2, 2),
     ("s-1v1-razzle-nebkher-n16-w2", SEMENTE_BASE + 2, ["Razzle"], ["NebKher"], 16, 2, 1, 2),
 ]
 
 
 class Recorder:
-    """O `NpzGameRecorder` que o `_HeuristicChoiceRecorder` espera, só com o que ele usa (`add_meta`)."""
+    """The `NpzGameRecorder` that the `_HeuristicChoiceRecorder` expects, with only what it uses (`add_meta`)."""
 
     def __init__(self):
         self.meta = {}
@@ -67,8 +67,8 @@ class Recorder:
         self.meta.update(kw)
 
     def record_policy_probabilities(self, observation, probabilities):
-        """A linha de política do upgrade (o `.npz` não interessa aqui; as notas do ensaio ficam no
-        lance, como quarto elemento)."""
+        """The upgrade's policy row (the `.npz` does not matter here; the rehearsal scores stay in the
+        move, as the fourth element)."""
 
 
 def jogar(jogo):
@@ -99,12 +99,12 @@ def jogar(jogo):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, required=True, help="pasta temporária")
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: todos)")
+    ap.add_argument("--out", type=Path, required=True, help="temporary folder")
+    ap.add_argument("--jogos", help="comma-separated names (default: all)")
     ap.add_argument("--arquivo", default="agente-busca.jsonl.gz")
     args = ap.parse_args()
     if os.environ.get("GOA2_SEARCH_WORKERS"):
-        raise SystemExit("tire GOA2_SEARCH_WORKERS do ambiente: o número vem de cada jogo")
+        raise SystemExit("remove GOA2_SEARCH_WORKERS from the environment: the number comes from each game")
 
     ref = comum.referencia()
     escolhidos = set(args.jogos.split(",")) if args.jogos else None
@@ -120,14 +120,14 @@ def main() -> None:
             nome, semente, vermelho, azul, simulacoes, horizonte, rodadas, trabalhadores = jogo
             os.environ["GOA2_SEARCH_WORKERS"] = str(trabalhadores)
             if trabalhadores > 1 and not paralelo:
-                # Como o servidor ao subir: os processos nascem antes da primeira decisão (cada um
-                # leva segundos para importar o motor, e isso não pode comer o prazo dela).
+                # Like the server on startup: the processes are born before the first decision (each one
+                # takes seconds to import the engine, and that cannot eat into its deadline).
                 from automata.search.ismcts.root_parallel import prewarm_search_pool
 
                 prewarm_search_pool()
                 paralelo = True
             resultado, moves, segundos = jogar(jogo)
-            print(f"{nome}: {len(moves)} lances, {resultado.rounds} rodadas, {resultado.reason}, "
+            print(f"{nome}: {len(moves)} moves, {resultado.rounds} rounds, {resultado.reason}, "
                   f"{segundos:.1f} s", flush=True)
             registro = {
                 "type": "game", "name": nome, "world_seed": semente, "map": FI, "game_type": "LONG",

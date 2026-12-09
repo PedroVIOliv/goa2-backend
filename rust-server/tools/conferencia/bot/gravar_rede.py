@@ -1,18 +1,18 @@
-"""Entradas e saídas do PyTorch nas duas cabeças da rede, numa amostra de linhas (B0, para o B5).
+"""PyTorch inputs and outputs on the network's two heads, on a sample of rows (B0, for B5).
 
-A entrada de cada linha é a própria linha do `.npz` que está em `tests/fixtures/bot/` (o Rust a lê de
-lá); aqui só se grava a saída do `Gen1PolicyValueModel` do modelo de produção (CPU, float32, uma thread,
-`eval()`): para a cabeça de jogada, a nota (logit) de cada candidato que a máscara deixa valer, na
-ordem dos candidatos; para a de valor, o valor em [-1, 1]. Os `float32` vão como 8 dígitos hexadecimais
-(os bits). A comparação do Rust é por tolerância (1e-5), não bit a bit: a ordem das somas muda o
-último bit fora do PyTorch.
+Each row's input is the `.npz` row itself that is in `tests/fixtures/bot/` (Rust reads it from
+there); here only the output of the production model's `Gen1PolicyValueModel` is recorded (CPU, float32, one thread,
+`eval()`): for the move head, the score (logit) of each candidate that the mask lets count, in the
+order of the candidates; for the value head, the value in [-1, 1]. The `float32` go as 8 hexadecimal digits
+(the bits). Rust's comparison is by tolerance (1e-5), not bit for bit: the order of the sums changes the
+last bit outside PyTorch.
 
-Cada amostra é avaliada num lote só com as linhas sorteadas do mesmo pedaço (`chunk`), cortadas do
-pedaço sem refazer o enchimento: `rows` diz quais. As linhas escolhidas são as de índice espaçado,
-iguais a cada gravação.
+Each sample is evaluated in a single batch with the drawn rows of the same chunk (`chunk`), cut from the
+chunk without redoing the padding: `rows` says which. The rows chosen are those of spaced index,
+equal at each recording.
 
-Uso:
-  ... gravar_rede.py --pasta <pasta do gravador, com train/> --out rede.json [--linhas 12]
+Usage:
+  ... gravar_rede.py --pasta <recorder folder, with train/> --out rede.json [--linhas 12]
 """
 
 import argparse
@@ -34,7 +34,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pasta", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--linhas", type=int, default=12, help="linhas por cabeça e por jogo")
+    ap.add_argument("--linhas", type=int, default=12, help="rows per head and per game")
     args = ap.parse_args()
 
     ref = comum.referencia()
@@ -47,7 +47,7 @@ def main() -> None:
     from automata.training.native_npz import decision_batch, value_batch
 
     torch.set_num_threads(1)
-    register_all_effects()  # como o gerador: todo herói, os de teste também (o escopo do modelo os conta)
+    register_all_effects()  # like the generator: every hero, the test ones too (the model's scope counts them)
     digest = comum.digest_do_modelo()
     modelo = load_current_gen1_parent_artifact(comum.MODELO, expected_model_digest=digest).model.eval()
     esquema_d, esquema_v = TensorFeatureSchema.current(), StableValueTensorSchema.current()
@@ -83,7 +83,7 @@ def main() -> None:
         "ref": ref, "model_digest": digest, "dtype": "float32 (8 hex digits, the bits)",
         "tolerance": 1e-5, "games": jogos,
     }, separators=(",", ":")))
-    print(f"{len(jogos)} jogos, {sum(len(c['rows']) for g in jogos for h in ('policy', 'value') for c in g[h])} linhas")
+    print(f"{len(jogos)} games, {sum(len(c['rows']) for g in jogos for h in ('policy', 'value') for c in g[h])} rows")
 
 
 if __name__ == "__main__":

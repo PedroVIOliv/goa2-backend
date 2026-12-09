@@ -1,15 +1,15 @@
-"""A régua do Python para o sorteio do oculto (B7): chamadas do `determinize` por segundo.
+"""Python's benchmark for the hidden-card draw (B7): `determinize` calls per second.
 
-Joga de novo, pelo caminho de produção da regra de bolso, as 16 partidas do B0 (`gravar_regra_de_bolso.py`)
-e, em cada decisão de planejamento, cronometra **só** a chamada `determinize(estado, herói que decide,
-rng)` (o que a busca faz uma vez por simulação); o resto da partida fica fora do tempo. O gerador é um
-`random.Random` que vive a passada inteira, como o da busca vive a decisão. O Rust mede as mesmas
-chamadas, nos mesmos estados, em `cargo test --release -p goa2-bot --test hidden hidden_ruler -- --ignored`.
+Plays again, through the rule-of-thumb production path, the 16 B0 games (`gravar_regra_de_bolso.py`)
+and, at each planning decision, times **only** the call `determinize(state, deciding hero,
+rng)` (what the search does once per simulation); the rest of the game stays out of the timing. The generator is a
+`random.Random` that lives the whole pass, as the search's lives the decision. Rust measures the same
+calls, in the same states, in `cargo test --release -p goa2-bot --test hidden hidden_ruler -- --ignored`.
 
-Uma passada leva uns 3 minutos (a regra de bolso joga as partidas); as chamadas são a menor parte.
+A pass takes about 3 minutes (the rule of thumb plays the games); the calls are the smallest part.
 
   taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua_oculto.py \\
-      --out regua-oculto.json [--passadas 2] [--jogos nome,nome]
+      --out regua-oculto.json [--passadas 2] [--jogos name,name]
 """
 
 import argparse
@@ -28,7 +28,7 @@ import gravar_regra_de_bolso as rb
 
 
 class Cronometro:
-    """O `decision_observer` que cronometra o `determinize` em cada planejamento."""
+    """The `decision_observer` that times `determinize` at each planning."""
 
     def __init__(self, determinize, rng):
         self.determinize, self.rng = determinize, rng
@@ -72,7 +72,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--passadas", type=int, default=2)
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: as 16)")
+    ap.add_argument("--jogos", help="comma-separated names (default: the 16)")
     args = ap.parse_args()
 
     ref = comum.referencia()

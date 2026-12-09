@@ -1,16 +1,16 @@
-"""Joga uma partida inteira (dois jogadores, escolhas sorteadas com semente) até ter vencedor.
+"""Plays a whole game (two players, seeded random choices) until there is a winner.
 
-Serve para qualquer servidor do jogo (Python de referência ou Rust): cria a partida, liga os dois
-jogadores por WebSocket e responde cada pedido até a visão trazer `winner`. Escreve numa linha o
-JSON `{"game_id", "tokens": {hero_id: token}, "spectator", "decisions"}`, que é o que as sondas de
-replay e de compartilhamento (`comparar_replays.py`) precisam.
+Serves any game server (reference Python or Rust): creates the game, connects the two
+players over WebSocket and answers each request until the view carries `winner`. Writes on one line the
+JSON `{"game_id", "tokens": {hero_id: token}, "spectator", "decisions"}`, which is what the replay
+and sharing probes (`comparar_replays.py`) need.
 
-Uso (o Python da referência tem o `websockets`):
-  $REF/.venv/bin/python tools/servidor/jogar_ate_o_fim.py <porta> [--semente N] [--tipo QUICK|LONG]
+Usage (the reference's Python has `websockets`):
+  $REF/.venv/bin/python tools/servidor/jogar_ate_o_fim.py <port> [--semente N] [--tipo QUICK|LONG]
       [--max N] [--herois Arien,Brogan] [--parar-em N]
 
-`--parar-em N`: para depois de N decisões, com a partida ainda sem vencedor (para o 409 do
-compartilhamento).
+`--parar-em N`: stops after N decisions, with the game still without a winner (for the sharing
+409).
 """
 
 import argparse
@@ -56,7 +56,7 @@ def create():
 
 
 def pick(req, hero_id):
-    """Uma opção sorteada do pedido (o mesmo mapa de tipos de `gravar_sessao.py`)."""
+    """A drawn option of the request (the same type map as `gravar_sessao.py`)."""
     t = req["type"]
     one = lambda options: options[rng.randrange(len(options))]  # noqa: E731
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
@@ -73,7 +73,7 @@ def pick(req, hero_id):
         return one(req["valid_hexes"])
     if t == "UPGRADE_PHASE":
         return {"hero_id": hero_id, "card_id": one(req["players"][hero_id]["options"])["pair"][0]}
-    raise ValueError(f"tipo de pedido sem regra: {t}")
+    raise ValueError(f"request type with no rule: {t}")
 
 
 def own_hero(view, hero_id):
@@ -139,7 +139,7 @@ async def main():
             latest.pop(hero_id, None)
             last_rx[0] = time.monotonic()
             await conns[hero_id].send(json.dumps(msg))
-            # Espera a visão nova de quem jogou; um servidor sob carga demora mais que o silêncio.
+            # Waits for the new view from whoever played; a server under load takes longer than the silence.
             deadline = time.monotonic() + 5
             while hero_id not in latest and time.monotonic() < deadline:
                 await asyncio.sleep(0.005)
@@ -150,7 +150,7 @@ async def main():
         if over:
             break
         if not acted:
-            # Ninguém tem o que fazer: pede a visão de novo antes de desistir (resposta atrasada).
+            # Nobody has anything to do: asks for the view again before giving up (late answer).
             stalls += 1
             if stalls > 3:
                 break

@@ -1,15 +1,15 @@
-"""Peças comuns dos gravadores do bot (B0 de `docs/pesquisa/bot-no-rust.md`).
+"""Shared pieces of the bot recorders (B0 of `docs/pesquisa/bot-no-rust.md`).
 
-Os gravadores rodam o caminho de produção do gerador (`automata.scripts.gen1_selfplay_npz` /
-`automata.training.native_generation`) **sem editar nada** no worktree de referência: tudo o que
-instrumenta é feito aqui, por fora, trocando métodos no processo (monkeypatch) e embrulhando o
-`random.Random` dos agentes numa subclasse que conta as palavras de 32 bits sorteadas.
+The recorders run the generator's production path (`automata.scripts.gen1_selfplay_npz` /
+`automata.training.native_generation`) **without editing anything** in the reference worktree: everything
+that instruments it is done here, from the outside, by swapping methods in the process (monkeypatch) and wrapping the
+agents' `random.Random` in a subclass that counts the 32-bit words drawn.
 
-Tudo roda só em CPU, com `PYTHONHASHSEED=0` (ver `exigir_ambiente`). Números de ponto flutuante
-vão como 16 dígitos hexadecimais (os bits do `float64`, `fx`): o `serde_json` do Rust, sem o
-recurso `float_roundtrip`, pode errar 1 ULP ao ler um decimal, e a conferência é bit a bit.
+Everything runs on CPU only, with `PYTHONHASHSEED=0` (see `exigir_ambiente`). Floating-point numbers
+go as 16 hexadecimal digits (the bits of the `float64`, `fx`): Rust's `serde_json`, without the
+`float_roundtrip` feature, can be off by 1 ULP when reading a decimal, and the check is bit for bit.
 
-Uso: ver os gravadores ao lado (`gravar_regra_de_bolso.py`, `gravar_busca.py`, `gravar_rede.py`).
+Usage: see the recorders beside this one (`gravar_regra_de_bolso.py`, `gravar_busca.py`, `gravar_rede.py`).
 """
 
 import json
@@ -23,20 +23,20 @@ import zlib
 from pathlib import Path
 
 REF = Path(os.environ.get("REF", "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"))
-# O commit que o `CLAUDE.md` do repositório fixa; o juiz do bot é o HEAD do worktree de referência
-# na hora da gravação (as regras, `src/goa2`, não podem ter mudado desde este).
+# The commit that the repository's `CLAUDE.md` pins; the bot's judge is the reference worktree's HEAD
+# at recording time (the rules, `src/goa2`, cannot have changed since this one).
 RULES_COMMIT = "dc95744"
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # trace_games.py, ao lado
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # trace_games.py, beside this one
 
 
 def exigir_ambiente() -> None:
-    """Falha cedo se o processo não está no ambiente em que as fixtures são reproduzíveis."""
-    # `BOT_B0_HASHSEED_LIVRE=1` só serve para medir se a gravação depende do hash de texto.
+    """Fails early if the process is not in the environment where the fixtures are reproducible."""
+    # `BOT_B0_HASHSEED_LIVRE=1` only serves to measure whether the recording depends on the text hash.
     if os.environ.get("PYTHONHASHSEED") != "0" and not os.environ.get("BOT_B0_HASHSEED_LIVRE"):
-        raise SystemExit("rode com PYTHONHASHSEED=0 (a ordem de `set` de texto depende dele)")
+        raise SystemExit("run with PYTHONHASHSEED=0 (the order of a text `set` depends on it)")
     if os.environ.get("CUDA_VISIBLE_DEVICES") != "":
-        raise SystemExit('rode com CUDA_VISIBLE_DEVICES="" (só CPU)')
+        raise SystemExit('run with CUDA_VISIBLE_DEVICES="" (CPU only)')
 
 
 def git(*args: str) -> str:
@@ -46,16 +46,16 @@ def git(*args: str) -> str:
 
 
 def referencia() -> dict:
-    """Identidade da referência: o commit, se há mudança sem commit e se as regras andaram."""
+    """The reference's identity: the commit, whether there is an uncommitted change and whether the rules moved."""
     head = git("rev-parse", "HEAD").strip()
     regras = git("diff", RULES_COMMIT, "HEAD", "--stat", "--", "src/goa2").strip()
     if regras:
-        raise SystemExit(f"as regras (src/goa2) mudaram desde {RULES_COMMIT}:\n{regras}")
+        raise SystemExit(f"the rules (src/goa2) changed since {RULES_COMMIT}:\n{regras}")
     sujo = git("status", "--porcelain", "--", "src").strip()
     if sujo:
-        print(f"AVISO: o worktree de referência tem mudança sem commit em src/:\n{sujo}", file=sys.stderr)
-    # A identidade da fonte que o gerador grava nas partidas (`_source_identity`) vem daqui, e não
-    # do diretório em que o gravador roda: a fixture não depende de onde se grava.
+        print(f"WARNING: the reference worktree has an uncommitted change in src/:\n{sujo}", file=sys.stderr)
+    # The source identity that the generator records in the games (`_source_identity`) comes from here, and not
+    # from the directory where the recorder runs: the fixture does not depend on where it is recorded.
     import hashlib
 
     os.environ["GOA2_SOURCE_REVISION"] = head
@@ -76,12 +76,12 @@ def referencia() -> dict:
 
 
 def fx(x: float) -> str:
-    """Os 64 bits de um `float` como 16 dígitos hexadecimais (big-endian)."""
+    """The 64 bits of a `float` as 16 hexadecimal digits (big-endian)."""
     return struct.pack(">d", x).hex()
 
 
 def fx32(x: float) -> str:
-    """Os 32 bits de um `float32` (já como `float` do Python) como 8 dígitos hexadecimais."""
+    """The 32 bits of a `float32` (already as a Python `float`) as 8 hexadecimal digits."""
     return struct.pack(">f", x).hex()
 
 
@@ -94,20 +94,20 @@ def crc(v) -> str:
 
 
 def chave(k):
-    """Uma chave de ação do motor (`automata.search.node.action_key`) como JSON."""
+    """An engine action key (`automata.search.node.action_key`) as JSON."""
     if isinstance(k, tuple):
         return [chave(x) for x in k]
     return k
 
 
-# --- sorteio ----------------------------------------------------------------------------------
+# --- draw -------------------------------------------------------------------------------------
 
 
 class CountingRandom(random.Random):
-    """`random.Random` que conta as palavras de 32 bits do Mersenne Twister que gastou.
+    """`random.Random` that counts the 32-bit words of the Mersenne Twister it spent.
 
-    `random()` gasta 2, `getrandbits(k)` gasta ceil(k/32) (0 para k = 0), e tudo o mais
-    (`choice`, `shuffle`, `sample`, `randrange`...) passa por `getrandbits`.
+    `random()` spends 2, `getrandbits(k)` spends ceil(k/32) (0 for k = 0), and everything else
+    (`choice`, `shuffle`, `sample`, `randrange`...) goes through `getrandbits`.
     """
 
     def __init__(self, seed=None):
@@ -124,35 +124,35 @@ class CountingRandom(random.Random):
         return super().getrandbits(k)
 
     def posicao_confere(self, seed) -> bool:
-        """O estado atual é o de um gerador novo, com a mesma semente, que gastou `words`
-        palavras? Pega qualquer sorteio que o contador não viu (`seed()`, `setstate`...)."""
+        """Is the current state that of a new generator, with the same seed, that spent `words`
+        words? Catches any draw the counter did not see (`seed()`, `setstate`...)."""
         novo = random.Random(seed)
         for _ in range(self.words):
             novo.getrandbits(32)
         return novo.getstate() == self.getstate()
 
 
-# --- a regra de bolso ---------------------------------------------------------------------------
+# --- the rule of thumb ------------------------------------------------------------------------
 
 
 class Gancho:
-    """O estado das instrumentações da `HeuristicAgent` (um por processo)."""
+    """The state of the `HeuristicAgent` instrumentations (one per process)."""
 
     def __init__(self):
-        self.profundidade = 0  # choose_* aninhados: os agentes de ensaio dentro do de fora
-        self.mudo = 0  # >0 dentro de uma busca (o `gravar_busca` grava a busca por outro caminho)
-        self.rec = None  # o registro do choose_* mais externo em andamento
-        self.pendentes = []  # registros prontos que ainda não viraram uma decisão
-        self.agentes = []  # (agente, semente) dos agentes criados fora de ensaios
-        self.internos = None  # lista que recebe `_text_open` / `_rehearse_defense`, ou None
-        self.sombra = None  # o agente do servidor ao vivo (`exact_cards=True`), criado na primeira vez
+        self.profundidade = 0  # nested choose_*: the rehearsal agents inside the outer one
+        self.mudo = 0  # >0 inside a search (`gravar_busca` records the search by another path)
+        self.rec = None  # the record of the outermost choose_* in progress
+        self.pendentes = []  # finished records that have not become a decision yet
+        self.agentes = []  # (agent, seed) of the agents created outside rehearsals
+        self.internos = None  # list that receives `_text_open` / `_rehearse_defense`, or None
+        self.sombra = None  # the live server's agent (`exact_cards=True`), created the first time
 
 
 G = Gancho()
 
 
 def fio(request) -> dict:
-    """O pedido como o servidor o manda (`to_dict()`), sem o `request_id` do harness."""
+    """The request as the server sends it (`to_dict()`), without the harness's `request_id`."""
     from pydantic_core import to_jsonable_python
 
     wire = request.to_dict()
@@ -161,7 +161,7 @@ def fio(request) -> dict:
 
 
 def limpar_caches_da_regra_de_bolso() -> None:
-    """Esvazia os três caches por efeito da regra de bolso (seção 3.2 do desenho)."""
+    """Empties the rule of thumb's three per-effect caches (section 3.2 of the design)."""
     from automata.agents import heuristic_agent as h
 
     h._TARGET_RULE_EFFECTS.clear()
@@ -170,13 +170,13 @@ def limpar_caches_da_regra_de_bolso() -> None:
 
 
 def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exatas: bool = False) -> None:
-    """Troca, neste processo, os métodos da `HeuristicAgent` por versões que gravam.
+    """Swaps, in this process, the `HeuristicAgent`'s methods for versions that record.
 
-    Cada chamada de `choose_planning` / `choose_input` que não está dentro de outra (os agentes
-    de ensaio, `_play_out` e companhia, ficam de fora) vira um registro em `G.pendentes`: o
-    pedido, as notas de cada opção (as chamadas de `score_card` / `score_option` que a escolha
-    fez, na ordem das opções) e as palavras de sorteio gastas. As decisões que o harness aplica
-    pegam esses registros (`tomar_pendente`).
+    Each call of `choose_planning` / `choose_input` that is not inside another (the rehearsal
+    agents, `_play_out` and company, stay out) becomes a record in `G.pendentes`: the
+    request, each option's scores (the `score_card` / `score_option` calls that the choice
+    made, in the order of the options) and the draw words spent. The decisions the harness applies
+    take those records (`tomar_pendente`).
     """
     from automata.agents import heuristic_agent as h
     from automata.agents.contracts import PlanningKind
@@ -223,8 +223,8 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
         return out
 
     def exatas(state, hero):
-        """As notas da mão do agente do servidor ao vivo (`exact_cards=True`), sem gravar nada."""
-        G.mudo += 1  # o agente de sombra não entra na contagem de agentes nem nos registros
+        """The live server agent's hand scores (`exact_cards=True`), without recording anything."""
+        G.mudo += 1  # the shadow agent does not enter the agent count nor the records
         try:
             if G.sombra is None:
                 G.sombra = h.HeuristicAgent(0, live_hints=True, exact_cards=True)
@@ -235,9 +235,9 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
             G.mudo -= 1
 
     def sondas(state, hero):
-        """As consultas de herói que o texto só lê às vezes: `_enraged` (Ursafar) em todo planejamento
-        dele, `_rune_active` (Snorri) para cada carta da mão. A conferência as compara em toda decisão,
-        não só onde a leitura do texto chega a elas."""
+        """The hero queries that the text only reads sometimes: `_enraged` (Ursafar) in every planning
+        of hers, `_rune_active` (Snorri) for each card in the hand. The check compares them in every decision,
+        not only where the text reading reaches them."""
         out = {}
         G.mudo += 1
         try:
@@ -295,9 +295,9 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
     A.score_card, A.score_option = card, option
 
     if registrar_internos:
-        # As respostas internas que a seção 3.2 pede à parte: carta aberta ou fechada
-        # (`_text_open`) e o ensaio de defesa (`_rehearse_defense`), só as feitas pelo agente de
-        # fora (o ensaio dentro de um ensaio não entra).
+        # The internal answers that section 3.2 asks for separately: card open or closed
+        # (`_text_open`) and the defense rehearsal (`_rehearse_defense`), only those made by the outer
+        # agent (a rehearsal inside a rehearsal does not count).
         orig_text, orig_defense = h._text_open, h._rehearse_defense
 
         def text_open(agent, state, hero, card_, spells_out=None):
@@ -316,24 +316,24 @@ def instrumentar_regra_de_bolso(registrar_internos: bool = True, registrar_exata
 
 
 def tomar_pendente(esperado: int | None = None) -> dict | None:
-    """O registro da regra de bolso (ou da busca) da decisão que acabou de ser pedida."""
+    """The record of the rule of thumb (or of the search) for the decision that was just asked."""
     if len(G.pendentes) > 1:
-        raise RuntimeError(f"{len(G.pendentes)} registros para uma decisão só")
+        raise RuntimeError(f"{len(G.pendentes)} records for a single decision")
     return G.pendentes.pop() if G.pendentes else None
 
 
 def conferir_agentes() -> list:
-    """No fim da partida: o contador de cada agente explica o estado do gerador dele?"""
+    """At the end of the game: does each agent's counter explain its generator's state?"""
     ruins = [seed for ag, seed in G.agentes if not ag._rng.posicao_confere(seed)]
     return ruins
 
 
-# --- o formato das fixtures -------------------------------------------------------------------
+# --- the fixtures format ----------------------------------------------------------------------
 
 
 def escrever_npz(destino: Path, arrays: dict) -> None:
-    """Um `.npz` (zip de `.npy`) com tudo fixo (data, ordem, nível de compressão): gravar duas
-    vezes dá os mesmos bytes. `np.load` lê igual ao do `np.savez_compressed`."""
+    """An `.npz` (zip of `.npy`) with everything fixed (date, order, compression level): recording twice
+    gives the same bytes. `np.load` reads it the same as the `np.savez_compressed` one."""
     import numpy as np
 
     with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -346,7 +346,7 @@ def escrever_npz(destino: Path, arrays: dict) -> None:
 
 
 def regravar_npz(pasta: Path) -> int:
-    """Troca cada `.npz` da pasta por uma cópia determinística; devolve os bytes dos `.npz`."""
+    """Replaces each `.npz` in the folder with a deterministic copy; returns the bytes of the `.npz`."""
     import numpy as np
 
     total = 0
@@ -358,11 +358,11 @@ def regravar_npz(pasta: Path) -> int:
     return total
 
 
-# --- o gerador de produção ---------------------------------------------------------------------
+# --- the production generator ------------------------------------------------------------------
 
 NAMESPACE = "gen1-npz-v1"
-# O modelo que a produção usa hoje (lido de /proc/<pid>/cmdline do gerador em 09/12/2026). Os pesos
-# NÃO vão para o git: o gravador da busca lê daqui, e o caminho e o tamanho vão no relatório.
+# The model that production uses today (read from the generator's /proc/<pid>/cmdline on 09/12/2026). The weights
+# do NOT go to git: the search recorder reads from here, and the path and the size go in the report.
 MODELO = Path(os.environ.get("BOT_B0_MODELO", str(REF / "runs/gen1/h3-b-model")))
 
 
@@ -377,8 +377,8 @@ def config_de_producao(
     hybrid: bool = False,
     iterations: int = 32,
 ):
-    """A `NativeGenerationConfig` que `gen1_selfplay_npz.main()` monta: `--heuristic` (padrão),
-    ou `--hybrid --iterations N --parent <modelo>` (`hybrid=True`)."""
+    """The `NativeGenerationConfig` that `gen1_selfplay_npz.main()` builds: `--heuristic` (default),
+    or `--hybrid --iterations N --parent <model>` (`hybrid=True`)."""
     from automata.scripts.gen1_selfplay_npz import TRAINING_SEEDS, VALIDATION_SEEDS, _source_identity
     from automata.search.config import SearchConfig, with_learned_root
     from automata.search.contracts import LeafMode
@@ -415,9 +415,9 @@ def config_de_producao(
 
 
 def publicar_partida_cortada(extra: dict | None = None) -> None:
-    """A produção descarta a partida cortada por `max_rounds`; aqui ela é publicada com
-    `winner: null` e `partial: true` no `meta.json`. As linhas do `.npz` não dependem do vencedor
-    (o treino junta o vencedor do `meta.json` depois), então valem como as de uma partida inteira."""
+    """Production discards the game cut by `max_rounds`; here it is published with
+    `winner: null` and `partial: true` in the `meta.json`. The `.npz` rows do not depend on the winner
+    (training joins the `meta.json` winner afterwards), so they are worth the same as those of a whole game."""
     from automata.training import native_generation as ng
     from automata.training.native_npz import NpzGameRecorder
 
@@ -425,7 +425,7 @@ def publicar_partida_cortada(extra: dict | None = None) -> None:
         def record_outcome(self, *, winner_side, rounds, reason):
             if reason != "max_rounds":
                 return super().record_outcome(winner_side=winner_side, rounds=rounds, reason=reason)
-            # Publica pelo caminho de sempre (com um vencedor de mentira) e corrige o `meta.json`.
+            # Publishes through the usual path (with a fake winner) and fixes the `meta.json`.
             super().record_outcome(winner_side="RED", rounds=rounds, reason="game_over")
             if not self._final.exists():
                 return

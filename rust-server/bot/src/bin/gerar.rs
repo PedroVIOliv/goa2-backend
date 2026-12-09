@@ -1,9 +1,9 @@
-//! `gerar`: o gerador de partidas de produção (B10), o `gen1_selfplay_npz.py --hybrid` em Rust.
+//! `gerar`: the production game generator (B10), `gen1_selfplay_npz.py --hybrid` in Rust.
 //!
-//! Joga partidas de bot contra bot (a busca hybrid sobre a regra de bolso, a rede julgando onde a
-//! continuação para) e grava `policy-*.npz`, `value-*.npz` e `meta.json` em
-//! `<saida>/train/<semente>-<n>v<n>/` (e `<saida>/validation/`), o formato que o
-//! `train_gen1_npz.py` lê sem mudar. Uso e opções: `gerar --help`. Receita completa em
+//! Plays bot-against-bot games (the hybrid search over the rule of thumb, the network judging where the
+//! continuation stops) and writes `policy-*.npz`, `value-*.npz` and `meta.json` in
+//! `<out>/train/<seed>-<n>v<n>/` (and `<out>/validation/`), the format that
+//! `train_gen1_npz.py` reads unchanged. Usage and options: `gerar --help`. Full recipe in
 //! `docs/construcao.md`.
 
 use goa2::domain::state::GameType;
@@ -16,28 +16,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const HELP: &str = "\
-gerar --out PASTA --model ARQUIVO.goa2net [opções]
+gerar --out FOLDER --model FILE.goa2net [options]
 
-  --out PASTA              onde gravar (train/ e validation/ dentro); partida com pasta pronta não se refaz
-  --model ARQUIVO          a rede (formato goa2-net-v1, de tools/conferencia/bot/exportar_rede.py)
-  --schemas PASTA          decision_schema.json e stable_value_schema.json (padrão: a pasta da rede)
-  --games N                partidas de treino (100)
-  --validation-games N     partidas de validação (10)
-  --first-seed N           deslocamento nas duas faixas de semente (0)
-  --threads N              partidas ao mesmo tempo, no mesmo processo (1)
-  --iterations N           simulações por decisão (9, a da produção)
-  --formats 3v3,3v3,2v2    formatos, em ciclo (3v3,3v3,2v2)
-  --pool A,B,...           heróis sorteáveis (os 11 do padrão do Python; `todos` são os 32 oficiais)
-  --map NOME               mapa (forgotten_island)
-  --game-type LONG|QUICK   tipo de partida (LONG)
-  --max-rounds N           teto de rodadas por partida (40)
-  --namespace TEXTO        espaço de nomes das sementes e da identidade (gen1-npz-v1)
-  --source-revision TEXTO  a revisão que a identidade das partidas declara (GOA2_SOURCE_REVISION ou goa2-bot-<versão>)
-  --dirty-tree-hash TEXTO  idem, o hash da árvore suja (GOA2_DIRTY_TREE_HASH ou clean)
-  --plan                   só mostra as partidas do plano e sai
+  --out FOLDER             where to record (train/ and validation/ inside); a game whose folder is ready is not redone
+  --model FILE             the network (goa2-net-v1 format, from tools/conferencia/bot/exportar_rede.py)
+  --schemas FOLDER         decision_schema.json and stable_value_schema.json (default: the network's folder)
+  --games N                training games (100)
+  --validation-games N     validation games (10)
+  --first-seed N           offset in the two seed ranges (0)
+  --threads N              games at the same time, in the same process (1)
+  --iterations N           simulations per decision (9, production's)
+  --formats 3v3,3v3,2v2    formats, in a cycle (3v3,3v3,2v2)
+  --pool A,B,...           heroes to draw from (the 11 of Python's default; `todos` is the 32 official ones)
+  --map NAME               map (forgotten_island)
+  --game-type LONG|QUICK   game type (LONG)
+  --max-rounds N           round cap per game (40)
+  --namespace TEXT         namespace of the seeds and of the identity (gen1-npz-v1)
+  --source-revision TEXT   the revision that the games' identity declares (GOA2_SOURCE_REVISION or goa2-bot-<version>)
+  --dirty-tree-hash TEXT   likewise, the dirty tree's hash (GOA2_DIRTY_TREE_HASH or clean)
+  --plan                   only shows the plan's games and exits
 ";
 
-/// Os heróis do `DEFAULT_POOL` de `run_native_pool.py`.
+/// The heroes of `DEFAULT_POOL` in `run_native_pool.py`.
 const DEFAULT_POOL: &str =
     "Min,Wasp,Tigerclaw,Garrus,Brogan,Silverarrow,Swift,Xargatha,Gydion,Misa,Wuk";
 
@@ -64,7 +64,7 @@ struct Args {
 fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, GenerateError> {
     value
         .parse()
-        .map_err(|_| GenerateError::Option(format!("{flag}: {value:?} não é um número válido")))
+        .map_err(|_| GenerateError::Option(format!("{flag}: {value:?} is not a valid number")))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateError> {
@@ -105,7 +105,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
             Some(v) => v,
             None => args
                 .next()
-                .ok_or_else(|| GenerateError::Option(format!("{flag} pede um valor")))?,
+                .ok_or_else(|| GenerateError::Option(format!("{flag} takes a value")))?,
         };
         match flag.as_str() {
             "--out" => a.out = Some(value.into()),
@@ -135,9 +135,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
             "--source-revision" => a.source_revision = Some(value),
             "--dirty-tree-hash" => a.dirty_tree_hash = Some(value),
             other => {
-                return Err(GenerateError::Option(format!(
-                    "opção desconhecida: {other}"
-                )));
+                return Err(GenerateError::Option(format!("unknown option: {other}")));
             }
         }
     }
@@ -151,18 +149,18 @@ fn real_main() -> Result<(), GenerateError> {
     };
     let need = |what: &str, v: &Option<PathBuf>| {
         v.clone()
-            .ok_or_else(|| GenerateError::Option(format!("falta {what}")))
+            .ok_or_else(|| GenerateError::Option(format!("missing {what}")))
     };
     let out = need("--out", &a.out)?;
     let model = need("--model", &a.model)?;
     if a.iterations == 0 {
         return Err(GenerateError::Option(
-            "--iterations precisa ser positivo".into(),
+            "--iterations must be positive".into(),
         ));
     }
     if a.max_rounds == 0 {
         return Err(GenerateError::Option(
-            "--max-rounds precisa ser positivo".into(),
+            "--max-rounds must be positive".into(),
         ));
     }
     let plan = plan_games(&PlanOptions {
@@ -178,7 +176,7 @@ fn real_main() -> Result<(), GenerateError> {
     for hero in parse_pool(&a.pool) {
         if !heroes.iter().any(|h| h.name == hero) {
             return Err(GenerateError::Option(format!(
-                "o herói {hero} não existe neste motor (os de teste não são portados)"
+                "hero {hero} does not exist in this engine (the test ones are not ported)"
             )));
         }
     }
@@ -187,10 +185,10 @@ fn real_main() -> Result<(), GenerateError> {
     if a.plan_only {
         for g in &plan {
             println!(
-                "{} {} {}: {} contra {}",
+                "{} {} {}: {} against {}",
                 g.purpose.split(),
                 g.dir.display(),
-                if g.dir.exists() { "(pronta)" } else { "" },
+                if g.dir.exists() { "(ready)" } else { "" },
                 g.red.join(","),
                 g.blue.join(",")
             );

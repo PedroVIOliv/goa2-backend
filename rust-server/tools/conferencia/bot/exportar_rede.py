@@ -1,26 +1,26 @@
-"""Exporta os pesos do modelo de produção para o arquivo que o Rust lê (B5, `bot/src/net/`).
+"""Exports the production model's weights to the file that Rust reads (B5, `bot/src/net/`).
 
-O formato (`goa2-net-v1`) é de propósito simples: 8 bytes de assinatura (`GOA2NET1`), o tamanho do
-cabeçalho (`u32` little-endian), o cabeçalho em JSON (preenchido com espaços até o bloco de números
-começar num múltiplo de 16) e o bloco: todos os tensores em `f32` little-endian, um depois do outro,
-na ordem do `state_dict()`. O cabeçalho diz a origem (o digest e o sha256 do `weights.pt`), a
-arquitetura (larguras, camadas), a forma de cada tipo de registro (colunas numéricas, vocabulário de
-cada coluna categórica) e, para cada tensor, nome, forma e deslocamento em bytes dentro do bloco.
+The format (`goa2-net-v1`) is deliberately simple: 8 bytes of signature (`GOA2NET1`), the header
+size (`u32` little-endian), the header in JSON (padded with spaces until the block of numbers
+starts at a multiple of 16) and the block: all the tensors as little-endian `f32`, one after the other,
+in the order of the `state_dict()`. The header says the origin (the digest and sha256 of `weights.pt`), the
+architecture (widths, layers), the shape of each record type (numeric columns, vocabulary of
+each categorical column) and, for each tensor, name, shape and byte offset inside the block.
 
-O exportador **recusa o que não conhece** (a arquitetura da rede é escrita à mão no Rust, e um
-modelo diferente daria notas erradas em silêncio):
-  - o manifesto tem de ser de um `GEN1_POLICY_STABLE_VALUE` da arquitetura `v1`, sem dropout, e os
-    arquivos têm de bater com o sha256 e o tamanho do manifesto;
-  - o modelo é carregado pelo mesmo carregador do gerador (confere o digest executável);
-  - a estrutura (a lista de módulos e as formas) e o código do `forward` (a árvore sintática das
-    funções que a conta do Rust copia, sem comentários nem formatação) têm de ser os que o Rust
-    implementa (`ESTRUTURA_CONHECIDA` e `FORWARD_CONHECIDO` abaixo). Se o Python mudou, o exportador
-    para com a diferença; porte a mudança para `bot/src/net/`, rode `--verificar` e só então
-    atualize as duas constantes.
+The exporter **refuses what it does not know** (the network's architecture is written by hand in Rust, and a
+different model would silently give wrong scores):
+  - the manifest has to be from a `GEN1_POLICY_STABLE_VALUE` of architecture `v1`, without dropout, and the
+    files have to match the manifest's sha256 and size;
+  - the model is loaded by the same loader as the generator (checks the executable digest);
+  - the structure (the list of modules and the shapes) and the `forward` code (the syntax tree of the
+    functions that Rust's computation copies, without comments or formatting) have to be those that Rust
+    implements (`ESTRUTURA_CONHECIDA` and `FORWARD_CONHECIDO` below). If Python changed, the exporter
+    stops with the difference; port the change to `bot/src/net/`, run `--verificar` and only then
+    update the two constants.
 
-Uso (sempre só CPU, `PYTHONHASHSEED=0`, nas cpus livres):
-  ... exportar_rede.py --out tests/fixtures/rede/h3-b.goa2net [--modelo <pasta do modelo>]
-  ... exportar_rede.py --verificar tests/fixtures/rede/h3-b.goa2net   # reexporta e compara byte a byte
+Usage (always CPU only, `PYTHONHASHSEED=0`, on the free cpus):
+  ... exportar_rede.py --out tests/fixtures/rede/h3-b.goa2net [--modelo <model folder>]
+  ... exportar_rede.py --verificar tests/fixtures/rede/h3-b.goa2net   # re-exports and compares byte for byte
 """
 
 import argparse
@@ -42,7 +42,7 @@ MAGIA = b"GOA2NET1"
 FORMATO = "goa2-net-v1"
 ARQUITETURA = "goa2-gen1-policy-stable-value-v1"
 
-# Os dois selos do que o Rust implementa. Ver o docstring: só se atualizam depois de portar a mudança.
+# The two seals of what Rust implements. See the docstring: they are only updated after porting the change.
 ESTRUTURA_CONHECIDA = "3d9af780f7c14061ebf64e68c3030c10d6e11cfc52b78a3e0a62e4282632bf08"
 FORWARD_CONHECIDO = "80b63c51ce1f5300c26a05a9ecf2d560528bb6fb561b6032c6d460dbc9a2cfa9"
 
@@ -52,7 +52,7 @@ def sha256(caminho: Path) -> str:
 
 
 def selo_do_forward() -> str:
-    """sha256 das árvores sintáticas (sem docstrings) das funções cuja conta o Rust reproduz."""
+    """sha256 of the syntax trees (without docstrings) of the functions whose computation Rust reproduces."""
     from automata.models.shared_encoder import batching, gen1_model, model
 
     funcoes = [
@@ -73,7 +73,7 @@ def selo_do_forward() -> str:
     h = hashlib.sha256()
     for f in funcoes:
         arvore = ast.parse(textwrap.dedent(inspect.getsource(f)))
-        for no in ast.walk(arvore):  # tira as docstrings: texto de ajuda não é conta
+        for no in ast.walk(arvore):  # strips the docstrings: help text is not computation
             corpo = getattr(no, "body", None)
             if (
                 isinstance(corpo, list)
@@ -90,7 +90,7 @@ def selo_do_forward() -> str:
 
 
 def descrever(modulo) -> dict:
-    """Um `_RecordEncoder`: colunas numéricas, vocabulário e largura de cada coluna categórica."""
+    """A `_RecordEncoder`: numeric columns, vocabulary and width of each categorical column."""
     camada1, camada2 = modulo.network[0], modulo.network[3]
     return {
         "numeric": modulo.numeric_width,
@@ -102,9 +102,9 @@ def descrever(modulo) -> dict:
 
 
 def estrutura(modelo) -> list:
-    """Os módulos que existem (caminho e tipo), sem os nomes dos tipos de registro nem as larguras:
-    uma ficha nova no esquema ou um herói a mais no vocabulário não muda a conta; uma camada nova ou
-    outra ativação muda. As formas dos tensores o Rust confere pelo cabeçalho, uma a uma."""
+    """The modules that exist (path and type), without the record type names nor the widths:
+    a new token in the schema or one more hero in the vocabulary does not change the computation; a new layer or
+    another activation does. Rust checks the tensor shapes through the header, one by one."""
     from torch import nn
 
     itens = set()
@@ -128,41 +128,41 @@ def exportar(pasta: Path) -> bytes:
     manifesto = json.loads((pasta / "manifest.json").read_text())
     config = manifesto["architecture_config"]
     if manifesto.get("artifact_kind") != "GEN1_POLICY_STABLE_VALUE" or manifesto.get("model_id") != ARQUITETURA:
-        raise SystemExit(f"arquitetura desconhecida: {manifesto.get('artifact_kind')} / {manifesto.get('model_id')}")
+        raise SystemExit(f"unknown architecture: {manifesto.get('artifact_kind')} / {manifesto.get('model_id')}")
     if (
         config.get("architecture_id") != ARQUITETURA
         or config.get("architecture_version") != 1
         or config.get("dropout") != 0.0
     ):
-        raise SystemExit(f"config de arquitetura desconhecida: {config}")
+        raise SystemExit(f"unknown architecture config: {config}")
     for nome, info in manifesto["files"].items():
         arquivo = pasta / nome
         if arquivo.stat().st_size != info["length"] or sha256(arquivo) != info["sha256"]:
-            raise SystemExit(f"{nome} não bate com o manifesto (tamanho ou sha256)")
+            raise SystemExit(f"{nome} does not match the manifest (size or sha256)")
 
-    register_all_effects()  # como o gerador: o escopo do modelo conta os heróis de teste
+    register_all_effects()  # like the generator: the model's scope counts the test heroes
     carregado = load_current_gen1_parent_artifact(pasta, expected_model_digest=manifesto["model_digest"])
     modelo = carregado.model.eval()
 
     selo = hashlib.sha256(json.dumps(estrutura(modelo), sort_keys=True).encode()).hexdigest()
     if selo != ESTRUTURA_CONHECIDA:
         raise SystemExit(
-            "a estrutura do modelo mudou em relação à que o Rust implementa (bot/src/net/).\n"
-            f"selo novo: {selo}\n" + json.dumps(estrutura(modelo))
+            "the model's structure changed relative to the one Rust implements (bot/src/net/).\n"
+            f"new seal: {selo}\n" + json.dumps(estrutura(modelo))
         )
     selo_f = selo_do_forward()
     if selo_f != FORWARD_CONHECIDO:
         raise SystemExit(
-            "o código do forward mudou (ou a versão do Python, que muda a árvore sintática) em relação "
-            "ao que o Rust implementa (bot/src/net/). Compare com o commit anterior do worktree de "
-            f"referência, porte o que mudou e atualize FORWARD_CONHECIDO.\nselo novo: {selo_f}"
+            "the forward code changed (or the Python version, which changes the syntax tree) relative "
+            "to what Rust implements (bot/src/net/). Compare with the reference worktree's previous "
+            f"commit, port what changed and update FORWARD_CONHECIDO.\nnew seal: {selo_f}"
         )
 
     estado = {nome: t.detach().cpu().contiguous() for nome, t in modelo.state_dict().items()}
     if any(t.dtype != torch.float32 for t in estado.values()):
-        raise SystemExit("só tensores float32")
+        raise SystemExit("only float32 tensors")
     if set(estado) != set(manifesto["tensors"]):
-        raise SystemExit("os tensores do modelo não são os do manifesto")
+        raise SystemExit("the model's tensors are not the manifest's")
 
     corpo = bytearray()
     tensores = []
@@ -203,7 +203,7 @@ def exportar(pasta: Path) -> bytes:
         "blob": {"length": len(corpo), "crc32": f"{zlib.crc32(bytes(corpo)):08x}"},
     }
     texto = json.dumps(cabecalho, separators=(",", ":")).encode()
-    # `8 + 4 + len(texto) + preenchimento` múltiplo de 16: o bloco começa alinhado.
+    # `8 + 4 + len(text) + padding` a multiple of 16: the block starts aligned.
     texto += b" " * (-(12 + len(texto)) % 16)
     return MAGIA + struct.pack("<I", len(texto)) + texto + bytes(corpo)
 
@@ -213,7 +213,7 @@ def main() -> None:
     ap.add_argument("--modelo", type=Path, default=comum.MODELO)
     grupo = ap.add_mutually_exclusive_group(required=True)
     grupo.add_argument("--out", type=Path)
-    grupo.add_argument("--verificar", type=Path, help="reexporta e compara byte a byte com este arquivo")
+    grupo.add_argument("--verificar", type=Path, help="re-exports and compares byte for byte with this file")
     args = ap.parse_args()
 
     dados = exportar(args.modelo)
@@ -223,8 +223,8 @@ def main() -> None:
         print(f"{args.out}: {len(dados)} bytes")
     else:
         if args.verificar.read_bytes() != dados:
-            sys.exit(f"{args.verificar} não é o que este exportador gera do modelo {args.modelo}")
-        print(f"{args.verificar}: igual ao que o exportador gera ({len(dados)} bytes)")
+            sys.exit(f"{args.verificar} is not what this exporter generates from the model {args.modelo}")
+        print(f"{args.verificar}: equal to what the exporter generates ({len(dados)} bytes)")
 
 
 if __name__ == "__main__":

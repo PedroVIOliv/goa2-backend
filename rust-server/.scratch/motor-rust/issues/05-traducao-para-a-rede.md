@@ -1,25 +1,25 @@
-# Tradução da posição para a rede
+# Translation of the position for the network
 
 Type: grilling
 Status: closed
 
 ## Question
 
-O Rust deve produzir exatamente as mesmas entradas da rede que a tradução Python de hoje, para o h3-b e os sucessores funcionarem direto e a linhagem continuar? Ou um formato novo, com retreino do zero?
+Should Rust produce exactly the same network inputs as today's Python translation, so that h3-b and its successors work directly and the lineage continues? Or a new format, with retraining from scratch?
 
-Nota da pesquisa de bibliotecas: a rede atual não exporta para ONNX como está. A camada de mensagens (`_MessageLayer`, em `src/automata/models/shared_encoder/model.py` da referência) monta um laço que depende dos dados, com `torch.unique(...).tolist()` e máscaras booleanas, e o exportador não captura isso. A correção é percorrer os pares fixos do esquema com máscara: mesma matemática, mas é uma mudança no modelo Python, e depois é preciso conferir que PyTorch e ONNX dão o mesmo resultado. Decidir quem faz e quando.
+Note from the libraries research: the current network does not export to ONNX as it is. The message layer (`_MessageLayer`, in `src/automata/models/shared_encoder/model.py` of the reference) builds a loop that depends on the data, with `torch.unique(...).tolist()` and boolean masks, and the exporter does not capture that. The fix is to walk the schema's fixed pairs with a mask: same math, but it is a change to the Python model, and afterwards it is necessary to check that PyTorch and ONNX give the same result. Decide who does it and when.
 
-Vindas da prova de conceito (fechada sem fazer em 07/12), a medir quando a rede entrar no Rust:
-- a rede com `ort` ou com `tract`, ou o cálculo escrito à mão, com lotes de 1 a 64;
-- formas fixas ou dinâmicas no lote;
-- os binários do `ort` precisam de libc++, que o PC não tem (conferido). Plano B: carregar dinamicamente o ONNX Runtime oficial.
+Coming from the proof of concept (closed without being done on 07/12), to be measured when the network enters Rust:
+- the network with `ort` or with `tract`, or the arithmetic written by hand, with batches from 1 to 64;
+- fixed or dynamic shapes in the batch;
+- the `ort` binaries need libc++, which the PC does not have (checked). Plan B: dynamically load the official ONNX Runtime.
 
 ## Answer
 
-Decidido pelo Jonathan em 07/12/2026, com o desenho do bot (`docs/pesquisa/bot-no-rust.md`, seção 7):
-- a tradução é a mesma de hoje, bit a bit: a h3-b e as sucessoras funcionam direto, e dá para conferir contra o Python;
-- a rede roda com a conta escrita à mão no Rust, igual nas três máquinas. O modelo Python não é mexido e nada é instalado. `ort` e `tract` ficam fora, porque exigiriam corrigir o modelo (`torch.export` falha em `model.py:159`);
-- o sorteio do bot é o do Python (mesmo gerador, mesma ordem), para a conferência exigir lances idênticos;
-- o primeiro porte cobre só o caminho de produção;
-- no Raspberry Pi rodam o servidor e os bots ao vivo, com teto de 200 MB, sem geração;
-- a placa de vídeo na geração fica adiada até a rede passar de metade do tempo no Rust.
+Decided by Jonathan on 07/12/2026, with the bot design (`docs/pesquisa/bot-no-rust.md`, section 7):
+- the translation is the same as today, bit for bit: h3-b and its successors work directly, and it can be checked against Python;
+- the network runs with the arithmetic written by hand in Rust, the same on the three machines. The Python model is not touched and nothing is installed. `ort` and `tract` are out, because they would require fixing the model (`torch.export` fails at `model.py:159`);
+- the bot's random draw is Python's (same generator, same order), so the parity check can demand identical moves;
+- the first port covers only the production path;
+- on the Raspberry Pi the server and the live bots run, with a 200 MB cap, no generation;
+- the graphics card in generation is postponed until the network takes more than half the time in Rust.

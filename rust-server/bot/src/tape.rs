@@ -1,11 +1,11 @@
-//! Uma partida gravada pelo Python tocada como agente: o modo "guiado" da conferência.
+//! A game recorded by Python played as an agent: the "guided" mode of the check.
 //!
-//! O `Tape` responde cada decisão com a gravada e, antes, confere o que o Rust oferece com o que o
-//! Python viu: a mão do planejamento, as opções do pedido **na ordem crua** (o `selection_value` de
-//! cada uma), se pode pular e, no upgrade, os pares de cartas de cada herói. Diferença vira texto em
-//! `mismatches` (o primeiro erro aponta a decisão em que nasce); a partida segue com a resposta
-//! gravada, ou para (o condutor acusa decisão ilegal) se ela nem existe no que o Rust oferece.
-//! O formato de cada fixture é lido por quem usa (`bot/tests/`): aqui só o que a conferência pede.
+//! The `Tape` answers each decision with the recorded one and, before that, checks what Rust offers against what
+//! Python saw: the planning hand, the request's options **in raw order** (each one's
+//! `selection_value`), whether it can skip and, in the upgrade, each hero's card pairs. A difference becomes text in
+//! `mismatches` (the first error points at the decision where it is born); the game goes on with the recorded
+//! answer, or stops (the conductor flags an illegal decision) if it does not even exist in what Rust offers.
+//! Each fixture's format is read by whoever uses it (`bot/tests/`): here only what the check asks for.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
 use goa2::domain::state::{Game, State};
@@ -14,36 +14,36 @@ use goa2::engine::ReqKind;
 use goa2::engine::end_phase::upgrade_options;
 use serde_json::Value;
 
-/// O que o Python viu numa decisão.
+/// What Python saw in a decision.
 #[derive(Clone, Debug)]
 pub enum Seen {
-    /// Planejamento: os ids das cartas da mão, na ordem da mão.
+    /// Planning: the ids of the hand's cards, in the hand's order.
     Hand(Vec<String>),
-    /// Um pedido comum: o tipo (`CHOOSE_ACTION`...), as opções na ordem crua e se pode pular.
+    /// An ordinary request: the type (`CHOOSE_ACTION`...), the options in raw order and whether it can skip.
     Options {
         kind: String,
         options: Vec<Value>,
         can_skip: bool,
     },
-    /// `UPGRADE_PHASE`: por herói que ainda deve upgrade, na ordem do pedido, os pares de cartas.
+    /// `UPGRADE_PHASE`: per hero who still owes an upgrade, in the request's order, the card pairs.
     Upgrades(Vec<(String, Vec<[String; 2]>)>),
 }
 
-/// Uma decisão gravada.
+/// A recorded decision.
 #[derive(Clone, Debug)]
 pub struct Recorded {
-    /// O herói que decidiu (`decision.hero_id`).
+    /// The hero who decided (`decision.hero_id`).
     pub who: String,
     pub seen: Seen,
-    /// A resposta: `["COMMIT", carta]`, `["PASS", null]`..., ou o `selection` do pedido.
+    /// The answer: `["COMMIT", card]`, `["PASS", null]`..., or the request's `selection`.
     pub answer: Value,
 }
 
-/// A fita: as decisões na ordem e o que não bateu.
+/// The tape: the decisions in order and what did not match.
 pub struct Tape {
     decisions: Vec<Recorded>,
     next: usize,
-    /// O que o Rust ofereceu de diferente do gravado, uma frase por diferença (no máximo 20).
+    /// What Rust offered that differs from the recorded, one sentence per difference (at most 20).
     pub mismatches: Vec<String>,
 }
 
@@ -56,12 +56,12 @@ impl Tape {
         }
     }
 
-    /// Quantas decisões já foram tocadas.
+    /// How many decisions have already been played.
     pub fn played(&self) -> usize {
         self.next
     }
 
-    /// Quantas a fita tem.
+    /// How many the tape has.
     pub fn len(&self) -> usize {
         self.decisions.len()
     }
@@ -73,14 +73,14 @@ impl Tape {
     fn mismatch(&mut self, what: String) {
         if self.mismatches.len() < 20 {
             self.mismatches
-                .push(format!("decisão {}: {what}", self.next));
+                .push(format!("decision {}: {what}", self.next));
         }
     }
 
     fn take(&mut self) -> Option<Recorded> {
         let rec = self.decisions.get(self.next).cloned();
         if rec.is_none() {
-            self.mismatch("a fita acabou antes da partida".into());
+            self.mismatch("the tape ran out before the game".into());
         }
         rec
     }
@@ -100,16 +100,16 @@ impl Agent for Tape {
         };
         let id = &game.heroes[hero as usize].id;
         if rec.who != *id {
-            self.mismatch(format!("decide {id}, gravado {}", rec.who));
+            self.mismatch(format!("decides {id}, recorded {}", rec.who));
         }
         match &rec.seen {
             Seen::Hand(hand) => {
                 let mine = card_ids(game, &st.heroes[hero as usize].hand);
                 if mine != *hand {
-                    self.mismatch(format!("mão de {id}: Rust {mine:?}, gravado {hand:?}"));
+                    self.mismatch(format!("hand of {id}: Rust {mine:?}, recorded {hand:?}"));
                 }
             }
-            other => self.mismatch(format!("o Python viu {other:?}, o Rust pede planejamento")),
+            other => self.mismatch(format!("Python saw {other:?}, Rust asks for planning")),
         }
         self.next += 1;
         let answer = rec.answer.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -118,7 +118,7 @@ impl Agent for Tape {
             (Some("COMMIT"), Some(c)) => match game.card_by_id(c) {
                 Some(c) => Plan::Commit(c),
                 None => {
-                    self.mismatch(format!("carta {c} desconhecida"));
+                    self.mismatch(format!("unknown card {c}"));
                     Plan::Pass
                 }
             },
@@ -131,7 +131,7 @@ impl Agent for Tape {
         let rec = self.take()?;
         let id = &game.heroes[ask.owner as usize].id;
         if rec.who != *id {
-            self.mismatch(format!("decide {id}, gravado {}", rec.who));
+            self.mismatch(format!("decides {id}, recorded {}", rec.who));
         }
         self.next += 1;
         let request = ask.request;
@@ -142,7 +142,7 @@ impl Agent for Tape {
                 can_skip,
             } => {
                 if request.kind.name() != kind {
-                    self.mismatch(format!("pedido {}, gravado {kind}", request.kind.name()));
+                    self.mismatch(format!("request {}, recorded {kind}", request.kind.name()));
                 }
                 let mine: Vec<Value> = request
                     .options
@@ -151,14 +151,14 @@ impl Agent for Tape {
                     .collect();
                 if mine != *options {
                     self.mismatch(format!(
-                        "opções de {kind}: Rust {} gravadas {}",
+                        "options of {kind}: Rust {} recorded {}",
                         short(&mine),
                         short(options)
                     ));
                 }
                 if request.can_skip != *can_skip {
                     self.mismatch(format!(
-                        "pode pular em {kind}: Rust {}, gravado {can_skip}",
+                        "can skip at {kind}: Rust {}, recorded {can_skip}",
                         request.can_skip
                     ));
                 }
@@ -171,7 +171,7 @@ impl Agent for Tape {
             Seen::Upgrades(expected) => {
                 if request.kind != ReqKind::UpgradePhase {
                     self.mismatch(format!(
-                        "o Python viu upgrade, o Rust pede {}",
+                        "Python saw an upgrade, Rust asks for {}",
                         request.kind.name()
                     ));
                     return None;
@@ -195,7 +195,7 @@ impl Agent for Tape {
                     .collect();
                 if mine != *expected {
                     self.mismatch(format!(
-                        "ofertas de upgrade: Rust {mine:?}, gravado {expected:?}"
+                        "upgrade offers: Rust {mine:?}, recorded {expected:?}"
                     ));
                 }
                 let hero_id = rec.answer.get("hero_id")?.as_str()?;
@@ -207,14 +207,14 @@ impl Agent for Tape {
                 })
             }
             Seen::Hand(_) => {
-                self.mismatch("o Python viu planejamento, o Rust pede um pedido".into());
+                self.mismatch("Python saw planning, Rust asks for a request".into());
                 None
             }
         }
     }
 }
 
-/// O começo de uma lista de valores, para a mensagem não virar um parágrafo.
+/// The start of a list of values, so the message does not become a paragraph.
 fn short(values: &[Value]) -> String {
     let head: Vec<String> = values.iter().take(8).map(Value::to_string).collect();
     let more = values.len().saturating_sub(8);

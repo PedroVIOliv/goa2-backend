@@ -1,42 +1,42 @@
-"""Mede o que o motor Python executa numa partida: a cobertura dos efeitos de carta.
+"""Measures what the Python engine executes in a game: the card effects' coverage.
 
-Usado pelo `trace_games.py` (que grava o resultado no campo `coverage` de cada partida).
-A instrumentação é por fora: troca métodos em tempo de execução (monkeypatch) e só conta; o
-código da referência não é editado e a partida não muda (a conferência confirma: as decisões
-regravadas saem idênticas).
+Used by `trace_games.py` (which records the result in the `coverage` field of each game).
+The instrumentation is external: it swaps methods at run time (monkeypatch) and only counts; the
+reference code is not edited and the game does not change (the parity check confirms: the re-recorded
+decisions come out identical).
 
-O que se conta (só na partida de verdade; o ensaio de ações, `probe`, fica à parte):
+What is counted (only in the real game; the action rehearsal, `probe`, is kept apart):
 
-- `hooks[efeito][gancho]`: quantas vezes o gancho do efeito rodou (`build_steps`,
-  `build_defense_steps` com resultado, `build_on_block_steps`, `get_passive_steps`,
-  `should_offer_passive`, `get_action_prevention_reason`, `get_stat_auras` e
-  `get_movement_aura` com resultado). `@ult` conta qualquer gancho do efeito chamado com o
-  herói no nível 8 ou mais (a ultimate ligada); `get_action_prevention_reason=impede`, as
-  chamadas que de fato proibiram a ação.
-- `built[efeito][Passo]` e `built_filters[efeito][Filtro]`: quais classes de passo e de filtro
-  as listas devolvidas por `build_*`/`get_passive_steps` do efeito têm (aninhadas incluídas),
-  uma contagem por lista construída.
-- `ran[efeito][Passo]` e `ran_filters[efeito][Filtro]`: quantas vezes cada classe, vinda do
-  efeito, rodou até o fim (um passo que pede decisão conta quando termina; o filtro conta por
-  consulta: `apply` e `bind`). Os passos que um passo do efeito cria na hora de rodar herdam a
-  origem dele (o ataque cria a defesa, a seleção cria o aviso...).
-- `probe[efeito][Passo]`: o mesmo que `ran`, mas dentro do ensaio do menu de ações.
-- `steps[Passo]` e `filters[Filtro]`: a partida inteira, de qualquer origem.
+- `hooks[effect][hook]`: how many times the effect's hook ran (`build_steps`,
+  `build_defense_steps` with a result, `build_on_block_steps`, `get_passive_steps`,
+  `should_offer_passive`, `get_action_prevention_reason`, `get_stat_auras` and
+  `get_movement_aura` with a result). `@ult` counts any hook of the effect called with the
+  hero at level 8 or more (the ultimate on); `get_action_prevention_reason=impede`, the
+  calls that actually forbade the action.
+- `built[effect][Step]` and `built_filters[effect][Filter]`: which step and filter classes
+  the lists returned by the effect's `build_*`/`get_passive_steps` have (nested included),
+  one count per list built.
+- `ran[effect][Step]` and `ran_filters[effect][Filter]`: how many times each class, coming from the
+  effect, ran to the end (a step that asks for a decision counts when it finishes; the filter counts per
+  query: `apply` and `bind`). The steps that an effect's step creates at run time inherit its
+  origin (the attack creates the defense, the selection creates the warning...).
+- `probe[effect][Step]`: the same as `ran`, but inside the action-menu rehearsal.
+- `steps[Step]` and `filters[Filter]`: the whole game, from any origin.
 
-Efeito é o id do efeito (`brutal_jab`); magia é `spell:<id>`. Nos mapas por efeito, o nome do
-passo é a classe com o `prompt` do passo (dígitos viram `N`) quando ele tem um:
-`SelectStep[Select adjacent unit to attack]`. Assim duas seleções da mesma carta contam à
-parte. Em `steps` (a partida inteira) é só a classe.
+An effect is the effect id (`brutal_jab`); a spell is `spell:<id>`. In the per-effect maps, the step's
+name is the class with the step's `prompt` (digits become `N`) when it has one:
+`SelectStep[Select adjacent unit to attack]`. This way two selections of the same card count
+separately. In `steps` (the whole game) it is only the class.
 """
 
 import collections
 import functools
 import re
 
-TAG = "_cov_effect"  # chave em `__dict__` do passo: de que efeito ele veio
+TAG = "_cov_effect"  # key in the step's `__dict__`: which effect it came from
 ULT_LEVEL = 8
 
-# Ganchos que devolvem uma lista de passos.
+# Hooks that return a list of steps.
 STEP_HOOKS = ("build_steps", "build_defense_steps", "build_on_block_steps", "get_passive_steps",
               "get_steps")
 OTHER_HOOKS = ("should_offer_passive", "get_action_prevention_reason")
@@ -45,8 +45,8 @@ AURA_HOOKS = ("get_stat_auras", "get_movement_aura")
 
 class Coverage:
     def __init__(self):
-        self.live_state = None  # a partida sendo gravada (as cópias do ensaio não contam)
-        self.cur = None  # efeito do passo que está rodando
+        self.live_state = None  # the game being recorded (the rehearsal's copies do not count)
+        self.cur = None  # effect of the step that is running
         self.busy = set()
         self.start(None)
 
@@ -78,7 +78,7 @@ class Coverage:
 
 
 def install():
-    """Instala os contadores (depois de `register_all_effects()`) e devolve o `Coverage`."""
+    """Installs the counters (after `register_all_effects()`) and returns the `Coverage`."""
     from goa2.engine.effects import CardEffect, CardEffectRegistry
     from goa2.engine.filters_base import FilterCondition
     from goa2.engine.probe import probing
@@ -96,7 +96,7 @@ def install():
             name += "[" + re.sub(r"\d+", "N", prompt) + "]"
         return name
 
-    # --- percorrer passos e filtros ---------------------------------------------------------
+    # --- walking steps and filters ---------------------------------------------------------
     def filters_in(value):
         if isinstance(value, FilterCondition):
             yield value
@@ -122,7 +122,7 @@ def install():
                 walk_steps(item, visit)
 
     def tag_steps(steps, effect, count):
-        """Marca de que efeito vêm os passos (sem sobrescrever) e, se `count`, anota o que há."""
+        """Marks which effect the steps come from (without overwriting) and, if `count`, notes what there is."""
 
         def visit(step):
             step.__dict__.setdefault(TAG, effect)
@@ -134,7 +134,7 @@ def install():
 
         walk_steps(steps, visit)
 
-    # --- ganchos dos efeitos ----------------------------------------------------------------
+    # --- effect hooks ----------------------------------------------------------------
     def overrides(effect, hook):
         return getattr(type(effect), hook) is not getattr(CardEffect, hook)
 
@@ -171,11 +171,11 @@ def install():
                 if overrides(effect, hook):
                     wrap_hook(effect, prefix + effect_id, hook)
 
-    # --- passos -----------------------------------------------------------------------------
+    # --- steps -----------------------------------------------------------------------------
     def wrap_resolve(orig):
         @functools.wraps(orig)
         def resolve(self, state, context):
-            if id(self) in cov.busy:  # `super().resolve()` de uma subclasse: já conta por fora
+            if id(self) in cov.busy:  # a subclass's `super().resolve()`: already counted from outside
                 return orig(self, state, context)
             effect = self.__dict__.get(TAG)
             previous, cov.cur = cov.cur, effect
@@ -207,7 +207,7 @@ def install():
         if "resolve" in vars(cls):
             cls.resolve = wrap_resolve(vars(cls)["resolve"])
 
-    # --- filtros ----------------------------------------------------------------------------
+    # --- filters ----------------------------------------------------------------------------
     def wrap_filter(orig):
         @functools.wraps(orig)
         def method(self, *args, **kwargs):
