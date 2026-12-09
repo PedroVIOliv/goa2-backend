@@ -10,7 +10,8 @@ use super::leaf::{Leaf, LeafAt};
 use super::lock::{self, Stat};
 use super::tree::{NodeId, ROOT, Rule, Tree};
 use super::{
-    Outcome, Root, RootKind, Scratch, SearchConfig, SearchError, SimTrace, Skipped, Watch, team_of,
+    Control, Outcome, Root, RootKind, Scratch, SearchConfig, SearchError, SimTrace, Skipped, Watch,
+    team_of,
 };
 use crate::agent::{Answer, Plan};
 use crate::determinize::determinize;
@@ -67,7 +68,13 @@ fn next_uncommitted(game: &Game, st: &State) -> Option<(u8, bool)> {
 pub(crate) struct Engine<'a> {
     pub(crate) game: &'a Game,
     pub(crate) thumb: &'a mut Thumb,
+    /// A regra de bolso só do prior da raiz (`root_prior` do Python), se o agente tem uma.
+    pub(crate) root_thumb: Option<&'a mut Thumb>,
     pub(crate) leaf: &'a mut dyn Leaf,
+    /// O prazo e o pedido de parar (do servidor ao vivo).
+    pub(crate) control: Control<'a>,
+    /// Quantas conferências de prazo já passaram: o relógio só é lido a cada 8.
+    pub(crate) ticks: u32,
     pub(crate) cfg: &'a SearchConfig,
     pub(crate) tree: &'a mut Tree,
     pub(crate) s: &'a mut Scratch,
@@ -81,6 +88,43 @@ pub(crate) struct Engine<'a> {
 }
 
 impl Engine<'_> {
+    // --- o prazo ------------------------------------------------------------------------------
+
+    /// `_check_deadline` e o pedido de parar, a cada passo do simulador. Sem prazo nem pedido
+    /// (a geração) é um desvio só; com, o relógio é lido a cada 8 passos (um passo custa
+    /// microssegundos, e a leitura uns 20 ns).
+    #[inline]
+    fn check(&mut self) -> Result<(), SearchError> {
+        if !self.control.active() {
+            return Ok(());
+        }
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks & 7 != 0 {
+            return Ok(());
+        }
+        self.check_now()
+    }
+
+    /// A conferência de verdade: o pedido de parar e depois o prazo.
+    fn check_now(&self) -> Result<(), SearchError> {
+        use std::sync::atomic::Ordering;
+        if self
+            .control
+            .cancel
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+        {
+            return Err(SearchError::Cancelled);
+        }
+        if self
+            .control
+            .deadline
+            .is_some_and(|d| std::time::Instant::now() >= d)
+        {
+            return Err(SearchError::Deadline);
+        }
+        Ok(())
+    }
+
     // --- o simulador ---------------------------------------------------------------------
 
     /// `_is_owned_request`: o pedido é de um herói que o time busca controla (num pedido de time,
@@ -100,6 +144,8 @@ impl Engine<'_> {
         self.s.guard.begin_advance();
         loop {
             self.s.guard.step()?;
+            // `_check_deadline` dentro do laço do simulador (`engine.py:603`).
+            self.check()?;
             if let Some(sel) = resp.take() {
                 self.s.guard.transition(st)?;
                 submit_input(st, sel).map_err(SearchError::Engine)?;
@@ -370,12 +416,24 @@ impl Engine<'_> {
 
     /// `HeuristicPrior.score`: a nota estática da regra de bolso para cada lance de `legal`
     /// (0 onde o lance não tem nota: o "terminei", o "SKIP" de `can_skip`). `out` é limpo antes.
-    fn scores_for(&mut self, st: &State, decision: Decision, legal: &[Key], out: &mut Vec<f64>) {
+    ///
+    /// `root`: a nota é a do prior da raiz, que pode ter regra de bolso própria (`root_prior`).
+    fn scores_for(
+        &mut self,
+        st: &State,
+        decision: Decision,
+        legal: &[Key],
+        out: &mut Vec<f64>,
+        root: bool,
+    ) {
         out.clear();
+        let thumb: &mut Thumb = match self.root_thumb.as_deref_mut() {
+            Some(t) if root => t,
+            _ => &mut *self.thumb,
+        };
         match decision {
             Decision::Card { hero, .. } => {
-                self.thumb
-                    .score_hand(self.game, st, hero, &mut self.s.option_scores);
+                thumb.score_hand(self.game, st, hero, &mut self.s.option_scores);
                 let hand = &st.heroes[hero as usize].hand;
                 for key in legal {
                     let score = match key {
@@ -393,8 +451,7 @@ impl Engine<'_> {
                     out.resize(legal.len(), 0.0);
                     return;
                 };
-                self.thumb
-                    .score_options(self.game, st, req, &mut self.s.option_scores);
+                thumb.score_options(self.game, st, req, &mut self.s.option_scores);
                 for key in legal {
                     // A primeira opção com a chave (`key not in scores`).
                     let score = req
@@ -503,7 +560,7 @@ impl Engine<'_> {
                         Self::order_by(&self.s.root_weights, &mut self.s.order);
                     } else {
                         let mut weights = std::mem::take(&mut self.s.weights);
-                        self.scores_for(&world, decision, legal, &mut weights);
+                        self.scores_for(&world, decision, legal, &mut weights, false);
                         Self::order_by(&weights, &mut self.s.order);
                         self.s.weights = weights;
                     }
@@ -539,7 +596,7 @@ impl Engine<'_> {
                     Some(&self.s.priors)
                 } else {
                     let mut weights = std::mem::take(&mut self.s.weights);
-                    self.scores_for(&world, decision, legal, &mut weights);
+                    self.scores_for(&world, decision, legal, &mut weights, false);
                     let ok = lock::softmax(&weights, &mut node_priors);
                     self.s.weights = weights;
                     ok.then_some(node_priors.as_slice())
@@ -639,7 +696,7 @@ impl Engine<'_> {
         // O prior da raiz, uma vez, na posição de verdade.
         if self.cfg.use_prior {
             let mut weights = std::mem::take(&mut self.s.root_weights);
-            self.scores_for(&validation, surfaced, legal, &mut weights);
+            self.scores_for(&validation, surfaced, legal, &mut weights, true);
             let mut priors = std::mem::take(&mut self.s.priors);
             let ok = lock::softmax(&weights, &mut priors);
             self.s.root_weights = weights;
@@ -659,18 +716,23 @@ impl Engine<'_> {
         }
 
         let root_has_prior = *has_priors;
+        let mut simulations = 0;
         for _ in 0..self.cfg.iterations {
-            let words = self.rng.words_drawn();
-            let agent = self.thumb.words_drawn(self.owner);
-            let sim = self.simulate(st, root.kind, legal, root_has_prior)?;
-            watch.simulated(&SimTrace {
-                words: (words, self.rng.words_drawn()),
-                agent_words: (agent, self.thumb.words_drawn(self.owner)),
-                child: sim.child,
-                value: sim.value,
-                depth: sim.depth,
-                leaves: &self.s.leaves,
-            });
+            // Cada simulação começa conferindo o prazo (`_check_deadline` do laço de `search`).
+            let sim = if self.control.active() {
+                self.check_now().and_then(|()| {
+                    self.simulate_watched(st, root.kind, legal, root_has_prior, watch)
+                })
+            } else {
+                self.simulate_watched(st, root.kind, legal, root_has_prior, watch)
+            };
+            match sim {
+                Ok(()) => simulations += 1,
+                // O prazo passou no meio da busca: fica o que já foi somado (a retropropagação só
+                // acontece depois de uma simulação inteira), a não ser que nada tenha acabado.
+                Err(SearchError::Deadline) if self.tree.node(ROOT).visits > 0 => break,
+                Err(e) => return Err(e),
+            }
         }
 
         // `choose_root_action(root, legal, None, None)`: o filho mais robusto.
@@ -710,7 +772,32 @@ impl Engine<'_> {
             best,
             selected,
             skipped: None,
-            simulations: self.cfg.iterations,
+            simulations,
         })
+    }
+
+    /// Uma simulação e o aviso a quem a observa.
+    fn simulate_watched<W: Watch>(
+        &mut self,
+        st: &State,
+        kind: RootKind,
+        legal: &[Key],
+        root_has_prior: bool,
+        watch: &mut W,
+    ) -> Result<(), SearchError> {
+        {
+            let words = self.rng.words_drawn();
+            let agent = self.thumb.words_drawn(self.owner);
+            let sim = self.simulate(st, kind, legal, root_has_prior)?;
+            watch.simulated(&SimTrace {
+                words: (words, self.rng.words_drawn()),
+                agent_words: (agent, self.thumb.words_drawn(self.owner)),
+                child: sim.child,
+                value: sim.value,
+                depth: sim.depth,
+                leaves: &self.s.leaves,
+            });
+        }
+        Ok(())
     }
 }
