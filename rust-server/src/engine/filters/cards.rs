@@ -1,4 +1,4 @@
-//! Filtros de `filters_cards.py`: o `apply` de cada um (os que têm preparo próprio ficam em `mod.rs`).
+//! Filters from `filters_cards.py`: the `apply` of each (those with their own binding live in `mod.rs`).
 
 use super::{Cand, Filter};
 use crate::data::CardState;
@@ -34,7 +34,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 CardContainer::Played => {
                     hero.played.iter().flatten().filter(|c| visible(c)).count()
                 }
-                // A lista mestra do herói: todas as cartas dele, onde estiverem.
+                // The hero's master list: all of his cards, wherever they are.
                 CardContainer::Deck => game.heroes[h as usize]
                     .deck
                     .clone()
@@ -50,6 +50,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 .and_then(|h| st.heroes[h as usize].current)
                 .is_some_and(|card| st.cards[card as usize].state == CardState::Unresolved)
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }

@@ -1,20 +1,20 @@
-//! Refazer uma partida a partir do log de decisões (`goa2/server/replay.py`).
+//! Replaying a game from the decision log (`goa2/server/replay.py`).
 //!
-//! O log é o save: o cabeçalho `setup` (mapa, heróis, tipo, semente de 128 bits...) e uma linha por
-//! decisão (`commit`, `pass`, `input`, `rollback`, `timer_timeout`, `ov_rewind`...). Como o motor é
-//! determinístico a partir da semente, aplicar as decisões na ordem devolve a partida exata. O
-//! formato é o do Python: um log gravado por um motor se refaz no outro (`tools/servidor/`).
+//! The log is the save: the `setup` header (map, heroes, type, 128-bit seed...) and one line per
+//! decision (`commit`, `pass`, `input`, `rollback`, `timer_timeout`, `ov_rewind`...). Since the engine is
+//! deterministic from the seed, applying the decisions in order gives back the exact game. The
+//! format is Python's: a log recorded by one engine is replayed in the other (`tools/servidor/`).
 //!
-//! Este módulo não lê nem escreve arquivo e não conhece rede: recebe os registros já lidos como
-//! JSON e devolve `Game`, `State` e `Session`. O treino não o usa.
+//! This module neither reads nor writes files and knows no network: it receives the records already read as
+//! JSON and returns `Game`, `State` and `Session`. Training does not use it.
 //!
-//! **O rewind (`ov_rewind`) nunca corta o log.** É um movimento de cursor: "a partida continua do
-//! estado depois das primeiras `to` decisões". `effective_indices` resolve isso (o que o Python faz
-//! recursivamente, aqui sem recursão: uma cadeia longa de rewinds não estoura a pilha).
+//! **The rewind (`ov_rewind`) never cuts the log.** It is a cursor movement: "the game continues from the
+//! state after the first `to` decisions". `effective_indices` resolves this (what Python does
+//! recursively, here without recursion: a long chain of rewinds does not overflow the stack).
 //!
-//! **Refazer depende de as regras não terem mudado** desde que a partida foi jogada (ticket
-//! `.scratch/motor-rust/issues/09`). Um log de outra versão de regras é recusado com
-//! `ReplayError::Rules`, e não refeito com um palpite.
+//! **Replaying depends on the rules not having changed** since the game was played (ticket
+//! `.scratch/motor-rust/issues/09`). A log from another rules version is refused with
+//! `ReplayError::Rules`, and not replayed with a guess.
 
 use crate::data::HeroDef;
 use crate::domain::board::{Board, Hex, Team};
@@ -28,27 +28,27 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
 
-/// `CURRENT_RULES_VERSION` da referência (`goa2/domain/rules_version.py`): a única versão que o
-/// Rust joga. O cabeçalho do log a leva, e um log de outra versão não se refaz igual.
+/// The reference's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`): the only version that
+/// Rust plays. The log's header carries it, and a log of another version is not replayed the same.
 pub const RULES_VERSION: u32 = 12;
 
-/// Por que um log não se refaz. O texto é o que o servidor registra (e, no rewind, mostra à mesa).
+/// Why a log cannot be replayed. The text is what the server records (and, in the rewind, shows to the table).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayError {
-    /// O cabeçalho não serve: faltam campos, a semente não se lê, o mapa não existe.
+    /// The header is unusable: fields are missing, the seed cannot be read, the map does not exist.
     Setup(String),
-    /// A partida foi gravada com outra versão de regras (a ausente conta como 0).
+    /// The game was recorded with another rules version (an absent one counts as 0).
     Rules(u32),
-    /// Algo que este servidor ainda não refaz (relógio, `finish_planning`, overrides `patch`...).
+    /// Something this server cannot replay yet (clock, `finish_planning`, `patch` overrides...).
     Unsupported(String),
-    /// Um registro que não se aplica: carta fora da mão, resposta que o motor recusa, herói que
-    /// não está na mesa. `index` é a posição crua do registro na lista de decisões.
+    /// A record that does not apply: a card not in hand, an answer the engine refuses, a hero who
+    /// is not at the table. `index` is the record's raw position in the decision list.
     Record {
         index: Option<usize>,
         kind: String,
         message: String,
     },
-    /// `ov_rewind` com `to` fora da faixa, ou alvo de rewind fora do log.
+    /// `ov_rewind` with `to` out of range, or a rewind target outside the log.
     Rewind(String),
 }
 
@@ -81,7 +81,7 @@ impl fmt::Display for ReplayError {
 
 impl std::error::Error for ReplayError {}
 
-/// O cabeçalho `setup` do log, só o que o Rust usa para refazer.
+/// The log's `setup` header, only what Rust uses to replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub map: String,
@@ -89,14 +89,14 @@ pub struct Setup {
     pub blue: Vec<String>,
     pub game_type: GameType,
     pub cheats: bool,
-    /// 128 bits. O `Value` do `serde_json` não carrega número acima de `u64`: o cabeçalho é lido
-    /// por tipo (`Setup::parse`), e escrito por tipo (`SetupLine`).
+    /// 128 bits. `serde_json`'s `Value` does not carry a number above `u64`: the header is read
+    /// by type (`Setup::parse`), and written by type (`SetupLine`).
     pub seed: u128,
-    /// A moeda do desempate vinda de fora (o draft). Sem ela, sai da semente.
+    /// The tiebreaker coin coming from outside (the draft). Without it, it comes from the seed.
     pub tie_breaker: Option<Team>,
     pub rules_version: u32,
-    /// `time_control` do cabeçalho: a partida tem relógio (o relógio em si mora no servidor e
-    /// não se refaz do log: o log só guarda as escolhas que ele tomou, `timer_timeout`).
+    /// The header's `time_control`: the game has a clock (the clock itself lives in the server and
+    /// is not replayed from the log: the log only keeps the choices it made, `timer_timeout`).
     pub time_control: Option<TimeControl>,
 }
 
@@ -121,8 +121,8 @@ struct RawSetup {
 }
 
 impl Setup {
-    /// Lê a linha de cabeçalho. Ausentes: `game_type` ("LONG"), `cheats` (falso), `rules_version`
-    /// (0, de antes do versionamento), como `build_session_from_setup`.
+    /// Reads the header line. Absent: `game_type` ("LONG"), `cheats` (false), `rules_version`
+    /// (0, from before versioning), as `build_session_from_setup`.
     pub fn parse(line: &str) -> Result<Setup, ReplayError> {
         let raw: RawSetup =
             serde_json::from_str(line).map_err(|e| ReplayError::Setup(e.to_string()))?;
@@ -167,16 +167,16 @@ impl Setup {
     }
 }
 
-/// Uma partida refeita, pronta para continuar ao vivo.
+/// A replayed game, ready to continue live.
 pub struct Replayed {
     pub game: Game,
     pub st: State,
     pub session: Session,
 }
 
-/// `build_session_from_setup`: a partida no começo, sem nenhuma decisão. A coleta de eventos fica
-/// **ligada** (é o jogo ao vivo: os pedidos só montam os textos das opções assim). `epoch` é o
-/// número de rewinds do log (entra nos `request_id`, ver `Session::with_epoch`).
+/// `build_session_from_setup`: the game at the start, with no decision. Event collection is
+/// **on** (it is the live game: the requests only build the option texts this way). `epoch` is the
+/// number of rewinds in the log (it goes into the `request_id`s, see `Session::with_epoch`).
 pub fn build(
     setup: &Setup,
     board: Board,
@@ -187,9 +187,9 @@ pub fn build(
     build_tracking(setup, board, heroes, options, epoch, false)
 }
 
-/// `build`, com `Game::tracks_reveals` como o chamador quer: a partida que tem bot de verdade
-/// (`heuristic`, `ismcts`) lê as cartas reveladas em público, e elas só se guardam de o começo da
-/// partida (ver `HeroState::revealed`). Sem bot de verdade fica desligado e não custa nada.
+/// `build`, with `Game::tracks_reveals` as the caller wants: a game that has a real bot
+/// (`heuristic`, `ismcts`) reads the publicly revealed cards, and they are only kept from the start of the
+/// game (see `HeroState::revealed`). Without a real bot it stays off and costs nothing.
 pub fn build_tracking(
     setup: &Setup,
     board: Board,
@@ -226,8 +226,8 @@ pub fn build_tracking(
     Ok(Replayed { game, st, session })
 }
 
-/// Decisão que o log guarda e que ocupa uma posição na lista (a de `is_replay_decision`): tudo
-/// menos o cabeçalho e a telemetria do relógio.
+/// A decision the log keeps that takes a position in the list (that of `is_replay_decision`): everything
+/// but the header and the clock telemetry.
 pub fn is_decision(record: &Value) -> bool {
     !matches!(
         record.get("type").and_then(Value::as_str),
@@ -262,8 +262,8 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// `_apply_decision`: aplica um registro à partida, como o jogo ao vivo fez. `ov_rewind` não
-/// passa por aqui (é movimento de cursor: `rebuild`).
+/// `_apply_decision`: applies a record to the game, as the live game did. `ov_rewind` does not
+/// go through here (it is a cursor movement: `rebuild`).
 pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
     let kind = kind_of(record);
     let Replayed { game, st, session } = r;
@@ -276,9 +276,9 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
             .map(|h| h as u8)
             .ok_or_else(|| record_error(kind, format!("hero {id} not found")))
     };
-    // A resposta de um `input` (ou de um `timer_timeout` de `input`). Uma escolha automática da
-    // resolução é final: ao vivo o servidor congelou o desfazer antes de aplicá-la, e isso tem de
-    // se repetir aqui (o `ConfirmResolutionStep` do dono passa a se completar sozinho).
+    // The answer of an `input` (or of a `timer_timeout` of `input`). An automatic choice of the
+    // resolution is final: live, the server froze the undo before applying it, and that must
+    // be repeated here (the owner's `ConfirmResolutionStep` starts completing itself).
     let input =
         |kind: &str, freeze: bool, game: &Game, st: &mut State, session: &mut Session, hero: u8| {
             if freeze && st.phase == Phase::Resolution {
@@ -290,8 +290,8 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .map(drop)
                 .map_err(|e| command_error(kind, e))
         };
-    // `timer_timeout`: o Python traduz a escolha automática para a decisão que ela foi
-    // (`{**decision, "type": action}`) e a aplica como qualquer outra.
+    // `timer_timeout`: Python translates the automatic choice into the decision it was
+    // (`{**decision, "type": action}`) and applies it like any other.
     let action = record.get("action").and_then(Value::as_str);
     let effective = match (kind, action) {
         ("timer_timeout", Some(action)) => action,
@@ -317,10 +317,10 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .map_err(|e| command_error(kind, e))
         }
         "input" => {
-            // A escolha automática do relógio é final, e o desfazer ao vivo foi congelado antes
-            // dela. O `hero` de um pedido de time sem dono de resolução é `team:COR`: ninguém na
-            // mesa, e a resposta não depende de herói (só o upgrade lê o herói, e esse é sempre
-            // de um herói).
+            // The clock's automatic choice is final, and the live undo was frozen before
+            // it. The `hero` of a team request with no resolution owner is `team:COLOR`: nobody at the
+            // table, and the answer does not depend on a hero (only the upgrade reads the hero, and that one is always
+            // a hero's).
             let automatic = kind == "timer_timeout" || truthy(record.get("automatic"));
             let h = if kind == "timer_timeout" {
                 hero(kind).or_else(|e| {
@@ -384,8 +384,8 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
                 .replay_position(game, st, h, destination, swap_with)
                 .map_err(|e| command_error(kind, e))
         }
-        // `hero.gold += int(amount)`: o registro é de confiança (ao vivo só entra 1..=65535 com a
-        // trapaça ligada), então não confere a trapaça nem a fase, e não emite evento.
+        // `hero.gold += int(amount)`: the record is trusted (live only 1..=65535 gets in with the
+        // cheat on), so it checks neither the cheat nor the phase, and emits no event.
         "cheat_gold" => {
             let h = hero(kind)?;
             let amount = record
@@ -397,8 +397,8 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
             *gold = gold.saturating_add(amount);
             Ok(())
         }
-        // Um override aprovado pela mesa: o mesmo caminho do jogo ao vivo. `decision["op"]` e
-        // `decision.get("args", {})`: sem `op` o registro está danificado.
+        // An override approved by the table: the same path as the live game. `decision["op"]` and
+        // `decision.get("args", {})`: without `op` the record is damaged.
         "ov_patch" | "ov_unstick" => {
             let name = record
                 .get("op")
@@ -413,14 +413,14 @@ pub fn apply(r: &mut Replayed, record: &Value) -> Result<(), ReplayError> {
     }
 }
 
-/// `Hex.model_validate` de um registro de confiança: `{q, r, s}` inteiros que cabem no `Hex`.
+/// `Hex.model_validate` of a trusted record: `{q, r, s}` integers that fit in the `Hex`.
 fn hex_from_record(value: &Value) -> Option<Hex> {
     let coord = |k: &str| value.get(k)?.as_i64().and_then(|v| i8::try_from(v).ok());
     let (q, r) = (coord("q")?, coord("r")?);
     (q.abs() <= 60 && r.abs() <= 60 && coord("s")? == Hex::new(q, r).s()).then(|| Hex::new(q, r))
 }
 
-/// `to` de um `ov_rewind`.
+/// `to` of an `ov_rewind`.
 fn rewind_target(record: &Value, at: usize) -> Result<usize, ReplayError> {
     record
         .get("to")
@@ -429,10 +429,10 @@ fn rewind_target(record: &Value, at: usize) -> Result<usize, ReplayError> {
         .ok_or_else(|| ReplayError::Rewind(format!("ov_rewind at {at} has no usable target")))
 }
 
-/// `effective_indices`: as posições cruas que continuam valendo depois de resolver os `ov_rewind`
-/// das primeiras `upto` decisões. Um `ov_rewind` na posição `j` com `to = N` troca a lista viva
-/// pela resolução das primeiras `N` (e `N <= j`, o que garante que termina). Os próprios
-/// `ov_rewind` nunca entram.
+/// `effective_indices`: the raw positions that remain valid after resolving the `ov_rewind`s
+/// of the first `upto` decisions. An `ov_rewind` at position `j` with `to = N` swaps the live list
+/// for the resolution of the first `N` (and `N <= j`, which guarantees it terminates). The
+/// `ov_rewind`s themselves never enter.
 pub fn effective_indices(decisions: &[Value], upto: usize) -> Result<Vec<usize>, ReplayError> {
     if upto > decisions.len() {
         return Err(ReplayError::Rewind(format!(
@@ -440,7 +440,7 @@ pub fn effective_indices(decisions: &[Value], upto: usize) -> Result<Vec<usize>,
             decisions.len()
         )));
     }
-    // `(posição, alvo)` de cada rewind, em ordem.
+    // `(position, target)` of each rewind, in order.
     let mut rewinds: Vec<(usize, usize)> = Vec::new();
     for (i, d) in decisions.iter().enumerate() {
         if kind_of(d) == "ov_rewind" {
@@ -448,7 +448,7 @@ pub fn effective_indices(decisions: &[Value], upto: usize) -> Result<Vec<usize>,
         }
     }
     let mut end = upto;
-    // O que vem depois do último rewind de cada trecho, do fim para o começo.
+    // What comes after the last rewind of each stretch, from the end to the start.
     let mut tails: Vec<(usize, usize)> = Vec::new();
     loop {
         let before = rewinds.partition_point(|(i, _)| *i < end);
@@ -470,7 +470,7 @@ pub fn effective_indices(decisions: &[Value], upto: usize) -> Result<Vec<usize>,
     Ok(live)
 }
 
-/// Quantos `ov_rewind` o log tem.
+/// How many `ov_rewind`s the log has.
 pub fn count_rewinds(decisions: &[Value]) -> u64 {
     decisions
         .iter()
@@ -478,8 +478,8 @@ pub fn count_rewinds(decisions: &[Value]) -> u64 {
         .count() as u64
 }
 
-/// A partida depois das primeiras `upto` decisões do log (com os rewinds resolvidos). `epoch` é o
-/// número de rewinds que a partida **terá** depois deste: ver `restore` e `rewind`.
+/// The game after the first `upto` decisions of the log (with the rewinds resolved). `epoch` is the
+/// number of rewinds the game **will have** after this one: see `restore` and `rewind`.
 fn rebuild(
     setup: &Setup,
     decisions: &[Value],
@@ -507,8 +507,8 @@ fn rebuild(
     Ok(replayed)
 }
 
-/// A partida como o log a deixou: o primeiro acesso depois de um reinício, ou depois de sair da
-/// memória. Os `ov_rewind` do log já contam no `request_id`.
+/// The game as the log left it: the first access after a restart, or after leaving
+/// memory. The log's `ov_rewind`s already count in the `request_id`.
 pub fn restore(
     setup: &Setup,
     decisions: &[Value],
@@ -519,7 +519,7 @@ pub fn restore(
     restore_tracking(setup, decisions, board, heroes, options, false)
 }
 
-/// `restore` com `Game::tracks_reveals` (ver `build_tracking`).
+/// `restore` with `Game::tracks_reveals` (see `build_tracking`).
 pub fn restore_tracking(
     setup: &Setup,
     decisions: &[Value],
@@ -539,8 +539,8 @@ pub fn restore_tracking(
     )
 }
 
-/// O rewind: a partida depois das primeiras `to` decisões. Quem chama acrescenta o `ov_rewind` ao
-/// log; por isso o `epoch` já conta o rewind novo.
+/// The rewind: the game after the first `to` decisions. The caller appends the `ov_rewind` to the
+/// log; that is why the `epoch` already counts the new rewind.
 pub fn rewind(
     setup: &Setup,
     decisions: &[Value],
@@ -552,7 +552,7 @@ pub fn rewind(
     rewind_tracking(setup, decisions, to, board, heroes, options, false)
 }
 
-/// `rewind` com `Game::tracks_reveals` (ver `build_tracking`).
+/// `rewind` with `Game::tracks_reveals` (see `build_tracking`).
 pub fn rewind_tracking(
     setup: &Setup,
     decisions: &[Value],

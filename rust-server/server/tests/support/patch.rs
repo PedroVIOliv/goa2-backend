@@ -1,5 +1,5 @@
-//! Aplica um patch RFC 6902 como o `jsonPatch.ts` do frontend (`add`, `remove`, `replace`, `move`,
-//! `copy`). Só para testes: incluído por `src/shares.rs` (unitário) e `tests/share.rs` via `#[path]`.
+//! Applies an RFC 6902 patch like the frontend's `jsonPatch.ts` (`add`, `remove`, `replace`, `move`,
+//! `copy`). Tests only: included by `src/shares.rs` (unit) and `tests/share.rs` via `#[path]`.
 
 use serde_json::Value;
 
@@ -19,7 +19,7 @@ pub fn apply_patch(doc: &mut Value, ops: &[Value]) {
             node = match node {
                 Value::Array(a) => &mut a[token.parse::<usize>().unwrap()],
                 Value::Object(o) => o.get_mut(token).unwrap(),
-                _ => panic!("o caminho não resolve"),
+                _ => panic!("the path does not resolve"),
             };
         }
         node
@@ -30,7 +30,7 @@ pub fn apply_patch(doc: &mut Value, ops: &[Value]) {
         match parent(doc, init) {
             Value::Array(a) => a.remove(last.parse::<usize>().unwrap()),
             Value::Object(o) => o.shift_remove(last).unwrap(),
-            _ => panic!("o caminho não resolve"),
+            _ => panic!("the path does not resolve"),
         }
     }
     fn insert_at(doc: &mut Value, pointer: &str, value: Value, replace: bool) {
@@ -55,7 +55,7 @@ pub fn apply_patch(doc: &mut Value, ops: &[Value]) {
             Value::Object(o) => {
                 o.insert(last.clone(), value);
             }
-            _ => panic!("o caminho não resolve"),
+            _ => panic!("the path does not resolve"),
         }
     }
     for op in ops {

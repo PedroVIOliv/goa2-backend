@@ -1,4 +1,4 @@
-//! Passos utilitários: contexto, contagem, checagem e controle de fluxo. Referência:
+//! Utility steps: context, counting, checking and flow control. Reference:
 //! `goa2/engine/steps/utility.py`.
 
 use crate::data::Action;
@@ -23,7 +23,7 @@ pub fn record_hex(unit: UnitRef, output_key: Key, game: &Game, st: &mut State) -
     StepResult::done()
 }
 
-/// `CheckAdjacencyStep` (`steps/utility.py`) com a primeira unidade fixa.
+/// `CheckAdjacencyStep` (`steps/utility.py`) with the first unit fixed.
 pub fn check_adjacency(
     unit_a: EntityId,
     unit_b_key: Key,
@@ -35,7 +35,7 @@ pub fn check_adjacency(
         .ctx
         .entity(unit_b_key)
         .and_then(|b| Some((st.pos[unit_a as usize]?, st.pos[b as usize]?)));
-    // `are_adjacent`: ao lado e na mesma realidade.
+    // `are_adjacent`: next to each other and in the same reality.
     let adjacent = locs.is_some_and(|(a, b)| {
         let (a, b) = (game.board.tile(a).hex, game.board.tile(b).hex);
         a.distance(b) == 1 && topology::are_connected(game, st, a, b, &[])
@@ -44,7 +44,7 @@ pub fn check_adjacency(
     StepResult::done()
 }
 
-/// O `operator` do `CheckContextConditionStep` e do `CheckDistanceStep`.
+/// The `operator` of `CheckContextConditionStep` and `CheckDistanceStep`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Comparison {
     /// `"=="`
@@ -74,12 +74,12 @@ impl Comparison {
     }
 }
 
-/// O resultado de uma checagem como o Python o guarda para o `active_if_key`: `True` ou `None`.
+/// The result of a check as Python stores it for `active_if_key`: `True` or `None`.
 fn flag(result: bool) -> Val {
     if result { Val::Bool(true) } else { Val::None }
 }
 
-/// Um número do contexto como o Python o lê (`bool` também é `int`); o resto conta como 0.
+/// A number from the context as Python reads it (`bool` is also `int`); the rest counts as 0.
 fn ctx_number(st: &State, key: Key) -> i64 {
     match st.ctx.get(key) {
         Some(Val::Int(n)) => *n,
@@ -88,7 +88,7 @@ fn ctx_number(st: &State, key: Key) -> i64 {
     }
 }
 
-/// `CheckContextConditionStep` (`steps/utility.py`): guarda `True` ou `None`.
+/// `CheckContextConditionStep` (`steps/utility.py`): stores `True` or `None`.
 pub fn check_context_condition(
     input_key: Key,
     operator: Comparison,
@@ -101,9 +101,9 @@ pub fn check_context_condition(
     StepResult::done()
 }
 
-/// `CountStep` e `CollectUnitsStep` (`steps/utility.py`): os candidatos que passam nos filtros,
-/// sem pedir nada ao jogador. Os dois têm os mesmos campos; o `CountStep` guarda quantos são e,
-/// por padrão, conta os imunes; o `CollectUnitsStep` guarda a lista e, por padrão, os tira.
+/// `CountStep` and `CollectUnitsStep` (`steps/utility.py`): the candidates that pass the filters,
+/// without asking the player anything. Both have the same fields; `CountStep` stores how many there are and,
+/// by default, counts the immune; `CollectUnitsStep` stores the list and, by default, removes them.
 #[derive(Clone, Debug)]
 pub struct CountStep {
     pub target: TargetType,
@@ -125,7 +125,7 @@ impl CountStep {
         }
     }
 
-    /// `CollectUnitsStep(filters=[...], output_key="...")`, já como passo.
+    /// `CollectUnitsStep(filters=[...], output_key="...")`, already as a step.
     pub fn collect(filters: Vec<Filter>, output_key: Key) -> Step {
         Step::CollectUnits(Box::new(CountStep {
             skip_immunity_filter: false,
@@ -133,8 +133,8 @@ impl CountStep {
         }))
     }
 
-    /// Os candidatos que passam em todos os filtros, na ordem do Python. Diferente do
-    /// `SelectStep`, não consulta `can_be_targeted`.
+    /// The candidates that pass all the filters, in Python's order. Unlike
+    /// `SelectStep`, it does not consult `can_be_targeted`.
     fn matching(&self, game: &Game, st: &State) -> Vec<Cand> {
         let implied = selection::implied_filters(
             self.target,
@@ -160,7 +160,7 @@ impl CountStep {
         StepResult::done()
     }
 
-    /// `CollectUnitsStep.resolve`: só unidades (e fichas); com casas a lista sai vazia.
+    /// `CollectUnitsStep.resolve`: only units (and tokens); with tiles the list comes out empty.
     pub fn collect_units(&self, game: &Game, st: &mut State) -> StepResult {
         let units = match self.target {
             TargetType::Unit | TargetType::UnitOrToken => self.matching(game, st),
@@ -168,15 +168,15 @@ impl CountStep {
         };
         let ids = units.into_iter().map(|c| match c {
             Cand::Entity(e) => Val::Entity(e),
-            _ => unreachable!("candidato de unidade"),
+            _ => unreachable!("unit candidate"),
         });
         st.ctx.set(self.output_key, Val::List(ids.collect()));
         StepResult::done()
     }
 }
 
-/// `ForEachStep` (`steps/utility.py`): roda o modelo de passos uma vez para cada item de uma
-/// lista do contexto, com o item em `item_key`.
+/// `ForEachStep` (`steps/utility.py`): runs the step template once for each item of a
+/// context list, with the item in `item_key`.
 #[derive(Clone, Debug)]
 pub struct ForEach {
     pub list_key: Key,
@@ -197,7 +197,7 @@ impl ForEach {
     }
 
     pub fn resolve(&mut self, st: &mut State) -> StepResult {
-        // `context.get(list_key, [])`: sem a chave, nada a percorrer.
+        // `context.get(list_key, [])`: with no key, nothing to walk.
         let (item, len) = match st.ctx.get(self.list_key) {
             Some(Val::List(items)) => (items.get(self.current_index).cloned(), items.len()),
             _ => (None, 0),
@@ -208,7 +208,7 @@ impl ForEach {
         st.ctx.set(self.item_key, item);
         self.current_index += 1;
         StepResult {
-            // Com itens por vir, o passo fica na pilha, debaixo dos passos deste item.
+            // With items to come, the step stays on the stack, under this item's steps.
             unfinished: self.current_index < len,
             new_steps: self.steps_template.clone(),
             ..Default::default()
@@ -216,8 +216,8 @@ impl ForEach {
     }
 }
 
-/// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` se a unidade da chave ainda está no
-/// tabuleiro, senão `None`.
+/// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` if the key's unit is still on the
+/// board, otherwise `None`.
 pub fn check_unit_on_board(unit_key: Key, output_key: Key, st: &mut State) -> StepResult {
     let on_board = st
         .ctx
@@ -230,8 +230,8 @@ pub fn check_unit_on_board(unit_key: Key, output_key: Key, st: &mut State) -> St
     StepResult::done()
 }
 
-/// `CheckUnitTypeStep` (`steps/utility.py`): guarda `True` ou `False`. `MINION` quer dizer "não
-/// é herói", como no Python. Sem unidade na chave, `False`.
+/// `CheckUnitTypeStep` (`steps/utility.py`): stores `True` or `False`. `MINION` means "not
+/// a hero", as in Python. With no unit in the key, `False`.
 pub fn check_unit_type(
     unit: UnitRef,
     expected: UnitKind,
@@ -250,7 +250,7 @@ pub fn check_unit_type(
     StepResult::done()
 }
 
-/// `CheckUnitFiltersStep` (`steps/utility.py`): a unidade da chave passa em todos os filtros?
+/// `CheckUnitFiltersStep` (`steps/utility.py`): does the key's unit pass all the filters?
 pub fn check_unit_filters(
     unit_key: Key,
     filters: &[Filter],
@@ -267,7 +267,7 @@ pub fn check_unit_filters(
     StepResult::done()
 }
 
-/// `CheckDistanceStep` (`steps/utility.py`): compara a distância entre duas unidades.
+/// `CheckDistanceStep` (`steps/utility.py`): compares the distance between two units.
 pub fn check_distance(
     units: (UnitRef, UnitRef),
     operator: Comparison,
@@ -291,7 +291,7 @@ pub fn check_distance(
     StepResult::done()
 }
 
-/// `CheckZoneChangeStep` (`steps/utility.py`): `True` ou `None`, como o `active_if_key` lê.
+/// `CheckZoneChangeStep` (`steps/utility.py`): `True` or `None`, as `active_if_key` reads it.
 pub fn check_zone_change(
     unit_key: Key,
     before_hex_key: Key,
@@ -311,8 +311,8 @@ pub fn check_zone_change(
     StepResult::done()
 }
 
-/// `ComputeDistanceStep` (`steps/utility.py`): a distância da unidade (`unit`) até outra unidade
-/// (`other`) ou até a casa de `hex_key`; 0 se faltar a unidade, a casa ou a posição.
+/// `ComputeDistanceStep` (`steps/utility.py`): the distance from the unit (`unit`) to another unit
+/// (`other`) or to the tile of `hex_key`; 0 if the unit, the tile or the position is missing.
 pub fn compute_distance(
     (unit, other): (UnitRef, UnitRef),
     hex_key: Option<Key>,
@@ -331,7 +331,7 @@ pub fn compute_distance(
         None => tile_of(other),
     };
     let distance = match a.zip(b) {
-        // Entre realidades separadas o Python guarda `math.inf`; aqui, o maior inteiro.
+        // Between separate realities Python stores `math.inf`; here, the largest integer.
         Some((a, b)) => i64::from(topology::distance(game, st, a, b, &[])),
         None => 0,
     };
@@ -339,8 +339,8 @@ pub fn compute_distance(
     StepResult::done()
 }
 
-/// `ComputeHexStep` (`steps/utility.py`): a casa a `scale` passos atrás do alvo, na direção de
-/// quem está na origem (`None`: quem age).
+/// `ComputeHexStep` (`steps/utility.py`): the tile `scale` steps behind the target, in the direction of
+/// whoever is at the origin (`None`: whoever acts).
 pub fn compute_hex(
     origin_key: Option<Key>,
     target_key: Key,
@@ -360,8 +360,8 @@ pub fn compute_hex(
     let (Some(from), Some(to)) = (hex(origin), hex(st.ctx.entity(target_key))) else {
         return StepResult::done();
     };
-    // Fora de linha reta o Python divide o vetor por inteiro e o `Hex` recusa a soma (erro): as
-    // cartas só chamam isto com o alvo em linha. Aqui o passo não guarda nada.
+    // Off a straight line Python divides the vector by an integer and `Hex` refuses the sum (error): the
+    // cards only call this with the target in line. Here the step stores nothing.
     let Some(dir) = from.direction_to(to) else {
         return StepResult::done();
     };
@@ -377,7 +377,7 @@ pub fn add_context_value(key: Key, amount: i64, st: &mut State) -> StepResult {
     StepResult::done()
 }
 
-/// `CombineBooleanContextStep` (`steps/utility.py`): `and` é a operação `"AND"`; senão, `"OR"`.
+/// `CombineBooleanContextStep` (`steps/utility.py`): `and` is the operation `"AND"`; otherwise, `"OR"`.
 pub fn combine_boolean_context(
     keys: (Key, Key),
     output_key: Key,
@@ -390,7 +390,7 @@ pub fn combine_boolean_context(
     StepResult::done()
 }
 
-/// `RecordTargetStep` (`steps/utility.py`): acrescenta o alvo da chave a uma lista do contexto.
+/// `RecordTargetStep` (`steps/utility.py`): appends the key's target to a context list.
 pub fn record_target(input_key: Key, output_list_key: Key, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.get(input_key).filter(|v| v.truthy()).cloned() else {
         return StepResult::done();
@@ -401,17 +401,17 @@ pub fn record_target(input_key: Key, output_list_key: Key, st: &mut State) -> St
             list.push(target);
             st.ctx.set(output_list_key, Val::List(list));
         }
-        // A chave já guarda outra coisa: o Python não mexe.
+        // The key already stores something else: Python does not touch it.
         Some(other) => st.ctx.set(output_list_key, other),
     }
     StepResult::done()
 }
 
-/// `target_defeated_in_attack` (`steps/combat.py`): o alvo da chave foi derrotado desde que o
-/// ataque dele começou? Com `by_actor`, só conta a derrota por quem age.
+/// `target_defeated_in_attack` (`steps/combat.py`): was the key's target defeated since its
+/// attack began? With `by_actor`, it only counts a defeat by whoever acts.
 pub fn target_defeated_in_attack(st: &State, target_key: Key, by_actor: bool) -> bool {
     let target = st.ctx.entity(target_key);
-    // `DEFEAT_MARKS_KEY`: onde o registro de derrotas estava quando o ataque desta chave começou.
+    // `DEFEAT_MARKS_KEY`: where the defeat record was when this key's attack began.
     let mark = match st.ctx.get(Key::DefeatMarks) {
         Some(Val::List(marks)) => marks.iter().find_map(|m| match m {
             Val::List(pair) if pair[0] == Val::Key(target_key) => pair[1].int(),
@@ -431,7 +431,7 @@ pub fn target_defeated_in_attack(st: &State, target_key: Key, by_actor: bool) ->
     }
 }
 
-/// `CheckTargetDefeatedStep` (`steps/combat.py`): guarda `target_defeated_in_attack` em
+/// `CheckTargetDefeatedStep` (`steps/combat.py`): stores `target_defeated_in_attack` in
 /// `output_key`.
 pub fn check_target_defeated(
     target_key: Key,
@@ -444,9 +444,9 @@ pub fn check_target_defeated(
     StepResult::done()
 }
 
-/// `ValidationService.can_repeat_action` (`validation_actions.py`) de `actor`: uma ação repetida
-/// não se repete, e um REPEAT_PREVENTION no escopo do ator (Enfeeblement do Dodger) proíbe. O
-/// herói de várias peças sem peça ligada vale por qualquer uma delas (`can_repeat_action_pieces`).
+/// `ValidationService.can_repeat_action` (`validation_actions.py`) of `actor`: a repeated action
+/// is not repeated, and a REPEAT_PREVENTION in the actor's scope (Dodger's Enfeeblement) forbids it. The
+/// multi-piece hero with no bound piece counts for any of them (`can_repeat_action_pieces`).
 pub fn can_repeat_action(game: &Game, st: &State, actor: EntityId) -> bool {
     if st.ctx.truthy(Key::RepeatedAction) {
         return false;
@@ -460,7 +460,7 @@ pub fn can_repeat_action(game: &Game, st: &State, actor: EntityId) -> bool {
     !repeat_blocked_at(game, st, actor, at)
 }
 
-/// Algum REPEAT_PREVENTION cobre `check` (e a casa `at`) e barra quem age?
+/// Does some REPEAT_PREVENTION cover `check` (and the tile `at`) and bar whoever acts?
 fn repeat_blocked_at(
     game: &Game,
     st: &State,
@@ -476,9 +476,9 @@ fn repeat_blocked_at(
     })
 }
 
-/// O herói de várias peças sem peça ligada (cada peça é um ator independente): pode repetir se
-/// alguma peça no tabuleiro pode; só não pode se todas estão barradas. Os outros heróis, fora do
-/// tabuleiro, não são barrados.
+/// The multi-piece hero with no bound piece (each piece is an independent actor): can repeat if
+/// some piece on the board can; only cannot if all are barred. The other heroes, off the
+/// board, are not barred.
 #[inline(never)]
 fn can_repeat_action_pieces(game: &Game, st: &State, actor: EntityId) -> bool {
     let Some(h) = st.hero_of(actor) else {
@@ -497,8 +497,8 @@ fn can_repeat_action_pieces(game: &Game, st: &State, actor: EntityId) -> bool {
     !blocked_any
 }
 
-/// `ValidateRepeatStep` (`steps/utility.py`): `can_repeat_action` de quem age, e (`and_with_key`)
-/// o valor da chave, em `output_key`. Sem quem aja, `False`.
+/// `ValidateRepeatStep` (`steps/utility.py`): `can_repeat_action` of whoever acts, and (`and_with_key`)
+/// the key's value, in `output_key`. With nobody acting, `False`.
 pub fn validate_repeat(
     and_with_key: Option<Key>,
     output_key: Key,
@@ -520,12 +520,12 @@ pub fn validate_repeat(
 #[derive(Clone, Debug)]
 pub struct MayRepeat {
     pub steps_template: Vec<Frame>,
-    /// O `prompt` do Python já com o fim que o passo acrescenta (" ({feitas}/{máximo} done)"):
-    /// um `{}` para cada número.
+    /// Python's `prompt` already with the ending the step adds (" ({done}/{maximum} done)"):
+    /// one `{}` for each number.
     pub prompt: &'static str,
     pub max_repeats: u8,
-    /// `ask=False`: repete sem perguntar (o texto não dá escolha, ou a escolha já é a seleção
-    /// opcional do próprio modelo).
+    /// `ask=False`: repeats without asking (the text gives no choice, or the choice is already the model's
+    /// own optional selection).
     pub ask: bool,
     pub repeats_done: u8,
     pub lane_push_checked: bool,
@@ -586,7 +586,7 @@ impl MayRepeat {
             }
             return StepResult::then(new_steps);
         }
-        // Repetição cuja primeira escolha não tem o que escolher não é oferecida.
+        // A repeat whose first choice has nothing to choose is not offered.
         let frame = Frame {
             base: base.clone(),
             step: Step::MayRepeatOnce(Box::new(self.clone())),
@@ -602,7 +602,7 @@ impl MayRepeat {
             return StepResult::done();
         }
         let Some(h) = st.hero_of(actor) else {
-            not_ported!("MayRepeatOnceStep de quem não é herói")
+            not_ported!("MayRepeatOnceStep of a non-hero")
         };
         st.ask(Request::new(
             ReqKind::SelectOption,
@@ -619,8 +619,8 @@ impl MayRepeat {
     }
 }
 
-/// `_as_separate_action` (`steps/utility.py`): cada repetição é uma ação, com as passivas de
-/// ação em volta (regras ≥ `SHARED_ACTION_LIFECYCLE`).
+/// `_as_separate_action` (`steps/utility.py`): each repeat is an action, with the action
+/// passives around it (rules >= `SHARED_ACTION_LIFECYCLE`).
 fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> {
     let act = match st.ctx.some(Key::CurrentActionType) {
         Some(Val::Action(a)) => Some(*a),
@@ -683,8 +683,8 @@ fn as_separate_action(game: &Game, st: &State, steps: Vec<Frame>) -> Vec<Frame> 
     out
 }
 
-/// `CountAdjacentEnemiesStep`: `max(0, inimigos ao lado de quem age - subtract) * multiplier`
-/// no contexto. Inimigo é herói ou lacaio do outro time (ficha não conta); sem topologia.
+/// `CountAdjacentEnemiesStep`: `max(0, enemies next to whoever acts - subtract) * multiplier`
+/// in the context. An enemy is a hero or minion of the other team (a token does not count); without topology.
 pub fn count_adjacent_enemies(
     output_key: Key,
     multiplier: i32,

@@ -1,103 +1,94 @@
-//! Os erros que o motor devolve em vez de quebrar: entrada de jogador que ele não consegue
-//! interpretar, dado de fora que não pôde ser lido e partida que não pôde ser criada.
+//! The errors the engine returns instead of breaking: player input it cannot
+//! interpret, outside data that could not be read and a game that could not be created.
 //!
-//! Defeito do próprio motor (invariante quebrada) e trecho ainda não portado (`not_ported!`)
-//! continuam sendo pânico: não são entrada.
+//! An engine defect (a broken invariant) and a stretch not yet ported (`not_ported!`)
+//! remain panics: they are not input.
 
 use crate::domain::state::{CardId, EntityId, Phase};
 use crate::engine::{ReqKind, Sel};
 use std::fmt;
 
-/// Entrada de jogador que o motor não consegue interpretar. O estado não muda.
+/// Player input the engine cannot interpret. The state does not change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputError {
-    /// Nenhum passo espera resposta.
+    /// No step is waiting for an answer.
     NoPendingRequest,
-    /// Resposta de um tipo que este pedido não lê (ex.: casa onde se pede carta).
+    /// An answer of a type this request does not read (e.g. a tile where a card is asked for).
     WrongKind {
         request: ReqKind,
         answer: Sel,
     },
-    /// Resposta do tipo certo que não estava entre as opções. Só sai com a checagem de
-    /// `engine::REJECT_ANSWERS_OUTSIDE_THE_OFFER` ligada.
+    /// An answer of the right type that was not among the options. Only comes out with the
+    /// `engine::REJECT_ANSWERS_OUTSIDE_THE_OFFER` check turned on.
     NotOffered(Sel),
     UnknownEntity(EntityId),
     UnknownCard(CardId),
     UnknownHero(u8),
-    /// Carta ou passe fora do planejamento.
+    /// Card or pass outside planning.
     NotPlanning(Phase),
-    /// O herói já jogou a carta (ou passou) neste turno.
+    /// The hero already played the card (or passed) this turn.
     AlreadyCommitted(u8),
     CardNotInHand {
         hero: u8,
         card: CardId,
     },
-    /// Passar com cartas na mão.
+    /// Passing with cards in hand.
     HandNotEmpty {
         hero: u8,
     },
-    /// Desconfirmar sem carta confirmada neste turno.
+    /// Unconfirming with no confirmed card this turn.
     NothingCommitted(u8),
-    /// Desconfirmar depois de passar (mão vazia): não há carta para pegar de volta.
+    /// Unconfirming after passing (empty hand): there is no card to take back.
     PassedNothingToTakeBack(u8),
-    /// Terminar o planejamento antes de confirmar uma carta.
+    /// Finishing planning before confirming a card.
     FinishBeforeCommit(u8),
-    /// Um herói de duas cartas (Emmitt) já confirmou a segunda.
+    /// A two-card hero (Emmitt) already confirmed the second one.
     AlreadyCommittedTwo(u8),
-    /// Um herói de duas cartas (Emmitt) já fechou o planejamento com uma carta só.
+    /// A two-card hero (Emmitt) already closed planning with a single card.
     AlreadyFinishedPlanning(u8),
 }
 
 impl fmt::Display for InputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InputError::NoPendingRequest => write!(f, "nenhum passo espera resposta"),
+            InputError::NoPendingRequest => write!(f, "no step is waiting for an answer"),
             InputError::WrongKind { request, answer } => {
                 write!(
                     f,
-                    "o pedido {} não lê a resposta {answer:?}",
+                    "the request {} does not read the answer {answer:?}",
                     request.name()
                 )
             }
             InputError::NotOffered(answer) => {
-                write!(f, "a resposta {answer:?} não está entre as opções")
+                write!(f, "the answer {answer:?} is not among the options")
             }
-            InputError::UnknownEntity(e) => write!(f, "a entidade {e} não existe"),
-            InputError::UnknownCard(c) => write!(f, "a carta {c} não existe"),
-            InputError::UnknownHero(h) => write!(f, "o herói {h} não existe"),
+            InputError::UnknownEntity(e) => write!(f, "entity {e} does not exist"),
+            InputError::UnknownCard(c) => write!(f, "card {c} does not exist"),
+            InputError::UnknownHero(h) => write!(f, "hero {h} does not exist"),
             InputError::NotPlanning(phase) => {
-                write!(f, "a partida não está no planejamento ({})", phase.name())
+                write!(f, "the game is not in planning ({})", phase.name())
             }
-            InputError::AlreadyCommitted(h) => write!(f, "o herói {h} já jogou neste turno"),
+            InputError::AlreadyCommitted(h) => write!(f, "hero {h} already played this turn"),
             InputError::CardNotInHand { hero, card } => {
-                write!(f, "a carta {card} não está na mão do herói {hero}")
+                write!(f, "card {card} is not in hero {hero}'s hand")
             }
             InputError::HandNotEmpty { hero } => {
-                write!(f, "o herói {hero} não pode passar com cartas na mão")
+                write!(f, "hero {hero} cannot pass with cards in hand")
             }
             InputError::NothingCommitted(h) => {
-                write!(
-                    f,
-                    "o herói {h} não tem carta confirmada para pegar de volta"
-                )
+                write!(f, "hero {h} has no confirmed card to take back")
             }
             InputError::PassedNothingToTakeBack(h) => {
-                write!(
-                    f,
-                    "o herói {h} passou (mão vazia): nada para pegar de volta"
-                )
+                write!(f, "hero {h} passed (empty hand): nothing to take back")
             }
             InputError::AlreadyCommittedTwo(h) => {
-                write!(f, "o herói {h} já jogou duas cartas neste turno")
+                write!(f, "hero {h} already played two cards this turn")
             }
             InputError::AlreadyFinishedPlanning(h) => {
-                write!(f, "o herói {h} já terminou o planejamento neste turno")
+                write!(f, "hero {h} already finished planning this turn")
             }
             InputError::FinishBeforeCommit(h) => {
-                write!(
-                    f,
-                    "o herói {h} precisa confirmar uma carta antes de terminar o planejamento"
-                )
+                write!(f, "hero {h} must confirm a card before finishing planning")
             }
         }
     }
@@ -105,26 +96,26 @@ impl fmt::Display for InputError {
 
 impl std::error::Error for InputError {}
 
-/// Dado de fora (mapa, heróis, tabela de efeitos) que não pôde ser lido.
+/// Outside data (map, heroes, effects table) that could not be read.
 #[derive(Debug)]
 pub enum DataError {
-    /// `name` diz que arquivo ou dado embutido é.
+    /// `name` says which file or embedded data it is.
     Json {
         name: String,
         source: serde_json::Error,
     },
-    /// O JSON do mapa foi lido, mas o mapa não fecha (zona repetida, casa inválida...).
+    /// The map's JSON was read, but the map does not close (repeated zone, invalid tile...).
     Map { map: String, problem: String },
-    /// Não há mapa embutido com este nome.
+    /// There is no embedded map with this name.
     UnknownMap(String),
 }
 
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DataError::Json { name, source } => write!(f, "{name}: JSON inválido: {source}"),
-            DataError::Map { map, problem } => write!(f, "mapa {map}: {problem}"),
-            DataError::UnknownMap(map) => write!(f, "mapa {map}: não existe"),
+            DataError::Json { name, source } => write!(f, "{name}: invalid JSON: {source}"),
+            DataError::Map { map, problem } => write!(f, "map {map}: {problem}"),
+            DataError::UnknownMap(map) => write!(f, "map {map}: does not exist"),
         }
     }
 }
@@ -138,13 +129,13 @@ impl std::error::Error for DataError {
     }
 }
 
-/// A partida não pôde ser criada com estes dados.
+/// The game could not be created with this data.
 #[derive(Debug)]
 pub enum SetupError {
     Data(DataError),
     UnknownHero(String),
     NoFreeSpawn(String),
-    /// O mapa tem este número de faixas; só 1 ou 2 têm configuração de partida.
+    /// The map has this number of lanes; only 1 or 2 have a game configuration.
     Lanes(usize),
 }
 
@@ -152,9 +143,9 @@ impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SetupError::Data(e) => e.fmt(f),
-            SetupError::UnknownHero(name) => write!(f, "herói {name} não existe"),
-            SetupError::NoFreeSpawn(name) => write!(f, "sem nascimento livre para {name}"),
-            SetupError::Lanes(n) => write!(f, "mapa com {n} faixas: só 1 ou 2"),
+            SetupError::UnknownHero(name) => write!(f, "hero {name} does not exist"),
+            SetupError::NoFreeSpawn(name) => write!(f, "no free spawn point for {name}"),
+            SetupError::Lanes(n) => write!(f, "map with {n} lanes: only 1 or 2"),
         }
     }
 }

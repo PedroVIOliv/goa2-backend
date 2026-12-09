@@ -1,27 +1,27 @@
-//! Efeitos da Min. Referência: `goa2/scripts/min_effects.py`.
+//! Min's effects. Reference: `goa2/scripts/min_effects.py`.
 //!
-//! Minas viradas para baixo (MINE_BLAST e MINE_DUD, que o movimento e o empurrão atravessam e
-//! disparam), a ficha Smoke Bomb (LOS_BLOCKER e as defesas de troca), as granadas (DELAYED_TRIGGER
-//! que descarta ou derrota no fim do turno), as posturas vermelhas, o item em dobro e a
-//! ultimate Flurry of Blows (repete o ataque em outro alvo).
+//! Face-down mines (MINE_BLAST and MINE_DUD, which movement and pushes cross and
+//! trigger), the Smoke Bomb token (LOS_BLOCKER and the swap defenses), the grenades (DELAYED_TRIGGER
+//! that discards or defeats at the end of the turn), the red stances, the doubled item and the
+//! ultimate Flurry of Blows (repeats the attack on another target).
 
 use super::prelude::*;
 use crate::data::{CardState, Tier};
 use crate::domain::state::CardId;
 use crate::engine::steps::utility::can_repeat_action;
 
-/// Os rótulos de "Choose push distance" (`number_labels`).
+/// The labels of "Choose push distance" (`number_labels`).
 const PUSH_LABELS: [(i64, &str); 4] = [(0, "No Push"), (1, "Push 1"), (2, "Push 2"), (3, "Push 3")];
 
-/// As escolhas de Perfect Self (`number_labels`).
+/// The choices of Perfect Self (`number_labels`).
 const PERFECT_SELF_LABELS: [(i64, &str); 3] = [
     (1, "Double item bonuses this round"),
     (2, "Convert a Tier II card to permanent item"),
     (3, "Both"),
 ];
 
-/// `_mine_placement_steps`: escolhe as casas de todas as minas (explosivas, depois as falhas),
-/// cada uma diferente das anteriores, e só então põe todas.
+/// `_mine_placement_steps`: chooses the tiles of all the mines (explosive ones, then the duds),
+/// each different from the previous ones, and only then places them all.
 fn mine_placement(
     stats: CardStats,
     blast: &[(Key, &'static str)],
@@ -53,8 +53,8 @@ fn mine_placement(
     steps
 }
 
-/// `SelectStep(UNIT, push_target_id)` + escolha da distância + `PushUnitStep`: "empurre um
-/// inimigo adjacente até 3 casas", como as posturas fazem depois do ataque.
+/// `SelectStep(UNIT, push_target_id)` + distance choice + `PushUnitStep`: "push an adjacent
+/// enemy up to 3 spaces", as the stances do after the attack.
 fn push_adjacent_enemy(prompt: &'static str) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -81,8 +81,8 @@ fn push_adjacent_enemy(prompt: &'static str) -> Vec<Frame> {
     ]
 }
 
-/// Tiger e Dragon Stance: depois do ataque, pode andar até `range` casas para uma casa ao lado do
-/// alvo; depois empurra um inimigo adjacente.
+/// Tiger and Dragon Stance: after the attack, may move up to `range` tiles to a tile next to the
+/// target; then pushes an adjacent enemy.
 fn stance_move_and_push(me: EntityId, stats: CardStats, range: i32) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         AttackSequence::new(stats.primary_value, 1).into(),
@@ -114,7 +114,7 @@ fn stance_move_and_push(me: EntityId, stats: CardStats, range: i32) -> Vec<Frame
     steps
 }
 
-/// "Troque com uma Smoke Bomb no raio" (a Viper e a Cobra): escolha opcional e a troca.
+/// "Swap with a Smoke Bomb in the radius" (Viper and Cobra): optional choice and the swap.
 fn swap_with_smoke_bomb(me: EntityId, stats: CardStats) -> Vec<Frame> {
     vec![
         AttackSequence::new(stats.primary_value, 1).into(),
@@ -137,9 +137,9 @@ fn swap_with_smoke_bomb(me: EntityId, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_smoke_bomb_swap_defense_steps`: troca com uma Smoke Bomb no alcance e bloqueia o ataque.
-/// Sem Smoke Bomb no alcance, a defesa é inválida. Todo passo condicional vale só com
-/// `has_smoke_bomb` (o Python troca o `active_if_key` de cada um, inclusive dos da Ruse).
+/// `_smoke_bomb_swap_defense_steps`: swaps with a Smoke Bomb in range and blocks the attack.
+/// With no Smoke Bomb in range, the defense is invalid. Every conditional step applies only with
+/// `has_smoke_bomb` (Python swaps the `active_if_key` of each one, including those of the Ruse).
 fn smoke_bomb_swap_defense(play: &Play, stats: CardStats, allow_replacement: bool) -> Vec<Frame> {
     let me = play.me;
     if play.st.pos[me as usize].is_none() {
@@ -223,8 +223,8 @@ fn smoke_bomb_swap_defense(play: &Play, stats: CardStats, allow_replacement: boo
     steps
 }
 
-/// `_grenade_steps`: põe a Granada no raio e, no fim do turno, até `max_targets` heróis
-/// inimigos ao lado dela descartam ou são derrotados; depois ela sai.
+/// `_grenade_steps`: places the Grenade in the radius and, at the end of the turn, up to `max_targets` enemy
+/// heroes next to it discard or are defeated; then it leaves.
 fn grenade(play: &Play, stats: CardStats, max_targets: u8) -> Vec<Frame> {
     let prompt = if max_targets == 1 {
         "Select up to 1 enemy hero(es) adjacent to grenade ({}/{})"
@@ -300,7 +300,7 @@ fn grenade(play: &Play, stats: CardStats, max_targets: u8) -> Vec<Frame> {
     ]
 }
 
-/// `_double_items_steps`: "Esta rodada: dobre os bônus dos seus itens."
+/// `_double_items_steps`: "This round: double the bonuses of your items."
 fn double_items(play: &Play) -> Frame {
     create_effect_step(play.card, double_items_effect())
 }
@@ -321,8 +321,8 @@ fn double_items_effect() -> ActiveEffect {
     }
 }
 
-/// Perfect Self: com carta de nível II aposentada, escolhe entre dobrar os itens, converter uma
-/// delas em item permanente, ou os dois; sem ela, só dobra.
+/// Perfect Self: with a level II card retired, chooses between doubling the items, converting one of
+/// them into a permanent item, or both; without it, only doubles.
 fn perfect_self(play: &Play) -> Vec<Frame> {
     let retired: Vec<CardId> = play.game.heroes[play.hero as usize]
         .deck
@@ -378,17 +378,17 @@ fn perfect_self(play: &Play) -> Vec<Frame> {
     ]
 }
 
-/// A carta que acabou de atacar, onde ela estiver: a da vez, a da mesa ou o descarte.
+/// The card that just attacked, wherever it is: the turn's, the one in play or the discard.
 fn attack_source_card(play: &Play, card: CardId) -> bool {
     let h = &play.st.heroes[play.hero as usize];
     h.current == Some(card) || h.played.contains(&Some(card)) || h.discard.contains(&card)
 }
 
-/// Flurry of Blows: "Depois de um ataque, pode repetir o ataque uma vez em outro alvo." Refaz os
-/// passos da carta que atacou, com o alvo anterior fora da escolha.
+/// Flurry of Blows: "After an attack, may repeat the attack once on another target." Redoes the
+/// steps of the card that attacked, with the previous target out of the choice.
 fn flurry(play: &Play) -> Vec<Frame> {
     let ctx = &play.st.ctx;
-    // O ataque repetido não dispara a Flurry de novo.
+    // The repeated attack does not trigger Flurry again.
     if ctx.truthy(Key::IsFlurryRepeat) {
         return Vec::new();
     }
@@ -433,7 +433,7 @@ fn flurry(play: &Play) -> Vec<Frame> {
     steps
 }
 
-/// As cartas da Min.
+/// Min's cards.
 #[derive(Debug)]
 pub struct Min;
 
@@ -529,13 +529,13 @@ impl HeroEffects for Min {
                 .into(),
                 Step::ApplyAfterAttackCardText { hero: play.hero }.into(),
             ],
-            // As defesas só jogam como defesa.
+            // The defenses only play as defense.
             "poof" | "vanish" | "ruse" => Vec::new(),
             "death_grenade" => grenade(play, stats, 1),
             "holy_death_grenade" => grenade(play, stats, 2),
             "inner_strength" => vec![double_items(play)],
             "perfect_self" => perfect_self(play),
-            // A ultimate é passiva.
+            // The ultimate is passive.
             "flurry_of_blows" => Vec::new(),
             _ => return None,
         };

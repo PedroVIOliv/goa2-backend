@@ -1,9 +1,9 @@
-//! Relatórios de bug: o envio de dentro da partida e a triagem do administrador
+//! Bug reports: the submission from inside the game and the administrator's triage
 //! (`goa2/server/routes_bug_reports.py`).
 //!
-//! O envio existe sempre e usa o token da própria partida (jogador ou espectador); o servidor
-//! calcula a posição do replay, o cliente só manda título e descrição. A triagem (`/bug-reports`)
-//! só existe com `GOA2_REPLAY_API` ou `GOA2_ADMIN_TOKEN`, como as outras rotas de administração.
+//! Submission always exists and uses the game's own token (player or spectator); the server
+//! computes the replay position, the client only sends title and description. The triage (`/bug-reports`)
+//! only exists with `GOA2_REPLAY_API` or `GOA2_ADMIN_TOKEN`, like the other admin routes.
 
 use crate::bugs::{self, DESCRIPTION_MAX_CHARS, NewReport, Refused, TITLE_MAX_CHARS};
 use crate::live;
@@ -19,7 +19,7 @@ fn unprocessable(errors: Vec<Value>) -> Response {
     json_response(StatusCode::UNPROCESSABLE_ENTITY, &json!({"detail": errors}))
 }
 
-/// O corpo lido como JSON; o erro é o `json_invalid` do FastAPI.
+/// The body read as JSON; the error is FastAPI's `json_invalid`.
 fn parse_body(bytes: &[u8]) -> Result<Value, Response> {
     serde_json::from_slice(bytes)
         .map_err(|e| unprocessable(vec![crate::rest::json_invalid(bytes, &e)]))
@@ -31,8 +31,8 @@ fn pydantic(kind: &str, loc: &[&str], msg: &str, input: &Value) -> Value {
     json!({"type": kind, "loc": full, "msg": msg, "input": input})
 }
 
-/// `SubmitBugReportRequest`: `title` (de 1 a 120 caracteres depois de aparado) e `description`
-/// (até 4.000, padrão vazio), cada um aparado. O texto de `msg` é o do Pydantic.
+/// `SubmitBugReportRequest`: `title` (1 to 120 characters after trimming) and `description`
+/// (up to 4,000, default empty), each one trimmed. The `msg` text is Pydantic's.
 fn validate(body: &Value) -> Result<(String, String), Vec<Value>> {
     let Value::Object(map) = body else {
         return Err(vec![json!({
@@ -94,7 +94,7 @@ fn bug_dir(reg: &crate::registry::Registry) -> Option<PathBuf> {
     reg.config.bug_report_dir.clone()
 }
 
-/// A pasta dos logs de decisão, de onde se corrigem os relatórios antigos.
+/// The decision logs folder, from which old reports are corrected.
 fn replay_dir(reg: &crate::registry::Registry) -> Option<PathBuf> {
     reg.config.store.as_ref().map(|s| s.replays.clone())
 }
@@ -107,7 +107,7 @@ fn disabled() -> Response {
 }
 
 fn failed(why: &str) -> Response {
-    live::log(&format!("relatórios de bug: {why}"));
+    live::log(&format!("bug reports: {why}"));
     detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
 }
 
@@ -118,11 +118,11 @@ pub async fn submit(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    // Pedido grande demais nem é lido como JSON (um título e uma descrição cabem em muito menos).
+    // A request too big is not even read as JSON (a title and a description fit in much less).
     if body.len() > reg.config.max_bug_report_bytes {
         return detail(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
     }
-    // A ordem do FastAPI: o JSON, a autenticação, e só então o modelo.
+    // FastAPI's order: the JSON, the authentication, and only then the model.
     let value = match parse_body(&body) {
         Ok(v) => v,
         Err(response) => return response,
@@ -217,7 +217,7 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    // O corpo é lido antes da dependência de administrador, como o FastAPI.
+    // The body is read before the administrator dependency, like FastAPI.
     let value = match parse_body(&body) {
         Ok(v) => v,
         Err(response) => return response,
@@ -280,8 +280,8 @@ mod tests {
 
     #[test]
     fn the_title_and_the_description_are_trimmed_and_checked_like_pydantic() {
-        let ok = validate(&json!({"title": "  Bug  ", "description": " texto "})).unwrap();
-        assert_eq!(ok, ("Bug".to_string(), "texto".to_string()));
+        let ok = validate(&json!({"title": "  Bug  ", "description": " text "})).unwrap();
+        assert_eq!(ok, ("Bug".to_string(), "text".to_string()));
         assert_eq!(
             validate(&json!({"title": "x"})).unwrap(),
             ("x".to_string(), String::new())
@@ -297,7 +297,7 @@ mod tests {
             "Value error, title must be at most 120 characters"
         );
         assert!(validate(&json!({"title": "a".repeat(120)})).is_ok());
-        // Conta caracteres (como o `len` do Python), não bytes.
+        // Counts characters (like Python's `len`), not bytes.
         assert!(validate(&json!({"title": "é".repeat(120)})).is_ok());
         let errors = validate(&json!({"title": "t", "description": "d".repeat(4001)})).unwrap_err();
         assert_eq!(errors[0]["loc"], json!(["body", "description"]));

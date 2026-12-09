@@ -1,25 +1,25 @@
-//! Medição do envio da visão (F3): tempo e alocação de cada comando, ponta a ponta na tarefa da
-//! partida (`Live::handle`), sem rede.
+//! Measurement of the view sending (F3): time and allocation of each command, end to end in the game's
+//! task (`Live::handle`), without a network.
 //!
-//! Joga uma partida inteira (ou `--decisoes N`) como um cliente: cada jogador tem uma conexão, as
-//! escolhas saem de um sorteio com semente, e a cada comando mede o tempo e as alocações dentro de
-//! `handle`, que inclui o motor e a montagem e o envio de todas as mensagens. A mesma semente dá a
-//! mesma partida e as mesmas mensagens, então o mesmo exemplo compilado antes e depois de uma
-//! mudança mede o mesmo trabalho: o `hash` no fim (todos os bytes enviados) tem de ser igual.
+//! Plays a whole game (or `--decisoes N`) as a client: each player has a connection, the
+//! choices come from a seeded draw, and at each command it measures the time and the allocations inside
+//! `handle`, which includes the engine and the assembly and sending of all the messages. The same seed gives the
+//! same game and the same messages, so the same example compiled before and after a
+//! change measures the same work: the `hash` at the end (all the bytes sent) must be equal.
 //!
-//! Uso (da raiz do repo):
+//! Usage (from the repo root):
 //!   cargo build --release -p goa2-server --example envio
 //!   taskset -c 5 target/release/examples/envio [--mesa 1x1|3x3|5x5] [--espectadores N]
 //!       [--decisoes N] [--semente N] [--mapa forgotten_island] [--tipo QUICK|LONG]
 //!       [--herois A,B,C,...] [--comprimir NIVEL]
 //!
-//! Sem `--herois` a mesa usa heróis prontos, rodando pela lista a partir da semente.
+//! Without `--herois` the table uses ready-made heroes, cycling through the list from the seed.
 //!
-//! `--comprimir NIVEL` (F9) manda também cada mensagem de cada conexão por um WebSocket de verdade
-//! (`socket::Socket` sobre um ralo que só conta bytes), com `permessage-deflate` no nível dado e
-//! sem janela entre mensagens, como no servidor; `0` passa pelo mesmo caminho sem comprimir. Mede à
-//! parte o tempo e as alocações desse envio por comando (o que o `handle` custa não muda) e os bytes
-//! que iriam ao fio. O `hash=` continua sendo o dos bytes de texto, igual com ou sem a opção.
+//! `--comprimir NIVEL` (F9) also sends each message of each connection through a real WebSocket
+//! (`socket::Socket` over a sink that only counts bytes), with `permessage-deflate` at the given level and
+//! without a window between messages, as in the server; `0` goes through the same path without compressing. It measures
+//! separately the time and allocations of that sending per command (what `handle` costs does not change) and the bytes
+//! that would go on the wire. The `hash=` remains that of the text bytes, equal with or without the option.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -43,7 +43,7 @@ use tokio::sync::mpsc;
 mod drive;
 use drive::{Rng, next_move};
 
-/// O alocador padrão com contas: quantas alocações, quantos bytes pedidos e o pico de bytes vivos.
+/// The default allocator with counters: how many allocations, how many bytes requested and the peak of live bytes.
 struct Counting;
 
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
@@ -78,7 +78,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// FNV-1a de 64 bits sobre tudo o que sai: serve de prova de que dois binários mandam os mesmos
+/// 64-bit FNV-1a over everything that goes out: serves as proof that two binaries send the same
 /// bytes.
 struct Fnv(u64);
 
@@ -90,7 +90,7 @@ impl Fnv {
     }
 }
 
-/// O fluxo de baixo do WebSocket da régua: não lê nada e só conta o que escreve.
+/// The WebSocket's underlying stream in the benchmark: reads nothing and only counts what it writes.
 struct Wire(Arc<AtomicU64>);
 
 impl AsyncWrite for Wire {
@@ -122,12 +122,12 @@ impl AsyncRead for Wire {
     }
 }
 
-/// Um WebSocket por conexão, para `--comprimir`: o `Socket` do servidor sobre o ralo.
+/// One WebSocket per connection, for `--comprimir`: the server's `Socket` over the sink.
 struct Sockets {
     runtime: tokio::runtime::Runtime,
     sockets: Vec<Socket<Wire>>,
     wire: Arc<AtomicU64>,
-    /// O que o envio custou desde a última leitura (somado entre as conexões).
+    /// What the sending cost since the last reading (summed across the connections).
     cost: Cost,
 }
 
@@ -149,7 +149,7 @@ impl Sockets {
                     extension,
                     deflate.options(64 * 1024),
                 )
-                .expect("WebSocket da régua");
+                .expect("the benchmark's WebSocket");
                 Socket::new(ws)
             })
             .collect();
@@ -161,21 +161,21 @@ impl Sockets {
         }
     }
 
-    /// Manda `text` pela conexão `index` e soma o custo.
+    /// Sends `text` through connection `index` and adds up the cost.
     fn send(&mut self, index: usize, text: &bytes::Bytes) {
         let (a0, b0) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
         let start = Instant::now();
         let sent = self
             .runtime
             .block_on(self.sockets[index].send_text(text.clone()));
-        assert!(sent, "o ralo nunca falha");
+        assert!(sent, "the sink never fails");
         self.cost.nanos += start.elapsed().as_nanos() as u64;
         self.cost.allocs += ALLOCS.load(Relaxed) - a0;
         self.cost.bytes += BYTES.load(Relaxed) - b0;
     }
 }
 
-/// O que as conexões receberam.
+/// What the connections received.
 struct Seen {
     hash: Fnv,
     messages: u64,
@@ -184,8 +184,8 @@ struct Seen {
 }
 
 impl Seen {
-    /// Esvazia a fila de cada conexão, contando e juntando os bytes ao hash (e, com `--comprimir`,
-    /// mandando cada mensagem pelo WebSocket da conexão).
+    /// Empties each connection's queue, counting and adding the bytes to the hash (and, with `--comprimir`,
+    /// sending each message through the connection's WebSocket).
     fn drain(&mut self, conns: &mut [Seatless], mut sockets: Option<&mut Sockets>) {
         for (index, c) in conns.iter_mut().enumerate() {
             while let Ok(out) = c.rx.try_recv() {
@@ -198,7 +198,7 @@ impl Seen {
                     if t.starts_with(br#"{"type":"ERROR""#) {
                         self.errors += 1;
                         if self.errors == 1 {
-                            eprintln!("primeiro erro: {}", String::from_utf8_lossy(&t));
+                            eprintln!("first error: {}", String::from_utf8_lossy(&t));
                         }
                     }
                     self.hash.eat(&c.conn.to_le_bytes());
@@ -214,7 +214,7 @@ struct Seatless {
     rx: mpsc::Receiver<Out>,
 }
 
-/// O que um comando custou.
+/// What one command cost.
 #[derive(Default, Clone, Copy)]
 struct Cost {
     nanos: u64,
@@ -270,7 +270,7 @@ fn main() {
         _ => GameType::Quick,
     };
 
-    let all = heroes().expect("dados embutidos");
+    let all = heroes().expect("embedded data");
     let ready: Vec<&str> = all
         .iter()
         .filter(|h| goa2::effects::hero_is_ready(h).unwrap_or(false))
@@ -283,9 +283,9 @@ fn main() {
             .collect(),
     };
     let (red, blue) = names.split_at(names.len() / 2);
-    let board = Board::builtin(map).expect("mapa embutido");
+    let board = Board::builtin(map).expect("embedded map");
     let (game, mut st) = create_game(board, &all, red, blue, kind, u128::from(seed))
-        .unwrap_or_else(|e| panic!("criação: {e}"));
+        .unwrap_or_else(|e| panic!("creation: {e}"));
     st.events = Events::on();
     let mut live = Live::new(
         "envio".into(),
@@ -296,8 +296,8 @@ fn main() {
         GameOptions { undo: true },
     );
 
-    // Uma conexão por herói e as da arquibancada. A fila é grande: o laço esvazia depois de cada
-    // comando.
+    // One connection per hero and the spectators' ones. The queue is large: the loop empties it after each
+    // command.
     let mut conns: Vec<Seatless> = Vec::new();
     let mut joins = Vec::new();
     let seats = (0..live.game.heroes.len() as u8)
@@ -333,7 +333,7 @@ fn main() {
     let baseline_live = LIVE.load(Relaxed);
     while live.st.phase != Phase::GameOver && costs.len() < max_decisions {
         let Some((hero, text)) = next_move(&live, &mut rng) else {
-            eprintln!("ninguém tem o que fazer na decisão {}", costs.len());
+            eprintln!("nobody has anything to do at decision {}", costs.len());
             break;
         };
         let conn = u64::from(hero) + 1;
@@ -349,7 +349,7 @@ fn main() {
             send_costs.push(sockets.cost);
         }
         if seen.errors > 20 {
-            eprintln!("erros demais, parando na decisão {}", costs.len());
+            eprintln!("too many errors, stopping at decision {}", costs.len());
             break;
         }
     }
@@ -361,8 +361,8 @@ fn main() {
     let sum = |f: fn(&Cost) -> u64| costs.iter().map(f).sum::<u64>() / n;
     let join_first = joins.first().copied().unwrap_or_default();
     println!(
-        "envio mesa={table} conexoes={} espectadores={spectators} semente={seed} comandos={} \
-         mensagens={} bytes_por_mensagem={} erros={}",
+        "envio table={table} connections={} spectators={spectators} seed={seed} commands={} \
+         messages={} bytes_per_message={} errors={}",
         conns.len(),
         costs.len(),
         seen.messages,
@@ -370,7 +370,7 @@ fn main() {
         seen.errors,
     );
     println!(
-        "comando_us media={:.1} mediana={:.1} | aloc media={} mediana={} | bytes_aloc media={} mediana={}",
+        "command_us mean={:.1} median={:.1} | alloc mean={} median={} | bytes_alloc mean={} median={}",
         sum(|c| c.nanos) as f64 / 1000.0,
         median(&mut nanos) as f64 / 1000.0,
         sum(|c| c.allocs),
@@ -379,7 +379,7 @@ fn main() {
         median(&mut bytes),
     );
     println!(
-        "entrada_us primeira={:.1} aloc={} | pico_vivo_bytes={} vivo_no_fim={}",
+        "join_us first={:.1} alloc={} | peak_live_bytes={} live_at_end={}",
         join_first.nanos as f64 / 1000.0,
         join_first.allocs,
         PEAK.load(Relaxed),
@@ -391,7 +391,7 @@ fn main() {
         let mut send_allocs: Vec<u64> = send_costs.iter().map(|c| c.allocs).collect();
         let wire = sockets.wire.load(Relaxed);
         println!(
-            "comprimir nivel={level} fio_por_mensagem={} ({:.1}% do texto) | envio_us media={:.1} mediana={:.1} | aloc media={} mediana={}",
+            "compress level={level} wire_per_message={} ({:.1}% of the text) | send_us mean={:.1} median={:.1} | alloc mean={} median={}",
             wire / seen.messages.max(1),
             wire as f64 * 100.0 / seen.bytes.max(1) as f64,
             send_costs.iter().map(|c| c.nanos).sum::<u64>() as f64 / m as f64 / 1000.0,

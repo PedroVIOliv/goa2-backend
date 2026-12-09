@@ -1,7 +1,7 @@
-//! Efeitos de Brynn. Referência: `goa2/scripts/brynn_effects.py`.
+//! Brynn's effects. Reference: `goa2/scripts/brynn_effects.py`.
 //!
-//! Quase toda carta ganha algo contra um herói inimigo "ao lado de 3 ou mais obstáculos"
-//! (`Filter::AdjacentToObstacles`, que também aplica a ultimate Over the Top).
+//! Almost every card gains something against an enemy hero "next to 3 or more obstacles"
+//! (`Filter::AdjacentToObstacles`, which the ultimate Over the Top also applies).
 
 use super::prelude::*;
 
@@ -10,7 +10,7 @@ fn obstacle_bound() -> Filter {
     Filter::AdjacentToObstacles { min_count: 3 }
 }
 
-/// Um herói inimigo no raio ao lado de 3+ obstáculos.
+/// An enemy hero in the radius next to 3+ obstacles.
 fn obstacle_hero_in_radius(radius: Option<i32>) -> Vec<Filter> {
     vec![
         Filter::enemy(),
@@ -38,7 +38,7 @@ fn condition(input_key: Key, operator: Comparison, threshold: i64, output_key: K
     .into()
 }
 
-/// `CountStep` dos heróis inimigos no raio ao lado de 3+ obstáculos, e `count >= 1`.
+/// `CountStep` of the enemy heroes in the radius next to 3+ obstacles, and `count >= 1`.
 fn has_obstacle_hero(radius: Option<i32>, count: Key, has: Key) -> Vec<Frame> {
     vec![
         CountStep::units(obstacle_hero_in_radius(radius), count).into(),
@@ -57,8 +57,8 @@ fn retrieve_if(card_key: Key) -> Frame {
     )
 }
 
-/// `_swap_target_filters`: qualquer unidade ao lado, ou um herói inimigo no raio ao lado de 3+
-/// obstáculos; a imune nunca (a imunidade bloqueia até a troca que ajuda).
+/// `_swap_target_filters`: any unit next to you, or an enemy hero in the radius next to 3+
+/// obstacles; the immune one never (immunity blocks even the swap that helps).
 fn swap_target_filters(radius: Option<i32>) -> Vec<Filter> {
     vec![
         Filter::Or(vec![
@@ -69,7 +69,7 @@ fn swap_target_filters(radius: Option<i32>) -> Vec<Filter> {
     ]
 }
 
-/// `_self_move_steps`: "pode mover até N casas" (efeito, não ação de movimento).
+/// `_self_move_steps`: "may move up to N spaces" (effect, not a movement action).
 fn self_move_steps(me: EntityId, distance: i32) -> Vec<Frame> {
     vec![
         optional(SelectStep::hex(
@@ -97,7 +97,7 @@ fn self_move_steps(me: EntityId, distance: i32) -> Vec<Frame> {
     ]
 }
 
-/// Tread Lightly, Cover Tracks, Hide Traces: troca de lugar, e depois pode mover.
+/// Tread Lightly, Cover Tracks, Hide Traces: swap places, and then may move.
 fn swap(me: EntityId, radius: Option<i32>, move_distance: i32) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::unit(
@@ -163,8 +163,8 @@ fn move_unit_block(
     ]
 }
 
-/// Mountain Guide e Expedition Leader: move uma unidade aliada ao lado; se há herói inimigo no
-/// raio ao lado de 3+ obstáculos, move outra aliada no raio.
+/// Mountain Guide and Expedition Leader: moves an allied unit next to you; if there is an enemy hero in the
+/// radius next to 3+ obstacles, moves another ally in the radius.
 fn move_friendly(radius: Option<i32>, distance: i32) -> Vec<Frame> {
     let mut steps = move_unit_block(
         (Key::MgUnit1, Key::MgDest1),
@@ -196,8 +196,8 @@ fn move_friendly(radius: Option<i32>, distance: i32) -> Vec<Frame> {
     steps
 }
 
-/// Bear Trap, Log Trap, Deadfall Trap: um herói inimigo ao lado, ou no raio ao lado de 3+
-/// obstáculos, descarta uma carta (ou, no Deadfall, é derrotado se não puder).
+/// Bear Trap, Log Trap, Deadfall Trap: an enemy hero next to you, or in the radius next to 3+
+/// obstacles, discards a card (or, with Deadfall, is defeated if unable to).
 fn trap(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -246,8 +246,8 @@ fn trap(radius: Option<i32>, defeat_on_no_card: bool) -> Vec<Frame> {
     ]
 }
 
-/// True Grit e Die Hard: pode recuperar uma carta de ataque descartada; se há herói inimigo
-/// no raio ao lado de 3+ obstáculos, pode mover.
+/// True Grit and Die Hard: may retrieve a discarded attack card; if there is an enemy hero
+/// in the radius next to 3+ obstacles, may move.
 fn retrieve_move(me: EntityId, radius: Option<i32>, distance: i32) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         optional(SelectStep {
@@ -293,13 +293,13 @@ fn retrieve_move(me: EntityId, radius: Option<i32>, distance: i32) -> Vec<Frame>
     steps
 }
 
-/// `_obstacle_hero_filters`: "o alvo é um herói ao lado de 3+ obstáculos".
+/// `_obstacle_hero_filters`: "the target is a hero next to 3+ obstacles".
 fn obstacle_hero_filters() -> Vec<Filter> {
     vec![Filter::UnitType(UnitKind::Hero), obstacle_bound()]
 }
 
-/// High Ground, Elevated Ambush, Peak Precision: ataca uma unidade ao lado, com +2 de ataque
-/// se for um herói ao lado de 3+ obstáculos. O Peak Precision também pode recuperar a carta.
+/// High Ground, Elevated Ambush, Peak Precision: attacks a unit next to you, with +2 attack
+/// if it is a hero next to 3+ obstacles. Peak Precision can also retrieve the card.
 fn bonus_attack(play: &Play, damage: i32, retrieve_this: bool) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::unit(
@@ -358,8 +358,8 @@ fn bonus_attack(play: &Play, damage: i32, retrieve_this: bool) -> Vec<Frame> {
     steps
 }
 
-/// Split Attack e Split Throw: ataque à distância; se o alvo é um herói ao lado de 3+
-/// obstáculos, pode repetir uma vez em outra unidade (ao lado, ou no alcance).
+/// Split Attack and Split Throw: ranged attack; if the target is a hero next to 3+
+/// obstacles, may repeat once on another unit (adjacent, or in range).
 fn split(stats: CardStats, repeat_adjacent_only: bool) -> Vec<Frame> {
     let repeat_range = if repeat_adjacent_only { 1 } else { stats.range };
     let ranged_attack = |range: i32, target_key: Key| AttackSequence {
@@ -408,8 +408,8 @@ fn split(stats: CardStats, repeat_adjacent_only: bool) -> Vec<Frame> {
     ]
 }
 
-/// `_decoy_block`: "move um inimigo 1 casa" (um lacaio no raio, ou um herói no raio ao lado de
-/// 3+ obstáculos).
+/// `_decoy_block`: "move an enemy 1 space" (a minion in the radius, or a hero in the radius next to
+/// 3+ obstacles).
 fn decoy_block(radius: Option<i32>, (unit_key, dest_key): (Key, Key), exclude: bool) -> Vec<Frame> {
     let mut filters = vec![
         Filter::Or(vec![
@@ -463,8 +463,8 @@ fn decoy_block(radius: Option<i32>, (unit_key, dest_key): (Key, Key), exclude: b
     ]
 }
 
-/// Familiar Ground: "escolha um: uma unidade ao lado, ou um herói no alcance ao lado de 3+
-/// obstáculos"; ataque à distância.
+/// Familiar Ground: "choose one: a unit next to you, or a hero in range next to 3+
+/// obstacles"; ranged attack.
 fn familiar_ground(stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -508,7 +508,7 @@ fn familiar_ground(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As cartas de Brynn.
+/// Brynn's cards.
 #[derive(Debug)]
 pub struct Brynn;
 

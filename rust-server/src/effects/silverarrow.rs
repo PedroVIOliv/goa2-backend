@@ -1,8 +1,8 @@
-//! Efeitos da Silverarrow. Referência: `goa2/scripts/silverarrow_effects.py`.
+//! Silverarrow's effects. Reference: `goa2/scripts/silverarrow_effects.py`.
 //!
-//! Tiros a distância máxima (a Rain of Arrows repete sem perguntar), tiro em alvo isolado, zonas
-//! de raiz, sentinelas de fim de turno, arrastar e dançar, presente de carta, fast travel depois
-//! do tiro, o Trailblazer (aura de movimento que ignora obstáculos) e a ultimate Wild Hunt.
+//! Shots at maximum range (Rain of Arrows repeats without asking), a shot at an isolated target, root
+//! zones, end-of-turn sentinels, dragging and dancing, card gift, fast travel after
+//! the shot, the Trailblazer (a movement aura that ignores obstacles) and the ultimate Wild Hunt.
 
 use super::prelude::*;
 
@@ -16,7 +16,7 @@ fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `AttackSequenceStep(is_ranged=True, ...)` com os filtros de alvo.
+/// `AttackSequenceStep(is_ranged=True, ...)` with the target filters.
 fn shot(stats: CardStats, filters: Vec<Filter>) -> AttackSequence {
     AttackSequence {
         is_ranged: true,
@@ -25,13 +25,13 @@ fn shot(stats: CardStats, filters: Vec<Filter>) -> AttackSequence {
     }
 }
 
-/// `RangeFilter(min_range=r, max_range=r)`: exatamente no alcance máximo.
+/// `RangeFilter(min_range=r, max_range=r)`: exactly at maximum range.
 fn at_max_range(stats: CardStats) -> Filter {
     Filter::range(Some(stats.range), Some(stats.range))
 }
 
-/// Clear Shot, Opportunity Shot, Snap Shot: uma unidade sem outra ao lado dela, ou uma unidade
-/// ao lado da Silverarrow.
+/// Clear Shot, Opportunity Shot, Snap Shot: a unit with no other next to it, or a unit
+/// next to Silverarrow.
 fn isolated_snipe(stats: CardStats) -> Vec<Frame> {
     let isolated = Filter::CountMatch {
         sub_filters: vec![Filter::Range(RangeFilter {
@@ -47,8 +47,8 @@ fn isolated_snipe(stats: CardStats) -> Vec<Frame> {
     vec![shot(stats, vec![Filter::Or(vec![isolated, Filter::within(1)])]).into()]
 }
 
-/// `RainOfArrowsEffect` (regras com `SHARED_ACTION_LIFECYCLE`): cada repetição é uma ação, e
-/// nenhuma é perguntada, porque a escolha já é a seleção do alvo.
+/// `RainOfArrowsEffect` (rules with `SHARED_ACTION_LIFECYCLE`): each repeat is an action, and
+/// none is asked about, because the choice is already the target selection.
 fn rain_of_arrows(stats: CardStats) -> Vec<Frame> {
     let dmg_shot = |target: Key| AttackSequence {
         target_id_key: Some(target),
@@ -104,8 +104,8 @@ fn rain_of_arrows(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_RootZoneEffect`: inimigos no raio não viajam rápido nem andam mais de 1 casa com ação de
-/// movimento, neste turno.
+/// `_RootZoneEffect`: enemies in the radius do not fast travel nor move more than 1 tile with a
+/// movement action, this turn.
 fn root_zone(play: &Play, stats: CardStats) -> Vec<Frame> {
     let scope = EffectScope {
         shape: Shape::Radius,
@@ -122,8 +122,8 @@ fn root_zone(play: &Play, stats: CardStats) -> Vec<Frame> {
     vec![create_effect_step(play.card, effect)]
 }
 
-/// `_sentinel_finishing_steps` dentro de um DELAYED_TRIGGER: no fim do turno, um herói inimigo no
-/// raio descarta uma carta (ou, com `defeat_on_fail`, é derrotado se não puder).
+/// `_sentinel_finishing_steps` inside a DELAYED_TRIGGER: at the end of the turn, an enemy hero in the
+/// radius discards a card (or, with `defeat_on_fail`, is defeated if unable).
 fn sentinel(play: &Play, stats: CardStats, defeat_on_fail: bool) -> Vec<Frame> {
     let victim = Key::SentinelVictim;
     let finishing = vec![
@@ -171,8 +171,8 @@ fn sentinel(play: &Play, stats: CardStats, defeat_on_fail: bool) -> Vec<Frame> {
     vec![create_effect_step(play.card, effect)]
 }
 
-/// `_drag_and_dance_steps`: move um inimigo ao lado até `max_drag` casas e, se moveu, anda em
-/// linha reta até essa distância.
+/// `_drag_and_dance_steps`: moves an adjacent enemy up to `max_drag` tiles and, if it moved, walks in a
+/// straight line up to that distance.
 fn drag_and_dance(me: EntityId, max_drag: i32) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -261,7 +261,7 @@ fn drag_and_dance(me: EntityId, max_drag: i32) -> Vec<Frame> {
     ]
 }
 
-/// `DisorientEffect`: move um inimigo ao lado 1 casa e, se moveu, a Silverarrow pode andar 1.
+/// `DisorientEffect`: moves an adjacent enemy 1 tile and, if it moved, Silverarrow may move 1.
 fn disorient(me: EntityId) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -321,8 +321,8 @@ fn disorient(me: EntityId) -> Vec<Frame> {
     ]
 }
 
-/// `_GiftRetrieveEffect`: um herói no raio (amigo ou inimigo) pode recuperar uma carta do
-/// descarte e, se recuperou, ganha `coins` moedas.
+/// `_GiftRetrieveEffect`: a hero in the radius (friend or enemy) may retrieve a card from the
+/// discard and, if it retrieved, gains `coins` coins.
 fn gift_retrieve(stats: CardStats, coins: u8) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -383,7 +383,7 @@ impl HeroEffects for Silverarrow {
             "fae_healing" => gift_retrieve(stats, 1),
             "shoot_and_scoot" => vec![
                 shot(stats, vec![at_max_range(stats)]).into(),
-                // "to an adjacent zone": a zona de agora não é vizinha dela mesma.
+                // "to an adjacent zone": the current zone is not its own neighbor.
                 Step::FastTravelSequence {
                     unit: play.hero,
                     require_zone_change: true,
@@ -414,20 +414,20 @@ impl HeroEffects for Silverarrow {
                     create_effect_step(play.card, effect),
                 ]
             }
-            // A ultimate é passiva: não tem passos.
+            // The ultimate is passive: it has no steps.
             "wild_hunt" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Wild Hunt: o Python não sobrescreve `should_offer_passive`, então sempre vale.
+    /// Wild Hunt: Python does not override `should_offer_passive`, so it always applies.
     fn should_offer_passive(&self, id: &str, _play: &Play, _trigger: Trigger) -> Option<bool> {
         (id == "wild_hunt").then_some(true)
     }
 
-    /// Wild Hunt: antes de cada ação, pode andar exatamente 2 casas em linha reta (efeito, não
-    /// ação de movimento).
+    /// Wild Hunt: before each action, may move exactly 2 tiles in a straight line (effect, not
+    /// movement action).
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "wild_hunt" {
             return None;

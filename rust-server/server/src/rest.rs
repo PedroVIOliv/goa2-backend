@@ -1,4 +1,4 @@
-//! As rotas REST. Erros saem como `{"detail": ...}`, com os status e os textos do Python.
+//! The REST routes. Errors come out as `{"detail": ...}`, with Python's statuses and texts.
 
 use crate::bot_spec::{BotSpec, parse_bots};
 use crate::config::Admin;
@@ -22,7 +22,7 @@ pub fn json_response(status: StatusCode, body: &Value) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], text).into_response()
 }
 
-/// Um corpo JSON que já é texto (os que carregam número de 128 bits ou valores crus).
+/// A JSON body that is already text (those that carry a 128-bit number or raw values).
 pub fn text_response(status: StatusCode, text: String) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], text).into_response()
 }
@@ -39,8 +39,8 @@ pub async fn method_not_allowed() -> Response {
     detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
 }
 
-/// `require_admin`: sem as variáveis as rotas nem existem; com o token, `Bearer` igual em tempo
-/// constante.
+/// `require_admin`: without the variables the routes do not even exist; with the token, `Bearer` equal in constant
+/// time.
 pub fn require_admin(reg: &Registry, headers: &HeaderMap) -> Result<(), Response> {
     match &reg.config.admin {
         Admin::Open => Ok(()),
@@ -64,7 +64,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// `GET /heroes`. `include_playtest` não muda nada: herói beta não é oferecido.
+/// `GET /heroes`. `include_playtest` changes nothing: a beta hero is not offered.
 pub async fn heroes(State(reg): Reg) -> Response {
     json_response(StatusCode::OK, &json!(reg.hero_names()))
 }
@@ -79,12 +79,12 @@ pub async fn heroes_metadata(State(reg): Reg) -> Response {
     json_response(StatusCode::OK, &Value::Array(list))
 }
 
-/// O catálogo de overrides que o FastAPI serve (`tools/conferencia/export_overrides_schema.py`),
-/// embutido byte a byte: é estático e não depende da partida.
+/// The overrides catalog that FastAPI serves (`tools/conferencia/export_overrides_schema.py`),
+/// embedded byte for byte: it is static and does not depend on the game.
 const OVERRIDES_SCHEMA: &str = include_str!("../../data/overrides_schema.json");
 
-/// `GET /overrides/schema`: as 19 operações, ordenadas por `(family, name)`, com o JSON Schema dos
-/// argumentos de cada uma.
+/// `GET /overrides/schema`: the 19 operations, sorted by `(family, name)`, with the JSON Schema of
+/// each one's arguments.
 pub async fn overrides_schema() -> Response {
     text_response(StatusCode::OK, OVERRIDES_SCHEMA.to_string())
 }
@@ -94,7 +94,7 @@ pub async fn draft_maps(State(reg): Reg) -> Response {
     json_response(StatusCode::OK, &json!(reg.map_names()))
 }
 
-/// Um erro de validação no formato do Pydantic (`{"type","loc","msg","input"}`).
+/// A validation error in Pydantic's format (`{"type","loc","msg","input"}`).
 fn pydantic(kind: &str, loc: Vec<Value>, msg: &str, input: &Value) -> Value {
     json!({"type": kind, "loc": loc, "msg": msg, "input": input})
 }
@@ -103,7 +103,7 @@ fn body_loc(field: &str) -> Vec<Value> {
     vec![json!("body"), json!(field)]
 }
 
-/// Um campo `str` com padrão.
+/// A `str` field with a default.
 fn string_field(
     body: &Map<String, Value>,
     field: &str,
@@ -125,7 +125,7 @@ fn string_field(
     }
 }
 
-/// Um campo `list[str]`: acrescenta os erros e devolve a lista se estiver certa.
+/// A `list[str]` field: appends the errors and returns the list if it is right.
 fn string_list(
     body: &Map<String, Value>,
     field: &str,
@@ -176,7 +176,7 @@ fn string_list(
     }
 }
 
-/// `bool` do Pydantic no modo padrão: aceita `true`/`false`, 0/1 e alguns textos.
+/// Pydantic's `bool` in default mode: accepts `true`/`false`, 0/1 and some texts.
 fn lax_bool(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(b) => Some(*b),
@@ -194,7 +194,7 @@ fn lax_bool(value: &Value) -> Option<bool> {
     }
 }
 
-/// O corpo do `POST /games` (`CreateGameRequest`): campos, tipos e padrões do Python.
+/// The `POST /games` body (`CreateGameRequest`): Python's fields, types and defaults.
 struct CreateBody {
     map_name: String,
     red: Vec<String>,
@@ -203,14 +203,14 @@ struct CreateBody {
     game_type: String,
     time_control: Option<TimeControl>,
     player_names: Vec<(String, String)>,
-    /// `bots`: `{id do herói: declaração}`, na ordem em que vieram.
+    /// `bots`: `{hero id: declaration}`, in the order they came.
     bots: Vec<(String, BotSpec)>,
 }
 
-/// O erro `json_invalid` do FastAPI para um corpo que não é JSON. O `loc` leva a posição do erro em
-/// caracteres, como o `pos` do `json.JSONDecodeError` do Python: o `serde_json` conta linha e
-/// coluna em bytes, e no fim do texto a coluna já é a posição; nos outros erros ela é a do byte
-/// lido, um a mais. O texto de `ctx.error` vem da biblioteca de cada lado.
+/// FastAPI's `json_invalid` error for a body that is not JSON. The `loc` carries the error's position in
+/// characters, like the `pos` of Python's `json.JSONDecodeError`: `serde_json` counts line and
+/// column in bytes, and at the end of the text the column is already the position; in other errors it is that of the byte
+/// read, one more. The `ctx.error` text comes from each side's library.
 pub(crate) fn json_invalid(bytes: &[u8], error: &serde_json::Error) -> Value {
     let line_start = if error.line() > 1 {
         bytes
@@ -325,7 +325,7 @@ fn parse_create(bytes: &[u8]) -> Result<CreateBody, Value> {
     }
 }
 
-/// 429 do limite de criação: o texto do Python e `Retry-After` em segundos.
+/// The creation limit's 429: Python's text and `Retry-After` in seconds.
 pub(crate) fn too_many_games(wait: u64) -> Response {
     let body = json!({"detail": rate_limit::too_many_text(wait)});
     (
@@ -339,8 +339,8 @@ pub(crate) fn too_many_games(wait: u64) -> Response {
         .into_response()
 }
 
-/// `POST /games`. A ordem é a do Python: o corpo (422), o limite de criação do IP (429), e só
-/// então o mapa, o tipo e os heróis; o limite só gasta quando a partida é criada.
+/// `POST /games`. The order is Python's: the body (422), the IP's creation limit (429), and only
+/// then the map, the type and the heroes; the limit only spends when the game is created.
 pub async fn create_game(
     State(reg): Reg,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -360,7 +360,7 @@ pub async fn create_game(
         Ok(budget) => budget,
         Err(wait) => return too_many_games(wait),
     };
-    // A ordem do Python: mapa (404), tipo de partida (400), depois os heróis (400).
+    // Python's order: map (404), game type (400), then the heroes (400).
     if !reg.has_map(&body.map_name) {
         return detail(
             StatusCode::NOT_FOUND,
@@ -410,7 +410,7 @@ pub async fn create_game(
         Err(CreateError::Invalid(text)) => detail(StatusCode::BAD_REQUEST, text),
         Err(CreateError::Full) => detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full"),
         Err(CreateError::Internal(why)) => {
-            crate::live::error(&format!("falha ao criar partida: {why}"));
+            crate::live::error(&format!("failed to create game: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the game",
@@ -419,7 +419,7 @@ pub async fn create_game(
     }
 }
 
-/// `get_current_player`: o token do `Authorization: Bearer`.
+/// `get_current_player`: the `Authorization: Bearer` token.
 pub fn bearer(
     reg: &Registry,
     headers: &HeaderMap,
@@ -460,9 +460,9 @@ pub async fn spectator_token(
     }
 }
 
-/// `GET /games/{id}/overrides/history`: as decisões do log, com o rótulo do ponto de vista de
-/// quem pergunta. **Diferença do Python** (que deixa um token de outra partida ler): o token tem
-/// de ser desta partida.
+/// `GET /games/{id}/overrides/history`: the log's decisions, with the label from the point of view of
+/// whoever asks. **Difference from Python** (which lets a token from another game read): the token must
+/// be from this game.
 pub async fn overrides_history(
     State(reg): Reg,
     Path(game_id): Path<String>,
@@ -479,13 +479,13 @@ pub async fn overrides_history(
         Ok(body) => json_response(StatusCode::OK, &body),
         Err(HistoryError::Game(error)) => game_error(&game_id, error),
         Err(HistoryError::Log(why)) => {
-            crate::live::log(&format!("partida {game_id}: histórico: {why}"));
+            crate::live::log(&format!("game {game_id}: history: {why}"));
             detail(StatusCode::INTERNAL_SERVER_ERROR, why)
         }
     }
 }
 
-/// A resposta de uma partida que não está disponível.
+/// The response for a game that is not available.
 pub fn game_error(game_id: &str, error: GameError) -> Response {
     match error {
         GameError::NotFound => detail(StatusCode::NOT_FOUND, "Game not found"),
@@ -497,7 +497,7 @@ pub fn game_error(game_id: &str, error: GameError) -> Response {
     }
 }
 
-/// O valor da primeira ocorrência de `name` na query, com `%XX` decodificado.
+/// The value of the first occurrence of `name` in the query, with `%XX` decoded.
 pub fn query_param(uri: &Uri, name: &str) -> Option<String> {
     let query = uri.query()?;
     query.split('&').find_map(|pair| {
@@ -536,9 +536,9 @@ fn percent_decode(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A posição que o Python (`json.JSONDecodeError.pos`) dá, para os defeitos que um cliente de
-    /// verdade comete: corpo cortado, chave sem aspas, valor que falta, em mais de uma linha e com
-    /// acento antes do erro (a posição é em caracteres, não em bytes).
+    /// The position that Python (`json.JSONDecodeError.pos`) gives, for the defects a real client
+    /// commits: truncated body, unquoted key, missing value, across more than one line and with
+    /// an accent before the error (the position is in characters, not bytes).
     #[test]
     fn json_invalid_position_is_the_one_of_the_python_decoder() {
         for (text, pos) in [

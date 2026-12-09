@@ -1,6 +1,6 @@
-//! Um cliente que joga uma partida inteira por `Live::handle`, sem rede: quem joga agora e a
-//! mensagem que mandaria, com as escolhas sorteadas por uma semente (como
-//! `tools/servidor/jogar_ate_o_fim.py`). Incluído com `#[path]` por `tests/send.rs` e por
+//! A client that plays a whole game through `Live::handle`, without a network: who plays now and the
+//! message they would send, with choices drawn from a seed (like
+//! `tools/servidor/jogar_ate_o_fim.py`). Included with `#[path]` by `tests/send.rs` and by
 //! `examples/envio.rs`.
 #![allow(dead_code)]
 
@@ -25,7 +25,7 @@ impl Rng {
     }
 }
 
-/// Uma opção sorteada do pedido.
+/// A drawn option of the request.
 fn pick(req: &Value, hero_id: &str, rng: &mut Rng) -> Option<Value> {
     let one = |v: &Value, rng: &mut Rng| -> Option<Value> {
         let a = v.as_array()?;
@@ -35,8 +35,8 @@ fn pick(req: &Value, hero_id: &str, rng: &mut Rng) -> Option<Value> {
         "SELECT_UNIT" | "SELECT_UNIT_OR_TOKEN" | "SELECT_CARD" | "SELECT_HEX" => {
             one(&req["valid_options"], rng)?
         }
-        // O frontend responde com o `id` da opção, que é texto (`OptionPicker.tsx`, `PickerDock.tsx`):
-        // `"2"` e não `2`. O motor aceita os dois; o sorteador joga como o frontend.
+        // The frontend answers with the option's `id`, which is text (`OptionPicker.tsx`, `PickerDock.tsx`):
+        // `"2"` and not `2`. The engine accepts both; the drawer plays like the frontend.
         "SELECT_NUMBER" => match one(&req["valid_options"], rng)? {
             Value::Number(n) => Value::String(n.to_string()),
             other => other,
@@ -63,7 +63,7 @@ fn pick(req: &Value, hero_id: &str, rng: &mut Rng) -> Option<Value> {
     })
 }
 
-/// Quem joga agora e a mensagem: `(índice do herói, texto)`. `None` se ninguém tem o que fazer.
+/// Who plays now and the message: `(hero index, text)`. `None` if nobody has anything to do.
 pub fn next_move(live: &Live, rng: &mut Rng) -> Option<(u8, String)> {
     let (game, st) = (&live.game, &live.st);
     if st.phase == Phase::Planning {
@@ -87,7 +87,7 @@ pub fn next_move(live: &Live, rng: &mut Rng) -> Option<(u8, String)> {
     let player = req["player_id"].as_str()?;
     let hero_of = |id: &str| game.heroes.iter().position(|g| g.id == id).map(|h| h as u8);
     let hero = match player {
-        // O empate de iniciativa: responde um dos heróis empatados.
+        // The initiative tie: one of the tied heroes answers.
         _ if req["type"] == "CHOOSE_ACTOR" => {
             let ids = req["player_ids"].as_array()?;
             hero_of(ids.get(rng.below(ids.len()))?.as_str()?)?

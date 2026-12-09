@@ -1,10 +1,10 @@
-//! Refazer a partida do log (`engine::replay`): o que o servidor guarda e o que o reinício e o
-//! rewind refazem.
+//! Redoing the game from the log (`engine::replay`): what the server stores and what restart and
+//! rewind redo.
 //!
-//! Joga partidas pela sessão exatamente como o servidor (cada jogada aceita vira um registro, com a
-//! rodada e o turno de **antes**), refaz o log e confere: o estado (o resumo do gravador do Python)
-//! e o pedido em aberto, **com o mesmo `request_id`**, em vários pontos. Não confere contra o
-//! Python: isso é do log cruzado (`tools/servidor/`).
+//! Plays games through the session exactly like the server (each accepted move becomes a record, with the
+//! round and turn from **before**), redoes the log and checks: the state (the Python recorder's summary)
+//! and the open request, **with the same `request_id`**, at several points. It does not check against
+//! Python: that is for the crossed log (`tools/servidor/`).
 
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::Board;
@@ -43,7 +43,7 @@ fn board() -> Board {
 
 const OPTIONS: GameOptions = GameOptions { undo: true };
 
-/// Quem responde e o que responde, para a opção `pick` do pedido (a mesma conta de `rollback.rs`).
+/// Who answers and what they answer, for the request's `pick` option (the same calculation as `rollback.rs`).
 fn answer(game: &Game, st: &State, pick: usize) -> (u8, Value) {
     let request = st.request.as_ref().unwrap();
     let option = request.options.get(pick).copied();
@@ -65,7 +65,7 @@ fn answer(game: &Game, st: &State, pick: usize) -> (u8, Value) {
     (hero, selection)
 }
 
-/// O que se confere de uma partida: o estado e o pedido em aberto (com o `request_id`).
+/// What is checked of a game: the state and the open request (with the `request_id`).
 fn look(r: &Replayed) -> (Value, Option<Value>) {
     (
         digest(&r.game, &r.st),
@@ -73,11 +73,11 @@ fn look(r: &Replayed) -> (Value, Option<Value>) {
     )
 }
 
-/// Uma partida ao vivo que vai escrevendo o log como o servidor.
+/// A live game that writes the log like the server.
 struct Table {
     rep: Replayed,
     records: Vec<Value>,
-    /// O estado e o pedido em aberto depois de cada decisão `k` (o 0 é o começo).
+    /// The state and the open request after each decision `k` (0 is the start).
     seen: Vec<(Value, Option<Value>)>,
     salt: u64,
 }
@@ -94,7 +94,7 @@ impl Table {
         }
     }
 
-    /// Continua uma partida refeita: o log e o estado seguem de onde estão.
+    /// Continues a redone game: the log and the state go on from where they are.
     fn resume(rep: Replayed, records: Vec<Value>, salt: u64) -> Table {
         let seen = vec![look(&rep)];
         Table {
@@ -117,7 +117,7 @@ impl Table {
         self.seen.push(look(&self.rep));
     }
 
-    /// Uma decisão. `false` com a partida acabada.
+    /// One decision. `false` with the game over.
     fn step(&mut self) -> bool {
         if self.rep.st.phase == Phase::GameOver {
             return false;
@@ -148,11 +148,11 @@ impl Table {
         let request = st.request.as_ref().unwrap();
         let (can_rollback, player) = (request.can_rollback, request.player);
         let count = request.options.len() + usize::from(request.can_skip);
-        // De vez em quando desfaz, e de vez em quando uma escolha da resolução vira automática
-        // (como o relógio e os bots fazem): o log precisa repetir as duas coisas.
+        // From time to time it undoes, and from time to time a resolution choice becomes automatic
+        // (as the clock and the bots do): the log must repeat both things.
         if can_rollback && n % 5 == 3 {
             let Player::Hero(hero) = player else {
-                panic!("o desfazer é do dono do turno");
+                panic!("the undo belongs to the turn's owner");
             };
             session.rollback(game, st, hero).unwrap();
             self.push("rollback", hero, round, turn, json!({}));
@@ -168,7 +168,7 @@ impl Table {
         let id = request_json["request_id"].as_str().unwrap();
         session
             .submit(game, st, hero, id, &selection)
-            .unwrap_or_else(|e| panic!("resposta recusada ({e}): {selection}"));
+            .unwrap_or_else(|e| panic!("answer refused ({e}): {selection}"));
         let extra = if automatic {
             json!({"sel": selection, "automatic": true})
         } else {
@@ -191,15 +191,15 @@ fn catalog() -> Vec<HeroDef> {
     heroes().unwrap()
 }
 
-/// Refaz o log (inteiro ou um pedaço dele) como o primeiro acesso depois de um reinício.
+/// Redoes the log (whole or a piece of it) like the first access after a restart.
 fn restored(setup: &Setup, records: &[Value], catalog: &[HeroDef]) -> Replayed {
     restore(setup, records, board(), catalog, OPTIONS)
-        .unwrap_or_else(|e| panic!("log que não se refaz: {e}"))
+        .unwrap_or_else(|e| panic!("log that cannot be redone: {e}"))
 }
 
 #[test]
 fn a_128_bit_seed_survives_the_header() {
-    // Mais que `u64` e mais que o `f64` do `Value`: só lendo por tipo o número sai exato.
+    // More than `u64` and more than `Value`'s `f64`: only reading by type gives the exact number.
     let seed: u128 = (1 << 127) + 0x1234_5678_9abc_def0_1357_9bdf_0246_8ace;
     let line = format!(
         r#"{{"v":1,"type":"setup","game_id":"x","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"game_type":"LONG","cheats":false,"seed":{seed},"tie_breaker_team":null,"player_names":{{}},"rules_version":12,"time_control":null,"engine":"t","created_at":1.5,"ts":1.5}}"#
@@ -209,8 +209,8 @@ fn a_128_bit_seed_survives_the_header() {
     assert_eq!(parsed.game_type, GameType::Long);
     assert_eq!(parsed.rules_version, 12);
     assert!(parsed.time_control.is_none());
-    // O que o servidor escreve é lido de volta igual (a escrita é do servidor; aqui, o `to_string`
-    // do número, que é o que o Python grava).
+    // What the server writes is read back the same (the writing is the server's; here, the number's
+    // `to_string`, which is what Python writes).
     assert_eq!(seed.to_string().parse::<u128>().unwrap(), seed);
 }
 
@@ -221,12 +221,12 @@ fn headers_that_are_unusable_say_why() {
             r#"{{"type":"setup","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"seed":7{extra}}}"#
         )
     };
-    // Sem `rules_version` é uma partida de antes do versionamento (versão 0).
+    // Without `rules_version` it is a game from before versioning (version 0).
     let old = Setup::parse(&base("")).unwrap();
     assert_eq!(old.rules_version, 0);
     let r = build(&old, board(), &catalog(), OPTIONS, 0).err().unwrap();
     assert_eq!(r, ReplayError::Rules(0));
-    // Outra versão de regras: recusada, com a versão no texto.
+    // Another rules version: refused, with the version in the text.
     let other = Setup::parse(&base(r#","rules_version":9"#)).unwrap();
     assert!(
         build(&other, board(), &catalog(), OPTIONS, 0)
@@ -235,8 +235,8 @@ fn headers_that_are_unusable_say_why() {
             .to_string()
             .contains("rules version 9")
     );
-    // Relógio: o cabeçalho com `time_control` válido se refaz (o relógio mora no servidor); um
-    // que não valida é cabeçalho inutilizável.
+    // Clock: a header with a valid `time_control` is redone (the clock lives on the server); one
+    // that does not validate is an unusable header.
     let timed = Setup::parse(&base(
         r#","rules_version":12,"time_control":{"planning_allowance_seconds":30,"resolution_allowance_seconds":20,"response_grant_seconds":10,"initial_time_bank_seconds":60,"time_bank_increment_seconds":5,"max_time_bank_seconds":120,"upgrade_allowance_seconds":30}"#,
     ))
@@ -247,11 +247,11 @@ fn headers_that_are_unusable_say_why() {
         Setup::parse(&base(r#","rules_version":12,"time_control":{"x":1}"#)),
         Err(ReplayError::Setup(_))
     ));
-    // Não é cabeçalho, e semente em texto.
+    // It is not a header, and a seed as text.
     assert!(Setup::parse(r#"{"type":"commit"}"#).is_err());
     assert!(Setup::parse(&base("").replace("7", "\"abc\"")).is_err());
-    assert!(Setup::parse("isto não é json").is_err());
-    // Herói que o servidor não joga.
+    assert!(Setup::parse("this is not json").is_err());
+    // A hero the server does not play.
     let mut unknown = Setup::parse(&base(r#","rules_version":12"#)).unwrap();
     unknown.red = vec!["Cordelia".into()];
     assert!(matches!(
@@ -264,7 +264,7 @@ fn headers_that_are_unusable_say_why() {
 fn rewinds_move_the_cursor_and_never_cut_the_log() {
     let rec = |kind: &str| json!({"type": kind, "r": 1, "t": 1, "hero": "hero_arien"});
     let rw = |to: usize| json!({"type": "ov_rewind", "to": to, "hero": "hero_arien"});
-    // 0 1 2 3 [4: volta a 2] 5 6 [7: volta a 5] 8
+    // 0 1 2 3 [4: goes back to 2] 5 6 [7: goes back to 5] 8
     let log: Vec<Value> = vec![
         rec("commit"),
         rec("input"),
@@ -276,18 +276,18 @@ fn rewinds_move_the_cursor_and_never_cut_the_log() {
         rw(5),
         rec("input"),
     ];
-    // Antes de qualquer rewind: tudo conta.
+    // Before any rewind: everything counts.
     assert_eq!(effective_indices(&log, 4).unwrap(), [0, 1, 2, 3]);
-    // Depois do primeiro (`to = 2`: antes do registro 2): o 2 e o 3 ficam para trás.
+    // After the first (`to = 2`: before record 2): 2 and 3 are left behind.
     assert_eq!(effective_indices(&log, 7).unwrap(), [0, 1, 5, 6]);
-    // O segundo volta antes do registro 5, que é o primeiro de depois do primeiro rewind: sobra
-    // só o que valia ali (`[0, 1]`), e continua no 8.
+    // The second goes back before record 5, which is the first after the first rewind: only
+    // what held there remains (`[0, 1]`), and it continues at 8.
     assert_eq!(effective_indices(&log, 9).unwrap(), [0, 1, 8]);
-    // Alvo dentro do trecho já refeito.
+    // Target inside the already redone stretch.
     assert_eq!(effective_indices(&log, 6).unwrap(), [0, 1, 5]);
     assert_eq!(effective_indices(&log, 0).unwrap(), Vec::<usize>::new());
     assert_eq!(count_rewinds(&log), 2);
-    // Fora do log, e rewind que aponta para frente (nunca acontece, e recursão infinita no Python).
+    // Out of the log, and a rewind that points forward (never happens, and infinite recursion in Python).
     assert!(effective_indices(&log, 10).is_err());
     let forward = vec![rec("commit"), rw(5)];
     assert!(effective_indices(&forward, 2).is_err());
@@ -297,7 +297,7 @@ fn rewinds_move_the_cursor_and_never_cut_the_log() {
 fn a_long_chain_of_rewinds_does_not_overflow_the_stack() {
     let mut log: Vec<Value> = vec![json!({"type": "input"})];
     for _ in 0..60_000 {
-        // Cada rewind volta ao começo do log: a cadeia de dependências é do tamanho do log.
+        // Each rewind goes back to the start of the log: the dependency chain is the size of the log.
         let to = log.len();
         log.push(json!({"type": "ov_rewind", "to": to}));
     }
@@ -318,14 +318,14 @@ fn a_restart_gives_back_the_same_game_and_the_same_open_request() {
             let mut checked = 0;
             while table.step() {
                 let k = table.records.len();
-                // Cada decisão até 40 e depois uma em cada 53: o log cortado em `k` registros
-                // tem de dar a partida de `k` decisões, com o mesmo pedido e o mesmo id.
+                // Each decision up to 40 and then one in every 53: the log cut at `k` records
+                // must give the game of `k` decisions, with the same request and the same id.
                 if k <= 40 || k.is_multiple_of(53) {
                     let back = restored(&setup, &table.records[..k], &catalog);
                     assert_eq!(
                         look(&back),
                         table.seen[k],
-                        "{red:?} x {blue:?} semente {seed}, {k}"
+                        "{red:?} x {blue:?} seed {seed}, {k}"
                     );
                     checked += 1;
                 }
@@ -349,7 +349,7 @@ fn rewinding_goes_back_to_the_moment_before_a_decision_and_the_game_goes_on() {
     let total = table.records.len();
     assert!(total > 200);
 
-    // Para cada alvo `to`: a partida de `to` decisões, igual à que se viu ali.
+    // For each target `to`: the game of `to` decisions, equal to the one seen there.
     for to in [0, 1, 7, 100, total - 1, total] {
         let back = rewind(&setup, &table.records, to, board(), &catalog, OPTIONS).unwrap();
         assert_eq!(digest(&back.game, &back.st), table.seen[to].0, "to={to}");
@@ -366,18 +366,18 @@ fn rewinding_goes_back_to_the_moment_before_a_decision_and_the_game_goes_on() {
         .is_err()
     );
 
-    // Rewind de verdade: volta a 100, acrescenta o `ov_rewind`, joga de outro jeito e refaz tudo.
+    // A real rewind: goes back to 100, adds the `ov_rewind`, plays differently and redoes everything.
     let back = rewind(&setup, &table.records, 100, board(), &catalog, OPTIONS).unwrap();
-    // O pedido de depois do rewind não repete nenhum id de antes: ids novos, como no Python.
+    // The request after the rewind does not repeat any earlier id: new ids, as in Python.
     let before = &table.seen[100].1;
     let after = look(&back).1;
     assert_eq!(
         before.as_ref().map(|r| r.get("prompt").cloned()),
         after.as_ref().map(|r| r.get("prompt").cloned()),
-        "o mesmo pedido"
+        "the same request"
     );
     if let (Some(a), Some(b)) = (before, &after) {
-        assert_ne!(a["request_id"], b["request_id"], "id novo depois do rewind");
+        assert_ne!(a["request_id"], b["request_id"], "new id after the rewind");
     }
     let mut records = table.records.clone();
     records.push(json!({"type": "ov_rewind", "r": 1, "t": 1, "hero": "hero_arien", "to": 100}));
@@ -385,13 +385,13 @@ fn rewinding_goes_back_to_the_moment_before_a_decision_and_the_game_goes_on() {
     next.play(150);
     assert!(next.records.len() > total + 100);
 
-    // O log inteiro, com o rewind no meio: o mesmo estado e o mesmo pedido que ao vivo.
+    // The whole log, with the rewind in the middle: the same state and the same request as live.
     let restart = restored(&setup, &next.records, &catalog);
     assert_eq!(look(&restart), *next.seen.last().unwrap());
 
-    // Um segundo rewind, para dentro do trecho que já tinha sido desfeito.
-    // O registro `total` é o `ov_rewind`; `total + 5` é a partida de 100 decisões antigas mais 4 do
-    // trecho novo, e é a que se viu depois de 4 decisões de `next`.
+    // A second rewind, into the stretch that had already been undone.
+    // Record `total` is the `ov_rewind`; `total + 5` is the game of 100 old decisions plus 4 of the
+    // new stretch, and is the one seen after 4 decisions of `next`.
     let again = rewind(&setup, &next.records, total + 5, board(), &catalog, OPTIONS).unwrap();
     let live = effective_indices(&next.records, total + 5).unwrap();
     assert_eq!(live.len(), 100 + 4);
@@ -405,7 +405,7 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
     let mut table = Table::new(&setup, &catalog, 1);
     table.play(30);
     let mut bad = table.records.clone();
-    // Uma carta que não está na mão: o que acontece quando as regras mudam.
+    // A card that is not in the hand: what happens when the rules change.
     let at = bad.iter().position(|r| r["type"] == "commit").unwrap();
     bad[at]["card"] = json!("carta_que_nao_existe");
     let err = restore(&setup, &bad, board(), &catalog, OPTIONS)
@@ -416,8 +416,8 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
         "{err}"
     );
     assert!(err.to_string().contains(&format!("decision {at}")), "{err}");
-    // Um override sem `op` (se refaz, F7) e um tipo que ninguém conhece são registros que o motor
-    // recusa, não um tipo que falta portar.
+    // An override with no `op` (redone, F7) and a type nobody knows are records the engine
+    // refuses, not a type that is yet to be ported.
     for (kind, unsupported) in [("ov_unstick", false), ("ov_patch", false), ("xyz", false)] {
         let mut log = table.records.clone();
         log.push(json!({"type": kind, "hero": "hero_arien"}));
@@ -430,8 +430,8 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
             "{err}"
         );
     }
-    // `finish_planning` e `uncommit` se refazem (F11): fora do planejamento são registros que o
-    // motor recusa, como qualquer outro.
+    // `finish_planning` and `uncommit` are redone (F11): outside planning they are records the
+    // engine refuses, like any other.
     for kind in ["finish_planning", "uncommit"] {
         let mut log = table.records.clone();
         log.push(json!({"type": kind, "hero": "hero_arien"}));
@@ -445,8 +445,8 @@ fn a_log_that_cannot_be_replayed_is_reported_with_the_decision() {
     }
 }
 
-/// O frontend responde a um pedido de número com o `id` da opção, que é texto ("3"); o bot e o
-/// log do Rust, com o número. As duas formas levam à mesma partida.
+/// The frontend answers a number request with the option's `id`, which is text ("3"); the bot and the
+/// Rust log, with the number. Both forms lead to the same game.
 #[test]
 fn numbers_answered_as_text_replay_the_same() {
     let catalog = catalog();
@@ -454,7 +454,7 @@ fn numbers_answered_as_text_replay_the_same() {
     for (seed, red, blue) in [
         (11, ["Dodger", "Mrak"], ["Hanu", "Rowenna"]),
         (12, ["Cutter", "Trinkets"], ["Razzle", "Min"]),
-        // (O Emmitt fica de fora: a `Table` não joga a segunda carta do planejamento dele.)
+        // (Emmitt is left out: the `Table` does not play his second planning card.)
         (13, ["Cutter", "Mortimer"], ["Ignatia", "Dodger"]),
     ] {
         let setup = setup(&red, &blue, seed);
@@ -468,17 +468,13 @@ fn numbers_answered_as_text_replay_the_same() {
             }
         }
         let replayed = restored(&setup, &log, &catalog);
-        assert_eq!(
-            look(&replayed),
-            *table.seen.last().unwrap(),
-            "semente {seed}"
-        );
+        assert_eq!(look(&replayed), *table.seen.last().unwrap(), "seed {seed}");
     }
-    assert!(as_text > 0, "nenhuma partida perguntou um número");
+    assert!(as_text > 0, "no game asked for a number");
 }
 
-/// Um upgrade de bot decidido por outro bot: o Python grava no `hero` quem decidiu
-/// (`decision.hero_id`) e a carta vem pelo `sel.hero_id`. O log tem de se refazer igual.
+/// A bot upgrade decided by another bot: Python records in `hero` who decided
+/// (`decision.hero_id`) and the card comes by `sel.hero_id`. The log must redo the same.
 #[test]
 fn an_upgrade_logged_by_another_hero_replays() {
     let catalog = catalog();
@@ -503,7 +499,7 @@ fn an_upgrade_logged_by_another_hero_replays() {
             break;
         }
     }
-    let i = upgrade.expect("a partida não chegou a um upgrade");
+    let i = upgrade.expect("the game did not reach an upgrade");
     let owner = table.records[i]["sel"]["hero_id"]
         .as_str()
         .unwrap()

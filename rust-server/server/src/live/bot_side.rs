@@ -1,25 +1,25 @@
-//! A parte da partida que fala com os bots (F13). Tudo aqui só existe numa partida criada com
-//! `bots` (`Live::bot` é `None` nas outras): a partida sem bot não ganha tarefa, fila nem
-//! trabalho nenhum, só um ponteiro nulo conferido uma vez por comando.
+//! The part of the game that talks to the bots (F13). Everything here only exists in a game created with
+//! `bots` (`Live::bot` is `None` in the others): the game without a bot gets no task, queue or
+//! work at all, only a null pointer checked once per command.
 //!
-//! O ciclo (`docs/pesquisa/servidor-rust.md`, seção 6). Depois de cada comando a tarefa da partida
-//! pergunta "algum bot deve jogar?" (`poke_bots`). Se sim, manda uma `Job` para fora
-//! (`bots::dispatch`) e **não espera**: continua atendendo os outros comandos. A resposta volta
-//! como `Cmd::Bot`, na fila comum; `bot_answer` confere se ela ainda vale e, valendo, aplica a
-//! jogada como o Python (`bots.py`):
+//! The cycle (`docs/pesquisa/servidor-rust.md`, section 6). After each command the game task
+//! asks "must any bot play?" (`poke_bots`). If so, it sends a `Job` out
+//! (`bots::dispatch`) and **does not wait**: it keeps serving the other commands. The answer comes back
+//! as `Cmd::Bot`, in the ordinary queue; `bot_answer` checks whether it still counts and, if so, applies the
+//! move like Python (`bots.py`):
 //!
-//! - o relógio para de cobrar o herói como numa decisão aceita, mas **não** se cobra o tempo
-//!   corrido nem se marca ação humana (`prepare_timed_mutation` e `mark_human_action` ficam de
-//!   fora);
-//! - uma resposta de pedido na resolução congela o desfazer antes de ser aplicada
-//!   (`Session::freeze_rollback`), e o registro do log leva `"automatic": true`;
-//! - ninguém recebe `ACTION_RESULT`: todos recebem a `STATE_UPDATE` do seu ponto de vista;
-//! - com humano na mesa, o bot espera `bot_pace` entre uma jogada e a seguinte.
+//! - the clock stops charging the hero as in an accepted decision, but the elapsed time is **not** charged
+//!   nor is a human action marked (`prepare_timed_mutation` and `mark_human_action` stay
+//!   out);
+//! - an answer to a request in resolution freezes the undo before it is applied
+//!   (`Session::freeze_rollback`), and the log record carries `"automatic": true`;
+//! - nobody receives `ACTION_RESULT`: everyone receives the `STATE_UPDATE` from their point of view;
+//! - with a human at the table, the bot waits `bot_pace` between one move and the next.
 //!
-//! Uma resposta que não vale (o estado andou, outro lance é o devido, o rewind trocou a partida)
-//! é descartada em silêncio e a pergunta é refeita. Uma que o motor recusa, um pânico ou um erro
-//! do bot **param os bots daquela partida** até o próximo comando de fora, com o estado restaurado:
-//! o jogo, os humanos e as outras partidas seguem.
+//! An answer that does not count (the state moved on, another move is owed, the rewind swapped the game)
+//! is discarded silently and the question is asked again. One that the engine refuses, a panic or an error
+//! from the bot **stops that game's bots** until the next outside command, with the state restored:
+//! the game, the humans and the other games go on.
 
 use super::{
     AssertUnwindSafe, ClockStatus, Cmd, CommandError, Duration, GameLog, Instant, Live, Mutation,
@@ -38,62 +38,62 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Semaphore, mpsc};
 
-/// Quanto o bot espera por um cliente que não acompanha as jogadas antes de seguir sem ele.
+/// How long the bot waits for a client that does not keep up with the moves before going on without it.
 const SLOW_CLIENT_WAIT: Duration = Duration::from_secs(30);
-/// De quanto em quanto o bot olha de novo a fila do cliente lento.
+/// How often the bot looks again at the slow client's queue.
 const SLOW_CLIENT_RETRY: Duration = Duration::from_millis(5);
 
-/// O que a partida guarda dos seus bots.
+/// What the game keeps of its bots.
 pub struct BotSide {
-    /// Os heróis de bot (índice na mesa), na ordem da mesa.
+    /// The bot heroes (index at the table), in table order.
     heroes: Vec<u8>,
-    /// O gerador de cada herói de bot, na mesma ordem; `None` enquanto a `Job` o leva.
+    /// Each bot hero's generator, in the same order; `None` while the `Job` carries it.
     rngs: Vec<Option<Box<PyRandom>>>,
-    /// A semente de cada gerador, para refazê-lo se a `Job` o perdeu.
+    /// Each generator's seed, to redo it if the `Job` lost it.
     seeds: Vec<u128>,
-    /// O que cada herói de bot é (a declaração do `POST /games`), na mesma ordem.
+    /// What each bot hero is (the `POST /games` declaration), in the same order.
     specs: Vec<BotSpec>,
-    /// O agente de cada herói de `heuristic` ou `ismcts`; `None` enquanto a `Job` o leva, ou antes
-    /// da primeira decisão (nasce no primeiro lance, quando a partida já existe).
+    /// Each `heuristic` or `ismcts` hero's agent; `None` while the `Job` carries it, or before
+    /// the first decision (born on the first move, when the game already exists).
     brains: Vec<Option<Box<Brain>>>,
-    /// A regra de bolso simples de cada herói de `ismcts`, a de reserva do `bounded_compute`:
-    /// nasce na primeira queda e fica (como o `_bot_fallback_agents` do Python).
+    /// The simple rule of thumb of each `ismcts` hero, `bounded_compute`'s fallback one:
+    /// born on the first fallback and stays (like Python's `_bot_fallback_agents`).
     fallbacks: Vec<Option<Box<Thumb>>>,
     game_id: String,
-    /// O que o processo dá à busca: `GOA2_SEARCH_WORKERS` (as threads que buscam cada decisão do
-    /// `ismcts`) e a rede da folha hybrid.
+    /// What the process gives the search: `GOA2_SEARCH_WORKERS` (the threads that search each `ismcts`
+    /// decision) and the hybrid leaf's network.
     env: BotEnv,
-    /// As vagas das buscas do `ismcts` (`GOA2_BOT_SEARCHES`); o `random` e o `heuristic` usam as
-    /// `permits`, que são outras: uma busca longa não segura a jogada de um bot barato.
+    /// The `ismcts` search slots (`GOA2_BOT_SEARCHES`); `random` and `heuristic` use the
+    /// `permits`, which are other ones: a long search does not hold up a cheap bot's move.
     search_permits: Arc<Semaphore>,
-    /// Quanto uma busca espera a vaga antes de cair.
+    /// How long a search waits for the slot before falling back.
     queue_timeout: Duration,
-    /// O pedido de parar da `Job` que está fora: a partida fechar ou o rewind a trocar o liga.
+    /// The stop request of the `Job` that is out: the game closing or the rewind swapping it turns it on.
     cancel: Option<Arc<AtomicBool>>,
-    /// Há um herói que não é de bot: o bot espera `pace` entre as jogadas.
+    /// There is a hero who is not a bot: the bot waits `pace` between moves.
     has_human: bool,
     pace: Duration,
-    /// O bot só joga de novo a partir deste instante (a pausa depois de uma jogada).
+    /// The bot only plays again from this instant (the pause after a move).
     not_before: Option<Instant>,
     permits: Arc<Semaphore>,
-    /// A fila da própria partida, por onde a resposta volta. Fraca: não segura a tarefa viva.
+    /// The game's own queue, through which the answer comes back. Weak: does not keep the task alive.
     back: Option<mpsc::WeakSender<Cmd>>,
-    /// A `Job` que está fora (no máximo uma por partida).
+    /// The `Job` that is out (at most one per game).
     in_flight: Option<u64>,
     ticket: u64,
-    /// Volta da partida: o rewind a troca e as `Job` de antes deixam de valer.
+    /// The game's lap: the rewind swaps it and the earlier `Job`s stop counting.
     epoch: u64,
-    /// Parados depois de uma falha, até o próximo comando de fora.
+    /// Stopped after a failure, until the next outside command.
     halted: bool,
-    /// Desde quando uma conexão com a fila cheia faz o bot esperar.
+    /// Since when a connection with a full queue has made the bot wait.
     congested_since: Option<Instant>,
     policy: Policy,
 }
 
 impl BotSide {
-    /// `heroes` são os índices dos heróis de bot, todos de sorteio (`random`). A semente de cada um
-    /// é a da fábrica do Python: SHA-1 do id da partida, xor a posição do herói entre os de bot na
-    /// ordem dos ids.
+    /// `heroes` are the indices of the bot heroes, all draw ones (`random`). Each one's seed
+    /// is the Python factory's: SHA-1 of the game id, xor the hero's position among the bot ones in the
+    /// id order.
     pub fn new(
         game: &Game,
         game_id: &str,
@@ -108,7 +108,7 @@ impl BotSide {
         BotSide::with_specs(game, game_id, &bots, pace, permits)
     }
 
-    /// `bots` são os heróis de bot (índice na mesa) e o que cada um é.
+    /// `bots` are the bot heroes (index at the table) and what each one is.
     pub fn with_specs(
         game: &Game,
         game_id: &str,
@@ -162,7 +162,7 @@ impl BotSide {
         }
     }
 
-    /// As vagas e os trabalhadores do `ismcts` (o resto fica como `new` deixou).
+    /// The slots and workers of `ismcts` (the rest stays as `new` left it).
     pub fn with_search(
         mut self,
         search_permits: Arc<Semaphore>,
@@ -175,53 +175,53 @@ impl BotSide {
         self
     }
 
-    /// A rede do processo (`GOA2_HYBRID_VALUE_MODEL`): a folha hybrid do `ismcts`.
+    /// The process's network (`GOA2_HYBRID_VALUE_MODEL`): the `ismcts` hybrid leaf.
     pub fn with_model(mut self, hybrid: Option<Arc<HybridModel>>) -> BotSide {
         self.env.hybrid = hybrid;
         self
     }
 
-    /// Algum herói é de `heuristic` ou `ismcts`: a partida guarda as cartas reveladas em público
-    /// (`Game::tracks_reveals`), que a regra de bolso lê.
+    /// Some hero is `heuristic` or `ismcts`: the game keeps the publicly revealed cards
+    /// (`Game::tracks_reveals`), which the rule of thumb reads.
     pub fn reads_reveals(&self) -> bool {
         self.specs.iter().any(|s| s.kind != BotKind::Random)
     }
 
-    /// Dá ao herói do `slot` um agente seu (os testes).
+    /// Gives the hero in `slot` an agent of their own (the tests).
     pub fn with_brain(mut self, slot: usize, brain: Brain) -> BotSide {
         self.brains[slot] = Some(Box::new(brain));
         self
     }
 
-    /// O pedido de parar da decisão que está fora, se há uma.
+    /// The stop request of the decision that is out, if there is one.
     fn stop_search(&mut self) {
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Troca a política (os testes põem uma que entra em pânico ou erra).
+    /// Swaps the policy (the tests put one that panics or errs).
     pub fn with_policy(mut self, policy: Policy) -> BotSide {
         self.policy = policy;
         self
     }
 
-    /// Um comando de fora chegou: os bots que pararam numa falha tentam de novo.
+    /// An outside command arrived: the bots that stopped on a failure try again.
     pub(super) fn resume(&mut self) {
         self.halted = false;
     }
 }
 
 impl Drop for BotSide {
-    /// A partida acabou de existir (fechada, apagada): a busca que ainda roda para na próxima
-    /// conferência e a thread termina; o resultado não tem para onde ir.
+    /// The game just ceased to exist (closed, deleted): the search that is still running stops at the next
+    /// check and the thread ends; the result has nowhere to go.
     fn drop(&mut self) {
         self.stop_search();
     }
 }
 
-/// A cópia do estado que o bot lê: a de sempre, sem coletar eventos (só os números do pedido, que
-/// a regra de bolso pontua).
+/// The copy of the state the bot reads: the usual one, without collecting events (only the request's numbers, which
+/// the rule of thumb scores).
 fn bot_view(st: &State) -> State {
     let mut copy = st.clone();
     copy.events = Events::numbers_only();
@@ -229,49 +229,49 @@ fn bot_view(st: &State) -> State {
 }
 
 impl Live {
-    /// Liga os bots da partida.
+    /// Turns on the game's bots.
     pub fn with_bots(mut self, side: BotSide) -> Live {
         self.bot = Some(Box::new(side));
         self
     }
 
-    /// Dá aos bots a fila da partida, por onde a resposta volta. Feito ao subir a tarefa.
+    /// Gives the bots the game's queue, through which the answer comes back. Done when starting the task.
     pub fn bind_bots(&mut self, back: mpsc::WeakSender<Cmd>) {
         if let Some(bot) = &mut self.bot {
             bot.back = Some(back);
         }
     }
 
-    /// A partida tem bot?
+    /// Does the game have a bot?
     pub fn has_bots(&self) -> bool {
         self.bot.is_some()
     }
 
-    /// Quando o bot pode jogar de novo, se está numa pausa (o prazo que a tarefa também espera).
+    /// When the bot can play again, if it is in a pause (the deadline the task also waits for).
     pub(super) fn bot_wake(&self) -> Option<Instant> {
         self.bot.as_ref().and_then(|b| b.not_before)
     }
 
-    /// Há uma jogada de bot a caminho ou numa pausa: a partida não pode sair da memória agora.
+    /// A bot move is on its way or in a pause: the game cannot leave memory now.
     pub(super) fn bot_busy(&self) -> bool {
         self.bot
             .as_ref()
             .is_some_and(|b| b.in_flight.is_some() || b.not_before.is_some())
     }
 
-    /// O rewind trocou a partida: a `Job` que estava fora e a pausa deixam de valer.
+    /// The rewind swapped the game: the `Job` that was out and the pause stop counting.
     pub(super) fn reset_bots(&mut self) {
         if let Some(bot) = &mut self.bot {
             bot.epoch += 1;
             bot.in_flight = None;
             bot.not_before = None;
-            // A busca que ainda roda era sobre o futuro que o rewind desfez.
+            // The search that is still running was about the future that the rewind undid.
             bot.stop_search();
         }
     }
 
-    /// Os bots podem jogar agora? `_is_runnable_for_bots`: a partida não acabou e, com relógio, ele
-    /// está andando (esperando os jogadores, suspenso ou pausado, bot nenhum mexe).
+    /// Can the bots play now? `_is_runnable_for_bots`: the game has not ended and, with a clock, it
+    /// is running (waiting for the players, suspended or paused, no bot moves).
     fn bots_may_play(&self) -> bool {
         self.st.phase != Phase::GameOver
             && self
@@ -280,13 +280,13 @@ impl Live {
                 .is_none_or(|t| t.clock.status == ClockStatus::Running)
     }
 
-    /// Depois de um comando: se um bot deve jogar e nenhuma `Job` está fora, manda uma.
+    /// After a command: if a bot must play and no `Job` is out, sends one.
     pub(super) fn poke_bots(&mut self) {
         if self.bot.is_none() {
             return;
         }
         let may_play = self.bots_may_play() && !self.log.as_ref().is_some_and(GameLog::is_full);
-        // Uma conexão com a fila pela metade é um cliente que não acompanha as jogadas.
+        // A connection with a half-full queue is a client that does not keep up with the moves.
         let congested = self
             .conns
             .iter()
@@ -322,10 +322,10 @@ impl Live {
         let Some(slot) = bot.heroes.iter().position(|h| *h == owed.hero()) else {
             return;
         };
-        // Como o Python, que só joga de novo depois de o envio da jogada acabar: o bot espera o
-        // cliente lento em vez de vê-lo fechado (a fila de 8 mensagens enche em milissegundos
-        // numa partida só de bots). Passados `SLOW_CLIENT_WAIT`, segue sem ele e a regra de
-        // sempre vale: a conexão de fila cheia é fechada.
+        // As in Python, which only plays again after the sending of the move finishes: the bot waits for the
+        // slow client instead of seeing it closed (the queue of 8 messages fills in milliseconds
+        // in a game of only bots). After `SLOW_CLIENT_WAIT`, it goes on without it and the
+        // usual rule holds: the full-queue connection is closed.
         if congested {
             let now = Instant::now();
             let since = *bot.congested_since.get_or_insert(now);
@@ -336,8 +336,8 @@ impl Live {
         } else {
             bot.congested_since = None;
         }
-        // O herói de `heuristic` ou `ismcts` decide com o agente dele sobre uma cópia do estado; o
-        // de `random`, só com o sorteio.
+        // The `heuristic` or `ismcts` hero decides with their agent on a copy of the state; the
+        // `random` one, only with the draw.
         let kind = bot.specs[slot].kind;
         let mut play = None;
         let mut permits = Arc::clone(&bot.permits);
@@ -346,7 +346,7 @@ impl Live {
             let seed = bot.seeds[slot] as u64;
             let brain = match bot.brains[slot].take() {
                 Some(brain) => brain,
-                // A primeira decisão do herói, ou a thread perdeu o agente: nasce da semente.
+                // The hero's first decision, or the thread lost the agent: it is born from the seed.
                 None => match Brain::build_in(game, kind, &settings, seed, &bot.env) {
                     Some(brain) => Box::new(brain),
                     None => return,
@@ -399,11 +399,11 @@ impl Live {
         );
     }
 
-    /// Os bots pararam: o motivo vai para o log do servidor e nada mais acontece até o próximo
-    /// comando de fora.
+    /// The bots stopped: the reason goes to the server log and nothing else happens until the next
+    /// outside command.
     fn bots_halt(&mut self, why: &str) {
         log(&format!(
-            "partida {}: o bot parou ({why}); volta a tentar no próximo comando",
+            "game {}: the bot stopped ({why}); it will try again on the next command",
             self.id
         ));
         if let Some(bot) = &mut self.bot {
@@ -411,7 +411,7 @@ impl Live {
         }
     }
 
-    /// Chegou a resposta de uma `Job` (`Cmd::Bot`).
+    /// The answer of a `Job` arrived (`Cmd::Bot`).
     pub(super) fn bot_answer(&mut self, answer: Answer) {
         let Answer {
             ticket,
@@ -444,7 +444,7 @@ impl Live {
             Ok(choice) => choice,
             Err(why) => return self.bots_halt(&why),
         };
-        // O estado pode ter andado enquanto o bot pensava: só vale se o lance devido é o mesmo.
+        // The state may have moved on while the bot thought: it only counts if the owed move is the same.
         let heroes = bot.heroes.clone();
         if !self.bots_may_play()
             || bots::next_owed(&self.game, &self.st, &self.session, &heroes).as_ref() != Some(&owed)
@@ -455,7 +455,7 @@ impl Live {
             return;
         };
         let accepted = self.apply_bot_move(hero, mutation);
-        // Depois do fim da partida não há próxima jogada para esperar.
+        // After the end of the game there is no next move to wait for.
         if accepted
             && self.st.phase != Phase::GameOver
             && let Some(bot) = self.bot.as_deref_mut()
@@ -466,9 +466,9 @@ impl Live {
         }
     }
 
-    /// A escolha do bot como o cliente a mandaria. `None` descarta a resposta (a mão ou as opções
-    /// já não são as da `Job`, o que é o mesmo que o estado ter andado) ou, numa resposta que o
-    /// pedido não aceita, para os bots.
+    /// The bot's choice as the client would send it. `None` discards the answer (the hand or the options
+    /// are no longer the `Job`'s, which is the same as the state having moved on) or, in an answer the
+    /// request does not accept, stops the bots.
     fn bot_move(&mut self, owed: &Owed, choice: Choice) -> Option<(u8, Mutation)> {
         let hero_id = |h: u8| self.game.heroes[h as usize].id.clone();
         match (owed, choice) {
@@ -499,8 +499,8 @@ impl Live {
                     selection: json!("SKIP"),
                 },
             )),
-            // Quem decide e grava o lance é o `owner` (`decision.hero_id` do Python); a carta pode
-            // ser de outro bot que ainda deve upgrade, e vai no `hero_id` da seleção.
+            // Whoever decides and writes the move is the `owner` (Python's `decision.hero_id`); the card may
+            // be another bot's who still owes an upgrade, and goes in the selection's `hero_id`.
             (Owed::Upgrade { owner, request_id }, Choice::Upgrade { hero, card }) => {
                 let selection = json!({
                     "hero_id": hero_id(hero),
@@ -521,8 +521,8 @@ impl Live {
         }
     }
 
-    /// Aplica a jogada do bot na partida, na transação de sempre (a foto, o `catch_unwind`, o
-    /// log, o relógio, o envio). `true` se foi aceita.
+    /// Applies the bot's move to the game, in the usual transaction (the snapshot, the `catch_unwind`, the
+    /// log, the clock, the sending). `true` if it was accepted.
     fn apply_bot_move(&mut self, hero: u8, mutation: Mutation) -> bool {
         let hero_id = self.game.heroes[hero as usize].id.clone();
         let at = (self.now)();
@@ -551,7 +551,7 @@ impl Live {
                 selection,
             } => {
                 stop_clock(&mut clock, hero_name, request_id.as_deref(), false, at);
-                // Uma resposta automática da resolução é final: o desfazer congela antes dela.
+                // An automatic answer in resolution is final: the undo freezes before it.
                 if st.phase == Phase::Resolution {
                     session.freeze_rollback(st);
                 }
@@ -562,8 +562,8 @@ impl Live {
         match applied {
             Ok(Ok(result)) => {
                 self.save_swaps();
-                // A resposta de pedido leva `"automatic": true`, como no Python: o refazer congela o
-                // desfazer nela.
+                // The request answer carries `"automatic": true`, as in Python: the redo freezes the
+                // undo on it.
                 let automatic = matches!(mutation, Mutation::Submit { .. });
                 self.record_as(&mutation, hero, round, turn, automatic);
                 if let Some(text) = &mut self.text {
@@ -595,11 +595,11 @@ impl Live {
         }
     }
 
-    // ---- O relógio e os bots ----------------------------------------------------------------
+    // ---- The clock and the bots ------------------------------------------------------------------
 
-    /// `auto_ready_bot_heroes`: os heróis de bot marcam "pronto" numa partida com relógio que
-    /// espera os jogadores (início, suspensão ou pausa). `Some(eventos)` se foi o último "pronto"
-    /// que faltava e o relógio andou.
+    /// `auto_ready_bot_heroes`: the bot heroes mark "ready" in a game with a clock that
+    /// waits for the players (start, suspension or pause). `Some(events)` if it was the last "ready"
+    /// missing and the clock ran.
     pub(super) fn auto_ready_bots(&mut self, at: i64) -> Option<Vec<Value>> {
         let ids: Vec<String> = self
             .bot
@@ -621,7 +621,7 @@ impl Live {
                     match t.set_player_ready(id, true, at) {
                         Ok(true) => started = true,
                         Ok(false) => {}
-                        Err(e) => log(&format!("o bot {id} não pôde marcar pronto: {e}")),
+                        Err(e) => log(&format!("bot {id} could not mark ready: {e}")),
                     }
                 }
                 started
@@ -636,7 +636,7 @@ impl Live {
             Ok(None) => None,
             Err(payload) => {
                 error(&format!(
-                    "partida {}: pânico ao marcar pronto o bot: {}",
+                    "game {}: panic while marking the bot ready: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -645,8 +645,8 @@ impl Live {
         }
     }
 
-    /// `start_bot_lifecycle`: ao criar ou voltar uma partida, os bots marcam "pronto"; se isso
-    /// começou o relógio, ele é gravado e todos recebem a visão antes de o bot jogar.
+    /// `start_bot_lifecycle`: on creating or returning a game, the bots mark "ready"; if that
+    /// started the clock, it is written and everyone receives the view before the bot plays.
     pub(super) fn bot_lifecycle(&mut self) {
         if self.bot.is_none() || self.timed.is_none() {
             return;

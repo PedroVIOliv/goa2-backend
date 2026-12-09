@@ -1,16 +1,16 @@
-//! Efeitos de Misa. Referência: `goa2/scripts/misa_effects.py`.
+//! Misa's effects. Reference: `goa2/scripts/misa_effects.py`.
 
 use super::prelude::*;
 use crate::data::Stat;
 
-/// `_has_ultimate`: Power Overwhelming vale no nível 8.
+/// `_has_ultimate`: Power Overwhelming applies at level 8.
 fn has_ultimate(play: &Play) -> bool {
     play.game.heroes[play.hero as usize].ultimate.is_some()
         && play.st.heroes[play.hero as usize].level >= 8
 }
 
-/// `_ultimate_post_placement_steps`: "Cada vez que você se coloca, um herói inimigo ao seu lado
-/// descarta uma carta, se puder." `victim` é a chave `{prefix}_adj_victim`.
+/// `_ultimate_post_placement_steps`: "Each time you place yourself, an enemy hero next to you
+/// discards a card, if able." `victim` is the `{prefix}_adj_victim` key.
 fn ultimate_post_placement_steps(victim: Key, active: Option<Key>) -> Vec<Frame> {
     let select = optional(SelectStep::unit(
         "Power Overwhelming: Choose an adjacent enemy hero to discard a card",
@@ -36,7 +36,7 @@ fn ultimate_post_placement_steps(victim: Key, active: Option<Key>) -> Vec<Frame>
     ]
 }
 
-/// `_RedMeleeEffect`: ataque adjacente e +N de defesa neste turno.
+/// `_RedMeleeEffect`: adjacent attack and +N defense this turn.
 fn red_melee(play: &Play, damage: i32, defense_value: i32) -> Vec<Frame> {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -56,8 +56,8 @@ fn red_melee(play: &Play, damage: i32, defense_value: i32) -> Vec<Frame> {
     ]
 }
 
-/// Power Shot e Thunder Shot: ataque à distância; se a distância até o alvo passa na
-/// comparação, pode mover o alvo 1 casa para mais longe.
+/// Power Shot and Thunder Shot: ranged attack; if the distance to the target passes the
+/// comparison, may move the target 1 tile farther away.
 fn shot(
     play: &Play,
     stats: CardStats,
@@ -107,7 +107,7 @@ fn shot(
     ]
 }
 
-/// `_blue_move_steps`: mover em linha reta até `max_range` casas, atravessando unidades.
+/// `_blue_move_steps`: move in a straight line up to `max_range` tiles, passing through units.
 fn blue_move_steps(me: EntityId, max_range: i32) -> Vec<Frame> {
     vec![
         Step::RecordHex {
@@ -142,7 +142,7 @@ fn blue_move_steps(me: EntityId, max_range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Quem ficou entre a casa de saída e a de chegada.
+/// Whoever was between the departure tile and the arrival tile.
 fn crossed() -> Filter {
     Filter::BetweenHexes {
         from_hex_key: Key::MoveOrigin,
@@ -150,7 +150,7 @@ fn crossed() -> Filter {
     }
 }
 
-/// `_BlueDiscardEffect`: um herói inimigo atravessado descarta uma carta.
+/// `_BlueDiscardEffect`: an enemy hero passed through discards a card.
 fn blue_discard(me: EntityId, max_range: i32) -> Vec<Frame> {
     let mut steps = blue_move_steps(me, max_range);
     steps.push(
@@ -171,7 +171,7 @@ fn blue_discard(me: EntityId, max_range: i32) -> Vec<Frame> {
     steps
 }
 
-/// `_BluePlaceEffect`: pode colocar um inimigo atravessado ao seu lado.
+/// `_BluePlaceEffect`: may place an enemy passed through next to you.
 fn blue_place(me: EntityId, max_range: i32) -> Vec<Frame> {
     let mut steps = blue_move_steps(me, max_range);
     steps.extend([
@@ -200,8 +200,8 @@ fn blue_place(me: EntityId, max_range: i32) -> Vec<Frame> {
     steps
 }
 
-/// Living Tornado e Storm Spirit: trocar duas unidades de lugar. Os filtros de cada seleção
-/// mudam de uma carta para a outra; a segunda nunca repete a primeira.
+/// Living Tornado and Storm Spirit: swap two units' places. The filters of each selection
+/// change from one card to the other; the second never repeats the first.
 fn swap_two(first: (&'static str, Vec<Filter>), second: (&'static str, Vec<Filter>)) -> Vec<Frame> {
     let mut second_filters = second.1;
     second_filters.insert(
@@ -222,7 +222,7 @@ fn swap_two(first: (&'static str, Vec<Filter>), second: (&'static str, Vec<Filte
     ]
 }
 
-/// `_GreenPreActionMoveEffect`: no próximo turno, antes da ação, pode mover até N casas.
+/// `_GreenPreActionMoveEffect`: next turn, before the action, may move up to N tiles.
 fn pre_action_move(play: &Play, move_distance: i32) -> Vec<Frame> {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -248,7 +248,7 @@ fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// Uma casa vazia exatamente no alcance máximo.
+/// An empty tile exactly at maximum range.
 fn at_max_range(prompt: &'static str, key: Key, range: i32) -> SelectStep {
     SelectStep::hex(
         prompt,
@@ -257,7 +257,7 @@ fn at_max_range(prompt: &'static str, key: Key, range: i32) -> SelectStep {
     )
 }
 
-/// Um lacaio inimigo ao lado.
+/// An adjacent enemy minion.
 fn adjacent_enemy_minion(prompt: &'static str, key: Key) -> SelectStep {
     SelectStep::unit(
         prompt,
@@ -286,7 +286,7 @@ fn defeat(me: EntityId, victim: Key) -> Step {
     }
 }
 
-/// As cartas de Misa.
+/// Misa's cards.
 #[derive(Debug)]
 pub struct Misa;
 
@@ -298,14 +298,14 @@ impl HeroEffects for Misa {
             "challenge_accepted" => red_melee(play, damage, 2),
             "matter_of_honor" => red_melee(play, damage, 3),
             "worthy_opponent" => red_melee(play, damage, 5),
-            // No alcance máximo.
+            // At maximum range.
             "power_shot" => shot(
                 play,
                 stats,
                 (Comparison::Eq, stats.range),
                 (Key::PsCanPush, Key::PsPushDest),
             ),
-            // Fora do corpo a corpo.
+            // Outside melee.
             "thunder_shot" => shot(
                 play,
                 stats,
@@ -409,8 +409,8 @@ impl HeroEffects for Misa {
                     ),
                     active_if(Key::ChoseDefeat, defeat(me, Key::SoarDefeatTarget)),
                 ];
-                // Power Overwhelming: "quando escolher um, pode escolher os dois, em qualquer
-                // ordem"; a outra opção vem depois da escolhida, opcional.
+                // Power Overwhelming: "when you choose one, you may choose both, in any
+                // order"; the other option comes after the chosen one, optional.
                 if has_ultimate(play) {
                     steps.extend(ultimate_post_placement_steps(
                         Key::SoarUltAAdjVictim,
@@ -443,7 +443,7 @@ impl HeroEffects for Misa {
                 }
                 steps
             }
-            // A ultimate não tem passos: `swoop_in` e `watch_how_i_soar` consultam `has_ultimate`.
+            // The ultimate has no steps: `swoop_in` and `watch_how_i_soar` consult `has_ultimate`.
             "power_overwhelming" => Vec::new(),
             _ => return None,
         };

@@ -1,24 +1,24 @@
-//! Os bots de uma partida ao vivo: **quem deve jogar**, **o que o bot escolhe** e **como a escolha
-//! sai da tarefa da partida e volta como comando**. É a parte do encaixe que não toca na partida
-//! (`docs/pesquisa/servidor-rust.md`, seção 6); quem aplica a jogada é `live/bot_side.rs`.
+//! The bots of a live game: **who must play**, **what the bot chooses** and **how the choice
+//! leaves the game task and comes back as a command**. It is the part of the integration that does not touch the game
+//! (`docs/pesquisa/servidor-rust.md`, section 6); whoever applies the move is `live/bot_side.rs`.
 //!
-//! O desenho, em quatro frases:
+//! The design, in four sentences:
 //!
-//! 1. A tarefa da partida olha o estado (`next_owed`) e, se um bot deve jogar, monta uma `Job` com
-//!    só o que a política precisa (`Task`): a mão, ou quantas opções o pedido tem. Nada aponta para
-//!    a partida, então nada do que o bot faz pode alcançá-la.
-//! 2. A `Job` roda numa thread à parte (`spawn_blocking`), depois de pegar uma vaga do teto de
-//!    decisões simultâneas do **processo** (`GOA2_BOT_SEARCHES`). Um pânico da política fica na
-//!    thread (`catch_unwind`) e vira um erro na resposta.
-//! 3. A resposta (`Answer`) volta pela fila de comandos da partida como um comando comum
-//!    (`Cmd::Bot`), atrás de qualquer outro que já estivesse lá.
-//! 4. A tarefa da partida confere se a resposta ainda vale (`next_owed` de novo, igual ao de quando
-//!    a `Job` saiu) antes de aplicá-la; o que não vale é descartado em silêncio.
+//! 1. The game task looks at the state (`next_owed`) and, if a bot must play, builds a `Job` with
+//!    only what the policy needs (`Task`): the hand, or how many options the request has. Nothing points to
+//!    the game, so nothing the bot does can reach it.
+//! 2. The `Job` runs on a separate thread (`spawn_blocking`), after taking a slot from the cap on
+//!    simultaneous decisions of the **process** (`GOA2_BOT_SEARCHES`). A panic in the policy stays in the
+//!    thread (`catch_unwind`) and becomes an error in the answer.
+//! 3. The answer (`Answer`) comes back through the game's command queue as an ordinary command
+//!    (`Cmd::Bot`), behind any other that was already there.
+//! 4. The game task checks whether the answer is still valid (`next_owed` again, equal to the one from when
+//!    the `Job` left) before applying it; what is not valid is discarded silently.
 //!
-//! O `random` é o sorteio do `RandomAgent` do Python, com o mesmo gerador (MT19937, semeado como a
-//! fábrica de bots do Python: SHA-1 do id da partida, o índice do herói na ordem dos ids), na mesma
-//! ordem de sorteios. As escolhas são as do `RandomBot` do crate `goa2-bot` (B7): um sorteio só,
-//! para o treino e para o servidor.
+//! The `random` is the draw of Python's `RandomAgent`, with the same generator (MT19937, seeded like the
+//! Python bot factory: SHA-1 of the game id, the hero's index in the id order), in the same
+//! order of draws. The choices are those of the `RandomBot` of the `goa2-bot` crate (B7): a single draw,
+//! for training and for the server.
 
 use crate::bounded::{self, Play};
 use crate::brain::Brain;
@@ -35,9 +35,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 
-// ---- A semente --------------------------------------------------------------------------------
+// ---- The seed -------------------------------------------------------------------------------------
 
-/// SHA-1 (FIPS 180-4), só para derivar a semente dos bots como o Python (`hashlib.sha1`).
+/// SHA-1 (FIPS 180-4), only to derive the bots' seed like Python (`hashlib.sha1`).
 fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h: [u32; 5] = [
         0x6745_2301,
@@ -91,7 +91,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// `game_entropy` do Python: os 8 primeiros bytes do SHA-1 do id da partida, sem o bit mais alto.
+/// Python's `game_entropy`: the first 8 bytes of the game id's SHA-1, without the highest bit.
 pub fn game_entropy(game_id: &str) -> u64 {
     let digest = sha1(game_id.as_bytes());
     let mut head = [0u8; 8];
@@ -99,30 +99,30 @@ pub fn game_entropy(game_id: &str) -> u64 {
     u64::from_be_bytes(head) & (u64::MAX >> 1)
 }
 
-/// O gerador de um herói de bot: `index` é a posição dele entre os heróis de bot **na ordem dos
-/// ids** (o `sorted(bot_specs.items())` do Python).
+/// A bot hero's generator: `index` is his position among the bot heroes **in the order of the
+/// ids** (Python's `sorted(bot_specs.items())`).
 pub fn rng_for(game_id: &str, index: usize) -> PyRandom {
     PyRandom::from_int(u128::from(game_entropy(game_id) ^ index as u64))
 }
 
-// ---- Quem deve jogar ----------------------------------------------------------------------------
+// ---- Who must play ----------------------------------------------------------------------------------
 
-/// De quem é o próximo lance. Dois `Owed` iguais são o mesmo lance: a resposta de uma `Job` só vale
-/// se o `Owed` de agora é igual ao de quando ela saiu.
+/// Whose move is next. Two equal `Owed` are the same move: a `Job`'s answer is only valid
+/// if the current `Owed` is equal to the one from when it left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owed {
-    /// PLANNING: o primeiro herói de bot, na ordem da mesa, que ainda não confirmou carta (ou tem a
-    /// segunda carta em aberto); na rodada e no turno de agora.
+    /// PLANNING: the first bot hero, in table order, who has not yet confirmed a card (or has the
+    /// second card open); in the current round and turn.
     Plan { hero: u8, round: u16, turn: u8 },
-    /// Um pedido de resposta a `hero` (o primeiro bot que pode responder), com o `request_id` aberto.
+    /// A request for an answer from `hero` (the first bot that can answer), with the open `request_id`.
     Input { hero: u8, request_id: String },
-    /// `UPGRADE_PHASE`: todos respondem; `owner` é o primeiro bot com upgrade a fazer, e o sorteio
-    /// escolhe o herói e a carta entre os bots que ainda devem um.
+    /// `UPGRADE_PHASE`: everybody answers; `owner` is the first bot with an upgrade to make, and the draw
+    /// chooses the hero and the card among the bots that still owe one.
     Upgrade { owner: u8, request_id: String },
 }
 
 impl Owed {
-    /// O herói de bot cujo gerador sorteia este lance.
+    /// The bot hero whose generator draws this move.
     pub fn hero(&self) -> u8 {
         match self {
             Owed::Plan { hero, .. } | Owed::Input { hero, .. } => *hero,
@@ -131,8 +131,8 @@ impl Owed {
     }
 }
 
-/// Os heróis que podem responder ao pedido em aberto, na ordem da mesa
-/// (`_eligible_hero_ids_for_request`). Vazio se ninguém.
+/// The heroes that can answer the open request, in table order
+/// (`_eligible_hero_ids_for_request`). Empty if nobody can.
 fn eligible(game: &Game, st: &State, request: &goa2::engine::Request) -> Vec<u8> {
     match request.player {
         Player::Hero(h) => vec![h],
@@ -142,7 +142,7 @@ fn eligible(game: &Game, st: &State, request: &goa2::engine::Request) -> Vec<u8>
             .enumerate()
             .filter(|(_, g)| g.team == team)
             .map(|(i, _)| i as u8)
-            // Num empate de iniciativa só os heróis empatados decidem quem age primeiro.
+            // In an initiative tie only the tied heroes decide who acts first.
             .filter(|h| {
                 request.kind != ReqKind::ChooseActor
                     || request
@@ -160,9 +160,9 @@ fn eligible(game: &Game, st: &State, request: &goa2::engine::Request) -> Vec<u8>
     }
 }
 
-/// O próximo lance que é de um bot, ou `None` se ninguém de bot deve jogar agora (a vez é de um
-/// humano, a partida acabou, ou não há pedido nem planejamento). `bots` são os índices dos heróis
-/// de bot, na ordem da mesa. É o `inspect_next_owner` do Python: barato, sem sortear nada.
+/// The next move that is a bot's, or `None` if no bot must play now (it is a
+/// human's turn, the game ended, or there is no request nor planning). `bots` are the indices of the bot
+/// heroes, in table order. It is Python's `inspect_next_owner`: cheap, drawing nothing.
 pub fn next_owed(game: &Game, st: &State, session: &Session, bots: &[u8]) -> Option<Owed> {
     if st.phase == Phase::GameOver {
         return None;
@@ -174,7 +174,7 @@ pub fn next_owed(game: &Game, st: &State, session: &Session, bots: &[u8]) -> Opt
             let owner = eligible.iter().copied().find(|h| bots.contains(h))?;
             return Some(Owed::Upgrade { owner, request_id });
         }
-        // Pedido de time: um companheiro humano tem a preferência sobre qualquer bot do time.
+        // Team request: a human teammate has preference over any bot on the team.
         if matches!(request.player, Player::Team(_)) && eligible.iter().any(|h| !bots.contains(h)) {
             return None;
         }
@@ -184,8 +184,8 @@ pub fn next_owed(game: &Game, st: &State, session: &Session, bots: &[u8]) -> Opt
     if st.phase != Phase::Planning {
         return None;
     }
-    // O primeiro herói de bot (na ordem da mesa) com a segunda carta em aberto (Emmitt) ou que ainda
-    // não confirmou a primeira (`_planning_owner` do Python).
+    // The first bot hero (in table order) with the second card open (Emmitt) or who has still
+    // not confirmed the first (Python's `_planning_owner`).
     let hero = bots.iter().copied().find(|h| {
         planning_open_for_second_card(game, st, *h)
             || !st.pending_inputs.iter().any(|(p, _)| p == h)
@@ -197,29 +197,29 @@ pub fn next_owed(game: &Game, st: &State, session: &Session, bots: &[u8]) -> Opt
     })
 }
 
-// ---- O que o bot escolhe --------------------------------------------------------------------------
+// ---- What the bot chooses --------------------------------------------------------------------------
 
-/// O que a política precisa saber para escolher: nada da partida além disto.
+/// What the policy needs to know to choose: nothing of the game beyond this.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Task {
-    /// PLANNING: as cartas da mão, na ordem da mão (vazia: o herói passa).
+    /// PLANNING: the cards in hand, in hand order (empty: the hero passes).
     Plan { hand: Vec<CardId> },
-    /// Um pedido: quantas opções tem e se pode pular.
+    /// A request: how many options it has and whether it can be skipped.
     Input { options: usize, can_skip: bool },
-    /// `UPGRADE_PHASE`: por herói de bot que ainda deve um upgrade, os pares de cartas oferecidos.
+    /// `UPGRADE_PHASE`: per bot hero who still owes an upgrade, the pairs of cards offered.
     Upgrade {
         candidates: Vec<(u8, Vec<[CardId; 2]>)>,
     },
 }
 
-/// A escolha. As opções vão por posição: quem aplica as traduz para o que o cliente mandaria.
+/// The choice. The options go by position: whoever applies them translates them into what the client would have sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Card(CardId),
     Pass,
-    /// O "terminei" do herói de duas cartas (Emmitt) que joga só uma.
+    /// The "I'm done" of the two-card hero (Emmitt) who plays only one.
     Finish,
-    /// A posição da opção escolhida em `Request::options`.
+    /// The position of the chosen option in `Request::options`.
     Option(usize),
     Skip,
     Upgrade {
@@ -228,7 +228,7 @@ pub enum Choice {
     },
 }
 
-/// A `Task` de um lance, lida do estado de agora. `None` se o estado não tem o que o lance pede.
+/// The `Task` of a move, read from the current state. `None` if the state does not have what the move asks for.
 pub fn task_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Option<Task> {
     match owed {
         Owed::Plan { hero, .. } => Some(Task::Plan {
@@ -254,8 +254,8 @@ pub fn task_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Option<Tas
     }
 }
 
-/// A semente do agente de reserva de um herói (`fallback_agent_for_hero`): `game_entropy` xor os 8
-/// primeiros bytes do SHA-1 do id do herói, sem o bit mais alto.
+/// The seed of a hero's fallback agent (`fallback_agent_for_hero`): `game_entropy` xor the first 8
+/// bytes of the hero id's SHA-1, without the highest bit.
 pub fn fallback_seed(game_id: &str, hero_id: &str) -> u64 {
     let digest = sha1(hero_id.as_bytes());
     let mut head = [0u8; 8];
@@ -263,9 +263,9 @@ pub fn fallback_seed(game_id: &str, hero_id: &str) -> u64 {
     game_entropy(game_id) ^ (u64::from_be_bytes(head) & (u64::MAX >> 1))
 }
 
-/// `owned_hero_ids` de um lance: os heróis de bot que podem responder ao pedido em aberto, na ordem
-/// da mesa (`frozenset(hid for hid in eligible if hid in agents)`; no upgrade, só os que ainda
-/// devem um). Vazio para o planejamento, que não tem pedido.
+/// `owned_hero_ids` of a move: the bot heroes that can answer the open request, in table
+/// order (`frozenset(hid for hid in eligible if hid in agents)`; in the upgrade, only those that still
+/// owe one). Empty for planning, which has no request.
 pub fn owned_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Vec<u8> {
     match owed {
         Owed::Plan { .. } => Vec::new(),
@@ -282,13 +282,13 @@ pub fn owned_for(game: &Game, st: &State, owed: &Owed, bots: &[u8]) -> Vec<u8> {
     }
 }
 
-/// A política de um bot: sorteia (ou calcula) a escolha de uma `Task`. Roda fora da tarefa da
-/// partida e pode falhar com o texto do motivo; os testes trocam por uma que entra em pânico.
+/// A bot's policy: draws (or computes) the choice of a `Task`. Runs outside the game
+/// task and may fail with the reason text; the tests swap it for one that panics.
 pub type Policy = fn(&mut PyRandom, &Task) -> Result<Choice, String>;
 
-/// `RandomAgent`: o sorteio é o do `RandomBot` do `goa2-bot` (`pick_card`, `pick_option` e
-/// `pick_upgrade`, as mesmas escolhas que o condutor dos bots do treino usa); aqui só se traduz a
-/// `Task`, que leva a mão e o número de opções, para elas e a resposta para a `Choice`.
+/// `RandomAgent`: the draw is that of `goa2-bot`'s `RandomBot` (`pick_card`, `pick_option` and
+/// `pick_upgrade`, the same choices the training bot driver uses); here only the
+/// `Task`, which carries the hand and the number of options, is translated for them, and the answer into the `Choice`.
 pub fn random(rng: &mut PyRandom, task: &Task) -> Result<Choice, String> {
     match task {
         Task::Plan { hand } => Ok(match random::pick_card(rng, hand) {
@@ -307,36 +307,36 @@ pub fn random(rng: &mut PyRandom, task: &Task) -> Result<Choice, String> {
     }
 }
 
-// ---- A viagem: Job, Answer e a thread ------------------------------------------------------------
+// ---- The trip: Job, Answer and the thread --------------------------------------------------------
 
-/// Um lance para decidir fora da partida.
+/// A move to decide outside the game.
 pub struct Job {
-    /// Qual `Job` é esta (a resposta só vale para a última que saiu).
+    /// Which `Job` this is (the answer is only valid for the last one that left).
     pub ticket: u64,
-    /// Em que volta da partida ela saiu (o rewind a troca).
+    /// At which lap of the game it left (the rewind swaps it).
     pub epoch: u64,
     pub owed: Owed,
     pub task: Task,
-    /// A posição do gerador entre os heróis de bot; volta na resposta.
+    /// The generator's position among the bot heroes; comes back in the answer.
     pub slot: usize,
     pub rng: Box<PyRandom>,
     pub policy: Policy,
-    /// O herói é de `heuristic` ou `ismcts`: o agente, a partida e a cópia do estado. O sorteio
-    /// (`rng`, `policy`) só vale quando é `None`.
+    /// The hero is `heuristic` or `ismcts`: the agent, the game and the state copy. The draw
+    /// (`rng`, `policy`) only counts when it is `None`.
     pub play: Option<Play>,
 }
 
-/// A resposta de uma `Job`, que volta como `Cmd::Bot`.
+/// A `Job`'s answer, which comes back as `Cmd::Bot`.
 pub struct Answer {
     pub ticket: u64,
     pub epoch: u64,
     pub owed: Owed,
     pub slot: usize,
-    /// O gerador de volta; `None` se a thread se perdeu (ou o herói não é de sorteio).
+    /// The generator back; `None` if the thread was lost (or the hero is not a draw one).
     pub rng: Option<Box<PyRandom>>,
-    /// O agente de volta (`heuristic`, `ismcts`); `None` se a thread se perdeu.
+    /// The agent back (`heuristic`, `ismcts`); `None` if the thread was lost.
     pub brain: Option<Box<Brain>>,
-    /// O agente de reserva do herói, se já nasceu.
+    /// The hero's fallback agent, if it was already born.
     pub fallback: Option<Box<Thumb>>,
     pub outcome: Result<Choice, String>,
 }
@@ -352,18 +352,18 @@ impl fmt::Debug for Answer {
     }
 }
 
-/// O teto de decisões de bot ao mesmo tempo, no processo todo.
+/// The cap on bot decisions at the same time, across the whole process.
 pub fn permits(searches: usize) -> Arc<Semaphore> {
     Arc::new(Semaphore::new(searches.max(1)))
 }
 
-/// Manda a `Job` para fora: espera uma vaga, decide numa thread de trabalho e devolve o resultado
-/// pela fila da partida. A tarefa aqui é pequena e acaba sozinha; se a partida já não existe
-/// (`back` não abre), a resposta é descartada.
+/// Sends the `Job` out: waits for a slot, decides on a worker thread and returns the result
+/// through the game's queue. The task here is small and ends by itself; if the game no longer exists
+/// (`back` does not open), the answer is discarded.
 pub fn dispatch(permits: Arc<Semaphore>, back: mpsc::WeakSender<Cmd>, mut job: Job) {
     tokio::spawn(async move {
         let (ticket, epoch, owed, slot) = (job.ticket, job.epoch, job.owed.clone(), job.slot);
-        // Uma partida que já não existe não precisa da decisão.
+        // A game that no longer exists does not need the decision.
         if back.upgrade().is_none() {
             return;
         }
@@ -393,7 +393,7 @@ pub fn dispatch(permits: Arc<Semaphore>, back: mpsc::WeakSender<Cmd>, mut job: J
             Err(_) => (None, Err("the bot limit was closed".to_string())),
             Ok(permit) => {
                 let joined = tokio::task::spawn_blocking(move || {
-                    // A vaga volta quando a decisão acaba, com ou sem pânico.
+                    // The slot comes back when the decision ends, with or without a panic.
                     let _permit = permit;
                     let Job {
                         mut rng,
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn game_entropy_drops_the_top_bit() {
-        // sha1("abc") = a9993e36 4706816a ...: o primeiro byte tem o bit alto ligado.
+        // sha1("abc") = a9993e36 4706816a ...: the first byte has the high bit set.
         assert_eq!(game_entropy("abc"), 0xa999_3e36_4706_816a & (u64::MAX >> 1));
     }
 
@@ -474,7 +474,7 @@ mod tests {
                     hand: vec![4, 9, 11],
                 },
             ) else {
-                panic!("sem carta");
+                panic!("no card");
             };
             assert!([4, 9, 11].contains(&c));
         }
@@ -500,10 +500,10 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         }
-        // Pula em ~10% das vezes.
-        assert!((20..120).contains(&skipped), "{skipped} pulos de 500");
+        // Skips about 10% of the time.
+        assert!((20..120).contains(&skipped), "{skipped} skips of 500");
         assert_eq!(skipped + picked, 500);
-        // Sem opção, só se pode pular; sem as duas coisas é erro (o bot para em vez de inventar).
+        // Without an option, one can only skip; without both it is an error (the bot stops instead of making something up).
         assert_eq!(
             random(
                 &mut rng,
@@ -524,7 +524,7 @@ mod tests {
             )
             .is_err()
         );
-        // Sem poder pular, sempre escolhe.
+        // Unable to skip, it always chooses.
         for _ in 0..50 {
             assert!(matches!(
                 random(
@@ -547,18 +547,18 @@ mod tests {
         };
         for _ in 0..100 {
             let Ok(Choice::Upgrade { hero, card }) = random(&mut rng, &task) else {
-                panic!("sem upgrade");
+                panic!("no upgrade");
             };
             let ok = match hero {
                 1 => [10, 11, 12, 13].contains(&card),
                 3 => [40, 41].contains(&card),
                 _ => false,
             };
-            assert!(ok, "herói {hero} carta {card}");
+            assert!(ok, "hero {hero} card {card}");
         }
     }
 
-    /// Os mesmos sorteios do Python: `random.Random(seed)` com a semente de `game_entropy`.
+    /// The same draws as Python: `random.Random(seed)` with the `game_entropy` seed.
     #[test]
     fn the_stream_is_the_python_one() {
         // python3: r = random.Random(0xa9993e364706816a & (2**63-1) ^ 0)
@@ -569,6 +569,6 @@ mod tests {
         assert_eq!(drawn, PYTHON_CHOICES);
     }
 
-    /// Saída do CPython 3.11 para a conta do teste acima.
+    /// CPython 3.11's output for the computation in the test above.
     const PYTHON_CHOICES: [u16; 5] = [7, 3, 4, 7, 3];
 }

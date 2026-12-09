@@ -1,9 +1,9 @@
-//! Os overrides do motor (`engine::overrides`): o que o modelo compacto do Rust faz de diferente do
-//! Python **de propósito** (a lista está no cabeçalho do módulo), e que uma operação recusada
-//! devolve o estado como estava.
+//! The engine's overrides (`engine::overrides`): what Rust's compact model does differently from
+//! Python **on purpose** (the list is in the module header), and that a refused operation
+//! returns the state as it was.
 //!
-//! O que é igual ao Python é conferido contra fixtures gravadas dele em `server/tests/overrides.rs`
-//! (as 19 operações, a votação e o que cada destinatário recebe).
+//! What is equal to Python is checked against fixtures recorded from it in `server/tests/overrides.rs`
+//! (the 19 operations, the vote and what each recipient receives).
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -24,19 +24,23 @@ fn table() -> (Game, State, Session) {
     (game, st, session)
 }
 
-/// Aplica a operação; em erro devolve o código e confere que o estado não mudou.
+/// Applies the operation; on error returns the code and checks that the state did not change.
 fn refused(op: &str, args: Value) -> String {
     let (game, mut st, mut session) = table();
     let before = digest(&game, &st);
     let err = apply_override_decision(&mut session, &game, &mut st, op, &args)
-        .expect_err("a operação devia ser recusada");
-    assert_eq!(digest(&game, &st), before, "{op}: o estado mudou na recusa");
+        .expect_err("the operation should have been refused");
+    assert_eq!(
+        digest(&game, &st),
+        before,
+        "{op}: the state changed on refusal"
+    );
     err.code.to_string()
 }
 
 #[test]
 fn values_the_compact_model_cannot_hold_are_refused_and_change_nothing() {
-    // Ouro em 16 bits, vidas e onda em 8, item e marcador em 8 com sinal.
+    // Gold in 16 bits, lives and wave in 8, item and marker in 8 with sign.
     assert_eq!(
         refused("set_gold", json!({"hero_id": "hero_arien", "value": 70000})),
         "invalid_result"
@@ -81,18 +85,18 @@ fn an_effect_the_reduced_model_cannot_hold_is_refused() {
         }
         json!({"effect": e})
     };
-    // Um id que não é `eff_e_<número>`, uma carta ou uma peça que não existem, uma forma que o
-    // modelo não tem.
+    // An id that is not `eff_e_<number>`, a card or piece that does not exist, a shape the
+    // model does not have.
     assert_eq!(
-        refused("add_effect", effect(json!({"id": "meu-efeito"}))),
+        refused("add_effect", effect(json!({"id": "my-effect"}))),
         "invalid_args"
     );
     assert_eq!(
-        refused("add_effect", effect(json!({"source_card_id": "nada"}))),
+        refused("add_effect", effect(json!({"source_card_id": "nothing"}))),
         "invalid_args"
     );
     assert_eq!(
-        refused("add_effect", effect(json!({"source_id": "nada"}))),
+        refused("add_effect", effect(json!({"source_id": "nothing"}))),
         "invalid_args"
     );
     assert_eq!(
@@ -106,14 +110,17 @@ fn an_effect_the_reduced_model_cannot_hold_is_refused() {
         ),
         "invalid_args"
     );
-    // A ficha e a origem da barreira têm de ser unidades do jogo; a casa tem de fechar a soma;
-    // o eixo da divisão é q, r ou s.
+    // The token and the barrier's origin must be units of the game; the tile must close the sum;
+    // the axis of the split is q, r or s.
     assert_eq!(
-        refused("add_effect", effect(json!({"token_id": "nada"}))),
+        refused("add_effect", effect(json!({"token_id": "nothing"}))),
         "invalid_args"
     );
     assert_eq!(
-        refused("add_effect", effect(json!({"barrier_origin_id": "nada"}))),
+        refused(
+            "add_effect",
+            effect(json!({"barrier_origin_id": "nothing"}))
+        ),
         "invalid_args"
     );
     assert_eq!(
@@ -129,8 +136,8 @@ fn an_effect_the_reduced_model_cannot_hold_is_refused() {
     );
 }
 
-/// O que o Python aceita e o Rust também: a forma de linha e de zona, a casa de origem (mesmo
-/// fora do mapa), a ficha e a barreira (a conferência decisão a decisão está nas fixtures de
+/// What Python accepts and Rust does too: the line and zone shape, the origin tile (even
+/// off the map), the token and the barrier (the decision-by-decision parity check is in the fixtures of
 /// `server/tests/overrides.rs`).
 #[test]
 fn an_effect_with_the_whole_model_is_accepted() {
@@ -168,7 +175,7 @@ fn the_catalogue_has_the_19_operations_and_every_summary_renders() {
         summarize(op, &args).as_deref(),
         Some("Set hero_arien gold to 7")
     );
-    // Faltou um campo do modelo de texto: o resumo é "{rótulo}: {args}".
+    // A field of the text model is missing: the summary is "{label}: {args}".
     assert_eq!(
         summarize(op, &json!({"hero_id": "hero_arien"})).as_deref(),
         Some("Set gold: {'hero_id': 'hero_arien'}")
@@ -194,7 +201,7 @@ fn a_logged_override_that_cannot_apply_is_a_damaged_record() {
     let all = heroes().unwrap();
     let options = GameOptions { undo: true };
     let board = || Board::builtin("forgotten_island").unwrap();
-    // Um `ov_patch` que o motor recusa (herói que não existe): o refazer diz qual registro.
+    // An `ov_patch` the engine refuses (a hero that does not exist): the redo says which record.
     let bad = vec![
         json!({"type": "ov_patch", "r": 1, "t": 1, "hero": "hero_arien",
         "voters": ["hero_arien"], "op": "set_gold",
@@ -202,7 +209,7 @@ fn a_logged_override_that_cannot_apply_is_a_damaged_record() {
     ];
     let err = restore(&setup, &bad, board(), &all, options).err().unwrap();
     assert!(matches!(err, ReplayError::Record { .. }), "{err}");
-    // E um que vale muda o estado, igual ao que o jogo ao vivo fez.
+    // And a valid one changes the state, the same as the live game did.
     let good = vec![
         json!({"type": "ov_patch", "r": 1, "t": 1, "hero": "hero_arien",
         "voters": ["hero_arien"], "op": "set_gold",
@@ -224,9 +231,9 @@ fn clear_without_an_acting_unit_on_the_board_selects_nothing_instead_of_panickin
     let (game, mut st, _) = table();
     assert!(
         st.has_board_presence(&game, 0),
-        "o herói 0 devia estar no tabuleiro"
+        "hero 0 should be on the board"
     );
-    // Um `force_actor` ou `remove_entity` de override no meio da ação deixa quem age sem casa.
+    // An override's `force_actor` or `remove_entity` in the middle of the action leaves whoever acts with no tile.
     st.current_actor = None;
     let result = goa2::engine::steps::cards::clear(0, &game, &mut st);
     assert!(!result.abort && !result.unfinished && result.new_steps.is_empty());

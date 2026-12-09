@@ -1,16 +1,16 @@
-//! A conexão WebSocket do servidor (F9): a biblioteca de WebSocket (`yawc`) atrás de quatro
-//! operações (`recv`, `send_text`, `ping`, `close`), e a negociação do `permessage-deflate`.
+//! The server's WebSocket connection (F9): the WebSocket library (`yawc`) behind four
+//! operations (`recv`, `send_text`, `ping`, `close`), and the `permessage-deflate` negotiation.
 //!
-//! As rotas (`ws.rs`, `draft_ws.rs`) só falam com `Socket`; trocar a biblioteca é mexer neste
-//! arquivo. A escolha, por medição, está em `docs/pesquisa/servidor-rust.md` (seção 1).
+//! The routes (`ws.rs`, `draft_ws.rs`) only talk to `Socket`; swapping the library is a change to this
+//! file. The choice, by measurement, is in `docs/pesquisa/servidor-rust.md` (section 1).
 //!
-//! **Compressão.** Como o uvicorn, o servidor aceita `permessage-deflate` de quem o oferece (os
-//! navegadores sempre oferecem) e comprime cada mensagem que sai. Diferenças de propósito (seção
-//! 7 do desenho): a resposta leva `server_no_context_takeover` e `client_no_context_takeover`
-//! (cada mensagem é comprimida sozinha, e o estado do deflate, de uns 400 KB, só existe durante o
-//! envio, numa reserva comum a todas as conexões, em vez de ficar preso a cada uma como no
-//! uvicorn); em mensagens de 60 a 100 KB isso custa 2% a 3% de bytes a mais. O nível é medido
-//! (`GOA2_WS_DEFLATE_LEVEL`, padrão 2).
+//! **Compression.** Like uvicorn, the server accepts `permessage-deflate` from whoever offers it (browsers
+//! always offer it) and compresses every message that goes out. Intentional differences (section
+//! 7 of the design): the response carries `server_no_context_takeover` and `client_no_context_takeover`
+//! (each message is compressed on its own, and the deflate state, about 400 KB, only exists during
+//! sending, in a pool shared by all connections, instead of staying tied to each one as in
+//! uvicorn); on messages of 60 to 100 KB this costs 2% to 3% more bytes. The level is measured
+//! (`GOA2_WS_DEFLATE_LEVEL`, default 2).
 
 use bytes::Bytes;
 use futures::SinkExt;
@@ -24,19 +24,19 @@ use yawc::{
     WebSocketError,
 };
 
-/// Quanto esperar o `Close` do outro lado depois de mandar o nosso.
+/// How long to wait for the other side's `Close` after sending ours.
 pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
-/// Mensagens menores que isto (em bytes) saem sem compressão (o `PING`, o `ERROR` e o eco do `POINTER` não
-/// encolhem, e comprimir custa o estado do deflate); a extensão permite escolher por mensagem.
+/// Messages smaller than this (in bytes) go out uncompressed (the `PING`, the `ERROR` and the `POINTER` echo do not
+/// shrink, and compressing costs deflate state); the extension allows choosing per message.
 const COMPRESS_FROM: usize = 128;
 
-/// O nível do deflate e a reserva de estados que as conexões dividem.
+/// The deflate level and the state pool that the connections share.
 ///
-/// Sem `context takeover` nenhuma conexão guarda estado entre mensagens: o compressor (e o
-/// descompressor, para o que o cliente manda) é tirado da reserva para uma mensagem e devolvido.
-/// A memória cresce com os envios ao mesmo tempo (no máximo um por thread de trabalho), não com as
-/// conexões abertas; a reserva guarda no máximo `pool` estados parados de cada tipo.
+/// Without `context takeover` no connection keeps state between messages: the compressor (and the
+/// decompressor, for what the client sends) is taken from the pool for one message and returned.
+/// Memory grows with the sends at the same time (at most one per worker thread), not with the
+/// open connections; the pool keeps at most `pool` idle states of each kind.
 #[derive(Clone, Debug)]
 pub struct Deflate {
     level: u32,
@@ -44,9 +44,9 @@ pub struct Deflate {
 }
 
 impl Deflate {
-    /// `level` de 1 a 9; `0` desliga (a extensão nunca é aceita).
+    /// `level` from 1 to 9; `0` turns off (the extension is never accepted).
     pub fn new(level: u32) -> Deflate {
-        // Uma compressão por thread de trabalho ao mesmo tempo, no máximo.
+        // One compression per worker thread at the same time, at most.
         let workers = std::thread::available_parallelism().map_or(2, usize::from);
         Deflate {
             level: level.min(9),
@@ -58,10 +58,10 @@ impl Deflate {
         self.level
     }
 
-    /// As opções de uma conexão: tamanho máximo da mensagem recebida (`max_message_bytes` passa, um
-    /// byte a mais fecha com 1009), texto UTF-8 conferido na entrada e a compressão.
+    /// A connection's options: maximum size of the received message (`max_message_bytes` passes, one
+    /// byte more closes with 1009), UTF-8 text checked on input and the compression.
     pub fn options(&self, max_message_bytes: usize) -> Options {
-        // A biblioteca fecha quando o quadro chega ao teto (`>=`), então o teto dela é um acima.
+        // The library closes when the frame reaches the cap (`>=`), so its cap is one above.
         let ceiling = max_message_bytes.saturating_add(1);
         let mut options = Options::default()
             .with_max_payload_read(ceiling)
@@ -81,15 +81,15 @@ impl Deflate {
     }
 }
 
-/// A oferta de `permessage-deflate` do cliente, reduzida ao que a biblioteca cumpre.
+/// The client's `permessage-deflate` offer, reduced to what the library fulfills.
 ///
-/// Devolve o cabeçalho que a biblioteca deve ver, ou `None` se a extensão não deve ser negociada
-/// (o servidor responde sem ela, que é o que a RFC 7692 permite a quem não aceita os termos):
-/// - uma oferta com parâmetro que não conhecemos ou com `server_max_window_bits` menor que 15 é
-///   recusada (a janela do compressor é sempre de 15 bits);
-/// - `client_max_window_bits`, com ou sem valor, é só a capacidade do cliente: some da oferta e o
-///   servidor responde sem ele, e o cliente comprime com a janela inteira;
-/// - com várias ofertas, vale a primeira aceitável.
+/// Returns the header the library should see, or `None` if the extension must not be negotiated
+/// (the server answers without it, which is what RFC 7692 allows whoever does not accept the terms):
+/// - an offer with a parameter we do not know or with `server_max_window_bits` less than 15 is
+///   refused (the compressor's window is always 15 bits);
+/// - `client_max_window_bits`, with or without a value, is only the client's capability: it disappears from the offer and the
+///   server answers without it, and the client compresses with the full window;
+/// - with several offers, the first acceptable one counts.
 fn acceptable_offer(header: &str) -> Option<String> {
     'offers: for offer in header.split(',') {
         let mut parts = offer.split(';').map(str::trim);
@@ -117,8 +117,8 @@ fn acceptable_offer(header: &str) -> Option<String> {
     None
 }
 
-/// O extrator do upgrade: o da biblioteca, depois de a oferta de extensões ser reduzida por
-/// `acceptable_offer`. Sem pedido de upgrade válido, responde 400 (como o extrator do axum).
+/// The upgrade extractor: the library's, after the extensions offer is reduced by
+/// `acceptable_offer`. With no valid upgrade request, it answers 400 (like axum's extractor).
 pub struct Upgrade(IncomingUpgrade);
 
 impl<S: Sync> axum::extract::FromRequestParts<S> for Upgrade {
@@ -148,8 +148,8 @@ impl<S: Sync> axum::extract::FromRequestParts<S> for Upgrade {
 }
 
 impl Upgrade {
-    /// Aceita o upgrade e entrega o socket a `serve`, numa tarefa à parte. A resposta (101, com a
-    /// extensão que foi aceita) é o que a rota devolve.
+    /// Accepts the upgrade and hands the socket to `serve`, in a separate task. The response (101, with the
+    /// extension that was accepted) is what the route returns.
     pub fn accept<F, Fut>(
         self,
         deflate: &Deflate,
@@ -164,7 +164,7 @@ impl Upgrade {
         match self.0.upgrade(deflate.options(max_message_bytes)) {
             Ok((response, upgraded)) => {
                 tokio::spawn(async move {
-                    // Só termina depois de a resposta sair e a conexão virar WebSocket.
+                    // Only ends after the response goes out and the connection becomes a WebSocket.
                     if let Ok(ws) = upgraded.await {
                         serve(Socket::new(ws)).await;
                     }
@@ -176,31 +176,31 @@ impl Upgrade {
     }
 }
 
-/// O que `recv` entrega.
+/// What `recv` delivers.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Incoming {
-    /// Uma mensagem de texto (ou binária lida como texto, como o Python faz com JSON válido).
+    /// A text message (or binary read as text, as Python does with valid JSON).
     Text(String),
-    /// A resposta ao nosso `ping`.
+    /// The answer to our `ping`.
     Pong,
-    /// O cliente pediu o fim. A resposta já está na fila da biblioteca: `settle` a manda.
+    /// The client asked for the end. The answer is already in the library's queue: `settle` sends it.
     Close,
-    /// `Ping` do cliente (a biblioteca já respondeu) e o que não importa.
+    /// The client's `Ping` (the library already answered) and what does not matter.
     Other,
 }
 
-/// Por que a leitura falhou. Nos dois casos a biblioteca já pôs o `Close` dela na fila: `settle`
-/// o manda.
+/// Why the read failed. In both cases the library already put its `Close` in the queue: `settle`
+/// sends it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// Mensagem acima do teto: fecha com 1009.
+    /// Message above the cap: closes with 1009.
     TooBig,
-    /// Protocolo quebrado, UTF-8 inválido, conexão caída.
+    /// Broken protocol, invalid UTF-8, dropped connection.
     Gone,
 }
 
-/// Uma conexão WebSocket. `S` é o fluxo de baixo (o upgrade do hyper no servidor; um `duplex` ou um
-/// ralo nos testes e na régua).
+/// A WebSocket connection. `S` is the underlying stream (hyper's upgrade on the server; a `duplex` or a
+/// sink in the tests and in the benchmark).
 pub struct Socket<S = HttpStream> {
     ws: WebSocket<S>,
 }
@@ -210,7 +210,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Socket<S> {
         Socket { ws }
     }
 
-    /// A próxima coisa que o cliente mandou. `None`: a conexão acabou. Cancelável (serve num
+    /// The next thing the client sent. `None`: the connection ended. Cancelable (serves in a
     /// `select!`).
     pub async fn recv(&mut self) -> Option<Result<Incoming, Failure>> {
         match self.ws.next_frame().await {
@@ -232,19 +232,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Socket<S> {
         }
     }
 
-    /// Manda uma mensagem de texto já montada (a mesma alocação que está na fila, sem copiar).
-    /// `false`: a conexão caiu.
+    /// Sends an already-built text message (the same allocation that is in the queue, without copying).
+    /// `false`: the connection dropped.
     pub async fn send_text(&mut self, text: Bytes) -> bool {
         self.ws.send(Frame::text(text)).await.is_ok()
     }
 
-    /// Um `ping` do protocolo, sem dados. `false`: a conexão caiu.
+    /// A protocol `ping`, with no data. `false`: the connection dropped.
     pub async fn ping(&mut self) -> bool {
         self.ws.send(Frame::ping(Bytes::new())).await.is_ok()
     }
 
-    /// Fecha com `code` e `reason` e espera o `Close` do cliente (ou o fim da conexão): sair logo
-    /// pode derrubar o TCP antes de ele ler o nosso.
+    /// Closes with `code` and `reason` and waits for the client's `Close` (or the end of the connection): leaving at once
+    /// may drop the TCP before it reads ours.
     pub async fn close(&mut self, code: u16, reason: &str) {
         if self
             .ws
@@ -260,9 +260,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Socket<S> {
         .await;
     }
 
-    /// Depois de `Incoming::Close` ou de uma `Failure`: manda o que a biblioteca deixou na fila (a
-    /// resposta ao `Close` do cliente, ou o `Close` do erro). A biblioteca só o escreve na próxima
-    /// leitura.
+    /// After `Incoming::Close` or a `Failure`: sends what the library left in the queue (the
+    /// answer to the client's `Close`, or the error's `Close`). The library only writes it on the next
+    /// read.
     pub async fn settle(&mut self) {
         let _ = timeout(CLOSE_WAIT, self.ws.next_frame()).await;
     }
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_browser_offer_is_accepted_without_the_window_it_cannot_ask_for() {
-        // O que o Chrome, o Firefox e o Safari mandam.
+        // What Chrome, Firefox and Safari send.
         assert_eq!(
             acceptable_offer("permessage-deflate; client_max_window_bits").as_deref(),
             Some("permessage-deflate")
@@ -298,7 +298,7 @@ mod tests {
             .as_deref(),
             Some("permessage-deflate; client_no_context_takeover; server_no_context_takeover")
         );
-        // Janela de 15 bits é a nossa: serve. Menor, não: o cliente decodificaria com a janela dele.
+        // A 15-bit window is ours: it serves. Smaller, no: the client would decode with its own window.
         assert_eq!(
             acceptable_offer("permessage-deflate; server_max_window_bits=15").as_deref(),
             Some("permessage-deflate")
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(acceptable_offer("x-webkit-deflate-frame"), None);
         assert_eq!(acceptable_offer(""), None);
         assert_eq!(acceptable_offer("permessage-deflater"), None);
-        // Várias ofertas: a primeira que dá.
+        // Several offers: the first that works.
         assert_eq!(
             acceptable_offer(
                 "permessage-deflate; bogus, permessage-deflate; client_max_window_bits"

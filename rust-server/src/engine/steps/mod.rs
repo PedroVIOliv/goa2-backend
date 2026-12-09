@@ -1,5 +1,5 @@
-//! Os passos. Cada variante de `Step` é uma classe `*Step` do Python, com o mesmo nome e os
-//! mesmos campos; o comentário de cada uma aponta o arquivo da referência.
+//! The steps. Each variant of `Step` is a Python `*Step` class, with the same name and the
+//! same fields; each one's comment points to the reference file.
 
 use crate::data::Trigger;
 use crate::domain::state::{CardId, EntityId, Game, State};
@@ -39,7 +39,7 @@ pub enum Step {
         hero: u8,
     },
     ResolvePreActionDiscard(cards::PreActionDiscard),
-    /// `DiscardCardStep`: a carta e o herói fixos ou vindos do contexto.
+    /// `DiscardCardStep`: the card and the hero fixed or coming from the context.
     DiscardCard {
         card: CardRef,
         hero: HeroRef,
@@ -53,7 +53,7 @@ pub enum Step {
         hero: u8,
     },
     FindNextActor,
-    /// `AdvanceTurnStep`: o fim do turno adiado pelos passos de encerramento.
+    /// `AdvanceTurnStep`: the end of the turn deferred by the closing steps.
     AdvanceTurn {
         expire: Vec<u16>,
     },
@@ -72,10 +72,10 @@ pub enum Step {
         target_key: Key,
     },
     DefeatUnit {
-        /// `victim_id`/`victim_key`: sem vítima na chave, nada acontece (não cai em quem age).
+        /// `victim_id`/`victim_key`: with no victim in the key, nothing happens (it does not fall back to whoever acts).
         victim: UnitRef,
         killer: Option<EntityId>,
-        /// `assist_multiplier`: multiplica as moedas de assistência (o padrão do Python é 1).
+        /// `assist_multiplier`: multiplies the assist coins (Python's default is 1).
         assist_multiplier: u8,
     },
     CheckTargetDefeated {
@@ -83,13 +83,13 @@ pub enum Step {
         output_key: Key,
         by_actor: bool,
     },
-    /// `SpendAdditionalLifeCounterStep`: o herói da chave gasta mais `amount` vidas do time.
+    /// `SpendAdditionalLifeCounterStep`: the hero of the key spends `amount` more lives of the team.
     SpendAdditionalLifeCounter {
         victim_key: Key,
         amount: u8,
     },
     RemoveUnit {
-        /// `unit_id`/`unit_key`: sem unidade na chave, nada acontece.
+        /// `unit_id`/`unit_key`: with no unit in the key, nothing happens.
         unit: UnitRef,
     },
     TriggerGameOver {
@@ -105,7 +105,7 @@ pub enum Step {
     // steps/phases.py (2)
     RestoreActionType,
     // steps/effects.py
-    /// `FinishedExpiringEffectStep`: marca o fim dos passos de encerramento de um efeito.
+    /// `FinishedExpiringEffectStep`: marks the end of an effect's closing steps.
     FinishedExpiringEffect,
     // steps/utility.py
     CountAdjacentEnemies {
@@ -148,25 +148,25 @@ pub enum Step {
     },
     MoveSequence(MoveSequence),
     MoveUnit(MoveUnit),
-    /// `MinePathChoiceStep`: o ator escolhe quais minas atravessar (`unit` é quem anda).
+    /// `MinePathChoiceStep`: the actor chooses which mines to cross (`unit` is whoever moves).
     MinePathChoice {
         destination_key: Key,
         range: i32,
         unit: EntityId,
     },
-    /// `DirectionalMoveUnitsStep`: os inimigos de quem age no raio andam uma casa na direção
-    /// escolhida (em `direction_key`), todos de uma vez.
+    /// `DirectionalMoveUnitsStep`: the enemies of whoever acts in the radius move one tile in the
+    /// chosen direction (in `direction_key`), all at once.
     DirectionalMoveUnits {
         direction_key: Key,
         radius: i32,
     },
-    /// `TriggerMineStep`: as minas disparadas saem do tabuleiro; `victim` é quem as pisou.
+    /// `TriggerMineStep`: the triggered mines leave the board; `victim` is whoever stepped on them.
     TriggerMine {
         mines: Vec<EntityId>,
         victim: EntityId,
     },
-    /// `FastTravelSequenceStep`. `require_zone_change`: o destino tem de ser de outra zona
-    /// ("viaje para uma zona adjacente").
+    /// `FastTravelSequenceStep`. `require_zone_change`: the destination must be in another zone
+    /// ("travel to an adjacent zone").
     FastTravelSequence {
         unit: u8,
         require_zone_change: bool,
@@ -176,14 +176,14 @@ pub enum Step {
         destination_key: Key,
         require_zone_change: bool,
     },
-    /// As ações de limpar (`_clear_steps`).
+    /// The clear actions (`_clear_steps`).
     Clear {
         hero: u8,
     },
-    // Passos dos efeitos de carta (`steps/utility.rs`, `steps/movement.rs`, `steps/cards.rs`).
+    // Steps of the card effects (`steps/utility.rs`, `steps/movement.rs`, `steps/cards.rs`).
     // steps/utility.py
     RecordHex {
-        /// `unit_id`/`unit_key`: sem unidade na chave, nada é guardado.
+        /// `unit_id`/`unit_key`: with no unit in the key, nothing is stored.
         unit: UnitRef,
         output_key: Key,
     },
@@ -201,21 +201,21 @@ pub enum Step {
     CheckHeroDefeatedThisRound {
         output_key: Key,
     },
-    /// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` se a unidade da chave ainda está no
-    /// tabuleiro, senão `None`.
+    /// `CheckUnitOnBoardStep` (`steps/utility.py`): `True` if the key's unit is still on the
+    /// board, otherwise `None`.
     CheckUnitOnBoard {
         unit_key: Key,
         output_key: Key,
     },
-    /// `CheckZoneChangeStep` (`steps/utility.py`): `True` se a unidade da chave está agora numa
-    /// zona diferente da casa guardada antes, senão `None`.
+    /// `CheckZoneChangeStep` (`steps/utility.py`): `True` if the key's unit is now in a
+    /// zone different from the tile stored earlier, otherwise `None`.
     CheckZoneChange {
         unit_key: Key,
         before_hex_key: Key,
         output_key: Key,
     },
-    /// `ComputeDistanceStep` (`steps/utility.py`): a distância da unidade até outra unidade ou
-    /// até a casa guardada em `hex_key`; 0 se faltar algo.
+    /// `ComputeDistanceStep` (`steps/utility.py`): the distance from the unit to another unit or
+    /// to the tile stored in `hex_key`; 0 if something is missing.
     ComputeDistance {
         unit: UnitRef,
         other: UnitRef,
@@ -227,7 +227,7 @@ pub enum Step {
     CollectUnits(Box<utility::CountStep>),
     ForEach(Box<utility::ForEach>),
     CheckUnitType {
-        /// `unit_id`/`unit_key`: sem unidade na chave, o resultado é `False`.
+        /// `unit_id`/`unit_key`: with no unit in the key, the result is `False`.
         unit: UnitRef,
         expected: crate::engine::filters::UnitKind,
         output_key: Key,
@@ -245,7 +245,7 @@ pub enum Step {
         output_key: Key,
     },
     ComputeHex {
-        /// `None`: quem age.
+        /// `None`: whoever acts.
         origin_key: Option<Key>,
         target_key: Key,
         scale: i32,
@@ -259,7 +259,7 @@ pub enum Step {
         key_a: Key,
         key_b: Key,
         output_key: Key,
-        /// `operation="AND"`; falso é `"OR"`.
+        /// `operation="AND"`; false is `"OR"`.
         and: bool,
     },
     RecordTarget {
@@ -273,28 +273,28 @@ pub enum Step {
         target_key: Key,
         distance_key: Option<Key>,
         distance: i32,
-        /// `collision_output_key`: grava aqui se o empurrão parou num obstáculo ou na borda.
+        /// `collision_output_key`: records here whether the push stopped at an obstacle or at the edge.
         collision_key: Option<Key>,
-        /// `source_key`: de onde parte o empurrão (uma ficha, por exemplo); sem a chave ou sem
-        /// valor nela, de quem age.
+        /// `source_key`: where the push starts from (a token, for example); without the key or with no
+        /// value in it, from whoever acts.
         source_key: Option<Key>,
-        /// `ignore_obstacles`: atravessa obstáculos e para na última casa livre.
+        /// `ignore_obstacles`: crosses obstacles and stops on the last free tile.
         ignore_obstacles: bool,
     },
-    /// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): a casa da unidade de `unit_key` na
-    /// virada do turno, se estiver livre, vai para `output_key`.
+    /// `ResolveTurnStartHexStep` (`steps/movement.py`, Emmitt): the tile of the unit of `unit_key` at the
+    /// turn change, if free, goes to `output_key`.
     ResolveTurnStartHex {
         unit_key: Key,
         output_key: Key,
     },
     SwapUnits {
-        /// `unit_a_id`/`unit_a_key`: sem unidade na chave, nada acontece.
+        /// `unit_a_id`/`unit_a_key`: with no unit in the key, nothing happens.
         unit_a: UnitRef,
-        /// `unit_b_id`/`unit_b_key`: idem.
+        /// `unit_b_id`/`unit_b_key`: likewise.
         unit_b: UnitRef,
     },
-    /// `MoveTowardTargetStep` (`steps/movement.py`): anda em linha reta até a casa ao lado da
-    /// casa de `target_hex_key`. `unit`: quem anda (sem `unit_id`, quem age).
+    /// `MoveTowardTargetStep` (`steps/movement.py`): moves in a straight line to the tile next to the
+    /// tile of `target_hex_key`. `unit`: whoever moves (without `unit_id`, whoever acts).
     MoveTowardTarget {
         target_hex_key: Key,
         unit: UnitRef,
@@ -302,69 +302,69 @@ pub enum Step {
     // steps/cards.py
     ForceDiscard {
         victim_key: Key,
-        /// `immunity_source_id`: a vítima imune às ações dele não descarta.
+        /// `immunity_source_id`: the victim immune to its actions does not discard.
         immunity_source: Option<EntityId>,
     },
     ForceDiscardOrDefeat {
         victim_key: Key,
         immunity_source: Option<EntityId>,
     },
-    /// `ForceDiscardStep(card_is_basic=...)`: só as cartas básicas (`basic`) ou só as que não são.
+    /// `ForceDiscardStep(card_is_basic=...)`: only the basic cards (`basic`) or only those that are not.
     ForceDiscardKind {
         victim_key: Key,
         basic: bool,
     },
-    /// `ForceDiscardByColorStep`: a vítima descarta uma carta da cor, se tiver. A cor é `color`
-    /// ou a guardada em `color_key`.
+    /// `ForceDiscardByColorStep`: the victim discards a card of the color, if it has one. The color is `color`
+    /// or the one stored in `color_key`.
     ForceDiscardByColor {
         victim_key: Key,
         color: Option<crate::data::Color>,
         color_key: Option<Key>,
         output_key: Key,
     },
-    /// `SwapCardStep`: troca a carta da vez (a de `source_key`, se houver) com a carta alvo, no
-    /// herói que age ou no de `hero_key`.
+    /// `SwapCardStep`: swaps the turn's card (that of `source_key`, if any) with the target card, in the
+    /// acting hero or in that of `hero_key`.
     SwapCard {
         target: CardRef,
         source_key: Option<Key>,
         hero_key: Option<Key>,
     },
-    /// `SwapWithDeckCardStep`: a carta em jogo `outgoing` volta ao baralho e a carta do
-    /// baralho guardada em `incoming_key` ocupa o lugar dela.
+    /// `SwapWithDeckCardStep`: the card in play `outgoing` goes back to the deck and the deck
+    /// card stored in `incoming_key` takes its place.
     SwapWithDeckCard {
         hero: UnitRef,
         outgoing: CardRef,
         incoming_key: Key,
         facedown_if_from_discard_or_resolved: bool,
     },
-    /// `StealCoinsStep`: tira moedas de um herói e dá a quem age.
+    /// `StealCoinsStep`: takes coins from a hero and gives them to whoever acts.
     StealCoins {
         victim_key: Key,
         amount: u8,
-        /// `amount_key`: o número guardado na chave vale no lugar de `amount`.
+        /// `amount_key`: the number stored in the key applies in place of `amount`.
         amount_key: Option<Key>,
-        /// `output_key`: recebe `True` se alguma moeda foi tirada.
+        /// `output_key`: receives `True` if any coin was taken.
         output_key: Option<Key>,
     },
     // steps/selection.py
-    /// `ChooseCardColorStep`: um jogador nomeia uma das cinco cores de carta.
+    /// `ChooseCardColorStep`: a player names one of the five card colors.
     ChooseCardColor {
         output_key: Key,
-        /// `player_id_key`: quem responde (sem ele, quem age).
+        /// `player_id_key`: who answers (without it, whoever acts).
         player_key: Option<Key>,
         prompt: &'static str,
     },
     GuessCardColor(selection::GuessCardColor),
     RevealAndResolveGuess(selection::RevealAndResolveGuess),
     // steps/utility.py
-    /// `ValidateRepeatStep`: `can_repeat_action` de quem age em `output_key`, combinado com
-    /// `and_with_key` (`validação and valor da chave`).
+    /// `ValidateRepeatStep`: `can_repeat_action` of whoever acts into `output_key`, combined with
+    /// `and_with_key` (`validation and key's value`).
     ValidateRepeat {
         and_with_key: Option<Key>,
         output_key: Key,
     },
     CountCards {
-        /// `hero_id`/`hero_key`: sem eles (ou sem valor na chave), quem age.
+        /// `hero_id`/`hero_key`: without them (or with no value in the key), whoever acts.
         hero: UnitRef,
         card_container: CardContainer,
         output_key: Key,
@@ -373,14 +373,14 @@ pub enum Step {
         hero_key: Key,
         amount: u8,
     },
-    /// `GainItemStep` (`steps/cards.py`): um item de `stat` para o herói da chave.
+    /// `GainItemStep` (`steps/cards.py`): an item of `stat` for the hero of the key.
     GainItem {
         hero_key: Key,
         stat: crate::data::Stat,
         amount: i8,
     },
-    /// `CheckSoloWinStep` (`steps/cards.py`): com `threshold` moedas ou mais, o herói da chave (ou
-    /// quem age) vence sozinho. Só a A Fistful of Coins do Cutter.
+    /// `CheckSoloWinStep` (`steps/cards.py`): with `threshold` coins or more, the hero of the key (or
+    /// whoever acts) wins alone. Only Cutter's A Fistful of Coins.
     CheckSoloWin {
         hero_key: Key,
         threshold: u16,
@@ -392,20 +392,20 @@ pub enum Step {
     },
     // steps/effects.py
     CreateEffect(Box<crate::engine::active::CreateEffectStep>),
-    /// `ScheduleJourneyReturnStep` (`steps/effects.py`, Hanu): o herói inimigo trocado fica imune
-    /// no turno e a troca de volta fica agendada para o fim dele. `card` é a carta Journey
-    /// (`source_card_id`, posto por `bind_effect_cards`).
+    /// `ScheduleJourneyReturnStep` (`steps/effects.py`, Hanu): the swapped enemy hero becomes immune
+    /// for the turn and the swap back is scheduled for the end of it. `card` is the Journey card
+    /// (`source_card_id`, set by `bind_effect_cards`).
     ScheduleJourneyReturn {
         enemy_key: Key,
         move_after: bool,
         card: CardId,
     },
-    /// `ScheduleActionControlStep` (`steps/effects.py`, a ultimate do Hanu).
+    /// `ScheduleActionControlStep` (`steps/effects.py`, Hanu's ultimate).
     ScheduleActionControl {
         hero_key: Key,
     },
-    /// `SetCardInitiativeStep` (`steps/cards.py`, Hurry Up! do Hanu): só na versão de regras 12
-    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), a única do motor.
+    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): only in rules version 12
+    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), the engine's only one.
     SetCardInitiative {
         hero_key: Key,
         value: u8,
@@ -416,104 +416,104 @@ pub enum Step {
         killer: Option<EntityId>,
         tried: Vec<u16>,
     },
-    /// `RetrieveUnresolvedCardStep` (Emmitt, Alternative Timelines): o herói devolve à mão uma das
-    /// duas cartas reveladas.
+    /// `RetrieveUnresolvedCardStep` (Emmitt, Alternative Timelines): the hero returns one of the
+    /// two revealed cards to hand.
     RetrieveUnresolvedCard {
         hero: u8,
     },
-    // steps/cards.py (sem `retrieve_all_discarded`)
+    // steps/cards.py (without `retrieve_all_discarded`)
     RetrieveCard {
         card_key: Key,
-        /// `hero_key`: de quem é a carta; sem a chave, de quem age.
+        /// `hero_key`: whose the card is; without the key, whoever acts.
         hero_key: Option<Key>,
     },
-    /// `RetrieveCardStep(hero_key=..., retrieve_all_discarded=True)`: o herói da chave pega de
-    /// volta todo o descarte, uma carta de cada vez, com `CARD_RETRIEVED` para cada uma.
+    /// `RetrieveCardStep(hero_key=..., retrieve_all_discarded=True)`: the hero of the key takes
+    /// back the whole discard, one card at a time, with `CARD_RETRIEVED` for each.
     RetrieveAllDiscarded {
         hero_key: Key,
     },
-    /// `SwapItemCardStep` (`steps/cards.py`): a carta de item do herói troca de lugar com uma
-    /// carta de mesmo nível e cor que tem atributo de item (Ancestral Grace, runa Bird).
+    /// `SwapItemCardStep` (`steps/cards.py`): the hero's item card swaps places with a
+    /// card of the same level and color that has an item attribute (Ancestral Grace, Bird rune).
     SwapItemCard {
         hero_key: Key,
         item_card_key: Key,
         target_card_key: Key,
     },
-    /// `ConvertCardToItemStep` (`steps/cards.py`): a carta do baralho de `hero` guardada em
-    /// `card_key` vira item permanente (Perfect Self, da Min).
+    /// `ConvertCardToItemStep` (`steps/cards.py`): the card from the deck of `hero` stored in
+    /// `card_key` becomes a permanent item (Min's Perfect Self).
     ConvertCardToItem {
         card_key: Key,
         hero: u8,
     },
-    /// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): o texto "depois do ataque" da carta
-    /// vermelha resolvida ou descartada de `hero` (Fast as Lightning, da Min).
+    /// `ApplyAfterAttackCardTextStep` (`steps/utility.py`): the "after the attack" text of the
+    /// resolved or discarded red card of `hero` (Min's Fast as Lightning).
     ApplyAfterAttackCardText {
         hero: u8,
     },
-    /// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), só com a relação `ENEMY` (o padrão e o
-    /// único uso): guarda na `output_key` os heróis inimigos de quem age ao lado do alvo
-    /// (`target_key`) agora e que não são imunes a ele.
+    /// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), only with the `ENEMY` relation (the default and the
+    /// only use): stores in `output_key` the enemy heroes of whoever acts next to the target
+    /// (`target_key`) now and that are not immune to them.
     SnapshotAdjacentHeroes {
         target_key: Key,
         output_key: Key,
     },
-    /// `PlaceRunesStep` (`steps/markers.py`): as 4 runas do Snorri, uma abaixo de cada vez.
+    /// `PlaceRunesStep` (`steps/markers.py`): Snorri's 4 runes, one under each turn.
     PlaceRunes {
         hero: u8,
         placed: [Option<crate::data::Rune>; 4],
     },
     /// `ChooseRuneStep` (`steps/selection.py`).
     ChooseRune(Box<runes::ChooseRune>),
-    /// `PerformPrimaryActionStep` (`steps/cards.py`): a ação primária de outra carta, aninhada.
+    /// `PerformPrimaryActionStep` (`steps/cards.py`): the primary action of another card, nested.
     PerformPrimaryAction {
         card_key: Key,
-        /// `hero_id`: sem ele, quem age.
+        /// `hero_id`: without it, whoever acts.
         hero: Option<u8>,
         exclude_target_key: Option<Key>,
     },
-    /// `ForceDefenseCardMovementStep` (`steps/movement.py`): quem defendeu (a chave, ou o
-    /// `defender_id` do contexto) faz, se puder, a ação de movimento da carta com que defendeu,
-    /// em linha reta e a distância toda.
+    /// `ForceDefenseCardMovementStep` (`steps/movement.py`): whoever defended (the key, or the
+    /// context's `defender_id`) does, if able, the movement action of the card they defended with,
+    /// in a straight line and the whole distance.
     ForceDefenseCardMovement {
         defender_key: Key,
     },
-    /// `PerformCardActionStep` (`steps/cards.py`, a Mind Grip da NebKher e os feitiços do Gydion).
-    /// Caixa: os campos não cabem nos 32 bytes do `Step`, e o passo é raro.
+    /// `PerformCardActionStep` (`steps/cards.py`, NebKher's Mind Grip and Gydion's spells).
+    /// Box: the fields do not fit in the `Step`'s 32 bytes, and the step is rare.
     PerformCardAction(Box<cards::PerformCardAction>),
     // steps/spells.py (Gydion)
-    /// `CastSpellStep`: gasta um feitiço preparado dos permitidos e faz a ação dele.
+    /// `CastSpellStep`: spends a prepared spell of the allowed ones and does its action.
     CastSpell(Box<spells::CastSpell>),
-    /// `WishSequenceStep`: conta o Wish, resolve outro feitiço e confere a vitória. Fronteira de
-    /// aborto de ação.
+    /// `WishSequenceStep`: counts the Wish, resolves another spell and checks for victory. Action
+    /// abort boundary.
     WishSequence {
         caster: u8,
         started: bool,
         required: u8,
         perform_wish_action: bool,
     },
-    /// `PrepareSpellbookStep`: os feitiços gastos voltam ao livro do dono.
+    /// `PrepareSpellbookStep`: the spent spells go back to the owner's book.
     PrepareSpellbook,
-    /// `RemovePreparedSpellsStep`: tira até `max` feitiços preparados do livro (Find Familiar).
+    /// `RemovePreparedSpellsStep`: removes up to `max` prepared spells from the book (Find Familiar).
     RemovePreparedSpells {
         caster: u8,
         max: u8,
         removed: Vec<CardId>,
     },
     // steps/combat.py (Gydion)
-    /// `RestoreSpentLifeCounterStep`: o time de `hero` recupera até `amount` vidas gastas.
+    /// `RestoreSpentLifeCounterStep`: the team of `hero` recovers up to `amount` spent lives.
     RestoreSpentLifeCounter {
         hero: u8,
         amount: u8,
     },
-    /// `SwapResolvedCardsStep` (`steps/cards.py`, NebKher): duas cartas resolvidas de um herói
-    /// trocam de vaga, sem acabar com os efeitos delas.
+    /// `SwapResolvedCardsStep` (`steps/cards.py`, NebKher): two resolved cards of a hero
+    /// swap slots, without ending their effects.
     SwapResolvedCards {
         hero_key: Key,
         card_a_key: Key,
         card_b_key: Key,
     },
-    /// `LaughStep` (`steps/effects.py`, NebKher): a risada diabólica de quem age, sem perguntar;
-    /// guarda `True` em `output_key` e dispara as passivas `AFTER_LAUGH` na hora.
+    /// `LaughStep` (`steps/effects.py`, NebKher): the diabolical laughter of whoever acts, without asking;
+    /// stores `True` in `output_key` and fires the `AFTER_LAUGH` passives right away.
     Laugh {
         output_key: Key,
     },
@@ -524,7 +524,7 @@ pub enum Step {
     /// `PlaceMarkerStep` (`steps/markers.py`).
     PlaceMarker {
         marker: crate::domain::state::MarkerType,
-        /// `target_id` ou `target_key`: sem alvo, nada acontece (não cai em quem age).
+        /// `target_id` or `target_key`: with no target, nothing happens (it does not fall back to whoever acts).
         target: UnitRef,
         value: i8,
     },
@@ -532,14 +532,14 @@ pub enum Step {
     RemoveMarker {
         marker: crate::domain::state::MarkerType,
     },
-    /// `CoDirectionalDragStep` (`steps/movement.py`): a âncora vai à casa escolhida e o parceiro
-    /// anda o mesmo vetor. As chaves: âncora, parceiro, destino da âncora, destino do parceiro.
+    /// `CoDirectionalDragStep` (`steps/movement.py`): the anchor goes to the chosen tile and the partner
+    /// moves the same vector. The keys: anchor, partner, anchor's destination, partner's destination.
     CoDirectionalDrag {
         keys: [Key; 4],
         ignore_path_obstacles: bool,
         anchor_is_token: bool,
     },
-    // Fim da rodada (`src/engine/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
+    // End of the round (`src/engine/end_phase.rs`): steps/phases.py, steps/combat.py, steps/selection.py,
     // steps/cards.py, steps/movement.py
     EndPhase,
     MinionBattle,
@@ -572,10 +572,10 @@ pub enum Step {
     PlaceTokensInLine(Box<markers::PlaceTokensInLine>),
     OfferRockUltimate(markers::OfferRockUltimate),
     RemoveToken {
-        /// `token_id`/`token_key`: sem ficha na chave, nada acontece.
+        /// `token_id`/`token_key`: with no token in the key, nothing happens.
         token: UnitRef,
     },
-    /// `PlaceTurretStep`: `owner` é o `owner_id` (sem ele, quem age).
+    /// `PlaceTurretStep`: `owner` is the `owner_id` (without it, whoever acts).
     PlaceTurret {
         hex_key: Key,
         owner: Option<u8>,
@@ -702,7 +702,7 @@ impl From<selection::MultiSelect> for Step {
 }
 
 impl Step {
-    /// `DefeatUnitStep(victim_id=..., killer_id=...)`, com os padrões do Python.
+    /// `DefeatUnitStep(victim_id=..., killer_id=...)`, with Python's defaults.
     pub fn defeat(victim: EntityId, killer: Option<EntityId>) -> Step {
         Step::DefeatUnit {
             victim: UnitRef::Id(victim),
@@ -711,8 +711,8 @@ impl Step {
         }
     }
 
-    /// O que o passo grava quando `active_if` ou `skip_if` o pulam (o `should_skip` do Python):
-    /// a contagem 0, a lista vazia, e o `MoveUnit` tira a marca de sucesso. O resto não faz nada.
+    /// What the step records when `active_if` or `skip_if` skip it (Python's `should_skip`):
+    /// the count 0, the empty list, and `MoveUnit` removes the success mark. The rest does nothing.
     pub fn on_skip(&self, st: &mut State) {
         match self {
             Step::Count(c) => st.ctx.set(c.output_key, Val::Int(0)),
@@ -728,7 +728,7 @@ impl Step {
         }
     }
 
-    /// Fronteira onde o aborto de uma ação para (`_clear_to_finalize`).
+    /// Boundary where an action's abort stops (`_clear_to_finalize`).
     pub fn is_abort_boundary(&self) -> bool {
         matches!(
             self,
@@ -783,7 +783,7 @@ impl Step {
                 let Some(unit) = unit.given(st) else {
                     return StepResult::done();
                 };
-                // O evento sai mesmo que a unidade já esteja fora do tabuleiro (sem casa).
+                // The event comes out even if the unit is already off the board (with no tile).
                 let from = st.pos[unit as usize];
                 st.remove(unit);
                 st.emit(|| {
@@ -853,7 +853,7 @@ impl Step {
             Step::FlipTieBreakerCoin => {
                 let team = st.tie_breaker.other();
                 st.tie_breaker = team;
-                // `coin_face`: a moeda a favor do azul mostra a face azul; do vermelho, a laranja.
+                // `coin_face`: the coin in blue's favor shows the blue face; in red's, the orange one.
                 let face = match team {
                     crate::domain::board::Team::Blue => "BLUE",
                     crate::domain::board::Team::Red => "ORANGE",
@@ -959,7 +959,7 @@ impl Step {
                 }
                 let (unit, from) = (*unit, st.pos[*unit as usize]);
                 st.place(unit, t);
-                // O frontend anima a viagem rápida pelo UNIT_PLACED.
+                // The frontend animates the fast travel through UNIT_PLACED.
                 st.emit(|| {
                     GameEvent::new(EventType::UnitPlaced)
                         .actor(unit)
