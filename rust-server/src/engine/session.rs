@@ -1259,7 +1259,16 @@ pub fn selection_from_json(game: &Game, st: &State, hero: u8, selection: &Value)
                 .position(|c| c.id == *text)
                 .map(|c| Sel::Card(c as CardId))
         }
-        Value::Number(n) => n.as_i64().map(Sel::Int),
+        // `SELECT_NUMBER` faz `int(selection)`: `true` é 1 e um decimal perde a parte fracionária.
+        Value::Bool(b) if request.kind == ReqKind::SelectNumber => Some(Sel::Int(i64::from(*b))),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| {
+                n.as_f64()
+                    .filter(|f| request.kind == ReqKind::SelectNumber && f.abs() < 9.0e18)
+                    .map(|f| f as i64)
+            })
+            .map(Sel::Int),
         Value::Object(o) => {
             let coord = |k: &str| o.get(k)?.as_i64().and_then(|v| i8::try_from(v).ok());
             let (q, r) = (coord("q")?, coord("r")?);
