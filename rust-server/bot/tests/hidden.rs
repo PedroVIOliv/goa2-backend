@@ -12,8 +12,8 @@
 //! call by call. B12 (09/12/2026) fixed a defect that was copied from Python on purpose: the draw
 //! took off the table cards the perspective sees (see the visibility rule below). The Rust no
 //! longer equals Python there, so `oculto-jogos.jsonl.gz` has the draw (`res`) and the generator's
-//! position (`after`) **recorded again from the Rust** on 09/12/2026, at the B12 fix (branch
-//! `bot-b12`, on top of `58e6eeb`); 1,008 of its 4,879 calls changed. The inputs (the games, the
+//! position (`after`) **recorded again from the Rust** on 09/12/2026, at the B12 fix (commit
+//! `3e9a412`, `5bef1e5` on `main`, on top of `58e6eeb`); 1,008 of its 4,879 calls changed. The inputs (the games, the
 //! seeds, which decision, `force`, `prep`, and `hyp`, the path Python took, which only says which
 //! situations the calls cover) are still the ones recorded from Python. Nothing in the code
 //! draws "like Python": this is a regression of the Rust against its own record. To record again,
