@@ -1,24 +1,24 @@
-"""Mata o servidor Rust no meio da partida (SIGKILL) e confere que ela continua.
+"""Kills the Rust server in the middle of the game (SIGKILL) and checks that it goes on.
 
-Sobe o servidor de verdade numa pasta de teste, joga uma partida Arien x Brogan por WebSocket até
-haver um pedido em aberto, **mata o processo** (sem aviso, sem fechar nada) e sobe outro sobre a
-mesma pasta. Confere, com os mesmos tokens:
-  - a visão de cada jogador e o pedido em aberto (com o mesmo `request_id`) são idênticos;
-  - uma resposta ao pedido antigo vale, e o log ganha uma linha (a partida continua de onde parou);
-  - depois de um rewind aprovado por votação, matar de novo devolve o estado do rewind;
-  - com `GOA2_MAX_GAMES=1`, a partida parada sai da memória quando outra é criada e volta, igual,
-    no próximo acesso;
-  - um pedido de troca de posição inicial pendente (2 x 2, estado de tela que o log não guarda)
-    sobrevive à morte: volta nas duas visões com o mesmo id, a resposta ao id de antes vale, o pedido
-    seguinte tem id novo, e quem já confirmou a carta não deixa pedido para trás;
-  - com `GOA2_REPLAY=0`, nenhum arquivo é escrito.
+Brings up the real server on a test folder, plays an Arien x Brogan game over WebSocket until
+there is an open request, **kills the process** (no warning, closing nothing) and brings up another on the
+same folder. Checks, with the same tokens:
+  - each player's view and the open request (with the same `request_id`) are identical;
+  - an answer to the old request holds, and the log gains a line (the game goes on from where it stopped);
+  - after a rewind approved by vote, killing again returns the rewind's state;
+  - with `GOA2_MAX_GAMES=1`, the stopped game leaves memory when another is created and comes back, equal,
+    on the next access;
+  - a pending starting-position swap request (2 x 2, a screen state that the log does not keep)
+    survives the death: comes back in both views with the same id, the answer to the earlier id holds, the next
+    request has a new id, and whoever already confirmed the card leaves no request behind;
+  - with `GOA2_REPLAY=0`, no file is written.
 
-Uso (da raiz do repo; `websockets` vem do Python da referência):
+Usage (from the repo root; `websockets` comes from the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
-  $REF/.venv/bin/python tools/servidor/matar_e_continuar.py target/release/goa2-server 8046 <pasta>
+  $REF/.venv/bin/python tools/servidor/matar_e_continuar.py target/release/goa2-server 8046 <folder>
 
-Respeita a regra do PC de trabalho: o servidor sobe com `taskset -c 4-7,12-15 nice -n 19`. Sai com
-código 1 se qualquer conferência falhar.
+Respects the work PC rule: the server comes up with `taskset -c 4-7,12-15 nice -n 19`. Exits with
+code 1 if any check fails.
 """
 
 import asyncio
@@ -40,7 +40,7 @@ failures = []
 
 
 def check(ok, what):
-    print(("ok     " if ok else "FALHOU ") + what)
+    print(("ok     " if ok else "FAILED ") + what)
     if not ok:
         failures.append(what)
 
@@ -66,11 +66,11 @@ def start(extra=None, directory=DIR):
         except OSError:
             time.sleep(0.1)
     proc.kill()
-    raise RuntimeError("o servidor não subiu")
+    raise RuntimeError("the server did not come up")
 
 
 def kill(proc):
-    """SIGKILL: o processo não tem chance de fechar nem gravar nada."""
+    """SIGKILL: the process has no chance to close or write anything."""
     proc.send_signal(signal.SIGKILL)
     proc.wait()
 
@@ -94,7 +94,7 @@ NEW_GAME = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroe
 
 
 class Table:
-    """Os dois jogadores ligados, cada um com a última `STATE_UPDATE` recebida."""
+    """The two players connected, each with the last `STATE_UPDATE` received."""
 
     def __init__(self, game_id, tokens):
         self.game_id, self.tokens = game_id, tokens
@@ -115,7 +115,7 @@ class Table:
                     self.latest[hero] = msg
                 elif msg["type"] == "OVERRIDE_PROPOSED":
                     self.proposal[hero] = msg["proposal_id"]
-        except Exception:  # noqa: BLE001  (a conexão cai quando o servidor é morto)
+        except Exception:  # noqa: BLE001  (the connection drops when the server is killed)
             pass
 
     async def say(self, hero, msg, wait=0.4):
@@ -132,7 +132,7 @@ class Table:
                 pass
 
     async def fresh(self):
-        """Pede a visão de cada um e devolve `{view, input_request, awaiting_input}` por herói."""
+        """Asks for each one's view and returns `{view, input_request, awaiting_input}` per hero."""
         self.latest.clear()
         for hero in self.tokens:
             await self.say(hero, {"type": "GET_VIEW"}, 0.3)
@@ -140,7 +140,7 @@ class Table:
                 for h, m in self.latest.items()}
 
     async def play(self, decisions):
-        """O planejamento (primeira carta) e `decisions` respostas (primeira opção)."""
+        """Planning (first card) and `decisions` answers (first option)."""
         for hero in self.tokens:
             st = (await self.fresh())[hero]
             me = next(h for t in st["view"]["teams"].values() for h in t["heroes"] if h["id"] == hero)
@@ -169,10 +169,10 @@ def open_request(views):
 
 
 async def scenario_kill():
-    print("== SIGKILL no meio da partida ==")
+    print("== SIGKILL in the middle of the game ==")
     server = start()
     status, created = http("POST", "/games", NEW_GAME)
-    check(status == 201, "partida criada")
+    check(status == 201, "game created")
     game_id = created["game_id"]
     tokens = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
     table = Table(game_id, tokens)
@@ -180,30 +180,30 @@ async def scenario_kill():
     played = await table.play(3)
     before = await table.fresh()
     request = open_request(before)
-    check(played == 3 and request is not None, f"{played} respostas jogadas e um pedido em aberto")
+    check(played == 3 and request is not None, f"{played} answers played and an open request")
     lines_before = len(log_lines(game_id))
-    check(lines_before == 1 + 2 + played, f"o log tem {lines_before} linhas (cabeçalho, 2 cartas, {played} respostas)")
+    check(lines_before == 1 + 2 + played, f"the log has {lines_before} lines (header, 2 cards, {played} answers)")
     await table.close()
     kill(server)
-    check(server.returncode == -signal.SIGKILL, "servidor morto com SIGKILL")
+    check(server.returncode == -signal.SIGKILL, "server killed with SIGKILL")
 
     server = start()
     status, again = http("GET", f"/games/{game_id}/spectator-token", token=next(iter(tokens.values())))
-    check(status == 200 and again["spectator_token"] == created["spectator_token"], "os tokens valem depois da volta")
+    check(status == 200 and again["spectator_token"] == created["spectator_token"], "the tokens hold after coming back")
     table = Table(game_id, tokens)
     await table.open()
     after = await table.fresh()
-    check(after == before, "a visão de cada jogador e o pedido em aberto são idênticos")
-    check(open_request(after)["request_id"] == request["request_id"], "o `request_id` aberto é o mesmo")
-    # Responde ao pedido de antes da morte.
+    check(after == before, "each player's view and the open request are identical")
+    check(open_request(after)["request_id"] == request["request_id"], "the open `request_id` is the same")
+    # Answers the request from before the death.
     hero = next(h for h, s in after.items() if s["input_request"])
     options = request.get("options") or request.get("valid_options")
     pick = options[0]["id"] if isinstance(options[0], dict) else options[0]
     table.latest.clear()
     await table.say(hero, {"type": "SUBMIT_INPUT", "request_id": request["request_id"], "selection": pick})
-    check(len(log_lines(game_id)) == lines_before + 1, "a resposta ao pedido antigo vale e o log ganha uma linha")
+    check(len(log_lines(game_id)) == lines_before + 1, "the answer to the old request holds and the log gains a line")
 
-    print("== rewind por votação, depois SIGKILL ==")
+    print("== rewind by vote, then SIGKILL ==")
     first, second = tokens
     total = len(log_lines(game_id)) - 1
     target = max(1, total - 2)
@@ -211,17 +211,17 @@ async def scenario_kill():
     await table.say(second, {"type": "VOTE_OVERRIDE", "proposal_id": table.proposal[second], "approve": True})
     lines = log_lines(game_id)
     check(lines[-1]["type"] == "ov_rewind" and lines[-1]["to"] == target and len(lines) == total + 2,
-          "o rewind foi aprovado e o log só cresceu (a linha `ov_rewind` no fim)")
+          "the rewind was approved and the log only grew (the `ov_rewind` line at the end)")
     rewound = await table.fresh()
     await table.close()
     kill(server)
     server = start()
     table = Table(game_id, tokens)
     await table.open()
-    check(await table.fresh() == rewound, "depois do rewind e de um SIGKILL a partida volta igual")
+    check(await table.fresh() == rewound, "after the rewind and a SIGKILL the game comes back equal")
     await table.close()
 
-    print("== GOA2_MAX_GAMES=1: a parada sai da memória e volta ==")
+    print("== GOA2_MAX_GAMES=1: the stopped one leaves memory and comes back ==")
     kill(server)
     server = start({"GOA2_MAX_GAMES": "1"})
     table = Table(game_id, tokens)
@@ -230,28 +230,28 @@ async def scenario_kill():
     await table.close()
     await asyncio.sleep(0.3)
     status, other = http("POST", "/games", NEW_GAME)
-    check(status == 201, "com o teto cheio, a partida parada sai da memória e a criação passa")
+    check(status == 201, "with the cap full, the stopped game leaves memory and the creation goes through")
     other_tokens = {p["hero_id"]: p["token"] for p in other["player_tokens"]}
     keep = Table(other["game_id"], other_tokens)
-    await keep.open()  # a nova tem conexão: só a primeira pode sair
+    await keep.open()  # the new one has a connection: only the first can leave
     status, _ = http("POST", "/games", NEW_GAME)
-    check(status == 503, "com todas as partidas conectadas, a criação recebe 503")
+    check(status == 503, "with every game connected, the creation gets 503")
     await keep.close()
     await asyncio.sleep(0.3)
     table = Table(game_id, tokens)
     await table.open()
-    check(await table.fresh() == snapshot, "a partida que saiu da memória volta do log, idêntica")
+    check(await table.fresh() == snapshot, "the game that left memory comes back from the log, identical")
     await table.close()
     kill(server)
 
 
 async def scenario_swaps():
-    print("== pedido de troca pendente, depois SIGKILL (2 x 2) ==")
+    print("== pending swap request, then SIGKILL (2 x 2) ==")
     server = start()
     game = {"map_name": "forgotten_island", "red_heroes": ["Arien", "Rowenna"],
             "blue_heroes": ["Brogan", "Misa"], "game_type": "LONG", "cheats_enabled": True}
     status, created = http("POST", "/games", game)
-    check(status == 201, "partida 2 x 2 criada")
+    check(status == 201, "2 x 2 game created")
     game_id = created["game_id"]
     tokens = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
     arien, rowenna = "hero_arien", "hero_rowenna"
@@ -267,8 +267,8 @@ async def scenario_swaps():
     await swap(table, arien, op="request_swap", target=rowenna)
     await table.say(rowenna, {"type": "GET_VIEW"})
     asked = requests(table, rowenna)
-    check(len(asked) == 1, "o pedido aparece para quem foi pedido")
-    check(len(log_lines(game_id)) == 1, "pedir não vai para o log")
+    check(len(asked) == 1, "the request shows up for the one requested")
+    check(len(log_lines(game_id)) == 1, "requesting does not go to the log")
     await table.close()
     kill(server)
 
@@ -278,13 +278,13 @@ async def scenario_swaps():
     for hero in (arien, rowenna):
         await table.say(hero, {"type": "GET_VIEW"}, 0.3)
     check(requests(table, rowenna) == asked and requests(table, arien) == asked,
-          "depois do SIGKILL o pedido volta nas duas visões, com o mesmo id")
+          "after the SIGKILL the request comes back in both views, with the same id")
     await swap(table, rowenna, op="respond_swap", request_id=asked[0]["id"], accept=True)
-    check(log_lines(game_id)[-1]["type"] == "starting_position", "a resposta ao id de antes da morte vale (a troca entra no log)")
+    check(log_lines(game_id)[-1]["type"] == "starting_position", "the answer to the id from before the death holds (the swap enters the log)")
     await swap(table, arien, op="request_swap", target=rowenna)
     await table.say(rowenna, {"type": "GET_VIEW"}, 0.3)
     again = requests(table, rowenna)
-    check(len(again) == 1 and again[0]["id"] != asked[0]["id"], "o pedido seguinte tem id novo")
+    check(len(again) == 1 and again[0]["id"] != asked[0]["id"], "the next request has a new id")
     await table.close()
     kill(server)
 
@@ -292,11 +292,11 @@ async def scenario_swaps():
     table = Table(game_id, tokens)
     await table.open()
     await table.say(rowenna, {"type": "GET_VIEW"}, 0.3)
-    check(requests(table, rowenna) == again, "o segundo pedido também volta")
+    check(requests(table, rowenna) == again, "the second request also comes back")
     me = next(h for t in table.latest[rowenna]["view"]["teams"].values() for h in t["heroes"] if h["id"] == rowenna)
     await table.say(rowenna, {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"]})
     await table.say(arien, {"type": "GET_VIEW"}, 0.3)
-    check(requests(table, arien) == [], "quem confirma a carta apaga o pedido")
+    check(requests(table, arien) == [], "whoever confirms the card erases the request")
     await table.close()
     kill(server)
 
@@ -304,13 +304,13 @@ async def scenario_swaps():
     table = Table(game_id, tokens)
     await table.open()
     await table.say(arien, {"type": "GET_VIEW"}, 0.3)
-    check(requests(table, arien) == [], "e o pedido apagado não volta depois de outra morte")
+    check(requests(table, arien) == [], "and the erased request does not come back after another death")
     await table.close()
     kill(server)
 
 
 async def scenario_off():
-    print("== GOA2_REPLAY=0: nada em disco ==")
+    print("== GOA2_REPLAY=0: nothing on disk ==")
     off = os.path.join(DIR, "off")
     os.makedirs(off, exist_ok=True)
     server = start({"GOA2_REPLAY": "0"}, directory=off)
@@ -323,14 +323,14 @@ async def scenario_off():
     await table.say(first, {"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 1})
     await table.say(second, {"type": "VOTE_OVERRIDE", "proposal_id": table.proposal[second], "approve": True})
     check(not os.path.exists(os.path.join(off, "replays")) and not os.path.exists(os.path.join(off, "games")),
-          "nenhuma pasta de log nem de meta foi criada")
+          "no log or meta folder was created")
     status, history = http("GET", f"/games/{created['game_id']}/overrides/history", token=tokens[first])
-    check(status == 200 and history == {"total": 0, "decisions": []}, "o histórico é uma lista vazia")
+    check(status == 200 and history == {"total": 0, "decisions": []}, "the history is an empty list")
     await table.close()
     kill(server)
     server = start({"GOA2_REPLAY": "0"}, directory=off)
     status, _ = http("GET", f"/games/{created['game_id']}/spectator-token", token=tokens[first])
-    check(status == 401, "sem log a partida não volta depois de um reinício")
+    check(status == 401, "without a log the game does not come back after a restart")
     kill(server)
 
 
@@ -340,7 +340,7 @@ async def main():
     await scenario_kill()
     await scenario_swaps()
     await scenario_off()
-    print("FALHAS:" if failures else "tudo certo", *failures, sep="\n  " if failures else " ")
+    print("FAILURES:" if failures else "all good", *failures, sep="\n  " if failures else " ")
     sys.exit(1 if failures else 0)
 
 

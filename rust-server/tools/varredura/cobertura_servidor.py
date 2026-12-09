@@ -1,41 +1,41 @@
-"""Roda as sondas do servidor (`tools/servidor/`) contra o servidor Python sob o `coverage.py`.
+"""Runs the server probes (`tools/servidor/`) against the Python server under `coverage.py`.
 
-Parte 2 da varredura (`docs/varredura-python.md`). O servidor de referência sobe com
-`python -m coverage run subir_python.py`; as sondas rodam como sempre (a mesma linha de comando de
-`docs/pesquisa/servidor-rust.md`, seção 7, com `--silencio 0.7` por causa da carga do PC) e o
-servidor é parado com SIGINT (o uvicorn fecha em ordem e o coverage grava o dado). As sondas que não
-sobem servidor (`gravar_prejogo.py`, `gravar_relogio.py`, `gravar_overrides.py`) rodam sob o
-`coverage run` direto, com a saída num temporário.
+Part 2 of the sweep (`docs/varredura-python.md`). The reference server comes up with
+`python -m coverage run subir_python.py`; the probes run as always (the same command line as
+`docs/pesquisa/servidor-rust.md`, section 7, with `--silencio 0.7` because of the PC's load) and the
+server is stopped with SIGINT (uvicorn closes in order and coverage writes the data). The probes that do not
+bring up a server (`gravar_prejogo.py`, `gravar_relogio.py`, `gravar_overrides.py`) run under
+`coverage run` directly, with the output in a temporary.
 
-Uso (da raiz do repo; portas a partir de 8360, que têm de estar livres: `ss -ltn`):
+Usage (from the repo root; ports from 8360 on, which have to be free: `ss -ltn`):
 
   W=/home/jonathan/.claude/jobs/fb16804f/tmp/f15
   taskset -c 4-7,12-15 nice -n 19 python3 tools/varredura/cobertura_servidor.py --work $W --porta 8360
 
-O que roda, na ordem (cada passo é um arquivo em `<work>/servidor/<passo>.log`, e `feito.txt` ao lado
-deixa retomar):
-  sessao-*      `gravar_sessao.py`: o jogo, o desfazer (`--rollback-a-cada`), o rewind, o relógio, o
-                pré-jogo, a sala e os overrides
+What runs, in order (each step is a file in `<work>/servidor/<step>.log`, and `feito.txt` beside it
+lets it resume):
+  sessao-*      `gravar_sessao.py`: the game, the undo (`--rollback-a-cada`), the rewind, the clock, the
+                pre-game, the room and the overrides
   draft         `gravar_draft.py`
-  bots-*        `gravar_bots.py` nos 3 cenários (a tabela de criação só no primeiro)
-  replays       `jogar_ate_o_fim.py` e `comparar_replays.py` com dois servidores Python (os dois lados do
-                comparador; só para exercitar as rotas de replay, link e relatório do Python)
-  limite        `sonda_limite.py` (com `GOA2_CREATE_LIMIT_PER_HOUR=3`), e a variante `--rascunhos`
-  prejogo, relogio, overrides   as sondas sem servidor
-  rest          `gravar_rest.py` (as dez rotas REST de jogada: a partida de 150 jogadas, a com `--relogio` e a
-                `--relogio --tipo QUICK 4000`, que vai ao fim da partida)
-  reinicio      `reiniciar.py python` (mata o servidor Python por SIGKILL e SIGTERM e sobe de novo na mesma
-                pasta), sem e com `--relogio`; o servidor sobe sob o `coverage` por `GOA2_PY_LAUNCH`
-  cors          `sonda_cors.py`, com as variáveis `GOA2_CORS_*` e com `--desligado`
-  fecho         `fecho_partida.py` (uma partida inteira, até o `GAME_OVER`, com desfazer, rewind, reconexão e
-                `PING`) contra `fecho_subir_python.py`
+  bots-*        `gravar_bots.py` in the 3 scenarios (the creation table only in the first)
+  replays       `jogar_ate_o_fim.py` and `comparar_replays.py` with two Python servers (both sides of the
+                comparator; only to exercise Python's replay, link and report routes)
+  limite        `sonda_limite.py` (with `GOA2_CREATE_LIMIT_PER_HOUR=3`), and the `--rascunhos` variant
+  prejogo, relogio, overrides   the probes without a server
+  rest          `gravar_rest.py` (the ten REST move routes: the 150-move game, the one with `--relogio` and the
+                `--relogio --tipo QUICK 4000`, which goes to the end of the game)
+  reinicio      `reiniciar.py python` (kills the Python server by SIGKILL and SIGTERM and brings it up again on the same
+                folder), without and with `--relogio`; the server comes up under `coverage` through `GOA2_PY_LAUNCH`
+  cors          `sonda_cors.py`, with the `GOA2_CORS_*` variables and with `--desligado`
+  fecho         `fecho_partida.py` (a whole game, up to the `GAME_OVER`, with undo, rewind, reconnection and
+                `PING`) against `fecho_subir_python.py`
 
-Desde a versão 4 o grupo `sessao` inclui também `--passa`, `--sala --razzle`, a sessão completa (`--prejogo
---varia --rollback-a-cada 7 --overrides-em 60 --rewind-em 90`), `--relogio --varia` e `--torta` (a bateria de
-respostas tortas, em pedidos de tipos diferentes: `CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER` e `UPGRADE_PHASE`).
+Since version 4 the `sessao` group also includes `--passa`, `--sala --razzle`, the full session (`--prejogo
+--varia --rollback-a-cada 7 --overrides-em 60 --rewind-em 90`), `--relogio --varia` and `--torta` (the battery of
+malformed answers, on requests of different types: `CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER` and `UPGRADE_PHASE`).
 
-Fica de fora: `matar_e_continuar.py` (mata o servidor Rust), o Playwright (`playwright_fecho.mjs`, que dirige o
-frontend contra o Rust) e a volta do disco do Python.
+Left out: `matar_e_continuar.py` (kills the Rust server), Playwright (`playwright_fecho.mjs`, which drives the
+frontend against Rust) and the Python's return from disk.
 """
 
 import argparse
@@ -75,15 +75,15 @@ class Servidor:
             except Exception:
                 time.sleep(0.5)
         self.stop()
-        raise RuntimeError(f"servidor da porta {port} não subiu")
+        raise RuntimeError(f"server on port {port} did not come up")
 
     def stop(self):
         self.proc.send_signal(signal.SIGINT)
         try:
             self.proc.wait(60)
         except subprocess.TimeoutExpired:
-            self.proc.kill()  # o dado do coverage deste processo se perde
-            print(f"AVISO: servidor {self.port} não parou com SIGINT", flush=True)
+            self.proc.kill()  # this process's coverage data is lost
+            print(f"WARNING: server {self.port} did not stop with SIGINT", flush=True)
         self.log.close()
 
 
@@ -92,7 +92,7 @@ def shutil_rmtree(path):
 
 
 def run(work, name, cmd, env_extra=None, timeout=3600):
-    """Roda uma sonda; devolve o código de saída. Falha de sonda não para a varredura."""
+    """Runs a probe; returns the exit code. A probe failure does not stop the sweep."""
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src", "PYTHONDONTWRITEBYTECODE": "1",
            **(env_extra or {})}
     t0 = time.time()
@@ -102,7 +102,7 @@ def run(work, name, cmd, env_extra=None, timeout=3600):
                                   timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             code = -1
-    print(f"{name}: código {code} em {time.time() - t0:.0f}s", flush=True)
+    print(f"{name}: code {code} in {time.time() - t0:.0f}s", flush=True)
     return code
 
 
@@ -115,13 +115,13 @@ def main():
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--porta", type=int, default=8360)
     ap.add_argument("--silencio", default="0.7")
-    ap.add_argument("--so", action="append", help="só estes grupos: sessao, draft, bots, replays, limite, "
-                    "sem-servidor, rest, reinicio, cors, fecho, ou o nome de uma sessão (sessao-torta-upgrade)")
+    ap.add_argument("--so", action="append", help="only these groups: sessao, draft, bots, replays, limite, "
+                    "sem-servidor, rest, reinicio, cors, fecho, or the name of a session (sessao-torta-upgrade)")
     a = ap.parse_args()
     work = a.work.resolve()
     (work / "servidor").mkdir(parents=True, exist_ok=True)
-    # O servidor Python assa os links e confere o log no fim da partida em processos filhos
-    # (`workers.py`, um `ProcessPoolExecutor`): sem `concurrency = multiprocessing` esse código some do dado.
+    # The Python server bakes the links and checks the log at the end of the game in child processes
+    # (`workers.py`, a `ProcessPoolExecutor`): without `concurrency = multiprocessing` this code vanishes from the data.
     rc = (work / "coveragerc").read_text()
     (work / "coveragerc-servidor").write_text(rc.rstrip() + "\nconcurrency = multiprocessing\nsigterm = True\n")
     out = work / "servidor" / "saidas"
@@ -131,8 +131,8 @@ def main():
     P = a.porta
     want = lambda g: not a.so or g in a.so  # noqa: E731
 
-    # --- um servidor para as sondas de sessão, draft, bots e replays
-    so_sessoes = [x for x in (a.so or []) if x.startswith("sessao-")]  # uma sessão só: `--so sessao-torta-upgrade`
+    # --- one server for the session, draft, bots and replays probes
+    so_sessoes = [x for x in (a.so or []) if x.startswith("sessao-")]  # one session only: `--so sessao-torta-upgrade`
     if any(want(g) for g in ("sessao", "draft", "bots")) or so_sessoes:
         srv = Servidor(work, P, "principal", {"GOA2_TEST_DRAFT_SEED": "1", "GOA2_TEST_SEED": "7"})
         try:
@@ -146,7 +146,7 @@ def main():
                     ("sessao-prejogo", ["sessao-prejogo.jsonl", 80, "--prejogo"]),
                     ("sessao-sala", ["sessao-sala.jsonl", 60, "--sala"]),
                     ("sessao-overrides", ["sessao-overrides.jsonl", 80, "--overrides-em", 30]),
-                    # Versão 4: o que as fatias F11 a F14 e os lotes A e B acrescentaram à sonda.
+                    # Version 4: what the F11 to F14 slices and batches A and B added to the probe.
                     ("sessao-passa", ["sessao-passa.jsonl", 40, "--passa"]),
                     ("sessao-razzle", ["sessao-razzle.jsonl", 60, "--sala", "--razzle"]),
                     ("sessao-completa", ["sessao-completa.jsonl", 120, "--prejogo", "--varia", "--rollback-a-cada", 7,
@@ -176,8 +176,8 @@ def main():
         finally:
             srv.stop()
 
-    # --- replays: o comparador quer dois servidores e o mesmo log nos dois. Aqui são dois Python (nos
-    # dois lados vale o mesmo código), só para exercitar as rotas de replay, link e relatório.
+    # --- replays: the comparator wants two servers and the same log on both. Here they are two Pythons (on
+    # both sides the same code holds), only to exercise Python's replay, link and report routes.
     if want("replays"):
         sa, sb = Servidor(work, P + 2, "replays-a"), Servidor(work, P + 3, "replays-b")
         try:
@@ -198,13 +198,13 @@ def main():
                 run(work, "replays", [PY, str(SONDAS / "comparar_replays.py"), "--py", str(sa.port), "--rs", str(sb.port),
                                       "--replay", done, "--parcial", part, "--vivas-py", str(vivas["py"]),
                                       "--vivas-rs", str(vivas["rs"])])
-            except Exception as exc:  # a partida não chegou ao fim
-                print(f"replays: não rodou ({exc})", flush=True)
+            except Exception as exc:  # the game did not reach the end
+                print(f"replays: did not run ({exc})", flush=True)
         finally:
             sa.stop()
             sb.stop()
 
-    # --- o limite de criação por IP precisa de um servidor com o teto baixo
+    # --- the per-IP creation limit needs a server with a low cap
     if want("limite"):
         for name, extra in (("limite", []), ("limite-rascunhos", ["--rascunhos"])):
             srv = Servidor(work, P + 1, name, {"GOA2_CREATE_LIMIT_PER_HOUR": "3"})
@@ -213,7 +213,7 @@ def main():
             finally:
                 srv.stop()
 
-    # --- as dez rotas REST de jogada (lote B)
+    # --- the ten REST move routes (batch B)
     if want("rest"):
         srv = Servidor(work, P + 4, "rest")
         try:
@@ -224,7 +224,7 @@ def main():
         finally:
             srv.stop()
 
-    # --- o reinício do servidor com partida em andamento (lote B): o script sobe e mata o servidor
+    # --- the server restart with a game in progress (batch B): the script brings up and kills the server
     if want("reinicio"):
         launch = f"{PY} -m coverage run --rcfile={work}/coveragerc-servidor"
         for name, extra in (("reinicio", []), ("reinicio-relogio", ["--relogio"])):
@@ -233,9 +233,9 @@ def main():
             run(work, name, [PY, str(SONDAS / "reiniciar.py"), "python", str(P + 7), str(dados),
                              str(out / f"{name}.jsonl"), *extra], env_extra={"GOA2_PY_LAUNCH": launch})
 
-    # --- o CORS opcional (lote B): o mesmo roteiro com as variáveis e sem elas
+    # --- the optional CORS (batch B): the same script with the variables and without them
     if want("cors"):
-        com = {"GOA2_CORS_ORIGINS": "http://app.test, http://outra.test",
+        com = {"GOA2_CORS_ORIGINS": "http://app.test, http://other.test",
                "GOA2_CORS_ORIGIN_REGEX": r"https://.*\.dev\.test(:\d+)?"}
         for name, env, extra in (("cors", com, []), ("cors-desligado", {}, ["--desligado"])):
             srv = Servidor(work, P + 5, name, env)
@@ -244,7 +244,7 @@ def main():
             finally:
                 srv.stop()
 
-    # --- o fecho (F14): uma partida inteira, até o GAME_OVER, com tudo o que a sonda sabe fazer
+    # --- the closing (F14): a whole game, up to the GAME_OVER, with everything the probe can do
     if want("fecho"):
         srv = Servidor(work, P + 6, "fecho", {"GOA2_TEST_SEED": "20261208"}, script="fecho_subir_python.py")
         try:
@@ -254,7 +254,7 @@ def main():
         finally:
             srv.stop()
 
-    # --- as sondas que montam o jogo à mão, sem servidor
+    # --- the probes that build the game by hand, without a server
     if want("sem-servidor"):
         with tempfile.TemporaryDirectory(prefix="sondas-", dir=work) as tmp:
             for name, script in (("prejogo", "gravar_prejogo.py"), ("relogio", "gravar_relogio.py"),

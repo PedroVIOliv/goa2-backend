@@ -1,20 +1,20 @@
-"""Confere os bots `heuristic` e `ismcts` do servidor Rust contra o Python (B11a), de ponta a ponta.
+"""Checks the Rust server's `heuristic` and `ismcts` bots against Python (B11a), end to end.
 
-Sobe o servidor Python de referência e o servidor Rust, **com a mesma semente** (`GOA2_TEST_SEED`: a
-primeira partida de cada um tem o mesmo `game_id` e as mesmas sementes de bot), grava a mesma sonda
-(`gravar_bots.py`) num e noutro, para os dois e compara: a saída de texto e a tabela de criação
-(`comparar_bots.py`), a sessão quadro a quadro (`comparar_sessoes.py`, menos no cenário `bots`) e os
-dois logs de decisões (`cruzar_log.py --iguais`). Mede o pico de memória e de threads do Rust.
+Brings up the reference Python server and the Rust server, **with the same seed** (`GOA2_TEST_SEED`: the
+first game of each has the same `game_id` and the same bot seeds), records the same probe
+(`gravar_bots.py`) on one and the other, for both and compares: the text output and the creation table
+(`comparar_bots.py`), the frame-by-frame session (`comparar_sessoes.py`, except in the `bots` scenario) and the
+two decision logs (`cruzar_log.py --iguais`). Measures Rust's memory and thread peak.
 
-Roda nas cpus livres (`taskset -c 4-7,12-15 nice -n 19`). Só encerra os processos que abriu.
+Runs on the free cpus (`taskset -c 4-7,12-15 nice -n 19`). It only ends the processes it opened.
 
-Uso (da raiz do repo; `cargo build --release -p goa2-server --example refazer_log` antes):
+Usage (from the repo root; `cargo build --release -p goa2-server --example refazer_log` first):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
-  python3 tools/servidor/conferir_bots.py <pasta de saída> --semente 7 --portas 8520 8521 \\
+  python3 tools/servidor/conferir_bots.py <output folder> --semente 7 --portas 8520 8521 \\
       -- --cenario bots --bot ismcts --iteracoes 9 --prazo 15 --tempo 900 --sem-tabela
 
-O que vem depois de `--` vai para o `gravar_bots.py`. `--trabalhadores N` põe `GOA2_SEARCH_WORKERS=N`
-nos dois servidores; `--prefixo` compara só até onde o menor log chega (partida cortada pelo tempo).
+What comes after `--` goes to `gravar_bots.py`. `--trabalhadores N` sets `GOA2_SEARCH_WORKERS=N`
+on both servers; `--prefixo` compares only up to where the shorter log reaches (game cut by the time).
 """
 
 import argparse
@@ -40,7 +40,7 @@ def esperar_porta(porta, limite=60):
             if s.connect_ex(("127.0.0.1", porta)) == 0:
                 return
         time.sleep(0.1)
-    raise SystemExit(f"a porta {porta} não abriu em {limite} s")
+    raise SystemExit(f"port {porta} did not open within {limite} s")
 
 
 def porta_livre(porta):
@@ -60,13 +60,13 @@ def status_kb(pid, chave):
 
 
 class Medidor(threading.Thread):
-    """Amostra o pico de memória residente e de threads de um processo (a cada 50 ms)."""
+    """Samples the peak resident memory and threads of a process (every 50 ms)."""
 
     def __init__(self, pid):
         super().__init__(daemon=True)
         self.pid, self.parar = pid, threading.Event()
         self.rss_kb = self.threads = 0
-        self.serie = []  # a memória residente (MB) a cada 10 s: o que não cresce com o tempo fica reto
+        self.serie = []  # the resident memory (MB) every 10 s: what does not grow with time stays flat
 
     def run(self):
         proxima = time.monotonic()
@@ -81,7 +81,7 @@ class Medidor(threading.Thread):
 
 
 def resumo(valores):
-    """n, mediana, p95 e máximo, em segundos."""
+    """n, median, p95 and maximum, in seconds."""
     if not valores:
         return "n=0"
     v = sorted(valores)
@@ -90,7 +90,7 @@ def resumo(valores):
 
 
 def busca_no_log(caminho):
-    """O `search_wall` de cada decisão de busca que o servidor loga (`ismcts: ok ...`, nível DEBUG)."""
+    """The `search_wall` of each search decision the server logs (`ismcts: ok ...`, DEBUG level)."""
     achados = []
     for linha in open(caminho, errors="replace"):
         achado = re.search(r"ismcts: ok .*search_wall=([0-9.]+)s", linha)
@@ -100,8 +100,8 @@ def busca_no_log(caminho):
 
 
 def reacao_do_bot(sessao):
-    """Do que o humano manda ao primeiro `STATE_UPDATE` que ele recebe depois: o que o cliente espera
-    até ver a jogada do bot (inclui a decisão, a fila e o envio)."""
+    """From what the human sends to the first `STATE_UPDATE` they receive afterwards: what the client waits
+    until seeing the bot's move (includes the decision, the queue and the send)."""
     quadros = [json.loads(l) for l in open(sessao)]
     humano = next((f["conn"] for f in quadros if f["dir"] == "send" and f["conn"] != "spectator"), None)
     esperas, enviado = [], None
@@ -127,10 +127,10 @@ def main():
     ap.add_argument("--cpus", default="4-7,12-15")
     ap.add_argument("--trabalhadores", type=int, default=1)
     ap.add_argument("--prefixo", action="store_true")
-    ap.add_argument("--so-rust", action="store_true", help="não sobe o Python (só grava e mede o Rust)")
+    ap.add_argument("--so-rust", action="store_true", help="does not bring up Python (only records and measures Rust)")
     ap.add_argument("--cem", action="store_true",
-                    help="a sonda é `cem_partidas_bots.py` (várias partidas, sem comparar): só mede o Rust")
-    # O que vem depois de `--` é da sonda (`gravar_bots.py`) e não passa pelo `argparse`.
+                    help="the probe is `cem_partidas_bots.py` (several games, no comparing): only measures Rust")
+    # What comes after `--` is the probe's (`gravar_bots.py`) and does not go through `argparse`.
     argv = sys.argv[1:]
     corte = argv.index("--") if "--" in argv else len(argv)
     args, sonda = ap.parse_args(argv[:corte]), argv[corte + 1 :]
@@ -143,7 +143,7 @@ def main():
     portas = {"py": py_porta, "rs": rs_porta}
     for lado in lados:
         if not porta_livre(portas[lado]):
-            raise SystemExit(f"a porta {portas[lado]} está ocupada")
+            raise SystemExit(f"port {portas[lado]} is busy")
         os.makedirs(os.path.join(saida, "servidor-" + lado), exist_ok=True)
     comum = {"GOA2_TEST_SEED": str(args.semente), "GOA2_SEARCH_WORKERS": str(args.trabalhadores),
              "GOA2_CREATE_LIMIT_PER_HOUR": "100000", "GOA2_LOG_LEVEL": "DEBUG"}
@@ -194,10 +194,10 @@ def main():
                 servidor.kill()
                 servidor.wait()
         print(f"{lado}: {medidas[lado]}", flush=True)
-        print(f"{lado}: decisões de busca no log do servidor: "
+        print(f"{lado}: search decisions in the server log: "
               f"{resumo(busca_no_log(os.path.join(saida, f'servidor-{lado}.log')))}", flush=True)
         if cenario != "bots" and not args.cem:
-            print(f"{lado}: espera do cliente pela jogada do bot: "
+            print(f"{lado}: client wait for the bot's move: "
                   f"{resumo(reacao_do_bot(os.path.join(saida, f'{lado}.jsonl')))}", flush=True)
         mortos += medidas[lado]["codigo"] != 0
     if args.so_rust or args.cem:

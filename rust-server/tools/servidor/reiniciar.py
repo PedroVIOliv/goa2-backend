@@ -1,38 +1,38 @@
-"""Reinicia o servidor no meio da partida e grava o que cada jogador vê antes e depois (lote B, item 9).
+"""Restarts the server in the middle of the game and records what each player sees before and after (batch B, item 9).
 
-Serve para o servidor Python de referência e para o Rust: a mesma sonda nos dois, com a mesma
-semente, tem de dar as mesmas visões. O servidor é subido e morto por aqui (a pasta de dados é a
-mesma entre os reinícios), e tudo vai pelo REST, que o Python e o Rust atendem pela mesma transação
-dos comandos de WebSocket.
+Serves the reference Python server and Rust: the same probe on both, with the same
+seed, has to give the same views. The server is brought up and killed from here (the data folder is the
+same across restarts), and everything goes through REST, which Python and Rust serve through the same transaction
+as the WebSocket commands.
 
-Uso (da raiz do repo, com o Python da referência):
+Usage (from the repo root, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
-  python3 tools/servidor/reiniciar.py python 8280 <pasta> <saida.jsonl> [--relogio]
-  python3 tools/servidor/reiniciar.py rust 8281 <pasta> <saida.jsonl> --semente <a do Python>
+  python3 tools/servidor/reiniciar.py python 8280 <folder> <output.jsonl> [--relogio]
+  python3 tools/servidor/reiniciar.py rust 8281 <folder> <output.jsonl> --semente <Python's>
       [--binario target/release/goa2-server]
   python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl>
 
-A semente do Python sai da primeira linha de `<pasta>/replays/<id>.jsonl` (o script a imprime no
-fim); o Rust a recebe por `GOA2_TEST_SEED`.
+Python's seed comes from the first line of `<folder>/replays/<id>.jsonl` (the script prints it at the
+end); Rust receives it through `GOA2_TEST_SEED`.
 
-O roteiro (cada marca `reinício` é uma morte e uma subida na mesma pasta):
- 1. a mesa em planejamento com uma carta confirmada e a outra não: SIGKILL; as três visões;
- 2. a outra confirma; a resolução anda até um pedido em aberto: SIGKILL; as três visões; se o pedido
-    ficou com o mesmo `request_id` (o Rust o guarda, o Python o refaz: é a diferença que o
-    comparador aceita, e `matar_e_continuar.py` confere que o Rust aceita o id de antes); mais
-    jogadas;
- 3. num pedido que oferece `can_rollback`: SIGKILL; `POST /rollback` de quem responde; as visões;
- 4. a parada educada (SIGTERM) no meio de um pedido; as visões e mais jogadas;
- 5. o fim do roteiro: as visões e o log (a cópia do `<id>.jsonl`, sem a hora e o motor, fica ao
-    lado da saída, `<saida>.log`).
+The script (each `restart` mark is a death and a coming up on the same folder):
+ 1. the table in planning with one card confirmed and the other not: SIGKILL; the three views;
+ 2. the other confirms; the resolution walks to an open request: SIGKILL; the three views; whether the request
+    kept the same `request_id` (Rust keeps it, Python redoes it: it is the difference the
+    comparator accepts, and `matar_e_continuar.py` checks that Rust accepts the earlier id); more
+    moves;
+ 3. on a request that offers `can_rollback`: SIGKILL; `POST /rollback` by whoever answers; the views;
+ 4. the polite stop (SIGTERM) in the middle of a request; the views and more moves;
+ 5. the end of the script: the views and the log (the copy of the `<id>.jsonl`, without the time and the engine, stays
+    next to the output, `<output>.log`).
 
-Com `--relogio` a partida nasce com `time_control` de prazos longos (nada vence durante a sonda) e
-a visão leva o relógio. O servidor fica morto `--morto` segundos (5 com `--relogio`, mais que a
-tolerância do comparador): o relógio retoma de onde parou, sem contar o tempo morto, nos dois
-servidores. Os instantes absolutos (`server_now_ms`) andam esse tempo e a subida de cada servidor, e
-o comparador os ancora de novo a cada reinício.
+With `--relogio` the game is born with a `time_control` of long deadlines (nothing expires during the probe) and
+the view carries the clock. The server stays dead `--morto` seconds (5 with `--relogio`, more than the
+comparator's tolerance): the clock resumes from where it stopped, without counting the dead time, on both
+servers. The absolute instants (`server_now_ms`) advance by that time and by each server's coming up, and
+the comparator anchors them again at each restart.
 
-Respeita a regra do PC de trabalho: o servidor sobe com `taskset -c 4-7,12-15 nice -n 19`.
+Respects the work PC rule: the server comes up with `taskset -c 4-7,12-15 nice -n 19`.
 """
 
 import argparse
@@ -62,7 +62,7 @@ _args.add_argument(
     "--morto",
     type=float,
     default=None,
-    help="segundos com o servidor parado entre a morte e a subida (padrão: 5 com --relogio, senão 0)",
+    help="seconds with the server stopped between the death and the coming up (default: 5 with --relogio, otherwise 0)",
 )
 opts = _args.parse_args()
 if opts.morto is None:
@@ -103,9 +103,9 @@ proc = None
 
 
 def anon(text):
-    """O texto com o id da partida e os ids sorteados trocados por marcas na ordem de aparição.
-    Depois do primeiro reinício o Python refaz os ids dos pedidos: só a forma conta (`<id>`)."""
-    text = text.replace(GAME, "<partida>") if GAME else text
+    """The text with the game id and the drawn ids swapped for marks in the order of appearance.
+    After the first restart Python redoes the requests' ids: only the shape counts (`<id>`)."""
+    text = text.replace(GAME, "<game>") if GAME else text
     if restarts:
         return ID_RE.sub("<id>", text)
 
@@ -122,7 +122,7 @@ def start():
     pin = ["taskset", "-c", "4-7,12-15", "nice", "-n", "19"]
     if opts.servidor == "python":
         env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src"}
-        # `GOA2_PY_LAUNCH`: o comando que sobe o Python (a varredura roda o servidor sob o `coverage`).
+        # `GOA2_PY_LAUNCH`: the command that brings Python up (the sweep runs the server under `coverage`).
         launch = shlex.split(os.environ.get("GOA2_PY_LAUNCH", f"{REF}/.venv/bin/python"))
         cmd = pin + [*launch, os.path.join(ROOT, "tools/servidor/subir_python.py"), str(PORT), DIR]
         cwd = ROOT
@@ -150,11 +150,11 @@ def start():
         except OSError:
             time.sleep(0.1)
     proc.kill()
-    raise RuntimeError("o servidor não subiu")
+    raise RuntimeError("the server did not come up")
 
 
 def stop(sig):
-    """Mata o processo inteiro (o `taskset` e o `nice` entram por `exec`, então é um só)."""
+    """Kills the whole process (`taskset` and `nice` enter through `exec`, so it is just one)."""
     proc.send_signal(sig)
     try:
         proc.wait(timeout=30)
@@ -166,12 +166,12 @@ def stop(sig):
 def restart(label, sig):
     global restarts
     stop(sig)
-    # O tempo morto não conta no relógio da partida (o prazo continua de onde parou): com tempo
-    # morto maior que a tolerância do comparador, um servidor que o contasse seria pego.
+    # The dead time does not count in the game's clock (the deadline goes on from where it stopped): with dead time
+    # greater than the comparator's tolerance, a server that counted it would be caught.
     time.sleep(opts.morto)
     start()
     restarts += 1
-    call(f"{label}: o servidor voltou", "GET", "/heroes")
+    call(f"{label}: the server came back", "GET", "/heroes")
 
 
 def http(method, path, body=None, token=None):
@@ -189,7 +189,7 @@ def http(method, path, body=None, token=None):
 
 
 def call(label, method, path, token=None, body=None, show=None):
-    """Um pedido: grava a resposta (com ids anônimos) e devolve `(status, corpo lido)`."""
+    """A request: records the answer (with anonymous ids) and returns `(status, body read)`."""
     global counter
     status, text = http(method, path, body, token)
     counter += 1
@@ -199,14 +199,14 @@ def call(label, method, path, token=None, body=None, show=None):
         parsed = {"_texto": text}
     shown = parsed
     if method == "POST" and path == "/games" and status == 201:
-        # Os ids e os tokens da criação saem da semente no Rust e do sorteio no Python: só a forma conta.
+        # The ids and tokens of the creation come from the seed in Rust and from the draw in Python: only the shape counts.
         shown = {
-            "game_id": "<partida>",
+            "game_id": "<game>",
             "player_tokens": [{**p, "token": "<token>"} for p in parsed["player_tokens"]],
             "spectator_token": "<token>",
         }
     if method == "GET" and path == "/heroes":
-        # A lista do Rust é a do Python sem os heróis que ainda não porta; aqui só importa que subiu.
+        # Rust's list is Python's without the heroes it does not port yet; here all that matters is that it came up.
         shown = {"heroes": len(parsed) > 0}
     if show is not None:
         shown = show(parsed)
@@ -224,7 +224,7 @@ def call(label, method, path, token=None, body=None, show=None):
 
 
 def pick(req, hero_id, i=0):
-    """A opção `i` do pedido (módulo o número de opções)."""
+    """The option `i` of the request (modulo the number of options)."""
     t = req["type"]
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         options = req["valid_options"]
@@ -244,7 +244,7 @@ def pick(req, hero_id, i=0):
     if t == "UPGRADE_PHASE":
         mine = req["players"][hero_id]
         return {"hero_id": hero_id, "card_id": mine["options"][i % len(mine["options"])]["pair"][0]}
-    raise ValueError(f"tipo de pedido sem regra: {t}")
+    raise ValueError(f"request type with no rule: {t}")
 
 
 def own_hero(view, hero_id):
@@ -256,7 +256,7 @@ def own_hero(view, hero_id):
 
 
 def log_text():
-    """O log da partida sem o que muda de uma subida para outra (hora, motor)."""
+    """The game's log without what changes from one coming up to the other (time, engine)."""
     path = os.path.join(DIR, "replays", f"{GAME}.jsonl")
     lines = []
     with open(path) as f:
@@ -271,7 +271,7 @@ def log_text():
 def main():
     global GAME
     start()
-    _, created = call("cria", "POST", "/games", body=NEW)
+    _, created = call("create", "POST", "/games", body=NEW)
     GAME = created["game_id"]
     tokens = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
     spectator = created["spectator_token"]
@@ -279,31 +279,31 @@ def main():
     ta, tb = tokens[a], tokens[b]
     g = f"/games/{GAME}"
     me = {a: ta, b: tb}
-    # Quem responde a cada pedido pode mudar: vale o `input_request` que o próprio jogador vê.
+    # Who answers each request may change: what counts is the `input_request` that the player themselves sees.
 
     def views(tag):
         out_ = {}
         for who, token in [("a", ta), ("b", tb), ("espectador", spectator)]:
-            _, out_[who] = call(f"vê {who} ({tag})", "GET", g, token=token)
+            _, out_[who] = call(f"sees {who} ({tag})", "GET", g, token=token)
         return out_
 
     def play_one(i):
-        """Uma decisão de quem pode (primeiro `a`, depois `b`). Devolve o que ela fez."""
+        """A decision by whoever can (first `a`, then `b`). Returns what it did."""
         for hero in (a, b):
-            _, body = call(f"vê {hero[5:]} para jogar ({i})", "GET", g, token=me[hero])
+            _, body = call(f"sees {hero[5:]} to play ({i})", "GET", g, token=me[hero])
             if body.get("winner"):
-                return "fim"
+                return "end"
             request = body.get("input_request")
             mine = own_hero(body["view"], hero)
             if request:
                 selection = pick(request, hero, i)
-                status, _ = call(f"responde {hero[5:]} ({i})", "POST", g + "/input", token=me[hero],
+                status, _ = call(f"answers {hero[5:]} ({i})", "POST", g + "/input", token=me[hero],
                                  body={"request_id": request["request_id"], "selection": selection})
                 if status == 200:
                     return "respondeu"
             elif body["view"]["phase"] == "PLANNING" and mine["current_turn_card"] is None:
                 if mine["hand"]:
-                    call(f"joga {hero[5:]} ({i})", "POST", g + "/cards", token=me[hero],
+                    call(f"plays {hero[5:]} ({i})", "POST", g + "/cards", token=me[hero],
                          body={"card_id": mine["hand"][i % len(mine["hand"])]["id"]})
                 else:
                     call(f"passa {hero[5:]} ({i})", "POST", g + "/pass", token=me[hero])
@@ -312,7 +312,7 @@ def main():
 
     def open_request(tag):
         for hero in (a, b):
-            _, body = call(f"vê {hero[5:]} ({tag})", "GET", g, token=me[hero])
+            _, body = call(f"sees {hero[5:]} ({tag})", "GET", g, token=me[hero])
             if body.get("input_request"):
                 return hero, body["input_request"]
         return None, None
@@ -321,77 +321,77 @@ def main():
         call("a pronto", "POST", g + "/ready", token=ta, body={"ready": True})
         call("b pronto", "POST", g + "/ready", token=tb, body={"ready": True})
 
-    # 1. Planejamento pela metade.
-    _, view = call("vê a", "GET", g, token=ta)
+    # 1. Planning halfway.
+    _, view = call("sees a", "GET", g, token=ta)
     hand = own_hero(view["view"], a)["hand"]
-    call("a joga uma carta", "POST", g + "/cards", token=ta, body={"card_id": hand[0]["id"]})
-    views("antes do reinício 1")
-    restart("reinício 1 (SIGKILL no planejamento)", signal.SIGKILL)
-    views("depois do reinício 1")
-    _, view = call("vê b", "GET", g, token=tb)
+    call("a plays a card", "POST", g + "/cards", token=ta, body={"card_id": hand[0]["id"]})
+    views("before restart 1")
+    restart("restart 1 (SIGKILL in planning)", signal.SIGKILL)
+    views("after restart 1")
+    _, view = call("sees b", "GET", g, token=tb)
     hand_b = own_hero(view["view"], b)["hand"]
-    call("b joga uma carta", "POST", g + "/cards", token=tb, body={"card_id": hand_b[1]["id"]})
-    call("a desfaz", "POST", g + "/uncommit", token=ta)
-    call("a joga outra carta", "POST", g + "/cards", token=ta, body={"card_id": hand[2]["id"]})
+    call("b plays a card", "POST", g + "/cards", token=tb, body={"card_id": hand_b[1]["id"]})
+    call("a undoes", "POST", g + "/uncommit", token=ta)
+    call("a plays another card", "POST", g + "/cards", token=ta, body={"card_id": hand[2]["id"]})
 
-    # 2. A resolução até um pedido em aberto, e a morte com ele aberto.
+    # 2. The resolution up to an open request, and the death with it open.
     i = 0
     while i < 14:
         i += 1
-        if play_one(i) == "fim":
+        if play_one(i) == "end":
             break
-    hero, request = open_request("pedido em aberto")
+    hero, request = open_request("open request")
     old_id = request["request_id"] if request else None
-    views("antes do reinício 2")
-    restart("reinício 2 (SIGKILL com pedido em aberto)", signal.SIGKILL)
-    after = views("depois do reinício 2")
+    views("before restart 2")
+    restart("restart 2 (SIGKILL with an open request)", signal.SIGKILL)
+    after = views("after restart 2")
     if hero is not None:
         now = after["a" if hero == a else "b"].get("input_request")
-        call("o pedido ainda é o mesmo?", "GET", "/heroes",
+        call("is the request still the same?", "GET", "/heroes",
              show=lambda _: {"mesmo_request_id": bool(now) and now["request_id"] == old_id})
     for _ in range(6):
         i += 1
-        if play_one(i) == "fim":
+        if play_one(i) == "end":
             break
 
-    # 3. O desfazer depois da morte.
+    # 3. The undo after the death.
     for _ in range(40):
         i += 1
-        hero, request = open_request("procura can_rollback")
+        hero, request = open_request("looks for can_rollback")
         if request and request.get("can_rollback"):
             break
-        if play_one(i) == "fim":
+        if play_one(i) == "end":
             break
     else:
         request = None
-    views("antes do reinício 3")
-    restart("reinício 3 (SIGKILL com desfazer)", signal.SIGKILL)
-    views("depois do reinício 3")
+    views("before restart 3")
+    restart("restart 3 (SIGKILL with undo)", signal.SIGKILL)
+    views("after restart 3")
     if request and request.get("can_rollback"):
-        call("rollback depois do reinício", "POST", g + "/rollback", token=me[hero])
-        views("depois do rollback")
+        call("rollback after the restart", "POST", g + "/rollback", token=me[hero])
+        views("after the rollback")
         for _ in range(4):
             i += 1
-            if play_one(i) == "fim":
+            if play_one(i) == "end":
                 break
 
-    # 4. A parada educada.
-    views("antes do reinício 4")
-    restart("reinício 4 (SIGTERM)", signal.SIGTERM)
-    views("depois do reinício 4")
+    # 4. The polite stop.
+    views("before restart 4")
+    restart("restart 4 (SIGTERM)", signal.SIGTERM)
+    views("after restart 4")
     for _ in range(10):
         i += 1
-        if play_one(i) == "fim":
+        if play_one(i) == "end":
             break
 
-    # 5. O fim do roteiro: as visões e o log.
-    views("no fim")
+    # 5. The end of the script: the views and the log.
+    views("at the end")
     stop(signal.SIGTERM)
     with open(opts.saida + ".log", "w") as f:
         f.write(log_text())
     seed_line = open(os.path.join(DIR, "replays", f"{GAME}.jsonl")).readline()
-    print("semente:", json.loads(seed_line).get("seed"))
-    print(f"{counter} pedidos gravados em {opts.saida}")
+    print("seed:", json.loads(seed_line).get("seed"))
+    print(f"{counter} requests recorded in {opts.saida}")
 
 
 try:

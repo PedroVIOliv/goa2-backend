@@ -1,26 +1,26 @@
-"""Sobe o servidor Python de referência numa porta de teste, para gravar sessões.
+"""Brings up the reference Python server on a test port, to record sessions.
 
-Nada é escrito na árvore da referência nem neste repo: save, replay, log, relatórios e
-compartilhamentos vão para <dir de saída>. O replay (`<dir>/replays/<id>.jsonl`) traz na
-primeira linha a semente da partida, que o servidor Rust precisa para repetir a sessão.
+Nothing is written in the reference's tree or in this repo: save, replay, log, reports and
+shares go to <output dir>. The replay (`<dir>/replays/<id>.jsonl`) carries in the
+first line the game's seed, which the Rust server needs to repeat the session.
 
-Uso (da raiz deste repo, com o Python da referência):
+Usage (from the root of this repo, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 4-7,12-15 nice -n 19 \
       $REF/.venv/bin/python tools/servidor/subir_python.py 18431 /tmp/pyserver
 
-Os padrões do uvicorn são os mesmos de `goa2/main.py` (nenhuma opção de WebSocket):
-permessage-deflate ligado, ping a cada 20 s, mensagem de até 16 MiB.
+The uvicorn defaults are the same as `goa2/main.py` (no WebSocket option):
+permessage-deflate on, ping every 20 s, messages up to 16 MiB.
 
-Ganchos de teste do draft (F10), só com as variáveis; o código da referência não é tocado. Servem
-para a sonda `gravar_draft.py` repetir no Python o que o Rust sorteia com `GOA2_TEST_DRAFT_SEED`
-e `GOA2_TEST_SEED`:
-- `GOA2_TEST_DRAFT_SEED=<n>`: todo `random.Random()` das rotas do draft (sortear os times, a moeda
-  do primeiro time, o recorte do modo caos) nasce com a semente `n`;
-- `GOA2_TEST_SEED=<n>`: a **primeira** partida criada por um `claim` usa a semente `n` (e o
-  `game_id` vem dela, como no Rust); as seguintes, a semente sorteada de sempre;
-- `GOA2_TEST_DRAFT_HEROES=a,b,c`: só estes heróis (na ordem do registro do Python) entram no
-  sorteio do draft: o elenco pronto do Rust.
+Draft test hooks (F10), only with the variables; the reference's code is not touched. They serve
+so that the `gravar_draft.py` probe repeats in Python what Rust draws with `GOA2_TEST_DRAFT_SEED`
+and `GOA2_TEST_SEED`:
+- `GOA2_TEST_DRAFT_SEED=<n>`: every `random.Random()` of the draft routes (drawing the teams, the first
+  team's coin, the chaos mode cut) is born with the seed `n`;
+- `GOA2_TEST_SEED=<n>`: the **first** game created by a `claim` uses the seed `n` (and the
+  `game_id` comes from it, as in Rust); the following ones, the usual drawn seed;
+- `GOA2_TEST_DRAFT_HEROES=a,b,c`: only these heroes (in Python's registry order) enter the
+  draft draw: Rust's ready cast.
 """
 
 import os
@@ -45,7 +45,7 @@ os.environ.update(
     }
 )
 
-from goa2.server.app import create_app  # noqa: E402  (depois das variáveis de ambiente)
+from goa2.server.app import create_app  # noqa: E402  (after the environment variables)
 
 
 def draft_hooks():
@@ -75,7 +75,7 @@ def draft_hooks():
         used = []
 
         def pinned(request, md):
-            # Só a criação da primeira partida usa a semente fixa; o id do rascunho segue sorteado.
+            # Only the creation of the first game uses the fixed seed; the draft's id stays drawn.
             if not used:
                 routes_draft.uuid = _Uuid
             try:
@@ -99,9 +99,9 @@ def draft_hooks():
         routes_draft.HeroRegistry = _Heroes
 
 def unload_hook(app):
-    """`GOA2_TEST_UNLOAD=1`: `POST /_test/unload` roda a descarga da memória das partidas acabadas
-    (`unload_idle_finished_games`, a rotina de verdade) na hora, em vez de esperar a hora ociosa do
-    laço de limpeza (`disco.py`, lote D)."""
+    """`GOA2_TEST_UNLOAD=1`: `POST /_test/unload` runs the memory unload of finished games
+    (`unload_idle_finished_games`, the real routine) right away, instead of waiting for the idle hour of the
+    cleanup loop (`disco.py`, batch D)."""
 
     @app.post("/_test/unload")
     async def _unload():
@@ -109,8 +109,8 @@ def unload_hook(app):
 
     @app.post("/_test/cov")
     async def _cov():
-        """Medição de cobertura (`varredura`): grava o dado do `coverage` antes de o processo morrer
-        por SIGKILL, que não deixa o `coverage` gravar sozinho. Sem `coverage` rodando, não faz nada."""
+        """Coverage measurement (`varredura`): writes the `coverage` data before the process dies
+        by SIGKILL, which does not let `coverage` write on its own. Without `coverage` running, it does nothing."""
         try:
             import coverage
         except ImportError:

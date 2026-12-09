@@ -1,41 +1,41 @@
-"""Sonda dos bots (F13): grava, num servidor do jogo, uma partida com bots e a tabela do `bots` na criação.
+"""Bots probe (F13): records, on a game server, a game with bots and the `bots` table at creation.
 
-Serve para o servidor Python de referência (`subir_python.py`) e para o servidor Rust, com a mesma
-semente (o `game_id` e a semente dos bots saem do `game_id`): as duas gravações têm de ser iguais, e
-os dois logs de decisões também (`cruzar_log.py --iguais`). O que só o Rust faz diferente é a lista
-de diferenças conhecidas de `comparar_bots.py` (seção 7 de `docs/pesquisa/servidor-rust.md`).
+Serves the reference Python server (`subir_python.py`) and the Rust server, with the same
+seed (the `game_id` and the bots' seed come from the `game_id`): the two recordings have to be equal, and
+the two decision logs too (`cruzar_log.py --iguais`). What only Rust does differently is the list
+of known differences in `comparar_bots.py` (section 7 of `docs/pesquisa/servidor-rust.md`).
 
-Uso (o Python da referência tem o `websockets`):
-  $REF/.venv/bin/python tools/servidor/gravar_bots.py <porta> <saida.jsonl> [decisoes]
+Usage (the reference's Python has `websockets`):
+  $REF/.venv/bin/python tools/servidor/gravar_bots.py <port> <output.jsonl> [decisions]
       [--cenario 1x1|2x2|bots] [--silencio S] [--varia] [--rollback-a-cada N] [--sem-tabela]
       [--bot random|heuristic|ismcts] [--iteracoes N] [--prazo S] [--tempo S]
       [--vermelho A,B] [--azul C,D]
 
-`--bot` é o tipo de todo herói de bot (padrão `random`); com `ismcts`, `--iteracoes` e `--prazo`
-(`decision_timeout_seconds`, no máximo 15) vão no `search`. `--vermelho` e `--azul` trocam os heróis
-do cenário (o humano é sempre o primeiro vermelho; no `bots` ninguém é humano). `--tempo S`: quanto
-a partida só de bots pode durar (padrão 60 s ou o número de decisões): o Python com `ismcts` gasta
-segundos por decisão, e a partida é cortada aí; os dois logs se comparam até onde o menor chega
+`--bot` is the type of every bot hero (default `random`); with `ismcts`, `--iteracoes` and `--prazo`
+(`decision_timeout_seconds`, at most 15) go in the `search`. `--vermelho` and `--azul` swap the heroes
+of the scenario (the human is always the first red; in `bots` nobody is human). `--tempo S`: how long
+the bots-only game may last (default 60 s or the number of decisions): Python with `ismcts` spends
+seconds per decision, and the game is cut there; the two logs are compared up to where the shorter reaches
 (`cruzar_log.py --iguais --prefixo`).
 
-Cenários (a partida criada é sempre a **primeira** do servidor: a semente fixa só vale para ela):
-- `1x1` (padrão): o humano é a Arien (vermelho) e o bot aleatório é o Brogan. O humano responde só o
-  que é dele; as jogadas do bot chegam como `STATE_UPDATE` (nunca `ACTION_RESULT`). Com o humano na
-  mesa o bot espera 0,5 s entre uma jogada e a seguinte: use `--silencio 0.7` ou mais.
-- `2x2`: o humano é a Arien e os outros três (Rowenna, Brogan, Misa) são bots: pedidos de time com
-  um companheiro humano e um bot (o humano tem a vez), um bot por herói, cada um com o seu gerador.
-- `bots`: só bots (a Arien e o Brogan) e um espectador, até alguém ganhar: nenhuma pausa. O Rust joga
-  mais depressa do que o espectador conecta (perde as primeiras jogadas), então só o vencedor e o
-  log (`cruzar_log.py --iguais`) valem; a sessão quadro a quadro não se compara (`SEM_SESSAO=1`).
+Scenarios (the created game is always the server's **first**: the fixed seed only applies to it):
+- `1x1` (default): the human is Arien (red) and the random bot is Brogan. The human answers only
+  what is theirs; the bot's moves arrive as `STATE_UPDATE` (never `ACTION_RESULT`). With the human at the
+  table the bot waits 0.5 s between one move and the next: use `--silencio 0.7` or more.
+- `2x2`: the human is Arien and the other three (Rowenna, Brogan, Misa) are bots: team requests with
+  one human teammate and one bot (the human has the turn), one bot per hero, each with its own generator.
+- `bots`: bots only (Arien and Brogan) and a spectator, until someone wins: no pause. Rust plays
+  faster than the spectator connects (it misses the first moves), so only the winner and the
+  log (`cruzar_log.py --iguais`) count; the frame-by-frame session is not compared (`SEM_SESSAO=1`).
 
-`--varia` e `--rollback-a-cada N` são os de `gravar_sessao.py` (a partida passa por ataque, defesa,
-upgrade e pelo desfazer: o desfazer congela depois da resposta automática de um bot na resolução).
-`--sem-tabela`: não imprime a tabela de criação (que cria partidas a mais, até com bot `ismcts` no
-Python, que gasta CPU).
+`--varia` and `--rollback-a-cada N` are those of `gravar_sessao.py` (the game goes through attack, defense,
+upgrade and the undo: the undo freezes after a bot's automatic answer in the resolution).
+`--sem-tabela`: does not print the creation table (which creates extra games, even with an `ismcts` bot in
+Python, which spends CPU).
 
-A tabela de criação (REST) vem depois da partida: cada caso é `POST /games` com um `bots` e sai numa
-linha `nome status corpo`. Os casos válidos de `heuristic` e `ismcts` criam a partida nos dois (201);
-o que o Rust ainda não joga (`artifact`, `leaf_mode: "immediate"`) sai 400 no Rust.
+The creation table (REST) comes after the game: each case is a `POST /games` with a `bots` and comes out on a
+`name status body` line. The valid `heuristic` and `ismcts` cases create the game on both (201);
+what Rust does not play yet (`artifact`, `leaf_mode: "immediate"`) comes out 400 on Rust.
 """
 
 import argparse
@@ -110,8 +110,8 @@ SCENARIOS = {
 
 
 def scenario():
-    """O cenário escolhido, com os heróis trocados por `--vermelho` e `--azul`: o humano é o primeiro
-    vermelho e todo outro herói é bot (no `bots`, todos)."""
+    """The chosen scenario, with the heroes swapped by `--vermelho` and `--azul`: the human is the first
+    red and every other hero is a bot (in `bots`, all of them)."""
     plan = dict(SCENARIOS[SCENARIO])
     if _opts.vermelho or _opts.azul:
         plan["red"] = _opts.vermelho.split(",") if _opts.vermelho else plan["red"]
@@ -135,7 +135,7 @@ def http(method, path, body=None):
 
 
 def pick(req, hero_id, i=0):
-    """A opção `i` do pedido (módulo o número de opções: 0 é a primeira, -1 a última)."""
+    """The option `i` of the request (modulo the number of options: 0 is the first, -1 the last)."""
     t = req["type"]
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         options = req["valid_options"]
@@ -155,7 +155,7 @@ def pick(req, hero_id, i=0):
     if t == "UPGRADE_PHASE":
         mine = req["players"][hero_id]
         return {"hero_id": hero_id, "card_id": mine["options"][i % len(mine["options"])]["pair"][0]}
-    raise ValueError(f"tipo de pedido sem regra: {t}")
+    raise ValueError(f"request type with no rule: {t}")
 
 
 def own_hero(view, hero_id):
@@ -166,7 +166,7 @@ def own_hero(view, hero_id):
     raise KeyError(hero_id)
 
 
-# ---- A tabela do `bots` na criação --------------------------------------------------------------
+# ---- The `bots` table at creation --------------------------------------------------------------
 
 BASE_BODY = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"], "game_type": "QUICK"}
 ISMCTS_OK_KEY = "hero_brogan"
@@ -180,7 +180,7 @@ def search(**kw):
     return bot(kind="ismcts", search=kw)
 
 
-# `dict` de `search` com a validação do Pydantic em cada campo: os que passam e os que não.
+# `dict` of `search` with Pydantic's validation on each field: the ones that pass and the ones that do not.
 INT_CASES = [
     {"iterations": 10}, {"iterations": "10"}, {"iterations": " 10 "}, {"iterations": "+10"}, {"iterations": "1_0"},
     {"iterations": "10.0"}, {"iterations": "1e1"}, {"iterations": "abc"}, {"iterations": ""},
@@ -233,26 +233,26 @@ SPEC_CASES = [
     {},
 ]
 TABLE = [
-    ("sem bots", {}),
+    ("no bots", {}),
     ("bots null", {"bots": None}),
-    ("bots vazio", {"bots": {}}),
+    ("bots empty", {"bots": {}}),
     ("bots int", {"bots": 5}),
-    ("bots lista", {"bots": []}),
-    ("bots texto", {"bots": "x"}),
-    ("valor int", {"bots": {"hero_arien": 5}}),
-    ("valor null", {"bots": {"hero_arien": None}}),
-    ("valor lista", {"bots": {"hero_arien": []}}),
-    ("herói fora", {"bots": {"hero_zzz": {"kind": "random"}}}),
-    ("herói fora 2", {"bots": {"hero_zzz": {"kind": "random"}, "hero_aaa": {"kind": "random"}}}),
-    ("herói fora + heuristic", {"bots": {"hero_zzz": {"kind": "heuristic"}}}),
-    ("herói fora + ismcts", {"bots": {"hero_brogan": {"kind": "ismcts"}, "hero_zzz": {"kind": "random"}}}),
-    ("nome em vez de id", {"bots": {"Brogan": {"kind": "random"}}}),
-    ("dois bots", {"bots": {"hero_arien": {"kind": "random"}, "hero_brogan": {"kind": "random"}}}),
-    ("mapa ruim + bots", {"map_name": "nope", "bots": {"hero_zzz": {"kind": "random"}}}),
-    ("tipo ruim + bots", {"game_type": "X", "bots": {"hero_zzz": {"kind": "random"}}}),
-    ("herói ruim + bots", {"red_heroes": ["Nope"], "bots": {"hero_zzz": {"kind": "random"}}}),
-    ("422 de outro campo + bots", {"red_heroes": 5, "bots": {"hero_zzz": {"kind": "foo"}}}),
-    ("422 de dois campos + bots", {"map_name": 3, "bots": {"hero_brogan": {"kind": "foo"}}}),
+    ("bots list", {"bots": []}),
+    ("bots text", {"bots": "x"}),
+    ("value int", {"bots": {"hero_arien": 5}}),
+    ("value null", {"bots": {"hero_arien": None}}),
+    ("value list", {"bots": {"hero_arien": []}}),
+    ("unknown hero", {"bots": {"hero_zzz": {"kind": "random"}}}),
+    ("unknown hero 2", {"bots": {"hero_zzz": {"kind": "random"}, "hero_aaa": {"kind": "random"}}}),
+    ("unknown hero + heuristic", {"bots": {"hero_zzz": {"kind": "heuristic"}}}),
+    ("unknown hero + ismcts", {"bots": {"hero_brogan": {"kind": "ismcts"}, "hero_zzz": {"kind": "random"}}}),
+    ("name instead of id", {"bots": {"Brogan": {"kind": "random"}}}),
+    ("two bots", {"bots": {"hero_arien": {"kind": "random"}, "hero_brogan": {"kind": "random"}}}),
+    ("bad map + bots", {"map_name": "nope", "bots": {"hero_zzz": {"kind": "random"}}}),
+    ("bad type + bots", {"game_type": "X", "bots": {"hero_zzz": {"kind": "random"}}}),
+    ("bad hero + bots", {"red_heroes": ["Nope"], "bots": {"hero_zzz": {"kind": "random"}}}),
+    ("422 from another field + bots", {"red_heroes": 5, "bots": {"hero_zzz": {"kind": "foo"}}}),
+    ("422 from two fields + bots", {"map_name": 3, "bots": {"hero_brogan": {"kind": "foo"}}}),
 ]
 for index, case in enumerate(SPEC_CASES):
     TABLE.append((f"spec {index}", {"bots": {"hero_brogan": case}}))
@@ -263,16 +263,16 @@ for index, case in enumerate(ARTIFACT_CASES):
 
 
 def creation_table():
-    print("== REST: bots na criação ==")
+    print("== REST: bots at creation ==")
     for name, extra in TABLE:
         status, text = http("POST", "/games", {**BASE_BODY, **extra})
         if status == 201:
             created = json.loads(text)
-            text = "ok " + ",".join(created) + f" jogadores={len(created['player_tokens'])}"
+            text = "ok " + ",".join(created) + f" players={len(created['player_tokens'])}"
         print(f"{name} | {json.dumps(extra, ensure_ascii=False, separators=(',', ':'))} | {status} {text[:1500]}")
 
 
-# ---- A partida --------------------------------------------------------------------------------
+# ---- The game --------------------------------------------------------------------------------
 
 
 async def main():
@@ -327,7 +327,7 @@ async def main():
         token = spectator if name == "spectator" else tokens[name]
         ws = await connect(f"{WS}/games/{game_id}/ws?token={token}", max_size=None)
         conns[name] = ws
-        print("conectado", name, "extensões:", [type(e).__name__ for e in ws.protocol.extensions])
+        print("connected", name, "extensions:", [type(e).__name__ for e in ws.protocol.extensions])
         tasks.append(asyncio.create_task(reader(name, ws)))
     await asyncio.sleep(0.3)
     await quiet()
@@ -339,7 +339,7 @@ async def main():
     other_choice = False
     refused_ids = set()
     if human is None:
-        # Só bots: espera o fim (ou o teto de tempo) e conta o que o espectador viu.
+        # Bots only: waits for the end (or the time cap) and counts what the spectator saw.
         limit = time.monotonic() + (_opts.tempo if _opts.tempo else max(60, MAX_DECISIONS))
         while time.monotonic() < limit:
             await asyncio.sleep(0.5)
@@ -356,8 +356,8 @@ async def main():
             if st is not None and not st.get("winner"):
                 req = st.get("input_request")
                 view = st["view"]
-                # O número do envio só anda quando algo é enviado: as voltas à toa do laço (esperar o
-                # bot) variam de um servidor para o outro e não podem mexer nos `client_action_id`.
+                # The send number only moves when something is sent: the loop's idle laps (waiting for the
+                # bot) vary from one server to the other and must not touch the `client_action_id`s.
                 cid = f"a{n + 1}"
                 undo = refusal = False
                 msg = None
@@ -393,19 +393,19 @@ async def main():
             if acted:
                 idle = 0
                 continue
-            # Nada a fazer agora: os bots podem ainda estar jogando (a pausa de 0,5 s entre jogadas).
+            # Nothing to do now: the bots may still be playing (the 0.5 s pause between moves).
             idle += 1
             if idle > 4 or (st is not None and st.get("winner")):
                 break
             await asyncio.sleep(1.0)
             await quiet()
-    # Numa partida só de bots o servidor Rust joga mais depressa do que o espectador conecta: quantos
-    # quadros ele pega depende da corrida, então a contagem não é comparável (o log é).
+    # In a bots-only game the Rust server plays faster than the spectator connects: how many
+    # frames it catches depends on the race, so the count is not comparable (the log is).
     race = SCENARIO == "bots"
-    print("decisões jogadas:", "(não conta: depende da corrida)" if race else decisions)
-    print("desfazeres pedidos:", rollbacks)
+    print("decisions played:", "(does not count: depends on the race)" if race else decisions)
+    print("undos requested:", rollbacks)
 
-    # Casos de borda, gravados na mesma sessão.
+    # Edge cases, recorded in the same session.
     if human:
         for msg in [{"type": "GET_VIEW"}, {"type": "ROLLBACK"}]:
             frames.append({"t": time.time(), "dir": "send", "conn": human, "msg": msg})
@@ -427,10 +427,10 @@ async def main():
     for fr in frames:
         if fr["dir"] == "recv":
             types[fr["msg"]["type"]] = types.get(fr["msg"]["type"], 0) + 1
-    print("tipos recebidos:", {k: v for k, v in types.items() if k != "STATE_UPDATE"} if race else types)
-    print("erros:", [fr["msg"] for fr in frames if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR"])
+    print("types received:", {k: v for k, v in types.items() if k != "STATE_UPDATE"} if race else types)
+    print("errors:", [fr["msg"] for fr in frames if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR"])
     last = latest.get("spectator") or {}
-    print("vencedor:", last.get("winner"))
+    print("winner:", last.get("winner"))
 
     if not _opts.sem_tabela:
         creation_table()

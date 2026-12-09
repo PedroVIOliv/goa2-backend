@@ -1,65 +1,65 @@
-"""Gravador de partidas do motor de referência, para a conferência de regras do Rust.
+"""Recorder of games from the reference engine, for Rust's rule parity check.
 
-Joga partidas com um jogador aleatório e grava, a cada decisão, o resumo do estado, o que o
-motor ofereceu (em ordem canônica, para a ordem interna dos conjuntos do Python não contar)
-e o que foi escolhido. O Rust refaz a partida seguindo as mesmas escolhas e tem de chegar às
-mesmas ofertas e aos mesmos resumos, decisão a decisão.
+Plays games with a random player and records, at each decision, the state summary, what the
+engine offered (in canonical order, so that the internal order of Python's sets does not count)
+and what was chosen. Rust redoes the game following the same choices and has to arrive at the
+same offers and the same summaries, decision by decision.
 
-Cada partida leva também os pontos de retomada (`points`): fotos completas do estado em
-momentos de pilha vazia (o começo de cada turno e o fim do turno 4), para o Rust conferir
-cada trecho da partida sozinho (`snapshot` abaixo, `src/engine/snapshot.rs` no Rust).
+Each game also carries the resume points (`points`): full snapshots of the state at
+empty-stack moments (the start of each turn and the end of turn 4), so Rust can check
+each stretch of the game alone (`snapshot` below, `src/engine/snapshot.rs` in Rust).
 
-O que o frontend recebe (`docs/pesquisa/contrato-frontend.md`, seções 5 e 6) também é gravado:
+What the frontend receives (`docs/pesquisa/contrato-frontend.md`, sections 5 and 6) is also recorded:
 
-- `events` (em toda decisão, e em `end`): os `GameEvent` que o motor emitiu desde a decisão
-  anterior ter sido aplicada até esta ser pedida, completos e na ordem em que saíram. Entram
-  os de passos que abortaram e os que saem junto com o pedido. `end.events` são os que
-  vieram depois da última decisão (o fim da partida). Origem: `process_stack`
-  (`goa2/engine/handler.py`) junta `StepResult.events` de cada passo, inclusive dos
-  abortados; `GameSession._build_result` (`goa2/engine/session.py`) os põe em
-  `SessionResult.events`; o servidor (`goa2/server/ws.py`, `routes_games.py`) os manda com
-  `ev.model_dump()`. O gravador espia `_build_result` (ver `main`), então o que fica aqui é
-  o `SessionResult.events` de cada comando, antes de `events_for_viewer` (o filtro de
-  informação oculta por jogador). Formato: `model_dump(mode="json")`, o mesmo do fio.
-- `request` (nas decisões `input`): `InputRequest.to_dict()`, o que o servidor manda ao
-  jogador (`input_request_for_viewer`, antes de limitar o `UPGRADE_PHASE` ao jogador), com o
-  `prompt`. Sem `request_id`: é do harness (`harness-request-N`), não da regra. `can_rollback`
-  nunca aparece: o harness cria a sessão sem fotos de desfazer (`create_rollback_snapshots=
-  False`), e o servidor ao vivo liga a marca nos pedidos do dono do turno. As `options`
-  canônicas ao lado continuam como sempre foram.
+- `events` (at every decision, and in `end`): the `GameEvent`s the engine emitted since the previous
+  decision was applied until this one was requested, complete and in the order they came out. They include
+  those of steps that aborted and those that come out along with the request. `end.events` are those that
+  came after the last decision (the end of the game). Origin: `process_stack`
+  (`goa2/engine/handler.py`) gathers the `StepResult.events` of each step, including those of
+  aborted ones; `GameSession._build_result` (`goa2/engine/session.py`) puts them in
+  `SessionResult.events`; the server (`goa2/server/ws.py`, `routes_games.py`) sends them with
+  `ev.model_dump()`. The recorder spies on `_build_result` (see `main`), so what stays here is
+  the `SessionResult.events` of each command, before `events_for_viewer` (the per-player
+  hidden-information filter). Format: `model_dump(mode="json")`, the same as on the wire.
+- `request` (in `input` decisions): `InputRequest.to_dict()`, what the server sends to the
+  player (`input_request_for_viewer`, before limiting `UPGRADE_PHASE` to the player), with the
+  `prompt`. Without `request_id`: it is the harness's (`harness-request-N`), not the rule's. `can_rollback`
+  never appears: the harness creates the session without undo snapshots (`create_rollback_snapshots=
+  False`), and the live server turns the mark on in the requests of the turn's owner. The canonical
+  `options` alongside remain as they always were.
 
-`token_state` (em cada ponto de retomada): `{id: [dono ou null, is_immune_to_enemy_actions, is_facedown,
-is_passable]}` de cada ficha do `token_pool`. Com ele o Rust carrega a foto com ficha no tabuleiro
-(`src/engine/snapshot.rs: load_tokens`); sem ele o ponto era pulado.
+`token_state` (at each resume point): `{id: [owner or null, is_immune_to_enemy_actions, is_facedown,
+is_passable]}` of each token in the `token_pool`. With it Rust loads the snapshot with a token on the board
+(`src/engine/snapshot.rs: load_tokens`); without it the point was skipped.
 
-`--views` grava a visão por jogador (`docs/pesquisa/servidor-rust.md`, seção 4.3). A cada decisão,
-`vh: [cru, canônico]`: cada um é a lista de CRC-32, um por destinatário (cada herói na ordem da
-mesa e depois o espectador), da mensagem que ele receberia: `{view, input_request (se recebe),
-awaiting_input, events (se houve, já filtrados)}`, montada como o servidor a monta
-(`goa2/server/ws.py: _build_state_update`), com o relógio num instante fixo e sem `request_id`.
-"Cru" é o JSON como vai no fio (`pydantic_core.to_json`); "canônico" é o mesmo com as chaves
-ordenadas (`json.dumps(sort_keys=True)`). `--views-full N` grava também, a cada N decisões
-(a 0, a N, a 2N...), `vf`: a mensagem inteira de cada destinatário, para o `cargo test` mostrar
-a diferença campo a campo sem o Python; `--views-full-games K` limita isso às K primeiras
-partidas da execução. `dump_view.py` imprime as visões de uma decisão qualquer.
+`--views` records the per-player view (`docs/pesquisa/servidor-rust.md`, section 4.3). At each decision,
+`vh: [raw, canonical]`: each is the list of CRC-32s, one per recipient (each hero in the
+table's order and then the spectator), of the message it would receive: `{view, input_request (if it receives),
+awaiting_input, events (if any, already filtered)}`, built as the server builds it
+(`goa2/server/ws.py: _build_state_update`), with the clock at a fixed instant and without `request_id`.
+"Raw" is the JSON as it goes on the wire (`pydantic_core.to_json`); "canonical" is the same with the keys
+sorted (`json.dumps(sort_keys=True)`). `--views-full N` also records, every N decisions
+(at 0, N, 2N...), `vf`: the whole message of each recipient, so `cargo test` shows
+the field-by-field difference without Python; `--views-full-games K` limits that to the K first
+games of the run. `dump_view.py` prints the views of any decision.
 
-Cada partida leva ainda `coverage`: o que o Python executou nela (ganchos e passos de cada
-efeito de carta, classes de passo e de filtro; ver `medir_cobertura.py`), para
-`cobertura.py` e `gravar_cobertura.py`. O Rust não lê esse campo. `--no-coverage` o desliga.
+Each game also carries `coverage`: what Python executed in it (hooks and steps of each
+card effect, step and filter classes; see `medir_cobertura.py`), for
+`cobertura.py` and `gravar_cobertura.py`. Rust does not read this field. `--no-coverage` turns it off.
 
-`--agent primary` joga com a variante que prefere a ação principal da carta (90% das vezes) e
-quase nunca pula o que pode ser pulado. `--agent close` faz o mesmo e, ao escolher uma casa, vai
-(80% das vezes) para a mais perto de um herói inimigo; `--agent group`, para a mais perto de um
-aliado (sem aliado, de um inimigo). Juntar os heróis é o que faz rodar os efeitos que dependem de
-herói ao lado ou no raio. O padrão (`random`) é o `RandomAgent` de sempre.
+`--agent primary` plays with the variant that prefers the card's primary action (90% of the time) and
+almost never skips what can be skipped. `--agent close` does the same and, when choosing a tile, goes
+(80% of the time) to the nearest to an enemy hero; `--agent group`, to the nearest to an
+ally (without an ally, to an enemy). Bringing the heroes together is what makes the effects that depend on
+an adjacent hero or on the radius run. The default (`random`) is the usual `RandomAgent`.
 
-Uso (da raiz deste repo, com o Python da referência; `regravar_fixtures.py` roda todos):
+Usage (from the root of this repo, with the reference's Python; `regravar_fixtures.py` runs them all):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/trace_games.py \
       --red Arien --blue Brogan --seeds 1-3 --out tests/fixtures/traces/arien-brogan.jsonl
   gzip -f tests/fixtures/traces/arien-brogan.jsonl
 
-`setups.jsonl.gz` são só criações (`--max-rounds 0`, sementes 1-4), concatenadas na ordem:
+`setups.jsonl.gz` are creations only (`--max-rounds 0`, seeds 1-4), concatenated in order:
   --map across_the_river --red Arien,Wasp,Garrus,Bain --blue Tigerclaw,Brogan,Silverarrow,Whisper
   --map forgotten_island --red Arien,Wasp,Garrus --blue Tigerclaw,Brogan,Silverarrow
   --map magma_and_ice --red Arien,Wasp,Garrus,Bain,Gydion
@@ -75,7 +75,7 @@ import random
 import time
 import zlib
 
-import medir_cobertura  # ao lado deste arquivo
+import medir_cobertura  # next to this file
 from automata.harness.game_runner import continue_game
 from automata.agents.contracts import PlanningDecision
 from automata.runtime.effects import register_all_effects
@@ -98,7 +98,7 @@ def card_id(c):
 
 
 def digest(state):
-    """Resumo do estado que o Rust tem de reproduzir."""
+    """Summary of the state that Rust has to reproduce."""
     heroes = {}
     for team in state.teams.values():
         for h in team.heroes:
@@ -112,10 +112,10 @@ def digest(state):
                 "items": {k.value: v for k, v in sorted(h.items.items())},
             }
             if h.rune_slots:
-                # Só entra com runas postas (o Snorri): as fixtures dos outros heróis não mudam.
+                # Only enters with runes placed (Snorri): the other heroes' fixtures do not change.
                 heroes[str(h.id)]["rune_slots"] = [h.rune_slots[i].value for i in (1, 2, 3, 4)]
             if h.spells:
-                # Só o herói com feitiços (o Gydion): o livro, os lançados e a conta do Wish.
+                # Only the hero with spells (Gydion): the book, the cast ones and the Wish count.
                 heroes[str(h.id)]["spellbook"] = sorted(c.id for c in h.spellbook)
                 heroes[str(h.id)]["cast_spells"] = sorted(c.id for c in h.cast_spells)
                 heroes[str(h.id)]["wish_cast_count"] = h.wish_cast_count
@@ -137,24 +137,24 @@ def hex_list(h):
 
 
 def wire_request(request):
-    """O pedido como o servidor o manda (`to_dict()`), menos o `request_id` do harness."""
+    """The request as the server sends it (`to_dict()`), minus the harness's `request_id`."""
     wire = request.to_dict()
     wire.pop("request_id", None)
     return to_jsonable_python(wire)
 
 
-FIXED_NOW_MS = 1_000_000_000  # o relógio fica num instante fixo: ele não entra na conferência
+FIXED_NOW_MS = 1_000_000_000  # the clock stays at a fixed instant: it does not enter the parity check
 
 
 class Stop(BaseException):
-    """Para a partida (de dentro de um agente) sem que o `continue_game` a trate como erro."""
+    """Stops the game (from inside an agent) without `continue_game` treating it as an error."""
 
 
 def payloads(state, request, events):
-    """A mensagem de cada destinatário, como o servidor a montaria (`ws.py: _build_state_update`).
+    """Each recipient's message, as the server would build it (`ws.py: _build_state_update`).
 
-    Cada herói na ordem da mesa e depois o espectador. `request` é o `InputRequest` em aberto
-    (ou `None`); `events`, a lista de eventos (JSON) emitidos desde a decisão anterior.
+    Each hero in the table's order and then the spectator. `request` is the open `InputRequest`
+    (or `None`); `events`, the list of events (JSON) emitted since the previous decision.
     """
     from goa2.domain.types import HeroID
     from goa2.domain.views import _build_board_view, build_view
@@ -168,7 +168,7 @@ def payloads(state, request, events):
                                   prebuilt_board_view=board)}
         asked = input_request_for_viewer(request, state, hero)
         if asked:
-            asked.pop("request_id", None)  # é do harness, não da regra
+            asked.pop("request_id", None)  # it is the harness's, not the rule's
             msg["input_request"] = asked
         msg["awaiting_input"] = awaiting_input_hero_ids(request, state)
         if events:
@@ -182,13 +182,13 @@ def crc(data):
 
 
 def canonical_bytes(data):
-    """Os bytes do JSON `data` com as chaves ordenadas em todos os níveis."""
+    """The bytes of the JSON `data` with the keys sorted at every level."""
     return json.dumps(json.loads(data), sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False).encode()
 
 
 def view_record(state, request, events, full):
-    """Os campos `vh` (e `vf`, se `full`) de uma decisão."""
+    """The `vh` fields (and `vf`, if `full`) of a decision."""
     msgs = payloads(state, request, events)
     raw = [to_json(m) for m in msgs]
     rec = {"vh": [[crc(r) for r in raw], [crc(canonical_bytes(r)) for r in raw]]}
@@ -198,11 +198,11 @@ def view_record(state, request, events, full):
 
 
 class Views:
-    """O que `--views` pede: os CRC a cada decisão e a visão inteira a cada `full_every`."""
+    """What `--views` asks for: the CRCs at each decision and the whole view at each `full_every`."""
 
     def __init__(self, full_every=0, full=True, stop_at=None):
         self.full_every, self.full, self.stop_at = full_every, full, stop_at
-        self.cov = None  # o medidor de cobertura: montar a visão não é jogar, não conta
+        self.cov = None  # the coverage meter: building the view is not playing, it does not count
 
     def add(self, rec, state, request, index):
         full = self.full and self.full_every > 0 and index % self.full_every == 0
@@ -218,8 +218,8 @@ class Views:
             raise Stop(payloads(state, request, rec["events"]))
 
 
-# Campos de `ActiveEffect` que o Rust representa (`src/engine/active.rs`); os de EFFECT_UNMODELED
-# com valor diferente do padrão fazem o ponto ser pulado.
+# Fields of `ActiveEffect` that Rust represents (`src/engine/active.rs`); those of EFFECT_UNMODELED
+# with a value different from the default make the point be skipped.
 EFFECT_FIELDS = {
     "id", "source_id", "source_card_id", "effect_type", "scope", "restrictions",
     "displacement_blocks", "except_card_colors", "except_attacker_ids", "basic_attacks_only",
@@ -238,10 +238,10 @@ EFFECT_UNMODELED = (
 
 
 def snapshot(state, point, decision):
-    """Foto completa do estado num ponto de pilha vazia: o Rust retoma a partida dali.
+    """Full snapshot of the state at an empty-stack point: Rust resumes the game from there.
 
-    `decision` é o índice da próxima decisão gravada. O que o `State` do Rust ainda não
-    representa vai em `unsupported`, e o Rust pula o ponto em vez de adivinhar.
+    `decision` is the index of the next recorded decision. What Rust's `State` does not yet
+    represent goes in `unsupported`, and Rust skips the point instead of guessing.
     """
     unsupported = []
     if state.execution_stack or state.input_stack:
@@ -269,9 +269,9 @@ def snapshot(state, point, decision):
             unsupported.append(name)
     tokens = {t.value: [str(k.id) for k in ks] for t, ks in state.token_pool.items()}
     token_ids = {i for ks in tokens.values() for i in ks}
-    # A Turret da Trinkets (registrada na primeira colocação) vai à parte: só o dono.
+    # Trinkets' Turret (registered at the first placement) goes apart: only the owner.
     turret_ids = {str(e.id) for e in state.misc_entities.values() if isinstance(e, Turret)}
-    # As peças do herói de várias peças (Razzle) o Rust cria com o jogo: a foto só diz onde estão.
+    # The pieces of the multi-piece hero (Razzle) Rust creates with the game: the snapshot only says where they are.
     piece_ids = {str(e.id) for e in state.misc_entities.values() if isinstance(e, HeroPiece)}
     unsupported += [
         f"entidade {e}"
@@ -301,13 +301,13 @@ def snapshot(state, point, decision):
                 ),
             }
             all_cards = [*h.deck, *([h.ultimate_card] if h.ultimate_card else []), *h.spells]
-            # `enraged_active_override` não tem campo no Rust: é a conta "o herói tem a Unbound
-            # Fury e está no nível 8" (`rules::card_is_active`). Só pula o ponto se o Python
-            # discordar da conta.
+            # `enraged_active_override` has no field in Rust: it is the computation "the hero has Unbound
+            # Fury and is at level 8" (`rules::card_is_active`). It only skips the point if Python
+            # disagrees with the computation.
             ult = h.ultimate_card
             override = h.level >= 8 and ult is not None and ult.id == "unbound_fury"
             for c in all_cards:
-                # `is_active_base` (carta "virada" por ter efeito) vem dos efeitos ativos.
+                # `is_active_base` ("flipped" card because it has an effect) comes from the active effects.
                 if c.enraged_active_override != override or c.metadata:
                     unsupported.append(f"carta {c.id}: estado de efeito")
                 cards[str(c.id)] = [c.state.value, c.is_facedown, c.played_this_round,
@@ -344,8 +344,8 @@ def snapshot(state, point, decision):
         "defeated_this_round": [str(h) for h in state.heroes_defeated_this_round],
         "winner": state.winner and state.winner.value,
         "effects": effects,
-        # A ordem das entradas de `state.markers` (a visão lista as devolvidas também) e os
-        # marcadores colocados: [alvo, valor, quem colocou].
+        # The order of the entries of `state.markers` (the view lists the returned ones too) and the
+        # placed markers: [target, value, who placed it].
         "marker_order": [t.value for t in state.markers],
         "markers": {t.value: [m.target_id, m.value, m.source_id]
                     for t, m in state.markers.items() if m.is_placed},
@@ -353,27 +353,27 @@ def snapshot(state, point, decision):
     }
 
 
-# Variante `primary`: chance de escolher a ação principal no menu da carta e de pular o que
-# pode ser pulado (o `random` pula 10%).
+# `primary` variant: chance of choosing the primary action in the card menu and of skipping what
+# can be skipped (`random` skips 10%).
 PRIMARY_BIAS = 0.9
 PRIMARY_SKIP = 0.03
 CLOSE_BIAS = 0.8
-# Com a janela da segunda carta aberta (Emmitt com a ultimate), a chance de encerrar com uma carta só.
+# With the second card's window open (Emmitt with the ultimate), the chance of ending with a single card.
 FINISH_CHANCE = 0.3
 
 
 def hex_distance(option, hex_):
-    """Distância em casas entre uma opção (`{"q", "r", "s"}`) e uma casa do estado (`Hex`)."""
+    """Distance in tiles between an option (`{"q", "r", "s"}`) and a state tile (`Hex`)."""
     dq, dr = option["q"] - hex_.q, option["r"] - hex_.r
     return (abs(dq) + abs(dr) + abs(dq + dr)) // 2
 
 
 class TraceAgent:
-    """Escolhe ao acaso entre as opções em ordem canônica e grava tudo.
+    """Chooses at random among the options in canonical order and records everything.
 
-    Com `primary`, prefere a ação principal da carta (`CHOOSE_ACTION`, opção "Primary: ...").
-    Com `approach` ("enemy" ou "ally"), além disso, escolhe a casa mais perto de um herói
-    inimigo ou aliado.
+    With `primary`, prefers the card's primary action (`CHOOSE_ACTION`, option "Primary: ...").
+    With `approach` ("enemy" or "ally"), in addition, chooses the tile nearest to an enemy
+    or allied hero.
     """
 
     def __init__(self, seed, log, points, events, primary=False, approach=None, views=None):
@@ -387,13 +387,13 @@ class TraceAgent:
         self.events = events
 
     def take_events(self):
-        """Eventos emitidos desde a decisão anterior (o gancho de `main` os junta aqui)."""
+        """Events emitted since the previous decision (`main`'s hook gathers them here)."""
         taken, self.events[:] = list(self.events), []
         return taken
 
     def choose_planning(self, state, hero):
-        # Ponto de retomada: a primeira decisão de planejamento de cada turno (quem ficou sem
-        # carta já pode ter passado).
+        # Resume point: the first planning decision of each turn (whoever is left without a
+        # card may have already passed).
         last = self.points[-1]
         if (state.round, state.turn) != (last["round"], last["turn"]):
             point = "round_start" if state.turn == 1 else "turn_start"
@@ -408,8 +408,8 @@ class TraceAgent:
             self.log.append(rec)
             return PlanningDecision.pass_()
         if hero.id in state.pending_inputs:
-            # A janela da segunda carta (Alternative Timelines, do Emmitt): o `driver` só volta a
-            # perguntar enquanto ela está aberta, e a resposta é a segunda carta ou "FINISH".
+            # The second card's window (Alternative Timelines, Emmitt's): the `driver` only goes back to
+            # asking while it is open, and the answer is the second card or "FINISH".
             if self.rng.random() < FINISH_CHANCE:
                 rec["answer"] = "FINISH"
                 self.log.append(rec)
@@ -420,7 +420,7 @@ class TraceAgent:
         return PlanningDecision.commit(card)
 
     def closest_hex(self, state, me, options, fallback):
-        """Com chance `CLOSE_BIAS`, uma das casas mais perto do herói de que se aproxima."""
+        """With chance `CLOSE_BIAS`, one of the tiles nearest to the hero it approaches."""
         spots = {str(e): h for e, h in state.entity_locations.items()}
         mine = next((color for color, t in state.teams.items()
                      if any(str(h.id) == me for h in t.heroes)), None)
@@ -482,13 +482,13 @@ def seeds(spec):
 
 
 def install_hooks():
-    """Liga os ganchos que espiam o motor (sem mudá-lo) e devolve o estado compartilhado, `live`."""
+    """Turns on the hooks that spy on the engine (without changing it) and returns the shared state, `live`."""
     import goa2.engine.phases as phases
     register_all_effects()
 
-    # Ponto de retomada no fim do turno 4: `start_end_phase` roda com a pilha vazia (o
-    # FindNextActorStep já saiu), os efeitos do turno já expiraram e o EndPhaseStep ainda
-    # não entrou. O Rust carrega a foto e chama o seu `start_end_phase`.
+    # Resume point at the end of turn 4: `start_end_phase` runs with an empty stack (the
+    # FindNextActorStep already left), the turn's effects have already expired and the EndPhaseStep has
+    # not entered yet. Rust loads the snapshot and calls its `start_end_phase`.
     live = {}
     original_start_end_phase = phases.start_end_phase
 
@@ -499,8 +499,8 @@ def install_hooks():
 
     phases.start_end_phase = start_end_phase
 
-    # Eventos: espia o `SessionResult.events` de cada comando da sessão (ver o topo do arquivo).
-    # Só lê o resultado e o devolve igual; o motor e as decisões não mudam.
+    # Events: spies on each session command's `SessionResult.events` (see the top of the file).
+    # It only reads the result and returns it unchanged; the engine and the decisions do not change.
     original_build_result = GameSession._build_result
 
     def build_result(self, *args, **kwargs):
@@ -515,7 +515,7 @@ def install_hooks():
 
 def play(live, ref, map_name, red, blue, game_type, seed, agent_name, max_rounds, cov=None,
          views=None):
-    """Joga uma partida; devolve o registro dela (o que vai numa linha do arquivo)."""
+    """Plays a game; returns its record (what goes in a line of the file)."""
     state = GameSetup.create_game(map_path=f"{ref}/{REF_MAPS}/{map_name}.json", red_heroes=red,
                                   blue_heroes=blue, game_type=game_type, seed=seed)
     log = []
@@ -562,11 +562,11 @@ def main():
                     default="random")
     ap.add_argument("--no-coverage", action="store_true")
     ap.add_argument("--views", action="store_true",
-                    help="grava a visão de cada destinatário (vh) a cada decisão")
+                    help="records each recipient's view (vh) at every decision")
     ap.add_argument("--views-full", type=int, default=0, metavar="N",
-                    help="com --views, grava também a visão inteira (vf) a cada N decisões")
+                    help="with --views, also records the whole view (vf) every N decisions")
     ap.add_argument("--views-full-games", type=int, default=1, metavar="K",
-                    help="com --views-full, só nas K primeiras partidas da execução (1)")
+                    help="with --views-full, only in the first K games of the run (1)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -583,7 +583,7 @@ def main():
                                   a.max_rounds, cov, views)
             f.write(json.dumps(record, separators=(",", ":")) + "\n")
             print(f"seed {seed}: {result.reason} {result.winner} r{result.rounds} "
-                  f"{len(record['decisions'])} decisões {record['seconds']:.2f}s")
+                  f"{len(record['decisions'])} decisions {record['seconds']:.2f}s")
 
 
 if __name__ == "__main__":
