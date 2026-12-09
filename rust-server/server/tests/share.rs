@@ -20,6 +20,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -442,6 +443,31 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     assert!(left.is_empty(), "sobrou no disco: {left:?}");
 
     assert!(table.play(3, 6000).await, "a partida rápida tem de acabar");
+
+    // `GOA2_VERIFY_REPLAYS`: no fim da partida o servidor refaz o log sozinho, uma vez, e confere.
+    let mut waited = 0;
+    while registry.verified.load(Ordering::Relaxed) == 0 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        waited += 1;
+    }
+    assert_eq!(registry.verified.load(Ordering::Relaxed), 1);
+    assert_eq!(registry.unverified.load(Ordering::Relaxed), 0);
+    // E um log que não se refaz é pego: o mesmo arquivo com um herói que não está na mesa.
+    let log = dir.0.join("replays").join(format!("{game}.jsonl"));
+    let text = fs::read_to_string(&log).unwrap();
+    let broken = dir.0.join("broken.jsonl");
+    fs::write(
+        &broken,
+        text.replacen(r#""hero":"hero_arien""#, r#""hero":"hero_zzz""#, 1),
+    )
+    .unwrap();
+    let heroes = goa2::data::heroes().unwrap();
+    let verdict = goa2_server::verify::verify_log(&broken, |name| registry.board(name), &heroes);
+    assert!(!verdict.ok && verdict.error.is_some(), "{verdict:?}");
+    assert!(verdict.line(&game).1.contains("does NOT reconstruct"));
+    let intact = goa2_server::verify::verify_log(&log, |name| registry.board(name), &heroes);
+    assert!(intact.ok, "{intact:?}");
+    assert!(intact.total > 20, "{}", intact.total);
 
     // Quem pode pedir o link: jogador sim; espectador, token de outra partida e sem token, não.
     let path = format!("/games/{game}/share");

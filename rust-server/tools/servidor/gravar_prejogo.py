@@ -39,7 +39,9 @@ As partidas (seção 8 da F11 de `docs/pesquisa/servidor-rust.md`):
   planejamento (as posições já não mudam, a trapaça e o desconfirmar ainda valem);
 - `sem-trapaca`: Arien contra Brogan, sem trapaças: `CHEATS_GOLD` é recusado;
 - `tres-contra-tres`: um passeio sorteado (semente fixa) pelas posições iniciais de 3 contra 3, com
-  movimentos legais e ilegais, para o transbordo no trono e a lista de destinos de cada herói.
+  movimentos legais e ilegais, para o transbordo no trono e a lista de destinos de cada herói;
+- `razzle-na-mesa` (lote B): Razzle e Arien contra Brogan e Misa, com trapaças: o herói de várias
+  peças (a posição inicial por peça, a carta confirmada, o primeiro turno inteiro).
 """
 
 import argparse
@@ -346,14 +348,11 @@ async def sem_trapaca(ref, workdir, full):
     return t
 
 
-async def tres_contra_tres(ref, workdir, full):
-    # Em `vexing_cliffs` cada time tem 2 casas de herói: com 3 heróis, o terceiro fica no trono
-    # (o transbordo), e as trocas e os movimentos dependem de quais casas estão ocupadas.
-    t = Table(ref, "tres-contra-tres", "vexing_cliffs", ["Arien", "Rowenna", "Garrus"],
-              ["Brogan", "Misa", "Whisper"], "LONG", False, 20260703, workdir, full)
-    rng = random.Random(7)
+async def starting_walk(t, rng, steps):
+    """Um passeio sorteado pelas posições iniciais: movimentos legais e ilegais, pedidos, respostas
+    e cancelamentos de troca."""
     heroes = t.heroes
-    for _ in range(110):
+    for _ in range(steps):
         hero = rng.choice(heroes)
         view = t.position_view(hero)
         if view is None:
@@ -383,9 +382,48 @@ async def tres_contra_tres(ref, workdir, full):
         else:
             msg = {"op": "cancel"}
         await t.say(hero, {"type": "STARTING_POSITION", **msg})
+
+
+async def tres_contra_tres(ref, workdir, full):
+    # Em `vexing_cliffs` cada time tem 2 casas de herói: com 3 heróis, o terceiro fica no trono
+    # (o transbordo), e as trocas e os movimentos dependem de quais casas estão ocupadas.
+    t = Table(ref, "tres-contra-tres", "vexing_cliffs", ["Arien", "Rowenna", "Garrus"],
+              ["Brogan", "Misa", "Whisper"], "LONG", False, 20260703, workdir, full)
+    await starting_walk(t, random.Random(7), 110)
+    heroes = t.heroes
     for hero in heroes[:2]:
         await t.say(hero, {"type": "COMMIT_CARD", "card_id": hand0(t, hero)})
     await t.say(heroes[0], {"type": "UNCOMMIT_CARD"})
+    return t
+
+
+async def razzle_na_mesa(ref, workdir, full):
+    # A Razzle é o herói de várias peças (lote 13): a posição inicial é por peça, e nenhum teste do
+    # servidor a tinha na mesa. Passeio pelas posições, trapaça, desconfirmar, terminar o
+    # planejamento, o primeiro turno inteiro e o segundo planejamento.
+    t = Table(ref, "razzle-na-mesa", "forgotten_island", ["Razzle", "Arien"], ["Brogan", "Misa"],
+              "LONG", True, 20260704, workdir, full)
+    Z, A, B, M = "hero_razzle", "hero_arien", "hero_brogan", "hero_misa"
+    await starting_walk(t, random.Random(11), 80)
+    cheat = lambda hero, **kw: t.say(hero, {"type": "CHEATS_GOLD", **kw})  # noqa: E731
+    unc = lambda hero: t.say(hero, {"type": "UNCOMMIT_CARD"})  # noqa: E731
+    fin = lambda hero: t.say(hero, {"type": "FINISH_PLANNING"})  # noqa: E731
+    await cheat(Z, hero_id=Z, amount=4)
+    await cheat(Z, hero_id=B, amount=2)
+    await t.say(Z, {"type": "COMMIT_CARD", "card_id": hand0(t, Z)})
+    await t.say(Z, {"type": "STARTING_POSITION", "op": "request_swap", "target": A})
+    await unc(Z)
+    await fin(Z)
+    await t.say(Z, {"type": "COMMIT_CARD", "card_id": hand0(t, Z, 1)})
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": hand0(t, A)})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": hand0(t, B)})
+    await t.say(M, {"type": "COMMIT_CARD", "card_id": hand0(t, M)})
+    await unc(Z)
+    await t.play_until_planning()
+    await starting_walk(t, random.Random(12), 6)
+    await t.say(Z, {"type": "COMMIT_CARD", "card_id": hand0(t, Z)})
+    await unc(Z)
+    await cheat(Z, hero_id=Z, amount=1)
     return t
 
 
@@ -400,7 +438,7 @@ async def main():
     register_all_effects()
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
-        for make in (dois_contra_dois, sem_trapaca, tres_contra_tres):
+        for make in (dois_contra_dois, sem_trapaca, tres_contra_tres, razzle_na_mesa):
             table = await make(ref, workdir, a.full)
             path = table.write(a.out)
             errors = sum(1 for s in table.steps if s["reply"].get("type") == "ERROR")

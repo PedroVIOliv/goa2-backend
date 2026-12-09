@@ -12,6 +12,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    goa2_server::logging::set_level(config.log_level);
     // `GOA2_WORKER_THREADS`: no Raspberry Pi, 2.
     let workers = std::env::var("GOA2_WORKER_THREADS")
         .ok()
@@ -44,7 +45,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        eprintln!("goa2-server: ouvindo em {}", config.bind);
+        goa2_server::live::info(&format!("ouvindo em {}", config.bind));
         // A limpeza do disco (partidas paradas, não abertas, replays vencidos).
         registry.spawn_sweeper(goa2_server::registry::SWEEP_EVERY);
         let shutdown = async {

@@ -139,3 +139,96 @@ fn a_cast_spell_can_be_pinged_by_its_position() {
     assert_eq!(outside.len(), 1, "{outside:?}");
     assert_eq!(outside[0]["type"], "ERROR");
 }
+
+/// Liga uma conexão nova (cada `PING` precisa da sua: a mesma conexão só pode mandar um dentro do
+/// intervalo mínimo, mesmo que o primeiro tenha dado erro).
+fn join(live: &mut Live, conn: u64, seat: Seat) -> mpsc::Receiver<Out> {
+    let (tx, mut rx) = mpsc::channel(32);
+    live.handle(Cmd::Join { seat, conn, tx });
+    drain(&mut rx);
+    rx
+}
+
+/// A Razzle (o herói de várias peças) na mesa: o `PING` de carta e de casa vale para ela como para
+/// qualquer herói (o lugar da carta é o do herói, não o de uma peça), e o erro é o do Python.
+#[test]
+fn razzle_can_be_pinged_like_any_hero() {
+    let heroes = heroes().expect("dados embutidos");
+    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let (game, st) =
+        create_game(board, &heroes, &["Razzle"], &["Brogan"], GameType::Quick, 7).expect("partida");
+    let razzle = game.heroes[0].id.clone();
+    let card = game.cards[st.heroes[0].hand[0] as usize].id.clone();
+    let mut live = Live::new(
+        "p".into(),
+        game,
+        st,
+        Map::new(),
+        None,
+        GameOptions::default(),
+    );
+    let mut owner = join(&mut live, 1, Seat::Hero(0));
+    let mut rival = join(&mut live, 2, Seat::Hero(1));
+    let card_ping = |zone: &str, index: Option<i64>| {
+        let mut target = json!({"kind": "CARD", "hero_id": razzle, "zone": zone});
+        if let Some(index) = index {
+            target["index"] = json!(index);
+        }
+        json!({"type": "PING", "target": target})
+    };
+    let hex = |q: i64, r: i64, s: i64| json!({"type": "PING", "target": {"kind": "HEX", "hex": {"q": q, "r": r, "s": s}}});
+
+    // Sem carta confirmada, a posição `CURRENT` está vazia, e o erro só vai a quem mandou.
+    send(&mut live, 2, card_ping("CURRENT", None));
+    let none = drain(&mut rival);
+    assert_eq!(none.len(), 1, "{none:?}");
+    assert_eq!(none[0]["type"], "ERROR");
+    assert_eq!(
+        none[0]["detail"],
+        "PING card target is not currently on the table"
+    );
+    assert!(drain(&mut owner).is_empty());
+
+    // O índice torto é recusado antes de olhar a mesa.
+    let mut third = join(&mut live, 3, Seat::Hero(1));
+    send(&mut live, 3, card_ping("PLAYED", Some(-1)));
+    let bad = drain(&mut third);
+    assert_eq!(
+        bad[0]["detail"],
+        "PING card target zone requires a non-negative index"
+    );
+
+    // Confirmada a carta, ela está na mesa (virada, mas o lugar é público): o adversário a aponta e
+    // os dois recebem o `PING`.
+    send(
+        &mut live,
+        1,
+        json!({"type": "COMMIT_CARD", "card_id": card}),
+    );
+    drain(&mut owner);
+    drain(&mut rival);
+    let mut fourth = join(&mut live, 4, Seat::Hero(1));
+    send(&mut live, 4, card_ping("CURRENT", None));
+    let seen = drain(&mut fourth);
+    let ping = seen
+        .iter()
+        .find(|m| m["type"] == "PING")
+        .unwrap_or_else(|| panic!("{seen:?}"));
+    assert_eq!(ping["hero_id"], "hero_brogan");
+    assert_eq!(
+        ping["target"],
+        json!({"kind": "CARD", "hero_id": razzle, "zone": "CURRENT"})
+    );
+    assert!(drain(&mut owner).iter().any(|m| m["type"] == "PING"));
+
+    // Uma casa do mapa, e uma que não é.
+    let mut fifth = join(&mut live, 5, Seat::Hero(0));
+    send(&mut live, 5, hex(0, 0, 0));
+    assert!(drain(&mut fifth).iter().any(|m| m["type"] == "PING"));
+    let mut sixth = join(&mut live, 6, Seat::Hero(1));
+    send(&mut live, 6, hex(60, -30, -30));
+    assert_eq!(
+        drain(&mut sixth)[0]["detail"],
+        "PING hex is not on the board"
+    );
+}

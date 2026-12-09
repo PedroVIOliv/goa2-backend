@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala] [--razzle]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -26,6 +26,8 @@ companheiro (e com o inimigo, consigo mesmo, sem alvo), um pedido que some quand
 carta, `CHEATS_GOLD` (certo, herói que não existe, quantia zero e negativa, sem quantia),
 `UNCOMMIT_CARD` e `FINISH_PLANNING` (certos e recusados), `PASS_TURN` recusado e mover depois de
 confirmar. Os ids dos pedidos de troca vão como os do Python (o comparador os traduz).
+`--razzle` (lote B): a partida é Razzle contra Brogan (o herói de várias peças), com o mesmo roteiro; com `--sala`
+os alvos de `PING` de carta e de casa (`ping-*`) valem para a Razzle e para o Brogan.
 `--sala` (F8): dois espectadores a mais além do primeiro (um deles sai na decisão 5 e um novo entra
 no lugar; todos recebem as mesmas mensagens que o espectador de sempre) e, no fim, o cenário da
 entrada inválida: uma conexão nova (de jogador ou de espectador) para cada mensagem torta (texto que
@@ -90,6 +92,7 @@ _args.add_argument("--varia", action="store_true")
 _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--rewind-em", type=int, default=0, metavar="N")
 _args.add_argument("--prejogo", action="store_true")
+_args.add_argument("--razzle", action="store_true")
 _args.add_argument("--sala", action="store_true")
 _args.add_argument("--relogio", action="store_true")
 _args.add_argument("--overrides-em", type=int, default=0, metavar="N")
@@ -102,6 +105,7 @@ VARIA = _opts.varia
 QUIET = _opts.silencio
 REWIND_AT = _opts.rewind_em
 PREJOGO = _opts.prejogo
+RAZZLE = _opts.razzle
 SALA = _opts.sala
 RELOGIO = _opts.relogio
 OVERRIDES_AT = _opts.overrides_em
@@ -202,6 +206,65 @@ def own_hero(view, hero_id):
 NEW = {"map_name": "forgotten_island", "red_heroes": ["Arien"], "blue_heroes": ["Brogan"]}
 
 
+def _card(hero, zone, **more):
+    return {"kind": "CARD", "hero_id": hero, "zone": zone, **more}
+
+
+# Alvos de `PING` de carta e de casa, com os erros de alvo torto (`_normalize_ping_target`).
+def ping_cases(me, other):
+    """Os alvos de `PING` de `me` (o herói da conexão) e de `other` (o do outro time)."""
+    short = lambda h: h[5:]  # noqa: E731
+    return [
+        (f"current-{short(me)}", _card(me, "CURRENT")),
+        (f"current-{short(other)}", _card(other, "CURRENT")),
+        (f"extra-{short(me)}", _card(me, "EXTRA")),
+        (f"extra-{short(other)}", _card(other, "EXTRA")),
+        (f"ultimate-{short(me)}", _card(me, "ULTIMATE")),
+        (f"ultimate-{short(other)}", _card(other, "ULTIMATE")),
+        *[(f"played-{short(me)}-{i}", _card(me, "PLAYED", index=i)) for i in (0, 1, 2, 3, 99)],
+        *[(f"played-{short(other)}-{i}", _card(other, "PLAYED", index=i)) for i in (0, 1, 2, 3)],
+        *[(f"discard-{short(me)}-{i}", _card(me, "DISCARD", index=i)) for i in (0, 1, 2, 5, 99)],
+        *[(f"discard-{short(other)}-{i}", _card(other, "DISCARD", index=i)) for i in (0, 1, 2, 5)],
+        (f"cast-{short(me)}-0", _card(me, "CAST", index=0)),
+        (f"cast-{short(me)}-1", _card(me, "CAST", index=1)),
+        (f"cast-{short(other)}-0", _card(other, "CAST", index=0)),
+        ("indice-negativo", _card(me, "PLAYED", index=-1)),
+        ("indice-texto", _card(me, "PLAYED", index="0")),
+        ("indice-decimal", _card(me, "PLAYED", index=1.5)),
+        ("indice-inteiro-decimal", _card(me, "PLAYED", index=1.0)),
+        ("indice-booleano", _card(me, "PLAYED", index=True)),
+        ("indice-nulo", _card(me, "PLAYED", index=None)),
+        ("indice-ausente", _card(me, "PLAYED")),
+        ("indice-enorme", _card(me, "DISCARD", index=10**30)),
+        ("indice-nao-conta-no-current", _card(me, "CURRENT", index=-7)),
+        ("zona-minuscula", _card(me, "current")),
+        ("zona-ausente", {"kind": "CARD", "hero_id": me}),
+        ("zona-numero", _card(me, 3)),
+        ("zona-nula", _card(me, None)),
+        ("zona-desconhecida", _card(me, "HAND")),
+        ("heroi-ausente", {"kind": "CARD", "zone": "CURRENT"}),
+        ("heroi-vazio", _card("", "CURRENT")),
+        ("heroi-numero", _card(5, "CURRENT")),
+        ("heroi-nulo", _card(None, "CURRENT")),
+        ("heroi-que-nao-existe", _card("hero_ninguem", "CURRENT")),
+        ("heroi-100-letras", _card("h" * 100, "CURRENT")),
+        ("heroi-101-letras", _card("h" * 101, "CURRENT")),
+        ("heroi-sem-prefixo", _card("arien", "CURRENT")),
+        ("tipo-minusculo", {"kind": "card", "hero_id": me, "zone": "CURRENT"}),
+        ("tipo-nulo", {"kind": None}),
+        ("tipo-ausente", {"hero_id": me, "zone": "CURRENT"}),
+        ("casa-valida", {"kind": "HEX", "hex": {"q": 0, "r": 0, "s": 0}}),
+        ("casa-fora-do-mapa", {"kind": "HEX", "hex": {"q": 50, "r": -25, "s": -25}}),
+        ("casa-s-errado", {"kind": "HEX", "hex": {"q": 1, "r": 0, "s": 0}}),
+        ("casa-sem-s", {"kind": "HEX", "hex": {"q": 0, "r": 0}}),
+        ("casa-decimal", {"kind": "HEX", "hex": {"q": 0.0, "r": 0, "s": 0}}),
+        ("casa-booleano", {"kind": "HEX", "hex": {"q": False, "r": 0, "s": 0}}),
+        ("casa-enorme", {"kind": "HEX", "hex": {"q": 10**30, "r": -(10**30), "s": 0}}),
+        ("casa-sem-hex", {"kind": "HEX"}),
+        ("casa-hex-lista", {"kind": "HEX", "hex": [0, 0, 0]}),
+    ]
+
+
 async def main():
     print("== REST: formatos de erro ==")
     for method, path, body in [
@@ -235,7 +298,7 @@ async def main():
         "/games",
         {
             "map_name": "forgotten_island",
-            "red_heroes": ["Arien", "Rowenna"] if PREJOGO else ["Arien"],
+            "red_heroes": ["Arien", "Rowenna"] if PREJOGO else ["Razzle" if RAZZLE else "Arien"],
             "blue_heroes": ["Brogan", "Misa"] if PREJOGO else ["Brogan"],
             "cheats_enabled": PREJOGO,
             "game_type": "LONG",
@@ -643,6 +706,13 @@ async def main():
             ("ping-tipo-ruim", arien, [{"type": "PING", "target": {"kind": "X"}}]),
             ("ping-hex-ruim", arien, [{"type": "PING", "target": {"kind": "HEX", "hex": {"q": "a"}}}]),
             ("ping-carta-ruim", arien, [{"type": "PING", "target": {"kind": "CARD"}}]),
+            # Alvos de carta (lote B, item 12): cada zona, os índices tortos e os heróis tortos.
+            # A carta existe ou não conforme a partida estiver quando a sala abre, e as duas têm
+            # de dizer o mesmo.
+            *[
+                (f"ping-{label}", arien, [{"type": "PING", "target": target}])
+                for label, target in ping_cases(arien, next(h for h in tokens if h != arien))
+            ],
             ("pointer-x-texto", arien, [{"type": "POINTER", "x": "1", "z": 2}]),
             ("pointer-fora-da-mesa", arien, [{"type": "POINTER", "x": 1000, "z": 0}]),
             ("pointer-sem-nada", arien, [{"type": "POINTER"}]),
