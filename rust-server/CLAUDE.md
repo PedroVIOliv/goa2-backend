@@ -5,7 +5,8 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 ## Regras fundamentais (Jonathan, 07/12/2026)
 
 **Prioridades, nesta ordem:**
-1. **Paridade:** o backend Rust substitui o backend Python 100%: regras, API, eventos, visões por jogador e bots. Exceção: herói beta (`is_playtest=True` no Python; hoje só a Cordelia) não é portado até sair oficialmente.
+1. **Paridade:** o backend Rust substitui o backend Python 100%: regras, API, eventos e visões por jogador. Exceção: herói beta (`is_playtest=True` no Python; hoje só a Cordelia) não é portado até sair oficialmente.
+   - **Bot e geração de treino (Jonathan, 09/12/2026):** o Rust é a referência, sem comparar decisão a decisão com o Python. Continuam valendo a API de criação de bot que o frontend usa e os formatos que o treino em PyTorch lê (`.npz` e a exportação da rede).
 2. **Performance em todas as etapas:** toda mudança é medida antes e depois.
 3. **Estabilidade:** o jogo não pode quebrar.
 
@@ -22,7 +23,7 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 
 ## O que isso quer dizer no código
 
-- **Regras iguais, código Rust.** O Python é o juiz das regras (a conferência compara decisão a decisão). Ele não é o modelo de como escrever.
+- **Regras iguais, código Rust.** O Python é o juiz das regras do jogo (a conferência compara decisão a decisão). Ele não é o modelo de como escrever, nem o juiz do bot.
 - **Padrões Rust:** `cargo fmt` e `cargo clippy` sem avisos. Tipos em vez de texto: enum em vez de string, ids numéricos. Erro de entrada vira `Result`, não `panic`. Sem `unwrap` em dado que vem de fora.
 - **Estabilidade:** nenhum `panic` alcançável no jogo ao vivo. `not_ported!` marca só o que falta portar; quando um herói estiver completo, nenhum caminho dele chega lá. O servidor isola cada partida: erro numa partida não derruba as outras.
 - **Memória:** tudo limitado e previsível. Sem crescimento sem teto (históricos, caches, árvores de busca). O alvo menor tem 1 GB para o sistema inteiro.
@@ -36,4 +37,4 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 - No PC de trabalho, as cpus 0-3,8-11 são da geração do bot. Toda compilação, teste e medição roda com `taskset -c 4-7,12-15 nice -n 19`.
 - Rust em `~/.cargo/bin`: use `PATH=$HOME/.cargo/bin:$PATH`.
 - Git: nenhuma atribuição ao Claude em commits, PRs ou issues. Push para `origin`.
-- Idioma: português em documentos, comentários e relatórios; nomes no código e mensagens de commit em inglês.
+- Idioma (Jonathan, 09/12/2026): tudo o que fica no repo é em inglês, inclusive nomes, comentários, documentação, mensagens do programa e commits. A conversa e os relatórios para o Jonathan continuam em português.

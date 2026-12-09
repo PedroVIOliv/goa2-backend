@@ -18,6 +18,7 @@ pub mod history;
 pub mod ids;
 pub mod live;
 pub mod logging;
+pub mod model;
 pub mod overrides;
 pub mod rate_limit;
 pub mod registry;

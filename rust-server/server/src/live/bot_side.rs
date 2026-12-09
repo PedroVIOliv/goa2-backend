@@ -28,7 +28,8 @@ use super::{
 use crate::bot_spec::{BotKind, BotSpec};
 use crate::bots::{self, Answer, Choice, Job, Owed, Policy};
 use crate::bounded::{self, Bounds, Play};
-use crate::brain::{Brain, Ctx};
+use crate::brain::{BotEnv, Brain, Ctx};
+use crate::model::HybridModel;
 use goa2::domain::state::{Game, State};
 use goa2::domain::wire::{Events, selection_json};
 use goa2::py::PyRandom;
@@ -59,8 +60,9 @@ pub struct BotSide {
     /// nasce na primeira queda e fica (como o `_bot_fallback_agents` do Python).
     fallbacks: Vec<Option<Box<Thumb>>>,
     game_id: String,
-    /// `GOA2_SEARCH_WORKERS`: as threads que buscam cada decisão do `ismcts`.
-    workers: usize,
+    /// O que o processo dá à busca: `GOA2_SEARCH_WORKERS` (as threads que buscam cada decisão do
+    /// `ismcts`) e a rede da folha hybrid.
+    env: BotEnv,
     /// As vagas das buscas do `ismcts` (`GOA2_BOT_SEARCHES`); o `random` e o `heuristic` usam as
     /// `permits`, que são outras: uma busca longa não segura a jogada de um bot barato.
     search_permits: Arc<Semaphore>,
@@ -143,7 +145,7 @@ impl BotSide {
             heroes,
             seeds,
             game_id: game_id.to_string(),
-            workers: 1,
+            env: BotEnv::with_workers(1),
             search_permits: Arc::clone(&permits),
             queue_timeout: bounded::QUEUE_TIMEOUT,
             cancel: None,
@@ -169,7 +171,13 @@ impl BotSide {
     ) -> BotSide {
         self.search_permits = search_permits;
         self.queue_timeout = queue_timeout;
-        self.workers = workers;
+        self.env.workers = workers;
+        self
+    }
+
+    /// A rede do processo (`GOA2_HYBRID_VALUE_MODEL`): a folha hybrid do `ismcts`.
+    pub fn with_model(mut self, hybrid: Option<Arc<HybridModel>>) -> BotSide {
+        self.env.hybrid = hybrid;
         self
     }
 
@@ -339,7 +347,7 @@ impl Live {
             let brain = match bot.brains[slot].take() {
                 Some(brain) => brain,
                 // A primeira decisão do herói, ou a thread perdeu o agente: nasce da semente.
-                None => match Brain::build(game, kind, &settings, seed, bot.workers) {
+                None => match Brain::build_in(game, kind, &settings, seed, &bot.env) {
                     Some(brain) => Box::new(brain),
                     None => return,
                 },

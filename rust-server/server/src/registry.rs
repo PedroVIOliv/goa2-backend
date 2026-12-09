@@ -197,6 +197,9 @@ pub struct Registry {
     /// `PROD_SEARCH_CONCURRENCY` do Python): quem espera mais que `bot_queue_timeout` cai para a
     /// regra de bolso.
     search_permits: Arc<tokio::sync::Semaphore>,
+    /// O modelo da folha hybrid (`GOA2_HYBRID_VALUE_MODEL`), carregado uma vez por processo: os
+    /// pesos são só leitura e as threads de busca de todas as partidas os dividem (`crate::model`).
+    hybrid: Option<Arc<crate::model::HybridModel>>,
     /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
     pub bake_gate: tokio::sync::Mutex<()>,
     /// O limite de criação por IP (`POST /games`; o `POST /drafts` usa o mesmo).
@@ -219,7 +222,15 @@ fn text_pt(e: impl std::fmt::Display) -> String {
 impl Registry {
     /// Lê os heróis e os mapas embutidos uma vez. Falha só se os dados embutidos estiverem ruins.
     pub fn new(config: Config) -> Result<Arc<Registry>, String> {
-        let heroes = heroes().map_err(text_pt)?;
+        // A rede, se a variável a pede: com o artefato ausente ou errado o servidor não sobe.
+        let hybrid = match config.hybrid_model.as_deref() {
+            None => None,
+            Some(spec) => Some(Arc::new(
+                crate::model::HybridModel::load(spec, config.hybrid_ceiling)
+                    .map_err(|why| format!("GOA2_HYBRID_VALUE_MODEL não carregou: {why}"))?,
+            )),
+        };
+        let heroes = heroes().map_err(|e| format!("dados embutidos inválidos: {}", text_pt(e)))?;
         let ready = heroes
             .iter()
             .filter(|h| HERO_STARS.iter().any(|(name, _)| *name == h.name))
@@ -228,7 +239,11 @@ impl Registry {
             .collect();
         let mut boards = Vec::new();
         for (name, _) in goa2::domain::board::BUILTIN_MAPS {
-            boards.push((name.to_string(), Board::builtin(name).map_err(text_pt)?));
+            boards.push((
+                name.to_string(),
+                Board::builtin(name)
+                    .map_err(|e| format!("dados embutidos inválidos: {}", text_pt(e)))?,
+            ));
         }
         boards.sort_by(|a, b| a.0.cmp(&b.0));
         let inner = Self::scan_disk(&config);
@@ -250,6 +265,7 @@ impl Registry {
             jobs,
             bot_permits,
             search_permits,
+            hybrid,
             bake_gate: tokio::sync::Mutex::new(()),
             creation: Limiter::new(create_limit),
             drafts,
@@ -659,6 +675,7 @@ impl Registry {
             self.config.bot_queue_timeout,
             self.config.search_workers,
         )
+        .with_model(self.hybrid.clone())
     }
 
     /// A parte pesada da volta: lê `meta.json` e o log, corta uma linha pela metade no fim e refaz

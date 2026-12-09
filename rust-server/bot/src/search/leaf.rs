@@ -40,6 +40,12 @@ pub struct LeafAt<'a> {
 pub trait Leaf {
     /// A nota da posição, em [-1, 1], do ponto de vista de `at.perspective`.
     fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError>;
+
+    /// A folha de um trabalhador da busca paralela recomeça a cada decisão: no Python ela viaja
+    /// por `pickle` com a decisão e nasce de novo no processo (`ArtifactHybridLeaf.__setstate__`),
+    /// com a regra de bolso dela na semente. A folha que não guarda nada entre as decisões não faz
+    /// nada.
+    fn restart(&mut self) {}
 }
 
 /// `public_material` (`public_consequence.py`): a diferença de vidas, mais 0,1 por ouro e 0,25 por
