@@ -1,7 +1,7 @@
-//! As rotas REST das jogadas (`routes_games.py`): a ordem das conferências do FastAPI (corpo, token,
-//! campos, espectador, regra), os status e textos de cada recusa, o formato das respostas e o que o
-//! Python **não** faz por esta porta (transmitir a jogada aos outros). A sonda
-//! `tools/servidor/gravar_rest.py` confere o resto contra o Python.
+//! The REST routes of the moves (`routes_games.py`): the order of FastAPI's checks (body, token,
+//! fields, spectator, rule), the statuses and texts of each refusal, the format of the responses and what
+//! Python does **not** do through this door (broadcast the move to the others). The probe
+//! `tools/servidor/gravar_rest.py` checks the rest against Python.
 
 use goa2_server::config::Config;
 #[path = "support/net.rs"]
@@ -56,7 +56,7 @@ impl Table {
         (status, json_of(&text))
     }
 
-    /// A mão de um herói, vista por ele.
+    /// A hero's hand, seen by him.
     fn hand(&self, token: &str, hero: &str) -> Vec<String> {
         let (status, view) = self.call("GET", "", None, Some(token));
         assert_eq!(status, 200);
@@ -76,10 +76,7 @@ impl Table {
 }
 
 fn detail(reply: &(u16, Value)) -> (u16, &str) {
-    (
-        reply.0,
-        reply.1["detail"].as_str().unwrap_or("<sem detail>"),
-    )
+    (reply.0, reply.1["detail"].as_str().unwrap_or("<no detail>"))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -88,7 +85,7 @@ async fn the_rest_routes_check_in_the_order_of_fastapi() {
     let a = Some(t.arien.as_str());
     let spectator = Some(t.spectator.as_str());
 
-    // Sem token, token que não existe e token de outra partida: 401, 401 e 403.
+    // No token, a token that does not exist and a token from another game: 401, 401 and 403.
     for route in [
         "",
         "/ready",
@@ -109,7 +106,7 @@ async fn the_rest_routes_check_in_the_order_of_fastapi() {
             "{route}"
         );
         assert_eq!(
-            detail(&t.call(method, route, body, Some("nada"))),
+            detail(&t.call(method, route, body, Some("nothing"))),
             (401, "Invalid token")
         );
     }
@@ -123,7 +120,7 @@ async fn the_rest_routes_check_in_the_order_of_fastapi() {
         (403, "Token does not match this game")
     );
 
-    // O JSON torto é 422 antes de qualquer autenticação; campos errados, depois dela.
+    // Malformed JSON is 422 before any authentication; wrong fields, after it.
     let torto = t.call("POST", "/cards", Some("{nao e json"), None);
     assert_eq!(torto.0, 422);
     assert_eq!(torto.1["detail"][0]["type"], "json_invalid");
@@ -156,7 +153,7 @@ async fn the_rest_routes_check_in_the_order_of_fastapi() {
         "missing"
     );
 
-    // O espectador só lê; cada rota tem o texto dela.
+    // The spectator only reads; each route has its own text.
     for (route, text) in [
         ("/ready", "Spectators cannot change ready state"),
         ("/cards", "Spectators cannot commit cards"),
@@ -184,7 +181,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
     let t = Table::new().await;
     let (a, b) = (Some(t.arien.as_str()), Some(t.brogan.as_str()));
 
-    // `GameViewResponse`: as cinco chaves, nesta ordem.
+    // `GameViewResponse`: the five keys, in this order.
     let (status, view) = t.call("GET", "", None, a);
     assert_eq!(status, 200);
     let keys: Vec<&str> = view
@@ -206,7 +203,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
     assert_eq!(view["view"]["phase"], "PLANNING");
     assert_eq!(view["winner"], Value::Null);
 
-    // Recusas de regra no planejamento, cada uma com o status do Python.
+    // Rule refusals in planning, each with Python's status.
     assert_eq!(
         detail(&t.call("POST", "/ready", Some("{}"), a)),
         (400, "This match does not use time controls")
@@ -229,7 +226,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
         (400, "No active resolution to rollback")
     );
     assert_eq!(t.call("POST", "/pass", None, a).0, 400);
-    // Ouro de trapaça: herói que não existe (404), quantia ruim (400) e certo (200, sem `awaiting_input`).
+    // Cheat gold: a hero that does not exist (404), a bad amount (400) and right (200, without `awaiting_input`).
     assert_eq!(
         detail(&t.call(
             "POST",
@@ -279,7 +276,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
     );
     assert_eq!(gold.1["awaiting_input"], json!([]));
 
-    // Jogar, repetir (409), desfazer, desfazer de novo (400) e jogar outra.
+    // Play, repeat (409), undo, undo again (400) and play another.
     let hand = t.hand(&t.arien, "hero_arien");
     let commit = |card: &str| {
         t.call(
@@ -300,7 +297,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
     assert_eq!(t.call("POST", "/uncommit", None, a).0, 200);
     assert_eq!(t.call("POST", "/uncommit", None, a).0, 400);
     assert_eq!(commit(&hand[1]).0, 200);
-    // O outro herói confirma: a fase muda e o pedido de quem decide vem na resposta.
+    // The other hero confirms: the phase changes and the request of whoever decides comes in the answer.
     let other_hand = t.hand(&t.brogan, "hero_brogan");
     let last = t.call(
         "POST",
@@ -310,7 +307,7 @@ async fn a_round_of_planning_over_rest_and_the_rules_that_refuse() {
     );
     assert_eq!(last.0, 200, "{}", last.1);
     assert_ne!(last.1["current_phase"], "PLANNING");
-    // Fora do planejamento: 409 com o texto do motor.
+    // Outside planning: 409 with the engine's text.
     assert_eq!(
         detail(&t.call("POST", "/cards", Some(r#"{"card_id":"x"}"#), a)),
         (
@@ -347,7 +344,7 @@ async fn input_and_rollback_over_rest_refuse_like_the_python() {
         );
         assert_eq!(sent.0, 200, "{}", sent.1);
     }
-    // Quem decide agora: a visão de cada um diz quem é esperado.
+    // Who decides now: each one's view says who is awaited.
     let (_, view) = t.call("GET", "", None, a);
     let waiting = view["awaiting_input"][0].as_str().unwrap().to_string();
     let (who, other) = if waiting == "hero_arien" {
@@ -358,7 +355,7 @@ async fn input_and_rollback_over_rest_refuse_like_the_python() {
     let request = t.call("GET", "", None, who).1["input_request"].clone();
     let request_id = request["request_id"].as_str().unwrap().to_string();
 
-    // O outro herói não responde nem desfaz: 403, e o do `rollback` tem o texto próprio.
+    // The other hero neither answers nor undoes: 403, and the `rollback`'s has its own text.
     let wrong = json!({"request_id": request_id, "selection": 1}).to_string();
     let refused = t.call("POST", "/input", Some(&wrong), other);
     assert_eq!(refused.0, 403, "{}", refused.1);
@@ -372,11 +369,11 @@ async fn input_and_rollback_over_rest_refuse_like_the_python() {
         detail(&t.call("POST", "/rollback", None, other)),
         (403, "Only the current actor can rollback")
     );
-    // `request_id` velho: 400 (o `ValueError` do motor).
+    // Old `request_id`: 400 (the engine's `ValueError`).
     let stale = json!({"request_id": "0".repeat(32), "selection": 1}).to_string();
     let reply = t.call("POST", "/input", Some(&stale), who);
     assert_eq!(reply.0, 400, "{}", reply.1);
-    // Certo: 200, com os seis campos.
+    // Right: 200, with the six fields.
     let option = match request["type"].as_str().unwrap() {
         "CHOOSE_ACTION" | "SELECT_OPTION" => request["options"][0]["id"].clone(),
         "CHOOSE_ACTOR" => request["player_ids"][0].clone(),
@@ -403,7 +400,7 @@ async fn input_and_rollback_over_rest_refuse_like_the_python() {
             "winner"
         ]
     );
-    // A mesma resposta de novo: o pedido já não é aquele.
+    // The same answer again: the request is no longer that one.
     assert_eq!(t.call("POST", "/input", Some(&body), who).0, 400);
 }
 
@@ -420,18 +417,21 @@ async fn a_rest_move_is_not_broadcast_to_the_sockets() {
         Some(&t.arien),
     );
     assert_eq!(sent.0, 200, "{}", sent.1);
-    // O Python não manda a jogada feita pelo REST a quem está no WebSocket: o que ele vê só muda
-    // na próxima `GET_VIEW` (ou jogada).
-    assert!(brogan.try_next().is_none(), "o REST não transmite a jogada");
+    // Python does not send the move made through REST to those on the WebSocket: what they see only changes
+    // on the next `GET_VIEW` (or move).
+    assert!(
+        brogan.try_next().is_none(),
+        "REST does not broadcast the move"
+    );
     brogan.send(&json!({"type": "GET_VIEW"}));
     let view = brogan.recv().unwrap();
     assert_eq!(view["type"], "STATE_UPDATE");
     assert!(view["view"]["teams"].to_string().contains("hero_arien"));
 }
 
-/// O replay de uma partida com relógio mostra as regras dele (`view.time_control`) e nenhum relógio
-/// (`view.clock` nulo): `build_session_from_setup` do Python. Sem isso a visão do replay perdia o
-/// `time_control` que a conferência de `/replays/{id}/state` achou no Python.
+/// The replay of a game with a clock shows its rules (`view.time_control`) and no clock
+/// (`view.clock` null): Python's `build_session_from_setup`. Without this the replay's view lost the
+/// `time_control` that the `/replays/{id}/state` parity check found in Python.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replay_of_a_timed_game_shows_its_time_control_and_no_clock() {
     use goa2_server::config::Admin;

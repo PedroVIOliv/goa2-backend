@@ -1,8 +1,8 @@
-//! Ataque, defesa e derrota.
+//! Attack, defense and defeat.
 //!
-//! Referência: `goa2/engine/steps/combat.py`, `goa2/engine/steps/reactions.py`,
+//! Reference: `goa2/engine/steps/combat.py`, `goa2/engine/steps/reactions.py`,
 //! `goa2/engine/stats.py` (`calculate_minion_defense_modifier`), `goa2/engine/rules.py`
-//! (imunidade, `attack_is_basic`).
+//! (immunity, `attack_is_basic`).
 
 use crate::data::{Action, CardState, Stat, Trigger};
 use crate::domain::board::{MinionType, Team};
@@ -20,7 +20,7 @@ use crate::engine::{
 };
 use crate::not_ported;
 
-/// `AttackSequenceStep`: escolhe o alvo, abre a reação e resolve o combate.
+/// `AttackSequenceStep`: chooses the target, opens the reaction and resolves the combat.
 #[derive(Clone, Debug)]
 pub struct AttackSequence {
     pub damage: i32,
@@ -29,8 +29,8 @@ pub struct AttackSequence {
     pub target_id_key: Option<Key>,
     pub target_output_key: Option<Key>,
     pub target_filters: Vec<Filter>,
-    /// `damage_bonus_key`/`range_bonus_key`: um número do contexto (0 se não há) somado ao dano
-    /// e ao alcance.
+    /// `damage_bonus_key`/`range_bonus_key`: a number from the context (0 if there is none) added to the damage
+    /// and the range.
     pub damage_bonus_key: Option<Key>,
     pub range_bonus_key: Option<Key>,
     pub damage_stat: bool,
@@ -93,7 +93,7 @@ impl AttackSequence {
             k.and_then(|k| st.ctx.get(k)).map_or(0, |v| match v {
                 Val::Int(n) => *n as i32,
                 Val::Bool(b) => *b as i32,
-                v => not_ported!("bônus de ataque com {v:?}"),
+                v => not_ported!("attack bonus with {v:?}"),
             })
         };
         let (damage, range) = (
@@ -196,11 +196,11 @@ pub enum Relation {
     SelfOnly,
 }
 
-/// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), relação `ENEMY`: os heróis no tabuleiro de
-/// outro time que o de quem age, ao lado da casa onde o alvo está agora, e não imunes a quem
-/// age. A lista fica guardada (mesmo que o ataque derrote ou desloque o alvo): vale a
-/// vizinhança de quando a ação escolheu o alvo. Sem alvo no tabuleiro ou sem time de quem age,
-/// a lista é vazia.
+/// `SnapshotAdjacentHeroesStep` (`steps/combat.py`), `ENEMY` relation: the heroes on the board of
+/// a team other than the actor's, next to the tile where the target is now, and not immune to whoever
+/// acts. The list is kept (even if the attack defeats or displaces the target): the
+/// neighborhood from when the action chose the target counts. With no target on the board or no team for the actor,
+/// the list is empty.
 pub fn snapshot_adjacent_heroes(
     target_key: Key,
     output_key: Key,
@@ -220,13 +220,13 @@ pub fn snapshot_adjacent_heroes(
     let immunity = crate::engine::filters::Filter::Immunity.bind(game, st);
     let mut heroes = Vec::new();
     for e in 0..st.entities.len() as EntityId {
-        // `is_hero_unit`: o herói ou uma peça dele.
+        // `is_hero_unit`: the hero or a piece of his.
         let (EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h }, Some(tile)) =
             (st.entities[e as usize].kind, st.pos[e as usize])
         else {
             continue;
         };
-        // `are_adjacent`: ao lado e na mesma realidade.
+        // `are_adjacent`: next to each other and in the same reality.
         if game.heroes[h as usize].team == actor_team
             || game.board.tile(tile).hex.distance(target_hex) != 1
             || !crate::engine::topology::are_connected(
@@ -247,7 +247,7 @@ pub fn snapshot_adjacent_heroes(
     StepResult::done()
 }
 
-/// `rules.attack_is_basic` (regras atuais: a carta é básica).
+/// `rules.attack_is_basic` (current rules: the card is basic).
 pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> bool {
     let Some(h) = attacker.and_then(|a| st.hero_of(a)) else {
         return false;
@@ -256,8 +256,8 @@ pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> b
         .is_some_and(|c| rules::is_basic(game, c))
 }
 
-/// `is_immune_to_actor`: o lacaio pesado é imune enquanto outro lacaio do time e da faixa
-/// estiver na zona de batalha; IMMUNITY_ENEMY_ACTIONS protege o resto.
+/// `is_immune_to_actor`: the heavy minion is immune while another minion of the team and the lane
+/// is in the battle zone; IMMUNITY_ENEMY_ACTIONS protects the rest.
 pub fn is_immune_to_actor(
     game: &Game,
     st: &State,
@@ -267,7 +267,7 @@ pub fn is_immune_to_actor(
     if actor == Some(target) {
         return false;
     }
-    // `_controller_id`: o herói de várias peças e as peças dele são o mesmo jogador.
+    // `_controller_id`: the multi-piece hero and its pieces are the same player.
     if st.multi_piece
         && let EntityKind::HeroPiece { hero } = st.entities[target as usize].kind
         && actor.and_then(|a| st.hero_of(a)) == Some(hero)
@@ -290,8 +290,8 @@ pub fn is_immune_to_actor(
             return true;
         }
     }
-    // IMMUNITY_ENEMY_ACTIONS: contra inimigos (ou aliados também, com blocks_friendly_actors).
-    // Em raio vale para quem estiver no escopo agora; sem raio, para a unidade protegida.
+    // IMMUNITY_ENEMY_ACTIONS: against enemies (or allies too, with blocks_friendly_actors).
+    // With a radius it applies to whoever is in scope now; without a radius, to the protected unit.
     let Some(a) = actor else { return false };
     let (Some(target_team), Some(actor_team)) = (st.team_of(game, target), st.team_of(game, a))
     else {
@@ -311,8 +311,8 @@ pub fn is_immune_to_actor(
     })
 }
 
-/// `calculate_minion_defense_modifier`: +1 por lacaio aliado de perto (corpo a corpo ou
-/// pesado) adjacente, -1 por inimigo adjacente, -1 por lacaio inimigo à distância a 2 casas.
+/// `calculate_minion_defense_modifier`: +1 per allied minion nearby (melee or
+/// heavy) adjacent, -1 per adjacent enemy, -1 per enemy ranged minion at 2 tiles.
 pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32 {
     let Some(t) = st.pos[target as usize] else {
         return 0;
@@ -320,8 +320,8 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
     let Some(team) = st.team_of(game, target) else {
         return 0;
     };
-    // Com topologia ou com a equivalência das ilusões, a conta é outra (anéis conectados e as
-    // ilusões como lacaios corpo a corpo).
+    // With topology or with the illusions' equivalence, the computation is different (connected rings and the
+    // illusions as melee minions).
     let equivalence = crate::engine::active::illusion_minion_team(game, st);
     if equivalence.is_some() || crate::engine::active::topology_active(st) {
         return minion_defense_modifier_connected(game, st, target, team, equivalence);
@@ -343,8 +343,8 @@ pub fn minion_defense_modifier(game: &Game, st: &State, target: EntityId) -> i32
     total
 }
 
-/// `calculate_minion_defense_modifier` com topologia (`get_connected_ring`) e as ilusões da
-/// equivalência: uma ilusão no anel 1 vale +1 para o time dela e -1 contra o outro.
+/// `calculate_minion_defense_modifier` with topology (`get_connected_ring`) and the equivalence
+/// illusions: an illusion in ring 1 is worth +1 to its team and -1 against the other.
 #[inline(never)]
 fn minion_defense_modifier_connected(
     game: &Game,
@@ -408,7 +408,7 @@ fn no_defense(st: &mut State, target: EntityId) {
     st.ctx.set(Key::IsPrimaryDefense, Val::Bool(false));
 }
 
-/// `ReactionWindowStep`: o alvo herói escolhe uma carta de defesa ou passa.
+/// `ReactionWindowStep`: the hero target chooses a defense card or passes.
 pub fn reaction_window(
     target_key: Key,
     base: &mut Base,
@@ -426,8 +426,8 @@ pub fn reaction_window(
         return StepResult::done();
     };
     let block_primary = st.ctx.truthy(Key::BlockPrimaryDefense);
-    // As cartas da mão com defesa e, depois delas, as cartas-escudo da mesa (DISCARD_SHIELD, do
-    // Mrak) com defesa, como se estivessem na mão.
+    // The cards in hand with defense and, after them, the shield cards in play (DISCARD_SHIELD, Mrak's)
+    // with defense, as if they were in hand.
     let can_defend = |c: &CardId| {
         let primary_def = matches!(
             rules::current_primary(game, st, *c),
@@ -471,7 +471,7 @@ pub fn reaction_window(
                     );
                 st.ctx.set(Key::DefenseValue, Val::Int(total as i64));
                 st.ctx.set(Key::DefenseCardId, Val::Card(c));
-                // `selected_card.color.value`: a cor da carta (sem cor, `None`).
+                // `selected_card.color.value`: the card's color (with no color, `None`).
                 st.ctx.set(
                     Key::DefenseCardColor,
                     game.cards[c as usize].color.map_or(Val::None, Val::Color),
@@ -525,7 +525,7 @@ pub fn reaction_window(
         ),
         _ => Prompt::with("Player {}, select a Defense card.", &[V::Hero(h)]),
     };
-    // Cada carta com a defesa que ela dá (com e sem os bônus), e PASS no fim.
+    // Each card with the defense it gives (with and without the bonuses), and PASS at the end.
     let label = if block_stat == Stat::Initiative {
         "{} (Init: {})"
     } else {
@@ -550,8 +550,8 @@ pub fn reaction_window(
     st.ask(req)
 }
 
-/// `SetActorStep`: guarda quem agia em `save_key` e passa a vez a `actor` (sem ele, nada muda).
-/// `save_key: None` é o padrão do Python (`saved_actor_id`), que nenhum passo lê: não guarda.
+/// `SetActorStep`: stores who was acting in `save_key` and hands the turn to `actor` (without it, nothing changes).
+/// `save_key: None` is Python's default (`saved_actor_id`), which no step reads: it does not store.
 pub fn set_actor(actor: UnitRef, save_key: Option<Key>, st: &mut State) -> StepResult {
     if let Some(key) = save_key {
         let saved = st.current_actor.map_or(Val::None, Val::Entity);
@@ -568,7 +568,7 @@ fn find_defense_card(st: &State, h: u8, c: CardId) -> bool {
     hero.hand.contains(&c) || hero.discard.contains(&c)
 }
 
-/// `ResolveDefenseTextStep`: a defesa primária roda o texto da carta.
+/// `ResolveDefenseTextStep`: the primary defense runs the card's text.
 pub fn resolve_defense_text(game: &Game, st: &mut State) -> StepResult {
     let card = match st.ctx.some(Key::DefenseCardId) {
         Some(Val::Card(c)) => *c,
@@ -640,7 +640,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     if steps.is_empty() {
         return StepResult::done();
     }
-    // Quem defendeu é o ator enquanto os passos rodam.
+    // The defender is the actor while the steps run.
     let mut wrapped = vec![
         Step::SetActor {
             actor: UnitRef::Key(Key::DefenderId),
@@ -659,7 +659,7 @@ pub fn resolve_on_block(game: &Game, st: &mut State) -> StepResult {
     StepResult::then(wrapped)
 }
 
-/// `ResolveCombatStep`: defesa + bônus + modificador dos lacaios contra o ataque.
+/// `ResolveCombatStep`: defense + bonus + minion modifier against the attack.
 pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.entity(target_key) else {
         st.ctx.set(Key::BlockSucceeded, Val::Bool(false));
@@ -671,7 +671,7 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     }
     st.ctx.set(Key::LastCombatTarget, Val::Entity(target));
     let killer = st.current_actor;
-    // `_combat_event`: sem carta de defesa, a defesa sai `None` e o modificador 0.
+    // `_combat_event`: with no defense card, the defense comes out `None` and the modifier 0.
     let event = |st: &mut State, outcome: &'static str, defense: Option<i32>, modifier: i32| {
         st.emit(|| {
             GameEvent::new(EventType::CombatResolved)
@@ -723,8 +723,8 @@ pub fn resolve_combat(damage: i32, target_key: Key, game: &Game, st: &mut State)
     defeat(st, Some(defense as i32), modifier)
 }
 
-/// `DefeatUnitStep`: moedas, vidas e a peça sai do tabuleiro. `assist_multiplier` multiplica as
-/// moedas de assistência dos aliados de quem derrotou.
+/// `DefeatUnitStep`: coins, lives and the piece leaves the board. `assist_multiplier` multiplies the
+/// assist coins of the allies of whoever defeated.
 pub fn defeat_unit(
     victim: EntityId,
     killer: Option<EntityId>,
@@ -732,7 +732,7 @@ pub fn defeat_unit(
     game: &Game,
     st: &mut State,
 ) -> StepResult {
-    // Herói de várias peças: derrotar qualquer peça derrota o herói e tira todas as peças.
+    // Multi-piece hero: defeating any piece defeats the hero and removes all pieces.
     let mut pieces: Vec<EntityId> = Vec::new();
     let mut victim = victim;
     if st.multi_piece
@@ -749,7 +749,7 @@ pub fn defeat_unit(
             None => return StepResult::done(),
         }
     }
-    // Lacaio protegido: CheckMinionProtectionStep decide o resultado (moedas, remoção).
+    // Protected minion: CheckMinionProtectionStep decides the result (coins, removal).
     if matches!(st.entities[victim as usize].kind, EntityKind::Minion { .. })
         && has_minion_protection(game, st, victim)
     {
@@ -771,8 +771,8 @@ pub fn defeat_unit(
             .actor(killer)
             .target(victim)
     });
-    // O Bounty conta antes de os marcadores do derrotado voltarem à reserva. Os que ele colocou
-    // ficam com quem os tem.
+    // The Bounty counts before the defeated one's markers go back to the supply. The ones he placed
+    // stay with whoever has them.
     let victim_hero = st.hero_of(victim);
     let mut has_bounty = false;
     for i in 0..st.markers.len() {
@@ -802,7 +802,7 @@ pub fn defeat_unit(
             })
             .collect()
     };
-    // Só o herói ganha ouro (a peça não tem `gold`).
+    // Only the hero gains gold (the piece has no `gold`).
     let killer_hero = killer.and_then(|k| match st.entities[k as usize].kind {
         EntityKind::Hero(h) => Some(h),
         _ => None,
@@ -872,15 +872,15 @@ pub fn defeat_unit(
             }
             award_minion_defeat_bounties(game, st, victim);
         }
-        // Nenhuma seleção oferece ficha nem Turret como vítima.
-        EntityKind::Token(_) | EntityKind::Turret => panic!("derrota de ficha"),
+        // No selection offers a token or the Turret as a victim.
+        EntityKind::Token(_) | EntityKind::Turret => panic!("defeat of a token"),
     }
     StepResult::then(remove)
 }
 
-/// A derrota de uma peça (ou do herói de várias peças): o herói dono e as peças dele no
-/// tabuleiro, que saem todas. `None`: derrota velha (a peça, ou o herói sem nenhuma, já está
-/// fora do tabuleiro) e nada acontece.
+/// The defeat of a piece (or of the multi-piece hero): the owner hero and his pieces on the
+/// board, which all leave. `None`: stale defeat (the piece, or the hero with none, is already
+/// off the board) and nothing happens.
 #[cold]
 #[inline(never)]
 fn multi_piece_victim(
@@ -898,7 +898,7 @@ fn multi_piece_victim(
     }
     let owner = st.hero_entity(hero);
     if !is_piece {
-        // O herói em si como vítima (não uma peça): sai só ele, que nem está no tabuleiro.
+        // The hero himself as a victim (not a piece): only he leaves, who is not even on the board.
         return st
             .has_board_presence(game, hero)
             .then(|| (owner, Vec::new()));
@@ -906,9 +906,9 @@ fn multi_piece_victim(
     Some((owner, st.piece_ids(game, hero)))
 }
 
-/// `SpendAdditionalLifeCounterStep`: a vítima (um herói) gasta mais `amount` vidas do time dela
-/// (a Tear do Ursafar). Sem herói na chave ou no jogo, nada acontece; sem vidas, o time perde:
-/// o evento de fim sai aqui e o `TriggerGameOverStep` encerra a partida.
+/// `SpendAdditionalLifeCounterStep`: the victim (a hero) spends `amount` more lives of its team
+/// (Ursafar's Tear). With no hero in the key or in the game, nothing happens; with no lives, the team loses:
+/// the end event comes out here and `TriggerGameOverStep` ends the game.
 pub fn spend_additional_life_counter(
     victim_key: Key,
     amount: u8,
@@ -950,8 +950,8 @@ pub fn spend_additional_life_counter(
     ])
 }
 
-/// `RestoreSpentLifeCounterStep` (Energy Drain, do Gydion): o time do herói recupera até `amount`
-/// vidas, sem passar das que tinha no começo da partida.
+/// `RestoreSpentLifeCounterStep` (Gydion's Energy Drain): the hero's team recovers up to `amount`
+/// lives, without going past what it had at the start of the game.
 #[inline(never)]
 pub fn restore_spent_life_counter(hero: u8, amount: u8, game: &Game, st: &mut State) -> StepResult {
     let team = game.heroes[hero as usize].team;
@@ -974,20 +974,20 @@ pub fn restore_spent_life_counter(hero: u8, amount: u8, game: &Game, st: &mut St
     StepResult::done()
 }
 
-/// A `condition` do `TriggerGameOverStep`: como a partida acabou.
+/// The `condition` of `TriggerGameOverStep`: how the game ended.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Victory {
-    /// Um time ficou sem vidas.
+    /// A team ran out of lives.
     Annihilation,
-    /// A onda chegou ao trono.
+    /// The wave reached the throne.
     LanePush,
-    /// A última onda foi empurrada.
+    /// The last wave was pushed.
     LastPush,
-    /// O Cutter chegou a 13 moedas com a A Fistful of Coins.
+    /// Cutter reached 13 coins with A Fistful of Coins.
     AFistfulOfCoins,
-    /// A mesa zerou as vidas de um time por override (`set_life_counters`).
+    /// The table zeroed a team's lives through an override (`set_life_counters`).
     OverrideLifeCounters,
-    /// O Gydion lançou o terceiro Wish.
+    /// Gydion cast the third Wish.
     Wish,
 }
 
@@ -1004,15 +1004,15 @@ impl Victory {
     }
 }
 
-/// Quem venceu (`winner` ou `individual_winner_id` do `TriggerGameOverStep`).
+/// Who won (`winner` or `individual_winner_id` of `TriggerGameOverStep`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Winner {
     Team(Team),
-    /// Um herói sozinho: o índice em `Game::heroes`.
+    /// A lone hero: the index into `Game::heroes`.
     Hero(u8),
 }
 
-/// `TriggerGameOverStep`: para a partida e esvazia a pilha.
+/// `TriggerGameOverStep`: stops the game and empties the stack.
 pub fn trigger_game_over(winner: Winner, condition: Victory, st: &mut State) -> StepResult {
     match winner {
         Winner::Team(team) => st.winner = Some(team),
@@ -1033,7 +1033,7 @@ pub fn trigger_game_over(winner: Winner, condition: Victory, st: &mut State) -> 
     StepResult::done()
 }
 
-/// `DiscardCardStep` (da mão; da mesa se não estiver na mão).
+/// `DiscardCardStep` (from hand; from play if not in hand).
 pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepResult {
     let hero = &mut st.heroes[h as usize];
     if let Some(i) = hero.hand.iter().position(|c| *c == card) {
@@ -1044,8 +1044,8 @@ pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepRes
         st.ctx.set(Key::DiscardSource, Val::Str("current_turn"));
     } else if let Some(slot) = hero.played.iter_mut().find(|c| **c == Some(card)) {
         *slot = None;
-        // Carta jogada que ainda não resolveu conta como a do turno (a Battle Fury só vale
-        // para carta resolvida).
+        // A played card that has not yet resolved counts as the turn's (Battle Fury only applies
+        // to a resolved card).
         let resolved = st.cards[card as usize].state == CardState::Resolved;
         st.ctx.set(
             Key::DiscardSource,
@@ -1056,12 +1056,12 @@ pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepRes
     }
     hero.discard.push(card);
     if game.tracks_turn_discards {
-        // `turn_discard_log`: lido pelas cartas que devolvem "tudo que foi descartado neste turno".
+        // `turn_discard_log`: read by the cards that return "everything that was discarded this turn".
         hero.turn_discards.push(card);
     }
     st.cards[card as usize].set_state(CardState::Discard);
     st.cards[card as usize].facedown = false;
-    // O descarte é público, mesmo o de uma carta que estava virada para baixo.
+    // The discard is public, even that of a card that was face down.
     st.record_reveal(game, h, card);
     crate::engine::active::expire_by_card(st, card);
     st.ctx.set(Key::DiscardedCardId, Val::Card(card));
@@ -1076,7 +1076,7 @@ pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepRes
     ])
 }
 
-/// `record_defeat`: cada derrota de verdade do turno, em ordem, como [vítima, quem derrotou].
+/// `record_defeat`: each real defeat of the turn, in order, as [victim, whoever defeated].
 fn record_defeat(st: &mut State, victim: EntityId, killer: Option<EntityId>) {
     let mut log = match st.ctx.remove(Key::DefeatLog) {
         Some(Val::List(l)) => l,
@@ -1089,12 +1089,12 @@ fn record_defeat(st: &mut State, victim: EntityId, killer: Option<EntityId>) {
     st.ctx.set(Key::DefeatLog, Val::List(log));
 }
 
-/// `Minion.value`: as moedas da derrota.
+/// `Minion.value`: the defeat's coins.
 fn minion_value(kind: MinionType) -> u8 {
     if kind == MinionType::Heavy { 4 } else { 2 }
 }
 
-/// Os MINION_PROTECTION ativos que cobrem o lacaio, na ordem da lista (sem imunidade).
+/// The active MINION_PROTECTION effects that cover the minion, in list order (without immunity).
 fn minion_protections<'a>(
     game: &'a Game,
     st: &'a State,
@@ -1116,8 +1116,8 @@ fn has_minion_protection(game: &Game, st: &State, minion: EntityId) -> bool {
     minion_protections(game, st, minion).next().is_some()
 }
 
-/// `CheckMinionProtectionStep._defeat_events`: a derrota conta (moedas e registro) mesmo
-/// quando o descarte salva o lacaio.
+/// `CheckMinionProtectionStep._defeat_events`: the defeat counts (coins and record) even
+/// when the discard saves the minion.
 fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     st.ctx.set(Key::LastDefeatedMinionId, Val::Entity(minion));
     record_defeat(st, minion, killer);
@@ -1142,18 +1142,18 @@ fn minion_defeat(st: &mut State, minion: EntityId, killer: Option<EntityId>) {
     }
 }
 
-/// `EffectManager.award_minion_defeat_bounties`: sem nenhum MINION_DEFEAT_BOUNTY no jogo (quase
-/// sempre) não há o que pagar, e a conta fica fora do caminho quente.
+/// `EffectManager.award_minion_defeat_bounties`: with no MINION_DEFEAT_BOUNTY in the game (almost
+/// always) there is nothing to pay, and the computation stays off the hot path.
 fn award_minion_defeat_bounties(game: &Game, st: &mut State, minion: EntityId) {
     if crate::engine::active::has_type(st, EffectType::MinionDefeatBounty) {
         award_minion_defeat_bounties_slow(game, st, minion);
     }
 }
 
-/// `EffectManager.award_minion_defeat_bounties` (Mark for Death, Hunting Season): cada efeito
-/// MINION_DEFEAT_BOUNTY ativo paga 1 moeda a quem o criou quando um lacaio inimigo dele, ainda
-/// no tabuleiro, é derrotado no raio. Vale a derrota de qualquer jogador; o raio sai da casa
-/// atual de quem tem o efeito e cada efeito paga no máximo `max_value` vezes.
+/// `EffectManager.award_minion_defeat_bounties` (Mark for Death, Hunting Season): each active
+/// MINION_DEFEAT_BOUNTY effect pays 1 coin to whoever created it when an enemy minion of theirs, still
+/// on the board, is defeated in the radius. A defeat by any player counts; the radius comes from the current
+/// tile of whoever has the effect and each effect pays at most `max_value` times.
 #[inline(never)]
 fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: EntityId) {
     let Some(minion_tile) = st.pos[minion as usize] else {
@@ -1172,7 +1172,7 @@ fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: Entity
         else {
             continue;
         };
-        // Só o lacaio inimigo de quem tem o efeito conta.
+        // Only the enemy minion of whoever has the effect counts.
         if st.team_of(game, minion) == st.team_of(game, beneficiary) {
             continue;
         }
@@ -1199,9 +1199,9 @@ fn award_minion_defeat_bounties_slow(game: &Game, st: &mut State, minion: Entity
     }
 }
 
-/// O ramo `sacrifice_origin_token` do `CheckMinionProtectionStep`: a ficha de origem (o Totem)
-/// sai do tabuleiro e o lacaio não é derrotado (sem moedas, sem registro de derrota). `None`
-/// se a origem não é uma ficha no tabuleiro: a próxima proteção tenta.
+/// The `sacrifice_origin_token` branch of `CheckMinionProtectionStep`: the origin token (the Totem)
+/// leaves the board and the minion is not defeated (no coins, no defeat record). `None`
+/// if the origin is not a token on the board: the next protection tries.
 #[inline(never)]
 fn sacrifice_totem(
     protection: &crate::engine::active::ActiveEffect,
@@ -1234,8 +1234,8 @@ fn sacrifice_totem(
     Some(StepResult::done())
 }
 
-/// `CheckMinionProtectionStep` (`steps/combat.py`): quem protege pode descartar uma carta da
-/// cor pedida para o lacaio não sair do tabuleiro; o Totem (Tali) gasta a ficha em vez da carta.
+/// `CheckMinionProtectionStep` (`steps/combat.py`): whoever protects may discard a card of the
+/// requested color so the minion does not leave the board; the Totem (Tali) spends the token instead of the card.
 pub fn check_minion_protection(
     minion: EntityId,
     killer: Option<EntityId>,
@@ -1256,8 +1256,8 @@ pub fn check_minion_protection(
             .into(),
         ])
     };
-    // O sacrifício do Totem substitui a derrota antes de qualquer proteção que descarta carta
-    // (`candidates.sort(key=lambda e: not e.sacrifice_origin_token)`, estável).
+    // The Totem's sacrifice replaces the defeat before any protection that discards a card
+    // (`candidates.sort(key=lambda e: not e.sacrifice_origin_token)`, stable).
     let protection = {
         let mut untried = minion_protections(game, st, minion).filter(|e| !tried.contains(&e.id));
         match untried.next() {
@@ -1299,7 +1299,7 @@ pub fn check_minion_protection(
         return try_next(protection.id);
     }
     let Some(sel) = base.pending.take() else {
-        // O texto de cada opção é o nome da carta.
+        // The text of each option is the card's name.
         let name = |c: &CardId| OptionInfo::new(Prompt::with("{}", &[V::CardName(*c)]));
         let req = Request::new(
             ReqKind::SelectCard,

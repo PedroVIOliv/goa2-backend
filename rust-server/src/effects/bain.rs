@@ -1,10 +1,10 @@
-//! Efeitos de Bain. Referência: `goa2/scripts/bain_effects.py`.
+//! Bain's effects. Reference: `goa2/scripts/bain_effects.py`.
 
 use super::prelude::*;
 use crate::domain::state::MarkerType;
 use crate::engine::steps::selection::{GuessCardColor, RevealAndResolveGuess};
 
-/// `_bounty_marker_in_play`: algum herói em jogo está com o Bounty.
+/// `_bounty_marker_in_play`: some hero in play has the Bounty.
 fn bounty_in_play(play: &Play) -> bool {
     play.st.markers[MarkerType::Bounty as usize].is_some()
 }
@@ -29,7 +29,7 @@ fn equals(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// Um ataque à distância (`is_ranged=True`) sobre o alvo da chave padrão.
+/// A ranged attack (`is_ranged=True`) on the target of the default key.
 fn ranged_attack(damage: i32, range: i32, filters: Vec<Filter>) -> AttackSequence {
     AttackSequence {
         is_ranged: true,
@@ -38,7 +38,7 @@ fn ranged_attack(damage: i32, range: i32, filters: Vec<Filter>) -> AttackSequenc
     }
 }
 
-/// `HasMarkerFilter(BOUNTY)` num herói: o alvo do ataque de besta que busca a recompensa.
+/// `HasMarkerFilter(BOUNTY)` on a hero: the target of the crossbow attack that hunts the bounty.
 fn bounty_hero() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Hero),
@@ -46,8 +46,8 @@ fn bounty_hero() -> Vec<Filter> {
     ]
 }
 
-/// Light Crossbow, Heavy Crossbow e Arbalest: "alvo no alcance, em linha reta, sem unidades nem
-/// terreno no meio".
+/// Light Crossbow, Heavy Crossbow and Arbalest: "target in range, in a straight line, with no units or
+/// terrain in between".
 fn crossbow(me: EntityId, stats: CardStats) -> Vec<Frame> {
     vec![
         ranged_attack(
@@ -67,7 +67,7 @@ fn crossbow(me: EntityId, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Vantage Point e High Ground: ignora obstáculos; com um Bounty em jogo, anda mais.
+/// Vantage Point and High Ground: ignores obstacles; with a Bounty in play, moves more.
 fn ignore_obstacles(play: &Play, stats: CardStats, bounty_bonus: i32) -> Vec<Frame> {
     let value = stats.primary_value
         + if bounty_in_play(play) {
@@ -84,8 +84,8 @@ fn ignore_obstacles(play: &Play, stats: CardStats, bounty_bonus: i32) -> Vec<Fra
     ]
 }
 
-/// Hunter-Seeker: dois ataques em alvos diferentes, na ordem que o jogador escolhe: o herói com
-/// Bounty ao alcance e a unidade ao lado.
+/// Hunter-Seeker: two attacks on different targets, in the order the player chooses: the hero with the
+/// Bounty in range and the unit next to him.
 fn hunter_seeker(stats: CardStats) -> Vec<Frame> {
     let damage = stats.primary_value;
     let other = |key: Key| Filter::ExcludeIdentity {
@@ -104,7 +104,7 @@ fn hunter_seeker(stats: CardStats) -> Vec<Frame> {
         .into(),
         equals(Key::HsChoice, 1, Key::ChoseBountyFirst),
         equals(Key::HsChoice, 2, Key::ChoseAdjacentFirst),
-        // Caminho A: o herói com Bounty primeiro.
+        // Path A: the hero with the Bounty first.
         active_if(
             Key::ChoseBountyFirst,
             ranged_attack(damage, stats.range, bounty_hero()),
@@ -124,7 +124,7 @@ fn hunter_seeker(stats: CardStats) -> Vec<Frame> {
                 ..ranged_attack(damage, 1, Vec::new())
             },
         ),
-        // Caminho B: a unidade ao lado primeiro.
+        // Path B: the unit next to him first.
         active_if(
             Key::ChoseAdjacentFirst,
             ranged_attack(damage, 1, Vec::new()),
@@ -153,8 +153,8 @@ fn hunter_seeker(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_build_retrieve_steps`: um herói no raio pode recuperar uma carta do descarte e, se alguém
-/// recuperou, quem age também pode.
+/// `_build_retrieve_steps`: a hero in the radius can retrieve a card from the discard and, if someone
+/// retrieved, the actor can too.
 fn retrieve_steps(stats: CardStats) -> Vec<Frame> {
     let discard = |hero: Option<Key>, prompt: &'static str, output: Key| SelectStep {
         context_hero: hero.map(HeroRef::Key),
@@ -204,7 +204,7 @@ fn retrieve_steps(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As chaves de uma rodada do palpite: a primeira usa os nomes simples, a repetição o prefixo `r_`.
+/// The keys of one round of the guess: the first uses the plain names, the repeat the `r_` prefix.
 #[derive(Copy, Clone)]
 struct GuessKeys {
     actor: Key,
@@ -233,10 +233,10 @@ const REPEAT_GUESS: GuessKeys = GuessKeys {
     wrong: Key::RGuessWrong,
 };
 
-/// `_build_guess_steps`: um herói inimigo no raio com duas ou mais cartas na mão escolhe uma;
-/// quem age palpita a cor; a carta é revelada; acertou, ela é descartada; errou, quem age ganha
-/// `consolation` moedas (0: o passo de moedas fica de fora). `gate` fecha os passos que não têm
-/// condição própria (a repetição só roda se escolhida) e `me` é quem age.
+/// `_build_guess_steps`: an enemy hero in the radius with two or more cards in hand chooses one;
+/// the actor guesses the color; the card is revealed; if right, it is discarded; if wrong, the actor gets
+/// `consolation` coins (0: the coin step is left out). `gate` closes the steps that have no
+/// condition of their own (the repeat only runs if chosen) and `me` is the actor.
 fn guess_steps(
     me: EntityId,
     stats: CardStats,
@@ -326,8 +326,8 @@ fn guess_steps(
     steps
 }
 
-/// We're Not Done Yet!: errou, escolhe entre repetir o palpite e ganhar 2 moedas (só as moedas, se
-/// nada deixa repetir).
+/// We're Not Done Yet!: if wrong, chooses between repeating the guess and gaining 2 coins (only the coins, if
+/// nothing lets you repeat).
 fn were_not_done_yet(me: EntityId, stats: CardStats) -> Vec<Frame> {
     let mut steps = guess_steps(me, stats, 0, (FIRST_GUESS, None));
     steps.extend([
@@ -379,7 +379,7 @@ fn were_not_done_yet(me: EntityId, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// A besta de mão e a caçadora: o ataque à escolha do herói com Bounty ou da unidade ao lado.
+/// The hand crossbow and the hunter: the attack at the choice of the hero with the Bounty or of the unit next to him.
 fn hand_crossbow(stats: CardStats) -> Vec<Frame> {
     let damage = stats.primary_value;
     vec![
@@ -402,7 +402,7 @@ fn hand_crossbow(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Get Over Here!: puxa uma unidade ou ficha em linha reta, sem obstáculos no meio, até ficar ao lado.
+/// Get Over Here!: pulls a unit or token in a straight line, with no obstacles in between, until it is next to you.
 fn get_over_here(me: EntityId, stats: CardStats) -> Vec<Frame> {
     vec![
         Step::SetContextFlag {
@@ -448,7 +448,7 @@ fn get_over_here(me: EntityId, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As defesas de Bain: sem Bounty em jogo, a defesa não vale; com ele, bloqueia, e `extra` roda.
+/// Bain's defenses: with no Bounty in play, the defense is worth nothing; with it, it blocks, and `extra` runs.
 fn bounty_defense(play: &Play, extra: Vec<Frame>) -> Vec<Frame> {
     if !bounty_in_play(play) {
         return vec![flag(Key::DefenseInvalid)];
@@ -458,7 +458,7 @@ fn bounty_defense(play: &Play, extra: Vec<Frame>) -> Vec<Frame> {
     steps
 }
 
-/// As cartas de Bain.
+/// Bain's cards.
 #[derive(Debug)]
 pub struct Bain;
 
@@ -467,7 +467,7 @@ impl HeroEffects for Bain {
         let me = play.me;
         let steps = match id {
             "light_crossbow" | "heavy_crossbow" | "arbalest" => crossbow(me, stats),
-            // As defesas só valem como defesa; a ultimate é passiva.
+            // The defenses are only worth as defense; the ultimate is passive.
             "perfect_getaway" | "close_call" | "narrow_escape" | "a_complicated_profession" => {
                 Vec::new()
             }
@@ -528,8 +528,8 @@ impl HeroEffects for Bain {
         Some(steps)
     }
 
-    /// Perfect Getaway bloqueia; Close Call bloqueia e passa o Bounty a quem defende; Narrow Escape
-    /// bloqueia e devolve o Bounty à reserva.
+    /// Perfect Getaway blocks; Close Call blocks and passes the Bounty to the defender; Narrow Escape
+    /// blocks and returns the Bounty to the supply.
     fn defense_steps(&self, id: &str, play: &Play, _stats: CardStats) -> Option<Vec<Frame>> {
         let extra = match id {
             "perfect_getaway" => Vec::new(),
@@ -552,7 +552,7 @@ impl HeroEffects for Bain {
         Some(bounty_defense(play, extra))
     }
 
-    /// A Complicated Profession: depois de dar o Bounty a um herói, ele descarta uma carta.
+    /// A Complicated Profession: after giving the Bounty to a hero, he discards a card.
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "a_complicated_profession" {
             return None;

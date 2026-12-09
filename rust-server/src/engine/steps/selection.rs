@@ -1,4 +1,4 @@
-//! Seleção de alvo e desempate. Referência: `goa2/engine/steps/selection.py`.
+//! Target selection and tiebreaker. Reference: `goa2/engine/steps/selection.py`.
 
 use crate::data::{Action, CardState, Color, Tier};
 use crate::domain::state::{CardGuess, CardId, EntityId, Game, GuessAttempt, State};
@@ -13,7 +13,7 @@ use crate::engine::{
 };
 use crate::not_ported;
 
-/// `TargetType` da referência.
+/// The reference's `TargetType`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TargetType {
     Unit,
@@ -32,14 +32,14 @@ pub enum CardContainer {
     Deck,
 }
 
-/// Os candidatos que estão no tabuleiro (casas, unidades, unidades e fichas), na ordem do Python:
-/// `board.tiles` e `entity_locations` são dicionários. É de onde partem o `SelectStep`, o
-/// `CountStep`, o `CollectUnitsStep` e o `MultiSelectStep`.
+/// The candidates that are on the board (tiles, units, units and tokens), in Python's order:
+/// `board.tiles` and `entity_locations` are dictionaries. It is where `SelectStep`,
+/// `CountStep`, `CollectUnitsStep` and `MultiSelectStep` start from.
 pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand> {
     let tokens = target == TargetType::UnitOrToken;
     let on_board_kind = |e: &EntityId| match st.entities[*e as usize].kind {
         crate::domain::state::EntityKind::Token(_) => tokens,
-        // `get_units_and_tokens`: a Turret não é unidade nem ficha.
+        // `get_units_and_tokens`: the Turret is neither a unit nor a token.
         crate::domain::state::EntityKind::Turret => false,
         _ => true,
     };
@@ -52,7 +52,7 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
             .map(Cand::Tile)
             .collect(),
         TargetType::Unit | TargetType::UnitOrToken => {
-            // `board_order` escrito direto na lista dos candidatos (uma alocação, não duas).
+            // `board_order` written directly into the candidates list (one allocation, not two).
             let mut out = vec![Cand::Entity(0); st.pos.iter().flatten().count()];
             for (e, pos) in st.pos.iter().enumerate() {
                 if pos.is_some() {
@@ -60,8 +60,8 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
                 }
             }
             out.retain(|c| matches!(c, Cand::Entity(e) if on_board_kind(e)));
-            // As ilusões que contam como lacaios amigos também são oferecidas como unidade, no
-            // fim da lista (o Python as acrescenta depois das unidades).
+            // The illusions that count as friendly minions are also offered as a unit, at the
+            // end of the list (Python adds them after the units).
             if !tokens && crate::engine::active::illusion_minion_team(game, st).is_some() {
                 out.extend(
                     st.board_order()
@@ -76,10 +76,10 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
     }
 }
 
-/// As casas oferecidas numa seleção de casa, na ordem do Python (`Board::py_order`), já sem as
-/// que algum filtro com lista barata (`Bound::tiles`) recusa: o resultado é o mesmo de varrer o
-/// mapa inteiro e testar cada casa (os filtros rodam depois, nesta lista, como antes), só que
-/// sem pagar o mapa todo (572 casas) por seleção.
+/// The tiles offered in a tile selection, in Python's order (`Board::py_order`), already without those
+/// that some filter with a cheap list (`Bound::tiles`) refuses: the result is the same as sweeping the
+/// whole map and testing each tile (the filters run afterwards, on this list, as before), just
+/// without paying for the whole map (572 tiles) per selection.
 fn hex_candidates<'a>(
     game: &Game,
     bound: impl Iterator<Item = &'a crate::engine::filters::Bound>,
@@ -90,8 +90,8 @@ fn hex_candidates<'a>(
     let Some(tiles) = shortest else {
         return game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect();
     };
-    // Em ordem de `py_order` sem ordenar: um bit por posição (os mapas têm até 806 casas), lido
-    // do menor para o maior. Passou de 1024 casas, ordena.
+    // In `py_order` order without sorting: one bit per position (maps have up to 806 tiles), read
+    // from smallest to largest. Past 1024 tiles, it sorts.
     let board = &game.board;
     if board.py_order.len() > 1024 {
         let mut tiles = tiles.into_owned();
@@ -114,15 +114,15 @@ fn hex_candidates<'a>(
     out
 }
 
-/// `_get_effective_filters`: os filtros que a seleção de unidade acrescenta aos da carta
-/// (exclui quem age e os imunes), se a carta já não os trouxe.
+/// `_get_effective_filters`: the filters that the unit selection adds to the card's
+/// (excludes whoever acts and the immune ones), if the card did not already bring them.
 pub fn implied_filters(
     target: TargetType,
     filters: &[Filter],
     skip_self: bool,
     skip_immunity: bool,
 ) -> [Option<Filter>; 2] {
-    // No máximo dois, e a lista era um `Vec` por seleção: cada vaga é um `Option` na pilha.
+    // At most two, and the list was a `Vec` per selection: each slot is an `Option` on the stack.
     let mut extra = [None, None];
     if matches!(target, TargetType::Unit | TargetType::UnitOrToken) {
         let has = |pred: fn(&Filter) -> bool| filters.iter().any(pred);
@@ -148,10 +148,10 @@ pub fn implied_filters(
     extra
 }
 
-/// `SelectStep` (`steps/selection.py`). Dos filtros de propriedade de carta estão portados
-/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic`, `card_states` e
-/// `card_is_active`; os
-/// outros entram quando um efeito precisar deles.
+/// `SelectStep` (`steps/selection.py`). Of the card property filters, these are ported:
+/// `card_action_types`, `card_colors`, `card_color_key`, `card_is_basic`, `card_states` and
+/// `card_is_active`; the
+/// others come in when an effect needs them.
 #[derive(Clone, Debug)]
 pub struct SelectStep {
     pub target: TargetType,
@@ -161,53 +161,53 @@ pub struct SelectStep {
     pub auto_select_if_one: bool,
     pub skip_self_filter: bool,
     pub skip_immunity_filter: bool,
-    /// `number_options`, cada número com o seu `number_labels` (`""`: sem rótulo). Com rótulos,
-    /// cada número é ensaiado antes de ser oferecido. `Box<[_]>` (16 bytes, não os 24 do `Vec`): com os
-    /// campos de carta do Snorri o `SelectStep` só fica nos 128 bytes assim.
+    /// `number_options`, each number with its `number_labels` (`""`: no label). With labels,
+    /// each number is rehearsed before being offered. `Box<[_]>` (16 bytes, not the `Vec`'s 24): with Snorri's
+    /// card fields the `SelectStep` only stays at 128 bytes this way.
     pub number_options: Box<[(i64, &'static str)]>,
     pub card_container: CardContainer,
-    /// `card_containers=[card_container, card_then]`: junta os candidatos de um segundo lugar,
-    /// depois dos do primeiro (nenhum efeito usa mais de dois).
+    /// `card_containers=[card_container, card_then]`: joins the candidates of a second place,
+    /// after those of the first (no effect uses more than two).
     pub card_then: Option<CardContainer>,
-    /// `restrict_played_to_shields`: da mesa, só as cartas com um DISCARD_SHIELD ativo do herói
-    /// (`get_active_shield_cards`) entram, e não todas as jogadas.
+    /// `restrict_played_to_shields`: from play, only the cards with an active DISCARD_SHIELD of the hero
+    /// (`get_active_shield_cards`) enter, and not all the played ones.
     pub restrict_played_to_shields: bool,
-    /// `include_facedown`: no descarte e na mesa, a carta virada para baixo também entra (ela
-    /// perdeu a identidade; só vale para quem apenas move a carta entre lugares).
+    /// `include_facedown`: in the discard and in play, the face-down card also enters (it
+    /// lost its identity; only applies to whoever just moves the card between places).
     pub include_facedown: bool,
-    /// `card_action_types`: só cartas cuja ação primária impressa está na lista (vazia: qualquer).
+    /// `card_action_types`: only cards whose printed primary action is in the list (empty: any).
     pub card_action_types: EnumSet<Action>,
-    /// `card_colors`: só cartas destas cores (vazia: qualquer).
+    /// `card_colors`: only cards of these colors (empty: any).
     pub card_colors: EnumSet<Color>,
-    /// `card_color_key`: a cor guardada no contexto entra na lista de `card_colors`.
+    /// `card_color_key`: the color stored in the context enters the `card_colors` list.
     pub card_color_key: Option<Key>,
-    /// `card_is_basic`: só cartas básicas (`true`) ou só as que não são (`false`).
+    /// `card_is_basic`: only basic cards (`true`) or only those that are not (`false`).
     pub card_is_basic: Option<bool>,
-    /// `card_states`: só cartas num destes estados (vazio: qualquer).
+    /// `card_states`: only cards in one of these states (empty: any).
     pub card_states: EnumSet<CardState>,
-    /// `card_is_active`: só cartas com efeito ativo (`true`) ou só as sem (`false`).
+    /// `card_is_active`: only cards with an active effect (`true`) or only those without (`false`).
     pub card_is_active: Option<bool>,
-    /// `selected_card_color_key`: recebe a cor da carta escolhida (`None` se ela não tem cor).
+    /// `selected_card_color_key`: receives the chosen card's color (`None` if it has no color).
     pub selected_card_color_key: Option<Key>,
-    /// `selected_card_tier_key`: recebe o nível da carta escolhida.
+    /// `selected_card_tier_key`: receives the chosen card's level.
     pub selected_card_tier_key: Option<Key>,
-    /// `card_tier_key`: só cartas do nível guardado no contexto (sem valor nele, qualquer um).
+    /// `card_tier_key`: only cards of the level stored in the context (with no value in it, any).
     pub card_tier_key: Option<Key>,
-    /// `card_has_item`: só cartas com um atributo de item (`true`) ou só as sem (`false`).
+    /// `card_has_item`: only cards with an item attribute (`true`) or only those without (`false`).
     pub card_has_item: Option<bool>,
-    /// `exclude_card_states`: tira as cartas num destes estados.
+    /// `exclude_card_states`: removes the cards in one of these states.
     pub exclude_card_states: EnumSet<CardState>,
-    /// `exclude_card_id_keys` (só uma chave, o único uso: "escolha duas cartas diferentes"): a
-    /// carta guardada nela não é oferecida.
+    /// `exclude_card_id_keys` (only one key, the only use: "choose two different cards"): the
+    /// card stored in it is not offered.
     pub exclude_card_key: Option<Key>,
-    /// `context_hero_id`/`context_hero_key`: de quem são as cartas (sem ele, de quem responde).
+    /// `context_hero_id`/`context_hero_key`: whose the cards are (without it, of whoever answers).
     pub context_hero: Option<HeroRef>,
-    /// `override_player_id`/`override_player_key`: quem responde (sem ele, quem age).
+    /// `override_player_id`/`override_player_key`: who answers (without it, whoever acts).
     pub override_player: Option<HeroRef>,
 }
 
 impl SelectStep {
-    /// Na ordem do Python: `target_type`, `prompt`, `output_key`, `filters`.
+    /// In Python's order: `target_type`, `prompt`, `output_key`, `filters`.
     pub fn new(
         target: TargetType,
         prompt: impl Into<Prompt>,
@@ -252,7 +252,7 @@ impl SelectStep {
         SelectStep::new(TargetType::Unit, prompt, output_key, filters)
     }
 
-    /// Número com rótulos: `number_options` e `number_labels` num par (número, texto) por opção.
+    /// Number with labels: `number_options` and `number_labels` in a (number, text) pair per option.
     pub fn number(
         prompt: impl Into<Prompt>,
         output_key: Key,
@@ -264,7 +264,7 @@ impl SelectStep {
         }
     }
 
-    /// Carta, sem filtros de propriedade de carta.
+    /// Card, without card property filters.
     pub fn card(
         prompt: impl Into<Prompt>,
         output_key: Key,
@@ -276,9 +276,9 @@ impl SelectStep {
         }
     }
 
-    /// As cartas que a seleção de carta considera, de `hero`: os lugares na ordem, depois os
-    /// filtros de propriedade (`resolve` do Python, ramo `TargetType.CARD`). O baralho é a lista
-    /// mestra do herói (todas as cartas dele), por isso quase sempre vem com `card_states`.
+    /// The cards the card selection considers, of `hero`: the places in order, then the
+    /// property filters (Python's `resolve`, `TargetType.CARD` branch). The deck is the hero's master
+    /// list (all of his cards), so it almost always comes with `card_states`.
     fn card_candidates(&self, game: &Game, st: &State, hero: u8) -> Vec<Cand> {
         let h = &st.heroes[hero as usize];
         let containers = [Some(self.card_container), self.card_then];
@@ -295,8 +295,8 @@ impl SelectStep {
             _ => None,
         };
         let filters_color = !self.card_colors.is_empty() || key_color.is_some();
-        // Virada para baixo no descarte ou na mesa, a carta perdeu a identidade: não é oferecida
-        // (sem `include_facedown`) e nunca passa por um filtro de identidade.
+        // Face down in the discard or in play, the card lost its identity: it is not offered
+        // (without `include_facedown`) and never passes an identity filter.
         let wants_identity = !self.card_action_types.is_empty()
             || filters_color
             || key_tier.is_some()
@@ -321,8 +321,8 @@ impl SelectStep {
                         .color
                         .is_some_and(|x| self.card_colors.contains(&x) || key_color == Some(x)))
                 && key_tier.is_none_or(|t| def.tier == t)
-                // Com `allowed_card_ids` do `ForceDiscardStep`, as cartas-escudo da mesa entram
-                // quer sejam básicas ou não: a restrição é só da mão.
+                // With `allowed_card_ids` of `ForceDiscardStep`, the shield cards in play enter
+                // whether basic or not: the restriction is only on the hand.
                 && self.card_is_basic.is_none_or(|basic| {
                     (def.tier == Tier::Untiered) == basic
                         || (self.restrict_played_to_shields && inst.state != CardState::Hand)
@@ -358,7 +358,7 @@ impl SelectStep {
         cards
     }
 
-    /// `_store_selected_card_metadata`: a cor da carta escolhida vai para `selected_card_color_key`.
+    /// `_store_selected_card_metadata`: the chosen card's color goes to `selected_card_color_key`.
     fn store_selected_card(&self, game: &Game, st: &mut State, card: CardId) {
         if let Some(key) = self.selected_card_color_key {
             let v = game.cards[card as usize]
@@ -372,14 +372,14 @@ impl SelectStep {
     }
 
     pub fn resolve(&mut self, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-        // Quem responde: quem age, ou o `override_player_id(_key)`.
+        // Who answers: whoever acts, or the `override_player_id(_key)`.
         let actor_e = match self.override_player {
             Some(HeroRef::Id(h)) => Some(st.hero_entity(h)),
             Some(HeroRef::Key(k)) => st.ctx.entity(k).or(st.current_actor),
             None => st.current_actor,
         };
         let Some(actor) = actor_e.and_then(|e| st.hero_of(e)) else {
-            not_ported!("SelectStep sem herói agindo")
+            not_ported!("SelectStep with no hero acting")
         };
         let implied = implied_filters(
             self.target,
@@ -387,9 +387,9 @@ impl SelectStep {
             self.skip_self_filter,
             self.skip_immunity_filter,
         );
-        // Os filtros de alcance primeiro, os outros depois, cada grupo na ordem de antes: a
-        // seleção roda os de alcance, depois `can_be_targeted`, depois os outros, e assim não
-        // pergunta a cada candidato de que grupo cada filtro é.
+        // The range filters first, the others after, each group in the previous order: the
+        // selection runs the range ones, then `can_be_targeted`, then the others, and so it does not
+        // ask for each candidate which group each filter is in.
         let all = || self.filters.iter().chain(implied.iter().flatten());
         let bound: Vec<crate::engine::filters::Bound> = all()
             .filter(|f| f.is_range())
@@ -413,7 +413,7 @@ impl SelectStep {
             .into_iter()
             .filter(|c| ranged.iter().all(|b| b.check(game, st, *c)))
             .filter(|c| match c {
-                // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
+                // `can_be_targeted`, only for units: both on the board and nothing blocking vision.
                 Cand::Entity(e)
                     if !matches!(
                         st.entities[*e as usize].kind,
@@ -474,8 +474,8 @@ impl SelectStep {
         let labelled = self.target == TargetType::Number
             && self.number_options.iter().any(|n| !n.1.is_empty());
         if labelled && offered.len() > 1 && st.probe_depth <= 2 {
-            // "Escolha um": modo que pararia por falta de alvo antes de qualquer coisa não é
-            // oferecido; dentro de um ensaio basta saber se algum modo faz algo.
+            // "Choose one": a mode that would stop for lack of a target before anything is not
+            // offered; inside a rehearsal it is enough to know whether some mode does something.
             let frame = Frame {
                 base: base.clone(),
                 step: Step::Select(Box::new(self.clone())),
@@ -541,15 +541,15 @@ impl SelectStep {
     }
 }
 
-/// `MultiSelectStep` (`steps/selection.py`): escolhe até `max_selections` unidades, uma por
-/// pedido, e guarda a lista em `output_key`. Para com "DONE" (com o mínimo já escolhido), ao
-/// chegar ao máximo ou quando acabam os candidatos.
+/// `MultiSelectStep` (`steps/selection.py`): chooses up to `max_selections` units, one per
+/// request, and stores the list in `output_key`. Stops with "DONE" (with the minimum already chosen), on
+/// reaching the maximum or when candidates run out.
 #[derive(Clone, Debug)]
 pub struct MultiSelect {
-    /// `Unit` ou `UnitOrToken`: nenhuma carta escolhe várias casas.
+    /// `Unit` or `UnitOrToken`: no card chooses several tiles.
     pub target: TargetType,
-    /// O `prompt` do Python já com o fim que o passo acrescenta (" ({escolhidas}/{máximo})"):
-    /// um `{}` para cada número.
+    /// Python's `prompt` already with the ending the step adds (" ({chosen}/{maximum})"):
+    /// one `{}` for each number.
     pub prompt: &'static str,
     pub output_key: Key,
     pub max_selections: u8,
@@ -557,13 +557,13 @@ pub struct MultiSelect {
     pub filters: Vec<Filter>,
     pub skip_immunity_filter: bool,
     pub skip_self_filter: bool,
-    /// O que já foi escolhido (o passo volta para a pilha entre um pedido e outro).
+    /// What has already been chosen (the step goes back onto the stack between one request and another).
     pub selections: Vec<EntityId>,
 }
 
 impl MultiSelect {
     /// `MultiSelectStep(target_type=TargetType.UNIT, prompt=..., output_key=...,
-    /// max_selections=..., filters=[...])`, com os padrões do Python (mínimo 0).
+    /// max_selections=..., filters=[...])`, with Python's defaults (minimum 0).
     pub fn units(
         prompt: &'static str,
         output_key: Key,
@@ -583,10 +583,10 @@ impl MultiSelect {
         }
     }
 
-    /// `_get_candidates`: quem ainda pode ser escolhido.
+    /// `_get_candidates`: who can still be chosen.
     pub(crate) fn candidates(&self, game: &Game, st: &State, actor: EntityId) -> Vec<EntityId> {
         if !matches!(self.target, TargetType::Unit | TargetType::UnitOrToken) {
-            not_ported!("MultiSelectStep de {:?}", self.target);
+            not_ported!("MultiSelectStep of {:?}", self.target);
         }
         let implied = implied_filters(
             self.target,
@@ -606,7 +606,7 @@ impl MultiSelect {
                 crate::domain::state::EntityKind::Token(_)
             )
         };
-        // `can_be_targeted`, só para unidades: os dois no tabuleiro e nada bloqueando a visão.
+        // `can_be_targeted`, only for units: both on the board and nothing blocking vision.
         let targetable = |e: EntityId| {
             st.pos[actor as usize].is_some()
                 && st.pos[e as usize].is_some()
@@ -635,7 +635,7 @@ impl MultiSelect {
         };
         let enough = |s: &[EntityId]| s.len() >= self.min_selections as usize;
         match base.pending.take() {
-            // Terminar antes só vale com o mínimo escolhido; senão o passo pede de novo.
+            // Finishing early only counts with the minimum chosen; otherwise the step asks again.
             Some(Sel::Choice(Choice::Done | Choice::Skip)) if enough(&self.selections) => {
                 st.ctx.set(self.output_key, chosen(&self.selections));
                 return StepResult::done();
@@ -654,9 +654,9 @@ impl MultiSelect {
             st.ctx.set(self.output_key, chosen(&self.selections));
             return StepResult::abort_if(!base.optional && !enough(&self.selections));
         }
-        // `normalize_prompt_player_id`: quem responde é o herói que age.
+        // `normalize_prompt_player_id`: whoever answers is the acting hero.
         let Some(player) = st.hero_of(actor) else {
-            not_ported!("MultiSelectStep de quem não é herói")
+            not_ported!("MultiSelectStep of a non-hero")
         };
         let prompt = Prompt::with(
             self.prompt,
@@ -673,9 +673,9 @@ impl MultiSelect {
     }
 }
 
-/// `ChooseCardColorStep` (`steps/selection.py`): um jogador nomeia uma das cinco cores. Quem
-/// responde é o herói da chave `player_key` (sem valor nela, quem age). Resposta que não é cor
-/// pede de novo.
+/// `ChooseCardColorStep` (`steps/selection.py`): a player names one of the five colors. Whoever
+/// answers is the hero of the `player_key` key (with no value in it, whoever acts). An answer that is not a color
+/// asks again.
 pub fn choose_card_color(
     output_key: Key,
     player_key: Option<Key>,
@@ -702,8 +702,8 @@ pub fn choose_card_color(
     ))
 }
 
-/// `_record_guess_attempt` (`steps/selection.py`): grava uma tentativa no palpite público do
-/// estado. A tentativa 1, ou um palpite de outro herói, começa um palpite novo.
+/// `_record_guess_attempt` (`steps/selection.py`): records an attempt in the state's public
+/// guess. Attempt 1, or a guess by another hero, starts a new guess.
 fn record_guess_attempt(st: &mut State, attempt: GuessAttempt) {
     let Some(guesser) = st.actor_hero() else {
         return;
@@ -721,22 +721,22 @@ fn record_guess_attempt(st: &mut State, attempt: GuessAttempt) {
     st.card_guess = Some(guess);
 }
 
-/// `GuessCardColorStep` (`steps/selection.py`): quem age palpita a cor de uma carta virada do
-/// alvo. As opções são as cores que podem estar na mão do alvo.
+/// `GuessCardColorStep` (`steps/selection.py`): whoever acts guesses the color of a face-up card of the
+/// target. The options are the colors that can be in the target's hand.
 #[derive(Clone, Debug)]
 pub struct GuessCardColor {
     pub output_key: Key,
     pub victim_key: Option<Key>,
     pub card_key: Option<Key>,
     pub attempt: u8,
-    /// `selection_announced`: a carta posta para o palpite já foi anunciada.
+    /// `selection_announced`: the card placed for the guess was already announced.
     pub announced: bool,
 }
 
 impl GuessCardColor {
-    /// As cores que podem estar na mão do alvo, do ponto de vista de quem palpita: as da mão e
-    /// as cartas viradas para baixo fora dela (jogadas, descarte, carta da vez). O baralho
-    /// nunca conta. Sem nenhuma, as cinco.
+    /// The colors that can be in the target's hand, from the guesser's point of view: those in the hand and
+    /// the face-down cards outside it (played, discard, turn's card). The deck
+    /// never counts. With none, all five.
     fn valid_colors(&self, game: &Game, st: &State) -> Vec<Sel> {
         let victim = self
             .victim_key
@@ -785,8 +785,8 @@ impl GuessCardColor {
             _ => None,
         };
         if let (false, Some(victim_e), Some(card)) = (self.announced, victim, card) {
-            // Só o fato público de que uma carta virada foi posta para o palpite; a identidade
-            // dela continua privada até a revelação.
+            // Only the public fact that a face-up card was placed for the guess; its identity
+            // stays private until the reveal.
             record_guess_attempt(
                 st,
                 GuessAttempt {
@@ -816,8 +816,8 @@ impl GuessCardColor {
     }
 }
 
-/// `RevealAndResolveGuessStep` (`steps/selection.py`): vira a carta escolhida e compara a cor com
-/// o palpite. Guarda `True` em uma das duas chaves (a outra fica `None`).
+/// `RevealAndResolveGuessStep` (`steps/selection.py`): turns the chosen card over and compares the color with
+/// the guess. Stores `True` in one of the two keys (the other stays `None`).
 #[derive(Clone, Debug)]
 pub struct RevealAndResolveGuess {
     pub card_key: Key,
@@ -853,8 +853,8 @@ impl RevealAndResolveGuess {
         let flag = |on: bool| if on { Val::Bool(true) } else { Val::None };
         st.ctx.set(self.correct_key, flag(correct));
         st.ctx.set(self.wrong_key, flag(!correct));
-        // A revelação vaza informação da mão para quem age: voltar atrás dela deixaria palpitar
-        // de novo sabendo (uma fronteira de segmento, não um congelamento).
+        // The reveal leaks information from the hand to whoever acts: going back before it would allow guessing
+        // again knowing (a segment boundary, not a freeze).
         st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
         record_guess_attempt(
             st,
@@ -893,7 +893,7 @@ pub fn resolve_tie_breaker(
     if tied.is_empty() {
         return StepResult::done();
     }
-    // Times na ordem em que aparecem entre os empatados.
+    // Teams in the order they appear among the tied ones.
     let mut teams: Vec<(crate::domain::board::Team, Vec<u8>)> = Vec::new();
     for &h in tied {
         let t = game.heroes[h as usize].team;

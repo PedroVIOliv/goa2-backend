@@ -1,16 +1,16 @@
-//! Efeitos da Tali. Referência: `goa2/scripts/tali_effects.py`.
+//! Tali's effects. Reference: `goa2/scripts/tali_effects.py`.
 //!
-//! Fichas de Gelo (aura de -1 de iniciativa nos heróis inimigos ao lado) e o Totem (protege
-//! lacaios aliados ao lado, gastando a ficha), deslocamentos simultâneos numa direção, armas de
-//! inverno, os espíritos (ataques de alcance ou ao lado), recuperar cartas, Commune with Spirits
-//! (nomear uma cor e refazer a ação de uma carta descartada), Ice Blast e a ultimate Reign of
-//! Winter (depois de um Ice Blast que derrota um lacaio, um herói inimigo descarta uma cor).
+//! Ice tokens (a -1 initiative aura on adjacent enemy heroes) and the Totem (protects adjacent
+//! allied minions, spending the token), simultaneous displacements in one direction, winter
+//! weapons, the spirits (range or adjacent attacks), retrieving cards, Commune with Spirits
+//! (naming a color and redoing the action of a discarded card), Ice Blast and the ultimate Reign of
+//! Winter (after an Ice Blast that defeats a minion, an enemy hero discards a color).
 
 use super::prelude::*;
 use crate::data::{CardState, Stat};
 use crate::engine::steps::utility::target_defeated_in_attack;
 
-/// Os rótulos de "Choose a direction" (`_DIRECTION_LABELS`).
+/// The labels of "Choose a direction" (`_DIRECTION_LABELS`).
 const DIRECTION_LABELS: [(i64, &str); 6] = [
     (0, "NE"),
     (1, "E"),
@@ -31,8 +31,8 @@ fn equals(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `_place_ice_steps`: até `count` fichas de Gelo no raio (cada uma só se a anterior foi
-/// escolhida), com a aura de -1 de iniciativa nos heróis inimigos ao lado dela.
+/// `_place_ice_steps`: up to `count` Ice tokens in the radius (each only if the previous one was
+/// chosen), with the -1 initiative aura on enemy heroes next to it.
 fn place_ice(count: usize, radius: i32) -> Vec<Frame> {
     const HEXES: [Key; 3] = [Key::TaliIceHex0, Key::TaliIceHex1, Key::TaliIceHex2];
     const TOKENS: [Key; 3] = [Key::TaliIceToken0, Key::TaliIceToken1, Key::TaliIceToken2];
@@ -77,8 +77,8 @@ fn place_ice(count: usize, radius: i32) -> Vec<Frame> {
     steps
 }
 
-/// `_totem_steps`: o Totem no raio e a proteção dos lacaios aliados ao lado dele, que gasta a
-/// ficha (`sacrifice_origin_token`) no lugar da derrota.
+/// `_totem_steps`: the Totem in the radius and the protection of the allied minions next to it, which spends the
+/// token (`sacrifice_origin_token`) in place of the defeat.
 fn totem(range: i32, immune: bool, protected: &[MinionType]) -> Vec<Frame> {
     let protection = ActiveEffect {
         protected_minion_types: protected.iter().copied().collect(),
@@ -114,7 +114,7 @@ fn totem(range: i32, immune: bool, protected: &[MinionType]) -> Vec<Frame> {
     ]
 }
 
-/// `_directional_shift_steps`: escolhe a direção e desloca os inimigos do raio uma casa.
+/// `_directional_shift_steps`: chooses the direction and shifts the enemies in the radius one tile.
 fn directional_shift(direction_key: Key, radius: i32) -> Vec<Frame> {
     vec![
         SelectStep::number("Choose a direction", direction_key, &DIRECTION_LABELS).into(),
@@ -126,9 +126,9 @@ fn directional_shift(direction_key: Key, radius: i32) -> Vec<Frame> {
     ]
 }
 
-/// Cold Snap, Snowstorm e Blizzard. A Blizzard vinda do descarte também repete o deslocamento,
-/// uma vez e se quiser, no fim do turno (um DELAYED_TRIGGER, para a repetição valer contra o
-/// tabuleiro do fim do turno).
+/// Cold Snap, Snowstorm and Blizzard. Blizzard coming from the discard also repeats the shift,
+/// once and if wanted, at the end of the turn (a DELAYED_TRIGGER, so the repeat applies against the
+/// board at the end of the turn).
 fn shift_card(id: &str, play: &Play, radius: i32) -> Vec<Frame> {
     let key = match id {
         "cold_snap" => Key::ColdSnapDirection,
@@ -162,7 +162,7 @@ fn shift_card(id: &str, play: &Play, radius: i32) -> Vec<Frame> {
     steps
 }
 
-/// Winter Dagger, Spear e Scepter: ataque ao lado; +3 se a carta não vem do descarte.
+/// Winter Dagger, Spear and Scepter: adjacent attack; +3 if the card does not come from the discard.
 fn winter_weapon(play: &Play, stats: CardStats) -> Vec<Frame> {
     let bonus = if play.st.cards[play.card as usize].state == CardState::Discard {
         0
@@ -178,7 +178,7 @@ fn winter_weapon(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As chaves de um espírito (`f"{card.id}_..."`): as do segundo ataque só existem na Bear.
+/// The keys of a spirit (`f"{card.id}_..."`): those of the second attack only exist on the Bear.
 struct SpiritKeys {
     choice: Key,
     range_first: Key,
@@ -215,8 +215,8 @@ const BEAR: SpiritKeys = SpiritKeys {
     ]),
 };
 
-/// `_spirit_attack_steps`: escolhe o alvo (a opção 1 vale para qualquer inimigo no alcance, a 2
-/// só para herói inimigo ao lado; nunca um já atacado), ataca e o registra.
+/// `_spirit_attack_steps`: chooses the target (option 1 applies to any enemy in range, option 2
+/// only to an adjacent enemy hero; never one already attacked), attacks and records it.
 fn spirit_attack(
     option: u8,
     damage: i32,
@@ -264,8 +264,8 @@ fn spirit_attack(
     ]
 }
 
-/// `_spirit_choice_steps`: escolhe o modo (alcance ou ao lado; do descarte, só ao lado). A Bear
-/// pode, se quiser, resolver também o outro ataque.
+/// `_spirit_choice_steps`: chooses the mode (range or adjacent; from the discard, only adjacent). The Bear
+/// can, if wanted, also resolve the other attack.
 fn spirit_choice(play: &Play, stats: CardStats, keys: &SpiritKeys) -> Vec<Frame> {
     let card = &play.game.cards[play.card as usize];
     let has_range_option = play.st.cards[play.card as usize].state != CardState::Discard;
@@ -337,7 +337,7 @@ fn spirit_choice(play: &Play, stats: CardStats, keys: &SpiritKeys) -> Vec<Frame>
     steps
 }
 
-/// `_friendly_retrieve_steps`: um herói aliado no raio, com carta no descarte, recupera uma.
+/// `_friendly_retrieve_steps`: an allied hero in the radius, with a card in the discard, retrieves one.
 fn friendly_retrieve(radius: i32, ally_key: Key, card_key: Key) -> Vec<Frame> {
     vec![
         optional(SelectStep::unit(
@@ -372,8 +372,8 @@ fn friendly_retrieve(radius: i32, ally_key: Key, card_key: Key) -> Vec<Frame> {
     ]
 }
 
-/// Commune with Spirits: um herói aliado nomeia uma cor; Tali pode descartar uma carta dessa cor
-/// da mão e refaz a ação primária de uma carta descartada da cor.
+/// Commune with Spirits: an allied hero names a color; Tali may discard a card of that color
+/// from hand and redoes the primary action of a discarded card of the color.
 fn commune_with_spirits(play: &Play) -> Vec<Frame> {
     let hero = play.hero;
     vec![
@@ -397,8 +397,8 @@ fn commune_with_spirits(play: &Play) -> Vec<Frame> {
                 CardContainer::Hand,
             )
         }),
-        // O descarte só roda se Tali escolheu uma carta; a escolha seguinte ainda pode usar a
-        // carta que acabou de ser descartada.
+        // The discard only runs if Tali chose a card; the next choice may still use the
+        // card that was just discarded.
         active_if(
             Key::CommuneDiscardCard,
             Step::DiscardCard {
@@ -426,8 +426,8 @@ fn commune_with_spirits(play: &Play) -> Vec<Frame> {
     ]
 }
 
-/// Ice Blast: ataque ao lado; com a cor da defesa, outro herói inimigo no raio descarta uma
-/// carta dela.
+/// Ice Blast: adjacent attack; with the defense's color, another enemy hero in the radius discards a
+/// card of it.
 fn ice_blast(stats: CardStats) -> Vec<Frame> {
     vec![
         AttackSequence {
@@ -464,7 +464,7 @@ fn ice_blast(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// As cartas da Tali.
+/// Tali's cards.
 #[derive(Debug)]
 pub struct Tali;
 
@@ -523,15 +523,15 @@ impl HeroEffects for Tali {
             }
             "commune_with_spirits" => commune_with_spirits(play),
             "ice_blast" => ice_blast(stats),
-            // A ultimate é passiva.
+            // The ultimate is passive.
             "reign_of_winter" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Reign of Winter: só depois de um Ice Blast que derrotou o lacaio alvo (o Python pergunta
-    /// por `hasattr(target, "value")`, que só o lacaio tem).
+    /// Reign of Winter: only after an Ice Blast that defeated the target minion (Python asks
+    /// via `hasattr(target, "value")`, which only the minion has).
     fn should_offer_passive(&self, id: &str, play: &Play, trigger: Trigger) -> Option<bool> {
         if id != "reign_of_winter" {
             return None;
@@ -568,7 +568,7 @@ impl HeroEffects for Tali {
             .radius
             .unwrap_or(0);
         Some(vec![
-            // O herói primeiro: nomear a cor só faz sentido com alguém no raio para descartar.
+            // The hero first: naming the color only makes sense with someone in the radius to discard.
             optional(SelectStep::unit(
                 "Select an enemy hero in radius",
                 Key::ReignVictim,

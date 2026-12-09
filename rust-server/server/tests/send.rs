@@ -1,17 +1,17 @@
-//! O envio da visão em pedaços (F3), de ponta a ponta na tarefa da partida: cada `STATE_UPDATE` que
-//! uma conexão recebe é a mensagem que o Python monta, nos mesmos bytes de antes.
+//! The sending of the view in chunks (F3), end to end in the game task: each `STATE_UPDATE` that
+//! a connection receives is the message Python builds, in the same bytes as before.
 //!
-//! Partidas aleatórias até o fim por `Live::handle`, com jogadores e espectadores, nomes de
-//! jogador e `client_action_id`. Em cada mensagem:
+//! Random games to the end through `Live::handle`, with players and spectators, player
+//! names and `client_action_id`. In each message:
 //!
-//! - a visão é a de `view::build_live` serializada (o caminho de `Value` de antes), byte a byte;
-//! - a mensagem inteira tem a forma canônica (lida e escrita de novo dá o mesmo texto), as chaves
-//!   na ordem do Python, e `input_request`, `awaiting_input`, `winner` e `hero_names` são os que
-//!   `visibility` e a sessão dão;
-//! - os `events` que o autor recebe na `STATE_UPDATE` são os do `ACTION_RESULT` dele;
-//! - os espectadores recebem a mesma `Arc`.
+//! - the view is `view::build_live`'s serialized (the earlier `Value` path), byte for byte;
+//! - the whole message has the canonical form (read and written again gives the same text), the keys
+//!   in Python's order, and `input_request`, `awaiting_input`, `winner` and `hero_names` are what
+//!   `visibility` and the session give;
+//! - the `events` the author receives in the `STATE_UPDATE` are those of their `ACTION_RESULT`;
+//! - the spectators receive the same `Arc`.
 //!
-//! A conferência contra o Python (a sonda) está em `docs/pesquisa/servidor-rust.md`, seção 7.
+//! The parity check against Python (the probe) is in `docs/pesquisa/servidor-rust.md`, section 7.
 
 #[path = "support/drive.rs"]
 mod drive;
@@ -37,15 +37,15 @@ struct Conn {
 
 const VIEW_PREFIX: &str = r#"{"type":"STATE_UPDATE","view":"#;
 
-/// A visão da mensagem `text`, a mensagem lida e o texto depois da visão.
+/// The view of the message `text`, the message read back and the text after the view.
 fn split(text: &str) -> (&str, Value, &str) {
     let rest = text
         .strip_prefix(VIEW_PREFIX)
-        .unwrap_or_else(|| panic!("a mensagem não começa como uma STATE_UPDATE: {text:.80}"));
+        .unwrap_or_else(|| panic!("the message does not start as a STATE_UPDATE: {text:.80}"));
     let mut view = serde_json::Deserializer::from_str(rest).into_iter::<IgnoredAny>();
-    view.next().expect("visão").expect("visão válida");
+    view.next().expect("view").expect("valid view");
     let end = view.byte_offset();
-    let parsed: Value = serde_json::from_str(text).expect("a mensagem é JSON");
+    let parsed: Value = serde_json::from_str(text).expect("the message is JSON");
     (&rest[..end], parsed, &rest[end..])
 }
 
@@ -55,17 +55,17 @@ fn check_state_update(live: &Live, conn: &Conn, text: &str, names: &Map<String, 
         Seat::Spectator => Viewer::Spectator,
     };
     let (view_text, parsed, after) = split(text);
-    // A visão, byte a byte, contra o caminho de `Value`.
+    // The view, byte for byte, against the `Value` path.
     let reference =
         serde_json::to_string(&view::build_live(&live.game, &live.st, viewer, &[])).unwrap();
-    assert_eq!(view_text, reference, "visão de {viewer:?}");
-    // A forma canônica: ler e escrever de novo dá o mesmo texto.
+    assert_eq!(view_text, reference, "view of {viewer:?}");
+    // The canonical form: reading and writing again gives the same text.
     assert_eq!(
         serde_json::to_string(&parsed).unwrap(),
         text,
-        "forma canônica"
+        "canonical form"
     );
-    // As chaves, na ordem do Python.
+    // The keys, in Python's order.
     let keys: Vec<&str> = parsed
         .as_object()
         .unwrap()
@@ -84,15 +84,12 @@ fn check_state_update(live: &Live, conn: &Conn, text: &str, names: &Map<String, 
     ];
     let mut last = 0;
     for key in &keys {
-        let at = order
-            .iter()
-            .position(|k| k == key)
-            .expect("chave conhecida");
-        assert!(at >= last, "ordem das chaves: {keys:?}");
+        let at = order.iter().position(|k| k == key).expect("known key");
+        assert!(at >= last, "key order: {keys:?}");
         last = at;
     }
     assert!(keys.starts_with(&["type", "view"]) && keys.contains(&"awaiting_input"));
-    // O que vem depois da visão.
+    // What comes after the view.
     assert_eq!(
         parsed["awaiting_input"],
         json!(visibility::awaiting(&live.game, &live.st))
@@ -114,7 +111,7 @@ fn check_state_update(live: &Live, conn: &Conn, text: &str, names: &Map<String, 
     );
 }
 
-/// Esvazia as filas e confere o que chegou; devolve quantas `STATE_UPDATE` conferiu.
+/// Empties the queues and checks what arrived; returns how many `STATE_UPDATE`s it checked.
 fn drain_and_check(
     live: &Live,
     conns: &mut [Conn],
@@ -127,7 +124,7 @@ fn drain_and_check(
         let mut result_events = None;
         while let Ok(out) = conn.rx.try_recv() {
             let Out::Text(text) = out else {
-                panic!("conexão {} fechada", conn.id);
+                panic!("connection {} closed", conn.id);
             };
             let value: Value = serde_json::from_slice(&text).expect("JSON");
             match value["type"].as_str() {
@@ -139,16 +136,16 @@ fn drain_and_check(
                         && let Some(events) = &result_events
                         && !events.as_array().unwrap().is_empty()
                     {
-                        assert_eq!(&value["events"], events, "eventos do autor");
+                        assert_eq!(&value["events"], events, "author's events");
                     }
                     if conn.seat == Seat::Spectator {
                         match &spectator_text {
-                            Some(first) => assert_eq!(*first, text, "espectadores iguais"),
+                            Some(first) => assert_eq!(*first, text, "equal spectators"),
                             None => spectator_text = Some(text.clone()),
                         }
                     }
                 }
-                other => panic!("mensagem inesperada: {other:?}"),
+                other => panic!("unexpected message: {other:?}"),
             }
         }
     }
@@ -156,21 +153,21 @@ fn drain_and_check(
 }
 
 fn play(map: &str, red: &[&str], blue: &[&str], spectators: usize, seed: u64, max: usize) -> usize {
-    let all = heroes().expect("dados embutidos");
+    let all = heroes().expect("embedded data");
     let (game, mut st) = create_game(
-        Board::builtin(map).expect("mapa"),
+        Board::builtin(map).expect("map"),
         &all,
         red,
         blue,
         GameType::Quick,
         u128::from(seed),
     )
-    .expect("partida");
+    .expect("game");
     st.events = Events::on();
     let names: Map<String, Value> = game
         .heroes
         .iter()
-        .map(|h| (h.id.clone(), json!(format!("Jogador {}", h.name))))
+        .map(|h| (h.id.clone(), json!(format!("Player {}", h.name))))
         .collect();
     let mut live = Live::new(
         format!("send{seed}"),
@@ -195,8 +192,8 @@ fn play(map: &str, red: &[&str], blue: &[&str], spectators: usize, seed: u64, ma
     let mut rng = Rng::from_seed(seed);
     let mut decisions = 0;
     while live.st.phase != Phase::GameOver && decisions < max {
-        let (hero, mut text) = next_move(&live, &mut rng).expect("alguém joga");
-        // Um terço dos comandos leva `client_action_id` (a `STATE_UPDATE` do autor o ecoa).
+        let (hero, mut text) = next_move(&live, &mut rng).expect("somebody plays");
+        // A third of the commands carry `client_action_id` (the author's `STATE_UPDATE` echoes it).
         if decisions.is_multiple_of(3) {
             let mut message: Map<String, Value> = serde_json::from_str(&text).unwrap();
             message.insert("client_action_id".into(), json!(format!("a{decisions}")));
@@ -208,7 +205,7 @@ fn play(map: &str, red: &[&str], blue: &[&str], spectators: usize, seed: u64, ma
         });
         decisions += 1;
         checked += drain_and_check(&live, &mut conns, Some(hero as usize), &names);
-        // Uma conexão sai e outra entra no meio da partida: a entrada leva a visão inteira.
+        // A connection leaves and another joins in the middle of the game: the join carries the whole view.
         if decisions == 40 && spectators > 0 {
             live.handle(Cmd::Leave {
                 conn: conns.len() as u64,
@@ -254,8 +251,8 @@ fn every_state_update_carries_the_view_and_the_rest_the_way_python_builds_it() {
     let mut total = 0;
     for (i, (map, red, blue, spectators)) in tables.iter().enumerate() {
         let checked = play(map, red, blue, *spectators, 40 + i as u64, 250);
-        assert!(checked > 200, "{map}: só {checked} mensagens conferidas");
+        assert!(checked > 200, "{map}: only {checked} messages checked");
         total += checked;
     }
-    println!("{total} STATE_UPDATE conferidas");
+    println!("{total} STATE_UPDATEs checked");
 }

@@ -1,28 +1,28 @@
-//! O relógio de uma partida com tempo, do lado do servidor: o estado do relógio ao lado do `State`
-//! (nunca dentro dele, nunca recriado pelo rewind), a fonte de tempo, o sorteio das escolhas
-//! automáticas e o prazo que a tarefa da partida espera no `select!`.
+//! The clock of a timed game, on the server side: the clock state beside the `State`
+//! (never inside it, never recreated by the rewind), the time source, the draw of the automatic
+//! choices and the deadline the game task waits for in the `select!`.
 //!
-//! A conta e o coordenador são do motor (`goa2::engine::clock`), puros. Aqui só mora o que é do
-//! processo: ler a hora, guardar o prazo como `Instant` e o sorteio.
+//! The computation and the coordinator belong to the engine (`goa2::engine::clock`), pure. Here lives only what belongs to the
+//! process: reading the time, keeping the deadline as an `Instant` and the draw.
 
 use goa2::engine::clock::{Clock, TimeControl};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A hora em milissegundos desde 1970 (o `time.time_ns() // 1_000_000` do Python). Os testes
-/// trocam esta função por uma que anda quando eles mandam (`Live::with_time_source`).
+/// The time in milliseconds since 1970 (Python's `time.time_ns() // 1_000_000`). The tests
+/// swap this function for one that advances when they say so (`Live::with_time_source`).
 pub type NowMs = Arc<dyn Fn() -> i64 + Send + Sync>;
 
-/// O relógio de parede.
+/// The wall clock.
 pub fn wall_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// O sorteio das escolhas automáticas: `n` opções, devolve um índice. Os testes põem um que
-/// responde sempre o mesmo.
+/// The draw of the automatic choices: `n` options, returns an index. The tests put one that
+/// always answers the same.
 pub type Pick = Box<dyn FnMut(usize) -> usize + Send>;
 
 fn splitmix(state: &mut u64) -> u64 {
@@ -33,8 +33,8 @@ fn splitmix(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// O sorteio de verdade: o aleatório do sistema semeia um gerador pequeno (`splitmix64`). A
-/// escolha automática não é segredo de ninguém, então não precisa de mais que isso.
+/// The real draw: the system's randomness seeds a small generator (`splitmix64`). The
+/// automatic choice is nobody's secret, so it does not need more than that.
 pub fn system_pick() -> Pick {
     let seed = crate::ids::random_u128().map_or_else(
         |_| u64::try_from(wall_ms()).unwrap_or(1),
@@ -50,17 +50,17 @@ pub fn system_pick() -> Pick {
     })
 }
 
-/// O relógio e tudo o que a tarefa da partida precisa dele.
+/// The clock and everything the game task needs from it.
 pub struct TimedGame {
     pub config: TimeControl,
-    /// `time_control` como vai na visão (`model_dump(mode="json")`): não muda na partida.
+    /// `time_control` as it goes in the view (`model_dump(mode="json")`): does not change in the game.
     pub config_json: Value,
     pub clock: Clock,
     pub pick: Pick,
-    /// Quando o próximo jogador ativo fica sem tempo (ms desde 1970); `None` se nada age sobre
-    /// isso (partida só de aviso, parada, pausada, esperando). É o único prazo do relógio.
+    /// When the next active player runs out of time (ms since 1970); `None` if nothing acts on
+    /// it (notice-only game, idle, paused, waiting). It is the clock's only deadline.
     pub due_at_ms: Option<i64>,
-    /// O mesmo prazo no relógio do processo, que é o que o `select!` da tarefa espera.
+    /// The same deadline on the process clock, which is what the task's `select!` waits for.
     pub deadline: Option<Instant>,
 }
 
@@ -76,8 +76,8 @@ impl TimedGame {
         }
     }
 
-    /// Recalcula o prazo a partir do estado do relógio, no instante `at` (ms). `Instant::now()` só
-    /// entra aqui, nunca no motor.
+    /// Recomputes the deadline from the clock state, at instant `at` (ms). `Instant::now()` only
+    /// enters here, never in the engine.
     pub fn arm(&mut self, at: i64) {
         self.due_at_ms = self.clock.ms_until_next_exhaustion().map(|ms| {
             self.clock
@@ -91,7 +91,7 @@ impl TimedGame {
         });
     }
 
-    /// O prazo venceu: pelo relógio do processo (a tarefa acordou) ou pela hora injetada (teste).
+    /// The deadline expired: by the process clock (the task woke) or by the injected time (test).
     pub fn is_due(&self, now_ms: i64) -> bool {
         self.due_at_ms
             .is_some_and(|due| now_ms >= due || self.deadline.is_some_and(|d| Instant::now() >= d))

@@ -1,6 +1,6 @@
-//! Pontos de retomada: o `State` a partir da foto que o gravador do Python escreve
-//! (`tools/conferencia/trace_games.py: snapshot`). Com eles cada trecho de uma partida gravada
-//! é conferido sozinho, sem precisar que tudo antes dele já esteja portado.
+//! Resume points: the `State` from the snapshot that the Python recorder writes
+//! (`tools/conferencia/trace_games.py: snapshot`). With them each stretch of a recorded game
+//! is checked on its own, without needing everything before it to already be ported.
 
 use crate::data::{CardState, Color, Stat};
 use crate::domain::board::{Hex, MinionType, Team};
@@ -33,7 +33,7 @@ fn phase(v: &Value) -> Phase {
     ];
     *all.iter()
         .find(|p| p.name() == v.as_str().unwrap())
-        .unwrap_or_else(|| panic!("fase {v}"))
+        .unwrap_or_else(|| panic!("phase {v}"))
 }
 
 fn minion_type(v: &Value) -> MinionType {
@@ -41,15 +41,15 @@ fn minion_type(v: &Value) -> MinionType {
         "MELEE" => MinionType::Melee,
         "RANGED" => MinionType::Ranged,
         "HEAVY" => MinionType::Heavy,
-        t => panic!("lacaio {t}"),
+        t => panic!("minion {t}"),
     }
 }
 
 fn int(v: &Value) -> i64 {
-    v.as_i64().unwrap_or_else(|| panic!("número: {v}"))
+    v.as_i64().unwrap_or_else(|| panic!("number: {v}"))
 }
 
-/// O N do id `prefixo_N`.
+/// The N of the `prefix_N` id.
 fn num(id: &str) -> u16 {
     id.rsplit('_')
         .next()
@@ -58,25 +58,25 @@ fn num(id: &str) -> u16 {
         .unwrap_or_else(|_| panic!("id {id}"))
 }
 
-/// O estado no ponto gravado. `Err` diz o que a foto tem e o `State` não representa
-/// (efeito ativo, marcador...): o ponto é pulado, nunca adivinhado. Foto malformada é pânico.
+/// The state at the recorded point. `Err` says what the snapshot has that the `State` does not represent
+/// (active effect, marker...): the point is skipped, never guessed. A malformed snapshot is a panic.
 pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
-    // O gravador marca o que o Rust já sabe carregar: só o contexto de `saved_actor_id` (o
-    // `save_key` padrão do `SetActorStep`, que ninguém lê e o Rust não guarda) e de
-    // `rollback_reanchor_pending` (que só recebe `True`), e os passos de encerramento
-    // (refeitos pela carta, abaixo).
+    // The recorder marks what Rust already knows how to load: only the context of `saved_actor_id` (the
+    // default `save_key` of `SetActorStep`, which nobody reads and Rust does not keep) and of
+    // `rollback_reanchor_pending` (which only receives `True`), and the closing steps
+    // (redone by the card, below).
     let (mut reanchor, mut finishing) = (false, false);
     let mut unsupported: Vec<&str> = Vec::new();
     for u in snap["unsupported"].as_array().unwrap() {
         let u = u.as_str().unwrap();
-        if let Some(keys) = u.strip_prefix("contexto: ")
+        if let Some(keys) = u.strip_prefix("context: ")
             && keys
                 .split(',')
                 .all(|k| matches!(k, "saved_actor_id" | "rollback_reanchor_pending"))
         {
             reanchor = keys.split(',').any(|k| k == "rollback_reanchor_pending");
-        } else if u == "efeito ativo delayed_trigger: finishing_steps"
-            || u == "efeito ativo after_cards_played_trigger: finishing_steps"
+        } else if u == "active effect delayed_trigger: finishing_steps"
+            || u == "active effect after_cards_played_trigger: finishing_steps"
         {
             finishing = true;
         } else {
@@ -87,12 +87,12 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         return Err(unsupported.join("; "));
     }
 
-    // Entidades como em `create_game`: os heróis na ordem do jogo, depois fichas e lacaios
-    // na ordem dos números (a ordem em que o Python os criou).
+    // Entities as in `create_game`: the heroes in game order, then tokens and minions
+    // in number order (the order Python created them in).
     let mut entities: Vec<Entity> = (0..game.heroes.len())
         .map(|h| Entity::new(EntityKind::Hero(h as u8), 0))
         .collect();
-    // As peças do herói de várias peças, também como em `create_game` (logo depois dos heróis).
+    // The pieces of the multi-piece hero, also as in `create_game` (right after the heroes).
     for (h, gh) in game.heroes.iter().enumerate() {
         for n in 1..=gh.pieces.len() {
             entities.push(Entity::new(
@@ -101,7 +101,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             ));
         }
     }
-    // A Turret, fora do tabuleiro (a foto com ela registrada é pulada: `entidade trinkets_turret`).
+    // The Turret, off the board (a snapshot with it registered is skipped: `entidade trinkets_turret`).
     if game.has_turret() {
         entities.push(Entity::new(EntityKind::Turret, 0));
     }
@@ -137,7 +137,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         .enumerate()
         .map(|(i, e)| (game.entity_py_id(e), i as EntityId))
         .collect();
-    assert_eq!(ids.len(), entities.len(), "id de entidade repetido");
+    assert_eq!(ids.len(), entities.len(), "repeated entity id");
     let entity = |v: &Value| -> EntityId {
         *ids.get(v.as_str().unwrap())
             .unwrap_or_else(|| panic!("entidade {v}"))
@@ -146,7 +146,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         game.heroes
             .iter()
             .position(|h| h.id == v.as_str().unwrap())
-            .unwrap_or_else(|| panic!("herói {v}")) as u8
+            .unwrap_or_else(|| panic!("hero {v}")) as u8
     };
     let cards: HashMap<&str, CardId> = game
         .cards
@@ -157,7 +157,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     let card = |v: &Value| -> CardId {
         *cards
             .get(v.as_str().unwrap())
-            .unwrap_or_else(|| panic!("carta {v}"))
+            .unwrap_or_else(|| panic!("card {v}"))
     };
     let opt_card = |v: &Value| if v.is_null() { None } else { Some(card(v)) };
     let tile = |v: &Value| {
@@ -166,7 +166,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                 q: int(&v[0]) as i8,
                 r: int(&v[1]) as i8,
             })
-            .unwrap_or_else(|| panic!("casa {v}"))
+            .unwrap_or_else(|| panic!("tile {v}"))
     };
     let positions = |v: &Value| {
         let mut pos = vec![None; entities.len()];
@@ -245,7 +245,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
                 planning_done: false,
                 turn_discards: Vec::new(),
                 revealed: Vec::new(),
-                // Fotos de antes do Gydion não têm o campo: zero.
+                // Snapshots from before Gydion do not have the field: zero.
                 wish_cast_count: h["wish_cast_count"].as_u64().unwrap_or(0) as u8,
             }
         })
@@ -343,7 +343,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         upgrade_reveal: None,
         events: Default::default(),
     };
-    // Na ordem do dicionário `entity_locations` do Python (`State::board_order`).
+    // In the order of Python's `entity_locations` dictionary (`State::board_order`).
     let placed: Vec<(EntityId, crate::domain::board::TileId)> = snap["loc"]
         .as_object()
         .unwrap()
@@ -360,7 +360,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         st.ctx.set(Key::RollbackReanchorPending, Val::Bool(true));
     }
     load_tokens(snap, &mut st, &entity, &hero)?;
-    // A Turret registrada: o dono (`Turret.owner_id`); sem registro, fica como veio, sem dono.
+    // The registered Turret: the owner (`Turret.owner_id`); without a registry, it stays as it came, without an owner.
     if let Some(turret) = snap["turret"].as_object().and_then(|t| t.iter().next())
         && let Some(e) = st.turret()
     {
@@ -373,9 +373,9 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
     Ok(st)
 }
 
-/// `token_state`: por ficha, `[dono, imune, virada, atravessável]` (`owner_id`,
-/// `is_immune_to_enemy_actions`, `is_facedown`, `is_passable`). Sem ele, a foto com ficha no
-/// tabuleiro é pulada. A mina é sempre virada e atravessável (o tipo diz); nenhuma outra ficha é.
+/// `token_state`: per token, `[owner, immune, face down, passable]` (`owner_id`,
+/// `is_immune_to_enemy_actions`, `is_facedown`, `is_passable`). Without it, a snapshot with a token on the
+/// board is skipped. The mine is always face down and passable (the type says so); no other token is.
 fn load_tokens(
     snap: &Value,
     st: &mut State,
@@ -386,14 +386,14 @@ fn load_tokens(
         let on_board = (0..st.entities.len())
             .any(|e| st.pos[e].is_some() && matches!(st.entities[e].kind, EntityKind::Token(_)));
         return if on_board {
-            Err("ficha no tabuleiro sem estado na foto".into())
+            Err("token on the board with no state in the snapshot".into())
         } else {
             Ok(())
         };
     };
     for (id, v) in tokens {
         let e = entity(&Value::String(id.clone())) as usize;
-        // Só a mina é virada e atravessável (`setup.py`), e sempre: o tipo diz.
+        // Only the mine is face down and passable (`setup.py`), and always: the type says so.
         let mine = matches!(
             st.entities[e].kind,
             EntityKind::Token(TokenType::MineBlast | TokenType::MineDud)
@@ -401,7 +401,7 @@ fn load_tokens(
         if st.pos[e].is_some()
             && (v[2].as_bool().unwrap() != mine || v[3].as_bool().unwrap() != mine)
         {
-            return Err(format!("ficha {id} virada ou atravessável"));
+            return Err(format!("token {id} flipped or traversable"));
         }
         let e = &mut std::sync::Arc::make_mut(&mut st.entities)[e];
         e.owner = v[0].as_str().map(|_| hero(&v[0]));
@@ -410,10 +410,10 @@ fn load_tokens(
     Ok(())
 }
 
-/// A foto não traz os `finishing_steps` (são passos do Python): o gatilho do fim do turno ou da
-/// rodada os refaz pela carta que o criou, como na criação.
-// ponytail: os valores da carta são os de agora, não os da criação; nenhum herói portado monta
-// passos de encerramento com eles. Se um montar, a foto precisa trazer os passos.
+/// The snapshot does not carry the `finishing_steps` (they are Python steps): the end-of-turn or end-of-round
+/// trigger redoes them from the card that created it, as at creation.
+// ponytail: the card's values are the current ones, not those from creation; no ported hero builds
+// closing steps with them. If one does, the snapshot must carry the steps.
 fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
     for i in 0..st.active_effects.len() {
         let e = &st.active_effects[i];
@@ -426,12 +426,12 @@ fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
         }
         let mut steps = e
             .source_card
-            // Os passos levam o herói que jogou a carta (`hero` do `build_steps`): quem copiou,
-            // se a Mind Grip da NebKher a fez, e não o dono dela.
+            // The steps carry the hero who played the card (`hero` of `build_steps`): whoever copied it,
+            // if NebKher's Mind Grip did it, and not its owner.
             .and_then(|c| Some((st.hero_of(source).or_else(|| game.card_owner(c))?, c)))
             .and_then(|(h, c)| crate::effects::finishing_steps_of(game, st, h, c, effect_type))
-            .ok_or("efeito ativo delayed_trigger: finishing_steps")?;
-        // A cor nomeada entra nos passos como na criação (`CreateEffectStep`).
+            .ok_or("active effect delayed_trigger: finishing_steps")?;
+        // The named color enters the steps as at creation (`CreateEffectStep`).
         if let Some(color) = named {
             crate::engine::active::resolve_named_color(&mut steps, color);
         }
@@ -440,8 +440,8 @@ fn rebuild_finishing_steps(game: &Game, st: &mut State) -> Result<(), String> {
     Ok(())
 }
 
-/// `markers`: os marcadores colocados, `[alvo, valor, quem colocou]` por tipo (foto sem a chave:
-/// nenhum).
+/// `markers`: the placed markers, `[target, value, who placed]` per type (snapshot without the key:
+/// none).
 fn markers(v: &Value, entity: &dyn Fn(&Value) -> EntityId) -> [Option<Marker>; 3] {
     let mut out = [None; 3];
     for t in [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty] {
@@ -456,7 +456,7 @@ fn markers(v: &Value, entity: &dyn Fn(&Value) -> EntityId) -> [Option<Marker>; 3
     out
 }
 
-/// `marker_order`: os tipos de marcador já colocados alguma vez, na ordem (foto sem a chave: nenhum).
+/// `marker_order`: the marker types ever placed, in order (snapshot without the key: none).
 fn marker_order(v: &Value) -> MarkerOrder {
     let mut order = MarkerOrder::default();
     for name in v.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -470,7 +470,7 @@ fn marker_order(v: &Value) -> MarkerOrder {
     order
 }
 
-/// `card_guess` (`GameState.card_guess`): quem adivinha e as tentativas.
+/// `card_guess` (`GameState.card_guess`): who is guessing and the attempts.
 fn card_guess(
     v: &Value,
     hero: &dyn Fn(&Value) -> u8,
@@ -501,10 +501,10 @@ fn card_guess(
 }
 
 fn de<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> T {
-    serde_json::from_value(v[k].clone()).unwrap_or_else(|e| panic!("efeito ativo, {k}: {e}"))
+    serde_json::from_value(v[k].clone()).unwrap_or_else(|e| panic!("active effect, {k}: {e}"))
 }
 
-/// Um efeito ativo da foto (os campos de `EFFECT_FIELDS` em `trace_games.py`).
+/// An active effect of the snapshot (the fields of `EFFECT_FIELDS` in `trace_games.py`).
 fn active_effect(
     v: &Value,
     entity: &dyn Fn(&Value) -> EntityId,
@@ -566,8 +566,8 @@ fn active_effect(
             .iter()
             .map(minion_type)
             .collect(),
-        // `EFFECT_UNMODELED`: a foto com barreira ativa ou passos de encerramento é pulada,
-        // então aqui é sempre o padrão.
+        // `EFFECT_UNMODELED`: a snapshot with an active barrier or closing steps is skipped,
+        // so here it is always the default.
         barrier_radius: 0,
         barrier_origin: None,
         finishing_steps: Vec::new(),
@@ -580,7 +580,7 @@ fn active_effect(
         sacrifice_origin_token: v["sacrifice_origin_token"].as_bool().unwrap_or(false),
         subject: opt(&v["subject_id"], entity),
         controlled_card: opt(&v["controlled_card_id"], card),
-        // As fotos gravadas antes da NebKher não trazem os quatro campos: o padrão do Python.
+        // Snapshots recorded before NebKher do not carry the four fields: Python's default.
         split_axis: v["split_axis"].as_str().map(|a| match a {
             "q" => Axis::Q,
             "r" => Axis::R,

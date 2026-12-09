@@ -1,19 +1,19 @@
-//! Topologia: a conectividade dinâmica do tabuleiro (NebKher, Crack in Reality e Shift Reality).
-//! Referência: `goa2/engine/topology.py`.
+//! Topology: the board's dynamic connectivity (NebKher, Crack in Reality and Shift Reality).
+//! Reference: `goa2/engine/topology.py`.
 //!
-//! Sem um efeito TOPOLOGY_SPLIT ou TOPOLOGY_ISOLATION todas as casas se enxergam e nada aqui
-//! custa mais que a busca na lista de efeitos (`active::topology_active`). Com ele, a consulta
-//! é DIRECIONAL: `origin` é quem age e `target` quem sofre; trocar os dois pode mudar a resposta
-//! (no isolamento, quem conjurou alcança tudo, mas só a linha alcança quem conjurou).
+//! Without a TOPOLOGY_SPLIT or TOPOLOGY_ISOLATION effect all tiles see each other and nothing here
+//! costs more than the search in the effects list (`active::topology_active`). With one, the query
+//! is DIRECTIONAL: `origin` is whoever acts and `target` whoever suffers; swapping the two can change the answer
+//! (in isolation, whoever cast reaches everything, but only the line reaches whoever cast).
 
 use crate::domain::board::{Hex, TileId};
 use crate::domain::state::{EntityId, Game, State};
 use crate::engine::active::{self, ActiveEffect, EffectType};
 
-/// `math.inf`: a distância entre casas desconectadas.
+/// `math.inf`: the distance between disconnected tiles.
 pub const INF: i32 = i32::MAX;
 
-/// A região de uma casa em relação à linha da divisão: -1 abaixo, 0 na linha (a ponte), 1 acima.
+/// A tile's region relative to the split line: -1 below, 0 on the line (the bridge), 1 above.
 fn region(h: Hex, e: &ActiveEffect) -> i8 {
     match e.split_axis {
         Some(axis) => (axis.of(h) - e.split_value).signum(),
@@ -21,14 +21,14 @@ fn region(h: Hex, e: &ActiveEffect) -> i8 {
     }
 }
 
-/// `_check_split`: o lado de baixo e o de cima não se alcançam; a linha alcança os dois.
+/// `_check_split`: the lower side and the upper side do not reach each other; the line reaches both.
 fn check_split(origin: Hex, target: Hex, e: &ActiveEffect) -> bool {
     region(origin, e) * region(target, e) >= 0
 }
 
-/// `_check_isolation`: a divisão mais a casa de quem conjurou, que só a linha alcança. A
-/// restrição é de mão única: quem conjurou ignora o próprio efeito. A casa é a de agora de quem
-/// conjurou (a âncora da conjuração só vale sem posição).
+/// `_check_isolation`: the split plus the tile of whoever cast, which only the line reaches. The
+/// restriction is one-way: whoever cast ignores their own effect. The tile is the current one of whoever
+/// cast (the casting's anchor only counts with no position).
 fn check_isolation(game: &Game, st: &State, origin: Hex, target: Hex, e: &ActiveEffect) -> bool {
     let isolated = st.pos[e.source as usize]
         .map(|t| game.board.tile(t).hex)
@@ -45,8 +45,8 @@ fn check_isolation(game: &Game, st: &State, origin: Hex, target: Hex, e: &Active
     true
 }
 
-/// `are_connected`: `origin` age sobre `target`? `unit_ids` são as unidades da consulta, além das
-/// que estão nas duas casas: quem for imune ao dono do efeito o ignora.
+/// `are_connected`: does `origin` act on `target`? `unit_ids` are the query's units, besides those
+/// that are on the two tiles: whoever is immune to the effect's owner ignores it.
 #[inline(always)]
 pub fn are_connected(
     game: &Game,
@@ -58,7 +58,7 @@ pub fn are_connected(
     !active::topology_active(st) || are_connected_slow(game, st, origin, target, unit_ids)
 }
 
-/// O caso com topologia de `are_connected`, fora do caminho quente.
+/// The topology case of `are_connected`, off the hot path.
 #[inline(never)]
 fn are_connected_slow(
     game: &Game,
@@ -101,9 +101,9 @@ fn are_connected_slow(
     })
 }
 
-/// `are_connected` sem unidades: a topologia pública que o bot põe na rede
-/// (`_public_topology` do projetor do Python tira os ocupantes das casas e passa `unit_ids=()`),
-/// então ninguém é imune a nada e a consulta só olha os efeitos de topologia.
+/// `are_connected` without units: the public topology that the bot puts in the network
+/// (the Python projector's `_public_topology` strips the occupants from the tiles and passes `unit_ids=()`),
+/// so nobody is immune to anything and the query only looks at the topology effects.
 pub fn are_connected_neutral(game: &Game, st: &State, origin: Hex, target: Hex) -> bool {
     !active::topology_active(st)
         || st.active_effects.iter().all(|e| match e.effect_type {
@@ -113,7 +113,7 @@ pub fn are_connected_neutral(game: &Game, st: &State, origin: Hex, target: Hex) 
         })
 }
 
-/// `distance`: a distância geométrica se conectadas, senão `INF`.
+/// `distance`: the geometric distance if connected, otherwise `INF`.
 pub fn distance(game: &Game, st: &State, origin: Hex, target: Hex, unit_ids: &[EntityId]) -> i32 {
     if are_connected(game, st, origin, target, unit_ids) {
         i32::from(origin.distance(target))
@@ -122,12 +122,12 @@ pub fn distance(game: &Game, st: &State, origin: Hex, target: Hex, unit_ids: &[E
     }
 }
 
-/// `are_adjacent`: ao lado e conectadas.
+/// `are_adjacent`: next to each other and connected.
 pub fn are_adjacent(game: &Game, st: &State, a: Hex, b: Hex, unit_ids: &[EntityId]) -> bool {
     a.distance(b) == 1 && are_connected(game, st, a, b, unit_ids)
 }
 
-/// `is_straight_line`: em linha reta e conectadas.
+/// `is_straight_line`: in a straight line and connected.
 pub fn is_straight_line(
     game: &Game,
     st: &State,
@@ -138,8 +138,8 @@ pub fn is_straight_line(
     origin.is_straight_line(target) && are_connected(game, st, origin, target, unit_ids)
 }
 
-/// `get_connected_neighbors`: os seis vizinhos geométricos que estão conectados (fora do mapa
-/// também: a conta só olha as coordenadas), na ordem das direções.
+/// `get_connected_neighbors`: the six geometric neighbors that are connected (off the map
+/// too: the computation only looks at the coordinates), in the order of the directions.
 pub fn connected_neighbors(game: &Game, st: &State, h: Hex, unit_ids: &[EntityId]) -> Vec<Hex> {
     (0..6)
         .map(|d| h.neighbor(d))
@@ -147,8 +147,8 @@ pub fn connected_neighbors(game: &Game, st: &State, h: Hex, unit_ids: &[EntityId
         .collect()
 }
 
-/// Os vizinhos da casa `t` conectados a ela, na ordem das direções: `None` é a borda do mapa
-/// (a casa vizinha não existe), que a conexão também testa porque só olha as coordenadas.
+/// The neighbors of tile `t` connected to it, in the order of the directions: `None` is the map's edge
+/// (the neighboring tile does not exist), which the connection also tests because it only looks at the coordinates.
 pub fn connected_slots(
     game: &Game,
     st: &State,
@@ -162,8 +162,8 @@ pub fn connected_slots(
         .collect()
 }
 
-/// `get_connected_ring`: as casas (do mapa ou não) a exatamente `radius` de `center` que estão
-/// conectadas a ele.
+/// `get_connected_ring`: the tiles (on the map or not) at exactly `radius` from `center` that are
+/// connected to it.
 pub fn connected_ring(
     game: &Game,
     st: &State,
@@ -183,8 +183,8 @@ pub fn connected_ring(
     out
 }
 
-/// Os vizinhos da casa `t` na ordem das direções (`None`: fora do mapa), só os conectados a ela
-/// quando há topologia ativa. Sem topologia é a lista do tabuleiro, sem cópia.
+/// The neighbors of tile `t` in the order of the directions (`None`: off the map), only those connected to it
+/// when topology is active. Without topology it is the board's list, without a copy.
 pub fn neighbor_slots<'a>(
     game: &'a Game,
     st: &State,
@@ -193,7 +193,7 @@ pub fn neighbor_slots<'a>(
     neighbor_slots_for(game, st, t, &[])
 }
 
-/// `neighbor_slots` com as unidades da consulta (quem é imune ao dono do efeito o ignora).
+/// `neighbor_slots` with the query's units (whoever is immune to the effect's owner ignores it).
 #[inline]
 pub fn neighbor_slots_for<'a>(
     game: &'a Game,

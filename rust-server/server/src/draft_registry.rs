@@ -1,21 +1,21 @@
-//! Os rascunhos de draft na memória (`server/draft_registry.py`): quem existe, que token abre que
-//! rascunho, e as conexões do WebSocket de cada um. **As regras são de `draft.rs`**; aqui ficam só
-//! a posse (tokens, anfitrião, espectador), o teto, a validade e o envio.
+//! The drafts in memory (`server/draft_registry.py`): which exist, which token opens which
+//! draft, and each one's WebSocket connections. **The rules are in `draft.rs`**; here stay only
+//! ownership (tokens, host, spectator), the cap, validity and sending.
 //!
-//! **Tetos** (o Python não tem nenhum: um rascunho nunca saía da memória):
-//! - `GOA2_MAX_DRAFTS` (padrão 64; `0` desliga): no teto, o rascunho mais velho sai para o novo
-//!   caber; os tokens dele deixam de valer e os sockets dele fecham com 4004;
-//! - `GOA2_DRAFT_TTL_HOURS` (padrão 24; `0` desliga): um rascunho vale 24 h desde a criação. Passou,
-//!   é como se não existisse (o acesso o tira na hora; a limpeza periódica tira os que ninguém
-//!   mais abriu);
-//! - sockets: 1 por token de jogador (o novo derruba o velho, 4002) e `GOA2_MAX_SPECTATORS` para
-//!   quem só assiste (os mesmos da partida).
+//! **Caps** (Python has none: a draft never left memory):
+//! - `GOA2_MAX_DRAFTS` (default 64; `0` turns off): at the cap, the oldest draft leaves so the new one
+//!   fits; its tokens stop being valid and its sockets close with 4004;
+//! - `GOA2_DRAFT_TTL_HOURS` (default 24; `0` turns off): a draft is valid for 24 h since creation. Once past,
+//!   it is as if it did not exist (access removes it on the spot; the periodic cleanup removes those nobody
+//!   has opened since);
+//! - sockets: 1 per player token (the new one drops the old, 4002) and `GOA2_MAX_SPECTATORS` for
+//!   those who only watch (the same as the game's).
 //!
-//! **Uma trava só.** O estado inteiro mora atrás de um `Mutex` curto, nunca segurado durante um
-//! `await`: cada operação confere, muda, manda as mensagens (`try_send` nas filas de saída, que
-//! nunca esperam) e solta. Assim as mensagens de duas mudanças chegam na ordem em que elas
-//! aconteceram. Fila de saída cheia é cliente atrasado: o socket fecha com 1013 e a volta recebe o
-//! estado inteiro, como na partida.
+//! **A single lock.** The whole state lives behind a short `Mutex`, never held across an
+//! `await`: each operation checks, changes, sends the messages (`try_send` on the outgoing queues, which
+//! never wait) and releases. This way the messages of two changes arrive in the order they
+//! happened. A full outgoing queue is a lagging client: the socket closes with 1013 and the return receives the
+//! whole state, as in the game.
 
 use crate::config::{Cap, Config};
 use crate::draft::{Draft, DraftError, Fault, NewDraft, Player, Status};
@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// De quem é um token: de um jogador (`p1`, `p2`...) ou do espectador do rascunho.
+/// Whose a token is: a player's (`p1`, `p2`...) or the draft's spectator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Who {
     Player(String),
@@ -51,29 +51,29 @@ struct Managed {
     draft: Draft,
     host_token: String,
     spectator_token: String,
-    /// `(player_id, token)`; o anfitrião é o `p1`.
+    /// `(player_id, token)`; the host is `p1`.
     player_tokens: Vec<(String, String)>,
-    /// O token da partida criada de cada jogador (só depois do último `claim`).
+    /// The token of each player's created game (only after the last `claim`).
     player_game_tokens: HashMap<String, String>,
     game_spectator_token: Option<String>,
     conns: Vec<Conn>,
-    /// Os `claim` correm um de cada vez: o que cria a partida tem de acabar antes do seguinte, que
-    /// então acha o rascunho completo (o `md.lock` do Python).
+    /// The `claim`s run one at a time: the one that creates the game must finish before the next, which
+    /// then finds the draft complete (Python's `md.lock`).
     claim_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
 struct Inner {
     drafts: HashMap<String, Managed>,
-    /// token → (rascunho, de quem).
+    /// token -> (draft, whose).
     tokens: HashMap<String, (String, Who)>,
 }
 
-/// Quem fala: o que o token diz (`DraftContext`).
+/// Who speaks: what the token says (`DraftContext`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub draft_id: String,
-    /// Vazio para o espectador.
+    /// Empty for the spectator.
     pub player_id: String,
     pub spectator: bool,
     pub host: bool,
@@ -89,7 +89,7 @@ impl Identity {
     }
 }
 
-/// O que o `POST /drafts` devolve.
+/// What `POST /drafts` returns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Created {
     pub draft_id: String,
@@ -97,26 +97,26 @@ pub struct Created {
     pub spectator_token: String,
 }
 
-/// Por que um rascunho não nasceu.
+/// Why a draft was not born.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateFault {
     Draft(DraftError),
-    /// Sem aleatório do sistema para os tokens (500).
+    /// No system randomness for the tokens (500).
     Internal(String),
 }
 
-/// Por que uma conexão nova não entrou.
+/// Why a new connection did not get in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ConnectFault {
-    /// Token ausente ou desconhecido (4001).
+    /// Missing or unknown token (4001).
     InvalidToken,
-    /// Token de outro rascunho (4003).
+    /// Token of another draft (4003).
     TokenMismatch,
-    /// Espectadores demais (1013).
+    /// Too many spectators (1013).
     TooManySpectators,
 }
 
-/// O que falta fazer depois que o último `claim` completou os heróis: criar a partida.
+/// What is left to do after the last `claim` completed the heroes: create the game.
 #[derive(Clone, Debug)]
 pub struct GamePlan {
     pub map_name: String,
@@ -126,17 +126,17 @@ pub struct GamePlan {
     pub cheats: bool,
     pub time_control: Option<TimeControl>,
     pub tie_breaker: Option<Team>,
-    /// `(herói, nome do jogador)`, de quem escolheu.
+    /// `(hero, player name)`, of whoever chose.
     pub player_names: Vec<(String, String)>,
-    /// `(id do jogador no rascunho, herói)`.
+    /// `(player id in the draft, hero)`.
     pub claims: Vec<(String, String)>,
 }
 
-/// O resultado de um `claim`.
+/// The result of a `claim`.
 pub enum ClaimStep {
-    /// Faltam jogadores: a visão de quem pediu.
+    /// Players are missing: the view of whoever asked.
     Done(String),
-    /// Todos escolheram: o servidor cria a partida e chama `complete`.
+    /// Everybody chose: the server creates the game and calls `complete`.
     Create(Box<GamePlan>),
 }
 
@@ -152,8 +152,8 @@ fn not_found(draft_id: &str) -> DraftError {
     DraftError::new(Fault::NotFound, format!("Draft '{draft_id}' not found"))
 }
 
-/// A mensagem de um rascunho para quem é `who`. Com `kind`, é a `STATE_UPDATE` do WebSocket; sem
-/// ele, o corpo do REST (`DraftViewResponse`): `draft`, `you`, `game_id`, `game_token`.
+/// A draft's message for whoever `who` is. With `kind`, it is the WebSocket's `STATE_UPDATE`; without
+/// it, the REST body (`DraftViewResponse`): `draft`, `you`, `game_id`, `game_token`.
 fn compose(m: &Managed, draft_text: &str, who: &Who, kind: bool) -> String {
     let (you, game_token) = match who {
         Who::Spectator => (Value::Null, m.game_spectator_token.as_deref()),
@@ -178,9 +178,9 @@ fn draft_text(m: &Managed) -> String {
     serde_json::to_string(&m.draft.to_json()).unwrap_or_default()
 }
 
-/// `broadcast_draft`: a `STATE_UPDATE` de cada um a todos os sockets do rascunho. A mesma mensagem
-/// vai a todos os espectadores. Quem não aguenta (fila cheia ou socket que já saiu) é tirado da
-/// lista; sem a fila, a tarefa dele fecha o socket.
+/// `broadcast_draft`: each one's `STATE_UPDATE` to all the draft's sockets. The same message
+/// goes to all the spectators. Whoever cannot keep up (full queue or a socket that already left) is removed from the
+/// list; without the queue, its task closes the socket.
 fn broadcast(m: &mut Managed) {
     if m.conns.is_empty() {
         return;
@@ -212,16 +212,16 @@ impl Drafts {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        // O que ficou dentro do lock é só um mapa: o pânico de outra tarefa não o estraga.
+        // What stayed inside the lock is only a map: another task's panic does not spoil it.
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// O sorteio de uma requisição: `random.Random()` no Python. Com `GOA2_TEST_DRAFT_SEED` é
-    /// sempre o mesmo (só para a sonda repetir o que o Python sorteou).
+    /// A request's draw: `random.Random()` in Python. With `GOA2_TEST_DRAFT_SEED` it is
+    /// always the same (only so the probe can repeat what Python drew).
     pub fn rng(&self) -> PyRandom {
         let seed = self.test_seed.unwrap_or_else(|| {
             ids::random_u128().unwrap_or_else(|_| {
-                // Sem `/dev/urandom` o sorteio das equipes não é segredo: a hora basta.
+                // Without `/dev/urandom` the teams' draw is not a secret: the time is enough.
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_nanos())
@@ -235,7 +235,7 @@ impl Drafts {
             .is_some_and(|ttl| now - m.draft.created_at >= ttl.as_secs_f64())
     }
 
-    /// Tira o rascunho: os tokens deixam de valer e os sockets fecham com 4004.
+    /// Removes the draft: the tokens stop being valid and the sockets close with 4004.
     fn drop_draft(inner: &mut Inner, draft_id: &str) {
         let Some(m) = inner.drafts.remove(draft_id) else {
             return;
@@ -250,7 +250,7 @@ impl Drafts {
         }
     }
 
-    /// O rascunho vivo (um vencido é tirado na hora e conta como inexistente).
+    /// The live draft (an expired one is removed on the spot and counts as nonexistent).
     fn live<'a>(&self, inner: &'a mut Inner, draft_id: &str, now: f64) -> Option<&'a mut Managed> {
         if self.expired(inner.drafts.get(draft_id)?, now) {
             Self::drop_draft(inner, draft_id);
@@ -259,7 +259,7 @@ impl Drafts {
         inner.drafts.get_mut(draft_id)
     }
 
-    /// Tira os vencidos. A limpeza periódica chama; devolve quantos saíram.
+    /// Removes the expired. The periodic cleanup calls it; returns how many left.
     pub fn sweep(&self, now: f64) -> usize {
         let mut inner = self.lock();
         self.purge(&mut inner, now)
@@ -278,7 +278,7 @@ impl Drafts {
         old.len()
     }
 
-    /// Quantos rascunhos estão na memória.
+    /// How many drafts are in memory.
     pub fn len(&self) -> usize {
         self.lock().drafts.len()
     }
@@ -287,7 +287,7 @@ impl Drafts {
         self.len() == 0
     }
 
-    /// `POST /drafts`. No teto, o mais velho sai.
+    /// `POST /drafts`. At the cap, the oldest leaves.
     pub fn create(&self, spec: NewDraft, now: f64) -> Result<Created, CreateFault> {
         let token = || ids::uuid4().map(ids::hex).map_err(|e| e.to_string());
         let (host_token, spectator_token) = (
@@ -296,8 +296,8 @@ impl Drafts {
         );
         let mut inner = self.lock();
         self.purge(&mut inner, now);
-        // Os 12 primeiros dígitos de um uuid4; a chance de repetir é desprezível, mas não se
-        // sobrescreve rascunho de ninguém.
+        // The first 12 digits of a uuid4; the chance of a repeat is negligible, but nobody's
+        // draft is overwritten.
         let mut draft_id = String::new();
         for _ in 0..8 {
             let id = ids::hex(ids::uuid4().map_err(|e| CreateFault::Internal(e.to_string()))?);
@@ -323,7 +323,7 @@ impl Drafts {
                 }
             }
         }
-        // O anfitrião é sempre o `p1`.
+        // The host is always `p1`.
         inner.tokens.insert(
             host_token.clone(),
             (draft_id.clone(), Who::Player("p1".into())),
@@ -351,7 +351,7 @@ impl Drafts {
         })
     }
 
-    /// `registry.resolve_token`: de que rascunho e de quem é o token (`None` se não vale mais).
+    /// `registry.resolve_token`: which draft and whose the token is (`None` if it is no longer valid).
     pub fn resolve(&self, token: &str, now: f64) -> Option<Identity> {
         let mut inner = self.lock();
         let (draft_id, who) = inner.tokens.get(token)?.clone();
@@ -367,7 +367,7 @@ impl Drafts {
         })
     }
 
-    /// `GET /drafts/{id}`: a visão de quem pergunta.
+    /// `GET /drafts/{id}`: the view of whoever asks.
     pub fn view(&self, id: &Identity, now: f64) -> Result<String, DraftError> {
         let mut inner = self.lock();
         let m = self
@@ -376,7 +376,7 @@ impl Drafts {
         Ok(compose(m, &draft_text(m), &id.who(), false))
     }
 
-    /// A `STATE_UPDATE` de quem pergunta (`GET_VIEW` do WebSocket).
+    /// The `STATE_UPDATE` of whoever asks (the WebSocket's `GET_VIEW`).
     pub fn state_message(&self, id: &Identity, now: f64) -> Result<String, DraftError> {
         let mut inner = self.lock();
         let m = self
@@ -385,8 +385,8 @@ impl Drafts {
         Ok(compose(m, &draft_text(m), &id.who(), true))
     }
 
-    /// Uma mudança do rascunho de `id`: roda `change`, e se ela deu certo manda a `STATE_UPDATE` a
-    /// todos os sockets e devolve a visão de quem pediu. Se recusou, nada muda nem sai.
+    /// A change to draft `id`: runs `change`, and if it succeeded sends the `STATE_UPDATE` to
+    /// all the sockets and returns the view of whoever asked. If it refused, nothing changes or goes out.
     pub fn act(
         &self,
         id: &Identity,
@@ -402,7 +402,7 @@ impl Drafts {
         Ok(compose(m, &draft_text(m), &id.who(), false))
     }
 
-    /// `POST /drafts/{id}/join`: `(player_id, token)` do jogador novo.
+    /// `POST /drafts/{id}/join`: `(player_id, token)` of the new player.
     pub fn join(
         &self,
         draft_id: &str,
@@ -431,7 +431,7 @@ impl Drafts {
         Ok((player_id, token))
     }
 
-    /// A trava que serializa os `claim` do rascunho.
+    /// The lock that serializes the draft's `claim`s.
     pub fn claim_gate(
         &self,
         draft_id: &str,
@@ -443,8 +443,8 @@ impl Drafts {
             .ok_or_else(|| not_found(draft_id))
     }
 
-    /// `claim_hero` e, se foi o último, o que falta para criar a partida. Só avisa os sockets
-    /// quando a partida já existe (`complete`): o Python também manda uma mensagem só, no fim.
+    /// `claim_hero` and, if it was the last, what is left to create the game. Only warns the sockets
+    /// when the game already exists (`complete`): Python also sends a single message, at the end.
     pub fn claim(&self, id: &Identity, hero: &str, now: f64) -> Result<ClaimStep, DraftError> {
         let mut inner = self.lock();
         let m = self
@@ -484,8 +484,8 @@ impl Drafts {
         })))
     }
 
-    /// A partida existe: o rascunho fica completo, cada jogador recebe o token dela e todos os
-    /// sockets são avisados. `player_game_tokens` é `(id do jogador no rascunho, token)`.
+    /// The game exists: the draft is complete, each player receives its token and all the
+    /// sockets are warned. `player_game_tokens` is `(player id in the draft, token)`.
     pub fn complete(
         &self,
         id: &Identity,
@@ -506,8 +506,8 @@ impl Drafts {
         Ok(compose(m, &draft_text(m), &id.who(), false))
     }
 
-    /// Um socket novo, já com a primeira `STATE_UPDATE` na fila dele. Um socket novo do mesmo token
-    /// de jogador derruba o antigo (4002).
+    /// A new socket, already with the first `STATE_UPDATE` in its queue. A new socket of the same player
+    /// token drops the old one (4002).
     pub fn connect(
         &self,
         draft_id: &str,
@@ -526,7 +526,7 @@ impl Drafts {
         let max_spectators = self.max_spectators;
         let m = self
             .live(&mut inner, draft_id, now)
-            // Vencido ou fora por falta de lugar: já se foi com os tokens dele.
+            // Expired or out for lack of room: already gone with its tokens.
             .ok_or(ConnectFault::InvalidToken)?;
         match &who {
             Who::Player(_) => m.conns.retain(|c| {
@@ -554,7 +554,7 @@ impl Drafts {
             host: m.host_token == token,
         };
         let first = compose(m, &draft_text(m), &who, true);
-        // Uma fila nova está vazia: a primeira mensagem sempre cabe.
+        // A new queue is empty: the first message always fits.
         let _ = tx.try_send(Out::Text(Bytes::from(first)));
         m.conns.push(Conn {
             id: conn,
@@ -565,7 +565,7 @@ impl Drafts {
         Ok(identity)
     }
 
-    /// O socket saiu. Se um mais novo do mesmo token já tomou o lugar, o dele fica.
+    /// The socket left. If a newer one of the same token already took the place, that one stays.
     pub fn disconnect(&self, draft_id: &str, conn: u64) {
         if let Some(m) = self.lock().drafts.get_mut(draft_id) {
             m.conns.retain(|c| c.id != conn);
@@ -573,7 +573,7 @@ impl Drafts {
     }
 }
 
-/// Por que o `join` não entrou.
+/// Why the `join` did not get in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum JoinFault {
     Draft(DraftError),
@@ -616,14 +616,18 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Out::Text(_))));
         assert_eq!(reg.len(), 2);
         let c = reg.create(spec(Mode::Chaos), 300.0).unwrap();
-        assert_eq!(reg.len(), 2, "nunca passa do teto");
+        assert_eq!(reg.len(), 2, "never goes past the cap");
         assert!(reg.resolve(&a.player_token, 300.0).is_none());
         assert!(reg.resolve(&a.spectator_token, 300.0).is_none());
         assert!(reg.resolve(&b.player_token, 300.0).is_some());
         assert!(reg.resolve(&c.player_token, 300.0).is_some());
-        // O socket do que saiu recebe o fechamento 4004.
+        // The socket of the one who left receives the close 4004.
         assert!(matches!(rx.try_recv(), Ok(Out::Close(4004, _))));
-        assert_eq!(reg.lock().tokens.len(), 4, "os tokens do que saiu também");
+        assert_eq!(
+            reg.lock().tokens.len(),
+            4,
+            "the tokens of the one that left too"
+        );
     }
 
     #[test]
@@ -633,8 +637,8 @@ mod tests {
         let b = reg.create(spec(Mode::SimpleDraft), 2000.0).unwrap();
         assert!(reg.resolve(&a.player_token, 1000.0 + 3599.0).is_some());
         assert!(reg.resolve(&a.player_token, 1000.0 + 3600.0).is_none());
-        assert_eq!(reg.len(), 1, "o acesso a um vencido o tira");
-        // Ninguém abriu o `b`: só a limpeza o tira.
+        assert_eq!(reg.len(), 1, "access to an expired one removes it");
+        // Nobody opened `b`: only the cleanup removes it.
         assert_eq!(reg.sweep(2000.0 + 3600.0), 1);
         assert!(reg.is_empty());
         assert!(reg.lock().tokens.is_empty());
@@ -676,7 +680,7 @@ mod tests {
         assert!(matches!(old.try_recv(), Ok(Out::Text(_))));
         assert!(matches!(old.try_recv(), Ok(Out::Close(4002, _))));
         assert!(matches!(new.try_recv(), Ok(Out::Text(_))));
-        // O fim do socket velho não tira o novo.
+        // The end of the old socket does not remove the new one.
         reg.disconnect(&c.draft_id, 1);
         let (_, token) = reg.join(&c.draft_id, "Bia".into(), 3.0).unwrap();
         assert!(
@@ -700,7 +704,7 @@ mod tests {
             ConnectFault::InvalidToken
         );
         assert_eq!(
-            reg.connect("outro", &token, 5, x, 4.0).unwrap_err(),
+            reg.connect("other", &token, 5, x, 4.0).unwrap_err(),
             ConnectFault::TokenMismatch
         );
     }
@@ -716,7 +720,7 @@ mod tests {
             .unwrap();
         reg.connect(&c.draft_id, &c.spectator_token, 2, fast_tx, 1.0)
             .unwrap();
-        // A fila de 1 já tem a primeira mensagem: a próxima não cabe.
+        // The queue of 1 already has the first message: the next does not fit.
         reg.act(&host, 1.0, |d| d.set_team("p1", Team::Red))
             .unwrap();
         assert!(matches!(slow.try_recv(), Ok(Out::Text(_))));

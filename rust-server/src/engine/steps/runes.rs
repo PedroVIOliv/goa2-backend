@@ -1,4 +1,4 @@
-//! Passos das runas do Snorri. Referência: `PlaceRunesStep` (`engine/steps/markers.py`) e
+//! Snorri's rune steps. Reference: `PlaceRunesStep` (`engine/steps/markers.py`) and
 //! `ChooseRuneStep` (`engine/steps/selection.py`).
 
 use crate::data::{Color, Rune};
@@ -7,12 +7,12 @@ use crate::domain::wire::{EventType, GameEvent, Meta, Prompt, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::{Base, Player, ReqKind, Request, Sel, StepResult};
 
-/// `PlaceRunesStep` (a Inscribe the Runes): uma runa abaixo de cada vez, por até 3 perguntas
-/// seguidas (a quarta sobra e é posta sozinha). Só quando as 4 estão postas o `rune_slots` do
-/// herói é trocado, inteiro, e sai `RUNES_PLACED`. O avanço mora em `placed` (campo do passo,
-/// como no Python), na ordem em que foram escolhidas: a primeira é a vez 1.
+/// `PlaceRunesStep` (Inscribe the Runes): one rune at a time, for up to 3 questions
+/// in a row (the fourth is left over and placed by itself). Only when all 4 are placed is the hero's `rune_slots`
+/// swapped, whole, and `RUNES_PLACED` comes out. The progress lives in `placed` (a step field,
+/// as in Python), in the order they were chosen: the first is turn 1.
 ///
-/// Resposta que não é runa, ou runa já posta, pede de novo.
+/// An answer that is not a rune, or a rune already placed, asks again.
 pub fn place_runes(
     hero: u8,
     placed: &mut [Option<Rune>; 4],
@@ -52,10 +52,10 @@ pub fn place_runes(
     ))
 }
 
-/// `ChooseRuneStep`: quem age escolhe uma runa entre as dadas (com uma só, ela é escolhida sem
-/// perguntar). `matching` diz se a escolhida cumpre a condição da ação (a Oath of Perseverance:
-/// `matches_key` fica `True` ou `None`); `colors` guarda na `color_key` a cor da runa escolhida
-/// (a Runebomb: a cor que a vítima descarta).
+/// `ChooseRuneStep`: whoever acts chooses a rune among those given (with a single one, it is chosen without
+/// asking). `matching` says whether the chosen one meets the action's condition (Oath of Perseverance:
+/// `matches_key` is `True` or `None`); `colors` stores in `color_key` the chosen rune's color
+/// (Runebomb: the color the victim discards).
 #[derive(Clone, Debug)]
 pub struct ChooseRune {
     pub output_key: Key,
@@ -68,7 +68,7 @@ pub struct ChooseRune {
 }
 
 impl ChooseRune {
-    /// `ChooseRuneStep(output_key, options, prompt)`, sem condição nem cor.
+    /// `ChooseRuneStep(output_key, options, prompt)`, with no condition nor color.
     pub fn new(output_key: Key, options: Vec<Rune>, prompt: &'static str) -> ChooseRune {
         ChooseRune {
             output_key,

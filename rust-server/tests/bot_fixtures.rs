@@ -1,8 +1,8 @@
-//! O material do bot (`tests/fixtures/bot/`, gravado por `tools/conferencia/bot/`) está inteiro.
+//! The bot material (`tests/fixtures/bot/`, recorded by `tools/conferencia/bot/`) is intact.
 //!
-//! Não confere o bot (ele ainda não existe no Rust): confere o que o B0 prometeu. Todo arquivo diz
-//! o commit da referência em que foi gravado e o código é o mesmo em todos, cada linha dos `.jsonl.gz` é um
-//! JSON, a pasta cabe em 15 MB e nenhum peso de rede entrou no git.
+//! It does not check the bot (it does not exist in Rust yet): it checks what B0 promised. Every file says
+//! the reference commit it was recorded at and the code is the same in all, every line of the `.jsonl.gz`s is a
+//! JSON, the folder fits in 15 MB and no network weight entered git.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -17,8 +17,8 @@ fn root() -> PathBuf {
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("ler a pasta")
-        .map(|e| e.expect("entrada").path())
+        .expect("read the folder")
+        .map(|e| e.expect("entry").path())
         .collect();
     entries.sort();
     for path in entries {
@@ -43,15 +43,14 @@ fn name(path: &Path) -> String {
         .to_string()
 }
 
-/// As linhas de um `.jsonl.gz`, cada uma já lida como JSON.
+/// The lines of a `.jsonl.gz`, each already read as JSON.
 fn lines(path: &Path) -> Vec<Value> {
-    let file = std::fs::File::open(path).expect("abrir");
+    let file = std::fs::File::open(path).expect("open");
     BufReader::new(flate2::read::GzDecoder::new(file))
         .lines()
         .map(|l| {
-            let l = l.expect("linha");
-            serde_json::from_str(&l)
-                .unwrap_or_else(|e| panic!("{}: JSON inválido: {e}", name(path)))
+            let l = l.expect("line");
+            serde_json::from_str(&l).unwrap_or_else(|e| panic!("{}: invalid JSON: {e}", name(path)))
         })
         .collect()
 }
@@ -64,29 +63,28 @@ fn every_file_names_the_same_reference_commit() {
         let n = name(&path);
         let reference = if n.ends_with(".jsonl.gz") {
             let lines = lines(&path);
-            assert!(lines.len() > 1, "{n}: sem partidas");
-            assert_eq!(lines[0]["type"], "header", "{n}: sem cabeçalho");
+            assert!(lines.len() > 1, "{n}: no games");
+            assert_eq!(lines[0]["type"], "header", "{n}: no header");
             lines[0]["ref"].clone()
         } else if n.ends_with(".json") && n != "meta.json" {
-            let text = std::fs::read_to_string(&path).expect("ler");
+            let text = std::fs::read_to_string(&path).expect("read");
             serde_json::from_str::<Value>(&text).expect("JSON")["ref"].clone()
         } else {
             continue;
         };
         let commit = reference["commit"]
             .as_str()
-            .unwrap_or_else(|| panic!("{n}: sem `ref.commit`"));
-        assert_eq!(reference["src_sujo"], false, "{n}: gravado com `src` sujo");
+            .unwrap_or_else(|| panic!("{n}: no `ref.commit`"));
+        assert_eq!(
+            reference["src_sujo"], false,
+            "{n}: recorded with a dirty `src`"
+        );
         commits.insert(commit.to_string());
         seen += 1;
     }
-    assert!(
-        seen > 0,
-        "nenhum arquivo de material em {}",
-        root().display()
-    );
-    // Commits da referência com o mesmo código: o `5239cd0` só mudou `docs/ia/` em relação ao
-    // `bd1adbe`. Um commit que mude `src/` não entra aqui sem regravar o material inteiro.
+    assert!(seen > 0, "no material file in {}", root().display());
+    // Reference commits with the same code: `5239cd0` only changed `docs/ia/` relative to
+    // `bd1adbe`. A commit that changes `src/` does not enter here without re-recording the whole material.
     let same_source: BTreeSet<&str> = [
         "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
         "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
@@ -94,7 +92,7 @@ fn every_file_names_the_same_reference_commit() {
     .into();
     assert!(
         commits.iter().all(|c| same_source.contains(c.as_str())),
-        "commits de referência com código diferente: {commits:?}"
+        "reference commits with different code: {commits:?}"
     );
 }
 
@@ -104,19 +102,19 @@ fn the_folder_fits_in_the_limit_and_holds_no_net_weights() {
     for path in all_files() {
         let n = name(&path);
         for bad in [".safetensors", ".pt", ".pth", ".onnx", ".ckpt"] {
-            assert!(!n.ends_with(bad), "{n}: pesos da rede não vão para o git");
+            assert!(!n.ends_with(bad), "{n}: network weights do not go into git");
         }
-        total += std::fs::metadata(&path).expect("tamanho").len();
+        total += std::fs::metadata(&path).expect("size").len();
     }
     assert!(
         total <= LIMIT_BYTES,
-        "material com {total} bytes, o teto é {LIMIT_BYTES}"
+        "material with {total} bytes, the cap is {LIMIT_BYTES}"
     );
 }
 
 #[test]
 fn every_recorded_game_has_its_folder_with_moves() {
-    // Cada partida dos gravadores aponta para `train/<dir>/meta.json` com a lista de lances.
+    // Each recorder game points to `train/<dir>/meta.json` with the list of moves.
     let mut checked = 0;
     for path in all_files() {
         let n = name(&path);
@@ -125,10 +123,10 @@ fn every_recorded_game_has_its_folder_with_moves() {
         }
         for game in lines(&path).iter().skip(1) {
             let Some(dir) = game["dir"].as_str() else {
-                // O gravador do agente de busca (B11a) guarda os lances na própria linha, sem pasta.
+                // The search agent's recorder (B11a) keeps the moves in the line itself, without a folder.
                 assert!(
                     game["moves"].as_array().is_some_and(|m| !m.is_empty()),
-                    "{n}: partida sem `dir` e sem `moves`"
+                    "{n}: game with no `dir` and no `moves`"
                 );
                 checked += 1;
                 continue;
@@ -139,10 +137,10 @@ fn every_recorded_game_has_its_folder_with_moves() {
             let meta: Value = serde_json::from_str(&text).expect("meta.json");
             assert!(
                 meta["moves"].as_array().is_some_and(|m| !m.is_empty()),
-                "{n}: {dir} sem lances"
+                "{n}: {dir} with no moves"
             );
             checked += 1;
         }
     }
-    assert!(checked > 0, "nenhuma partida gravada");
+    assert!(checked > 0, "no recorded game");
 }

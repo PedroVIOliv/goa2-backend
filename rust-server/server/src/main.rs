@@ -1,4 +1,4 @@
-//! O binário do servidor. A configuração vem do ambiente (`config::Config`).
+//! The server binary. The configuration comes from the environment (`config::Config`).
 
 use goa2_server::config::Config;
 use goa2_server::registry::Registry;
@@ -8,7 +8,7 @@ fn main() -> ExitCode {
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("goa2-server: configuração inválida: {e}");
+            eprintln!("goa2-server: invalid configuration: {e}");
             return ExitCode::from(2);
         }
     };
@@ -17,21 +17,21 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     goa2_server::logging::set_level(config.log_level);
-    // `GOA2_HYBRID_VALUE_MODEL` o servidor lê (B11b). O modelo compacto e a busca com
-    // `search.artifact` ele não porta (diferença de propósito): o `ismcts` joga com a folha de
-    // material.
+    // `GOA2_HYBRID_VALUE_MODEL` the server reads (B11b). The compact model and the search with
+    // `search.artifact` it does not port (intentional difference): the `ismcts` plays with the
+    // material leaf.
     let learned = goa2_server::config::learned_search_env_set();
     if !learned.is_empty() {
         goa2_server::logging::emit(
             goa2_server::logging::Level::Warning,
             &format!(
-                "{} definida(s), mas este servidor não joga a busca com esse modelo aprendido \
-                 (o `ismcts` usa a folha de material, e `search.artifact` é recusado com 400)",
+                "{} set, but this server does not play the search with that learned model \
+                 (`ismcts` uses the material leaf, and `search.artifact` is refused with 400)",
                 learned.join(", ")
             ),
         );
     }
-    // `GOA2_WORKER_THREADS`: no Raspberry Pi, 2.
+    // `GOA2_WORKER_THREADS`: on the Raspberry Pi, 2.
     let workers = std::env::var("GOA2_WORKER_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
@@ -44,7 +44,7 @@ fn main() -> ExitCode {
     let runtime = match builder.build() {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("goa2-server: não consegui iniciar o runtime: {e}");
+            eprintln!("goa2-server: could not start the runtime: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -59,26 +59,24 @@ fn main() -> ExitCode {
         let listener = match tokio::net::TcpListener::bind(config.bind).await {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("goa2-server: não consegui abrir {}: {e}", config.bind);
+                eprintln!("goa2-server: could not open {}: {e}", config.bind);
                 return ExitCode::FAILURE;
             }
         };
         if let Some(spec) = &config.hybrid_model {
             let ceiling = match config.hybrid_ceiling {
-                Some((records, edges)) => format!("{records} registros e {edges} arestas"),
-                None => "o da própria rede".to_string(),
+                Some((records, edges)) => format!("{records} records and {edges} edges"),
+                None => "the network's own".to_string(),
             };
-            goa2_server::live::info(&format!(
-                "folha hybrid ligada ({spec}); teto de entrada: {ceiling}"
-            ));
+            goa2_server::live::info(&format!("hybrid leaf on ({spec}); input cap: {ceiling}"));
         }
-        goa2_server::live::info(&format!("ouvindo em {}", config.bind));
-        // A limpeza do disco (partidas paradas, não abertas, replays vencidos).
+        goa2_server::live::info(&format!("listening on {}", config.bind));
+        // The disk cleanup (idle games, unopened ones, expired replays).
         registry.spawn_sweeper(goa2_server::registry::SWEEP_EVERY);
         let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
         };
-        // Com o endereço de quem conectou: o limite de criação é por IP.
+        // With the address of whoever connected: the creation limit is per IP.
         let service = goa2_server::app(registry)
             .into_make_service_with_connect_info::<std::net::SocketAddr>();
         match axum::serve(listener, service)
@@ -87,7 +85,7 @@ fn main() -> ExitCode {
         {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("goa2-server: erro no servidor: {e}");
+                eprintln!("goa2-server: server error: {e}");
                 ExitCode::FAILURE
             }
         }

@@ -1,6 +1,6 @@
-//! As fases do turno.
+//! The turn phases.
 //!
-//! Referência: `goa2/engine/phases.py` e os métodos de carta de `goa2/domain/models/unit.py`.
+//! Reference: `goa2/engine/phases.py` and the card methods of `goa2/domain/models/unit.py`.
 
 use crate::data::{CardState, Stat};
 use crate::domain::state::{CardId, Game, Phase, State};
@@ -10,7 +10,7 @@ use crate::engine::steps::Step;
 use crate::engine::steps::phases::hero_turn_steps;
 use crate::error::InputError;
 
-/// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
+/// `hero_can_play_two_cards`: the active ultimate lets you play two cards (Emmitt).
 fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
     st.heroes[hero as usize].level >= 8
         && game.heroes[hero as usize]
@@ -18,7 +18,7 @@ fn can_play_two_cards(game: &Game, st: &State, hero: u8) -> bool {
             .is_some_and(|u| game.effect(u).is_some_and(|e| e.plays_two_cards))
 }
 
-/// O que `commit_card` e `pass_turn` conferem antes de mexer no estado.
+/// What `commit_card` and `pass_turn` check before touching the state.
 fn check_planning(st: &State, hero: u8) -> Result<(), InputError> {
     if st.phase != Phase::Planning {
         return Err(InputError::NotPlanning(st.phase));
@@ -29,7 +29,7 @@ fn check_planning(st: &State, hero: u8) -> Result<(), InputError> {
     Ok(())
 }
 
-/// `Hero.play_card`: a carta sai da mão e fica virada na mesa, como a carta da vez.
+/// `Hero.play_card`: the card leaves the hand and stays face up in play, as the turn's card.
 fn play_card(st: &mut State, hero: u8, card: CardId, at: usize) {
     let h = &mut st.heroes[hero as usize];
     h.hand.remove(at);
@@ -40,7 +40,7 @@ fn play_card(st: &mut State, hero: u8, card: CardId, at: usize) {
     ci.played_this_round = true;
 }
 
-/// `Hero.unplay_card`: a carta confirmada volta ao fim da mão.
+/// `Hero.unplay_card`: the confirmed card goes back to the end of the hand.
 fn unplay_card(st: &mut State, hero: u8, card: CardId) {
     st.heroes[hero as usize].hand.push(card);
     let ci = &mut st.cards[card as usize];
@@ -49,9 +49,9 @@ fn unplay_card(st: &mut State, hero: u8, card: CardId) {
     ci.played_this_round = false;
 }
 
-/// `commit_card`: a carta sai da mão e fica virada na mesa. O Python só avisa no log quando a
-/// fase ou a carta não servem; aqui é `Err`, com o estado igual. Um herói de duas cartas (a
-/// ultimate do Emmitt) confirma a segunda do mesmo jeito, até fechar o planejamento.
+/// `commit_card`: the card leaves the hand and stays face up in play. Python only warns in the log when the
+/// phase or the card are not valid; here it is `Err`, with the state unchanged. A two-card hero (Emmitt's
+/// ultimate) confirms the second one the same way, until planning closes.
 pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) -> Result<(), InputError> {
     check_planning(st, hero)?;
     let first = st
@@ -73,7 +73,7 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) -> Resul
         let Some(i) = h.hand.iter().position(|c| *c == card) else {
             return Err(InputError::CardNotInHand { hero, card });
         };
-        // `play_card` aponta a carta da vez para o último commit; a revelação a refaz.
+        // `play_card` points the turn's card to the last commit; the reveal redoes it.
         play_card(st, hero, card, i);
         st.heroes[hero as usize].pending_second = Some(card);
         check_phase_transition(game, st);
@@ -92,7 +92,7 @@ pub fn commit_card(game: &Game, st: &mut State, hero: u8, card: CardId) -> Resul
     Ok(())
 }
 
-/// `pass_turn`: só com a mão vazia.
+/// `pass_turn`: only with an empty hand.
 pub fn pass_turn(game: &Game, st: &mut State, hero: u8) -> Result<(), InputError> {
     check_planning(st, hero)?;
     if st.pending_inputs.iter().any(|(h, _)| *h == hero) {
@@ -106,11 +106,11 @@ pub fn pass_turn(game: &Game, st: &mut State, hero: u8) -> Result<(), InputError
     Ok(())
 }
 
-/// `uncommit_card`: a carta confirmada volta para a mão (no fim dela, como o `hand.append` do
-/// Python) e o herói sai de `pending_inputs`, sem mexer na ordem dos outros. Vale até o último
-/// herói confirmar: esse último `commit_card` já revelou as cartas e a fase mudou. Um herói de
-/// duas cartas (Emmitt) devolve a segunda primeiro, e a primeira só depois; qualquer "terminei"
-/// dele cai, para ele poder repensar tudo.
+/// `uncommit_card`: the confirmed card goes back to the hand (to its end, like Python's
+/// `hand.append`) and the hero leaves `pending_inputs`, without touching the order of the others. Valid until the last
+/// hero confirms: that last `commit_card` has already revealed the cards and the phase changed. A
+/// two-card hero (Emmitt) returns the second first, and the first only afterwards; any "I'm done"
+/// of his is dropped, so he can rethink everything.
 pub fn uncommit_card(st: &mut State, hero: u8) -> Result<CardId, InputError> {
     check_planning(st, hero)?;
     let Some(at) = st.pending_inputs.iter().position(|(h, _)| *h == hero) else {
@@ -121,7 +121,7 @@ pub fn uncommit_card(st: &mut State, hero: u8) -> Result<CardId, InputError> {
     };
     let card = if let Some(second) = st.heroes[hero as usize].pending_second.take() {
         unplay_card(st, hero, second);
-        // `play_card` apontou a carta da vez para a segunda: a primeira volta a ser a pendente.
+        // `play_card` pointed the turn's card to the second one: the first becomes the pending one again.
         st.heroes[hero as usize].current = Some(first);
         second
     } else {
@@ -134,9 +134,9 @@ pub fn uncommit_card(st: &mut State, hero: u8) -> Result<CardId, InputError> {
     Ok(card)
 }
 
-/// `finish_planning`: o sinal de "terminei" de um herói de duas cartas (Emmitt) que joga só uma.
-/// O Python marca qualquer herói que já confirmou; só quem joga duas cartas muda de estado por
-/// isso (`planning_open_for_second_card`).
+/// `finish_planning`: the "I'm done" signal of a two-card hero (Emmitt) who plays only one.
+/// Python marks any hero who already confirmed; only whoever plays two cards changes state because of
+/// it (`planning_open_for_second_card`).
 pub fn finish_planning(game: &Game, st: &mut State, hero: u8) -> Result<(), InputError> {
     check_planning(st, hero)?;
     if !st.pending_inputs.iter().any(|(h, _)| *h == hero) {
@@ -147,9 +147,9 @@ pub fn finish_planning(game: &Game, st: &mut State, hero: u8) -> Result<(), Inpu
     Ok(())
 }
 
-/// `planning_open_for_second_card`: um herói de duas cartas segue com o planejamento aberto
-/// depois da primeira carta, até confirmar a segunda, sinalizar que terminou ou ficar sem cartas.
-/// Também é o `can_commit_second_card` da visão dele.
+/// `planning_open_for_second_card`: a two-card hero keeps planning open
+/// after the first card, until confirming the second, signaling that he is done or running out of cards.
+/// It is also his view's `can_commit_second_card`.
 pub fn planning_open_for_second_card(game: &Game, st: &State, hero: u8) -> bool {
     let confirmed = st
         .pending_inputs
@@ -167,8 +167,8 @@ fn check_phase_transition(game: &Game, st: &mut State) {
     if st.pending_inputs.len() < st.heroes.len() {
         return;
     }
-    // Quem joga duas cartas fecha o planejamento de forma explícita (a segunda carta, o "terminei"
-    // ou a mão vazia).
+    // Whoever plays two cards closes planning explicitly (the second card, the "I'm done"
+    // or the empty hand).
     if st
         .pending_inputs
         .iter()
@@ -179,7 +179,7 @@ fn check_phase_transition(game: &Game, st: &mut State) {
     start_revelation_phase(game, st);
 }
 
-/// `Hero.resolve_current_card`: fecha a vaga do turno, mesmo que a carta já tenha saído.
+/// `Hero.resolve_current_card`: closes the turn's slot, even if the card has already left.
 pub fn resolve_current_card(st: &mut State, hero: u8) {
     let turn = st.turn;
     let h = &mut st.heroes[hero as usize];
@@ -203,8 +203,8 @@ fn start_revelation_phase(game: &Game, st: &mut State) {
                 st.cards[c as usize].facedown = false;
                 st.record_reveal(game, h, c);
                 st.heroes[h as usize].current = Some(c);
-                // A segunda carta (Alternative Timelines) também é revelada, e fica à parte até o
-                // herói devolver uma das duas.
+                // The second card (Alternative Timelines) is also revealed, and stays apart until the
+                // hero returns one of the two.
                 if let Some(second) = st.heroes[h as usize].pending_second.take() {
                     st.cards[second as usize].facedown = false;
                     st.record_reveal(game, h, second);
@@ -224,16 +224,16 @@ fn start_revelation_phase(game: &Game, st: &mut State) {
 
 fn start_resolution_phase(game: &Game, st: &mut State) {
     st.phase = Phase::Resolution;
-    // Quem revelou duas cartas devolve uma delas antes de qualquer herói agir; depois o
-    // `FindNextActor` começa a resolução pela iniciativa.
+    // Whoever revealed two cards returns one of them before any hero acts; then
+    // `FindNextActor` starts the resolution by initiative.
     let dual: Vec<u8> = st
         .unresolved
         .iter()
         .copied()
         .filter(|h| st.heroes[*h as usize].extra.is_some())
         .collect();
-    // "Next turn, after playing cards:" (a família Imbue Doubt da NebKher): depois da devolução
-    // da segunda carta, antes do primeiro ator.
+    // "Next turn, after playing cards:" (NebKher's Imbue Doubt family): after returning
+    // the second card, before the first actor.
     let triggers = if crate::engine::active::has_type(
         st,
         crate::engine::active::EffectType::AfterCardsPlayedTrigger,
@@ -255,9 +255,9 @@ fn start_resolution_phase(game: &Game, st: &mut State) {
     resolve_next_action(game, st);
 }
 
-/// `initiative_is_reversed`: um REVERSED_INITIATIVE vivo (Reverse Time, do Emmitt, duração no
-/// turno seguinte) faz agir primeiro quem tem a MENOR iniciativa; só vale no turno seguinte ao da
-/// carta e na mesma rodada. Regra global: não olha imunidade. A visão usa a mesma conta.
+/// `initiative_is_reversed`: a live REVERSED_INITIATIVE (Emmitt's Reverse Time, duration on the
+/// next turn) makes whoever has the LOWEST initiative act first; it only applies on the turn after the
+/// card's and in the same round. Global rule: does not look at immunity. The view uses the same computation.
 pub fn initiative_is_reversed(st: &State) -> bool {
     st.active_effects.iter().any(|e| {
         e.effect_type == crate::engine::active::EffectType::ReversedInitiative
@@ -267,7 +267,7 @@ pub fn initiative_is_reversed(st: &State) -> bool {
     })
 }
 
-/// `resolve_next_action`: age quem tem a maior iniciativa calculada; empate vai para a moeda.
+/// `resolve_next_action`: whoever has the highest computed initiative acts; a tie goes to the coin.
 pub fn resolve_next_action(game: &Game, st: &mut State) {
     if st.unresolved.is_empty() {
         end_turn(game, st);
@@ -288,7 +288,7 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     if candidates.is_empty() {
         return;
     }
-    // Do maior para o menor, a menos que o Reverse Time inverta a ordem (a ordenação é estável).
+    // From highest to lowest, unless Reverse Time inverts the order (the sort is stable).
     if initiative_is_reversed(st) {
         candidates.sort_by_key(|c| c.1);
     } else {
@@ -312,11 +312,11 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     st.stack.push(Step::ResolveTieBreaker { tied }.into());
 }
 
-/// `end_turn`. Os efeitos de turno acabam aqui. Com passos de encerramento, eles rodam antes
-/// e o avanço fica para o `AdvanceTurnStep`, que só então remove os efeitos do turno.
+/// `end_turn`. The turn's effects end here. With closing steps, they run before
+/// and the advance is left to `AdvanceTurnStep`, which only then removes the turn's effects.
 pub fn end_turn(game: &Game, st: &mut State) {
-    // O turno acabou: "descartado neste turno" recomeça (o que os passos de encerramento
-    // descartarem vai para o log do turno seguinte).
+    // The turn ended: "discarded this turn" starts over (what the closing steps
+    // discard goes to the next turn's log).
     if game.tracks_turn_discards && st.heroes.iter().any(|h| !h.turn_discards.is_empty()) {
         for h in st.heroes.iter_mut() {
             h.turn_discards.clear();
@@ -332,7 +332,7 @@ pub fn end_turn(game: &Game, st: &mut State) {
     push_steps(st, steps);
 }
 
-/// `AdvanceTurnStep`: remove os efeitos do turno e passa ao turno seguinte (ou ao fim da rodada).
+/// `AdvanceTurnStep`: removes the turn's effects and moves on to the next turn (or the end of the round).
 pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
     crate::engine::active::remove_effects(st, expire);
     if st.turn < 4 {
@@ -340,7 +340,7 @@ pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
         st.last_turn_positions = st.pos.clone();
         st.phase = Phase::Planning;
         let mut auto_passed = false;
-        // Na ordem dos times (vermelho, azul) e dos heróis em cada time.
+        // In team order (red, blue) and of the heroes in each team.
         for team in [
             crate::domain::board::Team::Red,
             crate::domain::board::Team::Blue,

@@ -1,19 +1,19 @@
-//! A visão da partida para um destinatário (`build_view` do Python, `goa2/domain/views.py`).
+//! The game view for a recipient (Python's `build_view`, `goa2/domain/views.py`).
 //!
-//! 23 chaves, na ordem do Python. A visibilidade só depende de a carta estar virada e de o herói
-//! ser ou não o destinatário, não de time: o dono vê a mão, o baralho e as cartas viradas dele;
-//! os outros veem só `{count}`, a mão como `[]` e as cartas viradas com a face mascarada.
+//! 23 keys, in Python's order. Visibility only depends on whether the card is face up and whether the hero
+//! is the recipient, not on team: the owner sees their hand, deck and face-up cards;
+//! the others see only `{count}`, the hand as `[]` and the face-up cards with the face masked.
 //!
-//! Montada direto com `json!`, certo antes de rápido (fatia F1a); a F3 troca o tabuleiro e os
-//! pedaços iguais para todos por moldes prontos. Conferida contra o Python por CRC em cada
-//! decisão das partidas gravadas (`tests/trace.rs`).
+//! Built directly with `json!`, correct before fast (slice F1a); F3 swaps the board and the
+//! pieces that are the same for everyone for ready-made templates. Checked against Python by CRC at each
+//! decision of the recorded games (`tests/trace.rs`).
 //!
-//! O que a visão ainda não mostra, porque o motor não tem: o relógio e o controle de tempo
-//! (`time_control`, `clock`, F6), `board_entities` e `hero_pieces` (heróis
-//! de várias peças e torres), a carta do Emmitt em duas fases (`extra_turn_card`,
-//! `can_commit_second_card`), as runas do Snorri, a contagem de desejos do Gydion e
-//! `card_reveal` (Cordelia: o herói beta não é portado). Saem com o valor de "nada". O palpite
-//! público do Bain (`card_guess`) e os marcadores já saem do estado.
+//! What the view still does not show, because the engine does not have it: the clock and the time control
+//! (`time_control`, `clock`, F6), `board_entities` and `hero_pieces` (multi-piece
+//! heroes and turrets), Emmitt's two-phase card (`extra_turn_card`,
+//! `can_commit_second_card`), Snorri's runes, Gydion's wish count and
+//! `card_reveal` (Cordelia: the beta hero is not ported). They come out with the "nothing" value. Bain's public
+//! guess (`card_guess`) and the markers already come from the state.
 
 use crate::data::{Action, CardState, Tier};
 use crate::domain::board::{SpawnKind, SpawnPoint, Team};
@@ -24,9 +24,9 @@ use crate::engine::rules;
 use crate::engine::starting_positions::{self, SwapRequest};
 use serde_json::{Map, Value, json};
 
-/// Um objeto JSON montado direto. O `json!` serializa de novo cada valor que não é literal
-/// (copia fundo cada `Value` que recebe), e a visão põe cartas, heróis e o tabuleiro dentro de
-/// outros objetos: aqui cada valor entra por `Value::from`, sem cópia.
+/// A JSON object built directly. `json!` serializes again each value that is not a literal
+/// (it deep-copies each `Value` it receives), and the view puts cards, heroes and the board inside
+/// other objects: here each value enters through `Value::from`, with no copy.
 macro_rules! obj {
     ({ $($key:literal : $value:expr),* $(,)? }) => {{
         let mut map = Map::with_capacity([$($key),*].len());
@@ -35,33 +35,33 @@ macro_rules! obj {
     }};
 }
 
-/// Para quem a visão é montada.
+/// Who the view is built for.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Viewer {
-    /// Um jogador (índice em `Game::heroes`).
+    /// A player (index into `Game::heroes`).
     Hero(u8),
     Spectator,
-    /// O visualizador de administrador (`reveal_all`); nunca sai do jogo ao vivo.
+    /// The administrator viewer (`reveal_all`); never leaves the live game.
     All,
 }
 
 impl Viewer {
-    /// O destinatário é o herói `h` (ou vê tudo, no `reveal_all`).
+    /// The recipient is hero `h` (or sees everything, in `reveal_all`).
     fn owns(self, h: u8) -> bool {
         self == Viewer::All || self == Viewer::Hero(h)
     }
 }
 
-/// As duas partes grandes da visão: o tabuleiro, igual para todos os destinatários, e cada herói,
-/// que só muda com o destinatário ser ou não o dono (`own`). O servidor monta as duas inteiras
-/// (`Full`); a conferência troca cada uma por uma marca e junta o CRC das partes que já tem,
-/// em vez de montar e serializar tudo a cada destinatário (`tests/trace.rs`).
+/// The two big parts of the view: the board, the same for all recipients, and each hero,
+/// which only changes with the recipient being the owner or not (`own`). The server builds both whole
+/// (`Full`); the parity check swaps each for a mark and joins the CRC of the parts it already has,
+/// instead of building and serializing everything for each recipient (`tests/trace.rs`).
 pub trait Pieces {
     fn board(&mut self, game: &Game, st: &State) -> Value;
     fn hero(&mut self, game: &Game, st: &State, h: u8, own: bool) -> Value;
 }
 
-/// As partes montadas de verdade.
+/// The parts really built.
 pub struct Full;
 
 impl Pieces for Full {
@@ -74,18 +74,18 @@ impl Pieces for Full {
     }
 }
 
-/// O `view` de uma `STATE_UPDATE`.
+/// The `view` of a `STATE_UPDATE`.
 pub fn build(game: &Game, st: &State, viewer: Viewer) -> Value {
     build_with(game, st, viewer, &mut Full)
 }
 
-/// O mesmo com as partes grandes vindas de `pieces`.
+/// The same with the big parts coming from `pieces`.
 pub fn build_with(game: &Game, st: &State, viewer: Viewer, pieces: &mut dyn Pieces) -> Value {
     build_requests(game, st, viewer, pieces, &[])
 }
 
-/// A visão do jogo ao vivo: `requests` são os pedidos de troca de posição inicial pendentes
-/// (`starting_position.requests`), que moram na `Session` e não no `State`.
+/// The live game's view: `requests` are the pending starting-position swap requests
+/// (`starting_position.requests`), which live in the `Session` and not in the `State`.
 pub fn build_live(game: &Game, st: &State, viewer: Viewer, requests: &[SwapRequest]) -> Value {
     build_requests(game, st, viewer, &mut Full, requests)
 }
@@ -126,8 +126,8 @@ fn build_requests(
     Value::Object(view)
 }
 
-/// As cinco primeiras chaves da visão, iguais para todos: fase, rodada, turno, quem age e os
-/// heróis que ainda não resolveram.
+/// The first five keys of the view, the same for everyone: phase, round, turn, who is acting and the
+/// heroes who have not yet resolved.
 pub fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
     let actor = st
         .current_actor
@@ -145,13 +145,13 @@ pub fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
     view
 }
 
-/// As chaves entre `unresolved_cards` e `teams`, iguais para todos: as faixas, as ondas, a
-/// trapaça e o desempate.
+/// The keys between `unresolved_cards` and `teams`, the same for everyone: the lanes, the waves, the
+/// cheat and the tiebreaker.
 pub fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
     let lanes = &game.board.lanes;
     let zone_id = |z: u8| game.board.zones[z as usize].id.as_str();
     let mut view = Map::new();
-    // Campo antigo, de uma faixa só: com mais de uma, `null`.
+    // Old field, for a single lane: with more than one, `null`.
     view.insert(
         "active_zone_id".into(),
         match &st.battle_zones[..] {
@@ -182,7 +182,7 @@ pub fn mid_fields(game: &Game, st: &State) -> Map<String, Value> {
     view
 }
 
-/// `_build_hero_pieces_view`: as peças do herói de várias peças, no tabuleiro ou na reserva.
+/// `_build_hero_pieces_view`: the pieces of the multi-piece hero, on the board or in the supply.
 pub fn hero_pieces(game: &Game, st: &State) -> Value {
     let mut out = Map::new();
     for gh in &game.heroes {
@@ -200,7 +200,7 @@ pub fn hero_pieces(game: &Game, st: &State) -> Value {
     Value::Object(out)
 }
 
-/// `_build_board_view`: o tabuleiro, público e igual para todos.
+/// `_build_board_view`: the board, public and the same for everyone.
 pub fn board(game: &Game, st: &State) -> Value {
     let b = &game.board;
     let mut tiles = Map::with_capacity(b.tiles.len());
@@ -217,7 +217,7 @@ pub fn board(game: &Game, st: &State) -> Value {
     })
 }
 
-/// Uma casa de `board.tiles`: a chave (`q_r_s`) e o valor, com quem está nela.
+/// A tile of `board.tiles`: the key (`q_r_s`) and the value, with whoever is on it.
 pub(crate) fn tile_entry(
     game: &Game,
     t: crate::domain::board::TileId,
@@ -238,7 +238,7 @@ pub(crate) fn tile_entry(
     )
 }
 
-/// `board.zones`: não muda durante a partida.
+/// `board.zones`: does not change during the game.
 pub(crate) fn zones(game: &Game) -> Map<String, Value> {
     let b = &game.board;
     b.zones
@@ -260,7 +260,7 @@ pub(crate) fn zones(game: &Game) -> Map<String, Value> {
         .collect()
 }
 
-/// `board.entity_locations`: onde cada unidade está, na ordem em que entrou no tabuleiro.
+/// `board.entity_locations`: where each unit is, in the order it entered the board.
 pub fn entity_locations(game: &Game, st: &State) -> Map<String, Value> {
     st.board_order()
         .into_iter()
@@ -302,7 +302,7 @@ fn team_view(
         .filter(|(_, g)| g.team == team)
         .map(|(h, _)| {
             let mut v = pieces.hero(game, st, h as u8, viewer.owns(h as u8));
-            // O `reveal_all` vê tudo, mas não é um jogador: nada de "pode jogar a segunda carta".
+            // `reveal_all` sees everything but is not a player: no "can play the second card".
             if viewer == Viewer::All
                 && let Some(o) = v.as_object_mut()
                 && let Some(flag) = o.get_mut("can_commit_second_card")
@@ -318,7 +318,7 @@ fn team_view(
     Value::Object(view)
 }
 
-/// As três primeiras chaves de um time, antes de `heroes`.
+/// The first three keys of a team, before `heroes`.
 pub fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Value> {
     let (_, starting) = crate::domain::state::game_config(
         game.game_type,
@@ -333,7 +333,7 @@ pub fn team_head(game: &Game, st: &State, team: Team) -> Map<String, Value> {
     view
 }
 
-/// Os lacaios de um time (`minions`).
+/// A team's minions (`minions`).
 pub fn team_minions(game: &Game, st: &State, team: Team) -> Vec<Value> {
     st.minions[team.index()]
         .iter()
@@ -361,7 +361,7 @@ fn minion_view(game: &Game, st: &State, m: EntityId) -> Value {
 pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     let hs = &st.heroes[h as usize];
     let g = &game.heroes[h as usize];
-    // Até o fim da fase de upgrades, os itens dos outros são os de antes dela.
+    // Until the end of the upgrade phase, the others' items are the ones from before it.
     let reveal = if own {
         None
     } else {
@@ -412,8 +412,8 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     } else {
         obj!({"count": spellbook.len()})
     };
-    // Durante o planejamento de duas cartas, a primeira carta confirmada ocupa o lugar da extra
-    // (a carta da vez aponta para o último commit); depois da revelação, é a segunda carta.
+    // During two-card planning, the first confirmed card takes the place of the extra one
+    // (the turn's card points to the last commit); after the reveal, it is the second card.
     let extra = if st.phase == crate::domain::state::Phase::Planning && hs.pending_second.is_some()
     {
         st.pending_inputs
@@ -457,7 +457,7 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
         "played_cards": played,
         "current_turn_card": hs.current.map(|c| card_view(game, st, c, own)),
         "extra_turn_card": extra.map(|c| card_view(game, st, c, own)),
-        // Só o dono vê (`build_requests` apaga no `reveal_all`, que não é um jogador).
+        // Only the owner sees it (`build_requests` erases it in `reveal_all`, which is not a player).
         "can_commit_second_card": own
             && crate::engine::phases::planning_open_for_second_card(game, st, h),
         "discard_pile": discard,
@@ -465,14 +465,14 @@ pub fn hero_view(game: &Game, st: &State, h: u8, own: bool) -> Value {
     })
 }
 
-/// `_build_card_view_outside_hand`: no descarte e nas vagas já resolvidas, carta virada para
-/// baixo é segredo para todos, o dono também.
+/// `_build_card_view_outside_hand`: in the discard and in already resolved slots, a face-down card
+/// is a secret for everyone, the owner included.
 fn card_outside_hand(game: &Game, st: &State, c: CardId, own: bool) -> Value {
     card_view(game, st, c, own && !st.cards[c as usize].facedown)
 }
 
-/// `_build_card_view`: a carta inteira (dono ou carta virada para cima) ou a face mascarada (a
-/// carta virada de outro herói: sem id, nome, imagem, alcance nem raio).
+/// `_build_card_view`: the whole card (owner or face-up card) or the masked face (another hero's
+/// face-up card: no id, name, image, range or radius).
 pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
@@ -523,7 +523,7 @@ pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
         }
         Value::Object(card)
     } else {
-        // `current_*`: o que a carta virada mostra. O HOLD nunca é segredo.
+        // `current_*`: what the face-up card shows. HOLD is never a secret.
         let hold = def
             .secondary_actions
             .iter()
@@ -545,13 +545,13 @@ pub fn card_view(game: &Game, st: &State, c: CardId, own: bool) -> Value {
     }
 }
 
-/// `_build_unresolved_cards_view`: na resolução, as cartas na ordem em que os heróis agem.
+/// `_build_unresolved_cards_view`: in resolution, the cards in the order the heroes act.
 pub(crate) fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<Value> {
     if st.phase != Phase::Resolution {
         return Vec::new();
     }
-    // Quem está resolvendo a carta (e não `current_actor`: a defesa põe o defensor no lugar, que
-    // ainda está pendente e apareceria duas vezes).
+    // Whoever is resolving the card (and not `current_actor`: the defense puts the defender in its place, who
+    // is still pending and would appear twice).
     let acting = st.resolution_owner.or_else(|| st.actor_hero());
     let mut heroes = st.unresolved.clone();
     if let Some(a) = acting
@@ -585,16 +585,16 @@ pub(crate) fn unresolved_cards(game: &Game, st: &State, viewer: Viewer) -> Vec<V
             })
         })
         .collect();
-    // Maior iniciativa primeiro (a menor, com o Reverse Time do Emmitt); quem age agora, primeiro
-    // entre iguais. A ordenação é estável.
+    // Highest initiative first (the lowest, with Emmitt's Reverse Time); whoever acts now, first
+    // among equals. The sort is stable.
     let sign = if crate::engine::phases::initiative_is_reversed(st) {
         1
     } else {
         -1
     };
     entries.sort_by_key(|e| (sign * e.initiative, acting != Some(e.hero)));
-    // Cada empate entre times vira a moeda depois do turno do vencedor: os empates seguintes vão
-    // para o outro time.
+    // Each tie between teams flips the coin after the winner's turn: the following ties go
+    // to the other team.
     let mut coin = st.tie_breaker;
     let mut ordered: Vec<Entry> = Vec::with_capacity(entries.len());
     let mut rest = entries.into_iter().peekable();
@@ -662,8 +662,8 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
     })
 }
 
-/// `_build_markers_view`: uma entrada por tipo de marcador já colocado alguma vez, na ordem da
-/// primeira colocação; devolvido à reserva, fica com tudo nulo (`State::marker_order`).
+/// `_build_markers_view`: one entry per marker type ever placed, in the order of the
+/// first placement; returned to the supply, it stays with everything null (`State::marker_order`).
 pub fn markers(game: &Game, st: &State) -> Value {
     let id = |e: EntityId| game.entity_py_id(&st.entities[e as usize]);
     st.marker_order
@@ -683,9 +683,9 @@ pub fn markers(game: &Game, st: &State) -> Value {
         .into()
 }
 
-/// `_build_card_guess_view`: o palpite em curso, público. A carta só aparece depois da revelação,
-/// com a face inteira (como `_build_revealed_card_view`), onde estiver (mão ou descarte do
-/// alvo); virada para cima mesmo que esteja virada.
+/// `_build_card_guess_view`: the guess in progress, public. The card only appears after the reveal,
+/// with the whole face (like `_build_revealed_card_view`), wherever it is (the target's hand or
+/// discard); face up even if it is face down.
 pub(crate) fn card_guess(game: &Game, st: &State) -> Value {
     let Some(guess) = &st.card_guess else {
         return Value::Null;
@@ -697,8 +697,8 @@ pub(crate) fn card_guess(game: &Game, st: &State) -> Value {
         .attempts
         .iter()
         .map(|a| {
-            // `get_hero(victim_id)`: o dono da mão (o alvo pode ser a peça de um herói de várias
-            // peças).
+            // `get_hero(victim_id)`: the hand's owner (the target can be the piece of a multi-piece
+            // hero).
             let hand_owner = st.hero_of(a.victim);
             let victim = hand_owner.map(|h| &st.heroes[h as usize]);
             let card = a
@@ -729,7 +729,7 @@ pub(crate) fn card_guess(game: &Game, st: &State) -> Value {
     })
 }
 
-/// `TokenType.value.replace("_", " ").title()`: "mine_blast" vira "Mine Blast".
+/// `TokenType.value.replace("_", " ").title()`: "mine_blast" becomes "Mine Blast".
 fn token_name(t: TokenType) -> String {
     t.name()
         .split('_')
@@ -743,8 +743,8 @@ fn token_name(t: TokenType) -> String {
         .join(" ")
 }
 
-/// `_build_board_entities_view`: a Turret da Trinkets, depois da primeira colocação (o Python a
-/// registra nesse momento e a mantém, sem casa, quando ela sai do tabuleiro).
+/// `_build_board_entities_view`: Trinkets' Turret, after the first placement (Python
+/// registers it at that moment and keeps it, with no tile, when it leaves the board).
 pub fn board_entities(game: &Game, st: &State) -> Value {
     let Some(turret) = st.turret() else {
         return json!([]);
@@ -764,8 +764,8 @@ pub fn board_entities(game: &Game, st: &State) -> Value {
     })])
 }
 
-/// `_build_tokens_view`: as fichas no tabuleiro, por id (em ordem de texto); a mina virada de
-/// outro herói aparece como "mine".
+/// `_build_tokens_view`: the tokens on the board, by id (in text order); another
+/// hero's face-down mine shows up as "mine".
 pub fn tokens(game: &Game, st: &State, viewer: Viewer) -> Value {
     let mut placed: Vec<(String, EntityId, TokenType)> = st
         .token_pool

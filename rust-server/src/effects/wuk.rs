@@ -1,8 +1,8 @@
-//! Efeitos de Wuk. Referência: `goa2/scripts/wuk_effects.py`.
+//! Wuk's effects. Reference: `goa2/scripts/wuk_effects.py`.
 //!
-//! As fichas Tree ficam no fim da rodada (`TokenType::persists_end_of_round`) e são só 3: a
-//! quarta faz o Wuk tirar uma do tabuleiro (`PlaceToken`). A ultimate (March of Nature) é a
-//! passiva `AfterResolveCard`, abaixo.
+//! The Tree tokens stay at the end of the round (`TokenType::persists_end_of_round`) and there are only 3: the
+//! fourth makes Wuk remove one from the board (`PlaceToken`). The ultimate (March of Nature) is the
+//! `AfterResolveCard` passive, below.
 
 use super::prelude::*;
 
@@ -17,7 +17,7 @@ fn chose(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// Uma ficha Tree a até `max` casas.
+/// A Tree token within `max` tiles.
 fn tree_within(max: i32) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Token),
@@ -35,8 +35,8 @@ fn select_tree(prompt: &'static str, output_key: Key, max: i32) -> SelectStep {
     )
 }
 
-/// Toss Away, Mighty Throw, Monstrous Throw: "Coloque uma ficha, ou uma unidade inimiga, ao seu
-/// lado numa casa no alcance."
+/// Toss Away, Mighty Throw, Monstrous Throw: "Place a token, or an enemy unit, next to you
+/// on a space in range."
 fn throw_steps(range: i32) -> Vec<Frame> {
     vec![
         SelectStep::new(
@@ -64,8 +64,8 @@ fn throw_steps(range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Into the Canopy, Treetop Ride: "Escolha um: troque de lugar com uma ficha Tree no raio; ou
-/// troque uma unidade aliada no raio com uma ficha Tree no raio."
+/// Into the Canopy, Treetop Ride: "Choose one: swap places with a Tree token in the radius; or
+/// swap an allied unit in the radius with a Tree token in the radius."
 fn canopy_choice_steps(me: EntityId, radius: i32) -> Vec<Frame> {
     let tree = |key: Key, gate: Key| {
         active_if(
@@ -112,15 +112,15 @@ fn canopy_choice_steps(me: EntityId, radius: i32) -> Vec<Frame> {
     ]
 }
 
-/// Claim Dominance, Assert Dominance: "Nesta rodada, até N lacaios inimigos ao seu lado não
-/// contam na batalha de lacaios." A duração é PASSIVE e não THIS_ROUND porque os efeitos da
-/// rodada expiram antes da batalha; preso à carta, o efeito sai quando ela volta para a mão.
+/// Claim Dominance, Assert Dominance: "This round, up to N enemy minions next to you do not
+/// count in the minion battle." The duration is PASSIVE and not THIS_ROUND because the round's effects
+/// expire before the battle; attached to the card, the effect leaves when it returns to hand.
 fn dominance_steps(play: &Play, cap: i32) -> Vec<Frame> {
     let scope = EffectScope {
         shape: Shape::Point,
         range: 0,
         origin: Some(play.me),
-        affects: AffectsFilter::AllUnits, // o padrão do `EffectScope` (a visão mostra)
+        affects: AffectsFilter::AllUnits, // the `EffectScope` default (the view shows it)
     };
     let effect = ActiveEffect {
         max_value: Some(cap as i16),
@@ -134,7 +134,7 @@ fn dominance_steps(play: &Play, cap: i32) -> Vec<Frame> {
     vec![create_effect_step(play.card, effect)]
 }
 
-/// `_remove_tree_cost`: tirar uma ficha Tree no raio é o custo (sem ficha, a ação aborta).
+/// `_remove_tree_cost`: removing a Tree token in the radius is the cost (without a token, the action aborts).
 fn remove_tree_cost(radius: i32) -> Vec<Frame> {
     vec![
         select_tree("Remove a Tree token in radius", Key::RetrieveTree, radius).into(),
@@ -152,7 +152,7 @@ fn gated(gate: Option<Key>, f: impl Into<Frame>) -> Frame {
     }
 }
 
-/// `_self_retrieve_steps`: o Wuk pode recuperar uma carta descartada.
+/// `_self_retrieve_steps`: Wuk may retrieve a discarded card.
 fn self_retrieve_steps(gate: Option<Key>) -> Vec<Frame> {
     vec![
         gated(
@@ -173,8 +173,8 @@ fn self_retrieve_steps(gate: Option<Key>) -> Vec<Frame> {
     ]
 }
 
-/// `_friendly_retrieve_steps`: um herói aliado no raio recupera uma carta descartada (ele
-/// escolhe qual).
+/// `_friendly_retrieve_steps`: an allied hero in the radius retrieves a discarded card (he
+/// chooses which).
 fn friendly_retrieve_steps(radius: i32, gate: Option<Key>) -> Vec<Frame> {
     let ally = Some(HeroRef::Key(Key::FriendlyRetrieveAlly));
     vec![
@@ -213,7 +213,7 @@ fn friendly_retrieve_steps(radius: i32, gate: Option<Key>) -> Vec<Frame> {
     ]
 }
 
-/// "Mire um herói ao seu lado."
+/// "Target a hero next to you."
 fn adjacent_hero_select(output_key: Key, exclude: Option<Key>) -> SelectStep {
     let mut filters = vec![
         Filter::UnitType(UnitKind::Hero),
@@ -224,7 +224,7 @@ fn adjacent_hero_select(output_key: Key, exclude: Option<Key>) -> SelectStep {
     SelectStep::unit("Target an adjacent enemy hero", output_key, filters)
 }
 
-/// "Mire uma unidade no alcance ao lado de uma ficha Tree."
+/// "Target a unit in range next to a Tree token."
 fn near_tree_select(output_key: Key, range: i32, exclude: Option<Key>) -> SelectStep {
     let mut filters = vec![
         Filter::enemy(),
@@ -255,7 +255,7 @@ fn excluding(key: Key) -> Filter {
     }
 }
 
-/// `_nw_attack`: o ataque à distância no alvo já escolhido (sem alvo, não acontece).
+/// `_nw_attack`: the ranged attack on the already chosen target (with no target, it does not happen).
 fn attack(target_key: Key, damage: i32, range: i32) -> Frame {
     active_if(
         target_key,
@@ -267,8 +267,8 @@ fn attack(target_key: Key, damage: i32, range: i32) -> Frame {
     )
 }
 
-/// Nature's Protector, Nature's Guardian: "Escolha um: mire um herói ao seu lado; ou mire uma
-/// unidade no alcance ao lado de uma ficha Tree."
+/// Nature's Protector, Nature's Guardian: "Choose one: target a hero next to you; or target a
+/// unit in range next to a Tree token."
 fn nature_weapon_choose_one(damage: i32, range: i32) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -289,8 +289,8 @@ fn nature_weapon_choose_one(damage: i32, range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Nature's Champion: "Escolha um, ou os dois, em alvos diferentes", em qualquer ordem. O
-/// jogador escolhe qual resolve primeiro; cada ataque é opcional.
+/// Nature's Champion: "Choose one, or both, on different targets", in any order. The
+/// player chooses which resolves first; each attack is optional.
 fn natures_champion(damage: i32, range: i32) -> Vec<Frame> {
     let (hero_first, tree_first) = (Key::ChampHeroFirst, Key::ChampTreeFirst);
     vec![
@@ -328,7 +328,7 @@ fn natures_champion(damage: i32, range: i32) -> Vec<Frame> {
     ]
 }
 
-/// "Coloque uma ficha Tree no raio" (opcional): a escolha da casa e a ficha.
+/// "Place a Tree token in the radius" (optional): the tile choice and the token.
 fn place_tree(hex_key: Key, radius: i32, gate: Option<Key>) -> [Frame; 2] {
     [
         gated(
@@ -343,8 +343,8 @@ fn place_tree(hex_key: Key, radius: i32, gate: Option<Key>) -> [Frame; 2] {
     ]
 }
 
-/// Tree Slam: "Escolha um: mire um lacaio ao seu lado; ou tire uma ficha Tree ao seu lado e
-/// mire uma unidade no alcance."
+/// Tree Slam: "Choose one: target a minion next to you; or remove a Tree token next to you and
+/// target a unit in range."
 fn tree_slam(damage: i32, range: i32) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -396,9 +396,9 @@ fn tree_slam(damage: i32, range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Trample, Angry Stampede: "Se você andar em linha reta: pode ignorar obstáculos; cada herói
-/// inimigo por quem passou descarta uma carta, ou é derrotado; derrote até N lacaios por quem
-/// passou." O jogador escolhe antes entre o movimento comum e o atropelo em linha reta.
+/// Trample, Angry Stampede: "If you move in a straight line: you may ignore obstacles; each enemy
+/// hero you passed through discards a card, or is defeated; defeat up to N minions you
+/// passed through." The player first chooses between the ordinary movement and the straight-line trample.
 fn trample_steps(play: &Play, range: i32, minion_keys: &[Key]) -> Vec<Frame> {
     let Play { hero, me, .. } = *play;
     let crossed = || Filter::BetweenHexes {
@@ -431,7 +431,7 @@ fn trample_steps(play: &Play, range: i32, minion_keys: &[Key]) -> Vec<Frame> {
                 ..MoveSequence::new(hero, range, Key::MoveDest)
             },
         ),
-        // Todos os heróis inimigos atravessados, sem escolha (os imunes ficam de fora).
+        // All the enemy heroes crossed, with no choice (the immune ones are left out).
         active_if(
             Key::ChoseTrample,
             CountStep::collect(
@@ -452,7 +452,7 @@ fn trample_steps(play: &Play, range: i32, minion_keys: &[Key]) -> Vec<Frame> {
         )
         .into(),
     ];
-    // Os lacaios, um por escolha: derrotar um pode tirar a imunidade do pesado ao lado.
+    // The minions, one per choice: defeating one may remove the immunity of the heavy one next to it.
     for (i, &minion_key) in minion_keys.iter().enumerate() {
         steps.push(active_if(
             Key::ChoseTrample,
@@ -490,7 +490,7 @@ impl HeroEffects for Wuk {
         let radius = stats.radius.unwrap_or(0);
         let (damage, range) = (stats.primary_value, stats.range);
         let steps = match id {
-            // `MightyThrowEffect` herda de `TossAwayEffect`.
+            // `MightyThrowEffect` inherits from `TossAwayEffect`.
             "toss_away" | "mighty_throw" => throw_steps(range),
             "monstrous_throw" => {
                 let mut steps = throw_steps(range);
@@ -534,7 +534,7 @@ impl HeroEffects for Wuk {
                 steps.extend(friendly_retrieve_steps(radius, None));
                 steps
             }
-            // As duas herdam de `_NatureWeaponEffect`.
+            // Both inherit from `_NatureWeaponEffect`.
             "natures_protector" | "natures_guardian" => nature_weapon_choose_one(damage, range),
             "natures_champion" => natures_champion(damage, range),
             "mystic_saplings" => {
@@ -548,16 +548,16 @@ impl HeroEffects for Wuk {
             "angry_stampede" => {
                 trample_steps(play, damage, &[Key::TrampleMinion0, Key::TrampleMinion1])
             }
-            // A ultimate é passiva e não sobrescreve `build_steps` (o padrão do Python é a lista
-            // vazia); ninguém a joga como ação primária.
+            // The ultimate is passive and does not override `build_steps` (Python's default is the empty
+            // list); nobody plays it as a primary action.
             "march_of_nature" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// March of Nature: "Cada vez que resolver uma carta, você pode colocar uma ficha Tree no
-    /// raio."
+    /// March of Nature: "Each time you resolve a card, you may place a Tree token in the
+    /// radius."
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "march_of_nature" {
             return None;

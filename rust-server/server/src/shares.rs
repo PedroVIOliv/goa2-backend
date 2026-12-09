@@ -1,28 +1,28 @@
-//! Replays compartilhados: o link que fecha a partida (`goa2/server/shares.py`, `share_bake.py`,
+//! Shared replays: the link that closes the game (`goa2/server/shares.py`, `share_bake.py`,
 //! `share_mint.py`).
 //!
-//! Um compartilhamento é um token que dá acesso de leitura ao replay de **uma** partida acabada, sem
-//! ser administrador. O token é a credencial, e não leva o id da partida. A partida é **assada**
-//! uma vez: refeita do log do começo ao fim com a visão onisciente, e cada posição vira um corpo
-//! `{view, position, winner}`. Depois disso servir uma posição é ler um arquivo, sem motor.
+//! A share is a token that gives read access to the replay of **one** finished game, without
+//! being an administrator. The token is the credential, and does not carry the game id. The game is **baked**
+//! once: redone from the log from start to end with the omniscient view, and each position becomes a body
+//! `{view, position, winner}`. After that serving a position is reading a file, with no engine.
 //!
-//! O formato no disco é o do Python, e os dois servidores leem os compartilhamentos um do outro
-//! (os links já distribuídos continuam valendo):
+//! The format on disk is Python's, and the two servers read each other's shares
+//! (the links already distributed remain valid):
 //!
 //! ```text
-//! shares/.by-game/<sha256(game_id)>.json   {"game_id","token"}: partida -> link
-//! shares/<token>/meta.json                 setup, decisões, total, grupos
-//! shares/<token>/g0000.json.br             posições 0..K, em brotli
-//! shares/<token>/g0175.json.br             posições 175.., em brotli
+//! shares/.by-game/<sha256(game_id)>.json   {"game_id","token"}: game -> link
+//! shares/<token>/meta.json                 setup, decisions, total, groups
+//! shares/<token>/g0000.json.br             positions 0..K, in brotli
+//! shares/<token>/g0175.json.br             positions 175.., in brotli
 //! ```
 //!
-//! Um grupo é uma foto inteira (o `keyframe`) mais um patch RFC 6902 por posição seguinte:
-//! `{"start": 175, "keyframe": {...}, "patches": [[op, ...], ...]}`. Posições vizinhas diferem em
-//! uma decisão, então o patch tem ~1,7 KB contra ~120 KB da foto. O grupo fecha quando os patches
-//! comprimidos pesam o dobro da foto comprimida (ou em 512 patches).
+//! A group is a whole snapshot (the `keyframe`) plus one RFC 6902 patch per following position:
+//! `{"start": 175, "keyframe": {...}, "patches": [[op, ...], ...]}`. Neighboring positions differ by
+//! one decision, so the patch is ~1.7 KB against ~120 KB for the snapshot. The group closes when the compressed
+//! patches weigh twice the compressed snapshot (or at 512 patches).
 //!
-//! **Memória.** O bake guarda duas posições (a anterior e a atual, `Value`) e o grupo aberto como
-//! texto; nada cresce com o tamanho da partida além do texto do grupo (no máximo 512 patches).
+//! **Memory.** The bake keeps two positions (the previous and the current, `Value`) and the open group as
+//! text; nothing grows with the game's size beyond the group's text (at most 512 patches).
 
 use crate::ids;
 use crate::replays::{self, Loaded, raw};
@@ -40,29 +40,29 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// O formato dos arquivos: 2 são grupos; sem a marca (1) é um arquivo gzip por posição, que os
-/// compartilhamentos mais antigos do Python ainda têm e que só se lê.
+/// The file format: 2 is groups; without the mark (1) it is one gzip file per position, which the older
+/// Python shares still have and which is only read.
 pub const SHARE_FORMAT: u32 = 2;
 
-/// Qualidade 9: a 11 cada grupo custa 1,7 s contra 47 ms no Raspberry, por 15% de ganho.
+/// Quality 9: at 11 each group costs 1.7 s against 47 ms on the Raspberry, for a 15% gain.
 const BROTLI_QUALITY: i32 = 9;
-/// Janela de 1 MiB (o Python usa 4 MiB, o padrão): um grupo tem algumas centenas de KB, então o
-/// tamanho sai igual (medido em 1.648 decisões: 356.323 contra 356.324 bytes) e o pico do bake cai
-/// 6 MB (42 para 36 MB).
+/// 1 MiB window (Python uses 4 MiB, the default): a group has a few hundred KB, so the
+/// size comes out the same (measured on 1,648 decisions: 356,323 against 356,324 bytes) and the bake's peak drops
+/// 6 MB (42 to 36 MB).
 const BROTLI_WINDOW: i32 = 20;
 const GZIP_FALLBACK_LEVEL: u32 = 6;
-/// O grupo fecha quando os patches comprimidos passam de duas vezes a foto comprimida.
+/// The group closes when the compressed patches go over twice the compressed snapshot.
 const BUDGET_MULTIPLE: u64 = 2;
-/// Medir o tamanho a cada 8 patches, e não a cada um.
+/// Measure the size every 8 patches, and not every one.
 const CHECK_EVERY: usize = 8;
-/// Teto de um grupo, haja o orçamento que houver.
+/// Cap on a group, whatever the budget.
 const MAX_GROUP: usize = 512;
 
 const GAME_INDEX_DIR: &str = ".by-game";
 const GAME_INDEX_READY: &str = ".complete";
 
-/// Os caracteres de um token (`secrets.token_urlsafe`): qualquer outra coisa é um link que não
-/// existe, e nunca vira caminho de arquivo.
+/// The characters of a token (`secrets.token_urlsafe`): anything else is a link that does not
+/// exist, and never becomes a file path.
 pub fn token_ok(token: &str) -> bool {
     !token.is_empty()
         && token
@@ -78,7 +78,7 @@ fn group_name(start: usize) -> String {
     format!("g{start:04}.json.br")
 }
 
-/// `{start, count}` de um grupo no `meta.json`.
+/// `{start, count}` of a group in `meta.json`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupRef {
     pub start: usize,
@@ -89,7 +89,7 @@ fn one() -> u32 {
     1
 }
 
-/// O `meta.json`, como o Python o grava (as chaves nesta ordem).
+/// The `meta.json`, as Python writes it (the keys in this order).
 #[derive(Serialize, Deserialize)]
 pub struct Meta {
     pub token: String,
@@ -115,8 +115,8 @@ impl Meta {
         self.format >= 2
     }
 
-    /// `group_start_for`: o grupo que tem a posição é o último que começa nela ou antes. Sem lista
-    /// de grupos (meta danificado), o primeiro.
+    /// `group_start_for`: the group that has the position is the last one that starts at or before it. Without a group
+    /// list (damaged meta), the first.
     pub fn group_start_for(&self, index: usize) -> usize {
         self.groups
             .iter()
@@ -126,15 +126,15 @@ impl Meta {
     }
 }
 
-/// O `meta.json` do token, ou `None` se o token não existe, foi revogado ou o arquivo não se lê:
-/// desconhecido, malformado e revogado são o mesmo 404.
+/// The token's `meta.json`, or `None` if the token does not exist, was revoked or the file cannot be read:
+/// unknown, malformed and revoked are the same 404.
 pub fn load_meta(root: &Path, token: &str) -> Option<Meta> {
     let path = share_dir(root, token)?.join("meta.json");
     let bytes = fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-/// O que `GET /shares` mostra de cada link (o `meta.json` sem o setup nem as decisões).
+/// What `GET /shares` shows for each link (the `meta.json` without the setup or the decisions).
 #[derive(Deserialize)]
 struct Summary {
     token: String,
@@ -149,8 +149,8 @@ struct Summary {
     size_bytes: u64,
 }
 
-/// `GET /shares`: os links vivos, do mais novo para o mais velho; diretório que não se lê sai da
-/// lista.
+/// `GET /shares`: the live links, from newest to oldest; a directory that cannot be read drops out of the
+/// list.
 pub fn list(root: &Path) -> Vec<Value> {
     let mut found = Vec::new();
     for summary in summaries(root) {
@@ -160,7 +160,7 @@ pub fn list(root: &Path) -> Vec<Value> {
     found
         .into_iter()
         .map(|(_, s)| {
-            // `engine` e `created_at` ausentes saem `null`, como o `m.get(...)` do Python.
+            // `engine` and `created_at` absent come out `null`, like Python's `m.get(...)`.
             let mut entry = serde_json::Map::new();
             entry.insert("token".into(), json!(s.token));
             entry.insert("game_id".into(), json!(s.game_id));
@@ -191,7 +191,7 @@ fn summaries(root: &Path) -> Vec<Summary> {
         .collect()
 }
 
-/// `revoke_share`: apaga o diretório do link (e o índice, se ainda aponta para ele).
+/// `revoke_share`: deletes the link's directory (and the index, if it still points to it).
 pub fn revoke(root: &Path, token: &str) -> bool {
     let meta = load_meta(root, token);
     let Some(dir) = share_dir(root, token).filter(|d| d.is_dir()) else {
@@ -206,7 +206,7 @@ pub fn revoke(root: &Path, token: &str) -> bool {
     true
 }
 
-// ---- Índice partida -> link ----------------------------------------------------------------------
+// ---- Game -> link index --------------------------------------------------------------------------
 
 fn game_index_path(root: &Path, game_id: &str) -> PathBuf {
     let digest = Sha256::digest(game_id.as_bytes());
@@ -214,7 +214,7 @@ fn game_index_path(root: &Path, game_id: &str) -> PathBuf {
     root.join(GAME_INDEX_DIR).join(format!("{hex}.json"))
 }
 
-/// Grava um arquivo pequeno de uma vez (nunca um pela metade).
+/// Writes a small file in one go (never one half-written).
 fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -236,7 +236,7 @@ fn write_game_index(root: &Path, game_id: &str, token: &str) -> io::Result<()> {
     write_atomic(&game_index_path(root, game_id), &text)
 }
 
-/// Tira o índice só se ainda nomeia este link (um link mais novo pode ter tomado o lugar).
+/// Removes the index only if it still names this link (a newer link may have taken its place).
 fn remove_game_index(root: &Path, game_id: &str, token: &str) {
     let path = game_index_path(root, game_id);
     let Ok(text) = fs::read_to_string(&path) else {
@@ -252,7 +252,7 @@ fn remove_game_index(root: &Path, game_id: &str, token: &str) {
     }
 }
 
-/// O índice diz um link, e o link existe e é desta partida.
+/// The index names a link, and the link exists and is this game's.
 fn indexed(root: &Path, game_id: &str) -> Option<String> {
     let path = game_index_path(root, game_id);
     let record: Value = serde_json::from_str(&fs::read_to_string(&path).ok()?).ok()?;
@@ -263,23 +263,23 @@ fn indexed(root: &Path, game_id: &str) -> Option<String> {
     match load_meta(root, token) {
         Some(m) if m.game_id == game_id && m.token == token => Some(token.to_string()),
         _ => {
-            // Índice velho ou danificado: sai, e quem chama procura de novo.
+            // Old or damaged index: it goes away, and whoever calls looks again.
             let _ = fs::remove_file(path);
             None
         }
     }
 }
 
-/// Indexa os links que ainda não têm índice (os de antes do índice, ou assados por um servidor que
-/// não o gravou) e deixa a marca de que acabou. Um diretório que não se lê deixa a marca de fora: a
-/// próxima chamada tenta de novo.
+/// Indexes the links that have no index yet (those from before the index, or baked by a server that
+/// did not write it) and leaves the mark that it finished. A directory that cannot be read leaves the mark out: the
+/// next call tries again.
 fn index_existing(root: &Path) {
     let ready = root.join(GAME_INDEX_DIR).join(GAME_INDEX_READY);
     if ready.is_file() {
         return;
     }
     let mut seen = std::collections::HashSet::new();
-    // Os mais novos primeiro: se um jogo tem dois links, vale o mais novo.
+    // The newest first: if a game has two links, the newest counts.
     let mut all = summaries(root);
     all.sort_by(|a, b| {
         b.created_at
@@ -304,8 +304,8 @@ fn index_existing(root: &Path) {
     }
 }
 
-/// `share_for_game`: o link vivo da partida, se há. Com o índice é uma leitura; a primeira falta
-/// de índice faz uma varredura única e deixa a marca.
+/// `share_for_game`: the game's live link, if there is one. With the index it is one read; the first missing
+/// index does a single sweep and leaves the mark.
 pub fn share_for_game(root: &Path, game_id: &str) -> Option<String> {
     if let Some(token) = indexed(root, game_id) {
         return Some(token);
@@ -315,8 +315,8 @@ pub fn share_for_game(root: &Path, game_id: &str) -> Option<String> {
         index_existing(root);
         return indexed(root, game_id);
     }
-    // Um índice que existia e apontava para um link que sumiu pode ser uma exclusão interrompida:
-    // varre. Uma falta comum depois da migração volta sem varrer.
+    // An index that existed and pointed to a link that vanished may be an interrupted deletion:
+    // sweeps. An ordinary miss after the migration returns without sweeping.
     if !had_index {
         return None;
     }
@@ -325,16 +325,16 @@ pub fn share_for_game(root: &Path, game_id: &str) -> Option<String> {
     Some(found.token)
 }
 
-// ---- Assar ---------------------------------------------------------------------------------------
+// ---- Bake ----------------------------------------------------------------------------------------
 
-/// Por que um log não virou compartilhamento.
+/// Why a log did not become a share.
 #[derive(Debug, PartialEq)]
 pub enum BakeError {
-    /// A partida não tem vencedor.
+    /// The game has no winner.
     Unfinished,
-    /// O log não se refaz: `at` decisões aplicadas e o motivo.
+    /// The log cannot be redone: `at` decisions applied and the reason.
     Drift { at: usize, error: String },
-    /// O disco.
+    /// The disk.
     Io(String),
 }
 
@@ -344,7 +344,7 @@ impl From<io::Error> for BakeError {
     }
 }
 
-/// Os patches de uma passada, já em texto: `[{"op":...},...]`.
+/// The patches of one pass, already as text: `[{"op":...},...]`.
 struct Ops {
     buf: Vec<u8>,
     any: bool,
@@ -366,7 +366,7 @@ impl Ops {
         self.buf.extend_from_slice(br#"{"op":""#);
         self.buf.extend_from_slice(op.as_bytes());
         self.buf.extend_from_slice(br#"","path":"#);
-        // `to_writer` num `Vec` não falha; o texto do caminho sai escapado como JSON.
+        // `to_writer` into a `Vec` does not fail; the path text comes out escaped as JSON.
         let _ = serde_json::to_writer(&mut self.buf, path);
         if let Some(value) = value {
             self.buf.extend_from_slice(br#","value":"#);
@@ -381,7 +381,7 @@ impl Ops {
     }
 }
 
-/// O `~` e a `/` de uma chave num ponteiro JSON (RFC 6901).
+/// The `~` and the `/` of a key in a JSON pointer (RFC 6901).
 fn push_key(path: &mut String, key: &str) {
     path.push('/');
     for c in key.chars() {
@@ -393,8 +393,8 @@ fn push_key(path: &mut String, key: &str) {
     }
 }
 
-/// O patch RFC 6902 que leva `left` a `right`: objetos chave a chave, listas posição a posição
-/// (`remove` no fim, `add` no fim), o resto por `replace`. Só `add`, `remove` e `replace`.
+/// The RFC 6902 patch that takes `left` to `right`: objects key by key, lists position by position
+/// (`remove` at the end, `add` at the end), the rest by `replace`. Only `add`, `remove` and `replace`.
 fn diff(left: &Value, right: &Value, path: &mut String, ops: &mut Ops) {
     match (left, right) {
         (Value::Object(a), Value::Object(b)) => {
@@ -415,7 +415,7 @@ fn diff(left: &Value, right: &Value, path: &mut String, ops: &mut Ops) {
             }
         }
         (Value::Array(a), Value::Array(b)) => {
-            // Cada remoção encurta a lista: o índice da seguinte é o mesmo.
+            // Each removal shortens the list: the next one's index is the same.
             let mut shift = 0;
             for i in 0..a.len().max(b.len()) {
                 let at = path.len();
@@ -444,8 +444,8 @@ pub fn make_patch(left: &Value, right: &Value) -> Vec<u8> {
     ops.finish()
 }
 
-/// Mede, sem guardar nada, quanto um texto comprime a nível 1 (um fluxo só, com descarga a cada
-/// medida): é o que o Python faz com `gzip.compress(.., 1)` para decidir onde fechar o grupo.
+/// Measures, without storing anything, how much a text compresses at level 1 (a single stream, with a flush on each
+/// measure): it is what Python does with `gzip.compress(.., 1)` to decide where to close the group.
 struct Proxy {
     stream: Compress,
 }
@@ -457,7 +457,7 @@ impl Proxy {
         }
     }
 
-    /// Acrescenta `data` ao fluxo e devolve os bytes comprimidos até aqui.
+    /// Appends `data` to the stream and returns the compressed bytes up to here.
     fn feed(&mut self, mut data: &[u8]) -> u64 {
         let mut out = [0u8; 16 * 1024];
         loop {
@@ -491,14 +491,14 @@ fn brotli_compress(data: &[u8]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// O grupo aberto: a foto (em texto), os patches (em texto) e a conta do orçamento.
+/// The open group: the snapshot (as text), the patches (as text) and the budget count.
 struct Group {
     start: usize,
     keyframe: Vec<u8>,
     patches: Vec<Vec<u8>>,
     proxy: Proxy,
     keyframe_proxy: u64,
-    /// Quantos patches já passaram pelo `proxy`.
+    /// How many patches have already gone through the `proxy`.
     measured: usize,
 }
 
@@ -517,7 +517,7 @@ impl Group {
         }
     }
 
-    /// `over_budget`: o grupo cresceu demais depois do último patch.
+    /// `over_budget`: the group grew too much after the last patch.
     fn over_budget(&mut self) -> bool {
         if self.patches.len() >= MAX_GROUP {
             return true;
@@ -533,7 +533,7 @@ impl Group {
         total_out.saturating_sub(self.keyframe_proxy) > BUDGET_MULTIPLE * self.keyframe_proxy
     }
 
-    /// O texto do grupo: `{"start":S,"keyframe":{...},"patches":[[...],...]}`.
+    /// The group's text: `{"start":S,"keyframe":{...},"patches":[[...],...]}`.
     fn text(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
             self.keyframe.len() + self.patches.iter().map(|p| p.len() + 1).sum::<usize>() + 64,
@@ -552,7 +552,7 @@ impl Group {
     }
 }
 
-/// Escreve o grupo no diretório e devolve `(início, tamanho no disco)`.
+/// Writes the group to the directory and returns `(start, size on disk)`.
 fn flush(dir: &Path, group: &Group) -> Result<(GroupRef, u64), BakeError> {
     let packed = brotli_compress(&group.text())?;
     fs::write(dir.join(group_name(group.start)), &packed)?;
@@ -565,8 +565,8 @@ fn flush(dir: &Path, group: &Group) -> Result<(GroupRef, u64), BakeError> {
     ))
 }
 
-/// Refaz a partida do começo ao fim (sem visão): o vencedor e se o log se refaz. É o portão do 409:
-/// uma partida sem vencedor não gasta o bake.
+/// Redoes the game from start to end (without a view): the winner and whether the log can be redone. It is the 409 gate:
+/// a game with no winner does not spend the bake.
 fn replays_to_the_end(
     setup: &replay::Setup,
     live: &[&serde_json::Value],
@@ -590,9 +590,9 @@ fn replays_to_the_end(
     Ok(replays::has_winner(&game.st))
 }
 
-/// `bake_replay_share`: refaz o log, assa cada posição e publica o link. Os `ov_rewind` saem antes
-/// (`effective_indices`): os índices do compartilhamento são os da linha do tempo que valeu, e uma
-/// decisão que a mesa votou para desfazer nunca é refeita.
+/// `bake_replay_share`: redoes the log, bakes each position and publishes the link. The `ov_rewind`s go out first
+/// (`effective_indices`): the share's indexes are those of the timeline that counted, and a
+/// decision the table voted to undo is never redone.
 pub fn bake(
     root: &Path,
     game_id: &str,
@@ -625,13 +625,13 @@ pub fn bake(
         },
     );
     if baked.is_err() {
-        // O diretório de passagem é nosso (o nome leva o token que acabamos de sortear).
+        // The transit directory is ours (the name carries the token we just drew).
         let _ = fs::remove_dir_all(&staging);
     }
     baked.map(|()| token)
 }
 
-/// Todas as posições, na ordem, em grupos dentro de `dir`.
+/// All the positions, in order, in groups inside `dir`.
 fn bake_into(
     dir: &Path,
     decisions: &[&Value],
@@ -653,7 +653,7 @@ fn bake_into(
         replays::state_body(&game.game, &game.st, 0, total, setup.time_control.as_ref());
     let mut group = Group::open(0, &previous);
     for index in 1..=total {
-        // Um só passeio para a frente: nenhuma posição é refeita da semente.
+        // A single walk forward: no position is redone from the seed.
         replay::apply(&mut game, decisions[index - 1]).map_err(|e| BakeError::Drift {
             at: index - 1,
             error: e.to_string(),
@@ -669,8 +669,8 @@ fn bake_into(
         group.patches.push(make_patch(&previous, &body));
         previous = body;
         if group.over_budget() {
-            // O patch que estourou o orçamento sai, e a posição dele abre o próximo grupo: nenhuma
-            // posição fica sem grupo.
+            // The patch that blew the budget goes out, and its position opens the next group: no
+            // position is left without a group.
             group.patches.pop();
             let (reference, bytes) = flush(dir, &group)?;
             groups.push(reference);
@@ -720,9 +720,9 @@ fn publish(
     };
     let text = serde_json::to_string(&meta).map_err(|e| BakeError::Io(e.to_string()))?;
     fs::write(staging.join("meta.json"), text)?;
-    // O índice vai antes da troca de nome, como o Python: quem procura não acha o link pela metade
-    // (o portão do bake esconde esta janela), e um bake que morre aqui deixa um índice velho que a
-    // consulta conserta.
+    // The index goes before the rename, like Python: whoever looks does not find the half-made link
+    // (the bake's gate hides this window), and a bake that dies here leaves an old index that the
+    // query fixes.
     write_game_index(root, game_id, token)?;
     if let Err(e) = fs::rename(staging, root.join(token)) {
         remove_game_index(root, game_id, token);
@@ -731,10 +731,10 @@ fn publish(
     Ok(())
 }
 
-// ---- Servir ---------------------------------------------------------------------------------------
+// ---- Serving -------------------------------------------------------------------------------------
 
-/// O corpo de um grupo e o `Content-Encoding` dele: quem aceita brotli recebe os bytes assados
-/// como estão; os outros, um gzip feito na hora (nenhum navegador de hoje cai aqui).
+/// A group's body and its `Content-Encoding`: whoever accepts brotli receives the baked bytes
+/// as they are; the others, a gzip made on the spot (no browser today falls here).
 pub fn read_group(
     root: &Path,
     token: &str,
@@ -755,12 +755,12 @@ pub fn read_group(
     Some((gz.finish().ok()?, "gzip"))
 }
 
-/// Uma posição de um compartilhamento de antes dos grupos: o gzip dela, como está.
+/// A position of a share from before the groups: its gzip, as it is.
 pub fn read_position(root: &Path, token: &str, index: usize) -> Option<Vec<u8>> {
     fs::read(share_dir(root, token)?.join(format!("{index:03}.json.gz"))).ok()
 }
 
-// O mesmo aplicador de patch do teste de integração (`tests/share.rs`).
+// The same patch applier as the integration test (`tests/share.rs`).
 #[cfg(test)]
 #[path = "../tests/support/patch.rs"]
 mod patch;
@@ -854,12 +854,12 @@ mod tests {
             .unwrap();
             fs::write(d.join("meta.json"), text).unwrap();
         };
-        // Um link que nenhum índice conhece (assado por outro servidor): a primeira consulta o acha.
+        // A link that no index knows (baked by another server): the first query finds it.
         meta("tokenA", "game1");
         assert_eq!(share_for_game(&dir, "game1").as_deref(), Some("tokenA"));
         assert!(dir.join(GAME_INDEX_DIR).join(GAME_INDEX_READY).is_file());
         assert_eq!(share_for_game(&dir, "game2"), None);
-        // Revogar apaga o diretório e o índice.
+        // Revoking deletes the directory and the index.
         assert_eq!(list(&dir).len(), 1);
         assert!(revoke(&dir, "tokenA"));
         assert!(!revoke(&dir, "tokenA"));

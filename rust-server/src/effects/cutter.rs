@@ -1,9 +1,9 @@
-//! Efeitos do Cutter. Referência: `goa2/scripts/cutter_effects.py`.
+//! Cutter's effects. Reference: `goa2/scripts/cutter_effects.py`.
 //!
-//! Descarte forçado (Bombardment, Brace for Impact), trocar de lugar com lacaio, o inimigo que
-//! escolhe entre ser colocado e dar moedas (com a vitória solo da A Fistful of Coins), tiro com
-//! recuo, investida com ataque, o Grappling Bolt, o Walk the Plank e a ultimate (Legend of the
-//! Skies), que refaz a ação primária da carta do turno anterior.
+//! Forced discard (Bombardment, Brace for Impact), swapping places with a minion, the enemy who
+//! chooses between being placed and giving coins (with the solo victory of A Fistful of Coins), shot with
+//! retreat, charge with attack, the Grappling Bolt, the Walk the Plank and the ultimate (Legend of the
+//! Skies), which redoes the primary action of the previous turn's card.
 
 use super::prelude::*;
 use crate::data::Trigger;
@@ -19,8 +19,8 @@ fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `RangeFilter(origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY, min_range=1, max_range=1)`: a
-/// casas vizinhas do candidato, sem ele.
+/// `RangeFilter(origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY, min_range=1, max_range=1)`: the
+/// candidate's neighboring tiles, without itself.
 fn around_candidate() -> Filter {
     Filter::Range(RangeFilter {
         min: Some(1),
@@ -30,8 +30,8 @@ fn around_candidate() -> Filter {
     })
 }
 
-/// `_bombardment_select`: um herói inimigo no raio, fora do alcance de 1 casa de Cutter e ao
-/// lado de outra unidade inimiga.
+/// `_bombardment_select`: an enemy hero in the radius, out of 1 tile range of Cutter and next to
+/// another enemy unit.
 fn bombardment_select(output_key: Key, radius: Option<i32>, exclude: Option<Key>) -> Frame {
     let mut filters = vec![
         Filter::UnitType(UnitKind::Hero),
@@ -48,7 +48,7 @@ fn bombardment_select(output_key: Key, radius: Option<i32>, exclude: Option<Key>
     SelectStep::unit("Select an enemy hero to make discard", output_key, filters).into()
 }
 
-/// `_BombardmentEffect`: Bombardment e Barrage (sem repetir), Broadside (pode repetir em outro).
+/// `_BombardmentEffect`: Bombardment and Barrage (no repeat), Broadside (may repeat on another).
 fn bombardment(repeat: bool, stats: CardStats) -> Vec<Frame> {
     let mut steps = vec![
         bombardment_select(Key::BombardTarget1, stats.radius, None),
@@ -81,8 +81,8 @@ fn bombardment(repeat: bool, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `_OutmaneuverEffect`: troca de lugar com um lacaio inimigo no raio e pode empurrá-lo até
-/// `nudge` casas.
+/// `_OutmaneuverEffect`: swaps places with an enemy minion in the radius and may push it up to
+/// `nudge` tiles.
 fn outmaneuver(me: EntityId, nudge: i32, stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -124,8 +124,8 @@ fn outmaneuver(me: EntityId, nudge: i32, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_CoinChoiceEffect`: Cutter escolhe um herói inimigo no raio e o jogador dele escolhe entre ser
-/// colocado por Cutter e dar `coins` moedas a Cutter (com `solo_win`, 13 moedas vencem sozinho).
+/// `_CoinChoiceEffect`: Cutter chooses an enemy hero in the radius and that hero's player chooses between being
+/// placed by Cutter and giving `coins` coins to Cutter (with `solo_win`, 13 coins win alone).
 fn coin_choice(me: EntityId, coins: u8, solo_win: bool, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius;
     let give = if coins == 2 {
@@ -197,8 +197,8 @@ fn coin_choice(me: EntityId, coins: u8, solo_win: bool, stats: CardStats) -> Vec
     steps
 }
 
-/// `_BraceChargeEffect`: investida em linha reta, ignorando obstáculos, para uma casa ao lado de
-/// um herói inimigo; ele descarta.
+/// `_BraceChargeEffect`: charge in a straight line, ignoring obstacles, to a tile next to
+/// an enemy hero; he discards.
 fn brace_charge(me: EntityId, min_dist: i32, max_dist: i32) -> Vec<Frame> {
     vec![
         SelectStep::hex(
@@ -244,9 +244,9 @@ fn brace_charge(me: EntityId, min_dist: i32, max_dist: i32) -> Vec<Frame> {
     ]
 }
 
-/// `_TumbleShotEffect` (Evasive Shot, Tumble Shot): ataque à distância em linha reta e recuo
-/// opcional na direção oposta, que a casa `away_ref` (uma além de Cutter, longe do alvo) define
-/// antes do ataque, para valer mesmo que o alvo morra.
+/// `_TumbleShotEffect` (Evasive Shot, Tumble Shot): ranged attack in a straight line and optional
+/// retreat in the opposite direction, which the `away_ref` tile (one past Cutter, away from the target) defines
+/// before the attack, so it holds even if the target dies.
 fn tumble_shot(me: EntityId, retreat: i32, stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -311,8 +311,8 @@ fn tumble_shot(me: EntityId, retreat: i32, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_ChargeAttackEffect` (Daring Strike, Bold Thrust, Fearless Lunge): escolha entre andar em
-/// linha reta e atacar (+2) um herói adiante, ou atacar uma unidade ao lado.
+/// `_ChargeAttackEffect` (Daring Strike, Bold Thrust, Fearless Lunge): choice between walking in a
+/// straight line and attacking (+2) a hero ahead, or attacking a unit next to you.
 fn charge_attack(me: EntityId, max_charge: i32, stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -389,7 +389,7 @@ fn charge_attack(me: EntityId, max_charge: i32, stats: CardStats) -> Vec<Frame> 
     ]
 }
 
-/// A carta na casa do turno anterior (`hero.card_in_turn_slot(state.turn - 1)`), se houver.
+/// The card in the previous turn's slot (`hero.card_in_turn_slot(state.turn - 1)`), if any.
 fn previous_slot_card(play: &Play) -> Option<CardId> {
     let slot = (play.st.turn as usize).checked_sub(2)?;
     play.st.heroes[play.hero as usize]
@@ -522,7 +522,7 @@ impl HeroEffects for Cutter {
                         ],
                     ),
                 ),
-                // Sem `active_if_key` no Python: sem lacaio escolhido, o passo não faz nada.
+                // No `active_if_key` in Python: with no minion chosen, the step does nothing.
                 Step::DefeatUnit {
                     victim: UnitRef::Key(Key::PlankMinion),
                     killer: Some(me),
@@ -530,14 +530,14 @@ impl HeroEffects for Cutter {
                 }
                 .into(),
             ],
-            // A ultimate é passiva: não tem passos.
+            // The ultimate is passive: it has no steps.
             "legend_of_the_skies" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// Legend of the Skies: só com carta na casa do turno anterior.
+    /// Legend of the Skies: only with a card in the previous turn's slot.
     fn should_offer_passive(&self, id: &str, play: &Play, trigger: Trigger) -> Option<bool> {
         if id != "legend_of_the_skies" {
             return None;
@@ -545,7 +545,7 @@ impl HeroEffects for Cutter {
         Some(trigger == Trigger::AfterPrimaryAction && previous_slot_card(play).is_some())
     }
 
-    /// Legend of the Skies: refaz a ação primária da carta do turno anterior.
+    /// Legend of the Skies: redoes the primary action of the previous turn's card.
     fn passive_steps(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<Vec<Frame>> {
         if id != "legend_of_the_skies" {
             return None;

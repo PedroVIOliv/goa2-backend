@@ -1,4 +1,4 @@
-//! Motor de regras do Guards of Atlantis II.
+//! Rules engine for Guards of Atlantis II.
 
 pub mod data;
 pub mod domain;

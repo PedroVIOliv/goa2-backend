@@ -1,4 +1,4 @@
-//! Efeitos de Whisper. Referência: `goa2/scripts/whisper_effects.py`.
+//! Whisper's effects. Reference: `goa2/scripts/whisper_effects.py`.
 
 use super::prelude::*;
 use crate::engine::filters::hex::count_empty_spawn_points;
@@ -18,7 +18,7 @@ fn has_discard() -> Filter {
     Filter::cards_in(CardContainer::Discard, Some(1), None)
 }
 
-/// "Um herói inimigo no raio com carta no descarte" (a condição do Blood Fury e do Death Seeker).
+/// "An enemy hero in the radius with a card in the discard" (the condition of Blood Fury and Death Seeker).
 fn enemy_hero_with_discard(radius: i32) -> Vec<Filter> {
     vec![
         Filter::within(radius),
@@ -28,7 +28,7 @@ fn enemy_hero_with_discard(radius: i32) -> Vec<Filter> {
     ]
 }
 
-/// `CountStep` do herói com descarte e a condição `>= 1`.
+/// `CountStep` of the hero with a discard and the condition `>= 1`.
 fn discard_condition(radius: i32, count: Key, condition: Key) -> [Frame; 2] {
     [
         CountStep::units(enemy_hero_with_discard(radius), count).into(),
@@ -36,7 +36,7 @@ fn discard_condition(radius: i32, count: Key, condition: Key) -> [Frame; 2] {
     ]
 }
 
-/// `ExcludeIdentityFilter(exclude_keys=[...])` (o padrão exclui também quem age).
+/// `ExcludeIdentityFilter(exclude_keys=[...])` (the default also excludes whoever acts).
 fn excluding(keys: &[Key]) -> Filter {
     Filter::ExcludeIdentity {
         exclude_self: true,
@@ -57,7 +57,7 @@ fn melee_attack(damage: i32, victim: Key, exclude: &[Key]) -> Frame {
     .into()
 }
 
-/// Shadow Step, Shadow Walk: teletransporta para um nascimento de lacaio vazio na zona de batalha.
+/// Shadow Step, Shadow Walk: teleports to an empty minion spawn point in the battle zone.
 fn teleport(me: EntityId, prompt: &'static str, filters: Vec<Filter>) -> Vec<Frame> {
     vec![
         SelectStep::hex(prompt, Key::ShadowDest, filters).into(),
@@ -77,7 +77,7 @@ fn minion_spawn() -> Filter {
     }
 }
 
-/// Seeds of Fear, Sprouts of Panic, Blooming Nightmare: move um inimigo que está num nascimento.
+/// Seeds of Fear, Sprouts of Panic, Blooming Nightmare: moves an enemy who is on a spawn point.
 fn seeds_of_fear(radius: i32, distance: i32) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -110,7 +110,7 @@ fn seeds_of_fear(radius: i32, distance: i32) -> Vec<Frame> {
     ]
 }
 
-/// "Mova até `distance` casas" (opcional) de Whisper, sem ser ação de movimento.
+/// Whisper's "Move up to `distance` spaces" (optional), not a movement action.
 fn optional_move(me: EntityId, prompt: &'static str, dest: Key, distance: i32) -> [Frame; 2] {
     [
         optional(SelectStep::hex(
@@ -132,8 +132,8 @@ fn optional_move(me: EntityId, prompt: &'static str, dest: Key, distance: i32) -
     ]
 }
 
-/// Crimson Trail, Sanguine Path, Blood Pilgrimage: antes do ataque, anda 1 casa por nascimento
-/// vazio no raio (até `max_move`).
+/// Crimson Trail, Sanguine Path, Blood Pilgrimage: before the attack, moves 1 tile per empty
+/// spawn point in the radius (up to `max_move`).
 fn crimson_trail(play: &Play, stats: CardStats, max_move: i32) -> Vec<Frame> {
     let count = count_empty_spawn_points(
         play.game,
@@ -156,8 +156,8 @@ fn crimson_trail(play: &Play, stats: CardStats, max_move: i32) -> Vec<Frame> {
     steps
 }
 
-/// Cruel Twist, Sealed Fate: troca com uma unidade ao lado, ou com um herói inimigo no alcance
-/// com carta no descarte; depois anda.
+/// Cruel Twist, Sealed Fate: swaps with a unit next to you, or with an enemy hero in range
+/// with a card in the discard; then moves.
 fn cruel_twist(play: &Play, stats: CardStats, distance: i32) -> Vec<Frame> {
     let mut steps = vec![
         SelectStep::unit(
@@ -189,8 +189,8 @@ fn cruel_twist(play: &Play, stats: CardStats, distance: i32) -> Vec<Frame> {
     steps
 }
 
-/// Blood Fury: depois do ataque, se um herói inimigo no raio tem carta no descarte, pode repetir
-/// uma vez noutro alvo.
+/// Blood Fury: after the attack, if an enemy hero in the radius has a card in the discard, may repeat
+/// once on another target.
 fn blood_fury(stats: CardStats) -> Vec<Frame> {
     let damage = stats.primary_value;
     let mut steps = vec![melee_attack(damage, Key::BfVictim1, &[])];
@@ -213,7 +213,7 @@ fn blood_fury(stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// Blood Frenzy: como o Blood Fury, até 5 repetições, cada uma sem repetir os alvos anteriores.
+/// Blood Frenzy: like Blood Fury, up to 5 repeats, each without repeating the previous targets.
 fn blood_frenzy(stats: CardStats) -> Vec<Frame> {
     const VICTIMS: [Key; 6] = [
         Key::BfrVictim1,
@@ -249,7 +249,7 @@ fn blood_frenzy(stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// A escolha de quem foi atingido (`override_player_id_key`): o herói alvo responde.
+/// The choice of who was hit (`override_player_id_key`): the target hero answers.
 fn victim_choice(victim: Key, choice: Key, labels: [(i64, &'static str); 2]) -> Frame {
     SelectStep {
         override_player: Some(HeroRef::Key(victim)),
@@ -279,7 +279,7 @@ fn adjacent_enemy_minion() -> Vec<Filter> {
     ]
 }
 
-/// Lesser Evil: o herói inimigo escolhe: descarta, ou Whisper pode derrotar um lacaio ao lado.
+/// Lesser Evil: the enemy hero chooses: discards, or Whisper may defeat an adjacent minion.
 fn lesser_evil(play: &Play, stats: CardStats) -> Vec<Frame> {
     vec![
         enemy_hero_in_range(stats.range, Key::LeVictim),
@@ -319,8 +319,8 @@ fn lesser_evil(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Greater Good: o herói inimigo escolhe: descarta ou é derrotado, ou Whisper derrota até 3
-/// lacaios ao lado.
+/// Greater Good: the enemy hero chooses: discards or is defeated, or Whisper defeats up to 3
+/// adjacent minions.
 fn greater_good(play: &Play, stats: CardStats) -> Vec<Frame> {
     vec![
         enemy_hero_in_range(stats.range, Key::GgVictim),
@@ -368,13 +368,13 @@ fn greater_good(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// `_has_ultimate`: a Grim Reaper vale no nível 8.
+/// `_has_ultimate`: the Grim Reaper applies at level 8.
 fn has_ultimate(play: &Play) -> bool {
     play.game.heroes[play.hero as usize].ultimate.is_some()
         && play.st.heroes[play.hero as usize].level >= 8
 }
 
-/// "Imune às ações inimigas neste turno."
+/// "Immune to enemy actions this turn."
 fn immunity(play: &Play, only_if: Key) -> Frame {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -393,7 +393,7 @@ fn immunity(play: &Play, only_if: Key) -> Frame {
     active_if(only_if, create_effect_step(play.card, effect))
 }
 
-/// "Recupere uma carta descartada" (opcional), guardada em `card`.
+/// "Retrieve a discarded card" (optional), stored in `card`.
 fn retrieve(prompt: &'static str, card: Key, only_if: Key) -> [Frame; 2] {
     [
         active_if(
@@ -410,8 +410,8 @@ fn retrieve(prompt: &'static str, card: Key, only_if: Key) -> [Frame; 2] {
     ]
 }
 
-/// Death Seeker: se um herói inimigo no raio tem carta no descarte, escolhe: imune neste turno,
-/// ou recupera uma carta. Com a Grim Reaper, pode fazer também a outra.
+/// Death Seeker: if an enemy hero in the radius has a card in the discard, chooses: immune this turn,
+/// or retrieves a card. With the Grim Reaper, may do the other too.
 fn death_seeker(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = discard_condition(
         stats.radius.unwrap_or(0),
@@ -473,7 +473,7 @@ fn death_seeker(play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// `CardsInContainerFilter(container=DISCARD, max_cards=0)`: herói com o descarte vazio.
+/// `CardsInContainerFilter(container=DISCARD, max_cards=0)`: hero with an empty discard.
 fn empty_discard_hero() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Hero),
@@ -490,9 +490,9 @@ fn swift_attack(stats: CardStats, range: i32, victim: Key, filters: Vec<Filter>)
     }
 }
 
-/// Swift Justice: escolhe: ataca um herói no alcance com o descarte vazio (que, se puder, anda a
-/// distância toda em linha reta com a carta com que defendeu), ou um alvo ao lado. Com a Grim
-/// Reaper, pode fazer também o outro.
+/// Swift Justice: chooses: attacks a hero in range with an empty discard (who, if able, moves the
+/// whole distance in a straight line with the card they defended with), or an adjacent target. With the Grim
+/// Reaper, may do the other too.
 fn swift_justice(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps = vec![
         SelectStep::number(
@@ -596,7 +596,7 @@ impl HeroEffects for Whisper {
             "greater_good" => greater_good(play, stats),
             "death_seeker" => death_seeker(play, stats),
             "swift_justice" => swift_justice(play, stats),
-            // A ultimate é passiva: o Death Seeker e o Swift Justice a leem ao montar os passos.
+            // The ultimate is passive: Death Seeker and Swift Justice read it when building the steps.
             "grim_reaper" => Vec::new(),
             _ => return None,
         })

@@ -1,11 +1,11 @@
-//! A rede do servidor (B11b): `GOA2_HYBRID_VALUE_MODEL`. A cadeia de conferência do digest, o
-//! servidor que se recusa a subir sem o modelo, o escopo, o teto de entrada, a decisão do servidor
-//! igual à do `SearchBot` do crate com a folha hybrid chamada direto (a igualdade do crate com o
-//! Python já está provada, B9 e B11a) e partidas inteiras só de bots hybrid.
+//! The server's network (B11b): `GOA2_HYBRID_VALUE_MODEL`. The digest check chain, the
+//! server that refuses to start without the model, the scope, the input cap, the server's decision
+//! equal to the crate's `SearchBot` with the hybrid leaf called directly (the crate's equality with
+//! Python is already proven, B9 and B11a) and whole games of only hybrid bots.
 //!
-//! O artefato é o `tests/fixtures/rede` (manifesto, esquemas e o `.goa2net` do h3-b de produção)
-//! montado numa pasta temporária no lugar em que o servidor o espera: a pasta do artefato e, ao
-//! lado dela, o arquivo convertido.
+//! The artifact is `tests/fixtures/rede` (manifest, schemas and the production h3-b's `.goa2net`)
+//! assembled in a temporary folder where the server expects it: the artifact folder and, beside
+//! it, the converted file.
 
 use goa2::data::heroes;
 use goa2::domain::board::Board;
@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// O digest do modelo h3-b de produção (o do manifesto da fixture).
+/// The production h3-b model's digest (the fixture manifest's).
 const DIGEST: &str = "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37";
 const SEED: u64 = 5;
 
@@ -39,7 +39,7 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/rede")
 }
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -51,22 +51,22 @@ impl Dir {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("pasta temporária");
+        fs::create_dir_all(&dir).expect("temporary folder");
         Dir(dir)
     }
 
-    /// A pasta do artefato (`<dir>/h3-b-model`) com o manifesto e os esquemas, e o `.goa2net` ao lado.
+    /// The artifact folder (`<dir>/h3-b-model`) with the manifest and the schemas, and the `.goa2net` beside it.
     fn artifact(&self) -> PathBuf {
         let model = self.0.join("h3-b-model");
-        fs::create_dir_all(&model).expect("pasta do artefato");
+        fs::create_dir_all(&model).expect("artifact folder");
         for name in [
             "manifest.json",
             "decision_schema.json",
             "stable_value_schema.json",
         ] {
-            fs::copy(fixtures().join(name), model.join(name)).expect("cópia da fixture");
+            fs::copy(fixtures().join(name), model.join(name)).expect("fixture copy");
         }
-        fs::copy(fixtures().join("h3-b.goa2net"), weights_file(&model)).expect("pesos convertidos");
+        fs::copy(fixtures().join("h3-b.goa2net"), weights_file(&model)).expect("converted weights");
         model
     }
 
@@ -90,7 +90,7 @@ impl Drop for Dir {
     }
 }
 
-/// Reescreve o manifesto da pasta com `edit`.
+/// Rewrites the folder's manifest with `edit`.
 fn edit_manifest(model: &Path, edit: impl FnOnce(&mut Value)) {
     let path = model.join("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -104,20 +104,20 @@ fn load(dir: &Dir) -> Result<HybridModel, String> {
 
 fn failure(result: Result<HybridModel, String>) -> String {
     match result {
-        Ok(_) => panic!("o modelo carregou, mas devia falhar"),
+        Ok(_) => panic!("the model loaded, but should have failed"),
         Err(why) => why,
     }
 }
 
-// ---- A cadeia de conferência --------------------------------------------------------------------
+// ---- The check chain ----------------------------------------------------------------------------
 
 #[test]
 fn the_converted_net_loads_with_the_original_digest() {
     let dir = Dir::new("load");
     dir.artifact();
-    let model = load(&dir).expect("o modelo de produção carrega");
+    let model = load(&dir).expect("the production model loads");
     assert_eq!(model.digest(), DIGEST);
-    // Os pesos são um só: o pool já tem a `NetValue` de prova do carregamento.
+    // The weights are one: the pool already has the load-proof `NetValue`.
     assert_eq!(model.pool().made(), 1);
 }
 
@@ -128,8 +128,8 @@ fn a_wrong_digest_is_refused() {
     let spec = format!("{}:{}", dir.0.join("h3-b-model").display(), "0".repeat(64));
     let why = failure(HybridModel::load(&spec, None));
     assert!(why.contains("digest mismatch"), "{why}");
-    // Sem `:`, o digest é o texto todo e o caminho fica vazio.
-    let why = failure(HybridModel::load("sem-dois-pontos", None));
+    // Without `:`, the digest is the whole text and the path stays empty.
+    let why = failure(HybridModel::load("no-colon", None));
     assert!(why.contains("path:digest"), "{why}");
 }
 
@@ -147,7 +147,7 @@ fn a_missing_artifact_or_converted_file_is_refused() {
 
 #[test]
 fn tampered_files_are_refused() {
-    // Um esquema alterado não bate com o sha256 do manifesto.
+    // A changed schema does not match the manifest's sha256.
     let dir = Dir::new("schema");
     let model = dir.artifact();
     let mut text = fs::read(model.join("decision_schema.json")).unwrap();
@@ -156,14 +156,14 @@ fn tampered_files_are_refused() {
     let why = failure(load(&dir));
     assert!(why.contains("integrity hash or length mismatch"), "{why}");
 
-    // O `weights.pt` da pasta (o do Python), se existe, também tem de ser o do manifesto.
+    // The folder's `weights.pt` (Python's), if it exists, must also be the manifest's.
     let dir = Dir::new("weights");
     let model = dir.artifact();
-    fs::write(model.join("weights.pt"), b"nao sou o modelo").unwrap();
+    fs::write(model.join("weights.pt"), b"i am not the model").unwrap();
     let why = failure(load(&dir));
     assert!(why.contains("weights.pt"), "{why}");
 
-    // O arquivo convertido de outro modelo (o manifesto diz outro `weights.pt`).
+    // The converted file of another model (the manifest says another `weights.pt`).
     let dir = Dir::new("other-net");
     let model = dir.artifact();
     edit_manifest(&model, |m| {
@@ -172,7 +172,7 @@ fn tampered_files_are_refused() {
     let why = failure(load(&dir));
     assert!(why.contains("was not exported from the artifact"), "{why}");
 
-    // Um artefato de outro tipo.
+    // An artifact of another type.
     let dir = Dir::new("kind");
     let model = dir.artifact();
     edit_manifest(&model, |m| m["artifact_kind"] = json!("OTHER"));
@@ -183,13 +183,13 @@ fn tampered_files_are_refused() {
 #[test]
 fn the_server_refuses_to_start_without_a_good_model() {
     let dir = Dir::new("start");
-    // O artefato que não existe: o registro não nasce, e o motivo diz o que está errado.
+    // The artifact that does not exist: the registry is not born, and the reason says what is wrong.
     let why = Registry::new(dir.config())
         .err()
-        .expect("sem artefato não sobe");
+        .expect("without an artifact it does not start");
     assert!(why.contains("GOA2_HYBRID_VALUE_MODEL"), "{why}");
     assert!(why.contains("manifest.json"), "{why}");
-    // O digest errado.
+    // The wrong digest.
     dir.artifact();
     let wrong = Config {
         hybrid_model: Some(format!(
@@ -199,20 +199,22 @@ fn the_server_refuses_to_start_without_a_good_model() {
         )),
         ..dir.config()
     };
-    let why = Registry::new(wrong).err().expect("digest errado não sobe");
+    let why = Registry::new(wrong)
+        .err()
+        .expect("a wrong digest does not start");
     assert!(why.contains("digest mismatch"), "{why}");
-    // Com o modelo certo, e sem a variável, sobe.
+    // With the right model, and without the variable, it starts.
     assert!(Registry::new(dir.config()).is_ok());
     assert!(Registry::new(Config::default()).is_ok());
 }
 
-// ---- O escopo -----------------------------------------------------------------------------------
+// ---- The scope -------------------------------------------------------------------------------------
 
 fn table(kind: GameType) -> (Game, State) {
-    let heroes = heroes().expect("dados embutidos");
-    let board = Board::builtin("forgotten_island").expect("mapa embutido");
+    let heroes = heroes().expect("embedded data");
+    let board = Board::builtin("forgotten_island").expect("embedded map");
     let (game, mut st) =
-        create_game(board, &heroes, &["Arien"], &["Brogan"], kind, 7).expect("partida");
+        create_game(board, &heroes, &["Arien"], &["Brogan"], kind, 7).expect("game");
     st.events = Events::numbers_only();
     (game, st)
 }
@@ -228,7 +230,7 @@ fn the_scope_is_the_pythons() {
     let why = loaded.scope(&quick).unwrap_err();
     assert!(why.contains("game type"), "{why}");
 
-    // Um herói fora do manifesto.
+    // A hero outside the manifest.
     edit_manifest(&model, |m| m["supported_heroes"] = json!(["Arien"]));
     let narrow = load(&dir).unwrap();
     let why = narrow.scope(&long).unwrap_err();
@@ -238,7 +240,7 @@ fn the_scope_is_the_pythons() {
     );
 }
 
-// ---- O `ismcts` do servidor contra o `SearchBot` do crate ----------------------------------------
+// ---- The server's `ismcts` against the crate's `SearchBot` ---------------------------------------
 
 fn search_settings(iterations: u32) -> Search {
     Search {
@@ -251,14 +253,14 @@ fn search_settings(iterations: u32) -> Search {
 
 fn model_env(dir: &Dir, workers: usize, ceiling: Option<(usize, usize)>) -> BotEnv {
     dir.artifact();
-    let model = HybridModel::load(&dir.spec(), ceiling).expect("o modelo carrega");
+    let model = HybridModel::load(&dir.spec(), ceiling).expect("the model loads");
     BotEnv {
         workers,
         hybrid: Some(Arc::new(model)),
     }
 }
 
-/// A partida do servidor: o agente de busca que `Brain::build_in` monta, jogando `rounds` rodadas.
+/// The server's game: the search agent that `Brain::build_in` assembles, playing `rounds` rounds.
 fn server_moves(kind: GameType, env: &BotEnv, iterations: u32, rounds: u16) -> (String, Reason) {
     let (game, mut st) = table(kind);
     let brain = Brain::build_in(
@@ -268,22 +270,22 @@ fn server_moves(kind: GameType, env: &BotEnv, iterations: u32, rounds: u16) -> (
         SEED,
         env,
     )
-    .expect("busca");
+    .expect("search");
     let Brain::Search(mut bot) = brain else {
-        panic!("o ismcts é uma busca");
+        panic!("ismcts is a search");
     };
     let mut log = MoveLog::default();
     let limits = Limits {
         max_rounds: Some(rounds),
         ..Limits::default()
     };
-    let outcome = play(&game, &mut st, &mut *bot, limits, &mut log).expect("joga");
-    assert_eq!(bot.take_failure(), None, "o bot falhou numa decisão");
+    let outcome = play(&game, &mut st, &mut *bot, limits, &mut log).expect("plays");
+    assert_eq!(bot.take_failure(), None, "the bot failed on a decision");
     (format!("{:?}", log.0), outcome.reason)
 }
 
-/// O mesmo agente montado direto pelas peças do crate (sem pool, sem `ServerLeaf`): uma `NetValue`
-/// por folha, como o gerador de partidas faz.
+/// The same agent assembled directly from the crate's pieces (no pool, no `ServerLeaf`): one `NetValue`
+/// per leaf, as the game generator does.
 fn crate_moves(
     workers: usize,
     ceiling: Option<(usize, usize)>,
@@ -297,13 +299,13 @@ fn crate_moves(
         ..ThumbConfig::production()
     };
     let weights = Arc::new(Net::load(&fixtures().join("h3-b.goa2net")).expect("rede"));
-    let schemas = Schemas::load(&fixtures()).expect("esquemas");
+    let schemas = Schemas::load(&fixtures()).expect("schemas");
     let value = || {
         let net = NetValue::new(
             Arc::clone(&weights),
-            Translator::new(&schemas).expect("tradutor"),
+            Translator::new(&schemas).expect("translator"),
         )
-        .expect("a rede combina com os esquemas");
+        .expect("the network matches the schemas");
         match ceiling {
             Some((records, edges)) => net.with_ceiling(records, edges),
             None => net,
@@ -351,8 +353,8 @@ fn crate_moves(
         max_rounds: Some(rounds),
         ..Limits::default()
     };
-    play(&game, &mut st, &mut bot, limits, &mut log).expect("joga");
-    assert_eq!(bot.take_failure(), None, "o bot falhou numa decisão");
+    play(&game, &mut st, &mut bot, limits, &mut log).expect("plays");
+    assert_eq!(bot.take_failure(), None, "the bot failed on a decision");
     format!("{:?}", log.0)
 }
 
@@ -363,13 +365,13 @@ fn same_as_the_crate(workers: usize) {
     let (server, reason) = server_moves(GameType::Long, &env, 6, 2);
     assert_eq!(reason, Reason::MaxRounds);
     let direct = crate_moves(workers, ceiling, 6, 2);
-    assert!(server.len() > 200, "poucas decisões: {server}");
-    assert_eq!(server, direct, "{workers} trabalhador(es)");
-    // Com o modelo o agente joga outra partida que sem ele (a folha de material): a rede conta.
+    assert!(server.len() > 200, "too few decisions: {server}");
+    assert_eq!(server, direct, "{workers} worker(s)");
+    // With the model the agent plays a different game than without it (the material leaf): the network counts.
     let (material, _) = server_moves(GameType::Long, &BotEnv::with_workers(workers), 6, 2);
     assert_ne!(
         server, material,
-        "a rede não mudou nenhuma jogada em 2 rodadas"
+        "the network did not change any move in 2 rounds"
     );
 }
 
@@ -388,12 +390,12 @@ fn the_server_decides_like_the_crate_with_four_workers() {
     same_as_the_crate(4);
 }
 
-/// Oito trabalhadores: no Mac e no PC com todas as cpus (`--ignored`).
-/// A régua do pool, à mão (`--ignored --nocapture`): a mesma partida (as mesmas jogadas, conferido)
-/// com o agente do servidor (a folha empresta a `NetValue` de um pool) e com o montado direto (uma
-/// `NetValue` por folha), alternados, e a mediana do tempo de cada um.
+/// Eight workers: on the Mac and on the PC with all the cpus (`--ignored`).
+/// The pool benchmark, by hand (`--ignored --nocapture`): the same game (the same moves, checked)
+/// with the server's agent (the leaf borrows the `NetValue` from a pool) and with the directly assembled one (one
+/// `NetValue` per leaf), alternating, and the median time of each.
 #[test]
-#[ignore = "régua: roda à mão (docs/construcao.md)"]
+#[ignore = "benchmark: run by hand (docs/construcao.md)"]
 fn the_pool_costs_the_same_as_a_direct_net() {
     let dir = Dir::new("ruler");
     let ceiling = Some((2048, 12_288));
@@ -414,13 +416,13 @@ fn the_pool_costs_the_same_as_a_direct_net() {
     };
     let (pooled, direct) = (median(&mut pooled), median(&mut direct));
     println!(
-        "pool {pooled:.3} s, direta {direct:.3} s, razão {:.3}",
+        "pool {pooled:.3} s, direct {direct:.3} s, ratio {:.3}",
         pooled / direct
     );
 }
 
 #[test]
-#[ignore = "oito threads de busca: roda no Mac (docs/construcao.md)"]
+#[ignore = "eight search threads: runs on the Mac (docs/construcao.md)"]
 fn the_server_decides_like_the_crate_with_eight_workers() {
     same_as_the_crate(8);
 }
@@ -437,25 +439,25 @@ fn outside_the_scope_the_search_plays_with_the_material_leaf() {
 #[test]
 fn a_position_over_the_ceiling_is_an_error_for_the_fallback() {
     let dir = Dir::new("ceiling");
-    // Um teto de 1 registro: nenhuma posição cabe, e cada folha falha com o motivo do teto.
+    // A cap of 1 record: no position fits, and each leaf fails with the cap's reason.
     let env = model_env(&dir, 1, Some((1, 1)));
     let (game, st) = table(GameType::Long);
     let Brain::Search(mut bot) =
-        Brain::build_in(&game, BotKind::Ismcts, &search_settings(6), SEED, &env).expect("busca")
+        Brain::build_in(&game, BotKind::Ismcts, &search_settings(6), SEED, &env).expect("search")
     else {
-        panic!("o ismcts é uma busca");
+        panic!("ismcts is a search");
     };
-    // Quem planeja primeiro é o Brogan (posição 1).
+    // Whoever plans first is Brogan (position 1).
     let why = bot
         .plan(&game, &st, 1)
-        .expect_err("acima do teto a busca falha");
+        .expect_err("above the cap the search fails");
     let Failure::Error(text) = why else {
         panic!("{why:?}")
     };
     assert!(text.contains("leaf ceiling"), "{text}");
 }
 
-// ---- Partidas inteiras, pelo servidor -----------------------------------------------------------
+// ---- Whole games, through the server ------------------------------------------------------------
 
 fn long_bots_body(search: &Value) -> String {
     json!({
@@ -469,7 +471,7 @@ fn long_bots_body(search: &Value) -> String {
     .to_string()
 }
 
-/// Lê o espectador até `GAME_OVER` (ou o tempo estourar): quantas atualizações vieram.
+/// Reads the spectator until `GAME_OVER` (or time runs out): how many updates came.
 fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
     let deadline = Instant::now() + within;
     let mut updates = 0;
@@ -477,7 +479,7 @@ fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
         let Some(next) = spectator.try_next() else {
             continue;
         };
-        let message = next.expect("o servidor não fecha o espectador");
+        let message = next.expect("the server does not close the spectator");
         if message["type"] == "STATE_UPDATE" {
             updates += 1;
             if message["view"]["phase"] == "GAME_OVER" {
@@ -485,10 +487,10 @@ fn watch_to_the_end(spectator: &mut Ws, within: Duration) -> usize {
             }
         }
     }
-    panic!("a partida só de bots hybrid não acabou em {within:?} ({updates} atualizações)");
+    panic!("the hybrid bots-only game did not end within {within:?} ({updates} updates)");
 }
 
-/// `games` partidas LONG só de bots `ismcts` com a rede, ao mesmo tempo, cada uma até o fim.
+/// `games` LONG games of only `ismcts` bots with the network, at the same time, each to the end.
 async fn hybrid_games_reach_the_end(
     games: usize,
     searches: usize,
@@ -521,11 +523,11 @@ async fn hybrid_games_reach_the_end(
         })
         .collect();
     for watcher in watchers {
-        assert!(watcher.join().expect("o espectador") > 10);
+        assert!(watcher.join().expect("the spectator") > 10);
     }
 }
 
-/// Um número de uma variável de ambiente, ou o padrão.
+/// A number from an environment variable, or the default.
 fn knob(name: &str, default: usize) -> usize {
     std::env::var(name)
         .ok()
@@ -533,13 +535,13 @@ fn knob(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-/// A partida inteira de bots com a rede, à mão (`--ignored`): `GOA2_B11B_GAMES` partidas ao mesmo
-/// tempo (padrão 1), `GOA2_B11B_WORKERS` trabalhadores (padrão 2), `GOA2_B11B_SEARCHES` buscas
-/// simultâneas (padrão 2), `GOA2_B11B_ITERATIONS` simulações (padrão 9) e `GOA2_B11B_TIMEOUT` o prazo
-/// de cada decisão em segundos (padrão 15, o máximo que o `POST /games` aceita). Com `GOA2_B11B_LOG=1` o
-/// servidor loga cada decisão (`search_wall=`) no `stderr`.
+/// The whole game of bots with the network, by hand (`--ignored`): `GOA2_B11B_GAMES` games at the same
+/// time (default 1), `GOA2_B11B_WORKERS` workers (default 2), `GOA2_B11B_SEARCHES` simultaneous
+/// searches (default 2), `GOA2_B11B_ITERATIONS` simulations (default 9) and `GOA2_B11B_TIMEOUT` the deadline
+/// of each decision in seconds (default 15, the maximum `POST /games` accepts). With `GOA2_B11B_LOG=1` the
+/// server logs each decision (`search_wall=`) to `stderr`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "uma partida inteira com a rede: minutos (docs/construcao.md)"]
+#[ignore = "a whole game with the network: minutes (docs/construcao.md)"]
 async fn hybrid_games_of_bots_reach_the_end() {
     if knob("GOA2_B11B_LOG", 0) == 1 {
         goa2_server::logging::set_level(goa2_server::logging::Level::Debug);

@@ -1,4 +1,4 @@
-//! Os passos de `steps/phases.py`: o turno do herói em resolução.
+//! The steps of `steps/phases.py`: the hero's turn in resolution.
 
 use crate::domain::state::{Game, State};
 use crate::domain::wire::{EventType, GameEvent};
@@ -19,21 +19,21 @@ pub fn turn_steps(game: &Game, st: &State, hero: u8, flip_after: bool) -> Vec<Fr
     steps
 }
 
-/// `resolve_next_action` empilha isto para um vencedor único.
+/// `resolve_next_action` pushes this for a single winner.
 pub fn hero_turn_steps(game: &Game, st: &State, hero: u8) -> Vec<Frame> {
     turn_steps(game, st, hero, false)
 }
 
 /// `FinalizeHeroTurnStep` (`steps/phases.py`).
 pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
-    // `state.acting_piece_id = None`: a peça que agia solta-se com o fim do turno.
+    // `state.acting_piece_id = None`: the piece that was acting is released with the end of the turn.
     st.set_acting_piece(None);
     let card = st.heroes[hero as usize].current;
     crate::engine::phases::resolve_current_card(st, hero);
     if let Some(c) = card {
         crate::engine::active::activate_effects_by_card(st, c);
     }
-    // `effect.passive_uses_this_turn`: só efeito com passiva concedida usa; nenhum portado.
+    // `effect.passive_uses_this_turn`: only an effect with a granted passive uses it; no ported one does.
     let h = &st.heroes[hero as usize];
     for c in h
         .played
@@ -44,8 +44,8 @@ pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     {
         st.cards[c as usize].passive_uses_this_turn = 0;
     }
-    // O palpite revelado fica na mesa até outro herói acabar um turno: limpar no turno de quem
-    // adivinhou tiraria a carta da visão antes de ela sair.
+    // The revealed guess stays in play until another hero ends a turn: clearing it on the turn of whoever
+    // guessed would remove the card from the view before it went out.
     if st.card_guess.as_ref().is_some_and(|g| g.guesser != hero) {
         st.card_guess = None;
     }

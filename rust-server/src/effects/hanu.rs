@@ -1,17 +1,17 @@
-//! Efeitos de Hanu. Referência: `goa2/scripts/hanu_effects.py`.
+//! Hanu's effects. Reference: `goa2/scripts/hanu_effects.py`.
 
 use super::prelude::*;
 use super::{HeroEffects, optional_move_one};
 use crate::engine::filters::Tag;
 use crate::engine::steps::utility::Comparison;
 
-/// `_optional_self_move_1`: "você pode andar 1 casa" depois do efeito.
+/// `_optional_self_move_1`: "you may move 1 space" after the effect.
 fn move_after(steps: &mut Vec<Frame>, me: EntityId) {
     steps.extend(optional_move_one(me, Key::HanuMoveDest));
 }
 
-/// `_MonkeySwapEffect`: trocar de lugar duas unidades aliadas no raio (Hanu nunca é uma delas: a
-/// seleção de unidade tira quem age); o Monkey Business depois deixa andar 1 casa.
+/// `_MonkeySwapEffect`: swap places of two allied units in the radius (Hanu is never one of them: the
+/// unit selection removes whoever acts); Monkey Business then lets you move 1 space.
 fn monkey_swap(me: EntityId, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         SelectStep::unit(
@@ -58,8 +58,8 @@ fn swap_with_enemy_hero(radius: Option<i32>, output_key: Key) -> SelectStep {
     )
 }
 
-/// `_EnemyHeroSwapEffect`: trocar de lugar com um herói inimigo no raio; o See Nothing depois deixa
-/// andar 1 casa.
+/// `_EnemyHeroSwapEffect`: swap places with an enemy hero in the radius; See Nothing then lets you
+/// move 1 space.
 fn enemy_hero_swap(me: EntityId, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         swap_with_enemy_hero(radius, Key::SwapEnemy).into(),
@@ -75,8 +75,8 @@ fn enemy_hero_swap(me: EntityId, radius: Option<i32>, with_move: bool) -> Vec<Fr
     steps
 }
 
-/// `_bullet_b_filters`: "um herói/lacaio ao lado de um herói aliado" (o `AdjacencyFilter` não conta
-/// o próprio Hanu como âncora); o Trusted Sidekick ainda exige "e não ao seu lado".
+/// `_bullet_b_filters`: "a hero/minion next to an allied hero" (the `AdjacencyFilter` does not count
+/// Hanu himself as an anchor); Trusted Sidekick also requires "and not next to you".
 fn bullet_b_filters(kind: UnitKind, not_adjacent: bool) -> Vec<Filter> {
     let mut filters = vec![
         Filter::UnitType(kind),
@@ -88,7 +88,7 @@ fn bullet_b_filters(kind: UnitKind, not_adjacent: bool) -> Vec<Filter> {
     filters
 }
 
-/// Um ataque de Hanu: o dano, o alcance e os filtros de alvo.
+/// A Hanu attack: the damage, the range and the target filters.
 fn attack(play: &Play, damage: i32, range: i32, filters: Vec<Filter>) -> AttackSequence {
     AttackSequence {
         is_ranged: play.game.cards[play.card as usize].is_ranged,
@@ -97,8 +97,8 @@ fn attack(play: &Play, damage: i32, range: i32, filters: Vec<Filter>) -> AttackS
     }
 }
 
-/// `_AltTargetAttackEffect`: "escolha um": um só ataque cujo alvo passa na bala A (ao seu lado)
-/// ou na B (no alcance, ao lado de um herói aliado).
+/// `_AltTargetAttackEffect`: "choose one": a single attack whose target passes bullet A (next to you)
+/// or B (in range, next to an allied hero).
 fn alt_target_attack(play: &Play, stats: CardStats, bullet_b: UnitKind) -> Vec<Frame> {
     let range = if stats.range == 0 { 1 } else { stats.range };
     vec![
@@ -115,8 +115,8 @@ fn alt_target_attack(play: &Play, stats: CardStats, bullet_b: UnitKind) -> Vec<F
     ]
 }
 
-/// `_AltTargetBothAttackEffect`: "escolha um ou os dois, em qualquer ordem": a ordem primeiro, e
-/// depois um ataque opcional por bala.
+/// `_AltTargetBothAttackEffect`: "choose one or both, in any order": the order first, and
+/// then an optional attack per bullet.
 fn alt_target_both_attacks(
     play: &Play,
     stats: CardStats,
@@ -167,8 +167,8 @@ fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// `_CoDirectionalMoveEffect` (This Way! e That Way!): Hanu e um herói aliado no raio andam a mesma
-/// distância na mesma direção, inteira ou nenhum. O aliado escolhe a distância; Hanu, a direção.
+/// `_CoDirectionalMoveEffect` (This Way! and That Way!): Hanu and an allied hero in the radius move the same
+/// distance in the same direction, all or nothing. The ally chooses the distance; Hanu, the direction.
 fn co_directional_move(me: EntityId, radius: Option<i32>, max_distance: i64) -> Vec<Frame> {
     let distances: Vec<(i64, &'static str)> = (1..=max_distance).map(|d| (d, "")).collect();
     vec![
@@ -228,8 +228,8 @@ fn co_directional_move(me: EntityId, radius: Option<i32>, max_distance: i64) -> 
     ]
 }
 
-/// `_JourneyEffect`: trocar com um herói inimigo no raio, que fica imune no turno, e agendar a
-/// troca de volta para o fim dele (o Safe Travels depois deixa andar 1 casa).
+/// `_JourneyEffect`: swap with an enemy hero in the radius, who becomes immune for the turn, and schedule the
+/// swap back for the end of it (Safe Travels then lets you move 1 space).
 fn journey(play: &Play, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
     vec![
         swap_with_enemy_hero(radius, Key::JourneyEnemy).into(),
@@ -247,8 +247,8 @@ fn journey(play: &Play, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
     ]
 }
 
-/// Fight and Flight: atacar uma unidade ao lado; se ela sobrevive, fugir 3 casas em linha reta
-/// (obrigatório, se houver como).
+/// Fight and Flight: attack a unit next to you; if it survives, flee 3 tiles in a straight line
+/// (mandatory, if there is a way).
 fn fight_and_flight(play: &Play, stats: CardStats) -> Vec<Frame> {
     let me = play.me;
     vec![
@@ -295,8 +295,8 @@ fn fight_and_flight(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Hurry Up!: a carta ainda não resolvida de um herói no alcance passa a ter iniciativa 11, e, com
-/// a ultimate, quem a joga decide a ação dele.
+/// Hurry Up!: the not yet resolved card of a hero in range gets initiative 11, and, with
+/// the ultimate, whoever plays it decides his action.
 fn hurry_up(stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -342,7 +342,7 @@ impl HeroEffects for Hanu {
             "safe_travels" => journey(play, stats.radius, true),
             "fight_and_flight" => fight_and_flight(play, stats),
             "hurry_up" => hurry_up(stats),
-            // A ultimate é passiva: o controle sai do Hurry Up! e do remapeamento do pedido.
+            // The ultimate is passive: the control comes out of Hurry Up! and the request remapping.
             "the_ultimate_trick" => Vec::new(),
             _ => return None,
         };

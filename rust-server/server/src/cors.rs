@@ -1,14 +1,14 @@
-//! CORS opcional (`GOA2_CORS_ORIGINS` e `GOA2_CORS_ORIGIN_REGEX`), o `CORSMiddleware` do Starlette
-//! que o `server/app.py` do Python monta: credenciais ligadas, todos os métodos e todos os
-//! cabeçalhos. Desligado por padrão (sem as duas variáveis a camada nem existe). O frontend usa o
-//! proxy do Worker e não precisa dele; só vale para quem fura o proxy com uma `VITE_API_URL`
-//! absoluta.
+//! Optional CORS (`GOA2_CORS_ORIGINS` and `GOA2_CORS_ORIGIN_REGEX`), Starlette's `CORSMiddleware`
+//! that Python's `server/app.py` sets up: credentials on, all methods and all
+//! headers. Off by default (without the two variables the layer does not even exist). The frontend uses the
+//! Worker's proxy and does not need it; it only matters for whoever bypasses the proxy with an absolute
+//! `VITE_API_URL`.
 //!
-//! A expressão regular é a do Python (`re.fullmatch`). Sem biblioteca nova: `Pattern` lê o
-//! subconjunto que um nome de origem pede (literais, `.`, `[...]`, `\d \w \s`, grupos, `|`, `* + ?
-//! {m,n}`) e roda em tempo linear no tamanho da origem, sem recuo (uma expressão assim não trava o
-//! servidor). O que ele não lê (referência a grupo, olhar adiante, sinalizadores) o servidor
-//! recusa ao subir, como o Python recusa uma expressão inválida.
+//! The regular expression is Python's (`re.fullmatch`). No new library: `Pattern` reads the
+//! subset an origin name needs (literals, `.`, `[...]`, `\d \w \s`, groups, `|`, `* + ?
+//! {m,n}`) and runs in linear time in the origin's size, without backtracking (such an expression does not hang the
+//! server). What it does not read (group reference, lookahead, flags) the server
+//! refuses at startup, as Python refuses an invalid expression.
 
 use axum::extract::{Request, State};
 use axum::http::header::{
@@ -24,7 +24,7 @@ const REQUEST_METHOD: &str = "access-control-request-method";
 const REQUEST_HEADERS: &str = "access-control-request-headers";
 const REQUEST_PRIVATE_NETWORK: &str = "access-control-request-private-network";
 
-/// A política: `GOA2_CORS_ORIGINS` (lista separada por vírgulas; `*` libera todas) e
+/// The policy: `GOA2_CORS_ORIGINS` (comma-separated list; `*` allows all) and
 /// `GOA2_CORS_ORIGIN_REGEX`.
 #[derive(Clone, Debug)]
 pub struct Cors {
@@ -34,7 +34,7 @@ pub struct Cors {
 }
 
 impl Cors {
-    /// `None` quando nenhuma das duas variáveis diz nada (CORS desligado, o padrão).
+    /// `None` when neither variable says anything (CORS off, the default).
     pub fn from_vars(origins: &str, regex: &str) -> Result<Option<Cors>, String> {
         let origins: Vec<String> = origins
             .split(',')
@@ -65,12 +65,12 @@ impl Cors {
     }
 }
 
-/// O texto de um cabeçalho como o Starlette o lê (latin-1: um byte, um caractere).
+/// A header's text as Starlette reads it (latin-1: one byte, one character).
 fn latin1(value: &HeaderValue) -> String {
     value.as_bytes().iter().map(|&b| char::from(b)).collect()
 }
 
-/// O caminho inverso, para devolver o que veio.
+/// The reverse path, to give back what came.
 fn header_value(text: &str) -> Option<HeaderValue> {
     let bytes: Option<Vec<u8>> = text.chars().map(|c| u8::try_from(c).ok()).collect();
     HeaderValue::from_bytes(&bytes?).ok()
@@ -82,7 +82,7 @@ fn set(headers: &mut HeaderMap, name: &'static str, value: &str) {
     }
 }
 
-/// `Vary: Origin` (`MutableHeaders.add_vary_header`: acrescenta ao que já há).
+/// `Vary: Origin` (`MutableHeaders.add_vary_header`: appends to what is already there).
 fn add_vary(headers: &mut HeaderMap) {
     let vary = match headers.get(VARY) {
         Some(old) => format!("{}, Origin", latin1(old)),
@@ -91,8 +91,8 @@ fn add_vary(headers: &mut HeaderMap) {
     set(headers, "vary", &vary);
 }
 
-/// A camada: `router.layer(middleware::from_fn_with_state(cors, cors::layer))`. O upgrade de
-/// WebSocket passa direto, como no Starlette (que só olha `http`).
+/// The layer: `router.layer(middleware::from_fn_with_state(cors, cors::layer))`. The WebSocket
+/// upgrade passes straight through, as in Starlette (which only looks at `http`).
 pub async fn layer(State(cors): State<Arc<Cors>>, request: Request, next: Next) -> Response {
     let origin = request.headers().get(ORIGIN).map(latin1);
     let websocket = request.headers().contains_key(UPGRADE);
@@ -103,7 +103,7 @@ pub async fn layer(State(cors): State<Arc<Cors>>, request: Request, next: Next) 
         return preflight(&cors, &origin, request.headers());
     }
     let mut response = next.run(request).await;
-    // Sempre as credenciais; a origem só se ela for permitida (a mesma, devolvida por extenso).
+    // Always the credentials; the origin only if it is allowed (the same one, returned in full).
     let headers = response.headers_mut();
     set(headers, "access-control-allow-credentials", "true");
     if cors.allowed(&origin) {
@@ -113,7 +113,7 @@ pub async fn layer(State(cors): State<Arc<Cors>>, request: Request, next: Next) 
     response
 }
 
-/// `CORSMiddleware.preflight_response`: 200 `OK`, ou 400 com o que foi recusado.
+/// `CORSMiddleware.preflight_response`: 200 `OK`, or 400 with what was refused.
 fn preflight(cors: &Cors, origin: &str, request: &HeaderMap) -> Response {
     let text = |name: &str| request.get(name).map(latin1);
     let mut headers = HeaderMap::new();
@@ -135,7 +135,7 @@ fn preflight(cors: &Cors, origin: &str, request: &HeaderMap) -> Response {
     if !text(REQUEST_METHOD).is_some_and(|m| ALLOW_METHODS.contains(&m.as_str())) {
         failures.push("method");
     }
-    // Todos os cabeçalhos são permitidos: o que o navegador pediu volta como veio.
+    // All headers are allowed: what the browser asked for comes back as it came.
     if let Some(requested) = text(REQUEST_HEADERS) {
         set(&mut headers, "access-control-allow-headers", &requested);
     }
@@ -161,9 +161,9 @@ fn preflight(cors: &Cors, origin: &str, request: &HeaderMap) -> Response {
     response
 }
 
-// ---- A expressão regular ---------------------------------------------------------------------
+// ---- The regular expression ------------------------------------------------------------------------
 
-/// Teto do programa compilado: `a{1000}{1000}` não vira um milhão de instruções.
+/// Cap on the compiled program: `a{1000}{1000}` does not become a million instructions.
 const MAX_PROGRAM: usize = 10_000;
 
 #[derive(Clone, Debug)]
@@ -190,7 +190,7 @@ enum Inst {
     Match,
 }
 
-/// `re.compile(...).fullmatch(...)` do subconjunto descrito no topo do arquivo.
+/// `re.compile(...).fullmatch(...)` of the subset described at the top of the file.
 #[derive(Clone, Debug)]
 pub struct Pattern {
     program: Vec<Inst>,
@@ -242,28 +242,28 @@ impl Parser {
 
     fn atom(&mut self) -> Result<Node, String> {
         let Some(c) = self.peek() else {
-            return Err("fim inesperado da expressão".into());
+            return Err("unexpected end of the expression".into());
         };
         self.pos += 1;
         Ok(match c {
             '(' => {
                 if self.eat('?') {
-                    // Só o grupo sem captura e o nomeado; olhar adiante, sinalizadores e o resto não.
+                    // Only the non-capturing and the named group; lookahead, flags and the rest are not.
                     if !self.eat(':') {
                         if !(self.eat('P') && self.eat('<')) {
-                            return Err("construção `(?...` não suportada".into());
+                            return Err("construct `(?...` not supported".into());
                         }
                         while self.peek().is_some_and(|c| c != '>') {
                             self.pos += 1;
                         }
                         if !self.eat('>') {
-                            return Err("nome de grupo sem fecha".into());
+                            return Err("group name with no closing `>`".into());
                         }
                     }
                 }
                 let inner = self.alt()?;
                 if !self.eat(')') {
-                    return Err("parêntese sem fecha".into());
+                    return Err("parenthesis with no closing `)`".into());
                 }
                 inner
             }
@@ -271,16 +271,16 @@ impl Parser {
             '.' => Node::Any,
             '^' => Node::Start,
             '$' => Node::End,
-            '*' | '+' | '?' => return Err("repetição sem nada antes".into()),
+            '*' | '+' | '?' => return Err("repetition with nothing before it".into()),
             '\\' => self.escape(false)?,
             c => Node::Char(c),
         })
     }
 
-    /// Depois de `\`. Dentro de uma classe (`in_class`) só as formas que cabem lá.
+    /// After `\`. Inside a class (`in_class`) only the forms that fit there.
     fn escape(&mut self, in_class: bool) -> Result<Node, String> {
         let Some(c) = self.peek() else {
-            return Err("`\\` no fim da expressão".into());
+            return Err("`\\` at the end of the expression".into());
         };
         self.pos += 1;
         let class = |ranges: &[(char, char)], negated: bool| Node::Class(ranges.to_vec(), negated);
@@ -297,7 +297,7 @@ impl Parser {
             'A' if !in_class => Node::Start,
             'Z' if !in_class => Node::End,
             c if c.is_ascii_alphanumeric() => {
-                return Err(format!("escape `\\{c}` não suportado"));
+                return Err(format!("escape `\\{c}` not supported"));
             }
             c => Node::Char(c),
         })
@@ -309,7 +309,7 @@ impl Parser {
         let mut first = true;
         loop {
             let Some(c) = self.peek() else {
-                return Err("`[` sem fecha".into());
+                return Err("`[` with no closing `]`".into());
             };
             self.pos += 1;
             if c == ']' && !first {
@@ -323,12 +323,12 @@ impl Parser {
                         ranges.extend(r);
                         continue;
                     }
-                    _ => return Err("escape não suportado numa classe".into()),
+                    _ => return Err("escape not supported in a class".into()),
                 }
             } else {
                 c
             };
-            // `a-z`, mas `-` antes do `]` é o próprio `-`.
+            // `a-z`, but `-` before the `]` is `-` itself.
             if self.peek() == Some('-') && self.chars.get(self.pos + 1).is_some_and(|c| *c != ']') {
                 self.pos += 1;
                 let mut hi = self.peek().unwrap_or(lo);
@@ -336,11 +336,11 @@ impl Parser {
                 if hi == '\\' {
                     hi = match self.escape(true)? {
                         Node::Char(c) => c,
-                        _ => return Err("intervalo inválido na classe".into()),
+                        _ => return Err("invalid range in the class".into()),
                     };
                 }
                 if hi < lo {
-                    return Err("intervalo ao contrário na classe".into());
+                    return Err("reversed range in the class".into());
                 }
                 ranges.push((lo, hi));
             } else {
@@ -350,8 +350,8 @@ impl Parser {
         Ok(Node::Class(ranges, negated))
     }
 
-    /// `* + ?` e `{m}`, `{m,}`, `{,n}`, `{m,n}` (um `{` que não é isso é o próprio `{`), com o `?`
-    /// preguiçoso, que não muda se a expressão inteira casa.
+    /// `* + ?` and `{m}`, `{m,}`, `{,n}`, `{m,n}` (a `{` that is not this is a `{` itself), with the lazy
+    /// `?`, which does not change whether the whole expression matches.
     fn quantified(&mut self, atom: Node) -> Result<Node, String> {
         let (min, max) = match self.peek() {
             Some('*') => (0, None),
@@ -397,7 +397,7 @@ impl Parser {
 
 fn emit(node: &Node, out: &mut Vec<Inst>) -> Result<(), String> {
     if out.len() > MAX_PROGRAM {
-        return Err("expressão grande demais".into());
+        return Err("expression too large".into());
     }
     match node {
         Node::Char(c) => out.push(Inst::Char(*c)),
@@ -468,19 +468,19 @@ impl Pattern {
         };
         let node = parser.alt()?;
         if parser.pos < parser.chars.len() {
-            return Err("parêntese fechado sem abrir".into());
+            return Err("closing parenthesis with no opening".into());
         }
         let mut program = Vec::new();
         emit(&node, &mut program)?;
         program.push(Inst::Match);
         if program.len() > MAX_PROGRAM {
-            return Err("expressão grande demais".into());
+            return Err("expression too large".into());
         }
         Ok(Pattern { program })
     }
 
-    /// `fullmatch`: a expressão tem de cobrir o texto todo. Simula todos os caminhos de uma vez
-    /// (um conjunto de estados por caractere): tempo de `texto x programa`, sem recuo.
+    /// `fullmatch`: the expression must cover the whole text. Simulates all the paths at once
+    /// (a set of states per character): `text x program` time, without backtracking.
     pub fn full_match(&self, text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
         let size = self.program.len();
@@ -509,8 +509,8 @@ impl Pattern {
             .any(|pc| matches!(self.program[*pc], Inst::Match))
     }
 
-    /// Os estados a que se chega de `pc` sem consumir caractere (`seen` guarda a rodada em que cada
-    /// um já entrou, e o laço `(a*)*` termina).
+    /// The states reached from `pc` without consuming a character (`seen` keeps the round in which each
+    /// one already entered, and the `(a*)*` loop terminates).
     fn close(
         &self,
         pc: usize,
@@ -575,7 +575,7 @@ mod tests {
         ] {
             assert!(!matches(origin, bad), "{bad}");
         }
-        // `fullmatch`: nada de casar só o começo.
+        // `fullmatch`: no matching only the start.
         assert!(!matches("abc", "abcd") && matches("abc", "abc") && !matches("abc", "ab"));
         assert!(matches(
             r"https://.*\.example\.com",
@@ -590,7 +590,7 @@ mod tests {
         assert!(matches(r"(?:ab)*", "") && matches(r"(?:ab)*", "abab") && !matches("(ab)*", "aba"));
         assert!(matches(r"^a$", "a") && matches(r"a|b|", "") && matches(r"a{,2}", "aa"));
         assert!(matches(r"a{x", "a{x") && matches(r"[\w.-]+@x", "a.b-c_d@x"));
-        // O laço de vazio dentro de vazio termina.
+        // The empty-inside-empty loop terminates.
         assert!(matches(r"(a*)*b", "aaab") && !matches(r"(a*)*b", "aaa"));
     }
 
@@ -609,7 +609,7 @@ mod tests {
         ] {
             assert!(Pattern::new(bad).is_err(), "{bad}");
         }
-        // Não trava: a expressão que faria o recuo explodir roda em tempo linear.
+        // Does not hang: the expression that would make backtracking explode runs in linear time.
         let evil = Pattern::new("(a+)+$").unwrap();
         assert!(!evil.full_match(&format!("{}b", "a".repeat(5_000))));
         assert!(Pattern::new("((a{1000}){1000}){1000}").is_err());

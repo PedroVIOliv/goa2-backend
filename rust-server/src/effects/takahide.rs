@@ -1,14 +1,14 @@
-//! Efeitos de Takahide. Referência: `goa2/scripts/takahide_effects.py`.
+//! Takahide's effects. Reference: `goa2/scripts/takahide_effects.py`.
 
 use super::prelude::*;
 use crate::data::CardState;
 use crate::domain::state::{CardId, Game, State};
 use crate::domain::wire::{EventType, GameEvent};
 
-/// `_ally_discard_gate`: "um herói aliado no alcance pode descartar uma carta; se ele tem uma
-/// carta no descarte, ..." É como toda carta de apoio começa. Quem age escolhe o aliado
-/// (obrigatório); o jogador do aliado decide descartar (opcional). A chave `TkHasDiscard` sai do
-/// descarte do aliado depois dessa escolha.
+/// `_ally_discard_gate`: "an allied hero in range may discard a card; if he has a
+/// card in the discard, ..." This is how every support card starts. The actor chooses the ally
+/// (mandatory); the ally's player decides to discard (optional). The `TkHasDiscard` key comes from the
+/// ally's discard after that choice.
 fn ally_discard_gate(distance: i32, attack_cards_only: bool) -> Vec<Frame> {
     let prompt = if attack_cards_only {
         "You may discard an attack card"
@@ -62,8 +62,8 @@ fn ally_discard_gate(distance: i32, attack_cards_only: bool) -> Vec<Frame> {
     ]
 }
 
-/// `_optional_move`: "pode andar até N casas" como efeito (não é ação de movimento). Quem anda
-/// escolhe o destino (`player`, se não for quem age).
+/// `_optional_move`: "may move up to N spaces" as an effect (not a movement action). Whoever moves
+/// chooses the destination (`player`, if not the actor).
 fn optional_move(
     distance: i32,
     unit: UnitRef,
@@ -106,7 +106,7 @@ fn optional_move(
     ]
 }
 
-/// `SupportMoveEffect`: Come to Aid, Bring the Relief e Commit Reserves.
+/// `SupportMoveEffect`: Come to Aid, Bring the Relief and Commit Reserves.
 fn support_move(
     play: &Play,
     stats: CardStats,
@@ -128,8 +128,8 @@ fn support_move(
     steps
 }
 
-/// `SupportEconomyEffect`: Pledge of Allegiance e Loyal Retainer. A recuperação lê o descarte do
-/// próprio Takahide e pode pegar uma carta virada.
+/// `SupportEconomyEffect`: Pledge of Allegiance and Loyal Retainer. The retrieval reads the discard of
+/// Takahide himself and may take a face-up card.
 fn support_economy(play: &Play, stats: CardStats, coins: u8) -> Vec<Frame> {
     let mut steps = ally_discard_gate(stats.range, false);
     let retrieve = SelectStep {
@@ -172,8 +172,8 @@ fn support_economy(play: &Play, stats: CardStats, coins: u8) -> Vec<Frame> {
     steps
 }
 
-/// `SupportRepositionEffect`: Calculated Risk e Tactical Gambit. "Carta de ataque" é a de ação
-/// primária Ataque.
+/// `SupportRepositionEffect`: Calculated Risk and Tactical Gambit. "Attack card" is the one with
+/// Attack primary action.
 fn support_reposition(stats: CardStats, ignore_obstacles: bool) -> Vec<Frame> {
     let mut steps = ally_discard_gate(stats.radius.unwrap_or(0), true);
     steps.extend(optional_move(
@@ -186,9 +186,9 @@ fn support_reposition(stats: CardStats, ignore_obstacles: bool) -> Vec<Frame> {
     steps
 }
 
-/// `DiscardPunishEffect`: Proven Warrior, Chosen Champion (uma vítima) e The Right Hand (até
-/// duas). Quem age escolhe a cor (pelo descarte de um aliado) e as vítimas às cegas; "se puder"
-/// é o `ForceDiscardByColorStep`.
+/// `DiscardPunishEffect`: Proven Warrior, Chosen Champion (one victim) and The Right Hand (up to
+/// two). The actor chooses the color (from an ally's discard) and the victims blindly; "if able"
+/// is the `ForceDiscardByColorStep`.
 fn discard_punish(stats: CardStats, max_victims: usize) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let mut steps: Vec<Frame> = vec![
@@ -199,8 +199,8 @@ fn discard_punish(stats: CardStats, max_victims: usize) -> Vec<Frame> {
                 Filter::friendly(),
                 Filter::UnitType(UnitKind::Hero),
                 Filter::within(radius),
-                // Herói sem nada legível no descarte é escolha morta: o passo seguinte, que é
-                // obrigatório, abortaria a ação.
+                // A hero with nothing readable in the discard is a dead choice: the next step, which is
+                // mandatory, would abort the action.
                 Filter::CardsInContainer {
                     container: CardContainer::Discard,
                     min_cards: Some(1),
@@ -240,7 +240,7 @@ fn discard_punish(stats: CardStats, max_victims: usize) -> Vec<Frame> {
                 },
             ],
         ));
-        // Recusar uma vítima encerra a escolha: pular a primeira é escolher zero.
+        // Declining a victim ends the choice: skipping the first is choosing zero.
         steps.push(match previous.last() {
             Some(prev) => active_if(*prev, select),
             None => select,
@@ -258,9 +258,9 @@ fn discard_punish(stats: CardStats, max_victims: usize) -> Vec<Frame> {
     steps
 }
 
-/// `UnresolvedSwapEffect`: Set an Example, Lead from the Front e Hold My Saké (que também lê o
-/// descarte). O complemento roda qualquer que seja o resultado do ataque, mas não quando a
-/// escolha obrigatória aborta a ação.
+/// `UnresolvedSwapEffect`: Set an Example, Lead from the Front and Hold My Saké (which also reads the
+/// discard). The complement runs whatever the attack's result is, but not when the
+/// mandatory choice aborts the action.
 fn unresolved_swap(stats: CardStats, allow_discard_source: bool) -> Vec<Frame> {
     let swap = SelectStep {
         card_then: allow_discard_source.then_some(CardContainer::Discard),
@@ -296,8 +296,8 @@ fn unresolved_swap(stats: CardStats, allow_discard_source: bool) -> Vec<Frame> {
     ]
 }
 
-/// `SpatialDenialEffect`: Spinning Blade (adjacente) e Blade Helix (o raio da carta). Neste turno
-/// as casas vazias do raio são obstáculo para as unidades inimigas.
+/// `SpatialDenialEffect`: Spinning Blade (adjacent) and Blade Helix (the card's radius). This turn
+/// the empty tiles of the radius are obstacles for enemy units.
 fn spatial_denial(play: &Play, stats: CardStats, use_card_radius: bool) -> Vec<Frame> {
     let radius = if use_card_radius {
         stats.radius.unwrap_or(0)
@@ -319,8 +319,8 @@ fn spatial_denial(play: &Play, stats: CardStats, use_card_radius: bool) -> Vec<F
     ]
 }
 
-/// `_deck_golds`: as cartas douradas do herói que estão no baralho (a lista mestra: estar nele é
-/// uma questão de estado).
+/// `_deck_golds`: the hero's gold cards that are in the deck (the master list: being in it is
+/// a matter of state).
 fn deck_golds<'a>(game: &'a Game, st: &'a State, hero: u8) -> impl Iterator<Item = CardId> + 'a {
     game.heroes[hero as usize].deck.clone().filter(move |c| {
         game.cards[*c as usize].color == Some(Color::Gold)
@@ -328,8 +328,8 @@ fn deck_golds<'a>(game: &'a Game, st: &'a State, hero: u8) -> impl Iterator<Item
     })
 }
 
-/// `_gold_swap_steps`: "troque esta carta por outra carta dourada do seu baralho". Montado na
-/// hora de resolver: sem douradas no baralho (depois da ultimate) o texto não faz nada.
+/// `_gold_swap_steps`: "swap this card for another gold card from your deck". Built at
+/// resolution time: with no golds in the deck (after the ultimate) the text does nothing.
 fn gold_swap_steps(play: &Play, outgoing: CardId, facedown_rider: bool) -> Vec<Frame> {
     if deck_golds(play.game, play.st, play.hero).next().is_none() {
         return Vec::new();
@@ -355,8 +355,8 @@ fn gold_swap_steps(play: &Play, outgoing: CardId, facedown_rider: bool) -> Vec<F
     ]
 }
 
-/// `ReadyForWarEffect.on_ultimate_unlocked`: a prateada volta ao baralho e as douradas do baralho
-/// vêm para a mão. O baralho é a lista mestra, então só mudam o estado e o lugar da carta.
+/// `ReadyForWarEffect.on_ultimate_unlocked`: the silver one returns to the deck and the deck's golds
+/// come to hand. The deck is the master list, so only the state and the card's place change.
 fn ready_for_war(game: &Game, st: &mut State, hero: u8) {
     let Some(silver) = game.heroes[hero as usize]
         .deck
@@ -401,7 +401,7 @@ fn ready_for_war(game: &Game, st: &mut State, hero: u8) {
     }
 }
 
-/// As cartas de Takahide.
+/// Takahide's cards.
 #[derive(Debug)]
 pub struct Takahide;
 
@@ -421,15 +421,15 @@ impl HeroEffects for Takahide {
             "hold_my_sake" => unresolved_swap(stats, true),
             "spinning_blade" => spatial_denial(play, stats, false),
             "blade_helix" => spatial_denial(play, stats, true),
-            // O movimento é a própria ação primária; a troca vem depois e é obrigatória (andar 0
-            // casas também troca).
+            // The movement is the primary action itself; the swap comes after and is mandatory (moving 0
+            // tiles also swaps).
             "float_like_a_butterfly" => {
                 let mut steps: Vec<Frame> =
                     vec![MoveSequence::new(play.hero, stats.primary_value, Key::TargetHex).into()];
                 steps.extend(gold_swap_steps(play, play.card, false));
                 steps
             }
-            // "No alcance máximo" é exatamente o alcance efetivo.
+            // "At maximum range" is exactly the effective range.
             "sting_like_a_bee" => {
                 let mut steps: Vec<Frame> = vec![
                     SelectStep::unit(
@@ -460,8 +460,8 @@ impl HeroEffects for Takahide {
                 steps.extend(gold_swap_steps(play, play.card, false));
                 steps
             }
-            // A dourada de fora do baralho é achada sem perguntar (antes da ultimate há só uma);
-            // depois dela o Bushido mora no baralho e nunca é jogado.
+            // The gold one outside the deck is found without asking (before the ultimate there is only one);
+            // after it Bushido lives in the deck and is never played.
             "bushido" => {
                 let outgoing = play.game.heroes[play.hero as usize].deck.clone().find(|c| {
                     play.game.cards[*c as usize].color == Some(Color::Gold)
@@ -472,7 +472,7 @@ impl HeroEffects for Takahide {
                     None => Vec::new(),
                 }
             }
-            // Passiva de uma vez só: tudo acontece ao abrir (`on_ultimate_unlocked`).
+            // One-shot passive: everything happens on opening (`on_ultimate_unlocked`).
             "ready_for_war" => Vec::new(),
             _ => return None,
         };

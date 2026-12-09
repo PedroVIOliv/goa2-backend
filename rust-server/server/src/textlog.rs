@@ -1,18 +1,18 @@
-//! O log de texto de cada partida (`GameLogger` do Python, `logs/games/<id>.log`): uma linha por
-//! acontecimento, para quem precisa ler o que aconteceu numa partida sem refazê-la. O conteúdo e o
-//! formato são os do Python (`%(asctime)s | %(levelname)-7s | %(message)s`), menos a hora: aqui ela
-//! sai em UTC (o Python usa a hora local do processo).
+//! Each game's text log (Python's `GameLogger`, `logs/games/<id>.log`): one line per
+//! event, for whoever needs to read what happened in a game without redoing it. The content and
+//! format are Python's (`%(asctime)s | %(levelname)-7s | %(message)s`), except the time: here it
+//! comes out in UTC (Python uses the process's local time).
 //!
-//! **Tem teto** (decisão de memória, `docs/pesquisa/servidor-rust.md` 2.4): 1 MiB por partida
-//! (`GOA2_TEXT_LOG_MAX_BYTES`, 0 tira o teto). Chegando nele, escreve um aviso e para de escrever
-//! (a partida segue). O Python também grava uma lista de eventos em JSON (`<id>.json`) que cresce
-//! sem teto na memória; essa não existe aqui.
+//! **Has a cap** (a memory decision, `docs/pesquisa/servidor-rust.md` 2.4): 1 MiB per game
+//! (`GOA2_TEXT_LOG_MAX_BYTES`, 0 removes the cap). On reaching it, it writes a warning and stops writing
+//! (the game goes on). Python also writes a list of events in JSON (`<id>.json`) that grows
+//! without a cap in memory; that one does not exist here.
 //!
-//! **Desligável** (`GOA2_TEXT_LOG=0`): sem log de texto a partida não guarda nada dele, nem
-//! memória nem arquivo (`Live::textlog` é `None`).
+//! **Can be turned off** (`GOA2_TEXT_LOG=0`): without a text log the game keeps nothing of it, neither
+//! memory nor file (`Live::textlog` is `None`).
 //!
-//! As linhas de um comando se juntam num texto e saem numa escrita só (`flush`), depois do
-//! comando.
+//! The lines of a command are gathered into one text and go out in a single write (`flush`), after the
+//! command.
 
 use goa2::engine::session::{SessionResult, py_repr, py_str};
 use serde_json::Value;
@@ -22,15 +22,15 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 1 MiB por partida.
+/// 1 MiB per game.
 pub const DEFAULT_MAX_BYTES: u64 = 1 << 20;
 
-/// Onde fica o log de texto e o teto dele. `None` na configuração é desligado.
+/// Where the text log is and its cap. `None` in the configuration is off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextLogConfig {
-    /// `GOA2_LOG_DIR` (padrão `logs/games`, como o Python).
+    /// `GOA2_LOG_DIR` (default `logs/games`, as Python).
     pub dir: PathBuf,
-    /// `GOA2_TEXT_LOG_MAX_BYTES`; `None` é sem teto.
+    /// `GOA2_TEXT_LOG_MAX_BYTES`; `None` is no cap.
     pub max_bytes: Option<u64>,
 }
 
@@ -48,14 +48,14 @@ impl TextLogConfig {
         self.dir.join(format!("{game_id}.log"))
     }
 
-    /// Apaga o log de texto de uma partida que saiu do disco (`delete_game_logs` do Python, só do
-    /// `.log`: a lista de eventos em JSON não existe aqui). Arquivo que não existe não é erro.
+    /// Deletes the text log of a game that left the disk (Python's `delete_game_logs`, only the
+    /// `.log`: the JSON event list does not exist here). A file that does not exist is not an error.
     pub fn delete(&self, game_id: &str) {
         let _ = fs::remove_file(self.path(game_id));
     }
 }
 
-/// Dias desde 1970 para (ano, mês, dia) do calendário gregoriano (algoritmo de Howard Hinnant).
+/// Days since 1970 for (year, month, day) of the Gregorian calendar (Howard Hinnant's algorithm).
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -69,7 +69,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
-/// `%(asctime)s` do logging do Python: `2026-12-08 10:15:30,123`.
+/// `%(asctime)s` of Python's logging: `2026-12-08 10:15:30,123`.
 fn asctime() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -85,7 +85,7 @@ fn asctime() -> String {
     )
 }
 
-/// Os caracteres que o Python conta (`str[:n]` corta em pontos de código).
+/// The characters Python counts (`str[:n]` cuts at code points).
 fn truncate_chars(text: &str, n: usize) -> &str {
     match text.char_indices().nth(n) {
         Some((at, _)) => &text[..at],
@@ -93,31 +93,31 @@ fn truncate_chars(text: &str, n: usize) -> &str {
     }
 }
 
-/// `repr()` de uma lista de textos do Python: `['Arien', 'Rowenna']`.
+/// Python's `repr()` of a list of texts: `['Arien', 'Rowenna']`.
 fn py_list(items: &[String]) -> String {
     let items: Vec<String> = items.iter().map(|i| py_repr(i)).collect();
     format!("[{}]", items.join(", "))
 }
 
-/// O log de texto de uma partida.
+/// A game's text log.
 pub struct TextLog {
     path: PathBuf,
     max_bytes: Option<u64>,
-    /// Bytes que o arquivo já tem (o que já estava lá mais o que esta tarefa escreveu).
+    /// Bytes the file already has (what was already there plus what this task wrote).
     written: u64,
-    /// O teto foi atingido ou a escrita falhou: nada mais é escrito.
+    /// The cap was reached or the write failed: nothing more is written.
     stopped: bool,
-    /// As linhas do comando em curso.
+    /// The lines of the command in progress.
     buf: String,
-    /// A última fase escrita, para não repetir (`_phase`, `_round`, `_turn` do Python).
+    /// The last phase written, to avoid repeating (Python's `_phase`, `_round`, `_turn`).
     last_phase: String,
     last_round: u64,
     last_turn: u64,
 }
 
 impl TextLog {
-    /// Abre (cria) o log da partida. Arquivo novo ou vazio abre com o banner `STARTED`; um que já
-    /// tinha texto (a partida voltou de um reinício) abre com `RESTORED`.
+    /// Opens (creates) the game's log. A new or empty file opens with the `STARTED` banner; one that already
+    /// had text (the game came back from a restart) opens with `RESTORED`.
     pub fn open(config: &TextLogConfig, game_id: &str) -> TextLog {
         let path = config.path(game_id);
         let size = fs::metadata(&path).map_or(0, |m| m.len());
@@ -155,8 +155,8 @@ impl TextLog {
         self.line("INFO", message);
     }
 
-    /// Escreve as linhas juntadas, respeitando o teto: o que não cabe não é escrito, e um aviso
-    /// no lugar avisa quem ler. Erro de disco também para o log (a partida não se importa).
+    /// Writes the gathered lines, respecting the cap: what does not fit is not written, and a warning
+    /// in its place warns whoever reads. A disk error also stops the log (the game does not care).
     pub fn flush(&mut self) {
         if self.buf.is_empty() {
             return;
@@ -165,7 +165,7 @@ impl TextLog {
         if let Some(max) = self.max_bytes {
             let room = max.saturating_sub(self.written);
             if text.len() as u64 > room {
-                // Corta no fim de uma linha inteira que ainda cabe.
+                // Cuts at the end of a whole line that still fits.
                 let fits = usize::try_from(room).unwrap_or(usize::MAX).min(text.len());
                 let cut = text[..fits].rfind('\n').map_or(0, |i| i + 1);
                 text.truncate(cut);
@@ -190,7 +190,7 @@ impl TextLog {
                 }
             }
             Err(_) => {
-                // A pasta pode não existir ainda: tenta criá-la uma vez.
+                // The folder may not exist yet: tries to create it once.
                 if let Some(dir) = self.path.parent()
                     && fs::create_dir_all(dir).is_ok()
                     && let Ok(mut file) = OpenOptions::new()
@@ -216,7 +216,7 @@ impl TextLog {
         ));
     }
 
-    /// `log_phase_change`: não repete a mesma fase na mesma rodada e turno.
+    /// `log_phase_change`: does not repeat the same phase in the same round and turn.
     pub fn phase_change(&mut self, phase: &str, round: u16, turn: u8) {
         let (round, turn) = (u64::from(round), u64::from(turn));
         if phase == self.last_phase && round == self.last_round && turn == self.last_turn {
@@ -240,7 +240,7 @@ impl TextLog {
         self.info(&format!("PASS: {hero}"));
     }
 
-    /// `log_input_request`: o pedido no formato do `to_dict()`.
+    /// `log_input_request`: the request in the format of `to_dict()`.
     pub fn input_request(&mut self, request: &Value) {
         let text =
             |key: &str, default: &str| request.get(key).map_or_else(|| default.to_string(), py_str);
@@ -252,7 +252,7 @@ impl TextLog {
         self.line("DEBUG", &format!("  Prompt: {}", text("prompt", "")));
     }
 
-    /// `log_input_response`: a escolha como o Python a escreve, no máximo 200 caracteres.
+    /// `log_input_response`: the choice as Python writes it, at most 200 characters.
     pub fn input_response(&mut self, hero: &str, selection: &Value) {
         let text = py_str(selection);
         self.info(&format!(
@@ -261,7 +261,7 @@ impl TextLog {
         ));
     }
 
-    /// `log_events`: um evento por linha, como o motor o emitiu (sem filtro por jogador).
+    /// `log_events`: one event per line, as the engine emitted it (no filter per player).
     pub fn events(&mut self, events: &[Value]) {
         for event in events {
             let field = |key: &str| event.get(key).filter(|v| !is_falsy(v));
@@ -291,15 +291,15 @@ impl TextLog {
         self.line("ERROR", &format!("ERROR{who}: {message}"));
     }
 
-    /// `log_game_over` (sem a gravação do JSON, que não existe aqui).
+    /// `log_game_over` (without the JSON recording, which does not exist here).
     pub fn game_over(&mut self, winner: Option<&str>) {
         self.info(&"=".repeat(60));
         self.info(&format!("GAME OVER - Winner: {}", winner.unwrap_or("None")));
         self.info(&"=".repeat(60));
     }
 
-    /// `log_session_result` (`result_logging.py`): a fase (sem repetir), os eventos, o pedido que
-    /// ficou em aberto e o fim da partida. `round` e `turn` são os do estado **depois** da jogada.
+    /// `log_session_result` (`result_logging.py`): the phase (without repeating), the events, the request that
+    /// stayed open and the end of the game. `round` and `turn` are those of the state **after** the move.
     pub fn session_result(&mut self, result: &SessionResult, round: u16, turn: u8) {
         self.phase_change(result.phase.name(), round, turn);
         if !result.events.is_empty() {
@@ -313,9 +313,9 @@ impl TextLog {
         }
     }
 
-    /// `log_timing`: uma linha por jogada que chegou ao envio. O Python separa o tempo do motor,
-    /// da montagem das visões e do envio; aqui o servidor mede a jogada inteira (uma tarefa por
-    /// partida, sem fila de travas) e o resto fica em zero, com as mesmas chaves.
+    /// `log_timing`: one line per move that reached the sending. Python separates the engine's time,
+    /// the views' assembly and the sending; here the server measures the whole move (one task per
+    /// game, with no lock queue) and the rest stays at zero, with the same keys.
     pub fn timing(&mut self, action: &str, total_ms: f64, clients: usize, action_id: Option<&str>) {
         let r = |v: f64| format!("{v:.1}");
         self.info(&format!(
@@ -327,7 +327,7 @@ impl TextLog {
         ));
     }
 
-    /// `log_clock`: um aviso do relógio (`STARTED`, `PAUSED`, `RESUMED`, `SUSPENDED`...).
+    /// `log_clock`: a clock notice (`STARTED`, `PAUSED`, `RESUMED`, `SUSPENDED`...).
     pub fn clock(&mut self, event: &str) {
         self.info(&format!("CLOCK: {event}"));
     }
@@ -340,13 +340,13 @@ impl TextLog {
         self.info(&format!("WS_DISCONNECT: {}", hero.unwrap_or("spectator")));
     }
 
-    /// Onde o arquivo está.
+    /// Where the file is.
     pub fn path(&self) -> &Path {
         &self.path
     }
 }
 
-/// `if value:` do Python para o que um evento carrega: ausente, nulo, vazio ou zero não contam.
+/// Python's `if value:` for what an event carries: absent, null, empty or zero do not count.
 fn is_falsy(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -442,6 +442,6 @@ mod tests {
                 .unwrap()
                 .contains("text log reached its 2000-byte cap")
         );
-        // Reabrir um log cheio não escreve mais nada além do banner (o teto vale pelo arquivo).
+        // Reopening a full log writes nothing more beyond the banner (the cap is by the file).
     }
 }
