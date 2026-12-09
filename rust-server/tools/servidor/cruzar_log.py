@@ -1,30 +1,30 @@
-"""Log cruzado: um log de decisões se refaz no mesmo estado nos dois motores.
+"""Crossed log: a decision log is redone to the same state in both engines.
 
-Para cada log (`replays/<id>.jsonl`, o formato do Python), refaz a partida **no Python** (a mesma
-função que o servidor usa no rewind: `goa2.server.replay`, com `ov_rewind` como movimento de
-cursor) e **no Rust** (`examples/refazer_log.rs`), e compara o estado final (`digest`) e o pedido em
-aberto (sem `request_id`, que é sorteado em cada motor). Com um log gravado pelo Python e outro
-gravado pelo servidor Rust, as quatro combinações (gravou no Python / no Rust, refez no Python / no
-Rust) saem de duas chamadas.
+For each log (`replays/<id>.jsonl`, Python's format), redoes the game **in Python** (the same
+function the server uses in the rewind: `goa2.server.replay`, with `ov_rewind` as a cursor
+move) and **in Rust** (`examples/refazer_log.rs`), and compares the final state (`digest`) and the open
+request (without `request_id`, which is drawn in each engine). With a log recorded by Python and another
+recorded by the Rust server, the four combinations (recorded in Python / in Rust, redone in Python / in
+Rust) come out of two calls.
 
-Com `--iguais A B` compara também os dois logs entre si, linha a linha, menos o que é de cada
-execução (`ts`, `created_at`, `engine`, `game_id`): partida jogada pela mesma sonda com a mesma
-semente tem de gravar o mesmo log nos dois servidores.
+With `--iguais A B` it also compares the two logs with each other, line by line, except what belongs to each
+run (`ts`, `created_at`, `engine`, `game_id`): a game played by the same probe with the same
+seed has to record the same log on both servers.
 
-Com `--hero-do-upgrade` (logs de partidas com bots): um `input` de upgrade de bot grava no Python o
-`hero` de quem decidiu (o primeiro bot com upgrade a fazer), e a escolha pode ser a carta de outro
-bot (`sel.hero_id`); o Rust grava o dono da carta, que é o que o `Session::advance` aceita (só vale a
-carta do herói que responde). A opção troca o `hero` do registro por `sel.hero_id` nos dois logs, nas
-cópias que o Rust refaz e na comparação das linhas, e diz quantos registros trocou.
+With `--hero-do-upgrade` (logs of games with bots): a bot upgrade `input` records in Python the
+`hero` of whoever decided (the first bot with an upgrade to make), and the choice may be another
+bot's card (`sel.hero_id`); Rust records the card's owner, which is what `Session::advance` accepts (only the
+card of the hero who answers counts). The option swaps the record's `hero` for `sel.hero_id` in both logs, in the
+copies Rust redoes and in the line comparison, and says how many records it swapped.
 
-Uso (da raiz do repo, com o Python da referência):
+Usage (from the repo root, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   cargo build --release --example refazer_log
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/cruzar_log.py \\
       --rust target/release/examples/refazer_log py/replays/<id>.jsonl rs/replays/<id>.jsonl \\
       [--iguais [--prefixo]] [--hero-do-upgrade]
 
-Sai com código 1 se algum log não se refaz igual.
+Exits with code 1 if any log does not redo equal.
 """
 
 import argparse
@@ -43,8 +43,8 @@ from goa2.server.replay import (
     load_replay,
 )
 
-# Sem isto os efeitos das cartas não existem e a partida refeita pula toda habilidade (o servidor
-# registra na subida, `goa2/server/app.py`).
+# Without this the cards' effects do not exist and the redone game skips every ability (the server
+# registers at start-up, `goa2/server/app.py`).
 register_all_effects()
 
 
@@ -53,7 +53,7 @@ def card_id(c):
 
 
 def digest(state):
-    """O mesmo resumo de `tools/conferencia/trace_games.py` e de `state::digest` no Rust."""
+    """The same summary as `tools/conferencia/trace_games.py` and `state::digest` in Rust."""
     heroes = {}
     for team in state.teams.values():
         for h in team.heroes:
@@ -80,7 +80,7 @@ def digest(state):
 
 
 def python_state(path):
-    """Refaz como `replay_game` (e o rewind do servidor): `ov_rewind` reconstrói o prefixo."""
+    """Redoes like `replay_game` (and the server's rewind): `ov_rewind` rebuilds the prefix."""
     setup, decisions = load_replay(path)
     session = build_session_from_setup(setup)
     for decision in decisions:
@@ -90,8 +90,8 @@ def python_state(path):
                 _apply_decision(session, earlier)
         else:
             _apply_decision(session, decision)
-    summary = json.loads(json.dumps(digest(session.state)))  # antes de pedir o pedido em aberto
-    # O pedido em aberto, como o servidor o obtém depois de um rewind (`_resolve_override`).
+    summary = json.loads(json.dumps(digest(session.state)))  # before asking for the open request
+    # The open request, as the server gets it after a rewind (`_resolve_override`).
     request = None
     if session.state.phase not in (GamePhase.PLANNING, GamePhase.GAME_OVER):
         ask = session.advance(None).input_request
@@ -113,7 +113,7 @@ def is_upgrade_input(record):
 
 
 def hero_of_upgrade(record):
-    """O registro com o `hero` trocado por `sel.hero_id` (o dono da carta escolhida)."""
+    """The record with the `hero` swapped for `sel.hero_id` (the chosen card's owner)."""
     if is_upgrade_input(record) and record.get("hero") != record["sel"]["hero_id"]:
         return {**record, "hero": record["sel"]["hero_id"]}
     return record
@@ -125,7 +125,7 @@ def rust_state(binary, path, normalize=False):
             records = [json.loads(line) for line in f if line.strip()]
         swapped = sum(1 for r in records if hero_of_upgrade(r) is not r)
         if swapped:
-            print(f"       (hero do upgrade trocado em {swapped} registros de {path})")
+            print(f"       (upgrade hero swapped in {swapped} records of {path})")
         tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
         with tmp:
             for r in records:
@@ -136,7 +136,7 @@ def rust_state(binary, path, normalize=False):
             os.unlink(tmp.name)
     out = subprocess.run([binary, path], capture_output=True, text=True, check=False)
     if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip() or f"código {out.returncode}")
+        raise RuntimeError(out.stderr.strip() or f"code {out.returncode}")
     return json.loads(out.stdout)
 
 
@@ -146,13 +146,13 @@ def first_difference(a, b, path=""):
     if isinstance(a, dict):
         for k in sorted(a.keys() | b.keys()):
             if k not in a or k not in b:
-                return f"{path}/{k}: só de um lado"
+                return f"{path}/{k}: on one side only"
             found = first_difference(a[k], b[k], f"{path}/{k}")
             if found:
                 return found
     elif isinstance(a, list):
         if len(a) != len(b):
-            return f"{path}: {len(a)} itens != {len(b)} itens"
+            return f"{path}: {len(a)} items != {len(b)} items"
         for i, (x, y) in enumerate(zip(a, b)):
             found = first_difference(x, y, f"{path}[{i}]")
             if found:
@@ -162,7 +162,7 @@ def first_difference(a, b, path=""):
     return None
 
 
-# O que muda de uma execução para outra e não é decisão de jogo.
+# What changes from one run to another and is not a game decision.
 RUN_KEYS = ("ts", "created_at", "engine", "game_id")
 
 
@@ -170,12 +170,12 @@ def log_lines(path, normalize=False):
     lines = []
     for line in open(path, encoding="utf-8"):
         if line.strip():
-            # `parse_int` mantém a semente de 128 bits inteira.
+            # `parse_int` keeps the 128-bit seed whole.
             record = json.loads(line)
             if normalize:
                 record = hero_of_upgrade(record)
-            # O `request_id` de um `timer_timeout` é sorteado em cada motor (uuid4 no Python, derivado
-            # da semente no Rust): não é decisão de jogo.
+            # The `request_id` of a `timer_timeout` is drawn in each engine (uuid4 in Python, derived
+            # from the seed in Rust): it is not a game decision.
             skip = RUN_KEYS + (("request_id",) if record.get("type") == "timer_timeout" else ())
             lines.append({k: v for k, v in record.items() if k not in skip})
     return lines
@@ -184,14 +184,14 @@ def log_lines(path, normalize=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("logs", nargs="+")
-    ap.add_argument("--rust", required=True, metavar="BINARIO")
-    ap.add_argument("--iguais", action="store_true", help="compara os dois primeiros logs entre si")
+    ap.add_argument("--rust", required=True, metavar="BINARY")
+    ap.add_argument("--iguais", action="store_true", help="compares the first two logs with each other")
     ap.add_argument(
         "--prefixo",
         action="store_true",
-        help="com --iguais: compara só até onde o menor dos dois logs chega (partida cortada pelo tempo)",
+        help="with --iguais: compares only up to where the shorter of the two logs reaches (game cut by the time)",
     )
-    ap.add_argument("--hero-do-upgrade", action="store_true", help="o `hero` do upgrade de bot vale `sel.hero_id`")
+    ap.add_argument("--hero-do-upgrade", action="store_true", help="the bot upgrade's `hero` is `sel.hero_id`")
     args = ap.parse_args()
 
     bad = 0
@@ -199,27 +199,27 @@ def main():
         try:
             py, rs = python_state(path), rust_state(args.rust, path, args.hero_do_upgrade)
         except Exception as e:  # noqa: BLE001
-            print(f"FALHOU {path}: {e}")
+            print(f"FAILED {path}: {e}")
             bad += 1
             continue
         diff = first_difference(py, rs)
-        extra = f"decisões {py['decisions']}, rewinds {py['rewinds']}"
+        extra = f"decisions {py['decisions']}, rewinds {py['rewinds']}"
         if diff:
-            print(f"DIFERE {path} ({extra}): {diff}")
+            print(f"DIFFERS {path} ({extra}): {diff}")
             bad += 1
         else:
-            print(f"IGUAL  {path} ({extra}): estado e pedido em aberto iguais no Python e no Rust")
+            print(f"EQUAL  {path} ({extra}): state and open request equal in Python and in Rust")
     if args.iguais:
         a, b = log_lines(args.logs[0], args.hero_do_upgrade), log_lines(args.logs[1], args.hero_do_upgrade)
         cut = min(len(a), len(b)) if args.prefixo else None
         diff = first_difference(a[:cut], b[:cut])
         if diff:
-            print(f"LOGS DIFEREM: {diff}")
+            print(f"LOGS DIFFER: {diff}")
             bad += 1
         elif args.prefixo:
-            print(f"LOGS IGUAIS no prefixo: {cut} linhas ({len(a)} e {len(b)} no total), menos {', '.join(RUN_KEYS)}")
+            print(f"LOGS EQUAL in the prefix: {cut} lines ({len(a)} and {len(b)} in total), except {', '.join(RUN_KEYS)}")
         else:
-            print(f"LOGS IGUAIS: {len(a)} linhas, menos {', '.join(RUN_KEYS)}")
+            print(f"LOGS EQUAL: {len(a)} lines, except {', '.join(RUN_KEYS)}")
     sys.exit(1 if bad else 0)
 
 

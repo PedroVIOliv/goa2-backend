@@ -7,7 +7,7 @@
 //! (one the rule of thumb lacked) has weight 0 in the default and adds nothing then.
 //!
 //! The point: a bot that only ever plays one style trains against, and is measured against, a
-//! mirror. With styles as data the league (`liga`) can play different ways of playing against each
+//! mirror. With styles as data the league (`league`) can play different ways of playing against each
 //! other, and the generator can give every hero of a game its own sampled style.
 //!
 //! One table (`knobs!`) holds each knob's name, default and sampling range; the struct, the default,

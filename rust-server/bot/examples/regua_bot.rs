@@ -1,23 +1,23 @@
-//! Régua do bot (B2 e B3): partidas por segundo num núcleo e o pico de memória.
+//! Bot benchmark (B2 and B3): games per second on one core and the memory peak.
 //!
-//! Joga as partidas do bot aleatório de `tests/fixtures/bot/aleatorio.jsonl.gz` ou, com
-//! `--regra`, as da regra de bolso de `regra-de-bolso.jsonl.gz` (as mesmas que o
-//! `tools/conferencia/bot/regua.py` joga no Python, com as mesmas sementes), pelo caminho todo:
-//! cria a partida pela semente, joga até o fim (ou o corte de rodadas gravado) com o agente e
-//! guarda a lista de lances. Antes de medir, confere (fora do tempo) que a lista de lances de cada
-//! partida é a do Python (na regra de bolso, sem as notas do ensaio que o gerador anexa ao lance
-//! do upgrade).
+//! Plays the games of the random bot from `tests/fixtures/bot/aleatorio.jsonl.gz` or, with
+//! `--regra`, those of the rule of thumb from `regra-de-bolso.jsonl.gz` (the same ones that
+//! `tools/conferencia/bot/regua.py` plays in Python, with the same seeds), through the whole path:
+//! creates the game from the seed, plays to the end (or the recorded round cutoff) with the agent and
+//! stores the list of moves. Before measuring, it checks (outside the timing) that each game's list of
+//! moves is Python's (in the rule of thumb, without the rehearsal scores that the generator attaches to the
+//! upgrade move).
 //!
-//! Uso (da raiz do repo; medição oficial em um núcleo):
+//! Usage (from the repo root; official measurement on one core):
 //!   cargo build --release -p goa2-bot --example regua_bot
 //!   taskset -c 5 target/release/examples/regua_bot [--regra] [--secs 10] [--sem-lances]
 //!
-//! `--sem-lances` joga sem guardar a lista de lances (o observador `()`), para ver quanto ela custa.
-//! `--sem-conferir` não lê nem confere os lances do Python antes de medir (a conferência guarda
-//! alguns MB de JSON): é a medida de memória do jogo sozinho.
-//! A saída traz as taxas (tempo de parede e de cpu), o tempo médio por partida de cada tamanho de
-//! mesa, quanto do tempo é criação da partida, e o pico de memória residente (`VmHWM`, só no
-//! Linux) com o que o processo já ocupava antes da primeira partida.
+//! `--sem-lances` plays without storing the list of moves (the `()` observer), to see how much it costs.
+//! `--sem-conferir` neither reads nor checks Python's moves before measuring (the check keeps
+//! a few MB of JSON): it is the memory measurement of the game alone.
+//! The output brings the rates (wall and cpu time), the mean time per game of each table size,
+//! how much of the time is game creation, and the resident memory peak (`VmHWM`, Linux
+//! only) with what the process already occupied before the first game.
 
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, GameType, State};
@@ -37,12 +37,12 @@ struct Table {
     game_type: GameType,
     seed: u64,
     max_rounds: u16,
-    /// A pasta da partida em `train/`, de onde vêm os lances do Python para a conferência.
+    /// The game's folder in `train/`, where Python's moves come from for the check.
     dir: String,
 }
 
-/// O que `one` devolve: o resultado, quantos lances (ou voltas, sem lista), o tempo de criação e,
-/// se pediu, a partida inteira para a conferência.
+/// What `one` returns: the result, how many moves (or loop turns, with no list), the creation time and,
+/// if asked, the whole game for the check.
 struct Played {
     outcome: Outcome,
     moves: usize,
@@ -52,25 +52,25 @@ struct Played {
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str()
-        .unwrap_or_else(|| panic!("campo `{k}` ausente"))
+        .unwrap_or_else(|| panic!("field `{k}` missing"))
 }
 
 fn names(v: &Value, k: &str) -> Vec<String> {
     v[k].as_array()
-        .unwrap_or_else(|| panic!("campo `{k}` ausente"))
+        .unwrap_or_else(|| panic!("field `{k}` missing"))
         .iter()
-        .map(|n| n.as_str().expect("nome").to_string())
+        .map(|n| n.as_str().expect("name").to_string())
         .collect()
 }
 
 fn tables(root: &Path, file: &str) -> Vec<Table> {
-    let file = std::fs::File::open(root.join(file)).expect("arquivo de partidas");
+    let file = std::fs::File::open(root.join(file)).expect("games file");
     let mut out = Vec::new();
     for line in BufReader::new(flate2::read::GzDecoder::new(file))
         .lines()
         .skip(1)
     {
-        let rec: Value = serde_json::from_str(&line.expect("linha")).expect("JSON");
+        let rec: Value = serde_json::from_str(&line.expect("row")).expect("JSON");
         let red = names(&rec, "red");
         out.push(Table {
             name: text(&rec, "name").to_string(),
@@ -82,21 +82,21 @@ fn tables(root: &Path, file: &str) -> Vec<Table> {
                 "QUICK" => GameType::Quick,
                 _ => GameType::Long,
             },
-            seed: rec["world_seed"].as_u64().expect("semente"),
-            max_rounds: rec["max_rounds"].as_u64().expect("rodadas") as u16,
+            seed: rec["world_seed"].as_u64().expect("seed"),
+            max_rounds: rec["max_rounds"].as_u64().expect("rounds") as u16,
             dir: text(&rec, "dir").to_string(),
         });
     }
     out
 }
 
-/// Cria e joga uma partida (`thumb`: a regra de bolso de produção; senão, o bot aleatório).
+/// Creates and plays a game (`thumb`: the production rule of thumb; otherwise, the random bot).
 fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
     let started = Instant::now();
     let red: Vec<&str> = t.red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = t.blue.iter().map(String::as_str).collect();
     let (game, mut st) =
-        goa2_bot::create(heroes, &t.map, &red, &blue, t.game_type, t.seed).expect("criação");
+        goa2_bot::create(heroes, &t.map, &red, &blue, t.game_type, t.seed).expect("creation");
     let created = started.elapsed();
     let limits = Limits {
         max_rounds: Some(t.max_rounds),
@@ -110,7 +110,7 @@ fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
     let bot = bot.as_mut();
     if keep {
         let mut log = MoveLog::default();
-        let outcome = play(&game, &mut st, bot, limits, &mut log).expect("a partida acaba");
+        let outcome = play(&game, &mut st, bot, limits, &mut log).expect("the game ends");
         Played {
             outcome,
             moves: log.0.len(),
@@ -118,9 +118,9 @@ fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
             kept: Some((game, st, log)),
         }
     } else {
-        let outcome = play(&game, &mut st, bot, limits, &mut ()).expect("a partida acaba");
-        // Sem a lista, o número de lances é o de voltas do laço menos os avanços sem decisão: aqui
-        // só interessa a taxa de partidas e rodadas, então vai o de voltas.
+        let outcome = play(&game, &mut st, bot, limits, &mut ()).expect("the game ends");
+        // Without the list, the number of moves is that of the loop turns minus the advances without a decision: here
+        // only the rate of games and rounds matters, so the loop turns go.
         Played {
             outcome,
             moves: outcome.steps as usize,
@@ -130,7 +130,7 @@ fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
     }
 }
 
-/// Tempo de cpu desta thread, de `/proc/thread-self/stat` (resolução de 10 ms). Fora do Linux, `None`.
+/// This thread's cpu time, from `/proc/thread-self/stat` (10 ms resolution). Outside Linux, `None`.
 fn cpu_time() -> Option<Duration> {
     let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
     let fields: Vec<&str> = stat
@@ -141,7 +141,7 @@ fn cpu_time() -> Option<Duration> {
     Some(Duration::from_millis(ticks * 10))
 }
 
-/// `(VmHWM, VmRSS)` em KB, de `/proc/self/status` (só no Linux).
+/// `(VmHWM, VmRSS)` in KB, from `/proc/self/status` (Linux only).
 fn memory_kb() -> Option<(u64, u64)> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let kb = |key: &str| -> Option<u64> {
@@ -166,7 +166,7 @@ fn main() {
             "--sem-lances" => keep = false,
             "--sem-conferir" => check = false,
             "--regra" => thumb = true,
-            other => panic!("opção desconhecida: {other}"),
+            other => panic!("unknown option: {other}"),
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/bot");
@@ -178,23 +178,23 @@ fn main() {
             "aleatorio.jsonl.gz"
         },
     );
-    let heroes = goa2::data::heroes().expect("heróis");
+    let heroes = goa2::data::heroes().expect("heroes");
 
-    // Antes de medir: a lista de lances de cada partida é a do Python.
+    // Before measuring: each game's list of moves is Python's.
     for t in tables.iter().filter(|_| check) {
-        let (game, st, log) = one(&heroes, t, true, thumb).kept.expect("lances");
+        let (game, st, log) = one(&heroes, t, true, thumb).kept.expect("moves");
         let theirs = std::fs::read_to_string(root.join("train").join(&t.dir).join("meta.json"))
             .expect("meta.json");
         let mut theirs: Value = serde_json::from_str(&theirs).expect("meta.json");
-        // O gerador anexa ao lance do upgrade as notas do ensaio (um quinto elemento): não é parte
-        // do lance, é o alvo de treino, e o teste `free` o confere à parte.
-        for mv in theirs["moves"].as_array_mut().expect("lances") {
-            mv.as_array_mut().expect("lance").truncate(4);
+        // The generator attaches the rehearsal scores to the upgrade move (a fifth element): it is not part
+        // of the move, it is the training target, and the `free` test checks it separately.
+        for mv in theirs["moves"].as_array_mut().expect("moves") {
+            mv.as_array_mut().expect("move").truncate(4);
         }
         assert_eq!(
             moves_json(&game, &st, &log.0),
             theirs["moves"],
-            "{}: lances diferentes do Python",
+            "{}: moves differ from Python's",
             t.name
         );
     }
@@ -225,41 +225,41 @@ fn main() {
     let (wall, cpu) = (wall.elapsed(), cpu_time().zip(cpu).map(|(b, a)| b - a));
     let per = |n: u64, d: Duration| n as f64 / d.as_secs_f64();
     println!(
-        "{passes} passadas de {} partidas, {games} partidas em {:.2} s, lances guardados: {keep}",
+        "{passes} passes of {} games, {games} games in {:.2} s, moves stored: {keep}",
         tables.len(),
         wall.as_secs_f64()
     );
     println!(
-        "relógio: {:.1} partidas/s, {:.0} rodadas/s, {:.0} {}/s",
+        "wall clock: {:.1} games/s, {:.0} rounds/s, {:.0} {}/s",
         per(games, wall),
         per(rounds, wall),
         per(moves, wall),
-        if keep { "lances" } else { "voltas" }
+        if keep { "moves" } else { "loop turns" }
     );
     if let Some(cpu) = cpu {
         println!(
-            "tempo de cpu ({:.0}% da cpu): {:.1} partidas/s, {:.0} rodadas/s",
+            "cpu time ({:.0}% of the cpu): {:.1} games/s, {:.0} rounds/s",
             100.0 * cpu.as_secs_f64() / wall.as_secs_f64(),
             per(games, cpu),
             per(rounds, cpu)
         );
     }
     println!(
-        "criação da partida: {:.1}% do tempo ({:.2} ms por partida)",
+        "game creation: {:.1}% of the time ({:.2} ms per game)",
         100.0 * created.as_secs_f64() / wall.as_secs_f64(),
         1000.0 * created.as_secs_f64() / games as f64
     );
     for (size, (n, d)) in by_size.iter().enumerate().skip(1) {
         if *n > 0 {
             println!(
-                "{size}v{size}: {:.2} ms por partida ({n} partidas)",
+                "{size}v{size}: {:.2} ms per game ({n} games)",
                 1000.0 * d.as_secs_f64() / *n as f64
             );
         }
     }
     if let (Some((hwm, rss)), Some((base_hwm, base_rss))) = (memory_kb(), baseline) {
         println!(
-            "memória: pico (VmHWM) {:.1} MB, no fim {:.1} MB; antes de medir {:.1} MB (pico {:.1} MB)",
+            "memory: peak (VmHWM) {:.1} MB, at the end {:.1} MB; before measuring {:.1} MB (peak {:.1} MB)",
             hwm as f64 / 1024.0,
             rss as f64 / 1024.0,
             base_rss as f64 / 1024.0,

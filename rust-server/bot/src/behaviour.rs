@@ -1,5 +1,5 @@
-//! What the players of a game do, as counters: the behaviour table of the league (`liga`) and of the
-//! human yardstick (`regua_humana`).
+//! What the players of a game do, as counters: the behaviour table of the league (`league`) and of the
+//! human yardstick (`human_benchmark`).
 //!
 //! The win rate says who wins, not how. A bot that is good against itself and horrible against
 //! people plays differently from people, and these counters are where that shows: whom it picks to

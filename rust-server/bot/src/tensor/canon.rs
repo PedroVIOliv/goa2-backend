@@ -1,10 +1,10 @@
-//! `json.dumps(valor, sort_keys=True, separators=(",", ":"))` do Python (o `_canonical` do
-//! codificador de grafo): a chave de ordem das cartas viradas, que a numeração das cartas anônimas
-//! segue. Chaves em ordem de ponto de código (o mesmo que a ordem dos bytes do UTF-8), texto só
-//! em ASCII (`ensure_ascii`: o resto vira `\uXXXX`, com par substituto fora do plano básico).
+//! Python's `json.dumps(value, sort_keys=True, separators=(",", ":"))` (the graph encoder's
+//! `_canonical`): the ordering key of the turned cards, which the numbering of the anonymous cards
+//! follows. Keys in code point order (the same as the UTF-8 byte order), text in ASCII
+//! only (`ensure_ascii`: the rest becomes `\uXXXX`, with a surrogate pair outside the basic plane).
 //!
-//! Só inteiros, texto, booleanos, nulo, listas e objetos aparecem numa carta da visão; um decimal
-//! sairia na forma do `serde_json`, que pode diferir da do Python (`repr`).
+//! Only integers, text, booleans, null, lists and objects appear in a view card; a decimal
+//! would come out in `serde_json`'s form, which may differ from Python's (`repr`).
 
 use serde_json::Value;
 use std::fmt::Write;
@@ -32,7 +32,7 @@ fn string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// O texto canônico de `value`, acrescentado a `out`.
+/// The canonical text of `value`, appended to `out`.
 pub fn canonical(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),

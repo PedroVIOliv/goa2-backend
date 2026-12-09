@@ -1,21 +1,21 @@
-"""Catálogo dos heróis: o que cada `*_effects.py` da referência usa, lido por AST.
+"""Hero catalog: what each `*_effects.py` of the reference uses, read by AST.
 
-Só biblioteca padrão (não importa o motor Python, não roda partida). Lê:
-  - a referência (`--ref`, só leitura): `src/goa2/scripts/*_effects.py`, as classes `*Step`
-    (`engine/steps/*.py`), `*Filter` (`engine/filters*.py`) e os enums (`domain/models/*.py`);
-  - `data/effects.json` (ganchos que cada efeito sobrescreve, passivas, auras) e
-    `data/heroes.json` (cartas, ultimate, magias, playtest), deste repositório.
+Standard library only (does not import the Python engine, does not run a game). Reads:
+  - the reference (`--ref`, read-only): `src/goa2/scripts/*_effects.py`, the `*Step` classes
+    (`engine/steps/*.py`), `*Filter` (`engine/filters*.py`) and the enums (`domain/models/*.py`);
+  - `data/effects.json` (hooks each effect overrides, passives, auras) and
+    `data/heroes.json` (cards, ultimate, spells, playtest), from this repository.
 
-Para cada efeito registrado (`@register_effect`/`@register_spell_effect`) junta, seguindo a
-herança dentro do arquivo e as funções e classes auxiliares do módulo: passos, filtros,
-membros de enum, argumentos de cada passo/filtro, funções importadas do motor e classes
-definidas no próprio arquivo do herói. "Já existe no Rust" é a base dos heróis portados
-(Arien e Brogan, `--done`): o que eles usam foi conferido partida a partida.
+For each registered effect (`@register_effect`/`@register_spell_effect`) it gathers, following the
+inheritance inside the file and the module's helper functions and classes: steps, filters,
+enum members, arguments of each step/filter, functions imported from the engine and classes
+defined in the hero's own file. "Already exists in Rust" is based on the ported heroes
+(Arien and Brogan, `--done`): what they use was checked game by game.
 
-Uso (da raiz deste repositório; python3 puro, sem o venv da referência):
+Usage (from the root of this repository; plain python3, without the reference's venv):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
-  python3 tools/conferencia/catalogar_herois.py --ref $REF --out /tmp/catalogo.json   # tudo, em JSON
-  python3 tools/conferencia/catalogar_herois.py --ref $REF --hero Mortimer            # ficha de um herói
+  python3 tools/conferencia/catalogar_herois.py --ref $REF --out /tmp/catalogo.json   # everything, as JSON
+  python3 tools/conferencia/catalogar_herois.py --ref $REF --hero Mortimer            # one hero's sheet
 """
 
 import argparse
@@ -25,7 +25,7 @@ import json
 import re
 from pathlib import Path
 
-# Argumentos que não mudam o que o passo faz (texto, obrigatoriedade, ligação de chaves).
+# Arguments that do not change what the step does (text, whether it is mandatory, key bindings).
 IGNORED_KW = {"prompt", "is_mandatory", "active_if_key", "skip_if_key", "number_labels", "label", "message"}
 NON_EFFECT_SCRIPTS = {"check_card_items", "demo_step_engine", "migrate_shares", "playtest", "replay"}
 ENUM_BASES = {"StrEnum", "Enum", "IntEnum"}
@@ -36,7 +36,7 @@ def parse(path):
 
 
 # ---------------------------------------------------------------------------------------
-# A referência: enums, passos, filtros
+# The reference: enums, steps, filters
 # ---------------------------------------------------------------------------------------
 
 def load_enums(ref):
@@ -50,7 +50,7 @@ def load_enums(ref):
 
 
 def class_info(node, path, enums):
-    """(arquivo, linha, base, linhas de código, membros de enum que o corpo cita)."""
+    """(file, line, base, code lines, enum members the body cites)."""
     members = sorted({f"{n.value.id}.{n.attr}" for n in ast.walk(node)
                       if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                       and n.value.id in enums and n.attr in enums[n.value.id]})
@@ -62,7 +62,7 @@ def load_steps(ref, enums):
     out = {}
     for p in sorted((ref / "src/goa2/engine/steps").glob("*.py")):
         for node in parse(p).body:
-            # `GameStep` é a classe-base (aparece só em anotações de tipo), não um passo usado.
+            # `GameStep` is the base class (it appears only in type annotations), not a step in use.
             if isinstance(node, ast.ClassDef) and node.name.endswith("Step") and node.name != "GameStep":
                 out[node.name] = class_info(node, p, enums)
     return out
@@ -78,7 +78,7 @@ def load_filters(ref, enums):
 
 
 # ---------------------------------------------------------------------------------------
-# Um arquivo de herói
+# A hero file
 # ---------------------------------------------------------------------------------------
 
 class Usage:
@@ -86,10 +86,10 @@ class Usage:
         self.steps = collections.Counter()
         self.filters = collections.Counter()
         self.enums = set()                 # "EffectType.PETRIFY"
-        self.step_args = set()             # ("SelectStep", "target_type=TargetType.TOKEN") ou ("MoveUnitStep", "range_val")
-        self.engine = set()                # funções importadas de goa2.engine.* / goa2.domain.*
-        self.custom = set()                # classes definidas no próprio arquivo (passos/filtros próprios)
-        self.helpers = set()               # funções do módulo seguidas
+        self.step_args = set()             # ("SelectStep", "target_type=TargetType.TOKEN") or ("MoveUnitStep", "range_val")
+        self.engine = set()                # functions imported from goa2.engine.* / goa2.domain.*
+        self.custom = set()                # classes defined in the file itself (the steps/filters of its own)
+        self.helpers = set()               # module functions that are followed
 
     def merge(self, other):
         self.steps.update(other.steps)
@@ -108,20 +108,20 @@ class Module:
         self.enums, self.steps, self.filters = enums, steps, filters
         self.classes = {n.name: n for n in self.tree.body if isinstance(n, ast.ClassDef)}
         self.funcs = {n.name: n for n in self.tree.body if isinstance(n, ast.FunctionDef)}
-        self.imports = {}                  # nome -> módulo
+        self.imports = {}                  # name -> module
         for n in self.tree.body:
             if isinstance(n, ast.ImportFrom) and n.module:
                 for a in n.names:
                     self.imports[a.asname or a.name] = n.module
-        # `if TYPE_CHECKING:` também importa, mas só para tipos: ignorado de propósito.
-        self.registered = {}               # id do efeito -> (nome da classe, é magia)
+        # `if TYPE_CHECKING:` also imports, but only for types: ignored on purpose.
+        self.registered = {}               # effect id -> (class name, is a spell)
         for c in self.classes.values():
             for d in c.decorator_list:
                 if isinstance(d, ast.Call) and getattr(d.func, "id", "") in ("register_effect", "register_spell_effect"):
                     self.registered[d.args[0].value] = (c.name, d.func.id == "register_spell_effect")
 
     def mro(self, cls):
-        """Classe e ancestrais definidos neste arquivo, do mais específico ao mais geral."""
+        """Class and ancestors defined in this file, from the most specific to the most general."""
         out, todo = [], [cls]
         while todo:
             c = todo.pop(0)
@@ -132,7 +132,7 @@ class Module:
         return out
 
     def methods(self, cls):
-        """Métodos resolvidos pela herança (o primeiro da ordem vence) e atributos de classe."""
+        """Methods resolved through inheritance (the first in the order wins) and class attributes."""
         found, attrs = {}, []
         for c in self.mro(cls):
             for n in self.classes[c].body:
@@ -166,7 +166,7 @@ class Module:
             if kw.arg is None or kw.arg in IGNORED_KW:
                 continue
             v = kw.value
-            # Valor de enum entra no argumento: `target_type=TargetType.TOKEN`.
+            # An enum value enters the argument: `target_type=TargetType.TOKEN`.
             if isinstance(v, ast.Attribute) and isinstance(v.value, ast.Name) and v.value.id in self.enums:
                 usage.step_args.add((f, f"{kw.arg}={v.value.id}.{v.attr}"))
             else:
@@ -210,7 +210,7 @@ class Module:
 
 
 def code_lines(path):
-    """Linhas de código: sem vazias, comentários e docstrings."""
+    """Code lines: without blanks, comments and docstrings."""
     text = Path(path).read_text()
     skip = set()
     for n in ast.walk(ast.parse(text)):
@@ -280,10 +280,10 @@ def scan_reference(ref, repo):
 
 
 # ---------------------------------------------------------------------------------------
-# O Rust: o que já existe
+# The Rust: what already exists
 # ---------------------------------------------------------------------------------------
 
-# Variante de `steps::Step` -> classe(s) Python que ela implementa, quando o nome muda.
+# Variant of `steps::Step` -> Python class(es) it implements, when the name changes.
 STEP_ALIAS = {
     "Select": ["SelectStep"], "AttackSequence": ["AttackSequenceStep"], "MoveUnitFull": ["MoveUnitStep"],
     "MoveUnit": ["MoveUnitStep"], "DiscardCardKey": ["DiscardCardStep"], "CreateEffect": ["CreateEffectStep"],
@@ -310,7 +310,7 @@ def rust_pieces(repo):
 
 
 def report(data, name, done=("Arien", "Brogan")):
-    """Ficha de um herói: o que ele usa que o Rust ainda não tem, e com quem divide cada peça."""
+    """A hero's sheet: what they use that Rust does not have yet, and with whom each piece is shared."""
     h = data["heroes"][name]
     rust_steps, rust_filters = set(data["rust"]["steps"]), set(data["rust"]["filters"])
     users = collections.defaultdict(set)
@@ -328,14 +328,14 @@ def report(data, name, done=("Arien", "Brogan")):
 
     def line(x):
         others = sorted(users[x] - {name})
-        where = f"{defs[x][0]}:{defs[x][1]} ({defs[x][3]} linhas)" if x in defs else ""
-        return f"  {x:38} {len(mine[x]):2} efeitos  {where}  " + (f"também: {', '.join(others)}" if others else "só ele")
+        where = f"{defs[x][0]}:{defs[x][1]} ({defs[x][3]} lines)" if x in defs else ""
+        return f"  {x:38} {len(mine[x]):2} effects  {where}  " + (f"also: {', '.join(others)}" if others else "only them")
 
-    print(f"{name}: {len(h['effects'])} efeitos, {h['lines']} linhas ({h['file']}), ultimate {h['ultimate']}")
-    print("Passos que o Rust não tem:")
+    print(f"{name}: {len(h['effects'])} effects, {h['lines']} lines ({h['file']}), ultimate {h['ultimate']}")
+    print("Steps Rust does not have:")
     for x in sorted(x for x in mine if x.endswith("Step") and x not in rust_steps):
         print(line(x))
-    print("Filtros que o Rust não tem:")
+    print("Filters Rust does not have:")
     for x in sorted(x for x in mine if x.endswith("Filter") and x not in rust_filters):
         print(line(x))
     for kind in ("EffectType", "TokenType", "MarkerType", "RuneType", "PassiveTrigger"):
@@ -345,9 +345,9 @@ def report(data, name, done=("Arien", "Brogan")):
             for x in xs:
                 print(line(x))
     hooks = collections.Counter(k for e in h["effects"].values() for k in e["hooks"])
-    print("Ganchos sobrescritos:", dict(hooks))
-    print("Passivas:", sorted({t for e in h["effects"].values() for t in e["passives"]}))
-    print("Por efeito (passos; filtros):")
+    print("Overridden hooks:", dict(hooks))
+    print("Passives:", sorted({t for e in h["effects"].values() for t in e["passives"]}))
+    print("Per effect (steps; filters):")
     for eid, e in h["effects"].items():
         print(f"  {eid:28} {', '.join(sorted(e['steps']))}; {', '.join(sorted(e['filters']))}")
 
@@ -356,8 +356,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
     ap.add_argument("--repo", default=".")
-    ap.add_argument("--out", help="grava o catálogo completo (JSON)")
-    ap.add_argument("--hero", help="imprime a ficha de um herói")
+    ap.add_argument("--out", help="writes the full catalog (JSON)")
+    ap.add_argument("--hero", help="prints a hero's sheet")
     a = ap.parse_args()
     ref, repo = Path(a.ref), Path(a.repo)
     data = scan_reference(ref, repo)
@@ -367,7 +367,7 @@ def main():
     if a.out:
         Path(a.out).write_text(json.dumps(data, indent=1, sort_keys=True, default=list))
     n = sum(len(h["effects"]) for h in data["heroes"].values())
-    print(len(data["heroes"]), "heróis,", n, "efeitos")
+    print(len(data["heroes"]), "heroes,", n, "effects")
     if a.hero:
         report(data, a.hero)
 

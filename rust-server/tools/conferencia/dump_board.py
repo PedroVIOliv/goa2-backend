@@ -1,6 +1,6 @@
-"""Foto dos tabuleiros como o motor de referência os carrega, para a conferência do Rust.
+"""Snapshot of the boards as the reference engine loads them, for Rust's parity check.
 
-Uso (da raiz deste repo, com o Python da referência):
+Usage (from the root of this repo, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/dump_board.py data/maps tests/fixtures/board
 """
@@ -32,8 +32,8 @@ def main(maps_dir: str, out_dir: str) -> None:
             key=lambda t: t["hex"],
         )
         zones = {
-            # "hexes_order": a ordem em que o Python percorre o conjunto (os lacaios
-            # iniciais são numerados nela).
+            # "hexes_order": the order in which Python walks the set (the initial
+            # minions are numbered in it).
             z.id: {"label": z.label, "hexes": sorted(hexkey(h) for h in z.hexes),
                    "hexes_order": [hexkey(h) for h in z.hexes],
                    "neighbors": sorted(z.neighbors),

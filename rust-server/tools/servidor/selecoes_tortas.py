@@ -1,21 +1,21 @@
-"""Respostas tortas a um pedido em aberto: a bateria que `gravar_sessao.py --torta` e `gravar_rest.py`
-mandam ao servidor (item 5 da varredura final, `docs/varredura-python.md`).
+"""Malformed answers to an open request: the battery that `gravar_sessao.py --torta` and `gravar_rest.py`
+send to the server (item 5 of the final sweep, `docs/varredura-python.md`).
 
-`selecoes(req)` devolve `(rótulo, valor)` para o campo `selection` de um `SUBMIT_INPUT` (ou do corpo de
-`POST /games/{id}/input`) quando `req` é o pedido em aberto de quem responde: tipos errados, texto
-no lugar de número, índices enormes, casas fora do mapa, ids que não existem, lixo aninhado fundo,
-texto gigante e, para cada tipo de pedido, a forma certa embrulhada do jeito errado. `corpos(req,
-request_id)` devolve as mensagens inteiras com defeito no resto do corpo (`request_id` ausente,
-nulo, número, lista; `client_action_id` torto; campo `selection` ausente).
+`selecoes(req)` returns `(label, value)` for the `selection` field of a `SUBMIT_INPUT` (or of the body of
+`POST /games/{id}/input`) when `req` is the open request of whoever answers: wrong types, text
+in place of a number, huge indexes, tiles off the map, ids that do not exist, deeply nested junk,
+giant text and, for each request type, the right shape wrapped the wrong way. `corpos(req,
+request_id)` returns the whole messages with a defect in the rest of the body (`request_id` missing,
+null, number, list; crooked `client_action_id`; missing `selection` field).
 
-O mesmo roteiro vai ao Python e ao Rust e as respostas têm de bater (as diferenças de propósito estão
-em `docs/pesquisa/servidor-rust.md`, seção 7). Nenhuma resposta pode mudar o estado: a sonda confere
-com um `GET_VIEW` depois de cada uma.
+The same script goes to Python and Rust and the answers have to match (the intentional differences are
+in `docs/pesquisa/servidor-rust.md`, section 7). No answer may change the state: the probe checks
+with a `GET_VIEW` after each one.
 """
 
 
 def nested(depth, leaf=1):
-    """`[[[...leaf...]]]` com `depth` níveis (o `serde_json` aceita até 128, o Python mais)."""
+    """`[[[...leaf...]]]` with `depth` levels (`serde_json` accepts up to 128, Python more)."""
     value = leaf
     for _ in range(depth):
         value = [value]
@@ -30,7 +30,7 @@ def nested_object(depth):
 
 
 def offered(req):
-    """As opções que o pedido oferece, na forma que o cliente devolve (`pick` de `gravar_sessao.py`)."""
+    """The options the request offers, in the form the client returns (`pick` of `gravar_sessao.py`)."""
     t = req["type"]
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         return list(req["valid_options"])
@@ -123,19 +123,19 @@ def selecoes(req):
             ("upgrade-heroi-numero", {"hero_id": 5, "card_id": "x"}),
             ("upgrade-carta-lista", {"hero_id": "hero_arien", "card_id": ["x"]}),
         ]
-    # O que pode ser uma resposta válida (e andar a partida) vai por último: depois dela o pedido muda.
+    # What can be a valid answer (and walk the game) goes last: after it the request changes.
     cases.sort(key=lambda c: pode_andar(c[0]))
     return cases
 
 
-# Os casos que podem ser uma resposta válida ao pedido (e andar a partida nos dois servidores).
+# The cases that can be a valid answer to the request (and walk the game on both servers).
 MAYBE = {"zero", "um", "texto-numero", "texto-numero-espaco", "hex-zero", "confirma", "pula", "sim",
          "nao", "passa", "minusculo", "ultima-mais-um"}
 
 
-# Respostas que derrubam o Python (defeito 8 de `docs/defeitos-do-python.md`: um `card_id` que não é texto no
-# `UPGRADE_PHASE` dá `TypeError` dentro de `process_stack`, a conexão cai e a partida fica sem passo para receber
-# resposta). Vão por último e em conexões `torta-dif-*`: depois delas o Python não responde mais a nada.
+# Answers that bring Python down (defect 8 of `docs/defeitos-do-python.md`: a `card_id` that is not text in the
+# `UPGRADE_PHASE` gives a `TypeError` inside `process_stack`, the connection drops and the game is left with no step to receive
+# an answer). They go last and in `torta-dif-*` connections: after them Python no longer answers anything.
 QUEBRA_O_PYTHON = {"upgrade-carta-lista"}
 
 
@@ -144,7 +144,7 @@ def pode_andar(label):
 
 
 def corpos(req, request_id):
-    """Mensagens de `SUBMIT_INPUT` com o defeito fora da `selection` (a seleção é a primeira opção)."""
+    """`SUBMIT_INPUT` messages with the defect outside the `selection` (the selection is the first option)."""
     options = offered(req)
     sel = options[0] if options else 1
     return [

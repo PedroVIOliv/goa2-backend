@@ -1,22 +1,22 @@
-"""Tabela de valores do `random.Random` do CPython para o `PyRandom` do Rust (B1).
+"""Table of values of CPython's `random.Random` for Rust's `PyRandom` (B1).
 
-Cada caso é uma semente e uma sequência **misturada** de chamadas (`random`, `getrandbits`,
-`randbelow` com `n` de qualquer tamanho até 128 bits, `randrange`, `randint`, `choice`, `shuffle`,
-`sample`, `choices` com e sem pesos, `uniform`, `randbytes`) sobre o mesmo gerador, com o resultado de
-cada uma e as palavras de 32 bits gastas até ali (`words`, cumulativo). O Rust refaz a sequência e tem
-de dar os mesmos valores e a mesma contagem (`tests/bot_sorteios.rs` / `src/py.rs`, `matches_cpython_bot`).
+Each case is a seed and a **mixed** sequence of calls (`random`, `getrandbits`,
+`randbelow` with an `n` of any size up to 128 bits, `randrange`, `randint`, `choice`, `shuffle`,
+`sample`, `choices` with and without weights, `uniform`, `randbytes`) on the same generator, with the result of
+each one and the 32-bit words spent up to there (`words`, cumulative). Rust redoes the sequence and has
+to give the same values and the same count (`tests/bot_sorteios.rs` / `src/py.rs`, `matches_cpython_bot`).
 
-Sementes: inteiros de 1 a 256 bits (inclusive os que o gerador de produção deriva por SHA-256 de
-`namespace`, semente do mundo e fluxo, `native_generation.derive_native_generation_seed`) e
-negativos (o CPython usa o valor absoluto), textos (versão 2: os bytes mais o SHA-512 deles) e bytes.
+Seeds: integers of 1 to 256 bits (including those that the production generator derives by SHA-256 from
+`namespace`, world seed and stream, `native_generation.derive_native_generation_seed`) and
+negatives (CPython uses the absolute value), texts (version 2: the bytes plus their SHA-512) and bytes.
 
-Codificação: `seed` = `{"int": "<hexa do módulo>", "neg": bool}`, `{"text": "..."}` ou
-`{"bytes": "<hexa>"}`; resultado de `getrandbits` em hexa (sem zeros à esquerda; "0" para zero); de
-`randbelow`/`randrange`/`randint` em decimal (cabem em 128 bits com sinal); de `random`/`uniform`, os
-64 bits do float em hexa; de `choice`, o índice; de `shuffle`/`sample`/`choices`, a lista de índices
-(a população é sempre `range(n)`); de `randbytes`, os bytes em hexa. Erro do CPython: `"err"`.
+Encoding: `seed` = `{"int": "<hex of the modulus>", "neg": bool}`, `{"text": "..."}` or
+`{"bytes": "<hex>"}`; result of `getrandbits` in hex (no leading zeros; "0" for zero); of
+`randbelow`/`randrange`/`randint` in decimal (they fit in 128 bits with sign); of `random`/`uniform`, the
+64 bits of the float in hex; of `choice`, the index; of `shuffle`/`sample`/`choices`, the list of indices
+(the population is always `range(n)`); of `randbytes`, the bytes in hex. CPython error: `"err"`.
 
-Uso:
+Usage:
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src \\
       $REF/.venv/bin/python tools/conferencia/bot/gravar_sorteios.py tests/fixtures/bot/sorteios.json
@@ -45,8 +45,8 @@ def seed_json(seed) -> dict:
 
 
 def derivadas() -> list[int]:
-    """As sementes de 256 bits que o gerador de produção deriva (`derive_native_generation_seed`):
-    uma por mundo e por fluxo (`<LADO>_SEARCH`, `_ACTION`, `_ENVIRONMENT`)."""
+    """The 256-bit seeds that the production generator derives (`derive_native_generation_seed`):
+    one per world and per stream (`<SIDE>_SEARCH`, `_ACTION`, `_ENVIRONMENT`)."""
     from automata.training.native_generation import derive_native_generation_seed
 
     config = comum.config_de_producao("sorteios", 3)
@@ -72,7 +72,7 @@ TAMANHOS_DE_BITS = [0, 1, 2, 7, 8, 31, 32, 33, 53, 63, 64, 65, 96, 127, 128, 129
 
 
 def n_aleatorio(r: random.Random) -> int:
-    """Um `n` para `randbelow` (1 a 128 bits), com os extremos mais frequentes."""
+    """An `n` for `randbelow` (1 to 128 bits), with the extremes more frequent."""
     escolha = r.randrange(8)
     if escolha == 0:
         return r.choice([1, 2, 3, 4, 5, 7, 8, 9])
@@ -94,10 +94,10 @@ def uma_operacao(r: random.Random):
     if nome == "randrange":
         forma = r.randrange(4)
         if forma == 0:
-            return ["randrange", str(min(n_aleatorio(r), 2**127 - 1)), None, "1"]  # teto do Rust: i128
+            return ["randrange", str(min(n_aleatorio(r), 2**127 - 1)), None, "1"]  # Rust's cap: i128
         a = r.randrange(-1000, 1000)
         if forma == 1:
-            return ["randrange", str(a), str(a + r.randrange(-3, 60)), "1"]  # às vezes vazio: erro
+            return ["randrange", str(a), str(a + r.randrange(-3, 60)), "1"]  # sometimes empty: error
         passo = r.choice([2, 3, 7, -1, -2, -5, 0])
         b = a + r.randrange(-60, 60)
         return ["randrange", str(a), str(b), str(passo)]
@@ -117,7 +117,7 @@ def uma_operacao(r: random.Random):
         n = r.randrange(1, 12)
         pesos = [r.choice([0.0, 0.5, 1.0, 2.0, r.random() * 10, 1e-9, 3.0]) for _ in range(n)]
         if r.randrange(8) == 0:
-            pesos = [0.0] * n  # o CPython recusa: total 0
+            pesos = [0.0] * n  # CPython refuses: total 0
         return ["choices", [bits(p) for p in pesos], r.randrange(0, 5)]
     if nome == "uniform":
         a, b = r.uniform(-100, 100), r.uniform(-100, 100)
@@ -162,13 +162,13 @@ def executar(rng: comum.CountingRandom, op):
 def main() -> None:
     destino = sys.argv[1]
     ref = comum.referencia()
-    sorteador = random.Random(20261209)  # só escolhe as operações: a tabela se regrava igual
+    sorteador = random.Random(20261209)  # only chooses the operations: the table is re-recorded equal
     casos = []
     for seed in sementes():
         rng = comum.CountingRandom(seed)
         ops, saidas, palavras = [], [], []
         gasto = 0
-        while gasto < 1600 or len(ops) < 40:  # passa de duas regenerações do MT (624 palavras)
+        while gasto < 1600 or len(ops) < 40:  # goes past two regenerations of the MT (624 words)
             op = uma_operacao(sorteador)
             try:
                 saida = executar(rng, op)
@@ -183,7 +183,7 @@ def main() -> None:
     with open(destino, "w") as f:
         json.dump({"ref": ref, "cases": casos}, f, separators=(",", ":"))
     n = sum(len(c["ops"]) for c in casos)
-    print(f"{len(casos)} sementes, {n} chamadas, {sum(1 for c in casos for o in c['out'] if o == 'err')} erros")
+    print(f"{len(casos)} seeds, {n} calls, {sum(1 for c in casos for o in c['out'] if o == 'err')} errors")
 
 
 if __name__ == "__main__":

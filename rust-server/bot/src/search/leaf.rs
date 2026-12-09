@@ -1,18 +1,18 @@
-//! A folha: a nota que a busca dá à posição onde a continuação de 2 rodadas parou.
+//! The leaf: the score the search gives to the position where the 2-round continuation stopped.
 //!
-//! Este é o **único ponto** onde a nota entra na busca: a busca chama `Leaf::value` uma vez por
-//! simulação que não acabou o jogo, e o resto (a descida, a expansão, a retropropagação) não sabe
-//! de onde ela vem. Três casos:
+//! This is the **only point** where the score enters the search: the search calls `Leaf::value` once per
+//! simulation that did not end the game, and the rest (the descent, the expansion, the backpropagation) does not know
+//! where it comes from. Three cases:
 //!
-//! - `Material`: a folha do bot de referência, `tanh(material_público / 5)` (`HeuristicLeafEvaluator`
-//!   do Python): vidas, ouro e lacaios no tabuleiro, sem rede;
-//! - `Recorded`: as notas que o Python gravou, devolvidas na ordem em que a busca as pede. É a
-//!   prova 2 do desenho (a busca com a folha da rede, sem a rede): se a busca e a regra de bolso
-//!   estão certas, a busca pede as mesmas folhas na mesma ordem e chega às mesmas estatísticas;
-//! - o **híbrido** (a regra de bolso joga até a fronteira estável e a rede dá a nota,
-//!   `HybridLeaf`) é o B9: entra implementando `Leaf` e nada mais na busca muda.
+//! - `Material`: the reference bot's leaf, `tanh(public_material / 5)` (Python's `HeuristicLeafEvaluator`):
+//!   lives, gold and minions on the board, no network;
+//! - `Recorded`: the scores that Python recorded, returned in the order in which the search asks for them. It is
+//!   the design's proof 2 (the search with the network's leaf, without the network): if the search and the rule of thumb
+//!   are right, the search asks for the same leaves in the same order and reaches the same statistics;
+//! - the **hybrid** (the rule of thumb plays to the stable boundary and the network gives the score,
+//!   `HybridLeaf`) is B9: it enters by implementing `Leaf` and nothing else in the search changes.
 //!
-//! A nota é de quem busca (`at.perspective`), em [-1, 1]; a busca a vira em recompensa em [0, 1]
+//! The score is the searcher's (`at.perspective`), in [-1, 1]; the search turns it into a reward in [0, 1]
 //! (`0.5 * (v + 1)`).
 
 use super::SearchError;
@@ -20,39 +20,39 @@ use super::engine::Decision;
 use goa2::domain::board::{MinionType, Team};
 use goa2::domain::state::{EntityKind, Game, State};
 
-/// Onde a busca parou e para quem avalia.
+/// Where the search stopped and for whom it evaluates.
 #[derive(Copy, Clone, Debug)]
 pub struct LeafAt<'a> {
     pub game: &'a Game,
-    /// A posição da folha (nunca terminal: o fim de jogo vale 0 ou 1 sem folha).
+    /// The leaf's position (never terminal: the end of the game is worth 0 or 1 without a leaf).
     pub st: &'a State,
-    /// O time que busca: o valor é dele.
+    /// The searching team: the value is theirs.
     pub perspective: Team,
-    /// O herói dono da raiz (`root_viewer_id`): de quem é a visão que a nota pode usar.
+    /// The hero who owns the root (`root_viewer_id`): whose view the score may use.
     pub root_viewer: u8,
-    /// O herói dono da decisão em que a continuação parou (`current_owner_id`).
+    /// The hero who owns the decision where the continuation stopped (`current_owner_id`).
     pub owner: u8,
-    /// A decisão em que a continuação parou: nunca `Over` (o fim de jogo vale 0 ou 1 sem folha).
+    /// The decision where the continuation stopped: never `Over` (the end of the game is worth 0 or 1 without a leaf).
     pub decision: Decision,
 }
 
-/// Quem dá a nota da folha.
+/// Whoever gives the leaf's score.
 pub trait Leaf {
-    /// A nota da posição, em [-1, 1], do ponto de vista de `at.perspective`.
+    /// The position's score, in [-1, 1], from `at.perspective`'s point of view.
     fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError>;
 
-    /// A folha de um trabalhador da busca paralela recomeça a cada decisão: no Python ela viaja
-    /// por `pickle` com a decisão e nasce de novo no processo (`ArtifactHybridLeaf.__setstate__`),
-    /// com a regra de bolso dela na semente. A folha que não guarda nada entre as decisões não faz
-    /// nada.
+    /// The leaf of a worker of the parallel search restarts at each decision: in Python it travels
+    /// by `pickle` with the decision and is born again in the process (`ArtifactHybridLeaf.__setstate__`),
+    /// with its rule of thumb on the seed. A leaf that keeps nothing between decisions does
+    /// nothing.
     fn restart(&mut self) {}
 }
 
-/// `public_material` (`public_consequence.py`): a diferença de vidas, mais 0,1 por ouro e 0,25 por
-/// valor de lacaio no tabuleiro (pesado vale 4, os outros 2), do ponto de vista de `perspective`.
+/// `public_material` (`public_consequence.py`): the difference in lives, plus 0.1 per gold and 0.25 per
+/// minion value on the board (heavy is worth 4, the others 2), from `perspective`'s point of view.
 pub fn public_material(game: &Game, st: &State, perspective: Team) -> f64 {
     let (us, them) = (perspective.index(), perspective.other().index());
-    // As somas são de inteiros (`sum` do Python), depois a conta de ponto flutuante na ordem dele.
+    // The sums are of integers (Python's `sum`), then the floating-point computation in its order.
     let mut score = f64::from(i32::from(st.lives[us]) - i32::from(st.lives[them]));
     let mut gold = [0i32; 2];
     for (g, h) in game.heroes.iter().zip(st.heroes.iter()) {
@@ -74,7 +74,7 @@ pub fn public_material(game: &Game, st: &State, perspective: Team) -> f64 {
     score
 }
 
-/// A nota de material: `HeuristicLeafEvaluator.evaluate`.
+/// The material score: `HeuristicLeafEvaluator.evaluate`.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Material;
 
@@ -87,7 +87,7 @@ impl Leaf for Material {
     }
 }
 
-/// As notas gravadas, na ordem em que a busca as pede.
+/// The recorded scores, in the order in which the search asks for them.
 #[derive(Clone, Debug, Default)]
 pub struct Recorded {
     notes: Vec<f64>,
@@ -95,14 +95,14 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// Troca as notas (as de uma simulação, ou as de uma decisão inteira).
+    /// Swaps the scores (those of one simulation, or those of a whole decision).
     pub fn load(&mut self, notes: impl IntoIterator<Item = f64>) {
         self.notes.clear();
         self.notes.extend(notes);
         self.next = 0;
     }
 
-    /// Quantas notas ainda não foram pedidas.
+    /// How many scores have not been asked for yet.
     pub fn left(&self) -> usize {
         self.notes.len() - self.next
     }

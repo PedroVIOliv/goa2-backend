@@ -1,20 +1,20 @@
-//! A régua do gerador (B10): para onde vai o tempo de uma partida de geração, num núcleo.
+//! The generator benchmark (B10): where the time of a generation game goes, on one core.
 //!
-//! Joga as partidas do plano (as mesmas sementes, o mesmo agente e a mesma gravação do `gerar`) com
-//! relógios nas junções que o código deixa ver, e imprime a divisão:
+//! Plays the plan's games (the same seeds, the same agent and the same recording as `gerar`) with
+//! clocks at the junctions the code lets us see, and prints the breakdown:
 //!
-//! - **rede**: a conta da cabeça de valor (`Net::value`);
-//! - **tradução para a rede**: `Translator::value` (o grafo da posição da folha);
-//! - **regra de bolso da folha**: a folha hybrid menos a rede e a tradução (a regra de bolso joga
-//!   até a fronteira estável);
-//! - **upgrade**: as respostas do `UPGRADE_PHASE` (a regra de bolso ensaia o upgrade jogando a
-//!   rodada seguinte numa cópia);
-//! - **busca e continuação**: o resto das decisões (sorteio do oculto, árvore, a continuação de 2
-//!   rodadas, que é regra de bolso e motor juntos);
-//! - **gravação**: o que o observador faz (as linhas de jogada e de valor e o `.npz`);
-//! - **motor e condutor**: o resto da partida.
+//! - **network**: the value head's computation (`Net::value`);
+//! - **translation for the network**: `Translator::value` (the leaf position's graph);
+//! - **the leaf's rule of thumb**: the hybrid leaf minus the network and the translation (the rule of thumb plays
+//!   up to the stable boundary);
+//! - **upgrade**: the answers of the `UPGRADE_PHASE` (the rule of thumb rehearses the upgrade by playing the
+//!   next round on a copy);
+//! - **search and continuation**: the rest of the decisions (hidden draw, tree, the 2-round continuation,
+//!   which is rule of thumb and engine together);
+//! - **recording**: what the observer does (the move and value rows and the `.npz`);
+//! - **engine and conductor**: the rest of the game.
 //!
-//! Receita (da raiz do repositório; num núcleo livre):
+//! Recipe (from the repo root; on a free core):
 //!
 //! ```text
 //! taskset -c 5 nice -n 19 cargo run --release -p goa2-bot --example regua_geracao -- \
@@ -43,7 +43,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
-/// Os relógios, em nanossegundos acumulados.
+/// The clocks, in accumulated nanoseconds.
 #[derive(Default)]
 struct Clocks {
     forward: AtomicU64,
@@ -178,34 +178,33 @@ fn main() {
     );
     let mut iterations = 9u32;
     while let Some(flag) = args.next() {
-        let value = args.next().expect("cada opção pede um valor");
+        let value = args.next().expect("each option takes a value");
         match flag.as_str() {
             "--model" => model = value.into(),
-            "--first-seed" => first = value.parse().expect("número"),
-            "--games" => games = value.parse().expect("número"),
+            "--first-seed" => first = value.parse().expect("number"),
+            "--games" => games = value.parse().expect("number"),
             "--formats" => formats = value,
-            "--iterations" => iterations = value.parse().expect("número"),
-            other => panic!("opção desconhecida: {other}"),
+            "--iterations" => iterations = value.parse().expect("number"),
+            other => panic!("unknown option: {other}"),
         }
     }
-    let net = Arc::new(Net::load(&model).expect("rede"));
-    let schemas =
-        Schemas::load(model.parent().unwrap_or_else(|| Path::new("."))).expect("esquemas");
-    let heroes = goa2::data::heroes().expect("heróis");
+    let net = Arc::new(Net::load(&model).expect("network"));
+    let schemas = Schemas::load(model.parent().unwrap_or_else(|| Path::new("."))).expect("schemas");
+    let heroes = goa2::data::heroes().expect("heroes");
     let scratch = std::env::temp_dir().join(format!("goa2-regua-geracao-{}", std::process::id()));
     let specs = plan_games(&PlanOptions {
         out: scratch.clone(),
         games,
         validation_games: 0,
         first_seed: first,
-        formats: parse_formats(&formats).expect("formatos"),
+        formats: parse_formats(&formats).expect("formats"),
         pool: parse_pool(PRODUCTION_POOL),
         namespace: "gen1-npz-v1".into(),
     })
-    .expect("plano");
+    .expect("plan");
 
     println!(
-        "partidas  formato   rodadas  linhas(j/v)   total s   rede  trad.  folha  upgr.  busca  grav.  motor"
+        "games     format   rounds  rows(m/v)     total s   net   trans.  leaf  upgr.  search  rec.  engine"
     );
     let mut grand = [0.0f64; 10];
     let mut by_format: std::collections::BTreeMap<usize, (u32, f64)> = Default::default();
@@ -219,7 +218,7 @@ fn main() {
             GameType::Long,
             spec.seed,
         )
-        .expect("partida");
+        .expect("game");
         let notes: Notes = Rc::new(RefCell::new(None));
         let inner = Production::new(
             &game,
@@ -233,9 +232,9 @@ fn main() {
                         thumb,
                         TimedValue {
                             net: Arc::clone(&net),
-                            translator: Translator::new(&schemas).expect("tradutor"),
+                            translator: Translator::new(&schemas).expect("translator"),
                             out: Translator::new(&schemas)
-                                .expect("tradutor")
+                                .expect("translator")
                                 .blank(Head::Value),
                             scratch: Scratch::new(),
                             clocks: Arc::clone(&clocks),
@@ -245,19 +244,19 @@ fn main() {
                 })
             },
         )
-        .expect("agente");
+        .expect("agent");
         let mut agent = TimedAgent {
             inner,
             clocks: Arc::clone(&clocks),
         };
-        let writer = Writer::new(&st, &schemas, &spec.dir, Vec::new(), notes).expect("gravador");
+        let writer = Writer::new(&st, &schemas, &spec.dir, Vec::new(), notes).expect("recorder");
         let mut observer = TimedObserver {
             inner: writer,
             clocks: Arc::clone(&clocks),
         };
         let started = Instant::now();
         let outcome = play(&game, &mut st, &mut agent, Limits::default(), &mut observer)
-            .expect("a partida joga");
+            .expect("the game plays");
         let total = started.elapsed();
         let identity = Identity {
             world_seed: spec.seed,
@@ -272,17 +271,17 @@ fn main() {
             search_config_id: String::new(),
             generator_config_id: String::new(),
         };
-        // A gravação final (o `finish` comprime o último pedaço e escreve o `meta.json`) conta
-        // como gravação.
+        // The final recording (`finish` compresses the last chunk and writes the `meta.json`) counts
+        // as recording.
         let t = Instant::now();
         let published = observer
             .inner
             .finish(&game, &st, &outcome, &identity)
-            .expect("fecha")
+            .expect("closes")
             .map_or((0, 0), |p| (p.policy_rows, p.value_rows));
         let total = total + t.elapsed();
         add(&clocks.observer, t);
-        // O custo do deflate (nível 6), medido à parte: relê os pedaços gravados e comprime de novo.
+        // The deflate cost (level 6), measured separately: rereads the recorded chunks and compresses them again.
         if let Ok(files) = std::fs::read_dir(&spec.dir) {
             for file in files.flatten() {
                 let Ok(bytes) = std::fs::read(file.path()) else {
@@ -295,9 +294,9 @@ fn main() {
                 let mut zip = goa2_bot::npz::ZipWriter::new(Vec::new());
                 for (key, array) in &arrays {
                     zip.add(&format!("{key}.npy"), &array.to_npy())
-                        .expect("comprime");
+                        .expect("compresses");
                 }
-                let _ = zip.finish().expect("fecha");
+                let _ = zip.finish().expect("closes");
                 add(&clocks.deflate, t);
             }
         }
@@ -356,23 +355,23 @@ fn main() {
         );
     }
     let total = grand[0];
-    println!("\nsoma de {} partidas: {total:.1} s", specs.len());
+    println!("\ntotal of {} games: {total:.1} s", specs.len());
     for (name, v) in [
         ("rede (Net::value)", grand[1]),
-        ("tradução para a rede (Translator::value)", grand[2]),
-        ("regra de bolso da folha (até a fronteira)", grand[3]),
-        ("upgrade (ensaio da regra de bolso)", grand[4]),
-        ("busca e continuação (sorteio, árvore, 2 rodadas)", grand[5]),
-        ("gravação (linhas e .npz)", grand[6]),
-        ("  dela, linhas de jogada (traduz + monta)", grand[8]),
-        ("  dela, deflate nível 6 (medido à parte)", grand[9]),
-        ("motor e condutor", grand[7]),
+        ("translation for the network (Translator::value)", grand[2]),
+        ("leaf rule of thumb (up to the boundary)", grand[3]),
+        ("upgrade (the rule of thumb's rehearsal)", grand[4]),
+        ("search and continuation (draw, tree, 2 rounds)", grand[5]),
+        ("recording (rows and .npz)", grand[6]),
+        ("  of it, move rows (translates + assembles)", grand[8]),
+        ("  of it, deflate level 6 (measured apart)", grand[9]),
+        ("engine and conductor", grand[7]),
     ] {
         println!("  {name:<52} {v:>8.1} s  {:>5.1}%", 100.0 * v / total);
     }
     for (size, (n, secs)) in by_format {
         println!(
-            "{size}v{size}: {n} partidas, {:.2} s por partida, {:.0} partidas por hora num núcleo",
+            "{size}v{size}: {n} games, {:.2} s per game, {:.0} games per hour on one core",
             secs / f64::from(n),
             3600.0 * f64::from(n) / secs
         );

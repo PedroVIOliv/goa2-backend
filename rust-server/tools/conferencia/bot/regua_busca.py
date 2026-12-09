@@ -1,17 +1,17 @@
-"""A régua do Python para a busca (B8): simulações de 2 rodadas por segundo e milissegundos por decisão.
+"""Python's benchmark for the search (B8): simulations of 2 rounds per second and milliseconds per decision.
 
-Joga de novo, pelo caminho da regra de bolso, três partidas do B0 (`gravar_regra_de_bolso.py`: 1v1, 2v2 e
-3v3) e, em posições de planejamento amostradas (uma em `PASSO`, no máximo `TETO` por partida),
-cronometra **só** a busca de produção (`ISMCTSAgent.choose_planning` com a nota de material, a regra de
-bolso jogando por todos, continuação de 2 rodadas, a trava e `skip_settled_roots` como no gerador) com 9,
-16 e 32 simulações. O resto da partida fica fora do tempo. O Rust mede as mesmas posições em
+Plays again, through the rule-of-thumb path, three B0 games (`gravar_regra_de_bolso.py`: 1v1, 2v2 and
+3v3) and, at sampled planning positions (one in `PASSO`, at most `TETO` per game),
+times **only** the production search (`ISMCTSAgent.choose_planning` with the material score, the rule of
+thumb playing for everyone, 2-round continuation, the lock and `skip_settled_roots` as in the generator) with 9,
+16 and 32 simulations. The rest of the game stays out of the timing. Rust measures the same positions in
 `cargo test --release -p goa2-bot --test search search_ruler -- --ignored --nocapture`.
 
-Sem nenhum gancho (nada de contar palavras do sorteio): o tempo é o do gerador de hoje. Só as simulações
-são contadas, por um embrulho de uma linha em `engine._simulate`.
+With no hook at all (no counting of draw words): the time is that of today's generator. Only the simulations
+are counted, by a one-line wrapper on `engine._simulate`.
 
   taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua_busca.py \\
-      --out regua-busca.json [--passadas 2] [--jogos nome,nome]
+      --out regua-busca.json [--passadas 2] [--jogos name,name]
 """
 
 import argparse
@@ -28,21 +28,21 @@ comum.exigir_ambiente()
 
 import gravar_regra_de_bolso as rb
 
-# As partidas (uma por mesa) e a amostra de posições; o Rust usa as mesmas constantes.
+# The games (one per table) and the position sample; Rust uses the same constants.
 JOGOS = (
     "h-1v1-arien-brogan",
     "h-2v2-min-emmitt-dodger-mortimer",
     "h-3v3-razzle-min-gydion-nebkher-tali-emmitt",
 )
 SIMULACOES = (9, 16, 32)
-PASSO = 2  # uma decisão de planejamento em PASSO (as de índice múltiplo de PASSO)
-TETO = 12  # no máximo TETO posições por partida
+PASSO = 2  # one planning decision in PASSO (those with an index that is a multiple of PASSO)
+TETO = 12  # at most TETO positions per game
 SEMENTE_DA_BUSCA = 20260909
 
 
 def agente(iteracoes: int):
-    """O `ISMCTSAgent` do gerador hybrid com a nota de material (a construção de
-    `gravar_busca.agente_de_material`, sem o gravador por cima)."""
+    """The `ISMCTSAgent` of the hybrid generator with the material score (the construction of
+    `gravar_busca.agente_de_material`, without the recorder on top)."""
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.agents.ismcts_agent import ISMCTSAgent
     from automata.search.config import PROD_EVIDENCE_Z
@@ -79,7 +79,7 @@ def agente(iteracoes: int):
 
 
 class Contador:
-    """Quantas simulações a busca rodou (`engine._simulate` é chamada uma vez por simulação)."""
+    """How many simulations the search ran (`engine._simulate` is called once per simulation)."""
 
     def __init__(self):
         from automata.search.ismcts import engine
@@ -95,11 +95,11 @@ class Contador:
 
 
 class Cronometro:
-    """O `decision_observer`: em cada posição amostrada, roda a busca de cada tamanho e cronometra."""
+    """The `decision_observer`: at each sampled position, runs the search of each size and times it."""
 
     def __init__(self, agentes, contador):
         self.agentes, self.contador = agentes, contador
-        self.visto = 0  # decisões de planejamento vistas
+        self.visto = 0  # planning decisions seen
         self.tomadas = 0
         self.linhas = {n: {"decisions": 0, "searched": 0, "sims": 0, "seconds": 0.0, "seconds_searched": 0.0}
                        for n in self.agentes}
@@ -119,7 +119,7 @@ class Cronometro:
             ag.choose_planning(state, hero)
             dt = time.perf_counter() - t0
             if comum.crc(__import__("trace_games").digest(state)) != antes:
-                raise RuntimeError("a busca mudou o estado do jogo")
+                raise RuntimeError("the search changed the game state")
             l = self.linhas[n]
             sims = self.contador.n - sims0
             l["decisions"] += 1
@@ -159,7 +159,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--passadas", type=int, default=2)
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: as 3)")
+    ap.add_argument("--jogos", help="comma-separated names (default: the 3)")
     args = ap.parse_args()
 
     ref = comum.referencia()

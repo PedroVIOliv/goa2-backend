@@ -1,22 +1,22 @@
-//! A regra de bolso (`HeuristicAgent`): o bot que escolhe por notas fixas, sem busca.
+//! The rule of thumb (`HeuristicAgent`): the bot that chooses by fixed scores, without search.
 //!
-//! Referência: `automata/agents/heuristic_agent.py`. Aqui está o planejamento inteiro
-//! (`choose_planning`, `score_card`, `card_actions` e o que eles chamam); as respostas a pedidos
-//! (`choose_input`, `score_option`) estão em `answer.rs` e os ensaios (opções, defesa, upgrade) em
+//! Reference: `automata/agents/heuristic_agent.py`. Here is the whole planning
+//! (`choose_planning`, `score_card`, `card_actions` and what they call); the answers to requests
+//! (`choose_input`, `score_option`) are in `answer.rs` and the rehearsals (options, defense, upgrade) in
 //! `rehearse.rs`.
 //!
-//! O sorteio é o do Python, na mesma ordem: um gerador por herói, semeado como a produção
-//! (`semente_da_partida * 16 + índice`). Cada carta da mão gasta um `random()` (2 palavras de 32
-//! bits) mesmo quando a nota dela não decide nada; as notas não sorteiam.
+//! The draw is Python's, in the same order: one generator per hero, seeded as production
+//! (`game_seed * 16 + index`). Each card in the hand spends one `random()` (2 32-bit
+//! words) even when its score decides nothing; the scores do not draw.
 //!
-//! Onde o Python reconhece o texto de uma carta por nome de classe ou por texto (`isinstance`, o
-//! prompt "Select tokens to clear."), aqui o motor entrega um tipo (`Step`, `Key`): a leitura do
-//! texto das cartas está em `text.rs`. Os três caches por efeito do Python (`_TARGET_RULE_EFFECTS`,
-//! `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, que crescem sem teto) são tabelas de tamanho fixo, uma
-//! entrada por carta, preenchidas na primeira pergunta. No Python eles são globais do processo,
-//! dos quais todos os agentes bebem (e `_PLAIN_TEXT_EFFECTS` não é puro: guarda o que o primeiro
-//! passo da carta era na primeira vez, e o da Crimson Trail muda com os pontos de nascimento
-//! vazios); aqui `Memos` é uma tabela compartilhada pelas regras de bolso de uma partida.
+//! Where Python recognizes a card's text by class name or by text (`isinstance`, the
+//! prompt "Select tokens to clear."), here the engine hands over a type (`Step`, `Key`): the reading of
+//! the cards' text is in `text.rs`. Python's three per-effect caches (`_TARGET_RULE_EFFECTS`,
+//! `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, which grow without a cap) are fixed-size tables, one
+//! entry per card, filled at the first question. In Python they are process globals,
+//! from which all the agents drink (and `_PLAIN_TEXT_EFFECTS` is not pure: it keeps what the card's first
+//! step was the first time, and Crimson Trail's changes with the empty
+//! spawn points); here `Memos` is a table shared by the rules of thumb of one game.
 
 use crate::agent::Plan;
 use crate::dodge::{self, DodgeContext};
@@ -31,14 +31,14 @@ use goa2::py::PyRandom;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// A carta é uma das de abertura que os heróis do jogo ao vivo querem na rodada 1?
+/// Is the card one of the opening cards that the live game's heroes want in round 1?
 pub(crate) fn is_live_opening_card(id: &str) -> bool {
     LIVE_OPENING_CARD_IDS.contains(&id)
 }
 
-/// `_CONTACT_DISTANCE`: sem herói inimigo a esta distância não há luta a preparar.
+/// `_CONTACT_DISTANCE`: with no enemy hero at this distance there is no fight to prepare.
 const CONTACT_DISTANCE: i32 = 6;
-/// `_LIVE_OPENING_CARD_IDS`: o que Gydion, Snorri, Ignatia e Silverarrow querem na rodada 1.
+/// `_LIVE_OPENING_CARD_IDS`: what Gydion, Snorri, Ignatia and Silverarrow want in round 1.
 const LIVE_OPENING_CARD_IDS: [&str; 4] = [
     "prepare_spells",
     "inscribe_the_runes",
@@ -46,25 +46,25 @@ const LIVE_OPENING_CARD_IDS: [&str; 4] = [
     "trailblazer",
 ];
 
-/// De onde sai a peça de uma carta de peças e onde ela pode ser posta (`_PIECE_CARDS`).
+/// Where a piece card's piece comes from and where it may be placed (`_PIECE_CARDS`).
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Reach {
-    /// Qualquer casa no raio da carta.
+    /// Any tile within the card's radius.
     Radius,
-    /// Ao lado do herói.
+    /// Next to the hero.
     Adjacent,
-    /// Ao lado do herói, ou num ponto de nascimento no raio.
+    /// Next to the hero, or on a spawn point within the radius.
     AdjacentOrSpawn,
 }
 
-/// A peça que a carta traz: uma ficha de um tipo, ou a Turret do Trinkets.
+/// The piece the card brings: a token of a type, or Trinkets' Turret.
 #[derive(Copy, Clone)]
 enum Piece {
     Token(TokenType),
     Turret,
 }
 
-/// `_PIECE_CARDS`: as cartas que trazem as peças de um herói.
+/// `_PIECE_CARDS`: the cards that bring a hero's pieces.
 fn piece_card(id: &str) -> Option<(Piece, Reach)> {
     Some(match id {
         "dragon_bond" => (Piece::Token(TokenType::Pyro), Reach::Radius), // Widget
@@ -75,25 +75,25 @@ fn piece_card(id: &str) -> Option<(Piece, Reach)> {
     })
 }
 
-/// Como o bot é configurado (os `kwargs` do `HeuristicAgent`).
+/// How the bot is configured (the `HeuristicAgent`'s `kwargs`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// `live_hints`: as dicas do bot que as pessoas enfrentam. O treino e a busca não as usam.
+    /// `live_hints`: the hints of the bot that people face. Training and the search do not use them.
     pub live_hints: bool,
-    /// `exact_cards`: pergunta ao menu de ação do motor, numa cópia, o que cada carta oferece.
+    /// `exact_cards`: asks the engine's action menu, on a copy, what each card offers.
     pub exact_cards: bool,
-    /// `card_rules`: lê o texto das cartas (regras de mira, Reload!, a primeira escolha da habilidade).
+    /// `card_rules`: reads the cards' text (targeting rules, Reload!, the skill's first choice).
     pub card_rules: bool,
-    /// `try_options` (parte 2): ensaia os modos de "escolha um" e qual feitiço lançar.
+    /// `try_options` (part 2): rehearses the "choose one" modes and which spell to cast.
     pub try_options: bool,
-    /// `try_upgrades` (parte 2): escolhe cada upgrade jogando a próxima rodada numa cópia.
+    /// `try_upgrades` (part 2): chooses each upgrade by playing the next round on a copy.
     pub try_upgrades: bool,
 }
 
 impl Config {
-    /// O agente do servidor ao vivo (`server/bot_factory.py`): `HeuristicAgent(seed, live_hints=True,
-    /// exact_cards=True, try_upgrades=True)`. Pergunta ao menu de ação do motor o que cada carta
-    /// oferece, em vez de confiar só nas contas rápidas.
+    /// The live server's agent (`server/bot_factory.py`): `HeuristicAgent(seed, live_hints=True,
+    /// exact_cards=True, try_upgrades=True)`. It asks the engine's action menu what each card
+    /// offers, instead of trusting only the quick computations.
     pub fn live() -> Config {
         Config {
             exact_cards: true,
@@ -101,8 +101,8 @@ impl Config {
         }
     }
 
-    /// O agente que o gerador de produção cria: `HeuristicAgent(seed, live_hints=True,
-    /// try_upgrades=True)`; o resto no padrão do Python.
+    /// The agent the production generator creates: `HeuristicAgent(seed, live_hints=True,
+    /// try_upgrades=True)`; the rest at Python's default.
     pub fn production() -> Config {
         Config {
             live_hints: true,
@@ -114,25 +114,25 @@ impl Config {
     }
 }
 
-/// O que o texto de um efeito já mostrou, por carta (os caches por efeito do Python). Cada célula
-/// guarda "ainda não perguntado", "falso" ou "verdadeiro".
+/// What an effect's text has already shown, per card (Python's per-effect caches). Each cell
+/// keeps "not asked yet", "false" or "true".
 ///
-/// O Python guarda esses caches em dicionários globais do processo: o agente da partida, o da
-/// folha, o da decisão e os dos ensaios leem e escrevem os mesmos. Por isso `Clone` **compartilha**
-/// a tabela: as regras de bolso de uma partida (os dois times, as três de cada um e os ensaios)
-/// usam a mesma, e a resposta de uma vale para as outras. Células atômicas porque a regra de
-/// bolso da folha viaja com a busca entre threads; o acesso é `Relaxed` (cada célula é
-/// independente e só cresce de "não perguntado" para uma resposta).
+/// Python keeps these caches in process-global dictionaries: the game's agent, the leaf's, the
+/// decision's and the rehearsals' read and write the same ones. That is why `Clone` **shares**
+/// the table: the rules of thumb of one game (the two teams, the three of each and the rehearsals)
+/// use the same one, and one's answer holds for the others. Atomic cells because the leaf's
+/// rule of thumb travels with the search between threads; the access is `Relaxed` (each cell is
+/// independent and only grows from "not asked" to an answer).
 #[derive(Clone, Debug)]
 pub struct Memos(Arc<MemoTables>);
 
 #[derive(Debug)]
 struct MemoTables {
-    /// `_TARGET_RULE_EFFECTS`: a carta tem regras de mira de ataque.
+    /// `_TARGET_RULE_EFFECTS`: the card has attack targeting rules.
     target_rules: Box<[AtomicU8]>,
-    /// `_COPY_EFFECTS`: a carta executa a ação primária de outra.
+    /// `_COPY_EFFECTS`: the card executes another's primary action.
     copies: Box<[AtomicU8]>,
-    /// `_PLAIN_TEXT_EFFECTS`: o texto abre com um ataque simples ou uma ação sem escolha.
+    /// `_PLAIN_TEXT_EFFECTS`: the text opens with a simple attack or an action with no choice.
     plain: Box<[AtomicU8]>,
 }
 
@@ -152,7 +152,7 @@ fn store(cell: &AtomicU8, value: bool) {
 }
 
 impl Memos {
-    /// Uma tabela vazia, uma célula por carta do jogo.
+    /// An empty table, one cell per card in the game.
     pub fn new(game: &Game) -> Memos {
         let n = game.cards.len();
         Memos(Arc::new(MemoTables {
@@ -187,14 +187,14 @@ impl Memos {
     }
 }
 
-/// `_battle_zone_distances`: a distância, em zonas, entre cada par de zonas do mapa (passos pelos
-/// vizinhos). O Python guarda um dicionário por (mapa, zonas de batalha) que cresce sem teto;
-/// aqui é uma tabela por mapa, de tamanho fixo (zonas ao quadrado), feita uma vez. As zonas de
-/// batalha mudam a cada onda e a distância "até a luta" é o menor valor da linha delas.
+/// `_battle_zone_distances`: the distance, in zones, between each pair of the map's zones (steps through
+/// the neighbors). Python keeps a dictionary per (map, battle zones) that grows without a cap;
+/// here it is a table per map, of fixed size (zones squared), made once. The battle
+/// zones change at each wave and the distance "to the fight" is the smallest value of their row.
 #[derive(Clone, Debug)]
 pub(crate) struct ZoneTable {
     zones: usize,
-    /// `dist[a * zones + b]`; `UNREACHED` quando não há caminho.
+    /// `dist[a * zones + b]`; `UNREACHED` when there is no path.
     dist: Box<[u8]>,
 }
 
@@ -225,8 +225,8 @@ impl ZoneTable {
         ZoneTable { zones: n, dist }
     }
 
-    /// Zonas de distância da zona `zone` até a zona de batalha mais perto; `zonas` do mapa se
-    /// nenhuma alcança (`distances.get(zone_id, len(zones))`).
+    /// Zones of distance from zone `zone` to the nearest battle zone; the map's `zones` if
+    /// none reaches (`distances.get(zone_id, len(zones))`).
     pub(crate) fn fight_distance(&self, st: &State, zone: u8) -> usize {
         st.battle_zones
             .iter()
@@ -239,42 +239,42 @@ impl ZoneTable {
     }
 }
 
-/// A regra de bolso: um gerador por herói e a configuração.
+/// The rule of thumb: one generator per hero and the configuration.
 pub struct Thumb {
     pub(crate) rngs: Vec<PyRandom>,
-    /// Qual gerador de `rngs` cada herói usa: o próprio (a regra de bolso do `--heuristic`, um
-    /// agente por herói) ou o único do time (a regra de bolso da busca: um `HeuristicAgent` por
-    /// time, que responde por todos os heróis da simulação e gasta o mesmo gerador).
+    /// Which generator of `rngs` each hero uses: their own (the `--heuristic` rule of thumb, one
+    /// agent per hero) or the team's single one (the search's rule of thumb: one `HeuristicAgent` per
+    /// team, which answers for all the heroes of the simulation and spends the same generator).
     pub(crate) slots: Vec<u8>,
     pub config: Config,
     /// The style of each hero (same index as `Game::heroes`): the weights the scores use.
     /// `Style::default()` is the rule of thumb as it always was.
     pub(crate) styles: Vec<Style>,
     pub(crate) memos: Memos,
-    /// `_battle_zone_distances` como tabela fixa.
+    /// `_battle_zone_distances` as a fixed table.
     pub(crate) zones: ZoneTable,
-    /// O gerador de um agente de ensaio (`HeuristicAgent(seed=0)`) como ele sai do `__init__`: cada
-    /// ensaio começa de uma cópia dele.
+    /// The generator of a rehearsal agent (`HeuristicAgent(seed=0)`) as it comes out of `__init__`: each
+    /// rehearsal starts from a copy of it.
     pub(crate) pristine: PyRandom,
-    /// Quantos ensaios estão abertos: com 0, é a decisão de fora. Só ela é gravada (rastro,
-    /// cobertura), como o `G.profundidade == 1` da conferência.
+    /// How many rehearsals are open: with 0, it is the outside decision. Only it is recorded (trace,
+    /// coverage), like the check's `G.profundidade == 1`.
     pub(crate) depth: u8,
-    /// As notas do último upgrade ensaiado: (herói, cada carta oferecida e as vidas à frente).
+    /// The scores of the last rehearsed upgrade: (hero, each card offered and the lives ahead).
     pub(crate) upgrade_scores: Option<(u8, Vec<(CardId, f64)>)>,
-    /// Com a conferência ligada (`Thumb::trace_text`), cada resposta de `text_open` na ordem em
-    /// que o Python a devolveu (as de dentro de outra antes da de fora): o `internos` gravado.
+    /// With the check on (`Thumb::trace_text`), each `text_open` answer in the order in
+    /// which Python returned it (those from inside another before the outside one): the recorded `internos`.
     pub(crate) text_trace: Option<Vec<(CardId, Option<bool>)>>,
-    /// Idem para `_rehearse_defense`: a carta de defesa ensaiada e se bloqueou (`None`: não deu
-    /// para ensaiar).
+    /// Likewise for `_rehearse_defense`: the defense card rehearsed and whether it blocked (`None`: it was not
+    /// possible to rehearse).
     pub(crate) defense_trace: Option<Vec<(CardId, Option<bool>)>>,
-    /// Contadores de cobertura (só para a conferência): quantas vezes cada caminho específico de
-    /// herói foi percorrido.
+    /// Coverage counters (only for the check): how many times each hero-specific path
+    /// was walked.
     pub(crate) coverage: Option<Coverage>,
 }
 
-/// Quantas vezes cada caminho próprio de herói foi percorrido, por nome do caminho (a cobertura
-/// que o teste guiado confere: ver `docs/pesquisa/bot-no-rust.md`, seção 3.7). Só existe com a
-/// conferência ligada: desligada, nada é contado nem alocado.
+/// How many times each hero-specific path was walked, by path name (the coverage
+/// that the guided test checks: see `docs/pesquisa/bot-no-rust.md`, section 3.7). It only exists with the
+/// check on: off, nothing is counted or allocated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Coverage(pub std::collections::BTreeMap<String, u32>);
 
@@ -297,13 +297,13 @@ impl Coverage {
 }
 
 impl Thumb {
-    /// Um gerador por herói da mesa, com as sementes da produção.
+    /// One generator per hero of the table, with production's seeds.
     pub fn new(game: &Game, world_seed: u64, config: Config) -> Thumb {
         Thumb::sharing(game, world_seed, config, Memos::new(game))
     }
 
-    /// `new`, bebendo dos cadernos de texto (`memos`) dados em vez de uns vazios: a regra de bolso
-    /// de outro agente da mesma partida.
+    /// `new`, drinking from the given text notebooks (`memos`) instead of empty ones: the rule of thumb
+    /// of another agent of the same game.
     pub fn sharing(game: &Game, world_seed: u64, config: Config, memos: Memos) -> Thumb {
         Thumb {
             rngs: (0..game.heroes.len())
@@ -323,15 +323,15 @@ impl Thumb {
         }
     }
 
-    /// A regra de bolso de um time inteiro: **um** gerador, semeado com a semente de 256 bits do
-    /// time (`magnitude`, o valor absoluto em bytes, o mais significativo primeiro), que responde
-    /// por todos os heróis da mesa. É o `HeuristicAgent(environment_seed, ...)` que a geração
-    /// hybrid cria por time e entrega à busca como ambiente, continuação e prior.
+    /// The rule of thumb of a whole team: **one** generator, seeded with the team's 256-bit seed
+    /// (`magnitude`, the absolute value in bytes, most significant first), which answers
+    /// for all the heroes at the table. It is the `HeuristicAgent(environment_seed, ...)` that the hybrid
+    /// generation creates per team and hands to the search as environment, continuation and prior.
     pub fn for_team(game: &Game, magnitude: &[u8], config: Config) -> Thumb {
         Thumb::for_team_sharing(game, magnitude, config, Memos::new(game))
     }
 
-    /// `for_team`, bebendo dos cadernos de texto dados (ver `Thumb::sharing`).
+    /// `for_team`, drinking from the given text notebooks (see `Thumb::sharing`).
     pub fn for_team_sharing(game: &Game, magnitude: &[u8], config: Config, memos: Memos) -> Thumb {
         let mut thumb = Thumb::sharing(game, 0, config, memos);
         thumb.rngs = vec![PyRandom::from_magnitude_be(magnitude)];
@@ -339,10 +339,10 @@ impl Thumb {
         thumb
     }
 
-    /// Recomeça o gerador de uma regra de bolso de time (`for_team`) da semente dada: o que o
-    /// `HeuristicAgent(seed=...)` novo de cada trabalhador da busca paralela faz a cada decisão
-    /// (`root_parallel._search_root`). Só o gerador volta ao começo; os cadernos de texto (`memos`)
-    /// são do processo no Python e ficam.
+    /// Restarts a team rule of thumb's generator (`for_team`) from the given seed: what the new
+    /// `HeuristicAgent(seed=...)` of each worker of the parallel search does at each decision
+    /// (`root_parallel._search_root`). Only the generator goes back to the start; the text notebooks (`memos`)
+    /// belong to the process in Python and stay.
     pub fn reseed_team(&mut self, magnitude: &[u8]) {
         self.rngs.truncate(1);
         self.rngs[0] = PyRandom::from_magnitude_be(magnitude);
@@ -373,19 +373,19 @@ impl Thumb {
         &self.styles[hero as usize]
     }
 
-    /// Os cadernos de texto desta regra de bolso (compartilhados: ver `Memos`).
+    /// This rule of thumb's text notebooks (shared: see `Memos`).
     pub fn memos(&self) -> Memos {
         self.memos.clone()
     }
 
-    /// Liga a gravação das respostas de `text_open` e dos ensaios de defesa (para a conferência
-    /// com o Python).
+    /// Turns on the recording of `text_open` answers and defense rehearsals (for the check
+    /// with Python).
     pub fn trace_text(&mut self, on: bool) {
         self.text_trace = on.then(Vec::new);
         self.defense_trace = on.then(Vec::new);
     }
 
-    /// Os ensaios de defesa gravados desde a última vez, na ordem.
+    /// The defense rehearsals recorded since the last time, in order.
     pub fn take_defense_trace(&mut self) -> Vec<(CardId, Option<bool>)> {
         self.defense_trace
             .as_mut()
@@ -393,7 +393,7 @@ impl Thumb {
             .unwrap_or_default()
     }
 
-    /// As respostas de `text_open` gravadas desde a última vez, na ordem.
+    /// The `text_open` answers recorded since the last time, in order.
     pub fn take_text_trace(&mut self) -> Vec<(CardId, Option<bool>)> {
         self.text_trace
             .as_mut()
@@ -401,7 +401,7 @@ impl Thumb {
             .unwrap_or_default()
     }
 
-    /// Liga a contagem de cobertura.
+    /// Turns on the coverage count.
     pub fn track_coverage(&mut self, on: bool) {
         self.coverage = on.then(Coverage::default);
     }
@@ -418,14 +418,14 @@ impl Thumb {
         }
     }
 
-    /// Roda `f` com o gerador do herói à parte do resto do agente (o `HeuristicAgent` de um herói:
-    /// o sorteio e as contas dele são coisas separadas, e as contas precisam do agente inteiro).
+    /// Runs `f` with the hero's generator apart from the rest of the agent (a hero's `HeuristicAgent`:
+    /// the draw and its computations are separate things, and the computations need the whole agent).
     pub(crate) fn with_rng<R>(
         &mut self,
         hero: u8,
         f: impl FnOnce(&mut Thumb, &mut PyRandom) -> R,
     ) -> R {
-        // Tira a lista toda (três palavras), não o gerador: nada dentro de `f` sorteia por ela.
+        // Takes out the whole list (three words), not the generator: nothing inside `f` draws from it.
         let slot = self.slots[hero as usize] as usize;
         let mut rngs = std::mem::take(&mut self.rngs);
         let out = f(self, &mut rngs[slot]);
@@ -433,20 +433,20 @@ impl Thumb {
         out
     }
 
-    /// Palavras de 32 bits que o gerador do herói já gastou.
+    /// 32-bit words that the hero's generator has already spent.
     pub fn words_drawn(&self, hero: u8) -> u64 {
         self.rngs[self.slots[hero as usize] as usize].words_drawn()
     }
 
-    // --- planejamento ---------------------------------------------------------------------
+    // --- planning ---------------------------------------------------------------------
 
-    /// `choose_planning`: a carta de maior nota; empate decidido por sorteio. Mão vazia, passa.
+    /// `choose_planning`: the card with the highest score; a tie decided by a draw. Empty hand, passes.
     pub fn choose_planning(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
         self.plan_scored(game, st, hero, None)
     }
 
-    /// `choose_planning`, guardando em `scores` a nota de cada carta da mão, na ordem da mão (a
-    /// conferência compara as notas, não só a carta escolhida).
+    /// `choose_planning`, keeping in `scores` each hand card's score, in the hand's order (the
+    /// check compares the scores, not only the card chosen).
     pub fn plan_scored(
         &mut self,
         game: &Game,
@@ -458,7 +458,7 @@ impl Thumb {
         if let Some(out) = scores.as_mut() {
             out.clear();
         }
-        // Os inimigos não dependem da carta: uma vez para a mão toda.
+        // The enemies do not depend on the card: once for the whole hand.
         let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
         let mut best: Option<(CardId, f64, f64)> = None;
         for &card in hand {
@@ -466,7 +466,7 @@ impl Thumb {
             if let Some(out) = scores.as_mut() {
                 out.push(score);
             }
-            // Cada carta gasta o sorteio dela, mesmo quando a nota já decidiu (a ordem do Python).
+            // Each card spends its draw, even when the score has already decided (Python's order).
             let tie = self.rngs[self.slots[hero as usize] as usize].random();
             if best.is_none_or(|(_, s, t)| (score, tie) > (s, t)) {
                 best = Some((card, score, tie));
@@ -475,8 +475,8 @@ impl Thumb {
         best.map_or(Plan::Pass, |(card, _, _)| Plan::Commit(card))
     }
 
-    /// A nota de cada carta da mão na ordem da mão, sem sortear: o que a busca usa de prior
-    /// (`HeuristicPrior.score`). `out` é limpo antes.
+    /// Each hand card's score in the hand's order, without drawing: what the search uses as prior
+    /// (`HeuristicPrior.score`). `out` is cleared first.
     pub fn score_hand(&mut self, game: &Game, st: &State, hero: u8, out: &mut Vec<f64>) {
         out.clear();
         let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
@@ -485,8 +485,8 @@ impl Thumb {
         }
     }
 
-    /// `score_card`: a nota de comprometer `card`. Não sorteia; quem chama desempata.
-    /// `enemies`: `enemy_positions` do time do herói, quando se pontua a mão toda no mesmo estado.
+    /// `score_card`: the score of committing `card`. Does not draw; the caller breaks ties.
+    /// `enemies`: the hero's team's `enemy_positions`, when the whole hand is scored on the same state.
     pub fn score_card(
         &mut self,
         game: &Game,
@@ -504,8 +504,8 @@ impl Thumb {
             .map(|s| s.score)
             .fold(f64::NEG_INFINITY, f64::max);
         if !scored.iter().any(|s| s.primary && s.score == best) {
-            // O texto da carta em geral só resolve em ação primária: um desempate, não uma
-            // penalidade que esconda uma ação secundária mais forte.
+            // The card's text in general only resolves in a primary action: a tie-break, not a
+            // penalty that hides a stronger secondary action.
             best = best.next_down();
         }
         if self.config.live_hints {
@@ -519,8 +519,8 @@ impl Thumb {
         best
     }
 
-    /// `card_actions`: `(nota, é primária, ação)` de cada ação que a carta pode fazer aqui, como a
-    /// nota as vê.
+    /// `card_actions`: `(score, is primary, action)` of each action the card can do here, as the
+    /// score sees them.
     pub fn card_actions(
         &mut self,
         game: &Game,
@@ -589,7 +589,7 @@ impl Thumb {
                 continue;
             }
             let (mut attack_card, mut attack_range) = (card, stats.range);
-            // O que o texto da própria carta pode fazer aqui (`None`: não lido).
+            // What the card's own text can do here (`None`: not read).
             let mut text_open: Option<bool> = None;
             let mut spells: Vec<CardId> = Vec::new();
             if is_primary
@@ -598,22 +598,22 @@ impl Thumb {
             {
                 text_open = self.text_open(game, st, hero, card, Some(&mut spells));
                 if text_open == Some(false) && offered.is_none() {
-                    continue; // nada a fazer: o menu não a ofereceria
+                    continue; // nothing to do: the menu would not offer it
                 }
             }
-            // A carta com o feitiço lido virado para cima, quando ele manda a nota.
+            // The card with the spell read face up, when it drives the score.
             let mut view: Option<State> = None;
             if action == Action::Skill && is_primary && self.config.card_rules {
-                // Reload!: a habilidade executa a ação primária de outra carta; uma escola de
-                // feitiços lança um feitiço. Um ataque com alvo ali vale como esse ataque (o mais
-                // forte, nos feitiços).
+                // Reload!: the skill executes another card's primary action; a spell
+                // school casts a spell. An attack with a target there counts as that attack (the
+                // strongest, in the spells).
                 let copied = self.copied_primary_card(game, st, hero, card);
                 let (candidates, from_spells): (Vec<CardId>, bool) = match copied {
                     Some(c) => (vec![c], false),
                     None => (spells.clone(), true),
                 };
                 for other in candidates {
-                    // O feitiço pronto está virado para baixo no livro; o Python o lê virado para cima.
+                    // The ready spell is face down in the book; Python reads it face up.
                     let candidate_view = from_spells.then(|| face_up(st, other));
                     let seen = candidate_view.as_ref().unwrap_or(st);
                     if rules::current_primary(game, seen, other) != Some(Action::Attack) {
@@ -657,9 +657,9 @@ impl Thumb {
                     attack_range,
                     is_primary,
                 );
-                // O texto pode alcançar um alvo que a conta rápida não vê (uma investida ou um
-                // "você pode se mover" antes: Mad Dash, Combat Reflexes); sem ninguém ao alcance
-                // não é um ataque de verdade.
+                // The text may reach a target that the quick computation does not see (a charge or a
+                // "you may move" before: Mad Dash, Combat Reflexes); with nobody within reach
+                // it is not a real attack.
                 if legal.is_empty()
                     && (text_open == Some(false) || (offered.is_none() && text_open != Some(true)))
                 {
@@ -711,7 +711,7 @@ impl Thumb {
         scored
     }
 
-    /// `_live_card_hint`: empurrões do bot que as pessoas enfrentam. `actions`: o que a carta faz agora.
+    /// `_live_card_hint`: pushes of the bot that people face. `actions`: what the card does now.
     fn live_card_hint(
         &mut self,
         game: &Game,
@@ -745,9 +745,9 @@ impl Thumb {
         hint
     }
 
-    /// `_engaged`: perto o bastante da luta para uma habilidade valer mais que andar: um herói
-    /// inimigo a menos que a distância de contato. Nunca na base do próprio herói enquanto a luta
-    /// não está ao lado dela.
+    /// `_engaged`: close enough to the fight for a skill to be worth more than walking: an enemy
+    /// hero at less than the contact distance. Never at the hero's own base while the fight
+    /// is not next to it.
     pub(crate) fn engaged(&self, game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
         if idle_in_base(game, st, hero, positions) {
             return false;
@@ -770,7 +770,7 @@ impl Thumb {
             })
     }
 
-    /// `_is_card_action_available`: as ações sem alvo a conferir (ataque tem o próprio caminho).
+    /// `_is_card_action_available`: the targetless actions to check (attack has its own path).
     fn is_card_action_available(
         &mut self,
         game: &Game,
@@ -795,9 +795,9 @@ impl Thumb {
         rules::fast_travel_has_safe_zone(game, st, hero)
     }
 
-    /// `_engine_offered_actions` (só com `exact_cards`): o que o menu de ação do motor ofereceria
-    /// se o herói jogasse a carta aqui, pelo ensaio dele de cada ataque e habilidade. `None` quando
-    /// não dá para perguntar (herói fora do tabuleiro): valem as contas rápidas.
+    /// `_engine_offered_actions` (only with `exact_cards`): what the engine's action menu would offer
+    /// if the hero played the card here, by its rehearsal of each attack and skill. `None` when
+    /// it is not possible to ask (hero off the board): the quick computations hold.
     fn engine_offered_actions(
         &mut self,
         game: &Game,
@@ -827,11 +827,11 @@ impl Thumb {
         )
     }
 
-    // --- alvos de ataque -------------------------------------------------------------------
+    // --- attack targets -------------------------------------------------------------------
 
-    /// `_legal_attack_targets`: os pares (peça que ataca, peça alvo) legais pelo estado público.
-    /// `text`: o ataque primário da carta, então também as regras de mira do texto dela
-    /// (Snipe: exatamente no alcance máximo, em linha reta).
+    /// `_legal_attack_targets`: the legal pairs (attacking piece, target piece) by the public state.
+    /// `text`: the card's primary attack, so also the targeting rules of its text
+    /// (Snipe: exactly at maximum range, in a straight line).
     pub(crate) fn legal_attack_targets(
         &mut self,
         game: &Game,
@@ -849,7 +849,7 @@ impl Thumb {
             return legal;
         };
         self.covered(|c| c.hit(format!("target_rules:{}", game.cards[card as usize].id)));
-        // As regras medem a partir de quem age, como no jogo, e do contexto vazio.
+        // The rules measure from whoever acts, as in the game, and from the empty context.
         let mut probe = st.clone();
         probe.current_actor = Some(st.hero_entity(hero));
         probe.ctx = Default::default();
@@ -866,7 +866,7 @@ impl Thumb {
         legal
     }
 
-    /// `_range_attack_targets`: os pares por alcance e imunidade, sem ler o texto da carta.
+    /// `_range_attack_targets`: the pairs by range and immunity, without reading the card's text.
     pub(crate) fn range_attack_targets(
         &self,
         game: &Game,
@@ -904,7 +904,7 @@ impl Thumb {
     }
 }
 
-/// `(nota, é primária, ação)`.
+/// `(score, is primary, action)`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Scored {
     pub score: f64,
@@ -917,9 +917,9 @@ fn card_action_score(style: &Style, action: Action, value: i32, nearest_enemy: i
     match action {
         Action::Attack => style.attack_premium + f64::from(value),
         Action::Skill => style.skill_score,
-        // Longe da luta, andar e uma habilidade valem o mesmo: qual vale mais depende do herói
-        // (a prata do Gydion ou do Snorri na rodada 1), então a busca decide. Ao lado de
-        // inimigos a habilidade vence.
+        // Far from the fight, walking and a skill are worth the same: which is worth more depends on the hero
+        // (Gydion's or Snorri's silver card in round 1), so the search decides. Next to
+        // enemies the skill wins.
         Action::Movement => {
             if nearest_enemy > 2 {
                 style.move_far
@@ -974,8 +974,8 @@ fn minion_to_walk_to(game: &Game, st: &State, team: Team, positions: &[TileId]) 
         })
 }
 
-/// `validate_target(source, target, ATTACK, state, range)`: alcance e imunidade, medidos de quem
-/// age (`State::current_actor`); o alvo e a origem têm de estar no tabuleiro.
+/// `validate_target(source, target, ATTACK, state, range)`: range and immunity, measured from whoever
+/// acts (`State::current_actor`); the target and the origin have to be on the board.
 pub(crate) fn validate_target(
     game: &Game,
     st: &State,
@@ -993,12 +993,12 @@ pub(crate) fn validate_target(
     distance <= range
 }
 
-/// A casa como coordenada.
+/// The tile as a coordinate.
 pub(crate) fn hex(game: &Game, tile: TileId) -> Hex {
     game.board.tile(tile).hex
 }
 
-/// `state.get_positions(hero)`: as casas do herói, ou de cada peça dele no tabuleiro.
+/// `state.get_positions(hero)`: the hero's tiles, or each of their pieces' on the board.
 pub(crate) fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
     st.piece_ids(game, h)
         .into_iter()
@@ -1006,9 +1006,9 @@ pub(crate) fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
         .collect()
 }
 
-/// `_enemy_positions`: onde estão os inimigos que valem aproximar. Uma unidade imune (um pesado
-/// com apoio, o Death Seeker) não vale, já que os bots estacionavam ao lado de um pesado imune; o
-/// apoio, um lacaio comum, continua puxando, e quando ele cai o pesado volta a valer.
+/// `_enemy_positions`: where the enemies worth approaching are. An immune unit (a heavy
+/// with support, the Death Seeker) is not worth it, since the bots parked next to an immune heavy; the
+/// support, an ordinary minion, keeps pulling, and when it falls the heavy is worth it again.
 pub(crate) fn enemy_positions(game: &Game, st: &State, team: Team) -> Vec<TileId> {
     enemy_tiles(game, st, team).0
 }
@@ -1040,7 +1040,7 @@ pub(crate) fn enemy_tiles(game: &Game, st: &State, team: Team) -> (Vec<TileId>, 
     (out, heroes)
 }
 
-/// `_idle_in_base`: na própria base (a zona onde o time nasce) e sem luta numa zona ao lado dela.
+/// `_idle_in_base`: in one's own base (the zone where the team spawns) and with no fight in a zone next to it.
 fn idle_in_base(game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
     let team = game.heroes[hero as usize].team;
     for (zone_id, zone) in game.board.zones.iter().enumerate() {
@@ -1066,8 +1066,8 @@ fn idle_in_base(game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool
     false
 }
 
-/// Uma cópia do estado em que a carta lida está virada para cima (o Python lê o feitiço pronto
-/// como uma cópia virada para cima).
+/// A copy of the state in which the card read is face up (Python reads the ready spell
+/// as a face-up copy).
 pub(crate) fn face_up(st: &State, card: CardId) -> State {
     let mut view = st.clone();
     view.cards[card as usize].facedown = false;
@@ -1075,8 +1075,8 @@ pub(crate) fn face_up(st: &State, card: CardId) -> State {
 }
 
 impl Thumb {
-    /// `_pieces_wanted`: nenhuma peça da carta está numa zona de batalha e a carta pode pôr uma lá
-    /// (base do raio; os bônus de item ficam de fora).
+    /// `_pieces_wanted`: no piece of the card is in a battle zone and the card can put one there
+    /// (radius base; the item bonuses are left out).
     fn pieces_wanted(
         &mut self,
         game: &Game,
@@ -1143,11 +1143,11 @@ impl Thumb {
 mod tests {
     use super::*;
 
-    /// As listas fixas por id (`_LIVE_OPENING_CARD_IDS`, `_PIECE_CARDS`) nomeiam cartas de verdade,
-    /// e as de peças são as quatro do Python, com a peça e o alcance de lá.
+    /// The fixed lists by id (`_LIVE_OPENING_CARD_IDS`, `_PIECE_CARDS`) name real cards,
+    /// and the piece ones are Python's four, with the piece and range from there.
     #[test]
     fn the_fixed_card_lists_name_real_cards() {
-        let heroes = goa2::data::heroes().expect("heróis");
+        let heroes = goa2::data::heroes().expect("heroes");
         let ids: Vec<&str> = heroes
             .iter()
             .flat_map(|h| {
@@ -1159,21 +1159,18 @@ mod tests {
             .map(|c| c.id.as_str())
             .collect();
         for id in LIVE_OPENING_CARD_IDS {
-            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            assert!(ids.contains(&id), "{id} is not a card in the data");
         }
         let pieces = ["dragon_bond", "awaken", "mystic_saplings", "salvage_parts"];
         for id in pieces {
-            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            assert!(ids.contains(&id), "{id} is not a card in the data");
             assert!(piece_card(id).is_some(), "{id}");
         }
         let extra: Vec<&&str> = ids
             .iter()
             .filter(|id| piece_card(id).is_some() && !pieces.contains(*id))
             .collect();
-        assert!(
-            extra.is_empty(),
-            "cartas fora da lista do Python: {extra:?}"
-        );
+        assert!(extra.is_empty(), "cards outside Python's list: {extra:?}");
         assert!(matches!(
             piece_card("awaken"),
             Some((Piece::Token(TokenType::Zombie), Reach::AdjacentOrSpawn))
@@ -1184,12 +1181,12 @@ mod tests {
         ));
     }
 
-    /// Os cadernos de texto são globais do processo no Python (`_PLAIN_TEXT_EFFECTS` e outros dois):
-    /// todas as regras de bolso de uma partida leem e escrevem os mesmos, e uma partida nova
-    /// começa com eles vazios.
+    /// The text notebooks are process globals in Python (`_PLAIN_TEXT_EFFECTS` and two others):
+    /// all the rules of thumb of one game read and write the same ones, and a new game
+    /// starts with them empty.
     #[test]
     fn the_text_notebooks_are_one_per_game_shared_by_every_rule_of_thumb() {
-        let heroes = goa2::data::heroes().expect("heróis");
+        let heroes = goa2::data::heroes().expect("heroes");
         let (game, _) = crate::create(
             &heroes,
             "forgotten_island",
@@ -1198,7 +1195,7 @@ mod tests {
             goa2::domain::state::GameType::Long,
             7,
         )
-        .expect("partida");
+        .expect("game");
         let config = Config::production();
         let policy = Thumb::for_team(&game, &[1], config);
         let leaf = Thumb::for_team_sharing(&game, &[1], config, policy.memos());

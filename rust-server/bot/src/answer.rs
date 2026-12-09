@@ -1,24 +1,24 @@
-//! A regra de bolso, parte 2 (B3b): as respostas aos pedidos do motor.
+//! The rule of thumb, part 2 (B3b): the answers to the engine's requests.
 //!
-//! Referência: `heuristic_agent.py` (`choose_input`, `score_option`, `_action_score`,
+//! Reference: `heuristic_agent.py` (`choose_input`, `score_option`, `_action_score`,
 //! `_piece_action_score`, `_basic_attack_score`, `_unit_id_score`, `_hex_score`, `_position_score`,
-//! `_defense_score`, `_color_score`, `_clear_score`, `_choose_upgrade` e o que eles chamam). Os
-//! ensaios (`_play_out`, `_rehearse_defense`, `_upgrade_trial`) estão em `rehearse.rs`.
+//! `_defense_score`, `_color_score`, `_clear_score`, `_choose_upgrade` and what they call). The
+//! rehearsals (`_play_out`, `_rehearse_defense`, `_upgrade_trial`) are in `rehearse.rs`.
 //!
-//! O Python reconhece o pedido por texto (o prompt "Select tokens to clear.", "Choose which of you
-//! performs this action.", "Choose a prepared spell to cast") e a opção pelos metadados (`raw`, `hex`,
-//! `type`, `value`, `defense_value`). Aqui o pedido é reconhecido pelo passo que o fez (o topo da
-//! pilha: `Step::MultiSelect` com `ClearTargets`, `Step::ChooseActingPiece`, `Step::CastSpell`, um
-//! `Step::Select` de número com rótulos) e as opções são `Sel`, com os números do pedido
-//! (`Request::option_info`, `Request::context`) lidos onde o Python lê o metadado.
+//! Python recognizes the request by text (the prompt "Select tokens to clear.", "Choose which of you
+//! performs this action.", "Choose a prepared spell to cast") and the option by metadata (`raw`, `hex`,
+//! `type`, `value`, `defense_value`). Here the request is recognized by the step that made it (the top of the
+//! stack: `Step::MultiSelect` with `ClearTargets`, `Step::ChooseActingPiece`, `Step::CastSpell`, a number
+//! `Step::Select` with labels) and the options are `Sel`, with the request's numbers
+//! (`Request::option_info`, `Request::context`) read where Python reads the metadata.
 //!
-//! O Python guarda, por pedido, as contas que as opções dividem (`_enemies_memo`, `_threats_memo`,
-//! `_mover_memo`, `_trials_memo`, `_defense_memo`), chaveadas pela identidade do pedido e do estado.
-//! Aqui é uma `Scene` por decisão: nasce com a decisão e some com ela.
+//! Python keeps, per request, the computations the options share (`_enemies_memo`, `_threats_memo`,
+//! `_mover_memo`, `_trials_memo`, `_defense_memo`), keyed by the identity of the request and of the state.
+//! Here it is a `Scene` per decision: born with the decision and gone with it.
 //!
-//! O sorteio é o do Python, na ordem: o `random()` da exploração e o `choice` (só nos pedidos
-//! ensaiados), o `random()` de desempate de cada opção (só nos pedidos de unidade, de número e de
-//! cor, depois da nota da opção) e o `choice` do upgrade.
+//! The draw is Python's, in order: the exploration's `random()` and the `choice` (only in the rehearsed
+//! requests), each option's tie-break `random()` (only in unit, number and
+//! color requests, after the option's score) and the upgrade's `choice`.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
 use crate::style::Style;
@@ -35,14 +35,14 @@ use goa2::engine::steps::selection::TargetType;
 use goa2::engine::{Choice, Player, ReqKind, Request, Sel, rules, topology};
 use goa2::py::PyRandom;
 
-/// `_OPTION_EXPLORATION`: parte dos pedidos ensaiados respondida ao acaso (só em `choose_input`; o
-/// prior da busca fica com o favorito do ensaio).
+/// `_OPTION_EXPLORATION`: part of the rehearsed requests answered at random (only in `choose_input`; the
+/// search's prior stays with the rehearsal's favorite).
 const OPTION_EXPLORATION: f64 = 0.25;
 /// What hitting an ally is worth as a target: never (a rule, not a style).
 const ALLY_TARGET: f64 = -5.0;
 const POSITIONAL_ACTION_BASELINE: f64 = 3.5;
 const POSITIONAL_GAIN_SCALE: f64 = 10.0;
-/// `_POSITIONAL_ACTION_CEILING`: logo abaixo da habilidade (`nextafter(4.0, -inf)`).
+/// `_POSITIONAL_ACTION_CEILING`: just below the skill (`nextafter(4.0, -inf)`).
 fn positional_action_ceiling(style: &Style) -> f64 {
     style.prio_skill.next_down()
 }
@@ -115,10 +115,10 @@ pub(crate) fn minion_advantage(game: &Game, st: &State, team: Team) -> i32 {
     count(team) - count(team.other())
 }
 
-/// Um herói inimigo que ainda age e o ataque que já mostrou: (onde está, até onde alcança).
+/// An enemy hero who still acts and the attack already shown: (where it is, how far it reaches).
 pub(crate) type Threat = (Vec<TileId>, i32);
 
-/// As contas que as opções de um mesmo pedido dividem.
+/// The computations that the options of one same request share.
 pub(crate) struct Scene<'a> {
     pub(crate) game: &'a Game,
     pub(crate) st: &'a State,
@@ -127,15 +127,15 @@ pub(crate) struct Scene<'a> {
     pub(crate) team: Team,
     /// The style of the hero the request is about.
     pub(crate) style: Style,
-    /// `_request_enemies`: os do time para o qual foi pedida da última vez.
+    /// `_request_enemies`: those of the team the request was last asked for.
     enemies: Option<(Team, Foes)>,
-    /// `_request_threats`: do herói de que se falou primeiro.
+    /// `_request_threats`: of the hero spoken of first.
     threats: Option<(u8, Vec<Threat>)>,
     /// `_hex_mover`.
     mover: Option<Option<EntityId>>,
-    /// `_option_trials`, na ordem das opções.
+    /// `_option_trials`, in the options' order.
     pub(crate) trials: Option<Vec<f64>>,
-    /// `_rehearsed_defense`, na ordem das opções (`None`: sem ensaio).
+    /// `_rehearsed_defense`, in the options' order (`None`: no rehearsal).
     pub(crate) defense: Option<Vec<Option<bool>>>,
 }
 
@@ -165,8 +165,8 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// O herói a quem o pedido é dirigido (`state.get_hero(request.player_id)`); um pedido de time
-    /// ou simultâneo não tem.
+    /// The hero the request is addressed to (`state.get_hero(request.player_id)`); a team
+    /// or simultaneous request has none.
     pub(crate) fn player(&self) -> Option<u8> {
         match self.req.player {
             Player::Hero(h) => Some(h),
@@ -174,7 +174,7 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// `_request_enemies(state, request, team)`: guarda a conta; `enemies_ref` a lê.
+    /// `_request_enemies(state, request, team)`: stores the computation; `enemies_ref` reads it.
     fn ensure_enemies(&mut self, team: Team) {
         if self.enemies.as_ref().is_none_or(|(t, _)| *t != team) {
             self.enemies = Some((team, Foes::new(self.game, self.st, team, &self.style)));
@@ -190,7 +190,7 @@ impl<'a> Scene<'a> {
         self.enemies.as_ref().map_or(&NONE, |(_, e)| e)
     }
 
-    /// `_request_threats(state, request, hero)`: guarda a conta; `threats_ref` a lê.
+    /// `_request_threats(state, request, hero)`: stores the computation; `threats_ref` reads it.
     fn ensure_threats(&mut self, hero: u8) {
         if self.threats.as_ref().is_none_or(|(h, _)| *h != hero) {
             self.threats = Some((hero, threats_of(self.game, self.st, hero)));
@@ -211,19 +211,19 @@ fn acting_hero(st: &State, req: &Request) -> Option<u8> {
     .or_else(|| st.actor_hero())
 }
 
-/// `_acting_team`: o time de quem responde ou, sem herói, de quem age; vermelho por último.
+/// `_acting_team`: the team of whoever answers or, with no hero, of whoever acts; red last.
 fn acting_team(game: &Game, st: &State, req: &Request) -> Team {
     acting_hero(st, req)
         .map(|h| game.heroes[h as usize].team)
         .unwrap_or(Team::Red)
 }
 
-/// O passo que fez o pedido em aberto (o topo da pilha).
+/// The step that made the open request (the top of the stack).
 pub(crate) fn asking_step(st: &State) -> Option<&Step> {
     st.stack.last().map(|f| &f.step)
 }
 
-/// Um "escolha um" com rótulos (o `raw` do Python): o número é só a posição do modo.
+/// A labeled "choose one" (Python's `raw`): the number is only the mode's position.
 fn labelled_number(st: &State) -> bool {
     matches!(
         asking_step(st),
@@ -232,7 +232,7 @@ fn labelled_number(st: &State) -> bool {
     )
 }
 
-/// `_names_a_color`: "diga uma cor de carta" (as cinco cores do jogo, nenhuma outra).
+/// `_names_a_color`: "name a card color" (the game's five colors, no other).
 fn names_a_color(req: &Request) -> bool {
     const FIVE: [Color; 5] = [
         Color::Blue,
@@ -246,7 +246,7 @@ fn names_a_color(req: &Request) -> bool {
         && FIVE.iter().all(|c| req.options.contains(&Sel::Color(*c)))
 }
 
-/// Um número do pedido (o metadado da opção `i`, na chave do Python).
+/// A request number (the option `i`'s metadata, under Python's key).
 fn option_int(req: &Request, i: usize, key: &str) -> Option<i32> {
     let info = req.option_info.get(i)?;
     info.metadata
@@ -259,7 +259,7 @@ fn option_int(req: &Request, i: usize, key: &str) -> Option<i32> {
         })
 }
 
-/// Uma chave de `request.context` que é um inteiro.
+/// A key of `request.context` that is an integer.
 fn context_int(req: &Request, key: &str) -> Option<i32> {
     req.context
         .iter()
@@ -285,9 +285,9 @@ pub(crate) fn max_or(values: impl IntoIterator<Item = f64>, default: f64) -> f64
         .unwrap_or(default)
 }
 
-/// `_unit_id_score`: um inimigo vale 10 (mais 2 na zona de batalha), um aliado -5; o que não é
-/// de time (ficha) vale 0. Um herói e um lacaio valem o mesmo: qual importa mais (uma morte, ou a
-/// contagem de lacaios que decide o empurrão) fica com a busca e o treino. With a `Style` they
+/// `_unit_id_score`: an enemy is worth 10 (plus 2 in the battle zone), an ally -5; what has no
+/// team (a token) is worth 0. A hero and a minion are worth the same: which matters more (a kill, or the
+/// minion count that decides the push) is left to the search and to training. With a `Style` they
 /// can differ: `hero_target` and `minion_target` replace the 10, and `wave_target` adds to a
 /// minion in a battle zone.
 pub(crate) fn unit_id_score(
@@ -326,7 +326,7 @@ pub(crate) fn unit_id_score(
     score
 }
 
-/// `state.get_positions(id)`: a casa da entidade; o herói de várias peças, a de cada peça.
+/// `state.get_positions(id)`: the entity's tile; for the multi-piece hero, that of each piece.
 fn entity_positions(game: &Game, st: &State, e: EntityId) -> Vec<TileId> {
     match st.entities[e as usize].kind {
         EntityKind::Hero(h) if !game.heroes[h as usize].pieces.is_empty() => {
@@ -336,9 +336,9 @@ fn entity_positions(game: &Game, st: &State, e: EntityId) -> Vec<TileId> {
     }
 }
 
-/// `_threats`: os heróis inimigos que ainda agem neste turno com um ataque revelado que a mão
-/// do herói não bloqueia: (onde estão, até onde o ataque alcança). Só o que é público: as cartas
-/// do turno estão viradas para cima depois de reveladas.
+/// `_threats`: the enemy heroes who still act this turn with a revealed attack that the
+/// hero's hand does not block: (where they are, how far the attack reaches). Only what is public: the turn's cards
+/// are face up once revealed.
 pub(crate) fn threats_of(game: &Game, st: &State, hero: u8) -> Vec<Threat> {
     if st.unresolved.is_empty() {
         return Vec::new();
@@ -386,10 +386,10 @@ pub(crate) fn threats_of(game: &Game, st: &State, hero: u8) -> Vec<Threat> {
 }
 
 impl Thumb {
-    /// `_position_score`: quantas zonas a casa está de onde é a luta (a zona de batalha com a
-    /// onda) vale 10 por zona; dentro da zona, aproximar-se do inimigo mais perto (até 1 ponto);
-    /// e o preço de terminar onde um inimigo que ainda age acerta. `None`: a casa não é de zona
-    /// nenhuma. The approach is the bigger of the nearest hero's and the nearest minion's pull, each
+    /// `_position_score`: how many zones the tile is from where the fight is (the battle zone with the
+    /// wave) is worth 10 per zone; within the zone, getting closer to the nearest enemy (up to 1 point);
+    /// and the price of ending where an enemy who still acts hits. `None`: the tile is in no
+    /// zone. The approach is the bigger of the nearest hero's and the nearest minion's pull, each
     /// with its own weight (the nearest enemy of all when the weights are equal, as it always was);
     /// `wave_position` adds the pull of the minions in the battle zones.
     pub(crate) fn position_score(
@@ -443,8 +443,8 @@ impl Thumb {
         Some(score - style.exposure * exposed as f64)
     }
 
-    /// `_tried`: as escolhas cujas opções não dizem nada sozinhas (um modo de "escolha um" com
-    /// rótulos, cujo número é só a posição; qual feitiço lançar; qual peça faz a ação), ensaiadas.
+    /// `_tried`: the choices whose options say nothing on their own (a "choose one" mode with
+    /// labels, whose number is only the position; which spell to cast; which piece does the action), rehearsed.
     pub(crate) fn tried(&self, sc: &Scene<'_>) -> bool {
         if !self.config.try_options || sc.req.options.len() < 2 {
             return false;
@@ -457,9 +457,9 @@ impl Thumb {
         }
     }
 
-    /// `choose_input`, com `scores` guardando a nota de cada opção (`None` onde a decisão não a
-    /// calculou: a exploração ao acaso, o upgrade, o pedido sem opções), na ordem das opções. A
-    /// conferência compara as notas, não só a resposta.
+    /// `choose_input`, with `scores` keeping each option's score (`None` where the decision did not
+    /// compute it: the random exploration, the upgrade, the request without options), in the options' order. The
+    /// check compares the scores, not only the answer.
     pub(crate) fn choose_input(
         &mut self,
         rng: &mut PyRandom,
@@ -471,8 +471,8 @@ impl Thumb {
         let n = req.options.len();
         if let Some(out) = scores.as_mut() {
             out.clear();
-            // O pedido de upgrade do Python não tem opções (as ofertas vão no contexto): nada a
-            // pontuar. O do motor lista as cartas de todos os pares.
+            // Python's upgrade request has no options (the offers go in the context): nothing to
+            // score. The engine's lists the cards of all the pairs.
             if req.kind != ReqKind::UpgradePhase {
                 out.resize(n, None);
             }
@@ -485,14 +485,14 @@ impl Thumb {
         }
         let mut sc = Scene::new(self, game, st, req);
         if self.tried(&sc) && !piece_prompt(st) && rng.random() < OPTION_EXPLORATION {
-            // Fica com os outros modos nas partidas de onde as redes aprendem: o que um modo
-            // prepara (uma torre, uma ficha) só aparece depois (05/12).
+            // Stays with the other modes in the games the networks learn from: what a mode
+            // prepares (a turret, a token) only shows up later (05/12).
             self.covered(|c| c.hit("answer:exploration"));
             return Some(Answer::Sel(rng.choice(&req.options)));
         }
-        // Alvos iguais (um herói e um lacaio valem o mesmo), modos de "escolha um" e cores
-        // nomeadas desempatam ao acaso, não pela ordem da lista (a primeira cor, AZUL, foi dita
-        // 270 vezes em 270, 06/12).
+        // Equal targets (a hero and a minion are worth the same), "choose one" modes and named
+        // colors tie-break at random, not by the list's order (the first color, BLUE, was said
+        // 270 times out of 270, 06/12).
         let tie_break = matches!(
             req.kind,
             ReqKind::SelectUnit | ReqKind::SelectUnitOrToken | ReqKind::SelectNumber
@@ -510,8 +510,8 @@ impl Thumb {
         }
         let (best, score, _) = best?;
         if req.can_skip && score < 0.0 {
-            // Toda opção machuca (uma ficha aliada a limpar): não pegar nenhuma é melhor. A Tali
-            // limpou o Pyro do Widget, partida 4aa7a270ccab (05/12).
+            // Every option hurts (an allied token to clear): picking none is better. Tali
+            // cleared Widget's Pyro, game 4aa7a270ccab (05/12).
             self.covered(|c| c.hit(format!("answer:{}:skip_all_hurt", req.kind.name())));
             return Some(Answer::Skip);
         }
@@ -519,8 +519,8 @@ impl Thumb {
         Some(Answer::Sel(req.options[best]))
     }
 
-    /// `score_option`: a nota estática da opção `i` (maior é melhor). Pura, a não ser pelos
-    /// ensaios, que só leem o jogo.
+    /// `score_option`: the option `i`'s static score (higher is better). Pure, except for the
+    /// rehearsals, which only read the game.
     pub(crate) fn score_option(&mut self, sc: &mut Scene<'_>, i: usize) -> f64 {
         let (game, st, req) = (sc.game, sc.st, sc.req);
         let option = req.options[i];
@@ -546,9 +546,9 @@ impl Thumb {
                     .iter()
                     .all(|o| entity(o).is_some_and(|e| st.team_of(game, e) == Some(team)))
                 {
-                    // Só aliados na mesa (quem pode pegar uma carta de volta, com quem trocar):
-                    // ajudar vale mais que pular, que o -5 abaixo fazia ganhar (Tali, Snorri,
-                    // varredura de 05/12).
+                    // Only allies on the table (who can take a card back, who to swap with):
+                    // helping is worth more than skipping, which the -5 below made win (Tali, Snorri,
+                    // sweep of 05/12).
                     self.covered(|c| c.hit("answer:unit:allies_only"));
                     return 1.0;
                 }
@@ -560,9 +560,9 @@ impl Thumb {
                     && let Some(hero) = sc.player()
                     && self.pick_closes_the_text(game, st, hero, e)
                 {
-                    // Uma ficha (sem time, então 0) que não deixa nada ao resto da carta: o
-                    // Phantasmal Warrior tirava uma Ilusão que não alcança herói nenhum e não
-                    // atacava ninguém em 54 de 114 jogadas (06/12).
+                    // A token (no team, so 0) that leaves nothing to the rest of the card: the
+                    // Phantasmal Warrior removed an Illusion that reaches no hero and did not
+                    // attack anyone in 54 of 114 plays (06/12).
                     self.covered(|c| c.hit("answer:unit:token_closes_text"));
                     return -0.5;
                 }
@@ -583,39 +583,39 @@ impl Thumb {
                 }
                 match req.kind {
                     ReqKind::SelectNumber => match option {
-                        // Um modo rotulado que não foi ensaiado: o número é só a posição, nenhum
-                        // modo é preferido (o desempate é ao acaso). Uma quantidade (empurrar,
-                        // andar, repetir): mais costuma ser melhor.
+                        // A labeled mode that was not rehearsed: the number is only the position, no
+                        // mode is preferred (the tie-break is at random). A quantity (push,
+                        // walk, repeat): more tends to be better.
                         Sel::Int(_) if labelled_number(st) => 0.0,
                         Sel::Int(n) => n as f64,
                         _ => 0.0,
                     },
                     ReqKind::SelectCardOrPass => self.defense_score(sc, i),
                     ReqKind::SelectCard => match (option, sc.player()) {
-                        // Uma carta de volta do descarte (pega, ou executada): sem nota, pular
-                        // empatava com ela (Tali, Misa, Brogan, Wuk, Ursafar, Garrus, varredura
-                        // de 05/12).
+                        // A card back from the discard (taken, or played): no score, skipping
+                        // tied with it (Tali, Misa, Brogan, Wuk, Ursafar, Garrus, sweep
+                        // of 05/12).
                         (Sel::Card(c), Some(h)) if st.heroes[h as usize].discard.contains(&c) => {
                             self.covered(|cov| cov.hit("answer:card:from_discard"));
                             1.0
                         }
                         _ => 0.0,
                     },
-                    // Voltar ao tabuleiro vale mais que esperar um turno fora dele.
+                    // Going back to the board is worth more than waiting a turn outside it.
                     ReqKind::ChooseRespawn => f64::from(option == Sel::Choice(Choice::Respawn)),
-                    // A parte opcional da carta que o herói escolheu jogar (uma passiva, a risada
-                    // da NebKher): dizer não a desperdiça. Sem nota, a busca desempatava no ruído
-                    // e a NebKher jogava a Diabolical Laughter sem rir (partida 8ea6a1597695,
+                    // The optional part of the card the hero chose to play (a passive, NebKher's
+                    // laughter): saying no wastes it. Without a score, the search tied on noise
+                    // and NebKher played Diabolical Laughter without laughing (game 8ea6a1597695,
                     // 05/12).
                     ReqKind::ConfirmPassive => f64::from(option == Sel::Choice(Choice::Yes)),
-                    // Sem preferência entre opções concretas.
+                    // No preference among concrete options.
                     _ => 0.0,
                 }
             }
         }
     }
 
-    /// `_hex_mover` e o resto do ramo de casas de `score_option`.
+    /// `_hex_mover` and the rest of `score_option`'s tile branch.
     fn hex_option_score(&mut self, sc: &mut Scene<'_>, option: Sel) -> f64 {
         let (game, st, req) = (sc.game, sc.st, sc.req);
         let team = sc.team;
@@ -629,9 +629,9 @@ impl Thumb {
                 .and_then(|a| st.team_of(game, a))
                 .is_some_and(|t| t != team)
         {
-            // Um movimento que a carta de um inimigo te oferece: é para ele (o Throw the Gauntlet
-            // da Rowenna paga 2 moedas a ela); os bots sempre aceitavam, ~7 moedas por jogo dela
-            // (varredura de 05/12).
+            // A move that an enemy's card offers you: it is for them (Rowenna's Throw the Gauntlet
+            // pays 2 coins to her); the bots always accepted, ~7 coins per game of hers
+            // (sweep of 05/12).
             self.covered(|c| c.hit("answer:hex:foreign_move"));
             return -1.0;
         }
@@ -653,11 +653,11 @@ impl Thumb {
             .unwrap_or(0.0)
     }
 
-    /// `_defense_score`: não bloquear (passar, ou uma carta abaixo do ataque) é derrota, então
-    /// bloqueia com a carta que cobre o ataque com a menor sobra e guarda as mais fortes. Uma carta
-    /// que não bloqueia é pior que passar: o herói cai do mesmo jeito e a carta se vai. Guardar
-    /// uma carta para um turno depois (viagem rápida, um segundo atacante, o renascimento) fica
-    /// com a busca.
+    /// `_defense_score`: not blocking (passing, or a card below the attack) is a defeat, so
+    /// block with the card that covers the attack with the smallest surplus and keep the strongest. A card
+    /// that does not block is worse than passing: the hero falls just the same and the card is gone. Keeping
+    /// a card for a later turn (fast travel, a second attacker, respawn) is left
+    /// to the search.
     fn defense_score(&mut self, sc: &mut Scene<'_>, i: usize) -> f64 {
         let req = sc.req;
         if req.options[i] == Sel::Choice(Choice::Pass) {
@@ -667,10 +667,10 @@ impl Thumb {
         let needed = context_int(req, "defense_needed");
         let blocks = self.rehearsed_defense(sc, i);
         if let Some(blocks) = blocks {
-            // Uma defesa com texto (o Dodge do Tigerclaw bloqueia ataque à distância, o Crowd
-            // Control da Razzle dá +2 a uma peça perto): o número impresso diz pouco, então foi
-            // jogada numa cópia. Lida pelo número, o Tigerclaw passava e morria com o bloqueio
-            // na mão em 48 de 190 mortes, a Razzle em 73 de 224 (varredura de 05/12).
+            // A defense with text (Tigerclaw's Dodge blocks a ranged attack, Razzle's Crowd
+            // Control gives +2 to a nearby piece): the printed number says little, so it was
+            // played on a copy. Read by the number, Tigerclaw passed and died with the block
+            // in hand in 48 of 190 deaths, Razzle in 73 of 224 (sweep of 05/12).
             self.covered(|c| c.hit(format!("answer:defense:rehearsed:{blocks}")));
             if !blocks {
                 return -1.0;
@@ -690,7 +690,7 @@ impl Thumb {
         10.0 - 0.5 * f64::from(value - needed)
     }
 
-    // --- o menu de ação ---------------------------------------------------------------------
+    // --- the action menu ---------------------------------------------------------------------
 
     /// `_action_score`.
     fn action_score(&mut self, sc: &mut Scene<'_>, i: usize) -> f64 {
@@ -736,9 +736,9 @@ impl Thumb {
         if st.heroes[hero as usize].current.is_none() {
             return fallback;
         }
-        // O herói de várias peças (a Razzle) escolhe a peça depois da ação: ela vale o que a
-        // melhor peça faz dela. Pontuada pela prioridade plana, qualquer habilidade vencia sair
-        // da base (05/12).
+        // The multi-piece hero (Razzle) chooses the piece after the action: it is worth what the
+        // best piece does with it. Scored by the flat priority, any skill beat leaving
+        // the base (05/12).
         let mut pieces = vec![board_actor];
         if !game.heroes[hero as usize].pieces.is_empty() && board_actor == actor {
             pieces = st.piece_ids(game, hero);
@@ -815,8 +815,8 @@ impl Thumb {
         let positions = hero_positions(game, st, hero);
         let mut score =
             if self.config.live_hints && gain > 0.0 && !self.engaged(game, st, hero, &positions) {
-                // Longe da luta, um movimento que aproxima o herói (do trono inimigo ou do inimigo
-                // mais perto) vale mais que uma habilidade.
+                // Far from the fight, a move that brings the hero closer (to the enemy throne or to the nearest
+                // enemy) is worth more than a skill.
                 style.prio_skill + gain / POSITIONAL_GAIN_SCALE
             } else {
                 positional.min(positional_action_ceiling(&style))
@@ -830,9 +830,9 @@ impl Thumb {
         score
     }
 
-    /// `_fast_travel_beats_walking`: a viagem rápida costuma ganhar de andar (Jonathan,
-    /// 29/11/2026), a não ser que andar chegue a outra zona com unidades inimigas ou que o
-    /// movimento da carta faça algo próprio.
+    /// `_fast_travel_beats_walking`: fast travel usually beats walking (Jonathan,
+    /// 29/11/2026), unless walking reaches another zone with enemy units or the
+    /// card's move does something of its own.
     fn fast_travel_beats_walking(
         &self,
         sc: &Scene<'_>,
@@ -921,10 +921,10 @@ impl Thumb {
             }
         }
         let Some(best) = best else {
-            // Nada a acertar daqui: o ataque acabaria o turno como um segurar, a não ser que o
-            // texto ande antes (Combat Reflexes: "Antes do ataque: você pode se mover 1 casa"),
-            // lido como o planejamento o lê. Sem isto a carta planejada como ataque andava, 75
-            // de 209 jogadas.
+            // Nothing to hit from here: the attack would end the turn as a hold, unless the
+            // text walks first (Combat Reflexes: "Before the attack: you may move 1 space"),
+            // read as planning reads it. Without this the card planned as an attack walked, 75
+            // of 209 plays.
             if has_card_text && self.text_open(game, st, hero, card, None) == Some(true) {
                 self.covered(|c| c.hit("answer:attack:nothing_to_hit_text_open"));
                 return fallback;
@@ -942,16 +942,16 @@ impl Thumb {
 
     // --- o upgrade ---------------------------------------------------------------------------
 
-    /// `_choose_upgrade`: qual cor melhorar e qual carta do par levar (a outra vira item). Antes
-    /// era sempre a primeira carta da cor de ataque, e metade das cartas de nível II e III nunca
-    /// era jogada: a Misa ficava com uma carta de ataque 3 (28,5% das partidas dela ganhas; 49,5%
-    /// com a mais forte), o Arien e a Ursafar com itens que os carregavam (varredura de 05/12).
-    /// Com `try_upgrades`, cada opção joga a próxima rodada numa cópia e vence a que sai à frente
-    /// em vidas (escolha do Jonathan, 05/12); senão, e no empate, sorteia entre as opções.
+    /// `_choose_upgrade`: which color to improve and which card of the pair to take (the other becomes an item). It
+    /// used to be always the first card of the attack color, and half of the level II and III cards were never
+    /// played: Misa ended up with an attack 3 card (28.5% of her games won; 49.5%
+    /// with the strongest), Arien and Ursafar with items that carried them (sweep of 05/12).
+    /// With `try_upgrades`, each option plays the next round on a copy and the one that comes out ahead wins
+    /// in lives (Jonathan's choice, 05/12); otherwise, and on a tie, it draws among the options.
     ///
-    /// `only`: os heróis que o agente pode melhorar. O servidor entrega ao bot o pedido filtrado
-    /// para os heróis de bot (`_filter_upgrade_request_to_bots`: um humano que ainda deve o dele
-    /// nunca é escolhido); a simulação e o gerador deixam `None` (todos são do agente).
+    /// `only`: the heroes the agent may upgrade. The server hands the bot the request filtered
+    /// to the bot heroes (`_filter_upgrade_request_to_bots`: a human who still owes theirs
+    /// is never chosen); the simulation and the generator leave `None` (all are the agent's).
     fn choose_upgrade(
         &mut self,
         rng: &mut PyRandom,
@@ -991,16 +991,16 @@ impl Thumb {
         None
     }
 
-    /// As notas do último upgrade ensaiado (as vidas à frente de cada carta oferecida), para a
-    /// conferência; `None` depois de um sorteado.
+    /// The scores of the last rehearsed upgrade (the lives ahead of each card offered), for the
+    /// check; `None` after a drawn one.
     pub fn upgrade_scores(&self) -> Option<&(u8, Vec<(CardId, f64)>)> {
         self.upgrade_scores.as_ref()
     }
 
-    /// `choose_input` do agente de um time só (`Thumb::for_team`): a resposta ao pedido em aberto
-    /// de quem for, sorteando do gerador do time. É o que a busca chama para o ambiente (os
-    /// outros heróis e o `UPGRADE_PHASE` dentro de uma simulação) e para a continuação. `None`:
-    /// o pedido não tem resposta (ou o estado está sem os números do pedido).
+    /// `choose_input` of a single team's agent (`Thumb::for_team`): the answer to the open request
+    /// of whoever it is, drawing from the team's generator. It is what the search calls for the environment (the
+    /// other heroes and the `UPGRADE_PHASE` inside a simulation) and for the continuation. `None`:
+    /// the request has no answer (or the state lacks the request's numbers).
     pub(crate) fn respond(&mut self, game: &Game, st: &State, req: &Request) -> Option<Answer> {
         if !st.numbers() {
             return None;
@@ -1008,8 +1008,8 @@ impl Thumb {
         self.with_rng(0, |this, rng| this.choose_input(rng, game, st, req, None))
     }
 
-    /// `HeuristicPrior.score` num pedido: a nota estática de cada opção, na ordem das opções, sem
-    /// sortear nada (os ensaios só leem o jogo). `out` é limpo antes.
+    /// `HeuristicPrior.score` on a request: the static score of each option, in the options' order, without
+    /// drawing anything (the rehearsals only read the game). `out` is cleared first.
     pub(crate) fn score_options(
         &mut self,
         game: &Game,
@@ -1024,7 +1024,7 @@ impl Thumb {
         }
     }
 
-    /// A resposta ao pedido em aberto, com a nota de cada opção em `scores` (a conferência).
+    /// The answer to the open request, with each option's score in `scores` (the check).
     pub fn answer_scored(
         &mut self,
         game: &Game,
@@ -1033,12 +1033,12 @@ impl Thumb {
         scores: Option<&mut Vec<Option<f64>>>,
     ) -> Option<Answer> {
         if !st.numbers() {
-            // Sem os números do pedido a regra de bolso não tem como pontuar: o condutor liga
+            // Without the request's numbers the rule of thumb has no way to score: the conductor turns them on
             // (`Agent::wants_numbers`).
             return None;
         }
         if ask.request.kind == ReqKind::UpgradePhase {
-            // O pedido de upgrade é visto só pelos heróis de `ask.owned` (os de bot, no servidor).
+            // The upgrade request is seen only by the heroes of `ask.owned` (the bot ones, on the server).
             if let Some(out) = scores {
                 out.clear();
             }
@@ -1066,14 +1066,14 @@ impl Agent for Thumb {
     }
 }
 
-/// `request.prompt == _PIECE_PROMPT`: qual peça do herói de várias peças faz a ação.
+/// `request.prompt == _PIECE_PROMPT`: which piece of the multi-piece hero does the action.
 fn piece_prompt(st: &State) -> bool {
     matches!(asking_step(st), Some(Step::ChooseActingPiece { .. }))
 }
 
-/// `_color_score`: os heróis inimigos que ainda podem ter uma carta da cor: nenhuma das deles
-/// mostra a cor virada para cima entre as cartas do turno, as da rodada e o descarte, que todos
-/// veem.
+/// `_color_score`: the enemy heroes who may still have a card of the color: none of theirs
+/// shows the color face up among the turn's cards, the round's and the discard, which everyone
+/// sees.
 fn color_score(game: &Game, st: &State, team: Team, color: Color) -> f64 {
     let mut score = 0.0;
     for (h, g) in game.heroes.iter().enumerate() {
@@ -1094,7 +1094,7 @@ fn color_score(game: &Game, st: &State, team: Team, color: Color) -> f64 {
     score
 }
 
-/// `_token_team`: o time do herói que pôs a ficha.
+/// `_token_team`: the team of the hero who placed the token.
 fn token_team(game: &Game, st: &State, token: EntityId) -> Option<Team> {
     if !matches!(st.entities[token as usize].kind, EntityKind::Token(_)) {
         return None;
@@ -1104,7 +1104,7 @@ fn token_team(game: &Game, st: &State, token: EntityId) -> Option<Team> {
         .map(|h| game.heroes[h as usize].team)
 }
 
-/// `_clear_score`: limpar a ficha de um inimigo ajuda; a de um aliado (o Pyro do Widget) machuca.
+/// `_clear_score`: clearing an enemy's token helps; an ally's (Widget's Pyro) hurts.
 fn clear_score(game: &Game, st: &State, option: Sel, team: Team) -> f64 {
     let Sel::Entity(e) = option else {
         return 0.0;
@@ -1116,8 +1116,8 @@ fn clear_score(game: &Game, st: &State, option: Sel, team: Team) -> f64 {
     }
 }
 
-/// `_enemy_token_in_reach`: uma ficha de um inimigo que a ação de limpar alcança: ao lado do
-/// herói.
+/// `_enemy_token_in_reach`: a token of an enemy that the clear action reaches: next to the
+/// hero.
 fn enemy_token_in_reach(game: &Game, st: &State, actor: EntityId, team: Team) -> bool {
     let positions = entity_positions(game, st, actor);
     st.token_pool
@@ -1133,8 +1133,8 @@ fn enemy_token_in_reach(game: &Game, st: &State, actor: EntityId, team: Team) ->
         })
 }
 
-/// `FastTravelDestinationFilter(unit_id=...).destinations(...)`: as casas que a viagem rápida de
-/// `unit` aceita, de onde ela estiver.
+/// `FastTravelDestinationFilter(unit_id=...).destinations(...)`: the tiles that `unit`'s fast travel
+/// accepts, from wherever it is.
 fn fast_travel_destinations(game: &Game, st: &State, unit: EntityId) -> Vec<TileId> {
     use goa2::engine::filters::{Cand, Filter};
     let bound = Filter::FastTravelDestination {
@@ -1151,7 +1151,7 @@ fn fast_travel_destinations(game: &Game, st: &State, unit: EntityId) -> Vec<Tile
     tiles
 }
 
-/// `_hero_card(hero, id) is not None`: a carta é do herói, resolvida, descartada ou na mão.
+/// `_hero_card(hero, id) is not None`: the card is the hero's, resolved, discarded or in hand.
 pub(crate) fn hero_has_card(st: &State, hero: u8, card: CardId) -> bool {
     let hs = &st.heroes[hero as usize];
     hs.played
@@ -1162,9 +1162,9 @@ pub(crate) fn hero_has_card(st: &State, hero: u8, card: CardId) -> bool {
         .any(|&c| c == card)
 }
 
-/// `_hex_mover`: a unidade que uma escolha de casa em aberto move ou põe: o passo de mover ou
-/// pôr, debaixo da escolha na pilha, que lê a resposta dela (um movimento ou uma viagem rápida:
-/// a peça que age). `None` quando a escolha não move ninguém (uma ficha, as minas da Min).
+/// `_hex_mover`: the unit that an open tile choice moves or places: the move or
+/// place step, under the choice on the stack, that reads its answer (a move or a fast travel:
+/// the piece that acts). `None` when the choice moves nobody (a token, Min's mines).
 fn hex_mover(game: &Game, st: &State) -> Option<EntityId> {
     let top = st.stack.last()?;
     if let Step::SpawnHeroPiece(p) = &top.step {
@@ -1195,7 +1195,7 @@ fn hex_mover(game: &Game, st: &State) -> Option<EntityId> {
                 ..
             } if *destination_key == key => Some(*unit),
             Step::MoveSequence(m) if m.destination_key == key => Some(st.hero_entity(m.unit)),
-            // Move uma ficha, não uma unidade.
+            // Moves a token, not a unit.
             Step::MoveToken(m) if m.destination_key == key => return None,
             _ => continue,
         };

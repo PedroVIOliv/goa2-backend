@@ -1,23 +1,23 @@
-//! A folha hybrid (B9): `HybridLeaf` do Python (`search/learned.py`).
+//! The hybrid leaf (B9): Python's `HybridLeaf` (`search/learned.py`).
 //!
-//! Onde a continuação de 2 rodadas para, a mesma regra de bolso joga até a **próxima fronteira
-//! estável** (o começo da vez de um herói ou o planejamento assentado, `tensor::boundary`) e a
-//! cabeça de valor da rede dá a nota dessa posição, do ponto de vista de quem busca. A rede só foi
-//! treinada em fronteiras estáveis, por isso a folha nunca lhe mostra uma posição no meio de um
-//! passo. Se a continuação já parou numa fronteira, a rede a avalia direto, sem jogar nada. Se
-//! alguém ganha no caminho, a nota é +1 ou -1, sem rede.
+//! Where the 2-round continuation stops, the same rule of thumb plays to the **next stable
+//! boundary** (the start of a hero's turn or the settled planning, `tensor::boundary`) and the
+//! network's value head gives the score of that position, from the point of view of whoever searches. The network was only
+//! trained on stable boundaries, so the leaf never shows it a position in the middle of a
+//! step. If the continuation already stopped at a boundary, the network evaluates it directly, without playing anything. If
+//! someone wins on the way, the score is +1 or -1, without the network.
 //!
-//! **A regra de bolso da folha é uma à parte** (`HeuristicAgent(semente_de_ambiente, live_hints=True)`
-//! no `_hybrid_agent` da geração): outro objeto que o `policy` do time, com a mesma semente e o
-//! gerador dele, que vive a partida inteira e gasta palavras só aqui. É um `Thumb::for_team` próprio
-//! da folha. No Python a folha cria um `_Simulator` com **nenhum** herói "nosso": o primeiro lance
-//! (o da decisão em que a continuação parou) sai da continuação e tudo depois, do ambiente; os dois
-//! são a mesma regra de bolso, com o mesmo gerador.
+//! **The leaf's rule of thumb is a separate one** (`HeuristicAgent(environment_seed, live_hints=True)`
+//! in the generation's `_hybrid_agent`): another object than the team's `policy`, with the same seed and its
+//! own generator, which lives the whole game and spends words only here. It is the leaf's own `Thumb::for_team`.
+//! In Python the leaf creates a `_Simulator` with **no** hero "ours": the first move
+//! (that of the decision where the continuation stopped) comes out of the continuation and everything after, out of the environment; the two
+//! are the same rule of thumb, with the same generator.
 //!
-//! Referência: `HybridLeaf.evaluate` e `_Simulator.apply_stable_transition_root`
-//! (`ismcts/engine.py`). Tudo o que a folha usa de memória é dela, por thread de busca: o rascunho
-//! da tradução, o da rede e a regra de bolso; nenhuma alocação por chamada depois da primeira de
-//! cada tamanho.
+//! Reference: `HybridLeaf.evaluate` and `_Simulator.apply_stable_transition_root`
+//! (`ismcts/engine.py`). All the memory the leaf uses is its own, per search thread: the translation's
+//! scratch, the network's and the rule of thumb; no allocation per call after the first of
+//! each size.
 
 use super::engine::{Decision, continuation_key, legal_keys, next_uncommitted, terminal_reward};
 use super::guard::{Guard, progress};
@@ -37,8 +37,8 @@ use goa2::engine::phases::{
 use goa2::engine::{Choice, Player, ReqKind, Sel, process_stack_until, submit_input};
 use std::sync::Arc;
 
-/// A nota de uma posição numa fronteira estável: a cabeça de valor (`evaluate_stable_value`).
-/// `viewer` é o herói dono da raiz (`root_viewer_id`): de quem é a visão da posição.
+/// The score of a position at a stable boundary: the value head (`evaluate_stable_value`).
+/// `viewer` is the hero who owns the root (`root_viewer_id`): whose view of the position it is.
 pub trait StableValue {
     fn value(
         &mut self,
@@ -49,21 +49,21 @@ pub trait StableValue {
     ) -> Result<f64, SearchError>;
 }
 
-/// A rede de verdade: tradução do valor (`Translator::value`) e a cabeça de valor (`Net::value`).
-/// Os pesos são só leitura e dividem-se entre as threads (`Arc`); o tradutor (com os caches dele)
-/// e os rascunhos são de quem a tem.
+/// The real network: the value translation (`Translator::value`) and the value head (`Net::value`).
+/// The weights are read only and shared among the threads (`Arc`); the translator (with its caches)
+/// and the scratches belong to whoever has it.
 pub struct NetValue {
     net: Arc<Net>,
     translator: Translator,
     out: Translated,
     scratch: Scratch,
-    /// O teto de entrada desta folha: registros e ligações que uma posição pode ter. Acima dele a
-    /// folha devolve erro, em vez de deixar o rascunho da rede crescer até o teto da própria rede.
+    /// This leaf's input cap: records and edges a position may have. Above it the
+    /// leaf returns an error, instead of letting the network's scratch grow up to the network's own cap.
     ceiling: (usize, usize),
 }
 
 impl NetValue {
-    /// Os esquemas do tradutor têm de ser os que a rede foi treinada com (`schema_digests`).
+    /// The translator's schemas have to be those the network was trained with (`schema_digests`).
     pub fn new(net: Arc<Net>, translator: Translator) -> Result<NetValue, SearchError> {
         if net.schema_digests() != translator.schema_digests() {
             return Err(SearchError::Leaf(
@@ -80,22 +80,22 @@ impl NetValue {
         })
     }
 
-    /// Baixa o teto de entrada da folha (o padrão é o da própria rede: `MAX_RECORDS` registros e
-    /// `MAX_EDGES` ligações). O rascunho da rede cresce com a posição, então o teto é o que limita
-    /// a memória de cada thread de busca (seção 4.4 do desenho).
+    /// Lowers the leaf's input cap (the default is the network's own: `MAX_RECORDS` records and
+    /// `MAX_EDGES` edges). The network's scratch grows with the position, so the cap is what limits
+    /// each search thread's memory (section 4.4 of the design).
     pub fn with_ceiling(mut self, records: usize, edges: usize) -> NetValue {
         self.ceiling = (records.min(MAX_RECORDS), edges.min(MAX_EDGES));
         self
     }
 
-    /// Os bytes que o rascunho da rede tem reservados agora (a capacidade, que só sobe até a maior
-    /// posição vista). Os outros rascunhos (a tradução e as tabelas) são medidos pelo alocador no
-    /// teste `bot/tests/hybrid.rs`.
+    /// The bytes the network's scratch has reserved now (the capacity, which only rises up to the largest
+    /// position seen). The other scratches (the translation and the tables) are measured by the allocator in the
+    /// test `bot/tests/hybrid.rs`.
     pub fn scratch_bytes(&self) -> usize {
         self.scratch.bytes()
     }
 
-    /// Para as provas: a posição traduzida da última avaliação.
+    /// For the proofs: the translated position of the last evaluation.
     pub fn last_position(&self) -> &Translated {
         &self.out
     }
@@ -130,33 +130,33 @@ impl StableValue for NetValue {
     }
 }
 
-/// Como a folha chegou à posição que vai avaliar.
+/// How the leaf reached the position it will evaluate.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// A continuação já parou numa fronteira estável: nada foi jogado.
+    /// The continuation already stopped at a stable boundary: nothing was played.
     Already,
-    /// A regra de bolso jogou até a fronteira.
+    /// The rule of thumb played to the boundary.
     Played,
-    /// Alguém ganhou no caminho: a nota é +1 ou -1, sem rede.
+    /// Someone won on the way: the score is +1 or -1, without the network.
     Over,
 }
 
-/// A folha hybrid.
+/// The hybrid leaf.
 pub struct HybridLeaf<V: StableValue> {
     thumb: Thumb,
-    /// A semente da regra de bolso da folha, quando a folha recomeça a cada decisão do trabalhador
+    /// The seed of the leaf's rule of thumb, when the leaf restarts at each decision of the worker
     /// (`Leaf::restart`).
     seed: Option<Vec<u8>>,
     value: V,
     guard: Guard,
     legal: Vec<Key>,
-    /// Como a última avaliação chegou à posição, e qual fronteira (para as provas).
+    /// How the last evaluation reached the position, and which boundary (for the proofs).
     last: Option<(Reach, Option<Boundary>)>,
 }
 
 impl<V: StableValue> HybridLeaf<V> {
-    /// `thumb`: a regra de bolso da folha (`Thumb::for_team` com a semente de ambiente do time e
-    /// `try_upgrades` desligado: o `HeuristicAgent(seed, live_hints=True)` do `_hybrid_agent`).
+    /// `thumb`: the leaf's rule of thumb (`Thumb::for_team` with the team's environment seed and
+    /// `try_upgrades` off: the `_hybrid_agent`'s `HeuristicAgent(seed, live_hints=True)`).
     pub fn new(thumb: Thumb, value: V) -> HybridLeaf<V> {
         let cfg = SearchConfig::production(1);
         let mut guard = Guard::default();
@@ -173,50 +173,50 @@ impl<V: StableValue> HybridLeaf<V> {
         }
     }
 
-    /// A folha de um trabalhador da busca paralela: a regra de bolso volta a `seed` no começo de
-    /// cada decisão dele (`Leaf::restart`), como a `ArtifactHybridLeaf` que o `root_parallel.py`
-    /// manda a cada trabalhador por `pickle`. A de quem busca sozinho vive a partida inteira.
+    /// The leaf of a worker of the parallel search: the rule of thumb goes back to `seed` at the start of
+    /// each of its decisions (`Leaf::restart`), like the `ArtifactHybridLeaf` that `root_parallel.py`
+    /// sends to each worker by `pickle`. That of whoever searches alone lives the whole game.
     pub fn restarting_from(mut self, seed: &[u8]) -> HybridLeaf<V> {
         self.seed = Some(seed.to_vec());
         self
     }
 
-    /// Palavras de 32 bits que o gerador da regra de bolso da folha já gastou (o que a conferência
-    /// compara com a posição do gerador do Python depois de cada folha).
+    /// 32-bit words that the leaf's rule-of-thumb generator has already spent (what the check
+    /// compares with the Python generator's position after each leaf).
     pub fn words_drawn(&self) -> u64 {
         self.thumb.words_drawn(0)
     }
 
-    /// Como a última avaliação chegou à posição e em que fronteira.
+    /// How the last evaluation reached the position and at which boundary.
     pub fn last(&self) -> Option<(Reach, Option<Boundary>)> {
         self.last
     }
 
-    /// O avaliador de valor (o rascunho dele, para medir).
+    /// The value evaluator (its scratch, to measure).
     pub fn value_source(&self) -> &V {
         &self.value
     }
 
-    /// O avaliador de valor, para quem o alimenta de fora (as provas com a nota gravada).
+    /// The value evaluator, for whoever feeds it from outside (the proofs with the recorded score).
     pub fn value_source_mut(&mut self) -> &mut V {
         &mut self.value
     }
 
-    /// Os bytes que a folha segura entre as chamadas, fora o avaliador: os espaços da guarda e a
-    /// lista de lances.
+    /// The bytes the leaf holds between calls, apart from the evaluator: the guard's workspaces and the
+    /// list of moves.
     pub fn bytes(&self) -> usize {
         self.guard.bytes() + self.legal.capacity() * std::mem::size_of::<Key>()
     }
 
-    /// `apply_stable_transition_root`: aplica o lance da regra de bolso em `decision` e joga até a
-    /// próxima fronteira estável (ou o fim do jogo). `st` é a cópia da folha.
+    /// `apply_stable_transition_root`: applies the rule of thumb's move in `decision` and plays to the
+    /// next stable boundary (or the end of the game). `st` is the leaf's copy.
     fn play_to_boundary(
         &mut self,
         game: &Game,
         st: &mut State,
         decision: Decision,
     ) -> Result<Option<Boundary>, SearchError> {
-        // Um `_Simulator` novo: os resumos baratos vistos, as voltas e as decisões repetidas zeram.
+        // A new `_Simulator`: the cheap fingerprints seen, the turns and the repeated decisions reset.
         self.guard.begin_sim();
         self.guard.begin_advance();
         let anchor = Anchor::capture(st);
@@ -285,7 +285,7 @@ impl<V: StableValue> HybridLeaf<V> {
             }
             if resp.is_none() {
                 if let Some(req) = st.request.as_ref() {
-                    // O pedido de alguém (aqui ninguém é "nosso"): a regra de bolso responde.
+                    // Someone's request (here nobody is "ours"): the rule of thumb answers.
                     let fp = self.guard.fingerprint(st);
                     self.guard.forced(fp, false, st)?;
                     self.guard.transition(st)?;
@@ -309,8 +309,8 @@ impl<V: StableValue> HybridLeaf<V> {
                         Some(Answer::Sel(sel)) => resp = Some(sel),
                         Some(Answer::Skip) => resp = Some(Sel::Choice(Choice::Skip)),
                         Some(Answer::Upgrade { card, .. }) => resp = Some(Sel::Card(card)),
-                        // O upgrade se abstém quando não há o que oferecer: a pilha anda e o
-                        // pedido volta (a guarda acima pega o laço).
+                        // The upgrade abstains when there is nothing to offer: the stack walks and the
+                        // request comes back (the guard above catches the loop).
                         None if kind == ReqKind::UpgradePhase => {}
                         None => return Err(SearchError::NoAnswer("a stable-transition request")),
                     }
@@ -366,7 +366,7 @@ impl<V: StableValue> HybridLeaf<V> {
     }
 }
 
-/// Aplica o planejamento de `hero` e, se fechou a fase, roda a pilha parando na fronteira
+/// Applies `hero`'s planning and, if it closed the phase, runs the stack stopping at the boundary
 /// (`_check_after_planning(stop_before_step=...)`).
 fn apply_plan(
     game: &Game,
@@ -400,7 +400,7 @@ impl<V: StableValue> Leaf for HybridLeaf<V> {
             self.last = Some((Reach::Already, Some(boundary)));
             return self.value.value(at.game, at.st, &boundary, at.root_viewer);
         }
-        // A posição da folha fica como a busca a deixou: a regra de bolso joga numa cópia.
+        // The leaf's position stays as the search left it: the rule of thumb plays on a copy.
         let mut st = at.st.clone();
         match self.play_to_boundary(at.game, &mut st, at.decision)? {
             Some(boundary) => {

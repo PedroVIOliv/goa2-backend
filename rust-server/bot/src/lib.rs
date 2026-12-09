@@ -1,27 +1,27 @@
-//! Os bots do Guards of Atlantis II sobre o motor `goa2`.
+//! The Guards of Atlantis II bots on top of the `goa2` engine.
 //!
-//! Desenho em `docs/pesquisa/bot-no-rust.md`. Este crate depende só do motor e só enxerga o que o
-//! motor deixa público (é o que o M4 do desenho pede): sem tokio, axum nem hyper.
+//! Design in `docs/pesquisa/bot-no-rust.md`. This crate depends only on the engine and only sees what the
+//! engine leaves public (it is what the design's M4 asks for): no tokio, axum or hyper.
 //!
-//! - `determinize`: o sorteio do oculto (B7): a cópia do estado em que o que a perspectiva não vê
-//!   foi sorteado entre as hipóteses que o público sustenta, com o sorteio do Python;
-//! - `agent`: o que um agente decide (`Plan`, `Answer`, `Move`) e o `trait Agent`;
-//! - `driver`: o laço da partida e o condutor (`play`), com os tetos, o observador e o resultado;
-//! - `generate`: o gerador de partidas (B10): o agente de produção (a busca hybrid), as sementes, o
-//!   plano, a gravação, as threads e a retomada (o binário `gerar`);
-//! - `random`: o bot aleatório, igual ao `RandomAgent` do Python;
-//! - `tape`: uma partida gravada pelo Python tocada como agente, conferindo as opções a cada decisão;
-//! - `moves`: a lista de lances no formato do `meta.json`;
-//! - `net`: a rede (B5), a conta à mão sobre os pesos de um arquivo simples;
-//! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
-//! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`);
-//! - `tensor`: a tradução da posição para a rede (B4), os tensores que o treino do Python grava;
-//! - `search`: a busca (B8): ISMCTS de uma perspectiva, a regra de bolso jogando por todos, a
-//!   continuação de 2 rodadas, a folha (`Leaf`: material, gravada, a rede no B9) e a trava;
-//! - `thumb`: a regra de bolso (`HeuristicAgent`): o planejamento e as respostas a todos os
-//!   pedidos. Lê o texto das cartas (`text`), o risco de esquiva (`dodge`) e o que se sabe em
-//!   público do baralho inimigo (`knowledge`); decide cada pedido em `answer` (`choose_input`,
-//!   `score_option`, o upgrade) e ensaia opções, defesas e upgrades numa cópia do estado em
+//! - `determinize`: the hidden draw (B7): the copy of the state in which what the perspective does not see
+//!   was drawn among the hypotheses the public supports, with Python's draw;
+//! - `agent`: what an agent decides (`Plan`, `Answer`, `Move`) and the `trait Agent`;
+//! - `driver`: the game loop and the conductor (`play`), with the caps, the observer and the result;
+//! - `generate`: the game generator (B10): the production agent (the hybrid search), the seeds, the
+//!   plan, the recording, the threads and the resume (the `gerar` binary);
+//! - `random`: the random bot, equal to Python's `RandomAgent`;
+//! - `tape`: a game recorded by Python played as an agent, checking the options at each decision;
+//! - `moves`: the list of moves in `meta.json`'s format;
+//! - `net`: the network (B5), the hand-written computation over the weights of a simple file;
+//! - `npz`: `.npz` and `.npy` (read and write), the format that training reads;
+//! - `record`: the recording of a game (`policy-*.npz`, `value-*.npz`, `meta.json`);
+//! - `tensor`: the translation of the position for the network (B4), the tensors that Python's training records;
+//! - `search`: the search (B8): single-perspective ISMCTS, the rule of thumb playing for everyone, the
+//!   2-round continuation, the leaf (`Leaf`: material, recorded, the network in B9) and the lock;
+//! - `thumb`: the rule of thumb (`HeuristicAgent`): planning and the answers to all the
+//!   requests. It reads the cards' text (`text`), the dodge risk (`dodge`) and what is known
+//!   publicly about the enemy deck (`knowledge`); it decides each request in `answer` (`choose_input`,
+//!   `score_option`, the upgrade) and rehearses options, defenses and upgrades on a copy of the state in
 //!   `rehearse`.
 //! - `style`: the numbers that shape how the rule of thumb plays (`Style`), as data: the presets,
 //!   the sampled styles, one per hero.
@@ -61,8 +61,8 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{Game, GameType, State, create_game};
 use goa2::error::SetupError;
 
-/// Cria a partida pela semente, como o gerador de produção (`GameSetup.create_game`): o mapa
-/// embutido, os heróis de cada time pelo nome, o tipo e a semente do mundo.
+/// Creates the game from the seed, like the production generator (`GameSetup.create_game`): the embedded
+/// map, each team's heroes by name, the type and the world seed.
 pub fn create(
     heroes: &[HeroDef],
     map: &str,
@@ -73,7 +73,7 @@ pub fn create(
 ) -> Result<(Game, State), SetupError> {
     let board = Board::builtin(map)?;
     let (mut game, st) = create_game(board, heroes, red, blue, game_type, u128::from(world_seed))?;
-    // O bot lê as cartas reveladas em público (o risco de esquiva): a partida as guarda.
+    // The bot reads the cards revealed in public (the dodge risk): the game stores them.
     game.tracks_reveals = true;
     Ok((game, st))
 }

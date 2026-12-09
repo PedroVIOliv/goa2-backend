@@ -1,8 +1,8 @@
-"""Régua de velocidade, lado Python: partidas aleatórias por segundo num núcleo.
+"""Speed benchmark, Python side: random games per second on one core.
 
-O jogador aleatório é o da referência (src/automata/agents/random_agent.py), sem gravação.
+The random player is the reference's (src/automata/agents/random_agent.py), without recording.
 
-Uso (da raiz deste repo; núcleo físico livre, com a cpu gêmea 13 vazia):
+Usage (from the root of this repo; free physical core, with the twin cpu 13 empty):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 5 $REF/.venv/bin/python \
       tools/regua/python_random_games.py --red Arien --blue Brogan --seeds 1-20
@@ -43,8 +43,8 @@ def main():
         games += 1
         rounds += r.rounds
         steps += r.steps
-    print(f"{games} partidas em {total:.2f} s: {games / total:.3f} partidas/s, "
-          f"{rounds / total:.1f} rodadas/s, {steps / total:.0f} passos do driver/s")
+    print(f"{games} games in {total:.2f} s: {games / total:.3f} games/s, "
+          f"{rounds / total:.1f} rounds/s, {steps / total:.0f} driver steps/s")
 
 
 if __name__ == "__main__":

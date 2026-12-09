@@ -1,15 +1,15 @@
-"""As medidas da página de status sobre uma pasta de partidas geradas (B10 de `docs/pesquisa/bot-no-rust.md`).
+"""The status page's measures over a folder of generated games (B10 of `docs/pesquisa/bot-no-rust.md`).
 
-Para cada lado (o gerador do Python e o do Rust), nas **mesmas** partidas (as que as duas pastas
-têm, as sementes da `--so-de`), imprime: vitórias do vermelho e do azul, rodadas por partida
-(média e mediana), linhas de jogada e de valor por partida, e a fatia firme da página de status
-(`runs/scripts/status_page.py::firm_share`: da primeira leva de 64 linhas de jogada de cada
-partida, a fração cujo alvo tem favorita de 0,6 ou mais; a média das partidas, como a página faz).
+For each side (Python's generator and Rust's), on the **same** games (those both folders
+have, the seeds of `--so-de`), it prints: red and blue wins, rounds per game
+(mean and median), move and value rows per game, and the status page's firm share
+(`runs/scripts/status_page.py::firm_share`: of the first batch of 64 move rows of each
+game, the fraction whose target has a favorite of 0.6 or more; the mean over the games, as the page does).
 
-Uso (da raiz do repositório):
+Usage (from the root of the repository):
   PYTHONHASHSEED=0 CUDA_VISIBLE_DEVICES= PYTHONPATH=<ref>/src \\
     <ref>/.venv/bin/python tools/conferencia/bot/medidas_geracao.py \\
-      --pasta <saida> [--so-de <outra saida> [--revisao-de <prefixo>]] [--revisao <prefixo>]
+      --pasta <output> [--so-de <another output> [--revisao-de <prefix>]] [--revisao <prefix>]
 """
 
 import argparse
@@ -46,9 +46,9 @@ def firme(pasta: Path) -> float | None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pasta", type=Path, required=True)
-    ap.add_argument("--so-de", type=Path, help="só as partidas que esta outra pasta também tem")
-    ap.add_argument("--revisao", help="só as partidas gravadas por esta revisão da fonte")
-    ap.add_argument("--revisao-de", help="na pasta de --so-de, só as gravadas por esta revisão da fonte")
+    ap.add_argument("--so-de", type=Path, help="only the games that this other folder also has")
+    ap.add_argument("--revisao", help="only the games recorded by this source revision")
+    ap.add_argument("--revisao-de", help="in the --so-de folder, only those recorded by this source revision")
     args = ap.parse_args()
     jogos = partidas(args.pasta)
     if args.so_de:
@@ -79,15 +79,15 @@ def main() -> None:
             firmes.append(f)
     n = len(rodadas)
     if not n:
-        raise SystemExit("nenhuma partida")
-    print(f"{n} partidas {formatos}")
-    print(f"  vitórias: vermelho {vermelho} ({vermelho / n:.1%}), azul {azul} ({azul / n:.1%})")
-    print(f"  rodadas por partida: média {statistics.mean(rodadas):.2f}, mediana {statistics.median(rodadas)}")
+        raise SystemExit("no games")
+    print(f"{n} games {formatos}")
+    print(f"  wins: red {vermelho} ({vermelho / n:.1%}), blue {azul} ({azul / n:.1%})")
+    print(f"  rounds per game: mean {statistics.mean(rodadas):.2f}, median {statistics.median(rodadas)}")
     print(
-        f"  linhas por partida: jogada {statistics.mean(jogadas):.1f}, valor {statistics.mean(valores):.1f}"
+        f"  rows per game: move {statistics.mean(jogadas):.1f}, value {statistics.mean(valores):.1f}"
         f" (total {sum(jogadas)} e {sum(valores)})"
     )
-    print(f"  fatia firme (alvo >= 0,6 nas primeiras 64 linhas): {statistics.mean(firmes):.1%} de {len(firmes)} partidas")
+    print(f"  firm share (target >= 0.6 in the first 64 rows): {statistics.mean(firmes):.1%} of {len(firmes)} games")
 
 
 if __name__ == "__main__":

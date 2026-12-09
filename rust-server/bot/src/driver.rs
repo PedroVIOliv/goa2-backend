@@ -1,14 +1,14 @@
-//! O laço da partida e o condutor: quem decide, aplica a resposta, vai até o fim.
+//! The game loop and the conductor: who decides, applies the answer, goes to the end.
 //!
-//! Referência: `automata/harness/game_runner.py` (`continue_game`) e `automata/runtime/driver.py`
-//! (`inspect_next_decision`, `apply_decision`). É o caminho da geração de produção, sem a sessão do
-//! jogo ao vivo (nada de foto de desfazer, relógio ou log) e sem os ids que o Python reescreve a
-//! cada lance (`_stabilize_runtime_ids`): o motor Rust não sorteia id.
+//! Reference: `automata/harness/game_runner.py` (`continue_game`) and `automata/runtime/driver.py`
+//! (`inspect_next_decision`, `apply_decision`). It is the production generation's path, without the live
+//! game's session (no undo snapshot, clock or log) and without the ids that Python rewrites at
+//! every move (`_stabilize_runtime_ids`): the Rust engine does not draw ids.
 //!
-//! A partida é só de bots: todo herói tem agente. O condutor pergunta ao `Agent` a decisão do
-//! próximo herói que deve uma, confere que o motor a aceitaria (o `IllegalBotDecisionError` do
-//! Python), aplica e segue. Quando ninguém deve decisão e a fase não é o planejamento, avança a
-//! pilha (o `session.advance()` sem resposta).
+//! The game is bots only: every hero has an agent. The conductor asks the `Agent` for the decision of the
+//! next hero who owes one, checks that the engine would accept it (Python's
+//! `IllegalBotDecisionError`), applies it and goes on. When nobody owes a decision and the phase is not
+//! planning, it advances the stack (the `session.advance()` without an answer).
 
 use crate::agent::{Agent, Answer, Ask, Move, Plan};
 use goa2::domain::board::Team;
@@ -22,12 +22,12 @@ use goa2::engine::{
 use goa2::error::InputError;
 use std::fmt;
 
-/// Os tetos de uma partida (`max_steps` e `max_rounds` de `run_game`).
+/// The caps of a game (`max_steps` and `max_rounds` of `run_game`).
 #[derive(Copy, Clone, Debug)]
 pub struct Limits {
-    /// Voltas do laço (decisões mais avanços sem decisão). O padrão do Python é 20.000.
+    /// Loop turns (decisions plus advances without a decision). Python's default is 20,000.
     pub max_steps: u32,
-    /// Rodadas a jogar a partir da rodada em que a partida está; `None` joga até o fim.
+    /// Rounds to play from the round the game is in; `None` plays to the end.
     pub max_rounds: Option<u16>,
 }
 
@@ -40,15 +40,15 @@ impl Default for Limits {
     }
 }
 
-/// Quem ganhou (`RunResult.winner`).
+/// Who won (`RunResult.winner`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Winner {
     Team(Team),
-    /// `individual_winner_id`: o herói (índice em `Game::heroes`) que venceu sozinho.
+    /// `individual_winner_id`: the hero (index in `Game::heroes`) who won alone.
     Hero(u8),
 }
 
-/// Por que a partida parou (`RunResult.reason`).
+/// Why the game stopped (`RunResult.reason`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     GameOver,
@@ -56,7 +56,7 @@ pub enum Reason {
     MaxSteps,
 }
 
-/// `RunResult`: o fim da partida. `winner` só existe com `GameOver`.
+/// `RunResult`: the end of the game. `winner` only exists with `GameOver`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub reason: Reason,
@@ -66,14 +66,14 @@ pub struct Outcome {
     pub steps: u32,
 }
 
-/// O que o condutor devolve em vez de quebrar.
+/// What the conductor returns instead of breaking.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DriveError {
-    /// O agente decidiu algo que o motor recusaria (`IllegalBotDecisionError` do Python).
+    /// The agent decided something the engine would refuse (Python's `IllegalBotDecisionError`).
     Illegal { hero: u8, why: &'static str },
-    /// O motor recusou a entrada.
+    /// The engine refused the input.
     Engine(InputError),
-    /// No planejamento ninguém deve decisão, mas a partida não anda (o `RuntimeError` do Python).
+    /// In planning nobody owes a decision, but the game does not move (Python's `RuntimeError`).
     Stuck,
 }
 
@@ -81,10 +81,10 @@ impl fmt::Display for DriveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DriveError::Illegal { hero, why } => {
-                write!(f, "decisão ilegal do herói {hero}: {why}")
+                write!(f, "illegal decision by hero {hero}: {why}")
             }
-            DriveError::Engine(e) => write!(f, "o motor recusou a entrada: {e}"),
-            DriveError::Stuck => f.write_str("planejamento sem decisão de bot"),
+            DriveError::Engine(e) => write!(f, "the engine refused the input: {e}"),
+            DriveError::Stuck => f.write_str("planning without a bot decision"),
         }
     }
 }
@@ -97,29 +97,29 @@ impl From<InputError> for DriveError {
     }
 }
 
-/// Quem quer ver cada decisão antes de ela ser aplicada (`DecisionObserver.record_decision`): o
-/// estado ainda é o da decisão. Desligado, o observador é `()` e some na compilação.
+/// Whoever wants to see each decision before it is applied (`DecisionObserver.record_decision`): the
+/// state is still the decision's. Off, the observer is `()` and vanishes at compile time.
 ///
-/// Quem também quer ver a trajetória por dentro (o acompanhante das fronteiras de valor do B4,
-/// `StableBoundaryTracker`) liga `WATCH`: aí o condutor roda a pilha com a parada antes de cada
-/// passo, só para avisar `step` (nunca para de fato), e avisa `settled` depois de cada avanço e de
-/// cada decisão aplicada. Com `WATCH` desligado (o padrão) o condutor é o de sempre e não paga nada.
+/// Whoever also wants to see the trajectory from inside (B4's value-boundary tracker,
+/// `StableBoundaryTracker`) turns on `WATCH`: then the conductor runs the stack with the stop before each
+/// step, only to announce `step` (it never really stops), and announces `settled` after each advance and each
+/// decision applied. With `WATCH` off (the default) the conductor is the usual one and pays nothing.
 pub trait Observer {
     const WATCH: bool = false;
 
     fn decision(&mut self, _game: &Game, _st: &State, _mv: &Move) {}
 
-    /// Antes de cada passo da pilha (o `stop_before_step` do Python, que aqui não para).
+    /// Before each step of the stack (Python's `stop_before_step`, which here does not stop).
     fn step(&mut self, _game: &Game, _st: &State) {}
 
-    /// Depois de cada avanço da pilha e de cada decisão aplicada.
+    /// After each advance of the stack and each decision applied.
     fn settled(&mut self, _game: &Game, _st: &State) {}
 }
 
 impl Observer for () {}
 
-/// Guarda as decisões na ordem: o `moves` do `meta.json`. Cresce uma entrada por volta do laço, e
-/// o laço tem teto (`Limits::max_steps`).
+/// Stores the decisions in order: the `meta.json` `moves`. Grows one entry per loop turn, and
+/// the loop has a cap (`Limits::max_steps`).
 #[derive(Default, Debug)]
 pub struct MoveLog(pub Vec<Move>);
 
@@ -129,8 +129,8 @@ impl Observer for MoveLog {
     }
 }
 
-/// O vencedor de uma partida acabada (`GameSession._determine_winner`): o herói que venceu
-/// sozinho, o time que o motor marcou, ou o time que ficou com vidas.
+/// The winner of a finished game (`GameSession._determine_winner`): the hero who won
+/// alone, the team the engine marked, or the team that was left with lives.
 pub fn winner_of(st: &State) -> Option<Winner> {
     if st.phase != Phase::GameOver {
         return None;
@@ -148,8 +148,8 @@ pub fn winner_of(st: &State) -> Option<Winner> {
     }
 }
 
-/// Os heróis que podem responder ao pedido em aberto, na ordem da mesa
-/// (`_eligible_hero_ids_for_request`), em `out`. No upgrade, só quem ainda deve um.
+/// The heroes who can answer the open request, in table order
+/// (`_eligible_hero_ids_for_request`), in `out`. In the upgrade, only whoever still owes one.
 fn eligible(game: &Game, st: &State, request: &Request, out: &mut Vec<u8>) {
     out.clear();
     match request.player {
@@ -160,7 +160,7 @@ fn eligible(game: &Game, st: &State, request: &Request, out: &mut Vec<u8>) {
                 .enumerate()
                 .filter(|(_, g)| g.team == team)
                 .map(|(i, _)| i as u8)
-                // Num empate de iniciativa só os heróis empatados decidem quem age primeiro.
+                // In an initiative tie only the tied heroes decide who acts first.
                 .filter(|h| {
                     request.kind != ReqKind::ChooseActor
                         || request
@@ -178,8 +178,8 @@ fn eligible(game: &Game, st: &State, request: &Request, out: &mut Vec<u8>) {
     }
 }
 
-/// `_inspect_planning`: o primeiro herói, na ordem da mesa, que deve uma carta (ou a segunda, ou o
-/// "terminei"), com a decisão do agente conferida.
+/// `_inspect_planning`: the first hero, in table order, who owes a card (or the second, or the
+/// "I'm done"), with the agent's decision checked.
 fn planning_decision<A: Agent + ?Sized>(
     game: &Game,
     st: &State,
@@ -216,8 +216,8 @@ fn planning_decision<A: Agent + ?Sized>(
     Ok(None)
 }
 
-/// `_inspect_input_request`: quem responde ao pedido em aberto e o que responde, conferido.
-/// `None` quando ninguém pode responder ou o agente se abstém no upgrade.
+/// `_inspect_input_request`: who answers the open request and what they answer, checked.
+/// `None` when nobody can answer or the agent abstains in the upgrade.
 fn input_decision<A: Agent + ?Sized>(
     game: &Game,
     st: &State,
@@ -237,13 +237,13 @@ fn input_decision<A: Agent + ?Sized>(
     let kind = request.kind;
     let illegal = |why| DriveError::Illegal { hero: owner, why };
     let answer = match agent.answer(game, st, &ask) {
-        // O upgrade se abstém com `None` (nada a oferecer agora); o resto é erro.
+        // The upgrade abstains with `None` (nothing to offer right now); the rest is an error.
         None if kind == ReqKind::UpgradePhase => return Ok(None),
         None => return Err(illegal("no answer")),
         Some(answer) => answer,
     };
     match answer {
-        // `_validate_input_selection` isenta o upgrade (o motor confere a oferta ao aplicar).
+        // `_validate_input_selection` exempts the upgrade (the engine checks the offer when applying).
         Answer::Upgrade { .. } if kind != ReqKind::UpgradePhase => {
             return Err(illegal("an upgrade answers only an upgrade request"));
         }
@@ -261,7 +261,7 @@ fn input_decision<A: Agent + ?Sized>(
     }))
 }
 
-/// `process_stack`, com o aviso `step` antes de cada passo se o observador o quer.
+/// `process_stack`, with the `step` notice before each step if the observer wants it.
 fn advance<O: Observer>(game: &Game, st: &mut State, observer: &mut O) {
     if O::WATCH {
         process_stack_until(game, st, |st, _| {
@@ -273,7 +273,7 @@ fn advance<O: Observer>(game: &Game, st: &mut State, observer: &mut O) {
     }
 }
 
-/// `apply_decision`: entrega a decisão ao motor e avança a pilha até o próximo pedido.
+/// `apply_decision`: hands the decision to the engine and advances the stack to the next request.
 fn apply<O: Observer>(
     game: &Game,
     st: &mut State,
@@ -287,7 +287,7 @@ fn apply<O: Observer>(
                 Plan::Finish => finish_planning(game, st, hero)?,
                 Plan::Pass => pass_turn(game, st, hero)?,
             }
-            // `_check_after_planning`: só roda a pilha quando a fase mudou (o último a decidir).
+            // `_check_after_planning`: only runs the stack when the phase changed (the last one to decide).
             if st.phase != Phase::Planning {
                 advance(game, st, observer);
             }
@@ -305,12 +305,12 @@ fn apply<O: Observer>(
     Ok(())
 }
 
-/// `continue_game`: joga `st` no lugar até o fim da partida ou até um dos tetos.
+/// `continue_game`: plays `st` in place to the end of the game or to one of the caps.
 ///
-/// Cada volta do laço vê se a partida acabou, se o teto de rodadas chegou, pergunta a `agent` a
-/// próxima decisão, mostra a `observer`, aplica. Sem decisão fora do planejamento, só avança a
-/// pilha. O condutor não aloca por volta (a lista de heróis que respondem é reaproveitada; o que
-/// aloca é o motor e o que o agente e o observador quiserem guardar).
+/// Each loop turn sees whether the game ended, whether the round cap arrived, asks `agent` for the
+/// next decision, shows it to `observer`, applies it. With no decision outside planning, it only advances the
+/// stack. The conductor does not allocate per turn (the list of heroes who answer is reused; what
+/// allocates is the engine and whatever the agent and the observer want to keep).
 pub fn play<A: Agent + ?Sized, O: Observer>(
     game: &Game,
     st: &mut State,
@@ -343,7 +343,7 @@ pub fn play<A: Agent + ?Sized, O: Observer>(
         if round_limit.is_some_and(|limit| st.round >= limit) {
             return Ok(finish(st, Reason::MaxRounds, steps));
         }
-        // Com um pedido em aberto só ele conta; sem pedido, só o planejamento tem o que decidir.
+        // With an open request only it counts; with no request, only planning has something to decide.
         let decision = if let Some(request) = st.request.as_ref() {
             input_decision(game, st, agent, request, &mut owned)?
         } else if st.phase == Phase::Planning {
@@ -360,7 +360,7 @@ pub fn play<A: Agent + ?Sized, O: Observer>(
                 }
             }
             None if st.phase == Phase::Planning => return Err(DriveError::Stuck),
-            // Ninguém deve nada: empurra a pilha (`session.advance()` sem resposta).
+            // Nobody owes anything: pushes the stack (`session.advance()` without an answer).
             None => {
                 advance(game, st, observer);
                 if O::WATCH {
