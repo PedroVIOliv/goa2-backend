@@ -1,25 +1,25 @@
-"""Compara a saída de texto de `gravar_bots.py` no Python (referência) e no Rust.
+"""Compares the text output of `gravar_bots.py` in Python (reference) and in Rust.
 
-Cada caso da tabela de criação (`POST /games` com um `bots`) tem de dar o mesmo status e o mesmo
-corpo nos dois servidores. `heuristic` e o `ismcts` clássico criam a partida nos dois (201). O que o
-Rust ainda não joga, o Python cria (201) e o Rust recusa com 400 e o texto "... does not play yet":
-- `search.artifact` (busca com modelo aprendido, fatia B11b): diferença proposital, listada;
-- `search.leaf_mode: "immediate"` (a aresta imediata da folha, fatia B11c): **pendência de
-  paridade**, contada à parte e dita no fim; sai com código 1 se `--sem-pendencia`.
-O resto da saída (o que a partida jogou) tem de ser igual linha a linha; a sessão gravada (quadro a
-quadro) e os logs são conferidos por `comparar_sessoes.py` e `cruzar_log.py --iguais`.
+Each case of the creation table (`POST /games` with a `bots`) must give the same status and the same
+body on both servers. `heuristic` and the classic `ismcts` create the game on both (201). What
+Rust does not play yet, Python creates (201) and Rust refuses with 400 and the text "... does not play yet":
+- `search.artifact` (search with a learned model, slice B11b): intentional difference, listed;
+- `search.leaf_mode: "immediate"` (the leaf's immediate edge, slice B11c): **parity open
+  item**, counted apart and stated at the end; exits with code 1 if `--sem-pendencia`.
+The rest of the output (what the game played) must be equal line by line; the recorded session (frame by
+frame) and the logs are checked by `comparar_sessoes.py` and `cruzar_log.py --iguais`.
 
-Uso:
+Usage:
   python3 tools/servidor/comparar_bots.py <python.txt> <rust.txt> [--sem-pendencia]
 
-Sai com código 1 se algo fora da lista diferir.
+Exits with code 1 if anything outside the list differs.
 """
 
 import json
 import sys
 from collections import Counter
 
-TABLE_START = "== REST: bots na criação =="
+TABLE_START = "== REST: bots at creation =="
 UNSUPPORTED = "does not play yet"
 
 
@@ -38,9 +38,9 @@ def parse(line):
 
 
 def big_int_only(py_text, rs_text):
-    """O corpo é lido como `serde_json::Value`, que não guarda inteiro acima de 64 bits: o Python
-    (inteiro de qualquer tamanho) responde o limite violado, o Rust `int_parsing_size`, no mesmo
-    campo."""
+    """The body is read as `serde_json::Value`, which does not keep an integer above 64 bits: Python
+    (integer of any size) answers the violated limit, Rust `int_parsing_size`, in the same
+    field."""
     try:
         py, rs = json.loads(py_text)["detail"], json.loads(rs_text)["detail"]
     except (ValueError, KeyError, TypeError):
@@ -67,17 +67,17 @@ def main():
     pending = Counter()
     compared = 0
 
-    # A parte da partida: o que a sonda imprimiu antes da tabela, linha a linha (o `game_id` é o
-    # mesmo porque a semente é a mesma).
+    # The game's part: what the probe printed before the table, line by line (the `game_id` is the
+    # same because the seed is the same).
     if len(py_head) != len(rs_head):
-        diffs.append(("linhas da partida", len(py_head), len(rs_head)))
+        diffs.append(("game lines", len(py_head), len(rs_head)))
     for a, b in zip(py_head, rs_head):
         compared += 1
         if a != b:
-            diffs.append(("linha da partida", a, b))
+            diffs.append(("game line", a, b))
 
     if len(py_table) != len(rs_table):
-        diffs.append(("casos da tabela", len(py_table), len(rs_table)))
+        diffs.append(("table cases", len(py_table), len(rs_table)))
     for a, b in zip(py_table, rs_table):
         compared += 1
         if a == b:
@@ -85,28 +85,28 @@ def main():
         pname, pbody, pstatus, ptext = parse(a)
         rname, rbody, rstatus, rtext = parse(b)
         if (pname, pbody) != (rname, rbody):
-            diffs.append(("caso", a, b))
+            diffs.append(("case", a, b))
             continue
         if pstatus == 201 and rstatus == 400 and UNSUPPORTED in rtext:
             if "'artifact'" in rtext:
-                allowed["search.artifact (B11b, diferença proposital): o Python cria, o Rust responde 400"] += 1
+                allowed["search.artifact (B11b, intentional difference): Python creates, Rust answers 400"] += 1
                 continue
             if "'immediate'" in rtext:
-                pending["leaf_mode 'immediate' (B11c): o Python cria, o Rust responde 400"] += 1
+                pending["leaf_mode 'immediate' (B11c): Python creates, Rust answers 400"] += 1
                 continue
         if pstatus == rstatus == 422 and big_int_only(ptext, rtext):
-            allowed["inteiro além de 64 bits: o Python mede a faixa (less_than_equal), o Rust diz int_parsing_size"] += 1
+            allowed["integer beyond 64 bits: Python measures the range (less_than_equal), Rust says int_parsing_size"] += 1
             continue
         diffs.append((pname, f"{pstatus} {ptext[:300]}", f"{rstatus} {rtext[:300]}"))
 
-    print(f"{compared} linhas comparadas ({len(py_table)} casos de criação)")
+    print(f"{compared} lines compared ({len(py_table)} creation cases)")
     for name, n in allowed.items():
-        print(f"  diferença permitida ({n}x): {name}")
+        print(f"  allowed difference ({n}x): {name}")
     for name, n in pending.items():
-        print(f"  PENDÊNCIA DE PARIDADE ({n}x): {name}")
+        print(f"  PARITY OPEN ITEM ({n}x): {name}")
     for d in diffs:
-        print("DIFERENÇA:", *d)
-    print("OK" if not diffs else f"{len(diffs)} diferenças")
+        print("DIFFERENCE:", *d)
+    print("OK" if not diffs else f"{len(diffs)} differences")
     sys.exit(1 if diffs or (pending and "--sem-pendencia" in sys.argv) else 0)
 
 

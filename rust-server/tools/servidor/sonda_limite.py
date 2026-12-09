@@ -1,20 +1,20 @@
-"""Sonda do limite de criação por IP (F8): o mesmo roteiro nos dois servidores, saída comparável.
+"""Probe of the per-IP creation limit (F8): the same script on both servers, comparable output.
 
-Sobe-se cada servidor com `GOA2_CREATE_LIMIT_PER_HOUR=3` e roda-se este roteiro em cada um; as duas
-saídas têm de ser idênticas (o `Retry-After` sai arredondado para o minuto, porque depende de
-quando o primeiro pedido da janela foi gasto).
+Each server is brought up with `GOA2_CREATE_LIMIT_PER_HOUR=3` and this script runs on each one; the two
+outputs have to be identical (the `Retry-After` comes out rounded to the minute, because it depends on
+when the window's first request was spent).
 
-Uso:
-  python3 tools/servidor/sonda_limite.py <porta> [--rascunhos] > saida.txt
+Usage:
+  python3 tools/servidor/sonda_limite.py <port> [--rascunhos] > output.txt
 
-`--rascunhos` (F10): o mesmo limite visto pelo `POST /drafts`, que divide a janela com o
-`POST /games` (criar rascunho e partida gasta a mesma vaga do IP; o 422 vem antes do limite e o
-400 e o 404 vêm depois, sem gastar).
+`--rascunhos` (F10): the same limit seen through `POST /drafts`, which shares the window with
+`POST /games` (creating a draft and a game spends the same IP slot; the 422 comes before the limit and the
+400 and the 404 come after, without spending).
 
-O limite é por IP do cliente, lido do `X-Forwarded-For` quando o par é o proxy de confiança (o
-`127.0.0.1` do teste, como no uvicorn). O roteiro confere: o 422 vem antes do limite; o 404 de mapa
-e o 400 de tipo vêm depois dele e não gastam vaga; só a partida criada gasta; cada IP tem a sua
-janela; o IP é o último endereço da lista que não é de confiança.
+The limit is per client IP, read from `X-Forwarded-For` when the peer is the trusted proxy (the
+`127.0.0.1` of the test, as in uvicorn). The script checks: the 422 comes before the limit; the map 404
+and the type 400 come after it and do not spend a slot; only the created game spends; each IP has its own
+window; the IP is the last address of the list that is not a trusted one.
 """
 
 import json
@@ -55,35 +55,35 @@ def step(label, *args, **kwargs):
 if "--rascunhos" in sys.argv:
     DRAFT = {"host_name": "Ana"}
     ip = "203.0.113.20"
-    step("rascunho com nome em branco (422, não gasta)", {"host_name": " "}, xff=ip, path="/drafts")
+    step("draft with blank name (422, does not spend)", {"host_name": " "}, xff=ip, path="/drafts")
     for n in range(2):
-        step(f"rascunho com modo que não existe #{n + 1} (400, não gasta)", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
-        step(f"rascunho com mapa que não existe #{n + 1} (404, não gasta)", {**DRAFT, "map_name": "nao_existe"}, xff=ip, path="/drafts")
-    step("rascunho criado #1", DRAFT, xff=ip, path="/drafts")
-    step("partida criada #2 (a mesma janela)", GOOD, xff=ip)
-    step("rascunho criado #3", DRAFT, xff=ip, path="/drafts")
-    step("o quarto, rascunho: 429", DRAFT, xff=ip, path="/drafts")
-    step("o quarto, partida: 429", GOOD, xff=ip)
-    step("429 vem antes do 400 de modo", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
-    step("422 vem antes do 429", {"host_name": " "}, xff=ip, path="/drafts")
-    step("outro IP tem a sua janela", DRAFT, xff="203.0.113.21", path="/drafts")
+        step(f"draft with a mode that does not exist #{n + 1} (400, does not spend)", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
+        step(f"draft with a map that does not exist #{n + 1} (404, does not spend)", {**DRAFT, "map_name": "does_not_exist"}, xff=ip, path="/drafts")
+    step("draft created #1", DRAFT, xff=ip, path="/drafts")
+    step("game created #2 (the same window)", GOOD, xff=ip)
+    step("draft created #3", DRAFT, xff=ip, path="/drafts")
+    step("the fourth, draft: 429", DRAFT, xff=ip, path="/drafts")
+    step("the fourth, game: 429", GOOD, xff=ip)
+    step("429 comes before the mode 400", {**DRAFT, "draft_mode": "x"}, xff=ip, path="/drafts")
+    step("422 comes before the 429", {"host_name": " "}, xff=ip, path="/drafts")
+    step("another IP has its own window", DRAFT, xff="203.0.113.21", path="/drafts")
     sys.exit()
 
 for n in range(2):
-    step(f"mapa que não existe #{n + 1} (não gasta)", {**GOOD, "map_name": "nao_existe"}, xff="203.0.113.9")
-step("corpo inválido (422)", {"map_name": 3}, xff="203.0.113.9")
-step("tipo de partida inválido (não gasta)", {**GOOD, "game_type": "NADA"}, xff="203.0.113.9")
+    step(f"map that does not exist #{n + 1} (does not spend)", {**GOOD, "map_name": "does_not_exist"}, xff="203.0.113.9")
+step("invalid body (422)", {"map_name": 3}, xff="203.0.113.9")
+step("invalid game type (does not spend)", {**GOOD, "game_type": "NONE"}, xff="203.0.113.9")
 for n in range(3):
-    step(f"criada #{n + 1} do IP 203.0.113.9", GOOD, xff="203.0.113.9")
-step("a quarta: 429", GOOD, xff="203.0.113.9")
-step("429 vem antes do 404 de mapa", {**GOOD, "map_name": "nao_existe"}, xff="203.0.113.9")
-step("422 vem antes do 429", {"map_name": 3}, xff="203.0.113.9")
-step("outro IP tem a sua janela", GOOD, xff="203.0.113.10")
+    step(f"created #{n + 1} from IP 203.0.113.9", GOOD, xff="203.0.113.9")
+step("the fourth: 429", GOOD, xff="203.0.113.9")
+step("429 comes before the map 404", {**GOOD, "map_name": "does_not_exist"}, xff="203.0.113.9")
+step("422 comes before the 429", {"map_name": 3}, xff="203.0.113.9")
+step("another IP has its own window", GOOD, xff="203.0.113.10")
 for n in range(3):
-    step(f"sem cabeçalho (o par, 127.0.0.1) #{n + 1}", GOOD)
-step("sem cabeçalho: a quarta", GOOD)
+    step(f"no header (the peer, 127.0.0.1) #{n + 1}", GOOD)
+step("no header: the fourth", GOOD)
 for n in range(3):
-    step(f"lista de IPs #{n + 1} (o último é o que conta)", GOOD, xff="198.51.100.1, 198.51.100.2")
-step("o mesmo último IP, outro primeiro: 429", GOOD, xff="203.0.113.77, 198.51.100.2")
-step("o último de confiança é pulado: o anterior conta", GOOD, xff="198.51.100.2, 127.0.0.1")
-step("corpo que não é JSON (422)", None, raw=b"isto nao e json")
+    step(f"IP list #{n + 1} (the last one is what counts)", GOOD, xff="198.51.100.1, 198.51.100.2")
+step("the same last IP, another first: 429", GOOD, xff="203.0.113.77, 198.51.100.2")
+step("the last trusted one is skipped: the previous counts", GOOD, xff="198.51.100.2, 127.0.0.1")
+step("body that is not JSON (422)", None, raw=b"this is not json")

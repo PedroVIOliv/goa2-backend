@@ -1,93 +1,93 @@
-# Defeitos do servidor Python a corrigir
+# Python server defects to fix
 
-> Versão 5 · 09/12/2026 · defeito 8: uma resposta de upgrade com `card_id` (ou `hero_id`) que não é texto derruba a conexão e deixa a partida sem passo para receber resposta (achado na varredura final).
+> Version 5 · 09/12/2026 · defect 8: an upgrade answer with a `card_id` (or `hero_id`) that is not text drops the connection and leaves the game with no step to receive an answer (found in the final sweep).
 >
-> Versão 4 · 08/12/2026 · defeitos 5 e 6: o WebSocket aceita JSON que não é objeto e a conexão cai, e os rascunhos de draft nunca saem da memória (achados na F10 do servidor Rust).
+> Version 4 · 08/12/2026 · defects 5 and 6: the WebSocket accepts JSON that is not an object and the connection drops, and draft lobbies never leave memory (found in F10 of the Rust server).
 >
-> Versão 3 · 08/12/2026 · defeito 4: `reveal_player` com `args` que não é objeto derruba a conexão (achado na F7 do servidor Rust).
+> Version 3 · 08/12/2026 · defect 4: `reveal_player` with `args` that is not an object drops the connection (found in F7 of the Rust server).
 >
-> Versão 2 · 08/12/2026 · defeito 3: o histórico de decisões aceita o token de outra partida (achado na F5 do servidor Rust).
+> Version 2 · 08/12/2026 · defect 3: the decision history accepts the token of another game (found in F5 of the Rust server).
 >
-> Versão 1 · 07/12/2026 · primeira versão: link inválido e relógio depois do rewind, achados no desenho do servidor Rust.
+> Version 1 · 07/12/2026 · first version: invalid link and clock after the rewind, found in the design of the Rust server.
 
-Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/servidor-rust.md`). O Jonathan corrige no Python (decisão de 07/12/2026); o Rust já nasce com o comportamento certo. Lidos na `ludoroo-ai` (`f6e69c6`, `src/goa2` igual ao `dc95744`); falta conferir se a `main` do Python original tem o mesmo código.
+Findings in the Python server during the design of the Rust server (`docs/pesquisa/servidor-rust.md`). Jonathan fixes them in Python (decision of 07/12/2026); Rust is born with the right behavior. Read in `ludoroo-ai` (`f6e69c6`, `src/goa2` equal to `dc95744`); it remains to check whether the original Python's `main` has the same code.
 
-## 1. Link de partida inválido: o frontend tenta reconectar sem parar
+## 1. Invalid game link: the frontend keeps trying to reconnect
 
-**O que acontece.** Com token inválido, de outra partida, ou partida que não existe, o servidor chama `websocket.close(code=4001|4003|4004)` **antes** de `websocket.accept()` (`src/goa2/server/ws.py:904-922`). No Starlette, fechar antes de aceitar recusa o handshake com **HTTP 403 sem corpo**: o código 4001/4003/4004 nunca chega ao navegador (medido com a sonda `tools/servidor/gravar_sessao.py`). O mesmo vale para o WebSocket do draft (`src/goa2/server/draft_ws.py:81-144`).
+**What happens.** With an invalid token, a token of another game, or a game that does not exist, the server calls `websocket.close(code=4001|4003|4004)` **before** `websocket.accept()` (`src/goa2/server/ws.py:904-922`). In Starlette, closing before accepting refuses the handshake with **HTTP 403 with no body**: the code 4001/4003/4004 never reaches the browser (measured with the probe `tools/servidor/gravar_sessao.py`). The same holds for the draft WebSocket (`src/goa2/server/draft_ws.py:81-144`).
 
-**Efeito no frontend.** O frontend trata 4001-4004 como finais: mostra "link inválido" e para (`goa2-frontend` `src/api/socket.ts:3-6`, `src/hooks/useGameSocket.ts:569-572`). Como recebe uma falha de conexão comum (código 1006), ele entra no laço de reconexão. **Não confirmado num navegador:** a conclusão vem do código do frontend e da resposta medida do servidor.
+**Effect on the frontend.** The frontend treats 4001-4004 as final: it shows "invalid link" and stops (`goa2-frontend` `src/api/socket.ts:3-6`, `src/hooks/useGameSocket.ts:569-572`). Since it receives an ordinary connection failure (code 1006), it enters the reconnection loop. **Not confirmed in a browser:** the conclusion comes from the frontend code and from the server's measured response.
 
-**Correção provável.** `await websocket.accept()` antes de `close(code=...)` nos três casos, no jogo e no draft. Teste: conectar com token inválido e conferir que o cliente recebe o fechamento com 4001.
+**Likely fix.** `await websocket.accept()` before `close(code=...)` in the three cases, in the game and in the draft. Test: connect with an invalid token and check that the client receives the close with 4001.
 
-**No Rust:** aceita e fecha com o código certo (decisão 3 do desenho do servidor).
+**In Rust:** accepts and closes with the right code (decision 3 of the server design).
 
-## 2. Partida com relógio fica sem relógio depois do rewind por voto
+## 2. A game with a clock is left with no clock after the vote rewind
 
-**O que acontece.** O rewind refaz a partida do log (`rebuild_session_for_rewind`, chamado em `src/goa2/server/ws.py:764-771`). Quem monta a sessão nova, `build_session_from_setup`, zera o relógio de propósito (`src/goa2/server/replay.py:443-448`). O comentário diz que é para o replay não exibir um relógio inventado. Só que o rewind ao vivo usa a mesma função, e nada no caminho do rewind devolve o relógio. Resultado: a partida segue **sem controle de tempo** depois do rewind. Os testes comparam o estado sem o `clock` (`tests/server/test_override_replay.py:91-92`), por isso não pegam.
+**What happens.** The rewind redoes the game from the log (`rebuild_session_for_rewind`, called in `src/goa2/server/ws.py:764-771`). The function that builds the new session, `build_session_from_setup`, zeroes the clock on purpose (`src/goa2/server/replay.py:443-448`). The comment says it is so the replay does not show an invented clock. But the live rewind uses the same function, and nothing on the rewind path gives the clock back. Result: the game goes on **with no time control** after the rewind. The tests compare the state without the `clock` (`tests/server/test_override_replay.py:91-92`), so they do not catch it.
 
-**Lido no código, não reproduzido.** Para reproduzir: criar partida com `time_control`, jogar alguns lances, aprovar um rewind e olhar `clock` no `STATE_UPDATE` seguinte (deve vir `null`).
+**Read in the code, not reproduced.** To reproduce: create a game with `time_control`, play a few moves, approve a rewind and look at `clock` in the next `STATE_UPDATE` (it should come as `null`).
 
-**Correção provável.** No caminho do rewind, depois de refazer, recriar o relógio a partir do `time_control` da partida, com o tempo que cada jogador tinha no ponto de volta, ou ao menos com o tempo que tinha antes do rewind. Escolher qual é regra de produto.
+**Likely fix.** On the rewind path, after redoing, recreate the clock from the game's `time_control`, with the time each player had at the point rewound to, or at least with the time they had before the rewind. Choosing which is a product rule.
 
-**No Rust:** o relógio continua depois do rewind (decisão 4 do desenho do servidor).
+**In Rust:** the clock continues after the rewind (decision 4 of the server design).
 
-## 3. Histórico de decisões aceita o token de outra partida
+## 3. Decision history accepts the token of another game
 
-**O que acontece.** `GET /games/{game_id}/overrides/history` (`src/goa2/server/routes_overrides.py:100-138`) recebe o jogador pelo `PlayerDep`, que só confere se o token existe; a rota não confere se o token é **desta** partida. Ela responde o histórico inteiro e usa `player.hero_id` do token como quem está olhando para mascarar as cartas viradas. Com o token de outra partida em que o herói tenha o mesmo id de um herói desta (ex.: os dois jogos têm o Arien), o rótulo mostra as cartas viradas desse herói como se fosse ele olhando.
+**What happens.** `GET /games/{game_id}/overrides/history` (`src/goa2/server/routes_overrides.py:100-138`) receives the player through `PlayerDep`, which only checks that the token exists; the route does not check that the token is **from this** game. It answers the whole history and uses the token's `player.hero_id` as the viewer to mask the face-down cards. With the token of another game in which the hero has the same id as a hero of this one (e.g. both games have Arien), the label shows that hero's face-down cards as if they were the one looking.
 
-**Lido no código, não reproduzido.** Para reproduzir: criar duas partidas com um herói em comum, comprometer uma carta virada na primeira e pedir o histórico dela com o token desse herói na segunda.
+**Read in the code, not reproduced.** To reproduce: create two games with a hero in common, commit a face-down card in the first and ask for its history with that hero's token in the second.
 
-**Correção provável.** Conferir `player.game_id == game_id` (ou o equivalente do `PlayerDep`) e responder 403 caso contrário.
+**Likely fix.** Check `player.game_id == game_id` (or the `PlayerDep` equivalent) and answer 403 otherwise.
 
-**No Rust:** responde 403 (F5; a diferença está na lista do comparador, seção 7 do desenho do servidor).
+**In Rust:** answers 403 (F5; the difference is in the comparator's list, section 7 of the server design).
 
-## 4. `reveal_player` com `args` que não é objeto derruba a conexão
+## 4. `reveal_player` with `args` that is not an object drops the connection
 
-**O que acontece.** Em `create_proposal` (`src/goa2/server/overrides.py:96-100`) a família `reveal_player` faz `raw_args = data.get("args") or {}` e depois `raw_args.get("hero_id", "")`. Com `args` verdadeiro e que não é objeto (um texto, um número, uma lista com itens), `raw_args` não tem `.get` e sai um `AttributeError`. O tratador (`_handle_override_message`, `src/goa2/server/ws.py`) só captura `ValueError`, então a exceção sobe para o laço do WebSocket e a conexão do jogador cai, em vez de voltar um `ERROR` como todas as outras entradas malformadas da proposta.
+**What happens.** In `create_proposal` (`src/goa2/server/overrides.py:96-100`) the `reveal_player` family does `raw_args = data.get("args") or {}` and then `raw_args.get("hero_id", "")`. With `args` truthy and not an object (a text, a number, a list with items), `raw_args` has no `.get` and an `AttributeError` comes out. The handler (`_handle_override_message`, `src/goa2/server/ws.py`) only catches `ValueError`, so the exception rises to the WebSocket loop and the player's connection drops, instead of returning an `ERROR` like all the other malformed proposal inputs.
 
-**Lido no código, não reproduzido.** Para reproduzir: mandar `{"type": "PROPOSE_OVERRIDE", "family": "reveal_player", "args": "hero_arien"}` por um jogador.
+**Read in the code, not reproduced.** To reproduce: send `{"type": "PROPOSE_OVERRIDE", "family": "reveal_player", "args": "hero_arien"}` from a player.
 
-**Correção provável.** Tratar `args` que não é `dict` como vazio (ou recusar com `ValueError("reveal_player requires a hero_id from this match")`), como já se faz com `args` ausente.
+**Likely fix.** Treat `args` that is not a `dict` as empty (or refuse with `ValueError("reveal_player requires a hero_id from this match")`), as is already done with missing `args`.
 
-**No Rust:** responde `ERROR "reveal_player requires a hero_id from this match"` e a conexão segue (F7; diferença (h) dos overrides na seção 7 do desenho do servidor).
+**In Rust:** answers `ERROR "reveal_player requires a hero_id from this match"` and the connection goes on (F7; difference (h) of the overrides in section 7 of the server design).
 
-## 5. WebSocket com JSON que não é objeto derruba a conexão (partida e draft)
+## 5. WebSocket with JSON that is not an object drops the connection (game and draft)
 
-**O que acontece.** Os dois laços de leitura fazem `data = json.loads(raw)` e logo `data.get("type")` (`src/goa2/server/ws.py:976` na partida e `src/goa2/server/draft_ws.py:124` no draft) e só capturam `json.JSONDecodeError`. Um texto que é JSON válido mas não é objeto (`[]`, `null`, `7`, `"GET_VIEW"`) não tem `.get`: sai um `AttributeError`, a exceção sobe pelo laço e a conexão cai sem quadro de fechamento (o cliente vê 1006). Todas as outras entradas malformadas do mesmo laço voltam um `ERROR` e a conexão segue.
+**What happens.** Both read loops do `data = json.loads(raw)` and right away `data.get("type")` (`src/goa2/server/ws.py:976` in the game and `src/goa2/server/draft_ws.py:124` in the draft) and only catch `json.JSONDecodeError`. A text that is valid JSON but not an object (`[]`, `null`, `7`, `"GET_VIEW"`) has no `.get`: an `AttributeError` comes out, the exception rises through the loop and the connection drops with no close frame (the client sees 1006). All the other malformed inputs of the same loop return an `ERROR` and the connection goes on.
 
-**Reproduzido no draft** (F10, `tools/servidor/gravar_draft.py`, conexões `dif-json-*`): mandar `[]`, `null`, `"GET_VIEW"` ou `7` pelo WebSocket de um rascunho fecha o socket com 1006. Na partida a F8 já tinha visto o mesmo na sonda `--sala`.
+**Reproduced in the draft** (F10, `tools/servidor/gravar_draft.py`, connections `dif-json-*`): sending `[]`, `null`, `"GET_VIEW"` or `7` through a lobby's WebSocket closes the socket with 1006. In the game, F8 had already seen the same in the `--sala` probe.
 
-**Correção provável.** Depois do `json.loads`, `if not isinstance(data, dict)`: responder `{"type": "ERROR", ...}` e seguir.
+**Likely fix.** After the `json.loads`, `if not isinstance(data, dict)`: answer `{"type": "ERROR", ...}` and go on.
 
-**No Rust:** responde `ERROR` e a conexão segue (draft: o `ERROR` de somente leitura; partida: `"Message must be a JSON object"`; seção 7 do desenho do servidor).
+**In Rust:** answers `ERROR` and the connection goes on (draft: the read-only `ERROR`; game: `"Message must be a JSON object"`; section 7 of the server design).
 
-## 6. Rascunhos de draft nunca saem da memória
+## 6. Draft lobbies never leave memory
 
-**O que acontece.** `DraftRegistry.remove` (`src/goa2/server/draft_registry.py`) existe, mas nada o chama: nem a limpeza, nem o fim do draft, nem um tempo de validade. Cada `POST /drafts` guarda um `ManagedDraft` (estado, tokens e a lista de sockets) até o processo cair. O limite de criação por IP (5 por hora) só atrasa; um servidor que fica no ar semanas acumula todos os rascunhos, inclusive os que ninguém abriu de novo.
+**What happens.** `DraftRegistry.remove` (`src/goa2/server/draft_registry.py`) exists, but nothing calls it: neither the cleanup, nor the end of the draft, nor an expiry time. Each `POST /drafts` keeps a `ManagedDraft` (state, tokens and the list of sockets) until the process dies. The per-IP creation limit (5 per hour) only slows it down; a server that stays up for weeks accumulates all the lobbies, including those nobody opened again.
 
-**Lido no código, não reproduzido.** Para conferir: `grep -rn "draft_registry.remove\|registry.remove" src/goa2` só acha o comentário de `bots.py`.
+**Read in the code, not reproduced.** To check: `grep -rn "draft_registry.remove\|registry.remove" src/goa2` only finds the comment in `bots.py`.
 
-**Correção provável.** Um teto de rascunhos e uma validade (o Rust usa 64 e 24 h, `GOA2_MAX_DRAFTS` e `GOA2_DRAFT_TTL_HOURS`), com a limpeza periódica que as partidas já têm.
+**Likely fix.** A cap on lobbies and an expiry (Rust uses 64 and 24 h, `GOA2_MAX_DRAFTS` and `GOA2_DRAFT_TTL_HOURS`), with the periodic cleanup that games already have.
 
-**No Rust:** igual ao Python por padrão (decisão 5: tetos de produto nascem desligados). Com `GOA2_MAX_DRAFTS` ou `GOA2_DRAFT_TTL_HOURS` ligados (sugestão para o Pi: 64 e 24 h), o mais velho sai no teto e o vencido deixa de existir (F10; teste de cada teto em `server/tests/draft.rs`).
+**In Rust:** same as Python by default (decision 5: product caps are born off). With `GOA2_MAX_DRAFTS` or `GOA2_DRAFT_TTL_HOURS` on (suggestion for the Pi: 64 and 24 h), the oldest leaves at the cap and the expired one ceases to exist (F10; a test of each cap in `server/tests/draft.rs`).
 
-## 7. Recursão sem fim na topologia com a NebKher (`RecursionError`)
+## 7. Endless recursion in the topology with NebKher (`RecursionError`)
 
-**O que acontece.** Numa mesa com a NebKher no `narrow_passages` o Python estoura a pilha em `topology.py`: `hex_in_scope` → `distance` → `are_connected` → `_ignored_for_units` → `unit_ignores_effect_due_to_immunity`, que volta a consultar a topologia.
+**What happens.** At a table with NebKher on `narrow_passages` Python overflows the stack in `topology.py`: `hex_in_scope` → `distance` → `are_connected` → `_ignored_for_units` → `unit_ignores_effect_due_to_immunity`, which consults the topology again.
 
-**Reproduzido** pelos mapas (caça do Takahide, `gravar_cobertura.py`): Widget, NebKher e Hanu contra Takahide, Emmitt e Bain, jogador `group`, sementes 900 e 901; 1 das 96 mesas. O gravador agora pula a mesa e conta as puladas.
+**Reproduced** through the maps (Takahide hunt, `gravar_cobertura.py`): Widget, NebKher and Hanu against Takahide, Emmitt and Bain, player `group`, seeds 900 and 901; 1 of the 96 tables. The recorder now skips the table and counts the skipped ones.
 
-**Correção provável.** Calcular a imunidade sem passar pela distância topológica (ou guardar o resultado durante a consulta), para que `are_connected` não dependa de si mesma.
+**Likely fix.** Compute the immunity without going through the topological distance (or keep the result during the query), so that `are_connected` does not depend on itself.
 
-**No Rust:** não trava (as aleatórias com a NebKher nos 6 mapas rodam até o fim). Sem partida de referência, o comportamento nessa situação não está conferido; ver "Não coberto" em `docs/construcao.md`.
+**In Rust:** does not hang (the random games with NebKher on the 6 maps run to the end). With no reference game, the behavior in this situation is not checked; see "Not covered" in `docs/construcao.md`.
 
-## 8. Resposta de upgrade com `card_id` que não é texto trava a partida
+## 8. Upgrade answer with a `card_id` that is not text freezes the game
 
-**O que acontece.** O `ResolveUpgradesStep` (`src/goa2/engine/steps/cards.py:2494-2527`) lê `hero_id` e `card_id` da `selection` do `UPGRADE_PHASE` sem conferir o tipo e chama `_is_legal_upgrade`, que faz `hero_id not in state.pending_upgrades` e `card_id not in legal_ids` (um `dict` e um `set`). Com `card_id` ou `hero_id` que é lista ou objeto (`{"hero_id": "hero_arien", "card_id": ["x"]}`) sai `TypeError: cannot use 'list' as a set element (unhashable type: 'list')`. O `process_stack` (`engine/handler.py:70`) **tira o passo da pilha antes de chamar `resolve`** e só o devolve se o `resolve` volta; com a exceção o passo se perde. A exceção sobe até o laço do WebSocket (`ws.py`, `_handle_submit_input`), a conexão de quem mandou cai (1006) e a pilha fica vazia: **toda resposta depois disso, de qualquer jogador, volta `ERROR "No pending step to receive input"`** e a partida não anda mais (só o rewind por voto ou o desfazer resolvem). O `UPGRADE_PHASE` é simultâneo, então qualquer jogador da mesa pode travar a partida com uma mensagem.
+**What happens.** `ResolveUpgradesStep` (`src/goa2/engine/steps/cards.py:2494-2527`) reads `hero_id` and `card_id` from the `selection` of the `UPGRADE_PHASE` without checking the type and calls `_is_legal_upgrade`, which does `hero_id not in state.pending_upgrades` and `card_id not in legal_ids` (a `dict` and a `set`). With a `card_id` or `hero_id` that is a list or object (`{"hero_id": "hero_arien", "card_id": ["x"]}`) it raises `TypeError: cannot use 'list' as a set element (unhashable type: 'list')`. `process_stack` (`engine/handler.py:70`) **takes the step off the stack before calling `resolve`** and only puts it back if `resolve` returns; with the exception the step is lost. The exception rises to the WebSocket loop (`ws.py`, `_handle_submit_input`), the sender's connection drops (1006) and the stack is left empty: **every answer after that, from any player, returns `ERROR "No pending step to receive input"`** and the game does not move any more (only the vote rewind or the undo fix it). The `UPGRADE_PHASE` is simultaneous, so any player at the table can freeze the game with one message.
 
-**Reproduzido** na varredura final (`tools/servidor/gravar_sessao.py --torta --torta-tipo UPGRADE_PHASE`, conexão `torta-dif-upgrade-carta-lista`, log do servidor com o `TypeError` e o `Exception in ASGI application`). As outras formas (`hero_id` lista, `card_id` objeto) vêm da mesma linha e foram lidas no código, não reproduzidas. Os demais pedidos (`CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER`, 52 a 66 respostas tortas cada) não derrubaram nada: o Python pergunta de novo.
+**Reproduced** in the final sweep (`tools/servidor/gravar_sessao.py --torta --torta-tipo UPGRADE_PHASE`, connection `torta-dif-upgrade-carta-lista`, server log with the `TypeError` and the `Exception in ASGI application`). The other forms (`hero_id` list, `card_id` object) come from the same line and were read in the code, not reproduced. The other requests (`CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER`, 52 to 66 malformed answers each) took nothing down: Python asks again.
 
-**Correção provável.** Em `resolve`, só olhar a seleção se `hero_id` e `card_id` forem `str` (ou capturar o `TypeError` e tratar como resposta ilegal); de forma geral, o `process_stack` devolver o passo à pilha quando o `resolve` levanta exceção por causa da entrada.
+**Likely fix.** In `resolve`, only look at the selection if `hero_id` and `card_id` are `str` (or catch the `TypeError` and treat it as an illegal answer); in general, have `process_stack` put the step back on the stack when `resolve` raises an exception because of the input.
 
-**No Rust:** pergunta de novo (`ACTION_RESULT INPUT_NEEDED` e `STATE_UPDATE UPGRADE_PHASE`), a conexão segue e a partida anda; o `Session::answer` (`src/engine/session.rs`) já trata o `UPGRADE_PHASE` como o passo do Python, ignorando a resposta que não vale (`card_id` ou `hero_id` que não é texto, herói sem upgrade, carta não oferecida) e rodando o passo de novo (seção 7 do desenho do servidor, resposta torta).
+**In Rust:** asks again (`ACTION_RESULT INPUT_NEEDED` and `STATE_UPDATE UPGRADE_PHASE`), the connection goes on and the game moves; `Session::answer` (`src/engine/session.rs`) already treats the `UPGRADE_PHASE` like Python's step, ignoring the answer that does not count (`card_id` or `hero_id` that is not text, hero with no upgrade, card not offered) and running the step again (section 7 of the server design, malformed answer).

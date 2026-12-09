@@ -1,10 +1,10 @@
-"""Exporta o que cada efeito de carta implementa, para data/effects.json.
+"""Exports what each card effect implements, to data/effects.json.
 
-Para cada id de efeito (cartas e magias): quais ganchos de `CardEffect` a classe sobrescreve
-e os dados fixos (passivas, auras de valor e de movimento, "joga duas cartas"). O Rust usa
-isso para saber, sem palpite, quando um gancho de um efeito ainda não portado faria algo.
+For each effect id (cards and spells): which `CardEffect` hooks the class overrides
+and the fixed data (passives, value and movement auras, "plays two cards"). Rust uses
+this to know, without guessing, when a hook of a not yet ported effect would do something.
 
-Uso (da raiz deste repo, com o Python da referência):
+Usage (from the root of this repo, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/export_effects.py data/effects.json
 """
@@ -47,7 +47,7 @@ def main(out):
     with open(out, "w") as f:
         json.dump(data, f, indent=1, sort_keys=True)
         f.write("\n")
-    print(len(data["effects"]), "efeitos,", len(data["spells"]), "magias")
+    print(len(data["effects"]), "effects,", len(data["spells"]), "spells")
 
 
 if __name__ == "__main__":

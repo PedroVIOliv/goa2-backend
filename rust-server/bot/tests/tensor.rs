@@ -1,8 +1,8 @@
-//! B4, parte (a): o que a tradução faz sem motor, conferido com o que o Python de produção calcula
-//! (`tests/fixtures/bot/traducao.json.gz`, de `tools/conferencia/bot/gravar_traducao.py`):
-//! o BLAKE2b à mão, o hash de texto das colunas `hashed` bit a bit, o JSON canônico, os índices de
-//! vocabulário, a numeração das cartas viradas, a ordem de texto das casas, zonas e faixas de cada
-//! mapa e os dois esquemas do modelo (digests e os 34 heróis).
+//! B4, part (a): what the translation does without the engine, checked against what production Python computes
+//! (`tests/fixtures/bot/traducao.json.gz`, from `tools/conferencia/bot/gravar_traducao.py`):
+//! the hand-written BLAKE2b, the text hash of the `hashed` columns bit by bit, the canonical JSON, the
+//! vocabulary indices, the numbering of the turned cards, the text order of the tiles, zones and lanes of each
+//! map and the model's two schemas (digests and the 34 heroes).
 
 mod support;
 
@@ -46,10 +46,10 @@ fn hex(bytes: &[u8]) -> String {
 #[test]
 fn blake2b_matches_hashlib() {
     let m = material();
-    let cases = m["blake2b"].as_array().expect("casos");
+    let cases = m["blake2b"].as_array().expect("cases");
     assert!(cases.len() >= 10);
     for case in cases {
-        let input = unhex(case["entrada"].as_str().expect("entrada"));
+        let input = unhex(case["entrada"].as_str().expect("entry"));
         let d16 = blake2b(&input, 16);
         let d64 = blake2b(&input, 64);
         assert_eq!(
@@ -69,7 +69,7 @@ fn blake2b_matches_hashlib() {
 }
 
 fn schemas() -> Schemas {
-    Schemas::load(&rede_dir()).expect("esquemas")
+    Schemas::load(&rede_dir()).expect("schemas")
 }
 
 #[test]
@@ -85,19 +85,19 @@ fn text_hash_is_bit_exact_for_every_text_of_the_material() {
     assert_eq!(hashed.len(), 2, "ACTION e OPTION");
     let h = &m["hash"];
     assert_eq!(h["dimension"], 64);
-    let texts = h["textos"].as_array().expect("textos");
-    assert!(texts.len() > 300, "{} textos", texts.len());
+    let texts = h["textos"].as_array().expect("texts");
+    assert!(texts.len() > 300, "{} texts", texts.len());
     let mut scratch = Scratch::default();
     let mut caches = [HashCache::default(), HashCache::default()];
     let mut tmp = Vec::new();
     let mut checked = 0;
     for item in texts {
-        let text = item["texto"].as_str().expect("texto");
+        let text = item["texto"].as_str().expect("text");
         for (col, cache) in hashed.iter().zip(caches.iter_mut()) {
             let expected: Vec<u32> = (0..64)
                 .map(|i| {
                     let word =
-                        &item[col.namespace.name()].as_str().expect("vetor")[8 * i..8 * i + 8];
+                        &item[col.namespace.name()].as_str().expect("vector")[8 * i..8 * i + 8];
                     u32::from_str_radix(word, 16).expect("hex")
                 })
                 .collect();
@@ -107,12 +107,12 @@ fn text_hash_is_bit_exact_for_every_text_of_the_material() {
                 assert_eq!(
                     a.to_bits(),
                     *b,
-                    "texto {text:?}, {}, posição {i}: Rust {a} contra Python {}",
+                    "text {text:?}, {}, position {i}: Rust {a} against Python {}",
                     col.namespace.name(),
                     f32::from_bits(*b)
                 );
             }
-            // O cache devolve o mesmo vetor (na primeira vez calcula, na segunda lê).
+            // The cache returns the same vector (the first time it computes, the second it reads).
             for _ in 0..2 {
                 let cached = cache
                     .vector(col, text, &mut scratch, &mut tmp)
@@ -125,7 +125,7 @@ fn text_hash_is_bit_exact_for_every_text_of_the_material() {
             checked += 1;
         }
     }
-    assert!(checked >= 600, "{checked} vetores conferidos");
+    assert!(checked >= 600, "{checked} vectors checked");
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn empty_text_has_no_hash() {
         .iter()
         .flat_map(|c| &c.hashed)
         .next()
-        .expect("coluna");
+        .expect("column");
     let mut out = [0f32; 64];
     assert!(hash_text(col, "", &mut Scratch::default(), &mut out).is_err());
 }
@@ -145,12 +145,12 @@ fn empty_text_has_no_hash() {
 #[test]
 fn canonical_json_matches_python() {
     let m = material();
-    for case in m["canonico"].as_array().expect("casos") {
+    for case in m["canonico"].as_array().expect("cases") {
         let mut out = String::new();
         canonical(&case["valor"], &mut out);
         assert_eq!(
             out,
-            case["texto"].as_str().expect("texto"),
+            case["texto"].as_str().expect("text"),
             "valor {}",
             case["valor"]
         );
@@ -162,30 +162,30 @@ fn vocabulary_indexes_match_python() {
     let m = material();
     let schemas = schemas();
     let mut checked = 0;
-    for case in m["vocabulario"].as_array().expect("casos") {
-        let kind = case["tipo"].as_str().expect("tipo");
-        let source = case["coluna"].as_str().expect("coluna");
+    for case in m["vocabulario"].as_array().expect("cases") {
+        let kind = case["tipo"].as_str().expect("type");
+        let source = case["coluna"].as_str().expect("column");
         let record = schemas
             .decision
             .tokens
             .iter()
             .chain(&schemas.decision.candidates)
             .find(|r| r.kind == kind && r.categorical.iter().any(|c| c.source == source))
-            .unwrap_or_else(|| panic!("{kind}.{source} não está no esquema"));
+            .unwrap_or_else(|| panic!("{kind}.{source} is not in the schema"));
         let col = record
             .categorical
             .iter()
             .find(|c| c.source == source)
-            .expect("coluna");
-        let text = case["texto"].as_str().expect("texto");
+            .expect("column");
+        let text = case["texto"].as_str().expect("text");
         assert_eq!(
             u64::from(col.index_of(text)),
-            case["indice"].as_u64().expect("índice"),
+            case["indice"].as_u64().expect("index"),
             "{kind}.{source}: {text:?}"
         );
         checked += 1;
     }
-    assert!(checked > 100, "{checked} índices conferidos");
+    assert!(checked > 100, "{checked} indices checked");
 }
 
 #[test]
@@ -199,13 +199,13 @@ fn schemas_match_the_model_and_know_every_hero() {
     for digest in [&schemas.decision.digest, &schemas.value.digest] {
         assert!(
             text.contains(digest.as_str()),
-            "o manifesto não cita o digest {digest}"
+            "the manifest does not cite the digest {digest}"
         );
     }
     assert_eq!(schemas.decision.id, "goa2-tensor-features-v5");
     assert_eq!(schemas.value.id, "goa2-stable-value-tensor-v3");
-    // A rede e o tradutor falam do mesmo esquema.
-    let net = Net::load(&rede_dir().join("h3-b.goa2net")).expect("rede");
+    // The network and the translator speak of the same schema.
+    let net = Net::load(&rede_dir().join("h3-b.goa2net")).expect("network");
     assert_eq!(
         net.schema_digests(),
         (
@@ -213,7 +213,7 @@ fn schemas_match_the_model_and_know_every_hero() {
             schemas.value.digest.as_str()
         )
     );
-    // Os 34 heróis portados (menos o beta, que fica de fora) têm índice próprio no vocabulário.
+    // The 34 ported heroes (minus the beta, which is left out) have their own index in the vocabulary.
     let hero = schemas
         .decision
         .tokens
@@ -222,81 +222,81 @@ fn schemas_match_the_model_and_know_every_hero() {
         .and_then(|r| r.categorical.iter().find(|c| c.source == "name"))
         .expect("HERO.name");
     let heroes = support::heroes();
-    assert!(heroes.len() >= 34, "{} heróis", heroes.len());
+    assert!(heroes.len() >= 34, "{} heroes", heroes.len());
     for def in &heroes {
         assert!(
             hero.index_of(&def.name) > 2,
-            "{} sem índice no vocabulário",
+            "{} without an index in the vocabulary",
             def.name
         );
     }
 }
 
-/// A numeração das cartas viradas e sem rosto: `card:anonymous_back:dono:área:N` e
-/// `card:count_only:dono:área:N` seguem a ordem do JSON canônico da carta (a do Python soma as
-/// cartas ordenadas por dono, área, visibilidade, JSON e contagem). Os cenários vêm do
-/// `_GraphBuilder._cards` de verdade, com cartas iguais, listas com buraco, contagem só e carta
-/// única fora de lista.
+/// The numbering of the turned and faceless cards: `card:anonymous_back:owner:area:N` and
+/// `card:count_only:owner:area:N` follow the order of the card's canonical JSON (Python's adds up the
+/// cards sorted by owner, area, visibility, JSON and count). The scenarios come from the real
+/// `_GraphBuilder._cards`, with equal cards, lists with a hole, count only and a
+/// single card outside a list.
 #[test]
 fn face_down_card_numbering_matches_python() {
     let material = material();
-    let scenarios = material["cartas"].as_array().expect("cartas");
+    let scenarios = material["cartas"].as_array().expect("cards");
     assert!(scenarios.len() >= 2);
     for scenario in scenarios {
-        let name = scenario["nome"].as_str().expect("nome");
+        let name = scenario["nome"].as_str().expect("name");
         let mut heroes: Vec<(&str, u32, &Value)> = Vec::new();
-        for team in scenario["equipes"].as_object().expect("equipes").values() {
-            for hero in team.as_array().expect("heróis") {
+        for team in scenario["equipes"].as_object().expect("teams").values() {
+            for hero in team.as_array().expect("heroes") {
                 let row = heroes.len() as u32;
                 heroes.push((hero["id"].as_str().expect("id"), row, hero));
             }
         }
         let mut text = String::new();
-        let ours = card_refs(&heroes, &mut text).expect("cartas");
-        let theirs = scenario["cartas"].as_array().expect("cartas do Python");
-        assert_eq!(ours.len(), theirs.len(), "{name}: quantas cartas");
+        let ours = card_refs(&heroes, &mut text).expect("cards");
+        let theirs = scenario["cartas"].as_array().expect("Python's cards");
+        assert_eq!(ours.len(), theirs.len(), "{name}: how many cards");
         for (rec, py) in ours.iter().zip(theirs) {
             let id = rec.card.and_then(|c| c.get("id")).and_then(Value::as_str);
             let reference = rec.reference(&text);
             assert_eq!(reference, py["ref"].as_str().expect("ref"), "{name}");
-            assert_eq!(rec.area, py["area"].as_str().expect("área"), "{name}");
+            assert_eq!(rec.area, py["area"].as_str().expect("area"), "{name}");
             assert_eq!(
                 rec.visibility,
-                py["visibilidade"].as_str().expect("visibilidade"),
+                py["visibilidade"].as_str().expect("visibility"),
                 "{name}: {}",
                 reference
             );
-            assert_eq!(rec.count, py["contagem"].as_i64().expect("contagem"));
+            assert_eq!(rec.count, py["contagem"].as_i64().expect("count"));
             assert_eq!(id, py["id"].as_str(), "{name}: {}", reference);
         }
-        eprintln!("{name}: {} cartas, referências iguais", ours.len());
+        eprintln!("{name}: {} cards, references equal", ours.len());
     }
 }
 
-/// A ordem das casas, zonas e faixas de cada mapa embutido é a de texto por bytes do Python
-/// (`-10` vem antes de `-1`, que vem antes de `0`), e a lista de zonas de cada faixa é a mesma.
+/// The order of the tiles, zones and lanes of each embedded map is Python's byte-wise text order
+/// (`-10` comes before `-1`, which comes before `0`), and each lane's zone list is the same.
 #[test]
 fn board_order_is_text_order_for_every_map() {
     let material = material();
-    let maps = material["mapas"].as_array().expect("mapas");
+    let maps = material["mapas"].as_array().expect("maps");
     assert_eq!(maps.len(), 6);
     for map in maps {
-        let name = map["mapa"].as_str().expect("mapa");
+        let name = map["mapa"].as_str().expect("map");
         let board = Board::builtin(name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let strings = |key: &str| -> Vec<String> {
             map[key]
                 .as_array()
                 .expect(key)
                 .iter()
-                .map(|v| v.as_str().expect("texto").to_string())
+                .map(|v| v.as_str().expect("text").to_string())
                 .collect()
         };
         let mut tiles: Vec<String> = board.tiles.iter().map(|t| tile_text(t.hex)).collect();
         tiles.sort();
-        assert_eq!(tiles, strings("casas"), "{name}: casas");
+        assert_eq!(tiles, strings("casas"), "{name}: tiles");
         let mut zones: Vec<String> = board.zones.iter().map(|z| z.id.clone()).collect();
         zones.sort();
-        assert_eq!(zones, strings("zonas"), "{name}: zonas");
+        assert_eq!(zones, strings("zonas"), "{name}: zones");
         let mut lanes: Vec<(String, Vec<String>)> = board
             .lanes
             .iter()
@@ -308,16 +308,16 @@ fn board_order_is_text_order_for_every_map() {
         lanes.sort();
         let theirs: Vec<(String, Vec<String>)> = map["faixas"]
             .as_array()
-            .expect("faixas")
+            .expect("lanes")
             .iter()
             .map(|l| {
-                let ids = l["zonas"].as_array().expect("zonas").iter();
+                let ids = l["zonas"].as_array().expect("zones").iter();
                 (
                     l["id"].as_str().expect("id").to_string(),
-                    ids.map(|z| z.as_str().expect("zona").to_string()).collect(),
+                    ids.map(|z| z.as_str().expect("zone").to_string()).collect(),
                 )
             })
             .collect();
-        assert_eq!(lanes, theirs, "{name}: faixas");
+        assert_eq!(lanes, theirs, "{name}: lanes");
     }
 }

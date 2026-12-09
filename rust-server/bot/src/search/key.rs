@@ -1,31 +1,31 @@
-//! A chave de ação: o que a árvore usa para reconhecer "o mesmo lance" em simulações diferentes.
+//! The action key: what the tree uses to recognize "the same move" in different simulations.
 //!
-//! Referência: `search/node.py` (`action_key`) e `ismcts/engine.py` (`legal_keys`,
-//! `_input_raw_map`). No Python a chave é o valor cru da seleção (o id da carta, o id da unidade,
-//! um dicionário de casa virado em tupla, `"SKIP"`); aqui é um tipo pequeno e `Copy`.
+//! Reference: `search/node.py` (`action_key`) and `ismcts/engine.py` (`legal_keys`,
+//! `_input_raw_map`). In Python the key is the selection's raw value (the card id, the unit id,
+//! a tile dictionary turned into a tuple, `"SKIP"`); here it is a small `Copy` type.
 
 use goa2::domain::state::CardId;
 use goa2::engine::{Choice, Request, Sel};
 
-/// Um lance da árvore. No planejamento: uma carta da mão ou o "terminei" do herói de duas cartas.
-/// Num pedido: uma das opções ou o "SKIP" que o pedido deixa usar.
+/// A tree move. In planning: a card from the hand or the two-card hero's "I'm done".
+/// In a request: one of the options or the "SKIP" the request allows.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Key {
-    /// Uma carta: confirmar no planejamento, ou escolher no pedido (`SELECT_CARD`). No Python as duas
-    /// são o mesmo id de carta; a árvore as reconhece como o mesmo lance (um nó alcançado por
-    /// caminhos diferentes pode ser planejamento numa simulação e pedido noutra).
+    /// A card: confirm in planning, or choose in the request (`SELECT_CARD`). In Python the two
+    /// are the same card id; the tree recognizes them as the same move (a node reached by
+    /// different paths may be planning in one simulation and a request in another).
     Card(CardId),
-    /// Planejamento: o "terminei" (a chave `None` do Python).
+    /// Planning: the "I'm done" (Python's `None` key).
     Finish,
-    /// Pedido: pular (o `"SKIP"` do Python, que também é a opção `Choice::Skip`, se o pedido a lista).
+    /// Request: skip (Python's `"SKIP"`, which is also the `Choice::Skip` option, if the request lists it).
     Skip,
-    /// Pedido: esta opção.
+    /// Request: this option.
     Sel(Sel),
 }
 
 impl Key {
-    /// A chave de uma opção do pedido. A opção `Skip` e o "SKIP" de `can_skip` são a mesma chave
-    /// (no Python os dois são a cadeia `"SKIP"`), e uma carta é a mesma chave do planejamento.
+    /// The key of a request option. The `Skip` option and the `can_skip` "SKIP" are the same key
+    /// (in Python the two are the string `"SKIP"`), and a card is the same key as in planning.
     pub fn of(option: Sel) -> Key {
         match option {
             Sel::Choice(Choice::Skip) => Key::Skip,
@@ -34,8 +34,8 @@ impl Key {
         }
     }
 
-    /// A seleção que o motor recebe para esta chave de pedido (`raw_map.get(key, key)`); `None`
-    /// no "terminei" do planejamento.
+    /// The selection the engine receives for this request key (`raw_map.get(key, key)`); `None`
+    /// for planning's "I'm done".
     pub fn selection(self) -> Option<Sel> {
         match self {
             Key::Sel(sel) => Some(sel),
@@ -45,14 +45,14 @@ impl Key {
         }
     }
 
-    /// É o "PASS" (a chave que a trava trata à parte numa defesa).
+    /// It is the "PASS" (the key that the lock treats separately in a defense).
     pub fn is_pass(self) -> bool {
         self == Key::Sel(Sel::Choice(Choice::Pass))
     }
 }
 
-/// `_input_raw_map(request).keys()`: as chaves do pedido na ordem das opções, sem repetir, com o
-/// "SKIP" no fim quando o pedido deixa pular. `out` é limpo antes.
+/// `_input_raw_map(request).keys()`: the request's keys in the options' order, without repeating, with the
+/// "SKIP" at the end when the request allows skipping. `out` is cleared first.
 pub fn request_keys(request: &Request, out: &mut Vec<Key>) {
     out.clear();
     for &option in &request.options {
@@ -66,8 +66,8 @@ pub fn request_keys(request: &Request, out: &mut Vec<Key>) {
     }
 }
 
-/// `legal_keys` de uma decisão de planejamento: as cartas da mão na ordem da mão e, na janela da
-/// segunda carta, o "terminei". Mão vazia e sem janela: nenhuma (o passe é forçado, sem ramo).
+/// `legal_keys` of a planning decision: the cards of the hand in the hand's order and, in the second card's
+/// window, the "I'm done". Empty hand and no window: none (the pass is forced, no branch).
 pub fn hand_keys(hand: &[CardId], window: bool, out: &mut Vec<Key>) {
     out.clear();
     out.extend(hand.iter().map(|&c| Key::Card(c)));

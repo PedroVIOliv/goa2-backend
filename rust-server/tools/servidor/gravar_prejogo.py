@@ -1,47 +1,47 @@
-"""Grava o pré-jogo e o planejamento do motor de referência, para a conferência da F11.
+"""Records the pre-game and the planning of the reference engine, for the F11 check.
 
-Cobre quatro mensagens do WebSocket: `UNCOMMIT_CARD`, `FINISH_PLANNING`, `STARTING_POSITION`
-(`move`, `request_swap`, `respond_swap`, `cancel`) e `CHEATS_GOLD`, junto com as jogadas que
-as cercam (`COMMIT_CARD`, `PASS_TURN`, `SUBMIT_INPUT`).
+Covers four WebSocket messages: `UNCOMMIT_CARD`, `FINISH_PLANNING`, `STARTING_POSITION`
+(`move`, `request_swap`, `respond_swap`, `cancel`) and `CHEATS_GOLD`, together with the moves that
+surround them (`COMMIT_CARD`, `PASS_TURN`, `SUBMIT_INPUT`).
 
-Sem subir servidor: cada mensagem passa pelos **tratadores de verdade** do `goa2/server/ws.py`
-(`_handle_uncommit_card`, `_handle_starting_position`...) sobre um `ManagedGame` montado à mão, e o
-que o laço do `ws.py` faz em volta é refeito com as mesmas funções dele (a resposta ao autor com os
-eventos filtrados, a `STATE_UPDATE` do autor e dos outros, o registro do log de decisões). Erro
-**levantado** (vez errada, fase errada, `ValueError`) vira só um `ERROR` ao autor; erro
-**devolvido** pelo tratador (as recusas do `CHEATS_GOLD`) ainda manda a `STATE_UPDATE` a todos.
+Without bringing up a server: each message goes through the **real handlers** of `goa2/server/ws.py`
+(`_handle_uncommit_card`, `_handle_starting_position`...) over a `ManagedGame` built by hand, and what
+`ws.py`'s loop does around them is redone with its same functions (the answer to the author with the
+filtered events, the `STATE_UPDATE` of the author and of the others, the decision log record). An error
+**raised** (wrong turn, wrong phase, `ValueError`) becomes only an `ERROR` to the author; an error
+**returned** by the handler (the `CHEATS_GOLD` refusals) still sends the `STATE_UPDATE` to everyone.
 
-Cada partida é um arquivo `.jsonl`: a primeira linha é a criação (`setup`) e cada linha seguinte
-é uma mensagem (`n`, `hero`, `msg`, `raised`, `reply`, `updates`, `digest`, `log`):
+Each game is a `.jsonl` file: the first line is the creation (`setup`) and each following line
+is a message (`n`, `hero`, `msg`, `raised`, `reply`, `updates`, `digest`, `log`):
 
-- `msg`: o que o cliente mandou, com `client_action_id`; os ids sorteados vão por posição: o
-  `request_id` de um `SUBMIT_INPUT` como `"CURRENT"` (o Rust põe o do pedido em aberto dele) e o de
-  um `respond_swap` como `"REQ:k"` (o `k`-ésimo de `starting_position.requests` do herói, que o
-  Rust procura na visão dele);
-- `reply`: o que o autor recebe primeiro, com os ids sorteados trocados por `"ID"`;
-- `updates`: por destinatário (cada herói na ordem da mesa e `spectator`), `[CRC cru, CRC canônico]`
-  da `STATE_UPDATE` (com os ids sorteados trocados por `"ID"`), como o servidor a manda; sem `updates` quando o erro foi
-  levantado. `--full N` grava as N primeiras `STATE_UPDATE` inteiras em `full`, para o teste
-  mostrar a diferença campo a campo;
-- `digest`: o resumo do estado (o mesmo do gravador de partidas, `trace_games.digest`);
-- `log`: os registros que o Python gravou no log de decisões nesta mensagem, sem o `ts`.
+- `msg`: what the client sent, with `client_action_id`; the drawn ids go by position: the
+  `request_id` of a `SUBMIT_INPUT` as `"CURRENT"` (Rust puts the one of its open request) and that of
+  a `respond_swap` as `"REQ:k"` (the `k`-th of the hero's `starting_position.requests`, which
+  Rust looks up in its view);
+- `reply`: what the author receives first, with the drawn ids swapped for `"ID"`;
+- `updates`: per recipient (each hero in the table's order and `spectator`), `[raw CRC, canonical CRC]`
+  of the `STATE_UPDATE` (with the drawn ids swapped for `"ID"`), as the server sends it; without `updates` when the error was
+  raised. `--full N` records the first N whole `STATE_UPDATE`s in `full`, for the test to
+  show the field-by-field difference;
+- `digest`: the state summary (the same as the games recorder's, `trace_games.digest`);
+- `log`: the records Python wrote to the decision log in this message, without the `ts`.
 
-Uso (da raiz deste repo, com o Python da referência):
+Usage (from the root of this repo, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/gravar_prejogo.py \\
       --out tests/fixtures/prejogo
   gzip -f tests/fixtures/prejogo/*.jsonl
 
-As partidas (seção 8 da F11 de `docs/pesquisa/servidor-rust.md`):
-- `dois-contra-dois`: Arien e Rowenna contra Brogan e Misa, com trapaças. Mover, pedir e responder
-  troca (recusar, cancelar, aceitar), pedido que some quando o herói confirma, `CHEATS_GOLD` (certo
-  e recusado), desconfirmar, terminar o planejamento, o primeiro turno inteiro, e o segundo
-  planejamento (as posições já não mudam, a trapaça e o desconfirmar ainda valem);
-- `sem-trapaca`: Arien contra Brogan, sem trapaças: `CHEATS_GOLD` é recusado;
-- `tres-contra-tres`: um passeio sorteado (semente fixa) pelas posições iniciais de 3 contra 3, com
-  movimentos legais e ilegais, para o transbordo no trono e a lista de destinos de cada herói;
-- `razzle-na-mesa` (lote B): Razzle e Arien contra Brogan e Misa, com trapaças: o herói de várias
-  peças (a posição inicial por peça, a carta confirmada, o primeiro turno inteiro).
+The games (section 8 of F11 in `docs/pesquisa/servidor-rust.md`):
+- `dois-contra-dois`: Arien and Rowenna against Brogan and Misa, with cheats. Moving, requesting and answering
+  swap (refuse, cancel, accept), a request that vanishes when the hero confirms, `CHEATS_GOLD` (right
+  and refused), unconfirming, finishing planning, the whole first turn, and the second
+  planning (positions no longer change, cheating and unconfirming still hold);
+- `sem-trapaca`: Arien against Brogan, without cheats: `CHEATS_GOLD` is refused;
+- `tres-contra-tres`: a drawn (fixed-seed) walk through the 3 against 3 starting positions, with
+  legal and illegal moves, for the throne overflow and each hero's destination list;
+- `razzle-na-mesa` (batch B): Razzle and Arien against Brogan and Misa, with cheats: the multi-piece
+  hero (the starting position per piece, the confirmed card, the whole first turn).
 """
 
 import argparse
@@ -76,8 +76,8 @@ def crc_pair(message):
 
 
 def without_request_id(message):
-    """A mensagem sem os ids sorteados no Python (o `request_id` do pedido e o `id` de cada pedido
-    de troca de posição), que no Rust são outros: ficam como `"ID"`, na mesma posição."""
+    """The message without the ids drawn in Python (the request's `request_id` and the `id` of each position
+    swap request), which in Rust are others: they stay as `"ID"`, in the same position."""
     if not isinstance(message, dict):
         return message
     message = dict(message)
@@ -91,7 +91,7 @@ def without_request_id(message):
 
 
 def pick(req):
-    """A primeira opção do pedido (o mesmo critério do `pick` do `gravar_sessao.py`)."""
+    """The request's first option (the same criterion as `gravar_sessao.py`'s `pick`)."""
     kind = req["type"]
     if kind in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         return req["valid_options"][0]
@@ -105,11 +105,11 @@ def pick(req):
         return (req.get("options") or req.get("valid_hexes"))[0]
     if kind == "CHOOSE_RESPAWN_HEX":
         return req["valid_hexes"][0]
-    raise ValueError(f"tipo de pedido sem regra: {kind}")
+    raise ValueError(f"request type with no rule: {kind}")
 
 
 class Table:
-    """Uma partida do Python montada como o `routes_games.create_game` a monta."""
+    """A Python game built the way `routes_games.create_game` builds it."""
 
     def __init__(self, ref, name, map_name, red, blue, game_type, cheats, seed, workdir, full):
         self.name = name
@@ -120,7 +120,7 @@ class Table:
         self.session = GameSession(state)
         self.heroes = [str(h.id) for t in state.teams.values() for h in t.heroes]
         tokens = {f"token_{h}": h for h in self.heroes}
-        # Sockets de mentira: o `ws.py` só os usa como chave e para enviar; aqui só se capturam.
+        # Fake sockets: `ws.py` only uses them as a key and to send; here they are only captured.
         self.game = ManagedGame(
             game_id=f"prejogo_{name}", session=self.session, player_tokens=tokens,
             spectator_token="token_spectator",
@@ -147,7 +147,7 @@ class Table:
         return self.view_of(hero)["starting_position"]
 
     async def say(self, hero, msg):
-        """Uma mensagem de `hero`: o tratador de verdade e tudo o que o `ws.py` faz depois."""
+        """A message from `hero`: the real handler and everything `ws.py` does afterwards."""
         self.n += 1
         n = self.n
         game = self.game
@@ -156,7 +156,7 @@ class Table:
         if sent["type"] == "SUBMIT_INPUT":
             stored["request_id"] = "CURRENT"
         elif sent["type"] == "STARTING_POSITION" and sent.get("op") == "respond_swap":
-            # O id de um pedido de troca é sorteado: grava a posição dele na lista do herói.
+            # The id of a swap request is drawn: records its position in the hero's list.
             view = self.position_view(hero)
             ids = [r["id"] for r in view["requests"]] if view else []
             if sent.get("request_id") in ids:
@@ -182,7 +182,7 @@ class Table:
         sender = reply
         if reply.get("type") == "ACTION_RESULT":
             sender = {**reply, "events": events_for_viewer(reply.get("events", []), state, hero)}
-        if not raised:  # o erro levantado vai sem `client_action_id` (o `except` do laço do `ws.py`)
+        if not raised:  # the raised error goes without `client_action_id` (the `except` of `ws.py`'s loop)
             sender = {**sender, "client_action_id": f"a{n}"}
         step["reply"] = json.loads(to_json(without_request_id(sender)))
         if not raised:
@@ -207,7 +207,7 @@ class Table:
         return reply, raised
 
     async def play_until_planning(self, limit=600):
-        """Responde a tudo com a primeira opção até o próximo planejamento (ou o fim)."""
+        """Answers everything with the first option until the next planning (or the end)."""
         for _ in range(limit):
             result = self.game.last_result
             request = result.input_request if result else None
@@ -215,7 +215,7 @@ class Table:
                 return
             req = request.to_dict()
             if req["type"] == "UPGRADE_PHASE":
-                raise SystemExit("o roteiro não chega ao upgrade")
+                raise SystemExit("the script does not reach the upgrade")
             who = self.game.current_responder
             if req["type"] == "CHOOSE_ACTOR":
                 who = req["player_ids"][0]
@@ -251,7 +251,7 @@ async def dois_contra_dois(ref, workdir, full):
     A, R, B, M = "hero_arien", "hero_rowenna", "hero_brogan", "hero_misa"
     sp = lambda hero, **kw: t.say(hero, {"type": "STARTING_POSITION", **kw})  # noqa: E731
     dests = t.position_view(A)["destinations"]
-    # Mover: o primeiro destino, o mesmo outra vez, fora do mapa, uma casa que não vale, op ruim.
+    # Move: the first destination, the same again, off the map, a tile that does not count, bad op.
     await sp(A, op="move", destination=dests[0])
     await sp(A, op="move", destination=dests[0])
     await sp(A, op="move", destination={"q": 50, "r": 50, "s": -100})
@@ -261,7 +261,7 @@ async def dois_contra_dois(ref, workdir, full):
     await sp(A, op="move", destination=dests[-1])
     await sp(A, op="bogus")
     await sp(A, op="request_swap")
-    # Pedir troca: com o inimigo, com ninguém, consigo mesmo.
+    # Request swap: with the enemy, with nobody, with oneself.
     await sp(A, op="request_swap", target=B)
     await sp(A, op="request_swap", target="hero_ninguem")
     await sp(A, op="request_swap", target=A)
@@ -270,21 +270,21 @@ async def dois_contra_dois(ref, workdir, full):
     await sp(A, op="respond_swap", request_id=swap_id(t, A), accept=True)
     await sp(R, op="respond_swap", request_id="0" * 32, accept=True)
     await sp(R, op="respond_swap", request_id=swap_id(t, R), accept=False)
-    # Pedir de novo, cancelar, pedir de novo e aceitar: a troca vai para o log.
+    # Request again, cancel, request again and accept: the swap goes to the log.
     await sp(A, op="request_swap", target=R)
     await sp(A, op="cancel")
     await sp(A, op="request_swap", target=R)
     await sp(R, op="respond_swap", request_id=swap_id(t, R), accept=True)
-    # Um pedido que some quando quem foi pedido confirma a carta.
+    # A request that vanishes when the one requested confirms the card.
     await sp(R, op="request_swap", target=A)
     await t.say(R, {"type": "COMMIT_CARD", "card_id": hand0(t, R)})
     await sp(A, op="respond_swap", request_id="0" * 32, accept=True)
     await sp(R, op="move", destination=t.position_view(M)["destinations"][0])
-    # O azul: a Misa muda de casa, o Brogan troca com ela e a troca é aceita.
+    # Blue: Misa changes tile, Brogan swaps with her and the swap is accepted.
     await sp(M, op="move", destination=t.position_view(M)["destinations"][-1])
     await sp(B, op="request_swap", target=M)
     await sp(M, op="respond_swap", request_id=swap_id(t, M), accept=True)
-    # Trapaça de ouro: para si, para outro herói, e as recusas devolvidas pelo tratador.
+    # Gold cheat: for oneself, for another hero, and the refusals returned by the handler.
     cheat = lambda hero, **kw: t.say(hero, {"type": "CHEATS_GOLD", **kw})  # noqa: E731
     await cheat(A, hero_id=A, amount=5)
     await cheat(A, hero_id=B, amount=3)
@@ -293,7 +293,7 @@ async def dois_contra_dois(ref, workdir, full):
     await cheat(A, hero_id=A, amount=-2)
     await cheat(A, amount=2)
     await cheat(B, hero_id=M, amount=1)
-    # Desconfirmar e terminar o planejamento.
+    # Unconfirm and finish planning.
     unc = lambda hero: t.say(hero, {"type": "UNCOMMIT_CARD"})  # noqa: E731
     fin = lambda hero: t.say(hero, {"type": "FINISH_PLANNING"})  # noqa: E731
     await unc(A)
@@ -310,14 +310,14 @@ async def dois_contra_dois(ref, workdir, full):
     await t.say(R, {"type": "COMMIT_CARD", "card_id": hand0(t, R, 2)})
     await t.say(A, {"type": "COMMIT_CARD", "card_id": hand0(t, A)})
     await t.say(B, {"type": "COMMIT_CARD", "card_id": hand0(t, B)})
-    # O último a confirmar revela as cartas: a resolução começa e o desconfirmar não vale mais.
+    # The last to confirm reveals the cards: the resolution starts and unconfirming no longer holds.
     await t.say(M, {"type": "COMMIT_CARD", "card_id": hand0(t, M)})
     await unc(A)
     await fin(A)
     await cheat(A, hero_id=A, amount=1)
     await sp(A, op="move", destination=dests[0])
     await t.play_until_planning()
-    # O segundo turno: as posições não mudam mais; desconfirmar e a trapaça valem.
+    # The second turn: the positions no longer change; unconfirming and the cheat hold.
     await sp(A, op="move", destination=dests[0])
     await sp(A, op="request_swap", target=R)
     await sp(A, op="cancel")
@@ -349,8 +349,8 @@ async def sem_trapaca(ref, workdir, full):
 
 
 async def starting_walk(t, rng, steps):
-    """Um passeio sorteado pelas posições iniciais: movimentos legais e ilegais, pedidos, respostas
-    e cancelamentos de troca."""
+    """A drawn walk through the starting positions: legal and illegal moves, requests, answers
+    and swap cancellations."""
     heroes = t.heroes
     for _ in range(steps):
         hero = rng.choice(heroes)
@@ -364,7 +364,7 @@ async def starting_walk(t, rng, steps):
         if roll < 0.3 and view["destinations"]:
             msg = {"op": "move", "destination": rng.choice(view["destinations"])}
         elif roll < 0.5:
-            # Uma casa perto do herói, quase sempre fora das casas permitidas.
+            # A tile near the hero, almost always outside the allowed tiles.
             q = origin.q + rng.choice([-2, -1, 0, 1, 2])
             r = origin.r + rng.choice([-2, -1, 0, 1, 2])
             msg = {"op": "move", "destination": {"q": q, "r": r, "s": -q - r}}
@@ -385,8 +385,8 @@ async def starting_walk(t, rng, steps):
 
 
 async def tres_contra_tres(ref, workdir, full):
-    # Em `vexing_cliffs` cada time tem 2 casas de herói: com 3 heróis, o terceiro fica no trono
-    # (o transbordo), e as trocas e os movimentos dependem de quais casas estão ocupadas.
+    # In `vexing_cliffs` each team has 2 hero tiles: with 3 heroes, the third stays on the throne
+    # (the overflow), and the swaps and moves depend on which tiles are occupied.
     t = Table(ref, "tres-contra-tres", "vexing_cliffs", ["Arien", "Rowenna", "Garrus"],
               ["Brogan", "Misa", "Whisper"], "LONG", False, 20260703, workdir, full)
     await starting_walk(t, random.Random(7), 110)
@@ -398,9 +398,9 @@ async def tres_contra_tres(ref, workdir, full):
 
 
 async def razzle_na_mesa(ref, workdir, full):
-    # A Razzle é o herói de várias peças (lote 13): a posição inicial é por peça, e nenhum teste do
-    # servidor a tinha na mesa. Passeio pelas posições, trapaça, desconfirmar, terminar o
-    # planejamento, o primeiro turno inteiro e o segundo planejamento.
+    # Razzle is the multi-piece hero (batch 13): the starting position is per piece, and no
+    # server test had her at the table. A walk through the positions, cheat, unconfirm, finish
+    # planning, the whole first turn and the second planning.
     t = Table(ref, "razzle-na-mesa", "forgotten_island", ["Razzle", "Arien"], ["Brogan", "Misa"],
               "LONG", True, 20260704, workdir, full)
     Z, A, B, M = "hero_razzle", "hero_arien", "hero_brogan", "hero_misa"
@@ -431,7 +431,7 @@ async def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--full", type=int, default=3, metavar="N",
-                    help="grava a `STATE_UPDATE` inteira das N primeiras mensagens de cada partida")
+                    help="records the whole `STATE_UPDATE` of the first N messages of each game")
     a = ap.parse_args()
     import goa2
     ref = goa2.__file__.rsplit("/src/", 1)[0]
@@ -442,8 +442,8 @@ async def main():
             table = await make(ref, workdir, a.full)
             path = table.write(a.out)
             errors = sum(1 for s in table.steps if s["reply"].get("type") == "ERROR")
-            print(f"{path.name}: {len(table.steps)} mensagens, {errors} erros, "
-                  f"{len(table.recorder.records) - 1} registros no log")
+            print(f"{path.name}: {len(table.steps)} messages, {errors} errors, "
+                  f"{len(table.recorder.records) - 1} records in the log")
 
 
 if __name__ == "__main__":

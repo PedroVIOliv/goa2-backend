@@ -1,31 +1,31 @@
-# Motor GoA2 em Rust
+# GoA2 Engine in Rust
 
-Motor de regras de Guards of Atlantis II em Rust, feito para substituir o motor Python com as mesmas regras e muito mais velocidade para os bots.
+Rules engine for Guards of Atlantis II in Rust, built to replace the Python engine with the same rules and much more speed for the bots.
 
 ## Language
 
-### Motores
+### Engines
 
-**Motor de referência**:
-O motor Python da branch `ludoroo-ai`: o Python original mais as nossas diferenças de regra. É ele que o Rust copia.
-_Avoid_: motor do bot, motor do fork
+**Reference engine**:
+The Python engine of the `ludoroo-ai` branch: the original Python plus our rule differences. It is the one Rust copies.
+_Avoid_: bot engine, fork engine
 
-**Python original**:
-O motor Python do `main` do repositório do Pedro.
-_Avoid_: motor do Pedro, upstream
+**Original Python**:
+The Python engine of the `main` branch of Pedro's repository.
+_Avoid_: Pedro's engine, upstream
 
-**Diferença de regra**:
-Um comportamento de regra ou de menu em que o motor de referência difere do Python original. Mudança estrutural ou de velocidade não é diferença de regra.
+**Rule difference**:
+A rule or menu behavior in which the reference engine differs from the original Python. A structural or speed change is not a rule difference.
 
-**Conferência de regras**:
-A verificação contínua de que o motor Rust e o motor de referência oferecem os mesmos lances e chegam aos mesmos resultados.
-_Avoid_: paridade, teste diferencial
+**Rules parity check**:
+The continuous verification that the Rust engine and the reference engine offer the same moves and reach the same results.
+_Avoid_: parity (alone), differential test
 
 ### Bot
 
-**Parte quente do bot**:
-O que roda a cada lance durante a geração de partidas: a busca, a regra de bolso e a tradução da posição para a rede.
+**Hot part of the bot**:
+What runs on every move while games are generated: the search, the rule of thumb and the translation of the position for the network.
 
-**Regra de bolso**:
-O bot de regras escritas à mão, que joga sem rede e serve de base para a busca.
-_Avoid_: heurística (sozinho), bot antigo
+**Rule of thumb**:
+The bot made of hand-written rules, which plays without a network and serves as the base for the search.
+_Avoid_: heuristic (alone), old bot

@@ -1,14 +1,14 @@
-//! A leitura do texto das cartas: o que a carta faz aqui, sem jogá-la.
+//! The reading of the cards' text: what the card does here, without playing it.
 //!
-//! Referência: `heuristic_agent.py` (`_text_open`, `_walk_text`, `_opens_plainly`,
+//! Reference: `heuristic_agent.py` (`_text_open`, `_walk_text`, `_opens_plainly`,
 //! `_attack_target_rules`, `_copied_primary_card`, `_skill_changes_nothing`, `_enemies_may_open`,
 //! `_castable_spells`, `_step_attack_targets`, `_range_bound`, `_card_steps`, `_hero_card`).
 //!
-//! O texto de uma carta é a lista de passos que o motor monta para ela (`effects::try_get_steps`).
-//! O bot o percorre sobre uma cópia do estado, com um contexto à parte: os passos que só escrevem
-//! no contexto rodam, as escolhas rodam numa cópia (`probe::resolve_alone`) e, com o que ofereceram,
-//! o texto segue por cada opção. Onde o Python reconhece um passo por classe (`isinstance`), aqui
-//! é a variante de `Step`; quem não é nenhuma das lidas conta como "faz alguma coisa".
+//! A card's text is the list of steps that the engine builds for it (`effects::try_get_steps`).
+//! The bot walks it over a copy of the state, with a separate context: the steps that only write
+//! to the context run, the choices run on a copy (`probe::resolve_alone`) and, with what they offered,
+//! the text goes on through each option. Where Python recognizes a step by class (`isinstance`), here
+//! it is the `Step` variant; whatever is none of the ones read counts as "does something".
 
 use crate::thumb::{Thumb, face_up, hero_positions, hex};
 use goa2::data::Action;
@@ -22,21 +22,21 @@ use goa2::engine::steps::{Step, spells};
 use goa2::engine::topology;
 use goa2::engine::{Frame, Sel, UnitRef, rules};
 
-/// `_PICK_LOOKAHEAD`: quantos passos depois da escolha se leem (o resto de uma carta é um punhado,
-/// e então vêm os do turno).
+/// `_PICK_LOOKAHEAD`: how many steps after the choice are read (the rest of a card is a handful,
+/// and then come the turn's).
 const PICK_LOOKAHEAD: usize = 15;
 
-/// A exceção do Python que `_text_open` engole (`int(inf)` numa distância sem caminho): a leitura
-/// inteira vira "não lido".
+/// The Python exception that `_text_open` swallows (`int(inf)` on a distance with no path): the whole
+/// reading becomes "not read".
 struct Raised;
 
 type Walk = Result<bool, Raised>;
 
-/// `_ENEMY_CONDITION_SKILLS`: a habilidade que depende de heróis inimigos, que agem antes do herói
-/// e podem ligar a condição até a vez dele. O valor é a parte da condição que é do próprio herói.
+/// `_ENEMY_CONDITION_SKILLS`: the skill that depends on enemy heroes, who act before the hero
+/// and may turn on the condition by their turn. The value is the part of the condition that is the hero's own.
 #[derive(Copy, Clone)]
 enum Own {
-    /// Nenhuma parte própria: aberta.
+    /// No part of its own: open.
     Always,
     /// `_enraged`.
     Enraged,
@@ -56,7 +56,7 @@ fn enemy_condition_skill(id: &str) -> Option<Own> {
     })
 }
 
-/// `_range_bound`: o menor `max_range` fixo dos filtros de alcance a partir de quem age.
+/// `_range_bound`: the smallest fixed `max_range` of the range filters, counted from whoever acts.
 fn range_bound(filters: &[Filter]) -> Option<i32> {
     filters
         .iter()
@@ -73,15 +73,15 @@ fn range_bound(filters: &[Filter]) -> Option<i32> {
         .min()
 }
 
-/// `_opens_plainly`: o texto abre com um ataque sem regras de mira a mais (a conta de alcance
-/// diz tudo) ou com uma ação que não é uma escolha (sempre aberta).
+/// `_opens_plainly`: the text opens with an attack without extra targeting rules (the range computation
+/// says it all) or with an action that is not a choice (always open).
 fn opens_plainly(frame: &Frame) -> bool {
     if frame.base.active_if.is_some() || frame.base.skip_if.is_some() {
         return false;
     }
     match &frame.step {
         Step::AttackSequence(a) => a.target_id_key.is_none() && a.target_filters.is_empty(),
-        // Uma contagem só alimenta uma condição (Blend Into Shadows: terreno ao lado).
+        // A count only feeds a condition (Blend Into Shadows: terrain next to you).
         Step::Select(_)
         | Step::MultiSelect(_)
         | Step::CastSpell(_)
@@ -93,9 +93,9 @@ fn opens_plainly(frame: &Frame) -> bool {
     }
 }
 
-/// O primeiro passo do texto como o Python o vê. O motor monta o raio das fichas do Glitch do
-/// Unstable Timeline num passo à parte (`UtRadius`), que o Python embute nos filtros do passo
-/// seguinte; esse passo de contabilidade não conta como o começo do texto.
+/// The text's first step as Python sees it. The engine builds the radius of Glitch's tokens from
+/// Unstable Timeline in a separate step (`UtRadius`), which Python embeds in the filters of the next
+/// step; that bookkeeping step does not count as the start of the text.
 fn first_step(steps: &[Frame]) -> Option<&Frame> {
     steps.iter().find(|f| {
         !matches!(
@@ -108,14 +108,14 @@ fn first_step(steps: &[Frame]) -> Option<&Frame> {
     })
 }
 
-/// `card.current_effect_id is not None`: virada para baixo, a carta não mostra o efeito.
+/// `card.current_effect_id is not None`: face down, the card does not show the effect.
 fn has_effect_id(game: &Game, st: &State, card: CardId) -> bool {
     !st.cards[card as usize].facedown && !game.cards[card as usize].effect_id.is_empty()
 }
 
 impl Thumb {
-    /// `_card_steps`: os passos do texto da carta, ou `None` (sem efeito registrado, ou um texto
-    /// que ainda não está portado).
+    /// `_card_steps`: the steps of the card's text, or `None` (no effect registered, or a text
+    /// that is not ported yet).
     pub(crate) fn card_steps(
         &self,
         game: &Game,
@@ -127,10 +127,10 @@ impl Thumb {
         effects::try_get_steps(game, st, hero, card)
     }
 
-    /// `_attack_target_rules`: os filtros de mira de cada ataque do texto da carta: os extras do
-    /// próprio ataque (Snipe: no alcance máximo e em linha reta) ou os da primeira escolha, quando
-    /// ela escolhe o alvo (Blink Strike: um inimigo adjacente com casa vazia atrás). O alvo é legal
-    /// se passa os de algum ataque. `None`: nada a somar à conta de alcance.
+    /// `_attack_target_rules`: the targeting filters of each attack in the card's text: the attack's
+    /// own extras (Snipe: at maximum range and in a straight line) or those of the first choice, when
+    /// it chooses the target (Blink Strike: an adjacent enemy with an empty tile behind). The target is legal
+    /// if it passes those of some attack. `None`: nothing to add to the range computation.
     pub(crate) fn attack_target_rules(
         &mut self,
         game: &Game,
@@ -155,7 +155,7 @@ impl Thumb {
                 {
                     rules.push(s.filters.clone());
                 }
-                // Escolhido de outro jeito: a conta de alcance vale.
+                // Chosen another way: the range computation holds.
                 _ => rules.push(Vec::new()),
             }
         }
@@ -164,14 +164,14 @@ impl Thumb {
         has_rules.then_some(rules)
     }
 
-    /// `_text_open`: o texto da carta tem o que fazer aqui? É o ensaio do menu do motor
-    /// (`goa2.engine.probe`) lido na posição viva, sem copiar o jogo: o texto é percorrido até a
-    /// primeira decisão (aberto) ou até uma escolha obrigatória sem o que escolher (fechado); cada
-    /// modo de um "escolha um" é percorrido à parte (aberto se algum for), uma escola de feitiços
-    /// é aberta se algum feitiço pronto for, e um ataque depois de "você pode se mover" precisa de
-    /// um alvo ao alcance do movimento. Um passo que muda o jogo conta como aberto. `spells_out`
-    /// recebe os feitiços lançáveis. `None`: o texto não pôde ser montado, ou não acrescenta nada
-    /// à conta rápida (abre com um ataque simples ou uma ação).
+    /// `_text_open`: does the card's text have something to do here? It is the rehearsal of the engine's menu
+    /// (`goa2.engine.probe`) read on the live position, without copying the game: the text is walked to the
+    /// first decision (open) or to a mandatory choice with nothing to choose (closed); each
+    /// mode of a "choose one" is walked separately (open if any is), a spell school
+    /// is open if some ready spell is, and an attack after "you may move" needs
+    /// a target within the move's reach. A step that changes the game counts as open. `spells_out`
+    /// receives the castable spells. `None`: the text could not be built, or adds nothing
+    /// to the quick computation (opens with a simple attack or an action).
     pub(crate) fn text_open(
         &mut self,
         game: &Game,
@@ -181,7 +181,7 @@ impl Thumb {
         spells_out: Option<&mut Vec<CardId>>,
     ) -> Option<bool> {
         let out = self.text_open_untraced(game, st, hero, card, spells_out);
-        // Só a decisão de fora é gravada: a leitura dentro de um ensaio não entra no rastro.
+        // Only the outside decision is recorded: the reading inside a rehearsal does not enter the trace.
         if self.depth == 0
             && let Some(trace) = self.text_trace.as_mut()
         {
@@ -215,13 +215,13 @@ impl Thumb {
                 };
             }
         }
-        // As escolhas medem a partir de quem age, como no jogo, e do contexto vazio.
+        // The choices measure from whoever acts, as in the game, and from the empty context.
         let me = st.hero_entity(hero);
         let mut work = st.clone();
         work.current_actor = Some(me);
         work.ctx = Ctx::default();
         if let Some(action) = primary {
-            // Como o motor põe: as escolhas de alvo já aplicam a imunidade a ataque.
+            // As the engine puts it: the target choices already apply the attack immunity.
             let action = if action == Action::DefenseSkill {
                 Action::Skill
             } else {
@@ -242,8 +242,8 @@ impl Thumb {
         .ok()
     }
 
-    /// `_walk_text`. `reach`: passou por um "você pode se mover", que anda até esta distância.
-    #[allow(clippy::too_many_arguments)] // os argumentos do Python
+    /// `_walk_text`. `reach`: went through a "you may move", which walks up to this distance.
+    #[allow(clippy::too_many_arguments)] // Python's arguments
     fn walk_text(
         &mut self,
         game: &Game,
@@ -260,7 +260,7 @@ impl Thumb {
                 continue;
             }
             match &frame.step {
-                // Só escrevem no contexto.
+                // They only write to the context.
                 Step::SetContextFlag { .. }
                 | Step::CheckContextCondition { .. }
                 | Step::Count(_) => {
@@ -269,7 +269,7 @@ impl Thumb {
                 }
                 Step::AttackSequence(a) => {
                     if a.target_id_key.is_some() {
-                        return Ok(true); // o alvo saiu de uma escolha anterior
+                        return Ok(true); // the target came from an earlier choice
                     }
                     return Ok(!self
                         .step_attack_targets(game, work, hero, card, a, reach.unwrap_or(0))
@@ -278,7 +278,7 @@ impl Thumb {
                 _ => {}
             }
             if reach.is_some() {
-                return Ok(true); // depois do movimento vem algo que não é um ataque
+                return Ok(true); // after the move comes something that is not an attack
             }
             if let Step::Select(s) = &frame.step {
                 let labelled = s.number_options.iter().any(|n| !n.1.is_empty());
@@ -308,8 +308,8 @@ impl Thumb {
                     && frame.base.optional
                     && let Some(bound) = range_bound(&s.filters)
                 {
-                    // "Você pode se mover": ele nunca fecha o texto; só importa até onde alcança
-                    // (limitado pela regra de alcance, sem listar o tabuleiro).
+                    // "You may move": it never closes the text; it only matters how far it reaches
+                    // (bounded by the range rule, without listing the board).
                     reach = Some(bound);
                     continue;
                 }
@@ -321,16 +321,16 @@ impl Thumb {
                 }
                 let options: Vec<Sel> = tried.offered().to_vec();
                 let asked = tried.result.asked && !options.is_empty();
-                // O que o passo escreveu no contexto vale para os seguintes.
+                // What the step wrote to the context holds for the following ones.
                 work.ctx = tried.state.ctx;
                 if !asked {
-                    continue; // nada a escolher e opcional, ou escolhido sozinho
+                    continue; // nothing to choose and optional, or chosen alone
                 }
                 if let Step::Select(s) = &frame.step {
                     if matches!(s.target, TargetType::Unit | TargetType::UnitOrToken) {
-                        // Segue com cada escolha: o que vem depois pode precisar dela (Phantasmal
-                        // Warrior: uma Ilusão no alcance, depois uma casa ao lado de um herói
-                        // inimigo que ela alcança).
+                        // Goes on with each choice: what comes after may need it (Phantasmal
+                        // Warrior: an Illusion in range, then a tile next to an enemy
+                        // hero that it reaches).
                         for option in options {
                             let Sel::Entity(e) = option else { continue };
                             let mut branch = work.clone();
@@ -356,7 +356,7 @@ impl Thumb {
                 } else {
                     return Ok(true);
                 }
-                // Uma escolha de casa: o alcance do que vem depois é até a casa mais longe.
+                // A tile choice: the reach of what comes after is up to the farthest tile.
                 let mut farthest = 0;
                 for p in hero_positions(game, work, hero) {
                     for option in &options {
@@ -382,14 +382,14 @@ impl Thumb {
                 }
                 Step::PerformPrimaryAction { card_key, .. } => {
                     let Some(performed) = hero_card(work, hero, work.ctx.get(*card_key)) else {
-                        continue; // sem carta para executar: não faz nada
+                        continue; // no card to execute: does nothing
                     };
                     self.covered(|c| {
                         c.hit(format!("perform_primary:{}", game.cards[card as usize].id))
                     });
                     let action = rules::current_primary(game, work, performed);
                     if action == Some(Action::Attack) {
-                        // Sem alvo, só o Clear no lugar (quando há o que limpar).
+                        // With no target, only the Clear in its place (when there is something to clear).
                         let me = work.hero_entity(hero);
                         let range = compute_card_stats(game, work, me, performed).range;
                         let targets =
@@ -412,15 +412,15 @@ impl Thumb {
                 }
                 _ => {}
             }
-            // Num ataque o ataque é o ponto: segue lendo até ele.
+            // In an attack the attack is the point: keeps reading up to it.
             if rules::current_primary(game, work, card) == Some(Action::Attack) {
                 continue;
             }
-            return Ok(true); // uma habilidade que muda o jogo faz alguma coisa
+            return Ok(true); // a skill that changes the game does something
         }
-        // Lido até o fim: uma habilidade em que todo passo ficou desligado ("se você está ao lado
-        // de terreno", "se enfurecido") não faz nada aqui. A Blend Into Shadows do Tigerclaw longe
-        // de terreno era jogada como habilidade em 141 de 310 vezes.
+        // Read to the end: a skill in which every step came out off ("if you are next
+        // to terrain", "if enraged") does nothing here. Tigerclaw's Blend Into Shadows far
+        // from terrain was played as a skill in 141 of 310 times.
         if reach.is_some()
             || !matches!(
                 rules::current_primary(game, work, card),
@@ -432,10 +432,10 @@ impl Thumb {
         Ok(self.enemies_may_open(game, work, hero, card))
     }
 
-    /// `_pick_closes_the_text`, na hora da ação: escolher `picked` deixa o resto da carta sem nada a
-    /// fazer (um passo obrigatório sem o que escolher)? Lido sobre cópias dos passos que esperam
-    /// debaixo do que pergunta, como o planejamento lê o texto inteiro (`walk_text`). Um erro do
-    /// motor mantém a nota simples: nunca derruba.
+    /// `_pick_closes_the_text`, at action time: does choosing `picked` leave the rest of the card with nothing to
+    /// do (a mandatory step with nothing to choose)? Read over copies of the steps waiting
+    /// under the one that asks, as planning reads the whole text (`walk_text`). An engine
+    /// error keeps the simple score: it never brings down.
     pub(crate) fn pick_closes_the_text(
         &mut self,
         game: &Game,
@@ -463,9 +463,9 @@ impl Thumb {
         )
     }
 
-    /// `_step_attack_targets`: os alvos de um ataque do texto, de onde o herói está ou, depois de
-    /// um movimento de até `reach`, mais ou menos ao alcance dele (aí as regras a mais do ataque,
-    /// que medem do herói, não são lidas).
+    /// `_step_attack_targets`: the targets of an attack in the text, from where the hero is or, after
+    /// a move of up to `reach`, more or less within its reach (then the attack's extra rules,
+    /// which measure from the hero, are not read).
     fn step_attack_targets(
         &self,
         game: &Game,
@@ -485,8 +485,8 @@ impl Thumb {
         legal
     }
 
-    /// `_castable_spells`: os feitiços preparados que uma carta de escola pode lançar e que têm o
-    /// que fazer aqui (o motor não oferece o feitiço cuja primeira escolha está vazia).
+    /// `_castable_spells`: the prepared spells that a school card can cast and that have
+    /// something to do here (the engine does not offer the spell whose first choice is empty).
     fn castable_spells(
         &mut self,
         game: &Game,
@@ -503,7 +503,7 @@ impl Thumb {
             .collect();
         let mut out = Vec::new();
         for spell in prepared {
-            // Pronto no livro, o feitiço está virado para baixo; lançado, é lido virado para cima.
+            // Ready in the book, the spell is face down; cast, it is read face up.
             let view = face_up(st, spell);
             if game.cards[spell as usize].id == "wish"
                 || self.text_open(game, &view, hero, spell, None) != Some(false)
@@ -514,7 +514,7 @@ impl Thumb {
         out
     }
 
-    /// `_copied_primary_card`: a carta resolvida cuja ação primária o texto desta executa (Reload!).
+    /// `_copied_primary_card`: the resolved card whose primary action this text executes (Reload!).
     pub(crate) fn copied_primary_card(
         &mut self,
         game: &Game,
@@ -558,10 +558,10 @@ impl Thumb {
             .find(|&c| c == copied)
     }
 
-    /// `_skill_changes_nothing`: um texto de habilidade só de passos automáticos, nenhum dos quais
-    /// muda o jogo aqui, tentados um a um numa cópia (o Crowd Control da Razzle com uma peça só
-    /// não tira ninguém). Qualquer escolha, ataque, condição, pedido ou expansão conta como fazer
-    /// alguma coisa.
+    /// `_skill_changes_nothing`: a skill text of only automatic steps, none of which
+    /// changes the game here, tried one by one on a copy (Razzle's Crowd Control with a single piece does
+    /// not remove anyone). Any choice, attack, condition, request or expansion counts as doing
+    /// something.
     fn skill_changes_nothing(
         &mut self,
         game: &Game,
@@ -589,8 +589,8 @@ impl Thumb {
         true
     }
 
-    /// `_enemies_may_open`: a habilidade cuja condição depende de heróis inimigos pode abrir até a
-    /// vez do herói, então a leitura de agora não a fecha.
+    /// `_enemies_may_open`: a skill whose condition depends on enemy heroes may open up to the
+    /// hero's turn, so the reading of now does not close it.
     fn enemies_may_open(&mut self, game: &Game, st: &State, hero: u8, card: CardId) -> bool {
         match enemy_condition_skill(&game.cards[card as usize].id) {
             None => false,
@@ -627,7 +627,7 @@ impl Thumb {
     }
 }
 
-/// `_hero_card`: a carta do herói, resolvida, descartada ou na mão, com este id.
+/// `_hero_card`: the hero's card, resolved, discarded or in hand, with this id.
 fn hero_card(st: &State, hero: u8, id: Option<&Val>) -> Option<CardId> {
     let Some(&Val::Card(c)) = id else {
         return None;
@@ -642,9 +642,9 @@ fn hero_card(st: &State, hero: u8, id: Option<&Val>) -> Option<CardId> {
         .then_some(c)
 }
 
-/// O que um passo de habilidade pode mudar (`_GAME_FIELDS`): onde estão as unidades, os efeitos,
-/// os marcadores, as fichas e os times. Comparar o resto (pilha, contexto, pedido) é só
-/// contabilidade.
+/// What a skill step may change (`_GAME_FIELDS`): where the units are, the effects,
+/// the markers, the tokens and the teams. Comparing the rest (stack, context, request) is just
+/// bookkeeping.
 fn game_fields_differ(after: &State, before: &State) -> bool {
     after.pos != before.pos
         || after.markers != before.markers
@@ -659,8 +659,8 @@ fn game_fields_differ(after: &State, before: &State) -> bool {
 mod tests {
     use super::*;
 
-    /// `_ENEMY_CONDITION_SKILLS` do Python (`heuristic_agent.py`), transcrita à parte: as listas
-    /// fixas por id são o que as partidas gravadas só cobrem em parte (a conferência vê 9 das 22).
+    /// Python's `_ENEMY_CONDITION_SKILLS` (`heuristic_agent.py`), transcribed separately: the
+    /// fixed lists by id are what the recorded games only partly cover (the check sees 9 of the 22).
     const EXPECTED: [(&str, u8); 22] = [
         ("death_seeker", 0),
         ("death_trap", 0),
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn the_enemy_condition_skills_are_the_pythons_and_name_real_cards() {
-        let heroes = goa2::data::heroes().expect("heróis");
+        let heroes = goa2::data::heroes().expect("heroes");
         let mut ids: Vec<&str> = Vec::new();
         for h in &heroes {
             let cards = h
@@ -699,24 +699,21 @@ mod tests {
             ids.extend(cards.map(|c| c.id.as_str()));
         }
         for (id, kind) in EXPECTED {
-            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            assert!(ids.contains(&id), "{id} is not a card in the data");
             let got = match enemy_condition_skill(id) {
                 Some(Own::Always) => 0,
                 Some(Own::Enraged) => 1,
                 Some(Own::Rune) => 2,
-                None => panic!("{id} falta na lista"),
+                None => panic!("{id} is missing from the list"),
             };
             assert_eq!(got, kind, "{id}");
         }
-        // Nenhuma carta a mais do que a do Python.
+        // No card more than Python's.
         let extra: Vec<&&str> = ids
             .iter()
             .filter(|id| enemy_condition_skill(id).is_some())
             .filter(|id| !EXPECTED.iter().any(|(e, _)| e == *id))
             .collect();
-        assert!(
-            extra.is_empty(),
-            "cartas fora da lista do Python: {extra:?}"
-        );
+        assert!(extra.is_empty(), "cards outside Python's list: {extra:?}");
     }
 }

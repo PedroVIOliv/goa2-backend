@@ -1,11 +1,11 @@
-//! A conta da rede: o rascunho, o núcleo de multiplicação e as duas cabeças.
+//! The network's computation: the scratch, the multiplication kernel and the two heads.
 
 use super::{
     Encoder, KindShape, MAX_CANDIDATES, MAX_EDGES, MAX_RECORDS, Net, NetError, Position, Table,
     input_err,
 };
 
-/// Uma ligação que vale (extremos dentro da posição), com o índice dela na tabela do tipo.
+/// A valid edge (endpoints inside the position), with its index in the type's table.
 #[derive(Copy, Clone)]
 struct EdgeRef {
     source_kind: u8,
@@ -15,33 +15,33 @@ struct EdgeRef {
     row: u32,
 }
 
-/// Os buffers de uma avaliação, reaproveitados entre as chamadas: depois da primeira posição de
-/// um tamanho, avaliar outra do mesmo tamanho não aloca. Cada thread tem o seu.
+/// The buffers of one evaluation, reused between calls: after the first position of
+/// a size, evaluating another of the same size does not allocate. Each thread has its own.
 #[derive(Default)]
 pub struct Scratch {
-    /// Por tipo de peça: o vetor de cada peça (`linhas × largura`) agora e na rodada seguinte.
+    /// By piece type: each piece's vector (`rows × width`) now and in the next round.
     emb: Vec<Vec<f32>>,
     next: Vec<Vec<f32>>,
-    /// Por tipo de peça, dentro de um tipo de ligação: a parte da origem e a do destino da
-    /// primeira camada da mensagem, a soma das saídas dela por destino e quantas somaram.
+    /// By piece type, inside an edge type: the origin part and the destination part of the
+    /// message's first layer, the sum of its outputs per destination and how many summed.
     src_part: Vec<Vec<f32>>,
     dst_part: Vec<Vec<f32>>,
     acc: Vec<Vec<f32>>,
     rel_counts: Vec<Vec<u32>>,
-    /// Quais peças aparecem como origem e como destino no tipo de ligação em curso: só essas
-    /// têm a primeira camada calculada.
+    /// Which pieces appear as origin and as destination in the edge type being processed: only those
+    /// have the first layer computed.
     src_used: Vec<Vec<bool>>,
     dst_used: Vec<Vec<bool>>,
-    /// Por tipo de peça: o que as mensagens somaram por destino na rodada e quantas foram.
+    /// By piece type: what the messages summed per destination in the round and how many there were.
     totals: Vec<Vec<f32>>,
     counts: Vec<Vec<u32>>,
-    /// Por tipo de ligação: as ligações que valem, o vetor de cada uma e a parte da ligação.
+    /// By edge type: the valid edges, each one's vector and the edge's part.
     valid: Vec<Vec<EdgeRef>>,
     edge_emb: Vec<Vec<f32>>,
     edge_part: Vec<Vec<f32>>,
     agg: Vec<f32>,
     hidden: Vec<f32>,
-    /// O resumo da posição e o que as cabeças usam.
+    /// The position's summary and what the heads use.
     pooled: Vec<f32>,
     context: Vec<f32>,
     state_hidden: Vec<f32>,
@@ -56,7 +56,7 @@ impl Scratch {
         Self::default()
     }
 
-    /// Quantos bytes o rascunho tem reservados agora.
+    /// How many bytes the scratch has reserved now.
     pub fn bytes(&self) -> usize {
         let nested = |v: &[Vec<f32>]| v.iter().map(|x| x.capacity() * 4).sum::<usize>();
         nested(&self.emb)
@@ -116,11 +116,11 @@ impl Scratch {
     }
 }
 
-/// Como começa o resultado de uma multiplicação.
+/// How the result of a multiplication starts.
 enum Init<'a> {
     Zero,
     Bias(&'a [f32]),
-    /// Soma ao que já está.
+    /// Adds to what is already there.
     Keep,
 }
 
@@ -145,11 +145,11 @@ fn relu(x: &mut [f32]) {
     }
 }
 
-/// Colunas de saída por bloco do núcleo: 4 registradores de 4 floats no SSE2 (e no NEON), 2 de 8
-/// no AVX.
+/// Output columns per kernel block: 4 registers of 4 floats on SSE2 (and NEON), 2 of 8
+/// on AVX.
 const NB: usize = 16;
 
-/// Os `NB` primeiros valores de um bloco de saída, na coluna `j0`.
+/// The first `NB` values of an output block, at column `j0`.
 #[inline(always)]
 fn start(init: &Init<'_>, o: &[f32], j0: usize) -> [f32; NB] {
     let mut a = [0.0; NB];
@@ -161,7 +161,7 @@ fn start(init: &Init<'_>, o: &[f32], j0: usize) -> [f32; NB] {
     a
 }
 
-/// As colunas que sobram quando `n` não é múltiplo de `NB`, de uma linha.
+/// The columns left over when `n` is not a multiple of `NB`, of one row.
 #[inline(always)]
 fn tail(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, from: usize, init: &Init<'_>) {
     match init {
@@ -176,9 +176,9 @@ fn tail(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, from: usize, init: &Init
     }
 }
 
-/// Duas linhas de saída de uma vez: para cada bloco de `NB` colunas os acumuladores ficam em
-/// registradores durante todo o laço de `k` (sem ler e escrever a saída a cada peso), e cada
-/// linha da matriz é lida uma vez para as duas. Cada saída soma na mesma ordem de `axpy`.
+/// Two output rows at a time: for each block of `NB` columns the accumulators stay in
+/// registers during the whole `k` loop (without reading and writing the output at each weight), and each
+/// matrix row is read once for both. Each output sums in the same order as `axpy`.
 #[inline(always)]
 fn kernel2(o: [&mut [f32]; 2], x: [&[f32]; 2], wt: &[f32], n: usize, init: &Init<'_>) {
     let [o0, o1] = o;
@@ -202,7 +202,7 @@ fn kernel2(o: [&mut [f32]; 2], x: [&[f32]; 2], wt: &[f32], n: usize, init: &Init
     }
 }
 
-/// Uma linha de saída, como `kernel2`.
+/// One output row, like `kernel2`.
 #[inline(always)]
 fn kernel1(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, init: &Init<'_>) {
     let full = n - n % NB;
@@ -220,7 +220,7 @@ fn kernel1(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, init: &Init<'_>) {
     }
 }
 
-/// `out[r] = init + x[r] · W` para cada linha, com `W` guardada `k × n` (transposta).
+/// `out[r] = init + x[r] · W` for each row, with `W` stored `k × n` (transposed).
 #[inline(always)]
 fn gemm(out: &mut [f32], x: &[f32], rows: usize, k: usize, wt: &[f32], n: usize, init: Init<'_>) {
     if n == 0 {
@@ -243,8 +243,8 @@ fn gemm(out: &mut [f32], x: &[f32], rows: usize, k: usize, wt: &[f32], n: usize,
     }
 }
 
-/// Como `gemm` com início em zero, só nas linhas em que `used` é verdadeiro (as outras ficam
-/// como estavam).
+/// Like `gemm` starting at zero, only on the rows where `used` is true (the others stay
+/// as they were).
 #[inline(always)]
 fn gemm_used(out: &mut [f32], x: &[f32], k: usize, wt: &[f32], n: usize, used: &[bool]) {
     if n == 0 {
@@ -273,13 +273,13 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 impl Encoder {
-    /// Sem colunas, todas as linhas saem iguais.
+    /// With no columns, all the rows come out equal.
     fn is_constant(&self) -> bool {
         self.shape.numeric == 0 && self.cat.is_empty()
     }
 
-    /// `rows` linhas: a linha `r` lê as primeiras colunas de `numeric[r * nstride..]` (e de
-    /// `valid`) e de `categorical[r * cstride..]`; o resultado vai para `out` (`rows × largura`).
+    /// `rows` rows: row `r` reads the first columns of `numeric[r * nstride..]` (and of
+    /// `valid`) and of `categorical[r * cstride..]`; the result goes to `out` (`rows × width`).
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn encode(
@@ -327,28 +327,28 @@ impl Encoder {
 fn check_table(t: &Table, shape: &KindShape, name: &str, max: usize) -> Result<(), NetError> {
     let (nw, nc) = (shape.numeric, shape.vocab.len());
     if t.rows > max {
-        return input_err(format!("{name}: {} registros, o teto é {max}", t.rows));
+        return input_err(format!("{name}: {} records, the cap is {max}", t.rows));
     }
     if t.numeric.len() != t.rows * nw || t.valid.len() != t.rows * nw {
         return input_err(format!(
-            "{name}: numérico com tamanho diferente de {} × {nw}",
+            "{name}: numeric with a size different from {} × {nw}",
             t.rows
         ));
     }
     if t.categorical.len() != t.rows * nc {
         return input_err(format!(
-            "{name}: categórico com tamanho diferente de {} × {nc}",
+            "{name}: categorical with a size different from {} × {nc}",
             t.rows
         ));
     }
     if t.numeric.iter().any(|x| !x.is_finite()) {
-        return input_err(format!("{name}: valor numérico não finito"));
+        return input_err(format!("{name}: non-finite numeric value"));
     }
     for row in t.categorical.chunks_exact(nc.max(1)) {
         for (&v, &vocab) in row.iter().zip(&shape.vocab) {
             if v as usize >= vocab {
                 return input_err(format!(
-                    "{name}: índice categórico {v} fora do vocabulário ({vocab})"
+                    "{name}: categorical index {v} outside the vocabulary ({vocab})"
                 ));
             }
         }
@@ -357,11 +357,11 @@ fn check_table(t: &Table, shape: &KindShape, name: &str, max: usize) -> Result<(
 }
 
 impl Net {
-    /// Confere que a posição tem a forma que a rede pede (larguras, vocabulário, tetos) antes de
-    /// a conta indexar qualquer coisa.
+    /// Checks that the position has the shape the network asks for (widths, vocabulary, caps) before
+    /// the computation indexes anything.
     pub fn check(&self, pos: &Position, policy: bool) -> Result<(), NetError> {
         if pos.tokens.len() != self.tokens.len() || pos.edges.len() != self.edges.len() {
-            return input_err("número de tipos de peça ou de ligação diferente do da rede");
+            return input_err("number of piece or edge types different from the network's");
         }
         let mut records = 0;
         for (t, enc) in pos.tokens.iter().zip(&self.tokens) {
@@ -369,7 +369,7 @@ impl Net {
             records += t.rows;
         }
         if records > MAX_RECORDS {
-            return input_err(format!("{records} registros, o teto é {MAX_RECORDS}"));
+            return input_err(format!("{records} records, the cap is {MAX_RECORDS}"));
         }
         let mut edges = 0;
         for (e, enc) in pos.edges.iter().zip(&self.edges) {
@@ -386,13 +386,13 @@ impl Net {
             .any(|&l| l != n)
             {
                 return input_err(format!(
-                    "{}: extremos com tamanho diferente de {n}",
+                    "{}: endpoints with a size different from {n}",
                     enc.shape.name
                 ));
             }
         }
         if edges > MAX_EDGES {
-            return input_err(format!("{edges} ligações, o teto é {MAX_EDGES}"));
+            return input_err(format!("{edges} edges, the cap is {MAX_EDGES}"));
         }
         let ctx = if policy {
             &self.decision
@@ -400,7 +400,7 @@ impl Net {
             &self.value_context
         };
         if pos.context.rows != 1 {
-            return input_err("o contexto tem de ter uma linha");
+            return input_err("the context must have one row");
         }
         check_table(&pos.context, &ctx.shape, &ctx.shape.name, 1)?;
         if policy {
@@ -408,26 +408,26 @@ impl Net {
             let (cnw, cnc) = (self.candidate_numeric, self.candidate_categorical);
             let n = c.table.rows;
             if n > MAX_CANDIDATES || c.kind.len() != n || c.target.len() != n {
-                return input_err("candidatos: tamanhos diferentes ou acima do teto");
+                return input_err("candidates: different sizes or above the cap");
             }
             if c.table.numeric.len() != n * cnw
                 || c.table.valid.len() != n * cnw
                 || c.table.categorical.len() != n * cnc
             {
-                return input_err("candidatos: tabela com a largura errada");
+                return input_err("candidates: table with the wrong width");
             }
             if c.table.numeric.iter().any(|x| !x.is_finite()) {
-                return input_err("candidatos: valor numérico não finito");
+                return input_err("candidates: non-finite numeric value");
             }
             for i in 0..n {
                 let Some(enc) = self.candidates.get(c.kind[i] as usize) else {
-                    return input_err(format!("candidato {i}: tipo {} desconhecido", c.kind[i]));
+                    return input_err(format!("candidate {i}: unknown type {}", c.kind[i]));
                 };
                 for (f, &vocab) in enc.shape.vocab.iter().enumerate() {
                     let v = c.table.categorical[i * cnc + f];
                     if v as usize >= vocab {
                         return input_err(format!(
-                            "candidato {i}: índice categórico {v} fora do vocabulário"
+                            "candidate {i}: categorical index {v} outside the vocabulary"
                         ));
                     }
                 }
@@ -436,19 +436,19 @@ impl Net {
         Ok(())
     }
 
-    /// A nota de valor da posição: `tanh` da cabeça de valor, em [-1, 1] (o `forward_stable_value`).
-    /// `pos.context` é o contexto do valor.
+    /// The position's value score: `tanh` of the value head, in [-1, 1] (the `forward_stable_value`).
+    /// `pos.context` is the value's context.
     pub fn value(&self, pos: &Position, sc: &mut Scratch) -> Result<f32, NetError> {
         self.check(pos, false)?;
         #[cfg(target_arch = "x86_64")]
         if !self.portable && std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: a CPU tem AVX2 (conferido na linha de cima).
+            // SAFETY: the CPU has AVX2 (checked in the line above).
             return Ok(unsafe { self.value_avx2(pos, sc) });
         }
         Ok(self.value_body(pos, sc))
     }
 
-    /// `value_body` compilada com AVX2: a mesma conta, em registradores de 8 floats.
+    /// `value_body` compiled with AVX2: the same computation, in 8-float registers.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     fn value_avx2(&self, pos: &Position, sc: &mut Scratch) -> f32 {
@@ -474,8 +474,8 @@ impl Net {
         (dot(&self.val_out, &sc.head_a) + self.val_out_bias).tanh()
     }
 
-    /// Uma nota (logit) por candidato, na ordem deles (o `forward_policy`). `pos.context` é o
-    /// contexto da decisão. `logits` é esvaziado e preenchido.
+    /// One score (logit) per candidate, in their order (the `forward_policy`). `pos.context` is the
+    /// decision's context. `logits` is emptied and filled.
     pub fn policy(
         &self,
         pos: &Position,
@@ -489,7 +489,7 @@ impl Net {
         }
         #[cfg(target_arch = "x86_64")]
         if !self.portable && std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: a CPU tem AVX2 (conferido na linha de cima).
+            // SAFETY: the CPU has AVX2 (checked in the line above).
             unsafe { self.policy_avx2(pos, sc, logits) };
             return Ok(());
         }
@@ -497,7 +497,7 @@ impl Net {
         Ok(())
     }
 
-    /// `policy_body` compilada com AVX2: a mesma conta, em registradores de 8 floats.
+    /// `policy_body` compiled with AVX2: the same computation, in 8-float registers.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     fn policy_avx2(&self, pos: &Position, sc: &mut Scratch, logits: &mut Vec<f32>) {
@@ -511,7 +511,7 @@ impl Net {
         self.state(pos, sc, &self.decision);
         let (tw, sw, cw) = (self.token_width, self.state_width, self.candidate_width);
         let (cnw, cnc) = (self.candidate_numeric, self.candidate_categorical);
-        // A parte da cabeça que só depende do estado, uma vez para todos os candidatos.
+        // The part of the head that depends only on the state, once for all the candidates.
         sc.head_b.resize(cw, 0.0);
         gemm(
             &mut sc.head_b,
@@ -546,7 +546,7 @@ impl Net {
                 cw,
                 Init::Keep,
             );
-            // O alvo: a peça a que o candidato se refere, se ela existe na posição.
+            // The target: the piece the candidate refers to, if it exists in the position.
             if let Some((k, idx)) = c.target[i] {
                 let (k, idx) = (k as usize, idx as usize);
                 if k < self.tokens.len() && idx < pos.tokens[k].rows {
@@ -568,7 +568,7 @@ impl Net {
         }
     }
 
-    /// Os vetores de cada peça depois das rodadas de mensagens (`_encode_graph`), em `sc.emb`.
+    /// Each piece's vectors after the rounds of messages (`_encode_graph`), in `sc.emb`.
     #[inline(always)]
     fn graph(&self, pos: &Position, sc: &mut Scratch) {
         let (tw, nk, nr) = (self.token_width, self.tokens.len(), self.edges.len());
@@ -608,7 +608,7 @@ impl Net {
             );
         }
 
-        // As ligações que valem: o que o Python faz com `safe_gather` (extremo fora da posição não conta).
+        // The valid edges: what Python does with `safe_gather` (an endpoint outside the position does not count).
         for (r, e) in pos.edges.iter().enumerate() {
             let list = &mut valid[r];
             list.clear();
@@ -631,7 +631,7 @@ impl Net {
             if list.is_empty() {
                 continue;
             }
-            // O vetor da ligação (o mesmo em todas as rodadas): uma linha se o tipo não tem colunas.
+            // The edge vector (the same in all the rounds): one row if the type has no columns.
             let enc = &self.edges[r];
             let rows = if enc.is_constant() { 1 } else { e.table.rows };
             edge_emb[r].resize(rows * tw, 0.0);
@@ -719,8 +719,8 @@ impl Net {
                     }
                     rel_counts[t][tgt] += 1;
                 }
-                // A segunda camada da mensagem, uma vez por destino: soma das saídas de cada
-                // ligação = `W2 · soma(primeira camada) + contagem × viés`.
+                // The message's second layer, once per destination: the sum of each
+                // edge's outputs = `W2 · sum(first layer) + count × bias`.
                 for k in 0..nk {
                     if (to >> k) & 1 == 0 {
                         continue;
@@ -779,8 +779,8 @@ impl Net {
         }
     }
 
-    /// O vetor de estado (`_encode_state`): a média de cada tipo de peça mais o contexto, duas
-    /// camadas com ReLU. Fica em `sc.state`.
+    /// The state vector (`_encode_state`): the mean of each piece type plus the context, two
+    /// layers with ReLU. It stays in `sc.state`.
     #[inline(always)]
     fn state(&self, pos: &Position, sc: &mut Scratch, context: &Encoder) {
         let (tw, sw, nk) = (self.token_width, self.state_width, self.tokens.len());

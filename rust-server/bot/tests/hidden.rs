@@ -59,7 +59,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use support::{heroes, lines, recorded, start};
 
-/// O que o Python grava de cada herói e do planejamento (`estado_do_oculto`), lido do Rust.
+/// What Python records of each hero and of the planning (`estado_do_oculto`), read by Rust.
 fn dump(game: &Game, st: &State) -> Value {
     let id = |c: u16| Value::from(game.cards[c as usize].id.clone());
     let opt = |c: Option<u16>| c.map_or(Value::Null, id);
@@ -102,7 +102,7 @@ fn dump(game: &Game, st: &State) -> Value {
     })
 }
 
-/// Os bytes (do mais significativo ao menos) de um inteiro escrito em hexadecimal.
+/// The bytes (most to least significant) of an integer written in hexadecimal.
 fn seed_bytes(hex: &str) -> Vec<u8> {
     let padded = if hex.len() % 2 == 1 {
         format!("0{hex}")
@@ -114,7 +114,7 @@ fn seed_bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// O que o teste contou.
+/// What the test counted.
 #[derive(Default, Debug)]
 struct Stats {
     calls: usize,
@@ -124,22 +124,22 @@ struct Stats {
     /// Calls in which the perspective sees a card on the table of another hero (a played slot or the
     /// discard pile): the case the visibility rule is about.
     on_table: usize,
-    /// Quantas vezes o Python achou as hipóteses por cada caminho (`E` itens exatos, `A` itens com
-    /// sobra de efeito, `F` só as reveladas, `N` herói fora do padrão), e quantas não acharam
-    /// nenhuma (`empty`) ou o herói nem segue o upgrade comum (`no_structure`).
+    /// How many times Python found the hypotheses by each path (`E` exact items, `A` items with
+    /// an effect's spare, `F` only the revealed ones, `N` a non-standard hero), and how many found
+    /// none (`empty`) or the hero does not even follow the ordinary upgrade (`no_structure`).
     paths: BTreeMap<char, usize>,
     empty: usize,
     no_structure: usize,
-    /// Chamadas com algum herói que já fechou o planejamento ou passou.
+    /// Calls with some hero who has already closed planning or passed.
     with_done: usize,
     with_pass: usize,
-    /// Chamadas com `force` (caminhos de reserva) e com `prep` (herói de duas cartas que terminou).
+    /// Calls with `force` (fallback paths) and with `prep` (a two-card hero who finished).
     forced: usize,
     prepared: usize,
     games: usize,
 }
 
-/// Confere as chamadas gravadas de uma partida, cada uma no estado da decisão em que foi feita.
+/// Checks the recorded calls of a game, each in the state of the decision where it was made.
 struct Check<'a> {
     name: &'a str,
     calls: BTreeMap<u64, Vec<&'a Value>>,
@@ -152,8 +152,11 @@ struct Check<'a> {
 
 impl Check<'_> {
     fn one(&mut self, game: &Game, truth: &State, call: &Value, key: (u64, usize)) {
-        let at = format!("{} decisão {} perspectiva {}", self.name, self.n, call["p"]);
-        // `prep`: o herói de duas cartas avisou "terminei" antes da chamada.
+        let at = format!(
+            "{} decision {} perspective {}",
+            self.name, self.n, call["p"]
+        );
+        // `prep`: the two-card hero said "I'm done" before the call.
         let prepared;
         let st = match call["prep"].as_str() {
             Some(done) => {
@@ -164,7 +167,7 @@ impl Check<'_> {
                 assert_eq!(
                     copy.phase,
                     Phase::Planning,
-                    "{at}: o `terminei` fechou o planejamento"
+                    "{at}: the `terminei` (I'm done) closed the planning"
                 );
                 self.stats.prepared += 1;
                 prepared = copy;
@@ -172,19 +175,19 @@ impl Check<'_> {
             }
             None => truth,
         };
-        let hero = call["p"].as_str().expect("herói");
+        let hero = call["p"].as_str().expect("hero");
         let perspective = game
             .heroes
             .iter()
             .position(|h| h.id == hero)
-            .unwrap_or_else(|| panic!("{at}: herói desconhecido")) as u8;
+            .unwrap_or_else(|| panic!("{at}: unknown hero")) as u8;
         let mut rng =
-            PyRandom::from_magnitude_be(&seed_bytes(call["seed"].as_str().expect("semente")));
+            PyRandom::from_magnitude_be(&seed_bytes(call["seed"].as_str().expect("seed")));
         let skip = call["skip"].as_u64().expect("skip");
         for _ in 0..skip {
             rng.getrandbits(32);
         }
-        assert_eq!(rng.words_drawn(), skip, "{at}: posição inicial");
+        assert_eq!(rng.words_drawn(), skip, "{at}: starting position");
 
         let before = format!("{st:?}");
         let world = match call["force"].as_u64() {
@@ -194,8 +197,8 @@ impl Check<'_> {
             }
             None => determinize(game, st, perspective, &mut rng),
         }
-        .unwrap_or_else(|e| panic!("{at}: o sorteio falhou: {e}"));
-        assert_eq!(format!("{st:?}"), before, "{at}: o estado verdadeiro mudou");
+        .unwrap_or_else(|e| panic!("{at}: the draw failed: {e}"));
+        assert_eq!(format!("{st:?}"), before, "{at}: the true state changed");
         let after = rng.words_drawn();
         match self.record.as_mut() {
             Some(record) => {
@@ -204,23 +207,23 @@ impl Check<'_> {
             None => assert_eq!(
                 after,
                 call["after"].as_u64().expect("after"),
-                "{at}: o gerador parou em outra posição (palavras de 32 bits)"
+                "{at}: the generator stopped at another position (32-bit words)"
             ),
         }
 
         if call["phase"] != "PLANNING" {
-            // Fora do planejamento é só uma cópia.
+            // Outside planning it is just a copy.
             assert_eq!(
                 format!("{world:?}"),
                 before,
-                "{at}: a cópia não é igual ao estado"
+                "{at}: the copy is not equal to the state"
             );
         } else {
             let mine = dump(game, &world);
             let mut mine_others = mine.clone();
             mine_others["heroes"]
                 .as_object_mut()
-                .expect("heróis")
+                .expect("heroes")
                 .remove(hero);
             match self.record.as_mut() {
                 Some(record) => {
@@ -235,14 +238,14 @@ impl Check<'_> {
                     }
                 }
             }
-            // O herói da perspectiva fica como estava.
+            // The perspective hero stays as it was.
             let seen = dump(game, st);
             assert_eq!(
                 mine["heroes"][hero], seen["heroes"][hero],
-                "{at}: a perspectiva mudou"
+                "{at}: the perspective changed"
             );
-            // Nada fora do que o Python grava mudou: devolvidos os campos sorteados ao que eram,
-            // a cópia é o estado verdadeiro, byte a byte do `Debug`.
+            // Nothing outside what Python records changed: with the drawn fields returned to what they were,
+            // the copy is the true state, byte for byte of the `Debug`.
             let mut rest = world.clone();
             for h in 0..game.heroes.len() {
                 let (mine, theirs) = (&mut rest.heroes[h], &st.heroes[h]);
@@ -260,7 +263,7 @@ impl Check<'_> {
             assert_eq!(
                 format!("{rest:?}"),
                 before,
-                "{at}: o sorteio mexeu no que não devia"
+                "{at}: the draw touched what it should not"
             );
             // The visibility rule (B12): whatever the perspective sees lying on the table (the played
             // slots and the discard pile, in order) is the same in the drawn world, and so is the
@@ -284,7 +287,7 @@ impl Check<'_> {
             );
             assert!(
                 true_view == drawn_view,
-                "{at}: a visão da perspectiva mudou com o sorteio\n{}",
+                "{at}: the perspective's view changed with the draw\n{}",
                 describe(&drawn_view, &true_view)
             );
             let others = |h: &usize| *h != perspective as usize;
@@ -320,7 +323,7 @@ impl Check<'_> {
                 let kind = step[1]
                     .as_str()
                     .and_then(|k| k.chars().next())
-                    .expect("caminho");
+                    .expect("path");
                 *self.stats.paths.entry(kind).or_default() += 1;
                 match step[2].as_u64() {
                     None => self.stats.no_structure += 1,
@@ -333,7 +336,7 @@ impl Check<'_> {
     }
 }
 
-/// A primeira diferença entre dois JSON, com o caminho.
+/// The first difference between two JSONs, with the path.
 fn describe(mine: &Value, theirs: &Value) -> String {
     fn walk(path: &str, a: &Value, b: &Value) -> Option<String> {
         match (a, b) {
@@ -345,12 +348,12 @@ fn describe(mine: &Value, theirs: &Value) -> String {
                                 return Some(d);
                             }
                         }
-                        None => return Some(format!("{path}/{k}: só no Rust")),
+                        None => return Some(format!("{path}/{k}: only in Rust")),
                     }
                 }
                 y.keys()
                     .find(|k| !x.contains_key(*k))
-                    .map(|k| format!("{path}/{k}: só no Python"))
+                    .map(|k| format!("{path}/{k}: only in Python"))
             }
             (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
                 .iter()
@@ -361,7 +364,7 @@ fn describe(mine: &Value, theirs: &Value) -> String {
             _ => Some(format!("{path}: Rust {a}, Python {b}")),
         }
     }
-    walk("", mine, theirs).unwrap_or_else(|| "(igual)".into())
+    walk("", mine, theirs).unwrap_or_else(|| "(equal)".into())
 }
 
 impl Observer for Check<'_> {
@@ -375,7 +378,7 @@ impl Observer for Check<'_> {
     }
 }
 
-/// Refaz a partida `source` (do B0) e confere as chamadas gravadas dela.
+/// Redoes game `source` (from B0) and checks its recorded calls.
 /// What recording keeps of a game: by (decision, call in the decision), the draw and the generator's
 /// position.
 type Drawn = BTreeMap<(u64, usize), (Option<Value>, u64)>;
@@ -388,10 +391,10 @@ fn replay(
     stats: &mut Stats,
     record: bool,
 ) -> Option<Drawn> {
-    let name = source["name"].as_str().expect("nome");
+    let name = source["name"].as_str().expect("name");
     let (game, mut st, seed) = start(heroes, source);
     let mut by_decision: BTreeMap<u64, Vec<&Value>> = BTreeMap::new();
-    for call in calls["calls"].as_array().expect("chamadas") {
+    for call in calls["calls"].as_array().expect("calls") {
         by_decision
             .entry(call["n"].as_u64().expect("n"))
             .or_default()
@@ -417,7 +420,7 @@ fn replay(
         let mut tape = Tape::new(
             source["decisions"]
                 .as_array()
-                .expect("decisões")
+                .expect("decisions")
                 .iter()
                 .map(recorded)
                 .collect(),
@@ -428,7 +431,7 @@ fn replay(
     }
     assert!(
         check.calls.is_empty(),
-        "{name}: chamadas de decisões que a partida não teve"
+        "{name}: calls for decisions the game did not have"
     );
     assert_eq!(check.stats.calls, total, "{name}");
     stats.calls += check.stats.calls;
@@ -464,19 +467,19 @@ fn check_file(file: &str, mut out: Option<&mut Vec<Value>>) -> Stats {
         out.push(header);
     }
     for rec in &recorded_calls[1..] {
-        let source = rec["source"].as_str().expect("fonte").to_string();
+        let source = rec["source"].as_str().expect("source").to_string();
         let games = sources
             .entry(source.clone())
             .or_insert_with(|| lines(&source));
         let game = games
             .iter()
             .find(|g| g["name"] == rec["name"])
-            .unwrap_or_else(|| panic!("{file}: {} não está em {source}", rec["name"]));
+            .unwrap_or_else(|| panic!("{file}: {} is not in {source}", rec["name"]));
         let drawn = replay(&heroes, game, &source, rec, &mut stats, out.is_some());
         if let (Some(out), Some(drawn)) = (out.as_deref_mut(), drawn) {
             let mut copy = rec.clone();
             let mut next: BTreeMap<u64, usize> = BTreeMap::new();
-            for call in copy["calls"].as_array_mut().expect("chamadas") {
+            for call in copy["calls"].as_array_mut().expect("calls") {
                 let n = call["n"].as_u64().expect("n");
                 let i = next.entry(n).or_default();
                 let (res, after) = drawn[&(n, *i)].clone();
@@ -495,23 +498,26 @@ fn check_file(file: &str, mut out: Option<&mut Vec<Value>>) -> Stats {
 #[test]
 fn the_draws_match_the_recorded_ones_in_the_games() {
     let stats = check_file("oculto-jogos.jsonl.gz", None);
-    eprintln!("jogos: {stats:?}");
+    eprintln!("games: {stats:?}");
     assert_eq!(stats.games, 25);
-    assert_eq!(stats.planning, 4879, "as chamadas gravadas");
-    assert!(stats.pending_perspective > 100, "perspectiva já confirmada");
+    assert_eq!(stats.planning, 4879, "the recorded calls");
+    assert!(
+        stats.pending_perspective > 100,
+        "perspective already confirmed"
+    );
     assert!(
         stats.with_two_cards > 0,
-        "nenhuma chamada com a segunda carta (Emmitt)"
+        "no call with the second card (Emmitt)"
     );
-    assert!(stats.with_pass > 0, "nenhuma chamada com herói que passou");
-    assert!(stats.prepared > 0, "nenhuma chamada com o `terminei`");
+    assert!(stats.with_pass > 0, "no call with a hero who passed");
+    assert!(stats.prepared > 0, "no call with the `terminei`");
     for path in ['E', 'A', 'F', 'N'] {
         assert!(
             stats.paths.get(&path).is_some_and(|&n| n > 100),
-            "o caminho {path} das hipóteses quase não aparece"
+            "the hypotheses path {path} barely shows up"
         );
     }
-    assert!(stats.forced > 1000, "os caminhos de reserva forçados");
+    assert!(stats.forced > 1000, "the forced fallback paths");
     assert!(
         stats.on_table > 2000,
         "few calls with a card on the table to protect: {}",
@@ -522,13 +528,13 @@ fn the_draws_match_the_recorded_ones_in_the_games() {
 #[test]
 fn the_draws_equal_the_python_ones_in_the_search() {
     let stats = check_file("oculto-busca.jsonl.gz", None);
-    eprintln!("busca: {stats:?}");
+    eprintln!("search: {stats:?}");
     assert_eq!(stats.games, 5);
-    assert_eq!(stats.calls, 1828, "as chamadas gravadas");
+    assert_eq!(stats.calls, 1828, "the recorded calls");
     assert_eq!(stats.planning, 672);
 }
 
-/// Os dois erros do Python (`ValueError` e fora do planejamento nada a sortear) sem gastar palavra.
+/// Python's two errors (`ValueError` and nothing to draw outside planning) without spending a word.
 #[test]
 fn an_unknown_perspective_fails_in_planning_and_outside_it_is_only_a_copy() {
     let (game, mut st, _) = start(
@@ -544,9 +550,9 @@ fn an_unknown_perspective_fails_in_planning_and_outside_it_is_only_a_copy() {
         determinize(&game, &st, 9, &mut rng).err(),
         Some(goa2_bot::determinize::Error::UnknownHero(9))
     );
-    // Fora do planejamento a perspectiva nem é olhada: é a cópia, sem sorteio.
+    // Outside planning the perspective is not even looked at: it is the copy, without a draw.
     st.phase = Phase::Resolution;
-    let world = determinize(&game, &st, 9, &mut rng).expect("cópia");
+    let world = determinize(&game, &st, 9, &mut rng).expect("copy");
     assert_eq!(format!("{world:?}"), format!("{st:?}"));
     assert_eq!(rng.words_drawn(), 0);
 }
@@ -717,9 +723,9 @@ fn record_again() {
     }
 }
 
-// ---- A régua ----------------------------------------------------------------------------------
+// ---- The benchmark ----------------------------------------------------------------------------------
 
-/// Um campo de `/proc/self/status` em kB (`VmHWM`, `VmRSS`); 0 fora do Linux.
+/// A `/proc/self/status` field in kB (`VmHWM`, `VmRSS`); 0 outside Linux.
 fn vm_kb(field: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
@@ -737,10 +743,10 @@ fn vm_kb(field: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// A mesa de uma partida da régua: o nome da mesa (`1v1`), a partida e os estados de planejamento.
+/// The table of a benchmark game: the table's name (`1v1`), the game and the planning states.
 type Table = (String, Game, Vec<(State, u8)>);
 
-/// Guarda o estado de cada decisão de planejamento, com o herói que decide.
+/// Stores the state of each planning decision, with the hero who decides.
 struct Collect(Vec<(State, u8)>);
 
 impl Observer for Collect {
@@ -751,13 +757,13 @@ impl Observer for Collect {
     }
 }
 
-/// Chamadas do `determinize` por segundo nos estados de planejamento das 16 partidas da regra de
-/// bolso (o que o Python mede em `tools/conferencia/bot/regua_oculto.py`), com o gerador vivendo a
-/// passada inteira. Só cronometra o sorteio; o estado de cada decisão é guardado antes, fora do
-/// tempo. Rode num núcleo só:
+/// `determinize` calls per second on the planning states of the 16 rule-of-thumb
+/// games (what Python measures in `tools/conferencia/bot/regua_oculto.py`), with the generator living the
+/// whole pass. It only times the draw; each decision's state is stored beforehand, outside the
+/// timing. Run on a single core:
 /// `taskset -c 5 nice -n 19 cargo test --release -p goa2-bot --test hidden hidden_ruler -- --ignored --nocapture`.
 #[test]
-#[ignore = "régua: mede, não confere"]
+#[ignore = "benchmark: measures, does not check"]
 fn hidden_ruler() {
     let heroes = heroes();
     let source = lines("regra-de-bolso.jsonl.gz");
@@ -767,7 +773,7 @@ fn hidden_ruler() {
         let mut tape = Tape::new(
             rec["decisions"]
                 .as_array()
-                .expect("decisões")
+                .expect("decisions")
                 .iter()
                 .map(recorded)
                 .collect(),
@@ -777,8 +783,8 @@ fn hidden_ruler() {
             max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
             ..Limits::default()
         };
-        play(&game, &mut st, &mut tape, limits, &mut collect).expect("joga");
-        let size = |side: &str| rec[side].as_array().expect("time").len();
+        play(&game, &mut st, &mut tape, limits, &mut collect).expect("plays");
+        let size = |side: &str| rec[side].as_array().expect("team").len();
         tables.push((format!("{}v{}", size("red"), size("blue")), game, collect.0));
     }
     let calls: usize = tables.iter().map(|t| t.2.len()).sum();
@@ -792,7 +798,7 @@ fn hidden_ruler() {
         for (table, game, states) in &tables {
             let t0 = std::time::Instant::now();
             for (st, p) in states {
-                std::hint::black_box(determinize(game, st, *p, &mut rng).expect("sorteio"));
+                std::hint::black_box(determinize(game, st, *p, &mut rng).expect("draw"));
             }
             let e = by_table.entry(table.as_str()).or_default();
             e.0 += states.len();
@@ -801,7 +807,7 @@ fn hidden_ruler() {
         let secs = start_pass.elapsed().as_secs_f64();
         speeds.push(calls as f64 / secs);
         eprintln!(
-            "passada {pass}: {:.0} chamadas/s ({:.1} µs por chamada)",
+            "pass {pass}: {:.0} calls/s ({:.1} µs per call)",
             calls as f64 / secs,
             1e6 * secs / calls as f64
         );
@@ -816,20 +822,20 @@ fn hidden_ruler() {
         }
         if pass == 0 {
             eprintln!(
-                "VmRSS depois da primeira passada: {} kB (antes {rss_before} kB)",
+                "VmRSS after the first pass: {} kB (before {rss_before} kB)",
                 vm_kb("VmRSS")
             );
         }
     }
     speeds.sort_by(f64::total_cmp);
     eprintln!(
-        "{calls} chamadas por passada; mediana {:.0}/s, pior {:.0}/s, melhor {:.0}/s",
+        "{calls} calls per pass; median {:.0}/s, worst {:.0}/s, best {:.0}/s",
         speeds[speeds.len() / 2],
         speeds[0],
         speeds[speeds.len() - 1]
     );
     for (table, n, us) in &best.1 {
-        eprintln!("  {table}: {n} chamadas, {us:.1} µs por chamada (melhor passada)");
+        eprintln!("  {table}: {n} calls, {us:.1} µs per call (best pass)");
     }
     eprintln!(
         "VmRSS no fim {} kB, VmHWM {} kB",

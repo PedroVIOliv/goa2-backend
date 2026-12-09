@@ -1,11 +1,11 @@
-//! A tradução da posição para a rede (B4): do estado do motor aos tensores que o treino do Python
-//! grava, idênticos bit a bit (as linhas `t/…`, `r/…`, `d/…`, `c/…`, `v/…` dos `.npz`).
+//! The translation of the position for the network (B4): from the engine's state to the tensors that Python's training
+//! records, bit-for-bit identical (the `t/…`, `r/…`, `d/…`, `c/…`, `v/…` rows of the `.npz`).
 //!
-//! - `schema`: os dois esquemas do modelo (`decision_schema.json`, `stable_value_schema.json`);
-//! - `blake2b`, `hash`: o hash de texto das colunas `hashed`, à mão;
-//! - `canon`: o JSON canônico (a ordem das cartas viradas).
+//! - `schema`: the model's two schemas (`decision_schema.json`, `stable_value_schema.json`);
+//! - `blake2b`, `hash`: the text hash of the `hashed` columns, by hand;
+//! - `canon`: the canonical JSON (the order of the turned cards).
 //!
-//! Referência: `automata/observation/` e `automata/models/shared_encoder/schema/` do Python.
+//! Reference: Python's `automata/observation/` and `automata/models/shared_encoder/schema/`.
 
 pub mod blake2b;
 pub mod boundary;

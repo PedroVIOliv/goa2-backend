@@ -1,18 +1,18 @@
-"""A régua do Python para a busca de produção hybrid (B9): decisões por segundo com a rede.
+"""Python's benchmark for the production hybrid search (B9): decisions per second with the network.
 
-O mesmo que `regua_busca.py` (as mesmas três partidas do B0, as mesmas posições de planejamento
-amostradas, uma em `PASSO`, no máximo `TETO` por partida), mas com a folha de produção do gerador
-hybrid (`native_generation._hybrid_agent`): a regra de bolso joga até a próxima fronteira estável e
-a rede (h3-b, CPU, uma thread) dá a nota. Só a busca é cronometrada. A busca é a de 9 simulações com
-`skip_settled_roots`, como no gerador.
+The same as `regua_busca.py` (the same three B0 games, the same sampled planning positions,
+one in `PASSO`, at most `TETO` per game), but with the production leaf of the hybrid
+generator (`native_generation._hybrid_agent`): the rule of thumb plays to the next stable boundary and
+the network (h3-b, CPU, one thread) gives the score. Only the search is timed. The search is the 9-simulation one with
+`skip_settled_roots`, as in the generator.
 
-Além do tempo por decisão, divide o tempo das folhas em três partes (o que a seção 3.7 do documento
-chama de regra de bolso, tradução e rede): `HybridLeaf.evaluate` inteiro, a tradução
-(`encode_stable_value` e `collate_stable_values`) e a rede (`forward_stable_value`). O resto,
-`evaluate` menos as três, é a regra de bolso da folha (o jogo até a fronteira estável).
+Besides the time per decision, it splits the leaves' time into three parts (what section 3.7 of the document
+calls rule of thumb, translation and network): the whole `HybridLeaf.evaluate`, the translation
+(`encode_stable_value` and `collate_stable_values`) and the network (`forward_stable_value`). The rest,
+`evaluate` minus the three, is the leaf's rule of thumb (the game up to the stable boundary).
 
   taskset -c 6 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/regua_hibrida.py \\
-      --out regua-hibrida.json [--passadas 2] [--jogos nome,nome]
+      --out regua-hibrida.json [--passadas 2] [--jogos name,name]
 """
 
 import argparse
@@ -34,7 +34,7 @@ SIMULACOES = (9,)
 
 
 def runtime_da_partida(vermelho, azul, mapa):
-    """O `Gen1SharedEncoderRuntime` de `native_generation._artifact_runtime`, para estes heróis."""
+    """The `Gen1SharedEncoderRuntime` of `native_generation._artifact_runtime`, for these heroes."""
     from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
     from automata.training.native_gen1 import (
         current_gen1_runtime_requirements,
@@ -60,7 +60,7 @@ def runtime_da_partida(vermelho, azul, mapa):
 
 
 def agente(iteracoes: int, runtime):
-    """O `ISMCTSAgent` de `native_generation._hybrid_agent`, sem o gravador por cima."""
+    """The `ISMCTSAgent` of `native_generation._hybrid_agent`, without the recorder on top."""
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.agents.ismcts_agent import ISMCTSAgent
     from automata.search.config import PROD_EVIDENCE_Z
@@ -98,8 +98,8 @@ def agente(iteracoes: int, runtime):
 
 
 class Folhas:
-    """Cronometra as folhas: `HybridLeaf.evaluate` inteiro e, dentro dele, a tradução
-    (`encode_stable_value` mais `collate_stable_values`) e a rede (`forward_stable_value`)."""
+    """Times the leaves: the whole `HybridLeaf.evaluate` and, inside it, the translation
+    (`encode_stable_value` plus `collate_stable_values`) and the network (`forward_stable_value`)."""
 
     def __init__(self):
         from automata.models.shared_encoder import gen1_runtime
@@ -139,7 +139,7 @@ class Folhas:
 
 
 class Cronometro:
-    """O `decision_observer`: em cada posição amostrada, roda a busca e cronometra."""
+    """The `decision_observer`: at each sampled position, runs the search and times it."""
 
     def __init__(self, ag, contador, folhas):
         self.ag, self.contador, self.folhas = ag, contador, folhas
@@ -164,7 +164,7 @@ class Cronometro:
         self.ag.choose_planning(state, hero)
         dt = time.perf_counter() - t0
         if comum.crc(__import__("trace_games").digest(state)) != antes:
-            raise RuntimeError("a busca mudou o estado do jogo")
+            raise RuntimeError("the search changed the game state")
         l = self.linha
         sims = self.contador.n - sims0
         l["decisions"] += 1
@@ -214,7 +214,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--passadas", type=int, default=2)
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: as 3)")
+    ap.add_argument("--jogos", help="comma-separated names (default: the 3)")
     args = ap.parse_args()
 
     import torch

@@ -1,18 +1,18 @@
-"""Sonda do CORS opcional (`GOA2_CORS_ORIGINS`, `GOA2_CORS_ORIGIN_REGEX`): o mesmo roteiro nos dois
-servidores, saída comparável.
+"""Probe of the optional CORS (`GOA2_CORS_ORIGINS`, `GOA2_CORS_ORIGIN_REGEX`): the same script on both
+servers, comparable output.
 
-Sobe-se cada servidor com as mesmas variáveis e roda-se este roteiro em cada um; as duas saídas têm de
-ser idênticas (`diff`). Sem as variáveis (`--desligado`) nenhum cabeçalho CORS pode aparecer e o
-preflight não é atendido.
+Each server is brought up with the same variables and this script runs on each one; the two outputs have to
+be identical (`diff`). Without the variables (`--desligado`) no CORS header may appear and the
+preflight is not served.
 
-Uso (porta do servidor, com as variáveis abaixo no ambiente dele):
-  GOA2_CORS_ORIGINS="http://app.test, http://outra.test" \
+Usage (server port, with the variables below in its environment):
+  GOA2_CORS_ORIGINS="http://app.test, http://other.test" \
   GOA2_CORS_ORIGIN_REGEX='https://.*\\.dev\\.test(:\\d+)?' \
-  python3 tools/servidor/sonda_cors.py <porta> [--desligado] > saida.txt
+  python3 tools/servidor/sonda_cors.py <port> [--desligado] > output.txt
 
-Cada caso é um pedido cru (um `http.client`, sem nenhuma conversa de proxy) e a saída mostra o status, o
-corpo curto e os cabeçalhos que o CORS mexe (`access-control-*`, `vary`); `date`, `server` e o
-tamanho do corpo de um 200 comum ficam de fora.
+Each case is a raw request (an `http.client`, with no proxy conversation) and the output shows the status, the
+short body and the headers that CORS touches (`access-control-*`, `vary`); `date`, `server` and the
+body size of an ordinary 200 stay out.
 """
 
 import http.client
@@ -22,13 +22,13 @@ PORT = int(sys.argv[1])
 SHOWN = ("vary", "content-type", "content-length")
 
 ORIGINS = [
-    ("lista", "http://app.test"),
-    ("lista (2)", "http://outra.test"),
+    ("list", "http://app.test"),
+    ("list (2)", "http://other.test"),
     ("regex", "https://x.dev.test"),
-    ("regex com porta", "https://x.dev.test:8443"),
-    ("regex sem casar", "http://x.dev.test"),
+    ("regex with port", "https://x.dev.test:8443"),
+    ("regex that does not match", "http://x.dev.test"),
     ("fora", "http://evil.test"),
-    ("com barra no fim", "http://app.test/"),
+    ("with trailing slash", "http://app.test/"),
     ("null", "null"),
 ]
 
@@ -49,9 +49,9 @@ def call(method, path, headers=None, body=None):
 
 def case(label, method, path, headers=None, body=None):
     status, shown, data = call(method, path, headers, body)
-    # O corpo de um 200 comum é uma lista de heróis: só o tamanho muda com a versão dos dados.
+    # The body of an ordinary 200 is a list of heroes: only the size changes with the data version.
     if path == "/heroes" and status == 200:
-        data = "<heróis>"
+        data = "<heroes>"
         shown = [(k, v) for k, v in shown if k != "content-length"]
     print(f"-- {label}: {method} {path} {headers or ''}")
     print(f"   {status} {data[:80]!r}")
@@ -60,8 +60,8 @@ def case(label, method, path, headers=None, body=None):
 
 
 if "--desligado" in sys.argv:
-    case("sem Origin", "GET", "/heroes")
-    case("com Origin", "GET", "/heroes", {"Origin": "http://app.test"})
+    case("without Origin", "GET", "/heroes")
+    case("with Origin", "GET", "/heroes", {"Origin": "http://app.test"})
     case(
         "preflight",
         "OPTIONS",
@@ -74,18 +74,18 @@ if "--desligado" in sys.argv:
     )
     sys.exit()
 
-case("sem Origin", "GET", "/heroes")
+case("without Origin", "GET", "/heroes")
 for name, origin in ORIGINS:
-    case(f"simples, origem {name}", "GET", "/heroes", {"Origin": origin})
-case("simples, 404", "GET", "/nao-existe", {"Origin": "http://app.test"})
-case("simples, 404, origem fora", "GET", "/nao-existe", {"Origin": "http://evil.test"})
-case("simples, 405", "PUT", "/games", {"Origin": "http://app.test"})
-case("simples, 422", "POST", "/games", {"Origin": "http://app.test", "Content-Type": "application/json"}, '{"map_name":3}')
-case("OPTIONS sem pedir método (não é preflight)", "OPTIONS", "/games", {"Origin": "http://app.test"})
-case("OPTIONS sem Origin", "OPTIONS", "/games", {"Access-Control-Request-Method": "POST"})
+    case(f"simple, origin {name}", "GET", "/heroes", {"Origin": origin})
+case("simple, 404", "GET", "/does-not-exist", {"Origin": "http://app.test"})
+case("simple, 404, foreign origin", "GET", "/does-not-exist", {"Origin": "http://evil.test"})
+case("simple, 405", "PUT", "/games", {"Origin": "http://app.test"})
+case("simple, 422", "POST", "/games", {"Origin": "http://app.test", "Content-Type": "application/json"}, '{"map_name":3}')
+case("OPTIONS without asking for a method (not a preflight)", "OPTIONS", "/games", {"Origin": "http://app.test"})
+case("OPTIONS without Origin", "OPTIONS", "/games", {"Access-Control-Request-Method": "POST"})
 for name, origin in ORIGINS:
     case(
-        f"preflight, origem {name}",
+        f"preflight, origin {name}",
         "OPTIONS",
         "/games",
         {
@@ -96,19 +96,19 @@ for name, origin in ORIGINS:
     )
 for method in ("GET", "PUT", "PATCH", "DELETE", "HEAD", "TRACE", "CONNECT", "post", "FOO"):
     case(
-        f"preflight, método {method}",
+        f"preflight, method {method}",
         "OPTIONS",
         "/games/abc/ready",
         {"Origin": "http://app.test", "Access-Control-Request-Method": method},
     )
 case(
-    "preflight sem cabeçalhos pedidos",
+    "preflight without requested headers",
     "OPTIONS",
     "/heroes",
     {"Origin": "http://app.test", "Access-Control-Request-Method": "GET"},
 )
 case(
-    "preflight de rede privada",
+    "preflight for a private network",
     "OPTIONS",
     "/heroes",
     {
@@ -118,7 +118,7 @@ case(
     },
 )
 case(
-    "preflight de tudo errado",
+    "preflight with everything wrong",
     "OPTIONS",
     "/heroes",
     {
@@ -128,8 +128,8 @@ case(
     },
 )
 case(
-    "preflight de rota que não existe",
+    "preflight for a route that does not exist",
     "OPTIONS",
-    "/nao-existe",
+    "/does-not-exist",
     {"Origin": "http://app.test", "Access-Control-Request-Method": "GET"},
 )

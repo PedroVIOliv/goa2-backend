@@ -1,18 +1,18 @@
-"""Compara as gravações de `fecho_partida.py` do servidor Python e do Rust, quadro a quadro, por conexão (F14).
+"""Compares the recordings of `fecho_partida.py` from the Python and Rust servers, frame by frame, per connection (F14).
 
-Usa as regras de `comparar_sessoes.py` sem copiá-las: o arquivo é carregado como texto, sem a chamada
-final de `main()`, e o `cmp_frame` dele confere cada par de quadros (a lista de diferenças permitidas,
-a tradução dos ids sorteados pelo primeiro aparecimento, o `clock`, os eventos). A diferença daqui é só
-o fluxo: uma partida inteira tem de 40 mil a 80 mil quadros de uns 100 KB, que não cabem na memória,
-então cada conexão é lida em duas passadas (as assinaturas, depois os pares alinhados) em vez de
-carregada inteira. O que `comparar_sessoes.py` confere por texto (`sonda.txt`) é conferido aqui linha a
-linha.
+Uses the rules of `comparar_sessoes.py` without copying them: the file is loaded as text, without the final
+call to `main()`, and its `cmp_frame` checks each pair of frames (the list of allowed differences,
+the translation of drawn ids by first appearance, the `clock`, the events). The difference here is only
+the flow: a whole game has 40 thousand to 80 thousand frames of about 100 KB, which do not fit in memory,
+so each connection is read in two passes (the signatures, then the aligned pairs) instead of
+loaded whole. What `comparar_sessoes.py` checks by text (`sonda.txt`) is checked here line by
+line.
 
-Uso:
-  python3 tools/servidor/fecho_comparar.py <pasta do Python> <pasta do Rust> [rótulo ...] [--paralelo N]
+Usage:
+  python3 tools/servidor/fecho_comparar.py <Python folder> <Rust folder> [label ...] [--paralelo N]
 
-Cada pasta é a saída de `fecho_partida.py` (uma subpasta por partida). Sem rótulos compara todas as
-partidas que existem nas duas. Código de saída 1 com qualquer diferença fora da lista da seção 7.
+Each folder is the output of `fecho_partida.py` (one subfolder per game). Without labels it compares all the
+games that exist on both. Exit code 1 with any difference outside the section 7 list.
 """
 
 import argparse
@@ -29,10 +29,10 @@ SIG = re.compile(r'"sig":"((?:[^"\\]|\\.)*)"')
 
 
 def carregar_comparador():
-    """As funções de `comparar_sessoes.py` num espaço próprio (o arquivo chama `main()` no fim)."""
+    """The functions of `comparar_sessoes.py` in a namespace of their own (the file calls `main()` at the end)."""
     src = open(COMPARADOR, encoding="utf-8").read().rstrip()
     if not src.endswith("\nmain()"):
-        raise SystemExit("comparar_sessoes.py mudou: não termina mais em `main()`; ajuste fecho_comparar.py")
+        raise SystemExit("comparar_sessoes.py changed: it no longer ends in `main()`; adjust fecho_comparar.py")
     ns = {"__name__": "comparar_sessoes", "__file__": COMPARADOR}
     exec(compile(src[: -len("main()")], COMPARADOR, "exec"), ns)  # noqa: S102
     return ns
@@ -64,7 +64,7 @@ def comparar_jogo(args):
     for conn in conns:
         path_py, path_rs = (os.path.join(d, f"{conn}.jsonl.gz") for d in (dir_py, dir_rs))
         if not (os.path.exists(path_py) and os.path.exists(path_rs)):
-            differ(conn, os.path.exists(path_py), os.path.exists(path_rs), "conexão só de um lado (Python | Rust)")
+            differ(conn, os.path.exists(path_py), os.path.exists(path_rs), "connection on one side only (Python | Rust)")
             continue
         sig_a, sig_b = assinaturas(path_py), assinaturas(path_rs)
         total += len(sig_a)
@@ -77,8 +77,8 @@ def comparar_jogo(args):
                 if tag == "equal":
                     pares += list(zip(range(i1, i2), range(j1, j2)))
                 else:
-                    differ(f"{conn} quadros {i1}..{i2} (Python) x {j1}..{j2} (Rust)", sig_a[i1:i2][:12],
-                           sig_b[j1:j2][:12], "sequência de mensagens diferente")
+                    differ(f"{conn} frames {i1}..{i2} (Python) x {j1}..{j2} (Rust)", sig_a[i1:i2][:12],
+                           sig_b[j1:j2][:12], "different message sequence")
         it_a, it_b = quadros(path_py), quadros(path_rs)
         ia = ib = -1
         fa = fb = None
@@ -97,9 +97,9 @@ def comparar_jogo(args):
                 family = msg.get("family")
             elif fa["dir"] == "recv" and msg.get("type") == "OVERRIDE_RESOLVED" and msg.get("outcome") == "applied":
                 ns["state"]["rewound"] = ns["state"]["rewound"] or family == "rewind"
-    allow("ordem entre conexões diferentes: ignorada (cada conexão é comparada à parte)")
+    allow("order between different connections: ignored (each connection is compared on its own)")
 
-    # O texto das duas sondas, linha a linha (extensões negociadas, históricos, números da partida).
+    # The text of the two probes, line by line (negotiated extensions, histories, game numbers).
     linhas = []
     for d in (dir_py, dir_rs):
         with open(os.path.join(d, "sonda.txt"), encoding="utf-8") as f:
@@ -107,11 +107,11 @@ def comparar_jogo(args):
     if linhas[0] != linhas[1]:
         for k, (x, y) in enumerate(zip(linhas[0], linhas[1])):
             if x != y:
-                differ(f"sonda.txt linha {k + 1}", x[:300], y[:300], "texto da sonda")
+                differ(f"sonda.txt line {k + 1}", x[:300], y[:300], "probe text")
         if len(linhas[0]) != len(linhas[1]):
-            differ("sonda.txt", len(linhas[0]), len(linhas[1]), "número de linhas")
+            differ("sonda.txt", len(linhas[0]), len(linhas[1]), "number of lines")
     else:
-        ns["exercised"][f"linhas de sonda.txt iguais (extensões, históricos, contagens)"] += len(linhas[0])
+        ns["exercised"]["equal sonda.txt lines (extensions, histories, counts)"] += len(linhas[0])
 
     info = {}
     for lado, d in (("py", dir_py), ("rs", dir_rs)):
@@ -151,33 +151,33 @@ def main():
         py, rs = r["info"]["py"], r["info"]["rs"]
         print(f"== {r['rotulo']}: {py['setup']['map']} {len(py['setup']['red'])}x{len(py['setup']['blue'])} "
               f"{py['setup']['type']} ==")
-        print(f"   Python: {py['decisoes']} decisões, {py['quadros']} quadros, {py['segundos']} s, fim {py['fase_final']} "
-              f"{py['vencedor']}; desfazeres {py['desfazeres']}, recusas {py['recusas']}, rewinds {py['rewinds']}")
-        print(f"   Rust:   {rs['decisoes']} decisões, {rs['quadros']} quadros, {rs['segundos']} s, fim {rs['fase_final']} "
+        print(f"   Python: {py['decisoes']} decisions, {py['quadros']} frames, {py['segundos']} s, end {py['fase_final']} "
+              f"{py['vencedor']}; undos {py['desfazeres']}, refusals {py['recusas']}, rewinds {py['rewinds']}")
+        print(f"   Rust:   {rs['decisoes']} decisions, {rs['quadros']} frames, {rs['segundos']} s, end {rs['fase_final']} "
               f"{rs['vencedor']}")
-        print(f"   {r['conexoes']} conexões, {r['comparados']} pares de quadros comparados, "
-              f"{len(r['diffs'])} diferenças fora da lista")
+        print(f"   {r['conexoes']} connections, {r['comparados']} frame pairs compared, "
+              f"{len(r['diffs'])} differences outside the list")
         for path, a, b, note in r["diffs"][:15]:
             print(f"   - {path}{': ' + note if note else ''}")
             print(f"       python: {short(a)}")
             print(f"       rust:   {short(b)}")
         if len(r["diffs"]) > 15:
-            print(f"   ... e mais {len(r['diffs']) - 15}")
+            print(f"   ... and {len(r['diffs']) - 15} more")
         soma_diffs += len(r["diffs"])
         if (py["decisoes"], py["fase_final"], py["vencedor"]) != (rs["decisoes"], rs["fase_final"], rs["vencedor"]):
             soma_diffs += 1
-            print("   - o número de decisões, a fase final ou o vencedor não bate")
+            print("   - the number of decisions, the final phase or the winner does not match")
         for k, v in r["usadas"].items():
             usadas[k] = usadas.get(k, 0) + v
         for k, v in r["exercitado"].items():
             exercitado[k] = exercitado.get(k, 0) + v
-    print("\n== diferenças permitidas usadas (lista da seção 7) ==")
+    print("\n== allowed differences used (section 7 list) ==")
     for name, n in sorted(usadas.items()):
         print(f"{n:7d}  {name}")
-    print("\n== o que a comparação exercitou ==")
+    print("\n== what the comparison exercised ==")
     for name, n in sorted(exercitado.items()):
         print(f"{n:7d}  {name}")
-    print(f"\n== diferenças fora da lista: {soma_diffs} ({len(rotulos)} partidas) ==")
+    print(f"\n== differences outside the list: {soma_diffs} ({len(rotulos)} games) ==")
     sys.exit(1 if soma_diffs else 0)
 
 

@@ -1,27 +1,27 @@
-//! As sementes e a identidade da partida do gerador (B10).
+//! The seeds and the identity of the generator's game (B10).
 //!
-//! Referência: `derive_native_generation_seed` e `_game_identity` em
-//! `automata/training/native_generation.py`, `native_game_id` em `native_dataset.py`.
+//! Reference: `derive_native_generation_seed` and `_game_identity` in
+//! `automata/training/native_generation.py`, `native_game_id` in `native_dataset.py`.
 //!
-//! **Sementes.** Cada time tem três fluxos (`SEARCH`, `ACTION`, `ENVIRONMENT`), cada um com o
-//! SHA-256 do JSON canônico (chaves em ordem, sem espaço) de `{recipe, namespace, world_seed,
-//! stream}`, lido como um inteiro de 256 bits, o mais significativo primeiro. O gerador hybrid usa
-//! `SEARCH` (a semente da busca) e `ENVIRONMENT` (a regra de bolso do time); o `ACTION` só serve
-//! à busca que amostra as visitas, que o hybrid não usa.
+//! **Seeds.** Each team has three streams (`SEARCH`, `ACTION`, `ENVIRONMENT`), each one with the
+//! SHA-256 of the canonical JSON (keys in order, no space) of `{recipe, namespace, world_seed,
+//! stream}`, read as a 256-bit integer, most significant first. The hybrid generator uses
+//! `SEARCH` (the search seed) and `ENVIRONMENT` (the team's rule of thumb); `ACTION` only serves
+//! the search that samples the visits, which the hybrid does not use.
 //!
-//! **Identidade.** O `game_id` é o SHA-256 do JSON canônico dos campos da partida (a conta do
-//! Python, igual); o `search_config_id` e o `generator_config_id` são do gerador Rust (o texto
-//! que os resume é outro, o do gerador de Python depende da sua própria configuração de classes).
+//! **Identity.** The `game_id` is the SHA-256 of the canonical JSON of the game's fields (Python's
+//! computation, equal); the `search_config_id` and the `generator_config_id` are the Rust generator's (the text
+//! that summarizes them is another, the Python generator's depends on its own class configuration).
 
 use goa2::domain::board::Team;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-/// A receita da semente (`_SEED_RECIPE`).
+/// The seed recipe (`_SEED_RECIPE`).
 pub const SEED_RECIPE: &str =
     "sha256(native-gen1-generation-stream-v1,namespace,world-seed,stream)";
 
-/// Os fluxos de sorteio de um time.
+/// A team's draw streams.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Stream {
     Search,
@@ -56,11 +56,11 @@ pub fn canonical(value: &Value) -> String {
             other => other.clone(),
         }
     }
-    // Um `Value` sempre se escreve (sem número que não seja finito: o `serde_json` os recusa).
+    // A `Value` is always writable (no number that is not finite: `serde_json` refuses them).
     serde_json::to_string(&sorted(value)).unwrap_or_default()
 }
 
-/// O SHA-256 de um texto, em hexadecimal minúsculo.
+/// The SHA-256 of a text, in lowercase hexadecimal.
 pub fn sha256_hex(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
@@ -68,8 +68,8 @@ pub fn sha256_hex(text: &str) -> String {
         .collect()
 }
 
-/// A semente de 256 bits do fluxo `stream` do time `side` na partida `world_seed`, em bytes (o mais
-/// significativo primeiro), que é o que o `PyRandom::from_magnitude_be` e o `SearchBotConfig` pedem.
+/// The 256-bit seed of the `stream` stream of team `side` in game `world_seed`, in bytes (most
+/// significant first), which is what `PyRandom::from_magnitude_be` and `SearchBotConfig` ask for.
 pub fn derive(namespace: &str, world_seed: u64, side: Team, stream: Stream) -> [u8; 32] {
     let payload = json!({
         "recipe": SEED_RECIPE,
@@ -80,7 +80,7 @@ pub fn derive(namespace: &str, world_seed: u64, side: Team, stream: Stream) -> [
     Sha256::digest(canonical(&payload).as_bytes()).into()
 }
 
-/// A identidade da partida (`NativeGameIdentity`), como o `meta.json` a guarda em `game`.
+/// The game's identity (`NativeGameIdentity`), as `meta.json` stores it in `game`.
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub world_seed: u64,
@@ -124,7 +124,7 @@ impl Identity {
         map
     }
 
-    /// O `game` do `meta.json`: `game_id` primeiro, depois os campos na ordem do Python.
+    /// The `meta.json`'s `game`: `game_id` first, then the fields in Python's order.
     pub fn json(&self) -> Value {
         let mut map = Map::new();
         map.insert("game_id".into(), json!(self.game_id()));
@@ -141,8 +141,8 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Os valores vêm do `derive_native_generation_seed` do Python (a mesma conta, rodada na
-    /// referência) para o espaço de nomes `gen1-npz-v1`.
+    /// The values come from Python's `derive_native_generation_seed` (the same computation, run on the
+    /// reference) for the namespace `gen1-npz-v1`.
     #[test]
     fn the_seeds_are_the_pythons_digests() {
         let ns = "gen1-npz-v1";

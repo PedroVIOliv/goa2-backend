@@ -1,24 +1,24 @@
-"""Grava o material do teste sem motor da tradução da posição (B4 de `docs/pesquisa/bot-no-rust.md`).
+"""Records the material for the engine-free test of the position translation (B4 of `docs/pesquisa/bot-no-rust.md`).
 
-A tradução do Rust refaz os tensores que o Python grava; este material guarda o que dá para conferir
-sem jogar nada, tudo calculado pelo próprio código de produção da referência:
+Rust's translation redoes the tensors that Python records; this material keeps what can be checked
+without playing anything, all computed by the reference's own production code:
 
-- `blake2b`: o `hashlib.blake2b(payload, digest_size=16)` de entradas de vários tamanhos (a
-  fronteira de 128 bytes do bloco pesa);
-- `hash`: o vetor de `TensorFeatureSchema._hashed_string` (BLAKE2b + n-gramas de caracteres) de cada
-  texto, nos dois espaços de nomes (`ACTION` e `OPTION`), como os 32 bits de cada `float32`. Os
-  textos são todo texto de opção do material do B0 (`opts`/`legal`) e alguns casos de escape;
-- `canonico`: o `_canonical` do codificador de grafo (`json.dumps(sort_keys, separators)`) de
-  cartas mascaradas e outros valores;
-- `cartas`: cenários de cartas de um herói passados ao `_GraphBuilder._cards` de verdade: as
-  referências que saem (a numeração das cartas viradas, que vem da ordem do JSON canônico) e o que
-  cada uma carrega;
-- `vocabulario`: o índice que o esquema dá a textos de uma coluna categórica (conhecido, não
-  conhecido, ausente);
-- `mapas`: para cada mapa embutido, as referências de casa, zona e faixa na ordem em que o grafo as
-  numera (ordem de texto por bytes): o que o Rust tem de reproduzir lendo o mesmo mapa.
+- `blake2b`: the `hashlib.blake2b(payload, digest_size=16)` of inputs of several sizes (the
+  128-byte block boundary matters);
+- `hash`: the vector of `TensorFeatureSchema._hashed_string` (BLAKE2b + character n-grams) of each
+  text, in the two namespaces (`ACTION` and `OPTION`), as the 32 bits of each `float32`. The
+  texts are every option text of B0's material (`opts`/`legal`) and a few escape cases;
+- `canonico`: the graph encoder's `_canonical` (`json.dumps(sort_keys, separators)`) of
+  masked cards and other values;
+- `cartas`: card scenarios of a hero passed to the real `_GraphBuilder._cards`: the
+  references that come out (the numbering of the turned cards, which comes from the order of the canonical JSON) and what
+  each one carries;
+- `vocabulario`: the index that the schema gives to texts of a categorical column (known, not
+  known, absent);
+- `mapas`: for each embedded map, the tile, zone and lane references in the order the graph
+  numbers them (byte-wise text order): what Rust has to reproduce by reading the same map.
 
-Uso (da raiz deste repo; `regravar_bot.sh` roda este junto dos outros):
+Usage (from the root of this repo; `regravar_bot.sh` runs this one with the others):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src \\
       taskset -c 4-7,12-15 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/gravar_traducao.py \\
@@ -41,7 +41,7 @@ MODELO = comum.MODELO
 
 
 def textos_do_material() -> list[str]:
-    """Todo texto de opção do material do B0, em ordem estável, sem repetição."""
+    """Every option text of B0's material, in a stable order, without repetition."""
     vistos: dict[str, None] = {}
     for nome in ("regra-de-bolso", "busca-material", "busca-rede"):
         with gzip.open(MATERIAL / f"{nome}.jsonl.gz", "rt") as f:
@@ -54,7 +54,7 @@ def textos_do_material() -> list[str]:
                         for x in d.get(chave) or []:
                             if isinstance(x, str) and x:
                                 vistos.setdefault(x, None)
-    # Casos que o material não traz: escapes do JSON, fora do ASCII, o limite dos blocos.
+    # Cases that the material does not bring: JSON escapes, outside ASCII, the block limit.
     extras = [
         "a",
         'aspas " e barra \\',
@@ -181,7 +181,7 @@ def carta_inteira(id_: str, cor: str, tier: str, estado: str) -> dict:
 
 
 def cenarios_de_cartas() -> list[dict]:
-    """Heróis com cartas viradas em áreas e estados diferentes: o que o Rust tem de numerar igual."""
+    """Heroes with cards turned in different areas and states: what Rust has to number equally."""
     m = carta_mascarada
     heroi_a = {
         "id": "hero_a",
@@ -284,7 +284,7 @@ def cartas() -> list[dict]:
 
 
 def vocabulario() -> list[dict]:
-    """O índice que o esquema de produção dá a um texto de cada coluna categórica."""
+    """The index that the production schema gives to a text of each categorical column."""
     esquema = json.loads((MODELO / "decision_schema.json").read_text())
     casos = []
     for grupo in ("tokens", "candidates"):
@@ -304,7 +304,7 @@ def vocabulario() -> list[dict]:
 
 
 def mapas() -> list[dict]:
-    """A ordem das casas, zonas e faixas de cada mapa embutido, como o `_GraphBuilder` as numera."""
+    """The order of the tiles, zones and lanes of each embedded map, as the `_GraphBuilder` numbers them."""
     from automata.observation.graph.encoder import _tile_ref
     from goa2.engine.map_loader import load_map
 
@@ -343,7 +343,7 @@ def main() -> None:
     args.saida.parent.mkdir(parents=True, exist_ok=True)
     with gzip.GzipFile(args.saida, "wb", compresslevel=9, mtime=0) as f:
         f.write(json.dumps(material, separators=(",", ":"), ensure_ascii=True).encode())
-    print(f"{len(textos)} textos; {args.saida.stat().st_size} bytes em {args.saida}")
+    print(f"{len(textos)} texts; {args.saida.stat().st_size} bytes in {args.saida}")
 
 
 if __name__ == "__main__":

@@ -1,16 +1,16 @@
-"""Compara duas gravações de `gravar_rest.py` (a do Python e a do Rust), pedido a pedido.
+"""Compares two recordings from `gravar_rest.py` (Python's and Rust's), request by request.
 
-Uso:
+Usage:
   python3 tools/servidor/comparar_rest.py <python.jsonl> <rust.jsonl> [--tolerancia-ms N]
 
-Cada pedido tem de dar o mesmo status e o mesmo corpo. As diferenças de propósito (seção 7 de
-`docs/pesquisa/servidor-rust.md`) estão na tabela `ALLOWED`: cada entrada diz o que o Rust responde
-no lugar do que o Python responde, e é contada. Qualquer outra diferença é listada e a saída é 1.
+Each request has to give the same status and the same body. The intentional differences (section 7 of
+`docs/pesquisa/servidor-rust.md`) are in the `ALLOWED` table: each entry says what Rust answers
+in place of what Python answers, and is counted. Any other difference is listed and the exit is 1.
 
-Os tempos do relógio (`remaining_ms` e parentes) vêm do relógio de parede de cada servidor: valem
-com a tolerância de `CLOCK_TOLERANCE_MS`. As duas gravações são feitas uma depois da outra, então os
-instantes absolutos (`server_now_ms`, `deadline_ms`...) saem com a defasagem entre elas: o primeiro
-par dá a defasagem, e o resto vale com ela descontada.
+The clock times (`remaining_ms` and relatives) come from each server's wall clock: they hold
+within the tolerance of `CLOCK_TOLERANCE_MS`. The two recordings are made one after the other, so the
+absolute instants (`server_now_ms`, `deadline_ms`...) come out with the offset between them: the first
+pair gives the offset, and the rest holds with it discounted.
 """
 
 import json
@@ -19,20 +19,20 @@ import sys
 from collections import Counter
 
 CLOCK_TOLERANCE_MS = 3000
-# Uma partida inteira (`gravar_rest.py --tipo QUICK`) dura minutos, e o Python é bem mais lento que o
-# Rust: o tempo gasto em cada jogada, e com ele o relógio de cada jogador, se afasta um do outro. Para
-# esse roteiro, `--tolerancia-ms` alarga a tolerância; a forma do relógio (estado, ativo, prontos,
-# pausa) segue exata.
+# A whole game (`gravar_rest.py --tipo QUICK`) lasts minutes, and Python is much slower than
+# Rust: the time spent on each move, and with it each player's clock, drifts apart. For
+# this script, `--tolerancia-ms` widens the tolerance; the clock's shape (state, active, ready,
+# pause) stays exact.
 if "--tolerancia-ms" in sys.argv:
     i = sys.argv.index("--tolerancia-ms")
     CLOCK_TOLERANCE_MS = int(sys.argv[i + 1])
     del sys.argv[i : i + 2]
 max_clock_gap = [0]
 TIME_KEYS = re.compile(r"(_ms|_at|_seconds)$")
-EPOCH_MS = 10**12  # acima disto, o número é um instante (ms desde 1970), não uma duração
+EPOCH_MS = 10**12  # above this, the number is an instant (ms since 1970), not a duration
 offset = [None]
 
-# (rótulo da diferença, função que olha o pedido do Python e do Rust e diz se vale)
+# (difference label, function that looks at Python's and Rust's request and says whether it applies)
 ALLOWED = []
 
 
@@ -45,7 +45,7 @@ def allowed(name):
 
 
 def without_request_ids(value):
-    """O corpo sem os `request_id`: o do Python depois de uma resposta torta é outro, o do Rust o mesmo."""
+    """The body without the `request_id`s: Python's after a malformed answer is another one, Rust's the same."""
     if isinstance(value, dict):
         return {k: without_request_ids(v) for k, v in value.items() if k != "request_id"}
     if isinstance(value, list):
@@ -53,55 +53,55 @@ def without_request_ids(value):
     return value
 
 
-@allowed("pastas de partidas e de replays sem nenhuma permissão, a de logs boa (decisão do Jonathan, 09/12): o "
-         "Python sobe vazio e as partidas somem (401 `Invalid token`, a criação segue); o Rust não sobe e diz qual "
-         "pasta não se lê. Com a de logs também sem permissão os dois não sobem")
+@allowed("game and replay folders with no permission, the logs one fine (Jonathan's decision, 2026-12-09): "
+         "Python comes up empty and the games vanish (401 `Invalid token`, the creation goes on); Rust does not come up and says which "
+         "folder cannot be read. With the logs one also without permission neither comes up")
 def sem_permissao_nas_partidas(a, b):
     corpo = b["corpo"] or {}
-    return ("games+replays sem permissão" in a["rotulo"] or "com as pastas sem permissão" in a["rotulo"]) and (
+    return ("games+replays without permission" in a["rotulo"] or "with the folders without permission" in a["rotulo"]) and (
         corpo.get("subiu") is False or corpo.get("_erro") == "URLError")
 
 
-@allowed("resposta torta que o motor não lê (varredura final): o Python aceita e pergunta de novo (200, "
-         "`request_id` novo); o Rust recusa com 400 `Invalid selection` e o estado fica")
+@allowed("malformed answer that the engine does not read (final sweep): Python accepts and asks again (200, "
+         "new `request_id`); Rust refuses with 400 `Invalid selection` and the state stays")
 def torta_nao_lida(a, b):
-    return (a["rotulo"].startswith("torta ") and a["metodo"] == "POST" and a["status"] == 200
+    return (a["rotulo"].startswith("malformed ") and a["metodo"] == "POST" and a["status"] == 200
             and (a["corpo"] or {}).get("result_type") == "INPUT_NEEDED"
             and b["status"] == 400 and b["corpo"] == {"detail": "Invalid selection"})
 
 
-@allowed("visão depois de uma resposta torta (varredura final): a mesma nos dois, menos o `request_id` (o Python "
-         "tem o novo, o Rust o de antes)")
+@allowed("view after a malformed answer (final sweep): the same on both, except the `request_id` (Python "
+         "has the new one, Rust the previous one)")
 def torta_visao_depois(a, b):
-    if not (a["rotulo"].startswith("torta vê depois de ") and a["status"] == b["status"]):
+    if not (a["rotulo"].startswith("malformed sees after ") and a["status"] == b["status"]):
         return False
-    leafs = []  # com a tolerância dos tempos do relógio, como no resto
+    leafs = []  # with the tolerance of the clock times, as in the rest
     deep(without_request_ids(a["corpo"]), without_request_ids(b["corpo"]), "corpo", leafs)
     return not leafs
 
 
-@allowed("JSON aninhado além de 128 níveis (varredura final): o Python o lê (e responde pelo conteúdo ou aponta a "
-         "posição do fim); o Rust recusa com 422 `json_invalid` \"recursion limit exceeded\" (o teto do `serde_json`, "
-         "como `sala-dif-aninhado-*` no WebSocket)")
+@allowed("JSON nested beyond 128 levels (final sweep): Python reads it (and answers by the content or points to the "
+         "position of the end); Rust refuses with 422 `json_invalid` \"recursion limit exceeded\" (`serde_json`'s cap, "
+         "as `sala-dif-aninhado-*` on the WebSocket)")
 def json_aninhado(a, b):
     detail = (b["corpo"] or {}).get("detail")
     error = detail[0].get("ctx", {}).get("error", "") if isinstance(detail, list) and detail else ""
-    return a["rotulo"].startswith("json aninhado") and b["status"] == 422 and error.startswith("recursion limit exceeded")
+    return a["rotulo"].startswith("nested json") and b["status"] == 422 and error.startswith("recursion limit exceeded")
 
 
-@allowed("corpo REST acima de 2 MiB (varredura final, o teto padrão do axum): o Rust responde 413, o Python o lê")
+@allowed("REST body above 2 MiB (final sweep, axum's default cap): Rust answers 413, Python reads it")
 def corpo_grande(a, b):
-    return a["rotulo"].startswith("corpo de 3 MB") and b["status"] == 413
+    return a["rotulo"].startswith("3 MB body") and b["status"] == 413
 
 
-# Folhas que diferem de propósito: (nome, função do caminho).
+# Leaves that differ on purpose: (name, path function).
 LEAVES = [
     (
-        "json_invalid: o texto de `ctx.error` vem da biblioteca de JSON de cada lado (a posição, `loc`, bate)",
+        "json_invalid: the text of `ctx.error` comes from each side's JSON library (the position, `loc`, matches)",
         lambda path: path.endswith(".ctx.error") and ".detail[" in path,
     ),
     (
-        "reinício: o `request_id` do pedido em aberto sobrevive no Rust; o Python o refaz (`reiniciar.py`)",
+        "restart: the open request's `request_id` survives in Rust; Python redoes it (`reiniciar.py`)",
         lambda path: path == "corpo.mesmo_request_id",
     ),
 ]
@@ -119,7 +119,7 @@ def short(value, n=240):
 
 
 def deep(py, rs, path, out):
-    """Acrescenta a `out` cada folha em que os dois lados destoam (tempos com tolerância)."""
+    """Adds to `out` each leaf in which the two sides disagree (times with tolerance)."""
     if isinstance(py, dict) and isinstance(rs, dict):
         for key in list(py) + [k for k in rs if k not in py]:
             if key not in py:
@@ -128,13 +128,13 @@ def deep(py, rs, path, out):
                 out.append((f"{path}.{key}", py[key], "<ausente>"))
             else:
                 deep(py[key], rs[key], f"{path}.{key}", out)
-        # A ordem das chaves também é parte da resposta.
+        # The key order is also part of the answer.
         shared = [k for k in py if k in rs]
         if shared != [k for k in rs if k in py]:
-            out.append((f"{path} (ordem das chaves)", list(py), list(rs)))
+            out.append((f"{path} (key order)", list(py), list(rs)))
     elif isinstance(py, list) and isinstance(rs, list):
         if len(py) != len(rs):
-            out.append((f"{path} (tamanho)", len(py), len(rs)))
+            out.append((f"{path} (size)", len(py), len(rs)))
         for i, (x, y) in enumerate(zip(py, rs)):
             deep(x, y, f"{path}[{i}]", out)
     elif py != rs:
@@ -160,18 +160,18 @@ def main():
     used = Counter()
     diffs = []
     if len(py) != len(rs):
-        diffs.append(("<arquivo>", f"{len(py)} pedidos", f"{len(rs)} pedidos"))
+        diffs.append(("<file>", f"{len(py)} requests", f"{len(rs)} requests"))
     boot = None
     for a, b in zip(py, rs):
         head = f"#{a['n']} {a['rotulo']} [{a['metodo']} {a['caminho']}]"
-        # A subida de cada servidor leva um tempo (o Python importa o mundo, o Rust não): o instante
-        # absoluto de depois de um reinício é ancorado de novo; as durações (`*_allowance_ms`) não.
-        m = re.search(r"depois do reinício (\d+)", a["rotulo"])
+        # Each server's start-up takes a while (Python imports the world, Rust does not): the absolute
+        # instant after a restart is anchored again; the durations (`*_allowance_ms`) are not.
+        m = re.search(r"after restart (\d+)", a["rotulo"])
         if m and m.group(1) != boot:
             boot = m.group(1)
             offset[0] = None
         if (a["rotulo"], a["metodo"], a["caminho"]) != (b["rotulo"], b["metodo"], b["caminho"]):
-            diffs.append((head, "o roteiro saiu do compasso", f"{b['rotulo']}"))
+            diffs.append((head, "the script got out of step", f"{b['rotulo']}"))
             break
         if a["status"] != b["status"]:
             hit = next((n for n, fn in ALLOWED if fn(a, b)), None)
@@ -191,17 +191,17 @@ def main():
             for path, x, y in leafs[:8]:
                 diffs.append((f"{head} {path}", short(x), short(y)))
             if len(leafs) > 8:
-                diffs.append((head, f"... e mais {len(leafs) - 8} folhas", ""))
+                diffs.append((head, f"... and {len(leafs) - 8} more leaves", ""))
     total = len(py)
-    print(f"{total} pedidos comparados; {len(diffs)} diferenças fora da lista")
-    print(f"  maior distância entre dois tempos do relógio aceitos: {max_clock_gap[0]} ms (teto {CLOCK_TOLERANCE_MS} ms)")
+    print(f"{total} requests compared; {len(diffs)} differences outside the list")
+    print(f"  largest distance between two accepted clock times: {max_clock_gap[0]} ms (cap {CLOCK_TOLERANCE_MS} ms)")
     used.update(leaf_used)
     for name, n in sorted(used.items()):
-        print(f"  permitida x{n}: {name}")
+        print(f"  allowed x{n}: {name}")
     for path, x, y in diffs[:60]:
-        print(f"DIFERE {path}\n   python: {x}\n   rust:   {y}")
+        print(f"DIFFERS {path}\n   python: {x}\n   rust:   {y}")
     if len(diffs) > 60:
-        print(f"... e mais {len(diffs) - 60}")
+        print(f"... and {len(diffs) - 60} more")
     sys.exit(1 if diffs else 0)
 
 

@@ -1,729 +1,733 @@
-# Diferenças de regra: Python original × motor de referência
+# Rule differences: original Python × reference engine
 
-**v1 · 07/12/2026**: primeira versão.
+**v1 · 07/12/2026**: first version.
 
-O motor Rust copia as regras do **motor de referência**, o Python da branch
-`ludoroo-ai`. A referência é o **Python original** mais as nossas mudanças.
-Este documento lista essas mudanças: como o Python original se comporta, o que
-mudamos, por quê e em qual commit.
+The Rust engine copies the rules of the **reference engine**, the Python of the
+`ludoroo-ai` branch. The reference is the **original Python** plus our changes.
+This document lists those changes: how the original Python behaves, what we
+changed, why and in which commit.
 
-**O que conta como diferença**
+**What counts as a difference**
 
-- **De regra:** muda o que acontece no jogo.
-- **De menu:** muda as opções oferecidas a um jogador. Exemplos: não oferecer
-  um ataque sem alvo, nem um "repetir?" quando não há o que repetir.
-- **Não contam:** mudanças estruturais, ganhos de velocidade com resultado
-  idêntico e mudanças só do bot. Estão no [apêndice](#apêndice-commits-que-não-são-diferença-de-regra),
-  uma linha por commit, para mostrar que nada ficou de fora.
+- **Rule:** changes what happens in the game.
+- **Menu:** changes the options offered to a player. Examples: not offering an
+  attack with no target, nor a "repeat?" when there is nothing to repeat.
+- **Do not count:** structural changes, speed gains with an identical result and
+  bot-only changes. They are in the [appendix](#appendix-commits-that-are-not-a-rule-difference),
+  one line per commit, to show that nothing was left out.
 
-**Versões comparadas**
+**Versions compared**
 
-- **Python original:** ref local `upstream/main` = `0f9f937`, um commit de
-  01/11/2026. O último fetch do repositório original nesta máquina foi em
-  28/11/2026, às 11h12. A ref não foi atualizada para esta pesquisa, então
-  nada do que o Python original mudou depois disso está aqui.
-- **Motor de referência:** `ludoroo-ai` em `dc95744`, de 07/12/2026, 10h18.
-- **Ponto em comum:** o merge-base dos dois é o próprio `0f9f937`. Portanto a
-  referência contém o Python original inteiro, mais 247 commits.
-  - 40 desses commits tocam `src/goa2` (o motor e o servidor).
-  - Os outros só tocam o bot (`src/automata`), os testes, a documentação e as
-    dependências.
-- **Tamanho:** o diff líquido em `src/goa2/engine`, `domain`, `scripts` e
-  `data` tem 31 arquivos, com 1.072 linhas a mais e 217 a menos.
-  `src/goa2/data` (as cartas) não mudou: nenhum texto ou número de carta é
-  diferente.
-- **Fontes:** só o histórico do git e o código dos dois lados. Cada afirmação
-  traz o commit. O contexto das decisões vem de `docs/ia/bot-goa2-por-dentro.md`
-  da referência, nas seções "Partidas avaliadas com você" e "Decisões do
-  Jonathan".
+- **Original Python:** local ref `upstream/main` = `0f9f937`, a commit of
+  01/11/2026. The last fetch of the original repository on this machine was on
+  28/11/2026, at 11:12. The ref was not updated for this research, so nothing
+  the original Python changed after that is here.
+- **Reference engine:** `ludoroo-ai` at `dc95744`, of 07/12/2026, 10:18.
+- **Common point:** the merge-base of the two is `0f9f937` itself. Therefore the
+  reference contains the whole original Python, plus 247 commits.
+  - 40 of those commits touch `src/goa2` (the engine and the server).
+  - The others only touch the bot (`src/automata`), the tests, the documentation
+    and the dependencies.
+- **Size:** the net diff in `src/goa2/engine`, `domain`, `scripts` and
+  `data` has 31 files, with 1,072 lines added and 217 removed.
+  `src/goa2/data` (the cards) did not change: no card text or number is
+  different.
+- **Sources:** only the git history and the code on both sides. Each claim
+  carries the commit. The context of the decisions comes from
+  `docs/ia/bot-goa2-por-dentro.md` of the reference, in the sections
+  "Partidas avaliadas com você" and "Decisões do Jonathan".
 
-## Resumo
+## Summary
 
-| # | Diferença | Tipo | Tem versão de regra? | Commits |
+| # | Difference | Type | Has a rules version? | Commits |
 |---|---|---|---|---|
-| 1 | No empate de iniciativa dentro de um time, só os heróis empatados escolhem quem age | regra | não (fica no servidor) | `1e55629` |
-| 2 | As investidas de Brogan, Garrus e Cutter precisam de um inimigo que a ação consiga afetar | regra | **sim, v12** | `0d262f7`, `19e59d9` |
-| 3 | O NebKher ri sem que o jogo pergunte | regra | não | `e21bb26` |
-| 4 | Ataque ou habilidade sem nada para escolher não aparece no menu | menu | não | `879a7d8` |
-| 5 | Feitiço do Gydion que não faria nada não pode ser lançado | menu | não | `879a7d8`, `c6ecb50` |
-| 6 | O jogo não pergunta "repetir?" quando não há o que repetir | menu | não | `7995d5f` |
-| 7 | Modo de "escolha um" sem alvo não aparece | menu | não | `2e5a2da`, `07b9b0e` |
-| 8 | Ataque reexecutado sem alvo: só a troca por Limpar aparece | menu | não | `8340c08` |
-| 9 | Viagem rápida sem destino seguro também some do menu de carta executada | menu | não | `51cb4b1`, `e43162c`, `8340c08` |
-| 10 | Ao renascer um lacaio na lane, uma pergunta refeita pede de novo o lacaio, não a casa | menu | não | `b38f921` |
-| 11 | Quem copia uma carta do Gydion vê as magias preparadas ("regra A") | confirmação, o jogo não muda | não | `d7608ed`, `9e362bc` |
-| 12 | A escolha do caminho das minas aceita a resposta como número | formato de resposta | não | `6b76f3d` |
+| 1 | On an initiative tie within a team, only the tied heroes choose who acts | rule | no (stays in the server) | `1e55629` |
+| 2 | The charges of Brogan, Garrus and Cutter need an enemy that the action can affect | rule | **yes, v12** | `0d262f7`, `19e59d9` |
+| 3 | NebKher laughs without the game asking | rule | no | `e21bb26` |
+| 4 | An attack or skill with nothing to choose does not appear in the menu | menu | no | `879a7d8` |
+| 5 | A Gydion spell that would do nothing cannot be cast | menu | no | `879a7d8`, `c6ecb50` |
+| 6 | The game does not ask "repeat?" when there is nothing to repeat | menu | no | `7995d5f` |
+| 7 | A "choose one" mode with no target does not appear | menu | no | `2e5a2da`, `07b9b0e` |
+| 8 | Re-run attack with no target: only the swap for Clear appears | menu | no | `8340c08` |
+| 9 | Fast travel with no safe destination also disappears from the executed-card menu | menu | no | `51cb4b1`, `e43162c`, `8340c08` |
+| 10 | When respawning a minion in the lane, a redone question asks for the minion again, not the hex | menu | no | `b38f921` |
+| 11 | Whoever copies a Gydion card sees the prepared spells ("rule A") | confirmation, the game does not change | no | `d7608ed`, `9e362bc` |
+| 12 | The choice of the mines path accepts the answer as a number | answer format | no | `6b76f3d` |
 
-Os itens 4 a 9 usam o mesmo mecanismo: o motor testa a opção numa cópia do
-jogo antes de oferecê-la. Esse teste se chama aqui **ensaio** e tem uma seção
-própria:
-[O ensaio por dentro](#o-ensaio-por-dentro-detalhe-para-o-rust).
+Items 4 to 9 use the same mechanism: the engine tests the option on a copy of
+the game before offering it. This test is called the **rehearsal** here and has
+its own section:
+[The rehearsal inside](#the-rehearsal-inside-detail-for-rust).
 
 ---
 
-## 1. No empate de iniciativa dentro de um time, só os empatados escolhem
+## 1. On an initiative tie within a team, only the tied heroes choose
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Quando heróis empatam na iniciativa, a moeda escolhe o time, se eles forem
-  de times diferentes.
-- Se esse time tem mais de um herói no empate, o motor pergunta ao time quem
-  age primeiro. As opções são os heróis empatados.
-- A pergunta vai para o time inteiro (`team:RED`), e o servidor aceita a
-  resposta de qualquer herói desse time, mesmo de um que não está no empate.
-- O bot de um herói empatado também esperava a resposta de qualquer humano do
-  time.
+- When heroes tie on initiative, the coin chooses the team, if they are on
+  different teams.
+- If that team has more than one hero in the tie, the engine asks the team who
+  acts first. The options are the tied heroes.
+- The question goes to the whole team (`team:RED`), and the server accepts the
+  answer from any hero of that team, even one that is not in the tie.
+- The bot of a tied hero also waited for the answer of any human on the team.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- As opções continuam as mesmas: os heróis empatados.
-- Só eles podem responder. O servidor recusa, com "não é sua vez", a resposta
-  de um colega de time que está fora do empate.
-- No bot, só os empatados contam como quem responde. Dois bots empatados
-  decidem entre si, mesmo com um humano no time.
+- The options stay the same: the tied heroes.
+- Only they can answer. The server refuses, with "not your turn", the answer of
+  a teammate who is outside the tie.
+- In the bot, only the tied ones count as the ones who answer. Two tied bots
+  decide between themselves, even with a human on the team.
 
-**Por quê.** Na 1ª partida avaliada (28/11), "no empate do mesmo time decidia
-quem não estava empatado". Decisão do Jonathan, também de 28/11: "No empate do
-mesmo time, decidem os empatados".
+**Why.** In the 1st evaluated game (28/11), "no empate do mesmo time decidia
+quem não estava empatado" [on a tie within the same team, whoever was not tied decided].
+Jonathan's decision, also of 28/11: "No empate do mesmo time, decidem os empatados"
+[on a tie within the same team, the tied ones decide].
 
-**Com o frontend da main.** O frontend `master` mostra a escolha para o time
-inteiro, e o colega fora do empate recebe erro se clicar
-(`docs/pesquisa/contrato-frontend.md`). Decisão do Jonathan em 07/12/2026: a
-regra fica, e aceitamos esse defeito de tela, que não quebra o jogo.
+**With the main frontend.** The `master` frontend shows the choice to the whole
+team, and the teammate outside the tie gets an error if they click
+(`docs/pesquisa/contrato-frontend.md`). Jonathan's decision on 07/12/2026: the
+rule stays, and we accept this screen defect, which does not break the game.
 
-**No código.**
+**In the code.**
 
-- O passo do motor (`ResolveTieBreakerStep`, em `engine/steps/selection.py`)
-  não mudou.
-- A regra fica no servidor: `validate_tie_breaker_scope`, em
-  `server/errors.py`. Ela é chamada nas duas entradas de resposta,
-  `routes_games.py` e `ws.py`, e usa `tied_hero_ids`, de `domain/input.py`.
-- No bot, a mudança está em `src/automata/runtime/driver.py`.
+- The engine step (`ResolveTieBreakerStep`, in `engine/steps/selection.py`)
+  did not change.
+- The rule lives in the server: `validate_tie_breaker_scope`, in
+  `server/errors.py`. It is called in both answer entry points,
+  `routes_games.py` and `ws.py`, and uses `tied_hero_ids`, from `domain/input.py`.
+- In the bot, the change is in `src/automata/runtime/driver.py`.
 
 **Commits.** `1e55629`.
 
-## 2. Investidas: o destino precisa de um inimigo que a ação consiga afetar
+## 2. Charges: the destination needs an enemy that the action can affect
 
-**As cartas**
+**The cards**
 
-- **Brogan** (ataques). Mad Dash: "Before the attack: Move 2 spaces in a
+- **Brogan** (attacks). Mad Dash: "Before the attack: Move 2 spaces in a
   straight line to a space adjacent to an enemy unit, then target that unit.
-  (If you cannot make this move, you cannot attack.)". Bullrush faz o mesmo
-  com 2 ou 3 casas, e Furious Charge com 2, 3 ou 4.
-- **Garrus** (dentro do ataque). Blunt Force e Send Flying: "After the attack:
+  (If you cannot make this move, you cannot attack.)". Bullrush does the same
+  with 2 or 3 spaces, and Furious Charge with 2, 3 or 4.
+- **Garrus** (inside the attack). Blunt Force and Send Flying: "After the attack:
   You may move 1 space [Send Flying: up to 2] to a space adjacent to an enemy
   hero; if you do, push that hero 3 spaces, ignoring obstacles."
-- **Cutter** (habilidades). Brace for Impact, Ramming Speed e Crashland: "Move
+- **Cutter** (skills). Brace for Impact, Ramming Speed and Crashland: "Move
   3 [3 or 4; 3, 4 or 5] spaces in a straight line, ignoring obstacles, to a
   space adjacent to an enemy hero; that hero discards a card, if able."
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-O motor lê "ao lado de um inimigo" como uma checagem de presença: qualquer
-unidade inimiga conta, imune ou não. Contam, por exemplo, um lacaio pesado
-protegido, um herói imune a ataques e um herói imune a toda ação inimiga.
+The engine reads "next to an enemy" as a presence check: any enemy unit counts,
+immune or not. Examples that count: a protected heavy minion, a hero immune to
+attacks and a hero immune to every enemy action.
 
-Então a investida pode terminar ao lado de um inimigo que a parte seguinte da
-carta (atacar, empurrar, fazer descartar) não consegue afetar, porque unidade
-imune não pode ser alvo.
+So the charge can end next to an enemy that the next part of the card (attack,
+push, make discard) cannot affect, because an immune unit cannot be targeted.
 
-Essa leitura vem do item 1.4 da auditoria do Python original
-(`docs/audit_claims_tracker.md`, resolvido em `a051b19`, de 21/07/2026). A
-auditoria tirou o filtro de imunes de todas as checagens de presença, com base
-nesta regra de `deterministic_rules.md`: "Effects that check for unit presence
-(i.e. 'if you are adjacent to a minion') will count immune units". Segundo a
-auditoria, isso substituiu uma leitura anterior do Cutter, em que o destino
-precisava de um inimigo não imune.
+This reading comes from item 1.4 of the original Python's audit
+(`docs/audit_claims_tracker.md`, resolved in `a051b19`, of 21/07/2026). The
+audit removed the immune filter from all presence checks, based on this rule in
+`deterministic_rules.md`: "Effects that check for unit presence
+(i.e. 'if you are adjacent to a minion') will count immune units". According to
+the audit, this replaced an earlier reading of Cutter, in which the destination
+needed a non-immune enemy.
 
-**Como é na referência (versão de regras 12).**
+**How it is in the reference (rules version 12).**
 
-Só conta como destino uma casa ao lado de um inimigo que a própria ação pode
-afetar naquele momento. Isso depende do tipo de imunidade:
+Only a hex next to an enemy that the action itself can affect at that moment
+counts as a destination. This depends on the kind of immunity:
 
-| Inimigo ao lado do destino | Brogan (ataque) | Garrus (empurrão, dentro do ataque) | Cutter (habilidade) |
+| Enemy next to the destination | Brogan (attack) | Garrus (push, inside the attack) | Cutter (skill) |
 |---|---|---|---|
-| Sem imunidade | serve | serve | serve |
-| Lacaio pesado protegido (imune) | não serve | não se aplica (só herói conta) | não se aplica (só herói conta) |
-| Herói imune a toda ação inimiga | não serve | não serve | não serve |
-| Herói imune só a ataques (Tigerclaw depois da Blend Into Shadows) | não serve | não serve | **serve** |
+| No immunity | works | works | works |
+| Protected heavy minion (immune) | does not work | does not apply (only a hero counts) | does not apply (only a hero counts) |
+| Hero immune to every enemy action | does not work | does not work | does not work |
+| Hero immune only to attacks (Tigerclaw after Blend Into Shadows) | does not work | does not work | **works** |
 
-O que acontece em seguida:
+What happens next:
 
-- O pesado volta a servir quando perde a proteção. Isso está no teste
-  `test_charge_lands_next_to_the_heavy_once_it_is_unsupported`, de `0d262f7`.
-- Sem nenhum destino válido, o ataque do Brogan e a habilidade do Cutter nem
-  aparecem no menu, por causa do ensaio (item 4).
-- O deslocamento do Garrus é opcional ("you may"). Sem destino, ele é só
-  pulado, e o ataque acontece normalmente.
-- **Partidas criadas antes desta mudança (versão menor que 12) seguem a regra
-  antiga**, para que replay e rewind continuem funcionando.
+- The heavy minion works again when it loses its protection. This is in the test
+  `test_charge_lands_next_to_the_heavy_once_it_is_unsupported`, from `0d262f7`.
+- With no valid destination, Brogan's attack and Cutter's skill do not even
+  appear in the menu, because of the rehearsal (item 4).
+- Garrus's displacement is optional ("you may"). With no destination, it is
+  just skipped, and the attack happens normally.
+- **Games created before this change (version lower than 12) follow the old
+  rule**, so that replay and rewind keep working.
 
-**Por quê.**
+**Why.**
 
-- Na revisão da 8ª partida (02/12, `a2ba34c5f9d7`), Mad Dash e Bullrush
-  terminavam ao lado de um pesado imune ou do Tigerclaw imune a ataques.
-- Decisão do Jonathan de 02/12: "Quem avança até um inimigo para agir sobre ele
+- In the review of the 8th game (02/12, `a2ba34c5f9d7`), Mad Dash and Bullrush
+  ended next to an immune heavy minion or next to Tigerclaw immune to attacks.
+- Jonathan's decision of 02/12: "Quem avança até um inimigo para agir sobre ele
   só pode parar ao lado de um inimigo que essa ação alcance, e isso depende da
-  imunidade".
-- O raciocínio: essas cartas não checam presença. O herói anda até o inimigo
-  para agir sobre ele ("then target that unit", "push that hero", "that hero
-  discards"), então o inimigo ao lado faz parte do alvo.
-- É o contrário do item 1.4 da auditoria do Python original. Segundo o doc, o
-  Jonathan já conversou com o Pedro sobre isso.
+  imunidade" [whoever advances to an enemy to act on it can only stop next to an
+  enemy that this action reaches, and that depends on immunity].
+- The reasoning: these cards do not check presence. The hero walks to the enemy
+  to act on it ("then target that unit", "push that hero", "that hero
+  discards"), so the enemy next to it is part of the target.
+- It is the opposite of item 1.4 of the original Python's audit. According to
+  the doc, Jonathan has already talked to Pedro about it.
 
-**No código.**
+**In the code.**
 
-- A regra está em `charge_anchor_filter`, em `engine/filters_composite.py`:
-  - abaixo da versão 12, devolve o filtro antigo de presença
+- The rule is in `charge_anchor_filter`, in `engine/filters_composite.py`:
+  - below version 12, it returns the old presence filter
     (`AdjacencyFilter`);
-  - a partir dela, conta ao redor da casa as unidades inimigas que passam no
-    `ImmunityFilter`, o filtro de alvo normal. Ele trata o pesado protegido, a
-    imunidade a toda ação inimiga e, só quando a ação corrente é um ataque, a
-    imunidade a ataques.
-- Garrus e Cutter usam o filtro com `heroes_only=True`.
-- O filtro é usado em `scripts/brogan_effects.py`, `garrus_effects.py` e
+  - from it on, it counts around the hex the enemy units that pass the
+    `ImmunityFilter`, the normal target filter. It handles the protected heavy
+    minion, immunity to every enemy action and, only when the current action is
+    an attack, immunity to attacks.
+- Garrus and Cutter use the filter with `heroes_only=True`.
+- The filter is used in `scripts/brogan_effects.py`, `garrus_effects.py` and
   `cutter_effects.py`.
-- A constante é `CHARGE_ANCHOR_IS_TARGETABLE = 12`, em
+- The constant is `CHARGE_ANCHOR_IS_TARGETABLE = 12`, in
   `domain/rules_version.py`.
 
 **Commits.**
 
-- `0d262f7`: Brogan. Cria a versão 12.
-- `19e59d9`: Garrus e Cutter, com o filtro comum aos três.
+- `0d262f7`: Brogan. Creates version 12.
+- `19e59d9`: Garrus and Cutter, with the filter common to the three.
 
-## 3. O NebKher ri sem que o jogo pergunte
+## 3. NebKher laughs without the game asking
 
-**As cartas**
+**The cards**
 
 - Diabolical Laughter: "Laugh diabolically; if you do, choose up to three
   times — • Swap with an Illusion token in radius. • Place an Illusion token in
   an adjacent space. • Swap two resolved cards of an enemy hero in radius,
   without canceling active effects."
-- O passivo de nível 8: "Each time after you laugh diabolically as part of
+- The level 8 passive: "Each time after you laugh diabolically as part of
   performing an action, all enemy heroes in radius discard a card, or are
   defeated."
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- O motor pergunta "Laugh diabolically?" ao herói que joga a carta, com as
-  opções sim e não.
-- Se ele responde não, nada acontece, e o resto da carta ("choose up to three
-  times") é pulado.
+- The engine asks "Laugh diabolically?" to the hero who plays the card, with the
+  options yes and no.
+- If they answer no, nothing happens, and the rest of the card ("choose up to
+  three times") is skipped.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- Quem joga a carta sempre ri, sem pergunta.
-- O resto não muda: a risada é registrada, sai o evento `HERO_LAUGHED`, e o
-  passivo de nível 8 dispara logo em seguida, antes do resto da carta.
+- Whoever plays the card always laughs, with no question.
+- The rest does not change: the laughter is recorded, the `HERO_LAUGHED` event
+  comes out, and the level 8 passive fires right after, before the rest of the
+  card.
 
-**Por quê.**
+**Why.**
 
-- Recusar desperdiça a carta, e rir não custa nada.
-- O bot ao vivo recusou duas vezes na partida `8ea6a1597695`.
-- Decisão do Jonathan de 05/12: "a risada do NebKher fica automática (quem
-  escolhe a habilidade ri; o sim/não é só sabor)".
-- O doc da IA registra: "Vale só neste ramo (servidor de teste e geração); o
-  jogo principal ainda pergunta."
+- Refusing wastes the card, and laughing costs nothing.
+- The live bot refused twice in game `8ea6a1597695`.
+- Jonathan's decision of 05/12: "a risada do NebKher fica automática (quem
+  escolhe a habilidade ri; o sim/não é só sabor)" [NebKher's laughter becomes
+  automatic (whoever chooses the skill laughs; the yes/no is just flavor)].
+- The AI doc records: "Vale só neste ramo (servidor de teste e geração); o
+  jogo principal ainda pergunta." [It holds only in this branch (test server and
+  generation); the main game still asks.]
 
-**Atenção.** A mudança não tem versão de regra.
+**Attention.** The change has no rules version.
 
-- O `LaughStep` manteve o campo `prompt` só para que os saves antigos ainda
-  carreguem.
-- Pela leitura do código (não testei), uma partida gravada antes, em que a
-  pergunta da risada foi respondida, não refaz igual na referência: a resposta
-  gravada iria para a pergunta seguinte.
+- `LaughStep` kept the `prompt` field only so that old saves still load.
+- From reading the code (I did not test it), a game recorded before, in which
+  the laughter question was answered, does not redo identically in the
+  reference: the recorded answer would go to the next question.
 
-**No código.** `LaughStep`, em `engine/steps/effects.py`.
+**In the code.** `LaughStep`, in `engine/steps/effects.py`.
 
 **Commits.** `e21bb26`.
 
-## 4. Ataque ou habilidade sem nada para escolher não aparece no menu
+## 4. An attack or skill with nothing to choose does not appear in the menu
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- O menu da carta oferece Ataque e Habilidade sempre que nenhuma regra proíbe
-  a ação (por exemplo, um efeito que impede habilidades). O motor não olha se
-  existe alvo.
-- Se o jogador escolhe um ataque sem alvo, a escolha obrigatória de alvo fica
-  sem candidato e a ação é abortada. O turno termina sem nada acontecer, e a
-  carta foi jogada à toa.
+- The card menu offers Attack and Skill whenever no rule forbids the action
+  (for example, an effect that prevents skills). The engine does not look at
+  whether there is a target.
+- If the player chooses an attack with no target, the mandatory target choice
+  is left with no candidate and the action is aborted. The turn ends with
+  nothing happening, and the card was played for nothing.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-Antes de oferecer, o motor ensaia cada opção de Ataque e de Habilidade numa
-cópia do jogo:
+Before offering, the engine rehearses each Attack and Skill option on a copy of
+the game:
 
-- **A opção some** quando, até a primeira decisão, a ação aborta por falta de
-  candidato sem que nada tenha acontecido.
-- **A opção fica no menu** se antes disso aparecer qualquer pergunta ou se algo
-  acontecer. Exemplos de pergunta: um passivo "antes do ataque", um movimento
-  antes do ataque, a escolha de qual peça age, um "escolha um".
-- Andar, viagem rápida, limpar e segurar não passam pelo ensaio.
+- **The option disappears** when, up to the first decision, the action aborts for
+  lack of a candidate with nothing having happened.
+- **The option stays in the menu** if before that any question appears or if
+  something happens. Examples of a question: a "before the attack" passive, a
+  movement before the attack, the choice of which piece acts, a "choose one".
+- Move, fast travel, clear and hold do not go through the rehearsal.
 
-Isso vale em três lugares:
+This holds in three places:
 
-- no menu da carta do próprio turno;
-- no menu de uma carta executada a partir de outra. Exemplo: a Mind Grip do
-  NebKher, "Perform an action on the card in the previous turn slot of an
-  enemy hero". Aqui, se nenhuma opção sobra, a ação para ali mesmo, também no
-  jogo real;
-- na escolha do feitiço do Gydion (item 5).
+- in the menu of the card of one's own turn;
+- in the menu of a card executed from another. Example: NebKher's Mind Grip,
+  "Perform an action on the card in the previous turn slot of an
+  enemy hero". Here, if no option is left, the action stops right there, in the
+  real game too;
+- in the choice of Gydion's spell (item 5).
 
-**Só a oferta muda:** uma resposta Ataque ou Habilidade já gravada continua
-aceita, para que partidas antigas refaçam iguais.
+**Only the offer changes:** an Attack or Skill answer already recorded is still
+accepted, so that old games redo identically.
 
-**Por quê.**
+**Why.**
 
-- O commit diz: "The rules do not let a hero take an action whose first
+- The commit says: "The rules do not let a hero take an action whose first
   required choice is empty: an attack with no target, a spell with no target.
   The engine offered them anyway; choosing one ended the turn doing nothing,
   and for Gydion it also spent the spell."
-- A mudança está registrada no doc da IA como "O motor deixou de oferecer ação
-  sem efeito em 29/11".
-- Por que um ensaio, e não uma leitura das cartas: "Card texts are too varied
+- The change is recorded in the AI doc as "O motor deixou de oferecer ação
+  sem efeito em 29/11" [the engine stopped offering actions with no effect on 29/11].
+- Why a rehearsal, and not a reading of the cards: "Card texts are too varied
   to read this statically".
 
-**No código.**
+**In the code.**
 
-- `engine/probe.py`, um arquivo novo, com a função `choice_does_something`.
-- `ResolveCardStep` e `PerformCardActionStep`, em `engine/steps/cards.py`.
+- `engine/probe.py`, a new file, with the function `choice_does_something`.
+- `ResolveCardStep` and `PerformCardActionStep`, in `engine/steps/cards.py`.
 
 **Commits.** `879a7d8`.
 
-## 5. Feitiço do Gydion que não faria nada não pode ser lançado
+## 5. A Gydion spell that would do nothing cannot be cast
 
-As cartas de escola de magia dizem, por exemplo: "Choose and cast one spell in
+The school-of-magic cards say, for example: "Choose and cast one spell in
 the spellbook — • 'Find Familiar' • 'Dimension Door' • 'Cloud Kill'".
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- A carta de escola lista todas as magias preparadas que ela permite.
-- A magia escolhida sai do livro (é gasta) antes de sua ação ser feita. Uma
-  magia de ataque sem alvo é gasta sem efeito.
-- Sem nenhuma magia permitida preparada (a primeira rodada do Gydion), a
-  habilidade da carta de escola aparece e não lança nada.
+- The school card lists all the prepared spells it allows.
+- The chosen spell leaves the book (is spent) before its action is done. An
+  attack spell with no target is spent with no effect.
+- With no allowed prepared spell (Gydion's first round), the school card's
+  skill appears and casts nothing.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- A lista só traz as magias que, ensaiadas, fazem alguma coisa além de segurar
-  ou limpar. Uma magia de ataque sem alvo não aparece, nem uma magia cujo menu
-  só ofereceria segurar e limpar.
-- Se nenhuma magia sobra, a ação para. Por isso o ensaio do menu da carta
-  esconde a habilidade de escola nesse caso.
-- Sem magia permitida preparada, a habilidade de escola não aparece no menu.
-  Uma resposta Habilidade já gravada ainda resolve, sem lançar nada (`c6ecb50`).
-- Só a oferta muda: com uma resposta pendente, qualquer magia elegível é
-  aceita.
+- The list only brings the spells that, rehearsed, do something besides holding
+  or clearing. An attack spell with no target does not appear, nor does a spell
+  whose menu would only offer hold and clear.
+- If no spell is left, the action stops. That is why the rehearsal of the card
+  menu hides the school skill in this case.
+- With no allowed prepared spell, the school skill does not appear in the menu.
+  A Skill answer already recorded still resolves, casting nothing (`c6ecb50`).
+- Only the offer changes: with a pending answer, any eligible spell is
+  accepted.
 
-**Por quê.**
+**Why.**
 
-- Com `879a7d8`, a magia deixa de ser gasta à toa.
-- O ajuste de `c6ecb50` veio de uma auditoria de 10 partidas gravadas, com
-  1.622 escolhas de carta. Nessa auditoria, as cartas jogadas com a ação mal
-  avaliada caíram de 120 para 12.
+- With `879a7d8`, the spell is no longer spent for nothing.
+- The adjustment of `c6ecb50` came from an audit of 10 recorded games, with
+  1,622 card choices. In that audit, the cards played with the action badly
+  evaluated dropped from 120 to 12.
 
-**No código.** `CastSpellStep` e `_spell_does_more`, em
+**In the code.** `CastSpellStep` and `_spell_does_more`, in
 `engine/steps/spells.py`.
 
 **Commits.** `879a7d8`, `c6ecb50`.
 
-## 6. O jogo não pergunta "repetir?" quando não há o que repetir
+## 6. The game does not ask "repeat?" when there is nothing to repeat
 
-Exemplo, a Cleave da Xargatha: "Target a unit adjacent to you. After the
+Example, Xargatha's Cleave: "Target a unit adjacent to you. After the
 attack: May repeat once on a different enemy hero."
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Sempre que nenhuma regra impede a repetição, o motor pergunta "Repeat
-  action?", com sim e não.
-- Isso acontece mesmo quando a repetição não tem alvo. Se o jogador diz sim, a
-  repetição aborta sem efeito.
+- Whenever no rule prevents the repetition, the engine asks "Repeat
+  action?", with yes and no.
+- This happens even when the repetition has no target. If the player says yes,
+  the repetition aborts with no effect.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- O motor ensaia o "sim". Se a repetição não teria nada para escolher, o passo
-  termina sem perguntar, o mesmo que recusar.
-- Repetições obrigatórias, que não perguntam, não mudaram.
+- The engine rehearses the "yes". If the repetition would have nothing to
+  choose, the step ends without asking, the same as refusing.
+- Mandatory repetitions, which do not ask, did not change.
 
-**Por quê.** A Cleave perguntava "repetir?" depois que o lacaio caiu, mas o
-único outro herói ao lado era o Tigerclaw, imune a ataques pela Blend into
-Shadows. O doc da IA registra: "O defeito vinha de antes do nosso trabalho."
+**Why.** Cleave asked "repeat?" after the minion fell, but the only other hero
+next to it was Tigerclaw, immune to attacks through Blend into Shadows. The AI
+doc records: "O defeito vinha de antes do nosso trabalho." [The defect predated our work.]
 
-**Atenção.** A mudança tira uma pergunta e não tem versão de regra (veja os
-[pontos para decisão](#pontos-que-pedem-decisão)).
+**Attention.** The change removes a question and has no rules version (see the
+[points that need a decision](#points-that-need-a-decision)).
 
-**No código.** `MayRepeatNTimesStep`, em `engine/steps/utility.py`.
+**In the code.** `MayRepeatNTimesStep`, in `engine/steps/utility.py`.
 
 **Commits.** `7995d5f`.
 
-## 7. Modo de "escolha um" sem alvo não aparece
+## 7. A "choose one" mode with no target does not appear
 
-São as cartas "Choose one — • … • …", que o motor trata como uma escolha de
-número com rótulos. Exemplos: Tree Slam e Trample do Wuk, Reload! da Swift,
-Throwing Axe, Rapid Redeployment do Trinkets.
+These are the "Choose one — • … • …" cards, which the engine treats as a number
+choice with labels. Examples: Wuk's Tree Slam and Trample, Swift's Reload!,
+Throwing Axe, Trinkets's Rapid Redeployment.
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Todos os modos permitidos pelos filtros são oferecidos.
-- Um modo sem alvo, quando escolhido, termina a ação sem nada.
+- All the modes allowed by the filters are offered.
+- A mode with no target, when chosen, ends the action with nothing.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- **No jogo real**, quando há 2 ou mais modos, cada modo é ensaiado. O ensaio
-  inclui os passos que já estavam empilhados depois da escolha, porque é ali
-  que ficam os modos.
-- Saem os modos que parariam por falta de alvo antes de qualquer coisa
-  acontecer.
-- Se nenhum modo serve, todos são oferecidos, como antes.
-- **Durante o ensaio do menu da carta**, um "escolha um" sem nenhum modo útil
-  aborta. Assim o próprio ataque ou habilidade não aparece no menu
+- **In the real game**, when there are 2 or more modes, each mode is rehearsed.
+  The rehearsal includes the steps that were already stacked after the choice,
+  because that is where the modes live.
+- The modes that would stop for lack of a target before anything happens are
+  removed.
+- If no mode works, all are offered, as before.
+- **During the rehearsal of the card menu**, a "choose one" with no useful mode
+  aborts. That way the attack or skill itself does not appear in the menu
   (`07b9b0e`).
-- Só a oferta muda: uma resposta ainda é conferida contra todos os modos.
+- Only the offer changes: an answer is still checked against all the modes.
 
-**Por quê.**
+**Why.**
 
-- Na 6ª partida (01/12, `4d817e4bae3c`), Tree Slam, Reload! e Trample sempre
-  caíam na última opção, que não fazia nada.
-- Na 7ª partida (01/12, `e964b471ba5d`), o Tree Slam sem nenhum modo com alvo
-  desperdiçou 4 turnos: R3T2, R4T1, R5T2 e R6T1.
+- In the 6th game (01/12, `4d817e4bae3c`), Tree Slam, Reload! and Trample always
+  fell on the last option, which did nothing.
+- In the 7th game (01/12, `e964b471ba5d`), Tree Slam with no mode with a target
+  wasted 4 turns: R3T2, R4T1, R5T2 and R6T1.
 
-**No código.** `SelectStep`, em `engine/steps/selection.py` (o ramo
-`TargetType.NUMBER` com `number_labels`). O parâmetro `floor=0` vem de
-`engine/probe.py`.
+**In the code.** `SelectStep`, in `engine/steps/selection.py` (the
+`TargetType.NUMBER` branch with `number_labels`). The `floor=0` parameter comes
+from `engine/probe.py`.
 
-**Commits.** `2e5a2da`, `07b9b0e`. O commit `b5394b0` só ganha velocidade:
-dentro de um ensaio, o motor para no primeiro modo útil.
+**Commits.** `2e5a2da`, `07b9b0e`. Commit `b5394b0` only gains speed:
+inside a rehearsal, the engine stops at the first useful mode.
 
-## 8. Ataque reexecutado sem alvo: só a troca por Limpar aparece
+## 8. Re-run attack with no target: only the swap for Clear appears
 
-Exemplo, a Reload! da Swift: "Choose one — • Perform the primary action of
+Example, Swift's Reload!: "Choose one — • Perform the primary action of
 your rightmost resolved card. • Defeat a minion adjacent to you."
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Desde a versão de regras 1 (`dd6f7a8`, do próprio Python original),
-  reexecutar a ação primária de Movimento ou de Ataque oferece a troca, como
-  num turno normal: Movimento pode virar Viagem rápida, e Ataque pode virar
-  Limpar.
-- O menu mostra "Primary: ATTACK" e "Replacement: CLEAR", mesmo quando o ataque
-  copiado não tem alvo. Escolher ATTACK, nesse caso, não faz nada.
+- Since rules version 1 (`dd6f7a8`, from the original Python itself),
+  re-running the primary action of Movement or Attack offers the swap, as in a
+  normal turn: Movement can become Fast travel, and Attack can become Clear.
+- The menu shows "Primary: ATTACK" and "Replacement: CLEAR", even when the
+  copied attack has no target. Choosing ATTACK, in that case, does nothing.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- Se o ensaio mostra que o ataque não tem alvo, só a troca por Limpar é
-  oferecida.
-- Sem troca possível (versão 0, Limpar proibido ou nada para limpar), não há
-  menu, e o ataque é feito direto, como antes.
-- Uma resposta ATTACK já gravada ainda é aceita.
+- If the rehearsal shows that the attack has no target, only the swap for Clear
+  is offered.
+- With no possible swap (version 0, Clear forbidden or nothing to clear), there
+  is no menu, and the attack is done directly, as before.
+- An ATTACK answer already recorded is still accepted.
 
-**Por quê.** Na 9ª partida (02/12, `463973bfcabd`), a Swift repetiu sem alvo o
-Snipe (R2T2) e a Prepared Shot (R3T2) e perdeu o turno.
+**Why.** In the 9th game (02/12, `463973bfcabd`), Swift repeated Snipe (R2T2)
+and Prepared Shot (R3T2) with no target and lost the turn.
 
-**No código.** `PerformPrimaryActionStep`, em `engine/steps/cards.py`.
+**In the code.** `PerformPrimaryActionStep`, in `engine/steps/cards.py`.
 
 **Commits.** `8340c08`.
 
-## 9. Viagem rápida sem destino seguro também some do menu de carta executada
+## 9. Fast travel with no safe destination also disappears from the executed-card menu
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- O menu da carta do próprio turno já escondia a viagem rápida quando não há
-  zona segura para onde ir (`_fast_travel_has_safe_zone`).
-- O menu de uma carta executada a partir de outra, que inclui o feitiço
-  lançado, não fazia essa checagem. Ele oferecia a viagem rápida mesmo sem
-  destino seguro, e escolhê-la terminava o turno sem mover o herói.
+- The menu of the card of one's own turn already hid fast travel when there is
+  no safe zone to go to (`_fast_travel_has_safe_zone`).
+- The menu of a card executed from another, which includes the cast spell, did
+  not do this check. It offered fast travel even with no safe destination, and
+  choosing it ended the turn without moving the hero.
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- A mesma checagem do menu da carta do turno passa a valer também aqui.
-- Só a oferta muda: uma resposta já gravada continua aceita (`e43162c`). A
-  primeira versão, `51cb4b1`, apertava também a conferência das respostas e
-  quebrou o rewind da partida `a2ba34c5f9d7`.
-- Neste mesmo menu, uma resposta recusada faz o motor pedir de novo o menu já
-  filtrado. Antes, ele pedia a lista completa (`8340c08`).
+- The same check as the turn card's menu now holds here too.
+- Only the offer changes: an answer already recorded stays accepted (`e43162c`).
+  The first version, `51cb4b1`, also tightened the checking of answers and
+  broke the rewind of game `a2ba34c5f9d7`.
+- In this same menu, a refused answer makes the engine ask again for the
+  already-filtered menu. Before, it asked for the complete list (`8340c08`).
 
-**Por quê.** Na 8ª partida (02/12, `a2ba34c5f9d7`), a Expeditious Retreat do
-Gydion terminou um turno sem mover o herói.
+**Why.** In the 8th game (02/12, `a2ba34c5f9d7`), Gydion's Expeditious Retreat
+ended a turn without moving the hero.
 
-**No código.** `PerformCardActionStep.is_action_available`, em
+**In the code.** `PerformCardActionStep.is_action_available`, in
 `engine/steps/cards.py`.
 
-**Commits.** `51cb4b1` (só a parte do motor), `e43162c`, `8340c08`.
+**Commits.** `51cb4b1` (only the engine part), `e43162c`, `8340c08`.
 
-## 10. Ao renascer um lacaio na lane, uma pergunta refeita pede de novo o lacaio
+## 10. When respawning a minion in the lane, a redone question asks for the minion again
 
-Algumas cartas renascem um lacaio numa casa da lane, como a Create Undead do
-Gydion e a Necromancy/Necromastery do Dodger. O motor pergunta em duas etapas:
-primeiro a casa, depois o tipo de lacaio, quando mais de um serve.
+Some cards respawn a minion on a hex of the lane, like Gydion's Create Undead
+and Dodger's Necromancy/Necromastery. The engine asks in two stages: first the
+hex, then the type of minion, when more than one works.
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Pode acontecer de o passo ser resolvido de novo depois que a casa foi
-  escolhida, mas antes de o jogador escolher o lacaio. Isso ocorre num
-  rollback ou quando a busca do bot recoloca a pergunta pendente numa cópia.
-- Nesse caso, o motor volta a oferecer as casas.
-- Pela leitura do código: como a casa escolhida continua guardada, uma nova
-  resposta de casa não é aceita, e o motor pede a casa de novo.
-- Na busca do bot, isso derrubava a partida (`RootMismatchError`, no
-  renascimento do Gydion, seed 69 da g0).
+- It can happen that the step is resolved again after the hex was chosen, but
+  before the player chooses the minion. This happens in a rollback or when the
+  bot's search puts the pending question back on a copy.
+- In that case, the engine goes back to offering the hexes.
+- From reading the code: since the chosen hex is still stored, a new hex answer
+  is not accepted, and the engine asks for the hex again.
+- In the bot's search, this brought the game down (`RootMismatchError`, in
+  Gydion's respawn, seed 69 of g0).
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- O motor pede de novo o lacaio, se ainda há mais de um que serve.
-- Se não há, esquece a casa e volta à escolha de casas.
-- Numa partida corrida, sem pergunta refeita, nada muda.
+- The engine asks again for the minion, if more than one still works.
+- If none does, it forgets the hex and goes back to the choice of hexes.
+- In a straight game, with no redone question, nothing changes.
 
-**No código.** `RespawnMinionAtHexStep._resolve_lane_bound`, em
+**In the code.** `RespawnMinionAtHexStep._resolve_lane_bound`, in
 `engine/steps/combat.py`.
 
 **Commits.** `b38f921`.
 
-## 11. Quem copia uma carta do Gydion vê as magias preparadas ("regra A")
+## 11. Whoever copies a Gydion card sees the prepared spells ("rule A")
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- A visão do jogo esconde dos outros jogadores quais magias o Gydion preparou.
-  Ela mostra só quantas são.
-- Mas quando outro herói copia uma carta do Gydion que lança ou remove magias
-  preparadas, o pedido de escolha lista a esse herói as magias, por id e por
-  nome. Um exemplo é o NebKher copiando a Find Familiar ("remove up to three
-  other prepared spells").
+- The game view hides from the other players which spells Gydion prepared. It
+  shows only how many there are.
+- But when another hero copies a Gydion card that casts or removes prepared
+  spells, the choice request lists the spells to that hero, by id and by name.
+  An example is NebKher copying Find Familiar ("remove up to three other
+  prepared spells").
 
-**Como é na referência.**
+**How it is in the reference.**
 
-- O jogo é o mesmo: quem copia vê as magias e escolhe. É a "opção A", decidida
-  pelo Jonathan em 06/12.
-- A única mudança é uma marca nas opções, `metadata.revealed_to_chooser = true`,
-  que diz que essa revelação é intencional.
-- O codificador do bot só aceita carta escondida quando ela vem com essa
-  marca. Qualquer outra carta escondida continua barrada.
+- The game is the same: whoever copies sees the spells and chooses. It is
+  "option A", decided by Jonathan on 06/12.
+- The only change is a mark on the options, `metadata.revealed_to_chooser = true`,
+  which says that this revelation is intentional.
+- The bot's encoder only accepts a hidden card when it comes with this mark.
+  Any other hidden card is still barred.
 
-**Por quê.**
+**Why.**
 
-- Sem a marca, o codificador do bot recusava a carta escondida, de propósito,
-  para não vazar informação.
-- Por isso 37 das primeiras ~6.650 partidas da h3 eram puladas.
-- O Jonathan decidiu que quem copia vê as magias, em vez de escolher às cegas.
+- Without the mark, the bot's encoder refused the hidden card, on purpose, so as
+  not to leak information.
+- That is why 37 of the first ~6,650 games of h3 were skipped.
+- Jonathan decided that whoever copies sees the spells, instead of choosing
+  blind.
 
-**Para o Rust.** Mostrar as magias a quem copia e pôr a marca.
+**For Rust.** Show the spells to whoever copies and put the mark.
 
-**No código.** `_revealed_spell_options`, em `engine/steps/spells.py`, usado
-por `CastSpellStep` e por `RemovePreparedSpellsStep`.
+**In the code.** `_revealed_spell_options`, in `engine/steps/spells.py`, used
+by `CastSpellStep` and by `RemovePreparedSpellsStep`.
 
 **Commits.**
 
-- `d7608ed`: a Find Familiar copiada.
-- `9e362bc`: lançar uma magia copiada.
+- `d7608ed`: the copied Find Familiar.
+- `9e362bc`: casting a copied spell.
 
-## 12. A escolha do caminho das minas aceita a resposta como número
+## 12. The choice of the mines path accepts the answer as a number
 
-Isto não é uma diferença de regra: as opções e o resultado são os mesmos. Mas
-é uma diferença no que o motor aceita como resposta, e o Rust precisa saber.
+This is not a rule difference: the options and the result are the same. But it
+is a difference in what the engine accepts as an answer, and Rust needs to know.
 
-**Como é no Python original.**
+**How it is in the original Python.**
 
-- Na escolha do caminho pelas minas da Min, as opções têm ids "0", "1", e
-  assim por diante.
-- O motor compara a resposta com esse texto. Uma resposta com o número inteiro
-  0 não é reconhecida, e a pergunta se repete.
-- Os bots respondem com o inteiro, porque `selection_value()` converte ids
-  numéricos em inteiros. Na busca, a pergunta se repetiu 256 vezes e a partida
-  abortou.
+- In the choice of the path through Min's mines, the options have ids "0", "1",
+  and so on.
+- The engine compares the answer with this text. An answer with the integer 0
+  is not recognized, and the question repeats.
+- The bots answer with the integer, because `selection_value()` converts numeric
+  ids into integers. In the search, the question repeated 256 times and the game
+  aborted.
 
-**Como é na referência.** O motor converte a resposta em texto antes de
-comparar. Para um cliente que já manda texto, nada muda.
+**How it is in the reference.** The engine converts the answer to text before
+comparing. For a client that already sends text, nothing changes.
 
-**No código.** `MinePathChoiceStep`, em `engine/steps/movement.py`.
+**In the code.** `MinePathChoiceStep`, in `engine/steps/movement.py`.
 
 **Commits.** `6b76f3d`.
 
 ---
 
-## O ensaio por dentro (detalhe para o Rust)
+## The rehearsal inside (detail for Rust)
 
-Os itens 4 a 9 dependem do ensaio (`choice_does_something`, em
-`engine/probe.py`, criado em `879a7d8`). Ele aproxima a regra "não se pode
-fazer uma ação cuja primeira escolha obrigatória está vazia". Para a
-conferência de regras, o Rust precisa reproduzi-lo nos mesmos casos de borda.
+Items 4 to 9 depend on the rehearsal (`choice_does_something`, in
+`engine/probe.py`, created in `879a7d8`). It approximates the rule "an action
+whose first mandatory choice is empty cannot be taken". For the rules parity
+check, Rust needs to reproduce it in the same edge cases.
 
-**O que o ensaio faz**
+**What the rehearsal does**
 
-1. Copia o estado do jogo. As casas do tabuleiro são compartilhadas, e só a
-   ocupação é copiada.
-2. Na cópia, responde a pergunta em teste com a opção testada.
-3. Roda os passos que essa resposta empilha. Com `floor=0`, roda também os que
-   já estavam empilhados abaixo; isso é usado no "escolha um".
-4. Decide assim:
-   - **"não faz nada"** (a opção sai): a ação abortou por uma escolha
-     obrigatória sem candidato, antes de qualquer pergunta e sem nenhum evento;
-   - **"faz algo"**: apareceu uma pergunta. No feitiço, a pergunta só conta se
-     tiver uma opção além de segurar e limpar;
-   - **"faz algo"**: um passo seguinte gerou um evento;
-   - **"faz algo"**: a pilha voltou ao ponto de partida sem abortar;
-   - **"faz algo"**: passaram 500 passos sem decisão.
+1. Copies the game state. The board hexes are shared, and only the occupancy is
+   copied.
+2. On the copy, answers the question under test with the option tested.
+3. Runs the steps that this answer stacks. With `floor=0`, it also runs the ones
+   already stacked below; this is used in the "choose one".
+4. Decides as follows:
+   - **"does nothing"** (the option leaves): the action aborted because of a
+     mandatory choice with no candidate, before any question and with no event;
+   - **"does something"**: a question appeared. In the spell, the question only
+     counts if it has an option besides hold and clear;
+   - **"does something"**: a following step generated an event;
+   - **"does something"**: the stack returned to the starting point without
+     aborting;
+   - **"does something"**: 500 steps passed with no decision.
 
-Dois detalhes de execução:
+Two execution details:
 
-- Os eventos do próprio passo testado não contam (por exemplo, o evento
-  "feitiço lançado" de `CastSpellStep`). Só contam os eventos dos passos
-  seguintes.
-- Passos cuja condição é falsa são pulados.
+- The events of the step under test itself do not count (for example, the
+  "spell cast" event of `CastSpellStep`). Only the events of the following steps
+  count.
+- Steps whose condition is false are skipped.
 
-**Profundidade.** Um ensaio pode conter outros. Por exemplo, o menu testa o
-ataque, o ataque chega a um "escolha um", e o "escolha um" testa seus modos.
-Cada lugar só ensaia até uma profundidade, em que 0 é o jogo real:
+**Depth.** A rehearsal can contain others. For example, the menu tests the
+attack, the attack reaches a "choose one", and the "choose one" tests its modes.
+Each place only rehearses up to a depth, where 0 is the real game:
 
-| Onde | Passo no código | Ensaia até a profundidade | Se nenhuma opção sobra |
+| Where | Step in the code | Rehearses up to depth | If no option is left |
 |---|---|---|---|
-| Menu da carta do turno | `ResolveCardStep` | 0 | as outras ações (andar, segurar etc.) continuam |
-| Ataque reexecutado com troca por Limpar | `PerformPrimaryActionStep` | 0 | só Limpar |
-| Menu de carta executada ou de feitiço lançado | `PerformCardActionStep` | 2 | a ação aborta |
-| Escolha da magia | `CastSpellStep` | 1 | a ação aborta |
-| Escola sem magia permitida preparada | `CastSpellStep` | só dentro de ensaio (1 ou mais) | aborta no ensaio; no jogo real termina sem lançar |
-| "Repetir?" | `MayRepeatNTimesStep` | 1 | não pergunta e não repete |
-| "Escolha um" com 2 ou mais modos | `SelectStep` (número com rótulos) | 2 | no jogo real, oferece todos; dentro de ensaio, aborta |
+| Menu of the turn's card | `ResolveCardStep` | 0 | the other actions (move, hold etc.) remain |
+| Re-run attack with swap for Clear | `PerformPrimaryActionStep` | 0 | only Clear |
+| Menu of an executed card or of a cast spell | `PerformCardActionStep` | 2 | the action aborts |
+| Choice of the spell | `CastSpellStep` | 1 | the action aborts |
+| School with no allowed prepared spell | `CastSpellStep` | only inside a rehearsal (1 or more) | aborts in the rehearsal; in the real game it ends without casting |
+| "Repeat?" | `MayRepeatNTimesStep` | 1 | does not ask and does not repeat |
+| "Choose one" with 2 or more modes | `SelectStep` (number with labels) | 2 | in the real game, offers all; inside a rehearsal, aborts |
 
-- A filtragem só acontece quando não há resposta pendente ("só a oferta
-  muda"). As exceções são o "repetir?", que deixa de perguntar, e os casos que
-  abortam.
-- Dentro de um ensaio, o "escolha um" para no primeiro modo útil, porque o
-  ensaio de fora só precisa saber se existe um (`b5394b0`, só velocidade).
+- Filtering only happens when there is no pending answer ("only the offer
+  changes"). The exceptions are the "repeat?", which stops asking, and the cases
+  that abort.
+- Inside a rehearsal, the "choose one" stops at the first useful mode, because
+  the outer rehearsal only needs to know whether there is one (`b5394b0`, speed
+  only).
 
-## Versões de regra
+## Rules versions
 
-"Partidas antigas mantêm a regra antiga" é um mecanismo do Python original,
-criado em `dd6f7a8` (28/09/2026). A referência só acrescentou uma versão.
+"Old games keep the old rule" is a mechanism of the original Python,
+created in `dd6f7a8` (28/09/2026). The reference only added one version.
 
-**Onde fica**
+**Where it lives**
 
-- **As constantes:** `src/goa2/domain/rules_version.py` tem uma constante
-  inteira por mudança de regra e `CURRENT_RULES_VERSION`, que é a mais alta.
-- **No estado:** `GameState.rules_version`, em `domain/state.py`, vale 0 por
-  padrão. Ele é salvo junto com o estado, e saves de antes do mecanismo
-  carregam como 0.
-- **Na criação:** `GameSetup.create_game(..., rules_version=CURRENT_RULES_VERSION)`,
-  em `engine/setup.py`.
-- **No replay:** o cabeçalho do log de replay grava `rules_version`
-  (`record_setup`, em `server/replay.py`). Os pontos de criação passam
-  `state.rules_version` para ele (`routes_games.py` e `routes_draft.py`). Ao
-  reconstruir, `build_session_from_setup` lê `setup.get("rules_version", 0)`.
-  Por isso um log sem a chave reconstrói na versão 0.
-- **Nas regras:** cada regra testa `state.rules_version >= X` para o
-  comportamento novo, ou `< X` para o antigo.
+- **The constants:** `src/goa2/domain/rules_version.py` has one integer
+  constant per rule change and `CURRENT_RULES_VERSION`, which is the highest.
+- **In the state:** `GameState.rules_version`, in `domain/state.py`, is 0 by
+  default. It is saved with the state, and saves from before the mechanism
+  load as 0.
+- **At creation:** `GameSetup.create_game(..., rules_version=CURRENT_RULES_VERSION)`,
+  in `engine/setup.py`.
+- **In the replay:** the replay log header records `rules_version`
+  (`record_setup`, in `server/replay.py`). The creation points pass
+  `state.rules_version` to it (`routes_games.py` and `routes_draft.py`). When
+  rebuilding, `build_session_from_setup` reads `setup.get("rules_version", 0)`.
+  That is why a log without the key rebuilds at version 0.
+- **In the rules:** each rule tests `state.rules_version >= X` for the new
+  behavior, or `< X` for the old one.
 
-**Como uma partida escolhe a sua versão.** Ao ser criada, a partida recebe a
-versão atual do código e a mantém pela vida toda. Replay e rewind reconstroem a
-partida com a versão gravada. O motivo está no cabeçalho do arquivo:
+**How a game chooses its version.** When created, the game receives the current
+version of the code and keeps it for its whole life. Replay and rewind rebuild
+the game with the recorded version. The reason is in the file header:
 
 > "Rewinds and replays rebuild a game by re-running its recorded decisions, so
 > a rule change that alters which decisions the engine asks for must be gated
 > on this version; otherwise games started before the change can no longer
 > rebuild."
 
-**As versões existentes**
+**The existing versions**
 
-| Versão | Constante | O que muda | Origem | Commit |
+| Version | Constant | What changes | Origin | Commit |
 |---|---|---|---|---|
-| 1 | `REPERFORM_OFFERS_REPLACEMENT` | ao reexecutar uma ação primária, pode trocar por Viagem rápida ou Limpar | Python original | `dd6f7a8` |
-| 2 | `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION` | a imunidade a ataques cobre todo efeito do ataque | Python original | `c2274a6` |
-| 3 | `HURRY_UP_INITIATIVE_OVERRIDE` | Hurry Up! muda a iniciativa só enquanto a carta não foi resolvida | Python original | `9e2c980` |
-| 4 | `TARGET_DEFEAT_LOG` | "se o alvo for (ou não) derrotado" lê o registro de derrotas | Python original | `038bcb5` |
-| 5 | `EMPTY_MEANS_NOT_OBSTACLE` | casa que é obstáculo para quem age não é casa vazia | Python original | `038bcb5` |
-| 6 | `TOKENS_CANNOT_CROSS_MINES` | ficha movida (o Pyro) não atravessa minas | Python original | `038bcb5` |
-| 7 | `THIS_TURN_OUTLASTS_END_OF_TURN` | efeitos "this turn" valem durante os gatilhos de fim de turno | Python original | `949ee11` |
-| 8 | `SIGILS_BIRD_SINGLE_TARGET_PROMPT` | o pássaro das Rune Sigils oferece unidades e lacaios juntos | Python original | `86c4faf` |
-| 9 | `ROLLING_STONE_SKIPS_DENIED_SPACES` | a Rolling Stone pula as casas que contam como obstáculo | Python original | `86c4faf` |
-| 10 | `SHARED_ACTION_LIFECYCLE` | movimentos forçados e repetições são ações completas | Python original | `d9a21f3` |
-| 11 | `TOKENS_BLOCK_HERO_RESPAWN` | uma ficha no ponto de renascimento bloqueia o herói | Python original | `0f9f937` |
-| 12 | `CHARGE_ANCHOR_IS_TARGETABLE` | o destino da investida precisa de um inimigo que a ação consiga afetar (item 2) | **referência** | `0d262f7` |
+| 1 | `REPERFORM_OFFERS_REPLACEMENT` | when re-running a primary action, it can swap for Fast travel or Clear | Original Python | `dd6f7a8` |
+| 2 | `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION` | immunity to attacks covers every effect of the attack | Original Python | `c2274a6` |
+| 3 | `HURRY_UP_INITIATIVE_OVERRIDE` | Hurry Up! changes initiative only while the card has not been resolved | Original Python | `9e2c980` |
+| 4 | `TARGET_DEFEAT_LOG` | "if the target is (or is not) defeated" reads the defeat record | Original Python | `038bcb5` |
+| 5 | `EMPTY_MEANS_NOT_OBSTACLE` | a hex that is an obstacle for the actor is not an empty hex | Original Python | `038bcb5` |
+| 6 | `TOKENS_CANNOT_CROSS_MINES` | a moved token (Pyro) does not cross mines | Original Python | `038bcb5` |
+| 7 | `THIS_TURN_OUTLASTS_END_OF_TURN` | "this turn" effects hold during the end-of-turn triggers | Original Python | `949ee11` |
+| 8 | `SIGILS_BIRD_SINGLE_TARGET_PROMPT` | the Rune Sigils bird offers units and minions together | Original Python | `86c4faf` |
+| 9 | `ROLLING_STONE_SKIPS_DENIED_SPACES` | Rolling Stone skips the hexes that count as an obstacle | Original Python | `86c4faf` |
+| 10 | `SHARED_ACTION_LIFECYCLE` | forced movements and repetitions are complete actions | Original Python | `d9a21f3` |
+| 11 | `TOKENS_BLOCK_HERO_RESPAWN` | a token on the respawn point blocks the hero | Original Python | `0f9f937` |
+| 12 | `CHARGE_ANCHOR_IS_TARGETABLE` | the charge destination needs an enemy that the action can affect (item 2) | **reference** | `0d262f7` |
 
-**O que a referência versionou e o que não versionou.**
+**What the reference versioned and what it did not.**
 
-- Só a mudança das investidas ganhou versão.
-- As mudanças de menu dos itens 4, 5, 7, 8 e 9 foram feitas para não precisar
-  de versão: só a oferta muda, e as respostas gravadas continuam aceitas.
-  Isso foi corrigido de propósito em `e43162c`, depois que `51cb4b1` quebrou um
-  rewind.
-- As mudanças que **tiram uma pergunta** ficaram sem versão:
-  - a risada (`e21bb26`);
-  - o "repetir?" (`7995d5f`);
-  - o aborto do menu de carta executada quando nenhuma opção sobra
+- Only the change to the charges got a version.
+- The menu changes of items 4, 5, 7, 8 and 9 were made so as not to need a
+  version: only the offer changes, and the recorded answers remain accepted.
+  This was fixed on purpose in `e43162c`, after `51cb4b1` broke a rewind.
+- The changes that **remove a question** were left without a version:
+  - the laughter (`e21bb26`);
+  - the "repeat?" (`7995d5f`);
+  - the abort of the executed-card menu when no option is left
     (`879a7d8`);
-  - o aborto da escolha de magia quando nenhuma é lançável (`879a7d8`).
+  - the abort of the spell choice when none can be cast (`879a7d8`).
 
-**Atenção para a conferência.** Quem monta um `GameState` direto começa na
-versão 0, isto é, nas regras mais antigas. O construtor de cenários dos testes
-de efeito do Python (`tests/engine/effects/builders.py`) faz isso. Os testes
-que exercitam uma regra nova ajustam a versão à mão.
+**Attention for the parity check.** Whoever builds a `GameState` directly starts
+at version 0, that is, at the oldest rules. The scenario builder of Python's
+effect tests (`tests/engine/effects/builders.py`) does this. The tests that
+exercise a new rule set the version by hand.
 
-## Pontos que pedem decisão
+## Points that need a decision
 
-1. **Respostas que não foram oferecidas continuam aceitas.** Nos itens 4, 5, 7,
-   8 e 9, a referência filtra só a oferta, e o motor ainda aceita a opção
-   escondida. O servidor não confere se a resposta estava entre as opções. O
-   Rust deve aceitar também (conferência exata e replays antigos) ou recusar
-   (mais limpo)?
-2. **Perguntas removidas sem versão.** São quatro: a risada, o "repetir?", o
-   aborto do menu de carta executada e o aborto da escolha de magia. Uma
-   partida gravada antes que passou por uma dessas perguntas não refaz igual
-   (leitura do código, não testado). O Rust vai precisar refazer partidas
-   gravadas no Python? Se sim, essas mudanças precisam de versão.
-3. **Número da versão 12.** A referência usa o 12 para a sua regra. Se o Python
-   original criar a sua própria versão 12, as duas vão colidir no próximo
-   merge. Convém combinar a numeração com o Python original (por exemplo,
-   reservar uma faixa para a referência) antes de o Rust gravar partidas.
-4. **O ensaio é uma aproximação.** "Nada para escolher" vira "aborta antes de
-   qualquer pergunta e sem evento", com profundidades 0, 1 e 2 e um limite de
-   500 passos. Nos casos de borda vale a implementação, não o livro de regras.
-   Exemplo: uma pergunta anterior que não muda nada mantém a ação no menu.
-   Para a conferência, o Rust precisa copiar exatamente esse comportamento.
-   Confirmar que é isso que queremos.
-5. **De onde vem a regra que sustenta o ensaio.** A frase "não se pode fazer
-   uma ação cuja primeira escolha obrigatória está vazia" está no commit
-   `879a7d8`, e o texto da Mad Dash a reforça ("If you cannot make this move,
-   you cannot attack"). Mas ela não está no `deterministic_rules.md` do Python
-   original. Confirmar a fonte.
-6. **A risada só existe na referência.** O doc da IA diz que o jogo principal
-   ainda pergunta. No caso das investidas, há registro de conversa com o Pedro.
-   No caso da risada, não há. Levar ao Python original?
-7. **O empate de iniciativa fica no servidor, não no motor.** Se o Rust
-   substituir só o motor, a checagem continua no servidor Python. Se substituir
-   também o servidor, ela precisa ir junto.
-8. **A ref do Python original é de 28/11.** O que o Python original fez depois
-   disso não está comparado aqui. É preciso refazer a comparação a cada
-   atualização.
+1. **Answers that were not offered are still accepted.** In items 4, 5, 7,
+   8 and 9, the reference filters only the offer, and the engine still accepts
+   the hidden option. The server does not check whether the answer was among the
+   options. Should Rust accept it too (exact parity check and old replays) or
+   refuse (cleaner)?
+2. **Questions removed without a version.** There are four: the laughter, the
+   "repeat?", the abort of the executed-card menu and the abort of the spell
+   choice. A game recorded before that went through one of these questions does
+   not redo identically (code reading, not tested). Will Rust need to redo games
+   recorded in Python? If so, these changes need a version.
+3. **Number of version 12.** The reference uses 12 for its rule. If the original
+   Python creates its own version 12, the two will collide on the next merge. It
+   is worth agreeing the numbering with the original Python (for example,
+   reserving a range for the reference) before Rust records games.
+4. **The rehearsal is an approximation.** "Nothing to choose" becomes "aborts
+   before any question and with no event", with depths 0, 1 and 2 and a limit of
+   500 steps. In edge cases the implementation holds, not the rulebook.
+   Example: an earlier question that changes nothing keeps the action in the
+   menu. For the parity check, Rust needs to copy exactly this behavior.
+   Confirm that this is what we want.
+5. **Where the rule that supports the rehearsal comes from.** The sentence "an
+   action whose first mandatory choice is empty cannot be taken" is in commit
+   `879a7d8`, and Mad Dash's text reinforces it ("If you cannot make this move,
+   you cannot attack"). But it is not in the original Python's
+   `deterministic_rules.md`. Confirm the source.
+6. **The laughter only exists in the reference.** The AI doc says the main game
+   still asks. In the case of the charges, there is a record of a conversation
+   with Pedro. In the case of the laughter, there is not. Take it to the
+   original Python?
+7. **The initiative tie stays in the server, not in the engine.** If Rust
+   replaces only the engine, the check stays in the Python server. If it also
+   replaces the server, it has to go along.
+8. **The original Python's ref is from 28/11.** What the original Python did
+   after that is not compared here. The comparison needs to be redone at each
+   update.
 
-## Apêndice: commits que não são diferença de regra
+## Appendix: commits that are not a rule difference
 
-Abaixo estão os commits da faixa que tocam `src/goa2` e não mudam regra nem
-menu, ou que, além de uma parte já descrita acima, têm uma parte só de bot. Os
-outros 207 commits da faixa só tocam `src/automata` (o bot), `tests`, `docs`,
-`pyproject.toml`, `uv.lock` e `.gitignore`.
+Below are the commits of the range that touch `src/goa2` and change neither rule
+nor menu, or that, besides a part already described above, have a bot-only part.
+The other 207 commits of the range only touch `src/automata` (the bot), `tests`,
+`docs`, `pyproject.toml`, `uv.lock` and `.gitignore`.
 
-- `dc95744` (07/12): bot. O degrau 2 passa a ser jogado pelo híbrido; só muda `server/bot_factory.py`.
-- `b5394b0` (05/12): regra de bolso (correções da varredura de 05/12) e velocidade no motor. No ensaio, o "escolha um" para no primeiro modo útil, e as fichas são copiadas rasas. As partidas são idênticas (mesmo resumo de bancada).
-- `a8b733a` (04/12): velocidade. As simulações ficam 14% mais rápidas, com resultado idêntico: filtros de alcance primeiro, barreiras só com efeito de barreira, cópias rasas.
-- `e818e8e` (03/12): velocidade. Cópia rasa de carta.
-- `c6ecb50` (03/12): bot (nota rápida das cartas). A parte do motor está no item 5.
-- `de92ef8` (03/12): bot. A nota rápida pergunta ao menu do motor (`exact_cards`); só muda `bot_factory.py`.
-- `51cb4b1` (02/12): bot (pesado imune, carga do híbrido). A parte do motor está no item 9.
-- `fc8cfa5` (02/12): servidor. Variável `GOA2_HYBRID_VALUE_MODEL` para os bots.
-- `0735ec7` (29/11): bots. Modelo de valor compacto, opcional.
-- `4495966` (29/11): bots. Zona de batalha e dicas do bot ao vivo.
-- `acf32c2` (28/11): bots. A escolha da regra de bolso é mantida sem evidência contrária.
-- `6e3a275` (28/11): bots. Busca em vários processos.
-- `2619430` (28/11): velocidade. O trabalho que não depende do candidato roda uma vez por seleção.
-- `37945ca` (28/11): velocidade. As cópias da busca compartilham as casas, e um só validador serve todos os estados.
-- `3e1ed60` (28/11): velocidade. A aritmética de hex não passa pela validação do pydantic; o hash e a ordem são os mesmos.
-- `5d7d5e5` (28/11): velocidade. Viagem rápida e topologia nas simulações do bot.
-- `314948e` (28/11): merge do Python original (`0f9f937`) na referência; não traz nada próprio.
-- `8729dc9` (28/09, ludoroo): pouso da pilha Gen1. Ganchos de bot no motor (parar antes de um passo, sessão sem cópias de desfazer) e servidor de bots.
-- `22cef92` (28/09, ludoroo): limites da busca e replays de bot. A resposta automática de um bot congela o desfazer, como a do relógio.
-- `ddc46d2` (28/09, Lucas): merge do Python original da época; sem efeito no diff líquido.
-- `22f4b23` (28/09, ludoroo): sincroniza correções do Python original (volta de lacaio, tempo de efeito); no diff líquido, igual ao Python original.
-- `b511ba8` (28/09, ludoroo): bot. Amostragem do prior.
-- `851f96a` (25/09, ludoroo): adaptadores do modelo aprendido. `GameState.game_type` passa a ser guardado, e só o bot e o treino o leem.
-- `f44027e` (25/09, ludoroo): bot. Runtime aprendido e busca.
-- `7e75671` (25/09, ludoroo): runtime do bot clássico.
-  - Cria `domain/card_knowledge.py` e o registro `public_revealed_cards` (as cartas que todos já viram, para o bot sortear as mãos escondidas). As chamadas no motor só registram e não decidem nada.
-  - Coloca os bots no servidor e guarda `bot_specs` no save.
+- `dc95744` (07/12): bot. Rung 2 is now played by the hybrid; only `server/bot_factory.py` changes.
+- `b5394b0` (05/12): rule of thumb (fixes from the 05/12 sweep) and speed in the engine. In the rehearsal, the "choose one" stops at the first useful mode, and tokens are shallow-copied. The games are identical (same bench summary).
+- `a8b733a` (04/12): speed. The simulations get 14% faster, with an identical result: range filters first, barriers only with a barrier effect, shallow copies.
+- `e818e8e` (03/12): speed. Shallow card copy.
+- `c6ecb50` (03/12): bot (quick card score). The engine part is in item 5.
+- `de92ef8` (03/12): bot. The quick score asks the engine's menu (`exact_cards`); only `bot_factory.py` changes.
+- `51cb4b1` (02/12): bot (immune heavy minion, hybrid charge). The engine part is in item 9.
+- `fc8cfa5` (02/12): server. `GOA2_HYBRID_VALUE_MODEL` variable for the bots.
+- `0735ec7` (29/11): bots. Compact value model, optional.
+- `4495966` (29/11): bots. Battle zone and live-bot hints.
+- `acf32c2` (28/11): bots. The rule-of-thumb choice is kept absent contrary evidence.
+- `6e3a275` (28/11): bots. Search across several processes.
+- `2619430` (28/11): speed. Work that does not depend on the candidate runs once per selection.
+- `37945ca` (28/11): speed. The search copies share the hexes, and a single validator serves all the states.
+- `3e1ed60` (28/11): speed. Hex arithmetic does not go through pydantic validation; the hash and the order are the same.
+- `5d7d5e5` (28/11): speed. Fast travel and topology in the bot's simulations.
+- `314948e` (28/11): merge of the original Python (`0f9f937`) into the reference; brings nothing of its own.
+- `8729dc9` (28/09, ludoroo): landing of the Gen1 stack. Bot hooks in the engine (stop before a step, session without undo copies) and bot server.
+- `22cef92` (28/09, ludoroo): search limits and bot replays. A bot's automatic answer freezes the undo, like the clock's.
+- `ddc46d2` (28/09, Lucas): merge of the original Python of the time; no effect on the net diff.
+- `22f4b23` (28/09, ludoroo): syncs fixes from the original Python (minion return, effect timing); in the net diff, equal to the original Python.
+- `b511ba8` (28/09, ludoroo): bot. Prior sampling.
+- `851f96a` (25/09, ludoroo): adapters of the learned model. `GameState.game_type` is now kept, and only the bot and the training read it.
+- `f44027e` (25/09, ludoroo): bot. Learned runtime and search.
+- `7e75671` (25/09, ludoroo): classic bot runtime.
+  - Creates `domain/card_knowledge.py` and the `public_revealed_cards` record (the cards everyone has already seen, for the bot to draw the hidden hands). The calls in the engine only record and decide nothing.
+  - Puts the bots in the server and keeps `bot_specs` in the save.

@@ -3,19 +3,19 @@ name = "goa2-bot"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Os bots do Guards of Atlantis II sobre o motor goa2: o laço da partida, o condutor e os agentes"
+description = "The Guards of Atlantis II bots on top of the goa2 engine: the game loop, the conductor and the agents"
 
 [dependencies]
 goa2 = { path = ".." }
-# Só para escrever a lista de lances (`meta.json`) e ler as fitas de conferência.
+# Only to write the list of moves (`meta.json`) and read the check tapes.
 serde_json = { version = "1", features = ["preserve_order"] }
 serde = "1"
-# O `.npz` (B6): o zip e o deflate à mão sobre o que já está no `Cargo.lock`.
+# The `.npz` (B6): zip and deflate by hand on top of what is already in `Cargo.lock`.
 flate2 = "1"
-# O gerador (B10): as sementes dos times e a identidade da partida são SHA-256, como no Python. Já
-# está no `Cargo.lock` (o servidor usa a mesma versão); não traz tokio, axum nem hyper.
+# The generator (B10): the teams' seeds and the game's identity are SHA-256, as in Python. It is already
+# in `Cargo.lock` (the server uses the same version); it brings no tokio, axum or hyper.
 sha2 = "0.11"
 
 [dev-dependencies]
-# O teste de ida e volta lê o `meta.json` do Python; sem isso o `serde_json` pode errar 1 ULP num decimal.
+# The round-trip test reads Python's `meta.json`; without this `serde_json` can be off by 1 ULP in a decimal.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
