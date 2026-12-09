@@ -7,6 +7,8 @@ description = "Servidor REST e WebSocket do Guards of Atlantis II sobre o motor 
 
 [dependencies]
 goa2 = { path = ".." }
+# Os bots (B7): o `random` do servidor usa as escolhas do `RandomBot`; o `goa2-bot` só depende do motor.
+goa2-bot = { path = "../bot" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 # Só as features do desenho (docs/pesquisa/servidor-rust.md, seção 1).
