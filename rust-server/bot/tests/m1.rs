@@ -82,7 +82,7 @@ fn follow(file: &str) -> (usize, usize) {
 #[test]
 fn the_rule_of_thumb_games_replay_with_the_recorded_offers() {
     let (games, decisions) = follow("regra-de-bolso.jsonl.gz");
-    assert_eq!(games, 12);
+    assert_eq!(games, 16);
     eprintln!("regra de bolso: {games} partidas, {decisions} decisões");
 }
 

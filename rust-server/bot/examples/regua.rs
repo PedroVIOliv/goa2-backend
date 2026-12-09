@@ -1,13 +1,16 @@
-//! Régua do bot (B2): partidas aleatórias por segundo num núcleo e o pico de memória.
+//! Régua do bot (B2 e B3): partidas por segundo num núcleo e o pico de memória.
 //!
-//! Joga as partidas do bot aleatório de `tests/fixtures/bot/aleatorio.jsonl.gz` (as mesmas que o
+//! Joga as partidas do bot aleatório de `tests/fixtures/bot/aleatorio.jsonl.gz` ou, com
+//! `--regra`, as da regra de bolso de `regra-de-bolso.jsonl.gz` (as mesmas que o
 //! `tools/conferencia/bot/regua.py` joga no Python, com as mesmas sementes), pelo caminho todo:
-//! cria a partida pela semente, joga até o fim com o `RandomBot` e guarda a lista de lances. Antes
-//! de medir, confere (fora do tempo) que a lista de lances de cada partida é a do Python.
+//! cria a partida pela semente, joga até o fim (ou o corte de rodadas gravado) com o agente e
+//! guarda a lista de lances. Antes de medir, confere (fora do tempo) que a lista de lances de cada
+//! partida é a do Python (na regra de bolso, sem as notas do ensaio que o gerador anexa ao lance
+//! do upgrade).
 //!
 //! Uso (da raiz do repo; medição oficial em um núcleo):
 //!   cargo build --release -p goa2-bot --example regua
-//!   taskset -c 5 target/release/examples/regua [--secs 10] [--sem-lances]
+//!   taskset -c 5 target/release/examples/regua [--regra] [--secs 10] [--sem-lances]
 //!
 //! `--sem-lances` joga sem guardar a lista de lances (o observador `()`), para ver quanto ela custa.
 //! `--sem-conferir` não lê nem confere os lances do Python antes de medir (a conferência guarda
@@ -19,7 +22,7 @@
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, GameType, State};
 use goa2_bot::moves::moves_json;
-use goa2_bot::{Limits, MoveLog, Outcome, RandomBot, play};
+use goa2_bot::{Config, Limits, MoveLog, Outcome, RandomBot, Thumb, play};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -60,8 +63,8 @@ fn names(v: &Value, k: &str) -> Vec<String> {
         .collect()
 }
 
-fn tables(root: &Path) -> Vec<Table> {
-    let file = std::fs::File::open(root.join("aleatorio.jsonl.gz")).expect("aleatorio.jsonl.gz");
+fn tables(root: &Path, file: &str) -> Vec<Table> {
+    let file = std::fs::File::open(root.join(file)).expect("arquivo de partidas");
     let mut out = Vec::new();
     for line in BufReader::new(flate2::read::GzDecoder::new(file))
         .lines()
@@ -87,22 +90,27 @@ fn tables(root: &Path) -> Vec<Table> {
     out
 }
 
-/// Cria e joga uma partida.
-fn one(heroes: &[HeroDef], t: &Table, keep: bool) -> Played {
+/// Cria e joga uma partida (`thumb`: a regra de bolso de produção; senão, o bot aleatório).
+fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
     let started = Instant::now();
     let red: Vec<&str> = t.red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = t.blue.iter().map(String::as_str).collect();
     let (game, mut st) =
         goa2_bot::create(heroes, &t.map, &red, &blue, t.game_type, t.seed).expect("criação");
     let created = started.elapsed();
-    let mut bot = RandomBot::for_game(&game, t.seed);
     let limits = Limits {
         max_rounds: Some(t.max_rounds),
         ..Limits::default()
     };
+    let mut bot: Box<dyn goa2_bot::Agent> = if thumb {
+        Box::new(Thumb::new(&game, t.seed, Config::production()))
+    } else {
+        Box::new(RandomBot::for_game(&game, t.seed))
+    };
+    let bot = bot.as_mut();
     if keep {
         let mut log = MoveLog::default();
-        let outcome = play(&game, &mut st, &mut bot, limits, &mut log).expect("a partida acaba");
+        let outcome = play(&game, &mut st, bot, limits, &mut log).expect("a partida acaba");
         Played {
             outcome,
             moves: log.0.len(),
@@ -110,7 +118,7 @@ fn one(heroes: &[HeroDef], t: &Table, keep: bool) -> Played {
             kept: Some((game, st, log)),
         }
     } else {
-        let outcome = play(&game, &mut st, &mut bot, limits, &mut ()).expect("a partida acaba");
+        let outcome = play(&game, &mut st, bot, limits, &mut ()).expect("a partida acaba");
         // Sem a lista, o número de lances é o de voltas do laço menos os avanços sem decisão: aqui
         // só interessa a taxa de partidas e rodadas, então vai o de voltas.
         Played {
@@ -150,26 +158,39 @@ fn memory_kb() -> Option<(u64, u64)> {
 
 fn main() {
     let mut secs = 10.0f64;
-    let (mut keep, mut check) = (true, true);
+    let (mut keep, mut check, mut thumb) = (true, true, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--secs" => secs = args.next().and_then(|s| s.parse().ok()).expect("--secs N"),
             "--sem-lances" => keep = false,
             "--sem-conferir" => check = false,
+            "--regra" => thumb = true,
             other => panic!("opção desconhecida: {other}"),
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/bot");
-    let tables = tables(&root);
+    let tables = tables(
+        &root,
+        if thumb {
+            "regra-de-bolso.jsonl.gz"
+        } else {
+            "aleatorio.jsonl.gz"
+        },
+    );
     let heroes = goa2::data::heroes().expect("heróis");
 
     // Antes de medir: a lista de lances de cada partida é a do Python.
     for t in tables.iter().filter(|_| check) {
-        let (game, st, log) = one(&heroes, t, true).kept.expect("lances");
+        let (game, st, log) = one(&heroes, t, true, thumb).kept.expect("lances");
         let theirs = std::fs::read_to_string(root.join("train").join(&t.dir).join("meta.json"))
             .expect("meta.json");
-        let theirs: Value = serde_json::from_str(&theirs).expect("meta.json");
+        let mut theirs: Value = serde_json::from_str(&theirs).expect("meta.json");
+        // O gerador anexa ao lance do upgrade as notas do ensaio (um quinto elemento): não é parte
+        // do lance, é o alvo de treino, e o teste `free` o confere à parte.
+        for mv in theirs["moves"].as_array_mut().expect("lances") {
+            mv.as_array_mut().expect("lance").truncate(4);
+        }
         assert_eq!(
             moves_json(&game, &st, &log.0),
             theirs["moves"],
@@ -188,7 +209,7 @@ fn main() {
     while wall.elapsed() < budget {
         for t in &tables {
             let started = Instant::now();
-            let played = one(&heroes, t, keep);
+            let played = one(&heroes, t, keep, thumb);
             std::hint::black_box(&played.kept);
             let spent = started.elapsed();
             created += played.created;
