@@ -157,6 +157,7 @@ async function pickOption(seat, req) {
   // Escolha com um empurrão para a habilidade (é ela que pede número, hexágono, alvo).
   const skills = cand.filter(([t]) => /^Primary/.test(t));
   const pool = req.type === 'CHOOSE_ACTION' && skills.length && rnd(3) > 0 ? skills : cand.length ? cand : texts.map((t, i) => [t, i]);
+  if (!pool.length) return null; // os botões sumiram entre a espera e a leitura (a tela redesenhou); tenta de novo
   const [text, i] = pool[rnd(pool.length)];
   await btns.nth(i).click();
   return `${req.type} "${text.slice(0, 30)}"`;
