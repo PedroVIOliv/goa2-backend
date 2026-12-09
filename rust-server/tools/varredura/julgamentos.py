@@ -422,7 +422,6 @@ _ALC_LINHAS = {
     "engine/stats.py::get_computed_stat": "checked in version 6 (`efeitos-piso`: the `apply_stat_value_only_if_result_at_least` floor, accepted and refused, in movement and initiative); 262 remains (the basic action bonus, only from the `is_basic` card: Cordelia's Broom family, beta) and the guards 169, 229, 279 and 286",
     "engine/steps/cards.py::DiscardCardStep.resolve": "discarding the turn's card (`discard_source = current_turn`)",
     "engine/steps/cards.py::DiscardCardStep.resolve._find": "finding the card in the turn's slot",
-    "engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve": "killer coming from the context (`killer_key`)",
     "engine/steps/cards.py::PerformCardActionStep.resolve": "card from another slot with no effect, restricted action and the same offer repeated (2160-2164)",
     "engine/steps/cards.py::PerformPrimaryActionStep.resolve": "card with a skill primary action (`ActionType.SKILL`)",
     "engine/steps/cards.py::ResolveCardStep.resolve": "defense card played in place of the action (909-911)",
@@ -432,11 +431,9 @@ _ALC_LINHAS = {
     "engine/steps/cards.py::SetCardInitiativeStep._overwrite_until_end_of_turn": "initiative rewritten until the end of the turn (effect with a duration)",
     "engine/steps/cards.py::SwapCardStep.resolve.find_card": "finding the turn's card by id",
     "engine/steps/cards.py::SwapItemCardStep.resolve": "item that swaps with a card from the discard (`discard_pile[index] = item_card`)",
-    "engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero": "hero coming from `hero_key` or from the actor",
     "engine/steps/cards.py::SwapWithDeckCardStep.resolve": "card that leaves coming from the context; cards outside the deck or the game",
     "engine/steps/cards.py::_clear_steps": "clear with no one acting on the board (Rust writes the empty list, fixed in F15; `tests/overrides.rs`)",
     "engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound": "checked in version 5 (`necromancia-refeita`: Dodger's Necromancy tile and minion, the step redone by an override with the tile stored and its forgetting when a single candidate remains). 1365-1366 remain (a minion that is not in limbo: Python spends the respawn, Rust refuses the answer before the engine, `Invalid selection`, an intentional difference from section 7 of the server design) and the guards 1323, 1334-1335 and 1345-1346",
-    "engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve": "hero coming from `hero_key` or from the actor",
     "engine/steps/combat.py::ReturnMinionToZoneStep.resolve": "with no legal destination and an invalid hex it asks again",
     "engine/steps/combat.py::_token_on_hex": "token on the spawn tile",
     "engine/steps/effects.py::CreateEffectStep.resolve.resolve_steps": "steps nested inside the effect's steps (168-169)",
@@ -449,12 +446,10 @@ _ALC_LINHAS = {
     "engine/steps/movement.py::MoveUnitStep.resolve": "movement blocked by validation (`move_validation`), with an abort if mandatory",
     "engine/steps/movement.py::PlaceUnitStep.resolve": "who is placed coming from the actor",
     "engine/steps/movement.py::ResolveDisplacementStep.resolve": "tile chosen in the displacement and no room in the zone (1680-1764)",
-    "engine/steps/movement.py::TriggerMineStep.resolve": "mines and victim coming from the context",
     "engine/steps/phases.py::EndPhaseCleanupStep._retrieve_cards": "the turn's card still played at the end of the round expires its effects (215)",
     "engine/steps/pieces.py::ChooseActingPieceStep.resolve": "invalid choice of the piece (Razzle) asks again",
     "engine/steps/pieces.py::RazzleMirroredPushStep._preview_push": "checked in version 6 (`situacoes-razzle`: the mine in the middle of the path and the mine at the end, which the push releases); 415 remains (`are_connected` false: only a topology effect splitting the push line) and the guards 402, 406 (target with no tile, direction that is not a neighbor's) and 413 (the end of the map: the outline of the 6 maps is terrain, never a free tile)",
     "engine/steps/pieces.py::RemoveHeroPieceStep.resolve": "Razzle with a single piece and an invalid removal (512, 541-542)",
-    "engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex": "origin coming from `origin_key`",
     "engine/steps/pieces.py::SpawnHeroPieceStep.resolve": "invalid spawn tile for the piece asks again",
     "engine/steps/reactions.py::ReactionWindowStep.resolve": "reaction window with no eligible card and an invalid answer",
     "engine/steps/selection.py::ChooseCardColorStep.resolve": "invalid color asks again",
@@ -463,14 +458,9 @@ _ALC_LINHAS = {
     "engine/steps/selection.py::MultiSelectStep.resolve": "selection filled in beforehand, invalid answer and mandatory abort",
     "engine/steps/selection.py::ResolveTieBreakerStep.resolve": "tie with a single team represented and an unknown winner",
     "engine/steps/selection.py::SelectStep.resolve": "checked in version 5 (`torta-machado-*` and `torta-movimento`: the battery of malformed answers to `SELECT_NUMBER`, `SELECT_UNIT`, `SELECT_CARD` and `SELECT_HEX`; Python accepts `true`, `1.5` and `\"1\"` as the number 1 and Rust refuses, an intentional difference). 155 and 158 remain (conditional step skipped) and 349 (card chosen on its own, `auto_select_if_one` with a card target)",
-    "engine/steps/spells.py::CastSpellStep._caster_id": "caster coming from `caster_key` or from the actor",
     "engine/steps/spells.py::CastSpellStep.resolve": "spell choice request (99)",
-    "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id": "caster coming from `caster_key` or from the actor",
     "engine/steps/spells.py::RemovePreparedSpellsStep.resolve": "choice request of the spells to remove (304) and end with events (324)",
     "engine/steps/spells.py::WishSequenceStep.resolve": "the Wish sequence (grimoire owner and allowed spells)",
-    "engine/steps/utility.py::CheckAdjacencyStep.resolve": "unit A coming from `unit_a_key`",
-    "engine/steps/utility.py::CheckUnitTypeStep.resolve": "expected type `MINION` and unknown type (false default)",
-    "engine/steps/utility.py::CombineBooleanContextStep.resolve": "`OR` operation and unknown operation (`AND` default)",
     "engine/validation_effects.py::EffectValidationMixin._get_origin_hex": "origin of the effect's scope (`scope.origin_hex`)",
     "engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex": "zone of the tile of a zone-scope effect",
     "engine/validation_effects.py::EffectValidationMixin._matches_affects_filter": "checked in version 5 (`efeitos-filtros`: a global `target_prevention` per `affects` variant, with the attack action offered or not checked at each move); 145 (vanished source or target) and 182 (unknown filter) remain: guards",
@@ -577,6 +567,27 @@ _veredito("3", V12 + "62 and 86 (`except ValueError` of `Hero.play_card`): the c
           "engine/phases.py::commit_card")
 _veredito("3", V12 + "454: `hero_id` comes from the token that the game minted for one of its heroes, and no override removes a hero from the game",
           "server/ws.py::_handle_commit_card")
+
+# Batch E, the first of the small functions: parameters that no builder in the game ever fills (the builders were all read).
+_veredito("3", V12 + "the only builders (Gydion's Wish and spells: `gydion_effects.py` 155, 172, 601, 871 and the nested one in `spells.py`) "
+          "always pass `caster_id`, so the `caster_key` branch and the fallback to the actor never run",
+          "engine/steps/spells.py::CastSpellStep._caster_id", "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id")
+_veredito("3", V12 + "the only builder (`gydion_effects.py` 718) passes `hero_id`, so `hero_key` and the actor never run",
+          "engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve")
+_veredito("3", V12 + "the only builder (Takahide, `takahide_effects.py` 569) passes `hero_id`",
+          "engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero")
+_veredito("3", V12 + "the two builders (Razzle) pass `hero_id`, none passes `origin_key`",
+          "engine/steps/pieces.py::SpawnHeroPieceStep._origin_hex")
+_veredito("3", V12 + "the three builders (Arien, Sabina twice) pass `unit_a_id`, none `unit_a_key`",
+          "engine/steps/utility.py::CheckAdjacencyStep.resolve")
+_veredito("3", V12 + "no builder passes `killer_key`: the credit of the kill comes from `killer_id` or from the actor",
+          "engine/steps/cards.py::ForceDiscardOrDefeatStep.resolve")
+_veredito("3", V12 + "both builders (`MoveUnitStep`, the push) pass `mine_ids` and `victim_id` as literals, so the context keys "
+          "(`mine_ids_key`, `victim_key`, kept for old callers) never run", "engine/steps/movement.py::TriggerMineStep.resolve")
+_veredito("3", V12 + "the seven builders ask for `expected_type=HERO`: `MINION` and an unknown type never run",
+          "engine/steps/utility.py::CheckUnitTypeStep.resolve")
+_veredito("3", V12 + "the four builders (Ursafar, Wasp) use `operation=AND`: `OR` and an unknown operation never run",
+          "engine/steps/utility.py::CombineBooleanContextStep.resolve")
 
 _veredito("4", "tool: only `scripts/replay.py` (and the clock telemetry for analysis) uses it; no route calls it",
           "server/replay.py::replay_game", "server/replay.py::load_clock_telemetry")
