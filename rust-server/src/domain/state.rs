@@ -854,6 +854,13 @@ impl State {
         self.events.list.is_some()
     }
 
+    /// Os números do pedido (`Request::context`, `Request::option_info`) são preenchidos. Chave
+    /// própria (`Events::numbers`): o jogo ao vivo liga junto com a coleta, o bot liga sozinha.
+    #[inline]
+    pub fn numbers(&self) -> bool {
+        self.events.numbers
+    }
+
     /// Os eventos emitidos desde a última vez, na ordem (o `SessionResult.events` de um comando).
     /// Vazio se ninguém coleta.
     pub fn take_events(&mut self) -> Vec<GameEvent> {
