@@ -124,7 +124,7 @@ fn max_diff<'a>(net: &Net, samples: impl Iterator<Item = &'a Sample>) -> Diff {
 
 #[test]
 fn net_matches_pytorch_on_536_rows() {
-    let net = Net::load(&weights_path()).expect("pesos");
+    let mut net = Net::load(&weights_path()).expect("pesos");
     let (all, tolerance) = samples(&net);
     assert_eq!(all.len(), 536);
     assert_eq!(tolerance, 1e-5);
@@ -132,21 +132,52 @@ fn net_matches_pytorch_on_536_rows() {
         .iter()
         .filter(|s| s.policy)
         .fold((0, 0), |(r, c), s| (r + 1, c + s.expected.len()));
-    let d = max_diff(&net, all.iter());
-    eprintln!(
-        "{} linhas ({policy_rows} de jogada com {candidates} candidatos, {} de valor): maior diferença escalada {:.3e} na jogada (absoluta {:.3e}) e {:.3e} no valor",
-        all.len(),
-        all.len() - policy_rows,
-        d.policy,
-        d.policy_abs,
-        d.value
-    );
-    assert!(
-        d.policy <= tolerance,
-        "jogada: {:e} > {tolerance:e}",
-        d.policy
-    );
-    assert!(d.value <= tolerance, "valor: {:e} > {tolerance:e}", d.value);
+    // O caminho com AVX2 (o que esta CPU escolhe, se tiver) e o portátil (o do Mac e o do Pi).
+    for portable in [false, true] {
+        net.set_portable(portable);
+        let d = max_diff(&net, all.iter());
+        eprintln!(
+            "{} linhas ({policy_rows} de jogada com {candidates} candidatos, {} de valor), conta {}: maior diferença escalada {:.3e} na jogada (absoluta {:.3e}) e {:.3e} no valor",
+            all.len(),
+            all.len() - policy_rows,
+            if portable { "portátil" } else { "padrão" },
+            d.policy,
+            d.policy_abs,
+            d.value
+        );
+        assert!(
+            d.policy <= tolerance,
+            "jogada: {:e} > {tolerance:e}",
+            d.policy
+        );
+        assert!(d.value <= tolerance, "valor: {:e} > {tolerance:e}", d.value);
+    }
+}
+
+/// O caminho com AVX2 só muda a largura dos registradores, não a ordem das somas: as duas contas
+/// dão os mesmos bits.
+#[test]
+fn the_portable_path_gives_the_same_bits() {
+    let mut net = Net::load(&weights_path()).expect("pesos");
+    let (all, _) = samples(&net);
+    let run = |net: &Net| -> Vec<u32> {
+        let mut sc = Scratch::new();
+        let mut logits = Vec::new();
+        let mut bits = Vec::new();
+        for s in all.iter().step_by(3) {
+            if s.policy {
+                net.policy(&s.position, &mut sc, &mut logits)
+                    .expect("jogada");
+                bits.extend(logits.iter().map(|x| x.to_bits()));
+            } else {
+                bits.push(net.value(&s.position, &mut sc).expect("valor").to_bits());
+            }
+        }
+        bits
+    };
+    let fast = run(&net);
+    net.set_portable(true);
+    assert_eq!(fast, run(&net));
 }
 
 #[test]
@@ -307,6 +338,11 @@ fn corrupt_or_foreign_files_are_refused() {
     let last = flipped.len() - 1;
     flipped[last] ^= 1;
     assert!(file_err(&flipped), "bit trocado no bloco (CRC)");
+    // Peso NaN com o CRC refeito: o cabeçalho está certo, o conteúdo não presta.
+    assert!(
+        file_err(&mutated("policy_head.3.bias", false, f32::NAN)),
+        "peso NaN"
+    );
     // Arquitetura que o Rust não implementa: o cabeçalho diz outra, com o CRC certo.
     let hlen = u32::from_le_bytes(good[8..12].try_into().unwrap()) as usize;
     let text = std::str::from_utf8(&good[12..12 + hlen]).unwrap();
@@ -363,6 +399,16 @@ fn a_position_of_the_wrong_shape_is_an_error_not_a_panic() {
     let mut p = good.clone();
     p.context.rows = 2;
     assert!(input_err(&p), "contexto com duas linhas");
+    // O teto vale para a posição inteira, não só para cada tipo de peça.
+    let mut p = good.clone();
+    for (t, shape) in p.tokens.iter_mut().zip(net.tokens()).take(2) {
+        let rows = 10_000;
+        t.rows = rows;
+        t.numeric = vec![0.0; rows * shape.numeric];
+        t.valid = vec![false; rows * shape.numeric];
+        t.categorical = vec![0; rows * shape.vocab.len()];
+    }
+    assert!(input_err(&p), "registros demais no total");
     // Extremo fora da posição: a ligação é ignorada, como no Python (não é erro).
     let mut p = good.clone();
     let r = (0..p.edges.len())
