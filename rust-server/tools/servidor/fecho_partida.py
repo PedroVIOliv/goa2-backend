@@ -369,8 +369,14 @@ class Jogo:
     async def ping_scenario(self):
         first, second, *_ = list(self.heroes)
         self.say("== PING e POINTER ==")
-        await self.say_quiet(self.heroes[first], {"type": "PING", "target": {"kind": "HEX", "hex": {"q": 0, "r": 0, "s": 0}}}, 0.5)
-        await self.say_quiet(self.heroes[second], {"type": "POINTER", "x": 1.5, "z": -2}, 0.3)
+        # O PING vai a todas as conexões vivas (a do autor também); o POINTER, a todas menos a do autor.
+        # Espera cada um chegar em vez de um silêncio: num Python ocupado o PING chegava depois do envio
+        # do POINTER seguinte (visto na F14).
+        n = len(self.live())
+        await self.say_until(self.heroes[first], {"type": "PING", "target": {"kind": "HEX", "hex": {"q": 0, "r": 0, "s": 0}}},
+                             "PING em todos", lambda d: d.get("PING", 0) >= n)
+        await self.say_until(self.heroes[second], {"type": "POINTER", "x": 1.5, "z": -2},
+                             "POINTER nos outros", lambda d: d.get("POINTER", 0) >= n - 1)
 
     async def spectator_swap(self):
         """Um espectador sai no meio da partida e outro entra e vê o estado de então."""
