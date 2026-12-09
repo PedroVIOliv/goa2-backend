@@ -22,7 +22,7 @@ Uso (da raiz do repo, com o Python da referência):
   cargo build --release --example refazer_log
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/cruzar_log.py \\
       --rust target/release/examples/refazer_log py/replays/<id>.jsonl rs/replays/<id>.jsonl \\
-      [--iguais] [--hero-do-upgrade]
+      [--iguais [--prefixo]] [--hero-do-upgrade]
 
 Sai com código 1 se algum log não se refaz igual.
 """
@@ -186,6 +186,11 @@ def main():
     ap.add_argument("logs", nargs="+")
     ap.add_argument("--rust", required=True, metavar="BINARIO")
     ap.add_argument("--iguais", action="store_true", help="compara os dois primeiros logs entre si")
+    ap.add_argument(
+        "--prefixo",
+        action="store_true",
+        help="com --iguais: compara só até onde o menor dos dois logs chega (partida cortada pelo tempo)",
+    )
     ap.add_argument("--hero-do-upgrade", action="store_true", help="o `hero` do upgrade de bot vale `sel.hero_id`")
     args = ap.parse_args()
 
@@ -206,10 +211,13 @@ def main():
             print(f"IGUAL  {path} ({extra}): estado e pedido em aberto iguais no Python e no Rust")
     if args.iguais:
         a, b = log_lines(args.logs[0], args.hero_do_upgrade), log_lines(args.logs[1], args.hero_do_upgrade)
-        diff = first_difference(a, b)
+        cut = min(len(a), len(b)) if args.prefixo else None
+        diff = first_difference(a[:cut], b[:cut])
         if diff:
             print(f"LOGS DIFEREM: {diff}")
             bad += 1
+        elif args.prefixo:
+            print(f"LOGS IGUAIS no prefixo: {cut} linhas ({len(a)} e {len(b)} no total), menos {', '.join(RUN_KEYS)}")
         else:
             print(f"LOGS IGUAIS: {len(a)} linhas, menos {', '.join(RUN_KEYS)}")
     sys.exit(1 if bad else 0)

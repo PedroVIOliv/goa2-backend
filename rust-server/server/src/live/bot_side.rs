@@ -25,11 +25,16 @@ use super::{
     AssertUnwindSafe, ClockStatus, Cmd, CommandError, Duration, GameLog, Instant, Live, Mutation,
     Phase, Value, catch_unwind, error, json, log, panic_message, stop_clock,
 };
+use crate::bot_spec::{BotKind, BotSpec};
 use crate::bots::{self, Answer, Choice, Job, Owed, Policy};
-use goa2::domain::state::Game;
-use goa2::domain::wire::selection_json;
+use crate::bounded::{self, Bounds, Play};
+use crate::brain::{Brain, Ctx};
+use goa2::domain::state::{Game, State};
+use goa2::domain::wire::{Events, selection_json};
 use goa2::py::PyRandom;
+use goa2_bot::Thumb;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Semaphore, mpsc};
 
 /// Quanto o bot espera por um cliente que não acompanha as jogadas antes de seguir sem ele.
@@ -45,6 +50,24 @@ pub struct BotSide {
     rngs: Vec<Option<Box<PyRandom>>>,
     /// A semente de cada gerador, para refazê-lo se a `Job` o perdeu.
     seeds: Vec<u128>,
+    /// O que cada herói de bot é (a declaração do `POST /games`), na mesma ordem.
+    specs: Vec<BotSpec>,
+    /// O agente de cada herói de `heuristic` ou `ismcts`; `None` enquanto a `Job` o leva, ou antes
+    /// da primeira decisão (nasce no primeiro lance, quando a partida já existe).
+    brains: Vec<Option<Box<Brain>>>,
+    /// A regra de bolso simples de cada herói de `ismcts`, a de reserva do `bounded_compute`:
+    /// nasce na primeira queda e fica (como o `_bot_fallback_agents` do Python).
+    fallbacks: Vec<Option<Box<Thumb>>>,
+    game_id: String,
+    /// `GOA2_SEARCH_WORKERS`: as threads que buscam cada decisão do `ismcts`.
+    workers: usize,
+    /// As vagas das buscas do `ismcts` (`GOA2_BOT_SEARCHES`); o `random` e o `heuristic` usam as
+    /// `permits`, que são outras: uma busca longa não segura a jogada de um bot barato.
+    search_permits: Arc<Semaphore>,
+    /// Quanto uma busca espera a vaga antes de cair.
+    queue_timeout: Duration,
+    /// O pedido de parar da `Job` que está fora: a partida fechar ou o rewind a trocar o liga.
+    cancel: Option<Arc<AtomicBool>>,
     /// Há um herói que não é de bot: o bot espera `pace` entre as jogadas.
     has_human: bool,
     pace: Duration,
@@ -66,8 +89,9 @@ pub struct BotSide {
 }
 
 impl BotSide {
-    /// `heroes` são os índices dos heróis de bot. A semente de cada um é a da fábrica do Python:
-    /// SHA-1 do id da partida, xor a posição do herói entre os de bot na ordem dos ids.
+    /// `heroes` são os índices dos heróis de bot, todos de sorteio (`random`). A semente de cada um
+    /// é a da fábrica do Python: SHA-1 do id da partida, xor a posição do herói entre os de bot na
+    /// ordem dos ids.
     pub fn new(
         game: &Game,
         game_id: &str,
@@ -75,9 +99,25 @@ impl BotSide {
         pace: Duration,
         permits: Arc<Semaphore>,
     ) -> BotSide {
-        let mut heroes = heroes.to_vec();
-        heroes.sort_unstable();
-        heroes.dedup();
+        let bots: Vec<(u8, BotSpec)> = heroes
+            .iter()
+            .map(|h| (*h, BotSpec::new(BotKind::Random)))
+            .collect();
+        BotSide::with_specs(game, game_id, &bots, pace, permits)
+    }
+
+    /// `bots` são os heróis de bot (índice na mesa) e o que cada um é.
+    pub fn with_specs(
+        game: &Game,
+        game_id: &str,
+        bots: &[(u8, BotSpec)],
+        pace: Duration,
+        permits: Arc<Semaphore>,
+    ) -> BotSide {
+        let mut bots = bots.to_vec();
+        bots.sort_by_key(|(h, _)| *h);
+        bots.dedup_by_key(|(h, _)| *h);
+        let heroes: Vec<u8> = bots.iter().map(|(h, _)| *h).collect();
         let mut by_id = heroes.clone();
         by_id.sort_by(|a, b| {
             game.heroes[*a as usize]
@@ -97,8 +137,16 @@ impl BotSide {
                 .map(|s| Some(Box::new(PyRandom::from_int(*s))))
                 .collect(),
             has_human: heroes.len() < game.heroes.len(),
+            brains: heroes.iter().map(|_| None).collect(),
+            fallbacks: heroes.iter().map(|_| None).collect(),
+            specs: bots.into_iter().map(|(_, spec)| spec).collect(),
             heroes,
             seeds,
+            game_id: game_id.to_string(),
+            workers: 1,
+            search_permits: Arc::clone(&permits),
+            queue_timeout: bounded::QUEUE_TIMEOUT,
+            cancel: None,
             pace,
             not_before: None,
             permits,
@@ -112,6 +160,38 @@ impl BotSide {
         }
     }
 
+    /// As vagas e os trabalhadores do `ismcts` (o resto fica como `new` deixou).
+    pub fn with_search(
+        mut self,
+        search_permits: Arc<Semaphore>,
+        queue_timeout: Duration,
+        workers: usize,
+    ) -> BotSide {
+        self.search_permits = search_permits;
+        self.queue_timeout = queue_timeout;
+        self.workers = workers;
+        self
+    }
+
+    /// Algum herói é de `heuristic` ou `ismcts`: a partida guarda as cartas reveladas em público
+    /// (`Game::tracks_reveals`), que a regra de bolso lê.
+    pub fn reads_reveals(&self) -> bool {
+        self.specs.iter().any(|s| s.kind != BotKind::Random)
+    }
+
+    /// Dá ao herói do `slot` um agente seu (os testes).
+    pub fn with_brain(mut self, slot: usize, brain: Brain) -> BotSide {
+        self.brains[slot] = Some(Box::new(brain));
+        self
+    }
+
+    /// O pedido de parar da decisão que está fora, se há uma.
+    fn stop_search(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Troca a política (os testes põem uma que entra em pânico ou erra).
     pub fn with_policy(mut self, policy: Policy) -> BotSide {
         self.policy = policy;
@@ -122,6 +202,22 @@ impl BotSide {
     pub(super) fn resume(&mut self) {
         self.halted = false;
     }
+}
+
+impl Drop for BotSide {
+    /// A partida acabou de existir (fechada, apagada): a busca que ainda roda para na próxima
+    /// conferência e a thread termina; o resultado não tem para onde ir.
+    fn drop(&mut self) {
+        self.stop_search();
+    }
+}
+
+/// A cópia do estado que o bot lê: a de sempre, sem coletar eventos (só os números do pedido, que
+/// a regra de bolso pontua).
+fn bot_view(st: &State) -> State {
+    let mut copy = st.clone();
+    copy.events = Events::numbers_only();
+    copy
 }
 
 impl Live {
@@ -161,6 +257,8 @@ impl Live {
             bot.epoch += 1;
             bot.in_flight = None;
             bot.not_before = None;
+            // A busca que ainda roda era sobre o futuro que o rewind desfez.
+            bot.stop_search();
         }
     }
 
@@ -230,13 +328,55 @@ impl Live {
         } else {
             bot.congested_since = None;
         }
+        // O herói de `heuristic` ou `ismcts` decide com o agente dele sobre uma cópia do estado; o
+        // de `random`, só com o sorteio.
+        let kind = bot.specs[slot].kind;
+        let mut play = None;
+        let mut permits = Arc::clone(&bot.permits);
+        if kind != BotKind::Random {
+            let settings = bot.specs[slot].search_settings();
+            let seed = bot.seeds[slot] as u64;
+            let brain = match bot.brains[slot].take() {
+                Some(brain) => brain,
+                // A primeira decisão do herói, ou a thread perdeu o agente: nasce da semente.
+                None => match Brain::build(game, kind, &settings, seed, bot.workers) {
+                    Some(brain) => Box::new(brain),
+                    None => return,
+                },
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            bot.cancel = Some(Arc::clone(&cancel));
+            let owner = game.heroes[owed.hero() as usize].id.clone();
+            let bounded = kind == BotKind::Ismcts;
+            if bounded {
+                permits = Arc::clone(&bot.search_permits);
+            }
+            play = Some(Play {
+                ctx: Ctx {
+                    game: Arc::clone(game),
+                    st: Arc::new(bot_view(st)),
+                    owned: bots::owned_for(game, st, &owed, &bot.heroes),
+                    owed: owed.clone(),
+                },
+                brain,
+                fallback: bot.fallbacks[slot].take(),
+                fallback_seed: bots::fallback_seed(&bot.game_id, &owner),
+                cancel,
+                game_id: bot.game_id.clone(),
+                owner,
+                bounds: bounded.then(|| Bounds {
+                    queue: bot.queue_timeout,
+                    search: Duration::from_secs_f64(settings.timeout_seconds),
+                }),
+            });
+        }
         let rng = bot.rngs[slot]
             .take()
             .unwrap_or_else(|| Box::new(PyRandom::from_int(bot.seeds[slot])));
         bot.ticket += 1;
         bot.in_flight = Some(bot.ticket);
         bots::dispatch(
-            Arc::clone(&bot.permits),
+            permits,
             back,
             Job {
                 ticket: bot.ticket,
@@ -246,6 +386,7 @@ impl Live {
                 slot,
                 rng,
                 policy: bot.policy,
+                play,
             },
         );
     }
@@ -270,6 +411,8 @@ impl Live {
             owed,
             slot,
             rng,
+            brain,
+            fallback,
             outcome,
         } = answer;
         let Some(bot) = self.bot.as_deref_mut() else {
@@ -279,8 +422,15 @@ impl Live {
             return;
         }
         bot.in_flight = None;
+        bot.cancel = None;
         if let (Some(rng), Some(cell)) = (rng, bot.rngs.get_mut(slot)) {
             *cell = Some(rng);
+        }
+        if let (Some(brain), Some(cell)) = (brain, bot.brains.get_mut(slot)) {
+            *cell = Some(brain);
+        }
+        if let (Some(fallback), Some(cell)) = (fallback, bot.fallbacks.get_mut(slot)) {
+            *cell = Some(fallback);
         }
         let choice = match outcome {
             Ok(choice) => choice,
@@ -322,6 +472,7 @@ impl Live {
                 Some((*hero, Mutation::Commit(id)))
             }
             (Owed::Plan { hero, .. }, Choice::Pass) => Some((*hero, Mutation::Pass)),
+            (Owed::Plan { hero, .. }, Choice::Finish) => Some((*hero, Mutation::FinishPlanning)),
             (Owed::Input { hero, request_id }, Choice::Option(i)) => {
                 let option = self.st.request.as_ref()?.options.get(i).copied()?;
                 let selection = selection_json(&self.game, &self.st, &option);

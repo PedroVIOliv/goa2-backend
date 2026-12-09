@@ -17,6 +17,18 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     goa2_server::logging::set_level(config.log_level);
+    // O modelo aprendido da busca é da fatia B11b: o `ismcts` joga com a folha de material.
+    let learned = goa2_server::config::learned_search_env_set();
+    if !learned.is_empty() {
+        goa2_server::logging::emit(
+            goa2_server::logging::Level::Warning,
+            &format!(
+                "{} definida(s), mas este servidor ainda não joga a busca com modelo aprendido \
+                 (o `ismcts` usa a folha de material, e `search.artifact` é recusado com 400)",
+                learned.join(", ")
+            ),
+        );
+    }
     // `GOA2_WORKER_THREADS`: no Raspberry Pi, 2.
     let workers = std::env::var("GOA2_WORKER_THREADS")
         .ok()

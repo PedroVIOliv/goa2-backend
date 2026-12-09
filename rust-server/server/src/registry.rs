@@ -11,7 +11,7 @@
 //! duas voltas da mesma partida não correm juntas, e a saída da memória não corre com a volta.
 //! O `Mutex` do índice é curto e nunca fica preso durante um `await`.
 
-use crate::bot_spec::BotSpec;
+use crate::bot_spec::{BotKind, BotSpec};
 use crate::bots;
 use crate::config::Config;
 use crate::draft_registry::Drafts;
@@ -22,7 +22,7 @@ use crate::store::{self, Meta};
 use crate::textlog::TextLog;
 use goa2::data::{HeroDef, heroes};
 use goa2::domain::board::{Board, Team};
-use goa2::domain::state::{GameType, create_game};
+use goa2::domain::state::{Game, GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
 use goa2::engine::clock::{Clock, TimeControl};
@@ -190,9 +190,13 @@ pub struct Registry {
     /// onisciente, assar um compartilhamento, os relatórios. Cada um roda numa thread à parte, e
     /// só estes permits podem estar ocupados ao mesmo tempo: a memória e a cpu deles têm teto.
     jobs: Arc<tokio::sync::Semaphore>,
-    /// As decisões de bot que podem ser calculadas ao mesmo tempo no processo todo
-    /// (`GOA2_BOT_SEARCHES`); as outras esperam a vez.
+    /// As decisões de `random` e `heuristic` que podem ser calculadas ao mesmo tempo no processo todo
+    /// (o número de cpus, no mínimo `GOA2_BOT_SEARCHES`); as outras esperam a vez.
     bot_permits: Arc<tokio::sync::Semaphore>,
+    /// As buscas do `ismcts` ao mesmo tempo no processo todo (`GOA2_BOT_SEARCHES`, o
+    /// `PROD_SEARCH_CONCURRENCY` do Python): quem espera mais que `bot_queue_timeout` cai para a
+    /// regra de bolso.
+    search_permits: Arc<tokio::sync::Semaphore>,
     /// Assar um compartilhamento é um por vez no processo, e quem espera acha o link pronto.
     pub bake_gate: tokio::sync::Mutex<()>,
     /// O limite de criação por IP (`POST /games`; o `POST /drafts` usa o mesmo).
@@ -229,7 +233,9 @@ impl Registry {
         boards.sort_by(|a, b| a.0.cmp(&b.0));
         let inner = Self::scan_disk(&config);
         let jobs = Arc::new(tokio::sync::Semaphore::new(config.replay_jobs.max(1)));
-        let bot_permits = bots::permits(config.bot_searches);
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let bot_permits = bots::permits(config.bot_searches.max(cpus));
+        let search_permits = bots::permits(config.bot_searches);
         let create_limit = config.create_limit_per_hour;
         let drafts = Drafts::new(&config);
         let deflate = crate::socket::Deflate::new(config.ws_deflate_level);
@@ -243,6 +249,7 @@ impl Registry {
             next_conn: AtomicU64::new(1),
             jobs,
             bot_permits,
+            search_permits,
             bake_gate: tokio::sync::Mutex::new(()),
             creation: Limiter::new(create_limit),
             drafts,
@@ -638,6 +645,22 @@ impl Registry {
         }
     }
 
+    /// Os bots da partida: as declarações, as vagas do processo e os trabalhadores da busca.
+    fn bot_side(&self, game: &Game, game_id: &str, bots: &[(u8, BotSpec)]) -> BotSide {
+        BotSide::with_specs(
+            game,
+            game_id,
+            bots,
+            self.config.bot_pace,
+            Arc::clone(&self.bot_permits),
+        )
+        .with_search(
+            Arc::clone(&self.search_permits),
+            self.config.bot_queue_timeout,
+            self.config.search_workers,
+        )
+    }
+
     /// A parte pesada da volta: lê `meta.json` e o log, corta uma linha pela metade no fim e refaz
     /// o jogo decisão por decisão (`goa2::engine::replay`).
     fn build_live(&self, game_id: &str) -> Result<Live, String> {
@@ -662,12 +685,21 @@ impl Registry {
             .find(|(n, _)| *n == log.setup.map)
             .map(|(_, b)| b.clone())
             .ok_or_else(|| format!("map '{}' does not exist on this server", log.setup.map))?;
-        let mut replayed = replay::restore(
+        // Os bots voltam como foram declarados; o gerador de cada um recomeça da semente.
+        let declared: Vec<(String, BotSpec)> = meta
+            .bot_specs
+            .iter()
+            .filter_map(|(hero, spec)| Some((hero.clone(), BotSpec::from_json(spec)?)))
+            .filter(|(_, spec)| spec.unsupported().is_none())
+            .collect();
+        let tracks_reveals = declared.iter().any(|(_, s)| s.kind != BotKind::Random);
+        let mut replayed = replay::restore_tracking(
             &log.setup,
             &log.decisions,
             board,
             &self.heroes,
             meta.options(),
+            tracks_reveals,
         )
         .map_err(|e| e.to_string())?;
         // Os pedidos de troca de posição pendentes não estão no log: voltam do `meta.json`.
@@ -680,29 +712,17 @@ impl Registry {
         if ids.len() != meta.heroes.len() || ids.iter().zip(&meta.heroes).any(|(a, b)| *a != b) {
             return Err("the heroes in the game metadata do not match the replay log".into());
         }
-        // Os bots voltam como foram declarados; o gerador de cada um recomeça da semente.
-        let bot_heroes: Vec<u8> = replayed
+        let bots: Vec<(u8, BotSpec)> = replayed
             .game
             .heroes
             .iter()
             .enumerate()
-            .filter(|(_, h)| {
-                meta.bot_specs
-                    .get(&h.id)
-                    .and_then(BotSpec::from_json)
-                    .is_some_and(|s| s.kind.plays())
+            .filter_map(|(i, h)| {
+                let spec = declared.iter().find(|(id, _)| *id == h.id)?;
+                Some((i as u8, spec.1.clone()))
             })
-            .map(|(i, _)| i as u8)
             .collect();
-        let bot_side = (!bot_heroes.is_empty()).then(|| {
-            BotSide::new(
-                &replayed.game,
-                game_id,
-                &bot_heroes,
-                self.config.bot_pace,
-                Arc::clone(&self.bot_permits),
-            )
-        });
+        let bot_side = (!bots.is_empty()).then(|| self.bot_side(&replayed.game, game_id, &bots));
         let decisions = log.decisions.len();
         let hero_names = meta.hero_names.clone();
         let tokens: Vec<(String, String)> = meta
@@ -900,19 +920,23 @@ impl Registry {
                 unknown.join(", ")
             )));
         }
-        if let Some((id, spec)) = bot_specs.iter().find(|(_, s)| !s.kind.plays()) {
+        if let Some((id, what, spec)) = bot_specs
+            .iter()
+            .find_map(|(id, s)| s.unsupported().map(|what| (id, what, s)))
+        {
             return Err(CreateError::Invalid(format!(
-                "Bot kind '{}' (hero '{id}') is not supported by this server yet; only 'random' bots can be played",
+                "Bot kind '{}' (hero '{id}') asks for {what}, which this server does not play yet",
                 spec.kind.name()
             )));
         }
-        let bot_heroes: Vec<u8> = game
+        let bots: Vec<(u8, BotSpec)> = game
             .heroes
             .iter()
             .enumerate()
-            .filter(|(_, h)| bot_specs.contains_key(&h.id))
-            .map(|(i, _)| i as u8)
+            .filter_map(|(i, h)| Some((i as u8, bot_specs.get(&h.id)?.clone())))
             .collect();
+        // O bot de verdade lê as cartas reveladas em público: a partida as guarda desde o começo.
+        game.tracks_reveals = bots.iter().any(|(_, s)| s.kind != BotKind::Random);
 
         // `{nome do herói: nome do jogador}` para `{hero_id: nome}`: nome de herói que não está na
         // partida é descartado, e nome comprido é cortado em 20 caracteres.
@@ -1049,15 +1073,7 @@ impl Registry {
         }
 
         let session = Session::new(&game, &st, options);
-        let bot_side = (!bot_heroes.is_empty()).then(|| {
-            BotSide::new(
-                &game,
-                &game_id,
-                &bot_heroes,
-                self.config.bot_pace,
-                Arc::clone(&self.bot_permits),
-            )
-        });
+        let bot_side = (!bots.is_empty()).then(|| self.bot_side(&game, &game_id, &bots));
         let mut live = Live::resumed(
             game_id.clone(),
             game,
