@@ -781,6 +781,82 @@ async fn a_full_log_stops_taking_moves_but_the_game_still_comes_back() {
     assert!(after.iter().any(|v| essence(v) == before));
 }
 
+/// Tira (ou devolve) a permissão de escrita, como um disco cheio ou uma pasta de outro dono.
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// O Python cria a partida mesmo com o disco sem escrita (o save falha em silêncio e a criação
+/// responde 201); o Rust respondia 500. Agora a partida nasce só na memória e, quando o disco
+/// volta, a primeira gravação escreve o cabeçalho e as jogadas que esperavam, na ordem.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_created_on_an_unwritable_disk_plays_and_catches_up_when_the_disk_returns() {
+    let dir = Dir::new("disk-fault-create");
+    let reg = Registry::new(dir.config()).unwrap();
+    let store = dir.store();
+    for sub in [&store.games, &store.replays] {
+        fs::create_dir_all(sub).unwrap();
+        set_mode(sub, 0o555);
+    }
+    let mut table = Table::create(&reg).await;
+    let id = table.id.clone();
+    table.plan().await;
+    assert!(table.answer().await);
+    assert!(!dir.log(&id).exists(), "nada chegou ao disco");
+    assert!(
+        reg.resolve_token(&reg.spectator_token(&id).unwrap())
+            .is_some(),
+        "a partida vale na memória"
+    );
+    for sub in [&store.games, &store.replays] {
+        set_mode(sub, 0o755);
+    }
+    assert!(table.answer().await);
+    let lines = dir.lines(&id);
+    assert_eq!(lines[0]["type"], "setup");
+    assert_eq!(
+        lines.len(),
+        1 + 2 + 2,
+        "cabeçalho, 2 escolhas e 2 respostas"
+    );
+    let before = table.views().await;
+    drop(table);
+
+    let reg2 = Registry::new(dir.config()).unwrap();
+    let mut table = Table::open(&reg2, &id).await;
+    let after = table.views().await;
+    for (a, b) in before.iter().zip(&after) {
+        assert_eq!(essence(a), essence(b));
+    }
+}
+
+/// O mesmo com a partida já gravada: a linha que o disco recusou espera e sai antes da seguinte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_the_disk_refused_is_written_before_the_next_one_when_it_returns() {
+    let dir = Dir::new("disk-fault-append");
+    let reg = Registry::new(dir.config()).unwrap();
+    let mut table = Table::create(&reg).await;
+    let id = table.id.clone();
+    table.plan().await;
+    let written = dir.lines(&id).len();
+    set_mode(&dir.log(&id), 0o444);
+    assert!(table.answer().await);
+    assert_eq!(dir.lines(&id).len(), written, "o disco recusou a jogada");
+    set_mode(&dir.log(&id), 0o644);
+    assert!(table.answer().await);
+    assert_eq!(dir.lines(&id).len(), written + 2);
+    let before = table.views().await;
+    drop(table);
+
+    let reg2 = Registry::new(dir.config()).unwrap();
+    let mut table = Table::open(&reg2, &id).await;
+    let after = table.views().await;
+    for (a, b) in before.iter().zip(&after) {
+        assert_eq!(essence(a), essence(b));
+    }
+}
+
 /// Dois contra dois, com trapaças: o pré-jogo precisa de companheiro de time e de `cheats_enabled`.
 fn new_game_2v2() -> NewGame {
     NewGame {

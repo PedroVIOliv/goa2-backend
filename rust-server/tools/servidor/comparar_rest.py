@@ -53,6 +53,15 @@ def without_request_ids(value):
     return value
 
 
+@allowed("pastas de dados e de logs sem nenhuma permissão (lote D): o Python não sobe (`PermissionError` na limpeza "
+         "dos logs órfãos, \"Application startup failed\"); o Rust sobe com o registro vazio, avisa no log e cria "
+         "a partida só na memória")
+def sem_permissao_nenhuma(a, b):
+    corpo = a["corpo"] or {}
+    return ("games+replays+logs sem permissão" in a["rotulo"] or "com as pastas sem permissão" in a["rotulo"]) and (
+        corpo.get("subiu") is False or corpo.get("_erro") == "URLError")
+
+
 @allowed("resposta torta que o motor não lê (varredura final): o Python aceita e pergunta de novo (200, "
          "`request_id` novo); o Rust recusa com 400 `Invalid selection` e o estado fica")
 def torta_nao_lida(a, b):
