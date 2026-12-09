@@ -44,6 +44,47 @@ def allowed(name):
     return wrap
 
 
+def without_request_ids(value):
+    """O corpo sem os `request_id`: o do Python depois de uma resposta torta é outro, o do Rust o mesmo."""
+    if isinstance(value, dict):
+        return {k: without_request_ids(v) for k, v in value.items() if k != "request_id"}
+    if isinstance(value, list):
+        return [without_request_ids(v) for v in value]
+    return value
+
+
+@allowed("resposta torta que o motor não lê (varredura final): o Python aceita e pergunta de novo (200, "
+         "`request_id` novo); o Rust recusa com 400 `Invalid selection` e o estado fica")
+def torta_nao_lida(a, b):
+    return (a["rotulo"].startswith("torta ") and a["metodo"] == "POST" and a["status"] == 200
+            and (a["corpo"] or {}).get("result_type") == "INPUT_NEEDED"
+            and b["status"] == 400 and b["corpo"] == {"detail": "Invalid selection"})
+
+
+@allowed("visão depois de uma resposta torta (varredura final): a mesma nos dois, menos o `request_id` (o Python "
+         "tem o novo, o Rust o de antes)")
+def torta_visao_depois(a, b):
+    if not (a["rotulo"].startswith("torta vê depois de ") and a["status"] == b["status"]):
+        return False
+    leafs = []  # com a tolerância dos tempos do relógio, como no resto
+    deep(without_request_ids(a["corpo"]), without_request_ids(b["corpo"]), "corpo", leafs)
+    return not leafs
+
+
+@allowed("JSON aninhado além de 128 níveis (varredura final): o Python o lê (e responde pelo conteúdo ou aponta a "
+         "posição do fim); o Rust recusa com 422 `json_invalid` \"recursion limit exceeded\" (o teto do `serde_json`, "
+         "como `sala-dif-aninhado-*` no WebSocket)")
+def json_aninhado(a, b):
+    detail = (b["corpo"] or {}).get("detail")
+    error = detail[0].get("ctx", {}).get("error", "") if isinstance(detail, list) and detail else ""
+    return a["rotulo"].startswith("json aninhado") and b["status"] == 422 and error.startswith("recursion limit exceeded")
+
+
+@allowed("corpo REST acima de 2 MiB (varredura final, o teto padrão do axum): o Rust responde 413, o Python o lê")
+def corpo_grande(a, b):
+    return a["rotulo"].startswith("corpo de 3 MB") and b["status"] == 413
+
+
 # Folhas que diferem de propósito: (nome, função do caminho).
 LEAVES = [
     (

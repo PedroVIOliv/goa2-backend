@@ -1,5 +1,7 @@
 # Defeitos do servidor Python a corrigir
 
+> Versão 5 · 09/12/2026 · defeito 8: uma resposta de upgrade com `card_id` (ou `hero_id`) que não é texto derruba a conexão e deixa a partida sem passo para receber resposta (achado na varredura final).
+>
 > Versão 4 · 08/12/2026 · defeitos 5 e 6: o WebSocket aceita JSON que não é objeto e a conexão cai, e os rascunhos de draft nunca saem da memória (achados na F10 do servidor Rust).
 >
 > Versão 3 · 08/12/2026 · defeito 4: `reveal_player` com `args` que não é objeto derruba a conexão (achado na F7 do servidor Rust).
@@ -79,3 +81,13 @@ Achados no servidor Python durante o desenho do servidor Rust (`docs/pesquisa/se
 **Correção provável.** Calcular a imunidade sem passar pela distância topológica (ou guardar o resultado durante a consulta), para que `are_connected` não dependa de si mesma.
 
 **No Rust:** não trava (as aleatórias com a NebKher nos 6 mapas rodam até o fim). Sem partida de referência, o comportamento nessa situação não está conferido; ver "Não coberto" em `docs/construcao.md`.
+
+## 8. Resposta de upgrade com `card_id` que não é texto trava a partida
+
+**O que acontece.** O `ResolveUpgradesStep` (`src/goa2/engine/steps/cards.py:2494-2527`) lê `hero_id` e `card_id` da `selection` do `UPGRADE_PHASE` sem conferir o tipo e chama `_is_legal_upgrade`, que faz `hero_id not in state.pending_upgrades` e `card_id not in legal_ids` (um `dict` e um `set`). Com `card_id` ou `hero_id` que é lista ou objeto (`{"hero_id": "hero_arien", "card_id": ["x"]}`) sai `TypeError: cannot use 'list' as a set element (unhashable type: 'list')`. O `process_stack` (`engine/handler.py:70`) **tira o passo da pilha antes de chamar `resolve`** e só o devolve se o `resolve` volta; com a exceção o passo se perde. A exceção sobe até o laço do WebSocket (`ws.py`, `_handle_submit_input`), a conexão de quem mandou cai (1006) e a pilha fica vazia: **toda resposta depois disso, de qualquer jogador, volta `ERROR "No pending step to receive input"`** e a partida não anda mais (só o rewind por voto ou o desfazer resolvem). O `UPGRADE_PHASE` é simultâneo, então qualquer jogador da mesa pode travar a partida com uma mensagem.
+
+**Reproduzido** na varredura final (`tools/servidor/gravar_sessao.py --torta --torta-tipo UPGRADE_PHASE`, conexão `torta-dif-upgrade-carta-lista`, log do servidor com o `TypeError` e o `Exception in ASGI application`). As outras formas (`hero_id` lista, `card_id` objeto) vêm da mesma linha e foram lidas no código, não reproduzidas. Os demais pedidos (`CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER`, 52 a 66 respostas tortas cada) não derrubaram nada: o Python pergunta de novo.
+
+**Correção provável.** Em `resolve`, só olhar a seleção se `hero_id` e `card_id` forem `str` (ou capturar o `TypeError` e tratar como resposta ilegal); de forma geral, o `process_stack` devolver o passo à pilha quando o `resolve` levanta exceção por causa da entrada.
+
+**No Rust:** pergunta de novo (`ACTION_RESULT INPUT_NEEDED` e `STATE_UPDATE UPGRADE_PHASE`), a conexão segue e a partida anda; o `Session::answer` (`src/engine/session.rs`) já trata o `UPGRADE_PHASE` como o passo do Python, ignorando a resposta que não vale (`card_id` ou `hero_id` que não é texto, herói sem upgrade, carta não oferecida) e rodando o passo de novo (seção 7 do desenho do servidor, resposta torta).

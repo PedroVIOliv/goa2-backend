@@ -381,6 +381,12 @@ impl HeroEffects for Arien {
             "tidal_blast" => {
                 attack_then_push(stats.range, game.cards[card as usize].is_ranged, damage, 3)
             }
+            // As três defesas e a ultimate passiva não sobrescrevem `build_steps`: o padrão do
+            // Python é a lista vazia, e nenhum caminho do turno as joga como ação primária (uma
+            // defesa só age na reação, a ultimate é passiva).
+            "aspiring_duelist" | "expert_duelist" | "master_duelist" | "living_tsunami" => {
+                Vec::new()
+            }
             _ => return None,
         };
         Some(steps)

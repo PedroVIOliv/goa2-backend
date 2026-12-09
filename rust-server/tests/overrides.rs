@@ -217,3 +217,18 @@ fn a_logged_override_that_cannot_apply_is_a_damaged_record() {
         .unwrap();
     assert_eq!(restored.st.heroes[hero].gold, 9);
 }
+
+#[test]
+fn clear_without_an_acting_unit_on_the_board_selects_nothing_instead_of_panicking() {
+    use goa2::engine::context::{Key, Val};
+    let (game, mut st, _) = table();
+    assert!(
+        st.has_board_presence(&game, 0),
+        "o herói 0 devia estar no tabuleiro"
+    );
+    // Um `force_actor` ou `remove_entity` de override no meio da ação deixa quem age sem casa.
+    st.current_actor = None;
+    let result = goa2::engine::steps::cards::clear(0, &game, &mut st);
+    assert!(!result.abort && !result.unfinished && result.new_steps.is_empty());
+    assert_eq!(st.ctx.get(Key::ClearTargets), Some(&Val::List(Vec::new())));
+}
