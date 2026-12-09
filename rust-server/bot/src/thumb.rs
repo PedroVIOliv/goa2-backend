@@ -279,6 +279,16 @@ impl Thumb {
         thumb
     }
 
+    /// Recomeça o gerador de uma regra de bolso de time (`for_team`) da semente dada: o que o
+    /// `HeuristicAgent(seed=...)` novo de cada trabalhador da busca paralela faz a cada decisão
+    /// (`root_parallel._search_root`). Só o gerador volta ao começo; os cadernos de texto (`memos`)
+    /// são puros e ficam.
+    pub fn reseed_team(&mut self, magnitude: &[u8]) {
+        self.rngs.truncate(1);
+        self.rngs[0] = PyRandom::from_magnitude_be(magnitude);
+        self.slots.iter_mut().for_each(|s| *s = 0);
+    }
+
     /// Liga a gravação das respostas de `text_open` e dos ensaios de defesa (para a conferência
     /// com o Python).
     pub fn trace_text(&mut self, on: bool) {

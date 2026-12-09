@@ -24,6 +24,7 @@
 //! outra; cada simulação trabalha numa cópia do estado (os blocos grandes são `Arc`, copiados só
 //! ao escrever) que morre no fim dela. Nada cresce com o número de decisões.
 
+mod bot;
 mod engine;
 mod guard;
 mod hybrid;
@@ -32,6 +33,7 @@ mod leaf;
 mod lock;
 mod tree;
 
+pub use bot::{BotError, DEADLINE_FRACTION, MAX_WORKERS, SearchBot, SearchBotConfig};
 pub use engine::Decision;
 pub use hybrid::{HybridLeaf, NetValue, Reach, StableValue};
 pub use key::{Key, hand_keys, request_keys};
@@ -44,6 +46,8 @@ use goa2::engine::{Player, ReqKind};
 use goa2::error::InputError;
 use goa2::py::PyRandom;
 use std::fmt;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use crate::determinize;
 use crate::thumb::Thumb;
@@ -92,6 +96,31 @@ pub struct SearchConfig {
 }
 
 impl SearchConfig {
+    /// A configuração do bot do servidor ao vivo (`bot_factory.agent_for_spec`, o `ismcts`
+    /// clássico): `SearchConfig(iterations=…, cutoff_limit=horizon)` com o resto no padrão do
+    /// Python (sem o PUCT da raiz nem a abertura própria dela, que são do bot de rede) e a
+    /// trava ligada (`evidence_z=PROD_EVIDENCE_Z`). **Sem** `skip_settled_roots`: a fábrica do
+    /// servidor não o liga, a busca simula toda raiz com mais de um lance.
+    pub fn classic(iterations: u32, horizon: u16) -> SearchConfig {
+        SearchConfig {
+            iterations,
+            uct_c: 1.4,
+            puct_c: 0.0,
+            root_puct_c: None,
+            widening_c: 2.0,
+            widening_alpha: 0.5,
+            root_widening_c: None,
+            root_widening_alpha: None,
+            cutoff_rounds: horizon,
+            max_advance_steps: 10_000,
+            max_advance_transitions: 1024,
+            max_forced_decisions: 256,
+            use_prior: true,
+            evidence_z: Some(PROD_EVIDENCE_Z),
+            skip_settled_roots: false,
+        }
+    }
+
     /// A configuração do gerador de produção com `iterations` simulações (9 na produção).
     pub fn production(iterations: u32) -> SearchConfig {
         SearchConfig {
@@ -175,6 +204,11 @@ pub enum SearchError {
     LeafRange(f64),
     /// A árvore passou do teto de nós (a rede de segurança: o laço não deixa).
     TreeFull { nodes: usize },
+    /// O prazo da decisão passou antes de qualquer simulação acabar (`SearchDeadlineExceeded`:
+    /// com ao menos uma simulação completa a busca devolve o que tem).
+    Deadline,
+    /// Quem chamou pediu para parar (a partida fechou ou foi apagada no meio da busca).
+    Cancelled,
     /// Um caso que a busca não espera.
     Internal(&'static str),
 }
@@ -211,6 +245,8 @@ impl fmt::Display for SearchError {
             SearchError::Value(why) => write!(f, "a folha não conseguiu avaliar a posição: {why}"),
             SearchError::LeafRange(v) => write!(f, "a nota da folha {v} não está em [-1, 1]"),
             SearchError::TreeFull { nodes } => write!(f, "a árvore passou de {nodes} nós"),
+            SearchError::Deadline => f.write_str("ISMCTS decision deadline exceeded"),
+            SearchError::Cancelled => f.write_str("a busca foi cancelada"),
             SearchError::Internal(what) => write!(f, "erro interno da busca: {what}"),
         }
     }
@@ -304,6 +340,33 @@ pub trait Watch {
 }
 
 impl Watch for () {}
+
+/// O que manda na busca por fora dela: o prazo e o pedido de parar (o servidor ao vivo; a geração
+/// não usa e não paga nada por isso).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Control<'a> {
+    /// A hora em que a busca para, devolvendo as simulações que já acabaram (`deadline` do Python,
+    /// 90% do prazo da decisão). Sem nenhuma simulação completa, o erro é `Deadline`.
+    pub deadline: Option<Instant>,
+    /// Quando alguém liga (a partida fechou, o servidor está saindo), a busca acaba com
+    /// `Cancelled` no próximo ponto de conferência.
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+impl Control<'_> {
+    fn active(&self) -> bool {
+        self.deadline.is_some() || self.cancel.is_some()
+    }
+}
+
+/// As regras de bolso da busca: a do time (ambiente, continuação e prior de toda opção) e,
+/// opcionalmente, outra só para o prior da raiz (`root_prior` do Python: o agente do servidor a
+/// cria com `exact_cards`, que pergunta ao motor o que cada carta oferece, caro demais para
+/// dentro da simulação). Sem a segunda, a da raiz é a do time.
+pub struct Thumbs<'a> {
+    pub policy: &'a mut Thumb,
+    pub root: Option<&'a mut Thumb>,
+}
 
 /// O que as guardas e o laço da busca reaproveitam entre as simulações e as decisões.
 #[derive(Debug, Default)]
@@ -412,6 +475,26 @@ impl Search {
         leaf: &mut dyn Leaf,
         watch: &mut W,
     ) -> Result<Outcome, SearchError> {
+        let thumbs = Thumbs {
+            policy: thumb,
+            root: None,
+        };
+        self.run_with(query, thumbs, leaf, watch, Control::default())
+    }
+
+    /// `run`, com o prazo, o pedido de parar e a regra de bolso própria do prior da raiz.
+    pub fn run_with<W: Watch>(
+        &mut self,
+        query: &Query<'_>,
+        thumbs: Thumbs<'_>,
+        leaf: &mut dyn Leaf,
+        watch: &mut W,
+        control: Control<'_>,
+    ) -> Result<Outcome, SearchError> {
+        let Thumbs {
+            policy: thumb,
+            root: root_thumb,
+        } = thumbs;
         let Query {
             game,
             st,
@@ -432,7 +515,10 @@ impl Search {
         let mut engine = engine::Engine {
             game,
             thumb,
+            root_thumb,
             leaf,
+            control,
+            ticks: 0,
             cfg,
             tree: &mut self.tree,
             s: &mut self.scratch,
