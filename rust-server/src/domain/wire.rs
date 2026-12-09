@@ -1,11 +1,11 @@
-//! O que o frontend e o bot veem além do estado: os eventos e o texto dos pedidos de decisão.
+//! What the frontend and the bot see besides the state: the events and the text of the decision requests.
 //!
-//! Referência: `goa2/domain/events.py` (`GameEvent`), `goa2/domain/input.py` (`InputRequest`,
+//! Reference: `goa2/domain/events.py` (`GameEvent`), `goa2/domain/input.py` (`InputRequest`,
 //! `InputOption`, `selection_value`, `to_dict`).
 //!
-//! No jogo, um evento e um texto guardam só ids numéricos e texto fixo (`V`, `Prompt`). O texto
-//! e o JSON do Python são montados na borda (`event_json`, `request_json`), com o `Game` e o
-//! `State` para traduzir os ids. O treino nunca chama a borda.
+//! In the game, an event and a text hold only numeric ids and fixed text (`V`, `Prompt`). The text
+//! and the JSON of Python are built at the edge (`event_json`, `request_json`), with the `Game` and the
+//! `State` to translate the ids. Training never calls the edge.
 
 use crate::data::Action;
 use crate::domain::board::{Hex, Team};
@@ -13,39 +13,39 @@ use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
 use crate::engine::{Player, ReqKind, Request, Sel};
 use serde_json::{Map, Value, json};
 
-/// Um valor que só vira texto ou JSON na borda: um número, ou um id numérico do Rust que o
-/// Python escreve como texto.
+/// A value that only becomes text or JSON at the edge: a number, or a numeric Rust id that
+/// Python writes as text.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum V {
     None,
     Bool(bool),
     Int(i32),
-    /// Inteiro escrito com sinal no texto (`{n:+d}` do Python): "+0", "-1".
+    /// Integer written with a sign in the text (Python's `{n:+d}`): "+0", "-1".
     Signed(i32),
-    /// O id de uma unidade ou ficha: "hero_arien", "minion_41".
+    /// The id of a unit or token: "hero_arien", "minion_41".
     Unit(EntityId),
     /// `unit.name`: "Arien", "RED HEAVY Minion".
     UnitName(EntityId),
-    /// O id do herói, pelo índice em `Game::heroes`.
+    /// The hero's id, by index into `Game::heroes`.
     Hero(u8),
-    /// O id da carta: "noble_blade".
+    /// The card's id: "noble_blade".
     Card(CardId),
-    /// O nome da carta: "Noble Blade".
+    /// The card's name: "Noble Blade".
     CardName(CardId),
     Team(Team),
     Action(Action),
     /// `CardColor.value`: "RED", "GOLD".
     Color(crate::data::Color),
     Hex(Hex),
-    /// O id de um efeito ativo: "eff_e_12".
+    /// The id of an active effect: "eff_e_12".
     Effect(u16),
     /// `TokenType.value`: "tree".
     Token(crate::domain::state::TokenType),
-    /// As opções do pedido, como o Python escreve uma lista num texto: "['a', 'b']".
+    /// The request's options, as Python writes a list in a text: "['a', 'b']".
     Offered,
-    /// O `metadata` de uma opção do `MinePathChoiceStep` (`mine_count`, `mine_hexes`, `path`): a
-    /// `option`-ésima de `rules::mine_paths` de `unit` até `dest` (a busca roda de novo na hora
-    /// de escrever; o estado não muda enquanto o pedido espera).
+    /// The `metadata` of an option of `MinePathChoiceStep` (`mine_count`, `mine_hexes`, `path`): the
+    /// `option`-th of `rules::mine_paths` from `unit` to `dest` (the search runs again at the time
+    /// of writing; the state does not change while the request waits).
     MinePath {
         unit: EntityId,
         dest: crate::domain::board::TileId,
@@ -97,7 +97,7 @@ impl From<Option<crate::data::Color>> for V {
 }
 
 impl V {
-    /// `str(valor)` do Python.
+    /// Python's `str(value)`.
     fn text(self, game: &Game, st: &State, offered: &[Sel]) -> String {
         match self {
             V::None => "None".into(),
@@ -156,7 +156,7 @@ impl V {
     }
 }
 
-/// `{"mine_count", "mine_hexes", "path"}` de uma opção do `MinePathChoiceStep`.
+/// `{"mine_count", "mine_hexes", "path"}` of an option of `MinePathChoiceStep`.
 fn mine_path_json(
     game: &Game,
     st: &State,
@@ -183,14 +183,14 @@ fn mine_path_json(
     })
 }
 
-/// O valor de uma chave de `GameEvent.metadata` ou de `InputRequest.context`.
+/// The value of a key of `GameEvent.metadata` or `InputRequest.context`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Meta {
     V(V),
-    /// Texto fixo: o valor de um enum do Python ("kill", "THIS_TURN").
+    /// Fixed text: the value of a Python enum ("kill", "THIS_TURN").
     Str(&'static str),
     List(Vec<V>),
-    /// `rune_slots` (RUNES_PLACED): `{"1": "axe", ...}`, a runa de cada vez.
+    /// `rune_slots` (RUNES_PLACED): `{"1": "axe", ...}`, one rune at a time.
     Runes([crate::data::Rune; 4]),
 }
 
@@ -252,8 +252,8 @@ impl Meta {
     }
 }
 
-/// Um texto do Python que só é escrito na borda: o texto fixo, com `{}` onde entra cada valor
-/// (os `{...}` de um f-string, na ordem). Não aloca.
+/// A Python text that is only written at the edge: the fixed text, with `{}` where each value goes
+/// (the `{...}` of an f-string, in order). Does not allocate.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Prompt {
     pub text: &'static str,
@@ -261,7 +261,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// Um texto fixo.
+    /// A fixed text.
     pub const fn new(text: &'static str) -> Prompt {
         Prompt {
             text,
@@ -269,14 +269,14 @@ impl Prompt {
         }
     }
 
-    /// Um f-string: `Prompt::with("Choose action for card {}", &[V::CardName(card)])`.
+    /// An f-string: `Prompt::with("Choose action for card {}", &[V::CardName(card)])`.
     pub fn with(text: &'static str, args: &[V]) -> Prompt {
         let mut prompt = Prompt::new(text);
         prompt.args[..args.len()].copy_from_slice(args);
         prompt
     }
 
-    /// O texto como o Python o escreve. `offered` são as opções do pedido (para `V::Offered`).
+    /// The text as Python writes it. `offered` are the request's options (for `V::Offered`).
     pub fn render(&self, game: &Game, st: &State, offered: &[Sel]) -> String {
         let mut parts = self.text.split("{}");
         let mut out = String::from(parts.next().unwrap_or(""));
@@ -300,10 +300,10 @@ impl From<&'static str> for Prompt {
     }
 }
 
-/// Monta o enum `EventType` e o nome de cada tipo no Python.
+/// Builds the `EventType` enum and the name of each type in Python.
 macro_rules! event_types {
     ($($name:ident = $py:literal,)*) => {
-        /// `GameEventType` (`domain/events.py`), todos os tipos.
+        /// `GameEventType` (`domain/events.py`), all the types.
         #[derive(Copy, Clone, Debug, PartialEq, Eq)]
         pub enum EventType {
             $($name,)*
@@ -360,8 +360,8 @@ event_types! {
     RunesPlaced = "RUNES_PLACED",
 }
 
-/// `GameEvent` (`domain/events.py`), com os campos do Python. Os ids são os do Rust e viram
-/// texto em `event_json`.
+/// `GameEvent` (`domain/events.py`), with Python's fields. The ids are Rust's and become
+/// text in `event_json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameEvent {
     pub event_type: EventType,
@@ -369,7 +369,7 @@ pub struct GameEvent {
     pub target_id: Option<EntityId>,
     pub from_hex: Option<Hex>,
     pub to_hex: Option<Hex>,
-    /// Na ordem em que o Python escreve o dicionário.
+    /// In the order Python writes the dictionary.
     pub metadata: Vec<(&'static str, Meta)>,
 }
 
@@ -385,7 +385,7 @@ impl GameEvent {
         }
     }
 
-    /// `actor_id`. Aceita `EntityId` ou `Option<EntityId>`.
+    /// `actor_id`. Accepts `EntityId` or `Option<EntityId>`.
     pub fn actor(mut self, e: impl Into<Option<EntityId>>) -> GameEvent {
         self.actor_id = e.into();
         self
@@ -409,32 +409,32 @@ impl GameEvent {
         self
     }
 
-    /// Uma chave de `metadata`.
+    /// A `metadata` key.
     pub fn meta(mut self, key: &'static str, value: impl Into<Meta>) -> GameEvent {
         self.metadata.push((key, value.into()));
         self
     }
 }
 
-/// Os eventos de uma partida (`State::events`). `list` é a chave liga/desliga: o treino e a
-/// busca deixam em `None` (o padrão), e `State::emit` nem monta o evento.
+/// A game's events (`State::events`). `list` is the on/off switch: training and
+/// search leave it as `None` (the default), and `State::emit` does not even build the event.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Events {
-    /// Saiu algum evento desde que alguém baixou esta marca. É só o que o ensaio (`engine/probe.rs`)
-    /// precisa saber.
+    /// Some event came out since someone lowered this mark. It is all the rehearsal (`engine/probe.rs`)
+    /// needs to know.
     pub seen: bool,
-    /// Os números do pedido (`Request::context` e `Request::option_info`) são preenchidos: o que
-    /// o bot de regra de bolso lê para pontuar uma opção. É a chave própria deles, separada da
-    /// coleta de eventos: o jogo ao vivo liga as duas, a regra de bolso só esta. Desligada, o
-    /// pedido nasce sem eles e não custa nada.
+    /// The request numbers (`Request::context` and `Request::option_info`) are filled in: what
+    /// the rule-of-thumb bot reads to score an option. It is their own switch, separate from
+    /// event collection: the live game turns on both, the rule of thumb only this one. When off, the
+    /// request is born without them and costs nothing.
     pub numbers: bool,
-    /// Com alguém coletando (o jogo ao vivo): os eventos, na ordem, até alguém os levar
+    /// With someone collecting (the live game): the events, in order, until someone takes them
     /// (`State::take_events`).
     pub list: Option<Vec<GameEvent>>,
 }
 
 impl Events {
-    /// Coleta ligada: `st.events = Events::on()`. Liga também os números do pedido.
+    /// Collection on: `st.events = Events::on()`. It also turns on the request numbers.
     pub fn on() -> Events {
         Events {
             seen: false,
@@ -443,7 +443,7 @@ impl Events {
         }
     }
 
-    /// Só os números do pedido, sem coletar eventos: `st.events = Events::numbers_only()`.
+    /// Only the request numbers, without collecting events: `st.events = Events::numbers_only()`.
     pub fn numbers_only() -> Events {
         Events {
             seen: false,
@@ -457,7 +457,7 @@ pub(crate) fn hex_json(h: Hex) -> Value {
     json!({"q": h.q, "r": h.r, "s": h.s()})
 }
 
-/// `GameEvent.model_dump()`: o evento como vai no fio, antes do filtro por jogador.
+/// `GameEvent.model_dump()`: the event as it goes on the wire, before the per-player filter.
 pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
     let unit = |u: Option<EntityId>| u.map(|u| game.entity_py_id(&st.entities[u as usize]));
     let metadata: Map<String, Value> = e
@@ -475,7 +475,7 @@ pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
     })
 }
 
-/// `InputOption.id` de uma opção.
+/// `InputOption.id` of an option.
 pub fn option_id(game: &Game, st: &State, s: &Sel) -> String {
     match s {
         Sel::Action(a) => a.name().into(),
@@ -489,7 +489,7 @@ pub fn option_id(game: &Game, st: &State, s: &Sel) -> String {
     }
 }
 
-/// `selection_value`: o valor que o jogador manda de volta para escolher a opção.
+/// `selection_value`: the value the player sends back to choose the option.
 pub fn selection_json(game: &Game, st: &State, s: &Sel) -> Value {
     match s {
         Sel::Hex(h) => hex_json(*h),
@@ -498,7 +498,7 @@ pub fn selection_json(game: &Game, st: &State, s: &Sel) -> Value {
     }
 }
 
-/// `InputOption.text` de uma opção: o que o passo escreveu (`option_info`) ou o padrão.
+/// `InputOption.text` of an option: what the step wrote (`option_info`) or the default.
 fn option_text(game: &Game, st: &State, r: &Request, i: usize) -> String {
     match (r.option_info.get(i), &r.options[i]) {
         (Some(info), _) => info.text.render(game, st, &r.options),
@@ -509,7 +509,7 @@ fn option_text(game: &Game, st: &State, r: &Request, i: usize) -> String {
     }
 }
 
-/// `InputRequest.player_id`: o id do herói, `team:COR` ou `simultaneous`.
+/// `InputRequest.player_id`: the hero's id, `team:COLOR` or `simultaneous`.
 pub fn player_id(game: &Game, p: Player) -> String {
     match p {
         Player::Hero(h) => game.heroes[h as usize].id.clone(),
@@ -518,7 +518,7 @@ pub fn player_id(game: &Game, p: Player) -> String {
     }
 }
 
-/// `InputRequest.to_dict()` sem o `request_id` (que é do servidor): o pedido como vai no fio.
+/// `InputRequest.to_dict()` without the `request_id` (which belongs to the server): the request as it goes on the wire.
 pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
     let mut out = Map::new();
     out.insert("type".into(), json!(r.kind.name()));
@@ -566,7 +566,7 @@ pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
         ReqKind::ChooseRespawnHex => {
             out.insert("valid_hexes".into(), values());
         }
-        // As casas do `CHOOSE_RESPAWN` vêm no contexto (`valid_hexes`).
+        // The tiles of `CHOOSE_RESPAWN` come in the context (`valid_hexes`).
         ReqKind::ChooseRespawn | ReqKind::ConfirmPassive => {
             out.insert("options".into(), ids());
         }
@@ -600,8 +600,8 @@ pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
     Value::Object(out)
 }
 
-/// O `players` do `UPGRADE_PHASE` (`ResolveUpgradesStep`): por herói, quantos upgrades faltam e
-/// os pares oferecidos, com as cartas inteiras.
+/// The `players` of `UPGRADE_PHASE` (`ResolveUpgradesStep`): per hero, how many upgrades are missing and
+/// the offered pairs, with the whole cards.
 fn upgrade_players(game: &Game, st: &State) -> Value {
     let mut players = Map::new();
     for &(h, remaining) in &st.pending_upgrades {
@@ -625,10 +625,10 @@ fn upgrade_players(game: &Game, st: &State) -> Value {
     Value::Object(players)
 }
 
-/// `Card.model_dump(mode="json")`: a carta inteira, como o frontend a recebe. `is_active_base` e
-/// `metadata` não são representados no `State` (nenhum herói portado os muda) e saem no padrão.
-/// `enraged_active_override` é a conta da Unbound Fury (`rules::has_unbound_fury`): o Python o
-/// liga em todas as cartas do herói ao abrir a ultimate, e ele nunca desliga.
+/// `Card.model_dump(mode="json")`: the whole card, as the frontend receives it. `is_active_base` and
+/// `metadata` are not represented in the `State` (no ported hero changes them) and come out as the default.
+/// `enraged_active_override` is the Unbound Fury computation (`rules::has_unbound_fury`): Python
+/// turns it on in all the hero's cards when the ultimate opens, and it never turns off.
 pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
@@ -665,7 +665,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "image_id": print.and_then(|p| p.image_id.as_deref()),
         "metadata": {},
     });
-    // `exclude_if=lambda v: v is None`: só aparece com o Hurry Up! em cima da carta.
+    // `exclude_if=lambda v: v is None`: only appears with Hurry Up! on top of the card.
     if inst.initiative_override != 0 {
         card["initiative_override"] = json!(inst.initiative_override);
     }
@@ -678,7 +678,7 @@ mod tests {
 
     #[test]
     fn values_and_prompts_are_small() {
-        // Um `Prompt` vai em todo pedido e em todo `SelectStep`: não pode pesar.
+        // A `Prompt` goes in every request and every `SelectStep`: it cannot be heavy.
         assert_eq!(size_of::<V>(), 8);
         assert_eq!(size_of::<Prompt>(), 48);
     }

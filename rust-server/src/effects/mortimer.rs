@@ -1,15 +1,15 @@
-//! Efeitos de Mortimer. Referência: `goa2/scripts/mortimer_effects.py`.
+//! Mortimer's effects. Reference: `goa2/scripts/mortimer_effects.py`.
 //!
-//! As cartas mexem nas fichas Zombie (4 no estoque, ficam no fim da rodada). "Escolha até N
-//! vezes" é uma lista de N voltas (`rounds`): cada volta tem as próprias chaves de contexto
-//! (as tabelas de `StageKeys`, `HordeKeys`... abaixo, uma por prefixo do Python:
-//! `mortimer_crowd_0`...) e só roda se a anterior escolheu. A ultimate (Master of Puppets) é
-//! passiva: sobe de 3 para 5 as voltas das cartas com limite 3 (`choice_limit`).
+//! The cards deal with the Zombie tokens (4 in the supply, they stay at the end of the round). "Choose up to N
+//! times" is a list of N passes (`rounds`): each pass has its own context keys
+//! (the tables `StageKeys`, `HordeKeys`... below, one per Python prefix:
+//! `mortimer_crowd_0`...) and only runs if the previous one chose. The ultimate (Master of Puppets) is
+//! passive: it raises from 3 to 5 the passes of the cards with limit 3 (`choice_limit`).
 
 use super::prelude::*;
 use crate::domain::state::EntityId;
 
-/// As chaves de uma volta de `_stage_dive_choice_steps`.
+/// The keys of one pass of `_stage_dive_choice_steps`.
 struct StageKeys {
     hero: Key,
     zombie: Key,
@@ -20,7 +20,7 @@ struct StageKeys {
     chose_swap: Key,
 }
 
-/// As chaves de uma volta de `_horde_choice_steps`.
+/// The keys of one pass of `_horde_choice_steps`.
 struct HordeKeys {
     zombie: Key,
     dest: Key,
@@ -31,7 +31,7 @@ struct HordeKeys {
     chose_replace: Key,
 }
 
-/// As chaves de uma volta de `_knife_choice_steps`.
+/// The keys of one pass of `_knife_choice_steps`.
 struct KnifeKeys {
     zombie: Key,
     dest: Key,
@@ -41,7 +41,7 @@ struct KnifeKeys {
     chose_remove: Key,
 }
 
-/// As chaves de uma volta de `_brains_choice_steps`.
+/// The keys of one pass of `_brains_choice_steps`.
 struct BrainsKeys {
     zombie: Key,
     dest: Key,
@@ -53,7 +53,7 @@ struct BrainsKeys {
     can_retrieve: Key,
 }
 
-/// As chaves de uma volta de `_dead_choice_steps`.
+/// The keys of one pass of `_dead_choice_steps`.
 struct DeadKeys {
     zombie: Key,
     dest: Key,
@@ -63,7 +63,7 @@ struct DeadKeys {
     chose_discard: Key,
 }
 
-/// As chaves de uma volta de `_corpse_slam_choice_steps`.
+/// The keys of one pass of `_corpse_slam_choice_steps`.
 struct SlamKeys {
     hero: Key,
     zombie: Key,
@@ -75,10 +75,10 @@ struct SlamKeys {
     self_dest: Key,
 }
 
-/// `_has_master_of_puppets`: a ultimate vale no nível 8.
+/// `_has_master_of_puppets`: the ultimate applies at level 8.
 fn has_master_of_puppets(play: &Play) -> bool {
-    // A ultimate é a desta carta (`ultimate_card.id`): quem copia a carta (a Mind Grip da NebKher)
-    // não ganha a passiva do dono.
+    // The ultimate is this card's own (`ultimate_card.id`): whoever copies the card (NebKher's Mind Grip)
+    // does not gain the owner's passive.
     let hero = play.hero as usize;
     play.st.heroes[hero].level >= 8
         && play.game.heroes[hero]
@@ -86,7 +86,7 @@ fn has_master_of_puppets(play: &Play) -> bool {
             .is_some_and(|c| play.game.cards[c as usize].effect_id == "master_of_puppets")
 }
 
-/// `_choice_limit`: só o limite 3 sobe (para 5) com a ultimate.
+/// `_choice_limit`: only limit 3 goes up (to 5) with the ultimate.
 fn choice_limit(play: &Play, base: usize) -> usize {
     if base == 3 && has_master_of_puppets(play) {
         5
@@ -95,7 +95,7 @@ fn choice_limit(play: &Play, base: usize) -> usize {
     }
 }
 
-/// `SetContextFlagStep(key=k, value=None)`: a chave existe, sem valor.
+/// `SetContextFlagStep(key=k, value=None)`: the key exists, with no value.
 fn clear(key: Key) -> Frame {
     Step::SetContextFlag {
         key,
@@ -124,7 +124,7 @@ fn chose(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     .into()
 }
 
-/// Passo obrigatório ou, com `is_mandatory=False`, opcional.
+/// Mandatory step or, with `is_mandatory=False`, optional.
 fn mandatory_or_not(step: impl Into<Frame>, mandatory: bool) -> Frame {
     if mandatory {
         step.into()
@@ -133,7 +133,7 @@ fn mandatory_or_not(step: impl Into<Frame>, mandatory: bool) -> Frame {
     }
 }
 
-/// `_choose_one_step`: "Escolha um", com 2 opções, só se a volta anterior escolheu (`gate`).
+/// `_choose_one_step`: "Choose one", with 2 options, only if the previous pass chose (`gate`).
 fn choose_one(
     output_key: Key,
     labels: &[(i64, &'static str)],
@@ -148,7 +148,7 @@ fn choose_one(
     }
 }
 
-/// O texto de cada volta de "escolha até N vezes".
+/// The text of each pass of "choose up to N times".
 fn round_prompt(max: usize, round: usize) -> Prompt {
     Prompt::with(
         "Choose one (up to {}, choice {})",
@@ -156,8 +156,8 @@ fn round_prompt(max: usize, round: usize) -> Prompt {
     )
 }
 
-/// As voltas de uma carta: `build(i, chaves, texto, volta anterior)` monta a volta `i`, que só
-/// roda se a escolha da anterior (`choice` dela) existe.
+/// A card's passes: `build(i, keys, text, previous pass)` builds pass `i`, which only
+/// runs if the previous one's choice (its `choice`) exists.
 fn rounds<K>(
     table: &[K],
     max: usize,
@@ -173,7 +173,7 @@ fn rounds<K>(
     steps
 }
 
-/// `_zombie_selection_step`: uma ficha Zombie a até `range` casas.
+/// `_zombie_selection_step`: a Zombie token within `range` tiles.
 fn zombie_selection(output_key: Key, range: i32, gate: Key) -> Frame {
     active_if(
         gate,
@@ -193,8 +193,8 @@ fn zombie_selection(output_key: Key, range: i32, gate: Key) -> Frame {
     )
 }
 
-/// `_zombie_move_steps`: a casa de destino (a 1 casa da ficha, por caminho livre) e o movimento
-/// da ficha. Com `allow_zero` a própria casa da ficha também vale.
+/// `_zombie_move_steps`: the destination tile (1 tile from the token, by a free path) and the
+/// token's movement. With `allow_zero` the token's own tile also counts.
 fn zombie_move(zombie: Key, dest: Key, gate: Key, allow_zero: bool, mandatory: bool) -> [Frame; 2] {
     let around = |max: i32| {
         Filter::Range(RangeFilter {
@@ -224,7 +224,7 @@ fn zombie_move(zombie: Key, dest: Key, gate: Key, allow_zero: bool, mandatory: b
     ]
 }
 
-/// Uma ficha Zombie ao lado (1 casa) da casa do candidato, para o `CountMatchFilter`.
+/// A Zombie token next to (1 tile from) the candidate's tile, for the `CountMatchFilter`.
 fn zombie_beside_candidate() -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Token),
@@ -238,7 +238,7 @@ fn zombie_beside_candidate() -> Vec<Filter> {
     ]
 }
 
-/// `CountMatchFilter(min_count=n, include_tokens=True, sub_filters=[Zombie ao lado])`.
+/// `CountMatchFilter(min_count=n, include_tokens=True, sub_filters=[Zombie next to])`.
 fn beside_zombies(min_count: u8) -> Filter {
     Filter::CountMatch {
         sub_filters: zombie_beside_candidate(),
@@ -248,7 +248,7 @@ fn beside_zombies(min_count: u8) -> Filter {
     }
 }
 
-/// `_awaken_placement_steps`: até 4 Zombies, ao lado ou num nascimento no raio.
+/// `_awaken_placement_steps`: up to 4 Zombies, next to you or on a spawn point in the radius.
 fn awaken_steps(radius: i32) -> Vec<Frame> {
     const KEYS: [Key; 4] = [
         Key::ZombieHex0,
@@ -292,8 +292,8 @@ fn awaken_steps(radius: i32) -> Vec<Frame> {
     steps
 }
 
-/// `_stage_dive_choice_steps`: "Escolha um: mova uma ficha Zombie no alcance 1 casa; ou troque
-/// de lugar com uma ficha Zombie no alcance."
+/// `_stage_dive_choice_steps`: "Choose one: move a Zombie token in range 1 space; or swap
+/// places with a Zombie token in range."
 fn stage_choice(
     k: &StageKeys,
     range: i32,
@@ -345,8 +345,8 @@ fn stage_repeat(play: &Play, range: i32, max: usize) -> Vec<Frame> {
     )
 }
 
-/// `_horde_choice_steps`: "Escolha um: mova uma ficha Zombie; ou troque um lacaio inimigo ao
-/// lado de 2 ou mais fichas Zombie por uma ficha Zombie" (uma troca só por carta).
+/// `_horde_choice_steps`: "Choose one: move a Zombie token; or swap an enemy minion next to
+/// 2 or more Zombie tokens for a Zombie token" (only one swap per card).
 fn horde_choice(k: &HordeKeys, range: i32, prompt: Prompt, gate: Option<Key>) -> Vec<Frame> {
     let mut steps = vec![
         clear(k.zombie),
@@ -423,8 +423,8 @@ fn horde_repeat(range: i32, max: usize) -> Vec<Frame> {
     steps
 }
 
-/// `_knife_choice_steps`: "mova uma ficha Zombie no raio; ou tire uma ficha Zombie ao lado do
-/// alvo para +1 de ataque."
+/// `_knife_choice_steps`: "move a Zombie token in the radius; or remove a Zombie token next to the
+/// target for +1 attack."
 fn knife_choice(k: &KnifeKeys, radius: i32, prompt: Prompt, gate: Option<Key>) -> Vec<Frame> {
     let mut steps = vec![
         clear(k.zombie),
@@ -517,8 +517,8 @@ fn knife_steps(damage: i32, radius: i32, max: usize) -> Vec<Frame> {
     steps
 }
 
-/// `_brains_choice_steps`: "mova uma ficha Zombie no raio; ou recupere uma carta descartada se
-/// um herói inimigo no raio está ao lado de uma ficha Zombie."
+/// `_brains_choice_steps`: "move a Zombie token in the radius; or retrieve a discarded card if
+/// an enemy hero in the radius is next to a Zombie token."
 fn brains_choice(k: &BrainsKeys, radius: i32, prompt: Prompt, gate: Option<Key>) -> Vec<Frame> {
     let mut steps = vec![
         clear(k.zombie),
@@ -607,9 +607,9 @@ fn brains_steps(damage: i32, radius: i32, max: usize) -> Vec<Frame> {
     steps
 }
 
-/// `_dead_choice_steps`: "mova uma ficha Zombie no raio; ou um herói inimigo no raio, ao lado
-/// de uma ficha Zombie, descarta uma carta". O alvo do ataque nunca vale; `excluded` são os
-/// heróis das voltas anteriores (cada herói uma vez).
+/// `_dead_choice_steps`: "move a Zombie token in the radius; or an enemy hero in the radius, next
+/// to a Zombie token, discards a card". The attack's target never counts; `excluded` are the
+/// heroes of the previous passes (each hero once).
 fn dead_choice(
     k: &DeadKeys,
     radius: i32,
@@ -669,8 +669,8 @@ fn dead_choice(
     steps
 }
 
-/// `_dead_steps`: ataque ao lado e, depois, as escolhas. Com uma volta só ("Choose one") ela é
-/// obrigatória; com várias ("até N vezes") é opcional.
+/// `_dead_steps`: adjacent attack and, then, the choices. With a single pass ("Choose one") it is
+/// mandatory; with several ("up to N times") it is optional.
 fn dead_steps(damage: i32, radius: i32, max: usize, once_per_hero: bool) -> Vec<Frame> {
     let mut steps = vec![
         SelectStep::unit(
@@ -706,8 +706,8 @@ fn dead_steps(damage: i32, radius: i32, max: usize, once_per_hero: bool) -> Vec<
     steps
 }
 
-/// `_corpse_slam_choice_steps`: "mova uma ficha Zombie no alcance até 1 casa (e ela empurra um
-/// adjacente, ou você ganha 1 moeda); ou mova 1 casa."
+/// `_corpse_slam_choice_steps`: "move a Zombie token in range up to 1 space (and it pushes an
+/// adjacent one, or you gain 1 coin); or move 1 space."
 fn slam_choice(
     k: &SlamKeys,
     range: i32,
@@ -766,7 +766,7 @@ fn slam_choice(
             },
         ));
     } else {
-        // `gain_coin_after_zombie`: as cartas sem empurrão dão a moeda.
+        // `gain_coin_after_zombie`: the cards without a push give the coin.
         steps.push(active_if(
             k.dest,
             Step::GainCoins {
@@ -832,7 +832,7 @@ impl HeroEffects for Mortimer {
         let radius = stats.radius.unwrap_or(0);
         let (damage, range) = (stats.primary_value, stats.range);
         let steps = match id {
-            // A ultimate é passiva (`choice_limit`); sem passos.
+            // The ultimate is passive (`choice_limit`); no steps.
             "master_of_puppets" => Vec::new(),
             "awaken" => awaken_steps(radius),
             "stage_dive" => {
@@ -880,7 +880,7 @@ impl HeroEffects for Mortimer {
     }
 }
 
-// As tabelas de chaves, uma linha por volta (geradas do nome do Python: `mortimer_crowd_0_hero`).
+// The key tables, one row per pass (generated from the Python name: `mortimer_crowd_0_hero`).
 const STAGE_DIVE: [StageKeys; 1] = [StageKeys {
     hero: Key::StageDiveHero,
     zombie: Key::StageDiveZombie,

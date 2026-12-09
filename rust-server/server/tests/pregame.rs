@@ -1,18 +1,18 @@
-//! O planejamento e o pré-jogo (F11) conferidos contra o Python: `UNCOMMIT_CARD`, `FINISH_PLANNING`,
-//! `STARTING_POSITION` e `CHEATS_GOLD`, mensagem por mensagem.
+//! Planning and the pre-game (F11) checked against Python: `UNCOMMIT_CARD`, `FINISH_PLANNING`,
+//! `STARTING_POSITION` and `CHEATS_GOLD`, message by message.
 //!
-//! As partidas de `tests/fixtures/prejogo/*.jsonl.gz` foram gravadas pelo motor de referência
-//! (`tools/servidor/gravar_prejogo.py`, que passa cada mensagem pelos tratadores de verdade do
-//! `ws.py`). Aqui cada uma é refeita pela tarefa da partida (`Live::handle`), com um socket por
-//! herói e um de espectador, e em cada mensagem se compara:
-//! - a resposta ao autor (ou o `ERROR`), campo a campo;
-//! - a `STATE_UPDATE` de cada destinatário pelo CRC-32 dos bytes (o cru, na ordem das chaves, e o
-//!   canônico), e que o erro **levantado** não manda nada a ninguém além do autor;
-//! - o resumo do estado (`digest`);
-//! - os registros que a mensagem pôs no log de decisões (com o formato do Python).
+//! The games in `tests/fixtures/prejogo/*.jsonl.gz` were recorded by the reference engine
+//! (`tools/servidor/gravar_prejogo.py`, which passes each message through the real handlers of
+//! `ws.py`). Here each one is redone by the game task (`Live::handle`), with a socket per
+//! hero and one for the spectator, and at each message it compares:
+//! - the answer to the author (or the `ERROR`), field by field;
+//! - each recipient's `STATE_UPDATE` by the CRC-32 of the bytes (the raw one, in key order, and the
+//!   canonical one), and that the **raised** error sends nothing to anyone but the author;
+//! - the state summary (`digest`);
+//! - the records the message put in the decision log (in Python's format).
 //!
-//! Os ids sorteados do Python (`request_id`, `id` do pedido de troca) são trocados por `"ID"`
-//! dos dois lados; o que o cliente manda leva o id do Rust (`CURRENT` e `REQ:k`).
+//! Python's drawn ids (`request_id`, swap request `id`) are replaced by `"ID"`
+//! on both sides; what the client sends carries Rust's id (`CURRENT` and `REQ:k`).
 
 use flate2::Crc;
 use goa2::data::heroes;
@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -59,7 +59,7 @@ fn fixture(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// O JSON com as chaves ordenadas em todos os níveis (os bytes canônicos do gravador).
+/// The JSON with the keys sorted at every level (the recorder's canonical bytes).
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
@@ -83,14 +83,14 @@ fn crc(bytes: &[u8]) -> u32 {
     c.sum()
 }
 
-/// `[CRC cru, CRC canônico]` da mensagem.
+/// `[raw CRC, canonical CRC]` of the message.
 fn crc_pair(message: &Value) -> Value {
     let raw = serde_json::to_vec(message).unwrap();
     let canonical = serde_json::to_vec(&sorted(message)).unwrap();
     json!([crc(&raw), crc(&canonical)])
 }
 
-/// Os ids sorteados do Python viram `"ID"` (`without_request_id` do gravador).
+/// Python's drawn ids become `"ID"` (the recorder's `without_request_id`).
 fn blank_ids(message: &Value) -> Value {
     let mut message = message.clone();
     if let Some(request) = message
@@ -115,9 +115,9 @@ fn blank_ids(message: &Value) -> Value {
 struct Rig {
     live: Live,
     heroes: Vec<String>,
-    /// Um socket por herói (na ordem da mesa) e, por último, o do espectador.
+    /// One socket per hero (in table order) and, last, the spectator's.
     rx: Vec<mpsc::Receiver<Out>>,
-    /// A última `STATE_UPDATE` de cada destinatário.
+    /// Each recipient's last `STATE_UPDATE`.
     latest: Vec<Value>,
     log: PathBuf,
     seen: usize,
@@ -136,8 +136,8 @@ impl Rig {
                 .collect()
         };
         let (red, blue) = (names("red"), names("blue"));
-        let all = heroes().expect("dados embutidos");
-        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("mapa embutido");
+        let all = heroes().expect("embedded data");
+        let board = Board::builtin(setup["map"].as_str().unwrap()).expect("embedded map");
         let game_type = if setup["game_type"] == "QUICK" {
             GameType::Quick
         } else {
@@ -152,7 +152,7 @@ impl Rig {
             game_type,
             seed,
         )
-        .expect("partida");
+        .expect("game");
         game.cheats_enabled = setup["cheats"].as_bool().unwrap();
         st.events = Events::on();
         let hero_ids: Vec<String> = head["heroes"]
@@ -162,17 +162,17 @@ impl Rig {
             .map(|v| v.as_str().unwrap().into())
             .collect();
         let table: Vec<String> = game.heroes.iter().map(|h| h.id.to_string()).collect();
-        assert_eq!(table, hero_ids, "a ordem da mesa é a do gravador");
+        assert_eq!(table, hero_ids, "the table order is the recorder's");
 
         let dir = Dir::new(name);
         let store = Store {
             replays: dir.0.join("replays"),
             games: dir.0.join("games"),
         };
-        fs::create_dir_all(&store.replays).expect("pasta do log");
+        fs::create_dir_all(&store.replays).expect("log folder");
         let id = format!("prejogo-{name}");
-        // O log só é acrescentado (o cabeçalho é de quem cria a partida): o arquivo já existe.
-        fs::write(store.log_path(&id), "").expect("arquivo do log");
+        // The log is only appended to (the header belongs to whoever creates the game): the file already exists.
+        fs::write(store.log_path(&id), "").expect("log file");
         let meta = Meta {
             version: 1,
             game_id: id.clone(),
@@ -236,14 +236,14 @@ impl Rig {
         rig
     }
 
-    /// Tudo o que cada destinatário recebeu desde a última vez; guarda a última `STATE_UPDATE`.
+    /// Everything each recipient received since the last time; keeps the last `STATE_UPDATE`.
     fn drain(&mut self) -> Vec<Vec<Value>> {
         let mut all = Vec::new();
         for (i, rx) in self.rx.iter_mut().enumerate() {
             let mut got = Vec::new();
             while let Ok(item) = rx.try_recv() {
                 let Out::Text(text) = item else {
-                    panic!("conexão fechada: {item:?}");
+                    panic!("connection closed: {item:?}");
                 };
                 let message: Value = serde_json::from_slice(&text).unwrap();
                 if message["type"] == "STATE_UPDATE" {
@@ -256,7 +256,7 @@ impl Rig {
         all
     }
 
-    /// Os registros que o log ganhou desde a última chamada, sem o `ts`.
+    /// The records the log gained since the last call, without the `ts`.
     fn new_log_records(&mut self) -> Vec<Value> {
         let text = fs::read_to_string(&self.log).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
@@ -272,7 +272,7 @@ impl Rig {
         records
     }
 
-    /// A mensagem do fixture com os ids do Rust no lugar de `CURRENT` e `REQ:k`.
+    /// The fixture's message with Rust's ids in place of `CURRENT` and `REQ:k`.
     fn translate(&self, seat: usize, msg: &Value) -> Value {
         let mut msg = msg.clone();
         let Some(id) = msg["request_id"].as_str().map(str::to_owned) else {
@@ -280,7 +280,7 @@ impl Rig {
         };
         let mine = &self.latest[seat];
         let found = if id == "CURRENT" {
-            // Quem responde vê o pedido; um líder de time ou outro vê o pedido pelo autor.
+            // Whoever answers sees the request; a team leader or another sees the request through the author.
             std::iter::once(mine)
                 .chain(self.latest.iter())
                 .find_map(|u| u["input_request"]["request_id"].as_str())
@@ -297,8 +297,8 @@ impl Rig {
     }
 }
 
-/// O que cada `ERROR` do Python cujo texto vem do `pydantic` tem de diferente (o Rust diz o motivo
-/// em outras palavras): só o tipo é conferido.
+/// What each Python `ERROR` whose text comes from `pydantic` has different (Rust says the reason
+/// in other words): only the type is checked.
 fn pydantic_text(detail: &str) -> bool {
     detail.contains("validation error for")
 }
@@ -313,7 +313,7 @@ fn replay_fixture(name: &str) {
         let seat = rig.heroes.iter().position(|h| h == hero).unwrap();
         let at = |what: &str| {
             format!(
-                "{name} mensagem {n} ({} de {hero}): {what}",
+                "{name} message {n} ({} of {hero}): {what}",
                 step["msg"]["type"]
             )
         };
@@ -326,12 +326,12 @@ fn replay_fixture(name: &str) {
         let mut reply = got[seat][0].clone();
         let expected = &step["reply"];
 
-        // A resposta ao autor.
+        // The answer to the author.
         if step["raised"] == true {
-            assert_eq!(reply["type"], "ERROR", "{}", at("resposta"));
+            assert_eq!(reply["type"], "ERROR", "{}", at("reply"));
             let want = expected["detail"].as_str().unwrap();
             if !pydantic_text(want) {
-                assert_eq!(&reply, expected, "{}", at("resposta"));
+                assert_eq!(&reply, expected, "{}", at("reply"));
             }
             for (i, other) in got.iter().enumerate() {
                 let count = if i == seat { 1 } else { 0 };
@@ -339,13 +339,13 @@ fn replay_fixture(name: &str) {
                     other.len(),
                     count,
                     "{}",
-                    at("o erro levantado só vai ao autor")
+                    at("the raised error only goes to the author")
                 );
             }
         } else {
             reply = blank_ids(&reply);
-            assert_eq!(&reply, expected, "{}", at("resposta"));
-            // Depois dela, a `STATE_UPDATE` de cada destinatário, no mesmo estado.
+            assert_eq!(&reply, expected, "{}", at("reply"));
+            // After it, each recipient's `STATE_UPDATE`, in the same state.
             let updates = step["updates"].as_object().unwrap();
             for (i, who) in rig
                 .heroes
@@ -357,13 +357,13 @@ fn replay_fixture(name: &str) {
                 let messages = &got[i];
                 let update = messages
                     .last()
-                    .unwrap_or_else(|| panic!("{}", at("sem update")));
+                    .unwrap_or_else(|| panic!("{}", at("no update")));
                 assert_eq!(update["type"], "STATE_UPDATE", "{}", at(&who));
                 assert_eq!(
                     messages.len(),
                     if i == seat { 2 } else { 1 },
                     "{}",
-                    at(&format!("mensagens de {who}"))
+                    at(&format!("messages of {who}"))
                 );
                 let seen = blank_ids(update);
                 if let Some(want) = step.get("full").and_then(|f| f.get(&who)) {
@@ -374,29 +374,24 @@ fn replay_fixture(name: &str) {
                     updates[&who],
                     "{}",
                     at(&format!(
-                        "CRC da STATE_UPDATE de {who} (grave com --full maior para ver o campo)"
+                        "CRC of {who}'s STATE_UPDATE (record with a larger --full to see the field)"
                     ))
                 );
             }
         }
 
-        // O estado e o log.
+        // The state and the log.
         assert_eq!(
             digest(&rig.live.game, &rig.live.st),
             step["digest"],
             "{}",
-            at("resumo do estado")
+            at("state summary")
         );
         let logged = rig.new_log_records();
-        assert_eq!(
-            Value::Array(logged),
-            step["log"],
-            "{}",
-            at("registros do log")
-        );
+        assert_eq!(Value::Array(logged), step["log"], "{}", at("log records"));
         applied += step["log"].as_array().unwrap().len();
     }
-    assert!(applied > 0, "{name}: nenhum registro conferido");
+    assert!(applied > 0, "{name}: no record checked");
 }
 
 #[test]
@@ -414,8 +409,8 @@ fn three_against_three_starting_walk_matches_python() {
     replay_fixture("tres-contra-tres");
 }
 
-/// A Razzle (o herói de várias peças) na mesa, com a Arien contra o Brogan e a Misa: a posição
-/// inicial por peça, a carta confirmada, o primeiro turno e o segundo planejamento.
+/// Razzle (the multi-piece hero) at the table, with Arien against Brogan and Misa: the initial
+/// position per piece, the confirmed card, the first turn and the second planning.
 #[test]
 fn razzle_on_the_table_matches_python() {
     replay_fixture("razzle-na-mesa");

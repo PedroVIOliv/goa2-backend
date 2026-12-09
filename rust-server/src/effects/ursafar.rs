@@ -1,17 +1,17 @@
-//! Efeitos de Ursafar. Referência: `goa2/scripts/ursafar_effects.py`.
+//! Ursafar's effects. Reference: `goa2/scripts/ursafar_effects.py`.
 //!
-//! A mecânica própria é o ENRAGED: quase toda carta diz "Esta rodada: você está enfurecido" (um
-//! efeito ativo `EffectType::Enraged` da própria rodada) e as de "Se enfurecido, ..." decidem
-//! ao montar os passos (`is_enraged`), como no Python. A ultimate (Unbound Fury) enfurece sempre
-//! e faz toda carta resolvida contar como ativa (`rules::card_is_active`).
+//! The own mechanic is ENRAGED: almost every card says "This round: you are enraged" (an
+//! active effect `EffectType::Enraged` of the round itself) and those with "If enraged, ..." decide
+//! when building the steps (`is_enraged`), as in Python. The ultimate (Unbound Fury) always enrages
+//! and makes every resolved card count as active (`rules::card_is_active`).
 
 use super::prelude::*;
 use crate::domain::state::{CardId, Game, State};
 use crate::engine::rules;
 
-/// `is_enraged`: o herói que joga (`hero`, que na Mind Grip da NebKher não é o dono da carta) tem
-/// a Unbound Fury em jogo ou um efeito ENRAGED vivo dele (`source_id`, o performador). Efeito
-/// dormente (carta jogada e ainda não resolvida) não conta.
+/// `is_enraged`: the hero who plays (`hero`, who in NebKher's Mind Grip is not the card's owner) has
+/// Unbound Fury in play or a live ENRAGED effect of his (`source_id`, the performer). A
+/// dormant effect (card played and not yet resolved) does not count.
 fn is_enraged(play: &Play) -> bool {
     rules::has_unbound_fury(play.game, play.st, play.hero)
         || play
@@ -21,7 +21,7 @@ fn is_enraged(play: &Play) -> bool {
             .any(|e| e.effect_type == EffectType::Enraged && e.source == play.me && e.is_active)
 }
 
-/// `is_enraged(state, hero)` sem uma carta em jogo: o que o bot lê no planejamento.
+/// `is_enraged(state, hero)` without a card in play: what the bot reads in planning.
 pub(super) fn is_enraged_hero(game: &Game, st: &State, hero: u8) -> bool {
     let me = st.hero_entity(hero);
     is_enraged(&Play {
@@ -33,7 +33,7 @@ pub(super) fn is_enraged_hero(game: &Game, st: &State, hero: u8) -> bool {
     })
 }
 
-/// `_enraged_effect_step`: "Esta rodada: você está enfurecido."
+/// `_enraged_effect_step`: "This round: you are enraged."
 fn enraged_effect(play: &Play) -> Frame {
     let scope = EffectScope {
         shape: Shape::Point,
@@ -48,13 +48,13 @@ fn enraged_effect(play: &Play) -> Frame {
     create_effect_step(play.card, effect)
 }
 
-/// O passo de enfurecer vai sempre no fim da lista da carta.
+/// The enrage step always goes at the end of the card's list.
 fn then_enraged(play: &Play, mut steps: Vec<Frame>) -> Vec<Frame> {
     steps.push(enraged_effect(play));
     steps
 }
 
-/// Cold Ire e Eyes of Flame: "Se enfurecido, ganhe +N de movimento."
+/// Cold Ire and Eyes of Flame: "If enraged, gain +N movement."
 fn movement_bonus(play: &Play, stats: CardStats, bonus: i32) -> Vec<Frame> {
     let bonus = if is_enraged(play) { bonus } else { 0 };
     then_enraged(
@@ -63,8 +63,8 @@ fn movement_bonus(play: &Play, stats: CardStats, bonus: i32) -> Vec<Frame> {
     )
 }
 
-/// Sniff Out e Eyes on the Prey ("descarte, se puder") e Apex Predator ("descarte ou seja
-/// derrotado"): só enfurecido, e sem carta que enfureça.
+/// Sniff Out and Eyes on the Prey ("discard, if able") and Apex Predator ("discard or be
+/// defeated"): only when enraged, and with no card that enrages.
 fn discard_enemy_hero(
     play: &Play,
     stats: CardStats,
@@ -100,7 +100,7 @@ fn discard_enemy_hero(
     ]
 }
 
-/// Os lacaios inimigos no raio da carta.
+/// The enemy minions in the card's radius.
 fn enemy_minions_in_radius(stats: CardStats) -> Vec<Filter> {
     vec![
         Filter::UnitType(UnitKind::Minion),
@@ -109,8 +109,8 @@ fn enemy_minions_in_radius(stats: CardStats) -> Vec<Filter> {
     ]
 }
 
-/// Prey Drive, Prey Abundance e Feeding Frenzy: "Depois do ataque: se enfurecido, e o alvo não foi
-/// removido, remova até N lacaios inimigos no raio."
+/// Prey Drive, Prey Abundance and Feeding Frenzy: "After the attack: if enraged, and the target was not
+/// removed, remove up to N enemy minions in the radius."
 fn prey(play: &Play, stats: CardStats, minions: u8) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![AttackSequence::new(stats.primary_value, 1).into()];
     if is_enraged(play) {
@@ -166,9 +166,9 @@ fn prey(play: &Play, stats: CardStats, minions: u8) -> Vec<Frame> {
     then_enraged(play, steps)
 }
 
-/// Prowling Brute, Rampaging Beast e Unstoppable Force: "Se enfurecido, depois do movimento, pode
-/// trocar com uma unidade ou ficha ao lado; se trocar, ande até N casas a mais." `extra` é N (0:
-/// só a troca).
+/// Prowling Brute, Rampaging Beast and Unstoppable Force: "If enraged, after the movement, may
+/// swap with an adjacent unit or token; if you swap, move up to N more spaces." `extra` is N (0:
+/// only the swap).
 fn move_swap(play: &Play, stats: CardStats, extra: i32) -> Vec<Frame> {
     let me = play.me;
     let mut steps: Vec<Frame> =
@@ -250,8 +250,8 @@ fn gain_coins(play: &Play, amount: u8) -> [Frame; 2] {
     ]
 }
 
-/// Tear: "Depois do ataque: se enfurecido, ganhe 2 moedas; se derrotou um herói, ele gasta 1 vida
-/// a mais." (`rules_version >= TARGET_DEFEAT_LOG` é sempre verdade: a versão é a corrente.)
+/// Tear: "After the attack: if enraged, gain 2 coins; if you defeated a hero, he spends 1 more
+/// life." (`rules_version >= TARGET_DEFEAT_LOG` is always true: the version is the current one.)
 fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         AttackSequence {
@@ -294,8 +294,8 @@ fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
     then_enraged(play, steps)
 }
 
-/// `_get_active_effect_card_ids`: as cartas jogadas, ativas e viradas para cima cujos passos criam
-/// um efeito (`CreateEffectStep`), fora a própria. As do Ursafar montam os passos aqui mesmo.
+/// `_get_active_effect_card_ids`: the played, active, face-up cards whose steps create
+/// an effect (`CreateEffectStep`), except itself. Ursafar's own build the steps right here.
 fn active_effect_cards(play: &Play) -> Vec<CardId> {
     let hero = &play.st.heroes[play.hero as usize];
     hero.played
@@ -319,7 +319,7 @@ fn active_effect_cards(play: &Play) -> Vec<CardId> {
         .collect()
 }
 
-/// Angry Roar: "Se enfurecido, faça a ação primária de uma carta sua ativa com efeito ativo."
+/// Angry Roar: "If enraged, do the primary action of one of your active cards with an active effect."
 fn angry_roar(play: &Play) -> Vec<Frame> {
     let mut steps: Vec<Frame> = Vec::new();
     if is_enraged(play) {
@@ -348,7 +348,7 @@ fn angry_roar(play: &Play) -> Vec<Frame> {
     then_enraged(play, steps)
 }
 
-/// Os dois passos de recuperar uma carta do descarte, ligados à chave `gate` (ou sem chave).
+/// The two steps of retrieving a card from the discard, bound to the `gate` key (or with no key).
 fn retrieve_steps(card_key: Key, gate: Option<Key>) -> [Frame; 2] {
     let select = optional(SelectStep::card(
         "Select a discarded card to retrieve.",
@@ -371,7 +371,7 @@ fn retrieve_steps(card_key: Key, gate: Option<Key>) -> [Frame; 2] {
     ]
 }
 
-/// A escolha de uma carta do descarte e a ação primária dela, ligadas à chave `gate`.
+/// The choice of a card from the discard and its primary action, bound to the `gate` key.
 fn perform_discarded(play: &Play, gate: Key) -> [Frame; 2] {
     [
         active_if(
@@ -393,8 +393,8 @@ fn perform_discarded(play: &Play, gate: Key) -> [Frame; 2] {
     ]
 }
 
-/// Instinctive Reaction: "Se enfurecido, escolha um: faça a ação primária de uma carta do descarte
-/// ou recupere uma carta do descarte." (Sem passo de enfurecer: verde só consulta.)
+/// Instinctive Reaction: "If enraged, choose one: do the primary action of a card from the discard
+/// or retrieve a card from the discard." (No enrage step: green only consults.)
 fn instinctive_reaction(play: &Play) -> Vec<Frame> {
     if !is_enraged(play) {
         return Vec::new();
@@ -431,8 +431,8 @@ fn instinctive_reaction(play: &Play) -> Vec<Frame> {
     steps
 }
 
-/// Evolutionary Response: "Se enfurecido, escolha um, ou ambos". A ordem de "ambos" fica com o
-/// jogador: recuperar antes de fazer a ação muda o que há no descarte.
+/// Evolutionary Response: "If enraged, choose one, or both". The order of "both" is left to the
+/// player: retrieving before doing the action changes what is in the discard.
 fn evolutionary_response(play: &Play) -> Vec<Frame> {
     if !is_enraged(play) {
         return Vec::new();
@@ -458,11 +458,11 @@ fn evolutionary_response(play: &Play) -> Vec<Frame> {
             ],
         )
         .into(),
-        // Faz a ação em 1, 3 e 4 (tudo menos só recuperar).
+        // Does the action in 1, 3 and 4 (everything but only retrieving).
         condition(Comparison::Ne, 2, Key::DoPerform),
-        // Recupera antes da ação só em 4.
+        // Retrieves before the action only in 4.
         condition(Comparison::Eq, 4, Key::ErRetrieveFirst),
-        // Recupera depois da ação em 2 e 3.
+        // Retrieves after the action in 2 and 3.
         condition(Comparison::Ge, 2, Key::ErGe2),
         condition(Comparison::Le, 3, Key::ErLe3),
         Step::CombineBooleanContext {
@@ -485,7 +485,7 @@ fn evolutionary_response(play: &Play) -> Vec<Frame> {
     steps
 }
 
-/// As cartas de Ursafar.
+/// Ursafar's cards.
 #[derive(Debug)]
 pub struct Ursafar;
 
@@ -543,17 +543,17 @@ impl HeroEffects for Ursafar {
             "angry_roar" => angry_roar(play),
             "instinctive_reaction" => instinctive_reaction(play),
             "evolutionary_response" => evolutionary_response(play),
-            // Passiva: sempre enfurecido (`is_enraged`) e toda carta resolvida conta como ativa
-            // (`rules::card_is_active`). Os passos de ação não existem.
+            // Passive: always enraged (`is_enraged`) and every resolved card counts as active
+            // (`rules::card_is_active`). The action steps do not exist.
             "unbound_fury" => Vec::new(),
             _ => return None,
         };
         Some(steps)
     }
 
-    /// `on_ultimate_unlocked` da Unbound Fury liga `enraged_active_override` em todas as cartas
-    /// do herói. No Rust isso é uma conta (`rules::card_is_active`), sem estado por carta: a
-    /// marca vale para toda carta do herói, nunca é desligada e só conta com a carta resolvida.
+    /// Unbound Fury's `on_ultimate_unlocked` turns on `enraged_active_override` in all the hero's
+    /// cards. In Rust this is a computation (`rules::card_is_active`), with no per-card state: the
+    /// mark applies to every card of the hero, is never turned off and only counts with the card resolved.
     fn on_ultimate_unlocked(&self, id: &str, _game: &Game, _st: &mut State, _hero: u8) -> bool {
         id == "unbound_fury"
     }

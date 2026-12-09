@@ -1,10 +1,10 @@
-//! As rotas REST do draft (`server/routes_draft.py`): erros no formato do Python (`{"detail": ...}`,
-//! com os status e os textos dele), corpo lido e validado como o FastAPI e o Pydantic leem, e a
-//! ordem das conferências do Python: **corpo que não é JSON, autenticação, campos do corpo, e só
-//! então a regra** (`draft.rs`). Quem guarda os rascunhos é `draft_registry.rs`.
+//! The draft's REST routes (`server/routes_draft.py`): errors in Python's format (`{"detail": ...}`,
+//! with its statuses and texts), body read and validated as FastAPI and Pydantic read them, and the
+//! order of Python's checks: **body that is not JSON, authentication, body fields, and only
+//! then the rule** (`draft.rs`). Whoever stores the drafts is `draft_registry.rs`.
 //!
-//! **Diferenças de propósito do Python** (todas na seção 7 do desenho): o teto e a validade dos
-//! rascunhos.
+//! **Intentional differences from Python** (all in section 7 of the design): the cap and validity of the
+//! drafts.
 
 use crate::draft::{
     Change, DraftError, Fault, Mode, NewDraft, Settings, VALID_TOTALS, normalize_name,
@@ -24,9 +24,9 @@ use goa2::engine::clock::TimeControl;
 use serde_json::{Map, Value, json};
 use std::net::SocketAddr;
 
-// ---- O corpo ----
+// ---- The body ----
 
-/// O corpo como o FastAPI o entrega: vazio, JSON (com `Content-Type` de JSON) ou o texto cru.
+/// The body as FastAPI delivers it: empty, JSON (with a JSON `Content-Type`) or the raw text.
 pub(crate) enum Body {
     Empty,
     Json(Value),
@@ -48,8 +48,8 @@ fn json_content_type(headers: &HeaderMap) -> bool {
     media == "application/json" || (media.starts_with("application/") && media.ends_with("+json"))
 }
 
-/// A primeira etapa: JSON que não se lê é 422 antes mesmo da autenticação. Sem `Content-Type` de
-/// JSON o corpo vai cru e o modelo o recusa (`model_attributes_type`).
+/// The first stage: JSON that cannot be read is 422 even before authentication. Without a JSON `Content-Type`
+/// the body goes raw and the model refuses it (`model_attributes_type`).
 pub(crate) fn read_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Body, Response> {
     if bytes.is_empty() {
         return Ok(Body::Empty);
@@ -62,7 +62,7 @@ pub(crate) fn read_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Body, Respo
         .map_err(|e| unprocessable(vec![crate::rest::json_invalid(bytes, &e)]))
 }
 
-/// O corpo de um modelo do Pydantic: tem de ser um objeto.
+/// A Pydantic model's body: must be an object.
 pub(crate) fn model(body: Body) -> Result<Map<String, Value>, Response> {
     let wrong_type = |input: Value| {
         unprocessable(vec![json!({
@@ -73,7 +73,7 @@ pub(crate) fn model(body: Body) -> Result<Map<String, Value>, Response> {
         })])
     };
     match body {
-        // `null` é corpo ausente para o FastAPI.
+        // `null` is an absent body for FastAPI.
         Body::Empty | Body::Json(Value::Null) => Err(unprocessable(vec![json!({
             "type": "missing", "loc": ["body"], "msg": "Field required", "input": null,
         })])),
@@ -83,14 +83,14 @@ pub(crate) fn model(body: Body) -> Result<Map<String, Value>, Response> {
     }
 }
 
-/// Os campos de um modelo, um a um, juntando os erros na ordem em que o Pydantic os acha.
+/// A model's fields, one by one, gathering the errors in the order Pydantic finds them.
 pub(crate) struct Fields<'a> {
     map: &'a Map<String, Value>,
     errors: Vec<Value>,
 }
 
-/// `int` do Pydantic no modo padrão: inteiro, decimal sem parte fracionária, texto numérico
-/// (com sinal, ou decimal de fração zero) e `bool`. (A mesma conta de `engine::clock`.)
+/// Pydantic's `int` in default mode: integer, decimal without a fractional part, numeric text
+/// (with a sign, or zero-fraction decimal) and `bool`. (The same computation as `engine::clock`.)
 fn lax_int(value: &Value) -> Result<i64, (&'static str, &'static str)> {
     const NOT_INT: (&str, &str) = (
         "int_parsing",
@@ -132,7 +132,7 @@ fn lax_int(value: &Value) -> Result<i64, (&'static str, &'static str)> {
     }
 }
 
-/// `bool` do Pydantic no modo padrão.
+/// Pydantic's `bool` in default mode.
 fn lax_bool(value: &Value) -> Result<bool, (&'static str, &'static str)> {
     const UNKNOWN: (&str, &str) = (
         "bool_parsing",
@@ -174,7 +174,7 @@ impl<'a> Fields<'a> {
         self.fail(field, "missing", "Field required", &whole);
     }
 
-    /// `campo: str` (obrigatório) ou `campo: str = padrão`.
+    /// `field: str` (required) or `field: str = default`.
     pub(crate) fn string(&mut self, field: &str, default: Option<&str>) -> Option<String> {
         match self.map.get(field) {
             None => match default {
@@ -197,7 +197,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// `campo: str = Field(min_length=1)`: texto obrigatório e não vazio.
+    /// `field: str = Field(min_length=1)`: required, non-empty text.
     pub(crate) fn nonempty_string(&mut self, field: &str) -> Option<String> {
         let value = self.string(field, None)?;
         if value.is_empty() {
@@ -213,7 +213,7 @@ impl<'a> Fields<'a> {
         Some(value)
     }
 
-    /// `campo: int` obrigatório.
+    /// `field: int` required.
     pub(crate) fn required_integer(&mut self, field: &str) -> Option<i64> {
         match self.map.get(field) {
             None => {
@@ -230,12 +230,12 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// `campo: Any = None`: o valor como veio, `null` se faltou.
+    /// `field: Any = None`: the value as it came, `null` if it was missing.
     pub(crate) fn any(&self, field: &str) -> Value {
         self.map.get(field).cloned().unwrap_or(Value::Null)
     }
 
-    /// `campo: str | None = None`: ausente e `null` são os dois "não mudar".
+    /// `field: str | None = None`: absent and `null` are both "don't change".
     fn opt_string(&mut self, field: &str) -> Option<String> {
         match self.map.get(field) {
             None | Some(Value::Null) => None,
@@ -252,7 +252,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// Um nome de jogador: texto, sem espaços nas pontas, até 20 caracteres, não vazio.
+    /// A player name: text, no spaces at the ends, up to 20 characters, non-empty.
     fn name(&mut self, field: &str) -> Option<String> {
         let raw = self.string(field, None)?;
         let cleaned = normalize_name(&raw);
@@ -314,7 +314,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// `campo: TimeControlConfig | None`: presente (mesmo `null`) é um valor; ausente, não.
+    /// `field: TimeControlConfig | None`: present (even `null`) is a value; absent, not.
     fn time_control(&mut self, field: &str) -> Change<Option<TimeControl>> {
         match self.map.get(field) {
             None => Change::Keep,
@@ -330,7 +330,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// 422 se algum campo falhou.
+    /// 422 if some field failed.
     pub(crate) fn done(self) -> Result<(), Response> {
         if self.errors.is_empty() {
             Ok(())
@@ -340,7 +340,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// O corpo `{"<campo>": str}` das rotas `team`, `captain`, `action` e `claim`.
+/// The `{"<field>": str}` body of the `team`, `captain`, `action` and `claim` routes.
 fn one_string(body: Body, field: &str) -> Result<String, Response> {
     let map = model(body)?;
     let mut fields = Fields::new(&map);
@@ -349,7 +349,7 @@ fn one_string(body: Body, field: &str) -> Result<String, Response> {
     value.ok_or_else(|| detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
 }
 
-// ---- As respostas ----
+// ---- The responses ----
 
 fn draft_error(error: DraftError) -> Response {
     let status = StatusCode::from_u16(error.fault.status()).unwrap_or(StatusCode::BAD_REQUEST);
@@ -363,7 +363,7 @@ fn respond(result: Result<String, DraftError>) -> Response {
     }
 }
 
-/// `get_draft_player`: o `Bearer` do rascunho.
+/// `get_draft_player`: the draft's `Bearer`.
 fn identify(
     reg: &Registry,
     headers: &HeaderMap,
@@ -432,7 +432,7 @@ fn parse_stars(stars: i64) -> Result<u8, Response> {
         .ok_or_else(|| bad_request("max_hero_stars must be between 1 and 4"))
 }
 
-/// `_map_path`: 404 se o mapa não existe.
+/// `_map_path`: 404 if the map does not exist.
 fn check_map(reg: &Registry, name: &str) -> Result<(), Response> {
     if !reg.has_map(name) {
         return Err(detail(
@@ -443,7 +443,7 @@ fn check_map(reg: &Registry, name: &str) -> Result<(), Response> {
     Ok(())
 }
 
-// ---- As rotas ----
+// ---- The routes ----
 
 /// `GET /drafts/modes`.
 pub async fn modes() -> Response {
@@ -454,9 +454,9 @@ pub async fn modes() -> Response {
     json_response(StatusCode::OK, &Value::Array(list))
 }
 
-/// `POST /drafts`: o corpo (422), o limite de criação do IP (429, o mesmo das partidas), o tipo, o
-/// modo, as estrelas, o mapa (400 e 404, nesta ordem) e só então o rascunho; o limite só gasta
-/// quando ele nasce.
+/// `POST /drafts`: the body (422), the IP's creation limit (429, the same as the games'), the type, the
+/// mode, the stars, the map (400 and 404, in this order) and only then the draft; the limit only spends
+/// when it is born.
 pub async fn create(
     State(reg): Reg,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -539,7 +539,7 @@ pub async fn create(
         }
         Err(CreateFault::Draft(error)) => draft_error(error),
         Err(CreateFault::Internal(why)) => {
-            crate::live::error(&format!("falha ao criar o rascunho: {why}"));
+            crate::live::error(&format!("failed to create the draft: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the draft",
@@ -609,7 +609,7 @@ pub async fn settings(
     respond(reg.drafts.act(&who, now, |d| d.update_settings(change)))
 }
 
-/// `POST /drafts/{id}/join`: não precisa de token, e responde 200.
+/// `POST /drafts/{id}/join`: needs no token, and answers 200.
 pub async fn join(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -639,7 +639,7 @@ pub async fn join(
         ),
         Err(JoinFault::Draft(error)) => draft_error(error),
         Err(JoinFault::Internal(why)) => {
-            crate::live::error(&format!("falha ao entrar no rascunho: {why}"));
+            crate::live::error(&format!("failed to join the draft: {why}"));
             detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not join the draft",
@@ -696,7 +696,7 @@ pub async fn team(
     )
 }
 
-/// `POST /drafts/{id}/leave-team`: sem corpo.
+/// `POST /drafts/{id}/leave-team`: no body.
 pub async fn leave_team(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -713,7 +713,7 @@ pub async fn leave_team(
     respond(reg.drafts.act(&who, now, |d| d.leave_team(&who.player_id)))
 }
 
-/// `POST /drafts/{id}/randomize-teams`: só o anfitrião, sem corpo.
+/// `POST /drafts/{id}/randomize-teams`: host only, no body.
 pub async fn randomize_teams(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -731,7 +731,7 @@ pub async fn randomize_teams(
     respond(reg.drafts.act(&who, now, |d| d.randomize_teams(&mut rng)))
 }
 
-/// `POST /drafts/{id}/captain`: só o anfitrião.
+/// `POST /drafts/{id}/captain`: host only.
 pub async fn captain(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -757,8 +757,8 @@ pub async fn captain(
     respond(reg.drafts.act(&who, now, |d| d.set_captain(&player_id)))
 }
 
-/// `POST /drafts/{id}/start`: só o anfitrião, sem corpo. O total de jogadores nos times tem de ser
-/// um chaveamento do motor, e só entram no sorteio os heróis prontos de 1 a N estrelas.
+/// `POST /drafts/{id}/start`: host only, no body. The total of players on the teams must be
+/// an engine bracket, and only the ready heroes of 1 to N stars enter the draw.
 pub async fn start(State(reg): Reg, Path(draft_id): Path<String>, headers: HeaderMap) -> Response {
     let now = store::now_secs();
     let who = match identify(&reg, &headers, &draft_id, now) {
@@ -784,7 +784,7 @@ pub async fn start(State(reg): Reg, Path(draft_id): Path<String>, headers: Heade
     }))
 }
 
-/// `POST /drafts/{id}/action`: o capitão da vez bane ou escolhe.
+/// `POST /drafts/{id}/action`: the captain whose turn it is bans or picks.
 pub async fn action(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -813,8 +813,8 @@ pub async fn action(
     )
 }
 
-/// `POST /drafts/{id}/claim`: cada jogador pega o herói do time dele. O último cria a partida,
-/// pelo mesmo caminho do `POST /games` (com a moeda do draft), antes de responder.
+/// `POST /drafts/{id}/claim`: each player takes their team's hero. The last one creates the game,
+/// through the same path as `POST /games` (with the draft's coin), before answering.
 pub async fn claim(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -837,7 +837,7 @@ pub async fn claim(
     if let Err(r) = reject_spectator(&who) {
         return r;
     }
-    // Um `claim` de cada vez: o que cria a partida acaba antes de o seguinte olhar o rascunho.
+    // One `claim` at a time: the one that creates the game finishes before the next one looks at the draft.
     let gate = match reg.drafts.claim_gate(&draft_id, now) {
         Ok(g) => g,
         Err(e) => return draft_error(e),
@@ -868,14 +868,14 @@ pub async fn claim(
             return detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full");
         }
         Err(CreateError::Internal(why)) => {
-            crate::live::error(&format!("falha ao criar a partida do rascunho: {why}"));
+            crate::live::error(&format!("failed to create the draft's game: {why}"));
             return detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the game",
             );
         }
     };
-    // O token de cada jogador na partida: o do herói que ele pegou.
+    // Each player's token in the game: the one of the hero they took.
     let game_tokens: Vec<(String, String)> = plan
         .claims
         .iter()

@@ -1,6 +1,6 @@
-//! Filtros do Emmitt: o que um herói já resolveu neste turno e onde as unidades estavam no começo
-//! dele. Fora do `units::apply` de propósito (função quente): ninguém além do Emmitt os usa.
-//! Referência: `filters_cards.py` (`HasResolvedCardFilter`) e `filters_units.py`
+//! Emmitt's filters: what a hero has already resolved this turn and where the units were at the start
+//! of it. Kept out of `units::apply` on purpose (hot function): nobody besides Emmitt uses them.
+//! Reference: `filters_cards.py` (`HasResolvedCardFilter`) and `filters_units.py`
 //! (`HasTurnStartPositionFilter`, `RemainedInPlaceFilter`).
 
 use super::{Cand, Filter};
@@ -11,8 +11,8 @@ use crate::domain::state::{Game, State};
 pub(super) fn apply(f: &Filter, _game: &Game, st: &State, c: Cand) -> bool {
     let Cand::Entity(e) = c else { return false };
     match f {
-        // Resolveu neste turno: a vaga do turno está preenchida, ou a carta da vez já está
-        // RESOLVIDA mas ainda não foi guardada (a janela do próprio turno e a do controle de ação).
+        // Resolved this turn: the turn's slot is filled, or the turn's card is already
+        // RESOLVED but not yet stored (the window of the turn itself and that of the action control).
         Filter::HasResolvedCard => {
             let Some(h) = st.hero_of(e) else { return false };
             let hero = &st.heroes[h as usize];
@@ -23,14 +23,14 @@ pub(super) fn apply(f: &Filter, _game: &Game, st: &State, c: Cand) -> bool {
                     .and_then(|slot| hero.played.get(slot))
                     .is_some_and(Option::is_some)
         }
-        // Estava no tabuleiro na virada do turno, tenha andado depois ou não.
+        // Was on the board at the turn change, whether it moved afterwards or not.
         Filter::HasTurnStartPosition => start_position(st, e).is_some(),
-        // Está na casa exata em que estava na virada do turno (sair e voltar conta como ficar;
-        // ser deslocado por outro conta como ter saído).
+        // Is on the exact tile it was on at the turn change (leaving and coming back counts as staying;
+        // being displaced by another counts as having left).
         Filter::RemainedInPlace => {
             start_position(st, e).is_some_and(|t| st.pos[e as usize] == Some(t))
         }
-        _ => unreachable!("filtro de outro arquivo"),
+        _ => unreachable!("filter from another file"),
     }
 }
 

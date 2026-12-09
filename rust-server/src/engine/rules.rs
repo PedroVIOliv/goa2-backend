@@ -1,8 +1,8 @@
-//! Regras soltas que passos e menus consultam.
+//! Loose rules that steps and menus consult.
 //!
-//! Referência: `goa2/engine/stats.py` (valores calculados), `goa2/engine/validation_actions.py`
-//! (pode fazer a ação?), `goa2/engine/rules.py` (zonas seguras da viagem rápida),
-//! `goa2/domain/models/card.py` (valores da carta).
+//! Reference: `goa2/engine/stats.py` (computed values), `goa2/engine/validation_actions.py`
+//! (can it do the action?), `goa2/engine/rules.py` (fast travel safe zones),
+//! `goa2/domain/models/card.py` (card values).
 
 use crate::data::{Action, CardState, Color, Stat, Tier};
 use crate::domain::board::TileId;
@@ -13,7 +13,7 @@ use crate::engine::context::{Key, Val};
 
 const MARKER_TYPES: [MarkerType; 3] = [MarkerType::Venom, MarkerType::Poison, MarkerType::Bounty];
 
-/// `Card.current_*`: virada para baixo, a carta não mostra nada.
+/// `Card.current_*`: face down, the card shows nothing.
 pub fn current_primary(game: &Game, st: &State, c: CardId) -> Option<Action> {
     if st.cards[c as usize].facedown {
         None
@@ -30,7 +30,7 @@ pub fn current_primary_value(game: &Game, st: &State, c: CardId) -> Option<i8> {
     }
 }
 
-/// `Card.current_secondary_actions`: virada para baixo, a carta só segura (HOLD).
+/// `Card.current_secondary_actions`: face down, the card only holds (HOLD).
 pub fn current_secondary<'a>(game: &'a Game, st: &State, c: CardId) -> &'a [(Action, i8)] {
     const HOLD: &[(Action, i8)] = &[(Action::Hold, 0)];
     let def = &game.cards[c as usize];
@@ -48,8 +48,8 @@ pub fn current_secondary<'a>(game: &'a Game, st: &State, c: CardId) -> &'a [(Act
     }
 }
 
-/// `Card.effective_initiative`: o `initiative_override` de uma carta NÃO RESOLVIDA (Hurry Up!),
-/// senão a impressa.
+/// `Card.effective_initiative`: the `initiative_override` of an UNRESOLVED card (Hurry Up!),
+/// otherwise the printed one.
 pub fn effective_initiative(game: &Game, st: &State, c: CardId) -> i32 {
     match st.cards[c as usize].initiative_override {
         0 => game.cards[c as usize].initiative as i32,
@@ -90,7 +90,7 @@ pub fn base_stat(game: &Game, st: &State, c: CardId, stat: Stat) -> i32 {
         .map_or(0, |(_, v)| *v as i32)
 }
 
-/// `get_active_aura_effects`: a ultimate (nível 8+) e as cartas resolvidas viradas para cima.
+/// `get_active_aura_effects`: the ultimate (level 8+) and the resolved face-up cards.
 pub fn active_aura_cards<'a>(
     game: &'a Game,
     st: &'a State,
@@ -107,9 +107,9 @@ pub fn active_aura_cards<'a>(
     ultimate.into_iter().chain(resolved)
 }
 
-/// `_has_ultimate` (`ursafar_effects.py`): a Unbound Fury está em jogo? É a ultimate do herói
-/// (a carta, não "qualquer ultimate": a Mind Grip da NebKher joga carta do Ursafar com ela de
-/// `hero`) e ele chegou ao nível 8.
+/// `_has_ultimate` (`ursafar_effects.py`): is Unbound Fury in play? It is the hero's ultimate
+/// (the card, not "any ultimate": NebKher's Mind Grip plays an Ursafar card with it from
+/// `hero`) and he reached level 8.
 pub fn has_unbound_fury(game: &Game, st: &State, hero: u8) -> bool {
     st.heroes[hero as usize].level >= 8
         && game.heroes[hero as usize]
@@ -117,10 +117,10 @@ pub fn has_unbound_fury(game: &Game, st: &State, hero: u8) -> bool {
             .is_some_and(|u| game.cards[u as usize].id == "unbound_fury")
 }
 
-/// `Card.is_active`: a carta tem efeito ativo (o `EffectManager` liga a marca ao criar e a
-/// desliga quando o último efeito dela sai), ou `enraged_active_override` (a ultimate do Ursafar,
-/// ligado em todas as cartas do herói ao abrir no nível 8, nunca desligado: por isso é a conta
-/// de `has_unbound_fury` sobre o dono da carta) e a carta está resolvida.
+/// `Card.is_active`: the card has an active effect (the `EffectManager` turns the mark on at creation and
+/// turns it off when its last effect leaves), or `enraged_active_override` (Ursafar's ultimate,
+/// turned on in all the hero's cards when it opens at level 8, never turned off: that is why it is the
+/// `has_unbound_fury` computation on the card's owner) and the card is resolved.
 pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
     st.active_effects.iter().any(|e| e.source_card == Some(c))
         || (st.cards[c as usize].state == CardState::Resolved
@@ -129,15 +129,15 @@ pub fn card_is_active(game: &Game, st: &State, c: CardId) -> bool {
                 .is_some_and(|h| has_unbound_fury(game, st, h)))
 }
 
-/// `get_computed_stat`: base + itens + efeitos ativos + auras + marcadores.
+/// `get_computed_stat`: base + items + active effects + auras + markers.
 #[inline]
 pub fn computed_stat(game: &Game, st: &State, unit: EntityId, stat: Stat, base: i32) -> i32 {
     computed_stat_card(game, st, unit, stat, base, None)
 }
 
-/// `get_computed_stat(..., performing_card=card)`: o valor de uma carta que o chamador já sabe
-/// qual é (`compute_card_stats`, a defesa escolhida). Sem ela (`None`), a carta da ação é a de
-/// `State::performing_card`. Só as auras e o BASIC_ACTION_STAT_BONUS leem a carta.
+/// `get_computed_stat(..., performing_card=card)`: the value of a card the caller already knows
+/// which it is (`compute_card_stats`, the chosen defense). Without it (`None`), the action's card is that of
+/// `State::performing_card`. Only the auras and BASIC_ACTION_STAT_BONUS read the card.
 pub fn computed_stat_card(
     game: &Game,
     st: &State,
@@ -158,10 +158,10 @@ pub fn computed_stat_card(
     }
 }
 
-/// `get_computed_stat` do herói de várias peças e das peças dele. A iniciativa vem da carta do
-/// turno, então a de uma peça é a do dono; o resto é da peça que age, quando há uma ligada. Sem
-/// peça ligada, os efeitos de área contam se alguma peça está no escopo (a iniciativa é uma
-/// soma do dono: cada efeito entra uma vez).
+/// `get_computed_stat` of the multi-piece hero and its pieces. Initiative comes from the turn's
+/// card, so a piece's is the owner's; the rest is the acting piece's, when one is bound. Without a
+/// bound piece, area effects count if some piece is in scope (initiative is a
+/// sum of the owner's: each effect enters once).
 #[cold]
 #[inline(never)]
 fn computed_stat_multi(
@@ -197,10 +197,10 @@ fn computed_stat_multi(
     }
 }
 
-/// O corpo de `get_computed_stat`. `scope` são as unidades que o escopo dos efeitos de área
-/// consulta (uma só, fora o herói de várias peças sem peça ligada); `card`, o `performing_card`.
+/// The body of `get_computed_stat`. `scope` are the units that the area effects' scope
+/// queries (a single one, except the multi-piece hero with no bound piece); `card`, the `performing_card`.
 #[inline]
-#[allow(clippy::too_many_arguments)] // ponto único do caminho quente; um struct custaria a cópia
+#[allow(clippy::too_many_arguments)] // single point of the hot path; a struct would cost the copy
 fn stat_total(
     game: &Game,
     st: &State,
@@ -212,7 +212,7 @@ fn stat_total(
     card: Option<CardId>,
 ) -> i32 {
     let mut total = base;
-    // 1. Itens (DOUBLE_ITEMS dobra).
+    // 1. Items (DOUBLE_ITEMS doubles).
     if let Some(h) = hero {
         let mut item_bonus = st.heroes[h as usize]
             .items
@@ -252,17 +252,17 @@ fn stat_total(
         }
     }
     if let Some(h) = hero {
-        // 2b. Bônus uniforme nas ações básicas (a família Broom da Cordelia, ou um override).
+        // 2b. Uniform bonus on basic actions (Cordelia's Broom family, or an override).
         if active::has_type(st, EffectType::BasicActionStatBonus) {
             total += basic_action_bonus(game, st, h, scope, stat, card);
         }
-        // 3. Auras de carta (só 3 cartas do jogo as têm: sem elas na mesa, nem percorre).
+        // 3. Card auras (only 3 cards in the game have them: without them in play, it does not even walk).
         if game.has_stat_auras {
             for c in active_aura_cards(game, st, h) {
                 total += effects::stat_auras(game, st, unit, h, c, stat, card);
             }
         }
-        // 4. Marcadores no herói (em qualquer peça dele).
+        // 4. Markers on the hero (on any piece of his).
         for (i, m) in st.markers.iter().enumerate() {
             if let Some(m) = m
                 && MARKER_TYPES[i].affects(stat)
@@ -280,9 +280,9 @@ fn stat_total(
     total
 }
 
-/// `get_computed_stat`, item 2b: os efeitos BASIC_ACTION_STAT_BONUS somam o `stat_value` a uma
-/// ação básica (carta sem nível) de movimento, iniciativa, ataque ou defesa, para quem está no
-/// escopo (sem a conta de imunidade). `card` é o `performing_card` e, sem ele, a carta da ação.
+/// `get_computed_stat`, item 2b: the BASIC_ACTION_STAT_BONUS effects add the `stat_value` to a
+/// basic action (card with no level) of movement, initiative, attack or defense, for whoever is in
+/// scope (without the immunity computation). `card` is the `performing_card` and, without it, the action's card.
 #[cold]
 #[inline(never)]
 fn basic_action_bonus(
@@ -318,8 +318,8 @@ fn basic_action_bonus(
         .sum()
 }
 
-/// `ValidationService.can_perform_action` (`validation_actions.py`). `card` é o
-/// `context["card"]`, de onde sai a cor das exceções ("exceto em cartas de ouro").
+/// `ValidationService.can_perform_action` (`validation_actions.py`). `card` is
+/// `context["card"]`, where the color of the exceptions comes from ("except on gold cards").
 pub fn can_perform_action(
     game: &Game,
     st: &State,
@@ -327,7 +327,7 @@ pub fn can_perform_action(
     action: Action,
     card: Option<CardId>,
 ) -> bool {
-    // A ação que substitui outra também é proibida pelo que proíbe a outra.
+    // The action that replaces another is also forbidden by what forbids the other.
     let required: &[Action] = match action {
         Action::FastTravel => &[Action::Movement, Action::FastTravel],
         Action::Clear => &[Action::Attack, Action::Clear],
@@ -342,16 +342,16 @@ pub fn can_perform_action(
     });
     let matches_exception =
         |colors: &active::EnumSet<Color>| color.is_some_and(|c| colors.contains(&c));
-    // Fora do tabuleiro (e sem peças), nada proíbe; o herói de várias peças sem peça ligada vale
-    // por qualquer uma delas.
+    // Off the board (and with no pieces), nothing forbids; the multi-piece hero with no bound piece counts
+    // for any of them.
     let Some(loc) = st.position(actor) else {
         return unbound_pieces_can_perform(game, st, actor, required, &matches_exception, card);
     };
     !action_blocked_at(game, st, actor, loc, required, &matches_exception, card)
 }
 
-/// `blocking_result(check_id, check_hex)` de `can_perform_action`: algum efeito ativo, ou carta
-/// ativa de algum herói, proíbe a ação a `check` parado em `loc`.
+/// `blocking_result(check_id, check_hex)` of `can_perform_action`: some active effect, or active card
+/// of some hero, forbids the action to `check` standing at `loc`.
 #[inline]
 fn action_blocked_at<F: Fn(&active::EnumSet<Color>) -> bool + ?Sized>(
     game: &Game,
@@ -380,8 +380,8 @@ fn action_blocked_at<F: Fn(&active::EnumSet<Color>) -> bool + ?Sized>(
             }
         }
     }
-    // `card_effect_blocker`: carta ativa de algum herói que proíbe a ação. Só a ultimate da
-    // Cordelia o faz: sem ela na mesa, nem percorre as cartas.
+    // `card_effect_blocker`: an active card of some hero that forbids the action. Only Cordelia's
+    // ultimate does: without it in play, it does not even walk the cards.
     if game.has_action_preventer {
         for h in 0..st.heroes.len() as u8 {
             for c in active_aura_cards(game, st, h) {
@@ -397,9 +397,9 @@ fn action_blocked_at<F: Fn(&active::EnumSet<Color>) -> bool + ?Sized>(
     false
 }
 
-/// O herói de várias peças sem peça ligada: cada peça é um ator independente. Pode fazer a
-/// ação se alguma peça no tabuleiro pode; só não pode se todas estão barradas. Quem não é
-/// esse herói, fora do tabuleiro, nunca é barrado.
+/// The multi-piece hero with no bound piece: each piece is an independent actor. It can do the
+/// action if some piece on the board can; it only cannot if all are barred. Whoever is not
+/// that hero, off the board, is never barred.
 #[cold]
 #[inline(never)]
 fn unbound_pieces_can_perform(
@@ -429,16 +429,16 @@ fn unbound_pieces_can_perform(
     !blocked_any
 }
 
-/// `get_safe_zones_for_fast_travel`: a zona de partida e as vizinhas sem inimigos (fichas não
-/// são inimigas); nenhuma se a de partida tiver inimigo.
+/// `get_safe_zones_for_fast_travel`: the starting zone and the neighbors without enemies (tokens are not
+/// enemies); none if the starting one has an enemy.
 pub fn safe_zones_for_fast_travel(
     game: &Game,
     st: &State,
     team: crate::domain::board::Team,
     zone: u8,
 ) -> Vec<u8> {
-    // Uma passada pelas unidades marca as zonas com inimigo (um conjunto de 256 bits, um por
-    // `ZoneId`), em vez de uma passada por zona perguntada.
+    // One pass over the units marks the zones with an enemy (a set of 256 bits, one per
+    // `ZoneId`), instead of one pass per zone asked about.
     let mut enemy_zones = [0u64; 4];
     for (p, e) in st.pos.iter().zip(st.entities.iter()) {
         let enemy = match e.kind {
@@ -473,7 +473,7 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     let Some(zone) = game.board.tile(t).zone else {
         return false;
     };
-    // A zona de partida é sempre uma das seguras, quando não tem inimigo; sem ela, nenhuma é.
+    // The starting zone is always one of the safe ones, when it has no enemy; without it, none is.
     let team = game.heroes[h as usize].team;
     !st.pos.iter().zip(st.entities.iter()).any(|(p, e)| {
         let enemy = match e.kind {
@@ -487,8 +487,8 @@ pub fn fast_travel_has_safe_zone(game: &Game, st: &State, h: u8) -> bool {
     })
 }
 
-/// `_fast_travel_has_safe_zone` do herói de várias peças: alguma peça no tabuleiro está numa zona
-/// com alguma zona segura (`get_positions` junta as zonas de todas as peças).
+/// `_fast_travel_has_safe_zone` of the multi-piece hero: some piece on the board is in a zone
+/// with some safe zone (`get_positions` gathers the zones of all the pieces).
 #[cold]
 #[inline(never)]
 fn pieces_have_safe_zone(game: &Game, st: &State, h: u8) -> bool {
@@ -500,8 +500,8 @@ fn pieces_have_safe_zone(game: &Game, st: &State, h: u8) -> bool {
         .any(|zone| !safe_zones_for_fast_travel(game, st, team, zone).is_empty())
 }
 
-/// `ValidationService.can_fast_travel`. Os chamadores portados não carimbam `source_card_id`,
-/// então a carta é a do contexto (`current_card_id`).
+/// `ValidationService.can_fast_travel`. The ported callers do not stamp `source_card_id`,
+/// so the card is the one from the context (`current_card_id`).
 pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
     let card = match st.ctx.some(Key::CurrentCardId) {
         Some(Val::Card(c)) => Some(*c),
@@ -510,8 +510,8 @@ pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
     can_perform_action(game, st, unit, Action::FastTravel, card)
 }
 
-/// `ValidationService.can_move` (`validation_movement.py`): proibição da ação de movimento e
-/// teto de MOVEMENT_ZONE.
+/// `ValidationService.can_move` (`validation_movement.py`): prohibition of the movement action and
+/// cap of MOVEMENT_ZONE.
 pub fn can_move(
     game: &Game,
     st: &State,
@@ -519,12 +519,12 @@ pub fn can_move(
     distance: i32,
     is_movement_action: bool,
 ) -> bool {
-    // O contexto de execução não tem "card".
+    // The execution context has no "card".
     can_move_with_card(game, st, unit, distance, is_movement_action, None)
 }
 
-/// `can_move(..., context={"card": card})`: a mesma conta, com a carta que dá a cor das
-/// exceções de "não pode fazer movimento".
+/// `can_move(..., context={"card": card})`: the same computation, with the card that gives the color of the
+/// "cannot do movement" exceptions.
 pub fn can_move_with_card(
     game: &Game,
     st: &State,
@@ -559,10 +559,10 @@ pub fn can_move_with_card(
     distance <= max_allowed
 }
 
-/// `can_be_moved`/`can_be_pushed`/`can_be_swapped` e o fim de `can_be_placed`
+/// `can_be_moved`/`can_be_pushed`/`can_be_swapped` and the end of `can_be_placed`
 /// (`validation_displacement.py`, `_check_displacement_prevention`): PLACEMENT_PREVENTION
-/// impede `actor` de deslocar `unit`. A casa de destino de `can_be_placed` (existe e está
-/// vazia) fica com quem chama.
+/// stops `actor` from displacing `unit`. The destination tile of `can_be_placed` (exists and is
+/// empty) is left to the caller.
 pub fn can_be_displaced(
     game: &Game,
     st: &State,
@@ -583,9 +583,9 @@ pub fn can_be_displaced(
     })
 }
 
-/// `is_terrain_hex`: terreno do tabuleiro, ou a casa de uma unidade petrificada (PETRIFY). No
-/// Python só `TerrainFilter`, `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` e a casa de
-/// pouso do movimento em grupo leem assim; quem portar um deles lê o terreno por aqui.
+/// `is_terrain_hex`: board terrain, or the tile of a petrified unit (PETRIFY). In
+/// Python only `TerrainFilter`, `AdjacentToTerrainFilter`, `ClearLineOfSightFilter` and the
+/// landing tile of group movement read it this way; whoever ports one of them reads the terrain through here.
 pub fn is_terrain_hex(game: &Game, st: &State, t: crate::domain::board::TileId) -> bool {
     if game.board.tile(t).terrain {
         return true;
@@ -601,8 +601,8 @@ pub fn is_terrain_hex(game: &Game, st: &State, t: crate::domain::board::TileId) 
     })
 }
 
-/// `is_obstacle_for_actor`: terreno ou casa ocupada; casa vazia só vira obstáculo por
-/// STATIC_BARRIER (Wasp) ou EMPTY_HEX_OBSTACLE (Takahide). Sem `actor`, vale quem age.
+/// `is_obstacle_for_actor`: terrain or occupied tile; an empty tile only becomes an obstacle through
+/// STATIC_BARRIER (Wasp) or EMPTY_HEX_OBSTACLE (Takahide). With no `actor`, whoever acts counts.
 pub fn is_obstacle_for_actor(
     game: &Game,
     st: &State,
@@ -612,7 +612,7 @@ pub fn is_obstacle_for_actor(
     if game.board.tile(t).terrain || st.occupant[t as usize].is_some() {
         return true;
     }
-    // Só estes dois efeitos fazem uma casa vazia ser obstáculo; sem eles a resposta é não.
+    // Only these two effects make an empty tile an obstacle; without them the answer is no.
     if !st.active_effects.iter().any(|e| {
         matches!(
             e.effect_type,
@@ -624,19 +624,19 @@ pub fn is_obstacle_for_actor(
     let Some(actor) = actor.or(st.current_actor) else {
         return false;
     };
-    // O EMPTY_HEX_OBSTACLE vale contra qualquer unidade inimiga (herói e lacaio).
+    // EMPTY_HEX_OBSTACLE applies against any enemy unit (hero and minion).
     if is_denied_empty_hex(game, st, t, actor) {
         return true;
     }
-    // A barreira só vale contra herói que age.
+    // The barrier only applies against a hero who acts.
     if st.hero_of(actor).is_none() {
         return false;
     }
     static_barrier_blocks(game, st, t, actor)
 }
 
-/// `_is_denied_empty_hex`: a casa vazia está a até `range` da posição atual de quem criou o
-/// EMPTY_HEX_OBSTACLE (Takahide) e quem age é do time contrário. A distância é a de cubo.
+/// `_is_denied_empty_hex`: the empty tile is within `range` of the current position of whoever created the
+/// EMPTY_HEX_OBSTACLE (Takahide) and whoever acts is on the opposing team. The distance is the cube one.
 fn is_denied_empty_hex(
     game: &Game,
     st: &State,
@@ -672,8 +672,8 @@ fn is_denied_empty_hex(
         })
 }
 
-/// O trecho de STATIC_BARRIER de `is_obstacle_for_actor`: herói inimigo fora do raio vê as
-/// casas de dentro como obstáculo; herói inimigo dentro do raio vê as de fora.
+/// The STATIC_BARRIER part of `is_obstacle_for_actor`: an enemy hero outside the radius sees the
+/// tiles inside as obstacles; an enemy hero inside the radius sees those outside.
 fn static_barrier_blocks(
     game: &Game,
     st: &State,
@@ -699,7 +699,7 @@ fn static_barrier_blocks(
             else {
                 return false;
             };
-            // A distância da topologia: infinita entre realidades separadas (fora do raio).
+            // The topology distance: infinite between separate realities (outside the radius).
             let dist = |a: crate::domain::board::TileId, b: crate::domain::board::TileId| {
                 crate::engine::topology::distance(
                     game,
@@ -714,7 +714,7 @@ fn static_barrier_blocks(
         })
 }
 
-/// `is_passable_token`: uma mina deixa passar (sem pousar).
+/// `is_passable_token`: a mine lets you through (without landing).
 pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
     matches!(
         st.occupant[t as usize].map(|e| st.entities[e as usize].kind),
@@ -724,8 +724,8 @@ pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
     )
 }
 
-/// `is_passable_token(state, hex, moved_ids)` com a peça movida: a mina deixa passar unidades,
-/// não uma ficha movida (`TOKENS_CANNOT_CROSS_MINES`, o Pyro do Widget).
+/// `is_passable_token(state, hex, moved_ids)` with the moved piece: the mine lets units through,
+/// not a moved token (`TOKENS_CANNOT_CROSS_MINES`, Widget's Pyro).
 pub fn is_passable_token_for(
     st: &State,
     t: crate::domain::board::TileId,
@@ -735,7 +735,7 @@ pub fn is_passable_token_for(
         && !moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_)))
 }
 
-/// `find_reachable_hexes` (BFS; casas de obstáculo atravessáveis só por mina).
+/// `find_reachable_hexes` (BFS; obstacle tiles crossable only by a mine).
 pub fn find_reachable(
     game: &Game,
     st: &State,
@@ -745,8 +745,8 @@ pub fn find_reachable(
     moved: Option<EntityId>,
 ) -> Vec<crate::domain::board::TileId> {
     let actor = st.current_actor;
-    // Com topologia, `get_traversable_neighbors`: conectada à casa de agora e à de partida, para
-    // quem anda (`topology_unit_ids`, ou quem age).
+    // With topology, `get_traversable_neighbors`: connected to the current tile and to the starting one, for
+    // whoever moves (`topology_unit_ids`, or whoever acts).
     let topo = active::topology_active(st);
     let ids = moved.or(actor);
     let ids = ids.as_slice();
@@ -755,9 +755,9 @@ pub fn find_reachable(
         return vec![start];
     }
     let n = game.board.tiles.len();
-    // O disco de raio `max_steps` (no máximo o mapa) dimensiona a lista e a fila de uma vez: elas
-    // cresciam aos poucos, uma realocação por vez. Os visitados são bits na pilha (os mapas têm
-    // até 806 casas); só um mapa de mais de 1024 casas usa o heap.
+    // The disk of radius `max_steps` (at most the map) sizes the list and the queue at once: they
+    // used to grow little by little, one reallocation at a time. The visited ones are bits on the stack (maps have
+    // up to 806 tiles); only a map of more than 1024 tiles uses the heap.
     let ring = (max_steps as usize).min(n);
     let cap = (3 * ring * (ring + 1) + 1).min(n);
     let mut reachable = Vec::with_capacity(cap);
@@ -801,7 +801,7 @@ pub fn find_reachable(
             }
             let obstacle = !pass_through && is_obstacle_for_actor(game, st, nb, actor);
             if obstacle {
-                // `get_traversable_neighbors` já descarta obstáculo que não é mina.
+                // `get_traversable_neighbors` already discards an obstacle that is not a mine.
                 visited[word] |= bit;
                 if is_passable_token_for(st, nb, moved) {
                     queue.push((nb, dist + 1));
@@ -816,8 +816,8 @@ pub fn find_reachable(
     reachable
 }
 
-/// Há uma mina inimiga de `team` no tabuleiro (`has_enemy_mines` de `MoveUnitStep`)? Mina sem
-/// dono conta como de ninguém (o Python exige `owner_id`).
+/// Is there an enemy mine of `team` on the board (`has_enemy_mines` of `MoveUnitStep`)? A mine without an
+/// owner counts as nobody's (Python requires `owner_id`).
 pub fn enemy_mine_on_board(game: &Game, st: &State, team: crate::domain::board::Team) -> bool {
     use crate::domain::state::TokenType;
     [TokenType::MineBlast, TokenType::MineDud]
@@ -826,8 +826,8 @@ pub fn enemy_mine_on_board(game: &Game, st: &State, team: crate::domain::board::
         .any(|m| st.pos[m as usize].is_some() && mine_is_enemy(game, st, m, team, false))
 }
 
-/// A mina é inimiga de `team`? Sem dono, `none_is_enemy` (o `find_reachable_with_mines` conta a
-/// mina sem dono como inimiga; as outras consultas a ignoram).
+/// Is the mine an enemy of `team`? Without an owner, `none_is_enemy` (`find_reachable_with_mines` counts the
+/// mine without an owner as an enemy; the other queries ignore it).
 pub fn mine_is_enemy(
     game: &Game,
     st: &State,
@@ -841,17 +841,17 @@ pub fn mine_is_enemy(
     }
 }
 
-/// `MinePathOption`: um caminho até a casa e as minas inimigas que ele dispara. `mines` na ordem
-/// em que o `for` do Python percorre o `set` (hash do id de texto, `PYTHONHASHSEED=0`).
+/// `MinePathOption`: a path to the tile and the enemy mines it triggers. `mines` in the order
+/// in which Python's `for` walks the `set` (hash of the text id, `PYTHONHASHSEED=0`).
 #[derive(Clone, Debug)]
 pub struct MinePath {
     pub mines: Vec<EntityId>,
     pub path: Vec<crate::domain::board::TileId>,
 }
 
-/// `find_reachable_with_mines` (`rules.py`), só o que chega a `dest`: uma busca em largura sobre
-/// (casa, minas já atravessadas), que guarda um caminho por conjunto de minas, na ordem em que a
-/// busca os encontra. `moving_team`: o time de quem anda (a mina dele não dispara).
+/// `find_reachable_with_mines` (`rules.py`), only what reaches `dest`: a breadth-first search over
+/// (tile, mines already crossed), which keeps one path per set of mines, in the order the
+/// search finds them. `moving_team`: the team of whoever moves (its own mine does not trigger).
 #[inline(never)]
 pub fn mine_paths(
     game: &Game,
@@ -867,7 +867,7 @@ pub fn mine_paths(
         return Vec::new();
     }
     let actor = st.current_actor;
-    // Cada mina no tabuleiro é um bit do conjunto de minas.
+    // Each mine on the board is a bit of the mine set.
     let placed: Vec<EntityId> = [TokenType::MineBlast, TokenType::MineDud]
         .into_iter()
         .flat_map(|t| st.token_pool[t as usize].iter().copied())
@@ -878,7 +878,7 @@ pub fn mine_paths(
         dist: i32,
         mask: u32,
         parent: usize,
-        /// A mina que este passo acrescentou ao conjunto (primeira vez).
+        /// The mine this step added to the set (first time).
         added: Option<EntityId>,
     }
     let mut nodes = vec![Node {
@@ -961,8 +961,8 @@ pub fn mine_paths(
         .collect()
 }
 
-/// `validate_movement_path`: existe caminho de até `max_steps` passos até `end`. `moved` é a ficha
-/// que anda (ela atravessa fichas atravessáveis) e `topo_unit` a unidade da consulta de topologia.
+/// `validate_movement_path`: a path of up to `max_steps` steps to `end` exists. `moved` is the token
+/// that moves (it crosses crossable tokens) and `topo_unit` the unit of the topology query.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_movement_path(
     game: &Game,
@@ -975,8 +975,8 @@ pub fn validate_movement_path(
     topo_unit: Option<EntityId>,
 ) -> bool {
     let actor = st.current_actor;
-    // Com topologia, `get_traversable_neighbors`: conectada à casa de agora e à de partida, para
-    // quem anda (`topology_unit_ids`, ou quem age).
+    // With topology, `get_traversable_neighbors`: connected to the current tile and to the starting one, for
+    // whoever moves (`topology_unit_ids`, or whoever acts).
     let topo = active::topology_active(st);
     let ids = topo_unit.or(actor);
     let ids = ids.as_slice();

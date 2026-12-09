@@ -1,29 +1,29 @@
-//! Régua de velocidade, lado Rust: as partidas da régua do Python, lance a lance.
+//! Speed benchmark, Rust side: the Python benchmark's games, move by move.
 //!
-//! O Rust não sorteia: refaz as respostas gravadas por `tools/regua/record_answers.py`, que são
-//! as mesmas partidas que `tools/regua/python_random_games.py` mede. Fora do tempo medido, cada
-//! partida é preparada uma vez: as respostas viram `Sel` do Rust, conferindo o tipo do pedido e
-//! o número de opções e, no fim, o vencedor, a rodada e o resumo final do estado; a partida para
-//! no primeiro "não portado". Na medição, o motor só aplica as respostas preparadas, sem
-//! conferir nada. Partidas/s e rodadas/s só saem com as partidas todas completas.
+//! Rust does not draw: it redoes the answers recorded by `tools/regua/record_answers.py`, which are
+//! the same games that `tools/regua/python_random_games.py` measures. Outside the measured time, each
+//! game is prepared once: the answers become Rust `Sel`s, checking the request type and
+//! the number of options and, at the end, the winner, the round and the state's final summary; the game stops
+//! at the first "not ported". In the measurement, the engine only applies the prepared answers, without
+//! checking anything. Games/s and rounds/s only come out with all the games complete.
 //!
-//! Uso (da raiz do repo; medição oficial em um núcleo, com a gêmea vazia):
+//! Usage (from the repo root; official measurement on one core, with the idle sibling thread):
 //!   cargo build --release --example regua
-//!   taskset -c 5 target/release/examples/regua [--secs 5] [--events] [--diag] [arquivo]
+//!   taskset -c 5 target/release/examples/regua [--secs 5] [--events] [--diag] [file]
 //!
-//! `--events` mede com a coleta de eventos ligada, como no jogo ao vivo: os eventos são montados
-//! e levados a cada decisão. Sem ela, a coleta fica desligada, como no treino.
+//! `--events` measures with event collection on, as in the live game: the events are built
+//! and carried at each decision. Without it, collection is off, as in training.
 //!
-//! `--diag` mede, em vez da régua, o custo de copiar o estado, de listar as opções e de aplicar
-//! uma decisão, em cada ponto de decisão das partidas.
+//! `--diag` measures, instead of the benchmark, the cost of copying the state, of listing the options and of applying
+//! a decision, at each decision point of the games.
 //!
-//! `--mesa` troca as partidas gravadas por mesas 2v2 e 3v3 de heróis sorteados por semente (os
-//! prontos), em 4 mapas (2 de uma faixa, 2 de duas), jogadas com respostas aleatórias de
-//! semente fixa: são as mesmas em toda execução, enquanto o motor não mudar de comportamento
-//! (a linha de cada mesa traz um resumo do estado final para conferir isso). A régua de sempre
-//! só joga Arien contra Brogan; o treino joga mesas com todos os heróis, e é aqui que
-//! aparecem os custos de topologia, de várias peças, do livro de feitiços etc. Não confere nada
-//! contra o Python (as mesas não têm gravação). `--diag` e `--events` valem nos dois modos.
+//! `--mesa` swaps the recorded games for 2v2 and 3v3 tables of heroes drawn by seed (the
+//! ready ones), on 4 maps (2 one-lane, 2 two-lane), played with random answers of
+//! fixed seed: they are the same on every run, as long as the engine does not change behavior
+//! (each table's line carries a summary of the final state to check that). The usual benchmark
+//! only plays Arien against Brogan; training plays tables with all the heroes, and this is where
+//! the costs of topology, multi-piece heroes, the spellbook etc. show up. It checks nothing
+//! against Python (the tables have no recording). `--diag` and `--events` apply in both modes.
 
 use goa2::domain::board::Board;
 use goa2::domain::state::{CardId, Game, GameType, Phase, State, create_game, digest};
@@ -41,58 +41,58 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_FILE: &str = "tests/fixtures/regua/arien-brogan.jsonl.gz";
 
-/// Uma resposta já no tipo do Rust.
+/// An answer already in Rust's type.
 enum Answer {
     Commit(u8, CardId),
     Pass(u8),
-    /// Terminar o planejamento depois da primeira carta (só as mesas sorteiam, para o Emmitt).
+    /// Finish planning after the first card (only the drawn tables do this, for Emmitt).
     Finish(u8),
     Input(Sel),
 }
 
-/// Uma partida pronta para medir.
+/// A game ready to measure.
 struct Prepared {
     seed: u64,
     game: Game,
     start: State,
-    /// As respostas que o Rust consegue aplicar (todas, se a partida está completa).
+    /// The answers Rust can apply (all of them, if the game is complete).
     answers: Vec<Answer>,
     total: usize,
     complete: bool,
-    /// Rodada em que o Rust parou (a última, se completa) e a do Python.
+    /// Round where Rust stopped (the last, if complete) and Python's.
     round: u16,
     py_rounds: u64,
     stop: String,
 }
 
 fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value, String> {
-    v.get(k).ok_or_else(|| format!("campo `{k}` ausente"))
+    v.get(k).ok_or_else(|| format!("field `{k}` missing"))
 }
 
 fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     field(v, k)?
         .as_str()
-        .ok_or_else(|| format!("campo `{k}` não é texto"))
+        .ok_or_else(|| format!("field `{k}` is not text"))
 }
 
 fn names(v: &Value, k: &str) -> Result<Vec<String>, String> {
     let list = field(v, k)?
         .as_array()
-        .ok_or_else(|| format!("campo `{k}` não é lista"))?;
+        .ok_or_else(|| format!("field `{k}` is not a list"))?;
     list.iter()
         .map(|n| {
             n.as_str()
                 .map(String::from)
-                .ok_or_else(|| format!("`{k}` com item que não é texto"))
+                .ok_or_else(|| format!("`{k}` with an item that is not text"))
         })
         .collect()
 }
 
-/// Roda a pilha até a próxima decisão (pedido em aberto ou planejamento) ou o fim.
+/// Runs the stack to the next decision (an open request or planning) or the end.
 fn advance(game: &Game, st: &mut State) -> Result<(), String> {
     while st.phase != Phase::Planning && st.request.is_none() && st.phase != Phase::GameOver {
         if st.stack.is_empty() {
-            return Err("pilha vazia sem decisão".into());
+            return Err("empty stack with no decision".into());
         }
         process_stack(game, st);
     }
@@ -113,31 +113,31 @@ fn apply(game: &Game, st: &mut State, a: &Answer) -> Result<(), String> {
     Ok(())
 }
 
-/// Converte a resposta gravada `d` para o Rust, no ponto de decisão atual, conferindo o tipo do
-/// pedido e o número de opções.
+/// Converts the recorded answer `d` to Rust, at the current decision point, checking the type of the
+/// request and the number of options.
 fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
-    let d = d.as_array().ok_or("decisão que não é lista")?;
+    let d = d.as_array().ok_or("decision that is not a list")?;
     let kind = d
         .first()
         .and_then(Value::as_str)
-        .ok_or("decisão sem tipo")?;
+        .ok_or("decision with no type")?;
     if kind == "P" {
         if st.phase != Phase::Planning {
-            return Err(format!("python planeja, rust está em {:?}", st.phase));
+            return Err(format!("python plans, rust is at {:?}", st.phase));
         }
         let hid = d
             .get(1)
             .and_then(Value::as_str)
-            .ok_or("planejamento sem herói")?;
+            .ok_or("planning with no hero")?;
         let h = game
             .heroes
             .iter()
             .position(|g| g.id == hid)
-            .ok_or_else(|| format!("herói {hid} não existe"))? as u8;
+            .ok_or_else(|| format!("hero {hid} does not exist"))? as u8;
         let hand = &st.heroes[h as usize].hand;
         if Some(hand.len() as u64) != d.get(3).and_then(Value::as_u64) {
             return Err(format!(
-                "mão de {hid} com {} cartas, python {:?}",
+                "hand of {hid} with {} cards, python {:?}",
                 hand.len(),
                 d.get(3)
             ));
@@ -150,23 +150,26 @@ fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
                     .copied()
                     .find(|c| game.cards[*c as usize].id == cid);
                 c.map(|c| Answer::Commit(h, c))
-                    .ok_or_else(|| format!("carta {cid} fora da mão de {hid}"))
+                    .ok_or_else(|| format!("card {cid} not in {hid}'s hand"))
             }
         };
     }
     let req = st
         .request
         .as_ref()
-        .ok_or_else(|| format!("python pede {kind} e o rust não tem pedido"))?;
+        .ok_or_else(|| format!("python asks for {kind} and rust has no request"))?;
     if req.kind.name() != kind {
-        return Err(format!("python pede {kind}, rust pede {}", req.kind.name()));
+        return Err(format!(
+            "python asks for {kind}, rust asks for {}",
+            req.kind.name()
+        ));
     }
-    let answer = d.get(2).ok_or("pedido sem resposta")?;
+    let answer = d.get(2).ok_or("request with no answer")?;
     if req.kind == ReqKind::UpgradePhase {
         let cid = answer
             .get("card_id")
             .and_then(Value::as_str)
-            .ok_or("upgrade sem carta")?;
+            .ok_or("upgrade with no card")?;
         let sel = req
             .options
             .iter()
@@ -174,11 +177,11 @@ fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
         return sel
             .cloned()
             .map(Answer::Input)
-            .ok_or_else(|| format!("upgrade {cid} fora das opções"));
+            .ok_or_else(|| format!("upgrade {cid} outside the options"));
     }
     if Some(req.options.len() as u64) != d.get(1).and_then(Value::as_u64) {
         return Err(format!(
-            "{kind}: rust oferece {} opções, python {:?}",
+            "{kind}: rust offers {} options, python {:?}",
             req.options.len(),
             d.get(1)
         ));
@@ -193,7 +196,7 @@ fn resolve(game: &Game, st: &State, d: &Value) -> Result<Answer, String> {
     if answer == "SKIP" && req.can_skip {
         return Ok(Answer::Input(Sel::Choice(Choice::Skip)));
     }
-    Err(format!("{kind}: resposta {answer} fora das opções"))
+    Err(format!("{kind}: answer {answer} outside the options"))
 }
 
 fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
@@ -204,10 +207,10 @@ fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_default()
 }
 
-/// Prepara uma partida: refaz conferindo até o fim ou até o primeiro "não portado". Diferença
-/// com o Python é erro: a régua não mede outra partida.
+/// Prepares a game: redoes it checking to the end or to the first "not ported". A difference
+/// with Python is an error: the benchmark does not measure another game.
 fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, String> {
-    let seed = field(rec, "seed")?.as_u64().ok_or("semente não é número")?;
+    let seed = field(rec, "seed")?.as_u64().ok_or("seed is not a number")?;
     let board = Board::builtin(text(rec, "map")?).map_err(|e| e.to_string())?;
     let game_type = if text(rec, "game_type")? == "QUICK" {
         GameType::Quick
@@ -221,10 +224,10 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
         .map_err(|e| e.to_string())?;
     let decisions = field(rec, "decisions")?
         .as_array()
-        .ok_or("`decisions` não é lista")?;
+        .ok_or("`decisions` is not a list")?;
     let py_rounds = field(rec, "rounds")?
         .as_u64()
-        .ok_or("`rounds` não é número")?;
+        .ok_or("`rounds` is not a number")?;
 
     let mut st = start.clone();
     let mut answers = Vec::with_capacity(decisions.len());
@@ -238,11 +241,11 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
         }));
         match step {
             Ok(Ok(a)) => answers.push(a),
-            Ok(Err(e)) => return Err(format!("semente {seed}, decisão {i}: {e}")),
+            Ok(Err(e)) => return Err(format!("seed {seed}, decision {i}: {e}")),
             Err(panic) => {
                 let msg = panic_message(panic);
-                if !msg.starts_with("não portado") {
-                    return Err(format!("semente {seed}, decisão {i}: pânico: {msg}"));
+                if !msg.starts_with("not ported") {
+                    return Err(format!("seed {seed}, decision {i}: panic: {msg}"));
                 }
                 stop = msg;
                 break;
@@ -252,7 +255,7 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
     let mut complete = false;
     if answers.len() == decisions.len() {
         match catch_unwind(AssertUnwindSafe(|| advance(&game, &mut st))) {
-            Ok(r) => r.map_err(|e| format!("semente {seed}, depois da última decisão: {e}"))?,
+            Ok(r) => r.map_err(|e| format!("seed {seed}, after the last decision: {e}"))?,
             Err(panic) => stop = panic_message(panic),
         }
         if stop.is_empty() {
@@ -264,12 +267,12 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
                 || fin != *field(rec, "final")?
             {
                 return Err(format!(
-                    "semente {seed}: fim diferente\n  rust:   {:?} {winner:?} {fin}\n  python: {} {}",
+                    "seed {seed}: different end\n  rust:   {:?} {winner:?} {fin}\n  python: {} {}",
                     st.phase, rec["winner"], rec["final"]
                 ));
             }
             complete = true;
-            stop = "fim da partida igual (vencedor, rodada e resumo final)".into();
+            stop = "same end of game (winner, round and final summary)".into();
         }
     }
     Ok(Prepared {
@@ -285,7 +288,7 @@ fn prepare(heroes: &[goa2::data::HeroDef], rec: &Value) -> Result<Prepared, Stri
     })
 }
 
-/// xorshift64*: o sorteio das mesas, sem dependência (o mesmo de `tests/random_games.rs`).
+/// xorshift64*: the draw of the tables, with no dependency (the same as `tests/random_games.rs`).
 struct Rng(u64);
 
 impl Rng {
@@ -301,22 +304,22 @@ impl Rng {
     }
 }
 
-/// Os mapas da régua de mesa: dois de uma faixa e dois de duas.
+/// The table benchmark's maps: two one-lane and two two-lane.
 const TABLE_MAPS: [&str; 4] = [
     "forgotten_island",
     "vexing_cliffs_v2",
     "magma_and_ice",
     "across_the_river",
 ];
-/// Heróis por time.
+/// Heroes per team.
 const TABLE_SIZES: [usize; 2] = [2, 3];
-/// Mesas por mapa e tamanho (3 sementes: 24 partidas, ~100 mil decisões).
+/// Tables per map and size (3 seeds: 24 games, ~100 thousand decisions).
 const TABLES_PER_KIND: u64 = 3;
-/// Teto de decisões de uma mesa: uma partida longa tem alguns milhares.
+/// Cap on a table's decisions: a long game has a few thousand.
 const TABLE_CAP: usize = 100_000;
 
-/// Uma decisão aleatória: no planejamento, o primeiro herói que falta joga uma carta da mão (ou
-/// passa, ou termina, se é a segunda); fora dele, uma das opções do pedido (ou pular).
+/// A random decision: in planning, the first hero still to play plays a card from the hand (or
+/// passes, or finishes, if it is the second); outside it, one of the request's options (or skip).
 fn pick_answer(game: &Game, st: &State, rng: &mut Rng) -> Result<Answer, String> {
     if st.phase == Phase::Planning {
         let hero = (0..st.heroes.len() as u8)
@@ -324,7 +327,7 @@ fn pick_answer(game: &Game, st: &State, rng: &mut Rng) -> Result<Answer, String>
                 !st.pending_inputs.iter().any(|(p, _)| p == h)
                     || goa2::engine::phases::planning_open_for_second_card(game, st, *h)
             })
-            .ok_or("planejamento sem herói por jogar")?;
+            .ok_or("planning with no hero left to play")?;
         let hand = &st.heroes[hero as usize].hand;
         let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
         return Ok(if second && rng.below(3) == 0 {
@@ -335,13 +338,10 @@ fn pick_answer(game: &Game, st: &State, rng: &mut Rng) -> Result<Answer, String>
             Answer::Commit(hero, hand[rng.below(hand.len())])
         });
     }
-    let req = st
-        .request
-        .as_ref()
-        .ok_or("sem pedido fora do planejamento")?;
+    let req = st.request.as_ref().ok_or("no request outside planning")?;
     let n = req.options.len() + usize::from(req.can_skip);
     if n == 0 {
-        return Err(format!("pedido sem opção: {:?}", req.kind));
+        return Err(format!("request with no option: {:?}", req.kind));
     }
     Ok(Answer::Input(
         req.options
@@ -351,8 +351,8 @@ fn pick_answer(game: &Game, st: &State, rng: &mut Rng) -> Result<Answer, String>
     ))
 }
 
-/// Uma mesa: sorteia os heróis da semente, joga a partida com respostas aleatórias até o fim e
-/// guarda as respostas, como `prepare` faz com as gravadas. A segunda parte é a linha da mesa.
+/// A table: draws the heroes from the seed, plays the game with random answers to the end and
+/// keeps the answers, as `prepare` does with the recorded ones. The second part is the table's line.
 fn prepare_table(
     heroes: &[goa2::data::HeroDef],
     pool: &[&str],
@@ -379,22 +379,22 @@ fn prepare_table(
                 return Ok(());
             }
             if answers.len() >= TABLE_CAP {
-                return Err(format!("mais de {TABLE_CAP} decisões"));
+                return Err(format!("more than {TABLE_CAP} decisions"));
             }
             let a = pick_answer(&game, &st, &mut rng)?;
             apply(&game, &mut st, &a)?;
             answers.push(a);
         }
     }));
-    let at = format!("mesa {map} {size}x{size} semente {seed} {red:?} x {blue:?}");
+    let at = format!("table {map} {size}x{size} seed {seed} {red:?} x {blue:?}");
     match played {
         Ok(r) => r.map_err(|e| format!("{at}: {e}"))?,
-        Err(panic) => return Err(format!("{at}: pânico: {}", panic_message(panic))),
+        Err(panic) => return Err(format!("{at}: panic: {}", panic_message(panic))),
     }
     let mut hasher = std::hash::DefaultHasher::new();
     std::hash::Hash::hash(&digest(&game, &st).to_string(), &mut hasher);
     let line = format!(
-        "{at}: {} decisões, rodada {}, vencedor {:?}, resumo {:016x}",
+        "{at}: {} decisions, round {}, winner {:?}, summary {:016x}",
         answers.len(),
         st.round,
         st.winner.map(|t| t.name()),
@@ -417,7 +417,7 @@ fn prepare_table(
     ))
 }
 
-/// As mesas da régua de mesa (`--mesa`), com a linha de cada uma.
+/// The tables of the table benchmark (`--mesa`), with each one's line.
 fn prepare_tables(heroes: &[goa2::data::HeroDef]) -> Result<Vec<(Prepared, String)>, String> {
     let mut pool = Vec::new();
     for h in heroes {
@@ -437,8 +437,8 @@ fn prepare_tables(heroes: &[goa2::data::HeroDef]) -> Result<Vec<(Prepared, Strin
     Ok(tables)
 }
 
-/// O caminho medido: só o motor, aplicando as respostas preparadas. Com a coleta ligada, os
-/// eventos são levados a cada decisão, como o servidor faz a cada comando.
+/// The measured path: only the engine, applying the prepared answers. With collection on, the
+/// events are carried at each decision, as the server does at each command.
 fn run(p: &Prepared, st: &mut State) -> Result<(), String> {
     for a in &p.answers {
         advance(&p.game, st)?;
@@ -452,7 +452,7 @@ fn run(p: &Prepared, st: &mut State) -> Result<(), String> {
     Ok(())
 }
 
-/// Tempo de cpu desta thread, de `/proc/thread-self/stat` (resolução de 10 ms). Fora do Linux,
+/// CPU time of this thread, from `/proc/thread-self/stat` (10 ms resolution). Outside Linux,
 /// `None`.
 fn cpu_time() -> Option<Duration> {
     let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
@@ -460,20 +460,20 @@ fn cpu_time() -> Option<Duration> {
         .get(stat.rfind(')')? + 2..)?
         .split_whitespace()
         .collect();
-    // utime e stime (campos 14 e 15), em USER_HZ, que no /proc do Linux é sempre 100.
+    // utime and stime (fields 14 and 15), in USER_HZ, which in Linux's /proc is always 100.
     let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
     Some(Duration::from_millis(ticks * 10))
 }
 
-/// Uma linha da régua: as taxas para um tempo por passada.
+/// A benchmark line: the rates for a time per pass.
 fn rates(name: &str, games: &[Prepared], per_pass: Duration) {
     let secs = per_pass.as_secs_f64();
     let decisions: usize = games.iter().map(|p| p.answers.len()).sum();
-    let mut line = format!("{name}: {:.0} decisões/s", decisions as f64 / secs);
+    let mut line = format!("{name}: {:.0} decisions/s", decisions as f64 / secs);
     if games.iter().all(|p| p.complete) {
         let rounds: f64 = games.iter().map(|p| f64::from(p.round)).sum();
         line += &format!(
-            ", {:.1} partidas/s, {:.0} rodadas/s",
+            ", {:.1} games/s, {:.0} rounds/s",
             games.len() as f64 / secs,
             rounds / secs
         );
@@ -503,18 +503,18 @@ fn measure(games: &[Prepared], secs: f64, events: bool) -> Result<(), String> {
     let total: Duration = passes.iter().sum();
     passes.sort();
     println!(
-        "{n} passadas, {:.2} s medidos, coleta de eventos {}",
+        "{n} passes, {:.2} s measured, event collection {}",
         total.as_secs_f64(),
-        if events { "ligada" } else { "desligada" }
+        if events { "on" } else { "off" }
     );
-    rates("relógio, todas as passadas", games, total / n);
-    rates("relógio, passada mediana", games, passes[passes.len() / 2]);
-    rates("relógio, melhor passada", games, passes[0]);
+    rates("wall clock, all passes", games, total / n);
+    rates("wall clock, median pass", games, passes[passes.len() / 2]);
+    rates("wall clock, best pass", games, passes[0]);
     if let Some(cpu) = cpu {
-        // O tempo de cpu cobre também as cópias do estado inicial, fora do tempo medido.
+        // The CPU time also covers the copies of the initial state, outside the measured time.
         let share = 100.0 * cpu.as_secs_f64() / wall.as_secs_f64();
         rates(
-            &format!("tempo de cpu ({share:.0}% da cpu)"),
+            &format!("cpu time ({share:.0}% of the cpu)"),
             games,
             cpu / n,
         );
@@ -522,29 +522,26 @@ fn measure(games: &[Prepared], secs: f64, events: bool) -> Result<(), String> {
     if !games.iter().all(|p| p.complete) {
         let done = games.iter().filter(|p| p.complete).count();
         println!(
-            "partidas/s e rodadas/s: só com as partidas completas ({done} de {} agora)",
+            "games/s and rounds/s: only with complete games ({done} of {} now)",
             games.len()
         );
     }
     Ok(())
 }
 
-/// Média e máximo, em ns.
+/// Mean and maximum, in ns.
 fn summary(name: &str, v: &[Duration]) {
     if v.is_empty() {
-        println!("{name}: nenhum caso");
+        println!("{name}: no cases");
         return;
     }
     let mean = v.iter().sum::<Duration>().as_nanos() / v.len() as u128;
     let max = v.iter().max().map_or(0, Duration::as_nanos);
-    println!(
-        "{name}: média {mean} ns, máximo {max} ns, {} casos",
-        v.len()
-    );
+    println!("{name}: mean {mean} ns, max {max} ns, {} cases", v.len());
 }
 
-/// Conta bytes e blocos pedidos ao alocador, só enquanto `COUNTING` está ligado (no `--diag`):
-/// fora dele, o custo é uma leitura de flag por alocação.
+/// Counts bytes and blocks requested from the allocator, only while `COUNTING` is on (in `--diag`):
+/// outside it, the cost is one flag read per allocation.
 struct CountingAlloc;
 
 static COUNTING: AtomicBool = AtomicBool::new(false);
@@ -557,11 +554,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
             ALLOC_BYTES.fetch_add(layout.size(), Relaxed);
             ALLOC_BLOCKS.fetch_add(1, Relaxed);
         }
-        // SAFETY: repassa ao alocador do sistema o mesmo pedido, com o mesmo contrato.
+        // SAFETY: forwards to the system allocator the same request, under the same contract.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` veio de `System.alloc` com este `layout`.
+        // SAFETY: `ptr` came from `System.alloc` with this `layout`.
         unsafe { System.dealloc(ptr, layout) }
     }
 }
@@ -569,7 +566,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static ALLOCATOR: CountingAlloc = CountingAlloc;
 
-/// Roda `f` contando bytes e blocos pedidos ao alocador.
+/// Runs `f` counting bytes and blocks requested from the allocator.
 fn counted<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     ALLOC_BYTES.store(0, Relaxed);
     ALLOC_BLOCKS.store(0, Relaxed);
@@ -579,7 +576,7 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     (out, ALLOC_BYTES.load(Relaxed), ALLOC_BLOCKS.load(Relaxed))
 }
 
-/// Blocos e bytes que a cópia de cada campo do estado pede ao alocador (campo vazio não pede).
+/// Blocks and bytes that copying each field of the state requests from the allocator (an empty field requests none).
 fn field_heap(st: &State) -> Vec<(&'static str, usize, usize)> {
     macro_rules! fields {
         ($($name:literal => $e:expr),* $(,)?) => {
@@ -615,8 +612,8 @@ fn field_heap(st: &State) -> Vec<(&'static str, usize, usize)> {
     ]
 }
 
-/// Custo de copiar o estado, de listar as opções e de aplicar uma decisão, em cada ponto de
-/// decisão de cada partida.
+/// Cost of copying the state, of listing the options and of applying a decision, at each
+/// decision point of each game.
 fn diagnose(games: &[Prepared]) -> Result<(), String> {
     let (mut copy, mut list, mut apply_t) = (Vec::new(), Vec::new(), Vec::new());
     let (mut heap, mut blocks, mut heap_max, mut mismatched) = (0, 0, 0, 0);
@@ -626,7 +623,7 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
         let mut st = p.start.clone();
         for a in &p.answers {
             advance(&p.game, &mut st)?;
-            // O heap do `State` é o que uma cópia pede ao alocador.
+            // The `State`'s heap is what a copy requests from the allocator.
             let (twin, bytes, n) = counted(|| st.clone());
             (heap, blocks, heap_max) = (heap + bytes, blocks + n, heap_max.max(bytes));
             drop(twin);
@@ -636,7 +633,7 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
                     None => per_field.push((name, n, bytes)),
                 }
             }
-            // Alocações de uma decisão, numa cópia (contar não entra no tempo de aplicar).
+            // Allocations of a decision, on a copy (counting is not part of the apply time).
             let mut trial = st.clone();
             let (r, bytes, n) = counted(|| {
                 apply(&p.game, &mut trial, a)?;
@@ -648,8 +645,8 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
             drop(black_box(st.clone()));
             copy.push(t0.elapsed());
             if let (Some(req), Answer::Input(_)) = (&st.request, a) {
-                // Sem o pedido, o passo do topo roda de novo e o gera outra vez, numa cópia
-                // (como o Python, que roda o passo do começo a cada resposta).
+                // Without the request, the top step runs again and generates it again, on a copy
+                // (like Python, which runs the starting step at every answer).
                 let mut trial = st.clone();
                 trial.request = None;
                 let t0 = Instant::now();
@@ -670,37 +667,37 @@ fn diagnose(games: &[Prepared]) -> Result<(), String> {
     }
     let points = copy.len().max(1);
     println!(
-        "State: {} bytes no lugar; no heap, média {} bytes em {} blocos, máximo {heap_max} bytes",
+        "State: {} bytes in place; on the heap, mean {} bytes in {} blocks, max {heap_max} bytes",
         size_of::<State>(),
         heap / points,
         blocks / points
     );
-    println!("heap por campo (média por ponto de decisão):");
+    println!("heap per field (mean per decision point):");
     for (name, n, bytes) in &per_field {
         println!(
-            "  {name}: {:.2} blocos, {:.0} bytes",
+            "  {name}: {:.2} blocks, {:.0} bytes",
             *n as f64 / points as f64,
             *bytes as f64 / points as f64
         );
     }
-    summary("copiar o estado (clonar e soltar)", &copy);
-    summary("listar as opções (gerar o pedido de novo)", &list);
+    summary("copy the state (clone and drop)", &copy);
+    summary("list the options (generate the request again)", &list);
     summary(
-        "aplicar uma decisão (até a próxima decisão, listagem dela incluída)",
+        "apply a decision (up to the next decision, its listing included)",
         &apply_t,
     );
     println!(
-        "alocações ao aplicar uma decisão: média {} blocos, {} bytes",
+        "allocations when applying a decision: mean {} blocks, {} bytes",
         apply_blocks / points,
         apply_bytes / points
     );
     if mismatched > 0 {
-        println!("aviso: {mismatched} pedidos gerados de novo com outro número de opções");
+        println!("warning: {mismatched} requests generated again with another number of options");
     }
     Ok(())
 }
 
-/// As partidas gravadas, uma a uma: só uma fica em JSON na memória por vez.
+/// The recorded games, one by one: only one stays in memory as JSON at a time.
 fn read_records(path: &Path) -> Result<impl Iterator<Item = Result<Value, String>>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "gz") {
@@ -710,12 +707,12 @@ fn read_records(path: &Path) -> Result<impl Iterator<Item = Result<Value, String
     };
     let name = path.display().to_string();
     Ok(reader.lines().enumerate().map(move |(i, line)| {
-        let line = line.map_err(|e| format!("{name}: linha {}: {e}", i + 1))?;
-        serde_json::from_str(&line).map_err(|e| format!("{name}: linha {}: {e}", i + 1))
+        let line = line.map_err(|e| format!("{name}: line {}: {e}", i + 1))?;
+        serde_json::from_str(&line).map_err(|e| format!("{name}: line {}: {e}", i + 1))
     }))
 }
 
-/// O pânico de "não portado" é o fim esperado da preparação: não suja a saída.
+/// The "not ported" panic is the expected end of the preparation: it does not dirty the output.
 fn quiet_not_ported() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -724,7 +721,7 @@ fn quiet_not_ported() {
             .downcast_ref::<String>()
             .map(String::as_str)
             .unwrap_or("");
-        if !msg.starts_with("não portado") {
+        if !msg.starts_with("not ported") {
             default(info);
         }
     }));
@@ -743,9 +740,9 @@ fn main_inner() -> Result<(), String> {
                 secs = args
                     .next()
                     .and_then(|s| s.parse().ok())
-                    .ok_or("--secs pede um número")?
+                    .ok_or("--secs needs a number")?
             }
-            _ if a.starts_with("--") => return Err(format!("opção desconhecida {a}")),
+            _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
             _ => file = a,
         }
     }
@@ -759,7 +756,7 @@ fn main_inner() -> Result<(), String> {
         }
         let decisions: usize = games.iter().map(|p| p.answers.len()).sum();
         println!(
-            "mesas: {} partidas completas, {decisions} decisões",
+            "tables: {} complete games, {decisions} decisions",
             games.len()
         );
     } else {
@@ -771,7 +768,7 @@ fn main_inner() -> Result<(), String> {
             .fold((0, 0), |(c, t), p| (c + p.answers.len(), t + p.total));
         for p in &games {
             println!(
-                "semente {}: {} de {} decisões, rodada {} de {}; {}",
+                "seed {}: {} of {} decisions, round {} of {}; {}",
                 p.seed,
                 p.answers.len(),
                 p.total,
@@ -781,7 +778,7 @@ fn main_inner() -> Result<(), String> {
             );
         }
         println!(
-            "cobertura: {covered} de {total} decisões ({:.1}%), {} de {} partidas completas",
+            "coverage: {covered} of {total} decisions ({:.1}%), {} of {} complete games",
             100.0 * covered as f64 / total.max(1) as f64,
             games.iter().filter(|p| p.complete).count(),
             games.len()
@@ -796,7 +793,7 @@ fn main_inner() -> Result<(), String> {
 
 fn main() {
     if let Err(e) = main_inner() {
-        eprintln!("régua: {e}");
+        eprintln!("benchmark: {e}");
         std::process::exit(1);
     }
 }

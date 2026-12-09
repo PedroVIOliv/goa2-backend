@@ -1,17 +1,17 @@
-//! As rotas REST da partida (`routes_games.py`): `GET /games/{id}`, `ready`, `cards`, `uncommit`,
-//! `pass`, `planning-done`, `input`, `advance`, `rollback` e `cheats/gold`.
+//! The game's REST routes (`routes_games.py`): `GET /games/{id}`, `ready`, `cards`, `uncommit`,
+//! `pass`, `planning-done`, `input`, `advance`, `rollback` and `cheats/gold`.
 //!
-//! Cada uma passa pela **mesma transação** das jogadas do WebSocket (`Live::transact`: o relógio,
-//! a corrida contra o prazo, o log, a restauração em recusa ou pânico); aqui só muda o que sai:
+//! Each one goes through the **same transaction** as the WebSocket moves (`Live::transact`: the clock,
+//! the race against the deadline, the log, the restoration on refusal or panic); only what goes out changes here:
 //!
-//! - a resposta é o JSON do modelo do FastAPI (`ActionResultResponse`, `GameViewResponse`), e o
-//!   erro vira o `{"detail": ...}` com o status do Python (409 fase errada, 404 carta ou herói,
-//!   403 vez de outro, 400 o resto, que lá é `ValueError`);
-//! - o Python **não manda a jogada aos outros** por esta porta: nenhuma `STATE_UPDATE` sai para as
-//!   conexões abertas, a não ser quando o relógio aplicou decisões vencidas (`timed_rest_mutation`
-//!   as transmite) e no `ready`, que sempre transmite;
-//! - as conferências que o REST faz **antes** do motor (quem é espectador, o corpo, o token) são do
-//!   tratador HTTP (`rest_game.rs`); as de depois estão na tabela `refusal`.
+//! - the response is the FastAPI model's JSON (`ActionResultResponse`, `GameViewResponse`), and the
+//!   error becomes `{"detail": ...}` with Python's status (409 wrong phase, 404 card or hero,
+//!   403 another's turn, 400 the rest, which there is `ValueError`);
+//! - Python **does not send the move to the others** through this door: no `STATE_UPDATE` goes out to the
+//!   open connections, except when the clock applied expired decisions (`timed_rest_mutation`
+//!   broadcasts them) and in `ready`, which always broadcasts;
+//! - the checks REST does **before** the engine (who is a spectator, the body, the token) belong to the
+//!   HTTP handler (`rest_game.rs`); those after are in the `refusal` table.
 
 use super::{
     AssertUnwindSafe, CommandError, Live, Mutation, Outcome, Reply, Seat, Value, catch_unwind,
@@ -22,7 +22,7 @@ use goa2::domain::visibility;
 use goa2::engine::session::{CheatsError, SessionResult};
 use serde_json::Map;
 
-/// O que a rota pede à partida. Os campos já passaram pela validação do corpo (422).
+/// What the route asks of the game. The fields already passed body validation (422).
 #[derive(Debug)]
 pub enum RestOp {
     /// `GET /games/{id}`.
@@ -50,7 +50,7 @@ pub enum RestOp {
     CheatGold { hero_id: String, amount: i64 },
 }
 
-/// Uma recusa: o status e o `detail`.
+/// A refusal: the status and the `detail`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RestFailure {
     pub status: u16,
@@ -65,7 +65,7 @@ impl RestFailure {
         }
     }
 
-    /// O erro de uma falha nossa (pânico dentro da transação): o estado já voltou.
+    /// The error of a failure of ours (panic inside the transaction): the state already came back.
     fn internal() -> RestFailure {
         RestFailure::new(
             500,
@@ -74,7 +74,7 @@ impl RestFailure {
     }
 }
 
-/// O corpo da resposta (JSON já em texto) ou a recusa.
+/// The response body (JSON already as text) or the refusal.
 pub type RestReply = Result<String, RestFailure>;
 
 fn to_text(value: &Value) -> String {
@@ -87,8 +87,8 @@ impl Live {
         let hero = match seat {
             Seat::Hero(h) => h,
             Seat::Spectator => {
-                // O tratador HTTP já recusou o espectador com o texto de cada rota; só a leitura
-                // chega aqui.
+                // The HTTP handler already refused the spectator with each route's text; only the read
+                // gets here.
                 return match op {
                     RestOp::View => Ok(self.view_response(viewer, (self.now)())),
                     _ => Err(RestFailure::new(403, "Spectators cannot play")),
@@ -121,14 +121,14 @@ impl Live {
         self.rest_mutate(hero, &mutation, viewer)
     }
 
-    /// Uma jogada de mesa pelo REST: a transação e a resposta do Python.
+    /// A table move over REST: the transaction and Python's response.
     fn rest_mutate(&mut self, hero: u8, mutation: &Mutation, viewer: Viewer) -> RestReply {
         match self.transact(hero, mutation) {
             Outcome::LogFull => Err(RestFailure::new(
                 400,
                 "Game log is full; no more moves are accepted",
             )),
-            // `prepare_timed_mutation` levanta antes de a rota começar: nada a transmitir.
+            // `prepare_timed_mutation` raises before the route starts: nothing to broadcast.
             Outcome::Raised(why) => Err(RestFailure::new(400, why)),
             Outcome::TimedOut { events } => {
                 self.broadcast_timer_events(&events);
@@ -137,13 +137,13 @@ impl Live {
             Outcome::Accepted { reply, events } => {
                 let body = match reply {
                     Reply::Action(mut result) => {
-                        // `merge_timer_events`: os avisos do relógio na frente dos da jogada.
+                        // `merge_timer_events`: the clock's notices ahead of the move's.
                         result.events.splice(0..0, events.iter().cloned());
                         self.action_body(&result, viewer)
                     }
                     Reply::Gold(mut result) => {
-                        // O Python não filtra os eventos do `cheats/gold` por quem pergunta, e a
-                        // resposta leva `awaiting_input: []`.
+                        // Python does not filter the `cheats/gold` events by who asks, and the
+                        // response carries `awaiting_input: []`.
                         result.events.splice(0..0, events.iter().cloned());
                         to_text(&json!({
                             "result_type": result.result_type.name(),
@@ -154,7 +154,7 @@ impl Live {
                             "winner": null,
                         }))
                     }
-                    // Só o WebSocket pede troca de posição.
+                    // Only the WebSocket asks for a position swap.
                     Reply::PositionUpdated => return Err(RestFailure::internal()),
                 };
                 self.broadcast_timer_events(&events);
@@ -171,15 +171,15 @@ impl Live {
         }
     }
 
-    /// `timed_rest_mutation`: as decisões que o relógio aplicou ao cobrar o tempo vão a todos, na
-    /// partida que ficou (aceita a jogada ou não).
+    /// `timed_rest_mutation`: the decisions the clock applied when charging the time go to everyone, in the
+    /// game that remained (accepts the move or not).
     fn broadcast_timer_events(&mut self, events: &[Value]) {
         if !events.is_empty() {
             self.broadcast_events(events);
         }
     }
 
-    /// `_result_to_response`: o resultado visto por quem jogou.
+    /// `_result_to_response`: the result as seen by whoever played.
     fn action_body(&self, result: &SessionResult, viewer: Viewer) -> String {
         let events = visibility::events_for(&self.game, &self.st, &result.events, viewer);
         let request = self
@@ -196,8 +196,8 @@ impl Live {
         }))
     }
 
-    /// `GameViewResponse`: a visão de quem pergunta, o pedido em aberto que é dele, quem é esperado,
-    /// o vencedor e os nomes. `at` é a hora do relógio da visão.
+    /// `GameViewResponse`: the view of whoever asks, the open request that is theirs, who is awaited,
+    /// the winner and the names. `at` is the view's clock time.
     fn view_response(&self, viewer: Viewer, at: i64) -> String {
         let mut view = view::build_live(&self.game, &self.st, viewer, self.session.swap_requests());
         if let Some(fields) = view.as_object_mut() {
@@ -221,8 +221,8 @@ impl Live {
         }))
     }
 
-    /// `POST /games/{id}/ready`: marca o herói (e os bots) como pronto, reconcilia o relógio, responde
-    /// com a visão e **transmite** a `STATE_UPDATE` a todos, o autor inclusive.
+    /// `POST /games/{id}/ready`: marks the hero (and the bots) ready, reconciles the clock, answers
+    /// with the view and **broadcasts** the `STATE_UPDATE` to everyone, the author included.
     fn rest_ready(&mut self, hero: u8, ready: bool) -> RestReply {
         let hero_id = self.game.heroes[hero as usize].id.clone();
         if self.timed.is_none() {
@@ -238,8 +238,8 @@ impl Live {
         }));
         match ran {
             Ok(Some((Ok(_), out))) => {
-                // Os eventos do `set_player_ready` não vão na resposta nem na transmissão: o
-                // Python os descarta nesta rota.
+                // The `set_player_ready` events go neither in the response nor in the broadcast: Python
+                // discards them on this route.
                 let _ = self.absorb(out);
                 if ready {
                     let _ = self.auto_ready_bots(at);
@@ -260,7 +260,7 @@ impl Live {
             Err(payload) => {
                 self.restore(before);
                 error(&format!(
-                    "partida {}: pânico em ready, estado restaurado: {}",
+                    "game {}: panic in ready, state restored: {}",
                     self.id,
                     panic_message(payload.as_ref())
                 ));
@@ -269,7 +269,7 @@ impl Live {
         }
     }
 
-    /// `hero_can_play_two_cards`: a ultimate ativa deixa jogar duas cartas (Emmitt).
+    /// `hero_can_play_two_cards`: the active ultimate lets you play two cards (Emmitt).
     fn plays_two_cards(&self, hero: u8) -> bool {
         self.st.heroes[hero as usize].level >= 8
             && self.game.heroes[hero as usize]
@@ -277,8 +277,8 @@ impl Live {
                 .is_some_and(|u| self.game.effect(u).is_some_and(|e| e.plays_two_cards))
     }
 
-    /// O status e o texto de uma recusa do motor, como as rotas do Python os dão: o erro do motor é
-    /// o mesmo do WebSocket, e o que muda é como cada rota o levanta.
+    /// The status and text of an engine refusal, as Python's routes give them: the engine error is
+    /// the same as the WebSocket's, and what changes is how each route raises it.
     fn refusal(&self, hero: u8, mutation: &Mutation, refused: &CommandError) -> RestFailure {
         let text = refused.to_string();
         match refused {
@@ -286,7 +286,7 @@ impl Live {
             CommandError::WrongPhase { .. } => RestFailure::new(409, text),
             // `CardNotInHandError`.
             CommandError::CardNotInHand { .. } => RestFailure::new(404, text),
-            // O `rollback` do REST tem textos e status próprios para os dois casos.
+            // REST's `rollback` has its own texts and statuses for the two cases.
             CommandError::NotYourTurn { expected, .. }
                 if matches!(mutation, Mutation::Rollback) =>
             {
@@ -298,9 +298,9 @@ impl Live {
             }
             // `NotYourTurnError`.
             CommandError::NotYourTurn { .. } => RestFailure::new(403, text),
-            // A rota confere "já jogou a carta" antes do motor, com o mesmo texto para os três
-            // casos; só o herói que passou e pode jogar duas cartas chega ao motor, que o recusa
-            // como `ValueError` (400).
+            // The route checks "already played the card" before the engine, with the same text for the three
+            // cases; only the hero who passed and can play two cards reaches the engine, which refuses it
+            // as `ValueError` (400).
             CommandError::AlreadyCommittedTwo { hero_id }
             | CommandError::AlreadyFinishedPlanning { hero_id } => RestFailure::new(
                 409,
@@ -311,7 +311,7 @@ impl Live {
             }
             CommandError::Cheats(CheatsError::Disabled) => RestFailure::new(403, text),
             CommandError::Cheats(CheatsError::UnknownHero(_)) => RestFailure::new(404, text),
-            // O resto é `ValueError` no Python (400).
+            // The rest is `ValueError` in Python (400).
             _ => RestFailure::new(400, text),
         }
     }

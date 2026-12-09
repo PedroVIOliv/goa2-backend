@@ -1,7 +1,7 @@
-//! Relatórios, compartilhamento e administração (F12), com o servidor de verdade numa porta e uma
-//! partida jogada até o fim pela tarefa dela: o link do replay (`POST /games/{id}/share`,
-//! `/shared/{token}`), a visão onisciente (`/replays/{id}/state`), os relatórios de bug e o portão
-//! das rotas de administração. A conferência contra o Python é a sonda
+//! Reports, sharing and administration (F12), with the real server on a port and a
+//! game played to the end by its task: the replay link (`POST /games/{id}/share`,
+//! `/shared/{token}`), the omniscient view (`/replays/{id}/state`), bug reports and the gate
+//! of the administration routes. The parity check against Python is the probe
 //! `tools/servidor/comparar_replays.py`.
 
 use goa2::domain::state::GameType;
@@ -24,7 +24,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-/// Uma pasta só deste teste, apagada no fim pelo nome exato.
+/// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
 
 impl Dir {
@@ -58,7 +58,7 @@ impl Drop for Dir {
 async fn serve(registry: &Arc<Registry>) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("porta");
+        .expect("port");
     let addr = listener.local_addr().unwrap();
     let router = app(Arc::clone(registry));
     tokio::spawn(async move {
@@ -76,7 +76,7 @@ struct Reply {
 impl Reply {
     fn json(&self) -> Value {
         serde_json::from_slice(&self.body)
-            .unwrap_or_else(|e| panic!("não é JSON ({e}): {}", String::from_utf8_lossy(&self.body)))
+            .unwrap_or_else(|e| panic!("not JSON ({e}): {}", String::from_utf8_lossy(&self.body)))
     }
 
     fn text(&self) -> String {
@@ -91,7 +91,7 @@ impl Reply {
     }
 }
 
-/// Um pedido com `Connection: close`; o corpo volta em bytes (o brotli não é texto).
+/// A request with `Connection: close`; the body comes back as bytes (brotli is not text).
 fn request(
     addr: SocketAddr,
     method: &str,
@@ -144,7 +144,7 @@ fn with_auth(addr: SocketAddr, method: &str, path: &str, body: Option<&str>, tok
     request(addr, method, path, body, &[("Authorization", &header)])
 }
 
-/// Uma conexão ligada à tarefa da partida.
+/// A connection bound to the game task.
 struct Player {
     tx: mpsc::Sender<Cmd>,
     rx: mpsc::Receiver<Out>,
@@ -155,7 +155,7 @@ struct Player {
 
 impl Player {
     async fn join(reg: &Arc<Registry>, game: &str, seat: Seat, hero: &'static str) -> Player {
-        let tx = reg.game(game).await.expect("a partida sobe");
+        let tx = reg.game(game).await.expect("the game starts");
         let conn = reg.next_conn_id();
         let (out, rx) = mpsc::channel(512);
         tx.send(Cmd::Join {
@@ -186,7 +186,7 @@ impl Player {
             .unwrap();
     }
 
-    /// Espera a tarefa terminar tudo o que já está na fila dela.
+    /// Waits for the task to finish everything already in its queue.
     async fn sync(&mut self) {
         let (reply, answer) = oneshot::channel();
         self.tx
@@ -220,7 +220,7 @@ impl Player {
     }
 }
 
-/// xorshift64*: escolhe opções sem dependência.
+/// xorshift64*: picks options with no dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -232,12 +232,12 @@ impl Rng {
     }
 }
 
-/// A opção de um pedido (a mesma tabela da sonda `gravar_sessao.py`, `pick`).
+/// A request's option (the same table as the probe `gravar_sessao.py`, `pick`).
 fn pick(request: &Value, hero: &str, rng: &mut Rng) -> Value {
     let list = |key: &str| {
         request[key]
             .as_array()
-            .unwrap_or_else(|| panic!("sem {key}: {request}"))
+            .unwrap_or_else(|| panic!("no {key}: {request}"))
     };
     let one = |items: &Vec<Value>, rng: &mut Rng| items[rng.below(items.len())].clone();
     match request["type"].as_str().unwrap() {
@@ -263,11 +263,11 @@ fn pick(request: &Value, hero: &str, rng: &mut Rng) -> Value {
             let option = &options[rng.below(options.len())];
             json!({"hero_id": hero, "card_id": option["pair"][0]})
         }
-        other => panic!("pedido sem regra: {other}"),
+        other => panic!("request with no rule: {other}"),
     }
 }
 
-/// Uma partida rápida de Arien contra Brogan com os dois jogadores ligados.
+/// A quick game of Arien against Brogan with both players connected.
 struct Table {
     id: String,
     tokens: [String; 2],
@@ -290,7 +290,7 @@ impl Table {
                 bots: Vec::new(),
             })
             .await
-            .expect("cria");
+            .expect("create");
         Table {
             arien: Player::join(reg, &created.game_id, Seat::Hero(0), "hero_arien").await,
             brogan: Player::join(reg, &created.game_id, Seat::Hero(1), "hero_brogan").await,
@@ -303,8 +303,8 @@ impl Table {
         }
     }
 
-    /// Um passo de cada jogador: quem tem pedido responde (opção sorteada), e no planejamento quem
-    /// ainda não jogou joga uma carta da mão (ou passa). Devolve `true` se a partida acabou.
+    /// One step from each player: whoever has a request answers (a drawn option), and in planning whoever
+    /// has not played yet plays a card from the hand (or passes). Returns `true` if the game ended.
     async fn step(&mut self, rng: &mut Rng) -> (bool, usize) {
         let mut moved = 0;
         for player in [&mut self.arien, &mut self.brogan] {
@@ -347,7 +347,7 @@ impl Table {
         (false, moved)
     }
 
-    /// Joga até acabar (ou `limit` passos): quantas decisões e se acabou.
+    /// Plays until it ends (or `limit` steps): how many decisions and whether it ended.
     async fn play(&mut self, seed: u64, limit: usize) -> bool {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut idle = 0;
@@ -357,7 +357,7 @@ impl Table {
                 return true;
             }
             idle = if moved == 0 { idle + 1 } else { 0 };
-            assert!(idle < 5, "a partida travou");
+            assert!(idle < 5, "the game got stuck");
         }
         false
     }
@@ -377,8 +377,8 @@ fn decompress_gzip(bytes: &[u8]) -> Value {
     serde_json::from_slice(&out).unwrap()
 }
 
-/// A posição `index` de um compartilhamento: o grupo que a tem, com os patches aplicados até ela
-/// (o que o `sharedReplaySource` do frontend faz).
+/// Position `index` of a share: the group that has it, with the patches applied up to it
+/// (what the frontend's `sharedReplaySource` does).
 fn shared_position(addr: SocketAddr, token: &str, index: usize) -> Value {
     let reply = get(
         addr,
@@ -400,7 +400,7 @@ fn shared_position(addr: SocketAddr, token: &str, index: usize) -> Value {
     let patches = group["patches"].as_array().unwrap();
     assert!(
         index - start <= patches.len(),
-        "o grupo não tem a posição {index}"
+        "the group does not have position {index}"
     );
     let mut doc = group["keyframe"].clone();
     for patch in &patches[..index - start] {
@@ -417,7 +417,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     let mut table = Table::create(&registry).await;
     let game = table.id.clone();
 
-    // Antes de acabar: 409 com o texto do Python, e nada foi assado.
+    // Before it ends: 409 with Python's text, and nothing was baked.
     let early = with_auth(
         addr,
         "POST",
@@ -432,7 +432,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
             "Only finished games can be shared; this game has no winner yet".into()
         )
     );
-    // Só o índice (`.by-game`) existe: nenhum link nem diretório de passagem.
+    // Only the index (`.by-game`) exists: no link and no transit directory.
     let left: Vec<_> = fs::read_dir(dir.0.join("shares"))
         .into_iter()
         .flatten()
@@ -440,11 +440,11 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n != ".by-game")
         .collect();
-    assert!(left.is_empty(), "sobrou no disco: {left:?}");
+    assert!(left.is_empty(), "left on disk: {left:?}");
 
-    assert!(table.play(3, 6000).await, "a partida rápida tem de acabar");
+    assert!(table.play(3, 6000).await, "the quick game must end");
 
-    // `GOA2_VERIFY_REPLAYS`: no fim da partida o servidor refaz o log sozinho, uma vez, e confere.
+    // `GOA2_VERIFY_REPLAYS`: at the end of the game the server redoes the log by itself, once, and checks.
     let mut waited = 0;
     while registry.verified.load(Ordering::Relaxed) == 0 && waited < 100 {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -452,7 +452,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     }
     assert_eq!(registry.verified.load(Ordering::Relaxed), 1);
     assert_eq!(registry.unverified.load(Ordering::Relaxed), 0);
-    // E um log que não se refaz é pego: o mesmo arquivo com um herói que não está na mesa.
+    // And a log that cannot be redone is caught: the same file with a hero that is not at the table.
     let log = dir.0.join("replays").join(format!("{game}.jsonl"));
     let text = fs::read_to_string(&log).unwrap();
     let broken = dir.0.join("broken.jsonl");
@@ -469,7 +469,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     assert!(intact.ok, "{intact:?}");
     assert!(intact.total > 20, "{}", intact.total);
 
-    // Quem pode pedir o link: jogador sim; espectador, token de outra partida e sem token, não.
+    // Who can ask for the link: a player yes; a spectator, a token from another game and no token, no.
     let path = format!("/games/{game}/share");
     let spectator = with_auth(addr, "POST", &path, None, &table.spectator);
     assert_eq!(
@@ -494,14 +494,14 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     let token = made.json()["token"].as_str().unwrap().to_string();
     assert_eq!(token.len(), 43);
     assert_eq!(made.json()["url"], format!("/shared/{token}"));
-    // Idempotente: os dois jogadores apertando dão o mesmo link.
+    // Idempotent: both players pressing give the same link.
     let again = with_auth(addr, "POST", &path, None, &table.tokens[1]);
     assert_eq!(
         (again.status, again.json()["token"].as_str()),
         (201, Some(token.as_str()))
     );
 
-    // `/shared/{token}`: o cabeçalho (com a semente intacta) e as decisões.
+    // `/shared/{token}`: the header (with the seed intact) and the decisions.
     let meta = get(addr, &format!("/shared/{token}"), &[]);
     assert_eq!(meta.status, 200);
     assert!(meta.text().contains(r#""seed":7"#));
@@ -513,14 +513,14 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     assert_eq!(meta["decisions"][0]["index"], 0);
     assert!(meta["decisions"][0].get("sel").is_some());
 
-    // O replay de administrador, no mesmo log: a visão onisciente de cada posição.
+    // The administrator's replay, on the same log: the omniscient view of each position.
     let replay = get(addr, &format!("/replays/{game}"), &[]).json();
     assert_eq!(replay["decisions"].as_array().unwrap().len(), total);
     let end = get(addr, &format!("/replays/{game}/state"), &[]).json();
     assert_eq!(end["position"]["decision_index"], total);
     assert_eq!(end["position"]["total_decisions"], total);
     assert!(end["winner"].is_string(), "{}", end["winner"]);
-    // `reveal_all`: a mão de cada herói inteira, e o baralho como lista.
+    // `reveal_all`: each hero's whole hand, and the deck as a list.
     let heroes: Vec<&Value> = end["view"]["teams"]
         .as_object()
         .unwrap()
@@ -542,12 +542,12 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
         );
         assert_eq!(direct.status, 200, "{index}: {}", direct.text());
         let shared = shared_position(addr, &token, index);
-        assert_eq!(shared, direct.json(), "posição {index}");
+        assert_eq!(shared, direct.json(), "position {index}");
         checked += 1;
     }
     assert!(checked > 10);
 
-    // Sem brotli, o gzip feito na hora tem o mesmo grupo.
+    // Without brotli, the gzip made on the spot has the same group.
     let plain = get(
         addr,
         &format!("/shared/{token}/state?decision=3"),
@@ -563,7 +563,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
         decompress_gzip(&plain.body),
         decompress_brotli(&packed.body)
     );
-    // Por rodada e turno; sem posição, o fim; e posição fora da faixa é presa nos limites.
+    // By round and turn; with no position, the end; and a position out of range is clamped to the limits.
     let by_round = get(
         addr,
         &format!("/shared/{token}/state?round=2&turn=1"),
@@ -593,7 +593,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
     assert_eq!(bad.status, 422);
     assert_eq!(bad.json()["detail"][0]["loc"], json!(["query", "decision"]));
 
-    // O que o administrador vê dos links, e revogar.
+    // What the administrator sees of the links, and revoking.
     let shares = get(addr, "/shares", &[]).json();
     assert_eq!(shares.as_array().unwrap().len(), 1);
     assert_eq!(shares[0]["token"], token);
@@ -615,7 +615,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
         request(addr, "DELETE", &format!("/shares/{token}"), None, &[]).status,
         404
     );
-    // Sem link, o próximo pedido assa de novo (outro token).
+    // With no link, the next request bakes again (another token).
     let rebaked = with_auth(addr, "POST", &path, None, &table.tokens[0]);
     assert_eq!(rebaked.status, 201);
     assert_ne!(rebaked.json()["token"], token.as_str());
@@ -624,7 +624,7 @@ async fn a_finished_game_is_shared_and_every_position_matches_the_omniscient_rep
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_admin_routes_exist_only_when_asked_and_check_the_token() {
     let dir = Dir::new("admin");
-    // Sem as variáveis, a visão onisciente nem existe.
+    // Without the variables, the omniscient view does not even exist.
     let off = Registry::new(dir.config(Admin::Off)).unwrap();
     let addr = serve(&off).await;
     for (method, path) in [
@@ -645,11 +645,11 @@ async fn the_admin_routes_exist_only_when_asked_and_check_the_token() {
             "{method} {path}"
         );
     }
-    // O link público existe sempre.
-    assert_eq!(get(addr, "/shared/nada", &[]).status, 404);
+    // The public link always exists.
+    assert_eq!(get(addr, "/shared/nothing", &[]).status, 404);
 
-    // Com o token, todo pedido leva `Bearer`.
-    let guarded = Registry::new(dir.config(Admin::Token("segredo".into()))).unwrap();
+    // With the token, every request carries `Bearer`.
+    let guarded = Registry::new(dir.config(Admin::Token("secret".into()))).unwrap();
     let addr = serve(&guarded).await;
     for path in [
         "/replays",
@@ -664,12 +664,12 @@ async fn the_admin_routes_exist_only_when_asked_and_check_the_token() {
             (401, "Invalid admin token".into()),
             "{path}"
         );
-        let wrong = get(addr, path, &[("Authorization", "Bearer outro")]);
+        let wrong = get(addr, path, &[("Authorization", "Bearer other")]);
         assert_eq!(wrong.status, 401, "{path}");
-        let scheme = get(addr, path, &[("Authorization", "segredo")]);
+        let scheme = get(addr, path, &[("Authorization", "secret")]);
         assert_eq!(scheme.status, 401, "{path}");
     }
-    let good = [("Authorization", "Bearer segredo")];
+    let good = [("Authorization", "Bearer secret")];
     assert_eq!(get(addr, "/replays", &good).json(), json!([]));
     assert_eq!(get(addr, "/shares", &good).json(), json!([]));
     assert_eq!(get(addr, "/bug-reports", &good).json(), json!([]));
@@ -678,9 +678,9 @@ async fn the_admin_routes_exist_only_when_asked_and_check_the_token() {
         (missing.status, missing.detail()),
         (404, "Replay 'nao-existe' not found".into())
     );
-    // Id que sairia da pasta.
+    // An id that would leave the folder.
     for path in [
-        "/replays/.escondido",
+        "/replays/.hidden",
         "/replays/..%2Fx",
         "/replays/a%5Cb/state",
     ] {
@@ -702,7 +702,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
     let addr = serve(&registry).await;
     let mut table = Table::create(&registry).await;
     let game = table.id.clone();
-    // Alguns lances, para o relatório ter um momento do replay.
+    // A few moves, so the report has a moment of the replay.
     let mut rng = Rng(5);
     for _ in 0..4 {
         table.step(&mut rng).await;
@@ -720,7 +720,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
     let player = table.tokens[0].clone();
 
     assert_eq!(request(addr, "POST", &path, Some("{}"), &[]).status, 401);
-    assert_eq!(send("nada", r#"{"title":"x"}"#).status, 401);
+    assert_eq!(send("nothing", r#"{"title":"x"}"#).status, 401);
     let elsewhere = with_auth(
         addr,
         "POST",
@@ -732,7 +732,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
         (elsewhere.status, elsewhere.detail()),
         (403, "Token does not match this game".into())
     );
-    // O JSON ruim é 422 antes da autenticação, como no FastAPI.
+    // Bad JSON is 422 before authentication, as in FastAPI.
     assert_eq!(request(addr, "POST", &path, Some("{nao"), &[]).status, 422);
     let empty = send(&player, r#"{"title":"   "}"#);
     assert_eq!(empty.status, 422);
@@ -756,7 +756,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
 
     let made = send(
         &player,
-        r#"{"title":"  A carta sumiu  ","description":" na rodada 1 "}"#,
+        r#"{"title":"  The card vanished  ","description":" in round 1 "}"#,
     );
     assert_eq!(made.status, 201, "{}", made.text());
     let report = made.json();
@@ -782,23 +782,23 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
             "resolved_at"
         ]
     );
-    assert_eq!(report["title"], "A carta sumiu");
-    assert_eq!(report["description"], "na rodada 1");
+    assert_eq!(report["title"], "The card vanished");
+    assert_eq!(report["description"], "in round 1");
     assert_eq!(report["reporter_hero"], "hero_arien");
     assert_eq!(report["decision_index"], decisions);
     assert_eq!(report["status"], "open");
     assert_eq!(report["resolved_at"], Value::Null);
     assert_eq!(report["game_id"], game);
-    // O espectador também relata, sem herói.
-    let by_spectator = send(&table.spectator, r#"{"title":"visto de fora"}"#).json();
+    // The spectator reports too, without a hero.
+    let by_spectator = send(&table.spectator, r#"{"title":"seen from outside"}"#).json();
     assert_eq!(by_spectator["reporter_hero"], Value::Null);
     assert_eq!(by_spectator["description"], "");
 
-    // A triagem.
+    // The triage.
     let id = report["id"].as_str().unwrap();
     let listed = get(addr, "/bug-reports", &[]).json();
     assert_eq!(listed.as_array().unwrap().len(), 2);
-    assert_eq!(listed[0]["id"], by_spectator["id"], "o mais novo primeiro");
+    assert_eq!(listed[0]["id"], by_spectator["id"], "the newest first");
     let patch = |id: &str, body: &str| {
         request(
             addr,
@@ -816,7 +816,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
         patch(id, r#"{"status":"open"}"#).json()["resolved_at"],
         Value::Null
     );
-    let bad = patch(id, r#"{"status":"fechado"}"#);
+    let bad = patch(id, r#"{"status":"closed"}"#);
     assert_eq!(
         (bad.status, bad.detail()),
         (422, "status must be 'open' or 'resolved'".into())
@@ -828,7 +828,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
         (404, "Bug report 'br_nao' not found".into())
     );
 
-    // 10 por partida, e um teto do servidor.
+    // 10 per game, and a server cap.
     for n in 2..10 {
         assert_eq!(
             send(&player, &json!({"title": format!("r{n}")}).to_string()).status,
@@ -836,7 +836,7 @@ async fn bug_reports_are_validated_stored_capped_and_triaged() {
             "{n}"
         );
     }
-    let full = send(&player, r#"{"title":"mais um"}"#);
+    let full = send(&player, r#"{"title":"one more"}"#);
     assert_eq!(
         (full.status, full.detail()),
         (429, "Report limit reached for this game (10)".into())

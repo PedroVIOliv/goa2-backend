@@ -1,20 +1,20 @@
-//! A visão em pedaços de bytes (`view_bytes`, F3) dá os **mesmos bytes** de
-//! `serde_json::to_string(&view::build_live(..))` para todo destinatário, a cada decisão de
-//! partidas aleatórias.
+//! The view in chunks of bytes (`view_bytes`, F3) gives the **same bytes** as
+//! `serde_json::to_string(&view::build_live(..))` for every recipient, at each decision of
+//! random games.
 //!
-//! Partidas até o fim em 1 contra 1, 2 contra 2 e 3 contra 3, com as mesas que a F3 pede (Razzle,
-//! NebKher, Gydion e Emmitt, nos mapas de 1 e de 2 faixas), mais uma rodada pelos heróis prontos e
-//! pelos 6 mapas, e uma 5 contra 5 cortada. Em cada decisão, para cada herói e para o espectador
-//! (e o `reveal_all`):
+//! Games to the end in 1 versus 1, 2 versus 2 and 3 versus 3, with the tables F3 asks for (Razzle,
+//! NebKher, Gydion and Emmitt, on 1-lane and 2-lane maps), plus a round through the ready heroes and
+//! through the 6 maps, and a cut-short 5 versus 5. At each decision, for each hero and for the spectator
+//! (and the `reveal_all`):
 //!
-//! - o cache que vê **todas** as decisões;
-//! - um cache que só vê **uma a cada três** (um pedaço velho que a chave não pegar aparece nas
-//!   decisões que ele pulou);
-//! - um cache que recebe só um destinatário e escreve para os outros (o herói que ninguém
-//!   pediu é feito na hora).
+//! - the cache that sees **all** the decisions;
+//! - a cache that only sees **one in three** (an old chunk the key does not catch shows up in the
+//!   decisions it skipped);
+//! - a cache that receives only one recipient and writes for the others (the hero nobody
+//!   asked for is built on the spot).
 //!
-//! `VIEW_GAMES=60` muda o número de partidas da rodada pelos heróis (o padrão é 12) e
-//! `HEROES=Arien,Brogan` limita os heróis dessa rodada.
+//! `VIEW_GAMES=60` changes the number of games of the round through the heroes (the default is 12) and
+//! `HEROES=Arien,Brogan` limits the heroes of that round.
 
 use goa2::data::HeroDef;
 use goa2::domain::board::{BUILTIN_MAPS, Board};
@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-/// xorshift64*: basta para escolher opções; sem dependência.
+/// xorshift64*: enough to pick options; no dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -42,7 +42,7 @@ impl Rng {
     }
 }
 
-/// Uma decisão aleatória (a mesma de `tests/leak.rs`).
+/// A random decision (the same as `tests/leak.rs`).
 fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
     if st.phase == Phase::Planning {
         let hero = (0..st.heroes.len() as u8)
@@ -50,7 +50,7 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
                 !st.pending_inputs.iter().any(|(p, _)| p == h)
                     || planning_open_for_second_card(game, st, *h)
             })
-            .expect("planejamento sem herói por jogar");
+            .expect("planning with no hero left to play");
         let hand = st.heroes[hero as usize].hand.clone();
         let second = st.pending_inputs.iter().any(|(p, _)| *p == hero);
         if second && rng.below(3) == 0 {
@@ -64,9 +64,9 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
             return;
         }
     } else {
-        let req = st.request.as_ref().expect("sem pedido");
+        let req = st.request.as_ref().expect("no request");
         let n = req.options.len() + req.can_skip as usize;
-        assert!(n > 0, "pedido sem opção: {req:?}");
+        assert!(n > 0, "request with no option: {req:?}");
         let answer = match req.options.get(rng.below(n)) {
             Some(option) => *option,
             None => Sel::Choice(Choice::Skip),
@@ -76,7 +76,7 @@ fn decide(game: &Game, st: &mut State, rng: &mut Rng) {
     process_stack(game, st);
 }
 
-/// O que o caminho de antes mandaria: a visão montada como `Value`, com o fim do servidor.
+/// What the earlier path would send: the view built as a `Value`, with the server's end.
 fn reference(
     game: &Game,
     st: &State,
@@ -85,10 +85,10 @@ fn reference(
     clock: &Value,
 ) -> String {
     let mut view = view::build_live(game, st, viewer, &[]);
-    let fields = view.as_object_mut().expect("a visão é um objeto");
+    let fields = view.as_object_mut().expect("the view is an object");
     fields.insert("time_control".into(), time_control.clone());
     fields.insert("clock".into(), clock.clone());
-    serde_json::to_string(&view).expect("serializar")
+    serde_json::to_string(&view).expect("serialize")
 }
 
 fn first_difference(got: &str, want: &str) -> String {
@@ -103,7 +103,7 @@ fn first_difference(got: &str, want: &str) -> String {
         s.get(from..to).unwrap_or("?").to_string()
     };
     format!(
-        "{} bytes contra {}, o primeiro diferente em {at}:\n  pedaços: …{}…\n  antes:   …{}…",
+        "{} bytes versus {}, the first difference at {at}:\n  chunks: …{}…\n  before: …{}…",
         got.len(),
         want.len(),
         around(got),
@@ -111,7 +111,7 @@ fn first_difference(got: &str, want: &str) -> String {
     )
 }
 
-/// Os destinatários de uma partida: cada herói e o espectador.
+/// A game's recipients: each hero and the spectator.
 fn viewers(game: &Game) -> Vec<Viewer> {
     (0..game.heroes.len() as u8)
         .map(Viewer::Hero)
@@ -119,7 +119,7 @@ fn viewers(game: &Game) -> Vec<Viewer> {
         .collect()
 }
 
-/// Confere uma decisão. `all` e `sparse` são os caches; `sparse` só se põe em dia a cada três.
+/// Checks one decision. `all` and `sparse` are the caches; `sparse` only updates every three.
 struct Checker {
     all: ViewCache,
     sparse: ViewCache,
@@ -140,10 +140,10 @@ impl Checker {
     fn check(&mut self, game: &Game, st: &State, n: usize, rng: &mut Rng) -> Result<(), String> {
         let wanted = viewers(game);
         let (tc, clock) = (
-            json!({"base": n, "texto": "ação"}),
-            json!({"agora": n as u64 * 7}),
+            json!({"base": n, "text": "ação"}),
+            json!({"now": n as u64 * 7}),
         );
-        // O `reveal_all` nunca é destinatário e o caminho dele é o de `Value`: de vez em quando.
+        // `reveal_all` is never a recipient and its path is the `Value` one: once in a while.
         let mut all_viewers = wanted.clone();
         if n.is_multiple_of(4) {
             all_viewers.push(Viewer::All);
@@ -151,14 +151,14 @@ impl Checker {
         let sparse_now = n.is_multiple_of(3);
         let parts = self.all.parts(game, st, &wanted, &tc, &clock);
         let sparse = sparse_now.then(|| self.sparse.parts(game, st, &wanted, &tc, &clock));
-        // Um destinatário só pedido; os outros saem do que o cache não preparou.
+        // Only one recipient asked for; the others come from what the cache did not prepare.
         let only = wanted[rng.below(wanted.len())];
         let one = self.one.parts(game, st, &[only], &tc, &clock);
         for viewer in all_viewers {
             let want = reference(game, st, viewer, &tc, &clock);
             for (name, parts) in [
-                ("todos", Some(&parts)),
-                ("esparso", sparse.as_ref()),
+                ("all", Some(&parts)),
+                ("sparse", sparse.as_ref()),
                 ("um", Some(&one)),
             ] {
                 let Some(parts) = parts else { continue };
@@ -167,7 +167,7 @@ impl Checker {
                 self.compared += 1;
                 if got != want {
                     return Err(format!(
-                        "decisão {n}, {viewer:?}, cache {name}: {}",
+                        "decision {n}, {viewer:?}, cache {name}: {}",
                         first_difference(&got, &want)
                     ));
                 }
@@ -177,7 +177,7 @@ impl Checker {
     }
 }
 
-/// Joga uma partida aleatória conferindo cada decisão; devolve (decisões, comparações).
+/// Plays a random game checking every decision; returns (decisions, comparisons).
 fn play(
     heroes: &[HeroDef],
     map: &str,
@@ -186,16 +186,16 @@ fn play(
     seed: u64,
     max_decisions: usize,
 ) -> Result<(usize, usize), String> {
-    let board = Board::builtin(map).map_err(|e| format!("mapa: {e}"))?;
+    let board = Board::builtin(map).map_err(|e| format!("map: {e}"))?;
     let (game, mut st) = create_game(board, heroes, red, blue, GameType::Quick, u128::from(seed))
-        .map_err(|e| format!("criação: {e}"))?;
+        .map_err(|e| format!("creation: {e}"))?;
     st.events = Events::on();
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut checker = Checker::new();
     let mut decisions = 0;
     let mut failure = None;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        // O estado inicial também.
+        // The initial state too.
         if let Err(why) = checker.check(&game, &st, 0, &mut rng) {
             failure = Some(why);
             return;
@@ -214,7 +214,7 @@ fn play(
     }
     outcome
         .map(|()| (decisions, checker.compared))
-        .map_err(|_| format!("pânico na decisão {decisions}"))
+        .map_err(|_| format!("panic at decision {decisions}"))
 }
 
 struct Table {
@@ -256,7 +256,7 @@ fn run(tables: Vec<Table>, heroes: &[HeroDef], first_seed: u64) -> (usize, usize
                             done.1 += compared;
                         }
                         Err(why) => done.2.push(format!(
-                            "{} {:?} contra {:?}, semente {seed}: {why}",
+                            "{} {:?} versus {:?}, seed {seed}: {why}",
                             t.map, t.red, t.blue
                         )),
                     }
@@ -270,8 +270,8 @@ fn run(tables: Vec<Table>, heroes: &[HeroDef], first_seed: u64) -> (usize, usize
     (decisions, compared)
 }
 
-/// As mesas da F3: os heróis que mexem em mais coisas da visão (Razzle de várias peças, NebKher e
-/// seus feitiços, Gydion e o Wish, Emmitt de duas cartas), com mapas de 1 e de 2 faixas.
+/// The F3 tables: the heroes that touch the most parts of the view (multi-piece Razzle, NebKher and
+/// her spells, Gydion and the Wish, two-card Emmitt), with 1-lane and 2-lane maps.
 fn named_tables() -> Vec<Table> {
     let t = |map, red: &[&str], blue: &[&str], max| Table {
         map,
@@ -327,7 +327,7 @@ fn named_tables() -> Vec<Table> {
 fn the_pieces_give_the_same_bytes_as_the_value_view_in_every_decision() {
     let heroes = goa2::data::heroes().unwrap();
     let (decisions, compared) = run(named_tables(), &heroes, 100);
-    println!("mesas da F3: {decisions} decisões, {compared} visões iguais");
+    println!("F3 tables: {decisions} decisions, {compared} equal views");
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn the_pieces_hold_for_every_ready_hero_on_every_map() {
             .map(|h| h.name.as_str())
             .collect(),
     };
-    assert!(pool.len() >= 4, "heróis demais faltando: {pool:?}");
+    assert!(pool.len() >= 4, "too many missing heroes: {pool:?}");
     let games: usize = std::env::var("VIEW_GAMES")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -380,10 +380,10 @@ fn the_pieces_hold_for_every_ready_hero_on_every_map() {
         })
         .collect();
     let (decisions, compared) = run(tables, &all, 1_000);
-    println!("{games} partidas: {decisions} decisões, {compared} visões iguais");
+    println!("{games} games: {decisions} decisions, {compared} equal views");
 }
 
-/// Uma visão de espectador pelo cache, de um cache novo.
+/// A spectator view through the cache, from a new cache.
 fn spectator_text(game: &Game, st: &State) -> String {
     let mut cache = ViewCache::new();
     let (tc, clock) = (Value::Null, Value::Null);
@@ -410,8 +410,8 @@ fn every_builtin_map_has_its_own_mold_and_a_board_with_a_known_name_but_another_
             "{map}"
         );
     }
-    // O molde é por nome de mapa e conferido pelo tamanho: o mapa dos penhascos com o nome da ilha
-    // não pega o molde da ilha.
+    // The template is per map name and checked by size: the cliffs map with the island's name
+    // does not get the island's template.
     let (_, cliffs) = BUILTIN_MAPS
         .iter()
         .find(|(name, _)| *name == "vexing_cliffs")
@@ -421,7 +421,7 @@ fn every_builtin_map_has_its_own_mold_and_a_board_with_a_known_name_but_another_
         spectator_text(&game, &st),
         reference(&game, &st, Viewer::Spectator, &tc, &clock)
     );
-    // E o texto que `json_into` escreve é o de `to_string`.
+    // And the text `json_into` writes is `to_string`'s.
     let value = json!({"a": ["é", "\u{1}", 1.5, null, {"b": "\"x\"\n"}]});
     let mut text = String::new();
     json_into(&mut text, &value);

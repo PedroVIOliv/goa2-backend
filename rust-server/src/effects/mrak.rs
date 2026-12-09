@@ -1,17 +1,17 @@
-//! Efeitos do Mrak. Referência: `goa2/scripts/mrak_effects.py`.
+//! Mrak's effects. Reference: `goa2/scripts/mrak_effects.py`.
 //!
-//! O Mrak controla o campo com fichas Rock (obstáculos comuns, 3 no estoque, saem no fim da
-//! rodada) e com o terreno: a borda do mapa conta como terreno. Os efeitos de um grupo de fichas
-//! (Stomping Step, Ground Shaker, Stone Grip e Fissure) terminam oferecendo a ultimate (Rock and a
-//! Hard Place). A Stone Carapace e a Rock Solid abrem um escudo de descarte nesta rodada
-//! (DISCARD_SHIELD, consultado em `ForceDiscardStep` e na janela de reação).
+//! Mrak controls the field with Rock tokens (ordinary obstacles, 3 in the supply, they leave at the end of the
+//! round) and with terrain: the map's edge counts as terrain. The effects of a group of tokens
+//! (Stomping Step, Ground Shaker, Stone Grip and Fissure) end by offering the ultimate (Rock and a
+//! Hard Place). Stone Carapace and Rock Solid open a discard shield this round
+//! (DISCARD_SHIELD, consulted in `ForceDiscardStep` and in the reaction window).
 
 use super::prelude::*;
 use crate::engine::steps::markers::{
     OfferRockUltimate, PlaceTokenBatch, PlaceTokensInLine, SlotRule, TokenBatch,
 };
 
-/// `_adjacent_to_rock_filter`: pelo menos uma ficha Rock ao lado do candidato (casa ou unidade).
+/// `_adjacent_to_rock_filter`: at least one Rock token next to the candidate (tile or unit).
 fn adjacent_to_rock() -> Filter {
     Filter::CountMatch {
         sub_filters: vec![
@@ -24,7 +24,7 @@ fn adjacent_to_rock() -> Filter {
     }
 }
 
-/// `_adjacent_to_terrain_or_rock`: ao lado de terreno (a borda do mapa conta) ou de uma Rock.
+/// `_adjacent_to_terrain_or_rock`: next to terrain (the map's edge counts) or a Rock.
 fn adjacent_to_terrain_or_rock() -> Filter {
     Filter::Or(vec![
         Filter::AdjacentToTerrain { is_adjacent: true },
@@ -40,7 +40,7 @@ fn excluding(key: Key) -> Filter {
     }
 }
 
-/// `MoveUnitStep(unit_key=..., destination_key=..., is_movement_action=False)`: anda 1 casa.
+/// `MoveUnitStep(unit_key=..., destination_key=..., is_movement_action=False)`: moves 1 tile.
 fn move_one(unit_key: Key, destination_key: Key) -> Frame {
     active_if(
         destination_key,
@@ -52,9 +52,9 @@ fn move_one(unit_key: Key, destination_key: Key) -> Frame {
     )
 }
 
-/// Seismic Slam, Seismic Assault e Epicenter: "Um herói inimigo no raio ao lado de terreno, ou
-/// de uma ficha Rock, descarta uma carta ou é derrotado." A repetição do Epicenter é num alvo
-/// diferente e opcional.
+/// Seismic Slam, Seismic Assault and Epicenter: "An enemy hero in the radius next to terrain, or
+/// a Rock token, discards a card or is defeated." Epicenter's repeat is on a different
+/// target and optional.
 fn seismic_select(output_key: Key, radius: i32, exclude: Option<Key>) -> Frame {
     let mut filters = vec![
         Filter::UnitType(UnitKind::Hero),
@@ -99,8 +99,8 @@ fn seismic(radius: i32, repeat: bool) -> Vec<Frame> {
     steps
 }
 
-/// `_rockslide_steps`: "Você pode mover uma unidade no alcance 1 casa para uma casa ao lado de
-/// terreno, ou de uma ficha Rock."
+/// `_rockslide_steps`: "You may move a unit in range 1 space to a space next to
+/// terrain, or a Rock token."
 fn rockslide_steps(range: i32, unit_key: Key, dest_key: Key) -> Vec<Frame> {
     vec![
         optional(SelectStep::unit(
@@ -143,9 +143,9 @@ fn rockslide(range: i32, repeat: bool) -> Vec<Frame> {
     steps
 }
 
-/// `_stomping_steps`: "Mova uma unidade no raio ao lado de terreno, ou de uma ficha Rock, 1
-/// casa. Coloque uma ficha Rock na casa que ela ocupava." A repetição do Ground Shaker é num
-/// alvo diferente e opcional.
+/// `_stomping_steps`: "Move a unit in the radius next to terrain, or a Rock token, 1
+/// space. Place a Rock token on the space it occupied." Ground Shaker's repeat is on a
+/// different target and optional.
 fn stomping_steps(
     radius: i32,
     unit_key: Key,
@@ -156,7 +156,7 @@ fn stomping_steps(
 ) -> Vec<Frame> {
     let mut unit_filters = vec![Filter::within(radius), adjacent_to_terrain_or_rock()];
     unit_filters.extend(exclude.map(excluding));
-    // A primeira movida é obrigatória; a repetição é opcional.
+    // The first one moved is mandatory; the repeat is optional.
     let step = |select: SelectStep| {
         if exclude.is_none() {
             select.into()
@@ -191,9 +191,9 @@ fn stomping_steps(
             )),
         ),
         move_one(unit_key, dest_key),
-        // A Rock ocupa a casa que ficou vazia.
+        // The Rock takes the tile that was left empty.
         active_if(dest_key, PlaceToken::new(TokenType::Rock, vacated_key)),
-        // A ultimate vem a cada grupo (o Ground Shaker a oferece duas vezes).
+        // The ultimate comes with each group (Ground Shaker offers it twice).
         OfferRockUltimate {
             hex_keys: vacated_keys,
             hexes_key: None,
@@ -227,9 +227,9 @@ fn stomping(radius: i32, repeat: bool) -> Vec<Frame> {
     steps
 }
 
-/// `_rolling_steps`: "Mova qualquer número de casas em linha reta, ignorando obstáculos, sem
-/// passar por mais de N casas vazias." Só as casas vazias do meio contam (a de partida e a de
-/// chegada nunca).
+/// `_rolling_steps`: "Move any number of spaces in a straight line, ignoring obstacles, without
+/// passing through more than N empty spaces." Only the empty tiles in between count (the start tile and the
+/// arrival tile never do).
 fn rolling_steps(me: EntityId, max_empty: u8) -> Vec<Frame> {
     vec![
         optional(SelectStep::hex(
@@ -264,9 +264,9 @@ fn rolling_steps(me: EntityId, max_empty: u8) -> Vec<Frame> {
     ]
 }
 
-/// `_boulder_steps`: "Empurre uma ficha, ou uma unidade inimiga, ao seu lado de 1 a N casas,
-/// ignorando obstáculos; você pode mover até N casas na direção do empurrão, ignorando
-/// obstáculos."
+/// `_boulder_steps`: "Push a token, or an enemy unit, next to you 1 to N spaces,
+/// ignoring obstacles; you may move up to N spaces in the direction of the push, ignoring
+/// obstacles."
 fn boulder_steps(me: EntityId, max_n: i32) -> Vec<Frame> {
     let distances: Vec<(i64, &'static str)> = (1..=max_n as i64).map(|n| (n, "")).collect();
     vec![
@@ -280,7 +280,7 @@ fn boulder_steps(me: EntityId, max_n: i32) -> Vec<Frame> {
             ],
         )
         .into(),
-        // A casa de onde o alvo saiu fixa a direção do movimento que vem depois.
+        // The tile the target left from fixes the direction of the movement that comes after.
         Step::RecordHex {
             unit: UnitRef::Key(Key::BoulderTarget),
             output_key: Key::BoulderTargetOrigin,
@@ -331,8 +331,8 @@ fn boulder_steps(me: EntityId, max_n: i32) -> Vec<Frame> {
     ]
 }
 
-/// O lote da Stone Grip: 3 Rock, cada uma na casa vazia ao lado do herói alvo mais longe de quem
-/// joga.
+/// Stone Grip's batch: 3 Rocks, each on the empty tile next to the target hero farthest from whoever
+/// plays.
 static STONE_GRIP: TokenBatch = TokenBatch {
     token_type: TokenType::Rock,
     hex_keys: &[Key::GripHex0, Key::GripHex1, Key::GripHex2],
@@ -344,8 +344,8 @@ static STONE_GRIP: TokenBatch = TokenBatch {
     placed_flag: None,
 };
 
-/// Stone Grip: "Coloque exatamente 3 fichas Rock em casas vazias ao lado de um herói inimigo no
-/// alcance, o mais longe de você possível." As 3 ou nenhuma.
+/// Stone Grip: "Place exactly 3 Rock tokens on empty spaces next to an enemy hero in
+/// range, as far from you as possible." All 3 or none.
 fn stone_grip(range: i32) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -359,7 +359,7 @@ fn stone_grip(range: i32) -> Vec<Frame> {
         )
         .into(),
         optional(PlaceTokenBatch { batch: &STONE_GRIP }),
-        // A ultimate vem depois do lote inteiro; o lote escreve as mesmas chaves que ela lê.
+        // The ultimate comes after the whole batch; the batch writes the same keys it reads.
         OfferRockUltimate {
             hex_keys: &[Key::GripHex0, Key::GripHex1, Key::GripHex2],
             hexes_key: None,
@@ -368,8 +368,8 @@ fn stone_grip(range: i32) -> Vec<Frame> {
     ]
 }
 
-/// Fissure: ataque 4 ao lado; "depois do ataque, coloque uma ficha Rock em cada uma das três
-/// primeiras casas vazias da linha reta saindo de você na direção do ataque."
+/// Fissure: attack 4 adjacent; "after the attack, place a Rock token on each of the first
+/// three empty spaces in the straight line leaving you in the direction of the attack."
 fn fissure(me: EntityId, damage: i32) -> Vec<Frame> {
     vec![
         SelectStep::unit(
@@ -378,7 +378,7 @@ fn fissure(me: EntityId, damage: i32) -> Vec<Frame> {
             vec![Filter::enemy(), Filter::within(1)],
         )
         .into(),
-        // A casa do alvo fixa a direção antes do ataque (o alvo pode morrer ou se mover).
+        // The target's tile fixes the direction before the attack (the target may die or move).
         Step::RecordHex {
             unit: UnitRef::Key(Key::FissureTarget),
             output_key: Key::FissureDirRef,
@@ -404,15 +404,15 @@ fn fissure(me: EntityId, damage: i32) -> Vec<Frame> {
     ]
 }
 
-/// O escudo de descarte desta rodada, preso à carta: "Se você fosse descartar uma carta da mão,
-/// pode descartar esta no lugar; pode descartar esta para fazer a ação de defesa dela, como se
-/// estivesse na mão."
+/// This round's discard shield, attached to the card: "If you would discard a card from hand,
+/// you may discard this one instead; you may discard this one to do its defense action, as if it
+/// were in hand."
 fn discard_shield(me: EntityId, card: crate::domain::state::CardId) -> Frame {
     let scope = EffectScope {
         shape: Shape::Point,
         range: 0,
         origin: Some(me),
-        affects: AffectsFilter::AllUnits, // o padrão do `EffectScope` (a visão mostra)
+        affects: AffectsFilter::AllUnits, // the `EffectScope` default (the view shows it)
     };
     let effect = ActiveEffect {
         is_active: true,

@@ -1,13 +1,13 @@
-//! O WebSocket do draft (`GET /drafts/{id}/ws?token=`, `server/draft_ws.py`): **só leitura**. Quem
-//! muda o rascunho é o REST; cada mudança manda a `STATE_UPDATE` de cada um a todos os sockets
-//! (`draft_registry`). De entrada só vale `{"type": "GET_VIEW"}`, que pede o estado de novo.
+//! The draft WebSocket (`GET /drafts/{id}/ws?token=`, `server/draft_ws.py`): **read-only**. Whoever
+//! changes the draft is REST; each change sends each one's `STATE_UPDATE` to all the sockets
+//! (`draft_registry`). Of input only `{"type": "GET_VIEW"}` counts, which asks for the state again.
 //!
-//! **Diferenças de propósito do Python** (seção 7 do desenho): link inválido fecha com 4001, 4003
-//! ou 4004 depois do handshake em vez de HTTP 403 (decisão 3 do Jonathan, igual à partida); um
-//! socket novo do mesmo token de jogador derruba o antigo com 4002 (o Python deixa o antigo aberto e
-//! mudo); JSON que não é objeto recebe o `ERROR` de somente leitura (o Python cai em `AttributeError`
-//! e fecha a conexão); `NaN` no JSON é "Invalid JSON"; e o mesmo teto de mensagens por segundo do
-//! WebSocket da partida.
+//! **Intentional differences from Python** (section 7 of the design): an invalid link closes with 4001, 4003
+//! or 4004 after the handshake instead of HTTP 403 (Jonathan's decision 3, same as the game); a new
+//! socket of the same player token drops the old one with 4002 (Python leaves the old one open and
+//! mute); JSON that is not an object receives the read-only `ERROR` (Python falls into `AttributeError`
+//! and closes the connection); `NaN` in the JSON is "Invalid JSON"; and the same cap on messages per second as the
+//! game's WebSocket.
 
 use crate::draft_registry::ConnectFault;
 use crate::live::Out;
@@ -37,7 +37,7 @@ pub async fn draft_ws(
     })
 }
 
-/// A resposta a uma mensagem do cliente: `GET_VIEW` pede o estado; o resto é erro.
+/// The answer to a client message: `GET_VIEW` asks for the state; the rest is an error.
 enum Reply {
     View,
     Error(String),
@@ -93,7 +93,7 @@ async fn serve(
                     socket.close(code, reason).await;
                     break;
                 }
-                // O rascunho soltou este socket (fila cheia) ou saiu da memória.
+                // The draft dropped this socket (full queue) or left memory.
                 None => {
                     socket.close(1013, "Try again later").await;
                     break;
@@ -107,8 +107,8 @@ async fn serve(
                         continue;
                     }
                     Some(Ok(Incoming::Other)) => continue,
-                    // A resposta ao `Close` do cliente (ou o `Close` do erro: 1009 se a mensagem
-                    // passou do teto) só sai na próxima leitura.
+                    // The answer to the client's `Close` (or the error's `Close`: 1009 if the message
+                    // went past the cap) only goes out on the next read.
                     Some(Ok(Incoming::Close) | Err(_)) => {
                         socket.settle().await;
                         break;

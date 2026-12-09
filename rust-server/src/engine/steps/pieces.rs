@@ -1,9 +1,9 @@
-//! Passos do herói de várias peças (a Razzle): escolher a peça que age, ligar uma peça, pôr peças
-//! da reserva no tabuleiro, tirá-las e o empurrão espelhado. Referência: `goa2/engine/steps/
+//! Steps of the multi-piece hero (Razzle): choosing the acting piece, binding a piece, placing pieces
+//! from the supply on the board, removing them and the mirrored push. Reference: `goa2/engine/steps/
 //! pieces.py`.
 //!
-//! Só a Razzle usa. Nenhum destes passos entra no caminho dos outros 31 heróis: o herói de uma
-//! peça sai de `choose_acting_piece` na primeira linha.
+//! Only Razzle uses it. None of these steps enter the path of the other 31 heroes: the single-piece
+//! hero leaves `choose_acting_piece` on the first line.
 
 use crate::domain::board::{Hex, TileId};
 use crate::domain::state::{EntityId, Game, State};
@@ -15,14 +15,14 @@ use crate::engine::steps::Step;
 use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, topology};
 use crate::engine::{rules, steps::movement::MoveUnit};
 
-/// O que `RemoveHeroPieceStep` faz (`mode`).
+/// What `RemoveHeroPieceStep` does (`mode`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum RemoveMode {
-    /// Tira uma peça à escolha (`"choose_one"`).
+    /// Removes one piece of your choice (`"choose_one"`).
     ChooseOne,
-    /// Tira todas menos a que age, sem perguntar (`"all_others"`).
+    /// Removes all but the one acting, without asking (`"all_others"`).
     AllOthers,
-    /// Tira peças à escolha, uma a uma, até sobrar `min_remaining` (`"choose_any"`).
+    /// Removes pieces of your choice, one by one, until `min_remaining` are left (`"choose_any"`).
     ChooseAny,
 }
 
@@ -34,11 +34,11 @@ pub struct RemoveHeroPiece {
     pub min_remaining: u8,
 }
 
-/// `ChooseActingPieceStep`: liga a peça que faz a ação (`acting_piece_id`). Só as peças que podem
-/// fazer a ação em curso entram na escolha (uma peça dentro de uma zona proibida não pode), e
-/// com uma só ela é ligada sem perguntar.
+/// `ChooseActingPieceStep`: binds the piece that does the action (`acting_piece_id`). Only the pieces that can
+/// do the action in progress enter the choice (a piece inside a forbidden zone cannot), and
+/// with a single one it is bound without asking.
 pub fn choose_acting_piece(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
-    // Os outros 31 heróis: nenhuma peça a escolher.
+    // The other 31 heroes: no piece to choose.
     if game.heroes[hero as usize].pieces.is_empty() {
         return StepResult::done();
     }
@@ -72,7 +72,7 @@ fn choose_acting_piece_slow(hero: u8, base: &mut Base, game: &Game, st: &mut Sta
         st.set_acting_piece(Some(p));
         return StepResult::done();
     }
-    // "{nome} at ({q}, {r}, {s})": o texto de cada opção não vai no fio (`SELECT_UNIT`).
+    // "{name} at ({q}, {r}, {s})": each option's text does not go on the wire (`SELECT_UNIT`).
     let options = pieces.into_iter().map(Sel::Entity).collect();
     st.ask(Request::new(
         ReqKind::SelectUnit,
@@ -82,8 +82,8 @@ fn choose_acting_piece_slow(hero: u8, base: &mut Base, game: &Game, st: &mut Sta
     ))
 }
 
-/// `SetActingPieceStep(hero_id, piece_key=...)`: liga a peça guardada no contexto. Sem peça, ou
-/// uma que não é peça no tabuleiro do herói, nada acontece (obrigatório: aborta a ação).
+/// `SetActingPieceStep(hero_id, piece_key=...)`: binds the piece stored in the context. With no piece, or
+/// one that is not a piece on the hero's board, nothing happens (mandatory: aborts the action).
 pub fn set_acting_piece(
     hero: u8,
     piece_key: Key,
@@ -101,8 +101,8 @@ pub fn set_acting_piece(
     StepResult::done()
 }
 
-/// `SpawnHeroPieceStep(hero_id, max_count, radius)`: até `max_count` peças da reserva vão para
-/// casas vazias no raio da peça que age, uma pergunta de cada vez (pode pular).
+/// `SpawnHeroPieceStep(hero_id, max_count, radius)`: up to `max_count` pieces from the supply go to
+/// empty tiles in the radius of the acting piece, one question at a time (may skip).
 #[derive(Copy, Clone, Debug)]
 pub struct SpawnHeroPiece {
     pub hero: u8,
@@ -133,7 +133,7 @@ impl SpawnHeroPiece {
                 let tile = game
                     .board
                     .tile_at(target)
-                    .expect("casa válida está no tabuleiro");
+                    .expect("a valid tile is on the board");
                 st.place(new_piece, tile);
                 let hero_entity = st.hero_entity(self.hero);
                 let hero = self.hero;
@@ -169,8 +169,8 @@ impl SpawnHeroPiece {
         )
     }
 
-    /// `_valid_hexes`: as casas a até `radius` (pela topologia) da peça que age, sem obstáculo para
-    /// quem age; na ordem de `board.tiles` do Python.
+    /// `_valid_hexes`: the tiles within `radius` (by topology) of the acting piece, without an obstacle for
+    /// whoever acts; in Python's `board.tiles` order.
     fn valid_hexes(&self, game: &Game, st: &State) -> Vec<Hex> {
         let Some(origin) = st.hero_pos(self.hero) else {
             return Vec::new();
@@ -239,8 +239,8 @@ impl RemoveHeroPiece {
         )
     }
 
-    /// `remove_piece`: os marcadores postos na peça voltam à reserva, a peça sai do tabuleiro (sem
-    /// derrota nem recompensa) e, se era a que age, solta-se.
+    /// `remove_piece`: the markers placed on the piece go back to the supply, the piece leaves the board (without
+    /// defeat or reward) and, if it was the acting one, is released.
     fn remove_piece(&self, piece: EntityId, game: &Game, st: &mut State) {
         let from = st.pos[piece as usize].map(|t| game.board.tile(t).hex);
         for m in st.markers.iter_mut() {
@@ -264,10 +264,10 @@ impl RemoveHeroPiece {
     }
 }
 
-/// `RazzleMirroredPushStep(hero_id, max_distance)`: empurra uma unidade ao lado da peça que age e
-/// anda a peça, para o lado oposto, a distância que o empurrão de fato deu. A distância escolhida
-/// é uma intenção: obstáculo, borda e topologia param o empurrado antes, e a peça precisa poder
-/// andar exatamente essa distância de volta.
+/// `RazzleMirroredPushStep(hero_id, max_distance)`: pushes a unit next to the acting piece and
+/// moves the piece, to the opposite side, the distance the push actually gave. The chosen distance
+/// is an intention: obstacle, edge and topology stop the pushed one earlier, and the piece must be able to
+/// move exactly that distance back.
 #[derive(Copy, Clone, Debug)]
 pub struct RazzleMirroredPush {
     pub hero: u8,
@@ -275,7 +275,7 @@ pub struct RazzleMirroredPush {
     pub selected: Option<EntityId>,
 }
 
-/// `_PushPreview` mais o destino do espelho (`legal[distance] = (preview, mirror_dest)`).
+/// `_PushPreview` plus the mirror's destination (`legal[distance] = (preview, mirror_dest)`).
 #[derive(Copy, Clone)]
 struct Legal {
     distance: u8,
@@ -301,8 +301,8 @@ impl RazzleMirroredPush {
                 Some(Sel::Entity(t)) if targets.contains(&t) => self.selected = Some(t),
                 _ => return self.target_request(st, targets),
             }
-            // O Python lê a resposta do alvo e já segue para as distâncias: a próxima pergunta é
-            // a de distância, na mesma passada.
+            // Python reads the target's answer and goes straight on to the distances: the next question is
+            // the distance one, in the same pass.
             return self.after_target(base, game, st, actor_piece, actor_hex, None);
         }
         self.after_target(base, game, st, actor_piece, actor_hex, pending)
@@ -359,7 +359,7 @@ impl RazzleMirroredPush {
             }
             return StepResult::then(steps);
         }
-        // A resposta que não é número ("int(selection)" falha) e a que não é legal pedem de novo.
+        // An answer that is not a number ("int(selection)" fails) and one that is not legal ask again.
         let options = legal
             .iter()
             .map(|l| Sel::Int(i64::from(l.distance)))
@@ -381,8 +381,8 @@ impl RazzleMirroredPush {
         ))
     }
 
-    /// `_valid_targets`: as unidades (herói, peça, lacaio) ao lado da peça que age, na ordem das
-    /// chaves de `entity_locations`, que podem ser alvo, empurradas e não são imunes a quem age.
+    /// `_valid_targets`: the units (hero, piece, minion) next to the acting piece, in the order of the
+    /// `entity_locations` keys, that can be targeted, pushed and are not immune to whoever acts.
     fn valid_targets(
         &self,
         game: &Game,
@@ -411,7 +411,7 @@ impl RazzleMirroredPush {
         out
     }
 
-    /// `_legal_distances`: de 0 até `max_distance`, as que o empurrão dá e a peça acompanha.
+    /// `_legal_distances`: from 0 to `max_distance`, those the push gives and the piece follows.
     fn legal_distances(
         &self,
         game: &Game,
@@ -438,7 +438,7 @@ impl RazzleMirroredPush {
         legal
     }
 
-    /// `_preview_push`: quantas casas o empurrão de `distance` anda de fato, e a direção.
+    /// `_preview_push`: how many tiles the push of `distance` actually moves, and the direction.
     fn preview_push(
         &self,
         game: &Game,
@@ -476,8 +476,8 @@ impl RazzleMirroredPush {
         Some(((path.len() - 1) as u8, dir))
     }
 
-    /// `_mirror_destination`: a casa onde a peça para depois de andar `distance` na direção
-    /// oposta, ou `None` se não pode ser movida, não pode andar tanto ou o caminho não está livre.
+    /// `_mirror_destination`: the tile where the piece stops after moving `distance` in the opposite
+    /// direction, or `None` if it cannot be moved, cannot move that far or the path is not free.
     fn mirror_destination(
         &self,
         game: &Game,

@@ -1,10 +1,10 @@
-//! Efeitos de Dodger. Referência: `goa2/scripts/dodger_effects.py`.
+//! Dodger's effects. Reference: `goa2/scripts/dodger_effects.py`.
 //!
-//! Quase tudo conta os nascimentos vazios de uma zona de batalha no raio (`count_empty_spawn_points`
-//! e `adjacent_to_empty_spawn_in_battle_zone`, de `filters/hex.rs`, onde mora também a ultimate
-//! Tide of Darkness: com ela toda casa conta). As cartas que dependem disso decidem ao montar os
-//! passos, como no Python. Os ataques escolhem o modo ("ataque ao lado" ou "herói com descarte") e
-//! `necromancy`/`necromastery` renascem um lacaio (`RespawnMinionAtHex`, modo `lane_bound`).
+//! Almost everything counts the empty spawn points of a battle zone in the radius (`count_empty_spawn_points`
+//! and `adjacent_to_empty_spawn_in_battle_zone`, from `filters/hex.rs`, which is also home to the ultimate
+//! Tide of Darkness: with it every tile counts). The cards that depend on this decide when building the
+//! steps, as in Python. The attacks choose the mode ("adjacent attack" or "hero with discard") and
+//! `necromancy`/`necromastery` respawn a minion (`RespawnMinionAtHex`, `lane_bound` mode).
 
 use super::prelude::*;
 use crate::data::Stat;
@@ -36,8 +36,8 @@ fn excluding(key: Key) -> Filter {
     }
 }
 
-/// `AttackSequenceStep(damage=..., range_val=..., is_ranged=True)`: o ataque de Dodger é sempre
-/// marcado como à distância, também o que vale para quem está ao lado.
+/// `AttackSequenceStep(damage=..., range_val=..., is_ranged=True)`: Dodger's attack is always
+/// marked as ranged, including the one that applies to whoever is adjacent.
 fn attack(damage: i32, range: i32) -> AttackSequence {
     AttackSequence {
         is_ranged: true,
@@ -45,7 +45,7 @@ fn attack(damage: i32, range: i32) -> AttackSequence {
     }
 }
 
-/// O ataque a um herói no alcance com carta no descarte.
+/// The attack on a hero in range with a card in the discard.
 fn discard_hero_attack(stats: CardStats) -> AttackSequence {
     AttackSequence {
         target_filters: vec![Filter::UnitType(UnitKind::Hero), has_discard()],
@@ -53,8 +53,8 @@ fn discard_hero_attack(stats: CardStats) -> AttackSequence {
     }
 }
 
-/// `AREA_STAT_MODIFIER` "neste turno, heróis inimigos no raio": `stat_value` de ataque, com a
-/// carta de origem e o raio da carta.
+/// `AREA_STAT_MODIFIER` "this turn, enemy heroes in the radius": attack `stat_value`, with the
+/// source card and the card's radius.
 fn area_effect(
     play: &Play,
     stats: CardStats,
@@ -76,12 +76,12 @@ fn area_effect(
     create_effect_step(play.card, effect)
 }
 
-/// `_has_ultimate`: o herói chegou ao nível 8.
+/// `_has_ultimate`: the hero reached level 8.
 fn level_8(play: &Play) -> bool {
     play.st.heroes[play.hero as usize].level >= 8
 }
 
-/// `_count_empty_spawn_points(...) >= 2` com o raio da carta.
+/// `_count_empty_spawn_points(...) >= 2` with the card's radius.
 fn two_empty_spawn_points(play: &Play, stats: CardStats) -> bool {
     count_empty_spawn_points(
         play.game,
@@ -100,8 +100,8 @@ fn set_self(play: &Play) -> Frame {
     .into()
 }
 
-/// Shield of Decay, Vampiric Shield, Aegis of Doom: `bonus` de defesa com 2 nascimentos vazios no
-/// raio, na zona de batalha.
+/// Shield of Decay, Vampiric Shield, Aegis of Doom: defense `bonus` with 2 empty spawn points in the
+/// radius, in the battle zone.
 fn spawn_point_defense(play: &Play, stats: CardStats, bonus: i64) -> Vec<Frame> {
     if two_empty_spawn_points(play, stats) {
         vec![
@@ -116,7 +116,7 @@ fn spawn_point_defense(play: &Play, stats: CardStats, bonus: i64) -> Vec<Frame> 
     }
 }
 
-/// Dark Ritual, Darker Ritual: com 2 nascimentos vazios no raio, `coins` moedas.
+/// Dark Ritual, Darker Ritual: with 2 empty spawn points in the radius, `coins` coins.
 fn ritual(play: &Play, stats: CardStats, coins: u8) -> Vec<Frame> {
     if !two_empty_spawn_points(play, stats) {
         return Vec::new();
@@ -131,9 +131,9 @@ fn ritual(play: &Play, stats: CardStats, coins: u8) -> Vec<Frame> {
     ]
 }
 
-/// Death Trap: um herói inimigo no raio ao lado de um nascimento vazio da zona de batalha
-/// descarta uma carta. Os alvos válidos saem na montagem; os outros heróis inimigos entram na
-/// lista de exclusão do filtro.
+/// Death Trap: an enemy hero in the radius next to an empty spawn point of the battle zone
+/// discards a card. The valid targets come out at build time; the other enemy heroes go into the
+/// filter's exclusion list.
 fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
     let radius = stats.radius.unwrap_or(0);
     let (game, st) = (play.game, play.st);
@@ -150,7 +150,7 @@ fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
         if hero.team == my_team {
             continue;
         }
-        // `get_piece_ids`: cada peça no tabuleiro conta (o herói de várias peças dá uma por peça).
+        // `get_piece_ids`: each piece on the board counts (the multi-piece hero gives one per piece).
         for entity in st.piece_ids(game, h as u8) {
             let Some(at) = st.pos[entity as usize] else {
                 continue;
@@ -201,8 +201,8 @@ fn death_trap(play: &Play, stats: CardStats) -> Vec<Frame> {
     steps
 }
 
-/// Littlefinger of Death, Finger of Death: escolhe entre atacar uma unidade ao lado ou um herói
-/// no alcance com carta no descarte.
+/// Littlefinger of Death, Finger of Death: chooses between attacking a unit next to you or a hero
+/// in range with a card in the discard.
 fn finger_of_death(stats: CardStats) -> Vec<Frame> {
     vec![
         SelectStep::number(
@@ -218,7 +218,7 @@ fn finger_of_death(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Middlefinger of Death: um dos dois ataques primeiro e, se quiser, o outro noutro alvo.
+/// Middlefinger of Death: one of the two attacks first and, if wanted, the other on another target.
 fn middlefinger_of_death(stats: CardStats) -> Vec<Frame> {
     let damage = stats.primary_value;
     vec![
@@ -233,7 +233,7 @@ fn middlefinger_of_death(stats: CardStats) -> Vec<Frame> {
         .into(),
         check(Key::MfodChoice, 1, Key::ChoseMeleeFirst),
         check(Key::MfodChoice, 2, Key::ChoseRangedFirst),
-        // Caminho A: o ataque ao lado primeiro.
+        // Path A: the adjacent attack first.
         active_if(Key::ChoseMeleeFirst, attack(damage, 1)),
         active_if(
             Key::ChoseMeleeFirst,
@@ -256,7 +256,7 @@ fn middlefinger_of_death(stats: CardStats) -> Vec<Frame> {
                 ..attack(damage, stats.range)
             },
         ),
-        // Caminho B: o herói com descarte primeiro.
+        // Path B: the hero with a discard first.
         active_if(Key::ChoseRangedFirst, discard_hero_attack(stats)),
         active_if(
             Key::ChoseRangedFirst,
@@ -276,8 +276,8 @@ fn middlefinger_of_death(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Dread Razor: ataca uma unidade ao lado; ao lado de um nascimento vazio da zona de batalha,
-/// pode atacar uma unidade no alcance.
+/// Dread Razor: attacks a unit next to you; next to an empty spawn point of the battle zone,
+/// may attack a unit in range.
 fn dread_razor(play: &Play, stats: CardStats) -> Vec<Frame> {
     let (game, st) = (play.game, play.st);
     let can_ranged = !st.battle_zones.is_empty()
@@ -301,7 +301,7 @@ fn dread_razor(play: &Play, stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// A casa de destino do lacaio que a caveira move: a 1 casa dele, livre e não ao lado de Dodger.
+/// The destination tile of the minion that the skull moves: 1 tile from it, free and not next to Dodger.
 fn skull_destination(prompt: &'static str, dest: Key, minion: Key) -> SelectStep {
     SelectStep::hex(
         prompt,
@@ -327,8 +327,8 @@ fn skull_move(minion: Key, dest: Key) -> Step {
     })
 }
 
-/// Burning Skull: depois do ataque, move até 1 lacaio ao lado 1 casa, para uma casa fora do
-/// alcance de quem a joga.
+/// Burning Skull: after the attack, moves up to 1 adjacent minion 1 tile, to a tile out of the
+/// range of whoever plays it.
 fn burning_skull(stats: CardStats) -> Vec<Frame> {
     vec![
         attack(stats.primary_value, stats.range).into(),
@@ -353,7 +353,7 @@ fn burning_skull(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Blazing Skull: como a Burning Skull, com até 2 lacaios.
+/// Blazing Skull: like Burning Skull, with up to 2 minions.
 fn blazing_skull(stats: CardStats) -> Vec<Frame> {
     vec![
         attack(stats.primary_value, stats.range).into(),
@@ -387,8 +387,8 @@ fn blazing_skull(stats: CardStats) -> Vec<Frame> {
     ]
 }
 
-/// Necromancy, Necromastery: renasce um lacaio do time num nascimento amigo vazio da zona de
-/// batalha, a até `max_range` casas. Sem lacaio na reserva, nada.
+/// Necromancy, Necromastery: respawns a team minion on an empty friendly spawn point of the
+/// battle zone, within `max_range` tiles. With no minion in the supply, nothing.
 fn respawn(play: &Play, max_range: i32) -> Vec<Frame> {
     let team = play.game.heroes[play.hero as usize].team;
     let st = play.st;
@@ -424,8 +424,8 @@ impl HeroEffects for Dodger {
                 EffectType::AreaStatModifier,
                 Some((Stat::Attack, -4)),
             )],
-            // As três defesas só têm o gancho de defesa; a ultimate é passiva (as outras cartas a
-            // leem ao montar os passos e os filtros de casa, `has_tide_of_darkness`).
+            // The three defenses only have the defense hook; the ultimate is passive (the other cards
+            // read it when building the steps and the tile filters, `has_tide_of_darkness`).
             "shield_of_decay" | "vampiric_shield" | "aegis_of_doom" | "tide_of_darkness" => {
                 Vec::new()
             }
@@ -449,7 +449,7 @@ impl HeroEffects for Dodger {
             "necromancy" => respawn(play, 1),
             "necromastery" => respawn(play, stats.radius.unwrap_or(0)),
             "darkest_ritual" => {
-                // As duas cláusulas leem o herói em `self`: ele entra sempre, também sem moedas.
+                // Both clauses read the hero in `self`: he always enters, even without coins.
                 let mut steps = vec![set_self(play)];
                 if two_empty_spawn_points(play, stats) {
                     steps.push(

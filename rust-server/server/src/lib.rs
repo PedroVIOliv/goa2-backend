@@ -1,8 +1,8 @@
-//! Servidor REST e WebSocket do Guards of Atlantis II sobre o motor `goa2`.
+//! REST and WebSocket server of Guards of Atlantis II on top of the `goa2` engine.
 //!
-//! Só entrada e saída: rotas, WebSocket, a tarefa de cada partida, o registro, os tokens. A regra
-//! do jogo, a sessão (`session`), a visão (`view`) e o filtro de visibilidade (`visibility`) são
-//! do motor. O desenho está em `docs/pesquisa/servidor-rust.md`.
+//! Only input and output: routes, WebSocket, each game's task, the registry, the tokens. The game
+//! rule, the session (`session`), the view (`view`) and the visibility filter (`visibility`) belong
+//! to the engine. The design is in `docs/pesquisa/servidor-rust.md`.
 
 pub mod bot_spec;
 pub mod bots;
@@ -41,8 +41,8 @@ use axum::routing::{delete, get, patch, post};
 use registry::Registry;
 use std::sync::Arc;
 
-/// As rotas do servidor. As de administração (`/replays`, `/shares`, `/bug-reports`) só são
-/// registradas com `GOA2_REPLAY_API` ou `GOA2_ADMIN_TOKEN`: sem elas a visão onisciente não existe.
+/// The server's routes. The admin ones (`/replays`, `/shares`, `/bug-reports`) are only
+/// registered with `GOA2_REPLAY_API` or `GOA2_ADMIN_TOKEN`: without them the omniscient view does not exist.
 pub fn app(registry: Arc<Registry>) -> Router {
     let admin = registry.config.admin != config::Admin::Off;
     let router = Router::new()
@@ -85,7 +85,7 @@ pub fn app(registry: Arc<Registry>) -> Router {
         .route("/games/{id}/ws", get(ws::game_ws))
         .route("/games/{id}/share", post(rest_replay::create_player_share))
         .route("/games/{id}/bug-reports", post(rest_bugs::submit))
-        // O token do link é a credencial: quem recebe o link não é administrador.
+        // The link's token is the credential: whoever receives the link is not an administrator.
         .route("/shared/{token}", get(rest_replay::shared_meta))
         .route("/shared/{token}/state", get(rest_replay::shared_state));
     let router = if admin {
@@ -111,7 +111,7 @@ pub fn app(registry: Arc<Registry>) -> Router {
     let router = router
         .fallback(rest::not_found)
         .method_not_allowed_fallback(rest::method_not_allowed);
-    // O CORS fica por fora de tudo, inclusive do 404 e do 405 (`app.add_middleware` do Python).
+    // CORS sits outside everything, including the 404 and the 405 (Python's `app.add_middleware`).
     let router = match cors {
         Some(cors) => router.layer(axum::middleware::from_fn_with_state(cors, cors::layer)),
         None => router,
