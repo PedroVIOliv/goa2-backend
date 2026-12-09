@@ -7,7 +7,7 @@
 
 use super::prelude::*;
 use crate::data::{CardState, Rune};
-use crate::domain::state::EntityId;
+use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::filters::UnitKind;
 use crate::engine::steps::runes::ChooseRune;
 
@@ -38,6 +38,13 @@ fn active_runes(play: &Play) -> Active {
         }
     }
     Active(bits)
+}
+
+/// `bool(active_runes(state, card, {}))`: só a runa do turno, sem as do contexto.
+pub(super) fn turn_rune_active(game: &Game, st: &State, card: CardId) -> bool {
+    game.card_owner(card)
+        .and_then(|h| st.heroes[h as usize].rune_slots)
+        .is_some_and(|slots| slot_rune(&slots, st.turn).is_some())
 }
 
 /// `rune_slots.get(state.turn)`: as vezes vão de 1 a 4.

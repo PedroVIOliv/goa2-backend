@@ -10,20 +10,28 @@
 //! - `moves`: a lista de lances no formato do `meta.json`;
 //! - `net`: a rede (B5), a conta à mão sobre os pesos de um arquivo simples;
 //! - `npz`: `.npz` e `.npy` (leitura e escrita), o formato que o treino lê;
-//! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`).
+//! - `record`: a gravação de uma partida (`policy-*.npz`, `value-*.npz`, `meta.json`);
+//! - `thumb`: a regra de bolso (`HeuristicAgent`), parte 1: o planejamento. Lê o texto das cartas
+//!   (`text`), o risco de esquiva (`dodge`) e o que se sabe em público do baralho inimigo
+//!   (`knowledge`).
 
 pub mod agent;
+mod dodge;
 pub mod driver;
+mod knowledge;
 pub mod moves;
 pub mod net;
 pub mod npz;
 pub mod random;
 pub mod record;
 pub mod tape;
+mod text;
+pub mod thumb;
 
 pub use agent::{Agent, Answer, Ask, Move, Plan};
 pub use driver::{DriveError, Limits, MoveLog, Observer, Outcome, Reason, Winner, play, winner_of};
 pub use random::RandomBot;
+pub use thumb::{Config, Coverage, Scored, Thumb};
 
 use goa2::data::HeroDef;
 use goa2::domain::board::Board;
@@ -41,5 +49,8 @@ pub fn create(
     world_seed: u64,
 ) -> Result<(Game, State), SetupError> {
     let board = Board::builtin(map)?;
-    create_game(board, heroes, red, blue, game_type, u128::from(world_seed))
+    let (mut game, st) = create_game(board, heroes, red, blue, game_type, u128::from(world_seed))?;
+    // O bot lê as cartas reveladas em público (o risco de esquiva): a partida as guarda.
+    game.tracks_reveals = true;
+    Ok((game, st))
 }

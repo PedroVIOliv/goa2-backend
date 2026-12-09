@@ -849,6 +849,7 @@ impl RevealAndResolveGuess {
         }
         let actual = game.cards[card as usize].color;
         let correct = Some(guessed) == actual;
+        st.record_reveal(game, victim, card);
         let flag = |on: bool| if on { Val::Bool(true) } else { Val::None };
         st.ctx.set(self.correct_key, flag(correct));
         st.ctx.set(self.wrong_key, flag(!correct));

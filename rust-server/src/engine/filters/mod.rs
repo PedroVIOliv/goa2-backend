@@ -442,6 +442,16 @@ impl Filter {
         self.bind_at(game, st, None)
     }
 
+    /// `all(f.apply(candidate, state, ctx) for f in filters)`: o candidato passa por todos os
+    /// filtros, medidos de quem age (`State::current_actor`) e lidos do contexto de `st`. É a
+    /// pergunta "esta unidade é um alvo válido destes filtros" fora de um `SelectStep`: o que um
+    /// ataque faz com `target_filters`, ou a regra de mira de uma carta.
+    pub fn all_pass(filters: &[Filter], game: &Game, st: &State, candidate: Cand) -> bool {
+        filters
+            .iter()
+            .all(|f| f.bind(game, st).check(game, st, candidate))
+    }
+
     /// `bind` dentro de um `CountMatchFilter`: `cmf_origin` é a casa do candidato dele, que o
     /// Python publica no contexto em `_cmf_origin_hex` enquanto conta.
     fn bind_at(&self, game: &Game, st: &State, cmf_origin: Option<Hex>) -> Bound {

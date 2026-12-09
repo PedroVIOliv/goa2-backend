@@ -1,0 +1,916 @@
+//! A regra de bolso (`HeuristicAgent`): o bot que escolhe por notas fixas, sem busca.
+//!
+//! Referência: `automata/agents/heuristic_agent.py`. Esta é a parte 1 (B3a): o planejamento
+//! inteiro (`choose_planning`, `score_card`, `card_actions` e o que eles chamam). A parte 2
+//! traz as respostas a pedidos (`choose_input`, `score_option`, os ensaios de opção e de upgrade).
+//!
+//! O sorteio é o do Python, na mesma ordem: um gerador por herói, semeado como a produção
+//! (`semente_da_partida * 16 + índice`). Cada carta da mão gasta um `random()` (2 palavras de 32
+//! bits) mesmo quando a nota dela não decide nada; as notas não sorteiam.
+//!
+//! Onde o Python reconhece o texto de uma carta por nome de classe ou por texto (`isinstance`, o
+//! prompt "Select tokens to clear."), aqui o motor entrega um tipo (`Step`, `Key`): a leitura do
+//! texto das cartas está em `text.rs`. Os três caches por efeito do Python (`_TARGET_RULE_EFFECTS`,
+//! `_COPY_EFFECTS`, `_PLAIN_TEXT_EFFECTS`, que crescem sem teto) são tabelas de tamanho fixo, uma
+//! entrada por carta, preenchidas na primeira pergunta.
+
+use crate::agent::Plan;
+use crate::dodge::{self, DodgeContext};
+use goa2::data::{Action, Stat};
+use goa2::domain::board::{Hex, SpawnKind, Team, TileId};
+use goa2::domain::state::{CardId, EntityId, Game, State, TokenType};
+use goa2::effects::compute_card_stats;
+use goa2::engine::combat::is_immune_to_actor;
+use goa2::engine::{rules, topology};
+use goa2::py::PyRandom;
+
+/// `CHOOSE_ACTION` priority: o que cada ação vale quando nenhuma regra própria a pontua.
+fn action_priority(action: Action) -> f64 {
+    match action {
+        Action::Attack => 5.0,
+        Action::Skill => 4.0,
+        Action::Movement => 3.0,
+        // O motor já provou que há zona segura quando oferece a viagem rápida.
+        Action::FastTravel => 3.5,
+        Action::Defense => 2.0,
+        Action::Clear => 1.0,
+        Action::Hold | Action::DefenseSkill => 0.0,
+    }
+}
+
+/// `_CONTACT_DISTANCE`: sem herói inimigo a esta distância não há luta a preparar.
+const CONTACT_DISTANCE: i32 = 6;
+const LIVE_ADVANCE_BONUS: f64 = 0.5;
+const LIVE_KEEP_ATTACK_PENALTY: f64 = 0.5;
+const LIVE_OPENING_BONUS: f64 = 1.5;
+/// `_LIVE_OPENING_CARD_IDS`: o que Gydion, Snorri, Ignatia e Silverarrow querem na rodada 1.
+const LIVE_OPENING_CARD_IDS: [&str; 4] = [
+    "prepare_spells",
+    "inscribe_the_runes",
+    "equilibrium",
+    "trailblazer",
+];
+
+/// De onde sai a peça de uma carta de peças e onde ela pode ser posta (`_PIECE_CARDS`).
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Reach {
+    /// Qualquer casa no raio da carta.
+    Radius,
+    /// Ao lado do herói.
+    Adjacent,
+    /// Ao lado do herói, ou num ponto de nascimento no raio.
+    AdjacentOrSpawn,
+}
+
+/// A peça que a carta traz: uma ficha de um tipo, ou a Turret do Trinkets.
+#[derive(Copy, Clone)]
+enum Piece {
+    Token(TokenType),
+    Turret,
+}
+
+/// `_PIECE_CARDS`: as cartas que trazem as peças de um herói.
+fn piece_card(id: &str) -> Option<(Piece, Reach)> {
+    Some(match id {
+        "dragon_bond" => (Piece::Token(TokenType::Pyro), Reach::Radius), // Widget
+        "awaken" => (Piece::Token(TokenType::Zombie), Reach::AdjacentOrSpawn), // Mortimer
+        "mystic_saplings" => (Piece::Token(TokenType::Tree), Reach::Radius), // Wuk
+        "salvage_parts" => (Piece::Turret, Reach::Adjacent),             // Trinkets
+        _ => return None,
+    })
+}
+
+/// Como o bot é configurado (os `kwargs` do `HeuristicAgent`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// `live_hints`: as dicas do bot que as pessoas enfrentam. O treino e a busca não as usam.
+    pub live_hints: bool,
+    /// `exact_cards`: pergunta ao menu de ação do motor, numa cópia, o que cada carta oferece.
+    pub exact_cards: bool,
+    /// `card_rules`: lê o texto das cartas (regras de mira, Reload!, a primeira escolha da habilidade).
+    pub card_rules: bool,
+    /// `try_options` (parte 2): ensaia os modos de "escolha um" e qual feitiço lançar.
+    pub try_options: bool,
+    /// `try_upgrades` (parte 2): escolhe cada upgrade jogando a próxima rodada numa cópia.
+    pub try_upgrades: bool,
+}
+
+impl Config {
+    /// O agente do servidor ao vivo (`server/bot_factory.py`): `HeuristicAgent(seed, live_hints=True,
+    /// exact_cards=True, try_upgrades=True)`. Pergunta ao menu de ação do motor o que cada carta
+    /// oferece, em vez de confiar só nas contas rápidas.
+    pub fn live() -> Config {
+        Config {
+            exact_cards: true,
+            ..Config::production()
+        }
+    }
+
+    /// O agente que o gerador de produção cria: `HeuristicAgent(seed, live_hints=True,
+    /// try_upgrades=True)`; o resto no padrão do Python.
+    pub fn production() -> Config {
+        Config {
+            live_hints: true,
+            exact_cards: false,
+            card_rules: true,
+            try_options: true,
+            try_upgrades: true,
+        }
+    }
+}
+
+/// O que o texto de um efeito já mostrou, por carta (os caches por efeito do Python): `None` é
+/// "ainda não perguntado".
+#[derive(Clone, Debug)]
+pub(crate) struct Memos {
+    /// `_TARGET_RULE_EFFECTS`: a carta tem regras de mira de ataque.
+    pub(crate) target_rules: Vec<Option<bool>>,
+    /// `_COPY_EFFECTS`: a carta executa a ação primária de outra.
+    pub(crate) copies: Vec<Option<bool>>,
+    /// `_PLAIN_TEXT_EFFECTS`: o texto abre com um ataque simples ou uma ação sem escolha.
+    pub(crate) plain: Vec<Option<bool>>,
+}
+
+/// A regra de bolso: um gerador por herói e a configuração.
+pub struct Thumb {
+    pub(crate) rngs: Vec<PyRandom>,
+    pub config: Config,
+    pub(crate) memos: Memos,
+    /// Com a conferência ligada (`Thumb::trace_text`), cada resposta de `text_open` na ordem em
+    /// que o Python a devolveu (as de dentro de outra antes da de fora): o `internos` gravado.
+    pub(crate) text_trace: Option<Vec<(CardId, Option<bool>)>>,
+    /// Contadores de cobertura (só para a conferência): quantas vezes cada caminho específico de
+    /// herói foi percorrido.
+    pub(crate) coverage: Option<Coverage>,
+}
+
+/// Quantas vezes cada caminho próprio de herói foi percorrido, por nome do caminho (a cobertura
+/// que o teste guiado confere: ver `docs/pesquisa/bot-no-rust.md`, seção 3.7). Só existe com a
+/// conferência ligada: desligada, nada é contado nem alocado.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Coverage(pub std::collections::BTreeMap<String, u32>);
+
+impl Coverage {
+    pub fn hit(&mut self, path: impl Into<String>) {
+        self.add(path, 1);
+    }
+
+    pub fn add(&mut self, path: impl Into<String>, n: u32) {
+        if n > 0 {
+            *self.0.entry(path.into()).or_default() += n;
+        }
+    }
+
+    pub fn merge(&mut self, other: &Coverage) {
+        for (path, n) in &other.0 {
+            *self.0.entry(path.clone()).or_default() += n;
+        }
+    }
+}
+
+impl Thumb {
+    /// Um gerador por herói da mesa, com as sementes da produção.
+    pub fn new(game: &Game, world_seed: u64, config: Config) -> Thumb {
+        let cards = game.cards.len();
+        Thumb {
+            rngs: (0..game.heroes.len())
+                .map(|i| PyRandom::from_int(u128::from(world_seed) * 16 + i as u128))
+                .collect(),
+            config,
+            memos: Memos {
+                target_rules: vec![None; cards],
+                copies: vec![None; cards],
+                plain: vec![None; cards],
+            },
+            text_trace: None,
+            coverage: None,
+        }
+    }
+
+    /// Liga a gravação das respostas de `text_open` (para a conferência com o Python).
+    pub fn trace_text(&mut self, on: bool) {
+        self.text_trace = on.then(Vec::new);
+    }
+
+    /// As respostas de `text_open` gravadas desde a última vez, na ordem.
+    pub fn take_text_trace(&mut self) -> Vec<(CardId, Option<bool>)> {
+        self.text_trace
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Liga a contagem de cobertura.
+    pub fn track_coverage(&mut self, on: bool) {
+        self.coverage = on.then(Coverage::default);
+    }
+
+    pub fn coverage(&self) -> Option<&Coverage> {
+        self.coverage.as_ref()
+    }
+
+    pub(crate) fn covered(&mut self, hit: impl FnOnce(&mut Coverage)) {
+        if let Some(c) = self.coverage.as_mut() {
+            hit(c);
+        }
+    }
+
+    /// Palavras de 32 bits que o gerador do herói já gastou.
+    pub fn words_drawn(&self, hero: u8) -> u64 {
+        self.rngs[hero as usize].words_drawn()
+    }
+
+    /// Gasta palavras do gerador do herói até ele ter gasto `words` (a conferência leva o gerador
+    /// ao ponto gravado quando as decisões de pedido, da parte 2, ainda não o gastam).
+    pub fn advance_to(&mut self, hero: u8, words: u64) {
+        let rng = &mut self.rngs[hero as usize];
+        while rng.words_drawn() < words {
+            rng.getrandbits(32);
+        }
+    }
+
+    // --- planejamento ---------------------------------------------------------------------
+
+    /// `choose_planning`: a carta de maior nota; empate decidido por sorteio. Mão vazia, passa.
+    pub fn choose_planning(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
+        self.plan_scored(game, st, hero, None)
+    }
+
+    /// `choose_planning`, guardando em `scores` a nota de cada carta da mão, na ordem da mão (a
+    /// conferência compara as notas, não só a carta escolhida).
+    pub fn plan_scored(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        mut scores: Option<&mut Vec<f64>>,
+    ) -> Plan {
+        let hand = &st.heroes[hero as usize].hand;
+        if let Some(out) = scores.as_mut() {
+            out.clear();
+        }
+        // Os inimigos não dependem da carta: uma vez para a mão toda.
+        let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
+        let mut best: Option<(CardId, f64, f64)> = None;
+        for &card in hand {
+            let score = self.score_card(game, st, hero, card, Some(&enemies));
+            if let Some(out) = scores.as_mut() {
+                out.push(score);
+            }
+            // Cada carta gasta o sorteio dela, mesmo quando a nota já decidiu (a ordem do Python).
+            let tie = self.rngs[hero as usize].random();
+            if best.is_none_or(|(_, s, t)| (score, tie) > (s, t)) {
+                best = Some((card, score, tie));
+            }
+        }
+        best.map_or(Plan::Pass, |(card, _, _)| Plan::Commit(card))
+    }
+
+    /// A nota de cada carta da mão na ordem da mão, sem sortear: o que a busca usa de prior
+    /// (`HeuristicPrior.score`). `out` é limpo antes.
+    pub fn score_hand(&mut self, game: &Game, st: &State, hero: u8, out: &mut Vec<f64>) {
+        out.clear();
+        let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
+        for &card in &st.heroes[hero as usize].hand {
+            out.push(self.score_card(game, st, hero, card, Some(&enemies)));
+        }
+    }
+
+    /// `score_card`: a nota de comprometer `card`. Não sorteia; quem chama desempata.
+    /// `enemies`: `enemy_positions` do time do herói, quando se pontua a mão toda no mesmo estado.
+    pub fn score_card(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        enemies: Option<&[TileId]>,
+    ) -> f64 {
+        let scored = self.card_actions(game, st, hero, card, enemies);
+        if scored.is_empty() {
+            return 0.0;
+        }
+        let mut best = scored
+            .iter()
+            .map(|s| s.score)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if !scored.iter().any(|s| s.primary && s.score == best) {
+            // O texto da carta em geral só resolve em ação primária: um desempate, não uma
+            // penalidade que esconda uma ação secundária mais forte.
+            best = best.next_down();
+        }
+        if self.config.live_hints {
+            let positions = hero_positions(game, st, hero);
+            best += self.live_card_hint(game, st, hero, card, &positions, &scored);
+        }
+        best
+    }
+
+    /// `card_actions`: `(nota, é primária, ação)` de cada ação que a carta pode fazer aqui, como a
+    /// nota as vê.
+    pub fn card_actions(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        enemies: Option<&[TileId]>,
+    ) -> Vec<Scored> {
+        let team = game.heroes[hero as usize].team;
+        let positions = hero_positions(game, st, hero);
+        let own_enemies;
+        let enemies = match enemies {
+            Some(e) => e,
+            None => {
+                own_enemies = enemy_positions(game, st, team);
+                &own_enemies
+            }
+        };
+        let nearest = positions
+            .iter()
+            .flat_map(|&p| enemies.iter().map(move |&e| (p, e)))
+            .map(|(p, e)| topology::distance(game, st, hex(game, p), hex(game, e), &[]))
+            .min()
+            .unwrap_or(topology::INF);
+
+        let me = st.hero_entity(hero);
+        let stats = compute_card_stats(game, st, me, card);
+        let def = &game.cards[card as usize];
+        let mut actions: Vec<(Action, i32, bool)> = Vec::new();
+        let primary = match def.primary_action {
+            Some(Action::DefenseSkill) => Some(Action::Skill),
+            other => other,
+        };
+        if let Some(primary) = primary.filter(|a| *a != Action::Defense) {
+            actions.push((primary, stats.primary_value, true));
+        }
+        for &(action, base) in &def.secondary_actions {
+            if action == Action::Defense {
+                continue;
+            }
+            let mut value = i32::from(base);
+            if matches!(action, Action::Attack | Action::Movement) {
+                let stat = if action == Action::Attack {
+                    Stat::Attack
+                } else {
+                    Stat::Movement
+                };
+                value = rules::computed_stat_card(game, st, me, stat, value, Some(card));
+            }
+            actions.push((action, value, false));
+        }
+
+        let mut scored = Vec::new();
+        let mut dodge_context = DodgeContext::new(game);
+        let offered = self
+            .config
+            .exact_cards
+            .then(|| self.engine_offered_actions(game, st, hero, card))
+            .flatten();
+        for (mut action, mut value, is_primary) in actions {
+            if offered
+                .as_ref()
+                .is_some_and(|offered| !offered.contains(&action))
+            {
+                continue;
+            }
+            let (mut attack_card, mut attack_range) = (card, stats.range);
+            // O que o texto da própria carta pode fazer aqui (`None`: não lido).
+            let mut text_open: Option<bool> = None;
+            let mut spells: Vec<CardId> = Vec::new();
+            if is_primary
+                && self.config.card_rules
+                && matches!(action, Action::Attack | Action::Skill)
+            {
+                text_open = self.text_open(game, st, hero, card, Some(&mut spells));
+                if text_open == Some(false) && offered.is_none() {
+                    continue; // nada a fazer: o menu não a ofereceria
+                }
+            }
+            // A carta com o feitiço lido virado para cima, quando ele manda a nota.
+            let mut view: Option<State> = None;
+            if action == Action::Skill && is_primary && self.config.card_rules {
+                // Reload!: a habilidade executa a ação primária de outra carta; uma escola de
+                // feitiços lança um feitiço. Um ataque com alvo ali vale como esse ataque (o mais
+                // forte, nos feitiços).
+                let copied = self.copied_primary_card(game, st, hero, card);
+                let (candidates, from_spells): (Vec<CardId>, bool) = match copied {
+                    Some(c) => (vec![c], false),
+                    None => (spells.clone(), true),
+                };
+                for other in candidates {
+                    // O feitiço pronto está virado para baixo no livro; o Python o lê virado para cima.
+                    let candidate_view = from_spells.then(|| face_up(st, other));
+                    let seen = candidate_view.as_ref().unwrap_or(st);
+                    if rules::current_primary(game, seen, other) != Some(Action::Attack) {
+                        continue;
+                    }
+                    let other_stats = compute_card_stats(game, seen, me, other);
+                    let other_value = other_stats.primary_value;
+                    let beats = other_value > if action == Action::Attack { value } else { -1 };
+                    if beats
+                        && (from_spells
+                            || !self
+                                .legal_attack_targets(
+                                    game,
+                                    seen,
+                                    hero,
+                                    other,
+                                    other_stats.range,
+                                    true,
+                                )
+                                .is_empty())
+                    {
+                        action = Action::Attack;
+                        value = other_value;
+                        attack_card = other;
+                        attack_range = other_stats.range;
+                        view = candidate_view;
+                    }
+                }
+            }
+            let seen: &State = view.as_ref().unwrap_or(st);
+            let mut legal: Vec<(EntityId, EntityId)> = Vec::new();
+            if action == Action::Attack {
+                if !rules::can_perform_action(game, seen, me, action, Some(attack_card)) {
+                    continue;
+                }
+                legal = self.legal_attack_targets(
+                    game,
+                    seen,
+                    hero,
+                    attack_card,
+                    attack_range,
+                    is_primary,
+                );
+                // O texto pode alcançar um alvo que a conta rápida não vê (uma investida ou um
+                // "você pode se mover" antes: Mad Dash, Combat Reflexes); sem ninguém ao alcance
+                // não é um ataque de verdade.
+                if legal.is_empty()
+                    && (text_open == Some(false) || (offered.is_none() && text_open != Some(true)))
+                {
+                    continue;
+                }
+            } else if offered.is_none()
+                && !self.is_card_action_available(game, st, hero, card, action, stats.range)
+            {
+                continue;
+            }
+            let mut score = card_action_score(action, value, nearest);
+            if action == Action::Attack {
+                let before = (
+                    dodge_context.unknown,
+                    dodge_context.computed,
+                    dodge_context.risky,
+                );
+                score -= dodge::attack_penalty(
+                    game,
+                    seen,
+                    hero,
+                    attack_card,
+                    attack_range,
+                    &legal,
+                    &mut dodge_context,
+                );
+                self.covered(|c| {
+                    c.add("dodge:unknown", dodge_context.unknown - before.0);
+                    c.add("dodge:computed", dodge_context.computed - before.1);
+                    c.add("dodge:risky", dodge_context.risky - before.2);
+                    if legal.iter().any(|&(source, _)| source != me) {
+                        c.hit("attack_from_piece");
+                    }
+                });
+            }
+            scored.push(Scored {
+                score,
+                primary: is_primary,
+                action,
+            });
+        }
+        scored
+    }
+
+    /// `_live_card_hint`: empurrões do bot que as pessoas enfrentam. `actions`: o que a carta faz agora.
+    fn live_card_hint(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        positions: &[TileId],
+        scored: &[Scored],
+    ) -> f64 {
+        let def = &game.cards[card as usize];
+        let mut hint = 0.0;
+        if st.round == 1 && LIVE_OPENING_CARD_IDS.contains(&def.id.as_str()) {
+            self.covered(|c| c.hit(format!("opening_card:{}", def.id)));
+            hint += LIVE_OPENING_BONUS;
+        }
+        if let Some((piece, reach)) = piece_card(&def.id)
+            && self.pieces_wanted(game, st, card, piece, reach, positions)
+        {
+            hint += LIVE_OPENING_BONUS;
+        }
+        if !self.engaged(game, st, hero, positions) {
+            if scored.iter().any(|s| s.action == Action::Movement) {
+                hint += LIVE_ADVANCE_BONUS;
+            }
+            if def.primary_action == Some(Action::Attack)
+                && !scored.iter().any(|s| s.action == Action::Attack)
+            {
+                hint -= LIVE_KEEP_ATTACK_PENALTY;
+            }
+        }
+        hint
+    }
+
+    /// `_engaged`: perto o bastante da luta para uma habilidade valer mais que andar: um herói
+    /// inimigo a menos que a distância de contato. Nunca na base do próprio herói enquanto a luta
+    /// não está ao lado dela.
+    fn engaged(&self, game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
+        if idle_in_base(game, st, hero, positions) {
+            return false;
+        }
+        self.enemy_hero_in_reach(game, st, hero, positions)
+    }
+
+    fn enemy_hero_in_reach(&self, game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
+        let enemy = game.heroes[hero as usize].team.other();
+        game.heroes
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.team == enemy)
+            .flat_map(|(h, _)| hero_positions(game, st, h as u8))
+            .any(|theirs| {
+                positions.iter().any(|&own| {
+                    topology::distance(game, st, hex(game, own), hex(game, theirs), &[])
+                        <= CONTACT_DISTANCE
+                })
+            })
+    }
+
+    /// `_is_card_action_available`: as ações sem alvo a conferir (ataque tem o próprio caminho).
+    fn is_card_action_available(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        action: Action,
+        range: i32,
+    ) -> bool {
+        let me = st.hero_entity(hero);
+        if !rules::can_perform_action(game, st, me, action, Some(card)) {
+            return false;
+        }
+        if action == Action::Attack {
+            return !self
+                .legal_attack_targets(game, st, hero, card, range, false)
+                .is_empty();
+        }
+        if action != Action::FastTravel {
+            return true;
+        }
+        rules::fast_travel_has_safe_zone(game, st, hero)
+    }
+
+    /// `_engine_offered_actions` (só com `exact_cards`): o que o menu de ação do motor ofereceria
+    /// se o herói jogasse a carta aqui, pelo ensaio dele de cada ataque e habilidade. `None` quando
+    /// não dá para perguntar (herói fora do tabuleiro): valem as contas rápidas.
+    fn engine_offered_actions(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+    ) -> Option<Vec<Action>> {
+        use goa2::engine::steps::Step;
+        if !st.has_board_presence(game, hero) {
+            return None;
+        }
+        self.covered(|c| c.hit("exact_cards"));
+        let mut trial = st.clone();
+        trial.heroes[hero as usize].current = Some(card);
+        trial.current_actor = Some(st.hero_entity(hero));
+        let frame = Step::ResolveCard { hero }.into();
+        let resolved = goa2::engine::probe::resolve_alone(game, &trial, &frame);
+        Some(
+            resolved
+                .offered()
+                .iter()
+                .filter_map(|o| match o {
+                    goa2::engine::Sel::Action(a) => Some(*a),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    // --- alvos de ataque -------------------------------------------------------------------
+
+    /// `_legal_attack_targets`: os pares (peça que ataca, peça alvo) legais pelo estado público.
+    /// `text`: o ataque primário da carta, então também as regras de mira do texto dela
+    /// (Snipe: exatamente no alcance máximo, em linha reta).
+    pub(crate) fn legal_attack_targets(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        range: i32,
+        text: bool,
+    ) -> Vec<(EntityId, EntityId)> {
+        let mut legal = self.range_attack_targets(game, st, hero, card, range);
+        if !(text && !legal.is_empty() && self.config.card_rules) {
+            return legal;
+        }
+        let Some(rules) = self.attack_target_rules(game, st, hero, card) else {
+            return legal;
+        };
+        self.covered(|c| c.hit(format!("target_rules:{}", game.cards[card as usize].id)));
+        // As regras medem a partir de quem age, como no jogo, e do contexto vazio.
+        let mut probe = st.clone();
+        probe.current_actor = Some(st.hero_entity(hero));
+        probe.ctx = Default::default();
+        legal.retain(|&(_, target)| {
+            rules.iter().any(|rule| {
+                goa2::engine::filters::Filter::all_pass(
+                    rule,
+                    game,
+                    &probe,
+                    goa2::engine::filters::Cand::Entity(target),
+                )
+            })
+        });
+        legal
+    }
+
+    /// `_range_attack_targets`: os pares por alcance e imunidade, sem ler o texto da carta.
+    pub(crate) fn range_attack_targets(
+        &self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        range: i32,
+    ) -> Vec<(EntityId, EntityId)> {
+        let team = game.heroes[hero as usize].team;
+        let on_board_or =
+            |ids: Vec<EntityId>, unit: EntityId| if ids.is_empty() { vec![unit] } else { ids };
+        let sources = on_board_or(st.piece_ids(game, hero), st.hero_entity(hero));
+        let mut targets: Vec<EntityId> = Vec::new();
+        for (h, g) in game.heroes.iter().enumerate() {
+            if g.team != team {
+                targets.extend(on_board_or(
+                    st.piece_ids(game, h as u8),
+                    st.hero_entity(h as u8),
+                ));
+            }
+        }
+        targets.extend(st.minions[team.other().index()].iter().copied());
+        let mut legal = Vec::new();
+        for &source in &sources {
+            if !rules::can_perform_action(game, st, source, Action::Attack, Some(card)) {
+                continue;
+            }
+            for &target in &targets {
+                if validate_target(game, st, source, target, range) {
+                    legal.push((source, target));
+                }
+            }
+        }
+        legal
+    }
+}
+
+/// `(nota, é primária, ação)`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Scored {
+    pub score: f64,
+    pub primary: bool,
+    pub action: Action,
+}
+
+/// `_card_action_score`.
+fn card_action_score(action: Action, value: i32, nearest_enemy: i32) -> f64 {
+    match action {
+        Action::Attack => 15.0 + f64::from(value),
+        Action::Skill => 6.0,
+        // Longe da luta, andar e uma habilidade valem o mesmo: qual vale mais depende do herói
+        // (a prata do Gydion ou do Snorri na rodada 1), então a busca decide. Ao lado de
+        // inimigos a habilidade vence.
+        Action::Movement => {
+            if nearest_enemy > 2 {
+                6.0
+            } else {
+                5.0
+            }
+        }
+        other => action_priority(other),
+    }
+}
+
+/// `validate_target(source, target, ATTACK, state, range)`: alcance e imunidade, medidos de quem
+/// age (`State::current_actor`); o alvo e a origem têm de estar no tabuleiro.
+pub(crate) fn validate_target(
+    game: &Game,
+    st: &State,
+    source: EntityId,
+    target: EntityId,
+    range: i32,
+) -> bool {
+    if is_immune_to_actor(game, st, target, st.current_actor) {
+        return false;
+    }
+    let (Some(from), Some(to)) = (st.pos[source as usize], st.pos[target as usize]) else {
+        return false;
+    };
+    let distance = topology::distance(game, st, hex(game, from), hex(game, to), &[source, target]);
+    distance <= range
+}
+
+/// A casa como coordenada.
+pub(crate) fn hex(game: &Game, tile: TileId) -> Hex {
+    game.board.tile(tile).hex
+}
+
+/// `state.get_positions(hero)`: as casas do herói, ou de cada peça dele no tabuleiro.
+pub(crate) fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
+    st.piece_ids(game, h)
+        .into_iter()
+        .filter_map(|p| st.pos[p as usize])
+        .collect()
+}
+
+/// `_enemy_positions`: onde estão os inimigos que valem aproximar. Uma unidade imune (um pesado
+/// com apoio, o Death Seeker) não vale, já que os bots estacionavam ao lado de um pesado imune; o
+/// apoio, um lacaio comum, continua puxando, e quando ele cai o pesado volta a valer.
+pub(crate) fn enemy_positions(game: &Game, st: &State, team: Team) -> Vec<TileId> {
+    let enemy = team.other();
+    let actor = game
+        .heroes
+        .iter()
+        .position(|g| g.team == team)
+        .map(|h| st.hero_entity(h as u8));
+    let immune =
+        |unit: EntityId| actor.is_some_and(|a| is_immune_to_actor(game, st, unit, Some(a)));
+    let mut out = Vec::new();
+    for (h, g) in game.heroes.iter().enumerate() {
+        if g.team == enemy && !immune(st.hero_entity(h as u8)) {
+            out.extend(hero_positions(game, st, h as u8));
+        }
+    }
+    for &m in st.minions[enemy.index()].iter() {
+        if !immune(m)
+            && let Some(p) = st.pos[m as usize]
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// `_idle_in_base`: na própria base (a zona onde o time nasce) e sem luta numa zona ao lado dela.
+fn idle_in_base(game: &Game, st: &State, hero: u8, positions: &[TileId]) -> bool {
+    let team = game.heroes[hero as usize].team;
+    for (zone_id, zone) in game.board.zones.iter().enumerate() {
+        let own_spawn = zone.spawn_points.iter().any(|&i| {
+            let sp = game.board.spawn_points[i as usize];
+            sp.kind == SpawnKind::Hero && sp.team == team
+        });
+        if !own_spawn {
+            continue;
+        }
+        let zone_id = zone_id as u8;
+        if !positions
+            .iter()
+            .any(|&p| game.board.tile(p).zone == Some(zone_id))
+        {
+            return false;
+        }
+        return !st
+            .battle_zones
+            .iter()
+            .any(|f| *f == zone_id || zone.neighbors.contains(f));
+    }
+    false
+}
+
+/// Uma cópia do estado em que a carta lida está virada para cima (o Python lê o feitiço pronto
+/// como uma cópia virada para cima).
+pub(crate) fn face_up(st: &State, card: CardId) -> State {
+    let mut view = st.clone();
+    view.cards[card as usize].facedown = false;
+    view
+}
+
+impl Thumb {
+    /// `_pieces_wanted`: nenhuma peça da carta está numa zona de batalha e a carta pode pôr uma lá
+    /// (base do raio; os bônus de item ficam de fora).
+    fn pieces_wanted(
+        &mut self,
+        game: &Game,
+        st: &State,
+        card: CardId,
+        piece: Piece,
+        reach: Reach,
+        positions: &[TileId],
+    ) -> bool {
+        let placed: Vec<Option<TileId>> = match piece {
+            Piece::Turret => vec![st.turret().and_then(|t| st.pos[t as usize])],
+            Piece::Token(kind) => st.token_pool[kind as usize]
+                .iter()
+                .map(|&t| st.pos[t as usize])
+                .collect(),
+        };
+        let mut fights: Vec<u8> = st.battle_zones.to_vec();
+        fights.sort_unstable();
+        fights.dedup();
+        let in_fight = |tile: TileId| {
+            game.board
+                .tile(tile)
+                .zone
+                .is_some_and(|z| fights.contains(&z))
+        };
+        if placed.iter().flatten().any(|&t| in_fight(t)) {
+            return false;
+        }
+        let radius = i32::from(game.cards[card as usize].radius_value.unwrap_or(0));
+        let near = |spot: Hex, r: i32| {
+            positions
+                .iter()
+                .any(|&p| topology::distance(game, st, hex(game, p), spot, &[]) <= r)
+        };
+        let wanted = fights.iter().any(|&zone_id| {
+            let zone = &game.board.zones[zone_id as usize];
+            let mut spots: Vec<(Hex, i32)> = zone
+                .tiles
+                .iter()
+                .map(|&t| {
+                    (
+                        hex(game, t),
+                        if reach == Reach::Radius { radius } else { 1 },
+                    )
+                })
+                .collect();
+            if reach == Reach::AdjacentOrSpawn {
+                spots.extend(
+                    zone.spawn_points
+                        .iter()
+                        .map(|&i| (game.board.spawn_points[i as usize].hex, radius)),
+                );
+            }
+            spots.into_iter().any(|(spot, r)| near(spot, r))
+        });
+        if wanted {
+            self.covered(|c| c.hit(format!("pieces_wanted:{}", game.cards[card as usize].id)));
+        }
+        wanted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As listas fixas por id (`_LIVE_OPENING_CARD_IDS`, `_PIECE_CARDS`) nomeiam cartas de verdade,
+    /// e as de peças são as quatro do Python, com a peça e o alcance de lá.
+    #[test]
+    fn the_fixed_card_lists_name_real_cards() {
+        let heroes = goa2::data::heroes().expect("heróis");
+        let ids: Vec<&str> = heroes
+            .iter()
+            .flat_map(|h| {
+                h.deck
+                    .iter()
+                    .chain(&h.spells)
+                    .chain(h.ultimate_card.as_ref())
+            })
+            .map(|c| c.id.as_str())
+            .collect();
+        for id in LIVE_OPENING_CARD_IDS {
+            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+        }
+        let pieces = ["dragon_bond", "awaken", "mystic_saplings", "salvage_parts"];
+        for id in pieces {
+            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            assert!(piece_card(id).is_some(), "{id}");
+        }
+        let extra: Vec<&&str> = ids
+            .iter()
+            .filter(|id| piece_card(id).is_some() && !pieces.contains(*id))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "cartas fora da lista do Python: {extra:?}"
+        );
+        assert!(matches!(
+            piece_card("awaken"),
+            Some((Piece::Token(TokenType::Zombie), Reach::AdjacentOrSpawn))
+        ));
+        assert!(matches!(
+            piece_card("salvage_parts"),
+            Some((Piece::Turret, Reach::Adjacent))
+        ));
+    }
+}

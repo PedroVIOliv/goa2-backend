@@ -11,7 +11,9 @@ resposta de cada opção na **ordem crua**, em `opts`; no planejamento, a mão),
 onde a regra de bolso calcula nota (`scores`, na ordem de `opts`/`hand`, bits do float64 em hexa;
 `null` onde não houve nota), a resposta (`answer`), as palavras de 32 bits que o gerador de sorteio do
 agente gastou (`words = [antes, depois]`, por herói; ver `agents` no começo da partida) e o CRC do
-resumo do estado (`trace_games.digest`) antes da decisão. Em `internos`: as respostas de `_text_open`
+resumo do estado (`trace_games.digest`) antes da decisão. No planejamento, `scores_exatas`: as notas do
+agente do servidor ao vivo (`exact_cards=True`, B3a) e, nas decisões da Ursafar e do Snorri, `sondas`
+(`_enraged` e `_rune_active`). Em `internos`: as respostas de `_text_open`
 (carta aberta ou fechada) e `_rehearse_defense` (ensaio de defesa) que a decisão pediu. Nos upgrades,
 `upgrade_scores` traz as notas do ensaio.
 
@@ -167,7 +169,7 @@ def main() -> None:
     args = ap.parse_args()
 
     ref = comum.referencia()
-    comum.instrumentar_regra_de_bolso()
+    comum.instrumentar_regra_de_bolso(registrar_exatas=True)
     comum.publicar_partida_cortada()
     escolhidos = set(args.jogos.split(",")) if args.jogos else None
     jogos = [j for j in JOGOS if escolhidos is None or j[0] in escolhidos]

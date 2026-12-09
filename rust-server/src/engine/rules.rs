@@ -520,7 +520,20 @@ pub fn can_move(
     is_movement_action: bool,
 ) -> bool {
     // O contexto de execução não tem "card".
-    if is_movement_action && !can_perform_action(game, st, unit, Action::Movement, None) {
+    can_move_with_card(game, st, unit, distance, is_movement_action, None)
+}
+
+/// `can_move(..., context={"card": card})`: a mesma conta, com a carta que dá a cor das
+/// exceções de "não pode fazer movimento".
+pub fn can_move_with_card(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    distance: i32,
+    is_movement_action: bool,
+    card: Option<CardId>,
+) -> bool {
+    if is_movement_action && !can_perform_action(game, st, unit, Action::Movement, card) {
         return false;
     }
     let Some(loc) = st.pos[unit as usize] else {
