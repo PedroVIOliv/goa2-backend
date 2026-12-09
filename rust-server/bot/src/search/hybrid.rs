@@ -144,6 +144,9 @@ pub enum Reach {
 /// A folha hybrid.
 pub struct HybridLeaf<V: StableValue> {
     thumb: Thumb,
+    /// A semente da regra de bolso da folha, quando a folha recomeça a cada decisão do trabalhador
+    /// (`Leaf::restart`).
+    seed: Option<Vec<u8>>,
     value: V,
     guard: Guard,
     legal: Vec<Key>,
@@ -162,11 +165,20 @@ impl<V: StableValue> HybridLeaf<V> {
         guard.max_forced = cfg.max_forced_decisions;
         HybridLeaf {
             thumb,
+            seed: None,
             value,
             guard,
             legal: Vec::new(),
             last: None,
         }
+    }
+
+    /// A folha de um trabalhador da busca paralela: a regra de bolso volta a `seed` no começo de
+    /// cada decisão dele (`Leaf::restart`), como a `ArtifactHybridLeaf` que o `root_parallel.py`
+    /// manda a cada trabalhador por `pickle`. A de quem busca sozinho vive a partida inteira.
+    pub fn restarting_from(mut self, seed: &[u8]) -> HybridLeaf<V> {
+        self.seed = Some(seed.to_vec());
+        self
     }
 
     /// Palavras de 32 bits que o gerador da regra de bolso da folha já gastou (o que a conferência
@@ -376,6 +388,12 @@ fn apply_plan(
 }
 
 impl<V: StableValue> Leaf for HybridLeaf<V> {
+    fn restart(&mut self) {
+        if let Some(seed) = &self.seed {
+            self.thumb.reseed_team(seed);
+        }
+    }
+
     /// `HybridLeaf.evaluate`.
     fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError> {
         if let Some(boundary) = detect(at.st) {
