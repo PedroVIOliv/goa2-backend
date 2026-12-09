@@ -7,10 +7,10 @@ servidor é parado com SIGINT (o uvicorn fecha em ordem e o coverage grava o dad
 sobem servidor (`gravar_prejogo.py`, `gravar_relogio.py`, `gravar_overrides.py`) rodam sob o
 `coverage run` direto, com a saída num temporário.
 
-Uso (da raiz do repo; portas a partir de 8160, que têm de estar livres: `ss -ltn`):
+Uso (da raiz do repo; portas a partir de 8360, que têm de estar livres: `ss -ltn`):
 
   W=/home/jonathan/.claude/jobs/fb16804f/tmp/f15
-  taskset -c 4-7,12-15 nice -n 19 python3 tools/varredura/cobertura_servidor.py --work $W --porta 8160
+  taskset -c 4-7,12-15 nice -n 19 python3 tools/varredura/cobertura_servidor.py --work $W --porta 8360
 
 O que roda, na ordem (cada passo é um arquivo em `<work>/servidor/<passo>.log`, e `feito.txt` ao lado
 deixa retomar):
@@ -22,8 +22,20 @@ deixa retomar):
                 comparador; só para exercitar as rotas de replay, link e relatório do Python)
   limite        `sonda_limite.py` (com `GOA2_CREATE_LIMIT_PER_HOUR=3`), e a variante `--rascunhos`
   prejogo, relogio, overrides   as sondas sem servidor
+  rest          `gravar_rest.py` (as dez rotas REST de jogada: a partida de 150 jogadas, a com `--relogio` e a
+                `--relogio --tipo QUICK 4000`, que vai ao fim da partida)
+  reinicio      `reiniciar.py python` (mata o servidor Python por SIGKILL e SIGTERM e sobe de novo na mesma
+                pasta), sem e com `--relogio`; o servidor sobe sob o `coverage` por `GOA2_PY_LAUNCH`
+  cors          `sonda_cors.py`, com as variáveis `GOA2_CORS_*` e com `--desligado`
+  fecho         `fecho_partida.py` (uma partida inteira, até o `GAME_OVER`, com desfazer, rewind, reconexão e
+                `PING`) contra `fecho_subir_python.py`
 
-Fica de fora: `matar_e_continuar.py` (mata o servidor Rust) e a volta do disco do Python.
+Desde a versão 4 o grupo `sessao` inclui também `--passa`, `--sala --razzle`, a sessão completa (`--prejogo
+--varia --rollback-a-cada 7 --overrides-em 60 --rewind-em 90`), `--relogio --varia` e `--torta` (a bateria de
+respostas tortas, em pedidos de tipos diferentes: `CHOOSE_ACTION`, `SELECT_HEX`, `SELECT_NUMBER` e `UPGRADE_PHASE`).
+
+Fica de fora: `matar_e_continuar.py` (mata o servidor Rust), o Playwright (`playwright_fecho.mjs`, que dirige o
+frontend contra o Rust) e a volta do disco do Python.
 """
 
 import argparse
@@ -44,7 +56,7 @@ SONDAS = REPO / "tools/servidor"
 
 
 class Servidor:
-    def __init__(self, work, port, name, extra_env=None):
+    def __init__(self, work, port, name, extra_env=None, script="subir_python.py"):
         self.work, self.port = work, port
         self.dir = work / "servidor" / f"dados-{name}"
         shutil_rmtree(self.dir)
@@ -52,7 +64,7 @@ class Servidor:
                "PYTHONDONTWRITEBYTECODE": "1", "GOA2_REPLAY_API": "1", **(extra_env or {})}
         self.log = open(work / "servidor" / f"servidor-{name}.log", "w")
         self.proc = subprocess.Popen(
-            [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc-servidor", str(SONDAS / "subir_python.py"),
+            [PY, "-m", "coverage", "run", f"--rcfile={work}/coveragerc-servidor", str(SONDAS / script),
              str(port), str(self.dir)], env=env, cwd=REPO, stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.time() + 60
         import urllib.request
@@ -101,10 +113,10 @@ def cov(work, script, *args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work", type=Path, required=True)
-    ap.add_argument("--porta", type=int, default=8160)
+    ap.add_argument("--porta", type=int, default=8360)
     ap.add_argument("--silencio", default="0.7")
     ap.add_argument("--so", action="append", help="só estes grupos: sessao, draft, bots, replays, limite, "
-                    "sem-servidor")
+                    "sem-servidor, rest, reinicio, cors, fecho, ou o nome de uma sessão (sessao-torta-upgrade)")
     a = ap.parse_args()
     work = a.work.resolve()
     (work / "servidor").mkdir(parents=True, exist_ok=True)
@@ -120,11 +132,12 @@ def main():
     want = lambda g: not a.so or g in a.so  # noqa: E731
 
     # --- um servidor para as sondas de sessão, draft, bots e replays
-    if any(want(g) for g in ("sessao", "draft", "bots")):
+    so_sessoes = [x for x in (a.so or []) if x.startswith("sessao-")]  # uma sessão só: `--so sessao-torta-upgrade`
+    if any(want(g) for g in ("sessao", "draft", "bots")) or so_sessoes:
         srv = Servidor(work, P, "principal", {"GOA2_TEST_DRAFT_SEED": "1", "GOA2_TEST_SEED": "7"})
         try:
             g = lambda *c: [PY, str(SONDAS / c[0]), str(P), *map(str, c[1:])]  # noqa: E731
-            if want("sessao"):
+            if want("sessao") or so_sessoes:
                 sess = [
                     ("sessao-base", ["sessao-base.jsonl", 300]),
                     ("sessao-desfazer", ["sessao-desfazer.jsonl", 300, "--rollback-a-cada", 7, "--varia"]),
@@ -133,8 +146,22 @@ def main():
                     ("sessao-prejogo", ["sessao-prejogo.jsonl", 80, "--prejogo"]),
                     ("sessao-sala", ["sessao-sala.jsonl", 60, "--sala"]),
                     ("sessao-overrides", ["sessao-overrides.jsonl", 80, "--overrides-em", 30]),
+                    # Versão 4: o que as fatias F11 a F14 e os lotes A e B acrescentaram à sonda.
+                    ("sessao-passa", ["sessao-passa.jsonl", 40, "--passa"]),
+                    ("sessao-razzle", ["sessao-razzle.jsonl", 60, "--sala", "--razzle"]),
+                    ("sessao-completa", ["sessao-completa.jsonl", 120, "--prejogo", "--varia", "--rollback-a-cada", 7,
+                                         "--overrides-em", 60, "--rewind-em", 90]),
+                    ("sessao-relogio-varia", ["sessao-relogio-varia.jsonl", 120, "--relogio", "--varia",
+                                              "--rewind-em", 40]),
+                    ("sessao-torta-30", ["sessao-torta-30.jsonl", 30, "--torta"]),
+                    ("sessao-torta-55", ["sessao-torta-55.jsonl", 55, "--torta"]),
+                    ("sessao-torta-90", ["sessao-torta-90.jsonl", 90, "--torta"]),
+                    ("sessao-torta-upgrade", ["sessao-torta-upgrade.jsonl", 45, "--torta", "--varia",
+                                              "--torta-tipo", "UPGRADE_PHASE"]),
                 ]
                 for name, args in sess:
+                    if a.so and "sessao" not in a.so and name not in a.so:
+                        continue
                     args[0] = str(out / args[0])
                     run(work, name, g("gravar_sessao.py", *args, "--silencio", s))
             if want("draft"):
@@ -185,6 +212,47 @@ def main():
                 run(work, name, [PY, str(SONDAS / "sonda_limite.py"), str(P + 1), *extra])
             finally:
                 srv.stop()
+
+    # --- as dez rotas REST de jogada (lote B)
+    if want("rest"):
+        srv = Servidor(work, P + 4, "rest")
+        try:
+            r = lambda *c: [PY, str(SONDAS / "gravar_rest.py"), str(P + 4), *map(str, c)]  # noqa: E731
+            run(work, "rest-base", r(out / "rest-base.jsonl", 150))
+            run(work, "rest-relogio", r(out / "rest-relogio.jsonl", 150, "--relogio"))
+            run(work, "rest-quick", r(out / "rest-quick.jsonl", 4000, "--relogio", "--tipo", "QUICK"), timeout=7200)
+        finally:
+            srv.stop()
+
+    # --- o reinício do servidor com partida em andamento (lote B): o script sobe e mata o servidor
+    if want("reinicio"):
+        launch = f"{PY} -m coverage run --rcfile={work}/coveragerc-servidor"
+        for name, extra in (("reinicio", []), ("reinicio-relogio", ["--relogio"])):
+            dados = work / "servidor" / f"dados-{name}"
+            shutil_rmtree(dados)
+            run(work, name, [PY, str(SONDAS / "reiniciar.py"), "python", str(P + 7), str(dados),
+                             str(out / f"{name}.jsonl"), *extra], env_extra={"GOA2_PY_LAUNCH": launch})
+
+    # --- o CORS opcional (lote B): o mesmo roteiro com as variáveis e sem elas
+    if want("cors"):
+        com = {"GOA2_CORS_ORIGINS": "http://app.test, http://outra.test",
+               "GOA2_CORS_ORIGIN_REGEX": r"https://.*\.dev\.test(:\d+)?"}
+        for name, env, extra in (("cors", com, []), ("cors-desligado", {}, ["--desligado"])):
+            srv = Servidor(work, P + 5, name, env)
+            try:
+                run(work, name, [PY, str(SONDAS / "sonda_cors.py"), str(P + 5), *extra])
+            finally:
+                srv.stop()
+
+    # --- o fecho (F14): uma partida inteira, até o GAME_OVER, com tudo o que a sonda sabe fazer
+    if want("fecho"):
+        srv = Servidor(work, P + 6, "fecho", {"GOA2_TEST_SEED": "20261208"}, script="fecho_subir_python.py")
+        try:
+            run(work, "fecho", [PY, str(SONDAS / "fecho_partida.py"), str(P + 6), str(out / "fecho"), "--jogo",
+                                "c1|forgotten_island|Razzle|Min|QUICK|rollback=40;recusa=50;uncommit=7;rewind=200;"
+                                "reconecta=100;ping=60;esp=2;sal=1"], timeout=7200)
+        finally:
+            srv.stop()
 
     # --- as sondas que montam o jogo à mão, sem servidor
     if want("sem-servidor"):

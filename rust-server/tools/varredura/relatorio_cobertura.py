@@ -75,6 +75,29 @@ class FileMap:
         self.stmt_at = {}
         self.excluded = set()
         self._walk(self.tree, [])
+        self.legacy = self._legacy_lines()
+
+    def _legacy_lines(self):
+        """Linhas que só rodam com `rules_version` abaixo da 12 (`if state.rules_version < X:` ou o `else` de
+        `>= X`): o Rust só joga a 12 e as gravações do Python também, então nenhuma chega a elas."""
+        lines = set()
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.If):
+                continue
+            test = node.test
+            if not (isinstance(test, ast.Compare) and len(test.ops) == 1
+                    and "rules_version" in ast.unparse(test.left)):
+                continue
+            op = test.ops[0]
+            if isinstance(op, (ast.Lt, ast.LtE)):
+                dead = node.body  # `rules_version < X` é falso na 12
+            elif isinstance(op, (ast.Gt, ast.GtE)):
+                dead = node.orelse  # `rules_version >= X` é verdadeiro na 12
+            else:
+                continue
+            for stmt in dead:
+                lines.update(range(stmt.lineno, stmt.end_lineno + 1))
+        return lines
 
     def _walk(self, node, stack):
         for child in ast.iter_child_nodes(node):
@@ -181,7 +204,8 @@ def analyse(data_file, rc):
             if not miss and not total:
                 continue
             short = name.split(".")[-1]
-            defensive = sum(fm.defensive(n) for n in miss)
+            legacy = sum(n in fm.legacy for n in miss)
+            defensive = sum(fm.defensive(n) and n not in fm.legacy for n in miss)
             decos = []
             for a, b, fname in fm.funcs:
                 if fname == name:
@@ -190,7 +214,7 @@ def analyse(data_file, rc):
             refs_goa = goa[short] - 1
             refs_aut = aut[short]
             funcs.append({
-                "file": rel, "func": name, "stmts": total, "missing": len(miss), "defensive": defensive,
+                "file": rel, "func": name, "stmts": total, "missing": len(miss), "defensive": defensive, "legacy": legacy,
                 "lines": ranges(miss), "refs_goa2": refs_goa, "refs_automata": refs_aut, "decos": decos,
                 "all_missing": bool(body_lines[name]) and all(n in set(miss) for n in body_lines[name]),
             })
@@ -205,8 +229,8 @@ def classify(f):
     mod = julgamentos.classe_cobertura_modulo(f["file"])
     if mod:
         return mod
-    if f["missing"] and f["defensive"] == f["missing"]:
-        return ("3", "só defesa (`raise`, retorno vazio, log)")
+    if f["missing"] and f["defensive"] + f["legacy"] == f["missing"]:
+        return ("3", "só defesa (`raise`, retorno vazio, log) ou porta de versão antiga")
     short = f["func"].split(".")[-1]
     if re.fullmatch(r"__\w+__", short):
         return ("3", "método especial de utilidade")
@@ -230,7 +254,8 @@ def build(funcs):
         area = f["file"].removeprefix("goa2/").split("/")[0]
         mod = f["file"].removeprefix("goa2/")
         # Numa função candidata a classe 1, a linha que só sai, loga ou zera a saída é defesa (3).
-        guard = f["defensive"] if cls in ("1?", "1") else 0
+        guard = f["defensive"] + f["legacy"] if cls in ("1?", "1") else 0
+        total["L"] += f["legacy"]
         rows[mod]["stmts"] += f["stmts"]
         rows[mod]["covered"] += f["stmts"] - f["missing"]
         rows[mod][cls] += f["missing"] - guard
@@ -262,10 +287,10 @@ def render(rows, detail, total):
            f"`draft/`): **{total['stmts']}**. Executadas por alguma gravação: **{total['covered']}** "
            f"({100 * total['covered'] / max(1, total['stmts']):.1f}%). Não executadas: **{miss}**.\n",
            md_table(["Classe", "Linhas", "O que é"], [
-               ("1", total["1"], "regra alcançável que nunca foi exercitada (precisa de partida ou teste novo)"),
-               ("1?", total["1?"], "candidata a 1, sem veredito ainda"),
+               ("1", total["1"], "regra alcançável, sem prova: nunca foi exercitada (precisa de partida, teste ou sonda nova)"),
+               ("1?", total["1?"], "candidata a 1, sem veredito ainda (deve ser 0)"),
                ("2", total["2"], "beta (Cordelia)"),
-               ("3", total["3"], "defesa ou código morto"),
+               ("3", total["3"], "guarda, código morto ou inalcançável na versão 12"),
                ("4", total["4"], "só de ferramenta ou de IA"),
            ]), ""]
     areas = sorted({k.split(":")[1] for k in total if k.startswith("area:")})
@@ -282,7 +307,7 @@ def render(rows, detail, total):
     for cls, title in (("1", "Classe 1: regra alcançável nunca exercitada"),
                        ("1?", "Classe 1?: candidatas sem veredito"),
                        ("2", "Classe 2: beta"),
-                       ("3", "Classe 3: defesa ou código morto"),
+                       ("3", "Classe 3: guarda, código morto ou inalcançável na versão 12"),
                        ("4", "Classe 4: ferramenta ou IA")):
         shown = (lambda f: f.get("real", f["missing"])) if cls in ("1", "1?") else (lambda f: f["missing"])
         fs = sorted(detail.get(cls, []), key=lambda f: -shown(f))

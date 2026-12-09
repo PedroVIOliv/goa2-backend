@@ -14,7 +14,9 @@ livres do PC de trabalho):
       --jobs 3 --seed-base 900 --por-mapa 200
 
 - `fixtures`: as mesmas execuções de `tools/conferencia/regravar_fixtures.py` (importa o `FIXTURES`
-  de lá, com as visões ligadas como no original), mais o `gravar_empurrao.py`.
+  de lá, com as visões ligadas como no original), mais o `gravar_empurrao.py` e, desde a versão 4,
+  as partidas de toda fixture de `tests/fixtures/traces/` que o `FIXTURES` não lista (as
+  `<herói>-cobertura` e as `situacoes-*`: a receita sai do cabeçalho da própria fixture).
 - `caca`: partidas sorteadas com semente (`--seed-base`), `--por-mapa` por mapa, nos 6 mapas, com
   os heróis prontos (sem a Cordelia), os 4 jogadores do `--agent`, partida rápida e longa. Mesas
   de 1x1 a 3x3 nos mapas de uma faixa e até 5x5 nos de duas. Sem visões (como a caça original).
@@ -64,6 +66,30 @@ def ready_heroes():
     return out
 
 
+def jobs_sem_receita(rf):
+    """As partidas das fixtures de `tests/fixtures/traces/` que `regravar_fixtures.FIXTURES` não lista.
+
+    Hoje são os `<herói>-cobertura` dos lotes 3 em diante, que entraram no repo sem a receita: a
+    linha de comando sai do cabeçalho de cada partida do arquivo (mapa, times, tipo, semente e jogador).
+    """
+    import gzip
+    import json
+    jobs = []
+    for path in sorted((REPO / "tests/fixtures/traces").glob("*.jsonl.gz")):
+        name = path.name.removesuffix(".jsonl.gz")
+        if name in rf.FIXTURES:
+            continue
+        with gzip.open(path, "rt") as f:
+            for i, line in enumerate(f):
+                g = json.loads(line)["game"]
+                args = ["--map", g["map"], "--red", ",".join(g["red"]), "--blue", ",".join(g["blue"]),
+                        "--game-type", g["game_type"], "--seeds", str(g["seed"])]
+                if g.get("agent") and g["agent"] != "random":
+                    args += ["--agent", g["agent"]]
+                jobs.append((f"fix:{name}:{i}", [*args, *rf.VIEWS_ARGS]))
+    return jobs
+
+
 def jobs_fixtures():
     rf = load_fixtures()
     jobs = []
@@ -71,7 +97,7 @@ def jobs_fixtures():
         views = [] if name in rf.SEM_VISAO else rf.VIEWS_ARGS
         for i, args in enumerate(runs):
             jobs.append((f"fix:{name}:{i}", [*args, *views]))
-    return jobs
+    return jobs + jobs_sem_receita(rf)
 
 
 def jobs_caca(seed_base, por_mapa, seeds_per=2):
@@ -110,6 +136,8 @@ def run_one(job, work, rc):
     script, args = REPO / "tools/conferencia/trace_games.py", list(args)
     if args[:1] == ["--empurrao"]:
         script, args = REPO / "tools/conferencia/gravar_empurrao.py", []
+    elif args[:1] == ["--situacoes"]:
+        script, args = REPO / "tools/conferencia/gravar_situacoes.py", ["--tema", args[1]]
     env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src",
            "PYTHONDONTWRITEBYTECODE": "1"}
     with tempfile.TemporaryDirectory(prefix="partida-", dir=work) as tmp:

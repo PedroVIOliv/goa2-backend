@@ -39,6 +39,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -121,8 +122,9 @@ def start():
     pin = ["taskset", "-c", "4-7,12-15", "nice", "-n", "19"]
     if opts.servidor == "python":
         env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src"}
-        cmd = pin + [f"{REF}/.venv/bin/python", os.path.join(ROOT, "tools/servidor/subir_python.py"),
-                     str(PORT), DIR]
+        # `GOA2_PY_LAUNCH`: o comando que sobe o Python (a varredura roda o servidor sob o `coverage`).
+        launch = shlex.split(os.environ.get("GOA2_PY_LAUNCH", f"{REF}/.venv/bin/python"))
+        cmd = pin + [*launch, os.path.join(ROOT, "tools/servidor/subir_python.py"), str(PORT), DIR]
         cwd = ROOT
     else:
         env = {

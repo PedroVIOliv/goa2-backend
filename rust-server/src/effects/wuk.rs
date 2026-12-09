@@ -548,6 +548,9 @@ impl HeroEffects for Wuk {
             "angry_stampede" => {
                 trample_steps(play, damage, &[Key::TrampleMinion0, Key::TrampleMinion1])
             }
+            // A ultimate é passiva e não sobrescreve `build_steps` (o padrão do Python é a lista
+            // vazia); ninguém a joga como ação primária.
+            "march_of_nature" => Vec::new(),
             _ => return None,
         };
         Some(steps)

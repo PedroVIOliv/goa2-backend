@@ -12,6 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+RAW = re.compile(r'r(#+)"(.*?)"\1', re.S)
 
 
 def split_code_comments(text):
@@ -116,6 +117,12 @@ class RustIndex:
                     self.comment_words[w].append((rel, n))
                     words.add(w)
             self.words_by_file[rel] = words
+            # JSON escrito à mão num `r#"..."#` (`r#""type":"STATE_UPDATE","#`): as aspas de dentro
+            # desalinham o `STRING` acima, então os textos entre aspas do conteúdo entram à parte.
+            for m in RAW.finditer(text):
+                line = text.count("\n", 0, m.start()) + 1
+                for lit in STRING.findall(m.group(2)):
+                    self.literals[lit].append((rel, line))
             for m in re.finditer(r"[\w/]*\.py\b", "\n".join(comm)):
                 self.citations[m.group(0)].add(rel)
             self._enums(rel, "\n".join(code))

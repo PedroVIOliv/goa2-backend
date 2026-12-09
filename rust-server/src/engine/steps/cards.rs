@@ -495,8 +495,12 @@ pub fn clear(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if !st.has_board_presence(game, hero) {
         return StepResult::done();
     }
+    // Sem quem age no tabuleiro (um `force_actor` ou `remove_entity` de override no meio da
+    // ação), o `RangeFilter` do Python não tem origem e nenhuma ficha está a 1 casa: o
+    // `MultiSelectStep` (mínimo 0, sem candidatos) grava a lista vazia e termina.
     let Some(o) = st.current_actor.and_then(|a| st.position(a)) else {
-        not_ported!("limpar sem quem age no tabuleiro")
+        st.ctx.set(Key::ClearTargets, Val::List(Vec::new()));
+        return StepResult::done();
     };
     let near_token = st.entities.iter().zip(st.pos.iter()).any(|(e, p)| {
         matches!(e.kind, EntityKind::Token(_))

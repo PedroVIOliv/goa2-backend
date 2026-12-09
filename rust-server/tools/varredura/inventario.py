@@ -564,13 +564,20 @@ def simbolos(rust):
 def naoportado(rust):
     rows = []
     for rel, text in rust.idx.text.items():
-        for n, line in enumerate(text.splitlines(), 1):
+        text_lines = text.splitlines()
+        for n, line in enumerate(text_lines, 1):
             if "not_ported!(" in line and "macro_rules" not in line and not line.lstrip().startswith(("//", "///", "//!")):
                 msg = re.search(r'not_ported!\(\s*("(?:[^"\\]|\\.)*")?', line)
-                rows.append((f"`{rel}:{n}`", (msg.group(1) or "(próxima linha)") if msg else line.strip()))
+                text = msg.group(1) if msg else None
+                if msg and not text:  # a mensagem fica na linha de baixo
+                    nxt = re.match(r'\s*("(?:[^"\\]|\\.)*")', text_lines[n]) if n < len(text_lines) else None
+                    text = nxt.group(1) if nxt else None
+                shown = text or (line.strip() if not msg else "(próxima linha)")
+                rows.append((f"`{rel}:{n}`", shown, julgamentos.veredito_nao_portado(shown)))
     out = ["### `not_ported!` no Rust\n", f"{len(rows)} pontos que ainda abortam a partida (o `not_ported!` "
-           "é o que falta portar; o servidor isola a partida).\n", md_table(["Local", "Mensagem"], rows), ""]
-    return "\n".join(out), [{"at": r[0], "msg": r[1]} for r in rows]
+           "é o que falta portar; o servidor isola a partida).\n",
+           md_table(["Local", "Mensagem", "Quem valida antes, ou como se chega lá"], rows), ""]
+    return "\n".join(out), [{"at": r[0], "msg": r[1], "why": r[2]} for r in rows]
 
 
 # ---------------------------------------------------------------- rules_version
