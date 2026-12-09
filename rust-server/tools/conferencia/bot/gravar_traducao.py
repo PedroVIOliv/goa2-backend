@@ -14,7 +14,9 @@ sem jogar nada, tudo calculado pelo próprio código de produção da referênci
   referências que saem (a numeração das cartas viradas, que vem da ordem do JSON canônico) e o que
   cada uma carrega;
 - `vocabulario`: o índice que o esquema dá a textos de uma coluna categórica (conhecido, não
-  conhecido, ausente).
+  conhecido, ausente);
+- `mapas`: para cada mapa embutido, as referências de casa, zona e faixa na ordem em que o grafo as
+  numera (ordem de texto por bytes): o que o Rust tem de reproduzir lendo o mesmo mapa.
 
 Uso (da raiz deste repo; `regravar_bot.sh` roda este junto dos outros):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
@@ -301,6 +303,28 @@ def vocabulario() -> list[dict]:
     return casos
 
 
+def mapas() -> list[dict]:
+    """A ordem das casas, zonas e faixas de cada mapa embutido, como o `_GraphBuilder` as numera."""
+    from automata.observation.graph.encoder import _tile_ref
+    from goa2.engine.map_loader import load_map
+
+    saida = []
+    for arquivo in sorted((comum.REF / "src" / "goa2" / "data" / "maps").glob("*.json")):
+        board = load_map(str(arquivo))
+        casas = sorted(_tile_ref({"q": h.q, "r": h.r, "s": h.s}) for h in board.tiles)
+        saida.append(
+            {
+                "mapa": arquivo.stem,
+                "casas": casas,
+                "zonas": sorted(board.zones),
+                "faixas": [
+                    {"id": lane_id, "zonas": list(zonas)} for lane_id, zonas in sorted(board.lanes.items())
+                ],
+            }
+        )
+    return saida
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--saida", type=Path, required=True)
@@ -314,6 +338,7 @@ def main() -> None:
         "canonico": canonico(),
         "cartas": cartas(),
         "vocabulario": vocabulario(),
+        "mapas": mapas(),
     }
     args.saida.parent.mkdir(parents=True, exist_ok=True)
     with gzip.GzipFile(args.saida, "wb", compresslevel=9, mtime=0) as f:

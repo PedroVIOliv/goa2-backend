@@ -24,6 +24,8 @@ pub struct Scratch {
     ends: Vec<usize>,
     payload: Vec<u8>,
     counts: Vec<i32>,
+    /// O texto de trabalho da numeração das cartas (`card_refs`): reaproveitado a cada tradução.
+    pub(super) text: String,
 }
 
 /// Um cache de vetores por texto, para uma coluna.
@@ -100,6 +102,7 @@ pub fn hash_text(
         ends,
         payload,
         counts,
+        text: _,
     } = scratch;
     symbols.clear();
     ends.clear();

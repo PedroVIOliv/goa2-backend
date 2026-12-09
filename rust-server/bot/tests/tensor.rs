@@ -1,15 +1,19 @@
 //! B4, parte (a): o que a tradução faz sem motor, conferido com o que o Python de produção calcula
 //! (`tests/fixtures/bot/traducao.json.gz`, de `tools/conferencia/bot/gravar_traducao.py`):
 //! o BLAKE2b à mão, o hash de texto das colunas `hashed` bit a bit, o JSON canônico, os índices de
-//! vocabulário e os dois esquemas do modelo (digests e os 34 heróis).
+//! vocabulário, a numeração das cartas viradas, a ordem de texto das casas, zonas e faixas de cada
+//! mapa e os dois esquemas do modelo (digests e os 34 heróis).
 
 mod support;
 
+use goa2::domain::board::Board;
 use goa2_bot::net::Net;
 use goa2_bot::tensor::blake2b::blake2b;
 use goa2_bot::tensor::canon::canonical;
 use goa2_bot::tensor::hash::{HashCache, Scratch, hash_text};
+use goa2_bot::tensor::map::tile_text;
 use goa2_bot::tensor::schema::Schemas;
+use goa2_bot::tensor::translate::card_refs;
 use serde_json::Value;
 use std::io::Read;
 use std::path::PathBuf;
@@ -225,5 +229,95 @@ fn schemas_match_the_model_and_know_every_hero() {
             "{} sem índice no vocabulário",
             def.name
         );
+    }
+}
+
+/// A numeração das cartas viradas e sem rosto: `card:anonymous_back:dono:área:N` e
+/// `card:count_only:dono:área:N` seguem a ordem do JSON canônico da carta (a do Python soma as
+/// cartas ordenadas por dono, área, visibilidade, JSON e contagem). Os cenários vêm do
+/// `_GraphBuilder._cards` de verdade, com cartas iguais, listas com buraco, contagem só e carta
+/// única fora de lista.
+#[test]
+fn face_down_card_numbering_matches_python() {
+    let material = material();
+    let scenarios = material["cartas"].as_array().expect("cartas");
+    assert!(scenarios.len() >= 2);
+    for scenario in scenarios {
+        let name = scenario["nome"].as_str().expect("nome");
+        let mut heroes: Vec<(&str, u32, &Value)> = Vec::new();
+        for team in scenario["equipes"].as_object().expect("equipes").values() {
+            for hero in team.as_array().expect("heróis") {
+                let row = heroes.len() as u32;
+                heroes.push((hero["id"].as_str().expect("id"), row, hero));
+            }
+        }
+        let mut text = String::new();
+        let ours = card_refs(&heroes, &mut text).expect("cartas");
+        let theirs = scenario["cartas"].as_array().expect("cartas do Python");
+        assert_eq!(ours.len(), theirs.len(), "{name}: quantas cartas");
+        for (rec, py) in ours.iter().zip(theirs) {
+            let id = rec.card.and_then(|c| c.get("id")).and_then(Value::as_str);
+            let reference = rec.reference(&text);
+            assert_eq!(reference, py["ref"].as_str().expect("ref"), "{name}");
+            assert_eq!(rec.area, py["area"].as_str().expect("área"), "{name}");
+            assert_eq!(
+                rec.visibility,
+                py["visibilidade"].as_str().expect("visibilidade"),
+                "{name}: {}",
+                reference
+            );
+            assert_eq!(rec.count, py["contagem"].as_i64().expect("contagem"));
+            assert_eq!(id, py["id"].as_str(), "{name}: {}", reference);
+        }
+        eprintln!("{name}: {} cartas, referências iguais", ours.len());
+    }
+}
+
+/// A ordem das casas, zonas e faixas de cada mapa embutido é a de texto por bytes do Python
+/// (`-10` vem antes de `-1`, que vem antes de `0`), e a lista de zonas de cada faixa é a mesma.
+#[test]
+fn board_order_is_text_order_for_every_map() {
+    let material = material();
+    let maps = material["mapas"].as_array().expect("mapas");
+    assert_eq!(maps.len(), 6);
+    for map in maps {
+        let name = map["mapa"].as_str().expect("mapa");
+        let board = Board::builtin(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let strings = |key: &str| -> Vec<String> {
+            map[key]
+                .as_array()
+                .expect(key)
+                .iter()
+                .map(|v| v.as_str().expect("texto").to_string())
+                .collect()
+        };
+        let mut tiles: Vec<String> = board.tiles.iter().map(|t| tile_text(t.hex)).collect();
+        tiles.sort();
+        assert_eq!(tiles, strings("casas"), "{name}: casas");
+        let mut zones: Vec<String> = board.zones.iter().map(|z| z.id.clone()).collect();
+        zones.sort();
+        assert_eq!(zones, strings("zonas"), "{name}: zonas");
+        let mut lanes: Vec<(String, Vec<String>)> = board
+            .lanes
+            .iter()
+            .map(|l| {
+                let ids = l.zones.iter().map(|&z| board.zones[z as usize].id.clone());
+                (l.id.clone(), ids.collect())
+            })
+            .collect();
+        lanes.sort();
+        let theirs: Vec<(String, Vec<String>)> = map["faixas"]
+            .as_array()
+            .expect("faixas")
+            .iter()
+            .map(|l| {
+                let ids = l["zonas"].as_array().expect("zonas").iter();
+                (
+                    l["id"].as_str().expect("id").to_string(),
+                    ids.map(|z| z.as_str().expect("zona").to_string()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(lanes, theirs, "{name}: faixas");
     }
 }

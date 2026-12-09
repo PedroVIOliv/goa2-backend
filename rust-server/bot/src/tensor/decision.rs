@@ -101,9 +101,9 @@ slots!(DecisionCtx [
 slots!(ValueCtx[BoundaryKind = "boundary_kind"]);
 
 /// O plano do contexto (uma linha) de uma das cabeças.
-struct ContextPlan {
-    record: Record,
-    plan: Plan,
+pub(super) struct ContextPlan {
+    pub(super) record: Record,
+    pub(super) plan: Plan,
 }
 
 impl ContextPlan {
@@ -128,14 +128,14 @@ pub enum Decision<'a> {
 
 /// Quem traduz.
 pub struct Translator {
-    graphs: [GraphPlans; 2],
+    pub(super) graphs: [GraphPlans; 2],
     candidates: Kinds<CandKind>,
     candidate_index: [u8; CandKind::COUNT],
     max_numeric: usize,
     max_categorical: usize,
     max_refs: usize,
-    decision_ctx: ContextPlan,
-    value_ctx: ContextPlan,
+    pub(super) decision_ctx: ContextPlan,
+    pub(super) value_ctx: ContextPlan,
     maps: Vec<MapCache>,
     scratch: Scratch,
     tmp: Vec<f32>,
@@ -652,9 +652,15 @@ impl Candidates<'_, '_> {
             match request.kind {
                 ReqKind::SelectCard | ReqKind::SelectCardOrPass | ReqKind::UpgradePhase => {
                     let id = option_id(game, st, sel);
+                    let revealed = info.is_some_and(|inf| {
+                        inf.metadata.iter().flatten().any(|(k, v)| {
+                            *k == "revealed_to_chooser" && matches!(v, WireV::Bool(true))
+                        })
+                    });
                     let target = match self.target_of(&id) {
                         Some(t) => t,
-                        None if self.owns_card(&id)
+                        None if revealed
+                            || self.owns_card(&id)
                             || (request.kind == ReqKind::SelectCardOrPass && id == "PASS") =>
                         {
                             let Some(t) = self.hero_ref else {

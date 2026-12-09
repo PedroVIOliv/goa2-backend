@@ -23,7 +23,8 @@ use goa2::domain::state::{Game, GameType, State};
 use goa2::domain::view;
 use goa2::engine::topology::are_connected_neutral;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::ops::Range;
 
 static NULL: Value = Value::Null;
 
@@ -289,12 +290,25 @@ pub struct CardRec<'a> {
     pub owner: &'a str,
     pub area: &'static str,
     pub visibility: &'static str,
-    canonical: String,
+    /// O JSON canônico da carta, no texto de trabalho (vazio nas identificadas: a numeração só o lê
+    /// nas cartas sem rosto).
+    canonical: Range<u32>,
     pub count: i64,
     pub card: Option<&'a Value>,
     pub owner_row: u32,
-    /// A `local_ref` do Python.
-    pub reference: String,
+    /// A `local_ref` do Python, no texto de trabalho.
+    reference: Range<u32>,
+}
+
+impl CardRec<'_> {
+    /// A `local_ref` da carta, lida do texto de trabalho que `card_refs` preencheu.
+    pub fn reference<'t>(&self, text: &'t str) -> &'t str {
+        &text[self.reference.start as usize..self.reference.end as usize]
+    }
+}
+
+fn slice<'t>(text: &'t str, r: &Range<u32>) -> &'t str {
+    &text[r.start as usize..r.end as usize]
 }
 
 const CARD_AREAS: [&str; 9] = [
@@ -312,25 +326,31 @@ const CARD_AREAS: [&str; 9] = [
 /// As cartas de um herói como o `_cards` do Python as enxerga, na ordem em que o Python as soma
 /// (`owner`, `area`, `visibility`, JSON canônico, contagem) e já com a referência de cada uma
 /// (`card:dono:área:id`, ou `card:anonymous_back:dono:área:N` e `card:count_only:...`).
+/// `text` é o texto de trabalho, esvaziado aqui e reaproveitado a cada chamada: guarda o JSON
+/// canônico das cartas sem rosto e as referências.
 pub fn card_refs<'a>(
     heroes: &[(&'a str, u32, &'a Value)],
+    text: &mut String,
 ) -> Result<Vec<CardRec<'a>>, TranslateError> {
-    let mut records: Vec<CardRec<'a>> = Vec::new();
+    text.clear();
+    let mut records: Vec<CardRec<'a>> = Vec::with_capacity(heroes.len() * 12);
     for &(owner, owner_row, hero) in heroes {
         for area in CARD_AREAS {
             let raw = hero.get(area).unwrap_or(&NULL);
             let mut add = |visibility: &'static str, card: Option<&'a Value>, count: i64| {
-                let mut canon = String::new();
-                canonical(card.unwrap_or(&NULL), &mut canon);
+                let start = text.len() as u32;
+                if visibility != "IDENTIFIED" {
+                    canonical(card.unwrap_or(&NULL), text);
+                }
                 records.push(CardRec {
                     owner,
                     area,
                     visibility,
-                    canonical: canon,
+                    canonical: start..text.len() as u32,
                     count,
                     card,
                     owner_row,
-                    reference: String::new(),
+                    reference: 0..0,
                 });
             };
             match raw {
@@ -363,43 +383,46 @@ pub fn card_refs<'a>(
         }
     }
     records.sort_by(|a, b| {
-        (a.owner, a.area, a.visibility, &a.canonical, a.count).cmp(&(
-            b.owner,
-            b.area,
-            b.visibility,
-            &b.canonical,
-            b.count,
-        ))
+        (a.owner, a.area, a.visibility)
+            .cmp(&(b.owner, b.area, b.visibility))
+            .then_with(|| slice(text, &a.canonical).cmp(slice(text, &b.canonical)))
+            .then_with(|| a.count.cmp(&b.count))
     });
-    let mut ordinals: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
+    // Ordenadas, as cartas de um mesmo (dono, área, visibilidade) ficam juntas: o número de ordem
+    // das sem rosto é a posição dentro do grupo.
+    let mut group: (&str, &str, &str) = ("", "", "");
+    let mut ordinal = 0usize;
     for rec in &mut records {
-        rec.reference = if rec.visibility == "IDENTIFIED" {
-            let id = rec
-                .card
-                .and_then(|c| c.get("id"))
-                .and_then(Value::as_str)
-                .map_or_else(
-                    || rec.card.and_then(|c| c.get("id")).map(Value::to_string),
-                    |s| Some(s.to_string()),
-                )
-                .unwrap_or_default();
-            format!("card:{}:{}:{}", rec.owner, rec.area, id)
+        let key = (rec.owner, rec.area, rec.visibility);
+        if key != group {
+            group = key;
+            ordinal = 0;
+        }
+        let start = text.len() as u32;
+        if rec.visibility == "IDENTIFIED" {
+            let id = rec.card.and_then(|c| c.get("id"));
+            let _ = match id.and_then(Value::as_str) {
+                Some(id) => write!(text, "card:{}:{}:{id}", rec.owner, rec.area),
+                None => write!(
+                    text,
+                    "card:{}:{}:{}",
+                    rec.owner,
+                    rec.area,
+                    id.map(Value::to_string).unwrap_or_default()
+                ),
+            };
         } else {
-            let slot = ordinals
-                .entry((rec.owner, rec.area, rec.visibility))
-                .or_insert(0);
-            let ordinal = *slot;
-            *slot += 1;
-            format!(
-                "card:{}:{}:{}:{}",
-                rec.visibility.to_ascii_lowercase(),
-                rec.owner,
-                rec.area,
-                ordinal
-            )
-        };
+            let face = if rec.visibility == "COUNT_ONLY" {
+                "count_only"
+            } else {
+                "anonymous_back"
+            };
+            let _ = write!(text, "card:{face}:{}:{}:{ordinal}", rec.owner, rec.area);
+            ordinal += 1;
+        }
+        rec.reference = start..text.len() as u32;
     }
-    records.sort_by(|a, b| a.reference.cmp(&b.reference));
+    records.sort_by(|a, b| slice(text, &a.reference).cmp(slice(text, &b.reference)));
     Ok(records)
 }
 
@@ -531,7 +554,15 @@ pub fn build_graph<'a>(
         lookup.heroes.insert(h.id, row as u32);
         let team = &snap.teams[h.team];
         let slots = get(h.v, "rune_slots");
-        let rune = |n: u8| rune_text(slots.get(n.to_string()).unwrap_or(&NULL));
+        let rune = |n: u8| {
+            // As chaves `"1"`..`"9"` sem alocar; um turno maior (não há) cai na conta de texto.
+            const KEYS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+            let found = match KEYS.get(usize::from(n)) {
+                Some(key) => slots.get(*key),
+                None => slots.get(n.to_string()),
+            };
+            rune_text(found.unwrap_or(&NULL))
+        };
         v = blank();
         v[HeroSlot::Level as usize] = as_v(get(h.v, "level"));
         v[HeroSlot::Gold as usize] = as_v(get(h.v, "gold"));
@@ -739,7 +770,7 @@ pub fn build_graph<'a>(
         .enumerate()
         .map(|(row, h)| (h.id, row as u32, h.v))
         .collect();
-    let cards = card_refs(&hero_cards)?;
+    let cards = card_refs(&hero_cards, &mut scratch.text)?;
     for (row, rec) in cards.iter().enumerate() {
         let card = rec.card.unwrap_or(&NULL);
         let secondary = get(card, "secondary_actions");

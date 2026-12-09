@@ -67,11 +67,14 @@ fn spell_request(
     )
     .skippable(can_skip)
     .live(st, |r| {
-        r.info(
-            eligible
-                .iter()
-                .map(|&c| OptionInfo::new(Prompt::with("{}", &[V::CardName(c)]))),
-        )
+        r.info(eligible.iter().map(|&c| {
+            // `_revealed_spell_options`: o feitiço preparado se mostra a quem escolhe, mesmo
+            // não sendo dele; a marca avisa que a revelação é de propósito (o tradutor do
+            // bot só aceita carta escondida com ela). Não vai ao frontend: o `SELECT_CARD`
+            // só leva os ids.
+            OptionInfo::new(Prompt::with("{}", &[V::CardName(c)]))
+                .meta("revealed_to_chooser", V::Bool(true))
+        }))
     });
     st.ask(request)
 }
