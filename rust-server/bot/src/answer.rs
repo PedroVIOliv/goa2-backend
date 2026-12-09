@@ -21,7 +21,8 @@
 //! color requests, after the option's score) and the upgrade's `choice`.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
-use crate::thumb::{Thumb, enemy_positions, hero_positions, hex, validate_target};
+use crate::style::Style;
+use crate::thumb::{Thumb, enemy_tiles, hero_positions, hex, validate_target};
 use goa2::data::{Action, Color, Stat};
 use goa2::domain::board::{Team, TileId};
 use goa2::domain::state::{CardId, EntityId, EntityKind, Game, State};
@@ -37,18 +38,82 @@ use goa2::py::PyRandom;
 /// `_OPTION_EXPLORATION`: part of the rehearsed requests answered at random (only in `choose_input`; the
 /// search's prior stays with the rehearsal's favorite).
 const OPTION_EXPLORATION: f64 = 0.25;
-/// `_EXPOSURE_PENALTY`: ending a move where an enemy hero who still acts this turn
-/// hits with the attack already revealed, with no card in hand that blocks it: half a zone, per hero.
-const EXPOSURE_PENALTY: f64 = 5.0;
-/// `_LIVE_FAST_TRAVEL_BONUS`.
-const LIVE_FAST_TRAVEL_BONUS: f64 = 0.5;
+/// What hitting an ally is worth as a target: never (a rule, not a style).
+const ALLY_TARGET: f64 = -5.0;
 const POSITIONAL_ACTION_BASELINE: f64 = 3.5;
 const POSITIONAL_GAIN_SCALE: f64 = 10.0;
 /// `_POSITIONAL_ACTION_CEILING`: just below the skill (`nextafter(4.0, -inf)`).
-fn positional_action_ceiling() -> f64 {
-    4.0_f64.next_down()
+fn positional_action_ceiling(style: &Style) -> f64 {
+    style.prio_skill.next_down()
 }
-const LIVE_OPENING_BONUS: f64 = 1.5;
+
+/// Where the enemies are, for the tile score: `tiles[..heroes]` are the heroes, the rest minions;
+/// `wave` is the enemy minions that stand in a battle zone where the team has a minion too, each
+/// with 1 over the enemy minions left in that zone (only filled when the style asks for it).
+pub(crate) struct Foes {
+    pub(crate) tiles: Vec<TileId>,
+    pub(crate) heroes: usize,
+    pub(crate) wave: Vec<(TileId, f64)>,
+}
+
+impl Foes {
+    pub(crate) fn new(game: &Game, st: &State, team: Team, style: &Style) -> Foes {
+        let (tiles, heroes) = enemy_tiles(game, st, team);
+        let mut wave = Vec::new();
+        if style.wave_position != 0.0 {
+            for &at in &tiles[heroes..] {
+                if let Some(zone) = game.board.tile(at).zone {
+                    let weight = zone_wave_weight(game, st, team, zone);
+                    if weight != 0.0 {
+                        wave.push((at, weight));
+                    }
+                }
+            }
+        }
+        Foes {
+            tiles,
+            heroes,
+            wave,
+        }
+    }
+}
+
+/// How much one more enemy minion down is worth in the zone `zone` for the wave: 1 over the enemy
+/// minions left there when it is a battle zone and `team` has a minion there too (the last enemy
+/// minion down is the push); 0 otherwise.
+fn zone_wave_weight(game: &Game, st: &State, team: Team, zone: u8) -> f64 {
+    if !st.battle_zones.contains(&zone) {
+        return 0.0;
+    }
+    let count = |t: Team| {
+        st.minions[t.index()]
+            .iter()
+            .filter(|m| st.pos[**m as usize].is_some_and(|p| game.board.tile(p).zone == Some(zone)))
+            .count()
+    };
+    match (count(team), count(team.other())) {
+        (0, _) | (_, 0) => 0.0,
+        (_, foes) => 1.0 / foes as f64,
+    }
+}
+
+/// The minions `team` has in the battle zones minus the enemy's: the wave advantage.
+pub(crate) fn minion_advantage(game: &Game, st: &State, team: Team) -> i32 {
+    let count = |t: Team| {
+        st.minions[t.index()]
+            .iter()
+            .filter(|m| {
+                st.pos[**m as usize].is_some_and(|p| {
+                    game.board
+                        .tile(p)
+                        .zone
+                        .is_some_and(|z| st.battle_zones.contains(&z))
+                })
+            })
+            .count() as i32
+    };
+    count(team) - count(team.other())
+}
 
 /// An enemy hero who still acts and the attack already shown: (where it is, how far it reaches).
 pub(crate) type Threat = (Vec<TileId>, i32);
@@ -60,8 +125,10 @@ pub(crate) struct Scene<'a> {
     pub(crate) req: &'a Request,
     /// `_acting_team`.
     pub(crate) team: Team,
+    /// The style of the hero the request is about.
+    pub(crate) style: Style,
     /// `_request_enemies`: those of the team the request was last asked for.
-    enemies: Option<(Team, Vec<TileId>)>,
+    enemies: Option<(Team, Foes)>,
     /// `_request_threats`: of the hero spoken of first.
     threats: Option<(u8, Vec<Threat>)>,
     /// `_hex_mover`.
@@ -73,12 +140,23 @@ pub(crate) struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
-    pub(crate) fn new(game: &'a Game, st: &'a State, req: &'a Request) -> Scene<'a> {
+    pub(crate) fn new(thumb: &Thumb, game: &'a Game, st: &'a State, req: &'a Request) -> Scene<'a> {
+        let team = acting_team(game, st, req);
+        // The hero the request is about; a team request with no actor takes the team's first hero.
+        let hero = acting_hero(st, req)
+            .or_else(|| {
+                game.heroes
+                    .iter()
+                    .position(|g| g.team == team)
+                    .map(|h| h as u8)
+            })
+            .unwrap_or(0);
         Scene {
             game,
             st,
             req,
-            team: acting_team(game, st, req),
+            team,
+            style: *thumb.style_of(hero),
             enemies: None,
             threats: None,
             mover: None,
@@ -99,12 +177,17 @@ impl<'a> Scene<'a> {
     /// `_request_enemies(state, request, team)`: stores the computation; `enemies_ref` reads it.
     fn ensure_enemies(&mut self, team: Team) {
         if self.enemies.as_ref().is_none_or(|(t, _)| *t != team) {
-            self.enemies = Some((team, enemy_positions(self.game, self.st, team)));
+            self.enemies = Some((team, Foes::new(self.game, self.st, team, &self.style)));
         }
     }
 
-    fn enemies_ref(&self) -> &[TileId] {
-        self.enemies.as_ref().map_or(&[], |(_, e)| e.as_slice())
+    fn enemies_ref(&self) -> &Foes {
+        static NONE: Foes = Foes {
+            tiles: Vec::new(),
+            heroes: 0,
+            wave: Vec::new(),
+        };
+        self.enemies.as_ref().map_or(&NONE, |(_, e)| e)
     }
 
     /// `_request_threats(state, request, hero)`: stores the computation; `threats_ref` reads it.
@@ -119,14 +202,20 @@ impl<'a> Scene<'a> {
     }
 }
 
-/// `_acting_team`: the team of whoever answers or, with no hero, of whoever acts; red last.
-fn acting_team(game: &Game, st: &State, req: &Request) -> Team {
+/// The hero who answers the request or, with none, who acts.
+fn acting_hero(st: &State, req: &Request) -> Option<u8> {
     match req.player {
-        Player::Hero(h) => Some(game.heroes[h as usize].team),
+        Player::Hero(h) => Some(h),
         _ => None,
     }
-    .or_else(|| st.actor_hero().map(|h| game.heroes[h as usize].team))
-    .unwrap_or(Team::Red)
+    .or_else(|| st.actor_hero())
+}
+
+/// `_acting_team`: the team of whoever answers or, with no hero, of whoever acts; red last.
+fn acting_team(game: &Game, st: &State, req: &Request) -> Team {
+    acting_hero(st, req)
+        .map(|h| game.heroes[h as usize].team)
+        .unwrap_or(Team::Red)
 }
 
 /// The step that made the open request (the top of the stack).
@@ -198,21 +287,43 @@ pub(crate) fn max_or(values: impl IntoIterator<Item = f64>, default: f64) -> f64
 
 /// `_unit_id_score`: an enemy is worth 10 (plus 2 in the battle zone), an ally -5; what has no
 /// team (a token) is worth 0. A hero and a minion are worth the same: which matters more (a kill, or the
-/// minion count that decides the push) is left to the search and to training.
-pub(crate) fn unit_id_score(game: &Game, st: &State, unit: EntityId, team: Team) -> f64 {
+/// minion count that decides the push) is left to the search and to training. With a `Style` they
+/// can differ: `hero_target` and `minion_target` replace the 10, and `wave_target` adds to a
+/// minion in a battle zone.
+pub(crate) fn unit_id_score(
+    game: &Game,
+    st: &State,
+    unit: EntityId,
+    team: Team,
+    style: &Style,
+) -> f64 {
     let Some(unit_team) = st.team_of(game, unit) else {
         return 0.0;
     };
     if unit_team == team {
-        return -5.0;
+        return ALLY_TARGET;
     }
-    let in_battle = entity_positions(game, st, unit).into_iter().any(|p| {
+    let positions = entity_positions(game, st, unit);
+    let in_battle = positions.iter().any(|&p| {
         game.board
             .tile(p)
             .zone
             .is_some_and(|z| st.battle_zones.contains(&z))
     });
-    10.0 + if in_battle { 2.0 } else { 0.0 }
+    let minion = matches!(st.entities[unit as usize].kind, EntityKind::Minion { .. });
+    let base = if minion {
+        style.minion_target
+    } else {
+        style.hero_target
+    };
+    let mut score = base + if in_battle { style.battle_bonus } else { 0.0 };
+    if minion
+        && style.wave_target != 0.0
+        && let Some(zone) = positions.first().and_then(|&p| game.board.tile(p).zone)
+    {
+        score += style.wave_target * zone_wave_weight(game, st, team, zone);
+    }
+    score
 }
 
 /// `state.get_positions(id)`: the entity's tile; for the multi-piece hero, that of each piece.
@@ -278,27 +389,45 @@ impl Thumb {
     /// `_position_score`: how many zones the tile is from where the fight is (the battle zone with the
     /// wave) is worth 10 per zone; within the zone, getting closer to the nearest enemy (up to 1 point);
     /// and the price of ending where an enemy who still acts hits. `None`: the tile is in no
-    /// zone.
+    /// zone. The approach is the bigger of the nearest hero's and the nearest minion's pull, each
+    /// with its own weight (the nearest enemy of all when the weights are equal, as it always was);
+    /// `wave_position` adds the pull of the minions in the battle zones.
     pub(crate) fn position_score(
         &self,
         game: &Game,
         st: &State,
         destination: TileId,
-        enemies: &[TileId],
+        foes: &Foes,
         threats: &[Threat],
+        style: &Style,
     ) -> Option<f64> {
         let zone = game.board.tile(destination).zone?;
         let from_fight = self.zones.fight_distance(st, zone);
         let zones = game.board.zones.len();
         let at = hex(game, destination);
+        let closeness = |tile: TileId| {
+            let d = topology::distance(game, st, at, hex(game, tile), &[]);
+            f64::max(0.0, 1.0 - f64::from(d) / 10.0)
+        };
         let mut approach = 0.0;
-        if let Some(nearest) = enemies
-            .iter()
-            .map(|&e| topology::distance(game, st, at, hex(game, e), &[]))
-            .min()
-        {
-            approach = f64::max(0.0, 1.0 - f64::from(nearest) / 10.0);
+        for (weight, tiles) in [
+            (style.approach_hero, &foes.tiles[..foes.heroes]),
+            (style.approach_minion, &foes.tiles[foes.heroes..]),
+        ] {
+            // The nearest of a kind pulls the most.
+            let pull = tiles
+                .iter()
+                .map(|&e| closeness(e))
+                .fold(None::<f64>, |best, c| Some(best.map_or(c, |b| b.max(c))));
+            if let Some(pull) = pull {
+                approach = f64::max(approach, weight * pull);
+            }
         }
+        let wave = foes
+            .wave
+            .iter()
+            .map(|&(tile, share)| style.wave_position * share * closeness(tile))
+            .fold(0.0, f64::max);
         let exposed = threats
             .iter()
             .filter(|(positions, reach)| {
@@ -307,7 +436,11 @@ impl Thumb {
                     .any(|&p| topology::distance(game, st, hex(game, p), at, &[]) <= *reach)
             })
             .count();
-        Some(10.0 * (zones - from_fight) as f64 + approach - EXPOSURE_PENALTY * exposed as f64)
+        let mut score = style.zone_step * (zones - from_fight) as f64 + approach;
+        if wave != 0.0 {
+            score += wave;
+        }
+        Some(score - style.exposure * exposed as f64)
     }
 
     /// `_tried`: the choices whose options say nothing on their own (a "choose one" mode with
@@ -350,7 +483,7 @@ impl Thumb {
         if n == 0 {
             return req.can_skip.then_some(Answer::Skip);
         }
-        let mut sc = Scene::new(game, st, req);
+        let mut sc = Scene::new(self, game, st, req);
         if self.tried(&sc) && !piece_prompt(st) && rng.random() < OPTION_EXPLORATION {
             // Stays with the other modes in the games the networks learn from: what a mode
             // prepares (a turret, a token) only shows up later (05/12).
@@ -419,7 +552,8 @@ impl Thumb {
                     self.covered(|c| c.hit("answer:unit:allies_only"));
                     return 1.0;
                 }
-                let score = entity(&option).map_or(0.0, |e| unit_id_score(game, st, e, team));
+                let score =
+                    entity(&option).map_or(0.0, |e| unit_id_score(game, st, e, team, &sc.style));
                 if score == 0.0
                     && let Some(e) = entity(&option)
                     && !st.entities[e as usize].kind.is_unit()
@@ -515,7 +649,7 @@ impl Thumb {
             }
             _ => &[],
         };
-        self.position_score(game, st, tile, sc.enemies_ref(), threats)
+        self.position_score(game, st, tile, sc.enemies_ref(), threats, &sc.style)
             .unwrap_or(0.0)
     }
 
@@ -564,7 +698,7 @@ impl Thumb {
         let Sel::Action(action) = req.options[i] else {
             return 0.0;
         };
-        let fallback = action_priority_of(action);
+        let fallback = sc.style.action_priority(action);
         let actor = st
             .current_actor
             .or_else(|| sc.player().map(|h| st.hero_entity(h)));
@@ -575,7 +709,7 @@ impl Thumb {
             if card.is_some_and(|c| crate::thumb::is_live_opening_card(&game.cards[c as usize].id))
             {
                 self.covered(|c| c.hit("answer:action:live_opening"));
-                return fallback + LIVE_OPENING_BONUS;
+                return fallback + sc.style.live_opening;
             }
         }
         if action == Action::Clear {
@@ -627,7 +761,8 @@ impl Thumb {
         piece: EntityId,
     ) -> f64 {
         let (game, st, req) = (sc.game, sc.st, sc.req);
-        let fallback = action_priority_of(action);
+        let style = sc.style;
+        let fallback = style.action_priority(action);
         let Some(current) = st.position(piece) else {
             return fallback;
         };
@@ -642,9 +777,14 @@ impl Thumb {
         };
         sc.ensure_threats(hero);
         sc.ensure_enemies(team);
-        let Some(current_score) =
-            self.position_score(game, st, current, sc.enemies_ref(), sc.threats_ref())
-        else {
+        let Some(current_score) = self.position_score(
+            game,
+            st,
+            current,
+            sc.enemies_ref(),
+            sc.threats_ref(),
+            &style,
+        ) else {
             return fallback;
         };
         let destinations: Vec<TileId> = if action == Action::Movement {
@@ -663,7 +803,9 @@ impl Thumb {
         };
         let legal: Vec<f64> = destinations
             .iter()
-            .filter_map(|&d| self.position_score(game, st, d, sc.enemies_ref(), sc.threats_ref()))
+            .filter_map(|&d| {
+                self.position_score(game, st, d, sc.enemies_ref(), sc.threats_ref(), &style)
+            })
             .collect();
         if legal.is_empty() {
             return fallback;
@@ -675,15 +817,15 @@ impl Thumb {
             if self.config.live_hints && gain > 0.0 && !self.engaged(game, st, hero, &positions) {
                 // Far from the fight, a move that brings the hero closer (to the enemy throne or to the nearest
                 // enemy) is worth more than a skill.
-                action_priority_of(Action::Skill) + gain / POSITIONAL_GAIN_SCALE
+                style.prio_skill + gain / POSITIONAL_GAIN_SCALE
             } else {
-                positional.min(positional_action_ceiling())
+                positional.min(positional_action_ceiling(&style))
             };
         if action == Action::Movement
             && self.config.live_hints
             && self.fast_travel_beats_walking(sc, hero, current, &destinations)
         {
-            score -= LIVE_FAST_TRAVEL_BONUS;
+            score -= style.live_fast_travel;
         }
         score
     }
@@ -698,7 +840,7 @@ impl Thumb {
         current: TileId,
         destinations: &[TileId],
     ) -> bool {
-        let enemies = sc.enemies_ref();
+        let enemies = &sc.enemies_ref().tiles;
         let (game, st) = (sc.game, sc.st);
         if !sc.req.options.contains(&Sel::Action(Action::FastTravel)) {
             return false;
@@ -767,14 +909,14 @@ impl Thumb {
             };
             for target in targets {
                 if validate_target(game, st, source, target, range) {
-                    let s = unit_id_score(game, st, target, source_team);
+                    let s = unit_id_score(game, st, target, source_team, &sc.style);
                     best = Some(best.map_or(s, |b| b.max(s)));
                 }
             }
         }
         for &target in st.minions[source_team.other().index()].iter() {
             if validate_target(game, st, source, target, range) {
-                let s = unit_id_score(game, st, target, source_team);
+                let s = unit_id_score(game, st, target, source_team, &sc.style);
                 best = Some(best.map_or(s, |b| b.max(s)));
             }
         }
@@ -788,7 +930,7 @@ impl Thumb {
                 return fallback;
             }
             self.covered(|c| c.hit("answer:attack:nothing_to_hit"));
-            return action_priority_of(Action::Hold);
+            return sc.style.action_priority(Action::Hold);
         };
         if has_card_text {
             self.covered(|c| c.hit("answer:attack:card_text"));
@@ -876,7 +1018,7 @@ impl Thumb {
         out: &mut Vec<f64>,
     ) {
         out.clear();
-        let mut sc = Scene::new(game, st, req);
+        let mut sc = Scene::new(self, game, st, req);
         for i in 0..req.options.len() {
             out.push(self.score_option(&mut sc, i));
         }
@@ -927,11 +1069,6 @@ impl Agent for Thumb {
 /// `request.prompt == _PIECE_PROMPT`: which piece of the multi-piece hero does the action.
 fn piece_prompt(st: &State) -> bool {
     matches!(asking_step(st), Some(Step::ChooseActingPiece { .. }))
-}
-
-/// `_ACTION_PRIORITY`.
-fn action_priority_of(action: Action) -> f64 {
-    crate::thumb::action_priority(action)
 }
 
 /// `_color_score`: the enemy heroes who may still have a card of the color: none of theirs

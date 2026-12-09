@@ -20,6 +20,7 @@ use crate::agent::{Agent, Answer, Ask, Plan};
 use crate::generate::GenerateError;
 use crate::generate::seed::{self, Stream};
 use crate::search::{BotError, Leaf, SearchBot, SearchBotConfig, SearchConfig};
+use crate::style::Style;
 use crate::thumb::{Config, Memos, Thumb};
 use goa2::domain::board::Team;
 use goa2::domain::state::{CardId, Game, State};
@@ -49,11 +50,26 @@ pub fn hybrid_bot<L: Leaf + Send>(
     memos: &Memos,
     leaf: impl FnOnce(Thumb) -> Result<L, GenerateError>,
 ) -> Result<SearchBot<L>, GenerateError> {
+    hybrid_bot_styled(game, search, search_seed, env_seed, memos, &[], leaf)
+}
+
+/// `hybrid_bot` with a style for each hero of the table (`styles[i]` for hero `i`; the heroes
+/// past the end of the slice play the default style) in all three rules of thumb of the team.
+pub fn hybrid_bot_styled<L: Leaf + Send>(
+    game: &Game,
+    search: SearchConfig,
+    search_seed: &[u8],
+    env_seed: &[u8],
+    memos: &Memos,
+    styles: &[Style],
+    leaf: impl FnOnce(Thumb) -> Result<L, GenerateError>,
+) -> Result<SearchBot<L>, GenerateError> {
     let policy_cfg = Config {
         try_upgrades: false,
         ..Config::production()
     };
-    let thumb = |config| Thumb::for_team_sharing(game, env_seed, config, memos.clone());
+    let thumb =
+        |config| Thumb::for_team_sharing(game, env_seed, config, memos.clone()).with_styles(styles);
     let policy = thumb(policy_cfg);
     let leaf = leaf(thumb(policy_cfg))?;
     let decision = thumb(Config::production());

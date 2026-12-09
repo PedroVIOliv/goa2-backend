@@ -9,6 +9,8 @@
 //! - `plan`: which games (heroes, format, seed, folder) from the options;
 //! - `agent`: the production agent, a hybrid `SearchBot` per team;
 //! - `arena`: the generator's gate, the agent against the pure rule of thumb;
+//! - `league`: the league (`league` binary), styles of the rule of thumb (or searches built on them)
+//!   playing each other on the same seeds, with the seats swapped;
 //! - `writer`: the observer that records the move and value rows and the list of moves;
 //! - `game`: a whole game, from `create` to the published folder;
 //! - `run`: the threads, the resume and the record of the broken games.
@@ -31,6 +33,7 @@
 pub mod agent;
 pub mod arena;
 pub mod game;
+pub mod league;
 pub mod plan;
 pub mod run;
 pub mod seed;
