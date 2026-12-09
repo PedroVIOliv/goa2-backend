@@ -1061,6 +1061,8 @@ pub fn discard_card(card: CardId, h: u8, game: &Game, st: &mut State) -> StepRes
     }
     st.cards[card as usize].set_state(CardState::Discard);
     st.cards[card as usize].facedown = false;
+    // O descarte é público, mesmo o de uma carta que estava virada para baixo.
+    st.record_reveal(game, h, card);
     crate::engine::active::expire_by_card(st, card);
     st.ctx.set(Key::DiscardedCardId, Val::Card(card));
     st.ctx

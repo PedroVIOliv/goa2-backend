@@ -540,6 +540,28 @@ pub fn get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Frame> 
         .unwrap_or_else(|| not_ported!("efeito {id}: build_steps"))
 }
 
+/// `get_steps` sem o pânico: `None` se a carta não tem efeito registrado ou o efeito ainda não
+/// está portado (o `CardEffectRegistry.get_for_card(card)` vazio do Python). É o que o bot lê
+/// para saber o que o texto da carta faz; um herói pronto (`hero_is_ready`) nunca dá `None` aqui
+/// por falta de porte.
+pub fn try_get_steps(game: &Game, st: &State, hero: u8, card: CardId) -> Option<Vec<Frame>> {
+    let (id, play) = play(game, st, hero, card);
+    let stats = compute_card_stats(game, st, play.me, card);
+    hero_effects(game, card).and_then(|h| h.steps(id, &play, stats))
+}
+
+/// `is_enraged(state, hero)` (`ursafar_effects.py`): o herói tem a Unbound Fury em jogo ou um
+/// efeito ENRAGED vivo dele.
+pub fn is_enraged(game: &Game, st: &State, hero: u8) -> bool {
+    ursafar::is_enraged_hero(game, st, hero)
+}
+
+/// `bool(active_runes(state, card, {}))` (`snorri_effects.py`): a runa do turno, lida nas runas do
+/// dono da carta, está acesa. Sem o contexto: não conta as que a Rune Mastery guarda nele.
+pub fn turn_rune_active(game: &Game, st: &State, card: CardId) -> bool {
+    snorri::turn_rune_active(game, st, card)
+}
+
 /// Os `finishing_steps` do DELAYED_TRIGGER que a carta cria; `None` se o herói não tem a carta
 /// portada ou ela não cria um (a foto do ponto de retomada não traz os passos).
 pub fn finishing_steps_of(

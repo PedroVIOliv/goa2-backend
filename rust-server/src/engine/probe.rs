@@ -10,6 +10,39 @@ use crate::engine::{Frame, Request, Sel, StepResult};
 
 const STEP_BUDGET: usize = 500;
 
+/// O que um passo resolvido sozinho, numa cópia, deixou: o estado depois dele (o contexto, o
+/// pedido em aberto, se ele pediu um) e o resultado.
+pub struct Resolved {
+    pub state: State,
+    pub result: StepResult,
+}
+
+impl Resolved {
+    /// As opções que o passo ofereceu, se ele pediu uma decisão (o `input_request.options` do
+    /// Python); vazio se não pediu.
+    pub fn offered(&self) -> &[Sel] {
+        match (&self.state.request, self.result.asked) {
+            (Some(request), true) => &request.options,
+            _ => &[],
+        }
+    }
+}
+
+/// Resolve `frame` sozinho, na hora, numa cópia de `st`: sem a pilha, sem os passos que ele
+/// empilharia, sem eventos, e sem contar como ensaio (`probe_depth` fica como está: o passo vê o
+/// jogo como o jogador o veria, não "dentro de uma tentativa"). É o `step.resolve(state, ctx)`
+/// do Python numa cópia do passo e do jogo; o contexto que o passo lê e escreve é o `ctx` de `st`.
+/// Quem quer seguir o contexto depois dele o leva de `resolved.state.ctx`.
+pub fn resolve_alone(game: &Game, st: &State, frame: &Frame) -> Resolved {
+    let mut state = st.clone();
+    state.events = Events::default();
+    state.request = None;
+    let mut base = frame.base.clone();
+    let mut step = frame.step.clone();
+    let result = step.resolve(&mut base, game, &mut state);
+    Resolved { state, result }
+}
+
 /// `choice_does_something` (sem `worth_asking` e sem `floor`).
 pub fn choice_does_something(game: &Game, st: &State, frame: &Frame, selection: Sel) -> bool {
     choice_does_something_from(game, st, frame, selection, None)

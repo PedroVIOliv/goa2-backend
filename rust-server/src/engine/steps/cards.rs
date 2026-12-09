@@ -743,7 +743,7 @@ fn restore_action_context() -> Frame {
 
 /// `_replacement_action`: viagem rápida no lugar de movimento, limpar no lugar de ataque, só
 /// quando fariam alguma coisa.
-fn replacement_action(
+pub fn replacement_action(
     game: &Game,
     st: &State,
     h: u8,
