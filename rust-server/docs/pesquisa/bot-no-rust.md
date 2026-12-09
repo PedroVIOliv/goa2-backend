@@ -1,6 +1,6 @@
 # O bot no Rust: desenho
 
-> Versão 4 · 09/12/2026 · B3 parte 1 pronta (o planejamento da regra de bolso confere com o Python nota a nota, 64 bits, em 629 decisões; M3 e M4 (a) e (b) entregues, mais o conhecimento público do baralho, que era do B7): prova e régua na seção 3.7, tabela 6.1 e seção 8 atualizadas. Versão 3 · 09/12/2026 · B2 e M2 prontos (condutor, bot aleatório igual ao do Python e parada antes de um passo; o bot virou o crate `bot/`): material e régua do bot aleatório na seção 3.7, M1 conferido com as partidas do B0, seção 8 atualizada. Versão 2 · 09/12/2026 · refeito contra o motor de hoje (32 heróis, pedidos, eventos e visões já conferidos): tabela 6.1 e fatias M1 a M4 com o arquivo e a função de cada item, a referência anda para o `bd1adbe` (a busca agora pula a raiz que a regra de bolso já decidiu, seção 2), B0 e B1 prontos (seção 3.7). Versão 1 · 07/12/2026: o caminho quente medido no Python, o que portar, como conferir, a rede nos três alvos, a interface com o motor, as decisões e o plano em fatias.
+> Versão 5 · 09/12/2026 · B5 e B6 prontos (a rede escrita à mão confere com o PyTorch nas 536 linhas do B0, a 8,9e-6 na jogada e 7,7e-7 no valor, e avalia em 1,2 a 1,4 ms contra 18 a 20 do PyTorch; o `.npz` e o `meta.json` saem do Rust e o Python os lê e treina neles): régua e conferência na seção 4.5, seções 3.4, 4.1, 4.3, 4.4, 5 e 8 atualizadas. Versão 4 · 09/12/2026 · B3 parte 1 pronta (o planejamento da regra de bolso confere com o Python nota a nota, 64 bits, em 629 decisões; M3 e M4 (a) e (b) entregues, mais o conhecimento público do baralho, que era do B7): prova e régua na seção 3.7, tabela 6.1 e seção 8 atualizadas. Versão 3 · 09/12/2026 · B2 e M2 prontos (condutor, bot aleatório igual ao do Python e parada antes de um passo; o bot virou o crate `bot/`): material e régua do bot aleatório na seção 3.7, M1 conferido com as partidas do B0, seção 8 atualizada. Versão 2 · 09/12/2026 · refeito contra o motor de hoje (32 heróis, pedidos, eventos e visões já conferidos): tabela 6.1 e fatias M1 a M4 com o arquivo e a função de cada item, a referência anda para o `bd1adbe` (a busca agora pula a raiz que a regra de bolso já decidiu, seção 2), B0 e B1 prontos (seção 3.7). Versão 1 · 07/12/2026: o caminho quente medido no Python, o que portar, como conferir, a rede nos três alvos, a interface com o motor, as decisões e o plano em fatias.
 
 Desenho da parte quente do bot no Rust (busca, regra de bolso, tradução da posição para a rede, a rede e a geração de partidas), antes de soltar devs nela.
 
@@ -172,6 +172,8 @@ Peças com teste próprio, sem motor: o hash de texto para todos os ids de açã
 
 Bit a bit não dá: a ordem das somas muda o último bit, e isso vale para qualquer forma de rodar a rede fora do PyTorch. O teste roda a conta do Rust sobre as entradas gravadas (as próprias linhas `.npz`) e exige diferença de até 1e-5 contra a saída do PyTorch, nas duas cabeças. A nota entra na busca só como média de simulações; ela só muda um lance quando duas opções empatadas na regra de bolso ficam com notas quase iguais.
 
+**Feito no B5 (09/12), com um ajuste na régua da tolerância.** `bot/tests/net.rs` roda as 536 linhas de `rede.json` (320 de jogada com 2.268 candidatos e 216 de valor, 1v1, 2v2 e 3v3) sobre os pesos exportados. A tolerância **absoluta** de 1e-5 não cabe nas notas de jogada: elas vão até -99, onde um `float32` anda de 7,6e-6 em 7,6e-6, e nas mesmas linhas o próprio PyTorch erra até 3,7e-5 contra a mesma conta em `float64` (o Rust erra até 4,7e-5; erro médio 4,7e-6 e 6,4e-6). O teste usa então a diferença escalada, `|a - b| / max(1, |b|)` (absoluta até 1, relativa daí em diante, o `allclose` do numpy com `atol = rtol`), com o mesmo limite de 1e-5: **maior diferença 8,9e-6 na jogada (4,2e-5 em valor absoluto, sobre uma nota de -24,8) e 7,7e-7 no valor**, nas duas contas (a portátil e a com AVX2, que dão os mesmos bits). A margem é pequena mas determinística (a conta só soma na ordem do código, sem FMA), e mudar a ordem das somas exige repetir a conferência. Para a busca, 4e-5 numa nota de jogada de -25 é irrelevante; o valor, que é o que a busca hybrid usa, fica abaixo de 1e-6. A mutação de sanidade (um peso trocado numa cópia do arquivo, com o CRC refeito) faz o teste falhar na jogada, e o tensor inteiro de cada parte da rede mudado em 0,01 faz falhar a cabeça que usa essa parte.
+
 ### 3.5 Busca: determinística, com o sorteio do Python
 
 A busca recria o gerador a cada decisão com a semente do time (`engine.py:2262`) e gasta sorteios no sorteio do oculto e na descida da árvore (`node.py:99`). Com o mesmo gerador, a mesma ordem de sorteios e a regra de bolso já conferida, ela é repetível. Três provas, da mais exata para a mais larga:
@@ -309,7 +311,7 @@ Criar a partida custa 0,49 ms (9% do tempo). Guardar a lista de lances não cust
 
 h3-b: 846.378 números (3,5 MB), todos em 32 bits. Uma rede de grafo: cada peça e cada ligação vira um vetor de 64, duas rodadas de troca de mensagens pelas ligações, um resumo de 128 e duas cabeças (jogadas e quem ganha). Só o caminho de "quem ganha", o único que a busca hybrid usa, são 767.209. Operações: multiplicação de matriz, ReLU, tabela de consulta, soma por destino, média, tanh. Nenhuma camada de atenção ou de normalização.
 
-Uma posição 2v2 tem ~640 peças (572 são casas do mapa) e ~3.700 ligações (3.473 fixas do mapa). O 3v3 não foi medido.
+Uma posição 2v2 tem ~640 peças (572 são casas do mapa) e ~3.700 ligações (3.473 fixas do mapa). Medido nas linhas do B0 (B5): 624 peças e 3.752 ligações em 1v1, 632 e 3.826 em 2v2, 763 e 4.805 numa 2v2 no mapa maior (696 casas). A média de 2.268 candidatos em 320 linhas de jogada dá 7 por decisão.
 
 ### 4.2 As opções
 
@@ -334,7 +336,7 @@ O que os tickets 03 e 05 já disseram, e o que conferi agora:
 
 Por que a placa de vídeo não entra agora: lote de 1 não se paga numa placa, e juntar lotes exige um avaliador central recebendo posições de muitas partidas ao mesmo tempo. É o desenho do ticket 03 e continua possível: a busca chama a rede num ponto só. Vale a pena se, com o resto no Rust, a rede passar a dominar o tempo e a opção A já estiver no limite. Isso se mede, não se decide agora.
 
-Um atalho que a opção A permite (**estimativa**, a medir): a primeira conta de cada ligação é linear em três partes (origem, destino, ligação). Dá para fazer a parte da origem e a do destino uma vez por peça e só somar por ligação. Nas ligações de vizinhança isso troca ~40 milhões de multiplicações por ~5 milhões em cada camada. É a mesma matemática com arredondamento diferente no último bit.
+O atalho que a opção A permite, **feito e medido no B5**: a primeira conta de cada ligação é linear em três partes (origem, destino, ligação), então a parte da origem e a do destino se calculam uma vez por peça e só se somam por ligação; a segunda conta roda uma vez por destino sobre a soma. É a mesma matemática com arredondamento diferente no último bit (seção 3.4). Resultado e números na seção 4.5.
 
 ### 4.4 Orçamento de memória no Pi
 
@@ -342,14 +344,42 @@ O Pi tem 1 GB para o sistema inteiro. Proposta: o processo do servidor com os bo
 
 | Item | Tamanho | Base |
 |---|---|---|
-| Pesos da rede | 3,5 MB | medido (arquivo `weights.pt`) |
-| Rascunho da rede por thread | ~3 MB | **estimativa**: vetores de 64 para ~640 peças e ~3.700 ligações, duas camadas |
+| Pesos da rede | 3,5 MB | medido: o arquivo exportado tem 3,41 MB; na memória 3,52 MB (as tabelas de embedding dobradas na primeira camada) |
+| Rascunho da rede por thread | 3,1 MB | medido (B5): reservado depois de avaliar as 536 linhas, as maiores com ~760 peças e ~4.800 ligações; a entrada tem teto (16.384 peças e 65.536 ligações no total, 4.096 candidatos), que deixa o pior caso em uns 90 MB (conta de cabeça: 1,5 KB por peça e 0,5 KB por ligação com colunas, mais o vetor temporário) |
 | Estados copiados por thread | abaixo de 1 MB | **estimativa**; o tamanho do `State` em 3v3 não foi medido |
 | Árvore de busca por thread | teto fixo de nós | a árvore é descartada a cada decisão; o teto é o número de simulações vezes a profundidade |
 | 4 threads de busca | ~20 MB | soma dos três acima |
 | Dados fixos (heróis, mapas, efeitos, binário) | dezenas de MB | **não confirmado** |
 
 Regras que saem daqui: a árvore tem número máximo de nós, alocado uma vez; a busca por prazo tem também um teto de simulações; nenhum cache cresce sem limite (os do Python que não têm teto estão listados na seção 6). Para comparar: um processo de busca do Python ocupa 400 a 580 MB.
+
+### 4.5 A rede à mão: o que ficou pronto e a régua (B5, 09/12)
+
+**O que há.** `bot/src/net/` (crate `goa2-bot`, sem biblioteca nova, sem `panic` em dado do arquivo ou da posição): `Net::load` lê o arquivo de pesos, confere assinatura, arquitetura, forma de cada tensor, tamanho e CRC e recusa peso não finito; `Net::value` (a cabeça de valor, `tanh`, o caminho da busca hybrid) e `Net::policy` (um logit por candidato) são os dois pontos de entrada, sobre um `Scratch` que o chamador reaproveita (depois da primeira posição de um tamanho, avaliar não aloca). O arquivo `goa2-net-v1` (3,41 MB, um modelo só, h3-b, digest `e4ddfcb5d856...`) é escrito por `tools/conferencia/bot/exportar_rede.py`, que **recusa** o que o Rust não implementa (arquitetura, estrutura de módulos e código do `forward` conferidos por selo; receita e armadilhas em `docs/construcao.md`). `tests/fixtures/rede/` guarda o arquivo e a cópia do `manifest.json`; `bot/tests/net.rs` confere que um bate com o outro.
+
+**A conta.** Mesma matemática do PyTorch, com a soma reorganizada: embeddings dobrados na primeira camada de cada codificador; a primeira camada da mensagem separada em origem, destino e ligação (uma multiplicação por peça em vez de uma por ligação; a ligação sem colunas é um vetor só por tipo); a segunda camada uma vez por destino sobre a soma das saídas da primeira (mais contagem vezes o viés); só as peças que são extremo de alguma ligação do tipo entram nas projeções. O núcleo de multiplicação trabalha com duas linhas por vez e blocos de 16 colunas com os acumuladores em registradores. Existem dois caminhos com a **mesma ordem de soma** (então os mesmos bits): o portátil (SSE2 no x86_64, NEON no Mac M3 e no Pi 4) e, no x86_64 com AVX2, o mesmo código compilado com AVX2, escolhido a cada chamada (`is_x86_feature_detected!`). Esse é o único `unsafe` do crate (duas chamadas), justificado pela medida abaixo (1,65× no PC).
+
+**Conferência** (seção 3.4): 536 linhas, maior diferença escalada 8,9e-6 na jogada e 7,7e-7 no valor, nos dois caminhos.
+
+**Régua.** Mesmas 536 linhas do B0 (as posições reais de 1v1, 2v2 e 3v3), um lote de 1 no tamanho real, uma thread, só a conta da rede (a montagem do lote fica de fora nos dois lados). PC de trabalho (Ryzen 5700X3D, cpu 5, a geração rodando nas cpus 0-3 e 8-11 e outras sessões nas vizinhas; vale a menor média de passada em 5 rodadas alternadas), ms por avaliação:
+
+| Mesa | Cabeça | Linhas | PyTorch | Rust portátil (SSE2) | Rust com AVX2 | PyTorch ÷ AVX2 |
+|---|---|---|---|---|---|---|
+| 1v1 | valor | 60 | 18,0 | 2,04 | 1,24 | 14,5× |
+| 1v1 | jogada | 77 | 19,4 | 2,09 | 1,25 | 15,6× |
+| 2v2 | valor | 84 | 18,8 | 2,28 | 1,41 | 13,3× |
+| 2v2 | jogada | 129 | 20,2 | 2,35 | 1,42 | 14,3× |
+| 3v3 | valor | 72 | 18,7 | 2,26 | 1,39 | 13,5× |
+| 3v3 | jogada | 114 | 20,1 | 2,30 | 1,40 | 14,5× |
+
+O PyTorch aqui (18 a 20 ms) é menor que os 26 a 31 ms da seção 1.2 porque é só `forward_policy` e `forward_stable_value` com `torch.inference_mode`, sobre linhas já recortadas, e porque a medida de 1.2 foi feita com a máquina mais carregada; contra os 26 a 31 ms, o ganho é de 20 a 25 vezes. A cabeça de jogada custa quase o mesmo que a de valor porque o grafo (~4.000 ligações) domina; a diferença entre as duas cabeças é de ~0,01 ms. Passo a passo da primeira versão (3,5 a 3,9 ms) até aqui na `docs/construcao.md` ("A rede à mão"). Se a busca hybrid fizer ~100 simulações por decisão, a rede passa a custar ~140 ms por decisão por thread (a ser conferido no B9), contra 1,9 a 2 s no PyTorch.
+
+**Memória.** Pesos 3,52 MB; rascunho 3,09 MB reservados depois de avaliar todas as linhas (os maiores casos, ~760 peças e ~4.800 ligações); teto da entrada em 16.384 peças e 65.536 ligações no total (pior caso do rascunho em uns 90 MB). O programa da régua inteiro, com as 536 posições e os `.npz` lidos em memória, fica em 77 MB de pico (`VmHWM`).
+
+**Como medir nas três máquinas** (o binário procura os pesos em `tests/fixtures/rede/` a partir da pasta do pacote `bot`):
+- PC: `taskset -c 5 nice -n 19 cargo run --release -p goa2-bot --example regua_rede -- 3` (e `-- 3 --portatil` para o caminho do Mac e do Pi); o PyTorch: `tools/conferencia/bot/regua_rede.py 3` com o ambiente da referência (`CUDA_VISIBLE_DEVICES=""`, `PYTHONHASHSEED=0`).
+- Mac M3 Pro: `cargo run --release -p goa2-bot --example regua_rede -- 3` (o macOS não fixa núcleo: feche o que puder e repita 3 vezes, vale a coluna `min ms`). A conta é a portátil, com NEON (4 floats por registrador, como o SSE2); o que se espera pelo número do PC é algo entre a coluna portátil e a do AVX2, **a medir**.
+- Pi 4: `cargo build --release -p goa2-bot --example regua_rede` (lá ou no PC, com `--target aarch64-unknown-linux-gnu`), copiar `target/release/examples/regua_rede` e a pasta `tests/fixtures` para a mesma estrutura (`bot/` ao lado de `tests/`, ou rodar `cargo run` dentro do repositório), e `taskset -c 3 ./regua_rede 3`. No fim o programa imprime o rascunho e o pico de memória; o orçamento da seção 4.4 é de 200 MB para o processo inteiro. O número esperado no Pi 4 (Cortex-A72, 4 floats por registrador, sem AVX2) é **não medido**; a conta portátil do PC é o limite de baixo da estimativa: o A72 faz menos operações por ciclo e roda a ~1,8 GHz, então conte com uma ordem de 10 ms por avaliação.
 
 ## 5. O formato de troca com o treino
 
@@ -368,6 +398,13 @@ Para o Rust:
 - A identidade da partida (`game`, `game_id`) fica como texto próprio do gerador Rust, com o commit deste repositório. Ninguém confere esses campos no treino; o que a página de status exige é **não confirmado**.
 
 No sentido contrário (do treino para o Rust) entra um arquivo novo por modelo: os pesos em formato cru, na ordem em que o `manifest.json` já lista nome, tipo e forma de cada tensor. Uma ferramenta Python pequena neste repositório lê o `weights.pt` e escreve esse arquivo; a branch `ludoroo-ai` não muda.
+
+**Feito no B6 (09/12).** `bot/src/npz.rs` lê e escreve `.npz` e `.npy` (`float32`, `int64`, `bool`; zip com deflate nível 6, datas 1980-01-01, `.npy` v1.0 com o cabeçalho completado até 64 bytes) e `bot/src/record.rs` é o gravador (`GameRecorder`) e a volta (`split_rows`, `rewrite_game`). Provas (`bot/tests/npz.rs` e `tools/conferencia/bot/conferir_npz.py`), sobre as 9 partidas do B0 com `.npz` (46 pedaços, 2.372 linhas, 9.094 tensores):
+- os bytes do `.npy` que o Rust escreve para cada um dos 9.094 tensores são **iguais aos do numpy**; a lista e a ordem das entradas dos 46 `.npz` e o `meta.json` (chaves, ordem, valores, e o texto byte a byte nas 9) são iguais aos gravados pelo Python;
+- o Python lê as partidas regravadas pelo Rust com `np.load` (chaves, ordem, tipo, forma e `array_equal`), com `NpzGame` (os 46 pedaços, iguais aos originais) e roda **um passo de `train_gen1_npz`** sobre elas (8 partidas de treino e 1 de validação, CPU), exportando o modelo ao fim;
+- teto de memória do gravador: no máximo 63 linhas paradas por cabeça (a 64ª vira pedaço), cada linha com teto de 1 MiB (uma 3v3 pesa ~230 KB), linha com valor não finito é recusada, o pedaço sai tensor por tensor; a pasta escondida é renomeada só no fim e apagada se o gravador cai, e uma pasta de destino que já existe é recusada.
+
+O que o gravador **não** faz ainda: criar as linhas (isso é a tradução, B4) nem escrever `game` e `game_id` próprios do gerador Rust (o chamador passa o texto; `rewrite_game` copia o do Python).
 
 ## 6. A interface entre o motor e o bot no Rust
 
@@ -458,8 +495,8 @@ M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do
 | B2 | laço da partida, condutor e bot aleatório | M1, B1 | **Pronto (09/12):** crate `bot/` (pacote `goa2-bot`, só depende do motor), `Agent`, `play`, `RandomBot`; as 9 partidas aleatórias do Python (19.447 lances) saem iguais só pela semente, e **480 vezes mais partidas por segundo** (193 contra 0,40 num núcleo, 9,1 MB de pico; seção 3.7) |
 | B3 | regra de bolso, em quatro partes: (a) nota das cartas e leitura da receita, (b) nota das opções por tipo de pedido, (c) ensaios, (d) upgrade | M1 a M4, B0, B1, B2 | modo guiado e depois modo solto (3.2); régua de partidas da regra de bolso por segundo. **Parte (a) pronta (09/12, B3a):** `Thumb::choose_planning`, `score_card`, `card_actions` e tudo o que chamam (a leitura do texto, as regras de mira, Reload! e as escolas de feitiço, as habilidades de condição inimiga, o risco de esquiva, as listas fixas por id), em `bot/src/{thumb,text,dodge,knowledge}.rs`; o modo guiado confere em cada uma das 629 decisões de planejamento da regra de bolso as notas (64 bits), a carta, o gerador e as leituras de texto, mais as do agente do servidor ao vivo (`exact_cards`), as consultas de herói e os priors da busca com a nota de material (seção 3.7); o planejamento faz 13 µs por decisão, ~280 vezes o Python (~240 contra a melhor passada dele). **O que a parte (b) em diante herda:** `Thumb` com a configuração (`Config::production()` e `live()`; `try_options` e `try_upgrades` já existem e ainda não fazem nada), os geradores por herói e `advance_to` (a parte 2 tira o `advance_to` do teste quando `choose_input` passar a sortear); `text.rs` com `text_open` memoizado; `probe::resolve_alone`, `Filter::all_pass`, `can_move_with_card`; `py::float_sum` para onde o Python usa `sum()` em float; o fixture `regra-de-bolso.jsonl.gz` com `scores`, `internos`, `scores_exatas` e `sondas`, e `bot/tests/guided.rs` (o agente `Guided` envolve a `Tape` e é onde entram as notas de opção); a fronteira ficou como estava, com uma exceção: o conhecimento público do baralho (do B7) veio para a parte 1 porque o risco de esquiva o lê |
 | B4 | tradução: (a) números a partir do esquema JSON e hash de texto, (b) visão do jogador e grafo, (c) candidatos da decisão | (a) nada; (b) e (c) M1, M3, B0 | tensores idênticos às linhas gravadas |
-| B5 | rede: ferramenta que exporta os pesos, a conta à mão, medição nas três máquinas | B0 | nota até 1e-5 do PyTorch; milissegundos por avaliação contra os 24 a 31 de hoje |
-| B6 | gravação `.npz` e `meta.json` | B0 | o Rust lê uma partida do Python, regrava, e o Python carrega arrays idênticos; um passo de treino roda |
+| B5 | rede: ferramenta que exporta os pesos, a conta à mão, medição nas três máquinas | B0 | nota até 1e-5 do PyTorch; milissegundos por avaliação contra os 24 a 31 de hoje. **Pronto (09/12):** `exportar_rede.py` (recusa o que não conhece), `bot/src/net/`, `tests/fixtures/rede/` (3,4 MB); as 536 linhas conferem a 8,9e-6 (jogada, com a tolerância escalada da seção 3.4) e 7,7e-7 (valor); **1,2 a 1,4 ms por avaliação no PC (2,0 a 2,4 sem AVX2) contra 18 a 20 do PyTorch na mesma conta** (seção 4.5); Mac e Pi: comandos prontos, **a medir** |
+| B6 | gravação `.npz` e `meta.json` | B0 | o Rust lê uma partida do Python, regrava, e o Python carrega arrays idênticos; um passo de treino roda. **Pronto (09/12):** `bot/src/{npz,record}.rs`; 9 partidas, 46 pedaços, 9.094 tensores com os bytes do `.npy` iguais aos do numpy, `meta.json` igual byte a byte, `np.load`, `NpzGame` e um passo de `train_gen1_npz` sobre o que o Rust regravou (seção 5) |
 | B7 | sorteio do oculto e conhecimento público das cartas | M4, B0, B1 | mesmas mãos sorteadas que o Python, por semente |
 | B8 | busca: árvore, descida, simulação, corte por rodadas, trava, nota de material | B2, B3, B7 | prova 1 da seção 3.5 |
 | B9 | folha hybrid: fronteira estável, tradução de valor e rede | B4, B5, B8 | provas 2 e 3 da seção 3.5 |
@@ -469,19 +506,19 @@ M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do
 
 ### O que anda em paralelo
 
-- **Já, sem depender do motor:** B4(a), B5 e B6 (B0 e B1 estão prontos desde 09/12). Três frentes pequenas.
+- **Já, sem depender do motor:** B4(a) (B0, B1, B5 e B6 estão prontos desde 09/12).
 - **Depois de M1 (B2 pronto):** B3 e B4(b, c) lado a lado. B3 é a maior peça (2.275 linhas no Python) e divide bem em duas pessoas depois da parte (a): uma nas notas por tipo de pedido, outra nos ensaios.
-- **Caminho crítico:** (M1, M2 e B2 prontos) → B3 → B8 → B9 → B10. A rede (B5) e a gravação (B6) ficam prontas bem antes de serem necessárias, e é de propósito: a rede é a peça com mais incerteza de desempenho.
+- **Caminho crítico:** (M1, M2 e B2 prontos) → B3 → B8 → B9 → B10. A rede (B5) e a gravação (B6) ficaram prontas bem antes de serem necessárias, e foi de propósito: a rede era a peça com mais incerteza de desempenho, e deu 13 a 16 vezes o PyTorch num núcleo.
 - **Com cada lote de heróis novos no motor:** a parte do herói na regra de bolso e partidas de conferência com ele.
 
 ## Não confirmado
 
-- Contagens de peças e ligações em 3v3, e o tamanho do `State` do Rust em 3v3.
+- O tamanho do `State` do Rust em 3v3 (as contagens de peças e ligações das posições do B0 estão na seção 4.1).
 - O que a busca faz ao detectar laço numa simulação.
 - Falha do exportador ONNX propriamente dito (só o `torch.export` foi rodado) e desempenho de `tract` e `ort` na nossa rede.
 - Binário do `ort` para o Pi (Linux aarch64).
 - O que a página de status e os scripts de análise exigem do `meta.json`.
-- Tempo da conta à mão em qualquer das três máquinas: só há a linha de base do PyTorch no PC.
+- Tempo da conta à mão no Mac M3 Pro e no Pi 4: no PC está medido (seção 4.5); nas outras duas máquinas os comandos estão prontos e o número **não foi medido**. O que se afirma delas é só que o mesmo código roda; não foi compilado para aarch64 aqui.
 - Velocidade do motor Rust no caminho do bot: a partida aleatória inteira foi medida no B2 (193 partidas por segundo num núcleo, seção 3.7; a régua do motor em `docs/construcao.md`, "Régua de velocidade"), mas nenhum tempo de regra de bolso, de busca ou de folha foi medido no Rust, então todo ganho esperado nelas é estimativa até o B3 e o B8.
 - Se algum efeito de carta tem receita que varia com o estado: nas 10 partidas do B0 (32 heróis em 1v1, 2v2 e 3v3) a gravação saiu **idêntica com e sem** esvaziar os três caches da regra de bolso, então não apareceu variação, mas isso não prova que não exista.
 - A trava com 9 simulações foi medida em 2 rodadas de uma partida; a regra vem do código.
@@ -502,4 +539,5 @@ Scripts temporários, fora do git. Todos com `PYTHONHASHSEED=0`, `PYTHONPATH=<re
 | Parada antes de um passo (M2, 09/12, versão 3) | o `examples/regua.rs` do motor (`--secs 8`, e `--mesa`) compilado de um `git archive` da `origin/main` (o "antes") e da árvore com a mudança (o "depois"), os dois binários se alternando no cpu 5, 3 rodadas de cada; `docs/construcao.md`, "Régua de velocidade" |
 | Régua do planejamento (B3a, 09/12, versão 4) | `bot/tests/guided.rs planning_ruler` (Rust, cpu 4, 7 passadas) e `tools/conferencia/bot/regua.py --grupo planejamento --passadas 3` (Python, cpu 6), as 629 decisões de planejamento das 12 partidas da regra de bolso, com a máquina carregada pela geração; detalhes na seção 3.7 |
 | Régua do bot aleatório (B2, 09/12, versão 3) | `bot/examples/regua.rs` (Rust, 10 s em volta das 9 partidas, cpu 5) e `tools/conferencia/bot/regua.py --grupo aleatorio --passadas 3` (Python, cpu 5), com a máquina carregada pela geração; detalhes na seção 3.7 |
+| Régua da rede (B5, 09/12, versão 5) | `bot/examples/regua_rede.rs` (Rust, 3 s por grupo, cpu 5, alternando os binários em 5 rodadas, valendo a menor média de passada) e `tools/conferencia/bot/regua_rede.py` (PyTorch, `torch.set_num_threads(1)`, `torch.inference_mode`, mesmas 536 linhas), com a geração rodando nas outras cpus; detalhes na seção 4.5 |
 | Material do B0 e régua do Python (09/12, versão 2) | `tools/conferencia/bot/regravar_bot.sh` (gravadores) e `regua.py` (um processo por núcleo, cpus 4 a 7, com a máquina carregada pela geração e carga média perto de 18); detalhes na seção 3.7 |

@@ -33,10 +33,11 @@ pub use load::Source;
 use crate::record::Row;
 use std::fmt;
 
-/// Tetos que `Position::check` impõe: uma posição de 3×3 tem uns 1.000 registros e 6.000
-/// ligações; o que passa daqui é defeito de quem traduziu.
-pub const MAX_RECORDS: usize = 1 << 16;
-pub const MAX_EDGES: usize = 1 << 20;
+/// Tetos que `Net::check` impõe, somando todos os tipos: uma posição de 3×3 tem uns 1.000
+/// registros e 6.000 ligações; o que passa daqui é defeito de quem traduziu. Eles limitam o
+/// rascunho (no teto, uns 90 MB; numa posição real, 3 MB).
+pub const MAX_RECORDS: usize = 1 << 14;
+pub const MAX_EDGES: usize = 1 << 16;
 pub const MAX_CANDIDATES: usize = 1 << 12;
 
 /// Erro ao carregar a rede ou ao avaliar uma posição.
@@ -154,6 +155,9 @@ pub struct Net {
     value_digest: String,
     model_digest: String,
     source: Source,
+    /// Só o x86_64 tem um caminho a mais (AVX2) para desligar.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    portable: bool,
 }
 
 impl Net {
@@ -195,6 +199,12 @@ impl Net {
     /// O digest do modelo (o do `manifest.json`).
     pub fn model_digest(&self) -> &str {
         &self.model_digest
+    }
+
+    /// Com `true`, a conta não usa as instruções AVX2 mesmo que a CPU tenha: é o caminho dos
+    /// outros processadores (Mac, Pi), para conferir e medir aqui. O resultado é o mesmo.
+    pub fn set_portable(&mut self, portable: bool) {
+        self.portable = portable;
     }
 
     /// Quantos bytes os pesos ocupam na memória (as tabelas de embedding já foram dobradas na

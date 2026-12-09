@@ -54,12 +54,17 @@ impl Tensors<'_> {
             return file_err(format!("{name}: fora do bloco"));
         };
         self.used += 1;
-        Ok(bytes
+        let values: Vec<f32> = bytes
             .as_chunks::<4>()
             .0
             .iter()
             .map(|c| f32::from_le_bytes(*c))
-            .collect())
+            .collect();
+        // Um peso não finito contaminaria toda saída (e o núcleo não pula entrada zero).
+        if values.iter().any(|w| !w.is_finite()) {
+            return file_err(format!("{name}: peso não finito"));
+        }
+        Ok(values)
     }
 
     /// Uma camada linear `[saída, entrada]` do PyTorch, transposta para `entrada × saída`.
@@ -355,6 +360,7 @@ impl Net {
             decision_digest: text(source, "decision_schema_digest")?,
             value_digest: text(source, "stable_value_schema_digest")?,
             model_digest: text(source, "model_digest")?,
+            portable: false,
             source: Source {
                 model_id: text(source, "model_id")?,
                 model_digest: text(source, "model_digest")?,

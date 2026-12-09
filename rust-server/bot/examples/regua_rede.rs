@@ -24,12 +24,12 @@ use std::path::Path;
 use std::time::Instant;
 
 fn main() {
-    let seconds: f64 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3.0);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let portable = args.iter().any(|a| a == "--portatil");
+    let seconds: f64 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(3.0);
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
-    let net = Net::load(&fixtures.join("rede/h3-b.goa2net")).expect("pesos");
+    let mut net = Net::load(&fixtures.join("rede/h3-b.goa2net")).expect("pesos");
+    net.set_portable(portable);
     let rede: Value = serde_json::from_str(
         &std::fs::read_to_string(fixtures.join("bot/rede.json")).expect("rede.json"),
     )
@@ -62,9 +62,13 @@ fn main() {
     }
 
     println!(
-        "pesos: {:.2} MB na memória; {} threads de cálculo (uma)",
+        "pesos: {:.2} MB na memória; uma thread; conta {}",
         net.weight_bytes() as f64 / 1e6,
-        1
+        if portable {
+            "portátil (sem AVX2)"
+        } else {
+            "com o melhor que a CPU tem (AVX2 em x86_64)"
+        }
     );
     println!(
         "{:<5} {:<7} {:>6} {:>10} {:>10} {:>10}",

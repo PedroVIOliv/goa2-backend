@@ -28,6 +28,10 @@ pub struct Scratch {
     dst_part: Vec<Vec<f32>>,
     acc: Vec<Vec<f32>>,
     rel_counts: Vec<Vec<u32>>,
+    /// Quais peças aparecem como origem e como destino no tipo de ligação em curso: só essas
+    /// têm a primeira camada calculada.
+    src_used: Vec<Vec<bool>>,
+    dst_used: Vec<Vec<bool>>,
     /// Por tipo de peça: o que as mensagens somaram por destino na rodada e quantas foram.
     totals: Vec<Vec<f32>>,
     counts: Vec<Vec<u32>>,
@@ -70,6 +74,12 @@ impl Scratch {
                 .map(|x| x.capacity() * 4)
                 .sum::<usize>()
             + self
+                .src_used
+                .iter()
+                .chain(&self.dst_used)
+                .map(Vec::capacity)
+                .sum::<usize>()
+            + self
                 .valid
                 .iter()
                 .map(|x| x.capacity() * size_of::<EdgeRef>())
@@ -100,6 +110,8 @@ impl Scratch {
         }
         self.rel_counts.resize_with(kinds, Vec::new);
         self.counts.resize_with(kinds, Vec::new);
+        self.src_used.resize_with(kinds, Vec::new);
+        self.dst_used.resize_with(kinds, Vec::new);
         self.valid.resize_with(relationships, Vec::new);
     }
 }
@@ -133,30 +145,129 @@ fn relu(x: &mut [f32]) {
     }
 }
 
-/// `out[r] = init + x[r] · W` para cada linha, com `W` guardada `k × n` (transposta). Entrada
-/// zero não custa nada (depois de um ReLU, metade das entradas é zero).
+/// Colunas de saída por bloco do núcleo: 4 registradores de 4 floats no SSE2 (e no NEON), 2 de 8
+/// no AVX.
+const NB: usize = 16;
+
+/// Os `NB` primeiros valores de um bloco de saída, na coluna `j0`.
+#[inline(always)]
+fn start(init: &Init<'_>, o: &[f32], j0: usize) -> [f32; NB] {
+    let mut a = [0.0; NB];
+    match init {
+        Init::Zero => {}
+        Init::Bias(b) => a.copy_from_slice(&b[j0..j0 + NB]),
+        Init::Keep => a.copy_from_slice(&o[j0..j0 + NB]),
+    }
+    a
+}
+
+/// As colunas que sobram quando `n` não é múltiplo de `NB`, de uma linha.
+#[inline(always)]
+fn tail(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, from: usize, init: &Init<'_>) {
+    match init {
+        Init::Zero => o[from..].fill(0.0),
+        Init::Bias(b) => o[from..].copy_from_slice(&b[from..]),
+        Init::Keep => {}
+    }
+    for (&xi, w) in x.iter().zip(wt.chunks_exact(n)) {
+        if xi != 0.0 {
+            axpy(&mut o[from..], xi, &w[from..]);
+        }
+    }
+}
+
+/// Duas linhas de saída de uma vez: para cada bloco de `NB` colunas os acumuladores ficam em
+/// registradores durante todo o laço de `k` (sem ler e escrever a saída a cada peso), e cada
+/// linha da matriz é lida uma vez para as duas. Cada saída soma na mesma ordem de `axpy`.
+#[inline(always)]
+fn kernel2(o: [&mut [f32]; 2], x: [&[f32]; 2], wt: &[f32], n: usize, init: &Init<'_>) {
+    let [o0, o1] = o;
+    let full = n - n % NB;
+    for j0 in (0..full).step_by(NB) {
+        let mut a0 = start(init, o0, j0);
+        let mut a1 = start(init, o1, j0);
+        for ((&p, &q), w) in x[0].iter().zip(x[1]).zip(wt.chunks_exact(n)) {
+            let w = &w[j0..j0 + NB];
+            for ((a, b), &w) in a0.iter_mut().zip(a1.iter_mut()).zip(w) {
+                *a += p * w;
+                *b += q * w;
+            }
+        }
+        o0[j0..j0 + NB].copy_from_slice(&a0);
+        o1[j0..j0 + NB].copy_from_slice(&a1);
+    }
+    if full < n {
+        tail(o0, x[0], wt, n, full, init);
+        tail(o1, x[1], wt, n, full, init);
+    }
+}
+
+/// Uma linha de saída, como `kernel2`.
+#[inline(always)]
+fn kernel1(o: &mut [f32], x: &[f32], wt: &[f32], n: usize, init: &Init<'_>) {
+    let full = n - n % NB;
+    for j0 in (0..full).step_by(NB) {
+        let mut a = start(init, o, j0);
+        for (&p, w) in x.iter().zip(wt.chunks_exact(n)) {
+            for (a, &w) in a.iter_mut().zip(&w[j0..j0 + NB]) {
+                *a += p * w;
+            }
+        }
+        o[j0..j0 + NB].copy_from_slice(&a);
+    }
+    if full < n {
+        tail(o, x, wt, n, full, init);
+    }
+}
+
+/// `out[r] = init + x[r] · W` para cada linha, com `W` guardada `k × n` (transposta).
+#[inline(always)]
 fn gemm(out: &mut [f32], x: &[f32], rows: usize, k: usize, wt: &[f32], n: usize, init: Init<'_>) {
     if n == 0 {
         return;
     }
-    for (o, xr) in out
-        .chunks_exact_mut(n)
-        .zip(x.chunks_exact(k.max(1)))
-        .take(rows)
-    {
-        match init {
-            Init::Zero => o.fill(0.0),
-            Init::Bias(b) => o.copy_from_slice(b),
-            Init::Keep => {}
-        }
-        for (&xi, w) in xr.iter().zip(wt.chunks_exact(n)) {
-            if xi != 0.0 {
-                axpy(o, xi, w);
+    let mut os = out.chunks_exact_mut(n).take(rows);
+    let mut xs = x.chunks_exact(k.max(1));
+    while let Some(o0) = os.next() {
+        match os.next() {
+            Some(o1) => match (xs.next(), xs.next()) {
+                (Some(x0), Some(x1)) => kernel2([o0, o1], [x0, x1], wt, n, &init),
+                _ => return,
+            },
+            None => {
+                if let Some(x0) = xs.next() {
+                    kernel1(o0, x0, wt, n, &init);
+                }
             }
         }
     }
 }
 
+/// Como `gemm` com início em zero, só nas linhas em que `used` é verdadeiro (as outras ficam
+/// como estavam).
+#[inline(always)]
+fn gemm_used(out: &mut [f32], x: &[f32], k: usize, wt: &[f32], n: usize, used: &[bool]) {
+    if n == 0 {
+        return;
+    }
+    let row = |r: usize| &x[r * k..(r + 1) * k];
+    let mut pending: Option<usize> = None;
+    for (r, _) in used.iter().enumerate().filter(|(_, u)| **u) {
+        match pending.take() {
+            None => pending = Some(r),
+            Some(p) => {
+                let (head, rest) = out.split_at_mut(r * n);
+                let o0 = &mut head[p * n..(p + 1) * n];
+                kernel2([o0, &mut rest[..n]], [row(p), row(r)], wt, n, &Init::Zero);
+            }
+        }
+    }
+    if let Some(p) = pending {
+        kernel1(&mut out[p * n..(p + 1) * n], row(p), wt, n, &Init::Zero);
+    }
+}
+
+#[inline(always)]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -170,6 +281,7 @@ impl Encoder {
     /// `rows` linhas: a linha `r` lê as primeiras colunas de `numeric[r * nstride..]` (e de
     /// `valid`) e de `categorical[r * cstride..]`; o resultado vai para `out` (`rows × largura`).
     #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     fn encode(
         &self,
         rows: usize,
@@ -251,11 +363,18 @@ impl Net {
         if pos.tokens.len() != self.tokens.len() || pos.edges.len() != self.edges.len() {
             return input_err("número de tipos de peça ou de ligação diferente do da rede");
         }
+        let mut records = 0;
         for (t, enc) in pos.tokens.iter().zip(&self.tokens) {
             check_table(t, &enc.shape, &enc.shape.name, MAX_RECORDS)?;
+            records += t.rows;
         }
+        if records > MAX_RECORDS {
+            return input_err(format!("{records} registros, o teto é {MAX_RECORDS}"));
+        }
+        let mut edges = 0;
         for (e, enc) in pos.edges.iter().zip(&self.edges) {
             check_table(&e.table, &enc.shape, &enc.shape.name, MAX_EDGES)?;
+            edges += e.table.rows;
             let n = e.table.rows;
             if [
                 e.source.len(),
@@ -271,6 +390,9 @@ impl Net {
                     enc.shape.name
                 ));
             }
+        }
+        if edges > MAX_EDGES {
+            return input_err(format!("{edges} ligações, o teto é {MAX_EDGES}"));
         }
         let ctx = if policy {
             &self.decision
@@ -318,6 +440,23 @@ impl Net {
     /// `pos.context` é o contexto do valor.
     pub fn value(&self, pos: &Position, sc: &mut Scratch) -> Result<f32, NetError> {
         self.check(pos, false)?;
+        #[cfg(target_arch = "x86_64")]
+        if !self.portable && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: a CPU tem AVX2 (conferido na linha de cima).
+            return Ok(unsafe { self.value_avx2(pos, sc) });
+        }
+        Ok(self.value_body(pos, sc))
+    }
+
+    /// `value_body` compilada com AVX2: a mesma conta, em registradores de 8 floats.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn value_avx2(&self, pos: &Position, sc: &mut Scratch) -> f32 {
+        self.value_body(pos, sc)
+    }
+
+    #[inline(always)]
+    fn value_body(&self, pos: &Position, sc: &mut Scratch) -> f32 {
         self.graph(pos, sc);
         self.state(pos, sc, &self.value_context);
         let sw = self.state_width;
@@ -332,7 +471,7 @@ impl Net {
             Init::Bias(&self.val1.bias),
         );
         relu(&mut sc.head_a);
-        Ok((dot(&self.val_out, &sc.head_a) + self.val_out_bias).tanh())
+        (dot(&self.val_out, &sc.head_a) + self.val_out_bias).tanh()
     }
 
     /// Uma nota (logit) por candidato, na ordem deles (o `forward_policy`). `pos.context` é o
@@ -345,10 +484,29 @@ impl Net {
     ) -> Result<(), NetError> {
         self.check(pos, true)?;
         logits.clear();
-        let c = &pos.candidates;
-        if c.table.rows == 0 {
+        if pos.candidates.table.rows == 0 {
             return Ok(());
         }
+        #[cfg(target_arch = "x86_64")]
+        if !self.portable && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: a CPU tem AVX2 (conferido na linha de cima).
+            unsafe { self.policy_avx2(pos, sc, logits) };
+            return Ok(());
+        }
+        self.policy_body(pos, sc, logits);
+        Ok(())
+    }
+
+    /// `policy_body` compilada com AVX2: a mesma conta, em registradores de 8 floats.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn policy_avx2(&self, pos: &Position, sc: &mut Scratch, logits: &mut Vec<f32>) {
+        self.policy_body(pos, sc, logits);
+    }
+
+    #[inline(always)]
+    fn policy_body(&self, pos: &Position, sc: &mut Scratch, logits: &mut Vec<f32>) {
+        let c = &pos.candidates;
         self.graph(pos, sc);
         self.state(pos, sc, &self.decision);
         let (tw, sw, cw) = (self.token_width, self.state_width, self.candidate_width);
@@ -408,10 +566,10 @@ impl Net {
             relu(&mut sc.head_a);
             logits.push(dot(&self.pol_out, &sc.head_a) + self.pol_out_bias);
         }
-        Ok(())
     }
 
     /// Os vetores de cada peça depois das rodadas de mensagens (`_encode_graph`), em `sc.emb`.
+    #[inline(always)]
     fn graph(&self, pos: &Position, sc: &mut Scratch) {
         let (tw, nk, nr) = (self.token_width, self.tokens.len(), self.edges.len());
         sc.prepare(nk, nr);
@@ -422,6 +580,8 @@ impl Net {
             dst_part,
             acc,
             rel_counts,
+            src_used,
+            dst_used,
             totals,
             counts,
             valid,
@@ -502,19 +662,28 @@ impl Net {
                     continue;
                 }
                 let (mut from, mut to) = (0u64, 0u64);
+                for k in 0..nk {
+                    let n = pos.tokens[k].rows;
+                    src_used[k].clear();
+                    src_used[k].resize(n, false);
+                    dst_used[k].clear();
+                    dst_used[k].resize(n, false);
+                }
                 for e in list {
                     from |= 1 << e.source_kind;
                     to |= 1 << e.target_kind;
+                    src_used[e.source_kind as usize][e.source as usize] = true;
+                    dst_used[e.target_kind as usize][e.target as usize] = true;
                 }
                 for k in 0..nk {
                     let n = pos.tokens[k].rows;
                     if (from >> k) & 1 == 1 {
                         src_part[k].resize(n * tw, 0.0);
-                        gemm(&mut src_part[k], &emb[k], n, tw, &msg.w_src, tw, Init::Zero);
+                        gemm_used(&mut src_part[k], &emb[k], tw, &msg.w_src, tw, &src_used[k]);
                     }
                     if (to >> k) & 1 == 1 {
                         dst_part[k].resize(n * tw, 0.0);
-                        gemm(&mut dst_part[k], &emb[k], n, tw, &msg.w_dst, tw, Init::Zero);
+                        gemm_used(&mut dst_part[k], &emb[k], tw, &msg.w_dst, tw, &dst_used[k]);
                         acc[k].clear();
                         acc[k].resize(n * tw, 0.0);
                         rel_counts[k].clear();
@@ -556,19 +725,15 @@ impl Net {
                     if (to >> k) & 1 == 0 {
                         continue;
                     }
-                    let n = pos.tokens[k].rows;
-                    gemm(
-                        &mut totals[k],
-                        &acc[k],
-                        n,
-                        tw,
-                        &msg.second.wt,
-                        tw,
-                        Init::Keep,
-                    );
                     for (node, &c) in rel_counts[k].iter().enumerate() {
                         if c > 0 {
                             let row = &mut totals[k][node * tw..(node + 1) * tw];
+                            let sum = &acc[k][node * tw..(node + 1) * tw];
+                            for (&xi, w) in sum.iter().zip(msg.second.wt.chunks_exact(tw)) {
+                                if xi != 0.0 {
+                                    axpy(row, xi, w);
+                                }
+                            }
                             for (o, &b) in row.iter_mut().zip(&msg.second.bias) {
                                 *o += c as f32 * b;
                             }
@@ -616,6 +781,7 @@ impl Net {
 
     /// O vetor de estado (`_encode_state`): a média de cada tipo de peça mais o contexto, duas
     /// camadas com ReLU. Fica em `sc.state`.
+    #[inline(always)]
     fn state(&self, pos: &Position, sc: &mut Scratch, context: &Encoder) {
         let (tw, sw, nk) = (self.token_width, self.state_width, self.tokens.len());
         sc.pooled.clear();
