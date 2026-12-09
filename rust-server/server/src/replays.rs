@@ -15,6 +15,7 @@ use goa2::data::HeroDef;
 use goa2::domain::board::{Board, Team};
 use goa2::domain::state::{Game, State};
 use goa2::domain::view::{self, Viewer};
+use goa2::engine::clock::TimeControl;
 use goa2::engine::replay::{self, ReplayError};
 use goa2::engine::session::GameOptions;
 use serde::de::{MapAccess, Visitor};
@@ -262,14 +263,26 @@ pub fn winner_value(game: &Game, st: &State) -> Value {
 
 /// `state_body`: `{view, position, winner}` de uma posição. A visão é a onisciente. O corpo do
 /// replay e o do compartilhamento saem desta função, então são iguais para o mesmo índice.
-pub fn state_body(game: &Game, st: &State, index: usize, total: usize) -> Value {
+pub fn state_body(
+    game: &Game,
+    st: &State,
+    index: usize,
+    total: usize,
+    time_control: Option<&TimeControl>,
+) -> Value {
     let mut position = Map::with_capacity(4);
     position.insert("decision_index".into(), json!(index));
     position.insert("round".into(), json!(st.round));
     position.insert("turn".into(), json!(st.turn));
     position.insert("total_decisions".into(), json!(total));
     let mut body = Map::with_capacity(3);
-    body.insert("view".into(), view::build(game, st, Viewer::All));
+    let mut view = view::build(game, st, Viewer::All);
+    // `build_session_from_setup`: o replay guarda as regras do relógio para inspeção (`time_control`
+    // da visão), mas não o relógio em si (`clock` fica nulo).
+    if let (Some(time_control), Some(fields)) = (time_control, view.as_object_mut()) {
+        fields.insert("time_control".into(), time_control.to_json());
+    }
+    body.insert("view".into(), view);
     body.insert("position".into(), Value::Object(position));
     body.insert("winner".into(), winner_value(game, st));
     Value::Object(body)
@@ -325,6 +338,7 @@ pub fn state_at(
         &replayed.st,
         index,
         decisions.len(),
+        loaded.log.setup.time_control.as_ref(),
     ))
 }
 

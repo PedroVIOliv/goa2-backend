@@ -54,6 +54,10 @@ carta entre zonas, as quatro operações de destravar com um pedido em aberto (q
 o link de um jogador (o token só aos jogadores), uma proposta reprovada e uma cancelada; o histórico
 (`/overrides/history`) de antes e de depois, e a partida continua dali. Combina com `--prejogo`
 (4 jogadores, limiar de 3) e com `--rewind-em`.
+`--passa` (lote B): antes da primeira jogada, o primeiro herói tem a mão esvaziada por overrides
+`move_card` (carta da mão para o descarte, uma proposta por carta) e, com a mão vazia, passa a vez
+(`PASS_TURN`) em cada planejamento. É o único jeito de ter a decisão `pass` no log: no jogo de
+verdade a mão não esvazia no planejamento.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -96,6 +100,7 @@ _args.add_argument("--razzle", action="store_true")
 _args.add_argument("--sala", action="store_true")
 _args.add_argument("--relogio", action="store_true")
 _args.add_argument("--overrides-em", type=int, default=0, metavar="N")
+_args.add_argument("--passa", action="store_true")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -109,6 +114,7 @@ RAZZLE = _opts.razzle
 SALA = _opts.sala
 RELOGIO = _opts.relogio
 OVERRIDES_AT = _opts.overrides_em
+PASSA = _opts.passa
 # Curto de propósito: o prazo vence durante a sonda. Planejamento folgado (a sonda joga rápido) e
 # resolução curta (é onde ela deixa o tempo acabar).
 TIME_CONTROL = (
@@ -426,6 +432,25 @@ async def main():
             latest.pop(name, None)
         for name in tokens:
             await say(name, {"type": "GET_VIEW"})
+
+    async def empty_hand_scenario():
+        """`--passa`: leva a mão do primeiro herói para o descarte, carta a carta, por overrides."""
+        print("== passa: mão vazia por overrides ==")
+        first = next(iter(tokens))
+        need = len(tokens) // 2 + 1
+        hand = [c["id"] for c in own_hero(latest[first]["view"], first)["hand"]]
+        for k, card in enumerate(hand):
+            await say(first, {"type": "PROPOSE_OVERRIDE", "client_action_id": f"p{k}", "family": "patch",
+                              "op": "move_card",
+                              "args": {"hero_id": first, "card_id": card, "zone": "discard"}})
+            for name in [n for n in tokens if n != first][: need - 1]:
+                await say(name, {"type": "VOTE_OVERRIDE", "proposal_id": proposals.get(name, "nenhuma"),
+                                 "approve": True})
+        for name in tokens:
+            latest.pop(name, None)
+        for name in tokens:
+            await say(name, {"type": "GET_VIEW"})
+        print(f"passa: {len(hand)} cartas da mão de {first} foram para o descarte")
 
     async def overrides_scenario():
         print("== overrides: patch, unstick e reveal_player (F7) ==")
@@ -801,6 +826,7 @@ async def main():
     refused_ids = set()  # com --varia: pedidos em que já tentei um ROLLBACK sem `can_rollback`
     rewound = False
     overridden = False
+    emptied = False
     paused = expired = False
     while decisions < MAX_DECISIONS:
         if RELOGIO and decisions >= 4 and not paused:
@@ -824,6 +850,9 @@ async def main():
         if REWIND_AT and decisions >= REWIND_AT and not rewound:
             rewound = True
             await rewind_scenario()
+        if PASSA and not emptied:
+            emptied = True
+            await empty_hand_scenario()
         if OVERRIDES_AT and decisions >= OVERRIDES_AT and not overridden:
             overridden = True
             await overrides_scenario()
@@ -863,9 +892,12 @@ async def main():
                 other_choice.discard(hero_id)
             elif view["phase"] == "PLANNING":
                 me = own_hero(view, hero_id)
-                if me["current_turn_card"] is not None or not me["hand"]:
+                if PASSA and not me["hand"] and me["current_turn_card"] is None and hero_id == next(iter(tokens)):
+                    msg = {"type": "PASS_TURN", "client_action_id": f"a{n}"}
+                elif me["current_turn_card"] is not None or not me["hand"]:
                     continue
-                msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
+                else:
+                    msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
             else:
                 continue
             if not refusal:

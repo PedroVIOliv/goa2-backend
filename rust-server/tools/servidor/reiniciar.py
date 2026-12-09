@@ -27,8 +27,10 @@ O roteiro (cada marca `reinício` é uma morte e uma subida na mesma pasta):
     lado da saída, `<saida>.log`).
 
 Com `--relogio` a partida nasce com `time_control` de prazos longos (nada vence durante a sonda) e
-a visão leva o relógio: o que andou durante a morte e a subida tem de aparecer igual (os tempos
-valem com a tolerância do comparador).
+a visão leva o relógio. O servidor fica morto `--morto` segundos (5 com `--relogio`, mais que a
+tolerância do comparador): o relógio retoma de onde parou, sem contar o tempo morto, nos dois
+servidores. Os instantes absolutos (`server_now_ms`) andam esse tempo e a subida de cada servidor, e
+o comparador os ancora de novo a cada reinício.
 
 Respeita a regra do PC de trabalho: o servidor sobe com `taskset -c 4-7,12-15 nice -n 19`.
 """
@@ -55,7 +57,15 @@ _args.add_argument("saida")
 _args.add_argument("--semente", type=int, default=0)
 _args.add_argument("--binario", default=os.path.join(ROOT, "target/release/goa2-server"))
 _args.add_argument("--relogio", action="store_true")
+_args.add_argument(
+    "--morto",
+    type=float,
+    default=None,
+    help="segundos com o servidor parado entre a morte e a subida (padrão: 5 com --relogio, senão 0)",
+)
 opts = _args.parse_args()
+if opts.morto is None:
+    opts.morto = 5.0 if opts.relogio else 0.0
 PORT = opts.port
 DIR = os.path.abspath(opts.pasta)
 BASE = f"http://127.0.0.1:{PORT}"
@@ -154,6 +164,9 @@ def stop(sig):
 def restart(label, sig):
     global restarts
     stop(sig)
+    # O tempo morto não conta no relógio da partida (o prazo continua de onde parou): com tempo
+    # morto maior que a tolerância do comparador, um servidor que o contasse seria pego.
+    time.sleep(opts.morto)
     start()
     restarts += 1
     call(f"{label}: o servidor voltou", "GET", "/heroes")
