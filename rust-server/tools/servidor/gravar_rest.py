@@ -18,6 +18,13 @@ O roteiro tem três partes, todas só por REST:
    variando com o número da jogada, um `ROLLBACK` quando o pedido oferece, `advance` e as recusas
    acima repetidas em momentos diferentes (planejamento, resolução, ataque, defesa).
 
+Na parte 3, nas jogadas 6, 18 e 34, o primeiro pedido em aberto recebe os `request_id` tortos de `selecoes_tortas.py`
+(`POST /input` sem, nulo, número, lista, objeto, vazio e de 28 KB): os dois recusam e a visão depois fica igual. No fim
+do roteiro (varredura final) o pedido que sobrou em aberto recebe as respostas tortas inteiras (`torta_final`: tipos
+errados, texto no lugar de número, índices enormes, `selection` ausente, `client_action_id` torto): o Python as
+aceita e pergunta de novo (200, `request_id` novo), o Rust as recusa (400 `Invalid selection`, estado igual); fica
+no fim porque os ids sorteados de depois não batem. O `comparar_rest.py` tem as duas diferenças na tabela `ALLOWED`.
+
 `--relogio`: a partida nasce com `time_control` (prazos longos: nada vence durante a sonda) e a
 sonda confere o `ready` (o que só vale com relógio), jogar antes de todos estarem prontos, o relógio
 andando depois, e o fim da partida (o relógio para). A partida `LONG` não acaba em poucas centenas de
@@ -36,6 +43,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+from selecoes_tortas import QUEBRA_O_PYTHON, corpos, pode_andar, selecoes
 
 _args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 _args.add_argument("port", type=int)
@@ -71,6 +80,7 @@ NEW = {
     "player_names": {},
 }
 ID_RE = re.compile(r"\b[0-9a-f]{32}\b")
+LONG_ID_RE = re.compile(r"[0-9a-f]{64,}")
 
 out = open(_opts.saida, "w")
 seen_ids = {}
@@ -85,7 +95,8 @@ def anon(text):
     def swap(m):
         return seen_ids.setdefault(m.group(0), f"<id{len(seen_ids) + 1}>")
 
-    return ID_RE.sub(swap, text)
+    # O `request_id` repetido 900 vezes (`request-id-comprido`) volta inteiro no erro: uma marca só.
+    return ID_RE.sub(swap, LONG_ID_RE.sub("<id-longo>", text))
 
 
 def http(method, path, body=None, token=None, raw=None):
@@ -163,6 +174,34 @@ def own_hero(view, hero_id):
     raise KeyError(hero_id)
 
 
+def torta_final(g, tokens):
+    """O que a sonda faz por último: respostas tortas ao pedido que sobrou em aberto (varredura final).
+
+    O Python aceita a `selection` que o motor não lê e pergunta de novo, com `request_id` novo (200); o Rust a
+    recusa (400 `Invalid selection`) e deixa o estado. Por isso é o fim do roteiro (os ids sorteados de depois
+    não batem), e cada caso lê o pedido de novo (`GET`) para mandar o `request_id` de agora.
+    """
+    request, token = None, None
+    for who, tok in tokens:
+        status, body = call(f"torta, vê {who}", "GET", g, token=tok)
+        if status == 200 and body.get("input_request"):
+            request, token = body["input_request"], tok
+            break
+    if not request:
+        return
+    rid = request["request_id"]
+    sel = [(label, (lambda r, v=value: {"request_id": r, "selection": v}))
+           for label, value in selecoes(request) if label not in QUEBRA_O_PYTHON]
+    sel += [(f"corpo {label}", (lambda r, l=label: {k: v for k, v in dict(corpos(request, r))[l].items() if k != "type"}))
+            for label in ("sem-selection", "client-action-id-numero", "client-action-id-lista",
+                          "client-action-id-comprido")]
+    sel.sort(key=lambda c: pode_andar(c[0]))
+    for label, build in sel:
+        call(f"torta {request['type']} {label}", "POST", g + "/input", token=token, body=build(rid))
+        status, body = call(f"torta vê depois de {label}", "GET", g, token=token)
+        rid = (body.get("input_request") or {}).get("request_id") or rid
+
+
 def main():
     global GAME
     # 1. A entrada que não depende de partida.
@@ -220,6 +259,12 @@ def main():
         ("gold amount texto", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": "muito"}'),
         ("gold amount fração", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": 1.5}'),
         ("gold hero_id número", "/cheats/gold", b'{"hero_id": 3, "amount": 1}'),
+        # Varredura final: JSON fundo e corpo grande (o Rust tem teto de recursão e de tamanho; ver `comparar_rest.py`).
+        ("json aninhado aberto", "/input", b"[" * 60000),
+        ("json aninhado 100", "/input", b'{"request_id": "x", "selection": ' + b"[" * 100 + b"]" * 100 + b"}"),
+        ("json aninhado 150", "/input", b'{"request_id": "x", "selection": ' + b"[" * 150 + b"]" * 150 + b"}"),
+        ("corpo de 100 KB", "/input", b'{"request_id": "x", "selection": "' + b"y" * 100_000 + b'"}'),
+        ("corpo de 3 MB", "/input", b'{"request_id": "x", "selection": "' + b"y" * 3_000_000 + b'"}'),
     ]:
         call(label, "POST", g + suffix, token=ta, raw=raw)
     call("json torto sem token", "POST", g + "/cards", raw=b"{nao e json")
@@ -300,6 +345,17 @@ def main():
                     request = body.get("input_request")
                     if not request:
                         continue
+                if i in (6, 18, 34) and f"torta{i}" not in probes_done:
+                    # `request_id` torto (varredura final): os dois servidores recusam sem mexer no estado.
+                    probes_done.add(f"torta{i}")
+                    for label, msg in corpos(request, request["request_id"]):
+                        if label == "sem-request-id" or label.startswith("request-id-"):
+                            msg.pop("type")
+                            call(f"torta corpo {label} ({i})", "POST", g + "/input", token=token, body=msg)
+                    status, body = call(f"vê depois das tortas ({i})", "GET", g, token=token)
+                    request = body.get("input_request")
+                    if not request:
+                        continue
                 if i in (9, 21, 40) and f"advance{i}" not in probes_done:
                     probes_done.add(f"advance{i}")
                     call(f"avançar com pedido em aberto ({i})", "POST", g + "/advance", token=token)
@@ -351,6 +407,7 @@ def main():
     call("fim, ouro", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": 1})
     call("fim, rollback", "POST", g + "/rollback", token=ta)
     call("fim, avançar", "POST", g + "/advance", token=ta)
+    torta_final(g, [("a", ta), ("b", tb)])
     out.close()
     print(f"{counter} pedidos gravados em {_opts.saida}")
 

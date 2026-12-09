@@ -307,3 +307,58 @@ def classe_cobertura_modulo(rel):
     if rel in IA_MODULOS:
         return ("4", IA)
     return None
+
+
+# ---------------------------------------------------------------- not_ported! (inventario.py, `naoportado`)
+
+# (começo da mensagem do `not_ported!`, quem valida antes ou como se chega lá). A mensagem é a do
+# código, sem as aspas. Os sete `efeito {id}: <gancho>` de `effects/mod.rs` são o ramo "efeito sem
+# braço", provado por `tests/effect_arms.rs` (nenhum herói pronto chega lá); o oitavo (a aura de
+# valor) entra aqui. Vale a regra do projeto: o que se alcança por entrada de fora (WebSocket,
+# REST, override, log de replay) vira `Result` ou resposta do Python, não pânico; o resto é
+# invariante do programa, e o servidor isola a partida mesmo assim (`catch_unwind`).
+NAO_PORTADO = [
+    ("efeito {id}: ", "efeito sem braço: `tests/effect_arms.rs` chama cada gancho de cada carta dos 32 heróis prontos e "
+                      "falha se algum cair aqui; herói beta não entra (`hero_is_ready`, que o `POST /games`, o draft e o replay conferem)"),
+    ("aura de valor com filtro de contagem sem tradução", "dado do herói: o mesmo teste confere que toda aura dos 32 heróis "
+                                                         "prontos tem bônus fixo ou filtro traduzido"),
+    ("carta da Trinkets sem a Trinkets na partida", "invariante: só a mão da Trinkets tem essas cartas, e a Turret nasce com "
+                                                   "ela (`State::turret`); nenhum efeito passa carta de um herói a outro"),
+    ("CreateEffectStep sem ator", "invariante: só carta de herói monta o passo, com o herói como ator; o `force_actor` do "
+                                  "override só aceita herói (a fuzz de overrides não chegou aqui em 8.000 partidas)"),
+    ("bônus de ataque com", "invariante: as chaves de bônus só recebem inteiro ou booleano dos passos; o contexto nunca vem de fora"),
+    ("ResolveDisplacementStep de não lacaio", "invariante: a lista de deslocados do fim da rodada só tem lacaios"),
+    ("RespawnMinionAtHexStep de quem não é herói", "invariante: passo de carta de herói (Dodger, Gydion), com o herói como ator"),
+    ("chave de contexto {k} com valor", "invariante: as chaves de entidade só recebem `Val::Entity`; a resposta de quem joga "
+                                        "passa antes pela validação do `SelectStep` (`REJECT_ANSWERS_OUTSIDE_THE_OFFER`)"),
+    ("viagem rápida de quem não é herói", "invariante: o filtro só é montado por cartas de herói (Fast Travel, Clear) com o herói como ator"),
+    ("limpar sem quem age no tabuleiro", "ALCANÇADO por override (`force_actor`, `remove_entity` no meio do Clear): corrigido na versão 4, "
+                                          "grava a lista vazia como o Python (sem origem, o `RangeFilter` não acha ficha) e a fuzz de "
+                                          "overrides (`tests/random_games.rs`) e `tests/overrides.rs` cobrem"),
+    ("ResolveCardTextStep sem efeito registrado", "dado embutido: as cartas dos heróis prontos têm efeito (conferido por "
+                                                    "`tests/effect_arms.rs`); só a ultimate da Brynn não tem, e ela nunca é jogada"),
+    ("PlaceTokenStep para fora do tabuleiro", "invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles)"),
+    ("ficha de quem não é herói", "invariante: dono da ficha é o herói que age"),
+    ("MoveTokenStep para fora do tabuleiro", "invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles)"),
+    ("PlaceMarkerStep sem quem age", "invariante: só carta de herói monta o passo, com o herói como ator"),
+    ("PlaceTurretStep sem a Trinkets na partida", "invariante: só a carta da Trinkets monta o passo, e a Turret nasce com ela"),
+    ("chave {k} com {v:?} no lugar de casa", "invariante: as chaves de casa só recebem `Val::Hex` dos passos de seleção"),
+    ("deslocamento sem quem age", "invariante: o deslocamento vem de carta de herói, com o herói como ator"),
+    ("MoveUnitStep para fora do tabuleiro", "invariante: a casa vem de candidatos do tabuleiro (`SelectStep` revalida a resposta contra eles)"),
+    ("MinePathChoiceStep sem ator", "invariante: o caminho de mina é escolha de um herói que anda"),
+    ("distância de empurrão", "invariante: as chaves de distância só recebem inteiro dos passos"),
+    ("SelectStep sem herói agindo", "invariante: todo `SelectStep` é de carta de herói; o `force_actor` só aceita herói"),
+    ("MultiSelectStep de {:?}", "o Python trata também `HEX` (as casas do tabuleiro), mas as 14 montagens de `MultiSelectStep` das cartas "
+                                "usam só unidade ou unidade-ou-ficha; passo de carta, nada de fora o monta"),
+    ("MultiSelectStep de quem não é herói", "invariante: passo de carta de herói, com o herói como ator"),
+    ("MayRepeatOnceStep de quem não é herói", "invariante: passo de carta de herói, com o herói como ator"),
+]
+
+
+def veredito_nao_portado(msg):
+    """O veredito do `not_ported!` de mensagem `msg` (com as aspas e os escapes do código)."""
+    text = msg.strip('"').replace('\\"', '"')
+    for start, why in NAO_PORTADO:
+        if text.startswith(start):
+            return why
+    return ""

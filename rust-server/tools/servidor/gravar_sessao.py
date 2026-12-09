@@ -6,7 +6,7 @@ mesma sonda nos dois, com a mesma semente, tem de dar as mesmas mensagens
 
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_sessao.py <porta> <saida.jsonl> [decisoes]
-      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala] [--razzle]
+      [--rollback-a-cada N] [--varia] [--silencio S] [--rewind-em N] [--prejogo] [--sala] [--razzle] [--torta] [--torta-tipo T]
 
 `--rollback-a-cada N`: a cada N decisões, na primeira vez que o pedido de quem decide oferece
 `can_rollback`, manda `ROLLBACK` no lugar de responder e, na resposta seguinte desse jogador,
@@ -58,6 +58,16 @@ o link de um jogador (o token só aos jogadores), uma proposta reprovada e uma c
 `move_card` (carta da mão para o descarte, uma proposta por carta) e, com a mão vazia, passa a vez
 (`PASS_TURN`) em cada planejamento. É o único jeito de ter a decisão `pass` no log: no jogo de
 verdade a mão não esvazia no planejamento.
+`--torta` (varredura final): as jogadas seguem (e mais algumas, se a mesa estiver no planejamento, até haver um
+pedido em aberto) e, no fim da sessão, fechadas as conexões da partida, uma conexão nova (`torta-*`) para cada
+resposta torta (`selecoes_tortas.py`: tipos errados, texto no lugar de número, índices e casas enormes, ids que
+não existem, lixo aninhado fundo, `request_id` e `client_action_id` tortos) seguida de um `GET_VIEW`: nenhuma
+resposta pode mudar o estado nem derrubar a partida, e as respostas têm de bater com as do Python (as que por
+acaso são válidas, como `0` ou `CONFIRM`, andam nos dois servidores do mesmo jeito). Os casos que
+o Rust responde diferente de propósito (mensagem acima do teto de 64 KiB: fecha com 1009) ficam em `torta-dif-*`.
+`--torta-tipo T1,T2`: com `--torta`, as jogadas seguem até o pedido em aberto ser de um desses tipos
+(`SELECT_HEX`, `SELECT_UNIT`, `SELECT_CARD`, `SELECT_NUMBER`...; no máximo 400 decisões a mais), para as respostas
+tortas caírem em pedidos de formas diferentes.
 `--silencio S`: quanto a sonda espera sem receber nada antes da próxima jogada (padrão 0,15 s;
 um servidor lento precisa de mais, e as duas sondas têm de usar o mesmo valor).
 
@@ -84,6 +94,7 @@ import urllib.error
 import urllib.request
 import zlib
 
+from selecoes_tortas import QUEBRA_O_PYTHON, corpos, pode_andar, selecoes
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -101,6 +112,8 @@ _args.add_argument("--sala", action="store_true")
 _args.add_argument("--relogio", action="store_true")
 _args.add_argument("--overrides-em", type=int, default=0, metavar="N")
 _args.add_argument("--passa", action="store_true")
+_args.add_argument("--torta", action="store_true")
+_args.add_argument("--torta-tipo", default="")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -115,6 +128,8 @@ SALA = _opts.sala
 RELOGIO = _opts.relogio
 OVERRIDES_AT = _opts.overrides_em
 PASSA = _opts.passa
+TORTA = _opts.torta
+TORTA_TIPOS = {t for t in _opts.torta_tipo.split(",") if t}  # vazio: qualquer pedido em aberto
 # Curto de propósito: o prazo vence durante a sonda. Planejamento folgado (a sonda joga rápido) e
 # resolução curta (é onde ela deixa o tempo acabar).
 TIME_CONTROL = (
@@ -806,6 +821,69 @@ async def main():
             await asyncio.gather(task, return_exceptions=True)
             print(f"caso {index}: {label}")
 
+    async def torta_scenario():
+        print("== resposta torta a um pedido em aberto (varredura final) ==")
+        # O Python aceita a resposta torta e pergunta de novo (id novo, `STATE_UPDATE` a todos); o Rust a recusa
+        # e deixa o estado como estava. Para as outras conexões não verem essa diferença como quadros a mais, as
+        # conexões da partida se fecham antes e só as `torta-*` (uma por caso) ficam, as últimas da sessão.
+        for ws_main in conns.values():
+            await ws_main.close()
+        await asyncio.sleep(0.3)
+        who = req = None
+        for hero_id in tokens:
+            name = f"torta-vista-{hero_id}"
+            ws = await connect(f"{WS}/games/{game_id}/ws?token={tokens[hero_id]}", max_size=None)
+            task = asyncio.create_task(reader(name, ws))
+            await asyncio.sleep(0.2)
+            await quiet()
+            seen = (latest.get(name) or {}).get("input_request")
+            await ws.close()
+            await asyncio.gather(task, return_exceptions=True)
+            if seen and (not TORTA_TIPOS or seen["type"] in TORTA_TIPOS):
+                who, req = hero_id, seen
+                break
+        if who is None:
+            print("torta: nenhum pedido em aberto")
+            return
+        rid = req["request_id"]
+        print("torta: pedido", req["type"], "de", who)
+        # Cada caso é (rótulo, função que monta a mensagem com o `request_id` de agora): depois de uma resposta
+        # torta o Python tem um id novo e o Rust o mesmo; cada conexão nova recebe a visão de agora, e é dela
+        # que sai o id do caso.
+        sel = [(f"sel-{label}", (lambda r, v=value: {"type": "SUBMIT_INPUT", "request_id": r, "selection": v}))
+               for label, value in selecoes(req)]
+        quebra = [(f"dif-{n[len('sel-'):]}", b) for n, b in sel if n[len("sel-"):] in QUEBRA_O_PYTHON]
+        sel = [c for c in sel if c[0][len("sel-"):] not in QUEBRA_O_PYTHON]
+        cases = [c for c in sel if not pode_andar(c[0][len("sel-"):])]
+        cases += [(f"corpo-{label}", (lambda r, l=label: dict(corpos(req, r))[l]))
+                  for label, _ in corpos(req, rid)]
+        # Acima do teto de mensagem do Rust (64 KiB): o Python processa, o Rust fecha com 1009.
+        cases.append(("dif-gigante", lambda r: {"type": "SUBMIT_INPUT", "request_id": r, "selection": "x" * 200_000}))
+        # As que podem ser uma resposta válida (e andar a partida) vão por último.
+        cases += [c for c in sel if pode_andar(c[0][len("sel-"):])]
+        cases += quebra  # por último: o Python não responde mais a nada depois delas
+        for label, build in cases:
+            name = f"torta-{label}"
+            ws = await connect(f"{WS}/games/{game_id}/ws?token={tokens[who]}", max_size=None)
+            task = asyncio.create_task(reader(name, ws))
+            await asyncio.sleep(0.2)
+            await quiet()
+            now = (latest.get(name) or {}).get("input_request")
+            msg = build(now["request_id"] if now else rid)
+            last_rx[0] = time.monotonic()
+            await send(name, ws, msg)
+            await quiet()
+            try:
+                # A visão de depois: o estado de antes (Rust) ou o da pergunta nova (Python).
+                last_rx[0] = time.monotonic()
+                await send(name, ws, {"type": "GET_VIEW"})
+                await quiet()
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                pass  # o servidor fechou antes (a conexão `dif-*`)
+            await asyncio.gather(task, return_exceptions=True)
+            print("caso torta:", label)
+
     conns = {}
     tasks = []
     extra_spectators = ["espectador2", "espectador3"] if SALA else []
@@ -831,7 +909,12 @@ async def main():
     overridden = False
     emptied = False
     paused = expired = False
-    while decisions < MAX_DECISIONS:
+    def open_request():
+        seen = [(latest.get(h) or {}).get("input_request") for h in tokens]
+        return any(r and (not TORTA_TIPOS or r["type"] in TORTA_TIPOS) for r in seen)
+
+    # Com `--torta` a sonda só pára quando há um pedido em aberto para atacar com respostas tortas.
+    while decisions < MAX_DECISIONS or (TORTA and not open_request() and decisions < MAX_DECISIONS + 400):
         if RELOGIO and decisions >= 4 and not paused:
             paused = True
             await pause_scenario()
@@ -951,6 +1034,8 @@ async def main():
 
     if SALA:
         await sala_scenario()
+    if TORTA:
+        await torta_scenario()
 
     for ws in conns.values():
         await ws.close()
@@ -977,14 +1062,15 @@ async def main():
         print(key, "n", len(sizes), "bytes mediana", raws[len(raws) // 2], "máx", raws[-1],
               "| deflate (mensagem isolada) mediana", defl[len(defl) // 2], "máx", defl[-1])
     types = {}
+    # As conexões `torta-*` (`--torta`) são conferidas uma a uma pelo comparador (`check_torta`), fora das somas.
     for fr in frames:
-        if fr["dir"] == "recv":
+        if fr["dir"] == "recv" and not fr["conn"].startswith("torta-"):
             types[fr["msg"]["type"]] = types.get(fr["msg"]["type"], 0) + 1
     print("tipos recebidos:", types)
     # As conexões `sala-dif-*` são as de entrada que o Rust responde diferente de propósito: o
     # comparador as confere à parte.
     errors = [fr["msg"] for fr in frames
-              if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR" and not fr["conn"].startswith("sala-dif-")]
+              if fr["dir"] == "recv" and fr["msg"]["type"] == "ERROR" and not fr["conn"].startswith(("sala-dif-", "torta-"))]
     print("erros:", errors)
 
 

@@ -356,6 +356,85 @@ def check_sala_dif(conn, py, rs):
     allow(f"entrada inválida (F8) {conn[len('sala-dif-'):]}: Rust responde {kind}; Python: {what}")
 
 
+# Varredura final, `gravar_sessao.py --torta`, as respostas que o Rust trata diferente de propósito:
+# (1) a mensagem acima do teto do Rust (`GOA2_MAX_MESSAGE_BYTES`, 64 KiB) fecha a conexão com 1009; o Python (teto de
+# 16 MiB) a processa como qualquer resposta torta; (2) `dif-upgrade-carta-lista`: o `card_id` que não é texto no
+# `UPGRADE_PHASE` derruba a conexão do Python (`TypeError` em `process_stack`, defeito 8) e deixa a partida sem passo
+# para receber resposta; o Rust pergunta de novo.
+TORTA_DIF = {"torta-dif-gigante", "torta-dif-upgrade-carta-lista"}
+
+
+def check_torta_dif(conn, py, rs):
+    what = " ".join(signature(f) for f in py[1:]) or "nada"
+    if conn == "torta-dif-gigante":
+        closes = [f for f in rs if f["dir"] == "close"]
+        if not closes or closes[-1].get("code") != 1009:
+            differ(conn, 1009, [f["dir"] for f in rs], "o Rust devia fechar com 1009 uma mensagem acima do teto")
+            return
+        allow(f"mensagem acima do teto (varredura final): Rust fecha com 1009; Python: {what}")
+        return
+    got = torta_outcome(rs)
+    if got != [("ACTION_RESULT", "INPUT_NEEDED"), ("STATE_UPDATE", "UPGRADE_PHASE")]:
+        differ(conn, "ACTION_RESULT INPUT_NEEDED + STATE_UPDATE UPGRADE_PHASE", got, "o Rust devia perguntar de novo")
+        return
+    allow("`card_id` que não é texto no UPGRADE_PHASE (defeito 8 do Python): o Python derruba a conexão e trava a "
+          f"partida; o Rust pergunta de novo. Python: {what}")
+
+
+LONG_HEX = re.compile(r"[0-9a-f]{32,}")  # o `request_id` sorteado, e o `corpo-request-id-comprido` (ele repetido)
+
+
+def torta_outcome(frames):
+    """O que o servidor fez com a mensagem torta (o primeiro envio da conexão), sem os ids sorteados."""
+    sent, out = False, []
+    for f in frames:
+        if f["dir"] == "send":
+            if sent:
+                break
+            sent = True
+        elif sent and f["dir"] == "close":
+            out.append(("fecha", f.get("code")))
+        elif sent:
+            m = f["msg"]
+            if m.get("type") == "ERROR":
+                detail = LONG_HEX.sub("<id>", m.get("detail", ""))
+                if detail.startswith(("1 validation error for InputResponse", "request_id must be a string")):
+                    detail = "request_id que não é texto"  # o texto do Pydantic x o do Rust (já permitido)
+                out.append(("ERROR", detail))
+            elif m.get("type") == "ACTION_RESULT":
+                out.append(("ACTION_RESULT", m.get("result_type")))
+            elif m.get("type") == "STATE_UPDATE":
+                out.append(("STATE_UPDATE", (m.get("input_request") or {}).get("type")))
+    return out
+
+
+def check_torta(conn, py, rs):
+    """Uma resposta torta a um pedido em aberto (`gravar_sessao.py --torta`).
+
+    A tabela de saídas, não os quadros: depois da primeira resposta aceita o Python tem um `request_id` novo e o
+    Rust o antigo, então as conexões seguintes não se comparam por padrão de id. Vale: (1) igual nos dois;
+    (2) a diferença de propósito do `SUBMIT_INPUT` que o motor não lê (abaixo); (3) quando o Rust recusa, a visão de
+    `GET_VIEW` depois é a de antes (o estado não mexeu); (4) o Rust responde ao `GET_VIEW` (a partida segue de pé).
+    """
+    po, ro = torta_outcome(py), torta_outcome(rs)
+    label = conn[len("torta-"):]
+    recv = [f["msg"] for f in rs if f["dir"] == "recv"]
+    if ro and ro[0][0] == "ERROR":
+        views = [m for m in recv if m.get("type") == "STATE_UPDATE"]
+        if len(views) < 2 or views[0] != views[-1]:
+            differ(conn, "visão de antes == visão de depois", [m.get("type") for m in recv],
+                   "o Rust recusou e o estado devia ficar igual")
+    if not [m for m in recv if m.get("type") == "STATE_UPDATE"][-1:]:
+        differ(conn, "STATE_UPDATE ao GET_VIEW", [m.get("type") for m in recv], "o Rust devia seguir de pé")
+    if po == ro:
+        allow(f"resposta torta (varredura final): a mesma nos dois ({'; '.join(f'{a} {b}' for a, b in ro) or 'nada'})")
+    elif po[:1] == [("ACTION_RESULT", "INPUT_NEEDED")] and ro == [("ERROR", "Invalid selection")]:
+        allow("resposta torta que o motor não lê (varredura final): o Python aceita e pergunta de novo (id novo, "
+              "`STATE_UPDATE` a todos); o Rust recusa com ERROR \"Invalid selection\" e o estado fica")
+    else:
+        differ(conn, po, ro, f"resposta torta `{label}`: saídas diferentes")
+
+
 def load(path):
     by_conn = {}
     for line in open(path, encoding="utf-8"):
@@ -374,6 +453,12 @@ def compare_sessions(py_path, rs_path, sem_visao, sem_desfazer):
         family = None
         if conn in SALA_DIF:
             check_sala_dif(conn, a, b)
+            continue
+        if conn in TORTA_DIF:
+            check_torta_dif(conn, a, b)
+            continue
+        if conn.startswith("torta-") and not conn.startswith("torta-vista-"):
+            check_torta(conn, a, b)
             continue
         sig_a, sig_b = [signature(f) for f in a], [signature(f) for f in b]
         if sig_a == sig_b:
