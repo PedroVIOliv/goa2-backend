@@ -692,3 +692,139 @@ fn a_runaway_simulation_aborts_the_decision_with_an_error() {
         "{errors:?}"
     );
 }
+
+/// O `Tape` que liga os números do pedido (a regra de bolso do time os lê nas posições guardadas).
+struct Numbered(Tape);
+
+impl Agent for Numbered {
+    fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
+        self.0.plan(game, st, hero)
+    }
+
+    fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer> {
+        self.0.answer(game, st, ask)
+    }
+
+    fn wants_numbers(&self) -> bool {
+        true
+    }
+}
+
+/// Guarda o estado de cada decisão de planejamento, com o herói que decide.
+struct Positions(Vec<(State, u8)>);
+
+impl goa2_bot::Observer for Positions {
+    fn decision(&mut self, _game: &Game, st: &State, mv: &goa2_bot::agent::Move) {
+        if let goa2_bot::agent::Move::Plan { hero, .. } = mv {
+            self.0.push((st.clone(), *hero));
+        }
+    }
+}
+
+/// A régua da busca: simulações de 2 rodadas por segundo e milissegundos por decisão, num núcleo,
+/// nas posições de planejamento que o Python mede em `tools/conferencia/bot/regua_busca.py` (as
+/// mesmas três partidas da regra de bolso, as mesmas constantes de amostragem). A busca é a de
+/// produção com a nota de material; a regra de bolso do time vive a passada inteira, como o agente
+/// do Python. Rode num núcleo só:
+/// `taskset -c 5 nice -n 19 cargo test --release -p goa2-bot --test search search_ruler -- --ignored --nocapture`.
+#[test]
+#[ignore = "régua: mede, não confere"]
+fn search_ruler() {
+    const GAMES: [&str; 3] = [
+        "h-1v1-arien-brogan",
+        "h-2v2-min-emmitt-dodger-mortimer",
+        "h-3v3-razzle-min-gydion-nebkher-tali-emmitt",
+    ];
+    const STEP: usize = 2;
+    const CAP: usize = 12;
+    const PASSES: usize = 5;
+    let heroes = heroes();
+    let source = lines("regra-de-bolso.jsonl.gz");
+    type Table = (String, Game, Vec<(State, u8)>);
+    let mut tables: Vec<Table> = Vec::new();
+    for name in GAMES {
+        let rec = source[1..]
+            .iter()
+            .find(|g| g["name"] == name)
+            .unwrap_or_else(|| panic!("a partida {name}"));
+        let (game, mut st, _) = start(&heroes, rec);
+        let mut tape = Numbered(Tape::new(
+            rec["decisions"]
+                .as_array()
+                .expect("decisões")
+                .iter()
+                .map(recorded)
+                .collect(),
+        ));
+        let mut all = Positions(Vec::new());
+        let limits = Limits {
+            max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
+            ..Limits::default()
+        };
+        play(&game, &mut st, &mut tape, limits, &mut all).expect("joga");
+        let sample: Vec<_> = all.0.into_iter().step_by(STEP).take(CAP).collect();
+        let size = rec["red"].as_array().expect("time").len();
+        tables.push((format!("{size}v{size}"), game, sample));
+    }
+    let config = Config {
+        try_upgrades: false,
+        ..Config::production()
+    };
+    for iterations in [9u32, 16, 32] {
+        let cfg = SearchConfig::production(iterations);
+        let mut per_table: Vec<Vec<(f64, u32, u32, u32)>> = vec![Vec::new(); tables.len()];
+        for _ in 0..PASSES {
+            for (t, (_, game, positions)) in tables.iter().enumerate() {
+                let mut search = Search::new();
+                let mut thumb = Thumb::for_team(game, &[9; 32], config);
+                let (mut secs, mut sims, mut searched) = (0.0, 0u32, 0u32);
+                for (st, hero) in positions {
+                    let mut legal = Vec::new();
+                    hand_keys(
+                        &st.heroes[*hero as usize].hand,
+                        goa2::engine::phases::planning_open_for_second_card(game, st, *hero),
+                        &mut legal,
+                    );
+                    let owned = [*hero];
+                    let query = Query {
+                        game,
+                        st,
+                        root: Root {
+                            kind: RootKind::Card { hero: *hero },
+                            owned: &owned,
+                            owner: *hero,
+                        },
+                        legal: &legal,
+                        cfg: &cfg,
+                        seed: &[5; 32],
+                    };
+                    let t0 = std::time::Instant::now();
+                    let out = search
+                        .run(&query, &mut thumb, &mut Material, &mut ())
+                        .expect("busca");
+                    let dt = t0.elapsed().as_secs_f64();
+                    secs += dt;
+                    if out.simulations > 0 {
+                        sims += out.simulations;
+                        searched += 1;
+                    }
+                }
+                per_table[t].push((secs, sims, searched, positions.len() as u32));
+            }
+        }
+        for (t, runs) in per_table.iter_mut().enumerate() {
+            runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (secs, sims, searched, positions) = runs[0];
+            let median = runs[runs.len() / 2].0;
+            eprintln!(
+                "{} {iterations:>2} simulações: {positions} posições, {searched} buscadas, {sims} simulações; \
+                 melhor passada {:.3} s ({:.1} simulações/s, {:.2} ms por posição), mediana {:.3} s",
+                tables[t].0,
+                secs,
+                f64::from(sims) / secs,
+                1e3 * secs / f64::from(positions),
+                median
+            );
+        }
+    }
+}
