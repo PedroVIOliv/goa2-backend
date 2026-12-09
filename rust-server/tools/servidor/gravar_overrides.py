@@ -107,6 +107,34 @@ class OvTable(gp.Table):
             await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
                                  "selection": gp.pick(req)})
 
+    async def play_until(self, stop, *, defend=None, choose=None, limit=60):
+        """Responde com a primeira opção até `stop(pedido)` ser verdade (e o devolve), até o próximo
+        planejamento ou o fim (devolve `None`). `defend`: a carta que `SELECT_CARD_OR_PASS` joga,
+        quando está entre as opções. `choose(pedido)`: a resposta de um pedido, ou `None` para a
+        primeira opção."""
+        for _ in range(limit):
+            result = self.game.last_result
+            request = result.input_request if result else None
+            if request is None:
+                return None
+            req = request.to_dict()
+            if stop(req):
+                return req
+            who = self.game.current_responder
+            if req["type"] == "CHOOSE_ACTOR":
+                who = req["player_ids"][0]
+            if who.startswith("team:"):  # pedido do time: qualquer herói dele responde
+                who = next(str(h.id) for c, tm in self.state.teams.items()
+                           if c.value == who[5:] for h in tm.heroes)
+            selection = gp.pick(req)
+            if req["type"] == "SELECT_CARD_OR_PASS" and defend in [o["id"] for o in req["options"]]:
+                selection = defend
+            elif choose is not None and (picked := choose(req)) is not None:
+                selection = picked
+            await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
+                                 "selection": selection})
+        raise SystemExit(f"{self.name}: o roteiro não chegou ao pedido")
+
     def norm(self, message):
         if message["type"] == "STATE_UPDATE":
             blank = gp.without_request_id(message)
@@ -666,6 +694,164 @@ async def melhoria_sem_opcoes(ref, workdir, full):
     return t
 
 
+def hex_dict(h):
+    return {"q": h.q, "r": h.r, "s": h.s}
+
+
+def free_neighbors(t, entity):
+    """Casas vizinhas livres (sem terreno nem ocupante) de uma entidade no tabuleiro."""
+    board = t.state.board
+    at = t.state.entity_locations[entity]
+    return [h for h in board.get_neighbors(at)
+            if board.tiles[h].occupant_id is None and not board.tiles[h].is_terrain]
+
+
+async def aborto_combate(ref, workdir, full):
+    """`_clear_to_pending_combat`: a Min defende com a Poof (defesa primária), o passo obrigatório da
+    carta (escolher a Bomba de Fumaça) já tem a ficha à vista, e um override tira a Min do alcance
+    com o pedido aberto. Refeito, o passo não acha candidato e aborta a ação com o combate na pilha:
+    o motor descarta o trabalho de reação e deixa o combate resolver com a defesa escolhida."""
+    B, M = "hero_brogan", "hero_min"
+    t = OvTable(ref, "aborto-combate", "forgotten_island", ["Brogan"], ["Min"], "LONG", True,
+                20261301, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(B, M, family, op, args)  # noqa: E731
+    hx = free_hexes(t)
+    spots = free_neighbors(t, M)
+    # A única Bomba de Fumaça ao lado da Min, e o Brogan do outro lado, ao alcance do ataque.
+    await ap("patch", "place_entity", {"entity_id": "smoke_bomb_1", "hex": hex_dict(spots[0])})
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(spots[1])})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": "onslaught"})
+    await t.say(M, {"type": "COMMIT_CARD", "card_id": "trip_mine"})
+    stop = lambda r: r["type"] == "SELECT_UNIT_OR_TOKEN" and r["player_id"] == M  # noqa: E731
+    assert await t.play_until(stop, defend="poof"), "a defesa não pediu a bomba"
+    at = t.state.entity_locations[M]
+    far = next(h for h in hx if abs(h["q"] - at.q) + abs(h["r"] - at.r) >= 8)
+    await ap("patch", "move_entity", {"entity_id": M, "hex": far})
+    await t.play_until(lambda r: False)
+    t.close()
+    return t
+
+
+async def _repeticao_razzle(ref, workdir, full, name, case):
+    """`can_repeat_action` do herói de várias peças: o `force_actor` troca quem age no pedido
+    "Repetir a ação?" da Xargatha (a Cleave) pela Razzle, sem peça ligada. Cada peça é um ator
+    independente: só nega a repetição se todas as peças no tabuleiro estão barradas. Casos: `negada`
+    (um REPEAT_PREVENTION cobre as três peças), `livre` (cobre só a primeira: a segunda deixa
+    repetir) e `sem-pecas` (nenhuma peça no tabuleiro: nada a barrar). Vota com três dos quatro."""
+    X, Z, B, A = "hero_xargatha", "hero_razzle", "hero_brogan", "hero_arien"
+    pieces = [f"hero_razzle_piece_{i}" for i in (1, 2, 3)]
+    t = OvTable(ref, name, "forgotten_island", ["Xargatha", "Razzle"], ["Brogan", "Arien"], "LONG",
+                True, 20261302, workdir, full)
+
+    async def ap(family, op=None, args=None):
+        data = {"family": family}
+        if op is not None:
+            data["op"] = op
+        if args is not None:
+            data["args"] = args
+        await t.ov(X, "PROPOSE_OVERRIDE", **data)
+        for voter in (B, A):
+            if t.game.pending_override is not None:
+                await t.ov(voter, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            if req["player_id"] == X and "ATTACK" in ids:
+                return "ATTACK"
+            if req["player_id"] != X and "HOLD" in ids:
+                return "HOLD"
+            if "CONFIRM" in ids:
+                return "CONFIRM"
+        return None
+
+    stop = lambda r: r["type"] == "SELECT_OPTION" and "epeat" in r["prompt"]  # noqa: E731
+    spots = free_neighbors(t, pieces[0])
+    await ap("patch", "place_entity", {"entity_id": pieces[1], "hex": hex_dict(spots[0])})
+    await ap("patch", "place_entity", {"entity_id": pieces[2], "hex": hex_dict(spots[1])})
+    around = free_neighbors(t, X)
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(around[0])})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": hex_dict(around[1])})
+    await t.say(X, {"type": "COMMIT_CARD", "card_id": "cleave"})
+    for hero in (Z, B, A):
+        await t.say(hero, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, hero)})
+    assert await t.play_until(stop, choose=choose), "a Xargatha não pediu a repetição"
+    state = t.state
+    if case == "sem-pecas":
+        for piece in pieces:
+            await ap("patch", "remove_entity", {"entity_id": piece})
+    else:
+        # A Xargatha é a origem: o efeito barra as aliadas (as peças da Razzle) e não a ela.
+        scope = {"shape": "global", "affects": "friendly_units"}
+        if case == "livre":
+            scope = {"shape": "radius", "range": 0, "affects": "friendly_units",
+                     "origin_hex": hex_dict(state.entity_locations[pieces[0]])}
+        effect = {"id": "eff_e_901", "source_id": X, "effect_type": "repeat_prevention",
+                  "scope": scope, "blocks_enemy_actors": False, "blocks_friendly_actors": True,
+                  "duration": "THIS_TURN", "created_at_turn": state.turn,
+                  "created_at_round": state.round}
+        await ap("patch", "add_effect", {"effect": effect})
+    await ap("unstick", "force_actor", {"hero_id": Z})
+    await t.play_until(lambda r: False, choose=choose)
+    t.close()
+    return t
+
+
+async def repeticao_razzle_negada(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-negada", "negada")
+
+
+async def repeticao_razzle_livre(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-livre", "livre")
+
+
+async def repeticao_razzle_sem_pecas(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-sem-pecas", "sem-pecas")
+
+
+async def necromancia_refeita(ref, workdir, full):
+    """`RespawnMinionAtHexStep` por faixa (`_resolve_lane_bound`): o Dodger joga a Necromancy ao lado
+    de uma casa de nascimento vazia, com dois lacaios de tipos diferentes no limbo, e responde à
+    casa; o pedido seguinte escolhe o lacaio. Um override com esse pedido aberto o refaz (com a casa
+    já guardada, e dois candidatos o passo pergunta o lacaio de novo); outro, que devolve um dos
+    lacaios ao tabuleiro, deixa um candidato só, e o passo esquece a casa e volta a oferecê-las."""
+    D, B = "hero_dodger", "hero_brogan"
+    t = OvTable(ref, "necromancia-refeita", "forgotten_island", ["Dodger"], ["Brogan"], "LONG",
+                True, 20261303, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(D, B, family, op, args)  # noqa: E731
+    state = t.state
+    team = next(c for c, tm in state.teams.items() if any(str(h.id) == D for h in tm.heroes))
+    zone = {h for z in state.battle_zone_ids() for h in state.board.zones[z].hexes}
+    spawns = {sp.location for sp in state.board.spawn_points
+              if sp.is_minion_spawn and sp.team == team and sp.location in zone}
+    minions = [m for m in state.teams[team].minions if state.entity_locations.get(m.id) in spawns]
+    first = next(m for m in minions if free_neighbors(t, str(m.id)))
+    other = next(m for m in minions if m.type != first.type)
+    beside = free_neighbors(t, str(first.id))[0]
+    # Os dois saem para o limbo (o primeiro deixa a casa de nascimento vazia, ao lado do Dodger).
+    await ap("patch", "remove_entity", {"entity_id": str(first.id)})
+    await ap("patch", "remove_entity", {"entity_id": str(other.id)})
+    await ap("patch", "move_entity", {"entity_id": D, "hex": hex_dict(beside)})
+    await ap("patch", "move_card", {"hero_id": D, "card_id": "necromancy", "zone": "hand"})
+    await t.say(D, {"type": "COMMIT_CARD", "card_id": "necromancy"})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, B)})
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            return next((i for i in ("SKILL", "CONFIRM", "HOLD") if i in ids), None)
+        return None
+
+    stop = lambda r: r["type"] == "SELECT_OPTION" and "minion" in r["prompt"]  # noqa: E731
+    assert await t.play_until(stop, choose=choose), "o passo não pediu o lacaio"
+    await ap("patch", "set_gold", {"hero_id": D, "value": 3})
+    free = free_neighbors(t, B)[0]
+    await ap("patch", "place_entity", {"entity_id": str(other.id), "hex": hex_dict(free)})
+    await t.play_until(lambda r: False, choose=choose)
+    t.close()
+    return t
+
+
 async def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, type=Path)
@@ -679,7 +865,9 @@ async def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
         for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2,
-                     efeitos_completos, melhoria_sem_opcoes):
+                     efeitos_completos, melhoria_sem_opcoes, aborto_combate,
+                     repeticao_razzle_negada, repeticao_razzle_livre,
+                     repeticao_razzle_sem_pecas, necromancia_refeita):
             name = make.__name__.replace("_", "-")
             if a.only and a.only != name:
                 continue
