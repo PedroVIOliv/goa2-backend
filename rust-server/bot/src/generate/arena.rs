@@ -10,12 +10,18 @@
 //! rede julga onde ela para), com as sementes do script (`semente * 10 + 1` na busca, `+ 2` na
 //! regra de bolso); o outro lado é a regra de bolso pura, uma por herói
 //! (`HeuristicAgent(seed * 16 + índice, live_hints=True, try_upgrades=True)`).
+//!
+//! With `Opponent::Classic` (the pairwise strength ruler) the other side is instead the classic
+//! material search of `gen1_arena.py` (the rule of thumb with live hints, no exact root read), one
+//! `SearchBot` per team instead of one agent per hero, with the same simulations as the agent.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
 use crate::driver::{Limits, Reason, Winner, play};
 use crate::generate::agent::hybrid_bot;
 use crate::generate::{GenerateError, Shared};
-use crate::search::{HybridLeaf, Leaf, NetValue, SearchBot, SearchConfig};
+use crate::search::{
+    HybridLeaf, Leaf, Material, NetValue, SearchBot, SearchBotConfig, SearchConfig,
+};
 use crate::tensor::decision::Translator;
 use crate::thumb::{Config, Memos, Thumb};
 use goa2::domain::board::Team;
@@ -30,6 +36,22 @@ pub enum Variant {
     Production,
     /// A do `d2_vs_heuristic.py`, que não liga o prior aprendido na raiz (`with_learned_root`).
     Script,
+}
+
+/// Who plays the other side of the agent.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Opponent {
+    /// The plain rule of thumb (the 30-in-60 gate).
+    Thumb,
+    /// The classic search with the material score (`SearchConfig::classic`, 2-round horizon) and
+    /// the same simulations as the agent: the pairwise strength ruler.
+    Classic,
+}
+
+/// The other side, built.
+enum Other {
+    Thumb(Box<Thumb>),
+    Classic(Box<SearchBot<Material>>),
 }
 
 /// Uma partida do portão: a semente do par e o lado do agente.
@@ -55,7 +77,7 @@ pub struct ArenaGame {
 struct Versus<L: Leaf + Send> {
     bot: SearchBot<L>,
     side: Team,
-    thumb: Thumb,
+    other: Other,
 }
 
 impl<L: Leaf + Send> Agent for Versus<L> {
@@ -63,7 +85,10 @@ impl<L: Leaf + Send> Agent for Versus<L> {
         if game.heroes[hero as usize].team == self.side {
             self.bot.plan(game, st, hero)
         } else {
-            self.thumb.plan(game, st, hero)
+            match &mut self.other {
+                Other::Thumb(thumb) => thumb.plan(game, st, hero),
+                Other::Classic(bot) => bot.plan(game, st, hero),
+            }
         }
     }
 
@@ -71,7 +96,10 @@ impl<L: Leaf + Send> Agent for Versus<L> {
         if game.heroes[ask.owner as usize].team == self.side {
             self.bot.answer(game, st, ask)
         } else {
-            self.thumb.answer(game, st, ask)
+            match &mut self.other {
+                Other::Thumb(thumb) => thumb.answer(game, st, ask),
+                Other::Classic(bot) => bot.answer(game, st, ask),
+            }
         }
     }
 
@@ -86,6 +114,7 @@ pub fn play_pairing(
     pool: &[String],
     size: usize,
     variant: Variant,
+    opponent: Opponent,
     pairing: Pairing,
 ) -> Result<ArenaGame, GenerateError> {
     let picked = PyRandom::from_int(u128::from(pairing.seed))
@@ -129,17 +158,48 @@ pub fn play_pairing(
             Ok(HybridLeaf::new(thumb, value))
         },
     )?;
-    let mut versus = Versus {
-        bot,
-        side,
-        thumb: Thumb::sharing(&game, pairing.seed, Config::production(), memos),
+    let other = match opponent {
+        Opponent::Thumb => Other::Thumb(Box::new(Thumb::sharing(
+            &game,
+            pairing.seed,
+            Config::production(),
+            memos,
+        ))),
+        Opponent::Classic => {
+            // Today's bot of `gen1_arena.py` (`exact_root=False`, no root prior of its own): the
+            // policy rule of thumb without `try_upgrades`, the upgrade one with it, the material leaf.
+            let seed = (pairing.seed * 10 + 3).to_be_bytes();
+            let base = Config {
+                try_upgrades: false,
+                ..Config::production()
+            };
+            let thumb = |config| Thumb::for_team_sharing(&game, &seed, config, memos.clone());
+            let cfg = SearchBotConfig {
+                search: SearchConfig::classic(shared.iterations, 2),
+                seed: seed.to_vec(),
+                workers: 1,
+                timeout: None,
+            };
+            Other::Classic(Box::new(SearchBot::single(
+                cfg,
+                thumb(base),
+                None,
+                thumb(Config::production()),
+                Material,
+            )))
+        }
     };
+    let mut versus = Versus { bot, side, other };
     let limits = Limits {
         max_steps: shared.max_steps,
         max_rounds: Some(shared.max_rounds),
     };
     let played = play(&game, &mut st, &mut versus, limits, &mut ());
-    if let Some(e) = versus.bot.take_failure() {
+    let classic_failure = match &mut versus.other {
+        Other::Classic(bot) => bot.take_failure(),
+        Other::Thumb(_) => None,
+    };
+    if let Some(e) = versus.bot.take_failure().or(classic_failure) {
         return Err(GenerateError::Search(e.to_string()));
     }
     let outcome = played?;
