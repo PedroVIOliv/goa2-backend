@@ -1,16 +1,16 @@
-"""Sonda da limpeza por idade do servidor (lote C da varredura): o Python decide, o Rust confere.
+"""Probe of the server's age-based cleanup (batch C of the sweep): Python decides, Rust checks.
 
-Roda a limpeza **de verdade** do Python (`GameRegistry.expire_unjoined_games`, `cleanup_stale_games`,
-`unload_idle_finished_games` e `cleanup_old_replays`, com as variáveis `GOA2_*_TTL_DAYS`) sobre uma
-mesa de partidas e replays com idades montadas (`os.utime`), e grava, para cada partida, o que sobrou:
-`registered` (o token ainda vale), `save` (o arquivo da partida) e `replay` (o log). O teste
-`server/tests/limpeza.rs` refaz cada cenário no `Registry` do Rust (`sweep_at`) e confere o mesmo.
+Runs Python's **real** cleanup (`GameRegistry.expire_unjoined_games`, `cleanup_stale_games`,
+`unload_idle_finished_games` and `cleanup_old_replays`, with the `GOA2_*_TTL_DAYS` variables) over a
+table of games and replays with staged ages (`os.utime`), and records, for each game, what is left:
+`registered` (the token still holds), `save` (the game's file) and `replay` (the log). The test
+`server/tests/limpeza.rs` redoes each scenario in Rust's `Registry` (`sweep_at`) and checks the same.
 
-A ordem é a do relógio do Python: o laço de 5 minutos (`expire_unjoined_games`) antes do de 1 hora
-(`cleanup_stale_games`, descarga, replays). O `now` é fixo na gravação (`NOW`), e as idades vão em
-horas relativas a ele.
+The order is Python's clock order: the 5-minute loop (`expire_unjoined_games`) before the 1-hour one
+(`cleanup_stale_games`, unload, replays). The `now` is fixed in the recording (`NOW`), and the ages are in
+hours relative to it.
 
-Uso (da raiz do repo; nada é escrito fora da pasta dada):
+Usage (from the repo root; nothing is written outside the given folder):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 4-7,12-15 nice -n 19 \\
       $REF/.venv/bin/python tools/servidor/gravar_limpeza.py /tmp/limpeza tests/fixtures/limpeza.json
@@ -29,17 +29,17 @@ OUT = Path(sys.argv[2])
 H = 3600
 D = 24 * H
 
-# Cada cenário: nome, e o que o distingue. Idades em horas antes do `now`.
-#   joined      um jogador já entrou (padrão: sim)
-#   decisions   o replay tem uma jogada (padrão: não)
-#   created_h   há quanto tempo a partida foi criada
-#   save_h      idade do arquivo da partida (None: sem arquivo)
-#   replay_h    idade do log
-#   pin         "report" (relatório aberto), "resolved" (relatório resolvido), "share" (link)
-#   spectator   um espectador está conectado
-#   finished    a partida acabou (`GAME_OVER`); `idle_h` é há quanto ninguém a toca; `connected` um jogador
-#               conectado; `override` uma votação de override aberta (só a descarga da memória olha isso)
-#   orphan      só o replay, sem partida
+# Each scenario: name, and what sets it apart. Ages in hours before `now`.
+#   joined      a player has already joined (default: yes)
+#   decisions   the replay has a move (default: no)
+#   created_h   how long ago the game was created
+#   save_h      age of the game's file (None: no file)
+#   replay_h    age of the log
+#   pin         "report" (open report), "resolved" (resolved report), "share" (link)
+#   spectator   a spectator is connected
+#   finished    the game ended (`GAME_OVER`); `idle_h` is how long since anyone touched it; `connected` a player
+#               connected; `override` an open override vote (only the memory unload looks at this)
+#   orphan      only the replay, with no game
 RUNS = [
     {
         "name": "padrao",
@@ -68,8 +68,8 @@ RUNS = [
         ],
     },
     {
-        # A descarga da memória das partidas acabadas e paradas há mais de 1 h (`loaded` é o que sobrou na
-        # memória; o token vale em todas, a partida volta do arquivo no próximo acesso).
+        # The memory unload of finished games stopped for more than 1 h (`loaded` is what is left in
+        # memory; the token holds in all of them, the game comes back from the file on the next access).
         "name": "descarga",
         "env": {},
         "scenarios": [
@@ -82,7 +82,7 @@ RUNS = [
         ],
     },
     {
-        # Os dois prazos soltos: o TTL das partidas acima do dos replays.
+        # The two loose deadlines: the games' TTL above the replays'.
         "name": "partida-dura-mais-que-o-replay",
         "env": {"GOA2_GAME_TTL_DAYS": "60"},
         "scenarios": [
@@ -90,7 +90,7 @@ RUNS = [
         ],
     },
     {
-        # `0` no Python não desliga: tudo o que tem idade passa do limite.
+        # `0` in Python does not turn off: everything that has an age goes past the limit.
         "name": "ttl-zero",
         "env": {"GOA2_GAME_TTL_DAYS": "0"},
         "scenarios": [
@@ -107,7 +107,7 @@ def main():
         results.append(play(run))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("gravado", OUT, sum(len(r["scenarios"]) for r in results), "cenários")
+    print("recorded", OUT, sum(len(r["scenarios"]) for r in results), "scenarios")
 
 
 def play(run):
@@ -190,8 +190,8 @@ def play(run):
     from goa2.server.replay import cleanup_old_replays
 
     async def sweep():
-        await reg.expire_unjoined_games()  # o laço de 5 minutos
-        reg.cleanup_stale_games(max_age_seconds=app._game_ttl_days() * 86400)  # o de 1 hora
+        await reg.expire_unjoined_games()  # the 5-minute loop
+        reg.cleanup_stale_games(max_age_seconds=app._game_ttl_days() * 86400)  # the 1-hour one
         await reg.unload_idle_finished_games()
         cleanup_old_replays()
 

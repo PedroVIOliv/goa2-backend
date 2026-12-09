@@ -1,39 +1,39 @@
-"""Sonda das rotas REST das jogadas (`routes_games.py`) e grava cada pedido e resposta.
+"""Probe of the REST routes of the moves (`routes_games.py`) that records each request and response.
 
-Serve para o servidor Python de referência (`subir_python.py`) e para o servidor Rust: o mesmo
-roteiro nos dois, com a mesma semente (`GOA2_TEST_SEED`), tem de dar as mesmas respostas
-(`docs/pesquisa/servidor-rust.md`, seção 7). Compare as duas saídas com `comparar_rest.py`.
+Serves the reference Python server (`subir_python.py`) and the Rust server: the same
+script on both, with the same seed (`GOA2_TEST_SEED`), has to give the same answers
+(`docs/pesquisa/servidor-rust.md`, section 7). Compare the two outputs with `comparar_rest.py`.
 
-Uso (só a biblioteca padrão):
-  python3 tools/servidor/gravar_rest.py <porta> <saida.jsonl> [decisoes] [--relogio] [--tipo LONG|QUICK]
+Usage (standard library only):
+  python3 tools/servidor/gravar_rest.py <port> <output.jsonl> [decisions] [--relogio] [--tipo LONG|QUICK]
 
-O roteiro tem três partes, todas só por REST:
-1. **A entrada**: token ausente, inválido e de outra partida, JSON torto, campos do tipo errado, o
-   espectador em cada rota, partida que não existe, método que a rota não tem.
-2. **As recusas de regra**: carta que não está na mão, repetir, desfazer sem carta, passar com a
-   mão cheia, "terminei" sem carta, avançar no planejamento, desfazer a resolução sem ator,
-   resposta com `request_id` velho ou de quem não é a vez, trapaça de ouro fora de hora, sem
-   permissão, com herói que não existe e com quantia ruim.
-3. **A partida**: Arien e Brogan jogando até `decisoes` jogadas (padrão 150), a opção de cada pedido
-   variando com o número da jogada, um `ROLLBACK` quando o pedido oferece, `advance` e as recusas
-   acima repetidas em momentos diferentes (planejamento, resolução, ataque, defesa).
+The script has three parts, all through REST only:
+1. **The input**: missing, invalid and another game's token, crooked JSON, fields of the wrong type, the
+   spectator on each route, a game that does not exist, a method the route does not have.
+2. **The rule refusals**: a card that is not in hand, repeating, undoing without a card, passing with a
+   full hand, "finished" without a card, advancing in planning, undoing the resolution without an actor,
+   an answer with an old `request_id` or from someone out of turn, gold cheat out of time, without
+   permission, with a hero that does not exist and with a bad amount.
+3. **The game**: Arien and Brogan playing up to `decisoes` moves (default 150), each request's option
+   varying with the move number, a `ROLLBACK` when the request offers it, `advance` and the refusals
+   above repeated at different moments (planning, resolution, attack, defense).
 
-Na parte 3, nas jogadas 6, 18 e 34, o primeiro pedido em aberto recebe os `request_id` tortos de `selecoes_tortas.py`
-(`POST /input` sem, nulo, número, lista, objeto, vazio e de 28 KB): os dois recusam e a visão depois fica igual. No fim
-do roteiro (varredura final) o pedido que sobrou em aberto recebe as respostas tortas inteiras (`torta_final`: tipos
-errados, texto no lugar de número, índices enormes, `selection` ausente, `client_action_id` torto): o Python as
-aceita e pergunta de novo (200, `request_id` novo), o Rust as recusa (400 `Invalid selection`, estado igual); fica
-no fim porque os ids sorteados de depois não batem. O `comparar_rest.py` tem as duas diferenças na tabela `ALLOWED`.
+In part 3, on moves 6, 18 and 34, the first open request receives the crooked `request_id`s of `selecoes_tortas.py`
+(`POST /input` without, null, number, list, object, empty and of 28 KB): both refuse and the view afterwards stays equal. At the end
+of the script (final sweep) the request left open receives the whole malformed answers (`torta_final`: wrong
+types, text in place of a number, huge indexes, `selection` missing, crooked `client_action_id`): Python
+accepts them and asks again (200, new `request_id`), Rust refuses them (400 `Invalid selection`, same state); it stays
+at the end because the drawn ids afterwards do not match. `comparar_rest.py` has the two differences in the `ALLOWED` table.
 
-`--relogio`: a partida nasce com `time_control` (prazos longos: nada vence durante a sonda) e a
-sonda confere o `ready` (o que só vale com relógio), jogar antes de todos estarem prontos, o relógio
-andando depois, e o fim da partida (o relógio para). A partida `LONG` não acaba em poucas centenas de
-jogadas; para ver o fim use `--tipo QUICK` e um teto alto (a sonda para no `winner`).
+`--relogio`: the game is born with `time_control` (long deadlines: nothing expires during the probe) and the
+probe checks `ready` (which only holds with a clock), playing before everyone is ready, the clock
+running afterwards, and the end of the game (the clock stops). The `LONG` game does not end in a few hundred
+moves; to see the end use `--tipo QUICK` and a high cap (the probe stops at the `winner`).
 
-Cada linha do arquivo é `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`. Os ids sorteados
-(`request_id`, 32 hexadecimais) viram `<id1>`, `<id2>`... na ordem em que aparecem **na própria
-saída**, e o id da partida vira `<partida>`: os dois servidores sorteiam ids diferentes, mas o padrão
-tem de bater.
+Each line of the file is `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`. The drawn ids
+(`request_id`, 32 hexadecimals) become `<id1>`, `<id2>`... in the order they appear **in the output
+itself**, and the game id becomes `<game>`: the two servers draw different ids, but the pattern
+has to match.
 """
 
 import argparse
@@ -89,13 +89,13 @@ GAME = ""
 
 
 def anon(text):
-    """O texto com o id da partida e os ids sorteados trocados por marcas na ordem de aparição."""
-    text = text.replace(GAME, "<partida>") if GAME else text
+    """The text with the game id and the drawn ids swapped for marks in the order of appearance."""
+    text = text.replace(GAME, "<game>") if GAME else text
 
     def swap(m):
         return seen_ids.setdefault(m.group(0), f"<id{len(seen_ids) + 1}>")
 
-    # O `request_id` repetido 900 vezes (`request-id-comprido`) volta inteiro no erro: uma marca só.
+    # The `request_id` repeated 900 times (`request-id-comprido`) comes back whole in the error: a single mark.
     return ID_RE.sub(swap, LONG_ID_RE.sub("<id-longo>", text))
 
 
@@ -114,7 +114,7 @@ def http(method, path, body=None, token=None, raw=None):
 
 
 def call(label, method, path, token=None, body=None, raw=None):
-    """Um pedido: grava a resposta (com ids anônimos) e devolve `(status, corpo lido)`."""
+    """A request: records the answer (with anonymous ids) and returns `(status, body read)`."""
     global counter
     status, text = http(method, path, body, token, raw)
     counter += 1
@@ -124,9 +124,9 @@ def call(label, method, path, token=None, body=None, raw=None):
         parsed = {"_texto": text}
     shown = parsed
     if method == "POST" and path == "/games" and status == 201:
-        # Os ids e os tokens da criação são sorteados (ou saem da semente, no Rust): só a forma conta.
+        # The ids and tokens of the creation are drawn (or come from the seed, in Rust): only the shape counts.
         shown = {
-            "game_id": "<partida>",
+            "game_id": "<game>",
             "player_tokens": [{**p, "token": "<token>"} for p in parsed["player_tokens"]],
             "spectator_token": "<token>",
         }
@@ -143,7 +143,7 @@ def call(label, method, path, token=None, body=None, raw=None):
 
 
 def pick(req, hero_id, i=0):
-    """A opção `i` do pedido (módulo o número de opções)."""
+    """The option `i` of the request (modulo the number of options)."""
     t = req["type"]
     if t in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         options = req["valid_options"]
@@ -163,7 +163,7 @@ def pick(req, hero_id, i=0):
     if t == "UPGRADE_PHASE":
         mine = req["players"][hero_id]
         return {"hero_id": hero_id, "card_id": mine["options"][i % len(mine["options"])]["pair"][0]}
-    raise ValueError(f"tipo de pedido sem regra: {t}")
+    raise ValueError(f"request type with no rule: {t}")
 
 
 def own_hero(view, hero_id):
@@ -175,15 +175,15 @@ def own_hero(view, hero_id):
 
 
 def torta_final(g, tokens):
-    """O que a sonda faz por último: respostas tortas ao pedido que sobrou em aberto (varredura final).
+    """What the probe does last: malformed answers to the request left open (final sweep).
 
-    O Python aceita a `selection` que o motor não lê e pergunta de novo, com `request_id` novo (200); o Rust a
-    recusa (400 `Invalid selection`) e deixa o estado. Por isso é o fim do roteiro (os ids sorteados de depois
-    não batem), e cada caso lê o pedido de novo (`GET`) para mandar o `request_id` de agora.
+    Python accepts the `selection` that the engine does not read and asks again, with a new `request_id` (200); Rust
+    refuses it (400 `Invalid selection`) and leaves the state. That is why it is the end of the script (the drawn ids afterwards
+    do not match), and each case reads the request again (`GET`) to send the current `request_id`.
     """
     request, token = None, None
     for who, tok in tokens:
-        status, body = call(f"torta, vê {who}", "GET", g, token=tok)
+        status, body = call(f"malformed, sees {who}", "GET", g, token=tok)
         if status == 200 and body.get("input_request"):
             request, token = body["input_request"], tok
             break
@@ -197,15 +197,15 @@ def torta_final(g, tokens):
                           "client-action-id-comprido")]
     sel.sort(key=lambda c: pode_andar(c[0]))
     for label, build in sel:
-        call(f"torta {request['type']} {label}", "POST", g + "/input", token=token, body=build(rid))
-        status, body = call(f"torta vê depois de {label}", "GET", g, token=token)
+        call(f"malformed {request['type']} {label}", "POST", g + "/input", token=token, body=build(rid))
+        status, body = call(f"malformed sees after {label}", "GET", g, token=token)
         rid = (body.get("input_request") or {}).get("request_id") or rid
 
 
 def main():
     global GAME
-    # 1. A entrada que não depende de partida.
-    status, created = call("cria", "POST", "/games", body=NEW)
+    # 1. The input that does not depend on a game.
+    status, created = call("create", "POST", "/games", body=NEW)
     GAME = created["game_id"]
     tokens = {p["hero_id"]: p["token"] for p in created["player_tokens"]}
     spectator = created["spectator_token"]
@@ -213,7 +213,7 @@ def main():
     ta, tb = tokens[a], tokens[b]
     g = f"/games/{GAME}"
 
-    _, other = call("outra partida", "POST", "/games", body={**NEW, "time_control": None})
+    _, other = call("another game", "POST", "/games", body={**NEW, "time_control": None})
     other_token = other["player_tokens"][0]["token"]
     other_id = other["game_id"]
 
@@ -231,83 +231,83 @@ def main():
     ]
     for method, suffix, body in routes:
         name = suffix or "/"
-        call(f"sem token {name}", method, g + suffix, body=body)
-        call(f"token ruim {name}", method, g + suffix, token="nada", body=body)
-        call(f"token de outra partida {name}", method, g + suffix, token=other_token, body=body)
-        call(f"espectador {name}", method, g + suffix, token=spectator, body=body)
-        call(f"partida que não existe {name}", method, "/games/naoexiste" + suffix, token=ta, body=body)
-    call("método errado", "PUT", g, token=ta)
-    call("método errado /cards", "GET", g + "/cards", token=ta)
-    call("POST na partida", "POST", g, token=ta)
+        call(f"no token {name}", method, g + suffix, body=body)
+        call(f"bad token {name}", method, g + suffix, token="nothing", body=body)
+        call(f"another game's token {name}", method, g + suffix, token=other_token, body=body)
+        call(f"spectator {name}", method, g + suffix, token=spectator, body=body)
+        call(f"game that does not exist {name}", method, "/games/nonexistent" + suffix, token=ta, body=body)
+    call("wrong method", "PUT", g, token=ta)
+    call("wrong method /cards", "GET", g + "/cards", token=ta)
+    call("POST on the game", "POST", g, token=ta)
 
-    # 2. Corpo torto (422), antes da regra.
+    # 2. Crooked body (422), before the rule.
     for label, suffix, raw in [
-        ("json torto", "/cards", b"{nao e json"),
-        ("corpo vazio", "/cards", b""),
+        ("crooked json", "/cards", b"{not json"),
+        ("empty body", "/cards", b""),
         ("null", "/cards", b"null"),
-        ("lista", "/cards", b"[1]"),
-        ("texto", "/cards", b'"x"'),
-        ("card_id número", "/cards", b'{"card_id": 7}'),
-        ("card_id ausente", "/cards", b"{}"),
-        ("request_id vazio", "/input", b'{"request_id": "", "selection": 1}'),
-        ("request_id número", "/input", b'{"request_id": 3}'),
-        ("input sem nada", "/input", b"{}"),
-        ("ready texto", "/ready", b'{"ready": "talvez"}'),
-        ("ready número 2", "/ready", b'{"ready": 2}'),
-        ("ready ausente", "/ready", b"{}"),
-        ("gold sem campos", "/cheats/gold", b"{}"),
-        ("gold amount texto", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": "muito"}'),
-        ("gold amount fração", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": 1.5}'),
-        ("gold hero_id número", "/cheats/gold", b'{"hero_id": 3, "amount": 1}'),
-        # Varredura final: JSON fundo e corpo grande (o Rust tem teto de recursão e de tamanho; ver `comparar_rest.py`).
-        ("json aninhado aberto", "/input", b"[" * 60000),
-        ("json aninhado 100", "/input", b'{"request_id": "x", "selection": ' + b"[" * 100 + b"]" * 100 + b"}"),
-        ("json aninhado 150", "/input", b'{"request_id": "x", "selection": ' + b"[" * 150 + b"]" * 150 + b"}"),
-        ("corpo de 100 KB", "/input", b'{"request_id": "x", "selection": "' + b"y" * 100_000 + b'"}'),
-        ("corpo de 3 MB", "/input", b'{"request_id": "x", "selection": "' + b"y" * 3_000_000 + b'"}'),
+        ("list", "/cards", b"[1]"),
+        ("text", "/cards", b'"x"'),
+        ("card_id number", "/cards", b'{"card_id": 7}'),
+        ("card_id missing", "/cards", b"{}"),
+        ("request_id empty", "/input", b'{"request_id": "", "selection": 1}'),
+        ("request_id number", "/input", b'{"request_id": 3}'),
+        ("input with nothing", "/input", b"{}"),
+        ("ready text", "/ready", b'{"ready": "maybe"}'),
+        ("ready number 2", "/ready", b'{"ready": 2}'),
+        ("ready missing", "/ready", b"{}"),
+        ("gold with no fields", "/cheats/gold", b"{}"),
+        ("gold amount text", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": "lots"}'),
+        ("gold amount fraction", "/cheats/gold", b'{"hero_id": "hero_arien", "amount": 1.5}'),
+        ("gold hero_id number", "/cheats/gold", b'{"hero_id": 3, "amount": 1}'),
+        # Final sweep: deep JSON and big body (Rust has a recursion and a size cap; see `comparar_rest.py`).
+        ("nested json open", "/input", b"[" * 60000),
+        ("nested json 100", "/input", b'{"request_id": "x", "selection": ' + b"[" * 100 + b"]" * 100 + b"}"),
+        ("nested json 150", "/input", b'{"request_id": "x", "selection": ' + b"[" * 150 + b"]" * 150 + b"}"),
+        ("100 KB body", "/input", b'{"request_id": "x", "selection": "' + b"y" * 100_000 + b'"}'),
+        ("3 MB body", "/input", b'{"request_id": "x", "selection": "' + b"y" * 3_000_000 + b'"}'),
     ]:
         call(label, "POST", g + suffix, token=ta, raw=raw)
-    call("json torto sem token", "POST", g + "/cards", raw=b"{nao e json")
+    call("crooked json without token", "POST", g + "/cards", raw=b"{not json")
 
-    # 3. Ver a mesa.
-    for who, token in [("a", ta), ("b", tb), ("espectador", spectator)]:
-        call(f"vê {who}", "GET", g, token=token)
+    # 3. Seeing the table.
+    for who, token in [("a", ta), ("b", tb), ("spectator", spectator)]:
+        call(f"sees {who}", "GET", g, token=token)
 
-    # 4. Recusas do planejamento, e o ouro de trapaça.
-    call("ready sem relógio" if not RELOGIO else "ready", "POST", g + "/ready", token=ta, body={"ready": True})
+    # 4. Planning refusals, and the cheat gold.
+    call("ready without clock" if not RELOGIO else "ready", "POST", g + "/ready", token=ta, body={"ready": True})
     if RELOGIO:
-        call("ready de b", "POST", g + "/ready", token=tb, body={"ready": True})
-        call("ready desmarca", "POST", g + "/ready", token=ta, body={"ready": False})
-        call("ready marca de novo", "POST", g + "/ready", token=ta, body={"ready": True})
-        call("vê com relógio", "GET", g, token=ta)
-    call("carta que não é minha", "POST", g + "/cards", token=ta, body={"card_id": "nao_existe"})
-    call("desfazer sem carta", "POST", g + "/uncommit", token=ta)
-    call("terminei sem carta", "POST", g + "/planning-done", token=ta)
-    call("avançar no planejamento", "POST", g + "/advance", token=ta)
-    call("desfazer sem ator", "POST", g + "/rollback", token=ta)
-    call("input no planejamento", "POST", g + "/input", token=ta, body={"request_id": "x", "selection": 1})
-    call("ouro herói que não existe", "POST", g + "/cheats/gold", token=ta, body={"hero_id": "ninguem", "amount": 5})
-    call("ouro zero", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": 0})
-    call("ouro negativo", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": -3})
-    call("ouro amount texto numérico", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": "4"})
-    call("ouro de b para a", "POST", g + "/cheats/gold", token=tb, body={"hero_id": a, "amount": 2})
-    _, view = call("vê a depois do ouro", "GET", g, token=ta)
+        call("ready of b", "POST", g + "/ready", token=tb, body={"ready": True})
+        call("ready unmarks", "POST", g + "/ready", token=ta, body={"ready": False})
+        call("ready marks again", "POST", g + "/ready", token=ta, body={"ready": True})
+        call("sees with clock", "GET", g, token=ta)
+    call("card that is not mine", "POST", g + "/cards", token=ta, body={"card_id": "does_not_exist"})
+    call("undo without card", "POST", g + "/uncommit", token=ta)
+    call("finished without card", "POST", g + "/planning-done", token=ta)
+    call("advance in planning", "POST", g + "/advance", token=ta)
+    call("undo without actor", "POST", g + "/rollback", token=ta)
+    call("input in planning", "POST", g + "/input", token=ta, body={"request_id": "x", "selection": 1})
+    call("gold hero that does not exist", "POST", g + "/cheats/gold", token=ta, body={"hero_id": "nobody", "amount": 5})
+    call("gold zero", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": 0})
+    call("gold negative", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": -3})
+    call("gold amount numeric text", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": "4"})
+    call("gold from b to a", "POST", g + "/cheats/gold", token=tb, body={"hero_id": a, "amount": 2})
+    _, view = call("sees a after the gold", "GET", g, token=ta)
     hand = own_hero(view["view"], a)["hand"]
-    call("passar com a mão cheia", "POST", g + "/pass", token=ta)
+    call("pass with a full hand", "POST", g + "/pass", token=ta)
     card = hand[0]["id"]
-    call("jogar carta", "POST", g + "/cards", token=ta, body={"card_id": card})
-    call("jogar outra vez", "POST", g + "/cards", token=ta, body={"card_id": hand[1]["id"]})
-    call("a vê a carta", "GET", g, token=ta)
-    call("b vê a carta de a", "GET", g, token=tb)
-    call("espectador vê", "GET", g, token=spectator)
-    call("passar depois de jogar", "POST", g + "/pass", token=ta)
-    call("desfazer", "POST", g + "/uncommit", token=ta)
-    call("desfazer outra vez", "POST", g + "/uncommit", token=ta)
-    call("terminei depois de desfazer", "POST", g + "/planning-done", token=ta)
-    call("jogar de novo", "POST", g + "/cards", token=ta, body={"card_id": hand[2]["id"]})
-    call("terminei com carta", "POST", g + "/planning-done", token=ta)
+    call("play card", "POST", g + "/cards", token=ta, body={"card_id": card})
+    call("play again", "POST", g + "/cards", token=ta, body={"card_id": hand[1]["id"]})
+    call("a sees the card", "GET", g, token=ta)
+    call("b sees a's card", "GET", g, token=tb)
+    call("spectator sees", "GET", g, token=spectator)
+    call("pass after playing", "POST", g + "/pass", token=ta)
+    call("undo", "POST", g + "/uncommit", token=ta)
+    call("undo again", "POST", g + "/uncommit", token=ta)
+    call("finished after undoing", "POST", g + "/planning-done", token=ta)
+    call("play once more", "POST", g + "/cards", token=ta, body={"card_id": hand[2]["id"]})
+    call("finished with card", "POST", g + "/planning-done", token=ta)
 
-    # 5. A partida: cada jogador responde pelo REST; recusas e desvios espalhados.
+    # 5. The game: each player answers through REST; refusals and deviations scattered around.
     heroes = [(a, ta), (b, tb)]
     decisions = 0
     probes_done = set()
@@ -316,100 +316,100 @@ def main():
         i += 1
         moved = False
         for hero, token in heroes:
-            status, body = call(f"vê {hero[5:]} ({i})", "GET", g, token=token)
+            status, body = call(f"sees {hero[5:]} ({i})", "GET", g, token=token)
             if body.get("winner"):
                 break
             request = body.get("input_request")
             phase = body["view"]["phase"]
             mine = own_hero(body["view"], hero)
             if request:
-                # Desvios pontuais antes de responder.
+                # Occasional deviations before answering.
                 if request.get("can_rollback") and "rollback" not in probes_done and i > 3:
                     probes_done.add("rollback")
                     other_hero = b if hero == a else a
                     other_token_ = tb if hero == a else ta
-                    call(f"rollback de quem não responde ({i})", "POST", g + "/rollback", token=other_token_)
-                    call(f"input de quem não é a vez ({i})", "POST", g + "/input", token=other_token_,
+                    call(f"rollback by someone who does not answer ({i})", "POST", g + "/rollback", token=other_token_)
+                    call(f"input by someone out of turn ({i})", "POST", g + "/input", token=other_token_,
                          body={"request_id": request["request_id"], "selection": 1})
-                    call(f"input com request_id velho ({i})", "POST", g + "/input", token=token,
+                    call(f"input with old request_id ({i})", "POST", g + "/input", token=token,
                          body={"request_id": "ab" * 16, "selection": pick(request, hero, i)})
-                    call(f"ouro na resolução ({i})", "POST", g + "/cheats/gold", token=token,
+                    call(f"gold in the resolution ({i})", "POST", g + "/cheats/gold", token=token,
                          body={"hero_id": hero, "amount": 1})
-                    call(f"planejar na resolução ({i})", "POST", g + "/cards", token=token,
+                    call(f"plan in the resolution ({i})", "POST", g + "/cards", token=token,
                          body={"card_id": hand[0]["id"]})
-                    call(f"desfazer na resolução ({i})", "POST", g + "/uncommit", token=token)
-                    call(f"passar na resolução ({i})", "POST", g + "/pass", token=token)
-                    call(f"terminei na resolução ({i})", "POST", g + "/planning-done", token=token)
-                    call(f"rollback do responsável ({i})", "POST", g + "/rollback", token=token)
-                    status, body = call(f"vê depois do rollback ({i})", "GET", g, token=token)
+                    call(f"undo in the resolution ({i})", "POST", g + "/uncommit", token=token)
+                    call(f"pass in the resolution ({i})", "POST", g + "/pass", token=token)
+                    call(f"finished in the resolution ({i})", "POST", g + "/planning-done", token=token)
+                    call(f"rollback by the one responsible ({i})", "POST", g + "/rollback", token=token)
+                    status, body = call(f"sees after the rollback ({i})", "GET", g, token=token)
                     request = body.get("input_request")
                     if not request:
                         continue
-                if i in (6, 18, 34) and f"torta{i}" not in probes_done:
-                    # `request_id` torto (varredura final): os dois servidores recusam sem mexer no estado.
-                    probes_done.add(f"torta{i}")
+                if i in (6, 18, 34) and f"bad{i}" not in probes_done:
+                    # Crooked `request_id` (final sweep): both servers refuse without touching the state.
+                    probes_done.add(f"bad{i}")
                     for label, msg in corpos(request, request["request_id"]):
                         if label == "sem-request-id" or label.startswith("request-id-"):
                             msg.pop("type")
-                            call(f"torta corpo {label} ({i})", "POST", g + "/input", token=token, body=msg)
-                    status, body = call(f"vê depois das tortas ({i})", "GET", g, token=token)
+                            call(f"malformed body {label} ({i})", "POST", g + "/input", token=token, body=msg)
+                    status, body = call(f"sees after the malformed ones ({i})", "GET", g, token=token)
                     request = body.get("input_request")
                     if not request:
                         continue
                 if i in (9, 21, 40) and f"advance{i}" not in probes_done:
                     probes_done.add(f"advance{i}")
-                    call(f"avançar com pedido em aberto ({i})", "POST", g + "/advance", token=token)
-                    status, body = call(f"vê depois de avançar ({i})", "GET", g, token=token)
+                    call(f"advance with an open request ({i})", "POST", g + "/advance", token=token)
+                    status, body = call(f"sees after advancing ({i})", "GET", g, token=token)
                     request = body.get("input_request")
                     if not request:
                         continue
                 selection = pick(request, hero, i)
-                status, body = call(f"responde {hero[5:]} ({i})", "POST", g + "/input", token=token,
+                status, body = call(f"answers {hero[5:]} ({i})", "POST", g + "/input", token=token,
                                     body={"request_id": request["request_id"], "selection": selection})
                 if status == 200:
                     decisions += 1
                     moved = True
                 if i in (15, 30) and f"dup{i}" not in probes_done:
                     probes_done.add(f"dup{i}")
-                    call(f"responde de novo ({i})", "POST", g + "/input", token=token,
+                    call(f"answers again ({i})", "POST", g + "/input", token=token,
                          body={"request_id": request["request_id"], "selection": selection})
             elif phase == "PLANNING":
                 if mine["current_turn_card"] is None:
                     if mine["hand"]:
-                        call(f"joga {hero[5:]} ({i})", "POST", g + "/cards", token=token,
+                        call(f"plays {hero[5:]} ({i})", "POST", g + "/cards", token=token,
                              body={"card_id": mine["hand"][i % len(mine["hand"])]["id"]})
                     else:
-                        call(f"passa {hero[5:]} ({i})", "POST", g + "/pass", token=token)
+                        call(f"passes {hero[5:]} ({i})", "POST", g + "/pass", token=token)
                     decisions += 1
                     moved = True
                 elif i in (4, 11) and f"unc{i}" not in probes_done:
-                    # Pensar de novo: desfazer e jogar outra.
+                    # Thinking again: undo and play another.
                     probes_done.add(f"unc{i}")
-                    call(f"desfaz {hero[5:]} ({i})", "POST", g + "/uncommit", token=token)
-                    mine = own_hero(call(f"revê {hero[5:]} ({i})", "GET", g, token=token)[1]["view"], hero)
+                    call(f"undoes {hero[5:]} ({i})", "POST", g + "/uncommit", token=token)
+                    mine = own_hero(call(f"sees again {hero[5:]} ({i})", "GET", g, token=token)[1]["view"], hero)
                     if mine["hand"]:
-                        call(f"joga outra {hero[5:]} ({i})", "POST", g + "/cards", token=token,
+                        call(f"plays another {hero[5:]} ({i})", "POST", g + "/cards", token=token,
                              body={"card_id": mine["hand"][-1]["id"]})
                     moved = True
         else:
             if not moved:
-                # Ninguém tinha o que fazer: tenta destravar como a interface faria.
-                status, _ = call(f"avançar parado ({i})", "POST", g + "/advance", token=ta)
+                # Nobody had anything to do: tries to unstick the way the interface would.
+                status, _ = call(f"advance stalled ({i})", "POST", g + "/advance", token=ta)
                 if status != 200 or i > MAX_DECISIONS * 3:
                     break
             continue
-        break  # um `winner`
+        break  # a `winner`
 
-    for who, token in [("a", ta), ("b", tb), ("espectador", spectator)]:
-        call(f"fim, vê {who}", "GET", g, token=token)
-    call("fim, jogar depois", "POST", g + "/cards", token=ta, body={"card_id": card})
-    call("fim, passar", "POST", g + "/pass", token=ta)
-    call("fim, ouro", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": 1})
-    call("fim, rollback", "POST", g + "/rollback", token=ta)
-    call("fim, avançar", "POST", g + "/advance", token=ta)
+    for who, token in [("a", ta), ("b", tb), ("spectator", spectator)]:
+        call(f"end, sees {who}", "GET", g, token=token)
+    call("end, play afterwards", "POST", g + "/cards", token=ta, body={"card_id": card})
+    call("end, pass", "POST", g + "/pass", token=ta)
+    call("end, gold", "POST", g + "/cheats/gold", token=ta, body={"hero_id": a, "amount": 1})
+    call("end, rollback", "POST", g + "/rollback", token=ta)
+    call("end, advance", "POST", g + "/advance", token=ta)
     torta_final(g, [("a", ta), ("b", tb)])
     out.close()
-    print(f"{counter} pedidos gravados em {_opts.saida}")
+    print(f"{counter} requests recorded in {_opts.saida}")
 
 
 main()

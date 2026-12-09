@@ -1,6 +1,6 @@
-"""Valores do CPython que o Rust imita (src/py.rs): hash de casa, SHA-512, random.Random.
+"""CPython values that Rust imitates (src/py.rs): tile hash, SHA-512, random.Random.
 
-Uso: <python da referência> tools/conferencia/py_values.py tests/fixtures/py_values.json
+Usage: <reference python> tools/conferencia/py_values.py tests/fixtures/py_values.json
 """
 
 import hashlib

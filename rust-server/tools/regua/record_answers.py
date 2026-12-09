@@ -1,19 +1,19 @@
-"""Grava as respostas das partidas da régua, para o Rust refazer os mesmos lances.
+"""Records the answers of the benchmark's games, for Rust to redo the same moves.
 
-O jogador é o mesmo `RandomAgent(seed)` de `python_random_games.py`: este script só o
-embrulha e anota cada resposta, sem tocar no sorteio. Por isso a partida gravada da
-semente N é a mesma partida que a régua do Python mede. A prova: depois de gravar, o script
-roda o próprio `python_random_games.main()` e compara, semente a semente, rodadas, passos do
-driver, vencedor e o resumo final do estado com os da gravação.
+The player is the same `RandomAgent(seed)` as in `python_random_games.py`: this script only
+wraps it and notes each answer, without touching the draw. That is why the recorded game of
+seed N is the same game the Python benchmark measures. The proof: after recording, the script
+runs `python_random_games.main()` itself and compares, seed by seed, rounds, driver
+steps, winner and the final state summary with those of the recording.
 
-Cada linha do arquivo é uma partida:
+Each line of the file is a game:
   {"seed", "rounds", "steps", "winner", "reason", "final", "decisions": [...]}
-onde `final` é o resumo do estado no fim (o `digest` de `tools/conferencia/trace_games.py`)
-e `decisions` tem uma entrada por decisão, na ordem:
-  ["P", herói, carta ou null, tamanho da mão]   planejamento
-  [tipo do pedido, número de opções, resposta]  pedido (a resposta é o `selection_value`)
+where `final` is the state summary at the end (the `digest` of `tools/conferencia/trace_games.py`)
+and `decisions` has one entry per decision, in order:
+  ["P", hero, card or null, hand size]   planning
+  [request type, number of options, answer]  request (the answer is the `selection_value`)
 
-Uso (da raiz deste repo, nas cpus livres):
+Usage (from the root of this repo, on the free cpus):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src taskset -c 4-7,12-15 nice -n 19 $REF/.venv/bin/python \
       tools/regua/record_answers.py --red Arien --blue Brogan --seeds 1-20 \
@@ -36,12 +36,12 @@ from trace_games import digest  # noqa: E402
 
 
 def fingerprint(state, r):
-    """O que a comparação com a régua confere em cada partida."""
+    """What the comparison with the benchmark checks in each game."""
     return [r.rounds, r.steps, r.winner, digest(state)]
 
 
 class RecordingAgent:
-    """`RandomAgent` com as respostas anotadas; o sorteio é o dele, sem mudança."""
+    """`RandomAgent` with the answers noted; the draw is its own, unchanged."""
 
     def __init__(self, seed, log):
         self.agent = RandomAgent(seed)
@@ -94,11 +94,11 @@ def main():
             rounds += r.rounds
             steps += r.steps
             decisions += len(log)
-            print(f"semente {seed}: {r.reason} {r.winner} r{r.rounds} {r.steps} passos "
-                  f"{len(log)} decisões")
-    print(f"total: {rounds} rodadas, {steps} passos do driver, {decisions} decisões")
+            print(f"seed {seed}: {r.reason} {r.winner} r{r.rounds} {r.steps} steps "
+                  f"{len(log)} decisions")
+    print(f"total: {rounds} rounds, {steps} driver steps, {decisions} decisions")
 
-    # A régua do Python, sem mudança, com `continue_game` espiado para ver cada partida.
+    # The Python benchmark, unchanged, with `continue_game` spied on to see each game.
     import python_random_games as regua
     seen = []
 
@@ -113,9 +113,9 @@ def main():
     regua.main()
     diff = [s for s, (x, y) in enumerate(zip(recorded, seen), int(lo)) if x != y]
     if diff or len(recorded) != len(seen):
-        sys.exit(f"partidas diferentes das da régua: sementes {diff}")
-    print(f"as {len(seen)} partidas gravadas são as da régua (rodadas, passos, vencedor e "
-          "resumo final iguais)")
+        sys.exit(f"games different from the benchmark's: seeds {diff}")
+    print(f"the {len(seen)} recorded games are the benchmark's (rounds, steps, winner and "
+          "final summary equal)")
 
 
 if __name__ == "__main__":

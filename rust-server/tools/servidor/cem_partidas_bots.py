@@ -1,25 +1,25 @@
-"""Joga N partidas seguidas só de bots até o fim, cada uma com um espectador de WebSocket aberto.
+"""Plays N consecutive bots-only games to the end, each with an open WebSocket spectator.
 
-É o critério de pronto da F13: 100 partidas em sequência, sem erro, nos mapas de uma e de duas faixas,
-em mesas de 1x1 a 5x5, com heróis prontos sorteados. Cada partida: `POST /games` com `bots` para
-todos os heróis, um espectador lê as `STATE_UPDATE` até a fase `GAME_OVER`. Falha (e o comando sai com
-código 1) se a criação for recusada sem ser por tamanho de mesa que o mapa não leva, se chegar um
-`ERROR`, se o socket fechar antes do fim ou se a partida passar do tempo.
+It is F13's done criterion: 100 games in a row, without error, on one-lane and two-lane maps,
+at tables from 1x1 to 5x5, with random ready heroes. Each game: `POST /games` with `bots` for
+all the heroes, a spectator reads the `STATE_UPDATE`s until the `GAME_OVER` phase. It fails (and the command
+exits with code 1) if the creation is refused for a reason other than a table size the map does not take, if an
+`ERROR` arrives, if the socket closes before the end or if the game exceeds the time.
 
-Uso (o Python da referência tem o `websockets`):
-  $REF/.venv/bin/python tools/servidor/cem_partidas_bots.py <porta> [--partidas 100] [--semente 1]
+Usage (the reference's Python has `websockets`):
+  $REF/.venv/bin/python tools/servidor/cem_partidas_bots.py <port> [--partidas 100] [--semente 1]
       [--tempo 600] [--mesas 1,2,3,4,5] [--bot random|heuristic|ismcts] [--iteracoes N] [--prazo S]
-      [--simultaneas K] [--tipo QUICK|LONG] [--mapa NOME]
+      [--simultaneas K] [--tipo QUICK|LONG] [--mapa NAME]
 
-`--tipo` e `--mapa` fixam o tipo e o mapa (padrão: sorteados). A folha hybrid (`GOA2_HYBRID_VALUE_MODEL`,
-B11b) só avalia `LONG` no `forgotten_island`: `--tipo LONG --mapa forgotten_island`.
+`--tipo` and `--mapa` fix the type and the map (default: drawn). The hybrid leaf (`GOA2_HYBRID_VALUE_MODEL`,
+B11b) only evaluates `LONG` on `forgotten_island`: `--tipo LONG --mapa forgotten_island`.
 
-`--mesas`: os tamanhos de time sorteados (padrão 1 a 5). Uma mesa que o mapa não leva (400 na
-criação) é sorteada de novo e fica na contagem de `recusadas`.
+`--mesas`: the team sizes drawn (default 1 to 5). A table that the map does not take (400 at
+creation) is drawn again and stays in the `recusadas` count.
 
-`--bot` é o tipo de todos os bots (padrão `random`); com `ismcts`, `--iteracoes` e `--prazo`
-(`decision_timeout_seconds`) vão no `search`. `--simultaneas K` joga as partidas K a K, todas juntas
-(a prova de memória do B11a: 8 partidas de `ismcts` ao mesmo tempo).
+`--bot` is the type of all bots (default `random`); with `ismcts`, `--iteracoes` and `--prazo`
+(`decision_timeout_seconds`) go in the `search`. `--simultaneas K` plays the games K at a time, all together
+(B11a's memory proof: 8 `ismcts` games at the same time).
 """
 
 import argparse
@@ -104,7 +104,7 @@ async def one(index, maps, names):
         if status == 400 and refused < 20:
             refused += 1
             continue
-        return {"ok": False, "why": f"criação recusada: {status} {created}", "map": map_name, "size": size}
+        return {"ok": False, "why": f"creation refused: {status} {created}", "map": map_name, "size": size}
     game_id = created["game_id"]
     started = time.monotonic()
     updates = 0
@@ -113,7 +113,7 @@ async def one(index, maps, names):
             while True:
                 left = opts.tempo - (time.monotonic() - started)
                 if left <= 0:
-                    return {"ok": False, "why": f"passou de {opts.tempo:.0f} s ({updates} atualizações)",
+                    return {"ok": False, "why": f"exceeded {opts.tempo:.0f} s ({updates} updates)",
                             "map": map_name, "size": size, "game_id": game_id}
                 msg = json.loads(await asyncio.wait_for(ws.recv(), left))
                 if msg["type"] == "ERROR":
@@ -123,10 +123,10 @@ async def one(index, maps, names):
                     if msg["view"]["phase"] == "GAME_OVER":
                         break
         except ConnectionClosed as e:
-            return {"ok": False, "why": f"socket fechou ({e.rcvd.code if e.rcvd else None})", "map": map_name,
+            return {"ok": False, "why": f"socket closed ({e.rcvd.code if e.rcvd else None})", "map": map_name,
                     "size": size, "game_id": game_id}
         except TimeoutError:
-            return {"ok": False, "why": f"passou de {opts.tempo:.0f} s ({updates} atualizações)",
+            return {"ok": False, "why": f"exceeded {opts.tempo:.0f} s ({updates} updates)",
                     "map": map_name, "size": size, "game_id": game_id}
     return {
         "ok": True, "map": map_name, "size": size, "game_id": game_id, "updates": updates,
@@ -138,7 +138,7 @@ async def one(index, maps, names):
 async def main():
     _, names = http("GET", "/heroes")
     _, maps = http("GET", "/drafts/maps")
-    print(f"{len(names)} heróis prontos, {len(maps)} mapas: {maps}")
+    print(f"{len(names)} ready heroes, {len(maps)} maps: {maps}")
     results = []
     failed = False
     for start in range(1, opts.partidas + 1, opts.simultaneas):
@@ -148,25 +148,25 @@ async def main():
             results.append(r)
             lanes = 2 if r["map"] in TWO_LANES else 1
             if r["ok"]:
-                print(f"{i:3} ok  {r['map']:20} {r['size']}x{r['size']} faixas={lanes} {r['updates']:5} atualizações "
+                print(f"{i:3} ok  {r['map']:20} {r['size']}x{r['size']} lanes={lanes} {r['updates']:5} updates "
                       f"{r['seconds']:6.1f} s recusadas={r['refused']}", flush=True)
             else:
-                print(f"{i:3} ERRO {r['map']:20} {r['size']}x{r['size']} faixas={lanes} {r['why']}", flush=True)
+                print(f"{i:3} ERROR {r['map']:20} {r['size']}x{r['size']} lanes={lanes} {r['why']}", flush=True)
                 failed = True
         if failed:
             break
     done = [r for r in results if r["ok"]]
-    print(f"== {len(done)} de {opts.partidas} partidas acabaram sem erro ==")
-    for lanes, label in ((1, "uma faixa"), (2, "duas faixas")):
+    print(f"== {len(done)} of {opts.partidas} games finished without error ==")
+    for lanes, label in ((1, "one lane"), (2, "two lanes")):
         mine = [r for r in done if (r["map"] in TWO_LANES) == (lanes == 2)]
         by_size = {s: sum(1 for r in mine if r["size"] == s) for s in sorted(SIZES)}
-        print(f"{label}: {len(mine)} partidas, por mesa {by_size}")
+        print(f"{label}: {len(mine)} games, per table {by_size}")
     if done:
         secs = sorted(r["seconds"] for r in done)
         ups = sorted(r["updates"] for r in done)
-        print(f"tempo por partida: min {secs[0]:.1f} s, mediana {secs[len(secs) // 2]:.1f} s, máx {secs[-1]:.1f} s")
-        print(f"atualizações por partida: min {ups[0]}, mediana {ups[len(ups) // 2]}, máx {ups[-1]}")
-        print("vencedores:", {w: sum(1 for r in done if r["winner"] == w) for w in {r["winner"] for r in done}})
+        print(f"time per game: min {secs[0]:.1f} s, median {secs[len(secs) // 2]:.1f} s, max {secs[-1]:.1f} s")
+        print(f"updates per game: min {ups[0]}, median {ups[len(ups) // 2]}, max {ups[-1]}")
+        print("winners:", {w: sum(1 for r in done if r["winner"] == w) for w in {r["winner"] for r in done}})
     raise SystemExit(0 if len(done) == opts.partidas else 1)
 
 

@@ -1,21 +1,21 @@
-"""Grava situações raras que o sorteio quase nunca monta, arrumadas e jogadas pelo motor de referência.
+"""Records rare situations that the draw almost never assembles, staged and played by the reference engine.
 
-A varredura (`docs/varredura-python.md`, "Regra não conferida") lista linhas de regra que nenhuma
-partida sorteada chegou a executar: o Totem da Tali salvando um lacaio, o empurrão por uma casa de
-mina, a ação que aborta com o combate já na pilha, a repetição de ação com um efeito que a impede,
-o respawn com resposta torta. Aqui o Python joga a partida normalmente até o começo de um turno,
-arruma o estado (peças, fichas, mão, efeitos, pelo mesmo caminho dos passos de verdade) **antes da
-foto do ponto de retomada** e deixa um jogador dirigido (`Cenario.answer`) fazer as escolhas que
-levam à linha; os demais escolhem ao acaso como em `trace_games.py`.
+The sweep (`docs/varredura-python.md`, "Unchecked rule") lists rule lines that no
+drawn game ever executed: Tali's Totem saving a minion, the push through a
+mine tile, the action that aborts with the combat already on the stack, the repetition of an action with an effect that prevents it,
+the respawn with a malformed answer. Here Python plays the game normally until the start of a turn,
+stages the state (pieces, tokens, hand, effects, through the same path as the real steps) **before the
+resume point's snapshot** and lets a directed player (`Cenario.answer`) make the choices that
+lead to the line; the others choose at random as in `trace_games.py`.
 
-Como em `gravar_empurrao.py`, o arquivo traz `scenario` na cabeça de cada partida: o teste
-(`tests/trace.rs`) pula o replay desde o começo e confere os trechos a partir das fotos (estado
-inteiro, pedidos, eventos e visões por jogador, decisão a decisão).
+As in `gravar_empurrao.py`, the file carries `scenario` in the head of each game: the test
+(`tests/trace.rs`) skips the replay from the start and checks the stretches from the snapshots (whole
+state, requests, events and per-player views, decision by decision).
 
-`--medir` conta, com `sys.monitoring`, se as linhas que o cenário quer foram executadas (o mesmo
-monitor de `cacar_linhas.py`); sem ele só grava. Uma situação que não acerta sai com aviso.
+`--medir` counts, with `sys.monitoring`, whether the lines the scenario wants were executed (the same
+monitor as `cacar_linhas.py`); without it, it only records. A situation that misses comes out with a warning.
 
-Uso (da raiz do repo, com o Python da referência; `regravar_fixtures.py` o chama):
+Usage (from the repo root, with the reference's Python; `regravar_fixtures.py` calls it):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/gravar_situacoes.py \\
       --tema protecao --out tests/fixtures/traces/situacoes-protecao.jsonl
@@ -28,22 +28,22 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import trace_games as tg  # noqa: E402  (ao lado deste arquivo)
+import trace_games as tg  # noqa: E402  (next to this file)
 
 canon = tg.canon
 
 
-# ---- o jogador dirigido ---------------------------------------------------------------------------
+# ---- the directed player ---------------------------------------------------------------------------
 
 
 class Forced:
-    """O `rng` do agente, com a escolha do cenário na frente: `pick` vale uma vez e se apaga."""
+    """The agent's `rng`, with the scenario's choice in front: `pick` applies once and is erased."""
 
     def __init__(self, rng):
         self.rng, self.pick = rng, None
 
     def random(self):
-        # `PRIMARY_SKIP`/`skip_chance`: uma escolha forçada nunca pula, a menos que seja o SKIP.
+        # `PRIMARY_SKIP`/`skip_chance`: a forced choice never skips, unless it is SKIP.
         if self.pick is None:
             return self.rng.random()
         return 0.0 if self.pick == "SKIP" else 1.0
@@ -59,7 +59,7 @@ class Forced:
 
 
 class Crooked:
-    """Uma resposta que o cenário quer dar fora das opções oferecidas."""
+    """An answer that the scenario wants to give outside the offered options."""
 
     def __init__(self, value):
         kind = CrookedStr if isinstance(value, str) else CrookedInt if isinstance(value, int) else CrookedValue
@@ -67,15 +67,15 @@ class Crooked:
 
 
 class CrookedValue(dict):
-    """O valor da resposta torta: o validador do `automata` (que só aceita as opções) a deixa passar."""
+    """The value of the malformed answer: the `automata` validator (which only accepts the options) lets it pass."""
 
 
 class CrookedStr(str):
-    """O mesmo, para a resposta que é um texto (o id de uma carta)."""
+    """The same, for the answer that is a text (a card id)."""
 
 
 class CrookedInt(int):
-    """O mesmo, para a resposta que é um número (a distância de um empurrão)."""
+    """The same, for the answer that is a number (a push distance)."""
 
 
 def _let_crooked_pass():
@@ -90,7 +90,7 @@ def _let_crooked_pass():
 
 
 class DirectedAgent(tg.TraceAgent):
-    """O `TraceAgent` com um cenário: arruma o estado antes da foto e dirige as escolhas."""
+    """The `TraceAgent` with a scenario: stages the state before the snapshot and directs the choices."""
 
     scenario = None
 
@@ -102,21 +102,21 @@ class DirectedAgent(tg.TraceAgent):
         last = self.points[-1]
         arranged = False
         if (state.round, state.turn) != (last["round"], last["turn"]):
-            # O primeiro pedido de planejamento do turno: a foto sai logo depois da arrumação.
+            # The first planning request of the turn: the snapshot comes out right after the staging.
             arranged = self.scenario.arrange(state)
         self.rng.pick = self.scenario.plan(state, hero)
         decision = super().choose_planning(state, hero)
         if arranged:
-            # O trecho que chega a este ponto não se compara com ele: a arrumação não é decisão.
+            # The stretch that reaches this point is not compared with it: the staging is not a decision.
             self.points[-1]["arranged"] = True
         return decision
 
     def choose_input(self, state, request, **kw):
         pick = self.scenario.answer(state, request)
         if isinstance(pick, Crooked):
-            # A resposta torta (fora das opções): o passo a recusa e repete o pedido. O registro
-            # leva `crooked` para o teste a entregar ao Rust sem olhar as opções.
-            answer = super().choose_input(state, request, **kw)  # só para gravar o pedido
+            # The malformed answer (outside the options): the step refuses it and repeats the request. The record
+            # carries `crooked` for the test to hand to Rust without looking at the options.
+            answer = super().choose_input(state, request, **kw)  # only to record the request
             rec = self.log[-1]
             rec["answer"], rec["crooked"] = pick.value.__class__.__mro__[1](pick.value), True
             return pick.value
@@ -127,7 +127,7 @@ class DirectedAgent(tg.TraceAgent):
 tg.TraceAgent = DirectedAgent
 
 
-# ---- ajudantes de arrumação ------------------------------------------------------------------------
+# ---- staging helpers ------------------------------------------------------------------------
 
 
 def hero_ids(state):
@@ -143,7 +143,7 @@ def hex_dict(h):
 
 
 def free_neighbors(state, center, *, exclude=()):
-    """Casas vizinhas de `center` no mapa, livres, sem terreno nem ponto de nascimento."""
+    """Neighboring tiles of `center` on the map, free, without terrain or a spawn point."""
     out = []
     for h in state.board.get_neighbors(center):
         tile = state.board.tiles.get(h)
@@ -164,8 +164,8 @@ def zone_hexes(state):
 
 
 def free_line(state, n, *, in_zone=False):
-    """Uma casa livre e as `n` casas livres seguidas numa direção a partir dela. Com `in_zone`, todas
-    na zona de batalha (um lacaio fora dela volta pelo respawn)."""
+    """A free tile and the `n` free tiles in a row in one direction from it. With `in_zone`, all
+    in the battle zone (a minion outside it comes back through the respawn)."""
     from goa2.domain.hex import Hex
     zone = zone_hexes(state)
 
@@ -180,21 +180,21 @@ def free_line(state, n, *, in_zone=False):
                     for k in range(1, n + 1)]
             if all(ok(x) for x in line):
                 return h0, line
-    raise RuntimeError("sem linha livre")
+    raise RuntimeError("no free line")
 
 
 def melee_minion(state, team):
-    """Um lacaio corpo a corpo do time, no tabuleiro e com pelo menos duas casas livres ao lado."""
+    """A melee minion of the team, on the board and with at least two free tiles next to it."""
     from goa2.domain.models.enums import MinionType
     for m in state.teams[team].minions:
         loc = state.entity_locations.get(m.id)
         if loc is not None and m.type == MinionType.MELEE and len(free_neighbors(state, loc)) >= 2:
             return m, loc
-    raise RuntimeError("nenhum lacaio corpo a corpo com espaço")
+    raise RuntimeError("no melee minion with room")
 
 
 def run_step(state, step, context, actor):
-    """Roda um passo de verdade fora da pilha, com `actor` como quem age (e o devolve a `None`)."""
+    """Runs a real step outside the stack, with `actor` as the one acting (and returns it to `None`)."""
     state.current_actor_id = actor
     try:
         return step.resolve(state, context)
@@ -213,7 +213,7 @@ def card_with(state, hero_id, pred):
 
 
 def to_hand(state, hero_id, card_id):
-    """Põe a carta na mão do herói (de onde estiver), como o `move_card` do override faz."""
+    """Puts the card in the hero's hand (from wherever it is), as the override's `move_card` does."""
     h = hero_ids(state)[hero_id]
     if any(c.id == card_id for c in h.hand):
         return
@@ -221,7 +221,7 @@ def to_hand(state, hero_id, card_id):
     if card in h.discard_pile:
         h.discard_pile.remove(card)
     if card in h.played_cards:
-        h.played_cards[h.played_cards.index(card)] = None  # as posições dos turnos não andam
+        h.played_cards[h.played_cards.index(card)] = None  # the turns' positions do not move
     if h.current_turn_card is card:
         h.current_turn_card = None
     from goa2.domain.models.enums import CardState
@@ -230,18 +230,18 @@ def to_hand(state, hero_id, card_id):
 
 
 class Cenario:
-    """Uma situação: onde e quando arrumar (`turn`), e as escolhas que a dirigem."""
+    """A situation: where and when to stage (`turn`), and the choices that drive it."""
 
     name = ""
-    turn = 2  # o turno (da rodada 1) cuja foto já sai arrumada
+    turn = 2  # the turn (of round 1) whose snapshot already comes out staged
     table = {}
-    lines = {}  # arquivo -> linhas que a situação quer executar
+    lines = {}  # file -> lines the situation wants to execute
 
     def __init__(self):
         self.done = False
 
     def arrange(self, state):
-        """Arruma o estado (uma vez); devolve se arrumou."""
+        """Stages the state (once); returns whether it staged."""
         if self.done or (state.round, state.turn) != (1, self.turn):
             return False
         self.done = True
@@ -258,11 +258,11 @@ class Cenario:
         return None
 
 
-# ---- as situações -----------------------------------------------------------------------------------
+# ---- the situations -----------------------------------------------------------------------------------
 
 
 class TotemSalvaLacaio(Cenario):
-    """O Totem da Tali ao lado de um lacaio aliado; o inimigo ao lado ataca o lacaio."""
+    """Tali's Totem next to an allied minion; the enemy next to it attacks the minion."""
 
     name = "totem-salva-lacaio"
     table = {"map": "forgotten_island", "red": ["Tali"], "blue": ["Brogan"], "game_type": "LONG",
@@ -292,12 +292,12 @@ class TotemSalvaLacaio(Cenario):
             origin_id_key="tali_totem_token", is_token_effect=True,
             duration=DurationType.PASSIVE, protected_minion_types=[MinionType.MELEE],
             sacrifice_origin_token=True, active_if_key="tali_totem_token"), ctx, tali)
-        # O efeito nasce dormente; a carta o liga ao terminar de resolver (já terminou).
+        # The effect is born dormant; the card turns it on when it finishes resolving (it already finished).
         state.active_effects[-1].is_active = True
         self.minion = str(minion.id)
 
     def plan(self, state, hero):
-        # O ataque simples (a `mad_dash` anda antes de atacar e sai de perto do lacaio).
+        # The simple attack (`mad_dash` moves before attacking and leaves the minion's side).
         return "onslaught" if str(hero.id) == "hero_brogan" and state.turn == self.turn else None
 
     def answer(self, state, request):
@@ -314,7 +314,7 @@ class TotemSalvaLacaio(Cenario):
 
 
 class EmpurraoComMinas(Cenario):
-    """A Min empurra o inimigo 3 casas por uma linha com mina no meio e mina no fim."""
+    """Min pushes the enemy 3 tiles along a line with a mine in the middle and a mine at the end."""
 
     name = "empurrao-com-minas"
     table = {"map": "forgotten_island", "red": ["Min"], "blue": ["Brogan"], "game_type": "LONG",
@@ -327,7 +327,7 @@ class EmpurraoComMinas(Cenario):
         from goa2.engine.steps.markers import PlaceTokenStep
         min_, brogan = "hero_min", "hero_brogan"
         to_hand(state, min_, "crane_stance")
-        # h0 = Min; line[0] = o inimigo; line[1] e line[3] ganham mina; line[2] livre
+        # h0 = Min; line[0] = the enemy; line[1] and line[3] get a mine; line[2] free
         h0, line = free_line(state, 4)
         state.move_unit(min_, h0)
         state.move_unit(brogan, line[0])
@@ -340,7 +340,7 @@ class EmpurraoComMinas(Cenario):
             return None
         if str(hero.id) == "hero_min":
             return "crane_stance"
-        # O Brogan age depois da Min (iniciativa 9) e tem de sobreviver ao ataque.
+        # Brogan acts after Min (initiative 9) and has to survive the attack.
         return min(hero.hand, key=lambda c: c.initiative).id
 
     def answer(self, state, request):
@@ -363,9 +363,9 @@ class EmpurraoComMinas(Cenario):
 
 
 class DefesaForcada(Cenario):
-    """A Swift Justice da Whisper, no modo 1 (ataque à distância num herói de descarte vazio, que
-    força o movimento da carta da defesa) ou no 2 (ataque ao lado, e o passo forçado se pula).
-    Com `sem_movimento` o defensor está sob um efeito que o impede de se mover: a defesa não anda."""
+    """Whisper's Swift Justice, in mode 1 (ranged attack on a hero with an empty discard, which
+    forces the movement of the defense card) or in mode 2 (adjacent attack, and the forced step is skipped).
+    With `sem_movimento` the defender is under an effect that prevents them from moving: the defense does not move."""
 
     table = {"map": "forgotten_island", "game_type": "LONG", "red": ["Whisper"]}
 
@@ -402,7 +402,7 @@ class DefesaForcada(Cenario):
             return None
         if str(hero.id) == "hero_whisper":
             return "swift_justice"
-        # O defensor joga outra carta: a da defesa fica na mão.
+        # The defender plays another card: the defense one stays in hand.
         return next((c.id for c in sorted(hero.hand, key=lambda c: c.id) if c.id != self.card), None)
 
     def answer(self, state, request):
@@ -421,8 +421,8 @@ class DefesaForcada(Cenario):
 
 
 class RepeticaoProibida(Cenario):
-    """O Dodger (Enfeeblement: os heróis inimigos no raio não repetem ação) joga antes do Arien, que
-    troca de lugar com um lacaio inimigo ao lado e teria direito a repetir (Ebb and Flow)."""
+    """Dodger (Enfeeblement: enemy heroes in the radius do not repeat actions) plays before Arien, who
+    swaps places with an adjacent enemy minion and would be entitled to repeat (Ebb and Flow)."""
 
     name = "repeticao-proibida"
     table = {"map": "forgotten_island", "red": ["Dodger"], "blue": ["Arien"], "game_type": "LONG",
@@ -434,7 +434,7 @@ class RepeticaoProibida(Cenario):
         to_hand(state, dodger, "enfeeblement")
         to_hand(state, arien, "ebb_and_flow")
         h0, line = free_line(state, 2, in_zone=True)
-        # Dodger ao lado do Arien, e um lacaio do Dodger ao lado do Arien do outro lado.
+        # Dodger next to Arien, and a Dodger minion next to Arien on the other side.
         minion = next(m for m in state.teams[team_of(state, dodger)].minions
                       if state.entity_locations.get(m.id) is not None)
         state.move_unit(dodger, h0)
@@ -459,9 +459,9 @@ class RepeticaoProibida(Cenario):
 
 
 class ProtecaoPorDescarte(Cenario):
-    """O Brogan (efeito de proteção de lacaios por descarte, como o das cartas dele) fica ao lado de um
-    lacaio do time; a Min ataca o lacaio. No turno 2 o Brogan recusa descartar (SKIP); no turno 3,
-    `crooked` responde com uma carta que o pedido não ofereceu, e o passo trata como recusa."""
+    """Brogan (discard minion-protection effect, like his cards') stands next to a team
+    minion; Min attacks the minion. On turn 2 Brogan refuses to discard (SKIP); on turn 3,
+    `crooked` answers with a card the request did not offer, and the step treats it as a refusal."""
 
     name = "protecao-por-descarte"
     table = {"map": "forgotten_island", "red": ["Min"], "blue": ["Brogan"], "game_type": "LONG",
@@ -476,7 +476,7 @@ class ProtecaoPorDescarte(Cenario):
         to_hand(state, "hero_min", "crane_stance")
         h0, line = free_line(state, 2, in_zone=True)
         state.move_unit("hero_min", h0)
-        # Dois lacaios do time ao lado da Min (um por turno de ataque); o Brogan atrás do primeiro.
+        # Two team minions next to Min (one per attack turn); Brogan behind the first.
         zone = zone_hexes(state)
         spots = [line[0]] + [x for x in free_neighbors(state, h0, exclude=(line[0], line[1]))
                              if x in zone]
@@ -498,7 +498,7 @@ class ProtecaoPorDescarte(Cenario):
         if str(hero.id) == "hero_min" and state.turn in (self.turn, self.turn + 1):
             return ("fast_as_lightning", "crane_stance")[state.turn - self.turn]
         if str(hero.id) == "hero_brogan" and state.turn in (self.turn, self.turn + 1):
-            # Fica com as cartas de ouro e prata na mão: joga a de menor iniciativa que não seja delas.
+            # Keeps the gold and silver cards in hand: plays the lowest-initiative one that is not one of them.
             from goa2.domain.models.enums import CardColor
             rest = [c for c in hero.hand if c.color not in (CardColor.GOLD, CardColor.SILVER)]
             return min(rest or hero.hand, key=lambda c: c.initiative).id
@@ -509,7 +509,7 @@ class ProtecaoPorDescarte(Cenario):
         t = request.request_type.value
         if request.player_id == "hero_brogan" and t == "SELECT_CARD":
             if state.turn == self.turn + 1:
-                # Uma carta dele que o pedido não ofereceu (a de defesa de ouro/prata não conta).
+                # A card of his that the request did not offer (the gold/silver defense one does not count).
                 return Crooked("mad_dash")
             return "SKIP"
         if request.player_id == "hero_min":
@@ -522,9 +522,9 @@ class ProtecaoPorDescarte(Cenario):
 
 
 class NecromanciaTorta(Cenario):
-    """O Dodger joga a Necromancy ao lado de uma casa de nascimento de lacaio do time e há um lacaio
-    fora do tabuleiro. O pedido da casa recebe primeiro uma resposta torta (uma casa que não
-    passa nos filtros): o passo recusa e pergunta de novo."""
+    """Dodger plays Necromancy next to a team minion spawn point tile and there is a minion
+    off the board. The tile request first gets a malformed answer (a tile that does not
+    pass the filters): the step refuses and asks again."""
 
     name = "necromancia-torta"
     table = {"map": "forgotten_island", "red": ["Dodger"], "blue": ["Brogan"], "game_type": "LONG",
@@ -535,8 +535,8 @@ class NecromanciaTorta(Cenario):
         to_hand(state, "hero_dodger", "necromancy")
         team = team_of(state, "hero_dodger")
         zone = zone_hexes(state)
-        # Um lacaio do time sobre a própria casa de nascimento sai do tabuleiro (vai para o limbo da
-        # faixa); a casa fica vazia e o Dodger vai para o lado dela.
+        # A team minion on its own spawn point leaves the board (goes to the lane's limbo); the tile
+        # stays empty and Dodger goes next to it.
         spawns = {sp.location for sp in state.board.spawn_points
                   if sp.is_minion_spawn and sp.team == team and sp.location in zone}
         minion = next(m for m in state.teams[team].minions
@@ -569,14 +569,14 @@ class NecromanciaTorta(Cenario):
 
 
 class Ultimato(Cenario):
-    """O herói já no nível 8 (a passiva da ultimate ligada), colado no Brogan e num lacaio dele; joga
-    as cartas dadas, uma por turno a partir do turno arrumado, e aceita as passivas que se oferecem."""
+    """The hero already at level 8 (the ultimate passive on), stuck to Brogan and one of his minions; plays
+    the given cards, one per turn from the staged turn, and accepts the passives that are offered."""
 
     def __init__(self, name, hero, seed, plays, lines, *, blue=False):
         super().__init__()
         self.name, self.hero, self.plays, self.blue = name, hero, plays, blue
         self.hero_id = f"hero_{hero.lower()}"
-        # `blue`: o herói é do time azul e o Brogan ataca (o herói defende com carta da mão).
+        # `blue`: the hero is on the blue team and Brogan attacks (the hero defends with a card from hand).
         self.table = {"map": "forgotten_island", "game_type": "LONG",
                       "red": ["Brogan"] if blue else [hero],
                       "blue": [hero] if blue else ["Brogan"], "seed": seed}
@@ -589,7 +589,7 @@ class Ultimato(Cenario):
             to_hand(state, self.hero_id, card)
         h0, line = free_line(state, 2, in_zone=True)
         state.move_unit(self.hero_id, h0)
-        # O Brogan ao lado, com a casa de trás livre (Blink Strike); o lacaio dele no outro lado.
+        # Brogan adjacent, with the tile behind free (Blink Strike); his minion on the other side.
         state.move_unit("hero_brogan", line[0])
         zone = zone_hexes(state)
         beside = next(x for x in free_neighbors(state, h0, exclude=(line[0], line[1])) if x in zone)
@@ -603,7 +603,7 @@ class Ultimato(Cenario):
         if str(hero.id) == self.hero_id and 0 <= i < len(self.plays):
             return self.plays[i]
         if str(hero.id) == "hero_brogan":
-            if self.blue:  # ataca primeiro (iniciativa alta) com uma carta de ataque
+            if self.blue:  # attacks first (high initiative) with an attack card
                 return card_with(state, "hero_brogan",
                                  lambda c: c.primary_action and c.primary_action.value == "ATTACK")
             return min(hero.hand, key=lambda c: c.initiative).id
@@ -632,17 +632,17 @@ class Ultimato(Cenario):
 
 
 class RazzleEspelhado(Cenario):
-    """A Magic Trick da Razzle (`RazzleMirroredPushStep`) com o inimigo ao lado e uma mina na casa de
-    trás dele: a prévia do empurrão de 1 casa acaba em cima da mina (e a solta), a de 2 cruza a mina.
-    As respostas tortas: uma unidade que o pedido não ofereceu (a própria peça), um número fora das
-    opções e um texto que não é número. A borda do mapa (413) não se alcança: o contorno de todos os
-    mapas é terreno, nunca casa livre."""
+    """Razzle's Magic Trick (`RazzleMirroredPushStep`) with the enemy adjacent and a mine on the tile
+    behind it: the preview of the 1-tile push ends on top of the mine (and drops it), the 2-tile one crosses the mine.
+    The malformed answers: a unit that the request did not offer (the piece itself), a number outside the
+    options and a text that is not a number. The map's edge (413) is not reachable: the outline of all the
+    maps is terrain, never a free tile."""
 
     lines = {"engine/steps/pieces.py": [267, 284, 285, 425, 426, 431]}
 
     def __init__(self, name, seed, distance):
         super().__init__()
-        self.name, self.distance = name, distance  # a distância que vale: 1 acaba na mina, 2 a cruza
+        self.name, self.distance = name, distance  # the distance that counts: 1 ends on the mine, 2 crosses it
         self.table = {"map": "forgotten_island", "red": ["Razzle"], "blue": ["Brogan"],
                       "game_type": "LONG", "seed": seed}
 
@@ -652,14 +652,14 @@ class RazzleEspelhado(Cenario):
         from goa2.engine.steps.markers import PlaceTokenStep
         razzle, brogan = "hero_razzle", "hero_brogan"
         to_hand(state, razzle, "magic_trick")
-        # A peça que está no tabuleiro (a Razzle começa com uma só; o id do herói não é uma peça).
+        # The piece that is on the board (Razzle starts with only one; the hero's id is not a piece).
         piece = next(str(e) for e in state.entity_locations if str(e).startswith("hero_razzle_piece_"))
         self.piece = piece
 
         def at(h0, d, k):
             return Hex(q=h0.q + d[0] * k, r=h0.r + d[1] * k, s=-(h0.q + d[0] * k) - (h0.r + d[1] * k))
 
-        # h0 = a peça; b = o inimigo; c = a mina; d livre depois; duas casas livres atrás de h0.
+        # h0 = the piece; b = the enemy; c = the mine; d free afterwards; two free tiles behind h0.
         for h0 in sorted(state.board.tiles, key=lambda h: (h.q, h.r)):
             for d in _DIRS:
                 if all(free_hex(state, at(h0, d, k)) for k in range(-2, 4)):
@@ -668,7 +668,7 @@ class RazzleEspelhado(Cenario):
                 continue
             break
         else:
-            raise RuntimeError("sem linha livre de seis casas")
+            raise RuntimeError("no free line of six tiles")
         line = [at(h0, d, 1), at(h0, d, 2)]
         state.move_unit(piece, h0)
         state.move_unit(brogan, line[0])
@@ -693,10 +693,10 @@ class RazzleEspelhado(Cenario):
                          if o.text.startswith("Primary")), None)
         if t == "SELECT_UNIT" and self.asked == 0:
             self.asked = 1
-            return Crooked(self.piece)  # a própria peça: o pedido não a oferece
+            return Crooked(self.piece)  # the piece itself: the request does not offer it
         if t == "SELECT_NUMBER" and self.asked in (1, 2):
             self.asked += 1
-            return Crooked(9 if self.asked == 2 else "abc")  # fora das opções; e não é número
+            return Crooked(9 if self.asked == 2 else "abc")  # outside the options; and not a number
         if t == "SELECT_NUMBER" and self.distance in options:
             return self.distance
         return None
@@ -707,10 +707,10 @@ def ultimato(*args, **kw):
 
 
 class RespawnTorto(Cenario):
-    """O herói do time azul está fora do tabuleiro (derrotado), com uma ficha em cada casa de
-    nascimento, e o respawn recebe uma resposta torta: uma casa que não foi oferecida. O passo recusa
-    e repete o pedido; a segunda resposta vale. (Limpar a ficha da casa escolhida só existe antes da
-    `rules_version` 11: depois, a ficha é obstáculo e a casa nem é oferecida.)"""
+    """The blue team's hero is off the board (defeated), with a token on each spawn tile,
+    and the respawn gets a malformed answer: a tile that was not offered. The step refuses
+    and repeats the request; the second answer counts. (Clearing the token from the chosen tile only exists before
+    `rules_version` 11: afterwards, the token is an obstacle and the tile is not even offered.)"""
 
     name = "respawn-torto"
     table = {"map": "forgotten_island", "red": ["Brogan"], "blue": ["Arien"], "game_type": "LONG",
@@ -725,9 +725,9 @@ class RespawnTorto(Cenario):
         state.remove_unit(arien)
         spawns = [sp.location for sp in state.board.spawn_points
                   if sp.is_hero_spawn and sp.team == team]
-        # Uma ficha em cada casa de nascimento: nenhuma serve (a ficha é um obstáculo, `rules_version`
-        # 11 em diante) e o passo oferece as casas vazias mais perto (`find_nearest_empty_hexes`). O
-        # estoque tem poucas fichas de cada tipo: usa um tipo depois do outro.
+        # A token on each spawn tile: none will do (the token is an obstacle, `rules_version`
+        # 11 onwards) and the step offers the nearest empty tiles (`find_nearest_empty_hexes`). The
+        # stock has few tokens of each type: it uses one type after the other.
         kinds = [k for k, toks in state.token_pool.items() for t in toks
                  if state.entity_locations.get(t.id) is None]
         for h, kind in zip(spawns, kinds):
@@ -749,24 +749,24 @@ class RespawnTorto(Cenario):
         if t == "CHOOSE_RESPAWN_HEX":
             if not self.asked:
                 self.asked = True
-                # Uma casa do tabuleiro que não foi oferecida.
+                # A board tile that was not offered.
                 bad = next(h for h in state.board.tiles
                            if hex_dict(h) not in options and free_hex(state, h))
                 return Crooked(hex_dict(bad))
-            # A segunda resposta vale: qualquer casa oferecida (todas levam ficha).
+            # The second answer counts: any offered tile (all carry a token).
             return options[0]
         return None
 
 
-# As seis direções do `Hex` do Python (`HexDirection`: NE, E, SE, SW, W, NW) em (dq, dr).
+# The six directions of Python's `Hex` (`HexDirection`: NE, E, SE, SW, W, NW) in (dq, dr).
 _DIRS = [(1, -1), (1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1)]
 
 def defesa_forcada(name, defender, card, seed, modo, sem_movimento, lines):
     return lambda: DefesaForcada(name, defender, card, seed, modo, sem_movimento, lines)
 
 
-# Defesa forçada que o Python só executa por um caminho raro: 1853-1854 (o defensor não pode se
-# mover). A linha 1822 (`should_skip`) o laço da pilha já pula antes de chamar o passo: não se alcança.
+# Forced defense that Python only executes through a rare path: 1853-1854 (the defender cannot
+# move). Line 1822 (`should_skip`) the stack loop already skips before calling the step: not reachable.
 TEMAS = {
     "protecao": [TotemSalvaLacaio, ProtecaoPorDescarte],
     "movimento": [EmpurraoComMinas],
@@ -789,15 +789,15 @@ TEMAS = {
 }
 
 
-# ---- a gravação -------------------------------------------------------------------------------------
+# ---- the recording -------------------------------------------------------------------------------------
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tema", required=True, choices=sorted(TEMAS))
     ap.add_argument("--out", required=True)
-    ap.add_argument("--medir", action="store_true", help="diz quais linhas pedidas foram executadas")
-    ap.add_argument("--so", help="só esta situação")
+    ap.add_argument("--medir", action="store_true", help="says which of the requested lines were executed")
+    ap.add_argument("--so", help="only this situation")
     a = ap.parse_args()
     import goa2
 
@@ -829,15 +829,15 @@ def main():
             record["game"]["scenario"] = sc.name
             f.write(json.dumps(record, separators=(",", ":")) + "\n")
             msg = (f"{sc.name}: {result.reason} r{result.rounds} "
-                   f"{len(record['decisions'])} decisões")
+                   f"{len(record['decisions'])} decisions")
             if monitor:
                 got = {f"{p.removeprefix(cl._W['goa2src'])}:{n}" for p, n in cl._W["hits"]}
                 want = {f"{p}:{n}" for p, ls in sc.lines.items() for n in ls}
-                msg += f"; linhas {len(got & want)} de {len(want)}"
-                if len(want) > 12:  # um intervalo: mostra o que foi executado
-                    msg += f", executadas {sorted(int(x.rsplit(':', 1)[1]) for x in got & want)}"
+                msg += f"; lines {len(got & want)} of {len(want)}"
+                if len(want) > 12:  # an interval: shows what was executed
+                    msg += f", executed {sorted(int(x.rsplit(':', 1)[1]) for x in got & want)}"
                 elif want - got:
-                    msg += f", faltam {sorted(want - got)}"
+                    msg += f", missing {sorted(want - got)}"
             print(msg, flush=True)
 
 

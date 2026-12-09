@@ -1,44 +1,44 @@
-"""Grava o relógio de partida do motor de referência, para a conferência da F6.
+"""Records the game clock of the reference engine, for the F6 check.
 
-Sem subir servidor e **sem esperar tempo de verdade**: a hora é uma variável (`time.time_ns` é
-trocada por ela), e cada passo diz em que instante acontece. As mensagens passam pelos
-**tratadores de verdade** do `goa2/server/ws.py` sobre um `ManagedGame` montado à mão, com o que o
-laço do `ws.py` faz em volta refeito com as mesmas funções dele (`prepare_timed_mutation`,
-`client_decision_timed_out`, o merge dos `TIMER_EXPIRED`, `finalize_timed_mutation`, o erro
-levantado que ainda avisa os `TIMER_EXPIRED` a todos). O prazo que o `_deadline_worker` espera é
-gravado (`due`, o instante em ms) e o passo `deadline` roda o corpo dele na hora marcada.
+Without bringing up a server and **without waiting real time**: the time is a variable (`time.time_ns` is
+swapped for it), and each step says at which instant it happens. The messages go through the
+**real handlers** of `goa2/server/ws.py` over a `ManagedGame` built by hand, with what the
+`ws.py` loop does around them redone with its same functions (`prepare_timed_mutation`,
+`client_decision_timed_out`, the merge of the `TIMER_EXPIRED`, `finalize_timed_mutation`, the raised
+error that still warns everyone of the `TIMER_EXPIRED`). The deadline that the `_deadline_worker` waits for is
+recorded (`due`, the instant in ms) and the `deadline` step runs its body at the scheduled time.
 
-As escolhas aleatórias do relógio (carta do planejamento sem mão escolhida, opção de um pedido sem
-`HOLD`/`SKIP`/`PASS`, melhoria do Level Up) saem de um sorteio **roteirizado** (a semente do
-caminhante), e cada uma vai gravada (`choices`: `[índice, tamanho]`), para o Rust repetir a mesma
-escolha. Os ids sorteados do Python (`request_id`) viram `"ID"` nos dois lados.
+The clock's random choices (planning card with no hand chosen, an option of a request without
+`HOLD`/`SKIP`/`PASS`, the Level Up upgrade) come from a **scripted** draw (the walker's seed),
+and each one is recorded (`choices`: `[index, size]`), for Rust to repeat the same
+choice. Python's drawn ids (`request_id`) become `"ID"` on both sides.
 
-Cada partida é um arquivo `.jsonl`: a primeira linha é a criação (`setup`, com o `time_control`) e
-cada linha seguinte é um passo (`n`, `at`, `kind`, `hero`, `msg`, `raised`, `reply`, `updates`,
+Each game is a `.jsonl` file: the first line is the creation (`setup`, with the `time_control`) and
+each following line is a step (`n`, `at`, `kind`, `hero`, `msg`, `raised`, `reply`, `updates`,
 `digest`, `log`, `due`, `choices`, `clock`):
 
-- `kind`: `say` (uma mensagem de `hero` em `at`) ou `deadline` (o prazo único venceu em `at`);
-- `updates`: por destinatário (cada herói na ordem da mesa e `spectator`), `[CRC cru, CRC canônico]`
-  da `STATE_UPDATE`, com a **visão inteira**, incluindo `time_control` e `clock` (a hora é a
-  gravada, então o relógio sai igual byte a byte). `--full N` grava as N primeiras inteiras;
-- `due`: o instante (ms) em que vence o prazo único que o passo deixou armado, ou `null`;
-- `clock`: o `status` do relógio e o `kind` ativo depois do passo (para o resumo da cobertura);
-- o resto como em `gravar_prejogo.py`.
+- `kind`: `say` (a message from `hero` at `at`) or `deadline` (the single deadline expired at `at`);
+- `updates`: per recipient (each hero in the table's order and `spectator`), `[raw CRC, canonical CRC]`
+  of the `STATE_UPDATE`, with the **whole view**, including `time_control` and `clock` (the time is the
+  recorded one, so the clock comes out byte-for-byte equal). `--full N` records the first N whole;
+- `due`: the instant (ms) at which the single deadline that the step left armed expires, or `null`;
+- `clock`: the clock's `status` and the active `kind` after the step (for the coverage summary);
+- the rest as in `gravar_prejogo.py`.
 
-Uso (da raiz deste repo, com o Python da referência):
+Usage (from the root of this repo, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/servidor/gravar_relogio.py \\
       --out tests/fixtures/relogio
   gzip -f tests/fixtures/relogio/*.jsonl
 
-As partidas:
-- `um-contra-um`: Arien contra Brogan, relógio curto, prazos vencendo e jogadas legais e ilegais;
-- `dois-contra-dois`: quatro heróis, suspensão por inatividade depois de 1 turno automático,
-  pedidos de time e trapaça de ouro;
-- `so-aviso`: relógio que só avisa (`enforce_timeouts` falso): ninguém decide por ninguém;
-- `emmitt-contra-brogan`: Emmitt no nível 8 (ultimate ligada: duas cartas por turno) contra
-  Brogan, prazo vencido na primeira e na segunda carta, `FINISH_PLANNING` e `UNCOMMIT_CARD`;
-- `tempo-zero`: alocações zeradas, a partida cai toda em decisões automáticas em cadeia.
+The games:
+- `um-contra-um`: Arien against Brogan, short clock, deadlines expiring and legal and illegal moves;
+- `dois-contra-dois`: four heroes, suspension for inactivity after 1 automatic turn,
+  team requests and gold cheat;
+- `so-aviso`: a clock that only warns (`enforce_timeouts` false): nobody decides for anybody;
+- `emmitt-contra-brogan`: Emmitt at level 8 (ultimate on: two cards per turn) against
+  Brogan, deadline expired on the first and on the second card, `FINISH_PLANNING` and `UNCOMMIT_CARD`;
+- `tempo-zero`: zeroed allocations, the whole game falls into chained automatic decisions.
 """
 
 import argparse
@@ -70,12 +70,12 @@ from goa2.server.replay import ReplayRecorder  # noqa: E402
 from goa2.server.visibility import events_for_viewer  # noqa: E402
 from pydantic_core import to_json  # noqa: E402
 
-FAKE = [0]  # a hora, em ms
+FAKE = [0]  # the time, in ms
 time.time_ns = lambda: FAKE[0] * 1_000_000  # noqa: E731
 
 
 class Scripted:
-    """O `random.SystemRandom` roteirizado: sorteia pela semente do caminhante e grava."""
+    """The scripted `random.SystemRandom`: draws by the walker's seed and records."""
 
     def __init__(self, source, sink):
         self.source = source
@@ -88,8 +88,8 @@ class Scripted:
 
 
 def blank(message):
-    """O `without_request_id` do pré-jogo, mais os ids do relógio: o `request_id` dos
-    `TIMER_EXPIRED` e o do pedido ativo na visão."""
+    """The pre-game's `without_request_id`, plus the clock's ids: the `request_id` of the
+    `TIMER_EXPIRED` and the active request's one in the view."""
     message = gp.without_request_id(message)
     if not isinstance(message, dict):
         return message
@@ -133,8 +133,8 @@ class Rig:
             f"{ref}/{gp.REF_MAPS}/forgotten_island.json", red, blue, cheats, game_type,
             seed=seed, time_control=TimeControlConfig(**config))
         if levels:
-            # O nível entra nos dois lados do mesmo jeito: a fixture o grava em `setup.levels` e o
-            # teste do Rust o põe em `HeroState::level` logo depois de criar a partida.
+            # The level enters on both sides the same way: the fixture records it in `setup.levels` and the
+            # Rust test puts it in `HeroState::level` right after creating the game.
             self.setup["levels"] = levels
             for team in state.teams.values():
                 for hero in team.heroes:
@@ -159,10 +159,10 @@ class Rig:
         self.steps = []
         self.n = 0
         self.full = full
-        self.due = None  # quando o prazo armado vence (ms), ou None
+        self.due = None  # when the armed deadline expires (ms), or None
         self.choices = []
         self.walker = random.Random(seed)
-        # O prazo único: em vez de uma tarefa que dorme, guarda quanto ela esperaria.
+        # The single deadline: instead of a task that sleeps, it stores how long it would wait.
         tc.schedule_deadline = self.schedule
         random.SystemRandom = lambda: Scripted(self.walker, self.choices)
 
@@ -176,7 +176,7 @@ class Rig:
         return self.session.state
 
     def updates_for(self, events, author=None, client_action_id=None):
-        """Os envios a cada destinatário, como o `ws.py` os captura."""
+        """The sends to each recipient, as `ws.py` captures them."""
         game = self.game
         board = ws._build_board_view(self.state)
         updates, token = [], None
@@ -293,7 +293,7 @@ class Rig:
 
 
 def upgrade_selection(request, state, walker):
-    """Uma melhoria legal para um herói com melhoria pendente."""
+    """A legal upgrade for a hero with a pending upgrade."""
     heroes = [str(h) for h in state.pending_upgrades]
     hero = heroes[walker.randrange(len(heroes))]
     options = request.context["players"][hero]["options"]
@@ -302,8 +302,8 @@ def upgrade_selection(request, state, walker):
 
 
 def planning_pending(state):
-    """Heróis que ainda não fecharam o planejamento (inclusive o de duas cartas, com a segunda
-    em aberto)."""
+    """Heroes that have not yet closed planning (including the two-card one, with the second
+    open)."""
     from goa2.domain.models.enums import GamePhase
     from goa2.engine.phases import planning_open_for_second_card
 
@@ -316,9 +316,9 @@ def planning_pending(state):
 
 
 async def walk(rig, steps, idle=()):
-    """Um caminhante com semente: espera o prazo, joga, erra, pede pronto. Nos passos de `idle`
-    ninguém joga (só o prazo vence e há mensagens fora do lugar): é o que suspende a partida por
-    inatividade quando `automatic_turn_limit` é maior que zero."""
+    """A walker with a seed: waits for the deadline, plays, errs, asks for ready. In the `idle` steps
+    nobody plays (only the deadline expires and there are messages out of place): that is what suspends the game for
+    inactivity when `automatic_turn_limit` is greater than zero."""
     from goa2.domain.models.enums import GamePhase
 
     walker = rig.walker
@@ -332,7 +332,7 @@ async def walk(rig, steps, idle=()):
         clock = state.clock
         t_before = t
         if clock.status != ClockStatus.RUNNING:
-            # Esperando, suspenso ou pausado: uma jogada é recusada e depois todos marcam pronto.
+            # Waiting, suspended or paused: a move is refused and then everyone marks ready.
             if walker.random() < 0.4:
                 hero = rig.heroes[walker.randrange(len(rig.heroes))]
                 t += walker.randint(10, 400)
@@ -358,14 +358,14 @@ async def walk(rig, steps, idle=()):
         if roll < 0.28 and armed is not None:
             t += armed + walker.choice([0, 0, 0, 1, 250])
             step = await rig.deadline(t)
-            # Depois de uma carta automática o planejamento não se desfaz.
+            # After an automatic card, planning cannot be undone.
             locked = [h for h, p in rig.state.clock.players.items() if p.planning_locked_by_timeout]
             if locked and rig.state.phase == GamePhase.PLANNING and walker.random() < 0.7:
                 t += walker.randint(5, 200)
                 await rig.say(locked[walker.randrange(len(locked))],
                               {"type": "UNCOMMIT_CARD"}, t)
         elif roll < 0.9:
-            # Uma jogada legal: o dono do planejamento ou o do pedido em aberto.
+            # A legal move: the planning owner or the open request's.
             dt = walker.randint(40, 2600)
             if armed is not None and walker.random() < 0.8:
                 dt = min(dt, max(1, armed - 1))
@@ -378,8 +378,8 @@ async def walk(rig, steps, idle=()):
                             if str(h.id) == hero).hand
                 second_open = hero in {str(h) for h in state.pending_inputs}
                 if second_open:
-                    # A primeira carta já está confirmada (herói de duas cartas): terminar,
-                    # desconfirmar ou confirmar a segunda.
+                    # The first card is already confirmed (two-card hero): finish,
+                    # unconfirm or confirm the second.
                     roll = walker.random()
                     if roll < 0.4 or not hand:
                         step = await rig.say(hero, {"type": "FINISH_PLANNING"}, t)
@@ -405,7 +405,7 @@ async def walk(rig, steps, idle=()):
                     if req["type"] == "CHOOSE_ACTOR":
                         who = req["player_ids"][0]
                     elif who.startswith("team:"):
-                        # Um pedido de time: qualquer herói do time responde.
+                        # A team request: any hero of the team answers.
                         mates = [str(h.id) for team in state.teams.values()
                                  for h in team.heroes if h.team.value == who[5:]]
                         who = mates[walker.randrange(len(mates))]
@@ -413,11 +413,11 @@ async def walk(rig, steps, idle=()):
                     step = await rig.say(who, {"type": "SUBMIT_INPUT", "request_id": "CURRENT",
                                                "selection": options}, t)
             else:
-                # Nada a decidir (planejamento fechado, fase mudando): uma desconfirmação inútil.
+                # Nothing to decide (planning closed, phase changing): a useless unconfirmation.
                 hero = rig.heroes[walker.randrange(len(rig.heroes))]
                 step = await rig.say(hero, {"type": "UNCOMMIT_CARD"}, t)
         else:
-            # Uma mensagem fora do lugar.
+            # A message out of place.
             t += walker.randint(5, 300)
             hero = rig.heroes[walker.randrange(len(rig.heroes))]
             msg = walker.choice([
@@ -438,7 +438,7 @@ async def walk(rig, steps, idle=()):
 
 
 def request_options(req, walker):
-    """Uma escolha legal do pedido (o mesmo critério de `gravar_prejogo.pick`, mas sorteada)."""
+    """A legal choice of the request (the same criterion as `gravar_prejogo.pick`, but drawn)."""
     kind = req["type"]
     if kind in ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER", "SELECT_CARD", "SELECT_HEX"):
         opts = req["valid_options"]
@@ -453,7 +453,7 @@ def request_options(req, walker):
     elif kind == "CHOOSE_RESPAWN_HEX":
         opts = req["valid_hexes"]
     else:
-        raise ValueError(f"tipo de pedido sem regra: {kind}")
+        raise ValueError(f"request type with no rule: {kind}")
     return opts[walker.randrange(len(opts))]
 
 
@@ -505,7 +505,7 @@ async def main():
     ap.add_argument("--full", type=int, default=0)
     ap.add_argument("--only")
     args = ap.parse_args()
-    ref = str(Path(gp.__file__).resolve().parents[0])  # só para o caminho do mapa abaixo
+    ref = str(Path(gp.__file__).resolve().parents[0])  # only for the map path below
     import goa2
 
     ref = str(Path(goa2.__file__).resolve().parents[2])
@@ -525,9 +525,9 @@ async def main():
                 if r["type"] == "timer_timeout":
                     key = r["action"]
                     kinds[key] = kinds.get(key, 0) + 1
-        print(f"{name}: {len(rig.steps)} passos, {path}")
-        print("  relógio (status, kind):", dict(sorted(covered.items(), key=str)))
-        print("  decisões automáticas:", kinds)
+        print(f"{name}: {len(rig.steps)} steps, {path}")
+        print("  clock (status, kind):", dict(sorted(covered.items(), key=str)))
+        print("  automatic decisions:", kinds)
 
 
 if __name__ == "__main__":

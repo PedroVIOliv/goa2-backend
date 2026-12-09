@@ -1,19 +1,19 @@
-"""Grava os cenários do empurrão de onda de várias faixas (`CheckLanePushStep._resolve_multi_lane`).
+"""Records the multi-lane wave push scenarios (`CheckLanePushStep._resolve_multi_lane`).
 
-Numa partida aleatória quase nunca acontece o trono (uma faixa a um passo da base), o empate da
-última onda ou dois empurrões ao mesmo tempo. Aqui o Python joga a rodada 1 normalmente e, na
-entrada do fim da rodada (a mesma de `start_end_phase`, antes da foto do ponto de retomada),
-arruma as faixas de um jeito escolhido: a zona de batalha de cada uma, quantas ondas faltam e qual
-time ficou sem lacaios. Depois deixa o motor de referência resolver o fim da rodada (batalha de
-lacaios, empurrão, nascimento, subida de nível) e mais uma rodada, e grava como as outras
-partidas (`trace_games.py`, com `--views`).
+In a random game the throne case (a lane one step from the base), the tie on the
+last wave or two pushes at the same time almost never happen. Here Python plays round 1 normally and, at the
+entry of the end of the round (the same as `start_end_phase`, before the resume point's snapshot),
+sets up the lanes in a chosen way: each one's battle zone, how many waves are left and which
+team was left without minions. Then it lets the reference engine resolve the end of the round (minion
+battle, push, spawn, level-up) and one more round, and records like the other
+games (`trace_games.py`, with `--views`).
 
-O arquivo traz `scenario` na cabeça de cada partida. O teste (`tests/trace.rs`) pula o replay
-desde o começo dessas partidas (o cenário muda o estado no meio, sem decisão) e confere só os
-trechos a partir das fotos: o fim da rodada arrumado → o ponto seguinte, com o estado inteiro, os
-pedidos, os eventos e as visões.
+The file carries `scenario` in the head of each game. The test (`tests/trace.rs`) skips the replay
+from the start of those games (the scenario changes the state in the middle, without a decision) and only checks the
+stretches from the snapshots: the staged end of the round → the next point, with the whole state, the
+requests, the events and the views.
 
-Uso (da raiz do repo, com o Python da referência; `regravar_fixtures.py` o chama):
+Usage (from the repo root, with the reference's Python; `regravar_fixtures.py` calls it):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/gravar_empurrao.py \\
       --out tests/fixtures/traces/empurrao-faixas.jsonl
@@ -26,11 +26,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import trace_games as tg  # noqa: E402  (ao lado deste arquivo)
+import trace_games as tg  # noqa: E402  (next to this file)
 
-# `lane`: (posição da zona de batalha na faixa, onde -1 é a base azul, ondas, time que fica sem
-# lacaios na zona). A posição 1 é a praia vermelha (a um passo do trono vermelho), -2 a azul.
-# Cada cenário fala das duas faixas; a que não é citada fica como estava (zona do meio, 7 ondas).
+# `lane`: (position of the battle zone in the lane, where -1 is the blue base, waves, team left without
+# minions in the zone). Position 1 is the red beach (one step from the red throne), -2 the blue one.
+# Each scenario talks about both lanes; the one not cited stays as it was (middle zone, 7 waves).
 SCENARIOS = {
     "dois-empurroes": {1: (2, 7, "RED"), 2: (2, 7, "BLUE")},
     "um-empurrao": {1: (2, 7, "RED")},
@@ -51,7 +51,7 @@ SCENARIOS = {
 
 
 def arrange(state, spec):
-    """Põe as faixas como o cenário pede."""
+    """Puts the lanes as the scenario asks."""
     from goa2.domain.models import TeamColor
     from goa2.engine.steps.combat import _respawn_minions_at_spawn_points, _wipe_minions_in_zone
 
@@ -71,8 +71,8 @@ def arrange(state, spec):
                     state.remove_unit(minion.id)
     lane_no = spec.get("hero_on_spawn")
     if lane_no:
-        # Um herói parado num nascimento de lacaio da zona de batalha: o nascimento fica bloqueado
-        # e o lacaio vira deslocamento pendente (`ResolveDisplacementStep`).
+        # A hero standing on a minion spawn point of the battle zone: the spawn point is blocked
+        # and the minion becomes a pending displacement (`ResolveDisplacementStep`).
         zone = state.board.zones[state.battle_zones[f"lane_{lane_no}"]]
         spawn = next(sp for sp in zone.spawn_points if sp.is_minion_spawn)
         tile = state.board.get_tile(spawn.location)
@@ -95,7 +95,7 @@ def main():
     current = {}
 
     def start_end_phase(state):
-        # Só na rodada 1 e só uma vez por partida: a foto do ponto já sai com o cenário.
+        # Only in round 1 and only once per game: the point's snapshot already comes out with the scenario.
         if state is live.get("state") and current.get("spec") and state.round == 1:
             arrange(state, current.pop("spec"))
         installed(state)
@@ -113,7 +113,7 @@ def main():
                 record["game"]["scenario"] = name
                 f.write(json.dumps(record, separators=(",", ":")) + "\n")
                 print(f"{map_name} {name}: {result.reason} {result.winner} r{result.rounds} "
-                      f"{len(record['decisions'])} decisões", flush=True)
+                      f"{len(record['decisions'])} decisions", flush=True)
 
 
 if __name__ == "__main__":

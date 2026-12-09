@@ -1,23 +1,23 @@
-"""Roda uma conferência de partida inteira contra o Python e o Rust, de ponta a ponta (F14).
+"""Runs a whole-game check against Python and Rust, end to end (F14).
 
-Sobe os dois servidores (o Python de referência por `fecho_subir_python.py` e o binário Rust), com a
-mesma semente, joga as mesmas partidas nos dois (`fecho_partida.py`, um cliente por servidor), mede o
-pico de memória do processo Rust (`VmHWM`), desliga o que subiu e compara (`fecho_comparar.py`). Tudo
-roda nas cpus livres (`taskset -c 4-7,12-15 nice -n 19`).
+Brings up both servers (the reference Python through `fecho_subir_python.py` and the Rust binary), with the
+same seed, plays the same games on both (`fecho_partida.py`, one client per server), measures the
+Rust process's memory peak (`VmHWM`), shuts down what it brought up and compares (`fecho_comparar.py`). Everything
+runs on the free cpus (`taskset -c 4-7,12-15 nice -n 19`).
 
-Por padrão um lado de cada vez (o Rust primeiro, que é rápido e acusa cedo um defeito da sonda; depois
-o Python, que é o que demora): dois processos ao mesmo tempo. Com `--juntos` os dois lados rodam ao
-mesmo tempo (quatro processos: dois servidores e dois clientes).
+By default one side at a time (Rust first, which is fast and flags a probe defect early; then
+Python, which is the slow one): two processes at once. With `--juntos` both sides run at the
+same time (four processes: two servers and two clients).
 
-Uso (da raiz do repo; `cargo build --release -p goa2-server` antes):
-  python3 tools/servidor/fecho_rodar.py --saida <pasta> --semente 12345 --portas 8320 8321 \
+Usage (from the repo root; `cargo build --release -p goa2-server` first):
+  python3 tools/servidor/fecho_rodar.py --saida <folder> --semente 12345 --portas 8320 8321 \
       --jogo 'g1|forgotten_island|Razzle|Min|LONG|rollback=60;rewind=1000;esp=1' [--jogo ...] \
       [--ref /var/www/html/goa2/goa2-backend.wt/ludoroo-ai] [--cpus 4-7,12-15] [--juntos]
 
-Cada `--jogo` é o de `fecho_partida.py`. Com vários, as partidas rodam juntas em cada servidor (uma
-semente só para todas: o `GOA2_TEST_SEED` do Rust é um valor por processo, e o gancho do Python faz o
-mesmo). Saída em <pasta>/py e <pasta>/rs (uma subpasta por partida) e `<pasta>/medida.json`.
-`--so-comparar` só compara o que já está em <pasta>; `--so-lado rs|py` joga só um lado.
+Each `--jogo` is the one of `fecho_partida.py`. With several, the games run together on each server (one
+seed for all: Rust's `GOA2_TEST_SEED` is one value per process, and Python's hook does the
+same). Output in <folder>/py and <folder>/rs (one subfolder per game) and `<folder>/medida.json`.
+`--so-comparar` only compares what is already in <folder>; `--so-lado rs|py` plays only one side.
 """
 
 import argparse
@@ -41,7 +41,7 @@ def esperar_porta(port, tempo=60):
             return
         except OSError:
             time.sleep(0.2)
-    raise SystemExit(f"a porta {port} não abriu em {tempo} s")
+    raise SystemExit(f"port {port} did not open within {tempo} s")
 
 
 def porta_livre(port):
@@ -61,7 +61,7 @@ def status_kb(pid, campo):
 
 
 class Medidor(threading.Thread):
-    """Lê `VmRSS` do processo a cada 0,25 s (o pico que vale é o `VmHWM` do kernel, lido no fim)."""
+    """Reads the process's `VmRSS` every 0.25 s (the peak that counts is the kernel's `VmHWM`, read at the end)."""
 
     def __init__(self, pid):
         super().__init__(daemon=True)
@@ -84,10 +84,10 @@ def main():
     ap.add_argument("--ref", default="/var/www/html/goa2/goa2-backend.wt/ludoroo-ai")
     ap.add_argument("--binario", default=os.path.join(RAIZ, "target", "release", "goa2-server"))
     ap.add_argument("--cpus", default="4-7,12-15")
-    ap.add_argument("--juntos", action="store_true", help="os dois lados ao mesmo tempo (4 processos)")
+    ap.add_argument("--juntos", action="store_true", help="both sides at the same time (4 processes)")
     ap.add_argument("--so-lado", choices=("py", "rs"))
-    ap.add_argument("--so-comparar", action="store_true", help="não joga: só compara o que já está em --saida")
-    ap.add_argument("--paralelo", type=int, default=2, help="processos de comparação ao mesmo tempo")
+    ap.add_argument("--so-comparar", action="store_true", help="does not play: only compares what is already in --saida")
+    ap.add_argument("--paralelo", type=int, default=2, help="comparison processes at the same time")
     args = ap.parse_args()
     py_port, rs_port = args.portas
     saida = os.path.abspath(args.saida)
@@ -96,14 +96,14 @@ def main():
     if args.so_comparar:
         raise SystemExit(subprocess.call(comparador))
     if not args.jogo:
-        raise SystemExit("faltou --jogo")
+        raise SystemExit("missing --jogo")
     prefixo = ["taskset", "-c", args.cpus, "nice", "-n", "19"]
     py_python = os.path.join(args.ref, ".venv", "bin", "python")
     portas = {"py": py_port, "rs": rs_port}
     lados = [args.so_lado] if args.so_lado else ["rs", "py"]
     for lado in lados:
         if not porta_livre(portas[lado]):
-            raise SystemExit(f"a porta {portas[lado]} está ocupada")
+            raise SystemExit(f"port {portas[lado]} is busy")
         os.makedirs(os.path.join(saida, "servidor-" + lado), exist_ok=True)
         os.makedirs(os.path.join(saida, lado), exist_ok=True)
     jogos = [x for j in args.jogo for x in ("--jogo", j)]
@@ -136,14 +136,14 @@ def main():
 
     def terminou(lado, p, servidor, inicio, medidor):
         medida.setdefault("tempos", {})[lado] = {"codigo": p.returncode, "segundos": round(time.monotonic() - inicio, 1)}
-        print(f"cliente {lado} terminou: código {p.returncode} em {medida['tempos'][lado]['segundos']} s", flush=True)
+        print(f"client {lado} finished: code {p.returncode} in {medida['tempos'][lado]['segundos']} s", flush=True)
         if lado == "rs":
             medidor.parar.set()
             medida["rust_vmhwm_kb"] = status_kb(servidor.pid, "VmHWM")
             medida["rust_vmrss_fim_kb"] = status_kb(servidor.pid, "VmRSS")
             medida["rust_vmrss_max_amostrado_kb"] = medidor.rss_max
-            print(f"Rust: VmHWM {medida['rust_vmhwm_kb'] / 1024:.1f} MB, VmRSS no fim "
-                  f"{medida['rust_vmrss_fim_kb'] / 1024:.1f} MB (antes das partidas {medida['rust_vmrss_inicio_kb'] / 1024:.1f} MB)",
+            print(f"Rust: VmHWM {medida['rust_vmhwm_kb'] / 1024:.1f} MB, VmRSS at the end "
+                  f"{medida['rust_vmrss_fim_kb'] / 1024:.1f} MB (before the games {medida['rust_vmrss_inicio_kb'] / 1024:.1f} MB)",
                   flush=True)
 
     try:
@@ -163,7 +163,7 @@ def main():
                         terminou(lado, clientes[lado], servidores[lado], inicio, medidor)
                         pendentes.discard(lado)
                 time.sleep(1)
-            for lado in grupo:  # desliga o servidor do grupo antes de subir o próximo
+            for lado in grupo:  # shuts down the group's server before bringing up the next
                 servidores[lado].terminate()
                 try:
                     servidores[lado].wait(15)
@@ -181,7 +181,7 @@ def main():
             except subprocess.TimeoutExpired:
                 p.kill()
     for lado in lados:
-        print(f"--- cliente {lado} ---")
+        print(f"--- client {lado} ---")
         print(open(os.path.join(saida, "cliente-" + lado + ".log")).read())
     if args.so_lado:
         raise SystemExit(0)

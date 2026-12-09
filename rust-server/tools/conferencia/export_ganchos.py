@@ -1,17 +1,17 @@
-"""Exporta os ganchos que cada efeito de carta define no Python, para `tests/fixtures/ganchos.json`.
+"""Exports the hooks each card effect defines in Python, to `tests/fixtures/ganchos.json`.
 
-Diferente de `export_effects.py` (que alimenta o motor Rust em tempo de execução e só guarda os
-ganchos que ele conhece), este arquivo é a **régua de prova** do teste `tests/effect_arms.rs`: para
-cada `effect_id` (cartas e feitiços), todo nome público que a classe do efeito define ao longo da
-sua cadeia de herança, abaixo de `CardEffect`. O teste do Rust exige um braço para cada gancho e
-falha com qualquer nome que ele não sabe conferir (um gancho novo do Python não passa em silêncio).
+Unlike `export_effects.py` (which feeds the Rust engine at run time and only keeps the
+hooks it knows), this file is the **proof yardstick** of the `tests/effect_arms.rs` test: for
+each `effect_id` (cards and spells), every public name the effect's class defines along
+its inheritance chain, below `CardEffect`. The Rust test requires an arm for each hook and
+fails on any name it does not know how to check (a new Python hook does not pass in silence).
 
-Só os métodos entram (os atributos públicos de classe, como `move_distance`, só parametrizam o
-`build_steps` da própria classe), mais `plays_two_cards`. `card_effect_public` é a interface de
-`CardEffect`; um método público fora dela (hoje só `on_ultimate_unlocked`, que o motor procura com
-`hasattr`) o teste tem de saber conferir à mão.
+Only methods count (public class attributes, like `move_distance`, only parametrize the
+class's own `build_steps`), plus `plays_two_cards`. `card_effect_public` is the interface of
+`CardEffect`; a public method outside it (today only `on_ultimate_unlocked`, which the engine looks up with
+`hasattr`) the test has to know how to check by hand.
 
-Uso (da raiz do repo, com o Python da referência):
+Usage (from the repo root, with the reference's Python):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   PYTHONHASHSEED=0 PYTHONPATH=$REF/src $REF/.venv/bin/python tools/conferencia/export_ganchos.py \\
       tests/fixtures/ganchos.json
@@ -29,7 +29,7 @@ GOA2 = Path(sys.modules["goa2"].__file__).parent
 
 
 def public_names(effect):
-    """Os métodos públicos que o efeito define abaixo de `CardEffect` (a cadeia de herança toda)."""
+    """The public methods the effect defines below `CardEffect` (the whole inheritance chain)."""
     names = set()
     for cls in type(effect).__mro__:
         if cls in (CardEffect, object):
@@ -60,7 +60,7 @@ def main(out):
     spells = {k: describe(v) for k, v in sorted(CardEffectRegistry._spell_effects.items())}
     base = {n for n in vars(CardEffect) if not n.startswith("_")}
     defined = {n for d in (*effects.values(), *spells.values()) for n in d["public"]}
-    # O último commit que mexeu em `src/goa2` (o `HEAD` da referência anda com a IA, que não conta).
+    # The last commit that touched `src/goa2` (the reference's `HEAD` moves with the AI, which does not count).
     commit = subprocess.run(["git", "-C", str(GOA2.parents[1]), "log", "-1", "--format=%h", "--", "src/goa2"],
                             capture_output=True, text=True).stdout.strip()
     data = {
@@ -69,7 +69,7 @@ def main(out):
         "effects": effects,
         "spells": spells,
     }
-    # Um efeito por linha: o arquivo fica pequeno e o `diff` de uma mudança do Python é legível.
+    # One effect per line: the file stays small and the `diff` of a Python change is readable.
     one = lambda k, v: f"  {json.dumps(k)}: {json.dumps(v, sort_keys=True)}"  # noqa: E731
     with open(out, "w") as f:
         f.write("{\n")
@@ -79,7 +79,7 @@ def main(out):
             f.write(f' "{sec}": {{\n' + ",\n".join(one(k, v) for k, v in data[sec].items()))
             f.write("\n }" + ("," if sec == "effects" else "") + "\n")
         f.write("}\n")
-    print(len(effects), "efeitos,", len(spells), "feitiços,", len(defined), "métodos públicos definidos")
+    print(len(effects), "effects,", len(spells), "spells,", len(defined), "public methods defined")
 
 
 if __name__ == "__main__":
