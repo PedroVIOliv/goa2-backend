@@ -25,7 +25,7 @@ use super::key::{Key, request_keys};
 use super::leaf::{Leaf, LeafAt};
 use super::{SearchConfig, SearchError};
 use crate::agent::{Answer, Plan};
-use crate::net::{Net, Scratch};
+use crate::net::{MAX_EDGES, MAX_RECORDS, Net, Scratch};
 use crate::tensor::boundary::{Anchor, Boundary, detect};
 use crate::tensor::decision::Translator;
 use crate::tensor::translate::Translated;
@@ -57,6 +57,9 @@ pub struct NetValue {
     translator: Translator,
     out: Translated,
     scratch: Scratch,
+    /// O teto de entrada desta folha: registros e ligações que uma posição pode ter. Acima dele a
+    /// folha devolve erro, em vez de deixar o rascunho da rede crescer até o teto da própria rede.
+    ceiling: (usize, usize),
 }
 
 impl NetValue {
@@ -73,10 +76,21 @@ impl NetValue {
             translator,
             out,
             scratch: Scratch::new(),
+            ceiling: (MAX_RECORDS, MAX_EDGES),
         })
     }
 
-    /// Os bytes que a folha segura além dos pesos: o rascunho da rede e a tradução (as tabelas).
+    /// Baixa o teto de entrada da folha (o padrão é o da própria rede: `MAX_RECORDS` registros e
+    /// `MAX_EDGES` ligações). O rascunho da rede cresce com a posição, então o teto é o que limita
+    /// a memória de cada thread de busca (seção 4.4 do desenho).
+    pub fn with_ceiling(mut self, records: usize, edges: usize) -> NetValue {
+        self.ceiling = (records.min(MAX_RECORDS), edges.min(MAX_EDGES));
+        self
+    }
+
+    /// Os bytes que o rascunho da rede tem reservados agora (a capacidade, que só sobe até a maior
+    /// posição vista). Os outros rascunhos (a tradução e as tabelas) são medidos pelo alocador no
+    /// teste `bot/tests/hybrid.rs`.
     pub fn scratch_bytes(&self) -> usize {
         self.scratch.bytes()
     }
@@ -98,6 +112,16 @@ impl StableValue for NetValue {
         self.translator
             .value(game, st, boundary, viewer, &mut self.out)
             .map_err(|e| SearchError::Value(e.to_string()))?;
+        let position = &self.out.position;
+        let records: usize = position.tokens.iter().map(|t| t.rows).sum();
+        let edges: usize = position.edges.iter().map(|e| e.table.rows).sum();
+        if records > self.ceiling.0 || edges > self.ceiling.1 {
+            return Err(SearchError::Value(format!(
+                "a position of {records} records and {edges} edges is over the leaf ceiling \
+                 ({} and {})",
+                self.ceiling.0, self.ceiling.1
+            )));
+        }
         let value = self
             .net
             .value(&self.out.position, &mut self.scratch)
