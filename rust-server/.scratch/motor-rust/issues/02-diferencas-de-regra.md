@@ -1,31 +1,31 @@
-# Diferenças de regra entre o Python original e a referência
+# Rule differences between the original Python and the reference
 
 Type: research
 Status: resolved
-Pesquisa: branch `research/diferencas-de-regra`, arquivo `docs/diferencas-de-regra.md`
+Research: branch `research/diferencas-de-regra`, file `docs/diferencas-de-regra.md`
 
 ## Question
 
-Que mudanças de regra e de menu o motor de referência (`ludoroo-ai`) tem em relação ao Python original (`upstream/main`)?
+What rule and menu changes does the reference engine (`ludoroo-ai`) have in relation to the original Python (`upstream/main`)?
 
-Para cada uma: como é no Python original, como fizemos, por quê e em qual commit. Só entram regra e menu, nada estrutural ou de velocidade. O resultado é o documento `docs/diferencas-de-regra.md`, que o Rust segue.
+For each one: how it is in the original Python, how we did it, why and in which commit. Only rule and menu go in, nothing structural or about speed. The result is the document `docs/diferencas-de-regra.md`, which Rust follows.
 
 ## Answer
 
-Documento: [docs/diferencas-de-regra.md](../../../docs/diferencas-de-regra.md) (pesquisa de 07/12/2026, branch `research/diferencas-de-regra`, commit `c92eec8`). A comparação usa o Python original como estava no último fetch, em 28/11/2026, e a `ludoroo-ai` em `dc95744`.
+Document: [docs/diferencas-de-regra.md](../../../docs/diferencas-de-regra.md) (research of 07/12/2026, branch `research/diferencas-de-regra`, commit `c92eec8`). The comparison uses the original Python as it was at the last fetch, on 28/11/2026, and `ludoroo-ai` at `dc95744`.
 
-São **12 diferenças**:
-- **3 de regra:**
-  - empate de iniciativa: só os empatados escolhem; essa regra mora no servidor, não no motor;
-  - investidas de Brogan, Garrus e Cutter: o destino precisa de um inimigo que a ação consiga afetar; é a **versão de regras 12**, contra a auditoria 1.4 do Python original;
-  - o NebKher ri sem que o jogo pergunte.
-- **7 de menu:** opções que não fariam nada deixam de ser oferecidas. Um "ensaio" numa cópia do jogo testa cada ataque, habilidade, feitiço, "escolha um", repetição, reexecução e viagem rápida antes de oferecer. Entra também o pedido refeito de lacaio no renascimento.
-- **2 de formato,** sem efeito no jogo: a marca "revelado a quem escolhe" (regra A) e a resposta numérica no caminho das minas.
+There are **12 differences**:
+- **3 rule ones:**
+  - initiative tie: only the tied players choose; this rule lives in the server, not in the engine;
+  - charges of Brogan, Garrus and Cutter: the destination needs an enemy that the action can affect; it is **rules version 12**, against audit 1.4 of the original Python;
+  - NebKher laughs without the game asking.
+- **7 menu ones:** options that would do nothing are no longer offered. A "rehearsal" on a copy of the game tests each attack, skill, spell, "choose one", repeat, re-run and fast travel before offering it. Also included is the redone minion request at respawn.
+- **2 format ones,** with no effect on the game: the mark "revealed to whoever chooses" (rule A) and the numeric answer on the mines path.
 
-O motor tem **versões de regra por partida** (`rules_version`, de 0 a 12). As versões 1 a 11 vêm do Python original; só a 12 é nossa. O Rust segue a referência, incluindo a versão 12.
+The engine has **rule versions per game** (`rules_version`, from 0 to 12). Versions 1 to 11 come from the original Python; only 12 is ours. Rust follows the reference, including version 12.
 
-Perguntas que isso abriu:
-- Viraram tickets: [Versões de regra e partidas antigas](09-versoes-de-regra-e-partidas-antigas.md) e [Respostas fora da oferta](10-respostas-fora-da-oferta.md).
-- Foi anotado no ticket 08: o ensaio é uma aproximação, com profundidades 0, 1 e 2 e limite de 500 passos, e a conferência precisa cobrir os casos de borda dele.
-- Foi anotado na névoa: regras que moram no servidor.
-- Fica para combinar com o Python original, fora deste mapa: a numeração da versão 12 pode colidir com uma futura versão 12 de lá, e a risada do NebKher não tem registro de conversa.
+Questions this opened:
+- They became tickets: [Rule versions and old games](09-versoes-de-regra-e-partidas-antigas.md) and [Answers outside the offer](10-respostas-fora-da-oferta.md).
+- It was noted in ticket 08: the rehearsal is an approximation, with depths 0, 1 and 2 and a limit of 500 steps, and the parity check has to cover its edge cases.
+- It was noted in the fog: rules that live in the server.
+- Left to agree with the original Python, outside this map: the numbering of version 12 may collide with a future version 12 over there, and NebKher's laughter has no conversation record.

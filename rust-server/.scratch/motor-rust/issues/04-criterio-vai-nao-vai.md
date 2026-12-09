@@ -1,20 +1,20 @@
-# Critério do vai/não vai
+# Go/no-go criterion
 
 Type: grilling
 Status: closed
 
 ## Question
 
-Que ganho a prova de conceito precisa mostrar para valer escrever o motor completo?
-- Medido em quê: partidas aleatórias por segundo, simulações do hybrid por segundo, cópias de estado?
-- Em quais situações?
-- Contra qual Python (mesma máquina, mesmos núcleos)?
+What gain does the proof of concept have to show to be worth writing the complete engine?
+- Measured in what: random games per second, hybrid simulations per second, state copies?
+- In which situations?
+- Against which Python (same machine, same cores)?
 
 ## Answer
 
-**Decisão do Jonathan (07/12/2026): vai, sem prova de conceito.** "Dane-se a prova de conceito, vamos partir ao que interessa."
+**Jonathan's decision (07/12/2026): go, without a proof of concept.** "Forget the proof of concept, let's get to what matters."
 
-O que ficou da conversa vira a **régua de velocidade do projeto**, medida a cada etapa, sem portão (não há faixa de vai/não vai):
-- **o que se mede:** partidas aleatórias por segundo, num núcleo. Os dois motores jogam os mesmos heróis, com a mesma semente, escolhendo ao acaso entre as opções legais (o Python já tem `src/automata/agents/random_agent.py`). Lances diferentes anulam a medida. Diagnóstico à parte: custo de copiar o estado, listar as opções e aplicar uma escolha;
-- **contra quem:** o Python de hoje como está (`ludoroo-ai` no commit do dia, Python 3.14, todas as otimizações atuais), no PC, um núcleo físico livre para cada lado, um de cada vez (cpu 5, com a gêmea 13 vazia; a geração segue nas cpus 0-3,8-11). Núcleo contra núcleo, sem threads; ganho extra com threads é bônus. O Mac só confere que compila e que o ganho tem a mesma ordem.
-- **teste parelho:** o lado Rust só é comparável quando tem o esqueleto completo (estrutura do turno, ensaio, eventos, auras, validação); com menos, o número engana a favor do Rust.
+What was left of the conversation becomes the **project's speed benchmark**, measured at each stage, with no gate (there is no go/no-go band):
+- **what is measured:** random games per second, on one core. Both engines play the same heroes, with the same seed, choosing at random among the legal options (Python already has `src/automata/agents/random_agent.py`). Different moves void the measurement. Separate diagnostic: the cost of copying the state, listing the options and applying a choice;
+- **against whom:** today's Python as it is (`ludoroo-ai` at the day's commit, Python 3.14, all current optimizations), on the PC, one free physical core for each side, one at a time (cpu 5, with its twin 13 empty; generation stays on cpus 0-3,8-11). Core against core, no threads; extra gain from threads is a bonus. The Mac only checks that it builds and that the gain is of the same order.
+- **fair test:** the Rust side is only comparable when it has the complete skeleton (turn structure, rehearsal, events, auras, validation); with less, the number misleads in Rust's favor.

@@ -1,13 +1,13 @@
-# Dados dos heróis e mapas no Rust
+# Hero and map data in Rust
 
 Type: grilling
 Status: open
 
 ## Question
 
-O Pedro segue escrevendo heróis em Python (38 arquivos de dados, cerca de 10 mil linhas). Como os dados de cartas e mapas chegam ao Rust: exportados automaticamente do Python para um arquivo (JSON ou outro), ou traduzidos à mão?
+Pedro keeps writing heroes in Python (38 data files, about 10 thousand lines). How do the card and map data reach Rust: automatically exported from Python to a file (JSON or other), or translated by hand?
 
-E quais heróis o Rust precisa:
-- os 32 do pool;
-- os 35 do vocabulário da rede, que inclui Knight, Rogue e Cordelia;
-- todos os 38?
+And which heroes does Rust need:
+- the 32 of the pool;
+- the 35 of the network's vocabulary, which includes Knight, Rogue and Cordelia;
+- all 38?
