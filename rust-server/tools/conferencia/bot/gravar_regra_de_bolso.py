@@ -12,7 +12,8 @@ onde a regra de bolso calcula nota (`scores`, na ordem de `opts`/`hand`, bits do
 `null` onde não houve nota), a resposta (`answer`), as palavras de 32 bits que o gerador de sorteio do
 agente gastou (`words = [antes, depois]`, por herói; ver `agents` no começo da partida) e o CRC do
 resumo do estado (`trace_games.digest`) antes da decisão. No planejamento, `scores_exatas`: as notas do
-agente do servidor ao vivo (`exact_cards=True`, B3a). Em `internos`: as respostas de `_text_open`
+agente do servidor ao vivo (`exact_cards=True`, B3a) e, nas decisões da Ursafar e do Snorri, `sondas`
+(`_enraged` e `_rune_active`). Em `internos`: as respostas de `_text_open`
 (carta aberta ou fechada) e `_rehearse_defense` (ensaio de defesa) que a decisão pediu. Nos upgrades,
 `upgrade_scores` traz as notas do ensaio.
 

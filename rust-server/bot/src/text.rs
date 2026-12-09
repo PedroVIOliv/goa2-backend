@@ -568,22 +568,24 @@ impl Thumb {
                 true
             }
             Some(Own::Enraged) => {
+                let open = effects::is_enraged(game, st, hero);
                 self.covered(|c| {
                     c.hit(format!(
-                        "enemies_may_open:enraged:{}",
+                        "enemies_may_open:enraged:{}:{open}",
                         game.cards[card as usize].id
                     ))
                 });
-                effects::is_enraged(game, st, hero)
+                open
             }
             Some(Own::Rune) => {
+                let open = effects::turn_rune_active(game, st, card);
                 self.covered(|c| {
                     c.hit(format!(
-                        "enemies_may_open:rune:{}",
+                        "enemies_may_open:rune:{}:{open}",
                         game.cards[card as usize].id
                     ))
                 });
-                effects::turn_rune_active(game, st, card)
+                open
             }
         }
     }
@@ -615,4 +617,70 @@ fn game_fields_differ(after: &State, before: &State) -> bool {
         || after.active_effects.len() != before.active_effects.len()
         || (!after.active_effects.is_empty()
             && format!("{:?}", after.active_effects) != format!("{:?}", before.active_effects))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `_ENEMY_CONDITION_SKILLS` do Python (`heuristic_agent.py`), transcrita à parte: as listas
+    /// fixas por id são o que as partidas gravadas só cobrem em parte (a conferência vê 9 das 22).
+    const EXPECTED: [(&str, u8); 22] = [
+        ("death_seeker", 0),
+        ("death_trap", 0),
+        ("dark_ritual", 0),
+        ("darker_ritual", 0),
+        ("darkest_ritual", 0),
+        ("necromancy", 0),
+        ("necromastery", 0),
+        ("make_a_stand", 0),
+        ("hold_ground", 0),
+        ("battle_ready", 0),
+        ("close_support", 0),
+        ("covering_fire", 0),
+        ("decoy", 0),
+        ("true_grit", 0),
+        ("die_hard", 0),
+        ("devoted_followers", 0),
+        ("time_capsule", 0),
+        ("sniff_out", 1),
+        ("eyes_on_the_prey", 1),
+        ("apex_predator", 1),
+        ("runetrap", 2),
+        ("runebomb", 2),
+    ];
+
+    #[test]
+    fn the_enemy_condition_skills_are_the_pythons_and_name_real_cards() {
+        let heroes = goa2::data::heroes().expect("heróis");
+        let mut ids: Vec<&str> = Vec::new();
+        for h in &heroes {
+            let cards = h
+                .deck
+                .iter()
+                .chain(&h.spells)
+                .chain(h.ultimate_card.as_ref());
+            ids.extend(cards.map(|c| c.id.as_str()));
+        }
+        for (id, kind) in EXPECTED {
+            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            let got = match enemy_condition_skill(id) {
+                Some(Own::Always) => 0,
+                Some(Own::Enraged) => 1,
+                Some(Own::Rune) => 2,
+                None => panic!("{id} falta na lista"),
+            };
+            assert_eq!(got, kind, "{id}");
+        }
+        // Nenhuma carta a mais do que a do Python.
+        let extra: Vec<&&str> = ids
+            .iter()
+            .filter(|id| enemy_condition_skill(id).is_some())
+            .filter(|id| !EXPECTED.iter().any(|(e, _)| e == *id))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "cartas fora da lista do Python: {extra:?}"
+        );
+    }
 }

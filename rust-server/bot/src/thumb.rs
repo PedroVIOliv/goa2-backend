@@ -868,3 +868,49 @@ impl Thumb {
         wanted
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As listas fixas por id (`_LIVE_OPENING_CARD_IDS`, `_PIECE_CARDS`) nomeiam cartas de verdade,
+    /// e as de peças são as quatro do Python, com a peça e o alcance de lá.
+    #[test]
+    fn the_fixed_card_lists_name_real_cards() {
+        let heroes = goa2::data::heroes().expect("heróis");
+        let ids: Vec<&str> = heroes
+            .iter()
+            .flat_map(|h| {
+                h.deck
+                    .iter()
+                    .chain(&h.spells)
+                    .chain(h.ultimate_card.as_ref())
+            })
+            .map(|c| c.id.as_str())
+            .collect();
+        for id in LIVE_OPENING_CARD_IDS {
+            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+        }
+        let pieces = ["dragon_bond", "awaken", "mystic_saplings", "salvage_parts"];
+        for id in pieces {
+            assert!(ids.contains(&id), "{id} não é uma carta dos dados");
+            assert!(piece_card(id).is_some(), "{id}");
+        }
+        let extra: Vec<&&str> = ids
+            .iter()
+            .filter(|id| piece_card(id).is_some() && !pieces.contains(*id))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "cartas fora da lista do Python: {extra:?}"
+        );
+        assert!(matches!(
+            piece_card("awaken"),
+            Some((Piece::Token(TokenType::Zombie), Reach::AdjacentOrSpawn))
+        ));
+        assert!(matches!(
+            piece_card("salvage_parts"),
+            Some((Piece::Turret, Reach::Adjacent))
+        ));
+    }
+}

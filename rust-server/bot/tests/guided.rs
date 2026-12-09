@@ -38,6 +38,13 @@ struct Report {
     /// As notas do agente do servidor ao vivo (`exact_cards=True`): cartas conferidas e iguais.
     exact_cards: u32,
     exact_equal: u32,
+    /// Cartas pontuadas sem nota gravada para conferir (a busca com a rede).
+    unchecked: u32,
+    /// As consultas de herói gravadas (`sondas`: `_enraged`, `_rune_active`): quantas, quantas
+    /// iguais, e quantas deram verdadeiro (a conferência quer os dois lados).
+    probes: u32,
+    probes_equal: u32,
+    probes_true: u32,
     diverged: Vec<String>,
     coverage: Coverage,
     /// A régua: o tempo gasto só dentro de `plan_scored`.
@@ -154,7 +161,39 @@ impl Guided<'_> {
                 }
             }
         }
+        // As consultas de herói do texto (`_enraged` da Ursafar, `_rune_active` do Snorri), em toda
+        // decisão deles e não só onde a leitura do texto chega a elas.
+        let mut probes: Vec<(String, bool, bool)> = Vec::new();
+        if let Some(enraged) = rec["sondas"]["enraged"].as_bool() {
+            probes.push((
+                "enraged".into(),
+                enraged,
+                goa2::effects::is_enraged(game, st, hero),
+            ));
+        }
+        for (id, theirs) in rec["sondas"]["runes"].as_object().into_iter().flatten() {
+            let mine = game
+                .card_by_id(id)
+                .is_some_and(|c| goa2::effects::turn_rune_active(game, st, c));
+            probes.push((
+                format!("rune_active {id}"),
+                theirs.as_bool().unwrap_or(false),
+                mine,
+            ));
+        }
         let r = &mut self.report;
+        for (what, theirs, mine) in probes {
+            r.probes += 1;
+            r.probes_true += u32::from(theirs);
+            if theirs == mine {
+                r.probes_equal += 1;
+            } else {
+                r.diverge(format!(
+                    "{} decisão {at}, {}: {what} Rust {mine}, Python {theirs}",
+                    self.name, rec["who"]
+                ));
+            }
+        }
         let chosen = match plan {
             Plan::Commit(c) => Some(game.cards[c as usize].id.as_str()),
             _ => None,
@@ -204,12 +243,22 @@ impl Guided<'_> {
     }
 
     fn search_card(&mut self, game: &Game, st: &State, hero: u8, rec: &Value) {
-        if !self.material_priors {
-            return;
-        }
         let at = self.tape.played();
         let mut scores = Vec::new();
         self.thumb.score_hand(game, st, hero, &mut scores);
+        if !self.material_priors {
+            // O prior da busca com a rede é o da rede: não há nota da regra de bolso para conferir.
+            // O Rust pontua a mão mesmo assim (o caminho não pode quebrar nem dar nota que não é número).
+            self.report.decisions += 1;
+            self.report.unchecked += scores.len() as u32;
+            if scores.iter().any(|s| !s.is_finite()) {
+                self.report.diverge(format!(
+                    "{} decisão {at}: nota não finita {scores:?}",
+                    self.name
+                ));
+            }
+            return;
+        }
         let r = &mut self.report;
         r.decisions += 1;
         let hand = &st.heroes[hero as usize].hand;
@@ -314,6 +363,10 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
         total.texts += r.texts;
         total.exact_cards += r.exact_cards;
         total.exact_equal += r.exact_equal;
+        total.unchecked += r.unchecked;
+        total.probes += r.probes;
+        total.probes_equal += r.probes_equal;
+        total.probes_true += r.probes_true;
         total.diverged.extend(r.diverged);
         total.coverage.merge(&r.coverage);
         total.spent += r.spent;
@@ -336,7 +389,11 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
         r.texts,
         r.diverged.len()
     );
-    eprintln!("cobertura: {:?}", r.coverage.0);
+    for (path, n) in &r.coverage.0 {
+        if !path.starts_with("numbered_modes") && !path.starts_with("target_rules") {
+            eprintln!("cobertura {path}: {n}");
+        }
+    }
     assert!(
         r.diverged.is_empty(),
         "{} divergências; as primeiras:\n{}",
@@ -354,6 +411,25 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
     );
     assert_eq!(r.exact_cards, r.cards, "o fixture não traz `scores_exatas`");
     assert_eq!(r.exact_equal, r.exact_cards);
+    eprintln!(
+        "consultas de herói (`_enraged`, `_rune_active`): {} gravadas, {} iguais, {} verdadeiras",
+        r.probes, r.probes_equal, r.probes_true
+    );
+    assert!(r.probes > 0, "o fixture não traz `sondas`");
+    assert_eq!(r.probes_equal, r.probes);
+}
+
+#[test]
+fn the_search_planning_with_the_network_leaf_scores_every_hand() {
+    let r = follow("busca-rede.jsonl.gz", 5, true);
+    eprintln!(
+        "busca com a rede: {} decisões de planejamento, {} cartas pontuadas (o prior é o da rede: nada a conferir), {} problemas",
+        r.decisions,
+        r.unchecked,
+        r.diverged.len()
+    );
+    assert!(r.unchecked > 0);
+    assert!(r.diverged.is_empty(), "{:?}", r.diverged);
 }
 
 #[test]
