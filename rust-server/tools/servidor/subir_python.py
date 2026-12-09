@@ -98,6 +98,19 @@ def draft_hooks():
 
         routes_draft.HeroRegistry = _Heroes
 
+def unload_hook(app):
+    """`GOA2_TEST_UNLOAD=1`: `POST /_test/unload` roda a descarga da memória das partidas acabadas
+    (`unload_idle_finished_games`, a rotina de verdade) na hora, em vez de esperar a hora ociosa do
+    laço de limpeza (`disco.py`, lote D)."""
+
+    @app.post("/_test/unload")
+    async def _unload():
+        return {"unloaded": await app.state.registry.unload_idle_finished_games(idle_seconds=0)}
+
+
 if __name__ == "__main__":
     draft_hooks()
-    uvicorn.run(create_app(), host="127.0.0.1", port=PORT, log_level="warning")
+    app = create_app()
+    if os.environ.get("GOA2_TEST_UNLOAD"):
+        unload_hook(app)
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

@@ -118,15 +118,18 @@ pub fn create_log(path: &Path, header: &str) -> io::Result<()> {
     file.write_all(b"\n")
 }
 
-/// Acrescenta uma linha ao log (uma só `write`, sem `fsync`).
+/// Acrescenta uma linha ao log (uma só `write`, sem `fsync`). Se a escrita falha no meio (disco
+/// cheio), o arquivo volta ao tamanho de antes: uma linha cortada no meio do log, com a tentativa
+/// seguinte escrita atrás dela, estragaria as duas.
 pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
     let mut text = String::with_capacity(line.len() + 1);
     text.push_str(line);
     text.push('\n');
-    OpenOptions::new()
-        .append(true)
-        .open(path)?
-        .write_all(text.as_bytes())
+    let mut file = OpenOptions::new().append(true).open(path)?;
+    let before = file.metadata()?.len();
+    file.write_all(text.as_bytes()).inspect_err(|_| {
+        let _ = file.set_len(before);
+    })
 }
 
 /// O log lido: o cabeçalho e as decisões (sem a telemetria do relógio).
@@ -293,10 +296,14 @@ impl Meta {
         }
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_string(self).map_err(io::Error::other)?;
-        let mut file = File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        drop(file);
-        fs::rename(&tmp, path)
+        let written = File::create(&tmp)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .and_then(|()| fs::rename(&tmp, path));
+        if written.is_err() {
+            // Disco cheio ou pasta sem permissão: o arquivo temporário meio escrito não fica para trás.
+            let _ = fs::remove_file(&tmp);
+        }
+        written
     }
 
     pub fn read(path: &Path) -> Result<Meta, String> {
