@@ -70,4 +70,12 @@ pub trait Agent {
     /// `choose_input`: a resposta ao pedido em aberto. `None` é "não sei responder": no upgrade
     /// o condutor tenta de novo depois de avançar a pilha; nos outros pedidos é erro.
     fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer>;
+
+    /// O agente pontua opções pelos números do pedido (`Request::option_info` e `context`: o valor
+    /// de cada ação, a defesa que cada carta dá), que o motor só preenche com `State::numbers`
+    /// ligado. O condutor liga no começo da partida de quem pede. O padrão é não pedir: o treino
+    /// aleatório não paga por eles.
+    fn wants_numbers(&self) -> bool {
+        false
+    }
 }

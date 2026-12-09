@@ -1,0 +1,886 @@
+{
+ "red": [
+  "Rowenna"
+ ],
+ "blue": [
+  "NebKher"
+ ],
+ "split": "training",
+ "world_seed": 993211,
+ "agent": "heuristic",
+ "moves": [
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "close_quarters"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "imbue_doubt"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -3,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -2,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "stand_guard"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "fleeting_image"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "token_of_gratitude"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_sentry"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "throw_the_gauntlet"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "mind_grip"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_rowenna"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "HOLD"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_rowenna",
+    "card_id": "accept_surrender"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_nebkher",
+    "card_id": "phantasmal_warrior"
+   },
+   [
+    -1.0,
+    0.0,
+    -1.0,
+    -1.0,
+    0.0,
+    -1.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "close_quarters"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_warrior"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "minion_36"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -4,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "code_of_chivalry"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "mind_grip"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -4,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_rowenna"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "throw_the_gauntlet"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "imbue_doubt"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_OPTION",
+   "RED"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "hero_nebkher"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -1,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   "SKIP"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "token_of_gratitude"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "fleeting_image"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_rowenna"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "hero_nebkher"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD_OR_PASS",
+   "PASS"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "minion_47"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_rowenna",
+    "card_id": "fair_share"
+   },
+   [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_nebkher",
+    "card_id": "time_to_reconsider"
+   },
+   [
+    -1.0,
+    -2.0,
+    -2.0,
+    -2.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "close_quarters"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "time_to_reconsider"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_RESPAWN",
+   "RESPAWN"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_RESPAWN_HEX",
+   {
+    "q": 8,
+    "r": -2,
+    "s": -6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 3,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "fair_share"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "diabolical_laughter"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "minion_39"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": 2,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 2,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "throw_the_gauntlet"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "mind_grip"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_rowenna"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "hero_nebkher"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -1,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   "SKIP"
+  ],
+  [
+   "PLANNING",
+   "hero_rowenna",
+   "COMMIT",
+   "code_of_chivalry"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_warrior"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "hero_nebkher"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_CARD_OR_PASS",
+   "fleeting_image"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT_OR_TOKEN",
+   "illusion_32"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "SELECT_UNIT",
+   "minion_40"
+  ],
+  [
+   "INPUT",
+   "hero_rowenna",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_rowenna",
+    "card_id": "opening_shots"
+   },
+   [
+    3.0,
+    2.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "2f5cc13279b3fee408c5d4b1df7b43aea2794accbccac50b841f4b955dc8d8d1",
+ "game": {
+  "game_id": "2f5cc13279b3fee408c5d4b1df7b43aea2794accbccac50b841f4b955dc8d8d1",
+  "world_seed": 993211,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Rowenna"
+  ],
+  "blue_composition": [
+   "NebKher"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": null,
+  "search_config_id": "none",
+  "generator_config_id": "89e6826d0f541891d75fc4df6bad881fe927c3c96e6b7313fbfdd2d447226e5d"
+ },
+ "winner": null,
+ "rounds": 4,
+ "policy_rows": 85,
+ "value_rows": 53,
+ "policy_chunks": 2,
+ "value_chunks": 1,
+ "boundaries": 35,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}

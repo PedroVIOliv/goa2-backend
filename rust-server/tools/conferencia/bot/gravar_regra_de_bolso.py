@@ -47,7 +47,7 @@ comum.exigir_ambiente()
 
 SEMENTE_BASE = 990000  # abaixo de 1.000.000: o intervalo de treino, como na produção
 
-# (nome, semente, vermelho, azul, mapa, leva o .npz?). Todas LONG; cortadas em 3 rodadas, menos as duas `-completa`. O gerador
+# (nome, semente, vermelho, azul, mapa, leva o .npz?). Todas LONG; cortadas em 3 rodadas, menos as `-completa`. O gerador
 # de produção só joga `forgotten_island`; o outro mapa só entra na regra de bolso (o bot do servidor
 # ao vivo joga todos). O `.npz` pesa ~3,3 KB por linha e o material vai para o git (teto de 15 MB), por
 # isso só alguns jogos levam o `.npz` (os que, juntos, trazem mais heróis, os dois mapas e os três tamanhos de mesa); o `meta.json` (as jogadas) vai sempre.
@@ -67,6 +67,17 @@ JOGOS = [
     # linhas de valor com alvo. A 1v1 leva o `.npz` (a gravação do B6 confere o `winner`).
     ("h-1v1-arien-brogan-completa", SEMENTE_BASE + 11, ["Arien"], ["Brogan"], FI, True),
     ("h-2v2-min-emmitt-dodger-mortimer-completa", SEMENTE_BASE + 12, ["Min", "Emmitt"], ["Dodger", "Mortimer"], FI, False),
+    # Duas partidas 1v1 até o fim em que um herói chega ao nível 8 e a carta suprema dele oferece uma passiva
+    # opcional: trazem o pedido `CONFIRM_PASSIVE`, que nenhuma das outras tem (a passiva só abre no nível 8, e
+    # as de 3 rodadas não chegam lá). As sementes saíram de uma varredura de partidas do Rust com a regra de
+    # bolso (1v1, heróis de passiva opcional); o Python joga cada uma do seu jeito e o teste `free` confere.
+    ("h-1v1-silverarrow-arien-completa", SEMENTE_BASE + 1019, ["Silverarrow"], ["Arien"], FI, False),
+    ("h-1v1-swift-silverarrow-completa", SEMENTE_BASE + 1026, ["Swift"], ["Silverarrow"], FI, False),
+    # Duas 1v1 cortadas em 3 rodadas que trazem dois caminhos de `choose_input` que as outras 14 não têm:
+    # a escolha de fichas a limpar (`MultiSelect` de `clear_targets`, Mortimer e Swift) e a ficha que não
+    # deixa nada ao resto do texto (`_pick_closes_the_text`, Rowenna e NebKher). Mesma varredura.
+    ("h-1v1-mortimer-swift", SEMENTE_BASE + 3199, ["Mortimer"], ["Swift"], FI, False),
+    ("h-1v1-rowenna-nebkher", SEMENTE_BASE + 3211, ["Rowenna"], ["NebKher"], FI, False),
 ]
 RODADAS = 3
 RODADAS_COMPLETA = 40  # `--max-rounds` de produção
