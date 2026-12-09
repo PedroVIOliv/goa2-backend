@@ -201,11 +201,13 @@ fn start_revelation_phase(game: &Game, st: &mut State) {
             None => resolve_current_card(st, h),
             Some(c) => {
                 st.cards[c as usize].facedown = false;
+                st.record_reveal(game, h, c);
                 st.heroes[h as usize].current = Some(c);
                 // A segunda carta (Alternative Timelines) também é revelada, e fica à parte até o
                 // herói devolver uma das duas.
                 if let Some(second) = st.heroes[h as usize].pending_second.take() {
                     st.cards[second as usize].facedown = false;
+                    st.record_reveal(game, h, second);
                     st.heroes[h as usize].extra = Some(second);
                 }
                 st.unresolved.push(h);
