@@ -46,7 +46,13 @@ As partidas:
   zona, casa de origem, divisão e isolamento da topologia, barreira, cor nomeada) e o
   BASIC_ACTION_STAT_BONUS, com a rodada jogada por cima para os efeitos pesarem nas contas;
 - `melhoria-sem-opcoes`: o `UPGRADE_PHASE` com todo herói pendente só com cartas de nível III
-  (montado com `move_card`): o pedido sai sem opção e a resposta o repete.
+  (montado com `move_card`): o pedido sai sem opção e a resposta o repete;
+- `aborto-combate`, `repeticao-razzle-*`, `necromancia-refeita` (lote C): o `force_actor`, o
+  `place_entity` e o `move_entity` montam estados que o jogo comum não alcança (abortar a ação com
+  o combate já na pilha, a repetição de ação do herói de várias peças, o respawn por faixa refeito);
+- `torta-machado-corpo-a-corpo`, `torta-machado-a-distancia`, `torta-movimento` (lote C): a bateria
+  de respostas tortas (`selecoes_tortas.py`) a um `SELECT_NUMBER`, `SELECT_UNIT`, `SELECT_CARD` e
+  `SELECT_HEX` (passos `kind: "torta"`; o Rust recusa o que o Python aceita e pergunta de novo).
 """
 
 import argparse
@@ -58,11 +64,48 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import gravar_prejogo as gp  # noqa: E402  (a mesma pasta)
+from selecoes_tortas import QUEBRA_O_PYTHON, pode_andar, selecoes  # noqa: E402
 from automata.runtime.effects import register_all_effects
 from goa2.server import ws
 from pydantic_core import to_json
 
 tg = gp.tg
+
+
+def aceita(req, value):
+    """Se o passo do Python (`SelectStep.resolve`) tomaria `value` como uma escolha válida do pedido:
+    o `SKIP`, o número que o `int()` entende, a casa que o `Hex` entende e, nos outros tipos, a
+    opção oferecida (comparada como o `in` do Python, que iguala `True` a `1` e `2.0` a `2`)."""
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import parse_hex_selection
+
+    options = req.get("valid_options") or []
+    if value == "SKIP":
+        return True
+    try:
+        if req["type"] == "SELECT_NUMBER":
+            return value is not None and int(value) in options
+        if req["type"] == "SELECT_HEX":
+            parsed = parse_hex_selection(value)
+            return parsed is not None and parsed in [Hex(**o) for o in options]
+        return value in options
+    except (TypeError, ValueError):
+        return False
+
+
+def canonica(req, value):
+    """A escolha oferecida que o passo do Python entende por `value` (o que ele guarda no contexto)."""
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import parse_hex_selection
+
+    options = req.get("valid_options") or []
+    if value == "SKIP":
+        return "SKIP"
+    if req["type"] == "SELECT_NUMBER":
+        return int(value)
+    if req["type"] == "SELECT_HEX":
+        return next(o for o in options if Hex(**o) == parse_hex_selection(value))
+    return options[options.index(value)]
 
 
 class OvTable(gp.Table):
@@ -75,6 +118,8 @@ class OvTable(gp.Table):
         self.game.hero_names = dict(self.hero_names)
         self.full_left = self.full
 
+    watch_next = False
+
     async def say(self, hero, msg):
         """Uma jogada comum: só o resumo do estado e o log importam aqui."""
         reply, raised = await super().say(hero, msg)
@@ -82,9 +127,17 @@ class OvTable(gp.Table):
         for key in ("reply", "updates", "full"):
             step.pop(key, None)
         step["kind"] = "ws"
+        if self.watch_next:
+            # O pedido que o Python deixou em aberto (tipo, texto e ids das opções): o teste confere
+            # que o Rust pede o mesmo, para o que o digest não mostra (uma ação oferecida ou não).
+            result = self.game.last_result
+            request = result.input_request.to_dict() if result and result.input_request else None
+            step["next"] = request and [request["type"], request.get("prompt"),
+                                        [o["id"] if isinstance(o, dict) else o
+                                         for o in request.get("options", [])]]
         return reply, raised
 
-    async def play_round(self, limit=800, stop_at_upgrade=False):
+    async def play_round(self, limit=800, stop_at_upgrade=False, choose=None):
         """Responde a tudo com a primeira opção (na melhoria, o primeiro par) até o próximo
         planejamento ou o fim; com `stop_at_upgrade`, para diante do pedido de melhoria."""
         for _ in range(limit):
@@ -104,8 +157,92 @@ class OvTable(gp.Table):
             who = self.game.current_responder
             if req["type"] == "CHOOSE_ACTOR":
                 who = req["player_ids"][0]
+            if who.startswith("team:"):  # pedido do time: qualquer herói dele responde
+                who = next(str(h.id) for c, tm in self.state.teams.items()
+                           if c.value == who[5:] for h in tm.heroes)
+            selection = gp.pick(req)
+            if choose is not None and (picked := choose(req)) is not None:
+                selection = picked
             await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
-                                 "selection": gp.pick(req)})
+                                 "selection": selection})
+
+    async def play_until(self, stop, *, defend=None, choose=None, limit=60):
+        """Responde com a primeira opção até `stop(pedido)` ser verdade (e o devolve), até o próximo
+        planejamento ou o fim (devolve `None`). `defend`: a carta que `SELECT_CARD_OR_PASS` joga,
+        quando está entre as opções. `choose(pedido)`: a resposta de um pedido, ou `None` para a
+        primeira opção."""
+        for _ in range(limit):
+            result = self.game.last_result
+            request = result.input_request if result else None
+            if request is None:
+                return None
+            req = request.to_dict()
+            if stop(req):
+                return req
+            who = self.game.current_responder
+            if req["type"] == "CHOOSE_ACTOR":
+                who = req["player_ids"][0]
+            if who.startswith("team:"):  # pedido do time: qualquer herói dele responde
+                who = next(str(h.id) for c, tm in self.state.teams.items()
+                           if c.value == who[5:] for h in tm.heroes)
+            selection = gp.pick(req)
+            if req["type"] == "SELECT_CARD_OR_PASS" and defend in [o["id"] for o in req["options"]]:
+                selection = defend
+            elif choose is not None and (picked := choose(req)) is not None:
+                selection = picked
+            await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
+                                 "selection": selection})
+        raise SystemExit(f"{self.name}: o roteiro não chegou ao pedido")
+
+    async def torta(self, hero, tipo, *, walker=0):
+        """A bateria de respostas tortas (`selecoes_tortas.selecoes`) ao pedido em aberto, que tem de
+        ser do `tipo`. Cada resposta é um passo `kind: "torta"` com o que o Python respondeu. As que
+        o passo do Python aceitaria como escolha (`aceita`: o número que o `int()` entende, a casa
+        que o `Hex` entende, uma opção oferecida, o `SKIP`) andariam o jogo e mudariam o pedido: só
+        a de índice `walker` entre elas é mandada, por último, e a partida segue dali. O Rust
+        recusa a resposta torta que o Python aceita e pergunta de novo (diferença de propósito,
+        `docs/pesquisa/servidor-rust.md`, seção 7): o teste confere que o estado não mexe e que as
+        demais saídas batem."""
+        req = self.game.last_result.input_request.to_dict()
+        assert req["type"] == tipo, (req["type"], tipo)
+        cases = [(label, value) for label, value in selecoes(req) if label not in QUEBRA_O_PYTHON]
+        walking = [c for c in cases if aceita(req, c[1])]
+        sent = [c for c in cases if c not in walking] + walking[walker:walker + 1]
+        for label, value in sent:
+            now = self.game.last_result.input_request.to_dict()
+            step = await self._say_torta(hero, label, {
+                "type": "SUBMIT_INPUT", "request_id": now["request_id"], "selection": value})
+            step["asked"] = [req["type"], req.get("prompt")]
+            if step["outcome"].get("next") != step["asked"]:
+                # A resposta andou o passo: o Rust a recusa, e o teste manda no lugar dela a escolha
+                # que o Python entendeu, para as duas partidas seguirem juntas.
+                step["resync"] = canonica(req, value)
+                print(f"  torta {tipo} {label} andou: {step['outcome']} (escolha {step['resync']!r})")
+        print(f"  ({len(walking)} aceitas: {[w[0] for w in walking]})")
+        return len(sent)
+
+    async def _say_torta(self, hero, label, msg):
+        await gp.Table.say(self, hero, msg)
+        step = self.steps[-1]
+        reply = step.pop("reply")
+        for key in ("updates", "full"):
+            step.pop(key, None)
+        step["kind"] = "torta"
+        step["label"] = label
+        if reply["type"] == "ERROR":
+            step["outcome"] = {"type": "ERROR", "detail": reply["detail"]}
+        else:
+            # O pedido que sobra: o mesmo (perguntou de novo) ou outro (a resposta andou o passo).
+            asked = reply.get("input_request") or {}
+            step["outcome"] = {"type": reply["type"], "result_type": reply.get("result_type"),
+                               "next": [asked.get("type"), asked.get("prompt")]}
+        return step
+
+    async def answer(self, hero, selection):
+        """Uma resposta certa ao pedido em aberto."""
+        request = self.game.last_result.input_request.to_dict()
+        await self.say(hero, {"type": "SUBMIT_INPUT", "request_id": request["request_id"],
+                              "selection": selection})
 
     def norm(self, message):
         if message["type"] == "STATE_UPDATE":
@@ -666,6 +803,324 @@ async def melhoria_sem_opcoes(ref, workdir, full):
     return t
 
 
+def hex_dict(h):
+    return {"q": h.q, "r": h.r, "s": h.s}
+
+
+def free_neighbors(t, entity):
+    """Casas vizinhas livres (sem terreno nem ocupante) de uma entidade no tabuleiro."""
+    board = t.state.board
+    at = t.state.entity_locations[entity]
+    return [h for h in board.get_neighbors(at)
+            if board.tiles[h].occupant_id is None and not board.tiles[h].is_terrain]
+
+
+async def aborto_combate(ref, workdir, full):
+    """`_clear_to_pending_combat`: a Min defende com a Poof (defesa primária), o passo obrigatório da
+    carta (escolher a Bomba de Fumaça) já tem a ficha à vista, e um override tira a Min do alcance
+    com o pedido aberto. Refeito, o passo não acha candidato e aborta a ação com o combate na pilha:
+    o motor descarta o trabalho de reação e deixa o combate resolver com a defesa escolhida."""
+    B, M = "hero_brogan", "hero_min"
+    t = OvTable(ref, "aborto-combate", "forgotten_island", ["Brogan"], ["Min"], "LONG", True,
+                20261301, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(B, M, family, op, args)  # noqa: E731
+    hx = free_hexes(t)
+    spots = free_neighbors(t, M)
+    # A única Bomba de Fumaça ao lado da Min, e o Brogan do outro lado, ao alcance do ataque.
+    await ap("patch", "place_entity", {"entity_id": "smoke_bomb_1", "hex": hex_dict(spots[0])})
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(spots[1])})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": "onslaught"})
+    await t.say(M, {"type": "COMMIT_CARD", "card_id": "trip_mine"})
+    stop = lambda r: r["type"] == "SELECT_UNIT_OR_TOKEN" and r["player_id"] == M  # noqa: E731
+    assert await t.play_until(stop, defend="poof"), "a defesa não pediu a bomba"
+    at = t.state.entity_locations[M]
+    far = next(h for h in hx if abs(h["q"] - at.q) + abs(h["r"] - at.r) >= 8)
+    await ap("patch", "move_entity", {"entity_id": M, "hex": far})
+    await t.play_until(lambda r: False)
+    t.close()
+    return t
+
+
+async def _repeticao_razzle(ref, workdir, full, name, case):
+    """`can_repeat_action` do herói de várias peças sem peça ligada (cada peça é um ator independente:
+    só nega a repetição se todas as peças no tabuleiro estão barradas). O resultado só aparece onde
+    o motor o usa sem sondar o alvo: a Bain joga a We're Not Done Yet! (tier III, posta na mão por
+    override) e, no palpite de cor, um override troca quem age pela Razzle. Errado o palpite, o
+    `ValidateRepeatStep` pergunta à Razzle: permitido, a mesa pergunta "Choose consolation"; negado,
+    a Bain ganha as 2 moedas sem pergunta. Casos: `negada` (um REPEAT_PREVENTION cobre as três
+    peças), `livre` (cobre só a primeira: a segunda deixa repetir) e `sem-pecas` (nenhuma peça no
+    tabuleiro: nada a barrar). Vota com três dos quatro."""
+    X, Z, B, A = "hero_bain", "hero_razzle", "hero_brogan", "hero_arien"
+    card = "were_not_done_yet"
+    pieces = [f"hero_razzle_piece_{i}" for i in (1, 2, 3)]
+    t = OvTable(ref, name, "forgotten_island", ["Bain", "Razzle"], ["Brogan", "Arien"], "LONG",
+                True, 20261302, workdir, full)
+
+    async def ap(family, op=None, args=None):
+        data = {"family": family}
+        if op is not None:
+            data["op"] = op
+        if args is not None:
+            data["args"] = args
+        await t.ov(X, "PROPOSE_OVERRIDE", **data)
+        for voter in (B, A):
+            if t.game.pending_override is not None:
+                await t.ov(voter, "VOTE_OVERRIDE", proposal_id="OPEN", approve=True)
+
+    def wrong_color(req):
+        """Uma cor oferecida que não é a da carta que o inimigo escolheu."""
+        ctx = t.state.execution_context
+        victim = t.state.get_hero(ctx["guess_victim"])
+        actual = next(c.color.value for c in victim.hand if c.id == ctx["chosen_card"])
+        return next(o["id"] for o in req["options"] if o["id"] != actual)
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            wanted = ("SKILL", "CONFIRM") if req["player_id"] == X else ("HOLD", "CONFIRM")
+            return next((i for i in wanted if i in ids), None)
+        if req["prompt"] == "Guess the card's color":
+            return wrong_color(req)
+        if req["prompt"] == "Choose consolation":
+            return 2  # as moedas: o que importa é o pedido ter aparecido
+        return None
+
+    stop = lambda r: r["prompt"] == "Guess the card's color"  # noqa: E731
+    spots = free_neighbors(t, pieces[0])
+    await ap("patch", "place_entity", {"entity_id": pieces[1], "hex": hex_dict(spots[0])})
+    await ap("patch", "place_entity", {"entity_id": pieces[2], "hex": hex_dict(spots[1])})
+    around = free_neighbors(t, X)
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(around[0])})
+    await ap("patch", "move_entity", {"entity_id": A, "hex": hex_dict(around[1])})
+    await ap("patch", "move_card", {"hero_id": X, "card_id": card, "zone": "hand"})
+    await t.say(X, {"type": "COMMIT_CARD", "card_id": card})
+    for hero in (Z, B, A):
+        await t.say(hero, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, hero)})
+    assert await t.play_until(stop, choose=choose), "a Bain não chegou ao palpite"
+    state = t.state
+    if case == "sem-pecas":
+        for piece in pieces:
+            await ap("patch", "remove_entity", {"entity_id": piece})
+    else:
+        # A Bain é a origem: o efeito barra as aliadas (as peças da Razzle) e não a ela.
+        scope = {"shape": "global", "affects": "friendly_units"}
+        if case == "livre":
+            scope = {"shape": "radius", "range": 0, "affects": "friendly_units",
+                     "origin_hex": hex_dict(state.entity_locations[pieces[0]])}
+        effect = {"id": "eff_e_901", "source_id": X, "effect_type": "repeat_prevention",
+                  "scope": scope, "blocks_enemy_actors": False, "blocks_friendly_actors": True,
+                  "duration": "THIS_TURN", "created_at_turn": state.turn,
+                  "created_at_round": state.round}
+        await ap("patch", "add_effect", {"effect": effect})
+    await ap("unstick", "force_actor", {"hero_id": Z})
+    asked = []
+
+    def watch(req):
+        asked.append(req["prompt"])
+        return choose(req)
+
+    await t.play_until(lambda r: False, choose=watch)
+    t.close()
+    wants = case != "negada"
+    assert ("Choose consolation" in asked) == wants, (case, asked)
+    return t
+
+
+async def repeticao_razzle_negada(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-negada", "negada")
+
+
+async def repeticao_razzle_livre(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-livre", "livre")
+
+
+async def repeticao_razzle_sem_pecas(ref, workdir, full):
+    return await _repeticao_razzle(ref, workdir, full, "repeticao-razzle-sem-pecas", "sem-pecas")
+
+
+async def necromancia_refeita(ref, workdir, full):
+    """`RespawnMinionAtHexStep` por faixa (`_resolve_lane_bound`): o Dodger joga a Necromancy ao lado
+    de uma casa de nascimento vazia, com dois lacaios de tipos diferentes no limbo, e responde à
+    casa; o pedido seguinte escolhe o lacaio. Um override com esse pedido aberto o refaz (com a casa
+    já guardada, e dois candidatos o passo pergunta o lacaio de novo); outro, que devolve um dos
+    lacaios ao tabuleiro, deixa um candidato só, e o passo esquece a casa e volta a oferecê-las."""
+    D, B = "hero_dodger", "hero_brogan"
+    t = OvTable(ref, "necromancia-refeita", "forgotten_island", ["Dodger"], ["Brogan"], "LONG",
+                True, 20261303, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(D, B, family, op, args)  # noqa: E731
+    state = t.state
+    team = next(c for c, tm in state.teams.items() if any(str(h.id) == D for h in tm.heroes))
+    zone = {h for z in state.battle_zone_ids() for h in state.board.zones[z].hexes}
+    spawns = {sp.location for sp in state.board.spawn_points
+              if sp.is_minion_spawn and sp.team == team and sp.location in zone}
+    minions = [m for m in state.teams[team].minions if state.entity_locations.get(m.id) in spawns]
+    first = next(m for m in minions if free_neighbors(t, str(m.id)))
+    other = next(m for m in minions if m.type != first.type)
+    beside = free_neighbors(t, str(first.id))[0]
+    # Os dois saem para o limbo (o primeiro deixa a casa de nascimento vazia, ao lado do Dodger).
+    await ap("patch", "remove_entity", {"entity_id": str(first.id)})
+    await ap("patch", "remove_entity", {"entity_id": str(other.id)})
+    await ap("patch", "move_entity", {"entity_id": D, "hex": hex_dict(beside)})
+    await ap("patch", "move_card", {"hero_id": D, "card_id": "necromancy", "zone": "hand"})
+    await t.say(D, {"type": "COMMIT_CARD", "card_id": "necromancy"})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, B)})
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            return next((i for i in ("SKILL", "CONFIRM", "HOLD") if i in ids), None)
+        return None
+
+    stop = lambda r: r["type"] == "SELECT_OPTION" and "minion" in r["prompt"]  # noqa: E731
+    assert await t.play_until(stop, choose=choose), "o passo não pediu o lacaio"
+    await ap("patch", "set_gold", {"hero_id": D, "value": 3})
+    free = free_neighbors(t, B)[0]
+    await ap("patch", "place_entity", {"entity_id": str(other.id), "hex": hex_dict(free)})
+    await t.play_until(lambda r: False, choose=choose)
+    t.close()
+    return t
+
+
+async def _torta(ref, workdir, full, name, card, plan, walker=0):
+    """Respostas tortas a cada tipo de pedido de seleção, em partida armada: o Brogan (vermelho, ao
+    lado da Arien) joga uma carta dele posta na mão por override, e `plan(t)` responde até cada
+    pedido e roda a bateria. Os tipos: `SELECT_NUMBER` (o modo do Machado de Arremesso),
+    `SELECT_UNIT` (o alvo adjacente), `SELECT_CARD` (o descarte do ataque à distância) e
+    `SELECT_HEX` (o destino do movimento)."""
+    B, A = "hero_brogan", "hero_arien"
+    t = OvTable(ref, name, "forgotten_island", ["Brogan"], ["Arien"], "LONG", True, 20261320,
+                workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(B, A, family, op, args)  # noqa: E731
+    await ap("patch", "move_card", {"hero_id": B, "card_id": card, "zone": "hand"})
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(free_neighbors(t, A)[0])})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": card})
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, A)})
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            wanted = ("ATTACK", "MOVEMENT") if req["player_id"] == B else ("HOLD", "CONFIRM")
+            return next((i for i in wanted if i in ids), None)
+        return None
+
+    async def until(tipo, prompt):
+        stop = lambda r: r["type"] == tipo and prompt in r["prompt"]  # noqa: E731
+        req = await t.play_until(stop, choose=choose)
+        assert req, f"{name}: o roteiro não chegou a {tipo} {prompt!r}"
+        return req
+
+    await plan(t, until, B, walker)
+    await t.play_until(lambda r: False, choose=choose)
+    t.close()
+    return t
+
+
+async def torta_machado_corpo_a_corpo(ref, workdir, full):
+    """`SELECT_NUMBER` (o modo do ataque) e `SELECT_UNIT` (o alvo adjacente)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_NUMBER", "attack mode")
+        assert await t.torta(B, "SELECT_NUMBER", walker=walker) > 20
+        await until("SELECT_UNIT", "adjacent unit")
+        assert await t.torta(B, "SELECT_UNIT") > 20
+    return await _torta(ref, workdir, full, "torta-machado-corpo-a-corpo", "throwing_axe", plan)
+
+
+async def torta_machado_a_distancia(ref, workdir, full):
+    """`SELECT_CARD` (o descarte opcional do ataque à distância)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_NUMBER", "attack mode")
+        await t.answer(B, 2)
+        await until("SELECT_CARD", "discard")
+        assert await t.torta(B, "SELECT_CARD") > 20
+    return await _torta(ref, workdir, full, "torta-machado-a-distancia", "throwing_axe", plan)
+
+
+async def torta_movimento(ref, workdir, full):
+    """`SELECT_HEX` (o destino do movimento)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_HEX", "")
+        assert await t.torta(B, "SELECT_HEX") > 20
+    return await _torta(ref, workdir, full, "torta-movimento", "mad_dash", plan)
+
+
+async def efeitos_filtros(ref, workdir, full):
+    """O filtro relacional (`affects`) de um efeito em todas as formas: `stats._matches_affects_filter`
+    (os bônus de valor, com fonte aliada e inimiga) e `validation_effects._matches_affects_filter`
+    (um `target_prevention` global por turno, que tira o alvo do ataque). Cada variante vale por uma
+    rodada de jogadas (primeira opção), com lacaios no caminho."""
+    A, B = "hero_arien", "hero_brogan"
+    t = OvTable(ref, "efeitos-filtros", "forgotten_island", ["Arien"], ["Brogan"], "LONG",
+                True, 20261330, workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(A, B, family, op, args)  # noqa: E731
+    t.watch_next = True
+
+    def attack(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            return "ATTACK" if "ATTACK" in ids else None
+        return None
+
+    variants = ("all_units", "self", "friendly_units", "friendly_heroes", "self_and_friendly_heroes",
+                "enemy_units", "enemy_heroes", "all_heroes", "all_minions")
+    stats = ("ATTACK", "DEFENSE", "MOVEMENT", "INITIATIVE")
+    # Os dois heróis lado a lado (a ação de ataque só é oferecida com alvo), e o pedido que resta
+    # depois de cada jogada conferido (`next`): é o que mostra o filtro que tirou o alvo.
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(free_neighbors(t, A)[0])})
+    # Bônus de valor de cada filtro, com a fonte de um lado e do outro, sempre ativos.
+    for i, affects in enumerate(variants):
+        await ap("patch", "add_effect", {"effect": effect_payload(
+            f"eff_e_{200 + i}", (A, B)[i % 2], duration="PASSIVE", stat_type=stats[i % 4],
+            stat_value=1, scope={"shape": "global", "affects": affects})})
+    # Um lacaio ao lado de cada herói, para os alvos e os valores dos lacaios entrarem nas contas.
+    for hero in (A, B):
+        mine = next(str(m.id) for c, tm in t.state.teams.items() for m in tm.minions
+                    if m.team != hero_of(t, hero).team
+                    and t.state.entity_locations.get(m.id) is not None)
+        spot = free_neighbors(t, hero)[0]
+        await ap("patch", "move_entity", {"entity_id": mine, "hex": hex_dict(spot)})
+    for i, affects in enumerate(variants):
+        eid = f"eff_e_{300 + i}"
+        await ap("patch", "add_effect", {"effect": effect_payload(
+            eid, (B, A)[i % 2], effect_type="target_prevention", duration="PASSIVE",
+            restrictions=["ATTACK"], stat_type=None, stat_value=0,
+            scope={"shape": "global", "affects": affects})})
+        # Os dois lado a lado e uma carta de ataque na mão de cada um, para a ação ser oferecida
+        # (ou tirada pelo filtro) em toda variante.
+        await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(free_neighbors(t, A)[0])})
+        for hero in (A, B):
+            h = hero_of(t, hero)
+            card = next((c for c in [*h.hand, *h.discard_pile, *h.played_cards, *h.deck] if c is not None
+                         and c.primary_action.value == "ATTACK"), h.hand[0])
+            if card not in h.hand:
+                await ap("patch", "move_card", {"hero_id": hero, "card_id": card.id, "zone": "hand"})
+            await t.say(hero, {"type": "COMMIT_CARD", "card_id": card.id})
+        await t.play_round(choose=attack)
+        await ap("patch", "remove_effect", {"effect_id": eid})
+    t.close()
+    return t
+
+
+async def _torta_numero(ref, workdir, full, name, walker):
+    """`SELECT_NUMBER` com outra resposta que o `int()` do Python aceita no fim da bateria: o decimal
+    `1.5`, o inteiro escrito como decimal `2.0` e o texto com espaços `" 1 "`."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_NUMBER", "attack mode")
+        assert await t.torta(B, "SELECT_NUMBER", walker=walker) > 20
+    return await _torta(ref, workdir, full, name, "throwing_axe", plan, walker)
+
+
+async def torta_numero_decimal(ref, workdir, full):
+    return await _torta_numero(ref, workdir, full, "torta-numero-decimal", 1)
+
+
+async def torta_numero_decimal_inteiro(ref, workdir, full):
+    return await _torta_numero(ref, workdir, full, "torta-numero-decimal-inteiro", 2)
+
+
+async def torta_numero_texto_com_espacos(ref, workdir, full):
+    return await _torta_numero(ref, workdir, full, "torta-numero-texto-com-espacos", 5)
+
+
 async def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, type=Path)
@@ -679,7 +1134,12 @@ async def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as workdir:
         for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2,
-                     efeitos_completos, melhoria_sem_opcoes):
+                     efeitos_completos, melhoria_sem_opcoes, aborto_combate,
+                     repeticao_razzle_negada, repeticao_razzle_livre,
+                     repeticao_razzle_sem_pecas, necromancia_refeita,
+                     torta_machado_corpo_a_corpo, torta_machado_a_distancia, torta_movimento,
+                     torta_numero_decimal, torta_numero_decimal_inteiro,
+                     torta_numero_texto_com_espacos, efeitos_filtros):
             name = make.__name__.replace("_", "-")
             if a.only and a.only != name:
                 continue

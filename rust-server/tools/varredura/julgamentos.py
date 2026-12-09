@@ -237,9 +237,10 @@ NAO_COBERTO = {
     "goa2/engine/steps/cards.py::RestoreCardInitiativeStep.resolve": (
         "3", "legado: só com `rules_version` abaixo de 3 (`HURRY_UP_INITIATIVE_OVERRIDE`)"),
     "goa2/engine/validation_actions.py::ActionValidationMixin.can_repeat_action": (
-        "1", "alcançável, sem prova: o herói sem posição própria (234-254: a Razzle, `piece_supply > 0`, que age pelas peças); o efeito que impede a "
-             "repetição (213-224) foi conferido em `situacoes-acao`. Nenhuma carta da Razzle repete a ação (as que repetem são de Min, Tigerclaw e "
-             "dos `MayRepeat*Step`), então só um override monta o caso; o `can_repeat_action_pieces` do Rust segue sem conferência"),
+        "3", "conferido na versão 5 (`repeticao-razzle-negada`, `-livre` e `-sem-pecas`: a Bain joga a We're Not Done Yet! e um override troca "
+             "quem age pela Razzle no palpite; errado o palpite, a pergunta \"Choose consolation\" só aparece se alguma peça pode repetir; "
+             "a mutação do braço das peças, nos dois sentidos, derruba os testes); o efeito que impede a repetição (213-224) foi conferido "
+             "em `situacoes-acao`. Sobra a linha 241 (guarda)"),
     "goa2/engine/steps/combat.py::CheckMinionProtectionStep.resolve": (
         "3", "guarda: o Totem da Tali salvando o lacaio foi conferido em `situacoes-protecao`; sobram lacaio sumido, herói sem ficha e ficha "
              "que não é ficha ou está fora do tabuleiro (788, 825, 830, 833, 839)"),
@@ -402,7 +403,7 @@ _ALC_LINHAS = {
     "engine/filters_hex.py::SpawnPointTeamFilter.apply": "ponto de renascimento do outro time (`return not is_same_team`)",
     "engine/filters_hex.py::HasEmptyNeighborFilter.apply": "candidata como `Hex` em vez de id",
     "engine/filters_units.py::AdjacentToTokenFilter.apply": "candidata como `Hex` em vez de id",
-    "engine/handler.py::_clear_to_pending_combat": "abortar a ação com o combate já na pilha: descarta os passos até o combate; a procura não achou carta que monte o caso (defesa primária com passo obrigatório sem candidato); o `clear_to_pending_combat` do Rust segue sem conferência",
+    "engine/handler.py::_clear_to_pending_combat": "conferido na versão 5 (`aborto-combate`: a Min defende com a Poof e um override a tira do alcance com o pedido da Bomba de Fumaça aberto; o motor descarta o trabalho de reação e o combate resolve); sobra a linha 163 (o `SetActorStep` de `_pre_defense_actor` logo depois do combate, que só aparece com defensor de outro time agindo)",
     "engine/hero_pieces.py::create_hero_pieces": "peça que já existe é reaproveitada (partida recarregada de save)",
     "engine/overrides.py::_apply_add_effect": "payload de efeito inválido no override `add_effect` (`invalid_args`); o Rust devolve o mesmo código (`server/tests/overrides.rs`)",
     "engine/overrides.py::_apply_end_turn": "override `end_turn`: zera o contexto e empilha `FindNextActorStep`",
@@ -421,7 +422,7 @@ _ALC_LINHAS = {
     "engine/session.py::GameSession.rollback": "desfazer sem snapshot levanta `ValueError` (REST 400, WS `ERROR`)",
     "engine/setup.py::_normalize_game_type": "`game_type` fora de QUICK/LONG levanta `ValueError`; o Rust confere no `POST /games`",
     "engine/setup.py::GameSetup.create_game": "semente derivada do id quando não vem `seed` (146, 155) e mapa sem faixa (160)",
-    "engine/stats.py::_matches_affects_filter": "`affects` de aura: aliados, inimigos, todos os heróis, todos os lacaios",
+    "engine/stats.py::_matches_affects_filter": "conferido na versão 5 (`efeitos-filtros`: os nove `affects`, fonte aliada e inimiga, com o pedido que ficou em aberto de cada jogada conferido); sobram 102 (fonte ou alvo sumido) e 141 (filtro desconhecido): guardas",
     "engine/stats.py::get_computed_stat": "piso `minimum_result` que corta o bônus (323-325) e bônus condicionais",
     "engine/steps/cards.py::CountCardsStep.resolve": "contar cartas na mão, no baralho e jogadas (só o descarte foi contado)",
     "engine/steps/cards.py::DiscardCardStep.resolve": "descartar a carta do turno (`discard_source = current_turn`)",
@@ -439,7 +440,7 @@ _ALC_LINHAS = {
     "engine/steps/cards.py::SwapWithDeckCardStep._resolve_hero": "herói vindo de `hero_key` ou do ator",
     "engine/steps/cards.py::SwapWithDeckCardStep.resolve": "carta que sai vinda do contexto; cartas fora do baralho ou do jogo",
     "engine/steps/cards.py::_clear_steps": "limpar sem quem age no tabuleiro (o Rust grava a lista vazia, corrigido na F15; `tests/overrides.rs`)",
-    "engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound": "mapa de duas faixas com lacaio de outra faixa no limbo (1345-1346, 1364-1367, 1373-1376); nenhum dos 6 mapas montou",
+    "engine/steps/combat.py::RespawnMinionAtHexStep._resolve_lane_bound": "conferido na versão 5 (`necromancia-refeita`: a casa e o lacaio da Necromancy do Dodger, o passo refeito por override com a casa guardada e o esquecimento dela quando sobra um candidato só). Sobram 1365-1366 (lacaio que não está no limbo: o Python gasta o respawn, o Rust recusa a resposta antes do motor, `Invalid selection`, diferença de propósito da seção 7 do desenho do servidor) e as guardas 1323, 1334-1335 e 1345-1346",
     "engine/steps/combat.py::RestoreSpentLifeCounterStep.resolve": "herói vindo de `hero_key` ou do ator",
     "engine/steps/combat.py::ReturnMinionToZoneStep.resolve": "sem destino legal e hex inválido pede de novo",
     "engine/steps/combat.py::_token_on_hex": "ficha na casa de renascimento",
@@ -469,7 +470,7 @@ _ALC_LINHAS = {
     "engine/steps/selection.py::GuessCardColorStep._valid_colors": "cores sem filtro por mão (`list(VALID_COLORS)`)",
     "engine/steps/selection.py::MultiSelectStep.resolve": "seleção preenchida de antemão, resposta inválida e aborto obrigatório",
     "engine/steps/selection.py::ResolveTieBreakerStep.resolve": "empate com um só time representado e vencedor desconhecido",
-    "engine/steps/selection.py::SelectStep.resolve": "metadado da carta escolhida e resposta que não converte",
+    "engine/steps/selection.py::SelectStep.resolve": "conferido na versão 5 (`torta-machado-*` e `torta-movimento`: a bateria de respostas tortas a `SELECT_NUMBER`, `SELECT_UNIT`, `SELECT_CARD` e `SELECT_HEX`; o Python aceita `true`, `1.5` e `\"1\"` como o número 1 e o Rust recusa, diferença de propósito). Sobram 155 e 158 (passo condicional pulado) e 349 (carta escolhida sozinha, `auto_select_if_one` com alvo de carta)",
     "engine/steps/spells.py::CastSpellStep._caster_id": "conjurador vindo de `caster_key` ou do ator",
     "engine/steps/spells.py::CastSpellStep.resolve": "pedido de escolha da magia (99)",
     "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id": "conjurador vindo de `caster_key` ou do ator",
@@ -482,7 +483,7 @@ _ALC_LINHAS = {
     "engine/steps/utility.py::ComputeDistanceStep.resolve": "distância até hex literal ou até outra unidade (322-333)",
     "engine/validation_effects.py::EffectValidationMixin._get_origin_hex": "origem do escopo do efeito (`scope.origin_hex`)",
     "engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex": "zona da casa de um efeito de escopo de zona",
-    "engine/validation_effects.py::EffectValidationMixin._matches_affects_filter": "`affects` de efeito: todos os heróis e todos os lacaios",
+    "engine/validation_effects.py::EffectValidationMixin._matches_affects_filter": "conferido na versão 5 (`efeitos-filtros`: um `target_prevention` global por variante de `affects`, com a ação de ataque oferecida ou não conferida a cada jogada); sobram 145 (fonte ou alvo sumido) e 182 (filtro desconhecido): guardas",
     "engine/validation_movement.py::MovementValidationMixin.can_move": "ação negada e efeito que impede o movimento (84)",
     "engine/validation_terrain.py::TerrainValidationMixin.is_passable_token": "ficha de `token_pool` passável (`token.is_passable`)",
     "scripts/dodger_effects.py::_is_empty_for": "casa vazia para o Dodger (`not tile.is_occupied and not tile.is_terrain`)",
@@ -543,8 +544,8 @@ _veredito("4", "diagnóstico interno do Python (reabre o log no fim da partida e
           "server/replay.py::verify_replay_in_background._run")
 
 # (regex sobre "módulo::função", classe, motivo ou como alcançar): vale para o que não tem entrada própria acima.
-RESTART = ("descarga da memória da partida acabada, limpeza por idade (TTL) e reaproveitamento do save, que a sonda de reinício "
-           "(`reiniciar.py`, já medida) não alcança sem esperar o prazo")
+RESTART = ("reinício com partida acabada ou vencida e reaproveitamento do save, que a sonda de reinício (`reiniciar.py`, já medida) "
+           "não alcança sem esperar o prazo; a limpeza por idade em si foi conferida na versão 5 (`gravar_limpeza.py` e `server/tests/limpeza.rs`)")
 PADROES_COBERTURA = [
     (r"^goa2/engine/steps/effects\.py::CancelEffectsStep", "3", "só o exemplo da docstring monta o passo"),
     (r"^goa2/engine/steps/cards\.py::RestoreCardInitiativeStep", "3", "legado: só com `rules_version` abaixo de 3"),
