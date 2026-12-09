@@ -15,5 +15,6 @@ pub mod hash;
 pub mod kinds;
 pub mod map;
 pub mod plan;
+pub mod row;
 pub mod schema;
 pub mod translate;

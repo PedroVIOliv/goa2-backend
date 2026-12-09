@@ -55,7 +55,8 @@ pub struct MapCache {
     pub zone_in_lane: EdgeList,
 }
 
-fn tile_text(h: Hex) -> String {
+/// A `local_ref` da casa (`_tile_ref`).
+pub fn tile_text(h: Hex) -> String {
     format!("tile:{}:{}:{}", h.q, h.r, h.s())
 }
 
