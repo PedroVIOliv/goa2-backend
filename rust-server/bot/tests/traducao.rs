@@ -222,6 +222,70 @@ fn decision_of<'a>(st: &'a State, mv: &Move, note: Option<&Value>) -> Option<Dec
     })
 }
 
+/// Onde duas posições traduzidas começam a diferir (tabela, linha e coluna), para a mensagem.
+fn first_difference(a: &Translated, b: &Translated) -> String {
+    use goa2_bot::net::Table;
+    let table = |what: String, x: &Table, y: &Table| -> Option<String> {
+        if x == y {
+            return None;
+        }
+        if x.rows != y.rows {
+            return Some(format!("{what}: {} linhas contra {}", x.rows, y.rows));
+        }
+        let at = |u: &[f32], v: &[f32]| {
+            u.iter()
+                .zip(v)
+                .position(|(p, q)| p.to_bits() != q.to_bits())
+        };
+        if let Some(i) = at(&x.numeric, &y.numeric) {
+            let width = x.numeric.len() / x.rows.max(1);
+            return Some(format!(
+                "{what}: linha {}, coluna numérica {}: {} contra {}",
+                i / width.max(1),
+                i % width.max(1),
+                x.numeric[i],
+                y.numeric[i]
+            ));
+        }
+        if let Some(i) = x.valid.iter().zip(&y.valid).position(|(p, q)| p != q) {
+            return Some(format!("{what}: marca de validade {i}"));
+        }
+        let i = x
+            .categorical
+            .iter()
+            .zip(&y.categorical)
+            .position(|(p, q)| p != q);
+        Some(format!("{what}: coluna categórica {i:?}"))
+    };
+    for (k, (x, y)) in a.position.tokens.iter().zip(&b.position.tokens).enumerate() {
+        if let Some(d) = table(format!("peça {k}"), x, y) {
+            return d;
+        }
+    }
+    for (k, (x, y)) in a.position.edges.iter().zip(&b.position.edges).enumerate() {
+        if let Some(d) = table(format!("ligação {k}"), &x.table, &y.table) {
+            return d;
+        }
+        if x != y {
+            return format!("ligação {k}: extremos");
+        }
+    }
+    if let Some(d) = table("contexto".into(), &a.position.context, &b.position.context) {
+        return d;
+    }
+    for (k, (x, y)) in a.token_refs.iter().zip(&b.token_refs).enumerate() {
+        if x != y {
+            return format!("referências da peça {k}");
+        }
+    }
+    for (k, (x, y)) in a.edge_refs.iter().zip(&b.edge_refs).enumerate() {
+        if x != y {
+            return format!("referências da ligação {k}");
+        }
+    }
+    "outra coisa".into()
+}
+
 /// O que se acumula numa partida: as linhas esperadas e o que o tradutor achou.
 struct Conference<'a> {
     name: String,
@@ -229,6 +293,8 @@ struct Conference<'a> {
     translator: &'a mut Translator,
     tracker: Option<Tracker>,
     out: Translated,
+    /// A mesma posição de valor pelo caminho da visão em JSON, a referência da leitura direta.
+    json_out: Translated,
     policy: Vec<Row>,
     value: Vec<Row>,
     /// Há linhas gravadas para comparar? Nas partidas que só têm `meta.json` o teste traduz tudo
@@ -242,6 +308,8 @@ struct Conference<'a> {
     decisions: usize,
     policy_done: usize,
     value_done: usize,
+    /// As posições de valor que a leitura direta e a visão em JSON traduziram.
+    direct_equal: usize,
     arrays: usize,
     errors: Vec<String>,
 }
@@ -306,6 +374,21 @@ impl Conference<'_> {
                     self.fail(format!("fronteira {boundary:?}, herói {viewer}: {e}"));
                     continue;
                 }
+                // A leitura direta do `State` tem de dar a mesma posição que a visão em JSON, em toda
+                // fronteira de toda partida (além dos tensores do Python, conferidos logo abaixo).
+                match self
+                    .translator
+                    .value_json(game, st, &boundary, viewer, &mut self.json_out)
+                {
+                    Err(e) => {
+                        self.fail(format!("fronteira {boundary:?}, herói {viewer} (JSON): {e}"));
+                    }
+                    Ok(()) if self.out != self.json_out => self.fail(format!(
+                        "fronteira {boundary:?}, herói {viewer}: a leitura direta difere da visão em JSON ({})",
+                        first_difference(&self.out, &self.json_out)
+                    )),
+                    Ok(()) => self.direct_equal += 1,
+                }
                 let mut row = match self.translator.to_row(Head::Value, &self.out) {
                     Ok(row) => row,
                     Err(e) => {
@@ -368,6 +451,8 @@ struct Totals {
     games: usize,
     policy: usize,
     value: usize,
+    /// Posições de valor em que a leitura direta do `State` deu o mesmo que a visão em JSON.
+    direct: usize,
     decisions: usize,
     arrays: usize,
     /// Partidas só com `meta.json`: traduzidas inteiras, conferidas só pela contagem de linhas.
@@ -418,6 +503,7 @@ fn conference(
             schemas: &schemas,
             tracker: Some(Tracker::new(&st)),
             out: translator.blank(Head::Policy),
+            json_out: translator.blank(Head::Policy),
             policy,
             value,
             compare,
@@ -426,6 +512,7 @@ fn conference(
             decisions: 0,
             policy_done: 0,
             value_done: 0,
+            direct_equal: 0,
             arrays: 0,
             errors: Vec::new(),
             translator,
@@ -453,7 +540,9 @@ fn conference(
             ));
         }
         assert!(run.errors.is_empty(), "{}", run.errors.join("\n"));
+        assert_eq!(run.direct_equal, run.value_done, "{name}");
         totals.games += 1;
+        totals.direct += run.direct_equal;
         totals.policy += run.policy_done;
         totals.value += run.value_done;
         totals.decisions += run.decisions;
@@ -477,6 +566,7 @@ fn heuristic_games_translate_bit_for_bit() {
     // 7 com `.npz` (bit a bit) e 9 só com `meta.json` (traduzidas e contadas).
     assert_eq!(totals.games, 16);
     assert_eq!(totals.counted_only, 9);
+    assert_eq!(totals.direct, totals.value);
 }
 
 #[test]
@@ -490,6 +580,7 @@ fn search_games_translate_bit_for_bit() {
     // 2 com `.npz` (bit a bit) e 8 só com `meta.json` (traduzidas e contadas).
     assert_eq!(totals.games, 10);
     assert_eq!(totals.counted_only, 8);
+    assert_eq!(totals.direct, totals.value);
 }
 
 /// O teste enxerga: um único elemento mexido (um bit) em qualquer tensor de uma linha gravada é
@@ -597,10 +688,13 @@ struct Ruler<'a> {
     translator: &'a mut Translator,
     tracker: Tracker,
     out: Translated,
+    json_out: Translated,
     notes: Vec<Value>,
     decisions: usize,
     policy: Cost,
     value: Cost,
+    /// O valor pela visão em JSON (o caminho de antes da leitura direta).
+    value_json: Cost,
     /// Só a visão do jogador (o JSON do `view.rs`), a parte que aloca por chamada.
     view: Cost,
 }
@@ -618,6 +712,10 @@ impl Ruler<'_> {
                 self.value
                     .time_it(|| t.value(game, st, &boundary, viewer, out))
                     .expect("valor");
+                let (t, out) = (&mut *self.translator, &mut self.json_out);
+                self.value_json
+                    .time_it(|| t.value_json(game, st, &boundary, viewer, out))
+                    .expect("valor em JSON");
             }
         }
     }
@@ -666,7 +764,12 @@ fn translation_ruler() {
         })
         .collect();
     for pass in 0..4 {
-        let (mut policy, mut value, mut view) = (Cost::default(), Cost::default(), Cost::default());
+        let (mut policy, mut value, mut value_json, mut view) = (
+            Cost::default(),
+            Cost::default(),
+            Cost::default(),
+            Cost::default(),
+        );
         for rec in &games {
             let dir = rec["dir"].as_str().expect("pasta");
             let (game, mut st, _) = start(&heroes, rec);
@@ -682,10 +785,12 @@ fn translation_ruler() {
             let mut ruler = Ruler {
                 tracker: Tracker::new(&st),
                 out: translator.blank(Head::Policy),
+                json_out: translator.blank(Head::Policy),
                 notes: meta(dir)["moves"].as_array().cloned().unwrap_or_default(),
                 decisions: 0,
                 policy: Cost::default(),
                 value: Cost::default(),
+                value_json: Cost::default(),
                 view: Cost::default(),
                 translator: &mut translator,
             };
@@ -696,11 +801,13 @@ fn translation_ruler() {
             play(&game, &mut st, &mut tape, limits, &mut ruler).expect("partida");
             policy.add(&ruler.policy);
             value.add(&ruler.value);
+            value_json.add(&ruler.value_json);
             view.add(&ruler.view);
         }
         eprintln!("passada {pass}");
         eprintln!("  {}", policy.show("jogada"));
-        eprintln!("  {}", value.show("valor "));
+        eprintln!("  {}", value.show("valor (leitura direta)"));
+        eprintln!("  {}", value_json.show("valor (visão em JSON)"));
         eprintln!("  {}", view.show("só a visão (uma por jogada)"));
     }
 }
