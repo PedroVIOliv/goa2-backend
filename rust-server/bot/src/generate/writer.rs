@@ -1,22 +1,22 @@
-//! O que o gerador grava de uma partida: o observador do condutor que vira linhas do `.npz`.
+//! What the generator records of a game: the conductor's observer that becomes `.npz` rows.
 //!
-//! Referência: `_PlayedRootRecorder`, `_HeuristicChoiceRecorder` (`native_generation.py`) e
+//! Reference: `_PlayedRootRecorder`, `_HeuristicChoiceRecorder` (`native_generation.py`) and
 //! `NpzGameRecorder` (`native_npz.py`).
 //!
-//! - **Linha de jogada**: uma por raiz de busca (as de um candidato só também), a posição vista por
-//!   quem decide, o alvo de uma só casa (o lance que o agente jogou: o `played_move` do hybrid,
-//!   `float32`) na ordem dos candidatos do tradutor (a mão e o "terminei"; as opções sem o "SKIP"
-//!   listado e depois o "SKIP" de `can_skip`; os pares de upgrade achatados). O passe do
-//!   planejamento e o pedido sem opção não são raiz.
-//! - **Linha de upgrade**: só quando a regra de bolso ensaiou o upgrade (a nota de 5 elementos
-//!   vai no lance); o alvo é `softmax(5 * (q - max q))` (`_UPGRADE_TARGET_BETA`), a soma
-//!   compensada do `sum` do CPython. Um upgrade sorteado não tem linha: sorteio não é preferência.
-//! - **Linha de valor**: uma por herói que decidiu desde a fronteira estável anterior, em cada
-//!   fronteira (`Tracker`), com `red` no fim.
-//! - **`moves`** do `meta.json`: cada decisão aplicada, e a nota do ensaio no upgrade.
+//! - **Move row**: one per search root (single-candidate ones too), the position seen by
+//!   whoever decides, the single-tile target (the move the agent played: the hybrid's `played_move`,
+//!   `float32`) in the order of the translator's candidates (the hand and the "I'm done"; the options without the listed
+//!   "SKIP" and then the `can_skip` "SKIP"; the upgrade pairs flattened). The
+//!   planning pass and the request without an option are not roots.
+//! - **Upgrade row**: only when the rule of thumb rehearsed the upgrade (the 5-element score
+//!   goes in the move); the target is `softmax(5 * (q - max q))` (`_UPGRADE_TARGET_BETA`), the
+//!   compensated sum of CPython's `sum`. A drawn upgrade has no row: a draw is not a preference.
+//! - **Value row**: one per hero who decided since the previous stable boundary, at each
+//!   boundary (`Tracker`), with `red` at the end.
+//! - **`moves`** of `meta.json`: each decision applied, and the rehearsal's score in the upgrade.
 //!
-//! A memória é a do gravador: no máximo `2 × CHUNK_ROWS` linhas esperando; os lances são uma
-//! entrada pequena por decisão e a partida tem teto de voltas.
+//! The memory is the recorder's: at most `2 × CHUNK_ROWS` rows waiting; the moves are a
+//! small entry per decision and the game has a loop-turn cap.
 
 use crate::agent::{Answer, Move, Plan};
 use crate::driver::{Observer, Outcome, Winner};
@@ -38,25 +38,25 @@ use goa2::py::float_sum;
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// `_UPGRADE_TARGET_BETA`: com 5 o alvo é a escolha do ensaio, com um traço do resto.
+/// `_UPGRADE_TARGET_BETA`: with 5 the target is the rehearsal's choice, with a trace of the rest.
 const UPGRADE_BETA: f64 = 5.0;
 
-/// O alvo de uma linha de jogada.
+/// The target of a move row.
 enum Target {
-    /// Um candidato só com 1,0.
+    /// A single candidate with 1.0.
     Pick(usize),
-    /// Uma distribuição sobre os candidatos.
+    /// A distribution over the candidates.
     Soft(Vec<f32>),
 }
 
-/// O que sobrou de uma partida gravada.
+/// What is left of a recorded game.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Published {
     pub policy_rows: usize,
     pub value_rows: usize,
 }
 
-/// O observador que grava a partida.
+/// The observer that records the game.
 pub struct Writer {
     translator: Translator,
     out: Translated,
@@ -70,7 +70,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// `meta` são as chaves que vêm antes de `format` (`red`, `blue`, `split`, `world_seed`).
+    /// `meta` are the keys that come before `format` (`red`, `blue`, `split`, `world_seed`).
     pub fn new(
         st: &State,
         schemas: &Schemas,
@@ -95,18 +95,18 @@ impl Writer {
         })
     }
 
-    /// O primeiro erro de gravação, se houve (depois dele o observador não grava mais nada).
+    /// The first recording error, if there was one (after it the observer records nothing more).
     pub fn take_error(&mut self) -> Option<GenerateError> {
         self.error.take()
     }
 
-    /// Quantas linhas estão esperando para virar pedaço (para o teste do teto de memória).
+    /// How many rows are waiting to become a chunk (for the memory-cap test).
     pub fn pending_rows(&self) -> usize {
         self.recorder.pending_rows()
     }
 
-    /// Fecha a partida: a lista de lances, o vencedor e a pasta publicada. `None` quando a
-    /// partida não se publica (não acabou, ou nenhuma linha): a pasta escondida some.
+    /// Closes the game: the list of moves, the winner and the published folder. `None` when the
+    /// game is not published (did not finish, or no row): the hidden folder goes away.
     pub fn finish(
         mut self,
         game: &Game,
@@ -150,8 +150,8 @@ impl Writer {
         Ok(Some(published))
     }
 
-    /// A linha de jogada deste lance, se ele é uma raiz. Devolve a nota do upgrade (a lista `q`) a
-    /// pôr no lance.
+    /// This move's move row, if it is a root. Returns the upgrade's score (the `q` list) to
+    /// put in the move.
     fn policy(
         &mut self,
         game: &Game,
@@ -173,7 +173,7 @@ impl Writer {
                 };
                 let Some(pick) = pick else {
                     return Err(GenerateError::Record(
-                        "o lance do planejamento não está entre os candidatos".into(),
+                        "the planning move is not among the candidates".into(),
                     ));
                 };
                 (
@@ -218,7 +218,7 @@ impl Writer {
         let rows = self.out.position.candidates.table.rows;
         if rows != expected {
             return Err(GenerateError::Record(format!(
-                "o tradutor deu {rows} candidatos, a lista de lances da busca tem {expected}"
+                "the translator gave {rows} candidates, the search's list of moves has {expected}"
             )));
         }
         let probabilities = match target {
@@ -239,8 +239,8 @@ impl Writer {
         Ok(q)
     }
 
-    /// `StableBoundaryTracker.observe`: se a pilha chegou a uma fronteira estável, uma linha de
-    /// valor por herói que decidiu desde a anterior.
+    /// `StableBoundaryTracker.observe`: if the stack reached a stable boundary, one value row
+    /// per hero who decided since the previous one.
     fn values(&mut self, game: &Game, st: &State) {
         if self.error.is_some() {
             return;
@@ -271,8 +271,8 @@ impl Writer {
     }
 }
 
-/// O candidato escolhido e quantos candidatos o tradutor monta para o pedido: as opções sem o
-/// "SKIP" listado quando o pedido deixa pular, e o "SKIP" no fim.
+/// The chosen candidate and how many candidates the translator builds for the request: the options without the listed
+/// "SKIP" when the request allows skipping, and the "SKIP" at the end.
 fn input_pick(request: &Request, answer: Answer) -> Result<(usize, usize), GenerateError> {
     let listed_skip = |s: &Sel| request.can_skip && matches!(s, Sel::Choice(Choice::Skip));
     let count =
@@ -282,7 +282,7 @@ fn input_pick(request: &Request, answer: Answer) -> Result<(usize, usize), Gener
         Answer::Skip => Sel::Choice(Choice::Skip),
         Answer::Upgrade { .. } => {
             return Err(GenerateError::Record(
-                "um upgrade respondendo a um pedido de opções".into(),
+                "an upgrade answering an options request".into(),
             ));
         }
     };
@@ -298,16 +298,16 @@ fn input_pick(request: &Request, answer: Answer) -> Result<(usize, usize), Gener
     match pick {
         Some(pick) => Ok((pick, count)),
         None => Err(GenerateError::Record(
-            "a resposta não está entre os candidatos do pedido".into(),
+            "the answer is not among the request's candidates".into(),
         )),
     }
 }
 
-/// `(candidatos, q, alvo)` da linha de um upgrade.
+/// `(candidates, q, target)` of an upgrade's row.
 type UpgradeTarget = (usize, Vec<f64>, Vec<f32>);
 
-/// O alvo da linha de um upgrade, ou `None` se o upgrade não vira linha (foi
-/// sorteado, ou a nota é de outro herói, ou há menos de 2 candidatos).
+/// The target of an upgrade's row, or `None` if the upgrade does not become a row (it was
+/// drawn, or the score is from another hero, or there are fewer than 2 candidates).
 fn upgrade_target(
     game: &Game,
     st: &State,
@@ -336,15 +336,15 @@ fn upgrade_target(
         .filter(|q| q.len() == scores.len() && scores.iter().any(|(x, _)| *x == card))
         .ok_or_else(|| {
             GenerateError::Record(format!(
-                "o ensaio do upgrade pontuou {scores:?}, o motor oferece {cards:?}"
+                "the upgrade rehearsal scored {scores:?}, the engine offers {cards:?}"
             ))
         })?;
     let soft = soft_target(&q);
     Ok(Some((cards.len(), q, soft)))
 }
 
-/// `move_value_target(q, 5.0)`: `softmax(beta * q)` com o máximo tirado antes, a soma compensada
-/// do `sum` do CPython e o `float32` do alvo.
+/// `move_value_target(q, 5.0)`: `softmax(beta * q)` with the maximum taken out first, the compensated sum
+/// of CPython's `sum` and the target's `float32`.
 fn soft_target(q: &[f64]) -> Vec<f32> {
     let top = q.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let weights: Vec<f64> = q.iter().map(|v| (UPGRADE_BETA * (v - top)).exp()).collect();
@@ -386,7 +386,7 @@ mod tests {
         p.iter().map(|x| x.to_bits()).collect()
     }
 
-    /// Os bits vêm do `move_value_target` do Python passado a `np.asarray(..., dtype=np.float32)`.
+    /// The bits come from Python's `move_value_target` passed to `np.asarray(..., dtype=np.float32)`.
     #[test]
     fn the_upgrade_target_is_the_pythons_softmax_bit_for_bit() {
         assert_eq!(
@@ -422,7 +422,7 @@ mod tests {
             vec![Sel::Int(4), Sel::Choice(Choice::Skip), Sel::Int(7)],
             true,
         );
-        // Os candidatos: 4, 7, SKIP.
+        // The candidates: 4, 7, SKIP.
         assert_eq!(input_pick(&r, Answer::Sel(Sel::Int(7))).ok(), Some((1, 3)));
         assert_eq!(input_pick(&r, Answer::Skip).ok(), Some((2, 3)));
         assert_eq!(
@@ -430,7 +430,7 @@ mod tests {
             Some((2, 3))
         );
         assert!(input_pick(&r, Answer::Sel(Sel::Int(9))).is_err());
-        // Sem `can_skip` a opção "SKIP" listada é um candidato como os outros.
+        // Without `can_skip` the listed "SKIP" option is a candidate like the others.
         let r = request(vec![Sel::Int(4), Sel::Choice(Choice::Skip)], false);
         assert_eq!(
             input_pick(&r, Answer::Sel(Sel::Choice(Choice::Skip))).ok(),

@@ -1,17 +1,17 @@
-//! O portão do gerador: o agente de produção contra a regra de bolso pura.
+//! The generator's gate: the production agent against the pure rule of thumb.
 //!
-//! Referência: `runs/scripts/d2_vs_heuristic.py` (`D2_MODE=hybrid`, o portão do degrau 2 de
-//! `d2b_start.sh`: pelo menos 30 vitórias em 60 partidas) e `gen1_arena.py` (as regras da mesa).
-//! Os pares: a semente `primeira + p` joga duas vezes com os mesmos heróis, uma com o agente de
-//! busca no vermelho e outra no azul. A mesa é a do gerador de produção: 3 contra 3, o mapa
-//! `forgotten_island`, `LONG`, os heróis tirados do conjunto por `random.Random(semente)`.
+//! Reference: `runs/scripts/d2_vs_heuristic.py` (`D2_MODE=hybrid`, the gate of step 2 of
+//! `d2b_start.sh`: at least 30 wins in 60 games) and `gen1_arena.py` (the table's rules).
+//! The pairs: the seed `first + p` plays twice with the same heroes, once with the search
+//! agent on red and once on blue. The table is the production generator's: 3 against 3, the map
+//! `forgotten_island`, `LONG`, the heroes taken from the set by `random.Random(seed)`.
 //!
-//! O lado do agente joga com o `SearchBot` hybrid (a regra de bolso sugere e joga a continuação, a
-//! rede julga onde ela para), com as sementes do script (`semente * 10 + 1` na busca, `+ 2` na
-//! regra de bolso); o outro lado é a regra de bolso pura, uma por herói
-//! (`HeuristicAgent(seed * 16 + índice, live_hints=True, try_upgrades=True)`).
+//! The agent's side plays with the hybrid `SearchBot` (the rule of thumb suggests and plays the continuation, the
+//! network judges where it stops), with the script's seeds (`seed * 10 + 1` in the search, `+ 2` in the
+//! rule of thumb); the other side is the pure rule of thumb, one per hero
+//! (`HeuristicAgent(seed * 16 + index, live_hints=True, try_upgrades=True)`).
 //!
-//! With `Opponent::Classic` (the pairwise strength ruler) the other side is instead the classic
+//! With `Opponent::Classic` (the pairwise strength yardstick) the other side is instead the classic
 //! material search of `gen1_arena.py` (the rule of thumb with live hints, no exact root read), one
 //! `SearchBot` per team instead of one agent per hero, with the same simulations as the agent.
 
@@ -29,12 +29,12 @@ use goa2::domain::state::{Game, State};
 use goa2::py::PyRandom;
 use std::sync::Arc;
 
-/// Qual busca o agente usa.
+/// Which search the agent uses.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Variant {
-    /// A do gerador de produção (`SearchConfig::production`, com o prior aprendido na raiz).
+    /// The production generator's (`SearchConfig::production`, with the prior learned at the root).
     Production,
-    /// A do `d2_vs_heuristic.py`, que não liga o prior aprendido na raiz (`with_learned_root`).
+    /// `d2_vs_heuristic.py`'s, which does not turn on the prior learned at the root (`with_learned_root`).
     Script,
 }
 
@@ -44,7 +44,7 @@ pub enum Opponent {
     /// The plain rule of thumb (the 30-in-60 gate).
     Thumb,
     /// The classic search with the material score (`SearchConfig::classic`, 2-round horizon) and
-    /// the same simulations as the agent: the pairwise strength ruler.
+    /// the same simulations as the agent: the pairwise strength yardstick.
     Classic,
 }
 
@@ -54,26 +54,26 @@ enum Other {
     Classic(Box<SearchBot<Material>>),
 }
 
-/// Uma partida do portão: a semente do par e o lado do agente.
+/// A game of the gate: the pair's seed and the agent's side.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Pairing {
     pub seed: u64,
     pub agent_red: bool,
 }
 
-/// O resultado de uma partida do portão.
+/// The result of a game of the gate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArenaGame {
     pub pairing: Pairing,
     pub heroes: Vec<String>,
-    /// `RED` ou `BLUE`; `None` se a partida passou do teto sem vencedor.
+    /// `RED` or `BLUE`; `None` if the game went past the cap without a winner.
     pub winner: Option<&'static str>,
     pub agent_won: Option<bool>,
     pub rounds: u16,
 }
 
-/// O agente contra a regra de bolso: cada herói é respondido pelo agente de busca se é do lado
-/// dele e pela regra de bolso se não é.
+/// The agent against the rule of thumb: each hero is answered by the search agent if they are on its
+/// side and by the rule of thumb if not.
 struct Versus<L: Leaf + Send> {
     bot: SearchBot<L>,
     side: Team,
@@ -108,7 +108,7 @@ impl<L: Leaf + Send> Agent for Versus<L> {
     }
 }
 
-/// A partida `pairing` com `size` heróis por time, tirados de `pool`.
+/// The game `pairing` with `size` heroes per team, taken from `pool`.
 pub fn play_pairing(
     shared: &Shared,
     pool: &[String],
@@ -119,7 +119,7 @@ pub fn play_pairing(
 ) -> Result<ArenaGame, GenerateError> {
     let picked = PyRandom::from_int(u128::from(pairing.seed))
         .sample(pool, 2 * size)
-        .map_err(|e| GenerateError::Option(format!("sorteio dos heróis: {e:?}")))?;
+        .map_err(|e| GenerateError::Option(format!("hero draw: {e:?}")))?;
     let red: Vec<&str> = picked[..size].iter().map(String::as_str).collect();
     let blue: Vec<&str> = picked[size..].iter().map(String::as_str).collect();
     let (game, mut st) = crate::create(
@@ -144,8 +144,8 @@ pub fn play_pairing(
             ..SearchConfig::production(shared.iterations)
         },
     };
-    // Os cadernos de texto são da partida (globais do processo no Python): o time da busca e a
-    // regra de bolso do outro lado bebem dos mesmos.
+    // The text notebooks are the game's (process globals in Python): the search team and the
+    // other side's rule of thumb drink from the same ones.
     let memos = Memos::new(&game);
     let bot = hybrid_bot(
         &game,
@@ -207,7 +207,9 @@ pub fn play_pairing(
         (Reason::GameOver, Some(Winner::Team(t))) => Some(t),
         (Reason::GameOver, Some(Winner::Hero(h))) => Some(game.heroes[h as usize].team),
         (Reason::GameOver, None) => {
-            return Err(GenerateError::Game("a partida acabou sem vencedor".into()));
+            return Err(GenerateError::Game(
+                "the game ended without a winner".into(),
+            ));
         }
         _ => None,
     };

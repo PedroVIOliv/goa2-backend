@@ -1,10 +1,10 @@
-//! B11a: o `SearchBot` (o `ISMCTSAgent` com a `ISMCTSStrategy` e, com vários trabalhadores, a
-//! `RootParallelStrategy`) joga partidas inteiras, é reprodutível, respeita o prazo e o pedido de
-//! parar, e não cresce com o número de decisões.
+//! B11a: the `SearchBot` (the `ISMCTSAgent` with the `ISMCTSStrategy` and, with several workers, the
+//! `RootParallelStrategy`) plays whole games, is reproducible, respects the deadline and the stop
+//! request, and does not grow with the number of decisions.
 //!
-//! A conferência decisão a decisão com o Python é da sonda do servidor
-//! (`tools/servidor/gravar_bots.py`): ela precisa do `ismcts` no servidor dos dois lados. Aqui se
-//! prova o que não depende dele.
+//! The decision-by-decision check with Python is the server probe's
+//! (`tools/servidor/gravar_bots.py`): it needs the `ismcts` on the server on both sides. Here we
+//! prove what does not depend on it.
 
 mod support;
 
@@ -29,8 +29,8 @@ fn table(seed: u64) -> (Game, State) {
     (game, st)
 }
 
-/// As três regras de bolso do `ismcts` do servidor (`bot_factory.agent_for_spec`): o ambiente com
-/// as dicas ao vivo, o prior da raiz com `exact_cards` e o que se decide sem busca (o upgrade) com
+/// The three rules of thumb of the server's `ismcts` (`bot_factory.agent_for_spec`): the environment with
+/// the live hints, the root's prior with `exact_cards` and what is decided without search (the upgrade) with
 /// `try_upgrades`.
 fn bot(
     game: &Game,
@@ -84,7 +84,7 @@ fn bot_for(
     )
 }
 
-/// Joga `rounds` rodadas com o bot por todos os heróis e devolve a lista de lances.
+/// Plays `rounds` rounds with the bot for all the heroes and returns the list of moves.
 fn rounds(rounds: u16, iterations: u32, workers: usize) -> (Vec<Value>, usize) {
     let (game, mut st) = table(970_031);
     let mut bot = bot(&game, iterations, workers, None);
@@ -93,27 +93,27 @@ fn rounds(rounds: u16, iterations: u32, workers: usize) -> (Vec<Value>, usize) {
         max_rounds: Some(rounds),
         ..Limits::default()
     };
-    let outcome = play(&game, &mut st, &mut bot, limits, &mut log).expect("joga");
+    let outcome = play(&game, &mut st, &mut bot, limits, &mut log).expect("plays");
     assert_eq!(outcome.reason, Reason::MaxRounds);
-    assert_eq!(bot.take_failure(), None, "o bot falhou numa decisão");
+    assert_eq!(bot.take_failure(), None, "the bot failed in a decision");
     let moves = moves_json(&game, &st, &log.0);
-    (moves.as_array().expect("lista").clone(), bot.bytes())
+    (moves.as_array().expect("list").clone(), bot.bytes())
 }
 
 #[test]
 fn one_worker_plays_and_repeats_itself() {
     let (a, _) = rounds(2, 6, 1);
     let (b, _) = rounds(2, 6, 1);
-    assert!(a.len() > 10, "poucas decisões: {}", a.len());
+    assert!(a.len() > 10, "few decisions: {}", a.len());
     assert_eq!(a, b);
 }
 
 #[test]
 fn two_workers_play_and_repeat_themselves() {
-    // Os trabalhadores buscam em threads, mas a soma é na ordem deles: a partida sai igual.
+    // The workers search on threads, but the sum is in their order: the game comes out equal.
     let (a, _) = rounds(2, 6, 2);
     let (b, _) = rounds(2, 6, 2);
-    assert!(a.len() > 10, "poucas decisões: {}", a.len());
+    assert!(a.len() > 10, "few decisions: {}", a.len());
     assert_eq!(a, b);
 }
 
@@ -122,8 +122,8 @@ fn the_memory_does_not_grow_with_the_decisions() {
     let (_, short) = rounds(1, 8, 2);
     let (_, long) = rounds(3, 8, 2);
     assert!(long < 8 << 20, "{long} bytes");
-    // Três rodadas veem posições maiores que uma, mas o teto da árvore é o mesmo.
-    assert!(long <= short * 2, "{short} bytes em 1 rodada, {long} em 3");
+    // Three rounds see larger positions than one, but the tree's cap is the same.
+    assert!(long <= short * 2, "{short} bytes in 1 round, {long} in 3");
 }
 
 fn plan_error(workers: usize, timeout: Option<Duration>, cancel: bool) -> BotError {
@@ -132,7 +132,7 @@ fn plan_error(workers: usize, timeout: Option<Duration>, cancel: bool) -> BotErr
     let mut bot = bot(&game, 64, workers, timeout);
     let flag = Arc::new(AtomicBool::new(cancel));
     bot.set_cancel(Some(flag));
-    bot.decide_plan(&game, &st, 0).expect_err("não decide")
+    bot.decide_plan(&game, &st, 0).expect_err("does not decide")
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn a_deadline_with_no_simulation_done_is_an_error() {
         plan_error(1, past, false),
         BotError::Search(SearchError::Deadline)
     );
-    // Com trabalhadores, cada um desiste ao ver o prazo passado e o erro junta os motivos.
+    // With workers, each one gives up on seeing the deadline passed and the error gathers the reasons.
     assert!(matches!(plan_error(2, past, false), BotError::Workers(_)));
 }
 
@@ -152,7 +152,7 @@ fn a_cancelled_search_stops_with_cancelled() {
         assert_eq!(
             plan_error(workers, None, true),
             BotError::Search(SearchError::Cancelled),
-            "{workers} trabalhador(es)"
+            "{workers} worker(s)"
         );
     }
 }
@@ -164,39 +164,41 @@ fn a_short_deadline_returns_what_the_simulations_did() {
         st.events.numbers = true;
         let mut bot = bot(&game, 4000, workers, Some(Duration::from_millis(300)));
         let started = Instant::now();
-        let plan = bot.decide_plan(&game, &st, 0).expect("decide no prazo");
+        let plan = bot
+            .decide_plan(&game, &st, 0)
+            .expect("decides within the deadline");
         assert!(matches!(plan, Plan::Commit(_)), "{plan:?}");
         assert!(
             started.elapsed() < Duration::from_secs(2),
-            "{workers} trabalhador(es): {:?}",
+            "{workers} worker(s): {:?}",
             started.elapsed()
         );
     }
 }
 
-/// O `ismcts` do servidor, montado pela fábrica do Python (`agent_for_spec`) e jogado por um agente
-/// só em todos os heróis (`gravar_agente_busca.py`), com 1 busca por decisão e com 2 trabalhadores
-/// (`RootParallelStrategy`): o `SearchBot` da mesma semente joga a mesma partida, lance a lance. Cobre o prior da raiz com `exact_cards`, a regra de bolso de ambiente, o
-/// upgrade sem busca, a trava, o herói de duas cartas e o horizonte 0.
+/// The server's `ismcts`, built by Python's factory (`agent_for_spec`) and played by a single agent
+/// for all the heroes (`gravar_agente_busca.py`), with 1 search per decision and with 2 workers
+/// (`RootParallelStrategy`): the `SearchBot` with the same seed plays the same game, move by move. It covers the root's prior with `exact_cards`, the environment rule of thumb, the
+/// upgrade without search, the lock, the two-card hero and horizon 0.
 #[test]
 fn the_server_search_agent_plays_the_python_games_move_by_move() {
     let heroes = heroes();
     let recorded = lines("agente-busca.jsonl.gz");
     assert_eq!(recorded[0]["type"], "header");
-    assert!(recorded.len() > 1, "sem partidas gravadas");
+    assert!(recorded.len() > 1, "no recorded games");
     for rec in &recorded[1..] {
-        let name = rec["name"].as_str().expect("nome");
+        let name = rec["name"].as_str().expect("name");
         let (game, mut st, _) = start(&heroes, rec);
         let mut bot = bot_for(
             &game,
-            rec["agent_seed"].as_u64().expect("semente do agente"),
-            rec["iterations"].as_u64().expect("simulações") as u32,
-            rec["horizon"].as_u64().expect("horizonte") as u16,
-            rec["workers"].as_u64().expect("trabalhadores") as usize,
+            rec["agent_seed"].as_u64().expect("agent seed"),
+            rec["iterations"].as_u64().expect("simulations") as u32,
+            rec["horizon"].as_u64().expect("horizon") as u16,
+            rec["workers"].as_u64().expect("workers") as usize,
             None,
         );
         let limits = Limits {
-            max_rounds: Some(rec["max_rounds"].as_u64().expect("rodadas") as u16),
+            max_rounds: Some(rec["max_rounds"].as_u64().expect("rounds") as u16),
             ..Limits::default()
         };
         let mut log = MoveLog::default();
@@ -204,17 +206,17 @@ fn the_server_search_agent_plays_the_python_games_move_by_move() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(bot.take_failure(), None, "{name}");
         let mine = moves_json(&game, &st, &log.0);
-        let mine = mine.as_array().expect("lista");
-        // O Python põe as notas do ensaio do upgrade como quinto elemento do lance; a lista do
-        // Rust é a de quatro (o `Move` não as leva: o `SearchBot` as confere pela regra de bolso).
+        let mine = mine.as_array().expect("list");
+        // Python puts the upgrade rehearsal's scores as the move's fifth element; Rust's
+        // list is the four-element one (the `Move` does not carry them: the `SearchBot` checks them through the rule of thumb).
         let theirs: Vec<Value> = rec["moves"]
             .as_array()
-            .expect("lances")
+            .expect("moves")
             .iter()
             .map(|m| {
                 Value::Array(
                     m.as_array()
-                        .expect("lance")
+                        .expect("move")
                         .iter()
                         .take(4)
                         .cloned()
@@ -236,7 +238,7 @@ fn the_server_search_agent_plays_the_python_games_move_by_move() {
             "{name}"
         );
         println!(
-            "{name}: {} lances iguais ({} trabalhador(es))",
+            "{name}: {} equal moves ({} worker(s))",
             mine.len(),
             rec["workers"]
         );

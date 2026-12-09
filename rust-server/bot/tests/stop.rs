@@ -1,14 +1,14 @@
-//! M2: a parada antes de um passo (`engine::process_stack_until`) em partidas gravadas.
+//! M2: the stop before a step (`engine::process_stack_until`) in recorded games.
 //!
-//! Em cada decisão de cada partida o teste copia o estado, aplica o lance duas vezes na cópia e
-//! compara as duas com o estado que o condutor (com o `process_stack` de sempre) entrega à
-//! decisão seguinte:
-//!   1. **passo a passo**: para antes de todo passo e segue de um em um até o próximo pedido;
-//!   2. **num passo escolhido**: para antes de cada `ResolveCombat` e de cada
-//!      `ConfirmResolution`, confere que o passo está no topo e que não há pedido em aberto, e segue.
+//! At each decision of each game the test copies the state, applies the move twice on the copy and
+//! compares both with the state that the conductor (with the usual `process_stack`) hands to the
+//! next decision:
+//!   1. **step by step**: stops before every step and goes on one at a time to the next request;
+//!   2. **at a chosen step**: stops before each `ResolveCombat` and each
+//!      `ConfirmResolution`, checks that the step is on top and that there is no open request, and goes on.
 //!
-//! As partidas são as 16 da regra de bolso do B0 (seguindo os lances gravados) e as 9 do bot
-//! aleatório (3 delas aqui, para o teste não pesar); o estado inteiro é comparado pelo `Debug`.
+//! The games are B0's 16 rule-of-thumb ones (following the recorded moves) and the 9 of the random
+//! bot (3 of them here, so the test does not weigh too much); the whole state is compared by `Debug`.
 
 mod support;
 
@@ -27,14 +27,14 @@ struct Counts {
     stops: usize,
 }
 
-/// O estado de depois do lance, rodado pela variante em teste, à espera da decisão seguinte.
+/// The state after the move, run by the variant under test, waiting for the next decision.
 struct Checker {
     single: Option<State>,
     chosen: Option<State>,
     counts: Counts,
 }
 
-/// Aplica o lance numa cópia, como o condutor, mas deixa a pilha para `run`.
+/// Applies the move on a copy, like the conductor, but leaves the stack for `run`.
 fn apply_then(game: &Game, st: &mut State, mv: &Move, run: impl FnOnce(&Game, &mut State)) {
     match *mv {
         Move::Plan { hero, plan } => {
@@ -43,7 +43,7 @@ fn apply_then(game: &Game, st: &mut State, mv: &Move, run: impl FnOnce(&Game, &m
                 Plan::Finish => finish_planning(game, st, hero),
                 Plan::Pass => pass_turn(game, st, hero),
             }
-            .expect("lance gravado");
+            .expect("recorded move");
             if st.phase != Phase::Planning {
                 run(game, st);
             }
@@ -54,13 +54,13 @@ fn apply_then(game: &Game, st: &mut State, mv: &Move, run: impl FnOnce(&Game, &m
                 Answer::Skip => Sel::Choice(Choice::Skip),
                 Answer::Upgrade { card, .. } => Sel::Card(card),
             };
-            submit_input(st, sel).expect("resposta gravada");
+            submit_input(st, sel).expect("recorded answer");
             run(game, st);
         }
     }
 }
 
-/// Para antes de todo passo, menos o primeiro de cada chamada, até haver pedido ou a pilha esvaziar.
+/// Stops before every step, except the first of each call, until there is a request or the stack empties.
 fn step_by_step(game: &Game, st: &mut State, counts: &mut Counts) {
     loop {
         let mut first = true;
@@ -79,20 +79,20 @@ fn is_chosen(step: &Step) -> bool {
     )
 }
 
-/// Para antes de cada passo escolhido, confere o topo e segue só esse passo; o resto roda solto.
+/// Stops before each chosen step, checks the top and goes on only with that step; the rest runs loose.
 fn at_chosen_steps(game: &Game, st: &mut State, counts: &mut Counts) {
     loop {
         let halt = process_stack_until(game, st, |_, top| is_chosen(&top.step));
         if halt != Halt::Stopped {
             return;
         }
-        assert!(st.request.is_none(), "parou com um pedido em aberto");
+        assert!(st.request.is_none(), "stopped with an open request");
         assert!(
             st.stack.last().is_some_and(|f| is_chosen(&f.step)),
-            "parou, mas o passo do topo não é o escolhido"
+            "stopped, but the step on top is not the chosen one"
         );
         counts.stops += 1;
-        // Deixa o passo escolhido rodar sozinho (a condição o deixa passar uma vez).
+        // Lets the chosen step run on its own (the condition lets it pass once).
         let mut first = true;
         if process_stack_until(game, st, |_, _| !std::mem::take(&mut first)) == Halt::Asked {
             return;
@@ -110,7 +110,7 @@ fn same(a: &State, b: &State, what: &str, at: usize) {
             .unwrap_or(0);
         let lo = i.saturating_sub(120);
         panic!(
-            "{what}: o estado difere antes da decisão {at}, no byte {i}:\n  normal : ...{}\n  parada : ...{}",
+            "{what}: the state differs before decision {at}, at byte {i}:\n  normal : ...{}\n  stopped: ...{}",
             &a[lo..(i + 120).min(a.len())],
             &b[lo..(i + 120).min(b.len())]
         );
@@ -121,10 +121,10 @@ impl Observer for Checker {
     fn decision(&mut self, game: &Game, st: &State, mv: &Move) {
         let at = self.counts.decisions;
         if let Some(prev) = self.single.take() {
-            same(st, &prev, "passo a passo", at);
+            same(st, &prev, "step by step", at);
         }
         if let Some(prev) = self.chosen.take() {
-            same(st, &prev, "parada nos passos escolhidos", at);
+            same(st, &prev, "stop at the chosen steps", at);
         }
         self.counts.decisions += 1;
         let mut copy = st.clone();
@@ -140,25 +140,25 @@ impl Observer for Checker {
     }
 }
 
-/// Joga a partida inteira pelo condutor e confere também o estado final.
+/// Plays the whole game through the conductor and also checks the final state.
 fn check<A: Agent>(game: &Game, st: &mut State, agent: &mut A, limits: Limits) -> Counts {
     let mut checker = Checker {
         single: None,
         chosen: None,
         counts: Counts::default(),
     };
-    play(game, st, agent, limits, &mut checker).expect("a partida acaba");
+    play(game, st, agent, limits, &mut checker).expect("the game ends");
     let at = checker.counts.decisions;
     same(
         st,
-        &checker.single.take().expect("lance"),
-        "passo a passo, no fim",
+        &checker.single.take().expect("move"),
+        "step by step, at the end",
         at,
     );
     same(
         st,
-        &checker.chosen.take().expect("lance"),
-        "parada nos passos escolhidos, no fim",
+        &checker.chosen.take().expect("move"),
+        "stop at the chosen steps, at the end",
         at,
     );
     checker.counts
@@ -174,10 +174,10 @@ fn stopping_before_a_step_and_resuming_leaves_the_game_unchanged() {
         total.stops += c.stops;
     };
 
-    // As partidas da regra de bolso do B0, pelos lances gravados.
+    // B0's rule-of-thumb games, by the recorded moves.
     for rec in &lines("regra-de-bolso.jsonl.gz")[1..] {
         let (game, mut st, _) = start(&heroes, rec);
-        let decisions = rec["decisions"].as_array().expect("decisões");
+        let decisions = rec["decisions"].as_array().expect("decisions");
         let mut tape = Tape::new(decisions.iter().map(recorded).collect());
         let limits = Limits {
             max_rounds: rec["max_rounds"].as_u64().map(|r| r as u16),
@@ -187,7 +187,7 @@ fn stopping_before_a_step_and_resuming_leaves_the_game_unchanged() {
         assert!(tape.mismatches.is_empty(), "{:?}", tape.mismatches);
     }
 
-    // Três partidas do bot aleatório, de cada tamanho de mesa.
+    // Three random-bot games, of each table size.
     let random = lines("aleatorio.jsonl.gz");
     for rec in [&random[1], &random[4], &random[7]] {
         let (game, mut st, seed) = start(&heroes, rec);
@@ -200,15 +200,9 @@ fn stopping_before_a_step_and_resuming_leaves_the_game_unchanged() {
     }
 
     eprintln!(
-        "{} decisões, {} passos um a um, {} paradas nos passos escolhidos",
+        "{} decisions, {} steps one by one, {} stops at the chosen steps",
         total.decisions, total.single_steps, total.stops
     );
-    assert!(
-        total.single_steps > 10_000,
-        "o passo a passo quase não andou"
-    );
-    assert!(
-        total.stops > 100,
-        "quase nenhuma parada nos passos escolhidos"
-    );
+    assert!(total.single_steps > 10_000, "step by step barely moved");
+    assert!(total.stops > 100, "almost no stop at the chosen steps");
 }

@@ -1,28 +1,28 @@
-"""Grava partidas do bot aleatório (`RandomAgent`) para a conferência do B2 de `docs/pesquisa/bot-no-rust.md`.
+"""Records games of the random bot (`RandomAgent`) for the B2 check of `docs/pesquisa/bot-no-rust.md`.
 
-O caminho é o do gerador de produção para a regra de bolso (`generate_heuristic_npz_game`): o
-`run_game` do harness com um agente por herói (semente `semente_do_mundo * 16 + índice`, como a
-produção semeia os `HeuristicAgent`), `max_rounds=200` (o 40 da produção corta a maior parte das
-partidas aleatórias, que levam de 12 a 52 rodadas; o corte serve ao gerador para descartar partida
-ruim, e aqui se quer até o fim) e o
-`_HeuristicChoiceRecorder` de produção como `decision_observer`, que escreve a lista de lances
-(`moves`) do `meta.json`. Só duas coisas ficam de fora: o `NpzGameRecorder` (as linhas `.npz` não
-servem ao aleatório) e o `boundary_observer` (só observa as fronteiras estáveis; o aleatório não
-as usa). Nada é editado na referência.
+The path is the production generator's for the rule of thumb (`generate_heuristic_npz_game`): the
+harness's `run_game` with one agent per hero (seed `world_seed * 16 + index`, as
+production seeds the `HeuristicAgent`s), `max_rounds=200` (production's 40 cuts most of the
+random games, which take from 12 to 52 rounds; the cut serves the generator to discard a bad
+game, and here we want them to the end) and production's
+`_HeuristicChoiceRecorder` as the `decision_observer`, which writes the list of moves
+(`moves`) of the `meta.json`. Only two things stay out: the `NpzGameRecorder` (the `.npz` rows are
+no use to the random bot) and the `boundary_observer` (it only observes the stable boundaries; the random bot does not
+use them). Nothing is edited in the reference.
 
-O Rust joga **só a partir da semente** (`bot/tests/random.rs`): cria a partida, semeia um
-`RandomBot` por herói e a lista de lances tem de sair igual, lance a lance, e cada gerador tem de
-ter gasto as mesmas palavras de 32 bits (`words`, contadas por `comum.CountingRandom`).
+Rust plays **from the seed alone** (`bot/tests/random.rs`): it creates the game, seeds a
+`RandomBot` per hero and the list of moves has to come out equal, move by move, and each generator has to
+have spent the same 32-bit words (`words`, counted by `comum.CountingRandom`).
 
-Grava `aleatorio.jsonl.gz` (um registro por partida: mesa, mapa, tipo, sementes, resultado e as
-palavras gastas por herói) e `train/<semente>-NvN-aleatorio/meta.json` (os lances, em JSON compacto
-para caber no teto de 15 MB da pasta).
+Records `aleatorio.jsonl.gz` (one record per game: table, map, type, seeds, result and the
+words spent per hero) and `train/<seed>-NvN-aleatorio/meta.json` (the moves, in compact JSON
+to fit the folder's 15 MB cap).
 
-Uso (da raiz deste repo; `regravar_bot.sh` roda todos os gravadores):
+Usage (from the root of this repo; `regravar_bot.sh` runs all the recorders):
   REF=/var/www/html/goa2/goa2-backend.wt/ludoroo-ai
   CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src \\
       taskset -c 4-7,12-15 nice -n 19 $REF/.venv/bin/python tools/conferencia/bot/gravar_aleatorio.py \\
-      --out <pasta temporária> [--jogos nome,nome]
+      --out <temporary folder> [--jogos name,name]
 """
 
 import argparse
@@ -35,13 +35,13 @@ import comum
 
 comum.exigir_ambiente()
 
-SEMENTE_BASE = 970000  # abaixo de 1.000.000 (o intervalo de treino), longe da regra de bolso e da busca
+SEMENTE_BASE = 970000  # below 1,000,000 (the training range), far from the rule of thumb and the search
 
 FI, MAGMA, CLIFFS = "forgotten_island", "magma_and_ice", "vexing_cliffs_v2"
-# (nome, semente, vermelho, azul, mapa, tipo). Todas até o fim (`max_rounds` 200). O
-# gerador de produção joga LONG em `forgotten_island`; as outras mesas variam o tipo e o mapa para o
-# aleatório passar por mais pedidos (as duas faixas, os heróis de várias peças, de duas cartas, de
-# livro de feitiços e de vitória individual).
+# (name, seed, red, blue, map, type). All to the end (`max_rounds` 200). The
+# production generator plays LONG on `forgotten_island`; the other tables vary the type and the map so the
+# random bot goes through more requests (the two lanes, the multi-piece heroes, two-card heroes,
+# spellbook heroes and individual-victory heroes).
 JOGOS = [
     ("a-1v1-arien-brogan", SEMENTE_BASE + 1, ["Arien"], ["Brogan"], FI, "LONG"),
     ("a-1v1-razzle-gydion", SEMENTE_BASE + 2, ["Razzle"], ["Gydion"], FI, "LONG"),
@@ -53,11 +53,11 @@ JOGOS = [
     ("a-3v3-dodger-mortimer-ursafar-trinkets-misa-bain", SEMENTE_BASE + 8, ["Dodger", "Mortimer", "Ursafar"], ["Trinkets", "Misa", "Bain"], FI, "QUICK"),
     ("a-3v3-hanu-cutter-brynn-rowenna-takahide-tigerclaw", SEMENTE_BASE + 9, ["Hanu", "Cutter", "Brynn"], ["Rowenna", "Takahide", "Tigerclaw"], FI, "LONG"),
 ]
-RODADAS = 200  # a produção usa 40, que corta a maior parte das partidas aleatórias (de 12 a 52 rodadas)
+RODADAS = 200  # production uses 40, which cuts most of the random games (from 12 to 52 rounds)
 
 
 class Recorder:
-    """O `NpzGameRecorder` que o `_HeuristicChoiceRecorder` espera, só com o que ele usa (`add_meta`)."""
+    """The `NpzGameRecorder` that the `_HeuristicChoiceRecorder` expects, with only what it uses (`add_meta`)."""
 
     def __init__(self):
         self.meta = {}
@@ -67,9 +67,9 @@ class Recorder:
 
 
 def jogar(jogo, contar: bool):
-    """Joga a partida pelo caminho de produção. `contar` troca o gerador de cada agente por um que
-    conta as palavras gastas (mais lento: a régua joga sem ele). Devolve `(resultado, lances,
-    agentes, heróis, segundos)`."""
+    """Plays the game through the production path. `contar` swaps each agent's generator for one that
+    counts the words spent (slower: the benchmark plays without it). Returns `(result, moves,
+    agents, heroes, seconds)`."""
     from automata.agents.random_agent import RandomAgent
     from automata.harness.game_runner import run_game
     from automata.training import native_generation as ng
@@ -77,7 +77,7 @@ def jogar(jogo, contar: bool):
     nome, semente, vermelho, azul, mapa, tipo = jogo
     heroes = [*ng._hero_ids(tuple(vermelho)), *ng._hero_ids(tuple(azul))]
     agentes = {h: RandomAgent(semente * 16 + i) for i, h in enumerate(heroes)}
-    if contar:  # com a mesma semente, antes do primeiro sorteio
+    if contar:  # with the same seed, before the first draw
         for i, h in enumerate(heroes):
             agentes[h]._rng = comum.CountingRandom(semente * 16 + i)
     caminho = Path(ng.__file__).resolve().parents[2] / "goa2" / "data" / "maps" / f"{mapa}.json"
@@ -95,7 +95,7 @@ def gravar_jogo(jogo, saida: Path) -> dict:
     resultado, moves, agentes, heroes, segundos = jogar(jogo, contar=True)
     ruins = [h for i, h in enumerate(heroes) if not agentes[h]._rng.posicao_confere(semente * 16 + i)]
     if ruins:
-        raise RuntimeError(f"{nome}: o contador de sorteios não explica o estado do gerador de {ruins}")
+        raise RuntimeError(f"{nome}: the draw counter does not explain the generator state of {ruins}")
     tamanho = len(vermelho)
     pasta = saida / "train" / f"{semente:07d}-{tamanho}v{tamanho}-aleatorio"
     pasta.mkdir(parents=True, exist_ok=True)
@@ -103,23 +103,23 @@ def gravar_jogo(jogo, saida: Path) -> dict:
         "red": vermelho, "blue": azul, "split": "training", "world_seed": semente, "agent": "random",
         "winner": resultado.winner_side, "rounds": resultado.rounds, "moves": moves,
     }, separators=(",", ":")))
-    print(f"{nome}: {len(moves)} lances, {resultado.rounds} rodadas, {resultado.reason}, "
-          f"vencedor {resultado.winner}, {segundos:.1f} s", flush=True)
+    print(f"{nome}: {len(moves)} moves, {resultado.rounds} rounds, {resultado.reason}, "
+          f"winner {resultado.winner}, {segundos:.1f} s", flush=True)
     return {
         "type": "game", "name": nome, "world_seed": semente, "map": mapa, "game_type": tipo,
         "red": vermelho, "blue": azul, "max_rounds": RODADAS,
         "agent_seeds": [semente * 16 + i for i in range(len(heroes))],
-        "words": [agentes[h]._rng.words for h in heroes],  # na ordem dos heróis (vermelho, depois azul)
+        "words": [agentes[h]._rng.words for h in heroes],  # in the order of the heroes (red, then blue)
         "reason": resultado.reason, "winner": resultado.winner, "winner_side": resultado.winner_side,
         "rounds": resultado.rounds, "turns": resultado.turns, "decisions": len(moves),
-        "dir": pasta.name,  # o tempo vai na régua (`regua.py`), não aqui: não é reproduzível
+        "dir": pasta.name,  # the time goes in the benchmark (`regua.py`), not here: it is not reproducible
     }
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, required=True, help="pasta temporária (cria train/ dentro)")
-    ap.add_argument("--jogos", help="nomes separados por vírgula (padrão: todos)")
+    ap.add_argument("--out", type=Path, required=True, help="temporary folder (creates train/ inside)")
+    ap.add_argument("--jogos", help="comma-separated names (default: all)")
     ap.add_argument("--arquivo", default="aleatorio.jsonl.gz")
     args = ap.parse_args()
 

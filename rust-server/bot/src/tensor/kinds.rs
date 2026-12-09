@@ -1,12 +1,12 @@
-//! Os tipos de peça e de ligação do grafo e as casas de cada um (o que o tradutor sabe dizer).
+//! The graph's piece and edge types and the slots of each (what the translator knows how to say).
 //!
-//! Os nomes e a ordem vêm do esquema do modelo; aqui só o que o tradutor entende. O esquema pode
-//! trazer menos colunas que o tradutor sabe (o `Plan` liga só as que ele pede), nunca mais.
+//! The names and the order come from the model's schema; here only what the translator understands. The schema may
+//! bring fewer columns than the translator knows (the `Plan` only turns on those it asks for), never more.
 
 use super::plan::{MAX_SLOTS, Plan, slots};
 use super::schema::{Record, SchemaError};
 
-/// Os tipos de peça do grafo.
+/// The graph's piece types.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TokenKind {
@@ -62,8 +62,8 @@ impl TokenKind {
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 
-    /// A posição do nome entre os nomes em ordem alfabética (a ordem das peças no grafo do Python,
-    /// que ordena por `(tipo, referência)`): CARD, EFFECT, ENTITY, GLOBAL, HERO, LANE, MARKER, TEAM,
+    /// The name's position among the names in alphabetical order (the order of the pieces in Python's graph,
+    /// which sorts by `(kind, reference)`): CARD, EFFECT, ENTITY, GLOBAL, HERO, LANE, MARKER, TEAM,
     /// TILE, TOKEN, UNIT, ZONE.
     pub fn text_rank(self) -> u8 {
         match self {
@@ -100,7 +100,7 @@ impl TokenKind {
     }
 }
 
-/// Os tipos de ligação do grafo.
+/// The graph's edge types.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EdgeKind {
@@ -235,13 +235,13 @@ slots!(UnitToUnit [
 ]);
 
 const _: () = {
-    // Nenhum tipo passa do número de casas de um vetor de valores.
+    // No type exceeds the number of slots of a value vector.
     assert!(Hero::NAMES.len() <= MAX_SLOTS);
     assert!(Card::NAMES.len() <= MAX_SLOTS);
     assert!(UnitToUnit::NAMES.len() <= MAX_SLOTS);
 };
 
-/// Os planos de um conjunto de registros do esquema (as peças ou as ligações), em ordem do esquema.
+/// The plans of a set of schema records (the pieces or the edges), in the schema's order.
 pub struct Kinds<K: Copy> {
     pub records: Vec<Record>,
     pub plans: Vec<Plan>,
@@ -253,14 +253,14 @@ impl Kinds<TokenKind> {
     pub fn tokens(records: &[Record]) -> Result<Self, SchemaError> {
         Self::new(
             records,
-            "peça",
+            "piece",
             TokenKind::from_name,
             TokenKind::COUNT,
             |k| (k.names(), k as usize),
         )
     }
 
-    /// O índice, no esquema, de cada tipo.
+    /// The index, in the schema, of each type.
     pub fn index(&self) -> [u8; TokenKind::COUNT] {
         let mut out = [0u8; TokenKind::COUNT];
         for (i, k) in self.kinds.iter().enumerate() {
@@ -272,13 +272,9 @@ impl Kinds<TokenKind> {
 
 impl Kinds<EdgeKind> {
     pub fn edges(records: &[Record]) -> Result<Self, SchemaError> {
-        Self::new(
-            records,
-            "ligação",
-            EdgeKind::from_name,
-            EdgeKind::COUNT,
-            |k| (k.names(), k as usize),
-        )
+        Self::new(records, "edge", EdgeKind::from_name, EdgeKind::COUNT, |k| {
+            (k.names(), k as usize)
+        })
     }
 
     pub fn index(&self) -> [u8; EdgeKind::COUNT] {
@@ -304,20 +300,20 @@ impl<K: Copy> Kinds<K> {
         for record in records {
             let Some(kind) = by_name(&record.kind) else {
                 return Err(SchemaError(format!(
-                    "{what} {} que o tradutor não conhece",
+                    "{what} {} that the translator does not know",
                     record.kind
                 )));
             };
             let (names, id) = info(kind);
             if std::mem::replace(&mut seen[id], true) {
-                return Err(SchemaError(format!("{what} {} repetido", record.kind)));
+                return Err(SchemaError(format!("repeated {what} {}", record.kind)));
             }
             plans.push(Plan::new(record, names)?);
             kinds.push(kind);
         }
         if let Some(missing) = seen.iter().position(|s| !s) {
             return Err(SchemaError(format!(
-                "falta um tipo de {what} (número {missing})"
+                "missing a {what} type (number {missing})"
             )));
         }
         Ok(Kinds {
@@ -333,7 +329,7 @@ impl<K: Copy> Kinds<K> {
 }
 
 impl<K: Copy> Kinds<K> {
-    /// Escreve uma linha do tipo `idx` (a posição no esquema).
+    /// Writes a row of type `idx` (the position in the schema).
     pub fn push(
         &mut self,
         idx: usize,

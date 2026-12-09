@@ -1,26 +1,26 @@
-//! Os dois esquemas de tensores do modelo (`decision_schema.json` e `stable_value_schema.json`),
-//! lidos como estão: colunas, vocabulários e a receita do hash de texto. O Python é a fonte
-//! (`automata/models/shared_encoder/schema/feature_schema.py` e `vocabulary_v3.py`); o Rust não
-//! copia vocabulário nenhum no código.
+//! The model's two tensor schemas (`decision_schema.json` and `stable_value_schema.json`),
+//! read as they are: columns, vocabularies and the text hash recipe. Python is the source
+//! (`automata/models/shared_encoder/schema/feature_schema.py` and `vocabulary_v3.py`); Rust does not
+//! copy any vocabulary into the code.
 //!
-//! Um esquema declara, por tipo de registro (peça, ligação, candidato ou contexto), quatro grupos
-//! de colunas, nesta ordem: numéricas (cada uma com a marca de "válida"), de texto com hash
-//! (largura fixa, `dimension` colunas numéricas no fim das numéricas), categóricas (índice no
-//! vocabulário; `PAD`, `UNK`, `MISSING` abrem toda lista) e referências (a peça a que o registro
-//! aponta). As colunas ignoradas só constam.
+//! A schema declares, per record type (piece, edge, candidate or context), four groups
+//! of columns, in this order: numeric (each with a "valid" mark), hashed text
+//! (fixed width, `dimension` numeric columns at the end of the numeric ones), categorical (index into the
+//! vocabulary; `PAD`, `UNK`, `MISSING` open every list) and references (the piece the record
+//! points to). The ignored columns are only listed.
 
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// Erro ao ler um esquema ou ao ligá-lo ao que o tradutor sabe produzir.
+/// Error reading a schema or tying it to what the translator knows how to produce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaError(pub String);
 
 impl fmt::Display for SchemaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "esquema: {}", self.0)
+        write!(f, "schema: {}", self.0)
     }
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn schema_err<T>(msg: impl Into<String>) -> Result<T, SchemaError> {
     Err(SchemaError(msg.into()))
 }
 
-/// Um hash barato para os vocabulários (chaves curtas, sem ataque a temer): o do rustc.
+/// A cheap hash for the vocabularies (short keys, no attack to fear): rustc's.
 #[derive(Default, Clone, Copy)]
 pub struct Fx(u64);
 
@@ -58,7 +58,7 @@ pub enum Dtype {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Policy {
     Direct,
-    /// O número de itens de uma lista ou mapa.
+    /// The number of items of a list or map.
     Count,
 }
 
@@ -85,7 +85,7 @@ impl Namespace {
     }
 }
 
-/// `HashedStringFeature`: um vetor de `dimension` posições com o hash dos n-gramas de caracteres.
+/// `HashedStringFeature`: a vector of `dimension` positions with the hash of the character n-grams.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HashedCol {
     pub source: String,
@@ -95,7 +95,7 @@ pub struct HashedCol {
     pub max_n: usize,
 }
 
-/// Uma coluna categórica: o vocabulário na ordem do esquema (o índice é a posição).
+/// A categorical column: the vocabulary in the schema's order (the index is the position).
 #[derive(Clone, Debug)]
 pub struct CatCol {
     pub source: String,
@@ -107,14 +107,14 @@ impl CatCol {
     fn new(kind: &str, source: String, vocab: Vec<String>) -> Result<CatCol, SchemaError> {
         if vocab.len() < 3 || vocab[..3] != ["PAD", "UNK", "MISSING"] {
             return schema_err(format!(
-                "{kind}.{source}: o vocabulário não começa com PAD, UNK, MISSING"
+                "{kind}.{source}: the vocabulary does not start with PAD, UNK, MISSING"
             ));
         }
         let mut index = FxMap::default();
         for (i, word) in vocab.iter().enumerate() {
             if index.insert(word.as_str().into(), i as u32).is_some() {
                 return schema_err(format!(
-                    "{kind}.{source}: palavra repetida no vocabulário: {word}"
+                    "{kind}.{source}: repeated word in the vocabulary: {word}"
                 ));
             }
         }
@@ -125,7 +125,7 @@ impl CatCol {
         })
     }
 
-    /// `index_of.get(raw, 1)`: o índice da palavra, ou `UNK` (1) se não está no vocabulário.
+    /// `index_of.get(raw, 1)`: the word's index, or `UNK` (1) if it is not in the vocabulary.
     #[inline]
     pub fn index_of(&self, word: &str) -> u32 {
         self.index.get(word).copied().unwrap_or(1)
@@ -144,7 +144,7 @@ pub struct RefCol {
     pub required: bool,
 }
 
-/// `RecordFeatureSchema`: as colunas de um tipo de registro.
+/// `RecordFeatureSchema`: the columns of a record type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub kind: String,
@@ -155,13 +155,13 @@ pub struct Record {
 }
 
 impl Record {
-    /// `expanded_numeric_width`: as colunas numéricas mais as do hash.
+    /// `expanded_numeric_width`: the numeric columns plus those of the hash.
     pub fn numeric_width(&self) -> usize {
         self.numeric.len() + self.hashed.iter().map(|h| h.dimension).sum::<usize>()
     }
 }
 
-/// O esquema da cabeça de jogada: o grafo, os candidatos e o contexto da decisão.
+/// The move head's schema: the graph, the candidates and the decision's context.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecisionSchema {
     pub id: String,
@@ -172,7 +172,7 @@ pub struct DecisionSchema {
     pub context: Record,
 }
 
-/// O esquema da cabeça de valor: o grafo e o contexto da fronteira.
+/// The value head's schema: the graph and the boundary's context.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ValueSchema {
     pub id: String,
@@ -182,7 +182,7 @@ pub struct ValueSchema {
     pub context: Record,
 }
 
-/// Os dois esquemas de um modelo.
+/// A model's two schemas.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schemas {
     pub decision: DecisionSchema,
@@ -191,26 +191,26 @@ pub struct Schemas {
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, SchemaError> {
     v.get(key)
-        .ok_or_else(|| SchemaError(format!("falta a chave {key}")))
+        .ok_or_else(|| SchemaError(format!("missing key {key}")))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, SchemaError> {
     field(v, key)?
         .as_str()
-        .ok_or_else(|| SchemaError(format!("{key} não é texto")))
+        .ok_or_else(|| SchemaError(format!("{key} is not text")))
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, SchemaError> {
     field(v, key)?
         .as_array()
-        .ok_or_else(|| SchemaError(format!("{key} não é lista")))
+        .ok_or_else(|| SchemaError(format!("{key} is not a list")))
 }
 
 fn count(v: &Value, key: &str) -> Result<usize, SchemaError> {
     field(v, key)?
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| SchemaError(format!("{key} não é um número inteiro")))
+        .ok_or_else(|| SchemaError(format!("{key} is not an integer")))
 }
 
 fn record(v: &Value) -> Result<Record, SchemaError> {
@@ -220,25 +220,25 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
         let source = text(n, "source")?.to_string();
         if text(n, "normalization")? != "NONE" {
             return schema_err(format!(
-                "{kind}.{source}: só se conhece a normalização NONE"
+                "{kind}.{source}: only the NONE normalization is known"
             ));
         }
         let dtype = match text(n, "dtype")? {
             "BOOLEAN" => Dtype::Boolean,
             "INTEGER" => Dtype::Integer,
             "FLOAT" => Dtype::Float,
-            other => return schema_err(format!("{kind}.{source}: tipo {other}")),
+            other => return schema_err(format!("{kind}.{source}: type {other}")),
         };
         let policy = match text(n, "policy")? {
             "DIRECT" => Policy::Direct,
             "COUNT" => Policy::Count,
-            other => return schema_err(format!("{kind}.{source}: política {other}")),
+            other => return schema_err(format!("{kind}.{source}: policy {other}")),
         };
         let default = match field(n, "default")? {
             Value::Bool(b) => f64::from(u8::from(*b)),
             other => other
                 .as_f64()
-                .ok_or_else(|| SchemaError(format!("{kind}.{source}: padrão {other}")))?,
+                .ok_or_else(|| SchemaError(format!("{kind}.{source}: default {other}")))?,
         };
         numeric.push(NumericCol {
             source,
@@ -250,8 +250,8 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
     let mut hashed = Vec::new();
     for h in list(v, "hashed")? {
         let source = text(h, "source")?.to_string();
-        // A receita do hash é uma só (a versão 1 do Python): o que o esquema diz além disso
-        // não se sabe fazer, e o tradutor recusa em vez de errar em silêncio.
+        // The hash recipe is just one (Python's version 1): what the schema says beyond that
+        // is not known how to do, and the translator refuses instead of erring silently.
         for (key, expected) in [
             ("algorithm", "BLAKE2B_SIGNED_CHARACTER_NGRAM"),
             ("character_unit", "UNICODE_CODE_POINT"),
@@ -261,21 +261,19 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
             ("normalization", "L2"),
         ] {
             if text(h, key)? != expected {
-                return schema_err(format!("{kind}.{source}: {key} diferente de {expected}"));
+                return schema_err(format!("{kind}.{source}: {key} different from {expected}"));
             }
         }
         if count(h, "algorithm_version")? != 1
             || count(h, "digest_size")? != 16
             || field(h, "boundary_markers")? != &Value::Bool(true)
         {
-            return schema_err(format!(
-                "{kind}.{source}: receita do hash que não se conhece"
-            ));
+            return schema_err(format!("{kind}.{source}: unknown hash recipe"));
         }
         let namespace = match text(h, "namespace")? {
             "ACTION" => Namespace::Action,
             "OPTION" => Namespace::Option,
-            other => return schema_err(format!("{kind}.{source}: espaço de nomes {other}")),
+            other => return schema_err(format!("{kind}.{source}: namespace {other}")),
         };
         let (dimension, min_n, max_n) = (
             count(h, "dimension")?,
@@ -283,7 +281,7 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
             count(h, "max_n")?,
         );
         if dimension == 0 || min_n == 0 || min_n > max_n {
-            return schema_err(format!("{kind}.{source}: dimensão ou n-gramas inválidos"));
+            return schema_err(format!("{kind}.{source}: invalid dimension or n-grams"));
         }
         hashed.push(HashedCol {
             source,
@@ -301,7 +299,7 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
             .map(|w| {
                 w.as_str()
                     .map(str::to_string)
-                    .ok_or_else(|| SchemaError(format!("{kind}.{source}: palavra que não é texto")))
+                    .ok_or_else(|| SchemaError(format!("{kind}.{source}: word that is not text")))
             })
             .collect::<Result<Vec<_>, _>>()?;
         categorical.push(CatCol::new(&kind, source, vocab)?);
@@ -312,7 +310,7 @@ fn record(v: &Value) -> Result<Record, SchemaError> {
             source: text(r, "source")?.to_string(),
             required: field(r, "required")?
                 .as_bool()
-                .ok_or_else(|| SchemaError(format!("{kind}: required não é booleano")))?,
+                .ok_or_else(|| SchemaError(format!("{kind}: required is not a boolean")))?,
         });
     }
     Ok(Record {
@@ -363,7 +361,7 @@ impl Schemas {
         })
     }
 
-    /// Lê os dois arquivos de uma pasta de modelo (`decision_schema.json`, `stable_value_schema.json`).
+    /// Reads the two files of a model folder (`decision_schema.json`, `stable_value_schema.json`).
     pub fn load(dir: &std::path::Path) -> Result<Schemas, SchemaError> {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name))
