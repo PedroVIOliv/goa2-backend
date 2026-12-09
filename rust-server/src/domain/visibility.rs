@@ -88,7 +88,9 @@ pub fn card_visible_to(game: &Game, st: &State, c: CardId, me: Option<u8>) -> Op
     if hs.hand.contains(&c) {
         return Some(own);
     }
-    if hs.current == Some(c) {
+    // A carta da vez e a segunda carta (Emmitt, Alternative Timelines) seguem a mesma regra:
+    // o dono as vê, os outros só depois de viradas para cima.
+    if hs.current == Some(c) || hs.extra == Some(c) {
         return Some(own || !facedown);
     }
     // Virada para baixo fora da mão é anônima até para o dono.

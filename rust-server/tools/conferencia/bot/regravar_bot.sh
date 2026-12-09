@@ -33,6 +33,13 @@ for d in regra rede material aleatorio; do
   cp -r "$tmp/$d/train/." "$dest/train/"
 done
 
+# O sorteio do oculto (B7) confere os lances das partidas contra os `meta.json` que acabaram de ser
+# copiados; os dois modos correm juntos e não deixam nada em `train/`.
+"${py[@]}" "$here/gravar_oculto.py" --out "$tmp/oculto-jogos" --modo jogos &
+"${py[@]}" "$here/gravar_oculto.py" --out "$tmp/oculto-busca" --modo busca &
+wait
+cp "$tmp/oculto-jogos"/*.jsonl.gz "$tmp/oculto-busca"/*.jsonl.gz "$dest/"
+
 # A tradução (B4) sai por último entre as de texto: os textos de opção que ela guarda vêm das
 # partidas acima, já em `$dest`.
 "${py[@]}" "$here/gravar_traducao.py" --saida "$dest/traducao.json.gz"

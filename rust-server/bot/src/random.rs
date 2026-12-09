@@ -40,20 +40,63 @@ impl RandomBot {
     }
 }
 
+/// A escolha do `RandomAgent` num pedido comum.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// A posição da opção sorteada em `Request::options`.
+    Option(usize),
+    /// Pular o pedido.
+    Skip,
+}
+
+/// `choose_planning`: uma carta da mão sorteada; mão vazia, passa (sem sortear).
+///
+/// As três escolhas (`pick_card`, `pick_option` e `pick_upgrade`) são o sorteio do `RandomAgent`
+/// sobre o que o bot precisa ver, sem a partida: o `RandomBot` as usa dentro do condutor e o
+/// servidor ao vivo (`server/src/bots.rs`), que decide numa thread à parte só com a mão e o número
+/// de opções, usa as mesmas. Há um sorteio só, então os dois gastam as mesmas palavras do gerador.
+pub fn pick_card(rng: &mut PyRandom, hand: &[CardId]) -> Plan {
+    if hand.is_empty() {
+        Plan::Pass
+    } else {
+        Plan::Commit(rng.choice(hand))
+    }
+}
+
+/// `choose_input` num pedido comum: uma opção sorteada; onde o pedido deixa pular, 1 vez em 10 pula
+/// (o sorteio de `random()` só acontece se há opção e se pode pular). Sem opção, pula se pode;
+/// `None` quando não há opção e não se pode pular.
+pub fn pick_option(rng: &mut PyRandom, options: usize, can_skip: bool) -> Option<Pick> {
+    if options > 0 && !(can_skip && rng.random() < 0.1) {
+        return Some(Pick::Option(rng.randbelow(options as u32) as usize));
+    }
+    can_skip.then_some(Pick::Skip)
+}
+
+/// `choose_input` no `UPGRADE_PHASE`: sorteia, nessa ordem, o herói entre os que ainda devem um
+/// upgrade, o par e a carta do par (`candidates`: por herói, os pares oferecidos, sem vazios).
+/// `None` se ninguém deve nada.
+pub fn pick_upgrade(
+    rng: &mut PyRandom,
+    candidates: &[(u8, Vec<[CardId; 2]>)],
+) -> Option<(u8, CardId)> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let (hero, pairs) = &candidates[rng.randbelow(candidates.len() as u32) as usize];
+    let pair = pairs[rng.randbelow(pairs.len() as u32) as usize];
+    Some((*hero, pair[rng.randbelow(2) as usize]))
+}
+
 impl Agent for RandomBot {
-    /// Uma carta da mão sorteada; mão vazia, passa (sem sortear).
     fn plan(&mut self, _game: &Game, st: &State, hero: u8) -> Plan {
-        let hand = &st.heroes[hero as usize].hand;
-        if hand.is_empty() {
-            Plan::Pass
-        } else {
-            Plan::Commit(self.rngs[hero as usize].choice(hand))
-        }
+        pick_card(
+            &mut self.rngs[hero as usize],
+            &st.heroes[hero as usize].hand,
+        )
     }
 
-    /// Uma opção sorteada; onde o pedido deixa pular, 1 vez em 10 pula (o sorteio de `random()`
-    /// só acontece se há opção e se pode pular). Sem opção, pula se pode. No upgrade sorteia, nessa
-    /// ordem, o herói entre os que ainda devem um, o par e a carta do par.
+    /// No upgrade o herói, o par e a carta do par; nos outros pedidos `pick_option`.
     fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer> {
         let rng = &mut self.rngs[ask.owner as usize];
         if ask.request.kind == ReqKind::UpgradePhase {
@@ -63,22 +106,13 @@ impl Agent for RandomBot {
                 .map(|&h| (h, upgrade_options(game, st, h)))
                 .filter(|(_, pairs)| !pairs.is_empty())
                 .collect();
-            if candidates.is_empty() {
-                return None;
-            }
-            let (hero, pairs) = &candidates[rng.randbelow(candidates.len() as u32) as usize];
-            let pair = pairs[rng.randbelow(pairs.len() as u32) as usize];
-            return Some(Answer::Upgrade {
-                hero: *hero,
-                card: pair[rng.randbelow(2) as usize],
-            });
+            return pick_upgrade(rng, &candidates)
+                .map(|(hero, card)| Answer::Upgrade { hero, card });
         }
         let options = &ask.request.options;
-        if !options.is_empty() && !(ask.request.can_skip && rng.random() < 0.1) {
-            return Some(Answer::Sel(
-                options[rng.randbelow(options.len() as u32) as usize],
-            ));
+        match pick_option(rng, options.len(), ask.request.can_skip)? {
+            Pick::Option(i) => Some(Answer::Sel(options[i])),
+            Pick::Skip => Some(Answer::Skip),
         }
-        ask.request.can_skip.then_some(Answer::Skip)
     }
 }
