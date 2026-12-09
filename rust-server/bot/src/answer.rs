@@ -845,6 +845,33 @@ impl Thumb {
         self.upgrade_scores.as_ref()
     }
 
+    /// `choose_input` do agente de um time só (`Thumb::for_team`): a resposta ao pedido em aberto
+    /// de quem for, sorteando do gerador do time. É o que a busca chama para o ambiente (os
+    /// outros heróis e o `UPGRADE_PHASE` dentro de uma simulação) e para a continuação. `None`:
+    /// o pedido não tem resposta (ou o estado está sem os números do pedido).
+    pub(crate) fn respond(&mut self, game: &Game, st: &State, req: &Request) -> Option<Answer> {
+        if !st.numbers() {
+            return None;
+        }
+        self.with_rng(0, |this, rng| this.choose_input(rng, game, st, req, None))
+    }
+
+    /// `HeuristicPrior.score` num pedido: a nota estática de cada opção, na ordem das opções, sem
+    /// sortear nada (os ensaios só leem o jogo). `out` é limpo antes.
+    pub(crate) fn score_options(
+        &mut self,
+        game: &Game,
+        st: &State,
+        req: &Request,
+        out: &mut Vec<f64>,
+    ) {
+        out.clear();
+        let mut sc = Scene::new(game, st, req);
+        for i in 0..req.options.len() {
+            out.push(self.score_option(&mut sc, i));
+        }
+    }
+
     /// A resposta ao pedido em aberto, com a nota de cada opção em `scores` (a conferência).
     pub fn answer_scored(
         &mut self,
