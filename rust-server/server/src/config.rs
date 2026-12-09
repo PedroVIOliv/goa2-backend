@@ -219,6 +219,21 @@ fn flag(name: &str) -> bool {
     })
 }
 
+/// As variáveis do Python que ligam o modelo aprendido da busca (fatia B11b): aqui não têm efeito.
+pub const LEARNED_SEARCH_ENV: [&str; 3] = [
+    "GOA2_HYBRID_VALUE_MODEL",
+    "GOA2_COMPACT_VALUE_MODEL",
+    "GOA2_MODEL_ARTIFACT_ROOT",
+];
+
+/// As de `LEARNED_SEARCH_ENV` que estão definidas (e não vazias) neste processo.
+pub fn learned_search_env_set() -> Vec<&'static str> {
+    LEARNED_SEARCH_ENV
+        .into_iter()
+        .filter(|name| var(name).is_some())
+        .collect()
+}
+
 impl Config {
     /// Lê o ambiente. Valor que não é número é erro (melhor não subir do que subir com outro teto).
     pub fn from_env() -> Result<Config, String> {

@@ -8,6 +8,15 @@ de diferenças conhecidas de `comparar_bots.py` (seção 7 de `docs/pesquisa/ser
 Uso (o Python da referência tem o `websockets`):
   $REF/.venv/bin/python tools/servidor/gravar_bots.py <porta> <saida.jsonl> [decisoes]
       [--cenario 1x1|2x2|bots] [--silencio S] [--varia] [--rollback-a-cada N] [--sem-tabela]
+      [--bot random|heuristic|ismcts] [--iteracoes N] [--prazo S] [--tempo S]
+      [--vermelho A,B] [--azul C,D]
+
+`--bot` é o tipo de todo herói de bot (padrão `random`); com `ismcts`, `--iteracoes` e `--prazo`
+(`decision_timeout_seconds`, no máximo 15) vão no `search`. `--vermelho` e `--azul` trocam os heróis
+do cenário (o humano é sempre o primeiro vermelho; no `bots` ninguém é humano). `--tempo S`: quanto
+a partida só de bots pode durar (padrão 60 s ou o número de decisões): o Python com `ismcts` gasta
+segundos por decisão, e a partida é cortada aí; os dois logs se comparam até onde o menor chega
+(`cruzar_log.py --iguais --prefixo`).
 
 Cenários (a partida criada é sempre a **primeira** do servidor: a semente fixa só vale para ela):
 - `1x1` (padrão): o humano é a Arien (vermelho) e o bot aleatório é o Brogan. O humano responde só o
@@ -25,7 +34,8 @@ upgrade e pelo desfazer: o desfazer congela depois da resposta automática de um
 Python, que gasta CPU).
 
 A tabela de criação (REST) vem depois da partida: cada caso é `POST /games` com um `bots` e sai numa
-linha `nome status corpo`. Os casos de `ismcts` válidos criam partida no Python e saem 400 no Rust.
+linha `nome status corpo`. Os casos válidos de `heuristic` e `ismcts` criam a partida nos dois (201);
+o que o Rust ainda não joga (`artifact`, `leaf_mode: "immediate"`) sai 400 no Rust.
 """
 
 import argparse
@@ -47,6 +57,12 @@ _args.add_argument("--silencio", type=float, default=0.15, metavar="S")
 _args.add_argument("--varia", action="store_true")
 _args.add_argument("--rollback-a-cada", type=int, default=0, metavar="N")
 _args.add_argument("--sem-tabela", action="store_true")
+_args.add_argument("--bot", choices=["random", "heuristic", "ismcts"], default="random")
+_args.add_argument("--iteracoes", type=int, default=0, metavar="N")
+_args.add_argument("--prazo", type=float, default=None, metavar="S")
+_args.add_argument("--tempo", type=float, default=None, metavar="S")
+_args.add_argument("--vermelho", default=None, metavar="A,B")
+_args.add_argument("--azul", default=None, metavar="C,D")
 _opts = _args.parse_args()
 PORT = _opts.port
 OUT = _opts.saida
@@ -58,7 +74,19 @@ ROLLBACK_EVERY = _opts.rollback_a_cada
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}"
 
-RANDOM = {"kind": "random"}
+def bot_spec():
+    spec = {"kind": _opts.bot}
+    search = {}
+    if _opts.iteracoes:
+        search["iterations"] = _opts.iteracoes
+    if _opts.prazo is not None:
+        search["decision_timeout_seconds"] = _opts.prazo
+    if search:
+        spec["search"] = search
+    return spec
+
+
+RANDOM = bot_spec()
 SCENARIOS = {
     "1x1": {
         "red": ["Arien"],
@@ -79,6 +107,19 @@ SCENARIOS = {
         "human": None,
     },
 }
+
+
+def scenario():
+    """O cenário escolhido, com os heróis trocados por `--vermelho` e `--azul`: o humano é o primeiro
+    vermelho e todo outro herói é bot (no `bots`, todos)."""
+    plan = dict(SCENARIOS[SCENARIO])
+    if _opts.vermelho or _opts.azul:
+        plan["red"] = _opts.vermelho.split(",") if _opts.vermelho else plan["red"]
+        plan["blue"] = _opts.azul.split(",") if _opts.azul else plan["blue"]
+        ids = [f"hero_{name.lower()}" for name in plan["red"] + plan["blue"]]
+        plan["human"] = None if SCENARIO == "bots" else ids[0]
+        plan["bots"] = {i: RANDOM for i in ids if i != plan["human"]}
+    return plan
 
 
 def http(method, path, body=None):
@@ -156,7 +197,7 @@ INT_CASES = [
     {"horizon": 3}, {"horizon": "3"}, {"horizon": 3.0}, {"horizon": 3.5}, {"horizon": None}, {"horizon": -1},
     {"horizon": 11},
     {"policy_source": "x"}, {"policy_source": "learned"}, {"policy_source": None}, {"policy_source": 5},
-    {"leaf_mode": "x"}, {"leaf_mode": ["a"]},
+    {"leaf_mode": "x"}, {"leaf_mode": ["a"]}, {"leaf_mode": "immediate"}, {"leaf_mode": "bounded_continuation"},
     {"value_source": "x", "policy_source": "y", "leaf_mode": "z", "horizon": 99, "iterations": 0},
     {"zzz": 1, "aaa": 2, "iterations": 0},
     {"foo": 1},
@@ -235,7 +276,7 @@ def creation_table():
 
 
 async def main():
-    plan = SCENARIOS[SCENARIO]
+    plan = scenario()
     status, text = http(
         "POST",
         "/games",
@@ -299,7 +340,7 @@ async def main():
     refused_ids = set()
     if human is None:
         # Só bots: espera o fim (ou o teto de tempo) e conta o que o espectador viu.
-        limit = time.monotonic() + max(60, MAX_DECISIONS)
+        limit = time.monotonic() + (_opts.tempo if _opts.tempo else max(60, MAX_DECISIONS))
         while time.monotonic() < limit:
             await asyncio.sleep(0.5)
             st = latest.get("spectator")
@@ -315,29 +356,32 @@ async def main():
             if st is not None and not st.get("winner"):
                 req = st.get("input_request")
                 view = st["view"]
-                n += 1
+                # O número do envio só anda quando algo é enviado: as voltas à toa do laço (esperar o
+                # bot) variam de um servidor para o outro e não podem mexer nos `client_action_id`.
+                cid = f"a{n + 1}"
                 undo = refusal = False
                 msg = None
                 if req is not None and ROLLBACK_EVERY and decisions >= next_rollback and req.get("can_rollback"):
-                    msg = {"type": "ROLLBACK", "client_action_id": f"a{n}"}
+                    msg = {"type": "ROLLBACK", "client_action_id": cid}
                     undo = True
                     rollbacks += 1
                     next_rollback = decisions + ROLLBACK_EVERY
                     other_choice = True
                 elif VARIA and req is not None and not req.get("can_rollback") and req["request_id"] not in refused_ids:
-                    msg = {"type": "ROLLBACK", "client_action_id": f"a{n}"}
+                    msg = {"type": "ROLLBACK", "client_action_id": cid}
                     undo = refusal = True
                     refused_ids.add(req["request_id"])
                 elif req is not None:
                     i = -1 if other_choice else (decisions * 5 + 3 if VARIA else 0)
                     msg = {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
-                           "selection": pick(req, human, i), "client_action_id": f"a{n}"}
+                           "selection": pick(req, human, i), "client_action_id": cid}
                     other_choice = False
                 elif view["phase"] == "PLANNING":
                     me = own_hero(view, human)
                     if me["current_turn_card"] is None and me["hand"]:
-                        msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": f"a{n}"}
+                        msg = {"type": "COMMIT_CARD", "card_id": me["hand"][0]["id"], "client_action_id": cid}
                 if msg is not None:
+                    n += 1
                     if not refusal:
                         latest.pop(human, None)
                     last_rx[0] = time.monotonic()

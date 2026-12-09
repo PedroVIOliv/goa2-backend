@@ -4,7 +4,8 @@
 //! atômico lido por quem escreve uma linha (`live::log`, `live::info`, `live::error`). Nada de
 //! biblioteca de log: a linha vai para o `stderr`.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Os níveis do `logging`, do mais falante ao mais calado.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,10 +55,34 @@ pub fn enabled(level: Level) -> bool {
     level as u8 >= LEVEL.load(Ordering::Relaxed)
 }
 
+/// Só para teste: com isto ligado, as linhas escritas também ficam guardadas (`captured`).
+static CAPTURING: AtomicBool = AtomicBool::new(false);
+static CAPTURED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Liga ou desliga a captura das linhas (ligar zera o que havia). Os testes de um mesmo processo
+/// dividem o log: cada um filtra pelo `game=` da sua partida.
+pub fn capture(on: bool) {
+    if let Ok(mut lines) = CAPTURED.lock() {
+        lines.clear();
+    }
+    CAPTURING.store(on, Ordering::Relaxed);
+}
+
+/// As linhas guardadas desde `capture(true)`.
+pub fn captured() -> Vec<String> {
+    CAPTURED.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
 /// Escreve a linha se o nível pede: `ERROR: goa2-server: mensagem`.
 pub fn emit(level: Level, message: &str) {
     if enabled(level) {
-        eprintln!("{}: goa2-server: {message}", level.name());
+        let line = format!("{}: goa2-server: {message}", level.name());
+        eprintln!("{line}");
+        if CAPTURING.load(Ordering::Relaxed)
+            && let Ok(mut lines) = CAPTURED.lock()
+        {
+            lines.push(line);
+        }
     }
 }
 

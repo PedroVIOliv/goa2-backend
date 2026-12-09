@@ -483,12 +483,10 @@ pub fn count_rewinds(decisions: &[Value]) -> u64 {
 fn rebuild(
     setup: &Setup,
     decisions: &[Value],
-    upto: usize,
-    epoch: u64,
+    (upto, epoch): (usize, u64),
     board: Board,
     heroes: &[HeroDef],
-    options: GameOptions,
-    tracks_reveals: bool,
+    (options, tracks_reveals): (GameOptions, bool),
 ) -> Result<Replayed, ReplayError> {
     let live = effective_indices(decisions, upto)?;
     let mut replayed = build_tracking(setup, board, heroes, options, epoch, tracks_reveals)?;
@@ -534,12 +532,10 @@ pub fn restore_tracking(
     rebuild(
         setup,
         decisions,
-        decisions.len(),
-        epoch,
+        (decisions.len(), epoch),
         board,
         heroes,
-        options,
-        tracks_reveals,
+        (options, tracks_reveals),
     )
 }
 
@@ -576,11 +572,9 @@ pub fn rewind_tracking(
     rebuild(
         setup,
         decisions,
-        to,
-        epoch,
+        (to, epoch),
         board,
         heroes,
-        options,
-        tracks_reveals,
+        (options, tracks_reveals),
     )
 }

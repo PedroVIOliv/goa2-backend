@@ -917,7 +917,13 @@ mod tests {
             &mut errors,
         );
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(got[0].1.unsupported(), Some("a learned search ('artifact')"));
-        assert_eq!(BotSpec::from_json(&got[0].1.to_json()), Some(got[0].1.clone()));
+        assert_eq!(
+            got[0].1.unsupported(),
+            Some("a learned search ('artifact')")
+        );
+        assert_eq!(
+            BotSpec::from_json(&got[0].1.to_json()),
+            Some(got[0].1.clone())
+        );
     }
 }

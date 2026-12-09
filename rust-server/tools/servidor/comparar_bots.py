@@ -1,14 +1,16 @@
 """Compara a saída de texto de `gravar_bots.py` no Python (referência) e no Rust.
 
 Cada caso da tabela de criação (`POST /games` com um `bots`) tem de dar o mesmo status e o mesmo
-corpo nos dois servidores. A única diferença permitida (seção 7 de `docs/pesquisa/servidor-rust.md`):
-`heuristic` e `ismcts` válidos criam a partida no Python (201) e saem 400 no Rust, com o texto
-"... is not supported by this server yet ...". O resto da saída (o que a partida jogou) tem de ser
-igual linha a linha; a sessão gravada (quadro a quadro) e os logs são conferidos por
-`comparar_sessoes.py` e `cruzar_log.py --iguais`.
+corpo nos dois servidores. `heuristic` e o `ismcts` clássico criam a partida nos dois (201). O que o
+Rust ainda não joga, o Python cria (201) e o Rust recusa com 400 e o texto "... does not play yet":
+- `search.artifact` (busca com modelo aprendido, fatia B11b): diferença proposital, listada;
+- `search.leaf_mode: "immediate"` (a aresta imediata da folha, fatia B11c): **pendência de
+  paridade**, contada à parte e dita no fim; sai com código 1 se `--sem-pendencia`.
+O resto da saída (o que a partida jogou) tem de ser igual linha a linha; a sessão gravada (quadro a
+quadro) e os logs são conferidos por `comparar_sessoes.py` e `cruzar_log.py --iguais`.
 
 Uso:
-  python3 tools/servidor/comparar_bots.py <python.txt> <rust.txt>
+  python3 tools/servidor/comparar_bots.py <python.txt> <rust.txt> [--sem-pendencia]
 
 Sai com código 1 se algo fora da lista diferir.
 """
@@ -18,7 +20,7 @@ import sys
 from collections import Counter
 
 TABLE_START = "== REST: bots na criação =="
-UNSUPPORTED = "is not supported by this server yet"
+UNSUPPORTED = "does not play yet"
 
 
 def read(path):
@@ -62,6 +64,7 @@ def main():
     rs_head, rs_table = read(sys.argv[2])
     diffs = []
     allowed = Counter()
+    pending = Counter()
     compared = 0
 
     # A parte da partida: o que a sonda imprimiu antes da tabela, linha a linha (o `game_id` é o
@@ -84,14 +87,13 @@ def main():
         if (pname, pbody) != (rname, rbody):
             diffs.append(("caso", a, b))
             continue
-        kinds = {
-            spec.get("kind")
-            for spec in (json.loads(pbody).get("bots") or {}).values()
-            if isinstance(spec, dict)
-        }
-        if pstatus == 201 and rstatus == 400 and UNSUPPORTED in rtext and kinds & {"heuristic", "ismcts"}:
-            allowed["heuristic/ismcts válido: o Python cria a partida, o Rust responde 400 com o texto claro"] += 1
-            continue
+        if pstatus == 201 and rstatus == 400 and UNSUPPORTED in rtext:
+            if "'artifact'" in rtext:
+                allowed["search.artifact (B11b, diferença proposital): o Python cria, o Rust responde 400"] += 1
+                continue
+            if "'immediate'" in rtext:
+                pending["leaf_mode 'immediate' (B11c): o Python cria, o Rust responde 400"] += 1
+                continue
         if pstatus == rstatus == 422 and big_int_only(ptext, rtext):
             allowed["inteiro além de 64 bits: o Python mede a faixa (less_than_equal), o Rust diz int_parsing_size"] += 1
             continue
@@ -100,10 +102,12 @@ def main():
     print(f"{compared} linhas comparadas ({len(py_table)} casos de criação)")
     for name, n in allowed.items():
         print(f"  diferença permitida ({n}x): {name}")
+    for name, n in pending.items():
+        print(f"  PENDÊNCIA DE PARIDADE ({n}x): {name}")
     for d in diffs:
         print("DIFERENÇA:", *d)
     print("OK" if not diffs else f"{len(diffs)} diferenças")
-    sys.exit(1 if diffs else 0)
+    sys.exit(1 if diffs or (pending and "--sem-pendencia" in sys.argv) else 0)
 
 
 main()
