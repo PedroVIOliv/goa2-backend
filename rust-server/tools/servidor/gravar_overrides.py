@@ -46,7 +46,13 @@ As partidas:
   zona, casa de origem, divisão e isolamento da topologia, barreira, cor nomeada) e o
   BASIC_ACTION_STAT_BONUS, com a rodada jogada por cima para os efeitos pesarem nas contas;
 - `melhoria-sem-opcoes`: o `UPGRADE_PHASE` com todo herói pendente só com cartas de nível III
-  (montado com `move_card`): o pedido sai sem opção e a resposta o repete.
+  (montado com `move_card`): o pedido sai sem opção e a resposta o repete;
+- `aborto-combate`, `repeticao-razzle-*`, `necromancia-refeita` (lote C): o `force_actor`, o
+  `place_entity` e o `move_entity` montam estados que o jogo comum não alcança (abortar a ação com
+  o combate já na pilha, a repetição de ação do herói de várias peças, o respawn por faixa refeito);
+- `torta-machado-corpo-a-corpo`, `torta-machado-a-distancia`, `torta-movimento` (lote C): a bateria
+  de respostas tortas (`selecoes_tortas.py`) a um `SELECT_NUMBER`, `SELECT_UNIT`, `SELECT_CARD` e
+  `SELECT_HEX` (passos `kind: "torta"`; o Rust recusa o que o Python aceita e pergunta de novo).
 """
 
 import argparse
@@ -58,11 +64,48 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import gravar_prejogo as gp  # noqa: E402  (a mesma pasta)
+from selecoes_tortas import QUEBRA_O_PYTHON, pode_andar, selecoes  # noqa: E402
 from automata.runtime.effects import register_all_effects
 from goa2.server import ws
 from pydantic_core import to_json
 
 tg = gp.tg
+
+
+def aceita(req, value):
+    """Se o passo do Python (`SelectStep.resolve`) tomaria `value` como uma escolha válida do pedido:
+    o `SKIP`, o número que o `int()` entende, a casa que o `Hex` entende e, nos outros tipos, a
+    opção oferecida (comparada como o `in` do Python, que iguala `True` a `1` e `2.0` a `2`)."""
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import parse_hex_selection
+
+    options = req.get("valid_options") or []
+    if value == "SKIP":
+        return True
+    try:
+        if req["type"] == "SELECT_NUMBER":
+            return value is not None and int(value) in options
+        if req["type"] == "SELECT_HEX":
+            parsed = parse_hex_selection(value)
+            return parsed is not None and parsed in [Hex(**o) for o in options]
+        return value in options
+    except (TypeError, ValueError):
+        return False
+
+
+def canonica(req, value):
+    """A escolha oferecida que o passo do Python entende por `value` (o que ele guarda no contexto)."""
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import parse_hex_selection
+
+    options = req.get("valid_options") or []
+    if value == "SKIP":
+        return "SKIP"
+    if req["type"] == "SELECT_NUMBER":
+        return int(value)
+    if req["type"] == "SELECT_HEX":
+        return next(o for o in options if Hex(**o) == parse_hex_selection(value))
+    return options[options.index(value)]
 
 
 class OvTable(gp.Table):
@@ -134,6 +177,56 @@ class OvTable(gp.Table):
             await self.say(who, {"type": "SUBMIT_INPUT", "request_id": req["request_id"],
                                  "selection": selection})
         raise SystemExit(f"{self.name}: o roteiro não chegou ao pedido")
+
+    async def torta(self, hero, tipo, *, walker=0):
+        """A bateria de respostas tortas (`selecoes_tortas.selecoes`) ao pedido em aberto, que tem de
+        ser do `tipo`. Cada resposta é um passo `kind: "torta"` com o que o Python respondeu. As que
+        o passo do Python aceitaria como escolha (`aceita`: o número que o `int()` entende, a casa
+        que o `Hex` entende, uma opção oferecida, o `SKIP`) andariam o jogo e mudariam o pedido: só
+        a de índice `walker` entre elas é mandada, por último, e a partida segue dali. O Rust
+        recusa a resposta torta que o Python aceita e pergunta de novo (diferença de propósito,
+        `docs/pesquisa/servidor-rust.md`, seção 7): o teste confere que o estado não mexe e que as
+        demais saídas batem."""
+        req = self.game.last_result.input_request.to_dict()
+        assert req["type"] == tipo, (req["type"], tipo)
+        cases = [(label, value) for label, value in selecoes(req) if label not in QUEBRA_O_PYTHON]
+        walking = [c for c in cases if aceita(req, c[1])]
+        sent = [c for c in cases if c not in walking] + walking[walker:walker + 1]
+        for label, value in sent:
+            now = self.game.last_result.input_request.to_dict()
+            step = await self._say_torta(hero, label, {
+                "type": "SUBMIT_INPUT", "request_id": now["request_id"], "selection": value})
+            step["asked"] = [req["type"], req.get("prompt")]
+            if step["outcome"].get("next") != step["asked"]:
+                # A resposta andou o passo: o Rust a recusa, e o teste manda no lugar dela a escolha
+                # que o Python entendeu, para as duas partidas seguirem juntas.
+                step["resync"] = canonica(req, value)
+                print(f"  torta {tipo} {label} andou: {step['outcome']} (escolha {step['resync']!r})")
+        print(f"  ({len(walking)} aceitas: {[w[0] for w in walking]})")
+        return len(sent)
+
+    async def _say_torta(self, hero, label, msg):
+        await gp.Table.say(self, hero, msg)
+        step = self.steps[-1]
+        reply = step.pop("reply")
+        for key in ("updates", "full"):
+            step.pop(key, None)
+        step["kind"] = "torta"
+        step["label"] = label
+        if reply["type"] == "ERROR":
+            step["outcome"] = {"type": "ERROR", "detail": reply["detail"]}
+        else:
+            # O pedido que sobra: o mesmo (perguntou de novo) ou outro (a resposta andou o passo).
+            asked = reply.get("input_request") or {}
+            step["outcome"] = {"type": reply["type"], "result_type": reply.get("result_type"),
+                               "next": [asked.get("type"), asked.get("prompt")]}
+        return step
+
+    async def answer(self, hero, selection):
+        """Uma resposta certa ao pedido em aberto."""
+        request = self.game.last_result.input_request.to_dict()
+        await self.say(hero, {"type": "SUBMIT_INPUT", "request_id": request["request_id"],
+                              "selection": selection})
 
     def norm(self, message):
         if message["type"] == "STATE_UPDATE":
@@ -852,6 +945,68 @@ async def necromancia_refeita(ref, workdir, full):
     return t
 
 
+async def _torta(ref, workdir, full, name, card, plan, walker=0):
+    """Respostas tortas a cada tipo de pedido de seleção, em partida armada: o Brogan (vermelho, ao
+    lado da Arien) joga uma carta dele posta na mão por override, e `plan(t)` responde até cada
+    pedido e roda a bateria. Os tipos: `SELECT_NUMBER` (o modo do Machado de Arremesso),
+    `SELECT_UNIT` (o alvo adjacente), `SELECT_CARD` (o descarte do ataque à distância) e
+    `SELECT_HEX` (o destino do movimento)."""
+    B, A = "hero_brogan", "hero_arien"
+    t = OvTable(ref, name, "forgotten_island", ["Brogan"], ["Arien"], "LONG", True, 20261320,
+                workdir, full)
+    ap = lambda family, op=None, args=None: t.propose_and_approve(B, A, family, op, args)  # noqa: E731
+    await ap("patch", "move_card", {"hero_id": B, "card_id": card, "zone": "hand"})
+    await ap("patch", "move_entity", {"entity_id": B, "hex": hex_dict(free_neighbors(t, A)[0])})
+    await t.say(B, {"type": "COMMIT_CARD", "card_id": card})
+    await t.say(A, {"type": "COMMIT_CARD", "card_id": gp.hand0(t, A)})
+
+    def choose(req):
+        if req["type"] == "CHOOSE_ACTION":
+            ids = [o["id"] for o in req["options"]]
+            wanted = ("ATTACK", "MOVEMENT") if req["player_id"] == B else ("HOLD", "CONFIRM")
+            return next((i for i in wanted if i in ids), None)
+        return None
+
+    async def until(tipo, prompt):
+        stop = lambda r: r["type"] == tipo and prompt in r["prompt"]  # noqa: E731
+        req = await t.play_until(stop, choose=choose)
+        assert req, f"{name}: o roteiro não chegou a {tipo} {prompt!r}"
+        return req
+
+    await plan(t, until, B, walker)
+    await t.play_until(lambda r: False, choose=choose)
+    t.close()
+    return t
+
+
+async def torta_machado_corpo_a_corpo(ref, workdir, full):
+    """`SELECT_NUMBER` (o modo do ataque) e `SELECT_UNIT` (o alvo adjacente)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_NUMBER", "attack mode")
+        assert await t.torta(B, "SELECT_NUMBER", walker=walker) > 20
+        await until("SELECT_UNIT", "adjacent unit")
+        assert await t.torta(B, "SELECT_UNIT") > 20
+    return await _torta(ref, workdir, full, "torta-machado-corpo-a-corpo", "throwing_axe", plan)
+
+
+async def torta_machado_a_distancia(ref, workdir, full):
+    """`SELECT_CARD` (o descarte opcional do ataque à distância)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_NUMBER", "attack mode")
+        await t.answer(B, 2)
+        await until("SELECT_CARD", "discard")
+        assert await t.torta(B, "SELECT_CARD") > 20
+    return await _torta(ref, workdir, full, "torta-machado-a-distancia", "throwing_axe", plan)
+
+
+async def torta_movimento(ref, workdir, full):
+    """`SELECT_HEX` (o destino do movimento)."""
+    async def plan(t, until, B, walker):
+        await until("SELECT_HEX", "")
+        assert await t.torta(B, "SELECT_HEX") > 20
+    return await _torta(ref, workdir, full, "torta-movimento", "mad_dash", plan)
+
+
 async def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, type=Path)
@@ -867,7 +1022,8 @@ async def main():
         for make in (valores_e_tabuleiro, fluxo_e_cartas, itens, pecas_razzle, votacao_2x2,
                      efeitos_completos, melhoria_sem_opcoes, aborto_combate,
                      repeticao_razzle_negada, repeticao_razzle_livre,
-                     repeticao_razzle_sem_pecas, necromancia_refeita):
+                     repeticao_razzle_sem_pecas, necromancia_refeita,
+                     torta_machado_corpo_a_corpo, torta_machado_a_distancia, torta_movimento):
             name = make.__name__.replace("_", "-")
             if a.only and a.only != name:
                 continue

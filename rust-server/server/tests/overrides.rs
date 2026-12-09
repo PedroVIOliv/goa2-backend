@@ -349,6 +349,115 @@ impl Rig {
     }
 }
 
+/// `[tipo, texto]` do pedido que uma mensagem (`ACTION_RESULT` ou `STATE_UPDATE`) traz.
+fn asked(message: &Value) -> Value {
+    let request = &message["input_request"];
+    json!([request["type"], request["prompt"]])
+}
+
+/// Uma resposta torta a um pedido de seleção (`kind: "torta"`, gravada por `OvTable.torta`).
+///
+/// O Python aceita qualquer `selection` e pergunta de novo (`INPUT_NEEDED`, mesmo pedido); o Rust a
+/// recusa com `ERROR "Invalid selection"` e o estado fica (diferença de propósito, seção 7 de
+/// `docs/pesquisa/servidor-rust.md`). Vale: (1) o mesmo erro, ou a mesma saída, nos dois; (2) o Rust
+/// recusa o que o Python re-pergunta, sem mexer no estado nem no log; (3) a resposta que o `int()` ou o
+/// `Hex` do Python entende como uma escolha (`true` como o número 1) andaria o passo só no Python: o
+/// Rust a recusa, e a escolha certa (`resync`) leva as duas partidas ao mesmo lugar, com o log do
+/// Python trocando a seleção torta pela certa.
+fn replay_torta(rig: &mut Rig, step: &Value, seat: usize, name: &str) {
+    let (n, label) = (step["n"].as_u64().unwrap(), step["label"].as_str().unwrap());
+    let at = |what: &str| format!("{name} passo {n} (resposta torta `{label}`): {what}");
+    let msg = rig.translate(seat, &step["msg"]);
+    rig.live.handle(Cmd::Text {
+        conn: seat as u64 + 1,
+        text: msg.to_string(),
+    });
+    let got = rig.drain();
+    let sender = &got[seat];
+    let refused = sender
+        .iter()
+        .find(|m| m["type"] == "ERROR")
+        .map(|m| m["detail"].as_str().unwrap_or_default().to_string());
+    let result = sender.iter().find(|m| m["type"] == "ACTION_RESULT");
+    let want = &step["outcome"];
+    let mut logged = rig.new_log_records();
+    let mut expected_log = step["log"].clone();
+    match (want["type"].as_str().unwrap(), refused, result) {
+        ("ERROR", Some(detail), _) => {
+            assert_eq!(
+                detail,
+                want["detail"].as_str().unwrap(),
+                "{}",
+                at("texto do erro")
+            );
+            assert_eq!(Value::Array(logged), step["log"], "{}", at("log"));
+        }
+        ("ACTION_RESULT", None, Some(result)) => {
+            assert_eq!(
+                result["result_type"],
+                want["result_type"],
+                "{}",
+                at("result_type")
+            );
+            assert_eq!(asked(result), want["next"], "{}", at("pedido seguinte"));
+            assert_eq!(Value::Array(logged), step["log"], "{}", at("log"));
+        }
+        ("ACTION_RESULT", Some(detail), _) => {
+            assert_eq!(
+                detail,
+                "Invalid selection",
+                "{}",
+                at("o Rust devia recusar")
+            );
+            assert!(
+                logged.is_empty(),
+                "{}",
+                at("o Rust recusou e não devia logar")
+            );
+            if step.get("resync").is_some() {
+                let again = rig.translate(
+                    seat,
+                    &json!({"type": "SUBMIT_INPUT", "request_id": "CURRENT", "selection": step["resync"]}),
+                );
+                rig.live.handle(Cmd::Text {
+                    conn: seat as u64 + 1,
+                    text: again.to_string(),
+                });
+                let got = rig.drain();
+                let result = got[seat]
+                    .iter()
+                    .find(|m| m["type"] == "ACTION_RESULT")
+                    .unwrap_or_else(|| panic!("{}", at("a escolha certa devia andar o passo")));
+                assert_eq!(
+                    result["result_type"],
+                    want["result_type"],
+                    "{}",
+                    at("result_type")
+                );
+                assert_eq!(asked(result), want["next"], "{}", at("pedido seguinte"));
+                logged = rig.new_log_records();
+                expected_log[0]["sel"] = step["resync"].clone();
+                assert_eq!(Value::Array(logged), expected_log, "{}", at("log"));
+            } else {
+                // Re-perguntou o mesmo pedido: o Python guardou a resposta torta no log, o Rust não.
+                assert_eq!(
+                    want["next"],
+                    step["asked"],
+                    "{}",
+                    at("o Python andou sem `resync`")
+                );
+            }
+        }
+        (kind, refused, _) => panic!("{}", at(&format!("Python {kind}, Rust {refused:?}"))),
+    }
+    assert_eq!(
+        digest(&rig.live.game, &rig.live.st),
+        step["digest"],
+        "{}",
+        at("resumo do estado")
+    );
+}
+
 fn replay_fixture(name: &str) {
     let lines = fixture(name);
     let mut rig = Rig::new(name, &lines[0]);
@@ -363,6 +472,11 @@ fn replay_fixture(name: &str) {
                 step["msg"]["type"]
             )
         };
+        if step["kind"] == "torta" {
+            replay_torta(&mut rig, step, seat, name);
+            logged_total += 1;
+            continue;
+        }
         let msg = rig.translate(seat, &step["msg"]);
         rig.live.handle(Cmd::Text {
             conn: seat as u64 + 1,
@@ -508,4 +622,19 @@ fn repeat_by_a_multi_piece_hero_without_pieces_matches_python() {
 #[test]
 fn lane_bound_respawn_redone_by_overrides_matches_python() {
     replay_fixture("necromancia-refeita");
+}
+
+#[test]
+fn crooked_answers_to_a_number_and_a_unit_request_match_python() {
+    replay_fixture("torta-machado-corpo-a-corpo");
+}
+
+#[test]
+fn crooked_answers_to_a_card_request_match_python() {
+    replay_fixture("torta-machado-a-distancia");
+}
+
+#[test]
+fn crooked_answers_to_a_hex_request_match_python() {
+    replay_fixture("torta-movimento");
 }

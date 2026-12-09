@@ -1193,15 +1193,10 @@ impl Registry {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     _ => None,
                 };
-                // Sem arquivo é sem jogo (o Python também larga a partida sem save).
-                if last.is_none_or(|t| game_ttl.is_some_and(|ttl| now - t > ttl.as_secs_f64())) {
-                    stale.push(id);
-                    continue;
-                }
-                let Ok(meta) = Meta::read(&meta_path) else {
-                    continue;
-                };
-                if !meta.joined
+                // O laço de 5 minutos do Python (a partida que ninguém abriu) roda antes do de 1 hora
+                // (a idade): a que é as duas coisas sai como não aberta, e o log vai junto.
+                if let Ok(meta) = Meta::read(&meta_path)
+                    && !meta.joined
                     && connections == 0
                     && !finished
                     && meta.created_at <= now - UNJOINED_TTL.as_secs_f64()
@@ -1209,6 +1204,11 @@ impl Registry {
                     && store::read_log(&log_path).is_ok_and(|log| log.decisions.is_empty())
                 {
                     unjoined.push(id);
+                    continue;
+                }
+                // Sem arquivo é sem jogo (o Python também larga a partida sem save).
+                if last.is_none_or(|t| game_ttl.is_some_and(|ttl| now - t > ttl.as_secs_f64())) {
+                    stale.push(id);
                 }
             }
             (stale, unjoined)
