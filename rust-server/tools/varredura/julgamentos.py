@@ -264,6 +264,7 @@ NAO_COBERTO = {
 ALC = "reachable, no proof: "
 GUARDA = "guard: "
 V12 = "unreachable in version 12: "
+RIG = "redone by the clock rig (`gravar_relogio.py`, with a fake clock; checked by `server/tests/clock.rs`): "
 
 
 def _veredito(classe, nota, *chaves):
@@ -415,7 +416,6 @@ _ALC_LINHAS = {
     "engine/rules.py::can_perform_card_primary": "skill-only card (`ActionType.SKILL`)",
     "engine/rules.py::find_reachable_hexes": "range with no free neighbors and an obstacle in the way",
     "engine/rules.py::find_reachable_with_mines": "range with an enemy mine in the way (`is_enemy_mine`)",
-    "engine/session.py::GameSession._determine_winner": "winner by the life counters (the whole function never runs: the end by counter comes by another path)",
     "engine/session.py::GameSession.rollback": "undo with no snapshot raises `ValueError` (REST 400, WS `ERROR`)",
     "engine/setup.py::_normalize_game_type": "`game_type` outside QUICK/LONG raises `ValueError`; Rust checks it in `POST /games`",
     "engine/setup.py::GameSetup.create_game": "seed derived from the id when no `seed` comes (146, 155) and a map with no lane (160)",
@@ -445,9 +445,7 @@ _ALC_LINHAS = {
     "engine/steps/effects.py::OfferPassiveStep.resolve": "passive granted by another card's effect (`provider_effect`)",
     "engine/steps/markers.py::PlaceTokenStep.resolve": "a tile with a token already placed reuses the token (`output_key`)",
     "engine/steps/markers.py::PlaceTokensInLineStep.resolve": "origin from `origin_key` or from the actor",
-    "engine/steps/markers.py::PlaceTurretStep.resolve": "checked in the version 6 reading: the two builds (Trinkets, Salvage and Redeploy) carry `owner_id`, come from a mandatory free-tile `SelectStep`; 796 remains (the step skipped by `active_if_key` when the chosen option is not the one that places the Turret: reachable, the staged Trinkets game that chooses option 2 or 3 is missing); 800, 807-808, 812 and 814 are guards",
     "engine/steps/markers.py::RemoveTurretStep.resolve": "`output_key` output with the Turret removed",
-    "engine/steps/movement.py::MinePathChoiceStep._get_moving_unit_id": "who moves coming from `unit_key`",
     "engine/steps/movement.py::MinePathChoiceStep.resolve": "with no mine on the path and a malformed choice it asks again",
     "engine/steps/movement.py::MoveUnitStep.resolve": "movement blocked by validation (`move_validation`), with an abort if mandatory",
     "engine/steps/movement.py::PlaceUnitStep.resolve": "who is placed coming from the actor",
@@ -471,11 +469,9 @@ _ALC_LINHAS = {
     "engine/steps/spells.py::RemovePreparedSpellsStep._caster_id": "caster coming from `caster_key` or from the actor",
     "engine/steps/spells.py::RemovePreparedSpellsStep.resolve": "choice request of the spells to remove (304) and end with events (324)",
     "engine/steps/spells.py::WishSequenceStep.resolve": "the Wish sequence (grimoire owner and allowed spells)",
-    "engine/steps/utility.py::ApplyAfterAttackCardTextStep.resolve": "target recorded as the defender (1071-1076)",
     "engine/steps/utility.py::CheckAdjacencyStep.resolve": "unit A coming from `unit_a_key`",
     "engine/steps/utility.py::CheckUnitTypeStep.resolve": "expected type `MINION` and unknown type (false default)",
     "engine/steps/utility.py::CombineBooleanContextStep.resolve": "`OR` operation and unknown operation (`AND` default)",
-    "engine/steps/utility.py::ComputeDistanceStep.resolve": "distance to a literal hex or to another unit (322-333)",
     "engine/validation_effects.py::EffectValidationMixin._get_origin_hex": "origin of the effect's scope (`scope.origin_hex`)",
     "engine/validation_effects.py::EffectValidationMixin._get_zone_for_hex": "zone of the tile of a zone-scope effect",
     "engine/validation_effects.py::EffectValidationMixin._matches_affects_filter": "checked in version 5 (`efeitos-filtros`: a global `target_prevention` per `affects` variant, with the attack action offered or not checked at each move); 145 (vanished source or target) and 182 (unknown filter) remain: guards",
@@ -489,8 +485,6 @@ _ALC_LINHAS = {
     "scripts/tigerclaw_effects.py::EvadeEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/tigerclaw_effects.py::SidestepEffect.build_defense_steps": "defense marked `defense_invalid`",
     "scripts/wasp_effects.py::ReflectProjectilesEffect.build_defense_steps": "defense marked `defense_invalid`",
-    "server/draft_registry.py::DraftRegistry.remove": "remove the draft from the registry",
-    "server/draft_ws.py::draft_ws": "WebSocket on a nonexistent draft closes with 4004",
     "server/rate_limit.py::CreationLimiter._expire": "an old hit leaves the one-hour window",
     "server/rate_limit.py::CreationLimiter._maybe_sweep": "the limiter's sweep after growing",
     "server/rate_limit.py::CreationLimiter.retry_after": "an IP with no hit in the window is forgotten",
@@ -499,7 +493,6 @@ _ALC_LINHAS = {
     "server/routes_games.py::pass_turn": "`PASS` with an expired clock (388) and the happy path of `pass` through REST (400-408)",
     "server/routes_games.py::rollback_action": "undo with no snapshot answers 400",
     "server/routes_overrides.py::_decision_label": "decision labels `pass`, hidden card and read failure",
-    "server/routes_overrides.py::get_override_history": "nonexistent game (404) and empty history",
     "server/routes_replays.py::_get_cursor": "cursor reused when the log only grew (111-116) and cache eviction (123)",
     "server/routes_replays.py::_game_lock": "eviction from the lock cache (90)",
     "server/routes_replays.py::get_replay_meta": "log with no `setup` header answers 422",
@@ -515,8 +508,6 @@ _ALC_LINHAS = {
     "server/ws.py::_capture_broadcast": "the player whose turn it is goes first (297) and `client_action_id` in the message (313)",
     "server/ws.py::_handle_commit_card": "missing hero answers `Hero not found` (454)",
     "server/ws.py::_handle_override_message": "pausing with no clock, pausing a stopped game and applying the proposal (857-875)",
-    "server/ws.py::game_ws": "nonexistent game closes with 4004 (921-923), `POINTER` with `target_hero_id` and `zone` (1040-1041), clock expired on the move (1116, 1154) and out-of-order message errors (991, 1016, 1020, 1201-1202, 1260-1266)",
-    "server/ws.py::broadcast": "standalone broadcast (`broadcast`), with no caller in the probes' routes",
 }
 for _k, _n in _ALC_LINHAS.items():
     _veredito("1", ALC + _n, _k)
@@ -565,6 +556,24 @@ _veredito("3", V12 + "the two builders (Trinkets' Salvage and Redeploy, `trinket
           "`is_terrain or is_occupied`) and carry `active_if_key` equal to `hex_key`; so an empty key (800), an occupied tile (807-808) and a "
           "step skipped inside `resolve` (796, `process_stack` already skips it) never happen, and both builders pass `owner_id` (812, 814)",
           "engine/steps/markers.py::PlaceTurretStep.resolve")
+
+# Batch E (version 7), the server: dead code, race-only lines and the lines of the clock loop that the rig redoes.
+_veredito("3", V12 + "no caller outside Python's own tests (the live routes and the background loops send through `_capture_broadcast` "
+          "and `_send_captured_broadcast`)", "server/ws.py::broadcast")
+_veredito("3", V12 + "no caller (a draft is never removed from the registry; the cleanup only knows games)",
+          "server/draft_registry.py::DraftRegistry.remove")
+_veredito("3", V12 + "103-105: `resolve_token` only answers with a draft that is in the registry and `registry.get` runs right after it with "
+          "no `await` in between, so the draft cannot have gone", "server/draft_ws.py::draft_ws")
+_veredito("3", V12 + "114-115: the `PlayerDep` that runs before the route already answers 403 for a game that is not in the registry "
+          "(recorded in `sonda_mesa.py`: `/games/naoexiste/overrides/history` gives 403 on both servers); 118 was recorded "
+          "(`disco.py --roteiro permissao`: the game whose log could not be created answers an empty history on both)",
+          "server/routes_overrides.py::get_override_history")
+_veredito("3", V12 + "format 1 shares (one file per position) only exist in links written by old Python versions; the share that is baked "
+          "today is always in groups (`position_path` is already in this class)", "server/shares.py::_position_name")
+_veredito("3", RIG + "1116 (the decision that lost the race to the deadline answers `Decision already timed out`: the rig has 234 of them), "
+          "1154 (the automatic events of the deadline go into the `ACTION_RESULT`), 1260 and 1266 (the same events broadcast when the "
+          "message is refused). 1201-1202 is a guard: the sender's own socket is in `ws_connections`, so the `else` of the fan-out "
+          "never runs", "server/ws.py::game_ws")
 
 _veredito("4", "tool: only `scripts/replay.py` (and the clock telemetry for analysis) uses it; no route calls it",
           "server/replay.py::replay_game", "server/replay.py::load_clock_telemetry")

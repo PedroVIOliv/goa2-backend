@@ -16,7 +16,9 @@ What it does, with Arien, Brogan and a spectator connected:
 - the `pause` proposal in a game with no clock (refused);
 - a proposal that nobody votes on and expires (`_expire_override`), and a vote on it afterwards;
 - Brogan's hand taken to the discard by overrides (a vote each) and `POST /pass` for him: the only way to have a hero
-  who can pass by REST (`pass_turn`); the same call with a full hand, from the other hero, is refused.
+  who can pass by REST (`pass_turn`); the same call with a full hand, from the other hero, is refused;
+- with only Arien still connected, a proposal is applied at once (the proposer's own yes is the majority);
+- at the end, the decision history seen by the three, the rollback, and the replay of the game walked decision by decision.
 
 Each line of the output is `{"n", "rotulo", "metodo", "caminho", "status", "corpo"}`. The drawn ids become `<id1>`...; the
 views, a hash of their content. Respects the work PC's rule: the server comes up with `taskset -c 4-7,12-15 nice -n 19`.
@@ -85,6 +87,7 @@ def start():
         ("GOA2_BUG_REPORT_DIR", "bug_reports"), ("GOA2_SHARE_DIR", "shares")]}
     env = dict(os.environ)
     env["GOA2_OVERRIDE_TIMEOUT_SECONDS"] = "2"
+    env["GOA2_REPLAY_API"] = "1"  # the replay routes open (no admin token) for the walk at the end
     if PY:
         env.update({"PYTHONHASHSEED": "0", "PYTHONPATH": f"{REF}/src"})
         launch = shlex.split(os.environ.get("GOA2_PY_LAUNCH", sys.executable))
@@ -245,6 +248,18 @@ class Table:
 GAMES_ID = [""]
 
 
+def replay_state(body):
+    """What matters from `/replays/{id}/state`: the position, the winner and a hash of the whole omniscient view."""
+    return {"position": body["position"], "winner": body["winner"], "view": digest(body["view"])}
+
+
+def replay_meta(body):
+    kinds = {}
+    for d in body["decisions"]:
+        kinds[d["type"]] = kinds.get(d["type"], 0) + 1
+    return {"setup": sorted(body["setup"]), "decisions": len(body["decisions"]), "types": kinds}
+
+
 def own_hero(view, hero_id):
     for team in view["teams"].values():
         for hero in team["heroes"]:
@@ -267,14 +282,28 @@ async def scenario():
     await table.open("arien", me["hero_arien"])
     await table.open("brogan", me["hero_brogan"])
     await table.open("spectator", spectator)
+    await table.wait(1.0)  # what the connections announce settles before the first step starts to listen (a loaded machine)
     await table.step("the three connect", [])
     _, view = call("", "GET", path, token=me["hero_arien"], quiet=True)
     card = own_hero(view["view"], "hero_arien")["hand"][0]["id"]
 
+    # Before any card is committed a hero may move his starting space: the log records it (`starting_position`).
+    position = view["view"].get("starting_position") or {"destinations": []}
+    if position["destinations"]:
+        await table.step("Arien moves his starting space", [("arien", {"type": "STARTING_POSITION", "op": "move",
+                                                                        "destination": position["destinations"][0]})])
+        await table.step("Arien asks for the same space again (refused)", [("arien", {"type": "STARTING_POSITION", "op": "move",
+                                                                                      "destination": position["destinations"][0]})])
     ping_hex = {"type": "PING", "target": {"kind": "HEX", "hex": {"q": 0, "r": 0, "s": 0}}}
     ping_card = lambda hero: {"type": "PING", "target": {"kind": "CARD", "hero_id": hero, "zone": "CURRENT"}}  # noqa: E731
     pointer = {"type": "POINTER", "x": 1.5, "z": -2}
     await table.step("Arien commits a card", [("arien", {"type": "COMMIT_CARD", "card_id": card, "client_action_id": "c1"})])
+    # A second commit by a hero who already committed (`commit_card`: one card per turn), and a card that is not in his hand.
+    second = own_hero(view["view"], "hero_arien")["hand"][1]["id"]
+    await table.step("Arien commits a second card (refused)", [("arien", {"type": "COMMIT_CARD", "card_id": second})])
+    call("Arien commits a second card through REST (refused)", "POST", path + "/cards", token=me["hero_arien"],
+         body={"card_id": second}, show=lambda b: b)
+    await table.step("Brogan commits a card that is not in his hand", [("brogan", {"type": "COMMIT_CARD", "card_id": card})])
     # The cards on the table are pinged only in planning; the spacing between two pings is 0.45 s.
     await table.step("PING at Arien's card that is on the table", [("arien", ping_card("hero_arien"))])
     await table.wait(0.5)
@@ -321,7 +350,30 @@ async def scenario():
     call("the view of Brogan afterwards", "GET", path, token=me["hero_brogan"],
          show=lambda b: {"phase": b["view"]["phase"], "round": b["view"]["round"], "turn": b["view"]["turn"],
                          "view": digest(b["view"]), "request": (b.get("input_request") or {}).get("type")})
+    # With only one player connected the proposer's own yes is the majority: the proposal is applied at once.
+    await table.seats["brogan"].ws.close()
+    await table.seats["spectator"].ws.close()
+    await table.wait(0.3)
+    await table.step("Arien alone proposes a change of gold: his vote is the majority", [
+        ("arien", {"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_gold", "client_action_id": "o9",
+                   "args": {"hero_id": "hero_arien", "value": 9}})])
     await table.close()
+    # The decision history, as each of the three sees it (the card labels follow what each is entitled to), and the
+    # rollback with nothing to undo (`rollback_action`: 400 for the actor, 403 for the other, 403 for the spectator).
+    for who, token in (("Arien", me["hero_arien"]), ("Brogan", me["hero_brogan"]), ("the spectator", spectator)):
+        call(f"the decision history seen by {who}", "GET", path + "/overrides/history", token=token, show=lambda b: b)
+    call("the decision history of a game that does not exist", "GET", "/games/naoexiste/overrides/history", token=me["hero_arien"])
+    _, now = call("", "GET", path, token=me["hero_arien"], quiet=True)
+    actor = now["view"].get("current_actor_id")
+    for who, token in (("Arien", me["hero_arien"]), ("Brogan", me["hero_brogan"]), ("the spectator", spectator)):
+        call(f"rollback with nothing to undo by {who} (the actor is {actor})", "POST", path + "/rollback", token=token,
+             show=lambda b: b)
+    # The log of the game, walked decision by decision: every kind of decision above (a starting space, commits, passes,
+    # patches) goes through `_apply_decision` of the replay, and the omniscient views must agree.
+    call("the replay's metadata", "GET", f"/replays/{game}", show=replay_meta)
+    _, meta = call("", "GET", f"/replays/{game}", quiet=True)
+    for k in range(len(meta["decisions"]) + 1):
+        call(f"replay state at decision {k}", "GET", f"/replays/{game}/state?decision={k}", show=replay_state)
     return game
 
 
