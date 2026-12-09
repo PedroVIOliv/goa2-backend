@@ -33,7 +33,7 @@ use crate::model::HybridModel;
 use goa2::domain::state::{Game, State};
 use goa2::domain::wire::{Events, selection_json};
 use goa2::py::PyRandom;
-use goa2_bot::Thumb;
+use goa2_bot::{Memos, Thumb};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Semaphore, mpsc};
@@ -59,6 +59,11 @@ pub struct BotSide {
     /// The simple rule of thumb of each `ismcts` hero, `bounded_compute`'s fallback one:
     /// born on the first fallback and stays (like Python's `_bot_fallback_agents`).
     fallbacks: Vec<Option<Box<Thumb>>>,
+    /// The game's text notebooks, one for the whole game: the rules of thumb of all its bot heroes
+    /// (and the fallbacks) drink from the same ones, as the generator's agent does. Born on the first
+    /// decision of a `heuristic` or `ismcts` hero (a game of `random` bots never has them) and bounded
+    /// (a few bytes per card); they die with the game.
+    memos: Option<Memos>,
     game_id: String,
     /// What the process gives the search: `GOA2_SEARCH_WORKERS` (the threads that search each `ismcts`
     /// decision) and the hybrid leaf's network.
@@ -141,6 +146,7 @@ impl BotSide {
             has_human: heroes.len() < game.heroes.len(),
             brains: heroes.iter().map(|_| None).collect(),
             fallbacks: heroes.iter().map(|_| None).collect(),
+            memos: None,
             specs: bots.into_iter().map(|(_, spec)| spec).collect(),
             heroes,
             seeds,
@@ -344,10 +350,11 @@ impl Live {
         if kind != BotKind::Random {
             let settings = bot.specs[slot].search_settings();
             let seed = bot.seeds[slot] as u64;
+            let memos = bot.memos.get_or_insert_with(|| Memos::new(game)).clone();
             let brain = match bot.brains[slot].take() {
                 Some(brain) => brain,
                 // The hero's first decision, or the thread lost the agent: it is born from the seed.
-                None => match Brain::build_in(game, kind, &settings, seed, &bot.env) {
+                None => match Brain::build_in(game, kind, &settings, seed, &bot.env, &memos) {
                     Some(brain) => Box::new(brain),
                     None => return,
                 },
@@ -362,6 +369,7 @@ impl Live {
             play = Some(Play {
                 ctx: Ctx {
                     game: Arc::clone(game),
+                    memos,
                     st: Arc::new(bot_view(st)),
                     owned: bots::owned_for(game, st, &owed, &bot.heroes),
                     owed: owed.clone(),
