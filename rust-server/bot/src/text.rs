@@ -22,6 +22,10 @@ use goa2::engine::steps::{Step, spells};
 use goa2::engine::topology;
 use goa2::engine::{Frame, Sel, UnitRef, rules};
 
+/// `_PICK_LOOKAHEAD`: quantos passos depois da escolha se leem (o resto de uma carta é um punhado,
+/// e então vêm os do turno).
+const PICK_LOOKAHEAD: usize = 15;
+
 /// A exceção do Python que `_text_open` engole (`int(inf)` numa distância sem caminho): a leitura
 /// inteira vira "não lido".
 struct Raised;
@@ -177,7 +181,10 @@ impl Thumb {
         spells_out: Option<&mut Vec<CardId>>,
     ) -> Option<bool> {
         let out = self.text_open_untraced(game, st, hero, card, spells_out);
-        if let Some(trace) = self.text_trace.as_mut() {
+        // Só a decisão de fora é gravada: a leitura dentro de um ensaio não entra no rastro.
+        if self.depth == 0
+            && let Some(trace) = self.text_trace.as_mut()
+        {
             trace.push((card, out));
         }
         out
@@ -425,6 +432,37 @@ impl Thumb {
             return Ok(true);
         }
         Ok(self.enemies_may_open(game, work, hero, card))
+    }
+
+    /// `_pick_closes_the_text`, na hora da ação: escolher `picked` deixa o resto da carta sem nada a
+    /// fazer (um passo obrigatório sem o que escolher)? Lido sobre cópias dos passos que esperam
+    /// debaixo do que pergunta, como o planejamento lê o texto inteiro (`walk_text`). Um erro do
+    /// motor mantém a nota simples: nunca derruba.
+    pub(crate) fn pick_closes_the_text(
+        &mut self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        picked: EntityId,
+    ) -> bool {
+        let Some((top, below)) = st.stack.split_last() else {
+            return false;
+        };
+        let key = match &top.step {
+            Step::Select(s) => s.output_key,
+            Step::MultiSelect(m) => m.output_key,
+            _ => return false,
+        };
+        let Some(card) = st.performing_card(hero) else {
+            return false;
+        };
+        let rest: Vec<Frame> = below.iter().rev().take(PICK_LOOKAHEAD).cloned().collect();
+        let mut work = st.clone();
+        work.ctx.set(key, Val::Entity(picked));
+        matches!(
+            self.walk_text(game, hero, card, &rest, 0, &mut work, &mut None, None),
+            Ok(false)
+        )
     }
 
     /// `_step_attack_targets`: os alvos de um ataque do texto, de onde o herói está ou, depois de
