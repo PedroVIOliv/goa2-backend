@@ -37,4 +37,4 @@ Backend do Guards of Atlantis II em Rust: substitui o backend Python (`goa2-back
 - No PC de trabalho, as cpus 0-3,8-11 são da geração do bot. Toda compilação, teste e medição roda com `taskset -c 4-7,12-15 nice -n 19`.
 - Rust em `~/.cargo/bin`: use `PATH=$HOME/.cargo/bin:$PATH`.
 - Git: nenhuma atribuição ao Claude em commits, PRs ou issues. Push para `origin`.
-- Idioma: português em documentos, comentários e relatórios; nomes no código e mensagens de commit em inglês.
+- Idioma (Jonathan, 09/12/2026): tudo o que fica no repo é em inglês, inclusive nomes, comentários, documentação, mensagens do programa e commits. A conversa e os relatórios para o Jonathan continuam em português.
