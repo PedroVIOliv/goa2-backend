@@ -978,15 +978,16 @@ asks each bot what it would have picked.
 
 ```bash
 cargo build --release -p goa2-bot --bins
-# the six recorded games in tests/fixtures/replays against the four presets and the classic search
+# the seven recorded games in tests/fixtures/replays against the four presets and the classic search
 ./target/release/human_benchmark tests/fixtures/replays \
     --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9 --play 20
 # the production search with the network
 ./target/release/human_benchmark tests/fixtures/replays --bot hybrid --model tests/fixtures/rede/h3-b.goa2net
 ```
 
-The six games are the ones in `tests/fixtures/replays/`. Five replay to the end (one of them with
-rewinds and rollbacks). The sixth, `8ea6a1597695`, stops in round 1, turn 2: after Neb'Kher's `NO`
+The seven games are the ones in `tests/fixtures/replays/`. Six replay to the end (one of them with
+rewinds and rollbacks). `945212ee020c` (added 09/12) has three people on one team against three
+bots; the others have one person each. The seventh, `8ea6a1597695`, stops in round 1, turn 2: after Neb'Kher's `NO`
 the engine asks him a number (options `[2]`) where the record goes on to Razzle. It is a recorded
 game the Rust engine does not follow (not looked into here), and it is kept as the test that a game
 that does not replay is counted and explained, not fatal.
@@ -1046,6 +1047,16 @@ classic (own games)                 40    20.8%    2.52   4.00   5.08    1.00   
   search the worst (42%); within the intervals (+-8.6), nobody can be ranked. The yardstick is
   for the day there are more recorded games: the command takes a folder, and the counters keep nothing
   else.
+
+**With the seventh game (09/12, `945212ee020c`: three people on one team against three `ismcts`
+bots, won by the people with the last push in round 4).** 174 plan decisions, 309 actions, 113
+targets, 121 tiles; the findings above hold. Plan: 42.5% (classic) to 47.7% (pusher) against 35.7%;
+action 89%; zone 78.5 to 80.2% against 56.9%; target 70 to 73% against 65.5% (still close to
+chance). The people's minion share is 51.9% against 55.6% (classic) to 66.7% (farmer, pusher) at the
+same requests. Levels at rounds 3, 5 and 7: people 3.12, 5.20, 7.00; the bots of the same games
+2.64, 4.12, 5.20. In the new game alone the people reached 3.00 at round 3 against 2.33, killed 8
+enemy minions against 2, and won every hero fight but one; the bots' Brogan lost three turns to
+Throwing Axe with no target in range (a rules defect, being fixed separately).
 
 ## Not confirmed
 
