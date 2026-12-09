@@ -484,3 +484,28 @@ fn full_effect_overrides_match_python() {
 fn upgrade_without_options_matches_python() {
     replay_fixture("melhoria-sem-opcoes");
 }
+
+#[test]
+fn abort_with_the_combat_already_on_the_stack_matches_python() {
+    replay_fixture("aborto-combate");
+}
+
+#[test]
+fn repeat_by_a_multi_piece_hero_with_every_piece_barred_matches_python() {
+    replay_fixture("repeticao-razzle-negada");
+}
+
+#[test]
+fn repeat_by_a_multi_piece_hero_with_a_free_piece_matches_python() {
+    replay_fixture("repeticao-razzle-livre");
+}
+
+#[test]
+fn repeat_by_a_multi_piece_hero_without_pieces_matches_python() {
+    replay_fixture("repeticao-razzle-sem-pecas");
+}
+
+#[test]
+fn lane_bound_respawn_redone_by_overrides_matches_python() {
+    replay_fixture("necromancia-refeita");
+}
