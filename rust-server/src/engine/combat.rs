@@ -305,10 +305,10 @@ pub fn is_immune_to_actor(
             && if e.scope.shape == crate::engine::active::Shape::Radius {
                 st.pos[target as usize].is_some_and(|t| {
                     // Measuring the radius goes through the topology, which asks whether the target
-                    // is immune to the owner of the topology effect, which measures the radius again:
-                    // with both effects in play the question repeats endlessly (Python overflows the
-                    // stack with `RecursionError`). Within the measurement itself, the same aura for
-                    // the same target does not count.
+                    // is immune to the owner of the topology effect, which measures the radius
+                    // again: with both effects in play the question repeats forever (Python blows
+                    // the stack with `RecursionError`). Inside its own measurement, the same aura
+                    // for the same target does not count.
                     let key = (std::ptr::from_ref(e) as usize, target);
                     AuraProbe::enter(key).is_some_and(|_probe| {
                         crate::engine::active::is_in_scope(game, st, e, target, t)
@@ -321,17 +321,17 @@ pub fn is_immune_to_actor(
 }
 
 thread_local! {
-    /// The radius auras being measured for a target right now, on this thread (measuring an
-    /// aura is a call stack within a single game, so there is nothing to mix up).
+    /// The radius auras being measured for a target right now, on this thread (measuring an aura
+    /// is a call stack inside a single game, so nothing gets mixed up).
     static AURA_PROBES: std::cell::RefCell<Vec<(usize, EntityId)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Marks that aura `key.0` is being measured for target `key.1`; it leaves the list when dropped.
+/// Marks that aura `key.0` is being measured for target `key.1`; leaves the list when dropped.
 struct AuraProbe((usize, EntityId));
 
 impl AuraProbe {
-    /// `None` if that same measurement is already in progress higher up the stack.
+    /// `None` if this same measurement is already under way higher up the stack.
     fn enter(key: (usize, EntityId)) -> Option<AuraProbe> {
         AURA_PROBES.with(|probes| {
             let mut probes = probes.borrow_mut();
