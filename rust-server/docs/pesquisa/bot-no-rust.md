@@ -402,7 +402,7 @@ M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do
 
 | Fatia | Entrega | Depende de | Pronta quando |
 |---|---|---|---|
-| B0 | gravadores Python: partidas da regra de bolso com notas e sorteios; partidas hybrid com árvore por decisão e notas das folhas; entradas e saídas da rede | nada | material 1v1 Arien × Brogan versionado em `tests/fixtures/` |
+| B0 | gravadores Python: partidas da regra de bolso com notas e sorteios; partidas hybrid com árvore por decisão e notas das folhas; entradas e saídas da rede | nada | **Pronto (09/12):** material 1v1, 2v2 e 3v3 com os 32 heróis em `tests/fixtures/bot/` (10 MB, seção 3.7), reproduzível por `tools/conferencia/bot/regravar_bot.sh`, e a régua do Python |
 | B1 | sorteio do Python completo: semente de 256 bits, `random`, `choice`, `sample`, `getrandbits` | nada | **Pronto (09/12).** `PyRandom` em `src/py.rs` semeia por inteiro de qualquer tamanho (256 bits e mais), texto e bytes, e faz `getrandbits(k)` para qualquer k, `randrange`, `randint`, `choice`, `shuffle`, `sample`, `choices` com e sem pesos, `uniform`, `randbytes` e `words_drawn()` (a posição, em palavras de 32 bits); 10.880 chamadas misturadas de 37 sementes batem com a tabela `tests/fixtures/bot/sorteios.json` gravada pelo CPython 3.14 |
 | B2 | laço da partida, condutor e bot aleatório | M1, B1 | partidas aleatórias saem iguais às do Python sem receber os lances; régua de partidas aleatórias por segundo |
 | B3 | regra de bolso, em quatro partes: (a) nota das cartas e leitura da receita, (b) nota das opções por tipo de pedido, (c) ensaios, (d) upgrade | M1 a M4, B0, B1, B2 | modo guiado e depois modo solto (3.2); régua de partidas da regra de bolso por segundo |
@@ -418,7 +418,7 @@ M1 a M3 também servem ao servidor (a ordem do menu, os eventos e os números do
 
 ### O que anda em paralelo
 
-- **Já, sem depender do motor:** B0, B1, B4(a), B5 e B6. Cinco frentes pequenas; B0 destrava todas as outras.
+- **Já, sem depender do motor:** B4(a), B5 e B6 (B0 e B1 estão prontos desde 09/12). Três frentes pequenas.
 - **Depois de M1:** B2, e em seguida B3 e B4(b, c) lado a lado. B3 é a maior peça (2.275 linhas no Python) e divide bem em duas pessoas depois da parte (a): uma nas notas por tipo de pedido, outra nos ensaios.
 - **Caminho crítico:** M1 e M2 → B2 → B3 → B8 → B9 → B10. A rede (B5) e a gravação (B6) ficam prontas bem antes de serem necessárias, e é de propósito: a rede é a peça com mais incerteza de desempenho.
 - **Com cada lote de heróis novos no motor:** a parte do herói na regra de bolso e partidas de conferência com ele.
@@ -448,3 +448,4 @@ Scripts temporários, fora do git. Todos com `PYTHONHASHSEED=0`, `PYTHONPATH=<re
 | Ensaio de upgrade e cópias | partida 3v3 só de regra de bolso, seed 400123, com contadores |
 | Memória dos processos | `ps` nos processos da d2b e do servidor 8018 em 07/12, 15h45 |
 | Partida 1v1 pelo gerador de produção | `gen1_selfplay_npz --heuristic --formats 1v1 --pool Arien,Brogan --games 1`, seed 990000 |
+| Material do B0 e régua do Python (09/12, versão 2) | `tools/conferencia/bot/regravar_bot.sh` (gravadores) e `regua.py` (um processo por núcleo, cpus 4 a 7, com a máquina carregada pela geração e carga média perto de 18); detalhes na seção 3.7 |
