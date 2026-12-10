@@ -401,6 +401,13 @@ pub struct State {
     /// How many rehearsals the code is inside right now (0 in a real game). In Python it stays outside
     /// the state (`probe._depth`); here the rehearsal's copy carries the value + 1.
     pub probe_depth: u8,
+    /// A question that the offer filter narrowed to its only option and that the fork never asked
+    /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
+    /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
+    /// (the question stays open and the bot side answers it as a recorded `automatic` input), and so
+    /// does a replay (the log holds the answer). Always off for a seat without the filter, which
+    /// never gets such a question.
+    pub answer_forced: bool,
     pub heroes_defeated_this_round: Vec<u8>,
     /// `markers`: each marker type is a single one, placed on a hero or in the supply (`None`).
     pub markers: [Option<Marker>; 3],
@@ -985,6 +992,7 @@ pub fn create_game(
         topology: false,
         multi_piece: false,
         probe_depth: 0,
+        answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
         marker_order: MarkerOrder::default(),

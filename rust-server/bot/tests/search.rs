@@ -295,10 +295,22 @@ impl Report {
     }
 }
 
+/// Python's recording of these games ran on the fork's engine at rules version 11 (production's rules); the
+/// Rust has two deliberate differences from it that reach a search: the hidden draw keeps on the table the
+/// tier I card the perspective sees face up (B12; Python's took it off) and the dry run does not count the optional
+/// discard of Brogan's Throwing Axe as "does something" (production-rules, 10/12/2026). In these games, from this
+/// decision on, the Rust's search is no longer Python's: until it, every decision is compared bit by bit;
+/// from it on, the tape only plays the recorded moves. Checked when the fixtures were recorded: with the
+/// draw's filter and the Axe fix switched off, the whole of both games equals Python's.
+const THE_RUST_SEARCH_LEAVES_PYTHONS_AT: [(&str, u64); 2] =
+    [("m-1v1-arien-brogan-n9", 51), ("b-1v1-arien-brogan-n9", 51)];
+
 struct Replay<'a> {
     tape: Tape,
     decisions: &'a [Value],
     name: &'a str,
+    /// The decision from which the search is not compared (`THE_RUST_SEARCH_LEAVES_PYTHONS_AT`).
+    until: Option<u64>,
     /// Per team (`Team` index): the search seed and the rule of thumb.
     seeds: [Vec<u8>; 2],
     thumbs: [Thumb; 2],
@@ -313,6 +325,14 @@ struct Replay<'a> {
 }
 
 impl Replay<'_> {
+    /// Whether the search of the recorded decision `rec` is compared.
+    fn compared(&self, rec: &Value) -> bool {
+        match self.until {
+            Some(until) => rec["n"].as_u64().unwrap_or(0) < until,
+            None => true,
+        }
+    }
+
     fn search_decision(
         &mut self,
         game: &Game,
@@ -695,7 +715,7 @@ impl Agent for Replay<'_> {
     fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
         let decisions = self.decisions;
         let rec = &decisions[self.tape.played()];
-        if rec["tipo"] == "search" && rec["kind"] == "CARD" {
+        if rec["tipo"] == "search" && rec["kind"] == "CARD" && self.compared(rec) {
             let mut legal = Vec::new();
             hand_keys(
                 &st.heroes[hero as usize].hand,
@@ -716,7 +736,7 @@ impl Agent for Replay<'_> {
     fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer> {
         let decisions = self.decisions;
         let rec = &decisions[self.tape.played()];
-        if rec["tipo"] == "search" && rec["kind"] == "INPUT" {
+        if rec["tipo"] == "search" && rec["kind"] == "INPUT" && self.compared(rec) {
             let mut legal = Vec::new();
             request_keys(ask.request, &mut legal);
             let root = Root {
@@ -812,6 +832,10 @@ fn follow_with(
             tape: Tape::new(decisions.iter().map(recorded).collect()),
             decisions,
             name,
+            until: THE_RUST_SEARCH_LEAVES_PYTHONS_AT
+                .iter()
+                .find(|(game, _)| *game == name)
+                .map(|&(_, n)| n),
             seeds: [
                 decimal_to_be(&text("RED_SEARCH")),
                 decimal_to_be(&text("BLUE_SEARCH")),
@@ -943,7 +967,7 @@ fn judge(r: &Report, decisions: u32) {
 fn proof_1_the_material_search_matches_python_decision_by_decision() {
     let r = follow("busca-material.jsonl.gz", 5, Leaves::Material);
     show("proof 1", &r);
-    judge(&r, 307);
+    judge(&r, 291);
 }
 
 /// Proof 2: the search with the production hybrid leaf, with the **recorded** network score (the network's
@@ -961,7 +985,7 @@ fn proof_2_the_hybrid_leaf_with_the_recorded_net_notes_matches_python() {
          {} with equal leaf rule-of-thumb words",
         r.leaves, r.leaves_already, r.leaves_played, r.leaves_over, r.leaves_words_equal
     );
-    judge(&r, 357);
+    judge(&r, 347);
     if cfg!(target_os = "linux") {
         assert_eq!(r.leaves, r.leaves_words_equal);
         assert!(r.leaves_played > 0 && r.leaves_already > 0);
@@ -1003,7 +1027,7 @@ fn proof_3_the_hybrid_leaf_with_the_rust_net_picks_the_same_moves() {
         r.moved.len(),
         r.moved_by_tie
     );
-    assert_eq!(r.decisions, 357);
+    assert_eq!(r.decisions, 347);
     assert_eq!(r.leaves_compared, r.leaves_close);
     assert_eq!(r.moved.len() as u32, r.moved_by_tie);
 }

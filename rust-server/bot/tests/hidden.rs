@@ -21,7 +21,14 @@
 //! `GOA2_RECORD_DIR=<folder> GOA2_RECORD_NOTE=<when, which commit> cargo test --release -p goa2-bot
 //! --test hidden -- --ignored record_again`, then copy the file over the fixture. The second file,
 //! `oculto-busca.jsonl.gz` (the 5 material search games, every call the search makes), did not
-//! change: the fix moves no draw there, and it still equals Python's.
+//! change at B12: the fix moved no draw there, and it equalled Python's.
+//!
+//! **Production's rules (10/12/2026).** The games were recorded again on rules version 11 (the 2 Arien x Brogan
+//! games and the rule-of-thumb ones changed: 4,873 calls in `oculto-jogos`, 1,810 in `oculto-busca`), and both
+//! files were recorded again from the Rust with the same recipe: in `oculto-jogos` 1,008 of the 4,873 calls
+//! differ from Python's (B12), and in `oculto-busca` 5 (the Arien x Brogan search game, decision 51, where Python's draw
+//! took Brogan's `brutal_jab` off the table). The search proofs in `search.rs` and `search_bot.rs` stop
+//! comparing that game with Python at that decision for this reason.
 //!
 //! **The visibility rule (B12).** In every call, whatever the perspective sees lying on the table
 //! (the played slots and the discard pile, in order) is the same in the drawn world, and so is the
@@ -500,7 +507,7 @@ fn the_draws_match_the_recorded_ones_in_the_games() {
     let stats = check_file("oculto-jogos.jsonl.gz", None);
     eprintln!("games: {stats:?}");
     assert_eq!(stats.games, 25);
-    assert_eq!(stats.planning, 4879, "the recorded calls");
+    assert_eq!(stats.planning, 4873, "the recorded calls");
     assert!(
         stats.pending_perspective > 100,
         "perspective already confirmed"
@@ -530,8 +537,8 @@ fn the_draws_equal_the_python_ones_in_the_search() {
     let stats = check_file("oculto-busca.jsonl.gz", None);
     eprintln!("search: {stats:?}");
     assert_eq!(stats.games, 5);
-    assert_eq!(stats.calls, 1828, "the recorded calls");
-    assert_eq!(stats.planning, 672);
+    assert_eq!(stats.calls, 1810, "the recorded calls");
+    assert_eq!(stats.planning, 690);
 }
 
 /// Python's two errors (`ValueError` and nothing to draw outside planning) without spending a word.

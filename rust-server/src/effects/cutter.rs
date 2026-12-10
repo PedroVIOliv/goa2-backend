@@ -213,7 +213,7 @@ fn brace_charge(me: EntityId, min_dist: i32, max_dist: i32) -> Vec<Frame> {
                     pass_through: true,
                 },
                 Filter::empty(),
-                Filter::ChargeAnchor { heroes_only: true },
+                Filter::Adjacency(&[Tag::Enemy, Tag::Hero]),
             ],
         )
         .into(),

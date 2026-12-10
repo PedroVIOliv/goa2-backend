@@ -1,8 +1,9 @@
 //! A command that panics does not take the game down, nor the others.
 //!
 //! The test panic is real and comes from the engine: with a hero not yet ported (Cordelia, beta, who only
-//! comes out at the official release), closing planning falls into a `not_ported!` when building the card's
-//! actions of the first to act; that is why she plays the highest-initiative card and the opponent the lowest.
+//! comes out at the official release), the first to act answering her action menu falls into a `not_ported!`
+//! when the card's steps are built; that is why she plays the highest-initiative card and the opponent the lowest.
+//! (Production's menu does not build the steps, so closing planning no longer panics.)
 //! The game is assembled directly with the engine, without going through `POST /games` (which does not accept this
 //! hero). When Cordelia is ported, this path stops panicking and the test needs
 //! another.
@@ -19,7 +20,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 /// A game with two connections already in: Arien x Brogan, or (`broken`) Cordelia x Gydion, which
-/// panics on closing planning (whoever plays the strongest card acts first).
+/// panics when the first to act (whoever plays the strongest card) answers the action menu.
 fn table(id: &str, broken: bool) -> (Live, mpsc::Receiver<Out>, mpsc::Receiver<Out>, [String; 2]) {
     let heroes = heroes().expect("embedded data");
     let board = Board::builtin("forgotten_island").expect("embedded map");
@@ -94,6 +95,18 @@ fn commit(card: &str) -> String {
     text(json!({"type": "COMMIT_CARD", "card_id": card, "client_action_id": "c1"}))
 }
 
+/// The first to act answers the first action on offer: for the broken table, the command that panics.
+fn first_action(live: &Live) -> String {
+    let request = live.st.request.as_ref().expect("an open request");
+    let selection = goa2::domain::wire::selection_json(&live.game, &live.st, &request.options[0]);
+    text(json!({
+        "type": "SUBMIT_INPUT",
+        "request_id": live.session.request_id().expect("an open request"),
+        "selection": selection,
+        "client_action_id": "s1",
+    }))
+}
+
 #[test]
 fn release_profile_keeps_unwinding() {
     // `panic = "abort"` in the release profile would make `catch_unwind` useless.
@@ -130,18 +143,26 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
         "the other player receives only the STATE_UPDATE"
     );
 
-    // The second closes planning: panic inside the engine.
-    let (phase, pending, hand, current) = (
-        live.st.phase,
-        live.st.pending_inputs.len(),
-        live.st.heroes[1].hand.len(),
-        live.st.heroes[1].current,
-    );
+    // The second closes planning: nothing panics, and Cordelia is asked for an action.
     live.handle(Cmd::Text {
         conn: 2,
         text: commit(&card1),
     });
-    let author = drain(&mut rx1);
+    drain(&mut rx0);
+    drain(&mut rx1);
+    // Her answer builds the card's steps: panic inside the engine.
+    let (phase, pending, hand, current) = (
+        live.st.phase,
+        live.st.pending_inputs.len(),
+        live.st.heroes[0].hand.len(),
+        live.st.heroes[0].current,
+    );
+    let answer = first_action(&live);
+    live.handle(Cmd::Text {
+        conn: 1,
+        text: answer.clone(),
+    });
+    let author = drain(&mut rx0);
     assert_eq!(
         author.len(),
         1,
@@ -155,32 +176,33 @@ fn panicking_command_restores_the_game_and_only_the_author_hears_it() {
             .starts_with("Internal error")
     );
     assert!(
-        drain(&mut rx0).is_empty(),
+        drain(&mut rx1).is_empty(),
         "the other player does not find out"
     );
     assert_eq!(
         (
             live.st.phase,
             live.st.pending_inputs.len(),
-            live.st.heroes[1].hand.len(),
-            live.st.heroes[1].current
+            live.st.heroes[0].hand.len(),
+            live.st.heroes[0].current
         ),
         (phase, pending, hand, current),
         "the state went back to what it was before the command"
     );
+    assert!(live.st.request.is_some(), "she is still asked");
 
     // The game goes on: the same state answers and the player can try again.
     live.handle(Cmd::Text {
-        conn: 2,
+        conn: 1,
         text: text(json!({"type": "GET_VIEW"})),
     });
-    let view = drain(&mut rx1);
+    let view = drain(&mut rx0);
     assert_eq!(view[0]["type"], "STATE_UPDATE");
     live.handle(Cmd::Text {
-        conn: 2,
-        text: commit(&card1),
+        conn: 1,
+        text: answer,
     });
-    assert_eq!(drain(&mut rx1)[0]["type"], "ERROR");
+    assert_eq!(drain(&mut rx0)[0]["type"], "ERROR");
     assert_eq!(live.connections(), 2);
 }
 
@@ -197,7 +219,7 @@ fn other_games_do_not_notice() {
         pick_card(&drain(&mut h1), &hids[1], false),
     ];
 
-    // In the broken game the second command closes planning and panics.
+    // In the broken game the first to act answers her menu and panics.
     broken.handle(Cmd::Text {
         conn: 1,
         text: commit(&broken_cards[0]),
@@ -206,7 +228,14 @@ fn other_games_do_not_notice() {
         conn: 2,
         text: commit(&broken_cards[1]),
     });
-    assert_eq!(drain(&mut b1).last().unwrap()["type"], "ERROR");
+    drain(&mut b0);
+    drain(&mut b1);
+    let answer = first_action(&broken);
+    broken.handle(Cmd::Text {
+        conn: 1,
+        text: answer,
+    });
+    assert_eq!(drain(&mut b0).last().unwrap()["type"], "ERROR");
 
     // The healthy game (without the trigger) closes planning with no problem.
     healthy.handle(Cmd::Text {
@@ -227,44 +256,48 @@ fn other_games_do_not_notice() {
 
 #[tokio::test]
 async fn game_task_survives_a_panicking_command() {
-    let (live, mut rx0, mut rx1, ids) = table("task", true);
+    let (mut live, mut rx0, mut rx1, ids) = table("task", true);
     let card0 = pick_card(&drain(&mut rx0), &ids[0], true);
     let card1 = pick_card(&drain(&mut rx1), &ids[1], false);
+    // Planning closes (no panic), and the first to act is asked; the answer is the command that panics.
+    live.handle(Cmd::Text {
+        conn: 1,
+        text: commit(&card0),
+    });
+    live.handle(Cmd::Text {
+        conn: 2,
+        text: commit(&card1),
+    });
+    drain(&mut rx0);
+    drain(&mut rx1);
+    let answer = first_action(&live);
     let (cmd_tx, cmd_rx) = mpsc::channel(8);
     let task = tokio::spawn(live::run(live, cmd_rx));
 
     cmd_tx
         .send(Cmd::Text {
             conn: 1,
-            text: commit(&card0),
-        })
-        .await
-        .unwrap();
-    cmd_tx
-        .send(Cmd::Text {
-            conn: 2,
-            text: commit(&card1),
+            text: answer,
         })
         .await
         .unwrap();
     // After the panic the task still serves.
     cmd_tx
         .send(Cmd::Text {
-            conn: 2,
+            conn: 1,
             text: text(json!({"type": "GET_VIEW"})),
         })
         .await
         .unwrap();
     let mut got = Vec::new();
-    while got.len() < 3 {
-        match rx1.recv().await {
+    while got.len() < 2 {
+        match rx0.recv().await {
             Some(Out::Text(t)) => got.push(serde_json::from_slice::<Value>(&t).unwrap()),
             other => panic!("queue closed ahead of time: {other:?}"),
         }
     }
-    assert_eq!(got[0]["type"], "STATE_UPDATE");
-    assert_eq!(got[1]["type"], "ERROR");
-    assert_eq!(got[2]["type"], "STATE_UPDATE");
+    assert_eq!(got[0]["type"], "ERROR");
+    assert_eq!(got[1]["type"], "STATE_UPDATE");
     assert!(!task.is_finished(), "the game's task died");
     drop(cmd_tx);
     task.await

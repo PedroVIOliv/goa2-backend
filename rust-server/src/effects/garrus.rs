@@ -118,7 +118,7 @@ fn dash_push(me: EntityId, distance: i32, stats: CardStats) -> Vec<Frame> {
             &[V::Int(distance)],
         ),
         Key::DashDest,
-        Some(Filter::ChargeAnchor { heroes_only: true }),
+        Some(Filter::Adjacency(&[Tag::Enemy, Tag::Hero])),
     );
     vec![
         AttackSequence::new(stats.primary_value, 1).into(),

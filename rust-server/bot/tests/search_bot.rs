@@ -176,6 +176,17 @@ fn a_short_deadline_returns_what_the_simulations_did() {
     }
 }
 
+/// Python's recording of these games ran on the fork's engine at rules version 11 (production's rules). The Rust
+/// has two deliberate differences from it that reach a search: the hidden draw keeps on the table the
+/// tier I card the perspective sees face up (B12; Python's took it off) and the dry run does not count the optional
+/// discard of Brogan's Throwing Axe as "does something" (production-rules, 10/12/2026). In these games the moves
+/// are equal until the index given and the Rust's agent goes its own way after it. Checked when the fixtures were
+/// recorded: with the draw's filter and the Axe fix switched off, the whole of both games equals Python's.
+const THE_RUST_AGENT_LEAVES_PYTHONS_AT: [(&str, usize); 2] = [
+    ("s-1v1-arien-brogan-n9", 41),
+    ("s-1v1-arien-brogan-n9-w2", 41),
+];
+
 /// The server's `ismcts`, built by Python's factory (`agent_for_spec`) and played by a single agent
 /// for all the heroes (`gravar_agente_busca.py`), with 1 search per decision and with 2 workers
 /// (`RootParallelStrategy`): the `SearchBot` with the same seed plays the same game, move by move. It covers the root's prior with `exact_cards`, the environment rule of thumb, the
@@ -224,6 +235,20 @@ fn the_server_search_agent_plays_the_python_games_move_by_move() {
                 )
             })
             .collect();
+        if let Some(&(_, cut)) = THE_RUST_AGENT_LEAVES_PYTHONS_AT
+            .iter()
+            .find(|(game, _)| *game == name)
+        {
+            assert!(mine.len() >= cut && theirs.len() >= cut, "{name}");
+            if let Some(diff) = first_difference(&mine[..cut], &theirs[..cut]) {
+                panic!("{name}: {diff}");
+            }
+            println!(
+                "{name}: {cut} equal moves, then the Rust's agent goes its own way ({} worker(s))",
+                rec["workers"]
+            );
+            continue;
+        }
         if let Some(diff) = first_difference(mine, &theirs) {
             panic!("{name}: {diff}");
         }

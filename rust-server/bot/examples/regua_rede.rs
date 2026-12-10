@@ -1,5 +1,5 @@
 //! The network benchmark (B5): milliseconds per evaluation, on one core, on B0's real positions
-//! (`tests/fixtures/bot/rede.json`: 536 rows of 1x1, 2x2 and 3x3), by game size and by
+//! (`tests/fixtures/bot/rede.json`: 538 rows of 1x1, 2x2 and 3x3), by game size and by
 //! head. Compares with `tools/conferencia/bot/regua_rede.py` (PyTorch on CPU, `set_num_threads(1)`,
 //! the same rows, a batch of 1 of the real size).
 //!

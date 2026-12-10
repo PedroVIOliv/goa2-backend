@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn the_header_has_the_python_keys_and_the_exact_128_bit_seed() {
         let line = setup_line("abc", &setup(), &Map::new(), 1.5).unwrap();
-        assert!(line.starts_with(r#"{"v":1,"type":"setup","game_id":"abc","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"game_type":"LONG","cheats":false,"seed":340282366920938463463374607431768199110,"tie_breaker_team":null,"player_names":{},"rules_version":12,"time_control":null,"engine":"goa2-rust-"#), "{line}");
+        assert!(line.starts_with(r#"{"v":1,"type":"setup","game_id":"abc","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"game_type":"LONG","cheats":false,"seed":340282366920938463463374607431768199110,"tie_breaker_team":null,"player_names":{},"rules_version":11,"time_control":null,"engine":"goa2-rust-"#), "{line}");
         assert_eq!(Setup::parse(&line).unwrap(), setup());
     }
 
