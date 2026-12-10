@@ -38,5 +38,5 @@ Guards of Atlantis II backend in Rust: replaces the Python backend (`goa2-backen
 - **No Python on `main` (Jonathan, 10/12).** The Python tools (recorders, parity checks, server probes, the network converter) live on the `python-tools` branch, and every change to them goes there. Never merge `python-tools` into `main`; bring recorded fixtures over with `git checkout python-tools -- <paths>`.
 - On the work PC, cpus 0-3,8-11 belong to the bot's game generation. Every build, test and measurement runs with `taskset -c 4-7,12-15 nice -n 19`.
 - Rust lives in `~/.cargo/bin`: use `PATH=$HOME/.cargo/bin:$PATH`.
-- Git: no Claude attribution in commits, PRs or issues. Push to `origin`.
+- Git: no Claude attribution in commits, PRs or issues. **`main` takes only Rust work and fixes, and only through a pull request (Jonathan, 10/12)**; never push to `main` directly. Everything else (Python tools, experiments, notes) goes freely to the `python-tools` branch.
 - Language (Jonathan, 09/12/2026): everything that stays in the repo is in English, including names, comments, documentation, program messages and commits. Conversation and reports to Jonathan stay in Portuguese.
