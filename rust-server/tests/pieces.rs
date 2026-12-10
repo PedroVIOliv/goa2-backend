@@ -2809,14 +2809,17 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
     );
 }
 
-/// A hero who has not acted yet and discards the card that was to be resolved has nothing to play: the turn goes
-/// on without him. Mrak's Rock Solid can do it: forced to perform its movement as a defense card (Whisper's Swift
-/// Attack), it retrieves itself and leaves its DISCARD_SHIELD bound to a card that is back in hand; played as the
-/// next turn card, it is offered as a defense before Mrak acts, and discarding it leaves Mrak in the list of
-/// unresolved heroes with no card. `resolve_next_action` found no one to act and returned with an empty stack and
-/// no request: the game hung in RESOLUTION (found by the league's search, seed 50020).
+/// A hero who has not acted yet and loses the card that was to be resolved has nothing to play: the turn goes on
+/// without him. `resolve_next_action` found no one to act and returned with an empty stack and no request: the game
+/// hung in RESOLUTION (found by the league's search, seeds 50020, 50057 and 50094). Two ways to get there, both with
+/// legal choices only:
+/// - Mrak's Rock Solid: forced to perform its movement as a defense card (Whisper's Swift Justice), it retrieves
+///   itself and leaves its DISCARD_SHIELD bound to a card that is back in hand; played as the next turn card, it is
+///   offered as a defense before Mrak acts, and discarding it leaves him in the list of unresolved heroes with no card;
+/// - Emmitt's Time Capsule: the turn's discard log still holds what the closing steps of the last turn discarded, and
+///   retrieving it takes back the turn card of a hero who has not acted yet.
 #[test]
-fn an_unresolved_hero_who_discards_his_turn_card_does_not_stall_the_turn() {
+fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
     use goa2::data::CardState;
     use goa2::domain::state::Phase;
     let setup = || {
@@ -2885,6 +2888,23 @@ fn an_unresolved_hero_who_discards_his_turn_card_does_not_stall_the_turn() {
         vec![None, None],
         "the turn's slot is closed with no card"
     );
+
+    // The Time Capsule route: the turn card is retrieved to hand, with the same result.
+    let (g, mut st, rock) = setup();
+    st.ctx.set(Key::TcCard, Val::Card(rock));
+    st.ctx.set(Key::TcHero, Val::Entity(st.hero_entity(0)));
+    st.stack.push(Step::FindNextActor.into());
+    run(
+        &g,
+        &mut st,
+        vec![Step::RetrieveCard {
+            card_key: Key::TcCard,
+            hero_key: Some(Key::TcHero),
+        }],
+    );
+    assert!(st.heroes[0].hand.contains(&rock));
+    assert_eq!((st.phase, st.turn), (Phase::Planning, 3));
+    assert!(st.unresolved.is_empty() && st.request.is_none());
 
     // Another hero still to act: he acts, and Mrak is not left in the list.
     let (g, mut st, rock) = setup();
