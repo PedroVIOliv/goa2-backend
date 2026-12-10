@@ -1,6 +1,6 @@
 # The bot in Rust: design
 
-> Version 17 · 10/12/2026 · styles evolve by selection (`evolve`): each hero of a game is dealt a style from a population, the better half survives and breeds; the first run (12 styles, 15 generations of 2,000 games) did not get past the brawler: its champion ties it alone (49%), loses to it inside the classic search (41%) and is no closer to the people (section 9).
+> Version 17 · 10/12/2026 · styles evolve by selection (`evolve`): each hero of a game is dealt a style from a population, the better half survives and breeds; the first run (12 styles, 15 generations of 2,000 games) did not get past the brawler: its champion ties it alone (49%), and loses to it inside the classic search (41%); the people are a comparison, not a target (Jonathan, 10/12) (section 9).
 
 > Version 16 · 09/12/2026 · the league's "the simulation does not advance" stall was the engine's: a hero who has not acted yet and loses his turn card (Mrak's discard shield, Emmitt's Time Capsule) hung the resolution in a live game too, and Python hangs the same way; fixed in `resolve_next_action`, the four seeds play and the 3v3 classic league reran with 0 failed in 1,152 games (section 9).
 >
@@ -1099,10 +1099,11 @@ no progress past the brawler.**
   from the start.
 - Inside the classic search (9 simulations, 48 seeds, seats swapped, 3v3) the last champion loses to
   the brawler: 40.6% +-9.6 of 96 games.
-- On the human yardstick (the seven games) it is no closer to the people: plan agreement 40.1% against
-  46.9% for the brawler, minions among the targets at the same requests 66.3% against 59.8% (people
-  52.2%), levels in its own games 2.67, 3.87, 4.86 at rounds 3, 5 and 7 against 2.62, 3.90, 5.03
-  (people 3.11, 5.00, 7.00). Its endings and pushes are the only things that move toward theirs.
+- On the human yardstick (the seven games), read as a comparison and never as a target (Jonathan,
+  10/12: the people are not the best players, so resembling them is not a goal): plan agreement 40.1%
+  against 46.9% for the brawler, minions among the targets at the same requests 66.3% against 59.8%
+  (people 52.2%), levels in its own games 2.67, 3.87, 4.86 at rounds 3, 5 and 7 against 2.62, 3.90,
+  5.03 (people 3.11, 5.00, 7.00).
 - It drifted toward attacking more (`attack_premium` 19.3, `attack_hero_bonus` 3.2, `exposure` 2.9).
 
 **Why it did not move.** The fitness is mostly noise: one style is one hero of three, so a style's
