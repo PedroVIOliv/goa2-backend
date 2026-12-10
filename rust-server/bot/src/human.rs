@@ -263,7 +263,13 @@ pub fn replay_game(
         .filter_map(|r| r.get("hero")?.as_str())
         .collect();
     let board = Board::builtin(&setup.map).map_err(|e| e.to_string())?;
-    let mut r = replay::build_tracking(&setup, board, heroes, GameOptions { undo: true }, 0, true)
+    // The bots answer every seat's questions here (the people's own are recorded and always accepted), so the
+    // bot-only offer filter is on for all of them.
+    let seats = replay::BotSeats {
+        tracks_reveals: true,
+        offer_filter: u16::MAX,
+    };
+    let mut r = replay::build_tracking(&setup, board, heroes, GameOptions { undo: true }, 0, seats)
         .map_err(|e| e.to_string())?;
     let mask: Vec<bool> = r
         .game

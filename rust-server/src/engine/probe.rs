@@ -1,14 +1,25 @@
 //! The rehearsal: does a choice do anything before stopping?
 //!
-//! Reference: `goa2/engine/probe.py`. The choice is tried on a copy of the game until the next
-//! decision; it is only not offered if the action aborts (mandatory choice with no candidate) before
-//! any decision and any event.
+//! Reference: `goa2/engine/probe.py` of the fork. Production has no rehearsal: it offers every option
+//! and asks every question. The rehearsal here is the **bot-only offer filter** (`Game::offer_filter`,
+//! per seat, off by default): for a seat with the filter on, a choice is tried on a copy of the game
+//! until the next decision, and it is only not offered if the action aborts (mandatory choice with no
+//! candidate) before any decision and any event. A seat without the filter never reaches this code.
 
 use crate::domain::state::{Game, State};
 use crate::domain::wire::Events;
 use crate::engine::{Frame, Request, Sel, StepResult};
 
 const STEP_BUDGET: usize = 500;
+
+/// Does the offer filter apply to a question that `hero` is asked now? Whoever asks a question calls this
+/// before spending anything on a rehearsal: with the filter off the answer is a bit test and a
+/// comparison. Inside a rehearsal (`probe_depth > 0`) it is always yes: a rehearsal only starts for a seat
+/// with the filter on, and what it runs through is the same action.
+#[inline]
+pub fn narrows(game: &Game, st: &State, hero: u8) -> bool {
+    st.probe_depth > 0 || game.offer_filtered(hero)
+}
 
 /// What a step resolved on its own, on a copy, left behind: the state after it (the context, the
 /// open request, if it asked for one) and the result.

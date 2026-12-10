@@ -184,19 +184,47 @@ pub fn build(
     options: GameOptions,
     epoch: u64,
 ) -> Result<Replayed, ReplayError> {
-    build_tracking(setup, board, heroes, options, epoch, false)
+    build_tracking(setup, board, heroes, options, epoch, BotSeats::default())
 }
 
-/// `build`, with `Game::tracks_reveals` as the caller wants: a game that has a real bot
-/// (`heuristic`, `ismcts`) reads the publicly revealed cards, and they are only kept from the start of the
-/// game (see `HeroState::revealed`). Without a real bot it stays off and costs nothing.
+/// What a game with a bot at the table switches on, per game. A game without a bot leaves both off and
+/// costs nothing.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BotSeats {
+    /// `Game::tracks_reveals`: a real bot (`heuristic`, `ismcts`) reads the publicly revealed cards, and
+    /// they are only kept from the start of the game (see `HeroState::revealed`).
+    pub tracks_reveals: bool,
+    /// `Game::offer_filter`: the seats (bit = hero index) whose questions get the bot-only offer filter.
+    pub offer_filter: u16,
+}
+
+/// The seats (bit = index at the table) of the heroes whose id `is_hero` accepts. The game is built red team
+/// first, each team in the header's order, so the index is the position in `red ++ blue`. A name that is
+/// not a hero in `heroes` has no seat.
+pub fn seat_mask(setup: &Setup, heroes: &[HeroDef], is_hero: impl Fn(&str) -> bool) -> u16 {
+    setup
+        .red
+        .iter()
+        .chain(&setup.blue)
+        .enumerate()
+        .filter(|(_, name)| {
+            heroes
+                .iter()
+                .find(|h| h.name == **name)
+                .is_some_and(|h| is_hero(&h.id))
+        })
+        .filter_map(|(i, _)| 1u16.checked_shl(i as u32))
+        .fold(0, |mask, bit| mask | bit)
+}
+
+/// `build`, with the per-game switches of the bots (`BotSeats`).
 pub fn build_tracking(
     setup: &Setup,
     board: Board,
     heroes: &[HeroDef],
     options: GameOptions,
     epoch: u64,
-    tracks_reveals: bool,
+    seats: BotSeats,
 ) -> Result<Replayed, ReplayError> {
     if setup.rules_version != RULES_VERSION {
         return Err(ReplayError::Rules(setup.rules_version));
@@ -217,7 +245,8 @@ pub fn build_tracking(
     let (mut game, mut st) = create_game(board, heroes, &red, &blue, setup.game_type, setup.seed)
         .map_err(|e| ReplayError::Setup(e.to_string()))?;
     game.cheats_enabled = setup.cheats;
-    game.tracks_reveals = tracks_reveals;
+    game.tracks_reveals = seats.tracks_reveals;
+    game.offer_filter = seats.offer_filter;
     if let Some(team) = setup.tie_breaker {
         st.tie_breaker = team;
     }
@@ -486,10 +515,10 @@ fn rebuild(
     (upto, epoch): (usize, u64),
     board: Board,
     heroes: &[HeroDef],
-    (options, tracks_reveals): (GameOptions, bool),
+    (options, seats): (GameOptions, BotSeats),
 ) -> Result<Replayed, ReplayError> {
     let live = effective_indices(decisions, upto)?;
-    let mut replayed = build_tracking(setup, board, heroes, options, epoch, tracks_reveals)?;
+    let mut replayed = build_tracking(setup, board, heroes, options, epoch, seats)?;
     for i in live {
         apply(&mut replayed, &decisions[i]).map_err(|e| match e {
             ReplayError::Record {
@@ -516,17 +545,24 @@ pub fn restore(
     heroes: &[HeroDef],
     options: GameOptions,
 ) -> Result<Replayed, ReplayError> {
-    restore_tracking(setup, decisions, board, heroes, options, false)
+    restore_tracking(
+        setup,
+        decisions,
+        board,
+        heroes,
+        options,
+        BotSeats::default(),
+    )
 }
 
-/// `restore` with `Game::tracks_reveals` (see `build_tracking`).
+/// `restore` with the bots' switches (see `BotSeats`).
 pub fn restore_tracking(
     setup: &Setup,
     decisions: &[Value],
     board: Board,
     heroes: &[HeroDef],
     options: GameOptions,
-    tracks_reveals: bool,
+    seats: BotSeats,
 ) -> Result<Replayed, ReplayError> {
     let epoch = count_rewinds(decisions);
     rebuild(
@@ -535,7 +571,7 @@ pub fn restore_tracking(
         (decisions.len(), epoch),
         board,
         heroes,
-        (options, tracks_reveals),
+        (options, seats),
     )
 }
 
@@ -549,10 +585,18 @@ pub fn rewind(
     heroes: &[HeroDef],
     options: GameOptions,
 ) -> Result<Replayed, ReplayError> {
-    rewind_tracking(setup, decisions, to, board, heroes, options, false)
+    rewind_tracking(
+        setup,
+        decisions,
+        to,
+        board,
+        heroes,
+        options,
+        BotSeats::default(),
+    )
 }
 
-/// `rewind` with `Game::tracks_reveals` (see `build_tracking`).
+/// `rewind` with the bots' switches (see `BotSeats`).
 pub fn rewind_tracking(
     setup: &Setup,
     decisions: &[Value],
@@ -560,7 +604,7 @@ pub fn rewind_tracking(
     board: Board,
     heroes: &[HeroDef],
     options: GameOptions,
-    tracks_reveals: bool,
+    seats: BotSeats,
 ) -> Result<Replayed, ReplayError> {
     if to > decisions.len() {
         return Err(ReplayError::Rewind(format!(
@@ -575,6 +619,6 @@ pub fn rewind_tracking(
         (to, epoch),
         board,
         heroes,
-        (options, tracks_reveals),
+        (options, seats),
     )
 }
