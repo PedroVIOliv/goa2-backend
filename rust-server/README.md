@@ -22,8 +22,14 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 - **Nothing else for the server.** Every dependency is pure Rust, with no C library, no OpenSSL and no
   system packages. The game data (heroes, cards, maps) is compiled into the binary, so the binary runs on
   its own.
-- **Python, only for the tools.** You need it to compare against the Python engine (`tools/`) and to
-  convert a trained network (see "Bots with the trained network"). The server never needs it.
+- **Python, only for the tools, which live on the `python-tools` branch.** `main` has no Python. The
+  tools record Python games, compare against the Python engine and convert a trained network (see
+  "Bots with the trained network"). The server never needs them. Every change to a Python tool goes to
+  `python-tools`, as does anything else that is not Rust work or a fix: `main` only takes those, through a
+  pull request. A `tools/...` path in a comment or a doc refers to that branch. Never merge
+  `python-tools` into `main`: bring recorded fixtures over with `git checkout python-tools -- <paths>`.
+  Merging `main` into `python-tools` is safe (the removal of `tools/` from `main` is already merged
+  there).
 
 The release profile uses fat LTO and one codegen unit because it is faster (see `Cargo.toml`). A clean
 release build of the server takes about 45 s on a Ryzen 5700X3D. On an M3 Pro, the full check
@@ -173,7 +179,8 @@ network, with 8 search workers. The Rust server cannot read PyTorch's `weights.p
 converted once into a `.goa2net` file, placed **next to** the model folder, not inside it:
 
 ```bash
-# Once per model, on a machine with the Python training environment (goa2-backend, branch ludoroo-ai)
+# Once per model, on a machine with the Python training environment (goa2-backend, branch ludoroo-ai),
+# from a checkout of this repo's python-tools branch
 REF=/path/to/goa2-backend          # the Python checkout with the model under runs/
 cd tools/conferencia/bot
 CUDA_VISIBLE_DEVICES= PYTHONHASHSEED=0 PYTHONPATH=$REF/src \
@@ -305,7 +312,6 @@ the bot-only offer filter: off by default, per seat, never on for a person.
 | `server/` | The REST and WebSocket server (crate `goa2-server`) |
 | `bot/` | Bots, search, the network, and the `gerar`, `portao`, `league` and `human_benchmark` binaries (crate `goa2-bot`) |
 | `tests/` | Engine tests and recorded Python games (`tests/fixtures/`) |
-| `tools/` | Python scripts that record Python games and compare the two servers |
 | `docs/` | Design, progress and decisions. Start with `docs/construcao.md` |
 | `CONTEXT.md` | Glossary of game and project terms |
 | `CLAUDE.md` | Ground rules for anyone working in the repo |
