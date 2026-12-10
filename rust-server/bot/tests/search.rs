@@ -296,14 +296,20 @@ impl Report {
 }
 
 /// Python's recording of these games ran on the fork's engine at rules version 11 (production's rules); the
-/// Rust has two deliberate differences from it that reach a search: the hidden draw keeps on the table the
-/// tier I card the perspective sees face up (B12; Python's took it off) and the dry run does not count the optional
-/// discard of Brogan's Throwing Axe as "does something" (production-rules, 10/12/2026). In these games, from this
+/// Rust has three deliberate differences from it that reach a search: the hidden draw keeps on the table the
+/// tier I card the perspective sees face up (B12; Python's took it off), the dry run does not count the optional
+/// discard of Brogan's Throwing Axe as "does something" (production-rules, 10/12/2026) and the turn's
+/// "discarded this turn" log is cleared after the closing steps, not before them (`turn-card-fixes`, 10/12/2026:
+/// one simulation of decision 52 of the six-hero game, Emmitt's, reaches a leaf that differs from Python's). In these games, from this
 /// decision on, the Rust's search is no longer Python's: until it, every decision is compared bit by bit;
 /// from it on, the tape only plays the recorded moves. Checked when the fixtures were recorded: with the
-/// draw's filter and the Axe fix switched off, the whole of both games equals Python's.
-const THE_RUST_SEARCH_LEAVES_PYTHONS_AT: [(&str, u64); 2] =
-    [("m-1v1-arien-brogan-n9", 51), ("b-1v1-arien-brogan-n9", 51)];
+/// draw's filter and the Axe fix switched off, the whole of both Arien and Brogan games equals Python's, and with
+/// the log cleared first the whole of the six-hero game does.
+const THE_RUST_SEARCH_LEAVES_PYTHONS_AT: [(&str, u64); 3] = [
+    ("m-1v1-arien-brogan-n9", 51),
+    ("b-1v1-arien-brogan-n9", 51),
+    ("m-3v3-razzle-min-gydion-nebkher-tali-emmitt-n9", 52),
+];
 
 struct Replay<'a> {
     tape: Tape,
@@ -967,7 +973,7 @@ fn judge(r: &Report, decisions: u32) {
 fn proof_1_the_material_search_matches_python_decision_by_decision() {
     let r = follow("busca-material.jsonl.gz", 5, Leaves::Material);
     show("proof 1", &r);
-    judge(&r, 291);
+    judge(&r, 236);
 }
 
 /// Proof 2: the search with the production hybrid leaf, with the **recorded** network score (the network's
