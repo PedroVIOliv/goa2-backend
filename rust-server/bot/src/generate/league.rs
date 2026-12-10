@@ -59,12 +59,16 @@ pub struct Entrant {
     /// The style every hero plays in every game; `None` for `mixed`, where every hero draws its
     /// own in every game (`Style::for_hero`).
     fixed: Option<Style>,
+    /// One style per hero (an index into `Game::heroes`), for a table dealt seat by seat
+    /// (`Entrant::dealt`); empty otherwise. It wins over `fixed`.
+    dealt: Vec<Style>,
 }
 
 impl Entrant {
     /// `brawler`, `farmer`, `pusher`, `cautious` (the presets), `sampled:K` (a style drawn once
-    /// from seed `K`, the same in every game) or `mixed` (each hero draws its own style from the
-    /// game's seed, in every game).
+    /// from seed `K`, the same in every game), `file:PATH` (a `{knob: weight}` JSON file, as
+    /// `evolve` writes) or `mixed` (each hero draws its own style from the game's seed, in every
+    /// game).
     pub fn parse(text: &str) -> Result<Entrant, GenerateError> {
         let fixed = if let Some(style) = Style::preset(text) {
             Some(style)
@@ -77,19 +81,47 @@ impl Entrant {
             Some(Style::sampled(&mut PyRandom::from_int(
                 u128::from(k) + 0x5A_17_ED,
             )))
+        } else if let Some(path) = text.strip_prefix("file:") {
+            let bad = |e: String| GenerateError::Option(format!("{text:?}: {e}"));
+            let raw = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
+            let json = serde_json::from_str(&raw).map_err(|e| bad(e.to_string()))?;
+            Some(Style::from_json(&json).map_err(bad)?)
         } else {
             return Err(GenerateError::Option(format!(
-                "{text:?} is not a style: brawler, farmer, pusher, cautious, sampled:K or mixed"
+                "{text:?} is not a style: brawler, farmer, pusher, cautious, sampled:K, file:PATH or mixed"
             )));
         };
         Ok(Entrant {
             label: text.to_string(),
             fixed,
+            dealt: Vec::new(),
         })
+    }
+
+    /// One style for every hero, in every game.
+    pub fn of(label: &str, style: Style) -> Entrant {
+        Entrant {
+            label: label.to_string(),
+            fixed: Some(style),
+            dealt: Vec::new(),
+        }
+    }
+
+    /// A style per hero, by index into `Game::heroes` (red first, then blue): one table, both
+    /// colours. A hero past the end plays the default.
+    pub fn dealt(label: &str, styles: Vec<Style>) -> Entrant {
+        Entrant {
+            label: label.to_string(),
+            fixed: Some(Style::default()),
+            dealt: styles,
+        }
     }
 
     /// The style of hero `hero` (an index into `Game::heroes`) in the game of `seed`.
     pub fn style_of(&self, seed: u64, hero: usize) -> Style {
+        if let Some(&style) = self.dealt.get(hero) {
+            return style;
+        }
         self.fixed.unwrap_or_else(|| Style::for_hero(seed, hero))
     }
 
