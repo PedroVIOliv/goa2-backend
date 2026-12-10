@@ -11,7 +11,8 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{Game, GameType, Phase, State, digest};
 use goa2::domain::wire::selection_json;
 use goa2::engine::replay::{
-    ReplayError, Replayed, Setup, build, count_rewinds, effective_indices, restore, rewind,
+    BotSeats, ReplayError, Replayed, Setup, build, build_tracking, count_rewinds,
+    effective_indices, restore, restore_tracking, rewind, rewind_tracking, seat_mask,
 };
 use goa2::engine::session::GameOptions;
 use goa2::engine::{Player, ReqKind, Sel};
@@ -516,4 +517,87 @@ fn an_upgrade_logged_by_another_hero_replays() {
     table.records[i]["hero"] = json!(decider);
     let replayed = restored(&setup, &table.records, &catalog);
     assert_eq!(look(&replayed), *table.seen.last().unwrap());
+}
+
+/// The bot-only offer filter is per seat, off by default, and the seats are read from the header the way
+/// the game is built (red team first, each in the header's order).
+#[test]
+fn the_offer_filter_seats_follow_the_table_order() {
+    let catalog = catalog();
+    let setup = setup(&["Arien", "Rowenna"], &["Brogan", "Misa"], 5);
+    let ids = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|n| catalog.iter().find(|h| h.name == *n).unwrap().id.clone())
+            .collect()
+    };
+    let bots = ids(&["Misa", "Arien"]);
+    let mask = seat_mask(&setup, &catalog, |id| bots.iter().any(|b| b == id));
+    assert_eq!(mask, 0b1001, "Arien is seat 0 and Misa seat 3");
+    assert_eq!(seat_mask(&setup, &catalog, |_| false), 0);
+    assert_eq!(seat_mask(&setup, &catalog, |_| true), 0b1111);
+    // The game is built in that order, so the bit is the index in `game.heroes`.
+    let r = build_tracking(
+        &setup,
+        board(),
+        &catalog,
+        OPTIONS,
+        0,
+        BotSeats {
+            tracks_reveals: false,
+            offer_filter: mask,
+        },
+    )
+    .unwrap();
+    for (i, hero) in r.game.heroes.iter().enumerate() {
+        assert_eq!(
+            r.game.offer_filtered(i as u8),
+            bots.contains(&hero.id),
+            "seat {i} ({})",
+            hero.id
+        );
+    }
+    // No bot at the table: nothing is on, whoever built the game.
+    let plain = build(&setup, board(), &catalog, OPTIONS, 0).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
+    assert!((0..4).all(|i| !plain.game.offer_filtered(i)));
+}
+
+/// A rewind and a restart keep the filter on the same seats: the question that is open afterwards is the
+/// one the bot is owed.
+#[test]
+fn restart_and_rewind_keep_the_offer_filter() {
+    let catalog = catalog();
+    let setup = setup(&["Arien"], &["Brogan"], 11);
+    let mut table = Table::new(&setup, &catalog, 1);
+    for _ in 0..40 {
+        if !table.step() {
+            break;
+        }
+    }
+    let seats = BotSeats {
+        tracks_reveals: true,
+        offer_filter: 0b10,
+    };
+    let restored =
+        restore_tracking(&setup, &table.records, board(), &catalog, OPTIONS, seats).unwrap();
+    assert!(restored.game.offer_filtered(1) && !restored.game.offer_filtered(0));
+    assert!(restored.game.tracks_reveals);
+    let to = table.records.len() / 2;
+    let rewound = rewind_tracking(
+        &setup,
+        &table.records,
+        to,
+        board(),
+        &catalog,
+        OPTIONS,
+        seats,
+    )
+    .unwrap();
+    assert!(rewound.game.offer_filtered(1) && !rewound.game.offer_filtered(0));
+    // The default entry points leave it off.
+    let plain = restore(&setup, &table.records, board(), &catalog, OPTIONS).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
+    let plain = rewind(&setup, &table.records, to, board(), &catalog, OPTIONS).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
 }

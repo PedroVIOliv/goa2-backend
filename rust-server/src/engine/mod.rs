@@ -212,6 +212,11 @@ pub struct Request {
     /// Trick): Python's `context["controlled_hero_id"]`, which also exists outside the live
     /// game because undo reads it.
     pub controlled: Option<u8>,
+    /// The bot-only offer filter narrowed this question to its single option, and the fork's rules never asked
+    /// it (NebKher's laugh, a repeat that does nothing): production asks it, the engine asks it, and whoever
+    /// plays the seat answers `options[0]` on the spot, with no search and no draw, and without counting it
+    /// as a decision (it is not a choice). Never set for a seat without the filter.
+    pub forced: bool,
 }
 
 impl Request {
@@ -232,7 +237,14 @@ impl Request {
             option_info: Vec::new(),
             context: Vec::new(),
             controlled: None,
+            forced: false,
         }
+    }
+
+    /// The question is answered by whoever plays the seat, with no choice (see `forced`).
+    pub fn forced(mut self) -> Request {
+        self.forced = true;
+        self
     }
 
     /// `can_skip=True`.

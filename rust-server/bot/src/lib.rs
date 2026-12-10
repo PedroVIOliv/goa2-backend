@@ -78,5 +78,7 @@ pub fn create(
     let (mut game, st) = create_game(board, heroes, red, blue, game_type, u128::from(world_seed))?;
     // The bot reads the cards revealed in public (the dodge risk): the game stores them.
     game.tracks_reveals = true;
+    // Every seat is a bot here: all of them get the bot-only offer filter (`Game::offer_filter`).
+    game.filter_offers_of_all();
     Ok((game, st))
 }
