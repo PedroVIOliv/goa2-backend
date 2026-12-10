@@ -453,6 +453,10 @@ fn magnetic_dagger_blocks_enemy_placement_and_swaps_in_radius() {
         .clone()
         .find(|c| g.cards[*c as usize].effect_id == "magnetic_dagger")
         .unwrap();
+    // A resolved card on the table (an effect is not born for a card in the hand; this one is active at once).
+    st.heroes[0].hand.retain(|c| *c != card);
+    st.heroes[0].played = vec![Some(card)];
+    st.cards[card as usize].set_state(goa2::data::CardState::Resolved);
     let radius = goa2::effects::compute_card_stats(&g, &st, me, card)
         .radius
         .unwrap();
@@ -2768,19 +2772,379 @@ fn discard_shield_card_takes_the_forced_discard_and_the_defense() {
     );
 }
 
+/// Mrak's discard shield, as the card steps build it.
+fn rock_shield(me: EntityId, card: u16) -> ActiveEffect {
+    let scope = EffectScope {
+        shape: Shape::Point,
+        range: 0,
+        origin: Some(me),
+        affects: AffectsFilter::AllUnits,
+    };
+    ActiveEffect {
+        source: me,
+        source_card: Some(card),
+        is_active: true,
+        ..ActiveEffect::new(EffectType::DiscardShield, scope, DurationType::ThisRound)
+    }
+}
+
+/// An effect bound to a card does not start while its card is in the hand: "an effect of a card ends when the card
+/// leaves the resolved cards", so one created for a card that is back in hand would live for nothing and, worse, wake
+/// up when the card is played again. The turn's card (still resolving), a resolved one and a card in the discard
+/// (defense texts, cards performed from the discard and the forced perform of a defense card create their effects
+/// there on purpose) carry their effects as before.
+#[test]
+fn a_card_bound_effect_does_not_start_while_its_card_is_in_the_hand() {
+    use goa2::data::CardState;
+    use goa2::engine::active::{active_shield_cards, expire_by_card, has_type};
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let rock = card_by_effect(&g, 0, "rock_solid");
+    st.cards[rock as usize].set_state(CardState::Hand);
+    assert!(create_effect(&g, &mut st, rock_shield(me, rock)).is_none());
+    assert!(!has_type(&st, EffectType::DiscardShield));
+    for state in [
+        CardState::Unresolved,
+        CardState::Resolved,
+        CardState::Discard,
+    ] {
+        expire_by_card(&mut st, rock);
+        st.cards[rock as usize].set_state(state);
+        assert!(
+            create_effect(&g, &mut st, rock_shield(me, rock)).is_some(),
+            "{state:?}"
+        );
+        assert!(has_type(&st, EffectType::DiscardShield), "{state:?}");
+    }
+    // The discard is not a place for a shield card (only the cards on the table are).
+    assert!(active_shield_cards(&st, 0).is_empty());
+    st.cards[rock as usize].set_state(CardState::Resolved);
+    // Resolved in its slot, it is a shield card; as the turn's card, still unresolved, it is not.
+    st.heroes[0].hand.retain(|c| *c != rock);
+    st.heroes[0].discard.retain(|c| *c != rock);
+    st.heroes[0].current = Some(rock);
+    assert!(active_shield_cards(&st, 0).is_empty());
+    st.heroes[0].current = None;
+    st.heroes[0].played = vec![Some(rock)];
+    assert_eq!(active_shield_cards(&st, 0), vec![rock]);
+}
+
+/// The answers of a scripted game: the first option, except what `pick` chooses.
+fn answer_with(
+    g: &Game,
+    st: &mut State,
+    mut pick: impl FnMut(&goa2::engine::Request, &str) -> Option<Sel>,
+) {
+    for _ in 0..60 {
+        let Some(request) = st.request.clone() else {
+            return;
+        };
+        let prompt = request.prompt.render(g, st, &request.options);
+        let choice = pick(&request, &prompt).unwrap_or(request.options[0]);
+        submit_input(st, choice).unwrap();
+        process_stack(g, st);
+    }
+    panic!("the game keeps asking: {:?}", st.request);
+}
+
+/// Whisper's Swift Justice makes Mrak perform the movement of the card he defended with: Rock Solid moves, retrieves
+/// itself (or not) and only then creates its shield, so the shield would be created for a card that is back in his hand
+/// (it does not start; the shield is born when Mrak plays Rock Solid and resolves it).
+#[test]
+fn swift_justice_forcing_rock_solid_to_retrieve_itself_leaves_no_shield() {
+    use goa2::data::CardState;
+    use goa2::domain::state::Phase;
+    use goa2::engine::active::{active_shield_cards, has_type};
+    let play = |retrieve: bool| {
+        let (g, mut st) = game(&["Whisper"], &["Mrak"]);
+        let (whisper, mrak) = (st.hero_entity(0), st.hero_entity(1));
+        let line = free_line(&g, &st, 8);
+        st.place(whisper, line[0]);
+        st.place(mrak, line[2]);
+        let swift = card_by_effect(&g, 0, "swift_justice");
+        st.heroes[0].hand.retain(|c| *c != swift);
+        st.heroes[0].current = Some(swift);
+        st.cards[swift as usize].set_state(CardState::Unresolved);
+        st.cards[swift as usize].facedown = false;
+        let rock = card_by_effect(&g, 1, "rock_solid");
+        if !st.heroes[1].hand.contains(&rock) {
+            st.heroes[1].hand.push(rock);
+        }
+        st.cards[rock as usize].set_state(CardState::Hand);
+        st.cards[rock as usize].facedown = false;
+        st.heroes[1].discard.clear();
+        st.phase = Phase::Resolution;
+        st.turn = 2;
+        st.unresolved = vec![0];
+        st.stack.push(Step::FindNextActor.into());
+        process_stack(&g, &mut st);
+        answer_with(&g, &mut st, |request, prompt| {
+            if prompt.contains("retrieve") {
+                return Some(if retrieve {
+                    Sel::Card(rock)
+                } else {
+                    Sel::Choice(Choice::Skip)
+                });
+            }
+            if request.options.contains(&Sel::Card(rock)) {
+                return Some(Sel::Card(rock));
+            }
+            if request.options.contains(&Sel::Action(Action::Attack)) {
+                return Some(Sel::Action(Action::Attack));
+            }
+            if request.options.contains(&Sel::Entity(mrak)) {
+                return Some(Sel::Entity(mrak));
+            }
+            None
+        });
+        (g, st, rock)
+    };
+
+    let (_, st, rock) = play(true);
+    assert!(
+        st.heroes[1].hand.contains(&rock),
+        "Rock Solid retrieved itself"
+    );
+    assert!(!has_type(&st, EffectType::DiscardShield));
+    assert!(active_shield_cards(&st, 1).is_empty());
+
+    // Not retrieved (the forum's answer, relayed by Jonathan, 10/12): the card stays in the discard and the shield
+    // bound to it does start, and does nothing there: a card in the discard is never offered, only a card on the
+    // table is a shield card.
+    let (_, st, rock) = play(false);
+    assert!(
+        st.heroes[1].discard.contains(&rock),
+        "it stayed in the discard"
+    );
+    assert!(has_type(&st, EffectType::DiscardShield));
+    assert!(active_shield_cards(&st, 1).is_empty());
+}
+
+/// Mrak plays Rock Solid and resolves it with its movement: the shield is born and, with the card resolved, it is
+/// offered as a defense and for a forced discard until the end of the round.
+#[test]
+fn a_rock_solid_resolved_with_its_movement_shields_until_the_end_of_the_round() {
+    use goa2::data::CardState;
+    use goa2::domain::state::Phase;
+    use goa2::engine::active::{active_shield_cards, expire_effects, has_type};
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
+    let line = free_line(&g, &st, 8);
+    st.place(me, line[0]);
+    st.place(brogan, line[7]);
+    let rock = card_by_effect(&g, 0, "rock_solid");
+    st.heroes[0].hand.retain(|c| *c != rock);
+    st.heroes[0].current = Some(rock);
+    st.cards[rock as usize].set_state(CardState::Unresolved);
+    st.cards[rock as usize].facedown = false;
+    st.phase = Phase::Resolution;
+    st.turn = 2;
+    st.unresolved = vec![0];
+    st.stack.push(Step::FindNextActor.into());
+    process_stack(&g, &mut st);
+    answer_with(&g, &mut st, |request, prompt| {
+        if prompt.contains("retrieve") {
+            return Some(Sel::Choice(Choice::Skip));
+        }
+        request
+            .options
+            .contains(&Sel::Action(Action::Movement))
+            .then_some(Sel::Action(Action::Movement))
+    });
+    assert!(has_type(&st, EffectType::DiscardShield));
+    assert_eq!(st.cards[rock as usize].state, CardState::Resolved);
+    assert_eq!(active_shield_cards(&st, 0), vec![rock]);
+    // An attack on Mrak: the card is offered as a defense.
+    st.current_actor = Some(brogan);
+    st.resolution_owner = Some(1);
+    st.ctx.set(Key::VictimId, Val::Entity(me));
+    st.ctx.set(Key::AttackDamage, Val::Int(3));
+    run(
+        &g,
+        &mut st,
+        vec![Step::ReactionWindow {
+            target_key: Key::VictimId,
+        }],
+    );
+    let request = st.request.clone().unwrap();
+    assert!(request.options.contains(&Sel::Card(rock)));
+    // The round ends: the shield goes.
+    st.request = None;
+    st.stack.clear();
+    expire_effects(&mut st, DurationType::ThisRound);
+    assert!(!has_type(&st, EffectType::DiscardShield));
+    assert!(active_shield_cards(&st, 0).is_empty());
+}
+
+/// Mrak's Rock Solid is his revealed turn card and he has not acted yet: it is not a shield card, even if a shield
+/// effect is bound to it. Neither the defense reaction nor a forced discard offers it.
+#[test]
+fn an_unresolved_turn_card_is_never_a_shield_card() {
+    use goa2::data::CardState;
+    use goa2::engine::active::active_shield_cards;
+    let (g, mut st) = game(&["Mrak"], &["Brogan"]);
+    let me = st.hero_entity(0);
+    let line = free_line(&g, &st, 2);
+    st.place(me, line[0]);
+    st.place(st.hero_entity(1), line[1]);
+    let rock = card_by_effect(&g, 0, "rock_solid");
+    st.heroes[0].hand.retain(|c| *c != rock);
+    st.heroes[0].current = Some(rock);
+    st.cards[rock as usize].set_state(CardState::Unresolved);
+    st.cards[rock as usize].facedown = false;
+    assert!(create_effect(&g, &mut st, rock_shield(me, rock)).is_some());
+    st.unresolved = vec![0];
+    st.current_actor = Some(st.hero_entity(1));
+    st.resolution_owner = Some(1);
+    st.ctx.set(Key::VictimId, Val::Entity(me));
+    st.ctx.set(Key::AttackDamage, Val::Int(3));
+    assert!(active_shield_cards(&st, 0).is_empty());
+    let mut reaction = st.clone();
+    run(
+        &g,
+        &mut reaction,
+        vec![Step::ReactionWindow {
+            target_key: Key::VictimId,
+        }],
+    );
+    let request = reaction.request.clone().unwrap();
+    assert!(!request.options.contains(&Sel::Card(rock)));
+    run(
+        &g,
+        &mut st,
+        vec![Step::ForceDiscard {
+            victim_key: Key::VictimId,
+            immunity_source: None,
+        }],
+    );
+    let request = st.request.clone().unwrap();
+    assert!(!request.options.contains(&Sel::Card(rock)));
+}
+
+/// A card that a closing step makes a hero discard at the end of a turn belongs to the turn that is ending: the log of
+/// "discarded this turn" is emptied after the closing steps, not before them. Before, the discard landed in the next
+/// turn's log (and, at the end of the fourth turn, in the next round's, after every card went back to hand), and
+/// Emmitt's Time Capsule offered it back as something discarded "this turn".
+#[test]
+fn a_closing_step_discard_belongs_to_the_turn_that_ends() {
+    use goa2::engine::phases::end_turn;
+    use goa2::engine::{CardRef, HeroRef};
+    for turn in [2u8, 4] {
+        let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
+        assert!(g.tracks_turn_discards);
+        let me = st.hero_entity(0);
+        let card = st.heroes[1].hand[0];
+        let scope = EffectScope {
+            shape: Shape::Global,
+            range: 0,
+            origin: None,
+            affects: AffectsFilter::AllUnits,
+        };
+        let closing = ActiveEffect {
+            source: me,
+            is_active: true,
+            finishing_steps: vec![
+                Step::DiscardCard {
+                    card: CardRef::Id(card),
+                    hero: HeroRef::Id(1),
+                }
+                .into(),
+            ],
+            ..ActiveEffect::new(EffectType::DelayedTrigger, scope, DurationType::ThisTurn)
+        };
+        create_effect(&g, &mut st, closing);
+        st.turn = turn;
+        end_turn(&g, &mut st);
+        process_stack(&g, &mut st);
+        let h = &st.heroes[1];
+        assert!(
+            h.discard.contains(&card) || h.hand.contains(&card),
+            "the closing step ran (turn {turn})"
+        );
+        assert!(
+            h.turn_discards.is_empty(),
+            "the discard belongs to turn {turn}, which is over: {:?}",
+            h.turn_discards
+        );
+    }
+}
+
+/// Time Capsule retrieves what was discarded this turn: a card that is in the discard. The step that retrieves takes a
+/// card from the turn's slot only when it is the card its own hero is resolving right now (Brynn's Peak Precision,
+/// "You may retrieve this card"), never the revealed card of a hero who has not acted yet.
+#[test]
+fn retrieving_takes_the_turn_card_only_from_the_hero_who_is_resolving_it() {
+    use goa2::data::CardState;
+    let retrieve = |st: &mut State, g: &Game, key: Key, hero_key: Option<Key>| {
+        run(
+            g,
+            st,
+            vec![Step::RetrieveCard {
+                card_key: key,
+                hero_key,
+            }],
+        );
+    };
+
+    // Time Capsule: Emmitt resolves, Gydion's revealed card is not taken (even if it were in the log).
+    let (g, mut st) = game(&["Emmitt", "Gydion"], &["Brogan"]);
+    let card = st.heroes[1].hand[0];
+    st.heroes[1].hand.retain(|c| *c != card);
+    st.heroes[1].current = Some(card);
+    st.cards[card as usize].set_state(CardState::Unresolved);
+    st.cards[card as usize].facedown = false;
+    st.unresolved = vec![1];
+    st.current_actor = Some(st.hero_entity(0));
+    st.resolution_owner = Some(0);
+    st.ctx.set(Key::TcCard, Val::Card(card));
+    st.ctx.set(Key::TcHero, Val::Entity(st.hero_entity(1)));
+    retrieve(&mut st, &g, Key::TcCard, Some(Key::TcHero));
+    assert_eq!(st.heroes[1].current, Some(card), "still his turn card");
+    assert!(!st.heroes[1].hand.contains(&card));
+    // A card that is in his discard is retrieved, as before.
+    st.heroes[1].current = None;
+    st.heroes[1].discard.push(card);
+    st.cards[card as usize].set_state(CardState::Discard);
+    retrieve(&mut st, &g, Key::TcCard, Some(Key::TcHero));
+    assert!(st.heroes[1].hand.contains(&card));
+    assert!(st.heroes[1].discard.is_empty());
+
+    // Peak Precision: Brynn resolves it and retrieves it.
+    let setup = || {
+        let (g, mut st) = game(&["Brynn"], &["Brogan"]);
+        let peak = card_by_effect(&g, 0, "peak_precision");
+        st.heroes[0].hand.retain(|c| *c != peak);
+        st.heroes[0].current = Some(peak);
+        st.cards[peak as usize].set_state(CardState::Unresolved);
+        st.cards[peak as usize].facedown = false;
+        st.unresolved = vec![];
+        st.resolution_owner = Some(0);
+        st.ctx.set(Key::PpCard, Val::Card(peak));
+        (g, st, peak)
+    };
+    let (g, mut st, peak) = setup();
+    retrieve(&mut st, &g, Key::PpCard, None);
+    assert!(st.heroes[0].hand.contains(&peak));
+    assert_eq!(st.heroes[0].current, None);
+    // Another hero is the one resolving (Brynn only acts as a copier): her revealed card stays.
+    let (g, mut st, peak) = setup();
+    st.resolution_owner = Some(1);
+    retrieve(&mut st, &g, Key::PpCard, None);
+    assert_eq!(st.heroes[0].current, Some(peak));
+    assert!(!st.heroes[0].hand.contains(&peak));
+}
+
 /// A hero who has not acted yet and loses the card that was to be resolved has nothing to play: the turn goes on
 /// without him. `resolve_next_action` found no one to act and returned with an empty stack and no request: the game
-/// hung in RESOLUTION (found by the league's search, seeds 50020, 50057 and 50094). Two ways to get there, both with
-/// legal choices only:
-/// - Mrak's Rock Solid: forced to perform its movement as a defense card (Whisper's Swift Justice), it retrieves
-///   itself and leaves its DISCARD_SHIELD bound to a card that is back in hand; played as the next turn card, it is
-///   offered as a defense before Mrak acts, and discarding it leaves him in the list of unresolved heroes with no card;
-/// - Emmitt's Time Capsule: the turn's discard log still holds what the closing steps of the last turn discarded, and
-///   retrieving it takes back the turn card of a hero who has not acted yet.
+/// hung in RESOLUTION (found by the league's search, seeds 50020, 50057 and 50094). The two ways the game got there
+/// are fixed at the root (Mrak's shield born for a card in hand, Emmitt's Time Capsule taking a revealed card, the
+/// tests just before this one), so this is the net for what is still unknown: the turn card is taken from the slot by
+/// the primitive itself.
 #[test]
 fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
     use goa2::data::CardState;
     use goa2::domain::state::Phase;
+    use goa2::engine::{CardRef, HeroRef};
     let setup = || {
         let (g, mut st) = game(&["Mrak"], &["Brogan"]);
         let me = st.hero_entity(0);
@@ -2790,49 +3154,24 @@ fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
         let rock = card_by_effect(&g, 0, "rock_solid");
         st.heroes[0].hand.retain(|c| *c != rock);
         st.heroes[0].current = Some(rock);
-        st.cards[rock as usize].state = CardState::Unresolved;
+        st.cards[rock as usize].set_state(CardState::Unresolved);
         st.cards[rock as usize].facedown = false;
-        let scope = EffectScope {
-            shape: Shape::Point,
-            range: 0,
-            origin: Some(me),
-            affects: AffectsFilter::AllUnits,
-        };
-        let shield = ActiveEffect {
-            source: me,
-            source_card: Some(rock),
-            is_active: true,
-            ..ActiveEffect::new(EffectType::DiscardShield, scope, DurationType::ThisRound)
-        };
-        create_effect(&g, &mut st, shield);
         st.phase = Phase::Resolution;
         st.turn = 2;
         st.unresolved = vec![0];
-        // Brogan is attacking Mrak, who has not acted yet.
         st.current_actor = Some(st.hero_entity(1));
         st.resolution_owner = Some(1);
-        st.ctx.set(Key::VictimId, Val::Entity(me));
-        st.ctx.set(Key::AttackDamage, Val::Int(3));
         (g, st, rock)
+    };
+    let take = |rock| Step::DiscardCard {
+        card: CardRef::Id(rock),
+        hero: HeroRef::Id(0),
     };
 
     // The only one left: the turn ends.
     let (g, mut st, rock) = setup();
     st.stack.push(Step::FindNextActor.into());
-    run(
-        &g,
-        &mut st,
-        vec![Step::ReactionWindow {
-            target_key: Key::VictimId,
-        }],
-    );
-    let request = st.request.clone().unwrap();
-    assert!(
-        request.options.contains(&Sel::Card(rock)),
-        "the shield card in the turn slot is offered as a defense"
-    );
-    submit_input(&mut st, Sel::Card(rock)).unwrap();
-    process_stack(&g, &mut st);
+    run(&g, &mut st, vec![take(rock)]);
     assert!(st.heroes[0].current.is_none());
     assert!(st.heroes[0].discard.contains(&rock));
     assert!(st.unresolved.is_empty());
@@ -2848,23 +3187,6 @@ fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
         "the turn's slot is closed with no card"
     );
 
-    // The Time Capsule route: the turn card is retrieved to hand, with the same result.
-    let (g, mut st, rock) = setup();
-    st.ctx.set(Key::TcCard, Val::Card(rock));
-    st.ctx.set(Key::TcHero, Val::Entity(st.hero_entity(0)));
-    st.stack.push(Step::FindNextActor.into());
-    run(
-        &g,
-        &mut st,
-        vec![Step::RetrieveCard {
-            card_key: Key::TcCard,
-            hero_key: Some(Key::TcHero),
-        }],
-    );
-    assert!(st.heroes[0].hand.contains(&rock));
-    assert_eq!((st.phase, st.turn), (Phase::Planning, 3));
-    assert!(st.unresolved.is_empty() && st.request.is_none());
-
     // Another hero still to act: he acts, and Mrak is not left in the list.
     let (g, mut st, rock) = setup();
     let brogan = st.heroes[1].hand[0];
@@ -2872,10 +3194,8 @@ fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
     st.heroes[1].current = Some(brogan);
     st.cards[brogan as usize].facedown = false;
     st.unresolved = vec![0, 1];
-    st.heroes[0].current = None;
-    st.heroes[0].discard.push(rock);
     st.stack.push(Step::FindNextActor.into());
-    process_stack(&g, &mut st);
+    run(&g, &mut st, vec![take(rock)]);
     assert_eq!(st.current_actor, Some(st.hero_entity(1)));
     assert!(st.unresolved.is_empty(), "Mrak left the list, Brogan acts");
     assert_eq!(
@@ -3807,6 +4127,10 @@ fn hanu_journey_immunizes_the_swapped_hero_and_swaps_back_at_end_of_turn() {
     let (g, mut st) = game(&["Hanu"], &["Brogan"]);
     let (hanu, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let journey = g.card_by_id("unexpected_journey").unwrap();
+    // The turn's card, being resolved (an effect is not born for a card that is in the hand).
+    st.heroes[0].hand.retain(|c| *c != journey);
+    st.heroes[0].current = Some(journey);
+    st.cards[journey as usize].set_state(goa2::data::CardState::Unresolved);
     let (hanu_at, brogan_at) = (st.pos[hanu as usize], st.pos[brogan as usize]);
     st.ctx.set(Key::JourneyEnemy, Val::Entity(brogan));
     run(

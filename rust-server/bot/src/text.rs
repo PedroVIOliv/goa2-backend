@@ -11,7 +11,7 @@
 //! it is the `Step` variant; whatever is none of the ones read counts as "does something".
 
 use crate::thumb::{Thumb, face_up, hero_positions, hex};
-use goa2::data::Action;
+use goa2::data::{Action, CardState};
 use goa2::domain::state::{CardId, EntityId, Game, State};
 use goa2::effects::{self, compute_card_stats};
 use goa2::engine::context::{Ctx, Key, Val};
@@ -208,7 +208,7 @@ impl Thumb {
             let plain = opens_plainly(first);
             self.memos.set_plain(card, plain);
             if plain {
-                return if skill && self.skill_changes_nothing(game, st, hero, &steps) {
+                return if skill && self.skill_changes_nothing(game, st, hero, card, &steps) {
                     Some(false)
                 } else {
                     None
@@ -218,6 +218,7 @@ impl Thumb {
         // The choices measure from whoever acts, as in the game, and from the empty context.
         let me = st.hero_entity(hero);
         let mut work = st.clone();
+        as_played(&mut work, card);
         work.current_actor = Some(me);
         work.ctx = Ctx::default();
         if let Some(action) = primary {
@@ -567,6 +568,7 @@ impl Thumb {
         game: &Game,
         st: &State,
         hero: u8,
+        card: CardId,
         steps: &[Frame],
     ) -> bool {
         for frame in steps {
@@ -574,6 +576,7 @@ impl Thumb {
                 return false;
             }
             let mut trial = st.clone();
+            as_played(&mut trial, card);
             trial.current_actor = Some(st.hero_entity(hero));
             trial.ctx = Ctx::default();
             let tried = resolve_alone(game, &trial, frame);
@@ -640,6 +643,13 @@ fn hero_card(st: &State, hero: u8, id: Option<&Val>) -> Option<CardId> {
         .chain(hs.hand.iter())
         .any(|&x| x == c)
         .then_some(c)
+}
+
+/// The reading of a card's text is "what happens if it is played": on the copy, the card is the turn's card
+/// (`Unresolved`), not in the hand. An effect bound to a card in the hand does not start
+/// (`engine::active::create_effect`), and the reading has to see the effect that playing the card creates.
+pub(crate) fn as_played(trial: &mut State, card: CardId) {
+    trial.cards[card as usize].set_state(CardState::Unresolved);
 }
 
 /// What a skill step may change (`_GAME_FIELDS`): where the units are, the effects,
