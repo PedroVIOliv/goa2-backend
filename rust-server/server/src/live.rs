@@ -2365,16 +2365,13 @@ impl Live {
         };
         let decisions = gl.read().map_err(|m| ("invalid_op", m))?;
         let board = self.game.board.clone();
-        let tracks_reveals = self.game.tracks_reveals;
+        let seats = replay::BotSeats {
+            tracks_reveals: self.game.tracks_reveals,
+            offer_filter: self.game.offer_filter,
+        };
         let rebuilt = catch_unwind(AssertUnwindSafe(|| {
             replay::rewind_tracking(
-                &gl.setup,
-                &decisions,
-                to,
-                board,
-                &gl.heroes,
-                gl.options,
-                tracks_reveals,
+                &gl.setup, &decisions, to, board, &gl.heroes, gl.options, seats,
             )
         }));
         let rebuilt = match rebuilt {

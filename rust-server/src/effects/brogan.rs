@@ -101,7 +101,7 @@ fn charge(me: EntityId, key: Key, max: i32, damage: i32) -> Vec<Frame> {
             vec![
                 Filter::range(Some(2), Some(max)),
                 Filter::InStraightLine { origin: Some(me) },
-                Filter::ChargeAnchor { heroes_only: false },
+                Filter::Adjacency(&[Tag::Enemy]),
                 Filter::empty(),
                 Filter::StraightLinePath {
                     origin: Some(me),

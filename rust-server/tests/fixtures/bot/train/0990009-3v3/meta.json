@@ -2485,9 +2485,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "3903fdf8bb67f424c79aa48fc2be4d8be2aa17e2c1563537733f29a4e2ed8791",
+ "game_id": "f67ed0ce5380be56dffbe9ea50d860b2d9f2d8f66ac3612cf5a318e916f76fe3",
  "game": {
-  "game_id": "3903fdf8bb67f424c79aa48fc2be4d8be2aa17e2c1563537733f29a4e2ed8791",
+  "game_id": "f67ed0ce5380be56dffbe9ea50d860b2d9f2d8f66ac3612cf5a318e916f76fe3",
   "world_seed": 990009,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -2502,7 +2502,7 @@
    "Bain"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

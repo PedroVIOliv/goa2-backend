@@ -723,9 +723,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "71597f00b78a6a1f787e9e634ca4405c97f5cc7345e507e52cd3c65cea6a48c6",
+ "game_id": "9b7b7a4d0971fb39f82c049e1c1ab3d2be07945ac0040405b9addebf5f908024",
  "game": {
-  "game_id": "71597f00b78a6a1f787e9e634ca4405c97f5cc7345e507e52cd3c65cea6a48c6",
+  "game_id": "9b7b7a4d0971fb39f82c049e1c1ab3d2be07945ac0040405b9addebf5f908024",
   "world_seed": 990001,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -736,7 +736,7 @@
    "Brogan"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

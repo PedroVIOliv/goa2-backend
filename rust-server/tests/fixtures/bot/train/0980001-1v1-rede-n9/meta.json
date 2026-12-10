@@ -136,13 +136,13 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "onslaught"
+   "brutal_jab"
   ],
   [
    "INPUT",
    "hero_brogan",
    "CHOOSE_ACTION",
-   "MOVEMENT"
+   "SKILL"
   ],
   [
    "INPUT",
@@ -213,8 +213,8 @@
    "hero_arien",
    "SELECT_HEX",
    {
-    "q": 1,
-    "r": -4,
+    "q": 2,
+    "r": -5,
     "s": 3
    }
   ],
@@ -230,11 +230,11 @@
    "UPGRADE_PHASE",
    {
     "hero_id": "hero_arien",
-    "card_id": "magical_current"
+    "card_id": "expert_duelist"
    },
    [
     0.0,
-    1.0,
+    0.0,
     0.0,
     0.0,
     0.0,
@@ -247,14 +247,14 @@
    "UPGRADE_PHASE",
    {
     "hero_id": "hero_brogan",
-    "card_id": "bolster"
+    "card_id": "mighty_punch"
    },
    [
-    -1.0,
-    -1.0,
-    -1.0,
+    0.0,
     0.0,
     -1.0,
+    0.0,
+    0.0,
     0.0
    ]
   ],
@@ -268,7 +268,7 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "bulwark"
+   "mighty_punch"
   ],
   [
    "INPUT",
@@ -286,40 +286,16 @@
    "INPUT",
    "hero_brogan",
    "CHOOSE_ACTION",
-   "HOLD"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "CONFIRM"
-  ],
-  [
-   "PLANNING",
-   "hero_arien",
-   "COMMIT",
-   "magical_current"
-  ],
-  [
-   "PLANNING",
-   "hero_brogan",
-   "COMMIT",
-   "brutal_jab"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "SKILL"
+   "MOVEMENT"
   ],
   [
    "INPUT",
    "hero_brogan",
    "SELECT_HEX",
    {
-    "q": 1,
+    "q": 0,
     "r": -2,
-    "s": 1
+    "s": 2
    }
   ],
   [
@@ -329,6 +305,46 @@
    "CONFIRM"
   ],
   [
+   "PLANNING",
+   "hero_arien",
+   "COMMIT",
+   "liquid_leap"
+  ],
+  [
+   "PLANNING",
+   "hero_brogan",
+   "COMMIT",
+   "mad_dash"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": 0,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_UNIT",
+   "minion_36"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
    "INPUT",
    "hero_arien",
    "CHOOSE_ACTION",
@@ -339,8 +355,8 @@
    "hero_arien",
    "SELECT_HEX",
    {
-    "q": 0,
-    "r": -1,
+    "q": 4,
+    "r": -5,
     "s": 1
    }
   ],
@@ -360,25 +376,19 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "onslaught"
+   "bulwark"
   ],
   [
    "INPUT",
    "hero_brogan",
    "CHOOSE_ACTION",
-   "ATTACK"
+   "SKILL"
   ],
   [
    "INPUT",
    "hero_brogan",
-   "SELECT_UNIT",
-   "hero_arien"
-  ],
-  [
-   "INPUT",
-   "hero_arien",
-   "SELECT_CARD_OR_PASS",
-   "aspiring_duelist"
+   "CHOOSE_ACTION",
+   "CONFIRM"
   ],
   [
    "INPUT",
@@ -390,13 +400,13 @@
    "INPUT",
    "hero_arien",
    "SELECT_UNIT",
-   "hero_brogan"
+   "minion_45"
   ],
   [
    "INPUT",
-   "hero_brogan",
-   "SELECT_CARD_OR_PASS",
-   "mad_dash"
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
   ],
   [
    "PLANNING",
@@ -408,25 +418,41 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "bolster"
+   "brogan_shield"
   ],
   [
    "INPUT",
    "hero_arien",
    "CHOOSE_ACTION",
-   "ATTACK"
+   "MOVEMENT"
   ],
   [
    "INPUT",
    "hero_arien",
-   "SELECT_UNIT",
-   "hero_brogan"
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -6,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_arien",
+   "CHOOSE_ACTION",
+   "CONFIRM"
   ],
   [
    "INPUT",
    "hero_brogan",
-   "SELECT_CARD_OR_PASS",
-   "PASS"
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
   ],
   [
    "INPUT",
@@ -434,7 +460,22 @@
    "UPGRADE_PHASE",
    {
     "hero_id": "hero_arien",
-    "card_id": "rogue_wave"
+    "card_id": "arcane_whirlpool"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_brogan",
+    "card_id": "bullrush"
    },
    [
     0.0,
@@ -445,9 +486,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "635585e58158cb6578ad46273fa489a1e5f92f2cc72f0a4f5599414eb5f4a533",
+ "game_id": "a19ed16a6cafa546271d6ffa3ac05ac2f623b8383ba299aedbc292843ff350ba",
  "game": {
-  "game_id": "635585e58158cb6578ad46273fa489a1e5f92f2cc72f0a4f5599414eb5f4a533",
+  "game_id": "a19ed16a6cafa546271d6ffa3ac05ac2f623b8383ba299aedbc292843ff350ba",
   "world_seed": 980001,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -458,7 +499,7 @@
    "Brogan"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37",
   "search_config_id": "44c181405f61ab80995365f057488ed102ab75ed5bfb80421aeab90bda0be15b",
@@ -466,11 +507,11 @@
  },
  "winner": null,
  "rounds": 3,
- "policy_rows": 62,
- "value_rows": 35,
- "policy_chunks": 1,
+ "policy_rows": 66,
+ "value_rows": 34,
+ "policy_chunks": 2,
  "value_chunks": 1,
- "boundaries": 23,
+ "boundaries": 24,
  "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
  "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
  "partial": true

@@ -796,9 +796,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "3fb5157975b8ad48403087b578372734b6dba3288cb8e469fa98af693c0910c8",
+ "game_id": "cfa6a4ba17840a1fce0dab2ce8161043edb641a55728e167644f791881f7a09b",
  "game": {
-  "game_id": "3fb5157975b8ad48403087b578372734b6dba3288cb8e469fa98af693c0910c8",
+  "game_id": "cfa6a4ba17840a1fce0dab2ce8161043edb641a55728e167644f791881f7a09b",
   "world_seed": 990003,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -809,7 +809,7 @@
    "Tali"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

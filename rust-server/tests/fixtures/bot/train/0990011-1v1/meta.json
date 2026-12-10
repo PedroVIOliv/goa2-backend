@@ -1407,7 +1407,7 @@
    },
    [
     0.0,
-    0.0,
+    -2.0,
     0.0,
     0.0
    ]
@@ -1799,29 +1799,7 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "onslaught"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "MOVEMENT"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_HEX",
-   {
-    "q": 2,
-    "r": -3,
-    "s": 1
-   }
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "CONFIRM"
+   "war_drummer"
   ],
   [
    "INPUT",
@@ -1850,6 +1828,28 @@
   [
    "INPUT",
    "hero_brogan",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_brogan",
    "UPGRADE_PHASE",
    {
     "hero_id": "hero_brogan",
@@ -1870,7 +1870,7 @@
    "PLANNING",
    "hero_brogan",
    "COMMIT",
-   "bulwark"
+   "fortify"
   ],
   [
    "INPUT",
@@ -1895,8 +1895,8 @@
    "hero_arien",
    "SELECT_HEX",
    {
-    "q": 1,
-    "r": -2,
+    "q": 0,
+    "r": -1,
     "s": 1
    }
   ],
@@ -1992,123 +1992,15 @@
   ],
   [
    "INPUT",
-   "hero_arien",
-   "SELECT_UNIT",
-   "minion_45"
-  ],
-  [
-   "INPUT",
-   "hero_arien",
-   "SELECT_HEX",
-   {
-    "q": 4,
-    "r": -4,
-    "s": 0
-   }
-  ],
-  [
-   "INPUT",
    "hero_brogan",
-   "SELECT_CARD_OR_PASS",
-   "fortify"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "SKILL"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_HEX",
-   {
-    "q": 0,
-    "r": -1,
-    "s": 1
-   }
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_UNIT_OR_TOKEN",
-   "hero_arien"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_NUMBER",
-   2
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "CONFIRM"
-  ],
-  [
-   "PLANNING",
-   "hero_arien",
-   "COMMIT",
-   "spell_break"
-  ],
-  [
-   "INPUT",
-   "hero_arien",
-   "CHOOSE_ACTION",
-   "SKILL"
-  ],
-  [
-   "INPUT",
-   "hero_arien",
-   "CHOOSE_ACTION",
-   "CONFIRM"
-  ],
-  [
-   "PLANNING",
-   "hero_arien",
-   "COMMIT",
-   "stranger_tide"
-  ],
-  [
-   "PLANNING",
-   "hero_brogan",
-   "COMMIT",
-   "furious_charge"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "CHOOSE_ACTION",
-   "ATTACK"
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_HEX",
-   {
-    "q": 0,
-    "r": -1,
-    "s": 1
-   }
-  ],
-  [
-   "INPUT",
-   "hero_brogan",
-   "SELECT_UNIT",
-   "hero_arien"
-  ],
-  [
-   "INPUT",
-   "hero_arien",
    "SELECT_CARD_OR_PASS",
    "PASS"
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "f62b4b4a93af3dd7309bcc23ffc22bc9c820e01cb7f62652d6c186722805304f",
+ "game_id": "5b2cead187a870903970b4d3e168b381a03dfde289037774887564c84798dbc0",
  "game": {
-  "game_id": "f62b4b4a93af3dd7309bcc23ffc22bc9c820e01cb7f62652d6c186722805304f",
+  "game_id": "5b2cead187a870903970b4d3e168b381a03dfde289037774887564c84798dbc0",
   "world_seed": 990011,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -2119,19 +2011,19 @@
    "Brogan"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",
   "generator_config_id": "e998b46ea5b8c393bdcc0ebc786aca0b4212997da543cade419df77b19d78633"
  },
- "winner": "BLUE",
- "rounds": 10,
- "policy_rows": 221,
- "value_rows": 157,
+ "winner": "RED",
+ "rounds": 9,
+ "policy_rows": 211,
+ "value_rows": 149,
  "policy_chunks": 4,
  "value_chunks": 3,
- "boundaries": 104,
+ "boundaries": 99,
  "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
  "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c"
 }

@@ -1937,9 +1937,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "a81ed1c9afebcf2cacea777fe6c1aa60a29dded9885fc7bc4743fa42550e231d",
+ "game_id": "6f492d14fbb924b05014664a4a0832361c54ec744841ec14b72389c0e342ea05",
  "game": {
-  "game_id": "a81ed1c9afebcf2cacea777fe6c1aa60a29dded9885fc7bc4743fa42550e231d",
+  "game_id": "6f492d14fbb924b05014664a4a0832361c54ec744841ec14b72389c0e342ea05",
   "world_seed": 991019,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -1950,7 +1950,7 @@
    "Arien"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

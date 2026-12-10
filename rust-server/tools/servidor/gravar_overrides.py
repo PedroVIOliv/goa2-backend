@@ -1012,12 +1012,13 @@ async def necromancia_refeita(ref, workdir, full):
     return t
 
 
-async def _torta(ref, workdir, full, name, card, plan, walker=0):
+async def _torta(ref, workdir, full, name, card, plan, walker=0, wanted=("ATTACK", "MOVEMENT")):
     """Malformed answers to each kind of selection request, in a staged game: Brogan (red, next to
     Arien) plays a card of his put in hand by override, and `plan(t)` answers up to each
     request and runs the battery. The types: `SELECT_NUMBER` (the Throwing Axe's mode),
     `SELECT_UNIT` (the adjacent target), `SELECT_CARD` (the ranged attack's discard) and
-    `SELECT_HEX` (the movement's destination)."""
+    `SELECT_HEX` (the movement's destination). `wanted`: the actions Brogan picks, in order (production's
+    menu offers the attack on every card that has one, so a movement card has to ask for the movement)."""
     B, A = "hero_brogan", "hero_arien"
     t = OvTable(ref, name, "forgotten_island", ["Brogan"], ["Arien"], "LONG", True, 20261320,
                 workdir, full)
@@ -1030,8 +1031,8 @@ async def _torta(ref, workdir, full, name, card, plan, walker=0):
     def choose(req):
         if req["type"] == "CHOOSE_ACTION":
             ids = [o["id"] for o in req["options"]]
-            wanted = ("ATTACK", "MOVEMENT") if req["player_id"] == B else ("HOLD", "CONFIRM")
-            return next((i for i in wanted if i in ids), None)
+            picks = wanted if req["player_id"] == B else ("HOLD", "CONFIRM")
+            return next((i for i in picks if i in ids), None)
         return None
 
     async def until(tipo, prompt):
@@ -1071,7 +1072,7 @@ async def torta_movimento(ref, workdir, full):
     async def plan(t, until, B, walker):
         await until("SELECT_HEX", "")
         assert await t.torta(B, "SELECT_HEX") > 20
-    return await _torta(ref, workdir, full, "torta-movimento", "mad_dash", plan)
+    return await _torta(ref, workdir, full, "torta-movimento", "mad_dash", plan, wanted=("MOVEMENT",))
 
 
 async def efeitos_filtros(ref, workdir, full):

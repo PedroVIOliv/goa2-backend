@@ -2526,9 +2526,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "63b7fd13353052a12a070882066683834ab3bd85df9997b723971b0384de768f",
+ "game_id": "d492fec815376e5e3f48118da0ad2e0a6d032abf3c3af7a0ffd63918ddee4d78",
  "game": {
-  "game_id": "63b7fd13353052a12a070882066683834ab3bd85df9997b723971b0384de768f",
+  "game_id": "d492fec815376e5e3f48118da0ad2e0a6d032abf3c3af7a0ffd63918ddee4d78",
   "world_seed": 991026,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -2539,7 +2539,7 @@
    "Silverarrow"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

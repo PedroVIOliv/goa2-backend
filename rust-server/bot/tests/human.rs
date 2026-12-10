@@ -10,20 +10,16 @@ use std::io::Read;
 use std::path::PathBuf;
 
 /// Recorded games that the engine redoes to the end (rewinds, rollbacks and uncommits included).
-const REPLAYS: [&str; 6] = [
+const REPLAYS: [&str; 7] = [
     "076f224b79f2",
     "4aa7a270ccab",
+    "8ea6a1597695",
     "ab482f6d7775",
     "e0c5bcd33d9f",
     "fd88f5cd1711",
     // Three people on one team against three bots (09/12).
     "945212ee020c",
 ];
-
-/// A recorded game that stops halfway: the engine asks a number where the record has `NO`
-/// (round 1, turn 2). Kept to check that a game that does not replay is counted and explained,
-/// not fatal.
-const STOPPING: &str = "8ea6a1597695";
 
 fn replay(name: &str) -> String {
     let path: PathBuf = [
@@ -76,12 +72,12 @@ fn run(names: &[&str], bots: &[&str]) -> Report {
     report
 }
 
-/// All six recorded games are redone to the end, every human record becomes a choice the engine
+/// All seven recorded games are redone to the end, every human record becomes a choice the engine
 /// offered, and the counters add up.
 #[test]
 fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
     let report = run(&REPLAYS, &["thumb:brawler", "thumb:farmer"]);
-    assert_eq!(report.games, 6);
+    assert_eq!(report.games, 7);
     assert_eq!((report.unreadable, report.stopped), (0, 0));
     for k in Kind::ALL {
         let n = report.decisions[k as usize];
@@ -92,7 +88,7 @@ fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
     }
     // At least one human hero a game: a plan every turn, and choices of every kind but the rare
     // ones.
-    assert!(report.decisions[Kind::Plan as usize] >= 6 * 15);
+    assert!(report.decisions[Kind::Plan as usize] >= 7 * 15);
     assert!(report.decisions[Kind::Action as usize] > 0);
     assert!(report.decisions[Kind::Target as usize] > 0);
     assert!(report.decisions[Kind::Zone as usize] > 0);
@@ -104,7 +100,7 @@ fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
     assert!(report.chance[Kind::Zone as usize] >= report.chance[Kind::Tile as usize]);
     // The person's row: his picks, and the games of his team.
     assert!(report.human.enemy_minions + report.human.enemy_heroes > 0);
-    assert_eq!(report.human.games, 6);
+    assert_eq!(report.human.games, 7);
     assert!(report.stops.is_empty());
     assert!(report.agreement_table().contains("target"));
 }
@@ -122,13 +118,29 @@ fn the_counters_repeat_and_do_not_depend_on_the_other_bots() {
     assert_eq!(both.same, again.same);
 }
 
-/// A game that does not replay to the end is counted, explained, and does not stop the others.
+/// A game that does not replay to the end is counted, explained, and does not stop the others. The
+/// game that stops is a recorded one with an answer that no request takes (a made-up id in its first
+/// `input`), so it stops at that record.
 #[test]
 fn a_game_that_stops_is_counted_and_explained() {
-    let report = run(&[STOPPING, REPLAYS[0]], &["thumb:brawler"]);
+    let mut lines: Vec<String> = replay(REPLAYS[1]).lines().map(String::from).collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("\"type\":\"input\""))
+        .expect("an input record");
+    let mut record: serde_json::Value = serde_json::from_str(&lines[at]).expect("a record");
+    record["sel"] = serde_json::json!("not_an_option");
+    lines[at] = record.to_string();
+    let broken = lines.join("\n");
+
+    let specs = specs(&["thumb:brawler"]);
+    let mut report = Report::new(&specs);
+    let heroes = heroes().expect("the heroes");
+    replay_game(&mut report, &broken, &specs, &heroes).expect("a stop is not an error");
+    replay_game(&mut report, &replay(REPLAYS[0]), &specs, &heroes).expect("a whole game");
     assert_eq!(report.games, 2);
-    assert_eq!(report.stops.len(), report.stopped as usize);
-    assert!(report.stopped <= 1);
+    assert_eq!(report.stopped, 1);
+    assert_eq!(report.stops.len(), 1);
     assert!(report.decisions[Kind::Plan as usize] > 0);
 }
 

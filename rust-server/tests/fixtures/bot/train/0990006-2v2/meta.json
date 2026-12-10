@@ -1496,9 +1496,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "2f54207d84bae3f28408378d18c3c9e6f094710e44d6a95b01ad322c91c0d61a",
+ "game_id": "9d975c8e78aa96d21f0087a3c237a0670beeb22c6669a54be75168e885436179",
  "game": {
-  "game_id": "2f54207d84bae3f28408378d18c3c9e6f094710e44d6a95b01ad322c91c0d61a",
+  "game_id": "9d975c8e78aa96d21f0087a3c237a0670beeb22c6669a54be75168e885436179",
   "world_seed": 990006,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -1511,7 +1511,7 @@
    "Ignatia"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

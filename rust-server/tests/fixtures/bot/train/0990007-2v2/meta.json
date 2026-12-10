@@ -1481,9 +1481,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "12ed634e11c5e4a5f8052133f847800480b19048a06bdb8abe44071f7df88d07",
+ "game_id": "61dfd05fa2ac18409afa6d9998f4c1c7ba77369a38dafab5838372ef94a0fe5c",
  "game": {
-  "game_id": "12ed634e11c5e4a5f8052133f847800480b19048a06bdb8abe44071f7df88d07",
+  "game_id": "61dfd05fa2ac18409afa6d9998f4c1c7ba77369a38dafab5838372ef94a0fe5c",
   "world_seed": 990007,
   "map_id": "magma_and_ice",
   "game_type": "LONG",
@@ -1496,7 +1496,7 @@
    "Whisper"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

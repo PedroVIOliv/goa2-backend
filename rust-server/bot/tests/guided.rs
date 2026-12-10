@@ -29,6 +29,12 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use support::{heroes, lines, recorded, start};
 
+/// Production rules (09/12/2026): the dry run no longer counts the optional discard of Brogan's Throwing
+/// Axe as "does something" (`probe::decision`), so the live agent's score of the Axe drops where no
+/// enemy is in range 2: Python's recording (the fork's dry run) still counts it. The two
+/// scores are in the recorded Arien x Brogan game, decisions 101 and 136; every other score is equal.
+const AXE_FIX_SCORES: u32 = 2;
+
 /// What the guided test counts and what diverges.
 #[derive(Default)]
 struct Report {
@@ -44,6 +50,8 @@ struct Report {
     /// The live server agent's scores (`exact_cards=True`): cards checked and equal.
     exact_cards: u32,
     exact_equal: u32,
+    /// Throwing Axe scored lower than Python's (see `AXE_FIX_SCORES`): not counted as a divergence.
+    exact_axe_fix: u32,
     /// Cards scored with no recorded score to check (the search with the network).
     unchecked: u32,
     /// The recorded hero queries (`sondas`, probes: `_enraged`, `_rune_active`): how many, how many
@@ -190,6 +198,7 @@ impl Guided<'_> {
                 r.exact_cards += 1;
                 match recorded.get(i).and_then(bits) {
                     Some(t) if same(*m, t) => r.exact_equal += 1,
+                    Some(t) if ids[i] == "throwing_axe" && *m < t => r.exact_axe_fix += 1,
                     other => r.diverge(format!(
                         "{} decision {at} (exact_cards), {}: score of {} Rust {m} ({}), Python {}",
                         self.name,
@@ -566,6 +575,7 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
         total.texts += r.texts;
         total.exact_cards += r.exact_cards;
         total.exact_equal += r.exact_equal;
+        total.exact_axe_fix += r.exact_axe_fix;
         total.unchecked += r.unchecked;
         total.probes += r.probes;
         total.probes_equal += r.probes_equal;
@@ -637,7 +647,11 @@ fn the_rule_of_thumb_planning_matches_the_recorded_scores() {
         r.exact_cards, r.cards,
         "the fixture does not bring `scores_exatas`"
     );
-    assert_eq!(r.exact_equal, r.exact_cards);
+    assert_eq!(r.exact_equal + r.exact_axe_fix, r.exact_cards);
+    assert_eq!(
+        r.exact_axe_fix, AXE_FIX_SCORES,
+        "the Throwing Axe scores that the fix lowers"
+    );
     eprintln!(
         "hero queries (`_enraged`, `_rune_active`): {} recorded, {} equal, {} true",
         r.probes, r.probes_equal, r.probes_true

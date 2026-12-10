@@ -230,6 +230,11 @@ pub struct Game {
     /// rule-of-thumb bot, for the dodge risk. Only then do the reveal, the discard and the guess
     /// write to `HeroState::revealed`: training without a bot and the live game without a bot do not pay for it.
     pub tracks_reveals: bool,
+    /// The bot-only offer filter, per seat (bit `h` is hero `h`; off for everyone by default). A seat with
+    /// the filter on is offered a narrower list of options than production offers (see
+    /// `engine::probe::narrows`); a seat without it gets production's exact question. A game without a bot
+    /// leaves it at 0 and pays nothing for it.
+    pub offer_filter: u16,
     /// Some card in the game has a value aura (`EffectInfo::stat_auras`): without it the calculation of
     /// a stat does not walk the heroes' active cards (only 3 cards in the game have one).
     pub has_stat_auras: bool,
@@ -396,6 +401,13 @@ pub struct State {
     /// How many rehearsals the code is inside right now (0 in a real game). In Python it stays outside
     /// the state (`probe._depth`); here the rehearsal's copy carries the value + 1.
     pub probe_depth: u8,
+    /// A question that the offer filter narrowed to its only option and that the fork never asked
+    /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
+    /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
+    /// (the question stays open and the bot side answers it as a recorded `automatic` input), and so
+    /// does a replay (the log holds the answer). Always off for a seat without the filter, which
+    /// never gets such a question.
+    pub answer_forced: bool,
     pub heroes_defeated_this_round: Vec<u8>,
     /// `markers`: each marker type is a single one, placed on a hero or in the supply (`None`).
     pub markers: [Option<Marker>; 3],
@@ -506,6 +518,26 @@ pub struct Marker {
 }
 
 impl Game {
+    /// Turns the bot-only offer filter on for these seats (hero indices) and off for the others.
+    pub fn set_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
+        self.offer_filter = seats
+            .into_iter()
+            .filter_map(|h| 1u16.checked_shl(u32::from(h)))
+            .fold(0, |mask, bit| mask | bit);
+    }
+
+    /// The offer filter on for every seat (self-play, generation, arena, benchmarks).
+    pub fn filter_offers_of_all(&mut self) {
+        let seats = self.heroes.len() as u8;
+        self.set_offer_filter(0..seats);
+    }
+
+    /// Is the bot-only offer filter on for this seat?
+    #[inline]
+    pub fn offer_filtered(&self, hero: u8) -> bool {
+        self.offer_filter.checked_shr(u32::from(hero)).unwrap_or(0) & 1 == 1
+    }
+
     /// `CardEffectRegistry.get(card.effect_id)`, already resolved at game creation.
     pub fn effect(&self, card: CardId) -> Option<&'static EffectInfo> {
         self.effects[card as usize]
@@ -925,6 +957,7 @@ pub fn create_game(
         cheats_enabled: false,
         tracks_turn_discards: false,
         tracks_reveals: false,
+        offer_filter: 0,
         has_stat_auras: false,
         has_action_preventer: false,
         card_index: std::sync::OnceLock::new(),
@@ -959,6 +992,7 @@ pub fn create_game(
         topology: false,
         multi_piece: false,
         probe_depth: 0,
+        answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
         marker_order: MarkerOrder::default(),

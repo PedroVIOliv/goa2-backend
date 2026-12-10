@@ -2396,9 +2396,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "423f3eaadbd198a63cd92bfe6036be40763b84b117d2e4c2cd9d47b65f85b8cf",
+ "game_id": "7c1ca258d005e73408f95eec88358fb974d4685e4bc793b7a88fc8b232c0609c",
  "game": {
-  "game_id": "423f3eaadbd198a63cd92bfe6036be40763b84b117d2e4c2cd9d47b65f85b8cf",
+  "game_id": "7c1ca258d005e73408f95eec88358fb974d4685e4bc793b7a88fc8b232c0609c",
   "world_seed": 990010,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -2413,7 +2413,7 @@
    "Tigerclaw"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

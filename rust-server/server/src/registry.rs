@@ -26,7 +26,7 @@ use goa2::domain::state::{Game, GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::effects::hero_is_ready;
 use goa2::engine::clock::{Clock, TimeControl};
-use goa2::engine::replay::{self, RULES_VERSION, Setup};
+use goa2::engine::replay::{self, BotSeats, RULES_VERSION, Setup};
 use goa2::engine::session::{GameOptions, Session, py_repr};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -711,14 +711,22 @@ impl Registry {
             .filter_map(|(hero, spec)| Some((hero.clone(), BotSpec::from_json(spec)?)))
             .filter(|(_, spec)| spec.unsupported().is_none())
             .collect();
-        let tracks_reveals = declared.iter().any(|(_, s)| s.kind != BotKind::Random);
+        // The bot-only offer filter is on for the bots' seats from the first decision of the replay, so the
+        // question that is open when the game comes back is the one the bot is owed.
+        let offer_filter = replay::seat_mask(&log.setup, &self.heroes, |id| {
+            declared.iter().any(|(bot, _)| bot == id)
+        });
+        let seats = BotSeats {
+            tracks_reveals: declared.iter().any(|(_, s)| s.kind != BotKind::Random),
+            offer_filter,
+        };
         let mut replayed = replay::restore_tracking(
             &log.setup,
             &log.decisions,
             board,
             &self.heroes,
             meta.options(),
-            tracks_reveals,
+            seats,
         )
         .map_err(|e| e.to_string())?;
         // The pending position swap requests are not in the log: they come back from `meta.json`.
@@ -956,6 +964,8 @@ impl Registry {
             .collect();
         // The real bot reads the publicly revealed cards: the game keeps them from the start.
         game.tracks_reveals = bots.iter().any(|(_, s)| s.kind != BotKind::Random);
+        // The bot-only offer filter: on for the bots' seats, never for a human's.
+        game.set_offer_filter(bots.iter().map(|(i, _)| *i));
 
         // `{hero name: player name}` to `{hero_id: name}`: a hero name that is not in the
         // game is discarded, and a long name is cut to 20 characters.

@@ -132,32 +132,16 @@ fn active_effect_queries_without_a_game() {
     assert!(!is_immune_to_actor(&g, &st, me, Some(me)));
 }
 
-/// `CountMatchFilter` with the sub-filters of Python's `charge_anchor_filter` gives, on every tile,
-/// the same as `ChargeAnchor` (the direct version, checked by Brogan's games).
+/// `CountMatchFilter` counts the units around the candidate tile: no tile has nine enemies next to it, and the
+/// ones with an enemy next to them pass a count of one.
 #[test]
-fn count_match_agrees_with_the_charge_anchor() {
+fn count_match_counts_the_enemies_next_to_a_tile() {
     let (g, mut st) = game(&["Arien"], &["Brogan"]);
     let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
     put_next_to(&g, &mut st, brogan, me);
-    let general = Filter::count_match(
-        vec![Filter::near_candidate(1), Filter::enemy(), Filter::Immunity],
-        1,
-    )
-    .bind(&g, &st);
-    let direct = Filter::ChargeAnchor { heroes_only: false }.bind(&g, &st);
-    let tiles = 0..g.board.tiles.len() as u16;
-    let passing = tiles
-        .filter(|t| {
-            let (a, b) = (
-                general.check(&g, &st, Cand::Tile(*t)),
-                direct.check(&g, &st, Cand::Tile(*t)),
-            );
-            assert_eq!(a, b, "tile {t}");
-            a
-        })
-        .count();
-    assert!(passing > 0);
-    // And it counts: no tile has 9 enemies adjacent.
+    let one =
+        Filter::count_match(vec![Filter::near_candidate(1), Filter::enemy()], 1).bind(&g, &st);
+    assert!((0..g.board.tiles.len() as u16).any(|t| one.check(&g, &st, Cand::Tile(t))));
     let nine = Filter::count_match(vec![Filter::near_candidate(1), Filter::enemy()], 9);
     let nine = nine.bind(&g, &st);
     assert!((0..g.board.tiles.len() as u16).all(|t| !nine.check(&g, &st, Cand::Tile(t))));
@@ -1122,31 +1106,6 @@ fn push_ignoring_obstacles_lands_on_the_last_free_space() {
     assert_eq!(push(3, false), (Some(1), Some(Val::Bool(true))));
     // The path ends at the obstacle: goes back to the last free tile, and counts as a collision.
     assert_eq!(push(1, true), (Some(1), Some(Val::Bool(true))));
-}
-
-/// `charge_anchor_filter(heroes_only=True)` (Garrus's dash): only an enemy hero serves as an anchor.
-#[test]
-fn charge_anchor_for_heroes_ignores_enemy_minions() {
-    let (g, mut st) = game(&["Garrus"], &["Brogan"]);
-    let (me, brogan) = (st.hero_entity(0), st.hero_entity(1));
-    let line = free_line(&g, &st, 4);
-    st.place(me, line[0]);
-    st.place(st.minions[1][1], line[2]);
-    st.place(brogan, line[3]);
-    let any = Filter::ChargeAnchor { heroes_only: false }.bind(&g, &st);
-    let heroes = Filter::ChargeAnchor { heroes_only: true }.bind(&g, &st);
-    let tiles: Vec<u16> = (0..g.board.tiles.len() as u16).collect();
-    // Every tile next to Brogan serves both; some tile next to only the minion, only the general.
-    assert!(
-        tiles
-            .iter()
-            .all(|t| !heroes.check(&g, &st, Cand::Tile(*t)) || any.check(&g, &st, Cand::Tile(*t)))
-    );
-    assert!(heroes.check(&g, &st, Cand::Tile(line[2])));
-    let minion_only = tiles
-        .iter()
-        .filter(|t| any.check(&g, &st, Cand::Tile(**t)) && !heroes.check(&g, &st, Cand::Tile(**t)));
-    assert!(minion_only.count() > 0);
 }
 
 /// `push_action_context`/`restore_action_context`: the nested action swaps the card's keys and
@@ -2985,7 +2944,7 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<Filter>(), 32);
     assert_eq!(size_of::<Frame>(), 56);
     assert_eq!(size_of::<SelectStep>(), 128);
-    assert_eq!(size_of::<State>(), 552);
+    assert_eq!(size_of::<State>(), 560);
     assert_eq!(size_of::<ActiveEffect>(), 128);
 }
 
@@ -3258,10 +3217,10 @@ fn token_bound_effect_lives_and_dies_with_its_token() {
     assert_eq!(defense(&st, me), 3);
 }
 
-/// Silverarrow against Trinkets (found in the large-scale hunt): `CountMatchFilter` and the charge's tile
-/// filter count only units (`get_unit`), never the Turret next to the target.
+/// Silverarrow against Trinkets (found in the large-scale hunt): `CountMatchFilter` counts only units
+/// (`get_unit`), never the Turret next to the target.
 #[test]
-fn count_match_and_charge_anchor_ignore_the_turret() {
+fn count_match_ignores_the_turret() {
     let (g, mut st) = game(&["Trinkets"], &["Brogan"]);
     let (trinkets, brogan) = (st.hero_entity(0), st.hero_entity(1));
     let turret = st.turret().unwrap();
@@ -3288,21 +3247,6 @@ fn count_match_and_charge_anchor_ignore_the_turret() {
     st.remove(trinkets);
     st.place(trinkets, free_tile_at(&g, &st, brogan, 1));
     assert!(!is_isolated(&st), "an adjacent hero counts");
-
-    // The charge anchors on an enemy next to the tile: the Turret does not serve as an anchor.
-    st.remove(trinkets);
-    st.place(trinkets, free_tile_at(&g, &st, brogan, 5));
-    st.remove(turret);
-    st.place(turret, free_tile_at(&g, &st, brogan, 4));
-    let beside_turret = free_tile_at(&g, &st, turret, 1);
-    let anchor = |st: &State, t: u16| {
-        Filter::ChargeAnchor { heroes_only: false }
-            .bind(&g, st)
-            .check(&g, st, Cand::Tile(t))
-    };
-    assert!(!anchor(&st, beside_turret));
-    let beside_brogan = free_tile_at(&g, &st, brogan, 1);
-    assert!(anchor(&st, beside_brogan), "the adjacent enemy anchors");
 }
 
 /// Ursafar, `CheckUnitOnBoardStep`: `True` with the key's unit on the board; without the key or
@@ -4414,7 +4358,7 @@ fn prepare_spellbook_returns_every_spent_spell_facedown_in_id_order() {
 fn cast_spell_offers_only_prepared_allowed_castable_spells() {
     use goa2::data::CardState;
     use goa2::domain::wire::Events;
-    let (g, mut st) = game(&["Gydion"], &["Brogan"]);
+    let (mut g, mut st) = game(&["Gydion"], &["Brogan"]);
     st.events = Events::on();
     st.phase = goa2::domain::state::Phase::Resolution;
     let allowed = vec![
@@ -4434,6 +4378,12 @@ fn cast_spell_offers_only_prepared_allowed_castable_spells() {
 
     run(&g, &mut st, vec![Step::PrepareSpellbook]);
     st.take_events();
+    // Production offers every prepared allowed spell, castable or not; only the offer filter narrows it.
+    run(&g, &mut st, vec![cast()]);
+    assert_eq!(st.request.clone().expect("asks").options.len(), 3);
+    st.request = None;
+    st.stack.clear();
+    g.set_offer_filter([0]);
     run(&g, &mut st, vec![cast()]);
     let request = st.request.clone().expect("asks for the spell");
     assert_eq!(request.kind, ReqKind::SelectCard);

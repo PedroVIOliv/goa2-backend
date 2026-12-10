@@ -195,7 +195,7 @@ fn a_logged_override_that_cannot_apply_is_a_damaged_record() {
         cheats: false,
         seed: 3,
         tie_breaker: None,
-        rules_version: 12,
+        rules_version: 11,
         time_control: None,
     };
     let all = heroes().unwrap();
