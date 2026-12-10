@@ -15,7 +15,7 @@
 
 | | Ref | Date | Notes |
 |---|---|---|---|
-| Production | `upstream/main` = `0f9f937` | 01/11/2026 | Rules version 11, Python 3.11 (`.python-version`, CI). **Local ref, not re-fetched for this work**: anything production did after the last fetch (28/11) is not here. |
+| Production | `upstream/main` = `0f9f937` | 01/11/2026 | Rules version 11, Python 3.11 (`.python-version`, CI). Checked on 09/12 with `git ls-remote`: GitHub's `main` is still `0f9f937`, so this is production's current code. |
 | Fork | `ludoroo-ai` = `5239cd0` | 09/12/2026 | 251 commits ahead, 0 behind. `dc95744` (the commit the Rust was ported from) and `5239cd0` differ only in bot code. |
 | Rust | `origin/main` = `5b9323e` | 09/12/2026 | Plays one rules version, 12 (`RULES_VERSION`, `src/engine/replay.rs:33`); another version in a log header is `ReplayError::Rules`. |
 
@@ -244,7 +244,7 @@ I did not audit every `set` iteration in production's Python. The evidence that 
 3. Pin `PYTHONHASHSEED` in production, or accept that mine-path order is compared as a set.
 4. Rules-version numbering: production must not use 12 for another rule if the fork's number is to disappear cleanly, and the Rust must follow production's next version when it appears.
 5. The data freeze date, and who ports a production hero or card change after it (Pedro keeps writing heroes in Python).
-6. Re-fetch `upstream/main` before the shadow. This inventory is against `0f9f937`.
+6. ~~Re-fetch `upstream/main` before the shadow.~~ Done 09/12: GitHub's `main` is still `0f9f937`. Re-check right before the shadow starts.
 7. Whether he wants the NebKher laugh without a question in production (it is Jonathan's ruling; the fork only).
 
 **Decisions that need Jonathan (found while doing this)**
