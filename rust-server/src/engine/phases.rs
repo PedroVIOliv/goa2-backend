@@ -269,6 +269,17 @@ pub fn initiative_is_reversed(st: &State) -> bool {
 
 /// `resolve_next_action`: whoever has the highest computed initiative acts; a tie goes to the coin.
 pub fn resolve_next_action(game: &Game, st: &mut State) {
+    // A hero who still owes an action but no longer has his card (he discarded it from the turn slot, as
+    // Mrak's shield card in a defense or a forced discard) has nothing to resolve: his turn passes without
+    // acting, as it does for a defeated hero (`combat::defeat`). Python only looks at the heroes with a card, so
+    // such a hero stays in the list forever and, as the last one, leaves the stack empty with no request.
+    for i in (0..st.unresolved.len()).rev() {
+        let h = st.unresolved[i];
+        if st.heroes[h as usize].current.is_none() {
+            st.unresolved.remove(i);
+            resolve_current_card(st, h);
+        }
+    }
     if st.unresolved.is_empty() {
         end_turn(game, st);
         return;
