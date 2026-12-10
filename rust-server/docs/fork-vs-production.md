@@ -1,5 +1,7 @@
 # Fork vs production: inventory for the shadow and the cutover
 
+**Version 2 · 09/12/2026** (`production-rules`): the Rust now plays production's rules, version 11. Section 0 is new and says what became of each fork commit; sections 1 to 5 are the inventory as it was on the day it was made (version 1), kept as the record of what was compared.
+
 **Version 1 · 09/12/2026** · first version: one row per fork commit that touches the rules, the server or the data; what stays, what leaves the rules, what the Rust has to learn.
 
 `docs/diferencas-de-regra.md` (v1, 07/12) explains each rule change in prose, with the reasons. This file does not repeat the reasons. It adds what that file does not have: the category and the recommendation under Jonathan's decisions of 09/12, where each item lives in the Rust, the measured replay result, the production-side map of rules versions 0 to 11, the server/API and data comparison, and the CPython imitations.
@@ -17,7 +19,7 @@
 |---|---|---|---|
 | Production | `upstream/main` = `0f9f937` | 01/11/2026 | Rules version 11, Python 3.11 (`.python-version`, CI). Checked on 09/12 with `git ls-remote`: GitHub's `main` is still `0f9f937`, so this is production's current code. |
 | Fork | `ludoroo-ai` = `5239cd0` | 09/12/2026 | 251 commits ahead, 0 behind. `dc95744` (the commit the Rust was ported from) and `5239cd0` differ only in bot code. |
-| Rust | `origin/main` = `5b9323e` | 09/12/2026 | Plays one rules version, 12 (`RULES_VERSION`, `src/engine/replay.rs:33`); another version in a log header is `ReplayError::Rules`. |
+| Rust | `origin/main` = `5b9323e` | 09/12/2026 | (version 1) Played one rules version, 12 (`RULES_VERSION`, `src/engine/replay.rs`); another version in a log header is `ReplayError::Rules`. Since `production-rules` it plays 11, and the same error answers any other version. |
 
 Method: `git log`/`diff` over `upstream/main..5239cd0`, plus a replay experiment. 128 random games (seeds 1 to 128; 4 maps; mixed heroes; up to 4 rounds each; 18,448 decisions: 13,328 `input` and 5,120 planning/other) were recorded on a production tree and replayed on a production tree (control) and on a fork tree, with `PYTHONHASHSEED=0` (the harness ran on Python 3.14; the CPython primitives were checked on 3.11 to 3.14, see section 5). Nothing in this repo or in the two Python trees was changed; the scratch trees were extracted with `git archive` and deleted afterwards.
 
@@ -32,6 +34,31 @@ Method: `git log`/`diff` over `upstream/main..5239cd0`, plus a replay experiment
 | Version-11 header on the fork | Keeps the old charge rule (`charge_anchor_filter` returns the plain adjacency filter below v12) |
 
 The `MayRepeat` "repeat?" removal (`7995d5f`) did not occur in the 128 games, but it breaks old replays by construction (it finishes without asking, so a recorded YES/NO has no question left to answer).
+
+---
+
+## 0. Status: what became of each fork commit (`production-rules`, 09/12/2026)
+
+The Rust plays production's rules: rules version 11, production's questions and production's offers, always. The fork's rulings that only help a bot live behind `Game::offer_filter` (a per-seat mask, off by default, zero cost when off; `probe::narrows`). The filter is on for every seat in self-play, generation, arena and the benchmarks and for the bot seats of the live server, never for a person. Answers are always accepted, whatever was offered.
+
+| Fork commit(s) | Status in the Rust |
+|---|---|
+| `0d262f7`, `19e59d9` (v12 charge anchor) | **Removed.** `Filter::ChargeAnchor` is gone; Brogan's charges use `Adjacency(Enemy)`, Garrus's and Cutter's `Adjacency(Enemy, Hero)`, as in production. `RULES_VERSION` is 11 |
+| `879a7d8` (dry run in the executed-card menu, the performed-by-another menu and Gydion's cast) | **Bot-only.** Filter off: production's full menu. Filter on: the menu is narrowed by the dry run, and when nothing would be left the full menu is kept (an action never ends without asking). Gydion's cast with nothing castable keeps the full list |
+| `7995d5f` ("repeat?" with nothing to repeat) | **Bot-only.** Production asks YES/NO. Filter on: only NO is offered, as a forced question |
+| `2e5a2da`, `07b9b0e` (a "choose one" mode with no target) | **Bot-only** |
+| `51cb4b1`, `e43162c` (fast travel with nowhere safe) | **Bot-only** on the spell and performed-card menu. Production's own check on the normal turn menu stays in the rules |
+| `8340c08` (re-run attack with no target) | **Bot-only** |
+| `c6ecb50` (Gydion's school with no allowed spell, inside a dry run) | **Bot-only** |
+| `e21bb26` (NebKher's laugh) | **Production's question is back** (`CONFIRM_PASSIVE`, "Laugh diabolically?", YES/NO). Filter on: only YES is offered, as a forced question |
+| `b38f921`, `1e55629`, `6b76f3d` (the three fixes) | **Kept** (the lane respawn re-ask, the tie scope on the server, the mines path integer id) |
+| the 12 neutral commits and the 4 merges | Unchanged |
+
+A question the filter narrows to a single option is `Request::forced`. The bot side answers it without search or draw; the live server writes it to the log as an `input` with `"automatic": true`, search treats it as forced, and the training samples leave it out.
+
+Beyond the fork's commits, the dry run now ignores an optional card choice followed by an action with nothing to target (Brogan's Throwing Axe and Spear, mode 2: "you may discard a card; if you do, target a unit in range 2"). The shared dry run counted the optional discard as "does something" and offered the attack with no target. A scan of every effect for "you may X; if you do, target ..." found only these two cards.
+
+**Logs and fixtures.** A log of rules version 12 is refused cleanly. `examples/migrate_log.rs` migrates our own logs once and never overwrites its input: it puts, where production asks and the log has no answer, the answer the fork gave, and moves `ov_rewind.to`. The seven replays in `tests/fixtures/replays/` were migrated, and `examples/digest_log.rs --check` compares the final state and the event stream with the digests recorded before the change (`tests/fixtures/migration/digests-v12.json`): six match exactly. The seventh, `8ea6a1597695`, was a game played on production, and the v12 build stopped at its decision 38 (`input: Invalid selection`: production asked NebKher's laugh and the fork engine did not); it now replays whole, 503 decisions, so its old digest (a stopped replay, 22 events) cannot match, and it is identical through decision 37. The recorded-game fixtures were re-recorded on production's rules with `tools/conferencia/regravar_fixtures.py` (`tools/conferencia/build_production_tree.py` builds the tree).
 
 ---
 
@@ -122,7 +149,7 @@ Not changed by the fork (checked with `git diff upstream/main 5239cd0`): `routes
 
 ## 3. Rules versions 0 to 11
 
-Source: production `src/goa2/domain/rules_version.py` (v1 to v11) and 24 reading sites in 20 files (`grep rules_version`). A game keeps the version it was created under; a log header without `rules_version` means 0 (`replay.rs:156` already defaults to 0, then rejects it). **Today the Rust has only the new behaviour of every gate** (it was ported from the fork, whose current version is 12), and the version in a log header must equal 12.
+Source: production `src/goa2/domain/rules_version.py` (v1 to v11) and 24 reading sites in 20 files (`grep rules_version`). A game keeps the version it was created under; a log header without `rules_version` means 0 (`replay.rs:156` already defaults to 0, then rejects it). **Today the Rust has only the new behaviour of every gate** (it was ported from the fork), and since `production-rules` the version in a log header must equal 11 (the fork's 12 is gone).
 
 Plumbing common to all: carry `rules_version` from the header into `State`/`Game` (it is only compared today), accept 0 to 11 in `replay.rs:201`, write the right one on new games (11), keep it in `GameOptions`/meta, and pass it to the 24 sites.
 
@@ -242,7 +269,7 @@ I did not audit every `set` iteration in production's Python. The evidence that 
 1. Take the three fixes: tie scope (`1e55629`), lane respawn re-ask (`b38f921`), mine path integer id (`6b76f3d`). Until he answers, the tie scope is an expected difference in the shadow.
 2. Record the resolved coin and the mine-supply order in the replay header (or accept that the shadow harness supplies them from the game state).
 3. Pin `PYTHONHASHSEED` in production, or accept that mine-path order is compared as a set.
-4. Rules-version numbering: production must not use 12 for another rule if the fork's number is to disappear cleanly, and the Rust must follow production's next version when it appears.
+4. Rules-version numbering: the Rust no longer claims 12, so production is free to use it. The Rust must follow production's next version when it appears.
 5. The data freeze date, and who ports a production hero or card change after it (Pedro keeps writing heroes in Python).
 6. ~~Re-fetch `upstream/main` before the shadow.~~ Done 09/12: GitHub's `main` is still `0f9f937`. Re-check right before the shadow starts.
 7. Whether he wants the NebKher laugh without a question in production (it is Jonathan's ruling; the fork only).

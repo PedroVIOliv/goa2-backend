@@ -1,11 +1,14 @@
 # Rule differences: original Python × reference engine
 
+**v2 · 09/12/2026**: the Rust engine now plays production's rules (version 11); the last column of the summary says what became of each difference, and the rest of the text is the description of the reference as it was on 07/12.
+
 **v1 · 07/12/2026**: first version.
 
-The Rust engine copies the rules of the **reference engine**, the Python of the
-`ludoroo-ai` branch. The reference is the **original Python** plus our changes.
-This document lists those changes: how the original Python behaves, what we
-changed, why and in which commit.
+Until 09/12 the Rust engine copied the rules of the **reference engine**, the Python of the
+`ludoroo-ai` branch: the **original Python** plus our changes. Since 09/12 (`production-rules`) it
+plays the original Python's rules, version 11, and our changes that only help a bot sit behind the
+bot-only offer filter (`Game::offer_filter`, off by default, per seat). This document lists those
+changes: how the original Python behaves, what we changed, why and in which commit.
 
 **What counts as a difference**
 
@@ -39,20 +42,20 @@ changed, why and in which commit.
 
 ## Summary
 
-| # | Difference | Type | Has a rules version? | Commits |
-|---|---|---|---|---|
-| 1 | On an initiative tie within a team, only the tied heroes choose who acts | rule | no (stays in the server) | `1e55629` |
-| 2 | The charges of Brogan, Garrus and Cutter need an enemy that the action can affect | rule | **yes, v12** | `0d262f7`, `19e59d9` |
-| 3 | NebKher laughs without the game asking | rule | no | `e21bb26` |
-| 4 | An attack or skill with nothing to choose does not appear in the menu | menu | no | `879a7d8` |
-| 5 | A Gydion spell that would do nothing cannot be cast | menu | no | `879a7d8`, `c6ecb50` |
-| 6 | The game does not ask "repeat?" when there is nothing to repeat | menu | no | `7995d5f` |
-| 7 | A "choose one" mode with no target does not appear | menu | no | `2e5a2da`, `07b9b0e` |
-| 8 | Re-run attack with no target: only the swap for Clear appears | menu | no | `8340c08` |
-| 9 | Fast travel with no safe destination also disappears from the executed-card menu | menu | no | `51cb4b1`, `e43162c`, `8340c08` |
-| 10 | When respawning a minion in the lane, a redone question asks for the minion again, not the hex | menu | no | `b38f921` |
-| 11 | Whoever copies a Gydion card sees the prepared spells ("rule A") | confirmation, the game does not change | no | `d7608ed`, `9e362bc` |
-| 12 | The choice of the mines path accepts the answer as a number | answer format | no | `6b76f3d` |
+| # | Difference | Type | Has a rules version? | Commits | In the Rust since 09/12 |
+|---|---|---|---|---|---|
+| 1 | On an initiative tie within a team, only the tied heroes choose who acts | rule | no (stays in the server) | `1e55629` | kept (server) |
+| 2 | The charges of Brogan, Garrus and Cutter need an enemy that the action can affect | rule | **yes, v12** | `0d262f7`, `19e59d9` | **removed**; production's adjacency; `RULES_VERSION` is 11 |
+| 3 | NebKher laughs without the game asking | rule | no | `e21bb26` | production asks YES/NO; filter on: only YES, forced |
+| 4 | An attack or skill with nothing to choose does not appear in the menu | menu | no | `879a7d8` | bot-only filter |
+| 5 | A Gydion spell that would do nothing cannot be cast | menu | no | `879a7d8`, `c6ecb50` | bot-only filter (nothing castable: the full list) |
+| 6 | The game does not ask "repeat?" when there is nothing to repeat | menu | no | `7995d5f` | production asks; filter on: only NO, forced |
+| 7 | A "choose one" mode with no target does not appear | menu | no | `2e5a2da`, `07b9b0e` | bot-only filter |
+| 8 | Re-run attack with no target: only the swap for Clear appears | menu | no | `8340c08` | bot-only filter |
+| 9 | Fast travel with no safe destination also disappears from the executed-card menu | menu | no | `51cb4b1`, `e43162c`, `8340c08` | bot-only filter (production's check on the turn menu stays) |
+| 10 | When respawning a minion in the lane, a redone question asks for the minion again, not the hex | menu | no | `b38f921` | kept |
+| 11 | Whoever copies a Gydion card sees the prepared spells ("rule A") | confirmation, the game does not change | no | `d7608ed`, `9e362bc` | kept (not on the wire) |
+| 12 | The choice of the mines path accepts the answer as a number | answer format | no | `6b76f3d` | kept |
 
 Items 4 to 9 use the same mechanism: the engine tests the option on a copy of
 the game before offering it. This test is called the **rehearsal** here and has
@@ -639,7 +642,7 @@ the game with the recorded version. The reason is in the file header:
 | 9 | `ROLLING_STONE_SKIPS_DENIED_SPACES` | Rolling Stone skips the hexes that count as an obstacle | Original Python | `86c4faf` |
 | 10 | `SHARED_ACTION_LIFECYCLE` | forced movements and repetitions are complete actions | Original Python | `d9a21f3` |
 | 11 | `TOKENS_BLOCK_HERO_RESPAWN` | a token on the respawn point blocks the hero | Original Python | `0f9f937` |
-| 12 | `CHARGE_ANCHOR_IS_TARGETABLE` | the charge destination needs an enemy that the action can affect (item 2) | **reference** | `0d262f7` |
+| 12 | `CHARGE_ANCHOR_IS_TARGETABLE` | the charge destination needs an enemy that the action can affect (item 2) | **reference** (gone from the Rust since 09/12) | `0d262f7` |
 
 **What the reference versioned and what it did not.**
 
