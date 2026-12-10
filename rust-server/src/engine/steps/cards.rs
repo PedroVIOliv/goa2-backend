@@ -1556,10 +1556,11 @@ pub fn retrieve_card(card_key: Key, hero_key: Option<Key>, st: &mut State) -> St
         return StepResult::done();
     };
     let hero = &st.heroes[h as usize];
-    if !hero.played.contains(&Some(card))
-        && !hero.discard.contains(&card)
-        && hero.current != Some(card)
-    {
+    // The turn's slot only counts for the hero who is resolving that card right now (Brynn's Peak Precision,
+    // "You may retrieve this card"): the revealed card of a hero who has not acted yet is not discarded, so it
+    // is not Time Capsule's to take (Rust only, `docs/defeitos-do-python.md` section 9).
+    let own_turn_card = hero.current == Some(card) && st.resolution_owner == Some(h);
+    if !hero.played.contains(&Some(card)) && !hero.discard.contains(&card) && !own_turn_card {
         return StepResult::done();
     }
     st.return_card_to_hand(h, card);

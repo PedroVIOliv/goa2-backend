@@ -812,6 +812,7 @@ impl Thumb {
         self.covered(|c| c.hit("exact_cards"));
         let mut trial = st.clone();
         trial.heroes[hero as usize].current = Some(card);
+        crate::text::as_played(&mut trial, card);
         trial.current_actor = Some(st.hero_entity(hero));
         let frame = Step::ResolveCard { hero }.into();
         let resolved = goa2::engine::probe::resolve_alone(game, &trial, &frame);
