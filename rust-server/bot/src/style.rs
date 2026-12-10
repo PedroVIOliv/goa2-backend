@@ -45,6 +45,15 @@ macro_rules! knobs {
             pub fn values(&self) -> Vec<f64> {
                 vec![$(self.$name,)*]
             }
+
+            /// The opposite of `values`; `None` if `values` is not one weight per knob.
+            pub fn from_values(values: &[f64]) -> Option<Style> {
+                if values.len() != Self::KNOBS.len() {
+                    return None;
+                }
+                let mut next = values.iter().copied();
+                Some(Style { $($name: next.next()?,)* })
+            }
         }
     };
 }
@@ -213,6 +222,31 @@ impl Style {
         let seed = (u128::from(world_seed) << 8 | hero as u128 & 0xFF) ^ (SALT << 64);
         Style::sampled(&mut PyRandom::from_int(seed))
     }
+
+    /// `{knob: weight}`, in the order of `KNOBS`: what `evolve` writes and `file:PATH` reads.
+    pub fn to_json(&self) -> serde_json::Value {
+        let weights = Style::KNOBS.iter().zip(self.values());
+        serde_json::Value::Object(weights.map(|(k, v)| (k.0.to_string(), v.into())).collect())
+    }
+
+    /// The opposite of `to_json`. A knob left out keeps its default; an unknown name or a weight
+    /// that is not a number is an error (a typo would otherwise be silently ignored).
+    pub fn from_json(json: &serde_json::Value) -> Result<Style, String> {
+        let map = json
+            .as_object()
+            .ok_or("a style is a {knob: weight} object")?;
+        if let Some(unknown) = map.keys().find(|k| !Style::KNOBS.iter().any(|n| n.0 == *k)) {
+            return Err(format!("{unknown:?} is not a knob"));
+        }
+        let values = Style::KNOBS
+            .iter()
+            .map(|&(name, default, ..)| match map.get(name) {
+                None => Ok(default),
+                Some(v) => v.as_f64().ok_or(format!("{name}: {v} is not a number")),
+            })
+            .collect::<Result<Vec<f64>, String>>()?;
+        Style::from_values(&values).ok_or_else(|| "wrong number of knobs".into())
+    }
 }
 
 #[cfg(test)]
@@ -258,5 +292,16 @@ mod tests {
                 assert!(lo <= v && v <= hi, "{knob} = {v} outside {lo}..{hi}");
             }
         }
+    }
+
+    /// A style survives the trip through JSON; a missing knob is its default, a typo is an error.
+    #[test]
+    fn a_style_goes_to_json_and_back() {
+        let farmer = Style::farmer();
+        assert_eq!(Style::from_json(&farmer.to_json()), Ok(farmer));
+        let partial = serde_json::json!({"exposure": 12.0, "keep_defense": 0.6});
+        assert_eq!(Style::from_json(&partial), Ok(Style::cautious()));
+        assert!(Style::from_json(&serde_json::json!({"exposur": 12.0})).is_err());
+        assert!(Style::from_json(&serde_json::json!({"exposure": "12"})).is_err());
     }
 }

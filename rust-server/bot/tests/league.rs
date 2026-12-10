@@ -134,3 +134,29 @@ fn the_interval_is_the_wilson_one() {
     assert!((low - 0.4038).abs() < 1e-3 && (high - 0.5962).abs() < 1e-3);
     assert_eq!(wilson(0, 0), (0.0, 1.0));
 }
+
+/// A table dealt one style per hero plays each hero with its own; dealt one style everywhere, it
+/// is the same game as that style on both colours.
+#[test]
+fn a_dealt_table_plays_each_hero_with_its_style() {
+    let farmer = Style::farmer();
+    let table = Entrant::dealt("t", vec![Style::default(), farmer]);
+    assert_eq!(table.style_of(7, 0), Style::default());
+    assert_eq!(table.style_of(7, 1), farmer);
+    assert_eq!(table.style_of(7, 5), Style::default());
+    let everywhere = Entrant::dealt("t", vec![farmer; 4]);
+    let s = setup(2);
+    let a = play_game(&s, 50_001, &everywhere, &everywhere).expect("a game");
+    let b = play_game(&s, 50_001, &entrant("farmer"), &entrant("farmer")).expect("a game");
+    assert_eq!((a.winner, a.rounds), (b.winner, b.rounds));
+}
+
+/// `file:PATH` reads a style written by `Style::to_json`; a missing file is an error.
+#[test]
+fn a_style_file_is_an_entrant() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cautious-style.json");
+    std::fs::write(&path, Style::cautious().to_json().to_string()).expect("written");
+    let read = entrant(&format!("file:{}", path.display()));
+    assert_eq!(read.fixed(), Some(&Style::cautious()));
+    assert!(Entrant::parse("file:/nonexistent/style.json").is_err());
+}
