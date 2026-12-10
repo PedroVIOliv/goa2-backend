@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guards of Atlantis II backend in Rust: replaces the Python backend (`goa2-backend`, branch `ludoroo-ai`).
+Guards of Atlantis II backend in Rust: replaces the Python backend (`goa2-backend`, production: `upstream/main`, commit `0f9f937`, rules version 11).
 
 ## Fundamental rules (Jonathan, 07/12/2026)
 
@@ -23,7 +23,8 @@ Guards of Atlantis II backend in Rust: replaces the Python backend (`goa2-backen
 
 ## What this means in the code
 
-- **Same rules, Rust code.** Python is the judge of the game rules (the parity check compares decision by decision). It is not the model for how to write code, nor the judge of the bot.
+- **Same rules, Rust code.** Python production (rules version 11) is the judge of the game rules (the parity check compares decision by decision). It is not the model for how to write code, nor the judge of the bot.
+- **The bot-only offer filter (Jonathan, 09/12/2026).** The engine always asks production's questions and offers production's options. What only helps the bot (hiding an action or a mode that does nothing, answering NebKher's laugh with YES, ...) lives behind `Game::offer_filter`, a per-seat mask that is off by default and costs nothing when off: `probe::narrows(game, st, hero)`. It is on for every seat in self-play, generation, arena and the benchmarks, and for the bot seats of the live server; never for a human. A question the filter narrows to a single option is `Request::forced` and the bot side answers it without search (`"automatic": true` in the log); answers are always accepted, whatever was offered. A new rule that narrows an offer goes behind `narrows`, never into the rules.
 - **Rust standards:** `cargo fmt` and `cargo clippy` with no warnings. Types instead of text: enum instead of string, numeric ids. An input error becomes a `Result`, not a `panic`. No `unwrap` on data that comes from outside.
 - **Stability:** no `panic` reachable in a live game. `not_ported!` marks only what is still to be ported; once a hero is complete, no path of theirs reaches it. The server isolates each game: an error in one game does not bring down the others.
 - **Memory:** everything bounded and predictable. No growth without a cap (histories, caches, search trees). The smaller target has 1 GB for the whole system.
@@ -33,7 +34,7 @@ Guards of Atlantis II backend in Rust: replaces the Python backend (`goa2-backen
 ## How to work
 
 - Progress, the parity check, conventions and pitfalls are in `docs/construcao.md`. The decision map is in `.scratch/motor-rust/map.md`.
-- Python reference: `/var/www/html/goa2/goa2-backend.wt/ludoroo-ai` (commit dc95744). Use `.venv/bin/python`, with `PYTHONPATH=<ref>/src` and `PYTHONHASHSEED=0`.
+- Python reference (the judge of the rules): production, `/var/www/html/goa2/goa2-backend.wt/production` (commit `0f9f937`, rules version 11). Read only. The fork (`/var/www/html/goa2/goa2-backend.wt/ludoroo-ai`, `ludoroo-ai`) is no longer the rules reference: it only lends its `.venv/bin/python` and its bot code (`automata`) to the recorders. Recording a game on production's rules needs a hybrid tree (production's `goa2` plus the fork's seams): build it with `tools/conferencia/build_production_tree.py` and pass it to the recorders as `--ref`, with `PYTHONHASHSEED=0`.
 - On the work PC, cpus 0-3,8-11 belong to the bot's game generation. Every build, test and measurement runs with `taskset -c 4-7,12-15 nice -n 19`.
 - Rust lives in `~/.cargo/bin`: use `PATH=$HOME/.cargo/bin:$PATH`.
 - Git: no Claude attribution in commits, PRs or issues. Push to `origin`.
