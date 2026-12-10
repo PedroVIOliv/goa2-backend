@@ -586,25 +586,24 @@ impl MayRepeat {
             }
             return StepResult::then(new_steps);
         }
-        // A repeat whose first choice has nothing to choose is not offered.
-        let frame = Frame {
-            base: base.clone(),
-            step: Step::MayRepeatOnce(Box::new(self.clone())),
-        };
-        if st.probe_depth <= 1
-            && !crate::engine::probe::choice_does_something(
-                game,
-                st,
-                &frame,
-                Sel::Choice(Choice::Yes),
-            )
-        {
-            return StepResult::done();
-        }
         let Some(h) = st.hero_of(actor) else {
             not_ported!("MayRepeatOnceStep of a non-hero")
         };
-        st.ask(Request::new(
+        // Production always asks. A seat with the offer filter on is asked "no" only, and the question is
+        // forced, when the repeat's first choice has nothing to choose (the fork did not ask it).
+        let idle = st.probe_depth <= 1 && crate::engine::probe::narrows(game, st, h) && {
+            let frame = Frame {
+                base: base.clone(),
+                step: Step::MayRepeatOnce(Box::new(self.clone())),
+            };
+            !crate::engine::probe::choice_does_something(game, st, &frame, Sel::Choice(Choice::Yes))
+        };
+        let options = if idle {
+            vec![Sel::Choice(Choice::No)]
+        } else {
+            vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)]
+        };
+        let request = Request::new(
             ReqKind::SelectOption,
             Player::Hero(h),
             Prompt::with(
@@ -614,8 +613,9 @@ impl MayRepeat {
                     V::Int(self.max_repeats as i32),
                 ],
             ),
-            vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)],
-        ))
+            options,
+        );
+        st.ask(if idle { request.forced() } else { request })
     }
 }
 

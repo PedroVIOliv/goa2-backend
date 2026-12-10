@@ -75,8 +75,14 @@ pub fn create(
     world_seed: u64,
 ) -> Result<(Game, State), SetupError> {
     let board = Board::builtin(map)?;
-    let (mut game, st) = create_game(board, heroes, red, blue, game_type, u128::from(world_seed))?;
+    let (mut game, mut st) =
+        create_game(board, heroes, red, blue, game_type, u128::from(world_seed))?;
     // The bot reads the cards revealed in public (the dodge risk): the game stores them.
     game.tracks_reveals = true;
+    // Every seat is a bot here: all of them get the bot-only offer filter (`Game::offer_filter`), and the
+    // engine answers by itself the questions that it narrowed to their only option (`State::answer_forced`):
+    // they are not decisions, so no agent, no search and no training row ever sees them.
+    game.filter_offers_of_all();
+    st.answer_forced = true;
     Ok((game, st))
 }

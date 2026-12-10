@@ -265,7 +265,7 @@ often it pushes the wave, how games end.
 ./target/release/league --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
 ```
 
-`human_benchmark` is the other half: it redoes games that people played (replays, rules version 12),
+`human_benchmark` is the other half: it redoes games that people played (replays, rules version 11),
 and at every decision a person made it asks a bot what it would have picked. It prints the share of
 agreement by kind of decision (plan card, action, target, zone and tile, card effect, upgrade) next
 to what picking at random would score, and a behaviour table of the people against the bots.
@@ -277,6 +277,24 @@ to what picking at random would score, and a behaviour table of the people again
 ```
 
 The seven replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
+
+### Rules version and old logs
+
+The server plays production's rules, version 11, and a new game's log says so in its header
+(`rules_version`). A log of another version is refused with a clean error (`ReplayError::Rules`), and
+the game it belongs to is not loaded. Logs written by the earlier build of this server (rules
+version 12, the fork's rules) are migrated once with `migrate_log`, which never writes over its
+input and puts, where production asks a question the fork never asked, the answer the fork gave:
+
+```bash
+# Work on a copy of the logs: the tool reads them and writes the migrated ones to <out-dir>
+cargo run --release --example migrate_log -- <out-dir> <copy>/replays/*.jsonl
+# The final state and the event stream of each migrated log match the old log's
+cargo run --release --example digest_log -- <out-dir>/*.jsonl
+```
+
+What only helps a bot (hiding an action that does nothing, answering NebKher's laugh with YES) is
+the bot-only offer filter: off by default, per seat, never on for a person.
 
 ## Repository layout
 

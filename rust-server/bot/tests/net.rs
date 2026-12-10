@@ -1,7 +1,7 @@
 //! B5: the hand-written network against PyTorch.
 //!
 //! `tests/fixtures/bot/rede.json` keeps the output of the production `Gen1PolicyValueModel` (h3-b, CPU,
-//! `float32`, one thread) for 536 rows of B0's `.npz`: the score (logit) of each candidate in the
+//! `float32`, one thread) for 538 rows of B0's `.npz`: the score (logit) of each candidate in the
 //! move head and the value in the value head. Here Rust reads the same `.npz`, cuts each row without
 //! the padding, runs the computation over the exported weights (`tests/fixtures/rede/h3-b.goa2net`) and
 //! has to give the same score to 1e-5 in both heads.
@@ -123,10 +123,10 @@ fn max_diff<'a>(net: &Net, samples: impl Iterator<Item = &'a Sample>) -> Diff {
 }
 
 #[test]
-fn net_matches_pytorch_on_536_rows() {
+fn net_matches_pytorch_on_538_rows() {
     let mut net = Net::load(&weights_path()).expect("weights");
     let (all, tolerance) = samples(&net);
-    assert_eq!(all.len(), 536);
+    assert_eq!(all.len(), 538);
     assert_eq!(tolerance, 1e-5);
     let (policy_rows, candidates) = all
         .iter()

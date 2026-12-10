@@ -113,11 +113,6 @@ pub enum Filter {
         origin_key: Option<Key>,
         pass_through: bool,
     },
-    /// `charge_anchor_filter(state)` (`filters_composite.py`) in rules version 12
-    /// (`CHARGE_ANCHOR_IS_TARGETABLE`): `CountMatchFilter` of at least one unit within 1
-    /// tile of the candidate that passes `TeamFilter(ENEMY)` and `ImmunityFilter` (and
-    /// `UnitTypeFilter(HERO)` with `heroes_only`).
-    ChargeAnchor { heroes_only: bool },
     /// `PlayedCardFilter` (`filters_cards.py`), only with `action_type`.
     PlayedCard { action: crate::data::Action },
     /// `allowed_card_ids` of the `SelectStep`: only these cards pass (another candidate never).
@@ -795,7 +790,7 @@ fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
         }
         Filter::CanBePlacedByActor => gydion::apply(f, game, st, c),
         Filter::HeroPiece { .. } | Filter::CanRepeat => razzle::apply(f, game, st, c),
-        Filter::ChargeAnchor { .. } | Filter::CountMatch { .. } => composite::apply(f, game, st, c),
+        Filter::CountMatch { .. } => composite::apply(f, game, st, c),
         _ => unreachable!("filter with its own setup"),
     }
 }

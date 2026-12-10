@@ -11,7 +11,8 @@ use goa2::domain::board::Board;
 use goa2::domain::state::{Game, GameType, Phase, State, digest};
 use goa2::domain::wire::selection_json;
 use goa2::engine::replay::{
-    ReplayError, Replayed, Setup, build, count_rewinds, effective_indices, restore, rewind,
+    BotSeats, ReplayError, Replayed, Setup, build, build_tracking, count_rewinds,
+    effective_indices, restore, restore_tracking, rewind, rewind_tracking, seat_mask,
 };
 use goa2::engine::session::GameOptions;
 use goa2::engine::{Player, ReqKind, Sel};
@@ -32,7 +33,7 @@ fn setup(red: &[&str], blue: &[&str], seed: u128) -> Setup {
         cheats: false,
         seed,
         tie_breaker: None,
-        rules_version: 12,
+        rules_version: 11,
         time_control: None,
     }
 }
@@ -202,12 +203,12 @@ fn a_128_bit_seed_survives_the_header() {
     // More than `u64` and more than `Value`'s `f64`: only reading by type gives the exact number.
     let seed: u128 = (1 << 127) + 0x1234_5678_9abc_def0_1357_9bdf_0246_8ace;
     let line = format!(
-        r#"{{"v":1,"type":"setup","game_id":"x","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"game_type":"LONG","cheats":false,"seed":{seed},"tie_breaker_team":null,"player_names":{{}},"rules_version":12,"time_control":null,"engine":"t","created_at":1.5,"ts":1.5}}"#
+        r#"{{"v":1,"type":"setup","game_id":"x","map":"forgotten_island","red":["Arien"],"blue":["Brogan"],"game_type":"LONG","cheats":false,"seed":{seed},"tie_breaker_team":null,"player_names":{{}},"rules_version":11,"time_control":null,"engine":"t","created_at":1.5,"ts":1.5}}"#
     );
     let parsed = Setup::parse(&line).unwrap();
     assert_eq!(parsed.seed, seed);
     assert_eq!(parsed.game_type, GameType::Long);
-    assert_eq!(parsed.rules_version, 12);
+    assert_eq!(parsed.rules_version, 11);
     assert!(parsed.time_control.is_none());
     // What the server writes is read back the same (the writing is the server's; here, the number's
     // `to_string`, which is what Python writes).
@@ -238,13 +239,13 @@ fn headers_that_are_unusable_say_why() {
     // Clock: a header with a valid `time_control` is redone (the clock lives on the server); one
     // that does not validate is an unusable header.
     let timed = Setup::parse(&base(
-        r#","rules_version":12,"time_control":{"planning_allowance_seconds":30,"resolution_allowance_seconds":20,"response_grant_seconds":10,"initial_time_bank_seconds":60,"time_bank_increment_seconds":5,"max_time_bank_seconds":120,"upgrade_allowance_seconds":30}"#,
+        r#","rules_version":11,"time_control":{"planning_allowance_seconds":30,"resolution_allowance_seconds":20,"response_grant_seconds":10,"initial_time_bank_seconds":60,"time_bank_increment_seconds":5,"max_time_bank_seconds":120,"upgrade_allowance_seconds":30}"#,
     ))
     .unwrap();
     assert!(timed.time_control.is_some());
     assert!(build(&timed, board(), &catalog(), OPTIONS, 0).is_ok());
     assert!(matches!(
-        Setup::parse(&base(r#","rules_version":12,"time_control":{"x":1}"#)),
+        Setup::parse(&base(r#","rules_version":11,"time_control":{"x":1}"#)),
         Err(ReplayError::Setup(_))
     ));
     // It is not a header, and a seed as text.
@@ -252,7 +253,7 @@ fn headers_that_are_unusable_say_why() {
     assert!(Setup::parse(&base("").replace("7", "\"abc\"")).is_err());
     assert!(Setup::parse("this is not json").is_err());
     // A hero the server does not play.
-    let mut unknown = Setup::parse(&base(r#","rules_version":12"#)).unwrap();
+    let mut unknown = Setup::parse(&base(r#","rules_version":11"#)).unwrap();
     unknown.red = vec!["Cordelia".into()];
     assert!(matches!(
         build(&unknown, board(), &catalog(), OPTIONS, 0),
@@ -516,4 +517,87 @@ fn an_upgrade_logged_by_another_hero_replays() {
     table.records[i]["hero"] = json!(decider);
     let replayed = restored(&setup, &table.records, &catalog);
     assert_eq!(look(&replayed), *table.seen.last().unwrap());
+}
+
+/// The bot-only offer filter is per seat, off by default, and the seats are read from the header the way
+/// the game is built (red team first, each in the header's order).
+#[test]
+fn the_offer_filter_seats_follow_the_table_order() {
+    let catalog = catalog();
+    let setup = setup(&["Arien", "Rowenna"], &["Brogan", "Misa"], 5);
+    let ids = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|n| catalog.iter().find(|h| h.name == *n).unwrap().id.clone())
+            .collect()
+    };
+    let bots = ids(&["Misa", "Arien"]);
+    let mask = seat_mask(&setup, &catalog, |id| bots.iter().any(|b| b == id));
+    assert_eq!(mask, 0b1001, "Arien is seat 0 and Misa seat 3");
+    assert_eq!(seat_mask(&setup, &catalog, |_| false), 0);
+    assert_eq!(seat_mask(&setup, &catalog, |_| true), 0b1111);
+    // The game is built in that order, so the bit is the index in `game.heroes`.
+    let r = build_tracking(
+        &setup,
+        board(),
+        &catalog,
+        OPTIONS,
+        0,
+        BotSeats {
+            tracks_reveals: false,
+            offer_filter: mask,
+        },
+    )
+    .unwrap();
+    for (i, hero) in r.game.heroes.iter().enumerate() {
+        assert_eq!(
+            r.game.offer_filtered(i as u8),
+            bots.contains(&hero.id),
+            "seat {i} ({})",
+            hero.id
+        );
+    }
+    // No bot at the table: nothing is on, whoever built the game.
+    let plain = build(&setup, board(), &catalog, OPTIONS, 0).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
+    assert!((0..4).all(|i| !plain.game.offer_filtered(i)));
+}
+
+/// A rewind and a restart keep the filter on the same seats: the question that is open afterwards is the
+/// one the bot is owed.
+#[test]
+fn restart_and_rewind_keep_the_offer_filter() {
+    let catalog = catalog();
+    let setup = setup(&["Arien"], &["Brogan"], 11);
+    let mut table = Table::new(&setup, &catalog, 1);
+    for _ in 0..40 {
+        if !table.step() {
+            break;
+        }
+    }
+    let seats = BotSeats {
+        tracks_reveals: true,
+        offer_filter: 0b10,
+    };
+    let restored =
+        restore_tracking(&setup, &table.records, board(), &catalog, OPTIONS, seats).unwrap();
+    assert!(restored.game.offer_filtered(1) && !restored.game.offer_filtered(0));
+    assert!(restored.game.tracks_reveals);
+    let to = table.records.len() / 2;
+    let rewound = rewind_tracking(
+        &setup,
+        &table.records,
+        to,
+        board(),
+        &catalog,
+        OPTIONS,
+        seats,
+    )
+    .unwrap();
+    assert!(rewound.game.offer_filtered(1) && !rewound.game.offer_filtered(0));
+    // The default entry points leave it off.
+    let plain = restore(&setup, &table.records, board(), &catalog, OPTIONS).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
+    let plain = rewind(&setup, &table.records, to, board(), &catalog, OPTIONS).unwrap();
+    assert_eq!(plain.game.offer_filter, 0);
 }

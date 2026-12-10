@@ -361,13 +361,13 @@ async fn a_log_that_cannot_be_replayed_marks_only_that_game() {
     let text = fs::read_to_string(dir.log(&broken)).unwrap();
     fs::write(
         dir.log(&broken),
-        text.replace("\"rules_version\":12", "\"rules_version\":11"),
+        text.replace("\"rules_version\":11", "\"rules_version\":12"),
     )
     .unwrap();
 
     let reg2 = Registry::new(dir.config()).unwrap();
     match reg2.game(&broken).await {
-        Err(GameError::Unrecoverable(why)) => assert!(why.contains("version 11"), "{why}"),
+        Err(GameError::Unrecoverable(why)) => assert!(why.contains("version 12"), "{why}"),
         other => panic!("{other:?}"),
     }
     // Stays marked, without redoing again, and the other game goes on.

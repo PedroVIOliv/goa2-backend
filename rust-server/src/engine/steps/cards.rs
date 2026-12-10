@@ -439,7 +439,7 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
     StepResult::done()
 }
 
-/// `SetCardInitiativeStep` (`steps/cards.py`, rules version 12): the turn's card of the hero of the
+/// `SetCardInitiativeStep` (`steps/cards.py`, rules version 3 and up): the turn's card of the hero of the
 /// key, not yet resolved, gets `value` as printed initiative (the other initiative changes
 /// keep adding) until the card changes state.
 #[inline(never)]
@@ -589,8 +589,11 @@ pub fn perform_primary_action(
             Some(Sel::Action(a)) if a == action => {}
             _ => {
                 let mut options = vec![action, replacement];
-                if action == Action::Attack && st.probe_depth == 0 {
-                    // Rule: no attack without a target to choose (`goa2.engine.probe`).
+                if action == Action::Attack
+                    && st.probe_depth == 0
+                    && crate::engine::probe::narrows(game, st, h)
+                {
+                    // Offer filter: no attack without a target to choose (`goa2.engine.probe`).
                     let frame = Frame {
                         base: base.clone(),
                         step: Step::PerformPrimaryAction {
@@ -838,6 +841,7 @@ fn action_options(
     st: &State,
     card: CardId,
     only: Option<Action>,
+    fast_travel_needs_a_safe_zone: bool,
 ) -> Vec<MenuOption> {
     let unit = st.hero_entity(hero);
     let available = |a: Action| -> bool {
@@ -847,7 +851,9 @@ fn action_options(
         if !rules::can_perform_action(game, st, unit, a, Some(card)) {
             return false;
         }
-        a != Action::FastTravel || rules::fast_travel_has_safe_zone(game, st, hero)
+        a != Action::FastTravel
+            || !fast_travel_needs_a_safe_zone
+            || rules::fast_travel_has_safe_zone(game, st, hero)
     };
     // `compute_option`.
     let option = |a: Action, base: Option<i8>, primary: bool| {
@@ -1012,9 +1018,20 @@ impl PerformCardAction {
             Some(Sel::Action(a)) => Some(a),
             _ => None,
         };
-        let mut options = action_options(performer, game, st, card, chosen);
-        if base.pending.is_none() && st.probe_depth <= 2 {
-            // Rule: no attack or skill whose first mandatory choice has nothing to
+        let narrowed = crate::engine::probe::narrows(game, st, performer);
+        // Production offers every action that can be performed; the fast travel with nowhere safe to go is
+        // left out only for a seat with the offer filter on (the normal menu of the turn leaves it out for all).
+        // An answer is accepted whatever the offer was: only a question being asked is narrowed.
+        let mut options = action_options(
+            performer,
+            game,
+            st,
+            card,
+            chosen,
+            narrowed && chosen.is_none(),
+        );
+        if base.pending.is_none() && st.probe_depth <= 2 && narrowed {
+            // Offer filter: no attack or skill whose first mandatory choice has nothing to
             // choose (`goa2.engine.probe`).
             let frame = Frame {
                 base: base.clone(),
@@ -1033,10 +1050,14 @@ impl PerformCardAction {
                         )
                 })
                 .collect();
-            if !options.is_empty() && offered.is_empty() {
+            // With nothing left, a rehearsal says the action cannot be done; a real question
+            // falls back to production's full menu.
+            if !options.is_empty() && offered.is_empty() && st.probe_depth > 0 {
                 return StepResult::abort();
             }
-            options = offered;
+            if !offered.is_empty() {
+                options = offered;
+            }
         }
         if let Some(Sel::Action(choice)) = base.pending
             && let Some(&MenuOption {
@@ -1101,7 +1122,7 @@ impl PerformCardAction {
         }
         if chosen.is_some() {
             // Answer outside the menu: the request goes out again, with the whole menu.
-            options = action_options(performer, game, st, card, None);
+            options = action_options(performer, game, st, card, None, narrowed);
         }
         let req = Request::new(
             ReqKind::ChooseAction,
@@ -1180,9 +1201,12 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         Some(Sel::Action(a)) => Some(a),
         _ => None,
     };
-    let mut options = action_options(hero, game, st, card, chosen);
-    if base.pending.is_none() && st.probe_depth == 0 {
-        // Rule: no attack or skill whose first mandatory choice has nothing to
+    let mut options = action_options(hero, game, st, card, chosen, true);
+    if base.pending.is_none()
+        && st.probe_depth == 0
+        && crate::engine::probe::narrows(game, st, hero)
+    {
+        // Offer filter: no attack or skill whose first mandatory choice has nothing to
         // choose (`goa2.engine.probe`).
         let frame = Frame {
             base: base.clone(),
@@ -1225,7 +1249,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
     }
     if chosen.is_some() {
         // Answer outside the menu: the request goes out again, with the whole menu.
-        options = action_options(hero, game, st, card, None);
+        options = action_options(hero, game, st, card, None, true);
     }
     let req = Request::new(
         ReqKind::ChooseAction,

@@ -404,8 +404,8 @@ pub enum Step {
     ScheduleActionControl {
         hero_key: Key,
     },
-    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): only in rules version 12
-    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), the engine's only one.
+    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): only in rules version 3 and up
+    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), and the engine only plays version 11.
     SetCardInitiative {
         hero_key: Key,
         value: u8,
@@ -512,8 +512,8 @@ pub enum Step {
         card_a_key: Key,
         card_b_key: Key,
     },
-    /// `LaughStep` (`steps/effects.py`, NebKher): the diabolical laughter of whoever acts, without asking;
-    /// stores `True` in `output_key` and fires the `AFTER_LAUGH` passives right away.
+    /// `LaughStep` (`steps/effects.py`, NebKher): the diabolical laughter of whoever acts, after a YES/NO
+    /// confirm; on YES stores `True` in `output_key` and fires the `AFTER_LAUGH` passives right away.
     Laugh {
         output_key: Key,
     },
@@ -1272,7 +1272,7 @@ impl Step {
                 card_a_key,
                 card_b_key,
             } => cards::swap_resolved_cards(*hero_key, *card_a_key, *card_b_key, st),
-            Step::Laugh { output_key } => passives::laugh(*output_key, st),
+            Step::Laugh { output_key } => passives::laugh(*output_key, base, game, st),
             Step::RestoreActionContext { .. } => {
                 st.ctx.restore_action_context();
                 StepResult::done()

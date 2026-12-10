@@ -212,6 +212,11 @@ pub struct Request {
     /// Trick): Python's `context["controlled_hero_id"]`, which also exists outside the live
     /// game because undo reads it.
     pub controlled: Option<u8>,
+    /// The bot-only offer filter narrowed this question to its single option, and the fork's rules never asked
+    /// it (NebKher's laugh, a repeat that does nothing): production asks it, the engine asks it, and whoever
+    /// plays the seat answers `options[0]` on the spot, with no search and no draw, and without counting it
+    /// as a decision (it is not a choice). Never set for a seat without the filter.
+    pub forced: bool,
 }
 
 impl Request {
@@ -232,7 +237,14 @@ impl Request {
             option_info: Vec::new(),
             context: Vec::new(),
             controlled: None,
+            forced: false,
         }
+    }
+
+    /// The question is answered by whoever plays the seat, with no choice (see `forced`).
+    pub fn forced(mut self) -> Request {
+        self.forced = true;
+        self
     }
 
     /// `can_skip=True`.
@@ -474,6 +486,33 @@ pub fn submit_input(st: &mut State, answer: Sel) -> Result<(), InputError> {
     Ok(())
 }
 
+/// Resolves `frame`, the step on top of the stack. A question that the offer filter narrowed to its
+/// only option (`Request::forced`) is answered on the spot, and the step resolves again, when the
+/// state asks for it (`State::answer_forced`) or when it is a rehearsal (`probe_depth > 0`, where
+/// nothing is ever asked of anybody). Everywhere else, and for every question that is not forced, it is
+/// exactly `frame.step.resolve`: the extra test only runs when the step asked.
+pub fn resolve_frame(frame: &mut Frame, game: &Game, st: &mut State) -> StepResult {
+    let mut result = frame.step.resolve(&mut frame.base, game, st);
+    // One forced question follows another only through a step that asks again, which is bounded.
+    for _ in 0..4 {
+        if !(result.asked && (st.answer_forced || st.probe_depth > 0)) {
+            break;
+        }
+        let Some(&option) = st
+            .request
+            .as_ref()
+            .filter(|r| r.forced)
+            .and_then(|r| r.options.first())
+        else {
+            break;
+        };
+        st.request = None;
+        frame.base.pending = Some(option);
+        result = frame.step.resolve(&mut frame.base, game, st);
+    }
+    result
+}
+
 /// The cap on steps one run of the stack may execute (Python's `MAX_STEPS`): past it the stack is
 /// taken for an infinite loop.
 pub const MAX_STEPS_PER_RUN: usize = 1000;
@@ -574,7 +613,7 @@ fn run_stack<const ANCHORED: bool, const STOPPING: bool>(
             frame.step.on_skip(st);
             continue;
         }
-        let result = frame.step.resolve(&mut frame.base, game, st);
+        let result = resolve_frame(&mut frame, game, st);
         if result.abort {
             clear_after_abort(st);
             continue;

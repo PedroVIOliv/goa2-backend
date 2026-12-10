@@ -1,15 +1,27 @@
 """Re-records the recorded games (`tests/fixtures/traces/*.jsonl.gz`) with `trace_games.py`.
 
 Each fixture is a compressed file; the command lines of each one are in `FIXTURES`
-below (the same ones that were at the top of `trace_games.py`). Run from the repo root; it does not need
-the reference's Python, which the script calls on its own (with `PYTHONHASHSEED=0`):
+below (the same ones that were at the top of `trace_games.py`). Run from the repo root.
 
-  taskset -c 4-7,12-15 nice -n 19 python3 tools/conferencia/regravar_fixtures.py
-  python3 tools/conferencia/regravar_fixtures.py --only arien-brogan --out-dir /tmp/novas
-  python3 tools/conferencia/regravar_fixtures.py --only arien-brogan --jobs 8
+The rules reference is production (rules version 11), but the recorders also need the fork's bot code and a
+few seams in `goa2` that production lacks, so `--ref` is a hybrid tree built once by
+`build_production_tree.py` (production's rules plus the seams), with the fork's `automata` and interpreter:
+
+  python3 tools/conferencia/build_production_tree.py <production tree> <fork tree> /tmp/tree11
+  taskset -c 4-7,12-15 nice -n 19 python3 tools/conferencia/regravar_fixtures.py --ref /tmp/tree11 \
+      --bot-src <fork tree>/src --python <fork tree>/.venv/bin/python --jobs 8
+  python3 tools/conferencia/regravar_fixtures.py --ref /tmp/tree11 --bot-src <fork tree>/src \
+      --python <fork tree>/.venv/bin/python --only arien-brogan --out-dir /tmp/novas
+
+The server fixtures (`tools/servidor/gravar_relogio.py`, `gravar_overrides.py`, `gravar_prejogo.py`) are
+recorded the same way, with `PYTHONPATH=/tmp/tree11/src:<fork tree>/src` and the fork's interpreter
+(`necromancia-refeita` is not recorded: production lacks the lane-respawn fix `b38f921` that it tests,
+so its fixture, recorded on the fork, stays). The bot's fixtures (`tests/fixtures/bot/`) are the exception:
+`tools/conferencia/bot/regravar_bot.sh` plays the fork's own engine at rules version 11 (the fork's narrowed
+menus, production's rules), which is what the Rust bot plays with the offer filter on.
 
 `--only` (repeatable) re-records only those; `--out-dir` writes somewhere else (to check
-before swapping the repo's fixtures; the `PENDENTES` go to `<out-dir>/../traces-pendentes`). `--ref` points to another copy of the reference.
+before swapping the repo's fixtures; the `PENDENTES` go to `<out-dir>/../traces-pendentes`).
 `--jobs N` runs N games at the same time (each game is a recorder process; `taskset` in front
 limits everyone's cpus). Every fixture (except `setups`) comes out with `--views` (the per-player view, see
 `trace_games.py`): `--views-full 600`, the whole view in the first game of each run.
@@ -29,7 +41,8 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"  # commit dc95744
+# The fork (commit dc95744) as the default only plays the fork's v12 rules: pass the hybrid tree as `--ref`.
+REF = "/var/www/html/goa2/goa2-backend.wt/ludoroo-ai"
 
 
 TEMAS_SITUACOES = ("protecao", "movimento", "acao", "ultimatos", "respawn", "razzle")
@@ -231,24 +244,151 @@ FIXTURES = {
         # defense card, and the one that moves is the hit piece, not the hero. `gravar_cobertura.py` would not choose it.
         ['--red', 'Cutter,Razzle', '--blue', 'Whisper,Hanu', '--game-type', 'QUICK', '--seeds', '1200', '--agent', 'close'],  # 46 stretches
     ],
+    # The other heroes' coverage games (read from the fixtures' heads on 2026-12-09, when the fixtures were
+    # re-recorded on production's rules): the same tables, seeds and players, played again.
+    "cutter-cobertura": [
+        ['--red', 'Cutter', '--blue', 'Wuk', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 919 decisions
+        ['--red', 'Cutter', '--blue', 'Ignatia', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 626 decisions
+        ['--red', 'Cutter', '--blue', 'Swift', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 586 decisions
+    ],
+    "emmitt-cobertura": [
+        ['--red', 'Emmitt', '--blue', 'Ursafar,Misa', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 1137 decisions
+        ['--red', 'Emmitt', '--blue', 'Ursafar,Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 699 decisions
+        ['--red', 'Misa', '--blue', 'Mrak,Emmitt', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 947 decisions
+        ['--red', 'Emmitt', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 586 decisions
+    ],
+    "garrus-cobertura": [
+        ['--red', 'Brogan', '--blue', 'Garrus', '--game-type', 'LONG', '--seeds', '301', '--agent', 'primary'],  # game_over, 963 decisions
+        ['--red', 'Brogan', '--blue', 'Garrus', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 698 decisions
+        ['--red', 'Wasp,Arien', '--blue', 'Garrus', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'group'],  # game_over, 401 decisions
+        ['--red', 'Wasp,Arien', '--blue', 'Garrus', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 342 decisions
+        ['--red', 'Brynn,Misa', '--blue', 'Garrus', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 384 decisions
+    ],
+    "gydion-cobertura": [
+        ['--red', 'Mrak', '--blue', 'Gydion', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 682 decisions
+        ['--red', 'Gydion', '--blue', 'Takahide,Silverarrow', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 657 decisions
+        ['--red', 'Cutter', '--blue', 'Brynn,Gydion', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 685 decisions
+        ['--red', 'Gydion', '--blue', 'Rowenna', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 489 decisions
+        ['--red', 'Sabina,Gydion', '--blue', 'Xargatha', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 395 decisions
+        ['--red', 'Garrus', '--blue', 'Gydion', '--game-type', 'LONG', '--seeds', '900', '--agent', 'primary'],  # game_over, 1068 decisions
+    ],
+    "hanu-cobertura": [
+        ['--red', 'Hanu', '--blue', 'Bain', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 508 decisions
+        ['--red', 'Silverarrow', '--blue', 'Brogan,Hanu', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 350 decisions
+        ['--red', 'Takahide,Hanu', '--blue', 'Whisper', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'primary'],  # game_over, 1240 decisions
+        ['--red', 'Swift', '--blue', 'Hanu,Bain', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 475 decisions
+    ],
+    "ignatia-cobertura": [
+        ['--red', 'Sabina', '--blue', 'Ignatia,Brogan', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 917 decisions
+        ['--red', 'Sabina', '--blue', 'Brogan,Ignatia', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 693 decisions
+        ['--red', 'Ignatia', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 587 decisions
+        ['--red', 'Sabina', '--blue', 'Brogan,Ignatia', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 529 decisions
+        ['--red', 'Brogan', '--blue', 'Ignatia,Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'random'],  # game_over, 2351 decisions
+        ['--red', 'Ignatia', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 344 decisions
+    ],
+    "min-cobertura": [
+        ['--red', 'Min', '--blue', 'Garrus', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 695 decisions
+        ['--red', 'Snorri', '--blue', 'Min', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 505 decisions
+        ['--red', 'Min', '--blue', 'Ursafar,Arien', '--game-type', 'LONG', '--seeds', '301', '--agent', 'random'],  # game_over, 1623 decisions
+        ['--red', 'Brynn,Min', '--blue', 'Silverarrow', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'group'],  # game_over, 534 decisions
+        ['--red', 'Min,Ignatia', '--blue', 'Takahide', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 336 decisions
+    ],
+    "mortimer-cobertura": [
+        ['--red', 'Mortimer', '--blue', 'Arien,Garrus', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 1115 decisions
+        ['--red', 'Mortimer', '--blue', 'Arien', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 635 decisions
+        ['--red', 'Mortimer', '--blue', 'Wuk', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 1094 decisions
+        ['--red', 'Brynn', '--blue', 'Mortimer', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 629 decisions
+        ['--red', 'Arien', '--blue', 'Misa,Mortimer', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1461 decisions
+        ['--red', 'Garrus,Arien', '--blue', 'Mortimer', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 547 decisions
+    ],
+    "nebkher-cobertura": [
+        ['--red', 'Emmitt', '--blue', 'NebKher', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 689 decisions
+        ['--red', 'NebKher', '--blue', 'Widget', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 684 decisions
+        ['--red', 'NebKher', '--blue', 'Brynn,Trinkets', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 891 decisions
+    ],
+    "silverarrow-cobertura": [
+        ['--red', 'Ignatia', '--blue', 'Silverarrow', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 354 decisions
+        ['--red', 'Mortimer,Xargatha', '--blue', 'Silverarrow', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'group'],  # game_over, 1235 decisions
+        ['--red', 'Brogan', '--blue', 'Silverarrow,Garrus', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 1081 decisions
+        ['--red', 'Arien,Xargatha', '--blue', 'Silverarrow', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'group'],  # game_over, 267 decisions
+    ],
+    "snorri-cobertura": [
+        ['--red', 'Arien', '--blue', 'Garrus,Snorri', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 1009 decisions
+        ['--red', 'Garrus', '--blue', 'Snorri', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 724 decisions
+        ['--red', 'Snorri', '--blue', 'Misa,Brynn', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 733 decisions
+        ['--red', 'Snorri', '--blue', 'Cutter', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 571 decisions
+        ['--red', 'Rowenna,Brynn', '--blue', 'Snorri', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'group'],  # game_over, 411 decisions
+        ['--red', 'Snorri', '--blue', 'Silverarrow', '--game-type', 'LONG', '--seeds', '303', '--agent', 'random'],  # game_over, 1983 decisions
+        ['--red', 'Misa,Snorri', '--blue', 'Ignatia,Ursafar', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 547 decisions
+        ['--red', 'Whisper', '--blue', 'Snorri', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 482 decisions
+        ['--red', 'Rowenna,Dodger', '--blue', 'Snorri', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'group'],  # game_over, 319 decisions
+    ],
+    "swift-cobertura": [
+        ['--red', 'Garrus', '--blue', 'Swift', '--game-type', 'LONG', '--seeds', '302', '--agent', 'random'],  # game_over, 975 decisions
+        ['--red', 'Swift', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 549 decisions
+        ['--red', 'Swift,Whisper', '--blue', 'Misa', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'primary'],  # game_over, 478 decisions
+    ],
+    "tali-cobertura": [
+        ['--red', 'Swift', '--blue', 'Tali,Snorri', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 597 decisions
+        ['--red', 'Tali', '--blue', 'Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'primary'],  # game_over, 1443 decisions
+        ['--red', 'Swift', '--blue', 'Tali', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 521 decisions
+        ['--red', 'Xargatha,Tali', '--blue', 'Arien', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'group'],  # game_over, 740 decisions
+        ['--red', 'Ignatia', '--blue', 'Min,Tali', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 806 decisions
+        ['--red', 'Brogan,Sabina', '--blue', 'Tali,Snorri', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'close'],  # game_over, 486 decisions
+    ],
+    "ursafar-cobertura": [
+        ['--red', 'Ursafar', '--blue', 'Dodger', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 517 decisions
+        ['--red', 'Ursafar', '--blue', 'Mrak', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 515 decisions
+        ['--red', 'Ignatia,Brynn', '--blue', 'Ursafar', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'close'],  # game_over, 283 decisions
+        ['--red', 'Silverarrow,Cutter', '--blue', 'Ursafar', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'group'],  # game_over, 616 decisions
+        ['--red', 'Wasp', '--blue', 'Garrus,Ursafar', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 943 decisions
+        ['--red', 'Ignatia,Brynn', '--blue', 'Ursafar', '--game-type', 'QUICK', '--seeds', '301', '--agent', 'group'],  # game_over, 399 decisions
+    ],
+    "whisper-cobertura": [
+        ['--red', 'Brogan', '--blue', 'Whisper', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 469 decisions
+        ['--red', 'Whisper', '--blue', 'Wuk', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 829 decisions
+        ['--red', 'Whisper', '--blue', 'Arien,Wasp', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 398 decisions
+        ['--red', 'Xargatha', '--blue', 'Whisper', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 417 decisions
+        ['--red', 'Ignatia', '--blue', 'Whisper', '--game-type', 'LONG', '--seeds', '301', '--agent', 'primary'],  # game_over, 823 decisions
+        ['--red', 'Mortimer', '--blue', 'Whisper,Misa', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 575 decisions
+    ],
+    "wuk-cobertura": [
+        ['--red', 'Wuk', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 811 decisions
+        ['--red', 'Arien', '--blue', 'Garrus,Wuk', '--game-type', 'LONG', '--seeds', '303', '--agent', 'close'],  # game_over, 616 decisions
+        ['--red', 'Wuk', '--blue', 'Misa', '--game-type', 'LONG', '--seeds', '302', '--agent', 'close'],  # game_over, 431 decisions
+        ['--red', 'Rowenna', '--blue', 'Wuk,Brogan', '--game-type', 'LONG', '--seeds', '302', '--agent', 'group'],  # game_over, 905 decisions
+        ['--red', 'Garrus,Arien', '--blue', 'Wuk', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'group'],  # game_over, 637 decisions
+        ['--red', 'Wuk,Rowenna', '--blue', 'Wasp', '--game-type', 'QUICK', '--seeds', '302', '--agent', 'primary'],  # game_over, 438 decisions
+    ],
+    "xargatha-cobertura": [
+        ['--red', 'Xargatha', '--blue', 'Brynn', '--game-type', 'LONG', '--seeds', '301', '--agent', 'group'],  # game_over, 788 decisions
+        ['--red', 'Brynn', '--blue', 'Xargatha', '--game-type', 'LONG', '--seeds', '301', '--agent', 'close'],  # game_over, 337 decisions
+        ['--red', 'Xargatha', '--blue', 'Garrus', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 435 decisions
+        ['--red', 'Rowenna,Brynn', '--blue', 'Xargatha,Arien', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 348 decisions
+        ['--red', 'Xargatha,Wuk', '--blue', 'Arien', '--game-type', 'QUICK', '--seeds', '303', '--agent', 'close'],  # game_over, 414 decisions
+        ['--red', 'Brogan', '--blue', 'Xargatha', '--game-type', 'LONG', '--seeds', '303', '--agent', 'group'],  # game_over, 357 decisions
+    ],
     # ADD HERE the fixtures of the new heroes, one line per file, for example:
     # "<hero>-brogan": [["--red", "<Hero>", "--blue", "Brogan", "--seeds", "1-2"]],
 }
 
 
-def run_one(args, ref, part):
-    """A run of the recorder (one or more seeds) writing to `part`."""
-    env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": f"{ref}/src"}
+def run_one(args, ref, part, bot_src=None, python=None):
+    """A run of the recorder (one or more seeds) writing to `part`. `bot_src` is a second source
+    directory after the reference's (the fork's `automata`, with production's rules tree)."""
+    path = f"{ref}/src" + (f":{bot_src}" if bot_src else "")
+    env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONPATH": path,
+           "PYTHONDONTWRITEBYTECODE": "1"}
     script = REPO / "tools/conferencia/trace_games.py"
     if args == ["--empurrao"]:
         script, args = REPO / "tools/conferencia/gravar_empurrao.py", []
     elif args[:1] == ["--situacoes"]:
         script, args = REPO / "tools/conferencia/gravar_situacoes.py", ["--tema", args[1]]
-    subprocess.run([f"{ref}/.venv/bin/python", script, *args, "--out", part],
+    subprocess.run([python or f"{ref}/.venv/bin/python", script, *args, "--out", part],
                    env=env, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
 
 
-def regravar(names, ref, out_dir, jobs):
+def regravar(names, ref, out_dir, jobs, bot_src=None, python=None):
     """Re-records `names`: all the runs of all the fixtures together, `jobs` at a time."""
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         parts = {}
@@ -258,7 +398,7 @@ def regravar(names, ref, out_dir, jobs):
             for i, args in enumerate(FIXTURES[name]):
                 part = Path(tmp) / f"{name}-{i}.jsonl"
                 parts.setdefault(name, []).append(part)
-                futures.append(pool.submit(run_one, [*args, *views], ref, part))
+                futures.append(pool.submit(run_one, [*args, *views], ref, part, bot_src, python))
         for future in concurrent.futures.as_completed(futures):
             future.result()
         for name in names:
@@ -278,10 +418,12 @@ def main():
     ap.add_argument("--only", action="append", choices=sorted(FIXTURES), help="re-records only this one")
     ap.add_argument("--out-dir", type=Path, default=REPO / "tests/fixtures/traces")
     ap.add_argument("--ref", default=REF)
+    ap.add_argument("--bot-src", help="a second source directory on the path (the fork's `automata`)")
+    ap.add_argument("--python", help="the interpreter (default: the reference's `.venv`)")
     ap.add_argument("--jobs", type=int, default=1, help="games at the same time (1)")
     a = ap.parse_args()
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    regravar(a.only or list(FIXTURES), a.ref, a.out_dir, a.jobs)
+    regravar(a.only or list(FIXTURES), a.ref, a.out_dir, a.jobs, a.bot_src, a.python)
 
 
 if __name__ == "__main__":
