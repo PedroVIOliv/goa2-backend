@@ -25,7 +25,8 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 - **Python, only for the tools, which live on the `python-tools` branch.** `main` has no Python. The
   tools record Python games, compare against the Python engine and convert a trained network (see
   "Bots with the trained network"). The server never needs them. Every change to a Python tool goes to
-  `python-tools`; a `tools/...` path in a comment or a doc refers to that branch. Never merge
+  `python-tools`, as does anything else that is not Rust work or a fix: `main` only takes those, through a
+  pull request. A `tools/...` path in a comment or a doc refers to that branch. Never merge
   `python-tools` into `main`: bring recorded fixtures over with `git checkout python-tools -- <paths>`.
   Merging `main` into `python-tools` is safe (the removal of `tools/` from `main` is already merged
   there).
