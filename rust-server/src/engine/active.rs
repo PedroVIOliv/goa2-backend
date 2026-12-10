@@ -417,10 +417,11 @@ pub fn has_type(st: &State, t: EffectType) -> bool {
     st.active_effects.iter().any(|e| e.effect_type == t)
 }
 
-/// `get_active_shield_cards`: the played cards (on the table, then the turn's) of the hero that carry
-/// an active DISCARD_SHIELD of his (Mrak's Stone Carapace and Rock Solid). They can be discarded
-/// this round as if they were in hand: to absorb a forced discard from hand or to do
-/// the defense.
+/// `get_active_shield_cards`: the resolved cards (on the table) of the hero that carry an active
+/// DISCARD_SHIELD of his (Mrak's Stone Carapace and Rock Solid). They can be discarded this round as if
+/// they were in hand: to absorb a forced discard from hand or to do the defense. The turn's card, still
+/// waiting to resolve, is never one (Rust only: Python also looks at it, and Mrak who has not acted yet could
+/// lose the card he was about to play; `docs/defeitos-do-python.md`, section 9).
 pub fn active_shield_cards(st: &State, hero: u8) -> Vec<CardId> {
     let me = st.hero_entity(hero);
     let shields: Vec<CardId> = st
@@ -434,8 +435,11 @@ pub fn active_shield_cards(st: &State, hero: u8) -> Vec<CardId> {
         return cards;
     }
     let h = &st.heroes[hero as usize];
-    for card in h.played.iter().flatten().chain(&h.current) {
-        if shields.contains(card) && !cards.contains(card) {
+    for card in h.played.iter().flatten() {
+        if shields.contains(card)
+            && !cards.contains(card)
+            && st.cards[*card as usize].state == CardState::Resolved
+        {
             cards.push(*card);
         }
     }
@@ -734,10 +738,19 @@ pub fn actor_blocked_by_effect(
 // ---------------------------------------------------------------------------------------
 
 /// `EffectManager.create_effect`. Returns `None` if the card already has this instance (the
-/// one-instance-per-card rule: repeating neither duplicates nor renews).
+/// one-instance-per-card rule: repeating neither duplicates nor renews) or if the card is in the hand (not in play:
+/// the effect does not start; Rust only, `docs/defeitos-do-python.md` section 9).
 pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option<u16> {
     // `resolve_board_actor` only changes the origin of a multi-piece hero; STATIC_BARRIER is not created.
     if let Some(card) = e.source_card {
+        // A card in the hand is not in play: its effects ended when it got there (`expire_by_card`), so one
+        // created now would outlive its card and wake up the next time the card is played (Rock Solid
+        // retrieving itself before creating its shield, with Swift Justice making Mrak perform it). A card in
+        // the discard is not refused: defense texts, cards performed from the discard and forced performs of
+        // the defense card create their effects there on purpose (`docs/defeitos-do-python.md`, section 9).
+        if st.cards[card as usize].state == CardState::Hand {
+            return None;
+        }
         // `_find_existing_instance`: same card, same type, same `affects`, active or not.
         if st.active_effects.iter().any(|x| {
             x.source_card == Some(card)
