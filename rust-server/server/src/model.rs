@@ -150,7 +150,7 @@ impl HybridModel {
         let weights = weights_file(dir);
         let net = Net::load(&weights).map_err(|e| {
             format!(
-                "{e}; the weights come from the converted file {} (tools/conferencia/bot/exportar_rede.py)",
+                "{e}; the weights come from the converted file {} (tools/conferencia/bot/exportar_rede.py, branch python-tools)",
                 weights.display()
             )
         })?;
