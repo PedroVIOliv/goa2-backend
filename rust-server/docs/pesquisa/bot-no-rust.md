@@ -1,5 +1,7 @@
 # The bot in Rust: design
 
+> Version 16 · 09/12/2026 · the league's "the simulation does not advance" stall was the engine's: a hero who has not acted yet and loses his turn card (Mrak's discard shield, Emmitt's Time Capsule) hung the resolution in a live game too, and Python hangs the same way; fixed in `resolve_next_action`, the four seeds play and the 3v3 classic league reran with 0 failed in 1,152 games (section 9).
+>
 > Version 15 · 09/12/2026 · the rule of thumb's style is data (`goa2_bot::Style`: 30 weights in one table, `Style::default()` is today's rule of thumb to the bit; presets `brawler`, `farmer`, `pusher`, `cautious`; `Style::sampled`) the league (`league`) plays styles against each other with a behaviour table, and the human yardstick (`human_benchmark`) asks a bot what it would pick at every decision a person made in recorded games: new section 9.
 >
 > Version 14 · 09/12/2026 · B12 done (two parts, both only in the Rust; Python is untouched). **The hidden-card draw** (`goa2_bot::determinize`) **keeps what the perspective sees on the table**: Python's draw took off the table a card the hero had played face up in 833 of 4,879 recorded calls (777 lost a card, 56 reordered the discard pile), a defect the Rust had copied on purpose to draw the same; it is fixed on 09/12/2026 and the 4,879 calls now change nothing the perspective sees (3,634 of them have a card on the table); the expected values of `oculto-jogos.jsonl.gz` were recorded again from the Rust (1,008 calls changed) and the search proofs against Python (proofs 1 to 3, the search agent, the hybrid leaf) stayed equal, because no draw moves in their games. **The live server's bots share one set of text notebooks per game** (`Memos`), as the generator's agent does: policy, root prior, decision, network leaf and fallback of every bot hero. The 30-in-60 gate after the fix is 55/60 (B10: 54/60) and the 600-game run against the classic search is a **mirror**, 328/600 (54.7%, interval 50.7% to 58.6%; B10: 315/600), with no conclusion about strength (the lock makes both sides play the rule of thumb); rulers and recipes are in `docs/construcao.md` ("What B12 delivered" and "B12 on the benchmark"); section 8 has the slice (the former B12, the batch evaluator, is now B13).
@@ -894,21 +896,21 @@ of thumb playing the style inside it. The thumb runs above are the plain rule of
 search chooses the card and the actions and the style only shapes what the search assumes and
 continues with. 3v3 took 36.8 minutes on eight threads and 2v2 17.7.
 
-`3v3, classic bot (9 simulations), 96 seeds per pair, first seed 50000, 36.8 min`
+`3v3, classic bot (9 simulations), 96 seeds per pair, first seed 50000, 32.5 min` (run again on 09/12 after the fix of the stall below; the first run, 36.8 min, dropped 4 games and the cells moved by at most 0.3 points)
 
 ```
 row beats col         brawler          farmer          pusher        cautious      all others
-brawler                -  71.4±6.3 (192)  66.0±6.7 (191)  47.1±7.0 (191)  61.5±4.0 (574)
-farmer    28.6±6.3 (192)               -  43.8±6.9 (192)  39.8±6.9 (191)  37.4±3.9 (575)
-pusher    34.0±6.7 (191)  56.2±6.9 (192)               -  46.6±7.0 (191)  45.6±4.1 (574)
-cautious  52.9±7.0 (191)  60.2±6.9 (191)  53.4±7.0 (191)               -  55.5±4.1 (573)
-1148 games (0 without a winner, 4 failed); each cell is the row's win rate, 95% interval, decided games
+brawler                -  71.4±6.3 (192)  66.1±6.6 (192)  46.9±7.0 (192)  61.5±4.0 (576)
+farmer    28.6±6.3 (192)               -  43.8±6.9 (192)  40.1±6.9 (192)  37.5±3.9 (576)
+pusher    33.9±6.6 (192)  56.2±6.9 (192)               -  46.4±7.0 (192)  45.5±4.1 (576)
+cautious  53.1±7.0 (192)  59.9±6.9 (192)  53.6±7.0 (192)               -  55.6±4.0 (576)
+1152 games (0 without a winner, 0 failed); each cell is the row's win rate, 95% interval, decided games
 
 player     games  minions      L3     L5     L7  pushes  rounds      lives  last push     throne      other  no winner
-brawler      574    26.1%    2.71   4.14   5.22    0.94     6.5      84.0%       1.9%      14.1%       0.0%       0.0%
-farmer       575    47.6%    2.68   3.90   5.10    1.58     7.0      70.3%       8.9%      20.9%       0.0%       0.0%
-pusher       574    41.1%    2.70   4.00   5.18    1.53     7.1      72.5%       9.4%      18.1%       0.0%       0.0%
-cautious     573    26.7%    2.62   3.98   5.06    0.94     6.7      77.1%       4.5%      18.3%       0.0%       0.0%
+brawler      576    26.1%    2.71   4.14   5.22    0.94     6.5      84.0%       1.9%      14.1%       0.0%       0.0%
+farmer       576    47.6%    2.68   3.90   5.10    1.58     7.0      70.3%       8.9%      20.8%       0.0%       0.0%
+pusher       576    41.1%    2.70   4.00   5.17    1.53     7.1      72.6%       9.4%      18.1%       0.0%       0.0%
+cautious     576    26.8%    2.63   3.98   5.06    0.94     6.7      77.3%       4.5%      18.2%       0.0%       0.0%
 ```
 
 `2v2, classic bot (9 simulations), 96 seeds per pair, first seed 50000, 17.7 min`
@@ -929,22 +931,32 @@ cautious     576    33.4%    2.62   3.81   4.93    0.97     7.7      73.6%      
 ```
 
 - **The order is the same as with the plain rule of thumb**: the brawler wins 62% of its games
-  against the others (3v3: 61.5 +-4.0; 2v2: 62.8 +-3.9), the cautious style 55% and 51%, the pusher
+  against the others (3v3: 61.5 +-4.0; 2v2: 62.8 +-3.9), the cautious style 56% and 51%, the pusher
   46% and 44%, the farmer 37% and 42%. The search does not make the styles equal.
 - **The search widens the gap of the farmer** (48% against the others with the plain rule of thumb,
   37% with the search in 3v3) and leaves the cautious style close to the brawler (the brawler wins
-  47.1 +-7.0 of the games against it in 3v3 and 53.6 +-7.0 in 2v2).
+  46.9 +-7.0 of the games against it in 3v3 and 53.6 +-7.0 in 2v2).
 - **The styles still show in the table**: the share of minions among the picks (26%, 48%, 41%, 27%
   in 3v3) and the pushes per game (0.9 to 1.6) are what they were with the plain rule of thumb.
-- **4 of the 1,152 games in 3v3 failed** with the search's own guard, `the simulation does not
-  advance (unchanged ACTION_COMPLETE)`: phase `RESOLUTION`, stack empty, no request, in rounds 5 to
-  7 (seeds 50020, 50057 twice and 50094; the 2v2 ran with none). The league drops a failed game
-  (it is counted in the totals line, not in the matrix). One reproduction:
-  `league --styles brawler,pusher --bot classic --pairs 1 --first-seed 50020` (the pair fails; the
-  brawler mirror at seed 50057 does not). Not investigated here: whether a style's trajectory
-  reaches a state that the search cannot leave (the same guard guards the production search) or the
-  styles' plumbing causes it is open. The league of the plain rule of thumb, with no search, ran 21,504
-  games with none.
+- **4 of the 1,152 games in 3v3 failed, and it was the engine** (`trava-busca`, 09/12). The search's own
+  guard fired, `the simulation does not advance (unchanged ACTION_COMPLETE)`: phase `RESOLUTION`, stack
+  empty, no request, in rounds 5 to 7 (seeds 50020, 50057 twice and 50094; the 2v2 ran with none). Not the
+  styles' plumbing and not the determinized worlds: a state of the real engine that a live game reaches with
+  legal choices, where the game would hang. A hero who has not acted yet and loses the card that was to be
+  resolved stayed in the list of heroes still to act, and `resolve_next_action` only looked at the heroes that
+  have a card, so as the last one he left the stack empty with no request. Two ways took the card: Mrak's
+  discard shield (the card in the turn slot is offered as a defense and for a forced discard; seeds 50020 and
+  50057, a Mrak and a Whisper at the table: Whisper's Swift Justice makes Mrak perform Rock Solid's movement, which
+  retrieves itself and leaves its shield bound to it) and Emmitt's Time Capsule retrieving the turn card (seed
+  50094, Gydion's card discarded by a closing step of the last turn, still in the log). The search meets it because
+  it tries moves that the rule of thumb does not make (the shield card from the turn slot as a defense, "retrieve
+  all" in the Time Capsule): 21,504 games of the plain rule of thumb, with no search, had none. Python hangs the same way (`docs/defeitos-do-python.md`, section 9, and both
+  routes reproduced there). The fix is in `resolve_next_action` (the hero leaves the list and his slot is closed, as
+  for a defeated hero; `tests/pieces.rs`, `an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn`). The
+  four seeds (`league --styles brawler,pusher --bot classic --pairs 1 --first-seed 50020`, and 50057 and 50094
+  likewise) now play, and the 3v3 run above, rerun, ended with 0 failed in 1,152 games. Speed of the engine
+  unchanged (`regua`, 8 alternating rounds of 8 s on cpu 5, load average 24: cpu-time median 551.2 against 553.5
+  thousand decisions/s, before and after).
 
 **The human yardstick (`human_benchmark`).** The league measures bots against bots. Nothing yet
 measured them against people, and that is the point of the styles: a bot that wins the league may
