@@ -28,9 +28,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
 
-/// The reference's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`): the only version that
-/// Rust plays. The log's header carries it, and a log of another version is not replayed the same.
-pub const RULES_VERSION: u32 = 12;
+/// Production's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`, `0f9f937`): the only version
+/// that Rust plays, for now (the 0 to 11 gates of production are not ported). The log's header carries
+/// it, and a log of another version is `ReplayError::Rules`, not replayed with a guess. The fork's 12
+/// (the charge anchor) is gone: `migrate_log` turns a log of ours from 12 to 11.
+pub const RULES_VERSION: u32 = 11;
 
 /// Why a log cannot be replayed. The text is what the server records (and, in the rewind, shows to the table).
 #[derive(Clone, Debug, PartialEq)]

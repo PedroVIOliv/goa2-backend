@@ -1,6 +1,6 @@
 //! B6: Rust's `.npz` and `meta.json` against those Python recorded (B0's material).
 //!
-//! - the `.npy` that Rust writes is, byte for byte, what numpy wrote in each entry of the 46
+//! - the `.npy` that Rust writes is, byte for byte, what numpy wrote in each entry of the 47
 //!   slices of `tests/fixtures/bot/train/*/*.npz`;
 //! - each game with an `.npz` is read, cut into rows (without the padding), re-recorded by the
 //!   `GameRecorder` (chunks of 64, padding redone) and the new folder has to have the same
@@ -71,7 +71,7 @@ fn npy_written_equals_numpy_byte_for_byte() {
             files += 1;
         }
     }
-    assert_eq!((files, arrays), (46, 9094), "slices and tensors");
+    assert_eq!((files, arrays), (47, 9296), "slices and tensors");
     eprintln!("{files} slices, {arrays} tensors: Rust's .npy is numpy's, byte for byte");
 }
 

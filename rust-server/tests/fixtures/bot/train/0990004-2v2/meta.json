@@ -1677,9 +1677,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "bedbc6ec5622710de78214e91baac5ffe7a5f44d0a4a7c18673965f23ec1d4a4",
+ "game_id": "80f7ce631c2238fee83b194ba94760feff26daad1c7f9a053e2022fc6f4d0f7a",
  "game": {
-  "game_id": "bedbc6ec5622710de78214e91baac5ffe7a5f44d0a4a7c18673965f23ec1d4a4",
+  "game_id": "80f7ce631c2238fee83b194ba94760feff26daad1c7f9a053e2022fc6f4d0f7a",
   "world_seed": 990004,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -1692,7 +1692,7 @@
    "Mortimer"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

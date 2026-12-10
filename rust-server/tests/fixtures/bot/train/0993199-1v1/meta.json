@@ -1023,9 +1023,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "48b9660b6993a22142a87941b85f95d3b94079b8678a0869ffc3912c873e7a43",
+ "game_id": "85cad8e6edca14fcfda3c052afa76e9f7a018c187d7b9da4e013d41b154d7944",
  "game": {
-  "game_id": "48b9660b6993a22142a87941b85f95d3b94079b8678a0869ffc3912c873e7a43",
+  "game_id": "85cad8e6edca14fcfda3c052afa76e9f7a018c187d7b9da4e013d41b154d7944",
   "world_seed": 993199,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -1036,7 +1036,7 @@
    "Swift"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

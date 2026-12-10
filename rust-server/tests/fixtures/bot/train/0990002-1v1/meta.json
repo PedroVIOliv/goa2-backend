@@ -948,9 +948,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "7855a252136557081d309eb79d83bff7064731537ab3a91c02d899ee48e4f8ed",
+ "game_id": "8a9c021dbd06c2963cc1f2460be3c2c3687fb39426e11b4a806e020ad6fb000d",
  "game": {
-  "game_id": "7855a252136557081d309eb79d83bff7064731537ab3a91c02d899ee48e4f8ed",
+  "game_id": "8a9c021dbd06c2963cc1f2460be3c2c3687fb39426e11b4a806e020ad6fb000d",
   "world_seed": 990002,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -961,7 +961,7 @@
    "NebKher"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

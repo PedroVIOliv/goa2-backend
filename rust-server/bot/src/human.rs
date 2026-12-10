@@ -1,7 +1,7 @@
 //! The human yardstick (`human_benchmark`): what a bot would pick where a person picked.
 //!
 //! The league measures bots against bots. This measures them against people: it reads recorded
-//! games (the server's replay `.jsonl`, rules version 12), redoes each with the engine's replay
+//! games (the server's replay `.jsonl`, rules version 11), redoes each with the engine's replay
 //! code, and at every decision a person made rebuilds the state just before it and asks the bots
 //! what they would pick. The output is how often each bot picks what the person picked, by kind of
 //! request, next to the chance level (what picking at random among the options would agree), and a
@@ -301,13 +301,21 @@ pub fn replay_game(
         if let Some(h) = hero_of(&r.game, record).filter(|&h| mask[h as usize]) {
             match kind {
                 "commit" | "pass" | "finish_planning" => {
-                    ask_plan(report, &r.game, &r.st, record, kind, h, &mut players);
+                    ask_plan(
+                        report,
+                        &r.game,
+                        &agents_view(&r.st),
+                        record,
+                        kind,
+                        h,
+                        &mut players,
+                    );
                 }
                 "input" if !is_automatic(record) => {
                     ask_input(
                         report,
                         &r.game,
-                        &r.st,
+                        &agents_view(&r.st),
                         record,
                         h,
                         &mut players,
@@ -425,6 +433,14 @@ fn ask_plan(
     }
 }
 
+/// The state the bots decide on: the replay's own, with the questions that the offer filter narrowed to their
+/// only option answered by the engine itself (the replay leaves them open: its log holds the answer).
+fn agents_view(st: &State) -> State {
+    let mut view = st.clone();
+    view.answer_forced = true;
+    view
+}
+
 /// A person's answer to the open request against what each bot would answer.
 fn ask_input(
     report: &mut Report,
@@ -439,6 +455,10 @@ fn ask_input(
         report.unreadable += 1;
         return;
     };
+    // A question that the filter narrowed to its only option is no choice of the person's: it counts for nobody.
+    if request.forced {
+        return;
+    }
     let Some(human) = selection_from_json(game, st, hero, selection) else {
         report.unreadable += 1;
         return;

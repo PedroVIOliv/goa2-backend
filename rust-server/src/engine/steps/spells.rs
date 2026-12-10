@@ -112,26 +112,33 @@ impl CastSpell {
             return StepResult::abort_if(st.probe_depth > 0);
         }
         let pending = base.pending.take();
-        if pending.is_none() && st.probe_depth <= 1 {
-            // A spell whose first mandatory choice has nothing to choose (an attack with no target)
-            // cannot be cast; with none castable, the action cannot be done
-            // (`goa2.engine.probe`).
+        if pending.is_none() && st.probe_depth <= 1 && probe::narrows(game, st, self.caster) {
+            // Offer filter: a spell whose first mandatory choice has nothing to choose (an attack with
+            // no target) is not offered (`goa2.engine.probe`). With none castable, a rehearsal says the
+            // action cannot be done, and a real question keeps production's full list.
             let frame = Frame {
                 base: base.clone(),
                 step: Step::CastSpell(Box::new(self.clone())),
             };
-            eligible.retain(|&c| {
-                probe::choice_does_something_asking(
-                    game,
-                    st,
-                    &frame,
-                    Sel::Card(c),
-                    None,
-                    Some(spell_does_more),
-                )
-            });
-            if eligible.is_empty() {
+            let castable: Vec<CardId> = eligible
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    probe::choice_does_something_asking(
+                        game,
+                        st,
+                        &frame,
+                        Sel::Card(c),
+                        None,
+                        Some(spell_does_more),
+                    )
+                })
+                .collect();
+            if castable.is_empty() && st.probe_depth > 0 {
                 return StepResult::abort();
+            }
+            if !castable.is_empty() {
+                eligible = castable;
             }
         }
         let selected = match pending {

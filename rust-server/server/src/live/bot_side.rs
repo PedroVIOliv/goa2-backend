@@ -231,6 +231,9 @@ impl Drop for BotSide {
 fn bot_view(st: &State) -> State {
     let mut copy = st.clone();
     copy.events = Events::numbers_only();
+    // The bot never sees a question that the offer filter narrowed to its only option: the copy answers
+    // it by itself (the live game's own question is answered by `poke_bots`, as a recorded input).
+    copy.answer_forced = true;
     copy
 }
 
@@ -322,6 +325,17 @@ impl Live {
         let Some(owed) = bots::next_owed(game, st, session, &bot.heroes) else {
             return;
         };
+        // A question the offer filter narrowed to its only option (NebKher's laugh, a repeat that does
+        // nothing) is not a decision: it is answered here, with no search and no draw, and recorded as an
+        // automatic input like any other bot answer.
+        if matches!(owed, Owed::Input { .. }) && st.request.as_ref().is_some_and(|q| q.forced) {
+            if let Some((hero, mutation)) = self.bot_move(&owed, Choice::Option(0))
+                && self.apply_bot_move(hero, mutation)
+            {
+                self.poke_bots();
+            }
+            return;
+        }
         let Some(task) = bots::task_for(game, st, &owed, &bot.heroes) else {
             return;
         };

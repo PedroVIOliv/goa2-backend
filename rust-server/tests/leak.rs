@@ -157,8 +157,10 @@ struct Needle {
 
 /// Public texts that carry a card's id as an ordinary word: "melee" in Gydion's requests
 /// (Disintegrate) and Xargatha's (Control, Constrict and Final Embrace), and "control" in the effect type
-/// `control_next_action` and in Hanu's `effect` `action_control`. The text is public; it does not show
-/// the card `melee` nor `control`.
+/// `control_next_action` and in Hanu's `effect` `action_control`, and "Trample" in the label of Wuk's
+/// straight-line movement ("Straight-line Trample"; production asks it of everybody who plays Angry
+/// Stampede, while the card `Trample` may be in the hand). The text is public; it does not show the card
+/// `melee`, `control` nor `Trample`.
 const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
     "Remove an adjacent token or enemy melee/ranged minion",
     "Select an enemy ranged or melee minion in radius (or skip to select after movement instead)",
@@ -167,6 +169,7 @@ const PUBLIC_TEXTS_WITH_CARD_WORDS: &[&str] = &[
     "Select enemy melee or ranged minion to defeat (Final Embrace)",
     "control_next_action",
     "action_control",
+    "Straight-line Trample",
 ];
 
 /// The two `Needle`s (id and name) of each card in the game, in `game.cards` order.

@@ -473,9 +473,14 @@ impl SelectStep {
         let mut offered = valid;
         let labelled = self.target == TargetType::Number
             && self.number_options.iter().any(|n| !n.1.is_empty());
-        if labelled && offered.len() > 1 && st.probe_depth <= 2 {
-            // "Choose one": a mode that would stop for lack of a target before anything is not
-            // offered; inside a rehearsal it is enough to know whether some mode does something.
+        if labelled
+            && offered.len() > 1
+            && st.probe_depth <= 2
+            && crate::engine::probe::narrows(game, st, actor)
+        {
+            // "Choose one" (offer filter on): a mode that would stop for lack of a target before
+            // anything is not offered; inside a rehearsal it is enough to know whether some mode does
+            // something.
             let frame = Frame {
                 base: base.clone(),
                 step: Step::Select(Box::new(self.clone())),

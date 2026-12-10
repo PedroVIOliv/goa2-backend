@@ -157,23 +157,50 @@ pub fn check_passive_abilities(
     StepResult::then(offers)
 }
 
-/// `LaughStep` (`steps/effects.py`): whoever acts (with no actor, nothing) laughs, `True` in `output_key`, the
-/// `HERO_LAUGHED` event and the `AFTER_LAUGH` passive before everything that came after this step.
-pub fn laugh(output_key: crate::engine::context::Key, st: &mut State) -> StepResult {
+/// `LaughStep` (`steps/effects.py`): whoever acts (with no actor, nothing) is asked "Laugh diabolically?" (a
+/// `CONFIRM_PASSIVE`); on YES, `True` in `output_key`, the `HERO_LAUGHED` event and the `AFTER_LAUGH`
+/// passive before everything that came after this step; on NO, nothing. A seat with the offer filter on
+/// is offered YES only, and the question is forced (the fork laughed without asking).
+pub fn laugh(
+    output_key: crate::engine::context::Key,
+    base: &mut Base,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
     let Some(actor) = st.current_actor else {
         return StepResult::done();
     };
-    st.ctx
-        .set(output_key, crate::engine::context::Val::Bool(true));
-    st.emit(|| {
-        crate::domain::wire::GameEvent::new(crate::domain::wire::EventType::HeroLaughed)
-            .actor(actor)
-    });
-    StepResult::then(vec![
-        Step::CheckPassiveAbilities {
-            trigger: Trigger::AfterLaugh,
-            hero: None,
+    if let Some(sel) = base.pending.take() {
+        if sel != Sel::Choice(Choice::Yes) {
+            return StepResult::done();
         }
-        .into(),
-    ])
+        st.ctx
+            .set(output_key, crate::engine::context::Val::Bool(true));
+        st.emit(|| {
+            crate::domain::wire::GameEvent::new(crate::domain::wire::EventType::HeroLaughed)
+                .actor(actor)
+        });
+        return StepResult::then(vec![
+            Step::CheckPassiveAbilities {
+                trigger: Trigger::AfterLaugh,
+                hero: None,
+            }
+            .into(),
+        ]);
+    }
+    let Some(h) = st.hero_of(actor) else {
+        return StepResult::done();
+    };
+    let narrowed = crate::engine::probe::narrows(game, st, h);
+    let request = Request::new(
+        ReqKind::ConfirmPassive,
+        Player::Hero(h),
+        Prompt::new("Laugh diabolically?"),
+        if narrowed {
+            vec![Sel::Choice(Choice::Yes)]
+        } else {
+            vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)]
+        },
+    );
+    st.ask(if narrowed { request.forced() } else { request })
 }

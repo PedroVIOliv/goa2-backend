@@ -16,7 +16,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 dest=$repo/tests/fixtures/bot
 
-export CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF/src
+# `rules11` comes first on the path: the reference plays rules version 11 (production's), see its
+# `sitecustomize.py`.
+export CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$here/rules11:$REF/src
 py=(taskset -c 4-7,12-15 nice -n 19 "$REF/.venv/bin/python")
 
 mkdir -p "$tmp" "$dest/train"

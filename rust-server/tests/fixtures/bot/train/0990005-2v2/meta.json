@@ -1518,9 +1518,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "e918eca37ce1858d4113f310d4fc9b3ce994c2c18316b08e56074dac2049bc0c",
+ "game_id": "ab5d34d2491f1208e454229206e59c03a6c890fdf94d0bfa692bd444acd16e53",
  "game": {
-  "game_id": "e918eca37ce1858d4113f310d4fc9b3ce994c2c18316b08e56074dac2049bc0c",
+  "game_id": "ab5d34d2491f1208e454229206e59c03a6c890fdf94d0bfa692bd444acd16e53",
   "world_seed": 990005,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -1533,7 +1533,7 @@
    "Xargatha"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",

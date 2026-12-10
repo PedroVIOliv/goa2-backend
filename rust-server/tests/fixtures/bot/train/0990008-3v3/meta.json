@@ -2454,9 +2454,9 @@
   ]
  ],
  "format": "goa2-gen1-npz-v1",
- "game_id": "7485d086477dc19a2bbd48110d118e408370ae29cb01a763389266e1d5bbf732",
+ "game_id": "a2bec32c694763b3a204a0b6b67d0d96b813c0e34f68a53fc1732c60437bc9da",
  "game": {
-  "game_id": "7485d086477dc19a2bbd48110d118e408370ae29cb01a763389266e1d5bbf732",
+  "game_id": "a2bec32c694763b3a204a0b6b67d0d96b813c0e34f68a53fc1732c60437bc9da",
   "world_seed": 990008,
   "map_id": "forgotten_island",
   "game_type": "LONG",
@@ -2471,7 +2471,7 @@
    "Emmitt"
   ],
   "generation_id": "gen1-npz-v1:bot-b0",
-  "source_revision": "bd1adbedee5765b63d7ed87cf88bd2d5ced7b887",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
   "dirty_tree_hash": "clean",
   "source_model_digest": null,
   "search_config_id": "none",
