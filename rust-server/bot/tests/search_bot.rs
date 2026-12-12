@@ -10,11 +10,14 @@ mod support;
 
 use goa2::domain::state::{Game, State};
 use goa2_bot::moves::moves_json;
-use goa2_bot::search::{BotError, Material, SearchBot, SearchBotConfig, SearchConfig, SearchError};
-use goa2_bot::{Config, Limits, MoveLog, Plan, Reason, Thumb, play};
+use goa2_bot::search::{
+    BotError, FullRoot, FullSearch, Leaf, LeafAt, Material, SearchBot, SearchBotConfig,
+    SearchConfig, SearchError,
+};
+use goa2_bot::{Agent, Answer, Ask, Config, Limits, MoveLog, Plan, Reason, Style, Thumb, play};
 use serde_json::Value;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::{first_difference, heroes, lines, start};
 
@@ -60,26 +63,21 @@ fn bot_for(
         workers,
         timeout,
     };
+    // The Python games were played with the rule of thumb as it was: the legacy style.
+    let thumb =
+        |config: Config| Thumb::for_team(game, &magnitude, config).with_style(Style::legacy());
     SearchBot::new(
         game,
         cfg,
-        Thumb::for_team(game, &magnitude, base),
-        Some(Thumb::for_team(
-            game,
-            &magnitude,
-            Config {
-                exact_cards: true,
-                ..base
-            },
-        )),
-        Thumb::for_team(
-            game,
-            &magnitude,
-            Config {
-                try_upgrades: true,
-                ..base
-            },
-        ),
+        thumb(base),
+        Some(thumb(Config {
+            exact_cards: true,
+            ..base
+        })),
+        thumb(Config {
+            try_upgrades: true,
+            ..base
+        }),
         Material,
     )
 }
@@ -124,6 +122,102 @@ fn the_memory_does_not_grow_with_the_decisions() {
     assert!(long < 8 << 20, "{long} bytes");
     // Three rounds see larger positions than one, but the tree's cap is the same.
     assert!(long <= short * 2, "{short} bytes in 1 round, {long} in 3");
+}
+
+/// A bot that notes, after each decision, the root its full search left (`None`: it did not run one).
+struct Watched {
+    bot: SearchBot<Material>,
+    roots: Vec<Option<FullRoot>>,
+}
+
+impl Agent for Watched {
+    fn plan(&mut self, game: &Game, st: &State, hero: u8) -> Plan {
+        let plan = self.bot.plan(game, st, hero);
+        self.roots.push(self.bot.take_full_root());
+        plan
+    }
+
+    fn answer(&mut self, game: &Game, st: &State, ask: &Ask<'_>) -> Option<Answer> {
+        let answer = self.bot.answer(game, st, ask);
+        self.roots.push(self.bot.take_full_root());
+        answer
+    }
+
+    fn wants_numbers(&self) -> bool {
+        true
+    }
+}
+
+/// Plays 3 rounds with a bot whose full search is `share` of the decisions, 16 simulations without the
+/// lock (`None`: no full search): the roots it left, and the counts.
+fn full_rounds(share: Option<f64>) -> (Vec<Option<FullRoot>>, (u64, u64)) {
+    let (game, mut st) = table(970_031);
+    let mut bot = bot(&game, 6, 1, None);
+    if let Some(share) = share {
+        let search = SearchConfig::classic(16, 2).without_lock();
+        bot.set_full_search(FullSearch { share, search })
+            .expect("the full search turns on");
+    }
+    let mut watched = Watched {
+        bot,
+        roots: Vec::new(),
+    };
+    let limits = Limits {
+        max_rounds: Some(3),
+        ..Limits::default()
+    };
+    let mut log = MoveLog::default();
+    play(&game, &mut st, &mut watched, limits, &mut log).expect("plays");
+    assert_eq!(
+        watched.bot.take_failure(),
+        None,
+        "the bot failed in a decision"
+    );
+    (watched.roots, watched.bot.full_counts())
+}
+
+#[test]
+fn the_full_search_runs_on_a_share_of_the_decisions_and_leaves_its_root() {
+    let (roots, (decisions, full)) = full_rounds(Some(0.25));
+    assert!(decisions > 20, "few decisions: {decisions}");
+    let left = roots.iter().flatten().count() as u64;
+    assert_eq!(left, full, "one root for each full decision");
+    assert!(full > 0 && full < decisions, "{full} of {decisions}");
+    for root in roots.iter().flatten() {
+        let visits: u32 = root.iter().map(|&(_, n)| n).sum();
+        assert!((1..=16).contains(&visits), "{visits} visits");
+        assert!(root.len() >= 2, "a root with one move does not search");
+    }
+    // The draw is the seed's and the index's: the same game draws the same decisions.
+    assert_eq!(full_rounds(Some(0.25)), (roots, (decisions, full)));
+}
+
+#[test]
+fn a_share_of_one_searches_every_decision_in_full_and_none_leaves_the_bot_as_it_was() {
+    let (roots, (decisions, full)) = full_rounds(Some(1.0));
+    assert!(decisions > 20, "few decisions: {decisions}");
+    assert_eq!(full, decisions);
+    assert_eq!(roots.iter().flatten().count() as u64, decisions);
+    let (roots, counts) = full_rounds(None);
+    assert_eq!(counts, (0, 0));
+    assert!(roots.iter().all(Option::is_none));
+}
+
+#[test]
+fn the_full_search_refuses_a_bad_share_a_bad_search_and_the_parallel_bot() {
+    let (game, _) = table(970_031);
+    let full = |share: f64, iterations: u32| FullSearch {
+        share,
+        search: SearchConfig::classic(iterations, 2).without_lock(),
+    };
+    let mut one = bot(&game, 6, 1, None);
+    for share in [0.0, -0.5, 1.5, f64::NAN] {
+        assert!(one.set_full_search(full(share, 16)).is_err(), "{share}");
+    }
+    assert!(one.set_full_search(full(0.5, 0)).is_err());
+    assert!(one.set_full_search(full(0.5, 16)).is_ok());
+    let mut two = bot(&game, 6, 2, None);
+    assert!(two.set_full_search(full(0.5, 16)).is_err());
 }
 
 fn plan_error(workers: usize, timeout: Option<Duration>, cancel: bool) -> BotError {
@@ -174,6 +268,115 @@ fn a_short_deadline_returns_what_the_simulations_did() {
             started.elapsed()
         );
     }
+}
+
+/// The effort counts the simulations a decision completed against the budget it had: all of it with
+/// no deadline (a root with a single move is not a search), and a cut when the deadline came first.
+#[test]
+fn the_effort_counts_simulations_and_the_searches_a_deadline_cut() {
+    for workers in [1, 2] {
+        let (game, mut st) = table(970_031);
+        let mut whole = bot(&game, 6, workers, None);
+        let limits = Limits {
+            max_rounds: Some(2),
+            ..Limits::default()
+        };
+        play(&game, &mut st, &mut whole, limits, &mut ()).expect("plays");
+        let e = whole.effort();
+        assert!(e.decisions > 10, "{workers} worker(s): {e:?}");
+        assert_eq!(e.simulations, 6 * workers as u64 * e.decisions, "{e:?}");
+        assert_eq!(e.cut, 0, "{e:?}");
+
+        let (game, mut st) = table(970_033);
+        st.events.numbers = true;
+        let mut short = bot(&game, 4000, workers, Some(Duration::from_millis(100)));
+        short.decide_plan(&game, &st, 0).expect("decides");
+        let e = short.effort();
+        assert_eq!((e.decisions, e.cut), (1, 1), "{workers} worker(s): {e:?}");
+        assert!((1..4000 * workers as u64).contains(&e.simulations), "{e:?}");
+    }
+}
+
+/// `without_lock` takes the lock off and leaves the rest of the configuration as it was.
+#[test]
+fn without_the_lock_the_bot_keeps_the_rest_of_its_search() {
+    let (game, _) = table(970_031);
+    let mut bot = bot(&game, 6, 2, None);
+    assert_eq!(bot.search_config(), &SearchConfig::classic(6, 2));
+    assert!(bot.search_config().evidence_z.is_some());
+    bot.without_lock();
+    assert_eq!(
+        bot.search_config(),
+        &SearchConfig::classic(6, 2).without_lock()
+    );
+    assert_eq!(bot.search_config().evidence_z, None);
+    assert_eq!(bot.workers(), 2);
+}
+
+/// A leaf that scores 0 and keeps the styles each simulation handed it.
+struct Spy(Arc<Mutex<Vec<Option<Vec<Style>>>>>);
+
+impl Leaf for Spy {
+    fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError> {
+        self.0
+            .lock()
+            .expect("the spy's list")
+            .push(at.styles.map(<[Style]>::to_vec));
+        Ok(0.0)
+    }
+}
+
+/// The searching team's own heroes keep its style in every simulation, and each simulation gives
+/// the enemy hero a style from the pool (`Thumb::imagining`); without the pool the leaf is handed
+/// no styles at all.
+#[test]
+fn a_search_that_imagines_its_enemies_hands_the_leaf_their_styles() {
+    let pool: Arc<[Style]> = Arc::from(vec![Style::brawler(), Style::pusher()]);
+    let (own, spy) = (Style::farmer(), Arc::new(Mutex::new(Vec::new())));
+    let mut searched = Vec::new();
+    for imagining in [false, true] {
+        let (game, mut st) = table(970_034);
+        st.events.numbers = true;
+        let magnitude = 5_u64.to_be_bytes();
+        let base = Config {
+            try_upgrades: false,
+            ..Config::production()
+        };
+        let mut policy = Thumb::for_team(&game, &magnitude, base).with_style(own);
+        if imagining {
+            policy = policy.imagining(Arc::clone(&pool));
+        }
+        let cfg = SearchBotConfig {
+            search: SearchConfig::classic(32, 2),
+            seed: magnitude.to_vec(),
+            workers: 1,
+            timeout: None,
+        };
+        let decision = Thumb::for_team(&game, &magnitude, base);
+        let mut bot = SearchBot::single(cfg, policy, None, decision, Spy(Arc::clone(&spy)));
+        bot.decide_plan(&game, &st, 0).expect("decides");
+        searched.push(std::mem::take(&mut *spy.lock().expect("the spy's list")));
+    }
+    let [plain, imagined] = &searched[..] else {
+        unreachable!("two searches")
+    };
+    assert!(!plain.is_empty() && plain.iter().all(Option::is_none));
+    assert!(imagined.len() >= 16, "{} leaves", imagined.len());
+    let mut seen = [false; 2];
+    for styles in imagined {
+        let [mine, theirs] = styles.as_deref().expect("styles") else {
+            panic!("two heroes at the table");
+        };
+        assert_eq!(*mine, own, "hero 0 is the team's");
+        seen[pool
+            .iter()
+            .position(|p| p == theirs)
+            .expect("from the pool")] = true;
+    }
+    assert_eq!(
+        seen, [true; 2],
+        "32 simulations never drew one of the styles"
+    );
 }
 
 /// Python's recording of these games ran on the fork's engine at rules version 11 (production's rules). The Rust

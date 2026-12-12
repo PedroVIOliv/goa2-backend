@@ -7,6 +7,7 @@
 //! `docs/construcao.md`.
 
 use goa2::domain::state::GameType;
+use goa2_bot::generate::agent::{FullPlan, StylePool, Variety, check_net_prior};
 use goa2_bot::generate::plan::{PlanOptions, parse_formats, parse_pool, plan_games};
 use goa2_bot::generate::run::{RunOptions, run};
 use goa2_bot::generate::{GenerateError, Shared};
@@ -26,6 +27,20 @@ gerar --out FOLDER --model FILE.goa2net [options]
   --first-seed N           offset in the two seed ranges (0)
   --threads N              games at the same time, in the same process (1)
   --iterations N           simulations per decision (9, production's)
+  --styles POOL            deal each hero of each game a style from POOL (A,B,...: brawler, farmer, pusher, cautious,
+                           sampled:K or file:PATH, as in `league`), from the game's seed; the dealt styles go in
+                           meta.json. Without it every hero plays today's style
+  --imagine POOL           in the search, imagine the enemy heroes with styles drawn from POOL (same syntax) in every
+                           simulation, instead of the style they play
+  --full-share P           playout cap randomization: with probability P (from the game's seed and the decision's
+  --full-iterations N      index) a search decision runs N simulations without the lock, and only those decisions
+                           (and the upgrades, which are not a search) become policy rows, with the visits of the
+                           root as the target; the others run --iterations with the lock, and their value rows stay.
+                           The two go together. P, N and the counts go in meta.json
+  --net-prior W            in every search (the --full-share ones too) the root's prior is (1 - W) * the rule of
+                           thumb's + W * the policy head of --model, W in (0, 1]: the search that makes a policy
+                           row's target then reads the policy it trains. Only the root's prior. W goes in
+                           meta.json and in the generator's identity
   --formats 3v3,3v3,2v2    formats, in a cycle (3v3,3v3,2v2)
   --pool A,B,...           heroes to draw from (the 11 of Python's default; `todos` is the 32 official ones)
   --map NAME               map (forgotten_island)
@@ -50,6 +65,11 @@ struct Args {
     first_seed: u64,
     threads: usize,
     iterations: u32,
+    styles: Option<String>,
+    imagine: Option<String>,
+    full_share: Option<f64>,
+    full_iterations: Option<u32>,
+    net_prior: Option<f64>,
     formats: String,
     pool: String,
     map: String,
@@ -77,6 +97,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
         first_seed: 0,
         threads: 1,
         iterations: 9,
+        styles: None,
+        imagine: None,
+        full_share: None,
+        full_iterations: None,
+        net_prior: None,
         formats: "3v3,3v3,2v2".into(),
         pool: DEFAULT_POOL.into(),
         map: "forgotten_island".into(),
@@ -116,6 +141,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Args>, GenerateErr
             "--first-seed" => a.first_seed = number(&flag, &value)?,
             "--threads" => a.threads = number(&flag, &value)?,
             "--iterations" => a.iterations = number(&flag, &value)?,
+            "--styles" => a.styles = Some(value),
+            "--imagine" => a.imagine = Some(value),
+            "--full-share" => a.full_share = Some(number(&flag, &value)?),
+            "--full-iterations" => a.full_iterations = Some(number(&flag, &value)?),
+            "--net-prior" => a.net_prior = Some(number(&flag, &value)?),
             "--formats" => a.formats = value,
             "--pool" => a.pool = value,
             "--map" => a.map = value,
@@ -163,6 +193,28 @@ fn real_main() -> Result<(), GenerateError> {
             "--max-rounds must be positive".into(),
         ));
     }
+    let variety = Variety {
+        styles: a
+            .styles
+            .as_deref()
+            .map(|t| StylePool::parse("--styles", t))
+            .transpose()?,
+        imagine: a
+            .imagine
+            .as_deref()
+            .map(|t| StylePool::parse("--imagine", t))
+            .transpose()?,
+        full: match (a.full_share, a.full_iterations) {
+            (Some(share), Some(iterations)) => Some(FullPlan::new(share, iterations)?),
+            (None, None) => None,
+            _ => {
+                return Err(GenerateError::Option(
+                    "--full-share and --full-iterations go together".into(),
+                ));
+            }
+        },
+        net_prior: a.net_prior.map(check_net_prior).transpose()?,
+    };
     let plan = plan_games(&PlanOptions {
         out: out.clone(),
         games: a.games,
@@ -226,6 +278,7 @@ fn real_main() -> Result<(), GenerateError> {
             .or_else(|| std::env::var("GOA2_DIRTY_TREE_HASH").ok())
             .unwrap_or_else(|| "clean".into()),
         namespace: a.namespace,
+        variety,
     };
     let todo = plan.iter().filter(|g| !g.dir.exists()).count();
     println!(
@@ -233,6 +286,9 @@ fn real_main() -> Result<(), GenerateError> {
         a.threads,
         out.display()
     );
+    if !shared.variety.is_off() {
+        println!("varied: {}", shared.variety.summary());
+    }
     let summary = run(
         &shared,
         &plan,

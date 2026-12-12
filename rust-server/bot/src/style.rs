@@ -2,9 +2,12 @@
 //!
 //! The rule of thumb is a set of fixed scores (which card, which target, which tile). Those scores
 //! used to be constants spread over `thumb.rs`, `answer.rs` and `rehearse.rs`; they are weights of
-//! one `Style` now, passed to `Thumb` (one per hero). `Style::default()` is today's rule of thumb to
-//! the bit: it is the `brawler` preset, and every existing test and recording runs on it. A new knob
-//! (one the rule of thumb lacked) has weight 0 in the default and adds nothing then.
+//! one `Style` now, passed to `Thumb` (one per hero). `Style::legacy()` is the original rule of
+//! thumb to the bit (every recorded-game test runs on it); `Style::default()` is the `brawler`
+//! preset: the same, plus the card economy knobs at the values that fix the blunders the live
+//! games showed (a gold card spent on a one-hex move; the whole team on one side of the map in round
+//! 1; a stop in the jungle's far corner). A knob the rule of thumb lacked has weight 0 in `legacy` and
+//! adds nothing then.
 //!
 //! The point: a bot that only ever plays one style trains against, and is measured against, a
 //! mirror. With styles as data the league (`league`) can play different ways of playing against each
@@ -91,7 +94,7 @@ knobs! {
     /// Priority of a plain movement.
     prio_movement: 3.0, 2.0, 4.0;
 
-    // --- The hints of the bot people face (`live_hints`) ---
+    // --- The hints of the bot humans face (`live_hints`) ---
     /// Added to a movement card when the hero is far from the fight.
     live_advance: 0.5, 0.0, 1.5;
     /// Subtracted from an attack card that has nothing to hit while the hero is far from the fight.
@@ -137,6 +140,47 @@ knobs! {
     trial_zone_scale: 20.0, 10.0, 40.0;
     /// Added per minion of advantage in the battle zones the option leaves behind (new knob).
     trial_wave: 0.0, 0.0, 0.6;
+
+    // --- What a card is worth later in the round (`card_actions`, `score_card`; the blunder
+    // notebook's type P). The four turns of a round play four of the hand's five cards, so a card
+    // spent now is a card missing from the turns that follow. All of these are 0 in `Style::legacy`. ---
+    /// Subtracted from a move's score per hex it falls short of the way worth walking (to the
+    /// hex next to the nearest enemy, at most 4 hexes): a move is not worth the same whatever its
+    /// distance. A move that goes all the way keeps its flat score.
+    move_gain: 0.25, 0.0, 1.5;
+    /// Subtracted from the score of an attack card that has no target now, spent on something
+    /// else: it would be worth an attack in a later turn. Full on the round's first turn, 2/3 on
+    /// the second, 1/3 on the third, and 0 on the last (no later turn to keep it for).
+    keep_attack: 1.5, 0.0, 3.0;
+    /// The same, on top of `keep_attack`, for the gold card: the best attack of the hand, and the
+    /// one that moves the least.
+    keep_gold: 1.0, 0.0, 3.0;
+    /// Subtracted, per point of defense that spending the card takes from the hand's best
+    /// defender, when an enemy hero is close enough to attack this round; scaled by the later
+    /// turns like `keep_attack`.
+    keep_guard: 0.25, 0.0, 1.0;
+    /// Added to a move's score per hex it gains away from an enemy hero that is close, when the
+    /// rest of the hand does not defend as much as `flee_threat`: the way out of a fight the hero
+    /// cannot take. Off by default: at 0.5 it lost to the same style without it in the league
+    /// (docs/pesquisa/blunder-notebook.md); it is here for the styles the evolution samples.
+    flee: 0.0, 0.0, 1.5;
+    /// The attack the rule of thumb expects from an enemy hero that is close (their cards are
+    /// hidden): fleeing pays when the best defense left in the hand is below it.
+    flee_threat: 5.0, 2.0, 9.0;
+
+    // --- Where in the fight a hero goes (`position_score`; the blunder notebook's types R1 and J).
+    // Both are 0 in `Style::legacy`. ---
+    /// Added to a tile in round 1 when no ally has set out to its band: the battle zone is cut in
+    /// three bands across the lane (`flanks.rs`), and a team of three that piles up on one side
+    /// leaves the other two open. Every hero that already stands outside the base holds its band, so
+    /// the team spreads without talking. Small against a zone (10) and a threat (`exposure`), larger
+    /// than the pull of approaching an enemy (1).
+    spread: 2.0, 0.0, 6.0;
+    /// Subtracted from a jungle tile that no tile outside the jungle touches (`Flanks::is_pocket`):
+    /// a hero stopped there is out of the fight and out of the way of everything. More than the
+    /// pull of the enemy (1) and the band (`spread`) together, less than a zone (10): it picks
+    /// another tile of the same zone, and still prefers the pocket to staying home.
+    pocket: 4.0, 0.0, 10.0;
 }
 
 impl Style {
@@ -154,9 +198,28 @@ impl Style {
         }
     }
 
-    /// The default: today's rule of thumb. Fights whenever anything is in range.
+    /// The default: fights whenever anything is in range, keeps the cards that are worth more
+    /// later in the round (the card economy knobs at their defaults), spreads the team over the
+    /// battle zone in round 1 and keeps out of the jungle's pockets.
     pub fn brawler() -> Style {
         Style::default()
+    }
+
+    /// The rule of thumb as it was before the card economy and the places: every knob of "what a card
+    /// is worth later in the round" at 0, so a move scores the same whatever its distance and
+    /// nothing keeps a card for a later turn, and no tile is worth more for its band or less for
+    /// being a pocket. Reproduces the recorded games (`guided.rs`) bit for bit.
+    pub fn legacy() -> Style {
+        Style {
+            move_gain: 0.0,
+            keep_attack: 0.0,
+            keep_gold: 0.0,
+            keep_guard: 0.0,
+            flee: 0.0,
+            spread: 0.0,
+            pocket: 0.0,
+            ..Style::default()
+        }
     }
 
     /// Minions and gold worth more, the hero's life less: an attack that can only hit a hero loses
@@ -276,6 +339,31 @@ mod tests {
         }
         assert_eq!(Style::preset("brawler"), Some(Style::default()));
         assert_eq!(Style::preset("nobody"), None);
+    }
+
+    /// `legacy` is the default with the card economy and the places off, and nothing else: the knobs
+    /// that price a card's worth in a later turn, the band and the pocket are 0, every other knob is
+    /// the default's. (`flee` is 0 in the default too: it lost in the league.)
+    #[test]
+    fn legacy_is_the_default_without_the_card_economy() {
+        let economy = [
+            "move_gain",
+            "keep_attack",
+            "keep_gold",
+            "keep_guard",
+            "flee",
+            "spread",
+            "pocket",
+        ];
+        let (old, new) = (Style::legacy().values(), Style::default().values());
+        for ((&(name, ..), old), new) in Style::KNOBS.iter().zip(old).zip(new) {
+            if economy.contains(&name) {
+                assert_eq!(old, 0.0, "{name}");
+                assert_eq!(new == 0.0, name == "flee", "{name}");
+            } else {
+                assert_eq!(old, new, "{name}");
+            }
+        }
     }
 
     /// A sampled style is reproducible from the game seed and the hero, differs between heroes and

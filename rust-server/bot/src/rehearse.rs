@@ -146,7 +146,7 @@ impl Thumb {
         let team = game.heroes[hero as usize].team;
         let style = *self.style_of(hero);
         let threats = threats_of(game, st, hero);
-        let enemies = Foes::new(game, st, team, &style);
+        let enemies = Foes::new(game, st, team, &style, &self.flanks, Some(hero));
         let position_of = |this: &Thumb, spots: &[TileId]| -> Vec<f64> {
             spots
                 .iter()
@@ -166,6 +166,7 @@ impl Thumb {
             ..self.config
         };
         let mut trial = st.clone();
+        trial.in_simulation = true;
         trial.events = Events::on();
         let mut rng = self.pristine.clone();
         let mut defeated: Vec<goa2::domain::state::EntityId> = Vec::new();
@@ -245,6 +246,7 @@ impl Thumb {
         };
         let recorded = self.depth == 0;
         let mut trial = st.clone();
+        trial.in_simulation = true;
         let mut rng = self.pristine.clone();
         let blocks = self.inside(config, |this| {
             submit_input(&mut trial, option).ok()?;
@@ -298,6 +300,7 @@ impl Thumb {
         inner.styles.clone_from(&self.styles);
         inner.depth = self.depth + 1;
         let mut trial = st.clone();
+        trial.in_simulation = true;
         let ran = submit_input(&mut trial, Sel::Card(card))
             .ok()
             .and_then(|()| {

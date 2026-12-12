@@ -235,6 +235,11 @@ pub struct Game {
     /// `engine::probe::narrows`); a seat without it gets production's exact question. A game without a bot
     /// leaves it at 0 and pays nothing for it.
     pub offer_filter: u16,
+    /// With the offer filter on, the turn's menu also drops a skill that changes nothing on any answer the hero
+    /// could give (`probe::skill_does_something`). On by default. Off: only a skill with nothing to
+    /// choose is dropped, as the fork's filter did; the tests that follow the fork's recorded games
+    /// turn it off to keep their parity proof (`bot/tests/support`).
+    pub idle_skills_hidden: bool,
     /// Some card in the game has a value aura (`EffectInfo::stat_auras`): without it the calculation of
     /// a stat does not walk the heroes' active cards (only 3 cards in the game have one).
     pub has_stat_auras: bool,
@@ -401,6 +406,12 @@ pub struct State {
     /// How many rehearsals the code is inside right now (0 in a real game). In Python it stays outside
     /// the state (`probe._depth`); here the rehearsal's copy carries the value + 1.
     pub probe_depth: u8,
+    /// The bot plays this copy forward to guess what a move leads to (a search simulation, a rehearsal of
+    /// the rule of thumb) and nobody will play from it: the offer filter then keeps the cheap test of a
+    /// skill (it asks for something to choose) and does not run the net-effect one
+    /// (`probe::skill_does_something`), which is about a hundred times the calls. Off in the real game
+    /// and in everything that stands for it (the root's check, a replay).
+    pub in_simulation: bool,
     /// A question that the offer filter narrowed to its only option and that the fork never asked
     /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
     /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
@@ -958,6 +969,7 @@ pub fn create_game(
         tracks_turn_discards: false,
         tracks_reveals: false,
         offer_filter: 0,
+        idle_skills_hidden: true,
         has_stat_auras: false,
         has_action_preventer: false,
         card_index: std::sync::OnceLock::new(),
@@ -992,6 +1004,7 @@ pub fn create_game(
         topology: false,
         multi_piece: false,
         probe_depth: 0,
+        in_simulation: false,
         answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],

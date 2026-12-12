@@ -327,6 +327,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         topology: false,
         multi_piece: game.heroes.iter().any(|h| !h.pieces.is_empty()),
         probe_depth: 0,
+        in_simulation: false,
         answer_forced: false,
         markers: markers(&snap["markers"], &entity),
         marker_order: marker_order(&snap["marker_order"]),

@@ -8,6 +8,7 @@ use super::guard::progress;
 use super::key::{Key, hand_keys, request_keys};
 use super::leaf::{Leaf, LeafAt};
 use super::lock::{self, Stat};
+use super::prior;
 use super::tree::{NodeId, ROOT, Rule, Tree};
 use super::{
     Control, Outcome, Root, RootKind, Scratch, SearchConfig, SearchError, SimTrace, Skipped, Watch,
@@ -424,6 +425,7 @@ impl Engine<'_> {
             root_viewer: self.owner,
             owner: self.cur_owner,
             decision,
+            styles: self.thumb.imagined_styles(),
         };
         let value = self.leaf.value(&at)?;
         if !(value.is_finite() && (-1.0..=1.0).contains(&value)) {
@@ -488,6 +490,34 @@ impl Engine<'_> {
         }
     }
 
+    /// `net_prior`: the root's prior becomes `(1 - w) * rule of thumb + w * network` (`prior::mix`). The
+    /// rule's own prior is kept for `Search::thumb_priors`, and the widening's order follows the mix, as
+    /// it follows the rule's scores without the option. `st` is the root's position.
+    fn mix_net_prior(
+        &mut self,
+        st: &State,
+        root: Root<'_>,
+        legal: &[Key],
+    ) -> Result<(), SearchError> {
+        let mut net = std::mem::take(&mut self.s.net_probs);
+        let had = self.leaf.policy(self.game, st, root, legal, &mut net);
+        let result = match had {
+            Ok(true) => {
+                self.s.thumb_priors.clone_from(&self.s.priors);
+                prior::mix(&mut self.s.priors, &net, self.cfg.net_prior);
+                self.s.root_weights.clone_from(&self.s.priors);
+                self.s.mixed = true;
+                Ok(())
+            }
+            Ok(false) => Err(SearchError::Config(
+                "net_prior needs a leaf with a policy head",
+            )),
+            Err(e) => Err(e),
+        };
+        self.s.net_probs = net;
+        result
+    }
+
     /// `sorted(legal, key=weights, reverse=True)`: the indices of `legal` from the largest to the smallest weight,
     /// ties in the order of `legal` (the sort is stable).
     fn order_by(weights: &[f64], order: &mut Vec<u32>) {
@@ -531,7 +561,12 @@ impl Engine<'_> {
         root_has_prior: bool,
         legal: &mut Vec<Key>,
     ) -> Result<SimOut, SearchError> {
+        // With the enemies imagined, each simulation draws the style of every enemy hero; off, this is
+        // one branch.
+        self.thumb
+            .imagine_enemies(self.game, self.team, &mut self.rng);
         let mut world = determinize(self.game, st, self.owner, &mut self.rng)?;
+        world.in_simulation = true;
         self.s.guard.begin_sim();
         let mut decision = self.advance(&mut world, None)?;
         if !self.matches_root(&world, decision, kind) {
@@ -724,6 +759,9 @@ impl Engine<'_> {
             self.s.root_weights = weights;
             self.s.priors = priors;
             *has_priors = ok;
+            if ok && self.cfg.net_prior > 0.0 {
+                self.mix_net_prior(&validation, root, legal)?;
+            }
         }
         if self.cfg.skip_settled_roots && *has_priors {
             let favourites = lock::favourites(&self.s.priors);

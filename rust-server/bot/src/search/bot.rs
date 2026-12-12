@@ -31,8 +31,8 @@
 
 use super::lock::{self, Stat};
 use super::{
-    Control, Key, Leaf, Query, Root, RootKind, Search, SearchConfig, SearchError, Thumbs,
-    hand_keys, request_keys,
+    Control, Departures, Effort, Key, Leaf, Query, Root, RootKind, Search, SearchConfig,
+    SearchError, Thumbs, hand_keys, request_keys,
 };
 use crate::agent::{Agent, Answer, Ask, Plan};
 use crate::thumb::Thumb;
@@ -40,6 +40,7 @@ use goa2::domain::state::{Game, State};
 use goa2::engine::phases::planning_open_for_second_card;
 use goa2::engine::{Player, ReqKind};
 use goa2::py::PyRandom;
+use sha2::{Digest, Sha256};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -109,6 +110,72 @@ pub struct SearchBotConfig {
     pub timeout: Option<Duration>,
 }
 
+/// A second, longer search for a share of the decisions (KataGo's playout cap randomization): the generator
+/// plays most decisions with `SearchBotConfig::search` and, with probability `share`, runs `search`
+/// instead and leaves the visits of that decision for whoever records it (`SearchBot::take_full_root`).
+#[derive(Clone, Debug)]
+pub struct FullSearch {
+    /// The share of the decisions with more than one legal move that run the full search, in (0, 1].
+    pub share: f64,
+    /// The full search's configuration (the generator's: `production(n).without_lock()`).
+    pub search: SearchConfig,
+}
+
+/// A full decision's root: each legal move and the visits it got, in the order of `legal`.
+pub type FullRoot = Vec<(Key, u32)>;
+
+/// What the full search keeps between decisions: three counters and one root, nothing that grows.
+struct Full {
+    plan: FullSearch,
+    /// The decisions with more than one legal move so far: the next one's index in the draw.
+    decisions: u64,
+    /// Of them, the full ones.
+    full: u64,
+    /// The last decision's root, if it was a full one and nobody took it yet.
+    root: Option<FullRoot>,
+}
+
+impl Full {
+    /// Whether this decision runs the full search. The draw is a function of the bot's seed and the
+    /// decision's index only: no generator that other draws share, no thread, no clock. A decision
+    /// with fewer than two legal moves does not search and does not count.
+    fn draw(&mut self, legal: usize, seed: &[u8]) -> bool {
+        self.root = None;
+        if legal < 2 {
+            return false;
+        }
+        let full = full_draw(seed, self.decisions, self.plan.share);
+        self.decisions += 1;
+        self.full += u64::from(full);
+        full
+    }
+
+    /// Keeps the root of the full decision that just searched (nothing if no child got a visit).
+    fn keep(&mut self, stats: &[Option<Stat>], legal: &[Key]) {
+        let root: FullRoot = legal
+            .iter()
+            .zip(stats)
+            .map(|(&key, stat)| (key, stat.map_or(0, |s| s.visits)))
+            .collect();
+        if root.iter().any(|&(_, visits)| visits > 0) {
+            self.root = Some(root);
+        }
+    }
+}
+
+/// Whether decision `index` of the bot born from `seed` is a full one: a SHA-256 of the seed and the
+/// index, its first 53 bits read as a number in [0, 1), below `share`.
+fn full_draw(seed: &[u8], index: u64, share: f64) -> bool {
+    let mut hasher = Sha256::new();
+    hasher.update(b"goa2-full-search-v1");
+    hasher.update(seed);
+    hasher.update(index.to_be_bytes());
+    let digest = hasher.finalize();
+    let mut word = [0u8; 8];
+    word.copy_from_slice(&digest[..8]);
+    ((u64::from_be_bytes(word) >> 11) as f64) / ((1u64 << 53) as f64) < share
+}
+
 /// A worker of the parallel search: what one decision of it uses and leaves for the next.
 struct Worker<L> {
     search: Search,
@@ -117,9 +184,9 @@ struct Worker<L> {
     leaf: L,
 }
 
-/// What a worker returns: the statistics of each root option and its prior, or why
-/// it did not come out.
-type WorkerResult = Result<(Vec<Option<Stat>>, Vec<f64>), String>;
+/// What a worker returns: the statistics of each root option, its prior and the rule of thumb's own
+/// (the same unless `net_prior` mixed the network in), or why it did not come out.
+type WorkerResult = Result<(Vec<Option<Stat>>, Vec<f64>, Vec<f64>), String>;
 
 impl<L: Leaf + Send> Worker<L> {
     /// `_search_root`: an independent search of the same root with the worker's seed. The rule of
@@ -149,6 +216,7 @@ impl<L: Leaf + Send> Worker<L> {
             Ok(_) => Ok((
                 self.search.root_stats().to_vec(),
                 self.search.priors().to_vec(),
+                self.search.thumb_priors().to_vec(),
             )),
             Err(e) => Err(e.to_string()),
         }
@@ -176,6 +244,12 @@ pub struct SearchBot<L: Leaf + Send> {
     warning: Option<String>,
     /// The error of the last decision by the `Agent` (which has no way to return it).
     failure: Option<BotError>,
+    /// How far the searches went from the rule of thumb's favourites (`departures`).
+    departures: Departures,
+    /// The full search, off (`None`) unless `set_full_search` turned it on; off it costs one branch.
+    full: Option<Full>,
+    /// How much the searches simulated (`effort`).
+    effort: Effort,
 }
 
 impl<L: Leaf + Clone + Send> SearchBot<L> {
@@ -238,13 +312,18 @@ impl<L: Leaf + Send> SearchBot<L> {
     ) -> SearchBot<L> {
         cfg.workers = cfg.workers.clamp(1, MAX_WORKERS);
         let workers = if cfg.workers > 1 {
+            // A worker plays the styles of the thumb it copies (not the default ones).
+            let styled = |thumb: &Thumb| {
+                let styles: Vec<_> = (0..game.heroes.len())
+                    .map(|h| *thumb.style_of(h as u8))
+                    .collect();
+                Thumb::for_team(game, &[0], thumb.config).with_styles(&styles)
+            };
             (0..cfg.workers)
                 .map(|_| Worker {
                     search: Search::new(),
-                    policy: Thumb::for_team(game, &[0], policy.config),
-                    root_prior: root_prior
-                        .as_ref()
-                        .map(|r| Thumb::for_team(game, &[0], r.config)),
+                    policy: styled(&policy),
+                    root_prior: root_prior.as_ref().map(styled),
                     leaf: worker_leaf(),
                 })
                 .collect()
@@ -274,6 +353,9 @@ impl<L: Leaf + Send> SearchBot<L> {
             cancel: None,
             warning: None,
             failure: None,
+            departures: Departures::default(),
+            full: None,
+            effort: Effort::default(),
         }
     }
 
@@ -285,6 +367,35 @@ impl<L: Leaf + Send> SearchBot<L> {
     /// Changes the decision's deadline (`decision_timeout_seconds`).
     pub fn set_timeout(&mut self, timeout: Option<Duration>) {
         self.cfg.timeout = timeout;
+    }
+
+    /// Turns on the full search (`FullSearch`). Only for the single-thread bot: the parallel search sums
+    /// several workers' roots and has no use for it.
+    pub fn set_full_search(&mut self, plan: FullSearch) -> Result<(), BotError> {
+        if !self.workers.is_empty() {
+            return Err(SearchError::Config("the full search needs a single-thread bot").into());
+        }
+        if !(plan.share > 0.0 && plan.share <= 1.0) {
+            return Err(SearchError::Config("the full search's share is in (0, 1]").into());
+        }
+        plan.search.validate()?;
+        self.full = Some(Full {
+            plan,
+            decisions: 0,
+            full: 0,
+            root: None,
+        });
+        Ok(())
+    }
+
+    /// The root of the last decision, once, if it ran the full search.
+    pub fn take_full_root(&mut self) -> Option<FullRoot> {
+        self.full.as_mut()?.root.take()
+    }
+
+    /// The decisions that could search so far, and how many of them ran the full search.
+    pub fn full_counts(&self) -> (u64, u64) {
+        self.full.as_ref().map_or((0, 0), |f| (f.decisions, f.full))
     }
 
     /// The real workers (1 is the search on the thread of whoever asks).
@@ -301,6 +412,44 @@ impl<L: Leaf + Send> SearchBot<L> {
     /// Whoever plays a whole game with the agent checks after each game.
     pub fn take_failure(&mut self) -> Option<BotError> {
         self.failure.take()
+    }
+
+    /// How far the searches so far went from the rule of thumb's favourites: two counters, and
+    /// nothing else is kept.
+    pub fn departures(&self) -> Departures {
+        self.departures
+    }
+
+    /// How much the searches so far simulated and how many a deadline cut: three counters, and nothing
+    /// else is kept.
+    pub fn effort(&self) -> Effort {
+        self.effort
+    }
+
+    /// The search configuration the decisions run with.
+    pub fn search_config(&self) -> &SearchConfig {
+        &self.cfg.search
+    }
+
+    /// Takes the lock off this bot (`SearchConfig::without_lock`): the move is the most robust child.
+    /// **Only for measuring the lock** (`live_league`): the server never calls it.
+    pub fn without_lock(&mut self) {
+        self.cfg.search = self.cfg.search.clone().without_lock();
+    }
+
+    /// Counts a search that completed `simulations` against the `budget` it had (`Effort`).
+    fn spent(&mut self, simulations: u64, budget: u64) {
+        self.effort.decisions += 1;
+        self.effort.simulations += simulations;
+        self.effort.cut += u64::from(simulations < budget);
+    }
+
+    /// Counts a decision (`departed`: see `departure`).
+    fn note(&mut self, departed: Option<bool>) {
+        if let Some(off) = departed {
+            self.departures.decisions += 1;
+            self.departures.off_thumb += u64::from(off);
+        }
     }
 
     /// The bytes the agent holds (the trees and the workspaces, the reserved capacity).
@@ -446,15 +595,23 @@ impl<L: Leaf + Send> SearchBot<L> {
             leaf,
             search,
             cancel,
+            full,
             ..
         } = self;
         let control = control(cfg.timeout, cancel.as_ref());
+        let drawn = full
+            .as_mut()
+            .is_some_and(|f| f.draw(legal.len(), &cfg.seed));
+        let config = match full.as_ref() {
+            Some(f) if drawn => &f.plan.search,
+            _ => &cfg.search,
+        };
         let query = Query {
             game,
             st,
             root,
             legal,
-            cfg: &cfg.search,
+            cfg: config,
             seed: &cfg.seed,
         };
         let thumbs = Thumbs {
@@ -462,6 +619,15 @@ impl<L: Leaf + Send> SearchBot<L> {
             root: root_prior.as_mut(),
         };
         let outcome = search.run_with(&query, thumbs, leaf, &mut (), control)?;
+        if let Some(f) = full.as_mut().filter(|_| drawn) {
+            f.keep(search.root_stats(), legal);
+        }
+        let departed = departure(search.thumb_priors(), legal.len(), outcome.selected);
+        let budget = u64::from(cfg.search.iterations);
+        self.note(departed);
+        if outcome.skipped.is_none() {
+            self.spent(u64::from(outcome.simulations), budget);
+        }
         Ok(outcome.selected)
     }
 
@@ -517,10 +683,11 @@ impl<L: Leaf + Send> SearchBot<L> {
         // Sums in the workers' order, as Python sums the futures in the order of sending.
         let mut merged: Vec<Option<Stat>> = vec![None; legal.len()];
         let mut priors: Vec<f64> = Vec::new();
+        let mut thumb_priors: Vec<f64> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
         let mut visits = 0u64;
         for result in results {
-            let (stats, worker_priors) = match result {
+            let (stats, worker_priors, worker_thumb) = match result {
                 Ok(ok) => ok,
                 Err(why) => {
                     errors.push(why);
@@ -529,6 +696,7 @@ impl<L: Leaf + Send> SearchBot<L> {
             };
             if priors.is_empty() {
                 priors = worker_priors;
+                thumb_priors = worker_thumb;
             }
             for (slot, stat) in merged.iter_mut().zip(&stats) {
                 let Some(stat) = stat else { continue };
@@ -574,8 +742,19 @@ impl<L: Leaf + Send> SearchBot<L> {
             ),
             _ => lock::robust(&merged).unwrap_or(0),
         };
+        self.note(departure(&thumb_priors, legal.len(), chosen));
+        let budget = self.workers.len() as u64 * u64::from(self.cfg.search.iterations);
+        self.spent(visits, budget);
         Ok(chosen)
     }
+}
+
+/// Whether a decision counts for `Departures` and, if it does, whether it left the rule of thumb:
+/// `None` without a root prior or with a single legal move, otherwise `Some(true)` if `selected` is
+/// not one of the favourites of `priors`, the rule of thumb's own (`Search::thumb_priors`: with
+/// `net_prior` on, a move the network's policy raised to favourite counts as off the rule of thumb).
+fn departure(priors: &[f64], legal: usize, selected: usize) -> Option<bool> {
+    (!priors.is_empty() && legal > 1).then(|| !lock::is_favourite(priors, selected))
 }
 
 /// A decision's `Control`: the deadline (90% of the decision's deadline, counted from here) and the stop
@@ -620,5 +799,37 @@ impl<L: Leaf + Send> Agent for SearchBot<L> {
 
     fn wants_numbers(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_draw_depends_only_on_the_seed_and_the_index() {
+        let seed = [7u8; 32];
+        let first: Vec<bool> = (0..64).map(|i| full_draw(&seed, i, 0.25)).collect();
+        let again: Vec<bool> = (0..64).map(|i| full_draw(&seed, i, 0.25)).collect();
+        assert_eq!(first, again);
+        // Another seed is another sequence.
+        let other: Vec<bool> = (0..64).map(|i| full_draw(&[8u8; 32], i, 0.25)).collect();
+        assert_ne!(first, other);
+        // A larger share only adds decisions: the draw is one number against a bar.
+        for i in 0..2_000 {
+            assert!(!full_draw(&seed, i, 0.25) || full_draw(&seed, i, 0.5));
+        }
+    }
+
+    #[test]
+    fn the_full_draw_hits_the_share_and_its_ends() {
+        let seed = [3u8; 32];
+        for share in [0.1, 0.25, 0.5, 0.9] {
+            let hits = (0..20_000).filter(|&i| full_draw(&seed, i, share)).count();
+            let rate = hits as f64 / 20_000.0;
+            assert!((rate - share).abs() < 0.02, "share {share}: {rate}");
+        }
+        assert!((0..2_000).all(|i| full_draw(&seed, i, 1.0)));
+        assert!((0..2_000).all(|i| !full_draw(&seed, i, 0.0)));
     }
 }

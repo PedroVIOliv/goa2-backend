@@ -1,24 +1,24 @@
-//! The human yardstick (`human_benchmark`): what a bot would pick where a person picked.
+//! The human yardstick (`human_benchmark`): what a bot would pick where a human picked.
 //!
-//! The league measures bots against bots. This measures them against people: it reads recorded
+//! The league measures bots against bots. This measures them against humans: it reads recorded
 //! games (the server's replay `.jsonl`, rules version 11), redoes each with the engine's replay
-//! code, and at every decision a person made rebuilds the state just before it and asks the bots
-//! what they would pick. The output is how often each bot picks what the person picked, by kind of
+//! code, and at every decision a human made rebuilds the state just before it and asks the bots
+//! what they would pick. The output is how often each bot picks what the human picked, by kind of
 //! request, next to the chance level (what picking at random among the options would agree), and a
-//! behaviour table with the person's row next to the bots' (the same columns as the league's).
+//! behaviour table with the human's row next to the bots' (the same columns as the league's).
 //!
-//! **Who is the person.** The log marks the decisions a bot made (`"automatic": true`, the same
+//! **Who is the human.** The log marks the decisions a bot made (`"automatic": true`, the same
 //! flag the server puts on a decision it resolves by itself). A hero with an `input` record
 //! without the flag is a human hero; all its decisions count: the cards it commits in planning, and
 //! its inputs. A hero with no such record is a bot or has nothing to choose, and is not counted.
 //!
-//! **Which state.** The replayed state is the real one (the person saw only a view of it). A rule
+//! **Which state.** The replayed state is the real one (the human saw only a view of it). A rule
 //! of thumb reads the same state a live bot does. A search bot determinizes what the hero cannot
 //! see, so it never reads hidden cards either.
 //!
-//! **Agreement.** A decision agrees when the bot picks exactly what the person did, except for a
+//! **Agreement.** A decision agrees when the bot picks exactly what the human did, except for a
 //! tile: there the table has two rows, the exact tile and the same zone. `chance` is the mean of
-//! 1 over the options of each decision (for the zone row, the share of the options in the person's
+//! 1 over the options of each decision (for the zone row, the share of the options in the human's
 //! zone).
 //!
 //! **Memory.** One replay at a time (its records, its state and one agent per bot) and counters.
@@ -45,7 +45,7 @@ pub enum Kind {
     Action,
     /// A unit or token picked (an attack's target, a push's...).
     Target,
-    /// A tile picked: the same zone as the person's.
+    /// A tile picked: the same zone as the human's.
     Zone,
     /// A tile picked: the exact tile.
     Tile,
@@ -123,7 +123,7 @@ pub struct Report {
     /// The human heroes' behaviour (the picks, the levels, and the table's pushes and endings).
     pub human: Behaviour,
     /// The other heroes of the same games (played by bots): only the level columns, the control
-    /// for the person's.
+    /// for the human's.
     pub others: Behaviour,
     /// Per bot, the picks it makes at the human's own requests (minions and heroes).
     pub bots: Vec<Behaviour>,
@@ -184,7 +184,7 @@ impl Report {
         }
         let _ = writeln!(
             out,
-            "{} games; {} human records unreadable, {} games stopped early; each cell is the share of the person's decisions the bot would have picked the same way (95% interval)",
+            "{} games; {} human records unreadable, {} games stopped early; each cell is the share of the human's decisions the bot would have picked the same way (95% interval)",
             self.games, self.unreadable, self.stopped
         );
         for stop in &self.stops {
@@ -263,7 +263,7 @@ pub fn replay_game(
         .filter_map(|r| r.get("hero")?.as_str())
         .collect();
     let board = Board::builtin(&setup.map).map_err(|e| e.to_string())?;
-    // The bots answer every seat's questions here (the people's own are recorded and always accepted), so the
+    // The bots answer every seat's questions here (the humans' own are recorded and always accepted), so the
     // bot-only offer filter is on for all of them.
     let seats = replay::BotSeats {
         tracks_reveals: true,
@@ -386,7 +386,7 @@ pub fn replay_game(
     Ok(())
 }
 
-/// The card a person committed (or the pass, or "I am done") against what each bot would plan.
+/// The card a human committed (or the pass, or "I am done") against what each bot would plan.
 fn ask_plan(
     report: &mut Report,
     game: &Game,
@@ -441,7 +441,7 @@ fn agents_view(st: &State) -> State {
     view
 }
 
-/// A person's answer to the open request against what each bot would answer.
+/// A human's answer to the open request against what each bot would answer.
 fn ask_input(
     report: &mut Report,
     game: &Game,
@@ -455,7 +455,7 @@ fn ask_input(
         report.unreadable += 1;
         return;
     };
-    // A question that the filter narrowed to its only option is no choice of the person's: it counts for nobody.
+    // A question that the filter narrowed to its only option is no choice of the human's: it counts for nobody.
     if request.forced {
         return;
     }
@@ -519,6 +519,11 @@ pub fn parse_spec(text: &str, template: &Setup) -> Result<Spec, String> {
         }
     };
     let entrant = Entrant::parse(style).map_err(|e| e.to_string())?;
+    if entrant.tweaks.net.is_some() {
+        return Err(format!(
+            "{text:?}: +NET is the league's (--net); this one plays with --model"
+        ));
+    }
     Ok(Spec {
         label: text.to_string(),
         setup: Setup {

@@ -83,6 +83,12 @@ pub fn favourites(priors: &[f64]) -> Vec<usize> {
         .collect()
 }
 
+/// Whether option `i` is one of `favourites(priors)`, without building the list.
+pub fn is_favourite(priors: &[f64], i: usize) -> bool {
+    let top = priors.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    priors.get(i).is_some_and(|&p| p >= top - 1e-9)
+}
+
 /// `_normalize_weights`: the softmax of the scores, shifted by the largest, in the order of `legal`. `None`
 /// with no scores or with a sum that does not exceed zero. `out` is cleared first.
 pub fn softmax(weights: &[f64], out: &mut Vec<f64>) -> bool {
@@ -214,6 +220,12 @@ mod tests {
         assert_eq!(favourites(&[0.5, 0.5]), [0, 1]);
         assert_eq!(favourites(&[0.2, 0.7, 0.1]), [1]);
         assert_eq!(favourites(&[0.5, 0.5 - 5e-10]), [0, 1], "within 1e-9");
+        for priors in [[0.5, 0.5].as_slice(), &[0.2, 0.7, 0.1], &[0.5, 0.5 - 5e-10]] {
+            let listed = favourites(priors);
+            for i in 0..priors.len() + 1 {
+                assert_eq!(is_favourite(priors, i), listed.contains(&i));
+            }
+        }
     }
 
     #[test]
