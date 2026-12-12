@@ -174,8 +174,12 @@ knobs! {
     /// three bands across the lane (`flanks.rs`), and a team of three that piles up on one side
     /// leaves the other two open. Every hero that already stands outside the base holds its band, so
     /// the team spreads without talking. Small against a zone (10) and a threat (`exposure`), larger
-    /// than the pull of approaching an enemy (1).
-    spread: 2.0, 0.0, 6.0;
+    /// than the pull of approaching an enemy (1). **Off by default (12/12/2026):** on the live
+    /// server's search (`SearchConfig::classic`, the lock, 800 simulations) it made three of five
+    /// bots hold in base on round 1, turn 1 instead of fast travelling (game 44c0f0bad03c), with
+    /// either network; at 0 the same search fast travels. The leagues that measured it (the plain
+    /// rule of thumb, and the hybrid search at 32 simulations without the lock) did not show it.
+    spread: 0.0, 0.0, 6.0;
     /// Subtracted from a jungle tile that no tile outside the jungle touches (`Flanks::is_pocket`):
     /// a hero stopped there is out of the fight and out of the way of everything. More than the
     /// pull of the enemy (1) and the band (`spread`) together, less than a zone (10): it picks
@@ -199,8 +203,8 @@ impl Style {
     }
 
     /// The default: fights whenever anything is in range, keeps the cards that are worth more
-    /// later in the round (the card economy knobs at their defaults), spreads the team over the
-    /// battle zone in round 1 and keeps out of the jungle's pockets.
+    /// later in the round (the card economy knobs at their defaults) and keeps out of the jungle's
+    /// pockets. The round 1 spread is off (see `spread`).
     pub fn brawler() -> Style {
         Style::default()
     }

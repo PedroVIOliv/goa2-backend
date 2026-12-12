@@ -608,7 +608,15 @@ fn a_team_of_three_covers_three_bands_in_round_one() {
     for game in GAMES {
         let (a, b) = (
             round_one_bands(game, Style::legacy(), 0..12),
-            round_one_bands(game, Style::default(), 0..12),
+            // The knob on (off by default since 12/12, see `Style::spread`).
+            round_one_bands(
+                game,
+                Style {
+                    spread: 2.0,
+                    ..Style::default()
+                },
+                0..12,
+            ),
         );
         assert_eq!(a[2], b[2]);
         for i in 0..3 {
