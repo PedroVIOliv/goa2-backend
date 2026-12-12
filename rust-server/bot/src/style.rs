@@ -347,7 +347,8 @@ mod tests {
 
     /// `legacy` is the default with the card economy and the places off, and nothing else: the knobs
     /// that price a card's worth in a later turn, the band and the pocket are 0, every other knob is
-    /// the default's. (`flee` is 0 in the default too: it lost in the league.)
+    /// the default's. (`flee` is 0 in the default too: it lost in the league; and `spread`: it held
+    /// the live search in base.)
     #[test]
     fn legacy_is_the_default_without_the_card_economy() {
         let economy = [
@@ -363,7 +364,7 @@ mod tests {
         for ((&(name, ..), old), new) in Style::KNOBS.iter().zip(old).zip(new) {
             if economy.contains(&name) {
                 assert_eq!(old, 0.0, "{name}");
-                assert_eq!(new == 0.0, name == "flee", "{name}");
+                assert_eq!(new == 0.0, matches!(name, "flee" | "spread"), "{name}");
             } else {
                 assert_eq!(old, new, "{name}");
             }
