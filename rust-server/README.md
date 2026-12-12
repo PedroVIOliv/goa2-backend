@@ -22,14 +22,14 @@ rules, the same REST and WebSocket API, the same events and per-player views, so
 - **Nothing else for the server.** Every dependency is pure Rust, with no C library, no OpenSSL and no
   system packages. The game data (heroes, cards, maps) is compiled into the binary, so the binary runs on
   its own.
-- **Python, only for the tools, which live on the `python-tools` branch.** `main` has no Python. The
+- **Python, only for the tools, which live on the `training` branch.** `main` has no Python. The
   tools record Python games, compare against the Python engine and convert a trained network (see
-  "Bots with the trained network"). The server never needs them. Every change to a Python tool goes to
-  `python-tools`, as does anything else that is not Rust work or a fix: `main` only takes those, through a
-  pull request. A `tools/...` path in a comment or a doc refers to that branch. Never merge
-  `python-tools` into `main`: bring recorded fixtures over with `git checkout python-tools -- <paths>`.
-  Merging `main` into `python-tools` is safe (the removal of `tools/` from `main` is already merged
-  there).
+  "Bots with the trained network"). The server never needs them. `training` is the one branch for
+  finished work that is not a game improvement: the Python tools, bot training, experiments and notes.
+  `main` only takes game improvements and fixes, through a pull request cut from `main`. A `tools/...`
+  path in a comment or a doc refers to `training`. Never merge `training` into `main`: bring recorded
+  fixtures over with `git checkout training -- <paths>`. Merging `main` into `training` is safe (the
+  removal of `tools/` from `main` is already merged there).
 
 The release profile uses fat LTO and one codegen unit because it is faster (see `Cargo.toml`). A clean
 release build of the server takes about 45 s on a Ryzen 5700X3D. On an M3 Pro, the full check
@@ -180,7 +180,7 @@ converted once into a `.goa2net` file, placed **next to** the model folder, not 
 
 ```bash
 # Once per model, on a machine with the Python training environment (goa2-backend, branch ludoroo-ai),
-# from a checkout of this repo's python-tools branch
+# from a checkout of this repo's training branch
 REF=/path/to/goa2-backend          # the Python checkout with the model under runs/
 cd tools/conferencia/bot
 CUDA_VISIBLE_DEVICES= PYTHONHASHSEED=0 PYTHONPATH=$REF/src \
@@ -272,18 +272,18 @@ often it pushes the wave, how games end.
 ./target/release/league --styles brawler,farmer,pusher,cautious --bot classic --pairs 48 --threads 8
 ```
 
-`human_benchmark` is the other half: it redoes games that people played (replays, rules version 11),
-and at every decision a person made it asks a bot what it would have picked. It prints the share of
+`human_benchmark` is the other half: it redoes games that humans played (replays, rules version 11),
+and at every decision a human made it asks a bot what it would have picked. It prints the share of
 agreement by kind of decision (plan card, action, target, zone and tile, card effect, upgrade) next
-to what picking at random would score, and a behaviour table of the people against the bots.
+to what picking at random would score, and a behaviour table of the humans against the bots.
 
 ```bash
-# The people's games against the four presets and the classic search
+# The humans' games against the four presets and the classic search
 ./target/release/human_benchmark tests/fixtures/replays \
     --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9
 ```
 
-The seven replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
+The eight replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
 
 ### Rules version and old logs
 
@@ -301,7 +301,7 @@ cargo run --release --example digest_log -- <out-dir>/*.jsonl
 ```
 
 What only helps a bot (hiding an action that does nothing, answering NebKher's laugh with YES) is
-the bot-only offer filter: off by default, per seat, never on for a person.
+the bot-only offer filter: off by default, per seat, never on for a human.
 
 ## Repository layout
 

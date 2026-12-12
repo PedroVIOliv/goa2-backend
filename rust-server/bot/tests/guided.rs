@@ -23,7 +23,7 @@ mod support;
 use goa2::domain::state::{Game, State};
 use goa2::py::float_sum;
 use goa2_bot::tape::Tape;
-use goa2_bot::{Agent, Answer, Ask, Config, Coverage, Limits, MoveLog, Plan, Thumb, play};
+use goa2_bot::{Agent, Answer, Ask, Config, Coverage, Limits, MoveLog, Plan, Style, Thumb, play};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -528,7 +528,7 @@ impl Agent for Guided<'_> {
     }
 }
 
-fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
+fn follow(file: &str, expected_games: usize, checking: bool, style: Style) -> Report {
     let heroes = heroes();
     let games = lines(file);
     let mut total = Report::default();
@@ -536,14 +536,14 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
         let name = rec["name"].as_str().expect("name");
         let (game, mut st, seed) = start(&heroes, rec);
         let decisions = rec["decisions"].as_array().expect("decisions");
-        let mut thumb = Thumb::new(&game, seed, Config::production());
+        let mut thumb = Thumb::new(&game, seed, Config::production()).with_style(style);
         // The benchmark measures without the check (the trace and the coverage cost time).
         thumb.trace_text(checking);
         thumb.track_coverage(checking);
         let mut guided = Guided {
             tape: Tape::new(decisions.iter().map(recorded).collect()),
             thumb,
-            live: Thumb::new(&game, seed, Config::live()),
+            live: Thumb::new(&game, seed, Config::live()).with_style(style),
             decisions,
             name,
             material_priors: rec["leaf"] == "material",
@@ -606,7 +606,7 @@ fn follow(file: &str, expected_games: usize, checking: bool) -> Report {
 /// The 16 rule-of-thumb games, once only for the two tests that check them.
 fn rule_of_thumb_games() -> &'static Report {
     static RUN: OnceLock<Report> = OnceLock::new();
-    RUN.get_or_init(|| follow("regra-de-bolso.jsonl.gz", 16, true))
+    RUN.get_or_init(|| follow("regra-de-bolso.jsonl.gz", 16, true, Style::legacy()))
 }
 
 #[test]
@@ -736,7 +736,7 @@ fn the_rule_of_thumb_answers_match_the_recorded_ones() {
 
 #[test]
 fn the_search_planning_with_the_network_leaf_scores_every_hand() {
-    let r = follow("busca-rede.jsonl.gz", 5, true);
+    let r = follow("busca-rede.jsonl.gz", 5, true, Style::legacy());
     eprintln!(
         "search with the network: {} planning decisions, {} scored cards (the prior is the network's: nothing to check), {} problems",
         r.decisions,
@@ -749,7 +749,7 @@ fn the_search_planning_with_the_network_leaf_scores_every_hand() {
 
 #[test]
 fn the_search_priors_with_the_material_leaf_match_the_recorded_ones() {
-    let r = follow("busca-material.jsonl.gz", 5, true);
+    let r = follow("busca-material.jsonl.gz", 5, true, Style::legacy());
     eprintln!(
         "search with the material score: {} planning decisions, {} priors ({} equal), {} divergences",
         r.decisions,
@@ -769,31 +769,35 @@ fn the_search_priors_with_the_material_leaf_match_the_recorded_ones() {
 /// The benchmark: planning decisions per second in the 16 rule-of-thumb games, measuring only
 /// `plan_scored` (the engine between decisions stays out). Run on one core:
 /// `taskset -c 4 nice -n 19 cargo test --release -p goa2-bot --test guided planning_ruler -- --ignored --nocapture`.
-/// Python's equivalent is `tools/conferencia/bot/regua.py --grupo planejamento`.
+/// Python's equivalent is `tools/conferencia/bot/regua.py --grupo planejamento`. Each pass plays the
+/// games twice, with the old rule of thumb (`Style::legacy`, the card economy off) and with the
+/// default style, so the cost of the card economy is the difference between the two rows.
 #[test]
 #[ignore = "speed benchmark, checks nothing"]
 fn planning_ruler() {
     let passes = 7;
-    let mut rates = Vec::new();
-    let mut decisions = 0;
-    for pass in 0..passes {
-        let r = follow("regra-de-bolso.jsonl.gz", 16, false);
-        decisions = r.decisions;
-        let seconds = r.spent.as_secs_f64();
-        rates.push(f64::from(r.decisions) / seconds);
+    for (name, style) in [("legacy", Style::legacy()), ("default", Style::default())] {
+        let mut rates = Vec::new();
+        let mut decisions = 0;
+        for pass in 0..passes {
+            let r = follow("regra-de-bolso.jsonl.gz", 16, false, style);
+            decisions = r.decisions;
+            let seconds = r.spent.as_secs_f64();
+            rates.push(f64::from(r.decisions) / seconds);
+            eprintln!(
+                "{name} pass {pass}: {} decisions in {:.4} s: {:.0} decisions/s ({:.1} us per decision)",
+                r.decisions,
+                seconds,
+                rates[pass],
+                1e6 * seconds / f64::from(r.decisions)
+            );
+        }
+        rates.sort_by(f64::total_cmp);
         eprintln!(
-            "pass {pass}: {} decisions in {:.4} s: {:.0} decisions/s ({:.1} us per decision)",
-            r.decisions,
-            seconds,
-            rates[pass],
-            1e6 * seconds / f64::from(r.decisions)
+            "benchmark {name}: {decisions} planning decisions per pass; median {:.0} decisions/s, best {:.0}, worst {:.0}",
+            rates[passes / 2],
+            rates[passes - 1],
+            rates[0]
         );
     }
-    rates.sort_by(f64::total_cmp);
-    eprintln!(
-        "benchmark: {decisions} planning decisions per pass; median {:.0} decisions/s, best {:.0}, worst {:.0}",
-        rates[passes / 2],
-        rates[passes - 1],
-        rates[0]
-    );
 }

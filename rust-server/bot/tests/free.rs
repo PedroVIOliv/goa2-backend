@@ -13,7 +13,7 @@ use goa2::domain::board::Team;
 use goa2::domain::state::{Game, State};
 use goa2_bot::moves::moves_json;
 use goa2_bot::{
-    Agent, Answer, Ask, Config, Limits, Move, MoveLog, Plan, Reason, Thumb, Winner, play,
+    Agent, Answer, Ask, Config, Limits, Move, MoveLog, Plan, Reason, Style, Thumb, Winner, play,
 };
 use serde_json::Value;
 use support::{first_difference, heroes, lines, meta, start};
@@ -81,7 +81,7 @@ fn rule_of_thumb_games_from_the_seed_alone_equal_the_python_ones() {
     for rec in &recorded[1..] {
         let name = rec["name"].as_str().expect("name");
         let (game, mut st, seed) = start(&heroes, rec);
-        let mut thumb = Thumb::new(&game, seed, Config::production());
+        let mut thumb = Thumb::new(&game, seed, Config::production()).with_style(Style::legacy());
         let mut log = MoveLog::default();
         let limits = Limits {
             max_rounds: Some(rec["max_rounds"].as_u64().expect("rounds") as u16),

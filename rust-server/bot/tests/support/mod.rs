@@ -53,7 +53,7 @@ pub fn game_type(v: &Value) -> GameType {
 /// The game of a fixture record: map, table, type and seed.
 pub fn start(heroes: &[HeroDef], rec: &Value) -> (Game, State, u64) {
     let seed = rec["world_seed"].as_u64().expect("seed");
-    let (game, st) = goa2_bot::create(
+    let (mut game, st) = goa2_bot::create(
         heroes,
         rec["map"].as_str().expect("map"),
         &names(&rec["red"]),
@@ -62,6 +62,9 @@ pub fn start(heroes: &[HeroDef], rec: &Value) -> (Game, State, u64) {
         seed,
     )
     .unwrap_or_else(|e| panic!("creation of {}: {e}", rec["name"]));
+    // The recorded games are the fork's, whose filter kept a skill that has something to choose and
+    // changes nothing: this is the offer they were recorded with.
+    game.idle_skills_hidden = false;
     (game, st, seed)
 }
 
@@ -162,4 +165,46 @@ pub fn recorded(x: &Value) -> Recorded {
         other => panic!("recorded decision of a type the test does not know: {other:?}"),
     };
     Recorded { who, seen, answer }
+}
+
+/// The fixture network `h3-b` with the named tensors negated (weights and biases), written to `path`: the same
+/// schemas and shapes, and a head that answers the other way round (`value_head.3.*` the value,
+/// `policy_head.3.*` the score of each move). The block's CRC is redone in the header, as `mutated` in
+/// `bot/tests/net.rs` does.
+pub fn write_negated(path: &Path, names: &[&str]) {
+    let rede = fixtures().join("../rede/h3-b.goa2net");
+    let mut bytes = std::fs::read(rede).expect("the network");
+    let hlen = u32::from_le_bytes(bytes[8..12].try_into().expect("4 bytes")) as usize;
+    let header: Value = serde_json::from_slice(&bytes[12..12 + hlen]).expect("the header");
+    for name in names {
+        let tensor = header["tensors"]
+            .as_array()
+            .expect("tensors")
+            .iter()
+            .find(|t| t["name"] == *name)
+            .expect("the tensor");
+        let offset = tensor["offset"].as_u64().expect("offset") as usize;
+        let count: usize = tensor["shape"]
+            .as_array()
+            .expect("shape")
+            .iter()
+            .map(|d| d.as_u64().expect("dimension") as usize)
+            .product();
+        for k in 0..count {
+            let at = 12 + hlen + offset + 4 * k;
+            let w = f32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+            bytes[at..at + 4].copy_from_slice(&(-w).to_le_bytes());
+        }
+    }
+    let mut crc = flate2::Crc::new();
+    crc.update(&bytes[12 + hlen..]);
+    let old = header["blob"]["crc32"].as_str().expect("crc").to_string();
+    let head = std::str::from_utf8(&bytes[12..12 + hlen])
+        .expect("utf8")
+        .replace(
+            &format!("\"crc32\":\"{old}\""),
+            &format!("\"crc32\":\"{:08x}\"", crc.sum()),
+        );
+    bytes[12..12 + hlen].copy_from_slice(head.as_bytes());
+    std::fs::write(path, &bytes).expect("written");
 }

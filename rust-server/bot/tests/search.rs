@@ -32,7 +32,7 @@ use goa2_bot::tape::Tape;
 use goa2_bot::tensor::boundary::Boundary;
 use goa2_bot::tensor::decision::Translator;
 use goa2_bot::tensor::schema::Schemas;
-use goa2_bot::{Agent, Answer, Ask, Config, Limits, Memos, MoveLog, Plan, Thumb, play};
+use goa2_bot::{Agent, Answer, Ask, Config, Limits, Memos, MoveLog, Plan, Style, Thumb, play};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -772,6 +772,7 @@ fn team_thumb(game: &Game, seed: &str, memos: &Memos) -> Thumb {
         ..Config::production()
     };
     Thumb::for_team_sharing(game, &decimal_to_be(seed), config, memos.clone())
+        .with_style(Style::legacy())
 }
 
 /// The score the search leaf gives.
@@ -1156,6 +1157,7 @@ fn the_hybrid_leaf_scores_a_finished_game_without_the_net() {
             root_viewer: *owner,
             owner: *owner,
             decision: *decision,
+            styles: None,
         };
         let value = leaf.value(&at).expect("the leaf");
         match leaf.last() {

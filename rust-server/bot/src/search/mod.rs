@@ -32,9 +32,12 @@ mod key;
 mod leaf;
 mod lock;
 mod pool;
+mod prior;
 mod tree;
 
-pub use bot::{BotError, DEADLINE_FRACTION, MAX_WORKERS, SearchBot, SearchBotConfig};
+pub use bot::{
+    BotError, DEADLINE_FRACTION, FullRoot, FullSearch, MAX_WORKERS, SearchBot, SearchBotConfig,
+};
 pub use engine::Decision;
 pub use hybrid::{HybridLeaf, NetValue, Reach, StableValue};
 pub use key::{Key, hand_keys, request_keys};
@@ -95,6 +98,12 @@ pub struct SearchConfig {
     /// fewer than `2 * MIN_VISITS` simulations and the lock on: a longer search could
     /// contradict the favorite).
     pub skip_settled_roots: bool,
+    /// `net_prior`: the weight `w` of the network's policy head in the root's prior,
+    /// `(1 - w) * rule of thumb + w * network` (`prior.rs`); 0 is off, and off costs one comparison
+    /// per decision and changes nothing. Only the root's prior (its widening order, its PUCT term, the
+    /// lock's favourites, the settled root); inside the tree the rule of thumb's scores stay. It needs a
+    /// leaf with a policy head (`StableValue::policy`: `NetValue`).
+    pub net_prior: f64,
 }
 
 impl SearchConfig {
@@ -120,6 +129,7 @@ impl SearchConfig {
             use_prior: true,
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: false,
+            net_prior: 0.0,
         }
     }
 
@@ -141,6 +151,26 @@ impl SearchConfig {
             use_prior: true,
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: iterations < 2 * MIN_VISITS,
+            net_prior: 0.0,
+        }
+    }
+
+    /// The same search without the lock: the move is the most robust child (`evidence_z: None`),
+    /// and `skip_settled_roots` goes off with it, as the validation requires.
+    pub fn without_lock(self) -> SearchConfig {
+        SearchConfig {
+            evidence_z: None,
+            skip_settled_roots: false,
+            ..self
+        }
+    }
+
+    /// The same search with the network's policy head mixed into the root's prior at weight `w`
+    /// (`net_prior`); 0 is the search as it was.
+    pub fn with_net_prior(self, w: f64) -> SearchConfig {
+        SearchConfig {
+            net_prior: w,
+            ..self
         }
     }
 
@@ -153,6 +183,14 @@ impl SearchConfig {
         }
         if self.max_advance_steps < 1 {
             return Err(SearchError::Config("max_advance_steps must be positive"));
+        }
+        if !(0.0..=1.0).contains(&self.net_prior) {
+            return Err(SearchError::Config("net_prior is a weight from 0 to 1"));
+        }
+        if self.net_prior > 0.0 && !self.use_prior {
+            return Err(SearchError::Config(
+                "net_prior mixes into the prior: it needs use_prior",
+            ));
         }
         if self.skip_settled_roots
             && (self.evidence_z.is_none() || self.iterations >= 2 * MIN_VISITS)
@@ -319,6 +357,32 @@ pub struct Outcome {
     pub simulations: u32,
 }
 
+/// How far a bot's searches went from the rule of thumb's favourites (`SearchBot::departures`): of the
+/// decisions where the root had a prior and more than one legal move, how many played a move that
+/// is not among `lock::favourites` of that prior. A root settled without simulation (`Skipped::Settled`)
+/// plays the favourite, so it counts as on the rule of thumb.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Departures {
+    /// Decisions counted.
+    pub decisions: u64,
+    /// Of them, those whose move was not a favourite.
+    pub off_thumb: u64,
+}
+
+/// How much a bot's searches simulated (`SearchBot::effort`), to see what a deadline cost: of the
+/// decisions that ran simulations (a root with a single move, or one settled by the prior alone, runs
+/// none and is not counted), how many simulations they completed and how many were cut short.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Effort {
+    /// Decisions that ran simulations.
+    pub decisions: u64,
+    /// Simulations completed in them, all the workers added.
+    pub simulations: u64,
+    /// Decisions that ended before every worker did its `iterations`: the deadline (or a worker that
+    /// started after it) cut them.
+    pub cut: u64,
+}
+
 /// What a simulation left, for whoever wants to check (`Watch`).
 #[derive(Copy, Clone, Debug)]
 pub struct SimTrace<'a> {
@@ -391,6 +455,12 @@ pub(crate) struct Scratch {
     pub(crate) leaves: Vec<f64>,
     /// The root's statistics, aligned with `legal`, and its prior.
     pub(crate) root_stats: Vec<Option<Stat>>,
+    /// With `net_prior`: the network's distribution over `legal` and the rule of thumb's own prior, which
+    /// `priors` stopped being once mixed. Empty when the option is off.
+    pub(crate) net_probs: Vec<f64>,
+    pub(crate) thumb_priors: Vec<f64>,
+    /// The last decision's `priors` are the mix (`thumb_priors` holds the rule's).
+    pub(crate) mixed: bool,
 }
 
 impl Scratch {
@@ -404,6 +474,8 @@ impl Scratch {
                 + self.node_priors.capacity()
                 + self.option_scores.capacity()
                 + self.priors.capacity()
+                + self.net_probs.capacity()
+                + self.thumb_priors.capacity()
                 + self.leaves.capacity())
                 * size_of::<f64>()
             + self.order.capacity() * size_of::<u32>()
@@ -427,13 +499,25 @@ impl Search {
         Search::default()
     }
 
-    /// The prior (softmax of the rule of thumb's scores) of each root option of the last decision, in the
-    /// order of `legal`; empty if the search did not score (a single move, no prior).
+    /// The prior (softmax of the rule of thumb's scores, mixed with the network's policy when
+    /// `net_prior` is on) of each root option of the last decision, in the order of `legal`; empty if the
+    /// search did not score (a single move, no prior). It is the prior the search used: the lock's favourites
+    /// are its.
     pub fn priors(&self) -> &[f64] {
         if self.has_priors {
             &self.scratch.priors
         } else {
             &[]
+        }
+    }
+
+    /// The rule of thumb's own prior of the last decision: `priors` unless `net_prior` mixed the network in.
+    /// What `Departures` measures against (a move off the rule of thumb's favourites).
+    pub fn thumb_priors(&self) -> &[f64] {
+        if self.has_priors && self.scratch.mixed {
+            &self.scratch.thumb_priors
+        } else {
+            self.priors()
         }
     }
 
@@ -507,6 +591,7 @@ impl Search {
         } = *query;
         cfg.validate()?;
         self.has_priors = false;
+        self.scratch.mixed = false;
         self.scratch.root_stats.clear();
         let team = game.heroes.get(root.owner as usize).map(|h| h.team).ok_or(
             SearchError::RootMismatch("the decision owner is not a hero"),
@@ -530,8 +615,10 @@ impl Search {
             team,
             cur_owner: root.owner,
         };
-        let outcome = engine.search(st, root, legal, watch, &mut self.has_priors)?;
-        Ok(outcome)
+        let outcome = engine.search(st, root, legal, watch, &mut self.has_priors);
+        // With the enemies imagined, the simulations left the last draw in the rule of thumb.
+        engine.thumb.restore_styles();
+        outcome
     }
 }
 

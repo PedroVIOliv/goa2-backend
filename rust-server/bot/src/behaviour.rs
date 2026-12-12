@@ -2,20 +2,28 @@
 //! human yardstick (`human_benchmark`).
 //!
 //! The win rate says who wins, not how. A bot that is good against itself and horrible against
-//! people plays differently from people, and these counters are where that shows: whom it picks to
+//! humans plays differently from humans, and these counters are where that shows: whom it picks to
 //! hit (minions or heroes), how fast it levels, how often it pushes the wave, how games end.
 //!
 //! `Behaviour` only holds sums, so a league of thousands of games holds a few counters, never the
 //! games. `Tracker` is the `Observer` that fills one game's counters, one `Behaviour` per team.
 
-use crate::agent::{Answer, Move};
+use crate::agent::{Answer, Move, Plan};
+use crate::blunder::{self, Better};
 use crate::driver::{Observer, Outcome, Reason, Winner};
+use crate::flanks::{BANDS, Flanks};
+use crate::thumb::hero_positions;
+use goa2::data::Action;
 use goa2::domain::board::Team;
-use goa2::domain::state::{EntityId, EntityKind, Game, State};
-use goa2::engine::{ReqKind, Sel};
+use goa2::domain::state::{CardId, EntityId, EntityKind, Game, State};
+use goa2::engine::steps::Step;
+use goa2::engine::{Choice, Player, ReqKind, Sel};
 
 /// The rounds whose first decision records the heroes' levels ("at the start of round 3, 5, 7").
 pub const LEVEL_ROUNDS: [u16; 3] = [3, 5, 7];
+
+/// The turns of a round whose card commits are counted (`Behaviour::commits`).
+pub const TURNS: usize = 4;
 
 /// How a game ended.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -89,6 +97,29 @@ pub struct Behaviour {
     pub pushes: u64,
     /// How the games ended, in the order of `Ending::ALL`.
     pub endings: [u32; 5],
+    /// Search decisions where the root had a prior and more than one legal move (0 for the plain rule
+    /// of thumb), and of them the ones whose move was not among the rule of thumb's favourites
+    /// (`search::Departures`).
+    pub search_decisions: u64,
+    pub off_thumb: u64,
+    /// Cards committed in each turn of the round (turns 1 to 4), and of them the attack cards (gold
+    /// and red): the owner's "spends all its attacks in the first turns".
+    pub commits: [u64; TURNS],
+    pub attack_commits: [u64; TURNS],
+    /// The blunder notebook's P: an attack card with nothing to hit, spent on a plain move, with a
+    /// better card in the hand (`blunder::aimless_attack`).
+    pub aimless_moves: u64,
+    /// The notebook's S: a skill played that changes nothing (`blunder::skill_idle`).
+    pub idle_skills: u64,
+    /// The notebook's R1, over the teams of two or more heroes: how many bands of the battle zone the
+    /// team's heroes stood in at the end of round 1 (`Flanks::covered`), summed; how many teams that
+    /// adds up; and how many bands the teams could have covered (their heroes, at most `BANDS`).
+    pub bands: u64,
+    pub band_teams: u64,
+    pub bands_possible: u64,
+    /// The notebook's J: the turns a hero ended on a jungle tile that no tile outside the jungle
+    /// touches (`Flanks::is_pocket`), a hero each turn.
+    pub pocket_turns: u64,
 }
 
 impl Behaviour {
@@ -106,6 +137,53 @@ impl Behaviour {
         for i in 0..5 {
             self.endings[i] += other.endings[i];
         }
+        self.search_decisions += other.search_decisions;
+        self.off_thumb += other.off_thumb;
+        for t in 0..TURNS {
+            self.commits[t] += other.commits[t];
+            self.attack_commits[t] += other.attack_commits[t];
+        }
+        self.aimless_moves += other.aimless_moves;
+        self.idle_skills += other.idle_skills;
+        self.bands += other.bands;
+        self.band_teams += other.band_teams;
+        self.bands_possible += other.bands_possible;
+        self.pocket_turns += other.pocket_turns;
+    }
+
+    /// P per game: attack cards with nothing to hit spent on a move while a better card was in hand.
+    pub fn aimless_per_game(&self) -> Option<f64> {
+        (self.games > 0).then(|| self.aimless_moves as f64 / f64::from(self.games))
+    }
+
+    /// S per game: skills played that changed nothing.
+    pub fn idle_per_game(&self) -> Option<f64> {
+        (self.games > 0).then(|| self.idle_skills as f64 / f64::from(self.games))
+    }
+
+    /// R1: the bands a team covers at the end of round 1, on the mean.
+    pub fn bands_per_team(&self) -> Option<f64> {
+        (self.band_teams > 0).then(|| self.bands as f64 / self.band_teams as f64)
+    }
+
+    /// R1: the share of the bands the teams could have covered that they did.
+    pub fn bands_share(&self) -> Option<f64> {
+        (self.bands_possible > 0).then(|| self.bands as f64 / self.bands_possible as f64)
+    }
+
+    /// J: turns ended on a jungle pocket, per game.
+    pub fn pocket_per_game(&self) -> Option<f64> {
+        (self.games > 0).then(|| self.pocket_turns as f64 / f64::from(self.games))
+    }
+
+    /// The share of the cards committed in turn `t` (0 is the first) that were attack cards.
+    pub fn attack_share(&self, t: usize) -> Option<f64> {
+        (self.commits[t] > 0).then(|| self.attack_commits[t] as f64 / self.commits[t] as f64)
+    }
+
+    /// The share of the search decisions that played a move off the rule of thumb's favourites.
+    pub fn off_thumb_share(&self) -> Option<f64> {
+        (self.search_decisions > 0).then(|| self.off_thumb as f64 / self.search_decisions as f64)
     }
 
     /// The share of the enemy units picked that were minions.
@@ -138,6 +216,60 @@ pub struct Tracker {
     zones: Vec<usize>,
     /// The heroes whose picks and levels count (by index into `Game::heroes`); all if `None`.
     only: Option<Vec<bool>>,
+    /// The heroes whose card in play was committed as an attack with nothing to hit and a better card
+    /// in the hand (a bit per hero): spent on a plain move, it is a P.
+    aimless: u16,
+    /// The skill being resolved, to see whether it ends up changing anything.
+    skill: Option<Box<Skill>>,
+    /// The bands of the battle zone and the jungle's pockets (`flanks.rs`).
+    flanks: Flanks,
+    /// The (round, turn) of the last observation: when it changes, the turn that ended is read.
+    turn_seen: (u16, u8),
+    /// Whether the bands of round 1 were counted.
+    bands_seen: bool,
+    /// What the detectors saw, in order, for whoever wants to print it (`blunders`); `None` in the
+    /// league, where only the counters are kept.
+    pub notes: Option<Vec<Note>>,
+}
+
+/// A skill in the middle of its resolution: who plays it with which card, how high the stack was at
+/// its menu (the card's cycle sits above that height until it ends) and the game as it was when it began.
+#[derive(Debug)]
+struct Skill {
+    hero: u8,
+    card: Option<CardId>,
+    depth: usize,
+    from: State,
+    offered: bool,
+}
+
+/// A decision the blunder detectors flagged (`Tracker::notes`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// An attack card committed with nothing to hit: what the hand held that was better (empty: nothing).
+    Aimless {
+        hero: u8,
+        card: CardId,
+        round: u16,
+        turn: u8,
+        better: Vec<(CardId, Better)>,
+    },
+    /// P: that card was spent on a plain move.
+    PlainMove {
+        hero: u8,
+        card: CardId,
+        round: u16,
+        turn: u8,
+    },
+    /// S: a skill with no effect was played. `offered`: the engine's menu offered the skill (a recorded
+    /// game redone with a newer offer filter may no longer offer what its bot picked).
+    IdleSkill {
+        hero: u8,
+        card: CardId,
+        round: u16,
+        turn: u8,
+        offered: bool,
+    },
 }
 
 impl Tracker {
@@ -149,7 +281,19 @@ impl Tracker {
                 .map(|lane| lane_place(game, st, lane))
                 .collect(),
             only: None,
+            aimless: 0,
+            skill: None,
+            flanks: Flanks::new(game),
+            turn_seen: (st.round, st.turn),
+            bands_seen: false,
+            notes: None,
         }
+    }
+
+    /// The same tracker, also keeping a `Note` for each decision the detectors flag.
+    pub fn with_notes(mut self) -> Tracker {
+        self.notes = Some(Vec::new());
+        self
     }
 
     /// A tracker that counts the picks and the levels of the heroes marked in `heroes` only (the
@@ -167,6 +311,134 @@ impl Tracker {
             .is_none_or(|mask| mask.get(hero).copied().unwrap_or(false))
     }
 
+    /// A card committed in planning: the turn's counts, and whether it is an attack with nothing to hit.
+    fn commit(&mut self, game: &Game, st: &State, hero: u8, card: CardId) {
+        if !self.counts(hero as usize) {
+            return;
+        }
+        let side = &mut self.sides[game.heroes[hero as usize].team.index()];
+        let attack = blunder::is_attack_card(game, card);
+        if let Some(t) = usize::from(st.turn).checked_sub(1).filter(|t| *t < TURNS) {
+            side.commits[t] += 1;
+            side.attack_commits[t] += u64::from(attack);
+        }
+        let bit = 1u16 << hero;
+        self.aimless &= !bit;
+        if !attack {
+            return;
+        }
+        let Some(better) = blunder::aimless_attack(game, st, hero, card) else {
+            return;
+        };
+        if !better.is_empty() {
+            self.aimless |= bit;
+        }
+        if let Some(notes) = self.notes.as_mut() {
+            notes.push(Note::Aimless {
+                hero,
+                card,
+                round: st.round,
+                turn: st.turn,
+                better,
+            });
+        }
+    }
+
+    /// An action chosen from the card's menu: a skill that does nothing is an S, and the move that
+    /// spends an aimless attack card is a P.
+    fn action(&mut self, game: &Game, st: &State, hero: u8, action: Action) {
+        if !self.counts(hero as usize) {
+            return;
+        }
+        let turn_menu =
+            matches!(st.stack.last(), Some(f) if matches!(f.step, Step::ResolveCard { .. }));
+        let offered = st
+            .request
+            .as_ref()
+            .is_some_and(|r| r.options.contains(&Sel::Action(Action::Skill)));
+        match action {
+            Action::Skill if blunder::skill_idle(game, st, hero) => {
+                self.idle_skill(game, st, hero, offered);
+            }
+            // A skill with something to do: watch it, a target chosen badly may still waste it.
+            Action::Skill if turn_menu => {
+                self.skill = Some(Box::new(Skill {
+                    hero,
+                    card: st.heroes[hero as usize].current,
+                    depth: st.stack.len(),
+                    from: st.clone(),
+                    offered,
+                }));
+            }
+            Action::Movement if turn_menu && self.aimless & (1 << hero) != 0 => {
+                let side = &mut self.sides[game.heroes[hero as usize].team.index()];
+                side.aimless_moves += 1;
+                let card = st.heroes[hero as usize].current;
+                if let (Some(card), Some(notes)) = (card, self.notes.as_mut()) {
+                    notes.push(Note::PlainMove {
+                        hero,
+                        card,
+                        round: st.round,
+                        turn: st.turn,
+                    });
+                }
+            }
+            _ => {}
+        }
+        // The card's menu came up: that hero's commit is settled.
+        if turn_menu {
+            self.aimless &= !(1 << hero);
+        }
+    }
+
+    /// An S: the skill of `hero`'s card in play changed nothing.
+    fn idle_skill(&mut self, game: &Game, st: &State, hero: u8, offered: bool) {
+        self.skill = None;
+        self.sides[game.heroes[hero as usize].team.index()].idle_skills += 1;
+        let card = st.heroes[hero as usize].current;
+        if let (Some(card), Some(notes)) = (card, self.notes.as_mut()) {
+            notes.push(Note::IdleSkill {
+                hero,
+                card,
+                round: st.round,
+                turn: st.turn,
+                offered,
+            });
+        }
+    }
+
+    /// The hero who plays the skill in `self.skill` answers one of its questions: if that answer leaves
+    /// the game as it was when the skill began, the skill was wasted (Get Over Here on the unit that is
+    /// already adjacent while another one could have been pulled). The skill is over when the stack gets
+    /// lower than it was at the menu (the card's steps are above that height) or the card is not in play.
+    fn follow(&mut self, game: &Game, st: &State, mv: &Move) {
+        let Some(skill) = self.skill.as_deref() else {
+            return;
+        };
+        let running =
+            st.stack.len() >= skill.depth && st.heroes[skill.hero as usize].current == skill.card;
+        if !running {
+            self.skill = None;
+            return;
+        }
+        let Move::Input { hero, answer, .. } = *mv else {
+            return;
+        };
+        let sel = match answer {
+            Answer::Sel(sel) => sel,
+            Answer::Skip => Sel::Choice(Choice::Skip),
+            Answer::Upgrade { .. } => return,
+        };
+        let own =
+            hero == skill.hero && matches!(&st.request, Some(r) if r.player == Player::Hero(hero));
+        // The menu's step was popped when it answered: the whole action runs down to one below it.
+        let idle = own && blunder::answer_idle(game, st, hero, sel, &skill.from, skill.depth - 1);
+        if idle {
+            let offered = skill.offered;
+            self.idle_skill(game, st, hero, offered);
+        }
+    }
+
     /// A pick of unit `unit` by hero `hero`: counted if it is an enemy.
     pub fn pick(&mut self, game: &Game, st: &State, hero: u8, unit: EntityId) {
         if !self.counts(hero as usize) {
@@ -181,9 +453,35 @@ impl Tracker {
         }
     }
 
-    /// What the state shows: the heroes' levels at the start of a round of `LEVEL_ROUNDS` and the
-    /// pushes (a battle zone that moved since the last look). Call it after every decision.
+    /// What the state shows: the heroes' levels at the start of a round of `LEVEL_ROUNDS`, the
+    /// pushes (a battle zone that moved since the last look), where the heroes ended each turn and
+    /// the bands the teams covered at the end of round 1. Call it at every decision.
     pub fn observe(&mut self, game: &Game, st: &State) {
+        if (st.round, st.turn) != self.turn_seen {
+            // The turn that just ended left the heroes where they stand now.
+            self.turn_seen = (st.round, st.turn);
+            for (h, g) in game.heroes.iter().enumerate() {
+                if self.counts(h)
+                    && hero_positions(game, st, h as u8)
+                        .iter()
+                        .any(|&t| self.flanks.is_pocket(t))
+                {
+                    self.sides[g.team.index()].pocket_turns += 1;
+                }
+            }
+        }
+        if !self.bands_seen && st.round >= 2 {
+            self.bands_seen = true;
+            for team in [Team::Red, Team::Blue] {
+                let heroes = game.heroes.iter().filter(|g| g.team == team).count();
+                if heroes >= 2 {
+                    let side = &mut self.sides[team.index()];
+                    side.bands += u64::from(self.flanks.covered(game, st, team));
+                    side.band_teams += 1;
+                    side.bands_possible += heroes.min(usize::from(BANDS)) as u64;
+                }
+            }
+        }
         for (i, &round) in LEVEL_ROUNDS.iter().enumerate() {
             if !self.levels_seen[i] && st.round >= round {
                 self.levels_seen[i] = true;
@@ -279,13 +577,25 @@ fn lane_place(game: &Game, st: &State, lane: usize) -> usize {
 
 impl Observer for Tracker {
     fn decision(&mut self, game: &Game, st: &State, mv: &Move) {
-        if let Move::Input {
-            hero,
-            kind: ReqKind::SelectUnit | ReqKind::SelectUnitOrToken,
-            answer: Answer::Sel(Sel::Entity(unit)),
-        } = *mv
-        {
-            self.pick(game, st, hero, unit);
+        if self.skill.is_some() {
+            self.follow(game, st, mv);
+        }
+        match *mv {
+            Move::Input {
+                hero,
+                kind: ReqKind::SelectUnit | ReqKind::SelectUnitOrToken,
+                answer: Answer::Sel(Sel::Entity(unit)),
+            } => self.pick(game, st, hero, unit),
+            Move::Input {
+                hero,
+                kind: ReqKind::ChooseAction,
+                answer: Answer::Sel(Sel::Action(action)),
+            } => self.action(game, st, hero, action),
+            Move::Plan {
+                hero,
+                plan: Plan::Commit(card),
+            } => self.commit(game, st, hero, card),
+            _ => {}
         }
         self.observe(game, st);
     }

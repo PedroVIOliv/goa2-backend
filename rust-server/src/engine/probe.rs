@@ -12,7 +12,7 @@
 
 use crate::domain::state::{Game, State};
 use crate::domain::wire::Events;
-use crate::engine::{Choice, Frame, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
 
 const STEP_BUDGET: usize = 500;
 
@@ -209,4 +209,273 @@ fn decision(game: &Game, state: &State, frame: Frame, base: usize, watch: Watch)
     } else {
         End::Aborted
     }
+}
+
+// --- Skills: does the action change the game? ---------------------------------------------------
+
+/// What the net-effect rehearsal may spend on one skill, so that the offer filter stays cheap and
+/// bounded in memory. Whatever it cannot settle inside these limits counts as "does something": a
+/// skill is only hidden when every answer path was followed to its end and none changed the game.
+const NET_STEPS: usize = 500;
+/// Answers tried over all the paths together.
+const NET_ANSWERS: usize = 24;
+/// Answers tried to one question. A question with more options than this is settled only by a
+/// change: if none of the first ones changes anything, the skill is offered.
+const NET_OPTIONS: usize = 8;
+/// Questions in a row on one path. Each level keeps one copy of the state alive.
+const NET_DEPTH: u8 = 4;
+
+/// Does skill `selection` of `frame`'s action do anything for `hero`, as far as the game can tell? True
+/// when some path of the hero's own answers changes the game (a unit moves at least one hex, coins,
+/// levels, items, lives, markers, effects or cards change, a card is discarded or drawn, a unit or
+/// token appears or leaves), or when another player has to answer, or when the rehearsal ran out of
+/// budget. False when every path ends with the game as it was (Get Over Here on a unit that is already
+/// adjacent, a coin skill whose condition is false). It never tells hidden cards apart: the hands of
+/// the other heroes only count by their size, so the answer is something the hero could see anyway.
+/// It replaces `choice_does_something` for the skills of a real question (`probe_depth` 0); inside a
+/// rehearsal the cheap one stays. `frame` is the step being resolved, which is not on `st`'s stack.
+pub fn skill_does_something(
+    game: &Game,
+    st: &State,
+    frame: &Frame,
+    selection: Sel,
+    hero: u8,
+) -> bool {
+    answer_does_something(game, st.clone(), frame, selection, hero, st, st.stack.len())
+}
+
+/// `skill_does_something` for an answer in the middle of the skill (what a bot that is measured, not
+/// filtered, has chosen): `state` is a copy to run on, whose stack is cut to the height `base` that the
+/// whole action runs down to, and the game is measured against `from`, the state when the skill began,
+/// so a skill that already changed something is not idle however the rest goes.
+pub fn answer_does_something(
+    game: &Game,
+    mut state: State,
+    frame: &Frame,
+    selection: Sel,
+    hero: u8,
+    from: &State,
+    base: usize,
+) -> bool {
+    state.probe_depth += 1;
+    // On the copy nobody collects events: the game itself is what is compared.
+    state.events = Events::default();
+    let mut net = Net {
+        game,
+        hero,
+        base,
+        steps: NET_STEPS,
+        answers: NET_ANSWERS,
+    };
+    net.answer(state, frame, selection, false, from, 0) != Verdict::Idle
+}
+
+/// How a path of answers ended.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Verdict {
+    /// The game ended up as it was.
+    Idle,
+    /// Something changed, or someone else has to decide.
+    Changed,
+    /// Out of budget, or a question the rehearsal does not follow: it counts as a change.
+    Unknown,
+}
+
+struct Net<'a> {
+    game: &'a Game,
+    hero: u8,
+    /// The stack height the rehearsal runs the action down to.
+    base: usize,
+    steps: usize,
+    answers: usize,
+}
+
+impl Net<'_> {
+    /// Gives `frame` the answer `sel` and follows the steps it leaves, to the end of the action or
+    /// to the next question. `from` is what a change is measured against: the state before the
+    /// action, or, with `paid`, the state right after the answer (a cost: paying it is not a change).
+    fn answer(
+        &mut self,
+        mut state: State,
+        frame: &Frame,
+        sel: Sel,
+        paid: bool,
+        from: &State,
+        depth: u8,
+    ) -> Verdict {
+        if self.answers == 0 {
+            return Verdict::Unknown;
+        }
+        self.answers -= 1;
+        state.request = None;
+        let mut frame = frame.clone();
+        frame.base.pending = Some(sel);
+        let mut result = crate::engine::resolve_frame(&mut frame, self.game, &mut state);
+        let after_payment;
+        let from = if paid {
+            after_payment = state.clone();
+            state.events.seen = false;
+            &after_payment
+        } else {
+            from
+        };
+        if self.moved(from, &mut state) {
+            return Verdict::Changed;
+        }
+        let mut asking = None;
+        if result.asked {
+            asking = Some(frame);
+        } else if result.unfinished && !result.abort {
+            state.stack.push(frame);
+        }
+        loop {
+            if result.abort {
+                // The action stopped for want of a candidate: what changed before it still counts.
+                return self.compare(from, &state);
+            }
+            if result.asked {
+                let Some(frame) = asking.take() else {
+                    return Verdict::Unknown;
+                };
+                return self.asked(state, &frame, from, depth);
+            }
+            let new_steps = std::mem::take(&mut result.new_steps);
+            state.stack.extend(new_steps.into_iter().rev());
+            if state.stack.len() <= self.base {
+                return self.compare(from, &state);
+            }
+            if self.steps == 0 {
+                return Verdict::Unknown;
+            }
+            self.steps -= 1;
+            let Some(mut current) = state.stack.pop() else {
+                return Verdict::Unknown;
+            };
+            if current.should_skip(&state.ctx) {
+                result = StepResult::done();
+                continue;
+            }
+            result = crate::engine::resolve_frame(&mut current, self.game, &mut state);
+            if self.moved(from, &mut state) {
+                return Verdict::Changed;
+            }
+            if result.asked {
+                asking = Some(current);
+            } else if result.unfinished {
+                state.stack.push(current);
+            }
+        }
+    }
+
+    /// The action asked `frame`'s question. Answers it every way it can, within budget, and stops at
+    /// the first path that changed the game.
+    fn asked(&mut self, state: State, frame: &Frame, from: &State, depth: u8) -> Verdict {
+        let Some(request) = state.request.as_ref() else {
+            return Verdict::Unknown;
+        };
+        // Someone else decides (a victim, a defender): not something to rehearse for them.
+        if request.player != Player::Hero(self.hero) {
+            return Verdict::Changed;
+        }
+        if depth >= NET_DEPTH {
+            return Verdict::Unknown;
+        }
+        let mut answers: Vec<Sel> = request.options.iter().copied().take(NET_OPTIONS).collect();
+        if request.can_skip {
+            answers.push(Sel::Choice(Choice::Skip));
+        }
+        // An optional card choice is a cost ("you may discard a card; if you do..."): paying it is
+        // not a change by itself, only what comes after.
+        let cost = request.can_skip && request.kind == ReqKind::SelectCard;
+        let beyond = request.options.len() > NET_OPTIONS;
+        let Some((&last, rest)) = answers.split_last() else {
+            return Verdict::Unknown;
+        };
+        let paid = |sel: Sel| cost && matches!(sel, Sel::Card(_));
+        for &sel in rest {
+            let found = self.answer(state.clone(), frame, sel, paid(sel), from, depth + 1);
+            if found != Verdict::Idle {
+                return found;
+            }
+        }
+        match self.answer(state, frame, last, paid(last), from, depth + 1) {
+            // Options that were not tried might have changed something.
+            Verdict::Idle if beyond => Verdict::Unknown,
+            found => found,
+        }
+    }
+
+    /// An event came out since the last look and the game already differs from `from`: this path does
+    /// something, and the rest of it need not run. (An event is a cheap sign to look at: a step that
+    /// changes the game says so.)
+    fn moved(&self, from: &State, state: &mut State) -> bool {
+        if !state.events.seen {
+            return false;
+        }
+        state.events.seen = false;
+        changed(from, state, self.hero)
+    }
+
+    fn compare(&self, from: &State, to: &State) -> Verdict {
+        if changed(from, to, self.hero) {
+            Verdict::Changed
+        } else {
+            Verdict::Idle
+        }
+    }
+}
+
+/// Did the game change between `from` and `to`, in anything the players see? Positions, lives, the
+/// wave, markers, effects, and per hero the coins, level, items, discard, cards on the table and hand
+/// (the contents for `hero`, who knows them; only the size for the others). The context, the stack
+/// and the cards' bookkeeping do not count.
+fn changed(from: &State, to: &State, hero: u8) -> bool {
+    use std::sync::Arc;
+    if from.lives != to.lives
+        || from.tie_breaker != to.tie_breaker
+        || from.markers != to.markers
+        || from.winner != to.winner
+        || from.individual_winner != to.individual_winner
+        || from.next_entity_id != to.next_entity_id
+        || from.active_effects.len() != to.active_effects.len()
+        || from.card_guess.as_ref().map(|g| g.attempts.len())
+            != to.card_guess.as_ref().map(|g| g.attempts.len())
+    {
+        return true;
+    }
+    if !Arc::ptr_eq(&from.pos, &to.pos) && from.pos[..] != to.pos[..] {
+        return true;
+    }
+    if !Arc::ptr_eq(&from.waves, &to.waves) && from.waves[..] != to.waves[..] {
+        return true;
+    }
+    if !Arc::ptr_eq(&from.battle_zones, &to.battle_zones)
+        && from.battle_zones[..] != to.battle_zones[..]
+    {
+        return true;
+    }
+    let heroes = from.heroes.iter().zip(to.heroes.iter()).enumerate();
+    for (h, (a, b)) in heroes {
+        let same_hand = if h == hero as usize {
+            a.hand == b.hand
+        } else {
+            a.hand.len() == b.hand.len()
+        };
+        if !same_hand
+            || a.gold != b.gold
+            || a.level != b.level
+            || a.items != b.items
+            || a.discard != b.discard
+            || a.played != b.played
+            || a.rune_slots != b.rune_slots
+            || a.wish_cast_count != b.wish_cast_count
+        {
+            return true;
+        }
+    }
+    from.cards.iter().zip(&to.cards).any(|(a, b)| {
+        a.state != b.state
+            || a.facedown != b.facedown
+            || a.initiative_override != b.initiative_override
+    })
 }

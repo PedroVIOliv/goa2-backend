@@ -6,6 +6,7 @@
 //! game against Python's result (`gate-hybrid-h3b.json`, same seeds).
 
 use goa2::domain::state::GameType;
+use goa2_bot::generate::agent::Variety;
 use goa2_bot::generate::arena::{ArenaGame, Opponent, Pairing, Variant, play_pairing};
 use goa2_bot::generate::league::wilson;
 use goa2_bot::generate::plan::{PRODUCTION_POOL, parse_pool};
@@ -173,6 +174,7 @@ fn real_main() -> Result<(), GenerateError> {
         generation_id: "portao".into(),
         source_revision: String::new(),
         dirty_tree_hash: String::new(),
+        variety: Variety::default(),
     };
     let pool = parse_pool(&a.pool);
     let jobs: Vec<Pairing> = (0..a.pairs)

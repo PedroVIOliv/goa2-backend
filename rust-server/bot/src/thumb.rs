@@ -20,8 +20,9 @@
 
 use crate::agent::Plan;
 use crate::dodge::{self, DodgeContext};
+use crate::flanks::Flanks;
 use crate::style::Style;
-use goa2::data::{Action, Stat};
+use goa2::data::{Action, CardDef, Color, Stat};
 use goa2::domain::board::{Hex, SpawnKind, Team, TileId};
 use goa2::domain::state::{CardId, EntityId, EntityKind, Game, State, TokenType};
 use goa2::effects::compute_card_stats;
@@ -78,7 +79,7 @@ fn piece_card(id: &str) -> Option<(Piece, Reach)> {
 /// How the bot is configured (the `HeuristicAgent`'s `kwargs`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// `live_hints`: the hints of the bot that people face. Training and the search do not use them.
+    /// `live_hints`: the hints of the bot that humans face. Training and the search do not use them.
     pub live_hints: bool,
     /// `exact_cards`: asks the engine's action menu, on a copy, what each card offers.
     pub exact_cards: bool,
@@ -239,6 +240,14 @@ impl ZoneTable {
     }
 }
 
+/// What a rule of thumb that imagines its enemies keeps (`Thumb::imagining`).
+struct Imagined {
+    /// The styles an enemy hero can be given in a simulation. Never empty.
+    pool: Arc<[Style]>,
+    /// The styles the heroes play outside a simulation: what `restore_styles` puts back.
+    own: Vec<Style>,
+}
+
 /// The rule of thumb: one generator per hero and the configuration.
 pub struct Thumb {
     pub(crate) rngs: Vec<PyRandom>,
@@ -250,9 +259,14 @@ pub struct Thumb {
     /// The style of each hero (same index as `Game::heroes`): the weights the scores use.
     /// `Style::default()` is the rule of thumb as it always was.
     pub(crate) styles: Vec<Style>,
+    /// Off (`None`) unless `Thumb::imagining` turned it on: a search then gives every enemy hero
+    /// a style drawn from a pool in each simulation instead of the team's own.
+    imagined: Option<Imagined>,
     pub(crate) memos: Memos,
     /// `_battle_zone_distances` as a fixed table.
     pub(crate) zones: ZoneTable,
+    /// The battle zone's bands and the jungle's pockets (`Style::spread`, `Style::pocket`).
+    pub(crate) flanks: Flanks,
     /// The generator of a rehearsal agent (`HeuristicAgent(seed=0)`) as it comes out of `__init__`: each
     /// rehearsal starts from a copy of it.
     pub(crate) pristine: PyRandom,
@@ -312,8 +326,10 @@ impl Thumb {
             slots: (0..game.heroes.len() as u8).collect(),
             config,
             styles: vec![Style::default(); game.heroes.len()],
+            imagined: None,
             memos,
             zones: ZoneTable::new(game),
+            flanks: Flanks::new(game),
             pristine: PyRandom::from_int(0),
             depth: 0,
             upgrade_scores: None,
@@ -361,6 +377,59 @@ impl Thumb {
             *slot = *style;
         }
         self
+    }
+
+    /// Turns on the imagining of the enemies: from now on `imagine_enemies` gives every hero of the
+    /// other team a style drawn from `pool`, and `restore_styles` puts back the styles the heroes
+    /// have at this call (so call it after `with_styles`). An empty pool turns nothing on.
+    pub fn imagining(mut self, pool: Arc<[Style]>) -> Thumb {
+        self.imagined = (!pool.is_empty()).then(|| Imagined {
+            pool,
+            own: self.styles.clone(),
+        });
+        self
+    }
+
+    /// Whether the enemies are imagined (`imagining`).
+    pub fn imagines(&self) -> bool {
+        self.imagined.is_some()
+    }
+
+    /// Gives each hero of the team opposing `team` a style drawn from the pool, one draw each in the
+    /// order of `Game::heroes`, from `rng` (the search's own, so the draws are as deterministic as
+    /// the search). The other team's heroes keep the style they have. Does nothing when the enemies
+    /// are not imagined.
+    #[inline]
+    pub fn imagine_enemies(&mut self, game: &Game, team: Team, rng: &mut PyRandom) {
+        let Some(imagined) = &self.imagined else {
+            return;
+        };
+        for (style, hero) in self.styles.iter_mut().zip(&game.heroes) {
+            if hero.team != team {
+                *style = rng.choice(&imagined.pool);
+            }
+        }
+    }
+
+    /// The styles the heroes play outside a simulation, back in place. Does nothing when the enemies
+    /// are not imagined.
+    pub fn restore_styles(&mut self) {
+        if let Some(imagined) = &self.imagined {
+            self.styles.clone_from(&imagined.own);
+        }
+    }
+
+    /// Hero `i` plays `styles[i]` from now on (a leaf following the search's imagined enemies);
+    /// heroes past the end of the slice keep the style they had.
+    pub(crate) fn follow_styles(&mut self, styles: &[Style]) {
+        for (slot, style) in self.styles.iter_mut().zip(styles) {
+            *slot = *style;
+        }
+    }
+
+    /// The styles every hero plays right now, if the enemies are imagined (the leaf follows them).
+    pub fn imagined_styles(&self) -> Option<&[Style]> {
+        self.imagined.is_some().then_some(self.styles.as_slice())
     }
 
     /// Hero `hero` (an index into `Game::heroes`) plays `style`.
@@ -458,11 +527,11 @@ impl Thumb {
         if let Some(out) = scores.as_mut() {
             out.clear();
         }
-        // The enemies do not depend on the card: once for the whole hand.
-        let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
+        // What does not depend on the card: once for the whole hand.
+        let sit = Situation::new(self, game, st, hero);
         let mut best: Option<(CardId, f64, f64)> = None;
         for &card in hand {
-            let score = self.score_card(game, st, hero, card, Some(&enemies));
+            let score = self.score_in(game, st, hero, card, &sit);
             if let Some(out) = scores.as_mut() {
                 out.push(score);
             }
@@ -479,23 +548,28 @@ impl Thumb {
     /// (`HeuristicPrior.score`). `out` is cleared first.
     pub fn score_hand(&mut self, game: &Game, st: &State, hero: u8, out: &mut Vec<f64>) {
         out.clear();
-        let enemies = enemy_positions(game, st, game.heroes[hero as usize].team);
+        let sit = Situation::new(self, game, st, hero);
         for &card in &st.heroes[hero as usize].hand {
-            out.push(self.score_card(game, st, hero, card, Some(&enemies)));
+            out.push(self.score_in(game, st, hero, card, &sit));
         }
     }
 
     /// `score_card`: the score of committing `card`. Does not draw; the caller breaks ties.
-    /// `enemies`: the hero's team's `enemy_positions`, when the whole hand is scored on the same state.
-    pub fn score_card(
+    pub fn score_card(&mut self, game: &Game, st: &State, hero: u8, card: CardId) -> f64 {
+        let sit = Situation::new(self, game, st, hero);
+        self.score_in(game, st, hero, card, &sit)
+    }
+
+    /// `score_card` over what the hand's cards share (`Situation`, made once per hand).
+    fn score_in(
         &mut self,
         game: &Game,
         st: &State,
         hero: u8,
         card: CardId,
-        enemies: Option<&[TileId]>,
+        sit: &Situation,
     ) -> f64 {
-        let scored = self.card_actions(game, st, hero, card, enemies);
+        let scored = self.actions_in(game, st, hero, card, sit);
         if scored.is_empty() {
             return 0.0;
         }
@@ -509,44 +583,34 @@ impl Thumb {
             best = best.next_down();
         }
         if self.config.live_hints {
-            let positions = hero_positions(game, st, hero);
-            best += self.live_card_hint(game, st, hero, card, &positions, &scored);
+            best += self.live_card_hint(game, st, hero, card, &sit.positions, &scored);
         }
-        let keep_defense = self.style_of(hero).keep_defense;
-        if keep_defense != 0.0 {
-            best -= keep_defense * f64::from(rules::base_stat(game, st, card, Stat::Defense));
+        let style = *self.style_of(hero);
+        if style.keep_defense != 0.0 {
+            best -= style.keep_defense * f64::from(rules::base_stat(game, st, card, Stat::Defense));
         }
-        best
+        best - sit.keep_cost(&style, &game.cards[card as usize], card, &scored)
     }
 
     /// `card_actions`: `(score, is primary, action)` of each action the card can do here, as the
     /// score sees them.
-    pub fn card_actions(
+    pub fn card_actions(&mut self, game: &Game, st: &State, hero: u8, card: CardId) -> Vec<Scored> {
+        let sit = Situation::new(self, game, st, hero);
+        self.actions_in(game, st, hero, card, &sit)
+    }
+
+    /// `card_actions` over what the hand's cards share (`Situation`, made once per hand).
+    fn actions_in(
         &mut self,
         game: &Game,
         st: &State,
         hero: u8,
         card: CardId,
-        enemies: Option<&[TileId]>,
+        sit: &Situation,
     ) -> Vec<Scored> {
         let team = game.heroes[hero as usize].team;
         let style = *self.style_of(hero);
-        let positions = hero_positions(game, st, hero);
-        let own_enemies;
-        let enemies = match enemies {
-            Some(e) => e,
-            None => {
-                own_enemies = enemy_positions(game, st, team);
-                &own_enemies
-            }
-        };
-        let nearest = positions
-            .iter()
-            .flat_map(|&p| enemies.iter().map(move |&e| (p, e)))
-            .map(|(p, e)| topology::distance(game, st, hex(game, p), hex(game, e), &[]))
-            .min()
-            .unwrap_or(topology::INF);
-
+        let positions = &sit.positions;
         let me = st.hero_entity(hero);
         let stats = compute_card_stats(game, st, me, card);
         let def = &game.cards[card as usize];
@@ -670,7 +734,7 @@ impl Thumb {
             {
                 continue;
             }
-            let mut score = card_action_score(&style, action, value, nearest);
+            let mut score = card_action_score(&style, action, value, sit.nearest);
             if action == Action::Attack {
                 score += attack_bonus(&style, st, &legal);
                 let before = (
@@ -696,11 +760,11 @@ impl Thumb {
                     }
                 });
             }
-            if action == Action::Movement
-                && style.minion_walk != 0.0
-                && minion_to_walk_to(game, st, team, &positions)
-            {
-                score += style.minion_walk;
+            if action == Action::Movement {
+                if style.minion_walk != 0.0 && minion_to_walk_to(game, st, team, positions) {
+                    score += style.minion_walk;
+                }
+                score += sit.flee_gain(&style, card, value);
             }
             scored.push(Scored {
                 score,
@@ -711,7 +775,7 @@ impl Thumb {
         scored
     }
 
-    /// `_live_card_hint`: pushes of the bot that people face. `actions`: what the card does now.
+    /// `_live_card_hint`: pushes of the bot that humans face. `actions`: what the card does now.
     fn live_card_hint(
         &mut self,
         game: &Game,
@@ -922,13 +986,137 @@ fn card_action_score(style: &Style, action: Action, value: i32, nearest_enemy: i
         // (Gydion's or Snorri's silver card in round 1), so the search decides. Next to
         // enemies the skill wins.
         Action::Movement => {
-            if nearest_enemy > 2 {
+            let flat = if nearest_enemy > 2 {
                 style.move_far
             } else {
                 style.move_near
-            }
+            };
+            // A move is worth walking as far as the hex next to the nearest enemy, at most
+            // `MOVE_GAIN_CAP` hexes: each hex it falls short of that costs `move_gain`. (Rewarding
+            // the long moves instead made the bot walk past its skills: measured, 15 points lost.)
+            let worth_walking = nearest_enemy.saturating_sub(1).clamp(0, MOVE_GAIN_CAP);
+            flat - style.move_gain * f64::from((worth_walking - value).max(0))
         }
         other => style.action_priority(other),
+    }
+}
+
+/// The most hexes of a move that `Style::move_gain` counts as worth walking.
+const MOVE_GAIN_CAP: i32 = 4;
+/// An enemy hero within this many hexes attacks this round: it walks up and hits, or shoots.
+const THREAT_REACH: i32 = 3;
+/// A round has this many turns, one card each.
+const TURNS: u8 = 4;
+
+/// What the cards of one hand share in a planning decision, computed once for the hand: where the
+/// hero stands, how far the enemies are, and what the hand holds for the turns that follow.
+struct Situation {
+    /// The hero's tiles (`hero_positions`).
+    positions: Vec<TileId>,
+    /// The distance to the nearest enemy, hero or minion (`INF` with none).
+    nearest: i32,
+    /// The distance to the nearest enemy hero (`INF` with none).
+    nearest_hero: i32,
+    /// How many turns after this one the hero still commits a card: the round's turns left, and
+    /// no more than the cards the hand has after this one.
+    later: u8,
+    /// The hand's two best defenders, best first: (card, defense value). Only filled when a knob
+    /// reads it.
+    guards: [(CardId, i32); 2],
+}
+
+impl Situation {
+    fn new(thumb: &Thumb, game: &Game, st: &State, hero: u8) -> Situation {
+        let style = thumb.style_of(hero);
+        let positions = hero_positions(game, st, hero);
+        let team = game.heroes[hero as usize].team;
+        let enemies = enemy_positions(game, st, team);
+        let nearest = positions
+            .iter()
+            .flat_map(|&p| enemies.iter().map(move |&e| (p, e)))
+            .map(|(p, e)| topology::distance(game, st, hex(game, p), hex(game, e), &[]))
+            .min()
+            .unwrap_or(topology::INF);
+        // Every enemy hero counts here, immune to the hero or not: they attack all the same.
+        let mut nearest_hero = topology::INF;
+        if style.keep_guard != 0.0 || style.flee != 0.0 {
+            for (h, g) in game.heroes.iter().enumerate() {
+                let Some(at) = st.pos[st.hero_entity(h as u8) as usize].filter(|_| g.team != team)
+                else {
+                    continue;
+                };
+                for &p in &positions {
+                    let d = topology::distance(game, st, hex(game, p), hex(game, at), &[]);
+                    nearest_hero = nearest_hero.min(d);
+                }
+            }
+        }
+        let hand = &st.heroes[hero as usize].hand;
+        let later =
+            (TURNS.saturating_sub(st.turn) as usize).min(hand.len().saturating_sub(1)) as u8;
+        let mut guards = [(CardId::MAX, 0); 2];
+        if style.keep_guard != 0.0 || style.flee != 0.0 {
+            for &c in hand {
+                let d = rules::base_stat(game, st, c, Stat::Defense);
+                if d > guards[0].1 {
+                    guards = [(c, d), guards[0]];
+                } else if d > guards[1].1 {
+                    guards[1] = (c, d);
+                }
+            }
+        }
+        Situation {
+            positions,
+            nearest,
+            nearest_hero,
+            later,
+            guards,
+        }
+    }
+
+    /// The best defense the hand keeps if `card` is committed.
+    fn guard_without(&self, card: CardId) -> i32 {
+        if self.guards[0].0 == card {
+            self.guards[1].1
+        } else {
+            self.guards[0].1
+        }
+    }
+
+    /// `Style::flee`: what a move of `value` hexes is worth for getting out of an enemy hero's
+    /// reach, when what the hand keeps does not defend enough.
+    fn flee_gain(&self, style: &Style, card: CardId, value: i32) -> f64 {
+        if style.flee == 0.0
+            || self.nearest_hero > THREAT_REACH
+            || f64::from(self.guard_without(card)) >= style.flee_threat
+        {
+            return 0.0;
+        }
+        style.flee * f64::from(value.min(THREAT_REACH + 1 - self.nearest_hero).max(0))
+    }
+
+    /// What committing `card` now costs for what it would be worth in a later turn of the round:
+    /// an attack card with no target (`Style::keep_attack`, more for the gold card:
+    /// `keep_gold`), and the best defender when an enemy hero is close (`Style::keep_guard`). It
+    /// shrinks turn by turn and is 0 on the round's last turn.
+    fn keep_cost(&self, style: &Style, def: &CardDef, card: CardId, scored: &[Scored]) -> f64 {
+        if self.later == 0 {
+            return 0.0;
+        }
+        let spare = f64::from(self.later) / f64::from(TURNS - 1);
+        let mut cost = 0.0;
+        if def.primary_action == Some(Action::Attack)
+            && !scored.iter().any(|s| s.action == Action::Attack)
+        {
+            cost += style.keep_attack;
+            if def.color == Some(Color::Gold) {
+                cost += style.keep_gold;
+            }
+        }
+        if style.keep_guard != 0.0 && self.nearest_hero <= THREAT_REACH {
+            cost += style.keep_guard * f64::from(self.guards[0].1 - self.guard_without(card));
+        }
+        cost * spare
     }
 }
 
@@ -1000,7 +1188,7 @@ pub(crate) fn hex(game: &Game, tile: TileId) -> Hex {
 }
 
 /// `state.get_positions(hero)`: the hero's tiles, or each of their pieces' on the board.
-pub(crate) fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
+pub fn hero_positions(game: &Game, st: &State, h: u8) -> Vec<TileId> {
     st.piece_ids(game, h)
         .into_iter()
         .filter_map(|p| st.pos[p as usize])

@@ -15,8 +15,10 @@
 //! The score is the searcher's (`at.perspective`), in [-1, 1]; the search turns it into a reward in [0, 1]
 //! (`0.5 * (v + 1)`).
 
-use super::SearchError;
 use super::engine::Decision;
+use super::key::Key;
+use super::{Root, SearchError};
+use crate::style::Style;
 use goa2::domain::board::{MinionType, Team};
 use goa2::domain::state::{EntityKind, Game, State};
 
@@ -34,6 +36,10 @@ pub struct LeafAt<'a> {
     pub owner: u8,
     /// The decision where the continuation stopped: never `Over` (the end of the game is worth 0 or 1 without a leaf).
     pub decision: Decision,
+    /// The style every hero plays in this simulation, by index into `Game::heroes`, when the
+    /// search imagines its enemies (`Thumb::imagining`): a leaf that plays on follows it. `None`
+    /// otherwise, and the leaf plays the styles it has.
+    pub styles: Option<&'a [Style]>,
 }
 
 /// Whoever gives the leaf's score.
@@ -46,6 +52,20 @@ pub trait Leaf {
     /// with its rule of thumb on the seed. A leaf that keeps nothing between decisions does
     /// nothing.
     fn restart(&mut self) {}
+
+    /// The network's policy head over the root's moves (`SearchConfig::net_prior`), as a distribution
+    /// aligned with `legal` that sums to one: `st` is the root's position, `root` says who decides.
+    /// `Ok(false)` (the default): this leaf has no policy head, and the search refuses a `net_prior` over it.
+    fn policy(
+        &mut self,
+        _game: &Game,
+        _st: &State,
+        _root: Root<'_>,
+        _legal: &[Key],
+        _out: &mut Vec<f64>,
+    ) -> Result<bool, SearchError> {
+        Ok(false)
+    }
 }
 
 /// `public_material` (`public_consequence.py`): the difference in lives, plus 0.1 per gold and 0.25 per

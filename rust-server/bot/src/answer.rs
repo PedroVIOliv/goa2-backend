@@ -21,6 +21,7 @@
 //! color requests, after the option's score) and the upgrade's `choice`.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
+use crate::flanks::{BANDS, Flanks};
 use crate::style::Style;
 use crate::thumb::{Thumb, enemy_tiles, hero_positions, hex, validate_target};
 use goa2::data::{Action, Color, Stat};
@@ -49,15 +50,26 @@ fn positional_action_ceiling(style: &Style) -> f64 {
 
 /// Where the enemies are, for the tile score: `tiles[..heroes]` are the heroes, the rest minions;
 /// `wave` is the enemy minions that stand in a battle zone where the team has a minion too, each
-/// with 1 over the enemy minions left in that zone (only filled when the style asks for it).
+/// with 1 over the enemy minions left in that zone (only filled when the style asks for it); `taken`
+/// is the bands (a bit each) that the mover's allies have set out to, in round 1 (only filled when
+/// the style asks for it).
 pub(crate) struct Foes {
     pub(crate) tiles: Vec<TileId>,
     pub(crate) heroes: usize,
     pub(crate) wave: Vec<(TileId, f64)>,
+    pub(crate) taken: u8,
 }
 
 impl Foes {
-    pub(crate) fn new(game: &Game, st: &State, team: Team, style: &Style) -> Foes {
+    /// `mover`: the hero whose tile is being chosen, whose own place does not count as an ally's.
+    pub(crate) fn new(
+        game: &Game,
+        st: &State,
+        team: Team,
+        style: &Style,
+        flanks: &Flanks,
+        mover: Option<u8>,
+    ) -> Foes {
         let (tiles, heroes) = enemy_tiles(game, st, team);
         let mut wave = Vec::new();
         if style.wave_position != 0.0 {
@@ -70,10 +82,16 @@ impl Foes {
                 }
             }
         }
+        let taken = if style.spread != 0.0 && st.round == 1 {
+            flanks.taken(game, st, team, mover)
+        } else {
+            0
+        };
         Foes {
             tiles,
             heroes,
             wave,
+            taken,
         }
     }
 }
@@ -127,8 +145,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) team: Team,
     /// The style of the hero the request is about.
     pub(crate) style: Style,
-    /// `_request_enemies`: those of the team the request was last asked for.
-    enemies: Option<(Team, Foes)>,
+    /// `_request_enemies`: those of the team the request was last asked for, and for whom (the
+    /// mover's own place is not an ally's, see `Foes::new`).
+    enemies: Option<((Team, Option<u8>), Foes)>,
     /// `_request_threats`: of the hero spoken of first.
     threats: Option<(u8, Vec<Threat>)>,
     /// `_hex_mover`.
@@ -175,9 +194,14 @@ impl<'a> Scene<'a> {
     }
 
     /// `_request_enemies(state, request, team)`: stores the computation; `enemies_ref` reads it.
-    fn ensure_enemies(&mut self, team: Team) {
-        if self.enemies.as_ref().is_none_or(|(t, _)| *t != team) {
-            self.enemies = Some((team, Foes::new(self.game, self.st, team, &self.style)));
+    fn ensure_enemies(&mut self, flanks: &Flanks, team: Team, mover: Option<u8>) {
+        if self
+            .enemies
+            .as_ref()
+            .is_none_or(|(k, _)| *k != (team, mover))
+        {
+            let foes = Foes::new(self.game, self.st, team, &self.style, flanks, mover);
+            self.enemies = Some(((team, mover), foes));
         }
     }
 
@@ -186,6 +210,7 @@ impl<'a> Scene<'a> {
             tiles: Vec::new(),
             heroes: 0,
             wave: Vec::new(),
+            taken: 0,
         };
         self.enemies.as_ref().map_or(&NONE, |(_, e)| e)
     }
@@ -440,6 +465,19 @@ impl Thumb {
         if wave != 0.0 {
             score += wave;
         }
+        // A band no ally has set out to (once all of them are taken, no tile is worth more).
+        if foes.taken != 0
+            && foes.taken.count_ones() < u32::from(BANDS)
+            && self
+                .flanks
+                .band(destination)
+                .is_some_and(|b| foes.taken >> b & 1 == 0)
+        {
+            score += style.spread;
+        }
+        if style.pocket != 0.0 && self.flanks.is_pocket(destination) {
+            score -= style.pocket;
+        }
         Some(score - style.exposure * exposed as f64)
     }
 
@@ -641,7 +679,7 @@ impl Thumb {
         let Some(tile) = game.board.tile_at(at) else {
             return 0.0;
         };
-        sc.ensure_enemies(team);
+        sc.ensure_enemies(&self.flanks, team, mover_hero);
         let threats: &[Threat] = match mover_hero {
             Some(hero) if own => {
                 sc.ensure_threats(hero);
@@ -776,7 +814,7 @@ impl Thumb {
             return fallback;
         };
         sc.ensure_threats(hero);
-        sc.ensure_enemies(team);
+        sc.ensure_enemies(&self.flanks, team, Some(hero));
         let Some(current_score) = self.position_score(
             game,
             st,

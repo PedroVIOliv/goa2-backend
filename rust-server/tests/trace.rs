@@ -559,7 +559,7 @@ impl Contract {
                 );
             }
             None => {
-                why += "\n  without the whole view recorded at this decision: tools/conferencia/dump_view.py (branch python-tools) \
+                why += "\n  without the whole view recorded at this decision: tools/conferencia/dump_view.py (branch training) \
                         --decision N and VIEW_DUMP=folder show both";
             }
         }
