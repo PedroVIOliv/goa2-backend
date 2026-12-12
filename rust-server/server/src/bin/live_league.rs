@@ -19,10 +19,10 @@
 //! the report says how many simulations a search really ran and how many decisions the deadline cut,
 //! and a run with many cuts says as much about the machine as about the lock.
 
-use goa2::data::{HeroDef, heroes};
+use goa2::data::{Action, HeroDef, heroes};
 use goa2::domain::state::{Game, GameType, State};
 use goa2::domain::wire::Events;
-use goa2::engine::ReqKind;
+use goa2::engine::{ReqKind, Sel};
 use goa2::py::PyRandom;
 use goa2_bot::behaviour::{Behaviour, winner_team};
 use goa2_bot::generate::league::{Entrant, GameResult, Tallies};
@@ -57,9 +57,14 @@ Plays the live server's bot against itself, every seat built by the server's own
 SearchConfig::classic, the network as the leaf, root-parallel workers, a decision deadline), with the
 lock off on the sides that say so. Each seed plays twice, seats swapped.
 
-  --sides A,B,...     the sides, each live[@N][:nolock][+NAME]: `@N` its simulations per decision and
-                      per worker (default --iterations), `:nolock` the lock off (the most robust child
-                      is played), `+NAME` (always last) the network it searches with: a name given to
+  --sides A,B,...     the sides, each live[@N][:nolock][:flat][:nokeep][:spread][+NAME]: `@N` its simulations per
+                      decision and per worker (default --iterations), `:nolock` the lock off (the most
+                      robust child is played), `:flat` the lock reads an option's mean, not its best
+                      line (before 12/12), `:nokeep` the rule of thumb does not keep the blue card
+                      for later when it fast travels (before 12/12; `live:flat:nokeep` is the old
+                      live bot), `:spread` the round 1 band term on (`Style::spread` 2: the style of the
+                      live game of 12/12, where it made bots hold in base; off in the server now),
+                      `+NAME` (always last) the network it searches with: a name given to
                       --net, in place of --model. Every pair of sides plays. Default: live,live:nolock
                       e.g. live+armA,live+h3b or live@200:nolock+armA,live@200:nolock+armB
   --pairs N           seeds per pair of sides (96)
@@ -97,17 +102,37 @@ struct Side {
     label: String,
     iterations: u32,
     lock: bool,
+    /// The lock reads an option's best line (`SearchConfig::best_line`, the live server's); `:flat`
+    /// takes it off, so an option is worth its mean as before 12/12/2026.
+    line: bool,
+    /// The rule of thumb spends the green card on the fast travel (`Style::keep_move`, the live
+    /// server's); `:nokeep` takes it off.
+    keep: bool,
+    /// The round 1 band term of the rule of thumb is on (`Style::spread` at 2, the live game of 12/12's
+    /// style, where it made bots hold in base); `:spread` puts it back. Off in the server's default.
+    spread: bool,
     /// `+NAME`: the network it searches with, by the name `--net` gave it; `None`: `--model`'s.
     net: Option<String>,
 }
 
-/// `live[@N][:nolock][+NAME]`. The `+NAME` comes off first, as the league's entrants do.
+/// `live[@N][:nolock][:flat][:nokeep][:spread][+NAME]` (the colon suffixes in any order, after the `@N`). The
+/// `+NAME` comes off first, as the league's entrants do.
 fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
-    let (rest, net) = split_net_suffix(text);
-    let (rest, lock) = match rest.strip_suffix(":nolock") {
-        Some(rest) => (rest, false),
-        None => (rest, true),
-    };
+    let (mut rest, net) = split_net_suffix(text);
+    let (mut lock, mut line, mut keep, mut spread) = (true, true, true, false);
+    loop {
+        if let Some(r) = rest.strip_suffix(":nolock") {
+            (rest, lock) = (r, false);
+        } else if let Some(r) = rest.strip_suffix(":flat") {
+            (rest, line) = (r, false);
+        } else if let Some(r) = rest.strip_suffix(":nokeep") {
+            (rest, keep) = (r, false);
+        } else if let Some(r) = rest.strip_suffix(":spread") {
+            (rest, spread) = (r, true);
+        } else {
+            break;
+        }
+    }
     let (name, iterations) = match rest.rsplit_once('@') {
         Some((name, n)) => {
             let n = n
@@ -121,13 +146,16 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
     };
     if name != "live" {
         return Err(format!(
-            "{text:?} is not a side: live[@N][:nolock][+NAME] (+NAME last)"
+            "{text:?} is not a side: live[@N][:nolock][:flat][:nokeep][:spread][+NAME] (+NAME last)"
         ));
     }
     Ok(Side {
         label: text.to_string(),
         iterations,
         lock,
+        line,
+        keep,
+        spread,
         net: net.map(str::to_string),
     })
 }
@@ -427,7 +455,9 @@ fn load_models(a: &Args) -> Result<Models, String> {
 
 /// A hero's bot as the live server builds it on the hero's first decision (`BotSide::poke_bots`):
 /// `Brain::build_in` with the hero's seed, the process's workers, the side's network and the game's text
-/// notebooks; `side.lock == false` then takes the lock off, the one thing the server never does.
+/// notebooks; `side.lock == false` then takes the lock off, `side.line == false` its best line and
+/// `side.keep == false` the style's `keep_move`: what the server never does; `side.spread` turns the
+/// round 1 band term on, which the server's default has off.
 fn live_brain(
     game: &Game,
     side: &Side,
@@ -443,13 +473,29 @@ fn live_brain(
     let env = BotEnv {
         workers: setup.workers,
         hybrid: Some(Arc::clone(setup.models.of(side)?)),
+        style: Style {
+            keep_move: if side.keep {
+                Style::default().keep_move
+            } else {
+                0.0
+            },
+            spread: if side.spread {
+                2.0
+            } else {
+                Style::default().spread
+            },
+            ..Style::default()
+        },
     };
     let mut brain = Brain::build_in(game, BotKind::Ismcts, &search, seed, &env, memos)
         .ok_or("`ismcts` did not build an agent")?;
-    if !side.lock
-        && let Brain::Search(bot) = &mut brain
-    {
-        bot.without_lock();
+    if let Brain::Search(bot) = &mut brain {
+        if !side.lock {
+            bot.without_lock();
+        }
+        if !side.line {
+            bot.without_lines();
+        }
     }
     Ok(brain)
 }
@@ -467,11 +513,17 @@ struct Stats {
     seconds: f64,
     /// Games where the side's network was the leaf (the game is within its scope), not the material score.
     network: u32,
+    /// The first menu of the game (round 1, turn 1) where it offers the fast travel: how many, and of
+    /// them the ones answered with a Hold, a Movement and a Fast Travel (game 44c0f0bad03c).
+    opening: [u64; 4],
 }
 
 impl Stats {
     fn add(&mut self, other: &Stats) {
         self.games += other.games;
+        for (mine, theirs) in self.opening.iter_mut().zip(other.opening) {
+            *mine += theirs;
+        }
         self.effort.decisions += other.effort.decisions;
         self.effort.simulations += other.effort.simulations;
         self.effort.cut += other.effort.cut;
@@ -561,6 +613,21 @@ impl Table {
             result = decide(&mut **thumb, &ctx);
         }
         self.teams[team].seconds += started.elapsed().as_secs_f64();
+        if let Ok(Choice::Option(i)) = &result
+            && st.round == 1
+            && st.turn == 1
+            && let Some(req) = st.request.as_ref()
+            && req.options.contains(&Sel::Action(Action::FastTravel))
+        {
+            let opening = &mut self.teams[team].opening;
+            opening[0] += 1;
+            match req.options.get(*i) {
+                Some(Sel::Action(Action::Hold)) => opening[1] += 1,
+                Some(Sel::Action(Action::Movement)) => opening[2] += 1,
+                Some(Sel::Action(Action::FastTravel)) => opening[3] += 1,
+                _ => {}
+            }
+        }
         match result {
             Ok(choice) => Ok(Some(choice)),
             Err(Failure::Abstain) => Ok(None),
@@ -800,7 +867,7 @@ fn effort_table(labels: &[String], stats: &[Stats], budget: usize) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{:width$}  {:>6}  {:>9}  {:>11}  {:>11}  {:>9}  {:>9}  {:>8}",
+        "{:width$}  {:>6}  {:>9}  {:>11}  {:>11}  {:>9}  {:>9}  {:>8}  {:>13}",
         "side",
         "games",
         "searches",
@@ -808,7 +875,8 @@ fn effort_table(labels: &[String], stats: &[Stats], budget: usize) -> String {
         "timeout cut",
         "off thumb",
         "fallbacks",
-        "s/search"
+        "s/search",
+        "R1T1 hold/mv/ft"
     );
     for (label, s) in labels.iter().zip(stats) {
         let e = &s.effort;
@@ -824,9 +892,17 @@ fn effort_table(labels: &[String], stats: &[Stats], budget: usize) -> String {
             0 => "-".to_string(),
             n => format!("{:.1}%", 100.0 * s.departures.off_thumb as f64 / n as f64),
         };
+        // The first menu of the game with a fast travel: the share held, walked and fast travelled.
+        let opening = match s.opening {
+            [0, ..] => "-".to_string(),
+            [n, hold, walk, fast] => {
+                let share = |k: u64| (100.0 * k as f64 / n as f64).round();
+                format!("{}/{}/{} of {n}", share(hold), share(walk), share(fast))
+            }
+        };
         let _ = writeln!(
             out,
-            "{label:width$}  {:>6}  {:>9}  {:>11}  {:>11}  {off:>9}  {:>9}  {:>8}",
+            "{label:width$}  {:>6}  {:>9}  {:>11}  {:>11}  {off:>9}  {:>9}  {:>8}  {opening:>13}",
             s.games,
             e.decisions,
             per(e.simulations as f64, 1, ""),
@@ -837,7 +913,7 @@ fn effort_table(labels: &[String], stats: &[Stats], budget: usize) -> String {
     }
     let _ = writeln!(
         out,
-        "searches: decisions that ran simulations; sims/search: simulations completed per search, all workers added (the full budget is {budget}); timeout cut: the share of searches that ended before every worker did its simulations; off thumb: of the decisions where the root had a prior and more than one move, the share whose move was not among the rule of thumb's favourites (the league's column); fallbacks: failed searches answered by the plain rule of thumb"
+        "searches: decisions that ran simulations; sims/search: simulations completed per search, all workers added (the full budget is {budget}); timeout cut: the share of searches that ended before every worker did its simulations; off thumb: of the decisions where the root had a prior and more than one move, the share whose move was not among the rule of thumb's favourites (the league's column); fallbacks: failed searches answered by the plain rule of thumb; R1T1 hold/mv/ft: of the first menus of the game (round 1, turn 1) that offer the fast travel, the percent answered with a Hold, a Movement and a Fast Travel, and how many menus"
     );
     out
 }
@@ -1068,6 +1144,35 @@ mod tests {
         assert!(parse(["--workers", "0"].map(String::from).into_iter()).is_err());
         assert!(parse(["--timeout", "20"].map(String::from).into_iter()).is_err());
         assert!(parse(["--sides", "live"].map(String::from).into_iter()).is_err());
+    }
+
+    /// `:flat` and `:nokeep` take off what the 12/12 fixes added (the lock's best line, the card kept
+    /// for the fast travel), in any order and with `:nolock`; `live:flat:nokeep` is the live bot of
+    /// the morning, and the server's side has both on.
+    #[test]
+    fn the_old_live_bot_is_flat_and_nokeep() {
+        let flags = |text: &str| {
+            let s = parse_side(text, 200).expect("side");
+            (s.iterations, s.lock, s.line, s.keep, s.spread)
+        };
+        assert_eq!(flags("live"), (200, true, true, true, false));
+        assert_eq!(flags("live:flat:nokeep"), (200, true, false, false, false));
+        assert_eq!(
+            flags("live@64:nokeep:flat"),
+            (64, true, false, false, false)
+        );
+        assert_eq!(
+            flags("live@64:flat:nolock"),
+            (64, false, false, true, false)
+        );
+        assert_eq!(flags("live:nokeep+armA"), (200, true, true, false, false));
+        assert_eq!(
+            flags("live:spread:flat:nokeep"),
+            (200, true, false, false, true)
+        );
+        for bad in ["live:keep", "live:nokeep@64", "live:flat+armA:nokeep"] {
+            assert!(parse_side(bad, 200).is_err(), "{bad:?} parsed");
+        }
     }
 
     /// `live[@N][:nolock][+NAME]`: the name lands in the side, the label keeps the whole text, the other
@@ -1411,6 +1516,7 @@ mod tests {
                 fallbacks: 2,
                 seconds: 1930.0,
                 network: 192,
+                opening: [20, 2, 4, 14],
             },
             Stats::default(),
         ];
@@ -1426,6 +1532,7 @@ mod tests {
             "off thumb",
             "fallbacks",
             "s/search",
+            "R1T1 hold/mv/ft",
         ] {
             assert!(header.contains(column), "{column} in {header:?}");
         }
@@ -1433,12 +1540,16 @@ mod tests {
         assert_eq!(
             row,
             [
-                "live", "192", "1000", "372.5", "38.1%", "12.5%", "2", "1.93"
+                "live", "192", "1000", "372.5", "38.1%", "12.5%", "2", "1.93", "10/20/70", "of",
+                "20"
             ]
         );
         // A side that never searched has dashes, not NaN.
         let empty: Vec<&str> = lines.next().expect("row").split_whitespace().collect();
-        assert_eq!(empty, ["live:nolock", "0", "0", "-", "-", "-", "0", "-"]);
+        assert_eq!(
+            empty,
+            ["live:nolock", "0", "0", "-", "-", "-", "0", "-", "-"]
+        );
         assert!(table.contains("the full budget is 400"));
     }
 }
