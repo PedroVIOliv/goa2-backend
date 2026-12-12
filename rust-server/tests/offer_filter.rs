@@ -471,3 +471,62 @@ fn a_skill_that_pulls_nothing_is_not_offered_to_a_bot_seat() {
     st.in_simulation = true;
     assert!(menu(&g, &mut st).contains(&skill), "in a simulation");
 }
+
+/// Tali (red) holds `effect` as the card of the turn, with the offer filter on for her. Arien (blue) stands
+/// next to her (`near`) or far away. When near, direction 0 of the shift leads into Tali herself, who does not
+/// move, so the first direction does nothing and some other direction moves him.
+fn tali_shifts(effect: &str, near: bool) -> (Game, State) {
+    let (mut g, mut st) = game(&["Tali"], &["Arien"]);
+    for team in 0..2 {
+        for m in st.minions[team].clone() {
+            if st.pos[m as usize].is_some() {
+                st.remove(m);
+            }
+        }
+    }
+    let free = |g: &Game, st: &State, t: u16| {
+        st.occupant[t as usize].is_none() && !g.board.tile(t).terrain
+    };
+    let beside = |g: &Game, t: u16, dir: usize| g.board.tile_at(g.board.tile(t).hex.neighbor(dir));
+    // Arien on the tile opposite to direction 0 of Tali's: his own direction 0 leads to her.
+    let (tali, arien) = (0..g.board.tiles.len() as u16)
+        .find_map(|tali| {
+            let arien = beside(&g, tali, 3)?;
+            let room = (1..6).any(|d| beside(&g, arien, d).is_some_and(|t| free(&g, &st, t)));
+            (free(&g, &st, tali) && free(&g, &st, arien) && room).then_some((tali, arien))
+        })
+        .unwrap();
+    let far = (0..g.board.tiles.len() as u16)
+        .find(|&t| free(&g, &st, t) && g.board.tile(t).hex.distance(g.board.tile(tali).hex) > 6)
+        .unwrap();
+    let (me, enemy): (EntityId, EntityId) = (st.hero_entity(0), st.hero_entity(1));
+    st.place(me, tali);
+    st.place(enemy, if near { arien } else { far });
+    let card = card_by_effect(&g, 0, effect);
+    st.heroes[0].hand.retain(|c| *c != card);
+    st.heroes[0].current = Some(card);
+    st.cards[card as usize].facedown = false;
+    g.set_offer_filter([0]);
+    (g, st)
+}
+
+/// Cold Snap, Snowstorm and Blizzard: "choose a direction, move each enemy unit in radius 1 one space that
+/// way, if able". The net-effect rehearsal has to try every direction, not only the first one that does not
+/// stop: with the enemy next to Tali in a line that blocks direction 0, another direction moves him, so the
+/// skill is offered (12/12, seed 34 of `bot/tests/blunder.rs`). With nobody in the radius it still is not.
+#[test]
+fn a_shift_is_offered_when_any_direction_moves_an_enemy() {
+    let skill = Sel::Action(Action::Skill);
+    for effect in ["cold_snap", "snowstorm", "blizzard"] {
+        let (g, mut st) = tali_shifts(effect, true);
+        assert!(
+            menu(&g, &mut st).contains(&skill),
+            "{effect}: enemy next to Tali"
+        );
+        let (g, mut st) = tali_shifts(effect, false);
+        assert!(
+            !menu(&g, &mut st).contains(&skill),
+            "{effect}: nobody in the radius"
+        );
+    }
+}

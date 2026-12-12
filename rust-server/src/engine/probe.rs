@@ -110,6 +110,7 @@ pub fn choice_does_something_asking(
 ) -> bool {
     let mut trial_state = st.clone();
     trial_state.probe_depth += 1;
+    trial_state.in_net = false;
     // On the copy nobody collects events: it is enough to know whether any came out.
     trial_state.events = Events::default();
     let mut trial = frame.clone();
@@ -258,6 +259,7 @@ pub fn answer_does_something(
     base: usize,
 ) -> bool {
     state.probe_depth += 1;
+    state.in_net = true;
     // On the copy nobody collects events: the game itself is what is compared.
     state.events = Events::default();
     let mut net = Net {
