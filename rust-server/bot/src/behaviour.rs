@@ -120,6 +120,13 @@ pub struct Behaviour {
     /// The notebook's J: the turns a hero ended on a jungle tile that no tile outside the jungle
     /// touches (`Flanks::is_pocket`), a hero each turn.
     pub pocket_turns: u64,
+    /// Round 1, turn 1, where the card's menu offers the fast travel (a hero far from the fight): the
+    /// menus, and of them the ones answered with a Hold, a Movement and a Fast Travel (game
+    /// 44c0f0bad03c: three of five bots held in base).
+    pub opening_menus: u64,
+    pub opening_holds: u64,
+    pub opening_walks: u64,
+    pub opening_fast_travels: u64,
 }
 
 impl Behaviour {
@@ -149,6 +156,23 @@ impl Behaviour {
         self.band_teams += other.band_teams;
         self.bands_possible += other.bands_possible;
         self.pocket_turns += other.pocket_turns;
+        self.opening_menus += other.opening_menus;
+        self.opening_holds += other.opening_holds;
+        self.opening_walks += other.opening_walks;
+        self.opening_fast_travels += other.opening_fast_travels;
+    }
+
+    /// The shares of the round 1, turn 1 menus with a fast travel answered with a Hold, a Movement and
+    /// a Fast Travel, in that order (`None`: no such menu).
+    pub fn opening_shares(&self) -> Option<[f64; 3]> {
+        (self.opening_menus > 0).then(|| {
+            [
+                self.opening_holds,
+                self.opening_walks,
+                self.opening_fast_travels,
+            ]
+            .map(|n| n as f64 / self.opening_menus as f64)
+        })
     }
 
     /// P per game: attack cards with nothing to hit spent on a move while a better card was in hand.
@@ -356,6 +380,23 @@ impl Tracker {
             .request
             .as_ref()
             .is_some_and(|r| r.options.contains(&Sel::Action(Action::Skill)));
+        if turn_menu
+            && st.round == 1
+            && st.turn == 1
+            && st
+                .request
+                .as_ref()
+                .is_some_and(|r| r.options.contains(&Sel::Action(Action::FastTravel)))
+        {
+            let side = &mut self.sides[game.heroes[hero as usize].team.index()];
+            side.opening_menus += 1;
+            match action {
+                Action::Hold => side.opening_holds += 1,
+                Action::Movement => side.opening_walks += 1,
+                Action::FastTravel => side.opening_fast_travels += 1,
+                _ => {}
+            }
+        }
         match action {
             Action::Skill if blunder::skill_idle(game, st, hero) => {
                 self.idle_skill(game, st, hero, offered);

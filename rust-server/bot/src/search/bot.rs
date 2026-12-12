@@ -185,8 +185,9 @@ struct Worker<L> {
 }
 
 /// What a worker returns: the statistics of each root option, its prior and the rule of thumb's own
-/// (the same unless `net_prior` mixed the network in), or why it did not come out.
-type WorkerResult = Result<(Vec<Option<Stat>>, Vec<f64>, Vec<f64>), String>;
+/// (the same unless `net_prior` mixed the network in), and each option's best line
+/// (`Search::root_lines`), or why it did not come out.
+type WorkerResult = Result<(Vec<Option<Stat>>, Vec<f64>, Vec<f64>, Vec<Option<Stat>>), String>;
 
 impl<L: Leaf + Send> Worker<L> {
     /// `_search_root`: an independent search of the same root with the worker's seed. The rule of
@@ -217,6 +218,7 @@ impl<L: Leaf + Send> Worker<L> {
                 self.search.root_stats().to_vec(),
                 self.search.priors().to_vec(),
                 self.search.thumb_priors().to_vec(),
+                self.search.root_lines().to_vec(),
             )),
             Err(e) => Err(e.to_string()),
         }
@@ -426,9 +428,26 @@ impl<L: Leaf + Send> SearchBot<L> {
         self.effort
     }
 
+    /// The single-thread search's last tree under the root (`Search::root_detail`); empty with workers.
+    pub fn root_detail(&self) -> Vec<super::Branch> {
+        self.search.root_detail()
+    }
+
+    /// The single-thread search's last root prior (`Search::priors`), aligned with the moves.
+    pub fn root_priors(&self) -> &[f64] {
+        self.search.priors()
+    }
+
     /// The search configuration the decisions run with.
     pub fn search_config(&self) -> &SearchConfig {
         &self.cfg.search
+    }
+
+    /// Takes the best line out of the lock's reading (`SearchConfig::best_line`): an option is worth its
+    /// own mean again, as before 12/12/2026. **Only for measuring the line** (`live_league`): the
+    /// server never calls it.
+    pub fn without_lines(&mut self) {
+        self.cfg.search.best_line = false;
     }
 
     /// Takes the lock off this bot (`SearchConfig::without_lock`): the move is the most robust child.
@@ -682,12 +701,15 @@ impl<L: Leaf + Send> SearchBot<L> {
 
         // Sums in the workers' order, as Python sums the futures in the order of sending.
         let mut merged: Vec<Option<Stat>> = vec![None; legal.len()];
+        // The best lines add up the same way, each worker's own (the most-visited child of its tree):
+        // the workers need not agree on which destination that is, each is an estimate of one value.
+        let mut best_lines: Vec<Option<Stat>> = Vec::new();
         let mut priors: Vec<f64> = Vec::new();
         let mut thumb_priors: Vec<f64> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
         let mut visits = 0u64;
         for result in results {
-            let (stats, worker_priors, worker_thumb) = match result {
+            let (stats, worker_priors, worker_thumb, worker_lines) = match result {
                 Ok(ok) => ok,
                 Err(why) => {
                     errors.push(why);
@@ -697,6 +719,20 @@ impl<L: Leaf + Send> SearchBot<L> {
             if priors.is_empty() {
                 priors = worker_priors;
                 thumb_priors = worker_thumb;
+            }
+            if best_lines.is_empty() {
+                best_lines = vec![None; worker_lines.len()];
+            }
+            for (slot, line) in best_lines.iter_mut().zip(&worker_lines) {
+                *slot = match (*slot, line) {
+                    (sum, None) => sum,
+                    (None, Some(l)) => Some(*l),
+                    (Some(sum), Some(l)) => Some(Stat {
+                        visits: sum.visits + l.visits,
+                        total: sum.total + l.total,
+                        total_sq: sum.total_sq + l.total_sq,
+                    }),
+                };
             }
             for (slot, stat) in merged.iter_mut().zip(&stats) {
                 let Some(stat) = stat else { continue };
@@ -735,6 +771,7 @@ impl<L: Leaf + Send> SearchBot<L> {
         let chosen = match self.cfg.search.evidence_z {
             Some(z) if !priors.is_empty() => lock::choose(
                 &merged,
+                &best_lines,
                 &priors,
                 z,
                 defense,

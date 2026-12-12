@@ -104,6 +104,10 @@ pub struct SearchConfig {
     /// lock's favourites, the settled root); inside the tree the rule of thumb's scores stay. It needs a
     /// leaf with a policy head (`StableValue::policy`: `NetValue`).
     pub net_prior: f64,
+    /// `best_line`: the lock reads an option as worth its best line when that beats its mean (see
+    /// `lock`). Off in the generation's search (`production`: its data and Python's proofs stay as
+    /// they were), on in the live server's (`classic`).
+    pub best_line: bool,
 }
 
 impl SearchConfig {
@@ -130,6 +134,7 @@ impl SearchConfig {
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: false,
             net_prior: 0.0,
+            best_line: true,
         }
     }
 
@@ -152,6 +157,7 @@ impl SearchConfig {
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: iterations < 2 * MIN_VISITS,
             net_prior: 0.0,
+            best_line: false,
         }
     }
 
@@ -383,6 +389,14 @@ pub struct Effort {
     pub cut: u64,
 }
 
+/// A revealed child of the root and the moves revealed under it (`Search::root_detail`).
+#[derive(Clone, Debug)]
+pub struct Branch {
+    pub key: Key,
+    pub stat: Stat,
+    pub below: Vec<(Key, Stat)>,
+}
+
 /// What a simulation left, for whoever wants to check (`Watch`).
 #[derive(Copy, Clone, Debug)]
 pub struct SimTrace<'a> {
@@ -455,6 +469,8 @@ pub(crate) struct Scratch {
     pub(crate) leaves: Vec<f64>,
     /// The root's statistics, aligned with `legal`, and its prior.
     pub(crate) root_stats: Vec<Option<Stat>>,
+    /// Each root option's best line (`lock::line`), aligned with `legal`; empty with `best_line` off.
+    pub(crate) root_lines: Vec<Option<Stat>>,
     /// With `net_prior`: the network's distribution over `legal` and the rule of thumb's own prior, which
     /// `priors` stopped being once mixed. Empty when the option is off.
     pub(crate) net_probs: Vec<f64>,
@@ -481,7 +497,7 @@ impl Scratch {
             + self.order.capacity() * size_of::<u32>()
             + self.top.capacity() * size_of::<usize>()
             + self.path.capacity() * size_of::<tree::NodeId>()
-            + self.root_stats.capacity() * size_of::<Option<Stat>>()
+            + (self.root_stats.capacity() + self.root_lines.capacity()) * size_of::<Option<Stat>>()
     }
 }
 
@@ -527,6 +543,12 @@ impl Search {
         &self.scratch.root_stats
     }
 
+    /// The best line below each root option of the last decision, in the order of `legal` (`None`: no
+    /// child below it had enough visits); empty unless `SearchConfig::best_line`.
+    pub fn root_lines(&self) -> &[Option<Stat>] {
+        &self.scratch.root_lines
+    }
+
     /// The root of the last decision: visits and the two sums.
     pub fn root_total(&self) -> Stat {
         let n = self.tree.node(tree::ROOT);
@@ -535,6 +557,35 @@ impl Search {
             total: n.total,
             total_sq: n.total_sq,
         }
+    }
+
+    /// What the last decision's tree holds under the root: each revealed child with its visits and sums,
+    /// and below it the moves revealed there (the destination after a fast travel, the target after an
+    /// attack), in the order they were revealed. For the probes and the notebook's diagnoses; the search
+    /// never reads it.
+    pub fn root_detail(&self) -> Vec<Branch> {
+        let stat = |id| {
+            let n = self.tree.node(id);
+            Stat {
+                visits: n.visits,
+                total: n.total,
+                total_sq: n.total_sq,
+            }
+        };
+        let mut out: Vec<Branch> = self
+            .tree
+            .children(tree::ROOT)
+            .map(|(key, id)| Branch {
+                key,
+                stat: stat(id),
+                below: self.tree.children(id).map(|(k, c)| (k, stat(c))).collect(),
+            })
+            .collect();
+        out.reverse();
+        for branch in &mut out {
+            branch.below.reverse();
+        }
+        out
     }
 
     /// Nodes and bytes of the last decision's tree (the reserved capacity, what actually weighs).
@@ -593,6 +644,7 @@ impl Search {
         self.has_priors = false;
         self.scratch.mixed = false;
         self.scratch.root_stats.clear();
+        self.scratch.root_lines.clear();
         let team = game.heroes.get(root.owner as usize).map(|h| h.team).ok_or(
             SearchError::RootMismatch("the decision owner is not a hero"),
         )?;

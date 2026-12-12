@@ -806,6 +806,22 @@ impl Engine<'_> {
                 }
             });
         }
+        self.s.root_lines.clear();
+        if self.cfg.best_line {
+            for key in legal {
+                let line = self.tree.child(ROOT, *key).and_then(|c| {
+                    lock::line(self.tree.children(c).map(|(_, g)| {
+                        let n = self.tree.node(g);
+                        Stat {
+                            visits: n.visits,
+                            total: n.total,
+                            total_sq: n.total_sq,
+                        }
+                    }))
+                });
+                self.s.root_lines.push(line);
+            }
+        }
         let best = lock::robust(&self.s.root_stats).unwrap_or(0);
         let mut selected = best;
         if let Some(z) = self.cfg.evidence_z
@@ -822,6 +838,7 @@ impl Engine<'_> {
             );
             selected = lock::choose(
                 &self.s.root_stats,
+                &self.s.root_lines,
                 &self.s.priors,
                 z,
                 defense,

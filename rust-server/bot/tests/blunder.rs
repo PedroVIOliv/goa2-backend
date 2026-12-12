@@ -480,7 +480,13 @@ fn a_direction_that_moves_an_enemy_makes_snowstorm_worth_playing() {
     )
     .expect("a game");
     game.idle_skills_hidden = false;
-    let mut thumb = Thumb::new(&game, seed, Config::production());
+    // The style the game was found with: the green card knob (`keep_move`, later the same day) plays
+    // another game.
+    let style = goa2_bot::style::Style {
+        keep_move: 0.0,
+        ..goa2_bot::style::Style::default()
+    };
+    let mut thumb = Thumb::new(&game, seed, Config::production()).with_style(style);
     let mut capture = Capture {
         hero: "hero_tali",
         round: 3,

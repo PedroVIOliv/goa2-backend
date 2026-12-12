@@ -647,3 +647,95 @@ fn a_team_of_three_covers_three_bands_in_round_one() {
         mean(new, 1)
     );
 }
+
+// --- The card for the round 1 fast travel (game 44c0f0bad03c, 12/12) ------------------------------------
+
+/// The live game of 12/12: on round 1, turn 1 all five bots committed their blue card and then
+/// fast travelled or held, so the card's move (blue 3 or 2, green 2) went unused. Jonathan: the green
+/// card, which moves least, is the one to spend on a fast travel; the blue usually moves one more and
+/// is worth keeping. Sabina, Bain and Brynn had a green card that moves one hex less than the blue one.
+const GREEN_BEFORE_BLUE: [(&str, &str, &str); 3] = [
+    ("hero_sabina", "troop_movement", "listen_up"),
+    ("hero_bain", "close_call", "a_game_of_chance"),
+    ("hero_brynn", "bear_trap", "tread_lightly"),
+];
+
+#[test]
+fn the_green_card_is_spent_on_the_round_one_fast_travel_before_the_blue_one() {
+    const LIVE: &str = "44c0f0bad03c";
+    let mut seen = 0;
+    walk(LIVE, |p| {
+        if p.st.round != 1 || p.st.turn != 1 {
+            return;
+        }
+        let Some(&(_, green, blue)) = GREEN_BEFORE_BLUE.iter().find(|c| c.0 == p.id) else {
+            return;
+        };
+        seen += 1;
+        assert_eq!(p.chose, blue, "the bot played the blue card");
+        // Before the knob (the default of the morning): the blue card is the favourite, by the quarter
+        // point its longer move earned.
+        let before = p.scores(Style {
+            keep_move: 0.0,
+            ..Style::default()
+        });
+        assert!(
+            is_favourite(&before, blue) && !is_favourite(&before, green),
+            "{}: {before:?}",
+            p.at(LIVE)
+        );
+        // Under the old rule of thumb the two tie.
+        let old = p.scores(Style::legacy());
+        assert!(
+            is_favourite(&old, blue) && is_favourite(&old, green),
+            "{}: {old:?}",
+            p.at(LIVE)
+        );
+        // Now the green card is the favourite, by a margin the lock sees, and nothing else leads.
+        let new = p.scores(Style::default());
+        assert!(is_favourite(&new, green), "{}: {new:?}", p.at(LIVE));
+        assert!(
+            score_of(&new, green) - score_of(&new, blue) >= 0.25,
+            "{}: {new:?}",
+            p.at(LIVE)
+        );
+    });
+    assert_eq!(seen, GREEN_BEFORE_BLUE.len());
+}
+
+/// Where the green and the blue card move the same (Wuk: 2 and 2) the knob has nothing to say, and the
+/// silver cards, which cannot fast travel, never overtake the card that does.
+#[test]
+fn the_knob_leaves_equal_cards_and_the_silver_ones_alone() {
+    let mut seen = 0;
+    walk("44c0f0bad03c", |p| {
+        if p.st.round != 1 || p.st.turn != 1 || p.id != "hero_wuk" {
+            return;
+        }
+        seen += 1;
+        let new = p.scores(Style::default());
+        assert_eq!(
+            score_of(&new, "toss_away"),
+            score_of(&new, "gifts_of_nature"),
+            "{new:?}"
+        );
+        for (card, score) in &new {
+            if card != "toss_away" && card != "gifts_of_nature" {
+                assert!(
+                    *score <= score_of(&new, "toss_away") - 0.2,
+                    "{card}: {new:?}"
+                );
+            }
+        }
+        // And a card with no fast travel to spend is scored as it was.
+        let before = p.scores(Style {
+            keep_move: 0.0,
+            ..Style::default()
+        });
+        assert_eq!(
+            score_of(&new, "mystic_saplings"),
+            score_of(&before, "mystic_saplings")
+        );
+    });
+    assert_eq!(seen, 1);
+}

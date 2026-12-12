@@ -179,12 +179,27 @@ knobs! {
     /// bots hold in base on round 1, turn 1 instead of fast travelling (game 44c0f0bad03c), with
     /// either network; at 0 the same search fast travels. The leagues that measured it (the plain
     /// rule of thumb, and the hybrid search at 32 simulations without the lock) did not show it.
+    /// The cause is two things together: with the band term the rule of thumb's own continuation
+    /// after a fast travel is worse (in its rollouts to the end of round 1 a hero of the team ends
+    /// defeated after a fast travel or a walk, and none after a Hold), and the search
+    /// valued a fast travel by its mean over about fifty destinations, which a Hold never pays
+    /// (`lock::line`). The second is fixed (the lock reads the best line); the first is why this
+    /// stays off until the knob is measured again on the live config.
     spread: 0.0, 0.0, 6.0;
     /// Subtracted from a jungle tile that no tile outside the jungle touches (`Flanks::is_pocket`):
     /// a hero stopped there is out of the fight and out of the way of everything. More than the
     /// pull of the enemy (1) and the band (`spread`) together, less than a zone (10): it picks
     /// another tile of the same zone, and still prefers the pocket to staying home.
     pocket: 4.0, 0.0, 10.0;
+
+    // --- The card spent on a fast travel (the blunder notebook's round 1 cards). 0 in `Style::legacy`. ---
+    /// Subtracted from a card's move, per hex, when the hero will fast travel with it (far from
+    /// the fight, the card offers the fast travel, and its own move has no text): the fast travel
+    /// does not use the move, so the card spent on it should be the one whose move is worth least
+    /// later (the green card, not the blue one). While it holds, the move's length no longer earns
+    /// `move_gain`. Scaled by the later turns like `keep_attack`. (Blunder notebook, 12/12: all
+    /// five bots opened with the blue card.)
+    keep_move: 0.3, 0.0, 1.0;
 }
 
 impl Style {
@@ -219,6 +234,7 @@ impl Style {
             keep_attack: 0.0,
             keep_gold: 0.0,
             keep_guard: 0.0,
+            keep_move: 0.0,
             flee: 0.0,
             spread: 0.0,
             pocket: 0.0,
@@ -356,6 +372,7 @@ mod tests {
             "keep_attack",
             "keep_gold",
             "keep_guard",
+            "keep_move",
             "flee",
             "spread",
             "pocket",

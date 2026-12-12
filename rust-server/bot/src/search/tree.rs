@@ -115,6 +115,19 @@ impl Tree {
         None
     }
 
+    /// The revealed children of `node`: the move and the child's id, newest first.
+    pub(crate) fn children(&self, node: NodeId) -> impl Iterator<Item = (Key, NodeId)> + '_ {
+        let mut at = self.nodes[node as usize].head;
+        std::iter::from_fn(move || {
+            if at == NONE {
+                return None;
+            }
+            let edge = &self.edges[at as usize];
+            at = edge.next;
+            Some((edge.key, edge.child))
+        })
+    }
+
     /// `Node.update`.
     #[inline]
     pub(crate) fn update(&mut self, node: NodeId, value: f64) {

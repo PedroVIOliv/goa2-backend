@@ -638,6 +638,8 @@ impl Thumb {
             actions.push((action, value, false));
         }
 
+        let fast_travels = style.keep_move != 0.0
+            && self.will_fast_travel(game, st, hero, card, &actions, positions);
         let mut scored = Vec::new();
         let mut dodge_context = DodgeContext::new(game);
         let offered = self
@@ -735,6 +737,17 @@ impl Thumb {
                 continue;
             }
             let mut score = card_action_score(&style, action, value, sit.nearest);
+            if action == Action::Movement && fast_travels {
+                // The hero will fast travel with this card (the menu prefers it far from the fight),
+                // so the move is not walked: its length earns nothing, and the hexes it has over the
+                // hand's least-moving card are what spending it costs (that one is worth least later).
+                let flat = Style {
+                    move_gain: 0.0,
+                    ..style
+                };
+                score = card_action_score(&flat, action, value, sit.nearest)
+                    - style.keep_move * f64::from((value - sit.least_move).max(0)) * sit.spare();
+            }
             if action == Action::Attack {
                 score += attack_bonus(&style, st, &legal);
                 let before = (
@@ -807,6 +820,32 @@ impl Thumb {
             }
         }
         hint
+    }
+
+    /// Will the hero fast travel if it commits `card` here? The menu's answer far from the fight
+    /// (`fast_travel_beats_walking`, without the zones: the plan cannot ask them cheaply): the card
+    /// offers the fast travel and the move, a safe zone exists, the hero is not engaged, and the move
+    /// is not the card's own primary with a text of its own (that one walks).
+    fn will_fast_travel(
+        &self,
+        game: &Game,
+        st: &State,
+        hero: u8,
+        card: CardId,
+        actions: &[(Action, i32, bool)],
+        positions: &[TileId],
+    ) -> bool {
+        let has = |wanted: Action| actions.iter().any(|a| a.0 == wanted);
+        if !(has(Action::FastTravel) && has(Action::Movement)) {
+            return false;
+        }
+        let def = &game.cards[card as usize];
+        if rules::current_primary(game, st, card) == Some(Action::Movement)
+            && !def.effect_id.is_empty()
+        {
+            return false;
+        }
+        rules::fast_travel_has_safe_zone(game, st, hero) && !self.engaged(game, st, hero, positions)
     }
 
     /// `_engaged`: close enough to the fight for a skill to be worth more than walking: an enemy
@@ -1023,6 +1062,10 @@ struct Situation {
     /// The hand's two best defenders, best first: (card, defense value). Only filled when a knob
     /// reads it.
     guards: [(CardId, i32); 2],
+    /// The least move among the hand's cards (the attack cards left out) that offer both a move and
+    /// the fast travel: the card that is cheapest to spend on a fast travel (`Style::keep_move`).
+    /// Only filled when the knob is on.
+    least_move: i32,
 }
 
 impl Situation {
@@ -1065,13 +1108,35 @@ impl Situation {
                 }
             }
         }
+        let mut least_move = i32::MAX;
+        if style.keep_move != 0.0 {
+            for &c in hand {
+                let def = &game.cards[c as usize];
+                if def.primary_action == Some(Action::Attack) {
+                    continue; // an attack card is kept for what it hits, not for its move
+                }
+                let offers = |wanted: Action| def.secondary_actions.iter().find(|a| a.0 == wanted);
+                if let (Some(&(_, value)), Some(_)) =
+                    (offers(Action::Movement), offers(Action::FastTravel))
+                {
+                    least_move = least_move.min(i32::from(value));
+                }
+            }
+        }
         Situation {
             positions,
             nearest,
             nearest_hero,
             later,
             guards,
+            least_move,
         }
+    }
+
+    /// How much of what a card is worth later is still there to keep: the later turns of the round
+    /// over the three a round has after its first (1 on turn 1, 0 on the last turn).
+    fn spare(&self) -> f64 {
+        f64::from(self.later) / f64::from(TURNS - 1)
     }
 
     /// The best defense the hand keeps if `card` is committed.
@@ -1103,7 +1168,7 @@ impl Situation {
         if self.later == 0 {
             return 0.0;
         }
-        let spare = f64::from(self.later) / f64::from(TURNS - 1);
+        let spare = self.spare();
         let mut cost = 0.0;
         if def.primary_action == Some(Action::Attack)
             && !scored.iter().any(|s| s.action == Action::Attack)
