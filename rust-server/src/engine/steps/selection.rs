@@ -476,11 +476,14 @@ impl SelectStep {
         if labelled
             && offered.len() > 1
             && st.probe_depth <= 2
+            && !st.in_net
             && crate::engine::probe::narrows(game, st, actor)
         {
             // "Choose one" (offer filter on): a mode that would stop for lack of a target before
-            // anything is not offered; inside a rehearsal it is enough to know whether some mode does
-            // something.
+            // anything is not offered; inside a dry run it is enough to know whether some mode does
+            // something. Not inside the net-effect rehearsal (`State::in_net`): it tries every mode
+            // itself, and a mode that "does something" here (it does not stop) may still change nothing
+            // (Snowstorm to the north-east, where nobody can move) while another one does.
             let frame = Frame {
                 base: base.clone(),
                 step: Step::Select(Box::new(self.clone())),

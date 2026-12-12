@@ -277,6 +277,16 @@ fn seen_by_all(game: &Game, st: &State) -> Value {
 /// Plays skill `Skill` of the open request for real on a copy, answering at random, and returns
 /// the game the players see after the whole action. `None` if the action did not end in 60 answers.
 fn play_skill(game: &Game, st: &State, dice: &mut Dice) -> Option<Value> {
+    play_skill_first(game, st, None, dice)
+}
+
+/// `play_skill` with the first question of the skill answered `first` (when it is offered), the rest at random.
+fn play_skill_first(
+    game: &Game,
+    st: &State,
+    mut first: Option<Sel>,
+    dice: &mut Dice,
+) -> Option<Value> {
     let depth = st.stack.len();
     let mut s = st.clone();
     submit_input(&mut s, Sel::Action(Action::Skill)).ok()?;
@@ -289,7 +299,10 @@ fn play_skill(game: &Game, st: &State, dice: &mut Dice) -> Option<Value> {
                 if request.can_skip {
                     answers.push(Sel::Choice(goa2::engine::Choice::Skip));
                 }
-                let pick = *answers.get(dice.below(answers.len()))?;
+                let pick = match first.take() {
+                    Some(sel) if answers.contains(&sel) => sel,
+                    _ => *answers.get(dice.below(answers.len()))?,
+                };
                 submit_input(&mut s, pick).ok()?;
             }
         }
@@ -371,6 +384,21 @@ fn a_skill_called_idle_changes_nothing_however_it_is_played() {
                 ["Min", "Tali", "NebKher"],
             ),
         ),
+        // The twelve heroes the tables above leave out.
+        (
+            35,
+            (
+                ["Brynn", "Cutter", "Emmitt"],
+                ["Gydion", "Ignatia", "Mortimer"],
+            ),
+        ),
+        (
+            36,
+            (
+                ["Mrak", "Razzle", "Tigerclaw"],
+                ["Trinkets", "Widget", "Wuk"],
+            ),
+        ),
     ] {
         let (mut game, mut st) = goa2_bot::create(
             &heroes,
@@ -400,6 +428,103 @@ fn a_skill_called_idle_changes_nothing_however_it_is_played() {
     assert!(skills >= 20, "skills played: {skills}");
     // The point of the test is the idle ones: there have to be some, or it proves nothing.
     assert!(idles >= 1, "idle skills among {skills}: {idles}");
+}
+
+/// Takes the state of the first skill that `hero` chooses in round `round`, turn `turn`.
+struct Capture {
+    hero: &'static str,
+    round: u16,
+    turn: u8,
+    found: Option<State>,
+}
+
+impl Observer for Capture {
+    fn decision(&mut self, game: &Game, st: &State, mv: &Move) {
+        let Move::Input {
+            hero,
+            kind: ReqKind::ChooseAction,
+            answer: Answer::Sel(Sel::Action(Action::Skill)),
+        } = *mv
+        else {
+            return;
+        };
+        let on_menu = matches!(
+            st.stack.last().map(|f| &f.step),
+            Some(goa2::engine::steps::Step::ResolveCard { .. })
+        );
+        if on_menu
+            && self.found.is_none()
+            && game.heroes[hero as usize].id == self.hero
+            && (st.round, st.turn) == (self.round, self.turn)
+        {
+            self.found = Some(st.clone());
+        }
+    }
+}
+
+/// The false "idle" of seed 34 (12/12): Tali's Snowstorm, round 3 turn 4, Hanu, Silverarrow and Snorri
+/// against Min, Tali and NebKher. "Choose a direction" is a labelled "choose one" question, and inside the
+/// net-effect rehearsal the offer filter narrowed it to the first direction that does not abort (north-east,
+/// where nobody can move), so the rehearsal only ever tried that one. Another direction moves Silverarrow.
+#[test]
+fn a_direction_that_moves_an_enemy_makes_snowstorm_worth_playing() {
+    let heroes = support::heroes();
+    let seed = 34;
+    let (mut game, mut st) = goa2_bot::create(
+        &heroes,
+        "forgotten_island",
+        &["Hanu", "Silverarrow", "Snorri"],
+        &["Min", "Tali", "NebKher"],
+        GameType::Long,
+        seed,
+    )
+    .expect("a game");
+    game.idle_skills_hidden = false;
+    let mut thumb = Thumb::new(&game, seed, Config::production());
+    let mut capture = Capture {
+        hero: "hero_tali",
+        round: 3,
+        turn: 4,
+        found: None,
+    };
+    let limits = Limits {
+        max_rounds: Some(4),
+        ..Limits::default()
+    };
+    play(&game, &mut st, &mut thumb, limits, &mut capture).expect("the game");
+    let st = capture
+        .found
+        .expect("Tali plays a skill in round 3, turn 4");
+    let tali = game
+        .heroes
+        .iter()
+        .position(|h| h.id == "hero_tali")
+        .unwrap() as u8;
+    let card = st.heroes[tali as usize].current.expect("a card");
+    assert_eq!(game.cards[card as usize].id, "snowstorm");
+
+    // Played for real, one direction at a time: some leave the game as it was, some move an enemy.
+    let before = seen_by_all(&game, &st);
+    let mut dice = Dice(7);
+    let moves: Vec<bool> = (0..6)
+        .map(|direction| {
+            let after = play_skill_first(&game, &st, Some(Sel::Int(direction)), &mut dice)
+                .expect("the skill ends");
+            after != before
+        })
+        .collect();
+    assert!(
+        moves.iter().any(|m| *m),
+        "no direction moves anybody: {moves:?}"
+    );
+    assert!(
+        moves.iter().any(|m| !*m),
+        "every direction moves somebody: {moves:?}"
+    );
+    assert!(
+        !blunder::skill_idle(&game, &st, tali),
+        "directions: {moves:?}"
+    );
 }
 
 /// A skill a bot played in a recorded game: who, when, with which card, whether the engine's menu

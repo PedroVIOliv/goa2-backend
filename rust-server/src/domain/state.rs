@@ -412,6 +412,12 @@ pub struct State {
     /// (`probe::skill_does_something`), which is about a hundred times the calls. Off in the real game
     /// and in everything that stands for it (the root's check, a replay).
     pub in_simulation: bool,
+    /// This copy is the net-effect rehearsal's own run (`probe::answer_does_something`), which follows
+    /// every answer of every question to the end of the skill and compares the game. A question there
+    /// offers what the real one would: the dry run's shortcut of "enough to know that some mode does
+    /// something" (a "choose one" cut to its first mode) is off, since the other modes may be the ones that
+    /// change the game. A dry run started from inside it (`choice_does_something`) turns it off again.
+    pub in_net: bool,
     /// A question that the offer filter narrowed to its only option and that the fork never asked
     /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
     /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
@@ -1005,6 +1011,7 @@ pub fn create_game(
         multi_piece: false,
         probe_depth: 0,
         in_simulation: false,
+        in_net: false,
         answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
