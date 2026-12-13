@@ -3,6 +3,7 @@
 //! Reference: `goa2/engine/phases.py` and the card methods of `goa2/domain/models/unit.py`.
 
 use crate::data::{CardState, Stat};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, Game, Phase, State};
 use crate::engine::push_steps;
 use crate::engine::rules;
@@ -325,8 +326,14 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
 
 /// `end_turn`. The turn's effects end here. With closing steps, they run before
 /// and the advance is left to `AdvanceTurnStep`, which only then removes the turn's effects.
+/// Before `THIS_TURN_OUTLASTS_END_OF_TURN` the effects were removed first, so the closing steps ran
+/// without them.
 pub fn end_turn(game: &Game, st: &mut State) {
-    let (finishing, lingering) = crate::engine::active::collect_turn_expiry(st);
+    let (finishing, mut lingering) = crate::engine::active::collect_turn_expiry(st);
+    if !game.rules_since(rules_version::THIS_TURN_OUTLASTS_END_OF_TURN) {
+        crate::engine::active::remove_effects(st, &lingering);
+        lingering.clear();
+    }
     if finishing.is_empty() {
         advance_turn(game, st, &lingering);
         return;

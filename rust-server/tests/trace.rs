@@ -1119,13 +1119,19 @@ fn rules_gate_games_need_the_old_branch() {
             gate - 1
         );
         let under_new_rule = check_game_at(&heroes, &file, &g, Some(gate));
+        // `GATE_REPORT=1`: where each game first stops matching under version NN, to cite in the notes.
+        if std::env::var("GATE_REPORT").is_ok()
+            && let Some(first) = under_new_rule.failures.first()
+        {
+            eprintln!("{file}: {}", first.lines().next().unwrap_or(""));
+        }
         assert!(
             !under_new_rule.failures.is_empty(),
             "{file}: still matches under version {gate}: the game does not exercise the gate"
         );
     }
     if std::env::var("TRACE").is_err() && std::env::var("TRACE_DIR").is_err() {
-        assert!(seen >= 6, "{seen} rules-gate games");
+        assert!(seen >= 10, "{seen} rules-gate games");
     }
 }
 

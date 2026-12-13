@@ -4,8 +4,9 @@
 //! `goa2/engine/stats.py` (`calculate_minion_defense_modifier`), `goa2/engine/rules.py`
 //! (immunity, `attack_is_basic`).
 
-use crate::data::{Action, CardState, Stat, Trigger};
+use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::domain::board::{MinionType, Team};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
@@ -247,13 +248,30 @@ pub fn snapshot_adjacent_heroes(
     StepResult::done()
 }
 
-/// `rules.attack_is_basic` (current rules: the card is basic).
+/// `rules.attack_is_basic`: the performed card is basic. Before `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION`
+/// "basic" was the card's face-up colour, gold or silver (the same cards, but for a face-down one).
 pub fn attack_is_basic(game: &Game, st: &State, attacker: Option<EntityId>) -> bool {
     let Some(h) = attacker.and_then(|a| st.hero_of(a)) else {
         return false;
     };
-    st.performing_card(h)
-        .is_some_and(|c| rules::is_basic(game, c))
+    st.performing_card(h).is_some_and(|c| {
+        if game.rules_since(rules_version::ATTACK_IMMUNITY_COVERS_WHOLE_ACTION) {
+            rules::is_basic(game, c)
+        } else {
+            basic_by_colour(game, st, c)
+        }
+    })
+}
+
+/// `card.current_color in (GOLD, SILVER)`, the old reading of "basic".
+#[cold]
+#[inline(never)]
+fn basic_by_colour(game: &Game, st: &State, c: CardId) -> bool {
+    !st.cards[c as usize].facedown
+        && matches!(
+            game.cards[c as usize].color,
+            Some(Color::Gold | Color::Silver)
+        )
 }
 
 /// `is_immune_to_actor`: the heavy minion is immune while another minion of the team and the lane

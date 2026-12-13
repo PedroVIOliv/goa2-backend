@@ -261,15 +261,22 @@ pub struct CardInst {
     pub played_this_round: bool,
     pub passive_uses_this_turn: u8,
     /// `initiative_override` (Hanu's Hurry Up!): the printed initiative in place of the card's
-    /// while it is UNRESOLVED; 0 means "none". Leaving the state clears it (`set_state`).
+    /// while it is UNRESOLVED; 0 means "none". Leaving the state clears it (`set_state`). With the
+    /// `PRINTED` bit it is instead the card's printed initiative overwritten (rules version 2 and
+    /// below, see `PRINTED`): it stays through state changes.
     pub initiative_override: u8,
 }
 
 impl CardInst {
+    /// Marks `initiative_override` as the card's printed `initiative`, as `SetCardInitiativeStep` left it
+    /// before `HURRY_UP_INITIATIVE_OVERRIDE`: the value is kept until a delayed trigger writes it back,
+    /// and a trigger that never runs (Hanu defeated first) leaves it for the rest of the game.
+    pub const PRINTED: u8 = 0x80;
+
     /// `Card.__setattr__("state", ...)`: any state other than UNRESOLVED erases the
-    /// `initiative_override`.
+    /// `initiative_override` (not a printed one).
     pub fn set_state(&mut self, state: CardState) {
-        if state != CardState::Unresolved {
+        if state != CardState::Unresolved && self.initiative_override < Self::PRINTED {
             self.initiative_override = 0;
         }
         self.state = state;
