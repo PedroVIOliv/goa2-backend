@@ -325,6 +325,16 @@ pub fn replay_game(
                 _ => {}
             }
         }
+        // Every hero's input, the humans' and the bots', for the attacks on heroes.
+        if kind == "input"
+            && let Some(h) = hero_of(&r.game, record)
+            && let (Some(q), Some(sel)) = (r.st.request.as_ref(), record.get("sel"))
+            && let Some(sel) = selection_from_json(&r.game, &r.st, h, sel)
+        {
+            let request = q.kind;
+            tracker.strike_input(&r.game, &r.st, h, request, sel);
+            others.strike_input(&r.game, &r.st, h, request, sel);
+        }
         if let Err(e) = replay::apply(&mut r, record) {
             if report.stops.len() < MAX_STOPS {
                 let id = serde_json::from_str::<Value>(first)
@@ -347,6 +357,8 @@ pub fn replay_game(
         }
         tracker.observe(&r.game, &r.st);
         others.observe(&r.game, &r.st);
+        tracker.settle(&r.game, &r.st);
+        others.settle(&r.game, &r.st);
     }
     report.stopped += u32::from(stopped);
     let reason = if r.st.phase == Phase::GameOver {
@@ -363,7 +375,7 @@ pub fn replay_game(
     if stopped {
         tracker.sides.iter_mut().for_each(|s| s.pushes = 0);
     } else {
-        tracker.finish(&r.st, reason, winner, r.st.round);
+        tracker.finish(&r.game, &r.st, reason, winner, r.st.round);
     }
     for (team, side) in tracker.sides.iter().enumerate() {
         if r.game
@@ -381,6 +393,12 @@ pub fn replay_game(
             report.others.level_sum[i] += side.level_sum[i];
             report.others.level_heroes[i] += side.level_heroes[i];
         }
+        report.others.hero_attacks += side.hero_attacks;
+        report.others.hero_blocked += side.hero_blocked;
+        report.others.likely_attacks += side.likely_attacks;
+        report.others.likely_blocked += side.likely_blocked;
+        report.others.chance_milli += side.chance_milli;
+        report.others.chance_n += side.chance_n;
     }
     report.games += 1;
     Ok(())

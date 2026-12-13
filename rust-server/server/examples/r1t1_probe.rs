@@ -61,15 +61,9 @@ fn main() {
         tracks_reveals: true,
         offer_filter: u16::MAX,
     };
-    let mut r = replay::build_tracking(
-        &setup,
-        board,
-        &heroes,
-        GameOptions { undo: false },
-        0,
-        seats,
-    )
-    .unwrap();
+    let mut r =
+        replay::build_tracking(&setup, board, &heroes, GameOptions { undo: true }, 0, seats)
+            .unwrap();
     let decisions: Vec<&Value> = records.iter().filter(|x| replay::is_decision(x)).collect();
     let owned: Vec<Value> = decisions.iter().map(|x| (*x).clone()).collect();
     let order = replay::effective_indices(&owned, owned.len()).unwrap();

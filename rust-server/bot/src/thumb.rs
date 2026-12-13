@@ -19,6 +19,7 @@
 //! spawn points); here `Memos` is a table shared by the rules of thumb of one game.
 
 use crate::agent::Plan;
+use crate::block;
 use crate::dodge::{self, DodgeContext};
 use crate::flanks::Flanks;
 use crate::style::Style;
@@ -764,6 +765,11 @@ impl Thumb {
                     &legal,
                     &mut dodge_context,
                 );
+                if style.block_plan != 0.0 {
+                    // An attack that the defender probably blocks is worth less than the premium says.
+                    score -= style.block_plan
+                        * block::safest_chance(game, seen, value, &legal, &mut dodge_context);
+                }
                 self.covered(|c| {
                     c.add("dodge:unknown", dodge_context.unknown - before.0);
                     c.add("dodge:computed", dodge_context.computed - before.1);
@@ -1230,7 +1236,7 @@ fn minion_to_walk_to(game: &Game, st: &State, team: Team, positions: &[TileId]) 
 
 /// `validate_target(source, target, ATTACK, state, range)`: range and immunity, measured from whoever
 /// acts (`State::current_actor`); the target and the origin have to be on the board.
-pub(crate) fn validate_target(
+pub fn validate_target(
     game: &Game,
     st: &State,
     source: EntityId,

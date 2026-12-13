@@ -6,11 +6,14 @@
 //! legacy style (the rule of thumb before the card economy) is proved unchanged by the recorded games
 //! (`guided.rs`, `free.rs`, `search.rs`); the knobs of the card economy have their scenes at the end.
 
-use goa2::data::heroes;
+use goa2::data::{Action, heroes};
 use goa2::domain::board::{Hex, TileId};
 use goa2::domain::state::{CardId, EntityId, Game, GameType, State};
-use goa2::domain::wire::Prompt;
-use goa2::engine::{Player, ReqKind, Request, Sel, topology};
+use goa2::domain::wire::{Prompt, V};
+use goa2::engine::context::{Key, Val};
+use goa2::engine::steps::Step;
+use goa2::engine::steps::selection::SelectStep;
+use goa2::engine::{Base, Frame, OptionInfo, Player, ReqKind, Request, Sel, topology};
 use goa2_bot::flanks::Flanks;
 use goa2_bot::{Ask, Config, Style, Thumb};
 
@@ -785,4 +788,257 @@ fn a_band_no_ally_has_set_out_to_is_worth_the_spread() {
     st.remove(misa);
     st.round = 2;
     assert_close(&scores(&st, spread), &scores(&st, Style::legacy()));
+}
+
+/// The engine asking for the target of an attack of `damage`: the damage is in the context and the
+/// reaction window is the next step (`AttackSequence`).
+fn aim_an_attack(t: &mut Table, damage: i64) {
+    t.st.ctx.set(Key::AttackDamage, Val::Int(damage));
+    t.st.stack.push(Frame {
+        base: Base::default(),
+        step: Step::ReactionWindow {
+            target_key: Key::VictimId,
+        },
+    });
+    t.st.stack.push(Frame {
+        base: Base::default(),
+        step: Step::Select(Box::new(SelectStep::unit(
+            "Select Attack Target",
+            Key::VictimId,
+            Vec::new(),
+        ))),
+    });
+}
+
+/// The chance that Brogan, next to Arien with the hand the game dealt, blocks an attack of `damage`.
+fn brogan_blocks(t: &Table, damage: i32) -> f64 {
+    goa2_bot::block::attack_reach(&t.game, &t.st, ARIEN, damage, 1)
+        .chance
+        .expect("a hero in reach with a deck")
+}
+
+/// A hero that probably blocks the attack is worth less as its target by the chance times the knob;
+/// the minion next to it, which never blocks, is worth what it was, and a hero with no card in hand
+/// is too.
+#[test]
+fn a_hero_that_holds_a_block_is_worth_less_as_an_attack_target() {
+    let (mut t, minion) = target_scene(1);
+    aim_an_attack(&mut t, 1);
+    let req = t.unit_request(&[t.brogan, minion]);
+    let chance = brogan_blocks(&t, 1);
+    assert!(
+        chance > 0.9,
+        "any defense card blocks an attack of 1: {chance}"
+    );
+
+    let old = t.option_scores(&req, Style::legacy());
+    assert_eq!(old[0], old[1], "a hero and a minion are worth the same");
+    let nudged = t.option_scores(
+        &req,
+        Style {
+            block_target: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&nudged, &[old[0] - 3.0 * chance, old[1]]);
+    assert!(nudged[1] > nudged[0], "the minion wins");
+
+    // The other knobs say nothing about the target.
+    let others = t.option_scores(
+        &req,
+        Style {
+            block_plan: 6.0,
+            block_menu: 6.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&others, &old);
+
+    // A defense of 99 is out of reach of every card of the deck: nothing to fear.
+    let mut strong = t;
+    strong.st.ctx.set(Key::AttackDamage, Val::Int(99));
+    let strong_req = strong.unit_request(&[strong.brogan, minion]);
+    let scores = strong.option_scores(
+        &strong_req,
+        Style {
+            block_target: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&scores, &old);
+
+    // A hero with no card in hand blocks nothing, whatever the deck.
+    let (mut t, minion) = target_scene(1);
+    aim_an_attack(&mut t, 1);
+    t.st.heroes[BROGAN as usize].hand.clear();
+    let req = t.unit_request(&[t.brogan, minion]);
+    let scores = t.option_scores(
+        &req,
+        Style {
+            block_target: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&scores, &old);
+}
+
+/// Only the request that picks an attack's target is read: the same two options with no attack on the
+/// stack, or with the reaction window not next (a text's own selection), score as they did.
+#[test]
+fn the_target_of_anything_but_an_attack_is_not_asked_about_blocks() {
+    let nudged = Style {
+        block_target: 3.0,
+        ..Style::legacy()
+    };
+    let (t, minion) = target_scene(1);
+    let req = t.unit_request(&[t.brogan, minion]);
+    let before = t.option_scores(&req, Style::legacy());
+    assert_close(&t.option_scores(&req, nudged), &before);
+
+    let (mut t, minion) = target_scene(1);
+    t.st.ctx.set(Key::AttackDamage, Val::Int(1));
+    for step in [
+        Step::ResolveDefenseText,
+        Step::Select(Box::new(SelectStep::unit(
+            "Select Attack Target",
+            Key::VictimId,
+            Vec::new(),
+        ))),
+    ] {
+        t.st.stack.push(Frame {
+            base: Base::default(),
+            step,
+        });
+    }
+    let req = t.unit_request(&[t.brogan, minion]);
+    assert_close(&t.option_scores(&req, nudged), &before);
+}
+
+/// Arien next to Brogan: the planning score of an attack card and the menu's score of its Attack.
+fn duel() -> Table {
+    let mut t = Table::new();
+    let tile = t.game.board.zones[t.zone as usize].tiles[0];
+    let me = t.arien;
+    t.put(me, tile);
+    let brogan = t.brogan;
+    t.put_near(brogan, tile, 1);
+    t
+}
+
+/// The menu of the card Arien has committed, Dangerous Current (an attack 6): Attack, then Hold.
+fn attack_menu(t: &mut Table) -> Request {
+    let card = t.card("dangerous_current");
+    t.st.heroes[ARIEN as usize].current = Some(card);
+    t.st.current_actor = Some(t.arien);
+    let mut req = Request::new(
+        ReqKind::ChooseAction,
+        Player::Hero(ARIEN),
+        Prompt::new("Choose action"),
+        vec![Sel::Action(Action::Attack), Sel::Action(Action::Hold)],
+    );
+    let mut attack = OptionInfo::new("Attack");
+    attack.metadata[0] = Some(("value", V::Int(6)));
+    req.option_info = vec![attack, OptionInfo::new("Hold")];
+    req
+}
+
+/// An attack card whose only target probably blocks it scores less in planning, by the chance times the
+/// knob; with a minion to hit instead, or nobody to block, it scores what it did.
+#[test]
+fn a_card_that_attacks_a_hero_that_blocks_scores_less_in_planning() {
+    let hand = ["dangerous_current", "liquid_leap"];
+    let mut t = duel();
+    let chance = goa2_bot::block::attack_reach(&t.game, &t.st, ARIEN, 6, 1)
+        .chance
+        .expect("a hero in reach with a deck");
+    assert!(chance > 0.5, "Brogan's hand of five: {chance}");
+    let old = t.card_scores(&hand, Style::legacy());
+    let nudged = t.card_scores(
+        &hand,
+        Style {
+            block_plan: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&nudged, &[old[0] - 3.0 * chance, old[1]]);
+    // The other two knobs say nothing about the card.
+    let others = t.card_scores(
+        &hand,
+        Style {
+            block_menu: 6.0,
+            block_target: 6.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&others, &old);
+
+    // Nobody can block with no card in hand.
+    t.st.heroes[BROGAN as usize].hand.clear();
+    let empty = t.card_scores(
+        &hand,
+        Style {
+            block_plan: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&empty, &old);
+
+    // A minion in reach is a target that cannot block: the attack is worth what it was.
+    let mut t = duel();
+    let tile = t.pos(t.arien);
+    let minion = t.blue[0];
+    t.put_near(minion, tile, 1);
+    let old = t.card_scores(&hand, Style::legacy());
+    let nudged = t.card_scores(
+        &hand,
+        Style {
+            block_plan: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&nudged, &old);
+}
+
+/// The same in the menu: the Attack of a card whose best target probably blocks it loses the chance times
+/// the knob, a Hold does not, and a minion next to the hero (an attack that lands) keeps the Attack's score.
+#[test]
+fn the_attack_of_the_menu_loses_the_chance_of_a_block() {
+    let mut t = duel();
+    let req = attack_menu(&mut t);
+    let chance = goa2_bot::block::attack_reach(&t.game, &t.st, ARIEN, 6, 1)
+        .chance
+        .expect("a hero in reach with a deck");
+    let old = t.option_scores(&req, Style::legacy());
+    assert_eq!(old[0], 5.0, "the flat priority of an attack with text");
+    let nudged = t.option_scores(
+        &req,
+        Style {
+            block_menu: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&nudged, &[old[0] - 3.0 * chance, old[1]]);
+    let others = t.option_scores(
+        &req,
+        Style {
+            block_plan: 6.0,
+            block_target: 6.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&others, &old);
+
+    let mut t = duel();
+    let tile = t.pos(t.arien);
+    let minion = t.blue[0];
+    t.put_near(minion, tile, 1);
+    let req = attack_menu(&mut t);
+    let nudged = t.option_scores(
+        &req,
+        Style {
+            block_menu: 3.0,
+            ..Style::legacy()
+        },
+    );
+    assert_close(&nudged, &t.option_scores(&req, Style::legacy()));
 }

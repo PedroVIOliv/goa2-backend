@@ -57,12 +57,13 @@ Plays the live server's bot against itself, every seat built by the server's own
 SearchConfig::classic, the network as the leaf, root-parallel workers, a decision deadline), with the
 lock off on the sides that say so. Each seed plays twice, seats swapped.
 
-  --sides A,B,...     the sides, each live[@N][:nolock][:flat][:nokeep][:spread][+NAME]: `@N` its simulations per
+  --sides A,B,...     the sides, each live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME]: `@N` its simulations per
                       decision and per worker (default --iterations), `:nolock` the lock off (the most
                       robust child is played), `:flat` the lock reads an option's mean, not its best
                       line (before 12/12), `:nokeep` the rule of thumb does not keep the blue card
                       for later when it fast travels (before 12/12; `live:flat:nokeep` is the old
-                      live bot), `:spread` the round 1 band term on (`Style::spread` 2: the style of the
+                      live bot), `:noblock` the rule of thumb does not fold the chance of a block into
+                      its attacks (the three `block_*` knobs at 0: before 13/12), `:spread` the round 1 band term on (`Style::spread` 2: the style of the
                       live game of 12/12, where it made bots hold in base; off in the server now),
                       `+NAME` (always last) the network it searches with: a name given to
                       --net, in place of --model. Every pair of sides plays. Default: live,live:nolock
@@ -108,6 +109,9 @@ struct Side {
     /// The rule of thumb spends the green card on the fast travel (`Style::keep_move`, the live
     /// server's); `:nokeep` takes it off.
     keep: bool,
+    /// The rule of thumb folds the chance that the defender blocks into its attacks (`Style::block_plan`,
+    /// `block_menu` and `block_target`, the server's); `:noblock` takes them off.
+    blocks: bool,
     /// The round 1 band term of the rule of thumb is on (`Style::spread` at 2, the live game of 12/12's
     /// style, where it made bots hold in base); `:spread` puts it back. Off in the server's default.
     spread: bool,
@@ -115,11 +119,11 @@ struct Side {
     net: Option<String>,
 }
 
-/// `live[@N][:nolock][:flat][:nokeep][:spread][+NAME]` (the colon suffixes in any order, after the `@N`). The
+/// `live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME]` (the colon suffixes in any order, after the `@N`). The
 /// `+NAME` comes off first, as the league's entrants do.
 fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
     let (mut rest, net) = split_net_suffix(text);
-    let (mut lock, mut line, mut keep, mut spread) = (true, true, true, false);
+    let (mut lock, mut line, mut keep, mut blocks, mut spread) = (true, true, true, true, false);
     loop {
         if let Some(r) = rest.strip_suffix(":nolock") {
             (rest, lock) = (r, false);
@@ -127,6 +131,8 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
             (rest, line) = (r, false);
         } else if let Some(r) = rest.strip_suffix(":nokeep") {
             (rest, keep) = (r, false);
+        } else if let Some(r) = rest.strip_suffix(":noblock") {
+            (rest, blocks) = (r, false);
         } else if let Some(r) = rest.strip_suffix(":spread") {
             (rest, spread) = (r, true);
         } else {
@@ -146,7 +152,7 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
     };
     if name != "live" {
         return Err(format!(
-            "{text:?} is not a side: live[@N][:nolock][:flat][:nokeep][:spread][+NAME] (+NAME last)"
+            "{text:?} is not a side: live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME] (+NAME last)"
         ));
     }
     Ok(Side {
@@ -155,6 +161,7 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
         lock,
         line,
         keep,
+        blocks,
         spread,
         net: net.map(str::to_string),
     })
@@ -456,7 +463,8 @@ fn load_models(a: &Args) -> Result<Models, String> {
 /// A hero's bot as the live server builds it on the hero's first decision (`BotSide::poke_bots`):
 /// `Brain::build_in` with the hero's seed, the process's workers, the side's network and the game's text
 /// notebooks; `side.lock == false` then takes the lock off, `side.line == false` its best line and
-/// `side.keep == false` the style's `keep_move`: what the server never does; `side.spread` turns the
+/// `side.keep == false` the style's `keep_move` and `side.blocks == false` the three `block_*` knobs:
+/// what the server never does; `side.spread` turns the
 /// round 1 band term on, which the server's default has off.
 fn live_brain(
     game: &Game,
@@ -483,6 +491,21 @@ fn live_brain(
                 2.0
             } else {
                 Style::default().spread
+            },
+            block_plan: if side.blocks {
+                Style::default().block_plan
+            } else {
+                0.0
+            },
+            block_menu: if side.blocks {
+                Style::default().block_menu
+            } else {
+                0.0
+            },
+            block_target: if side.blocks {
+                Style::default().block_target
+            } else {
+                0.0
             },
             ..Style::default()
         },
@@ -1173,6 +1196,18 @@ mod tests {
         for bad in ["live:keep", "live:nokeep@64", "live:flat+armA:nokeep"] {
             assert!(parse_side(bad, 200).is_err(), "{bad:?} parsed");
         }
+    }
+
+    /// `:noblock` takes off the chance of a block in the rule of thumb's attacks, in any order with the
+    /// others; the server's side has it on.
+    #[test]
+    fn the_old_attacks_are_noblock() {
+        let blocks = |text: &str| parse_side(text, 200).expect("side").blocks;
+        assert!(blocks("live"));
+        assert!(!blocks("live:noblock"));
+        assert!(!blocks("live@50:nokeep:noblock:flat"));
+        assert!(!blocks("live:noblock+armA"));
+        assert!(parse_side("live:block", 200).is_err());
     }
 
     /// `live[@N][:nolock][+NAME]`: the name lands in the side, the label keeps the whole text, the other

@@ -21,6 +21,8 @@
 //! color requests, after the option's score) and the upgrade's `choice`.
 
 use crate::agent::{Agent, Answer, Ask, Plan};
+use crate::block;
+use crate::dodge::DodgeContext;
 use crate::flanks::{BANDS, Flanks};
 use crate::style::Style;
 use crate::thumb::{Thumb, enemy_tiles, hero_positions, hex, validate_target};
@@ -272,7 +274,7 @@ fn names_a_color(req: &Request) -> bool {
 }
 
 /// A request number (the option `i`'s metadata, under Python's key).
-fn option_int(req: &Request, i: usize, key: &str) -> Option<i32> {
+pub(crate) fn option_int(req: &Request, i: usize, key: &str) -> Option<i32> {
     let info = req.option_info.get(i)?;
     info.metadata
         .iter()
@@ -590,8 +592,20 @@ impl Thumb {
                     self.covered(|c| c.hit("answer:unit:allies_only"));
                     return 1.0;
                 }
-                let score =
+                let mut score =
                     entity(&option).map_or(0.0, |e| unit_id_score(game, st, e, team, &sc.style));
+                if sc.style.block_target != 0.0
+                    && let Some(e) = entity(&option)
+                    && let Some(value) = attack_pick_value(st)
+                {
+                    // The attack being aimed: a hero that holds a block is worth less.
+                    let chance =
+                        block::target_chance(game, st, e, value, &mut DodgeContext::new(game));
+                    if chance != 0.0 {
+                        self.covered(|c| c.hit("answer:attack_target:block"));
+                    }
+                    score -= sc.style.block_target * chance;
+                }
                 if score == 0.0
                     && let Some(e) = entity(&option)
                     && !st.entities[e as usize].kind.is_unit()
@@ -934,7 +948,22 @@ impl Thumb {
             return fallback;
         };
         let range = compute_card_stats(game, st, st.hero_entity(hero), card).range;
-        let mut best: Option<f64> = None;
+        // The best target, and the chance that it blocks (what the style folds in).
+        let nudged = sc.style.block_menu != 0.0 || sc.style.block_target != 0.0;
+        let mut ctx = DodgeContext::new(game);
+        let mut best: Option<(f64, f64)> = None;
+        let mut consider = |target: EntityId, ctx: &mut DodgeContext| {
+            let mut s = unit_id_score(game, st, target, source_team, &sc.style);
+            let mut p = 0.0;
+            if nudged {
+                p = block::target_chance(game, st, target, attack_value, ctx);
+                s -= sc.style.block_target * p;
+            }
+            // The same score: the target that blocks less.
+            if best.is_none_or(|(b, bp)| s > b || (s == b && p < bp)) {
+                best = Some((s, p));
+            }
+        };
         for (h, g) in game.heroes.iter().enumerate() {
             if g.team == source_team {
                 continue;
@@ -947,18 +976,16 @@ impl Thumb {
             };
             for target in targets {
                 if validate_target(game, st, source, target, range) {
-                    let s = unit_id_score(game, st, target, source_team, &sc.style);
-                    best = Some(best.map_or(s, |b| b.max(s)));
+                    consider(target, &mut ctx);
                 }
             }
         }
         for &target in st.minions[source_team.other().index()].iter() {
             if validate_target(game, st, source, target, range) {
-                let s = unit_id_score(game, st, target, source_team, &sc.style);
-                best = Some(best.map_or(s, |b| b.max(s)));
+                consider(target, &mut ctx);
             }
         }
-        let Some(best) = best else {
+        let Some((best, chance)) = best else {
             // Nothing to hit from here: the attack would end the turn as a hold, unless the
             // text walks first (Combat Reflexes: "Before the attack: you may move 1 space"),
             // read as planning reads it. Without this the card planned as an attack walked, 75
@@ -972,10 +999,12 @@ impl Thumb {
         };
         if has_card_text {
             self.covered(|c| c.hit("answer:attack:card_text"));
-            return fallback;
+            // The text may do its work blocked or not: it keeps the flat priority, less the chance of
+            // the block times the knob.
+            return fallback - sc.style.block_menu * chance;
         }
         self.covered(|c| c.hit("answer:attack:plain"));
-        fallback + f64::from(attack_value) / 10.0 + best / 10.0
+        fallback + f64::from(attack_value) / 10.0 + best / 10.0 - sc.style.block_menu * chance
     }
 
     // --- o upgrade ---------------------------------------------------------------------------
@@ -1101,6 +1130,28 @@ impl Agent for Thumb {
 
     fn wants_numbers(&self) -> bool {
         true
+    }
+}
+
+/// The attack's value when the request picks its target (`AttackSequence`: the context holds the
+/// damage, and the reaction window is next on the stack); `None` for any other request, and for an
+/// attack that picks its target another way (a text's own selection, an optional attack).
+fn attack_pick_value(st: &State) -> Option<i32> {
+    let n = st.stack.len();
+    let Step::Select(select) = &st.stack.last()?.step else {
+        return None;
+    };
+    if select.prompt.text != "Select Attack Target"
+        || !matches!(
+            st.stack.get(n.checked_sub(2)?)?.step,
+            Step::ReactionWindow { .. }
+        )
+    {
+        return None;
+    }
+    match st.ctx.get(Key::AttackDamage)? {
+        goa2::engine::context::Val::Int(v) => i32::try_from(*v).ok(),
+        _ => None,
     }
 }
 
