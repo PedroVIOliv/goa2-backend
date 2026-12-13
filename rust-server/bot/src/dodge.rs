@@ -36,6 +36,14 @@ impl DodgeContext {
             risky: 0,
         }
     }
+
+    /// The decks the public supports for the enemy hero `h`, worked out once per scoring (`None`:
+    /// no deck is supported). The block chance (`block`) reads them too.
+    pub(crate) fn loadouts_of(&mut self, game: &Game, st: &State, h: u8) -> Option<&[Vec<CardId>]> {
+        self.loadouts[h as usize]
+            .get_or_insert_with(|| knowledge::public_loadouts(game, st, h))
+            .as_deref()
+    }
 }
 
 /// `_attack_dodge_risk_penalty`: the risk of the safest target among the legal targets (0 if some

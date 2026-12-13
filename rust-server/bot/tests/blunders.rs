@@ -739,3 +739,130 @@ fn the_knob_leaves_equal_cards_and_the_silver_ones_alone() {
     });
     assert_eq!(seen, 1);
 }
+
+// --- Attacks into a block: the knobs on the decisions of the recorded games ---------------------
+
+/// Every recorded game of the folder, the humans' and the bots', and game a6525d02dc66 (the notebook's
+/// "attacks into a block").
+const RECORDED: [&str; 13] = [
+    "076f224b79f2",
+    "206835618227",
+    "34bff6e70583",
+    "41e5a8172cbe",
+    "44c0f0bad03c",
+    "4aa7a270ccab",
+    "8ea6a1597695",
+    "945212ee020c",
+    "9d432a79c6de",
+    "a6525d02dc66",
+    "ab482f6d7775",
+    "e0c5bcd33d9f",
+    "fd88f5cd1711",
+];
+
+/// The block knobs at `weight`, the rest as the legacy rule of thumb.
+fn blocks(plan: f64, menu: f64, target: f64) -> Style {
+    Style {
+        block_plan: plan,
+        block_menu: menu,
+        block_target: target,
+        ..Style::legacy()
+    }
+}
+
+/// The scores the rule of thumb gives the options of the pending request, when a hero is asked.
+fn request_scores(game: &Game, st: &State, style: Style) -> Option<(ReqKind, Vec<f64>)> {
+    let req = st.request.as_ref()?;
+    let goa2::engine::Player::Hero(hero) = req.player else {
+        return None;
+    };
+    let mut thumb = Thumb::new(game, 7, Config::live()).with_style(style);
+    let mut scores = Vec::new();
+    let ask = Ask {
+        request: req,
+        owned: &[hero],
+        owner: hero,
+    };
+    thumb.answer_scored(game, st, &ask, Some(&mut scores))?;
+    Some((
+        req.kind,
+        scores.into_iter().map(|s| s.unwrap_or(0.0)).collect(),
+    ))
+}
+
+/// What a knob may do to a score: take off at most its weight, never add, and nothing at all while it is
+/// 0. Over every planning, every action menu and every pick of a unit in the recorded games, with each
+/// knob alone at 3: some score drops (the knob is read where it should be) and none moves any other way.
+#[test]
+fn a_block_knob_only_takes_points_off_and_no_more_than_its_weight() {
+    let weight = 3.0;
+    // plan, menu, target: the kinds of request each one may change.
+    let knobs: [(&str, Style, &[ReqKind]); 3] = [
+        ("plan", blocks(weight, 0.0, 0.0), &[]),
+        ("menu", blocks(0.0, weight, 0.0), &[ReqKind::ChooseAction]),
+        (
+            "target",
+            blocks(0.0, 0.0, weight),
+            // (and the plain attack's score reads the best target's, a tenth of it)
+            &[
+                ReqKind::SelectUnit,
+                ReqKind::SelectUnitOrToken,
+                ReqKind::ChooseAction,
+            ],
+        ),
+    ];
+    let mut drops = [0u32; 3];
+    let mut compared = [0u32; 3];
+    for name in RECORDED {
+        walk_records(name, |game, st, record| {
+            let is_commit = record.get("type").and_then(Value::as_str) == Some("commit");
+            for (k, (label, style, kinds)) in knobs.iter().enumerate() {
+                let (old, new) = if is_commit && *label == "plan" {
+                    let who = record.get("hero").and_then(Value::as_str).unwrap_or("");
+                    let Some(hero) = game.heroes.iter().position(|g| g.id == who) else {
+                        continue;
+                    };
+                    let score = |style: Style| {
+                        let mut thumb = Thumb::new(game, 7, Config::live()).with_style(style);
+                        let mut out = Vec::new();
+                        thumb.score_hand(game, st, hero as u8, &mut out);
+                        out
+                    };
+                    (score(Style::legacy()), score(*style))
+                } else if !is_commit && *label != "plan" {
+                    let (Some((kind, old)), Some((_, new))) = (
+                        request_scores(game, st, Style::legacy()),
+                        request_scores(game, st, *style),
+                    ) else {
+                        continue;
+                    };
+                    if !kinds.contains(&kind) {
+                        assert_eq!(old, new, "{name}: {label} changed a {kind:?}");
+                        continue;
+                    }
+                    (old, new)
+                } else {
+                    continue;
+                };
+                assert_eq!(old.len(), new.len());
+                for (o, n) in old.iter().zip(&new) {
+                    compared[k] += 1;
+                    assert!(
+                        *n <= *o + 1e-9 && *n >= *o - weight - 1e-9,
+                        "{name}: the {label} knob moved {o} to {n}"
+                    );
+                    drops[k] += u32::from(*n < *o - 1e-9);
+                }
+            }
+        });
+    }
+    println!("scores compared {compared:?}, lowered {drops:?} (plan, menu, target)");
+    for (k, (label, ..)) in knobs.iter().enumerate() {
+        assert!(
+            compared[k] > 100,
+            "{label}: {} scores compared",
+            compared[k]
+        );
+        assert!(drops[k] > 0, "{label}: no score was ever lowered");
+    }
+}

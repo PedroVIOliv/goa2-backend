@@ -200,6 +200,25 @@ knobs! {
     /// `move_gain`. Scaled by the later turns like `keep_attack`. (Blunder notebook, 12/12: all
     /// five bots opened with the blue card.)
     keep_move: 0.3, 0.0, 1.0;
+
+    // --- The attack that the defender is likely to block (the blunder notebook's "attacks into a
+    // block"). Each is a number of points taken off, times the chance that the defender holds a card
+    // that blocks (`block::block_chance`: the hand's size and the decks the public supports; a minion
+    // never blocks, and neither does a hero with no card in hand). All 0 in `Style::legacy`. ---
+    /// Subtracted from the planning score of an attack card whose best target blocks with this
+    /// chance (against `attack_premium` + value, about 19): between two attack cards, the one that hits
+    /// a minion, or a hero who cannot block, wins. It cannot move a card past a move or a skill (6).
+    block_plan: 1.5, 0.0, 6.0;
+    /// Subtracted from the menu's score of the Attack action by the chance that its best target
+    /// blocks (against 5 for an attack and 4 at most for a move). **Off by default (13/12/2026):** it
+    /// is what turns the Attack into a move or a Hold, and in the league that lost by 7 to 12 points
+    /// at 3 (the rule of thumb's attacks are worth more than their block says: the defender spends
+    /// the card, and the text still runs), by about 2 at 1.5. The range stops at 3 for the styles the
+    /// evolution samples.
+    block_menu: 0.0, 0.0, 3.0;
+    /// Subtracted from a hero's target score (10) by the chance that the hero blocks the attack being
+    /// aimed: a minion, or a hero who cannot block, is aimed at before one who probably does.
+    block_target: 1.5, 0.0, 6.0;
 }
 
 impl Style {
@@ -238,6 +257,9 @@ impl Style {
             flee: 0.0,
             spread: 0.0,
             pocket: 0.0,
+            block_plan: 0.0,
+            block_menu: 0.0,
+            block_target: 0.0,
             ..Style::default()
         }
     }
@@ -364,7 +386,8 @@ mod tests {
     /// `legacy` is the default with the card economy and the places off, and nothing else: the knobs
     /// that price a card's worth in a later turn, the band and the pocket are 0, every other knob is
     /// the default's. (`flee` is 0 in the default too: it lost in the league; and `spread`: it held
-    /// the live search in base.)
+    /// the live search in base; and `block_menu`: it lost in the league. The other two block knobs
+    /// are on in the default and 0 in `legacy`.)
     #[test]
     fn legacy_is_the_default_without_the_card_economy() {
         let economy = [
@@ -376,12 +399,19 @@ mod tests {
             "flee",
             "spread",
             "pocket",
+            "block_plan",
+            "block_menu",
+            "block_target",
         ];
         let (old, new) = (Style::legacy().values(), Style::default().values());
         for ((&(name, ..), old), new) in Style::KNOBS.iter().zip(old).zip(new) {
             if economy.contains(&name) {
                 assert_eq!(old, 0.0, "{name}");
-                assert_eq!(new == 0.0, matches!(name, "flee" | "spread"), "{name}");
+                assert_eq!(
+                    new == 0.0,
+                    matches!(name, "flee" | "spread" | "block_menu"),
+                    "{name}"
+                );
             } else {
                 assert_eq!(old, new, "{name}");
             }

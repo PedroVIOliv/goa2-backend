@@ -798,6 +798,13 @@ pub fn behaviour_table(rows: &[(String, Behaviour)]) -> String {
         "  {:>6} {:>6} {:>6} {:>8}  {:>5} {:>5} {:>5} {:>5}  {:>6} {:>6} {:>6}",
         "P/game", "S/game", "bands", "pocket/g", "atk T1", "T2", "T3", "T4", "hold", "walk", "fast"
     );
+    // The attacks on heroes: how many per game, the share blocked, how many per game the attacker could
+    // expect to be blocked, and the attacker's mean estimate of that.
+    let _ = write!(
+        out,
+        "  {:>6} {:>6} {:>6} {:>6}",
+        "hatk/g", "blkd", "lik/g", "p(blk)"
+    );
     for ending in Ending::ALL {
         let _ = write!(out, "  {:>9}", ending.name());
     }
@@ -849,6 +856,14 @@ pub fn behaviour_table(rows: &[(String, Behaviour)]) -> String {
             num(shares.map(|s| 100.0 * s[1]), 0, "%"),
             num(shares.map(|s| 100.0 * s[2]), 0, "%")
         );
+        let _ = write!(
+            out,
+            "  {:>6} {:>6} {:>6} {:>6}",
+            num(b.hero_attacks_per_game(), 2, ""),
+            num(b.blocked_share().map(|s| 100.0 * s), 0, "%"),
+            num(b.likely_per_game(), 2, ""),
+            num(b.mean_chance().map(|s| 100.0 * s), 0, "%")
+        );
         for slot in 0..Ending::ALL.len() {
             if b.games == 0 {
                 let _ = write!(out, "  {:>9}", "-");
@@ -869,7 +884,7 @@ pub fn behaviour_table(rows: &[(String, Behaviour)]) -> String {
     );
     let _ = writeln!(
         out,
-        "P/game: attack cards (gold or red) committed with nothing to hit, then spent on a plain move while the hand held a card that moved more hexes or had a skill that does something; S/game: skills played that left the game as it was (no answer path the player could still take changed a unit's place, the coins, cards, markers or effects); bands: the bands of the battle zone (three, across the lane) that a team of two or more heroes has a hero in at the end of round 1, on the mean per team (3.00 is a team of three on three sides); pocket/g: the turns, per game, a hero ended on a jungle tile that no tile outside the jungle touches; atk T1-T4: share of the cards committed in each turn of the round that were attack cards; hold, walk, fast: of the first menus of the game (round 1, turn 1) that offer the fast travel, the share answered with a Hold, a Movement and a Fast Travel"
+        "P/game: attack cards (gold or red) committed with nothing to hit, then spent on a plain move while the hand held a card that moved more hexes or had a skill that does something; S/game: skills played that left the game as it was (no answer path the player could still take changed a unit's place, the coins, cards, markers or effects); bands: the bands of the battle zone (three, across the lane) that a team of two or more heroes has a hero in at the end of round 1, on the mean per team (3.00 is a team of three on three sides); pocket/g: the turns, per game, a hero ended on a jungle tile that no tile outside the jungle touches; atk T1-T4: share of the cards committed in each turn of the round that were attack cards; hold, walk, fast: of the first menus of the game (round 1, turn 1) that offer the fast travel, the share answered with a Hold, a Movement and a Fast Travel; hatk/g: attacks per game that reached an enemy hero's defense (the defender chose a card or passed); blkd: the share of them the defender blocked; lik/g: per game, those the attacker could expect to be blocked (its estimate from the defender's hand size and the decks the public supports is 70% or more); p(blk): the mean of that estimate over the attacks"
     );
     if searched {
         let _ = writeln!(

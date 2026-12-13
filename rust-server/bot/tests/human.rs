@@ -164,3 +164,27 @@ fn the_rule_of_thumb_beats_chance_on_plans_actions_and_zones() {
         );
     }
 }
+
+/// The attacks that reached a hero's defense are counted for the humans' heroes and the bots' of the
+/// recorded games, and the counts agree: the blocked are among the attacks, the likely among them
+/// too, and an attack the attacker could expect to be blocked is blocked far more often than not (the
+/// estimate is read off the public decks and the hand's size, and the engine is the judge).
+#[test]
+fn the_attacks_on_heroes_are_counted_and_the_blocks_add_up() {
+    let report = run(&REPLAYS, &["thumb:brawler"]);
+    for (who, b) in [("humans", &report.human), ("bots", &report.others)] {
+        assert!(b.hero_blocked <= b.hero_attacks, "{who}");
+        assert!(b.likely_attacks <= b.hero_attacks, "{who}");
+        assert!(b.likely_blocked <= b.likely_attacks, "{who}");
+        assert!(b.chance_n <= b.hero_attacks, "{who}");
+    }
+    let bots = &report.others;
+    assert!(bots.hero_attacks >= 20, "{}", bots.hero_attacks);
+    assert!(
+        bots.likely_attacks >= 5 && bots.likely_blocked * 10 >= bots.likely_attacks * 8,
+        "{} likely attacks, {} blocked",
+        bots.likely_attacks,
+        bots.likely_blocked
+    );
+    assert!(report.human.hero_attacks > 0);
+}
