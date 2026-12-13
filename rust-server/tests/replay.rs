@@ -225,16 +225,45 @@ fn headers_that_are_unusable_say_why() {
     // Without `rules_version` it is a game from before versioning (version 0).
     let old = Setup::parse(&base("")).unwrap();
     assert_eq!(old.rules_version, 0);
-    let r = build(&old, board(), &catalog(), OPTIONS, 0).err().unwrap();
-    assert_eq!(r, ReplayError::Rules(0));
-    // Another rules version: refused, with the version in the text.
-    let other = Setup::parse(&base(r#","rules_version":9"#)).unwrap();
-    assert!(
-        build(&other, board(), &catalog(), OPTIONS, 0)
-            .err()
+    // Replayed under its own version: the game carries it for the rules to read.
+    assert_eq!(
+        build(&old, board(), &catalog(), OPTIONS, 0)
             .unwrap()
-            .to_string()
-            .contains("rules version 9")
+            .game
+            .rules_version,
+        0
+    );
+    for version in 0..=11 {
+        let line = base(&format!(r#","rules_version":{version}"#));
+        let replayed = build(
+            &Setup::parse(&line).unwrap(),
+            board(),
+            &catalog(),
+            OPTIONS,
+            0,
+        );
+        assert_eq!(replayed.unwrap().game.rules_version, version);
+    }
+    // A version above the current one: refused, with the version in the text.
+    let newer = Setup::parse(&base(r#","rules_version":12"#)).unwrap();
+    let r = build(&newer, board(), &catalog(), OPTIONS, 0)
+        .err()
+        .unwrap();
+    assert_eq!(r, ReplayError::Rules(12));
+    assert!(r.to_string().contains("rules version 12"));
+    // A new game is created under the current version.
+    let (game, _) = goa2::domain::state::create_game(
+        board(),
+        &catalog(),
+        &["Arien"],
+        &["Brogan"],
+        GameType::Quick,
+        7,
+    )
+    .unwrap();
+    assert_eq!(
+        u32::from(game.rules_version),
+        goa2::engine::replay::RULES_VERSION
     );
     // Clock: a header with a valid `time_control` is redone (the clock lives on the server); one
     // that does not validate is an unusable header.

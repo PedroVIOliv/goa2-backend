@@ -223,6 +223,9 @@ pub struct Game {
     /// `cheats_enabled`: the table turns the cheats on at creation (`CHEATS_GOLD`). Only the live game
     /// reads it; training leaves it off.
     pub cheats_enabled: bool,
+    /// The rules version the game was created under (`GameState.rules_version`, see
+    /// `domain::rules_version`). `create_game` sets the current one; a replay sets the header's.
+    pub rules_version: u8,
     /// Some card in the game reads the `turn_discard_log` (Time Capsule, Emmitt's Future Proof): only
     /// then does the turn's discard go to `HeroState::turn_discards`.
     pub tracks_turn_discards: bool,
@@ -535,6 +538,13 @@ pub struct Marker {
 }
 
 impl Game {
+    /// `state.rules_version >= version`: the game plays the rule as it is from that version on (the
+    /// constants of `domain::rules_version`); below it, the rule's old branch.
+    #[inline]
+    pub fn rules_since(&self, version: u8) -> bool {
+        self.rules_version >= version
+    }
+
     /// Turns the bot-only offer filter on for these seats (hero indices) and off for the others.
     pub fn set_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
         self.offer_filter = seats
@@ -972,6 +982,7 @@ pub fn create_game(
         seed,
         starting_lives: lives,
         cheats_enabled: false,
+        rules_version: crate::domain::rules_version::CURRENT,
         tracks_turn_discards: false,
         tracks_reveals: false,
         offer_filter: 0,

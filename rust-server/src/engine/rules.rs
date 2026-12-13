@@ -725,14 +725,17 @@ pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
 }
 
 /// `is_passable_token(state, hex, moved_ids)` with the moved piece: the mine lets units through,
-/// not a moved token (`TOKENS_CANNOT_CROSS_MINES`, Widget's Pyro).
+/// not a moved token (`TOKENS_CANNOT_CROSS_MINES`, Widget's Pyro). Before that version a moved
+/// token crossed a mine like a unit.
 pub fn is_passable_token_for(
+    game: &Game,
     st: &State,
     t: crate::domain::board::TileId,
     moved: Option<EntityId>,
 ) -> bool {
     is_passable_token(st, t)
-        && !moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_)))
+        && !(game.rules_since(crate::domain::rules_version::TOKENS_CANNOT_CROSS_MINES)
+            && moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_))))
 }
 
 /// `find_reachable_hexes` (BFS; obstacle tiles crossable only by a mine).
@@ -803,7 +806,7 @@ pub fn find_reachable(
             if obstacle {
                 // `get_traversable_neighbors` already discards an obstacle that is not a mine.
                 visited[word] |= bit;
-                if is_passable_token_for(st, nb, moved) {
+                if is_passable_token_for(game, st, nb, moved) {
                     queue.push((nb, dist + 1));
                 }
                 continue;
@@ -1016,7 +1019,7 @@ pub fn validate_movement_path(
             if !pass_through
                 && nb != end
                 && is_obstacle_for_actor(game, st, nb, actor)
-                && !is_passable_token_for(st, nb, moved)
+                && !is_passable_token_for(game, st, nb, moved)
             {
                 continue;
             }
