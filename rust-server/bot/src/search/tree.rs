@@ -27,6 +27,11 @@ pub(crate) struct Node {
     pub(crate) total_sq: f64,
     head: u32,
     children: u16,
+    /// Some visit reached this node by a detour: not as the very next decision of the same hero's
+    /// action, but after another hero acted or the turn changed (`Engine::follows`). Only the root's
+    /// children are marked, and `lock::line` reads only the ones that are not. (It fits in the node's
+    /// padding: the size stays 32 bytes.)
+    pub(crate) detour: bool,
 }
 
 impl Node {
@@ -37,6 +42,7 @@ impl Node {
             total_sq: 0.0,
             head: NONE,
             children: 0,
+            detour: false,
         }
     }
 
@@ -126,6 +132,12 @@ impl Tree {
             at = edge.next;
             Some((edge.key, edge.child))
         })
+    }
+
+    /// Notes that a visit reached `node` by a detour (`Node::detour`).
+    #[inline]
+    pub(crate) fn mark_detour(&mut self, node: NodeId) {
+        self.nodes[node as usize].detour = true;
     }
 
     /// `Node.update`.
@@ -367,6 +379,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(pick, 1, "the unvisited child is worth infinity");
+    }
+
+    /// The detour flag lives in the node's padding: the arena (`iterations + 1` nodes) weighs what it did.
+    #[test]
+    fn a_node_stays_at_32_bytes() {
+        assert_eq!(size_of::<Node>(), 32);
+    }
+
+    #[test]
+    fn a_detour_is_marked_for_good() {
+        let mut tree = Tree::default();
+        tree.reset(4);
+        let legal = keys(2);
+        let mut rng = PyRandom::from_int(2);
+        let (_, child) = tree.expand(ROOT, &legal, &mut rng, Some(&[0, 1])).unwrap();
+        assert!(!tree.node(child).detour);
+        tree.mark_detour(child);
+        tree.update(child, 0.5);
+        assert!(tree.node(child).detour);
     }
 
     #[test]

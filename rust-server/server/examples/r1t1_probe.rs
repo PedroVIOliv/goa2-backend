@@ -6,7 +6,9 @@
 //!                   [seeds (8)] [kind#n (ChooseAction#0)]
 //! `kind#n` is the request kind to stop at, and which of the hero's requests of that kind in the turn.
 //! Environment: `STYLE` is a JSON of knobs over the default style (`{"spread":2}` was the live game's),
-//! `FLAT` reads the options by their means as before 12/12 (`SearchBot::without_lines`), `ROLL` plays the
+//! `FLAT` reads the options by their means as before 12/12 (`SearchBot::without_lines`), `ANY` reads the best
+//! line whatever it is, as on 12/12 (`SearchBot::with_any_line`; the server's reads only the next step of the
+//! action: a branch's `line` says whether the lock may read it), `ROLL` plays the
 //! rule of thumb alone to the end of round 1 after each option and prints where the heroes end.
 //! One worker (the live server's brain has two): the numbers are the search's, not the server's.
 use goa2::domain::board::Board;
@@ -166,6 +168,8 @@ fn main() {
                 );
                 if std::env::var("FLAT").is_ok() {
                     bot.without_lines();
+                } else if std::env::var("ANY").is_ok() {
+                    bot.with_any_line();
                 }
                 let owned = [h];
                 let answer = match req {
@@ -190,7 +194,7 @@ fn main() {
                         .map(|(_, s)| s.q())
                         .fold(f64::NEG_INFINITY, f64::max);
                     line += &format!(
-                        " {}: n{} q{:.3} (most-visited below {:.3}, best below {:.3}, {} below)",
+                        " {}: n{} q{:.3} (most-visited below {:.3}, best below {:.3}, {} below, line {})",
                         match b.key {
                             Key::Card(c) => game.cards[c as usize].id.clone(),
                             other => format!("{other:?}"),
@@ -199,7 +203,8 @@ fn main() {
                         b.stat.q(),
                         most.map_or(f64::NAN, |(_, s)| s.q()),
                         best,
-                        b.below.len()
+                        b.below.len(),
+                        if b.next_step { "next step" } else { "detour" }
                     );
                 }
                 println!("{line} | priors {:.3?}", bot.root_priors());

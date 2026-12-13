@@ -57,10 +57,11 @@ Plays the live server's bot against itself, every seat built by the server's own
 SearchConfig::classic, the network as the leaf, root-parallel workers, a decision deadline), with the
 lock off on the sides that say so. Each seed plays twice, seats swapped.
 
-  --sides A,B,...     the sides, each live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME]: `@N` its simulations per
+  --sides A,B,...     the sides, each live[@N][:nolock][:flat][:anyline][:nokeep][:noblock][:spread][+NAME]: `@N` its simulations per
                       decision and per worker (default --iterations), `:nolock` the lock off (the most
                       robust child is played), `:flat` the lock reads an option's mean, not its best
-                      line (before 12/12), `:nokeep` the rule of thumb does not keep the blue card
+                      line (before 12/12), `:anyline` the lock reads the best line whatever it is, as
+                      on 12/12 (now only the next step of the same action counts, since 13/12), `:nokeep` the rule of thumb does not keep the blue card
                       for later when it fast travels (before 12/12; `live:flat:nokeep` is the old
                       live bot), `:noblock` the rule of thumb does not fold the chance of a block into
                       its attacks (the three `block_*` knobs at 0: before 13/12), `:spread` the round 1 band term on (`Style::spread` 2: the style of the
@@ -106,6 +107,9 @@ struct Side {
     /// The lock reads an option's best line (`SearchConfig::best_line`, the live server's); `:flat`
     /// takes it off, so an option is worth its mean as before 12/12/2026.
     line: bool,
+    /// The best line is read as on 12/12/2026, whatever the child below is (`Lines::Any`); `:anyline`.
+    /// The server's reads only the next step of the same action (`Lines::NextStep`).
+    any_line: bool,
     /// The rule of thumb spends the green card on the fast travel (`Style::keep_move`, the live
     /// server's); `:nokeep` takes it off.
     keep: bool,
@@ -119,16 +123,19 @@ struct Side {
     net: Option<String>,
 }
 
-/// `live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME]` (the colon suffixes in any order, after the `@N`). The
+/// `live[@N][:nolock][:flat][:anyline][:nokeep][:noblock][:spread][+NAME]` (the colon suffixes in any order, after the `@N`). The
 /// `+NAME` comes off first, as the league's entrants do.
 fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
     let (mut rest, net) = split_net_suffix(text);
     let (mut lock, mut line, mut keep, mut blocks, mut spread) = (true, true, true, true, false);
+    let mut any_line = false;
     loop {
         if let Some(r) = rest.strip_suffix(":nolock") {
             (rest, lock) = (r, false);
         } else if let Some(r) = rest.strip_suffix(":flat") {
             (rest, line) = (r, false);
+        } else if let Some(r) = rest.strip_suffix(":anyline") {
+            (rest, any_line) = (r, true);
         } else if let Some(r) = rest.strip_suffix(":nokeep") {
             (rest, keep) = (r, false);
         } else if let Some(r) = rest.strip_suffix(":noblock") {
@@ -152,7 +159,7 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
     };
     if name != "live" {
         return Err(format!(
-            "{text:?} is not a side: live[@N][:nolock][:flat][:nokeep][:noblock][:spread][+NAME] (+NAME last)"
+            "{text:?} is not a side: live[@N][:nolock][:flat][:anyline][:nokeep][:noblock][:spread][+NAME] (+NAME last)"
         ));
     }
     Ok(Side {
@@ -160,6 +167,7 @@ fn parse_side(text: &str, default_iterations: u32) -> Result<Side, String> {
         iterations,
         lock,
         line,
+        any_line,
         keep,
         blocks,
         spread,
@@ -518,6 +526,8 @@ fn live_brain(
         }
         if !side.line {
             bot.without_lines();
+        } else if side.any_line {
+            bot.with_any_line();
         }
     }
     Ok(brain)
@@ -1196,6 +1206,15 @@ mod tests {
         for bad in ["live:keep", "live:nokeep@64", "live:flat+armA:nokeep"] {
             assert!(parse_side(bad, 200).is_err(), "{bad:?} parsed");
         }
+    }
+
+    /// `:anyline` reads the best line as 12/12 did; the server's side reads the next step only.
+    #[test]
+    fn the_twelfth_reading_is_anyline() {
+        let any = |text: &str| parse_side(text, 200).expect("side").any_line;
+        assert!(!any("live"));
+        assert!(any("live:anyline"));
+        assert!(any("live@50:nokeep:anyline+armA"));
     }
 
     /// `:noblock` takes off the chance of a block in the rule of thumb's attacks, in any order with the
