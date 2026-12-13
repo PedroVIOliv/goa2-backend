@@ -9,7 +9,7 @@
 
 use crate::data::Action;
 use crate::domain::board::{Hex, Team};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::domain::state::{CardId, CardInst, EntityId, EntityKind, Game, State};
 use crate::engine::{Player, ReqKind, Request, Sel};
 use serde_json::{Map, Value, json};
 
@@ -632,6 +632,8 @@ fn upgrade_players(game: &Game, st: &State) -> Value {
 pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
+    // Rules version 2 and below overwrite the printed initiative (`CardInst::PRINTED`).
+    let printed = inst.initiative_override >= CardInst::PRINTED;
     let print = crate::data::card_print(&def.id);
     let secondary: Map<String, Value> = def
         .secondary_actions
@@ -648,7 +650,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "secondary_actions": secondary,
         "effect_id": def.effect_id,
         "effect_text": print.and_then(|p| p.effect_text.as_deref()),
-        "initiative": def.initiative,
+        "initiative": if printed { (inst.initiative_override & !CardInst::PRINTED) as i8 } else { def.initiative },
         "state": inst.state,
         "is_facedown": inst.facedown,
         "starts_in_deck": def.starts_in_deck,
@@ -666,7 +668,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "metadata": {},
     });
     // `exclude_if=lambda v: v is None`: only appears with Hurry Up! on top of the card.
-    if inst.initiative_override != 0 {
+    if inst.initiative_override != 0 && !printed {
         card["initiative_override"] = json!(inst.initiative_override);
     }
     card

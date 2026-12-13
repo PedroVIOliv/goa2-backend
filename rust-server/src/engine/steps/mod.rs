@@ -404,11 +404,18 @@ pub enum Step {
     ScheduleActionControl {
         hero_key: Key,
     },
-    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): only in rules version 3 and up
-    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), and the engine only plays version 11.
+    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): from rules version 3 on
+    /// (`HURRY_UP_INITIATIVE_OVERRIDE`) an override on the card; before it the printed initiative is
+    /// overwritten and a delayed trigger writes it back.
     SetCardInitiative {
         hero_key: Key,
         value: u8,
+    },
+    /// `RestoreCardInitiativeStep` (`steps/cards.py`): the delayed trigger of the old Hurry Up!, which
+    /// writes the card's printed initiative back.
+    RestoreCardInitiative {
+        card: CardId,
+        original: u8,
     },
     // steps/combat.py
     CheckMinionProtection {
@@ -1201,7 +1208,10 @@ impl Step {
                 crate::engine::active::schedule_action_control(*hero_key, game, st)
             }
             Step::SetCardInitiative { hero_key, value } => {
-                cards::set_card_initiative(*hero_key, *value, st)
+                cards::set_card_initiative(*hero_key, *value, game, st)
+            }
+            Step::RestoreCardInitiative { card, original } => {
+                cards::restore_card_initiative(*card, *original, game, st)
             }
             Step::CheckMinionProtection {
                 minion,

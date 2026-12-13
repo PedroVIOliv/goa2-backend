@@ -764,7 +764,10 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
             e.is_active = true;
         }
     }
-    if e.origin_action_type == Some(Action::Attack) {
+    // Before `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION` the effect did not keep the attack's flag.
+    if e.origin_action_type == Some(Action::Attack)
+        && game.rules_since(crate::domain::rules_version::ATTACK_IMMUNITY_COVERS_WHOLE_ACTION)
+    {
         e.origin_attack_is_basic = Some(crate::engine::combat::attack_is_basic(
             game,
             st,

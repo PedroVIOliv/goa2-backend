@@ -7,10 +7,20 @@
 
 /// Fast Travel / Clear may replace a re-performed primary.
 pub const REPERFORM_OFFERS_REPLACEMENT: u8 = 1;
+/// Attack immunity covers every effect of the attack, from its first choice on (the performed card
+/// says whether it is basic, and the effect keeps the flag of the attack that created it).
+pub const ATTACK_IMMUNITY_COVERS_WHOLE_ACTION: u8 = 2;
+/// Hurry Up! sets an override on the card while it is unresolved (before: it overwrote the printed
+/// initiative and a delayed trigger restored it).
+pub const HURRY_UP_INITIATIVE_OVERRIDE: u8 = 3;
+/// "If the target is (not) defeated" reads the defeat log (before: `block_succeeded`).
+pub const TARGET_DEFEAT_LOG: u8 = 4;
 /// "Empty" is not an obstacle for the performer (Dodger).
 pub const EMPTY_MEANS_NOT_OBSTACLE: u8 = 5;
 /// Mines are passable only for units, not for a moved token (Widget's Pyro).
 pub const TOKENS_CANNOT_CROSS_MINES: u8 = 6;
+/// The turn's effects last through the end-of-turn closing steps (before: they ended first).
+pub const THIS_TURN_OUTLASTS_END_OF_TURN: u8 = 7;
 /// Rune Sigils' bird offers adjacent units and minions together.
 pub const SIGILS_BIRD_SINGLE_TARGET_PROMPT: u8 = 8;
 /// Rolling Stone's budget skips spaces that count as obstacles.

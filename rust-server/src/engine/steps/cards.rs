@@ -3,7 +3,7 @@
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
 use crate::domain::rules_version;
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, Phase, State};
+use crate::domain::state::{CardId, CardInst, EntityId, EntityKind, Game, HeroState, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
 use crate::engine::active;
@@ -440,11 +440,12 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
     StepResult::done()
 }
 
-/// `SetCardInitiativeStep` (`steps/cards.py`, rules version 3 and up): the turn's card of the hero of the
-/// key, not yet resolved, gets `value` as printed initiative (the other initiative changes
-/// keep adding) until the card changes state.
+/// `SetCardInitiativeStep` (`steps/cards.py`): the turn's card of the hero of the key, not yet
+/// resolved, gets `value` as printed initiative (the other initiative changes keep adding). From
+/// `HURRY_UP_INITIATIVE_OVERRIDE` on it lasts until the card changes state; before it the printed
+/// value is overwritten until a delayed trigger of the turn writes it back.
 #[inline(never)]
-pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResult {
+pub fn set_card_initiative(hero_key: Key, value: u8, game: &Game, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.entity(hero_key) else {
         return StepResult::done();
     };
@@ -457,7 +458,11 @@ pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResu
     if st.cards[card as usize].state != CardState::Unresolved {
         return StepResult::done();
     }
-    st.cards[card as usize].initiative_override = value;
+    if game.rules_since(rules_version::HURRY_UP_INITIATIVE_OVERRIDE) {
+        st.cards[card as usize].initiative_override = value;
+    } else {
+        overwrite_until_end_of_turn(card, value, game, st);
+    }
     let actor = st.current_actor;
     st.emit(|| {
         GameEvent::new(EventType::EffectCreated)
@@ -467,6 +472,55 @@ pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResu
             .meta("card_id", V::Card(card))
             .meta("value", i32::from(value))
     });
+    StepResult::done()
+}
+
+/// `SetCardInitiativeStep._overwrite_until_end_of_turn`: the printed initiative becomes `value` and a
+/// THIS_TURN delayed trigger, sourced from whoever acts, writes the old one back when the turn ends. Like
+/// any effect sourced from the actor it is cancelled, without its steps, if that hero is defeated first:
+/// then the card keeps the new initiative for the rest of the game.
+#[cold]
+#[inline(never)]
+fn overwrite_until_end_of_turn(card: CardId, value: u8, game: &Game, st: &mut State) {
+    let original = rules::effective_initiative(game, st, card) as u8;
+    st.cards[card as usize].initiative_override = CardInst::PRINTED | value;
+    // Python's source is "system" with nobody acting, which no Hurry Up! reaches (a card's step).
+    let Some(actor) = st.current_actor else {
+        return;
+    };
+    let delayed = active::ActiveEffect {
+        source: actor,
+        is_active: true,
+        finishing_steps: vec![Step::RestoreCardInitiative { card, original }.into()],
+        ..active::ActiveEffect::new(
+            active::EffectType::DelayedTrigger,
+            active::EffectScope {
+                shape: active::Shape::Global,
+                range: 0,
+                origin: None,
+                affects: active::AffectsFilter::AllUnits,
+            },
+            active::DurationType::ThisTurn,
+        )
+    };
+    active::create_effect(game, st, delayed);
+}
+
+/// `RestoreCardInitiativeStep`: writes the printed initiative back (what it was when Hurry Up! came).
+#[cold]
+#[inline(never)]
+pub fn restore_card_initiative(
+    card: CardId,
+    original: u8,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    st.cards[card as usize].initiative_override =
+        if i16::from(original) == i16::from(game.cards[card as usize].initiative) {
+            0
+        } else {
+            CardInst::PRINTED | original
+        };
     StepResult::done()
 }
 
