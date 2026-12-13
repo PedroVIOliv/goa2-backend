@@ -11,8 +11,8 @@ use super::lock::{self, Stat};
 use super::prior;
 use super::tree::{NodeId, ROOT, Rule, Tree};
 use super::{
-    Control, Outcome, Root, RootKind, Scratch, SearchConfig, SearchError, SimTrace, Skipped, Watch,
-    team_of,
+    Control, Lines, Outcome, Root, RootKind, Scratch, SearchConfig, SearchError, SimTrace, Skipped,
+    Watch, team_of,
 };
 use crate::agent::{Answer, Plan};
 use crate::determinize::determinize;
@@ -96,6 +96,27 @@ pub(crate) fn legal_keys(st: &State, decision: Decision, out: &mut Vec<Key>) {
     }
 }
 
+/// Who a root request is for and when: the round, the turn and the hero. A decision that is the next step
+/// of the same action is a request for the same hero, in the same round and turn (`Engine::follows`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Seat {
+    round: u16,
+    turn: u8,
+    hero: u8,
+}
+
+/// The seat of the request that `decision` is, if it is a request for a hero.
+fn seat_of(st: &State, decision: Decision) -> Option<Seat> {
+    match (decision, st.request.as_ref()?.player) {
+        (Decision::Input, Player::Hero(hero)) => Some(Seat {
+            round: st.round,
+            turn: st.turn,
+            hero,
+        }),
+        _ => None,
+    }
+}
+
 /// What a simulation returns for whoever counts.
 struct SimOut {
     child: Option<usize>,
@@ -145,6 +166,9 @@ pub(crate) struct Engine<'a> {
     pub(crate) team: Team,
     /// `context.current_owner_id`: the owner of the last decision seen.
     pub(crate) cur_owner: u8,
+    /// How many times the simulator answered for someone else (an environment request, another hero's
+    /// planning) since the search began; `follows` reads the difference around one move.
+    pub(crate) others: u32,
 }
 
 impl Engine<'_> {
@@ -226,6 +250,7 @@ impl Engine<'_> {
                     return Err(progress("repeated environment input decision", st));
                 }
                 let kind = req.kind;
+                self.others = self.others.wrapping_add(1);
                 match self.thumb.respond(self.game, st, req) {
                     Some(Answer::Sel(sel)) => resp = Some(sel),
                     Some(Answer::Skip) => resp = Some(Sel::Choice(Choice::Skip)),
@@ -249,6 +274,7 @@ impl Engine<'_> {
                 if self.s.guard.repeated_planning(fp, hero, window) {
                     return Err(progress("repeated environment planning decision", st));
                 }
+                self.others = self.others.wrapping_add(1);
                 let plan = self.thumb.choose_planning(self.game, st, hero);
                 self.apply_plan(st, hero, plan)?;
                 continue;
@@ -526,6 +552,41 @@ impl Engine<'_> {
         order.sort_by(|&a, &b| weights[b as usize].total_cmp(&weights[a as usize]));
     }
 
+    // --- the line below a root option ---------------------------------------------------------------
+
+    /// What `follows` needs from before the root's move: the root's seat, if the lock may read lines
+    /// below its options (`Lines::NextStep`), and the count of answers for others. A root that is a
+    /// planning, or a request for a team, never has a line: what follows it is not the same action.
+    fn before_step(&self, st: &State, decision: Decision) -> Option<(Seat, u32)> {
+        if self.cfg.best_line != Lines::NextStep {
+            return None;
+        }
+        seat_of(st, decision).map(|seat| (seat, self.others))
+    }
+
+    /// Notes on the root's child `child` whether the decision `reached` after the move is the next step
+    /// of the same action: the same hero's request, in the same round and turn, and the simulator
+    /// answered for no one in between (no enemy reaction, no other hero's turn). A fast travel's
+    /// destination is; the planning of the next turn, or a teammate's request, is not. One simulation
+    /// that is not marks the node for good: the line is read only if it holds in every world.
+    fn follows(
+        &mut self,
+        child: NodeId,
+        before: Option<(Seat, u32)>,
+        st: &State,
+        reached: Decision,
+    ) {
+        let Some((seat, others)) = before else {
+            if self.cfg.best_line == Lines::NextStep {
+                self.tree.mark_detour(child);
+            }
+            return;
+        };
+        if self.others != others || seat_of(st, reached) != Some(seat) {
+            self.tree.mark_detour(child);
+        }
+    }
+
     // --- a simulation -----------------------------------------------------------------------
 
     fn matches_root(&self, st: &State, decision: Decision, kind: RootKind) -> bool {
@@ -632,7 +693,15 @@ impl Engine<'_> {
                     child_of_root = Some(at);
                 }
                 // `_evaluate_selected_edge`: the move and the continuation.
+                let before = if is_root {
+                    self.before_step(&world, decision)
+                } else {
+                    None
+                };
                 let reached = self.apply_ours(&mut world, decision, Some(legal[at]))?;
+                if is_root {
+                    self.follows(child, before, &world, reached);
+                }
                 value = Some(self.rollout(&mut world, reached)?);
                 break;
             }
@@ -681,8 +750,16 @@ impl Engine<'_> {
             if is_root {
                 child_of_root = Some(at);
             }
+            let before = if is_root {
+                self.before_step(&world, decision)
+            } else {
+                None
+            };
             node = child;
             decision = self.apply_ours(&mut world, decision, Some(legal[at]))?;
+            if is_root {
+                self.follows(child, before, &world, decision);
+            }
         }
 
         let value = match value {
@@ -807,18 +884,22 @@ impl Engine<'_> {
             });
         }
         self.s.root_lines.clear();
-        if self.cfg.best_line {
+        if self.cfg.best_line != Lines::Off {
             for key in legal {
-                let line = self.tree.child(ROOT, *key).and_then(|c| {
-                    lock::line(self.tree.children(c).map(|(_, g)| {
-                        let n = self.tree.node(g);
-                        Stat {
-                            visits: n.visits,
-                            total: n.total,
-                            total_sq: n.total_sq,
-                        }
-                    }))
-                });
+                let line = self
+                    .tree
+                    .child(ROOT, *key)
+                    .filter(|&c| !self.tree.node(c).detour)
+                    .and_then(|c| {
+                        lock::line(self.tree.children(c).map(|(_, g)| {
+                            let n = self.tree.node(g);
+                            Stat {
+                                visits: n.visits,
+                                total: n.total,
+                                total_sq: n.total_sq,
+                            }
+                        }))
+                    });
                 self.s.root_lines.push(line);
             }
         }

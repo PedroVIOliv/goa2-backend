@@ -12,8 +12,8 @@
 //! thumb on their tables.
 
 use flate2::read::GzDecoder;
-use goa2::data::heroes;
-use goa2::domain::board::{Board, Team, TileId};
+use goa2::data::{Action, heroes};
+use goa2::domain::board::{Board, Hex, Team, TileId};
 use goa2::domain::state::{Game, GameType, State};
 use goa2::engine::replay;
 use goa2::engine::session::{GameOptions, selection_from_json};
@@ -21,6 +21,7 @@ use goa2::engine::{ReqKind, Sel};
 use goa2_bot::agent::Move;
 use goa2_bot::driver::Observer;
 use goa2_bot::flanks::Flanks;
+use goa2_bot::search::{Key, Material, SearchBot, SearchBotConfig, SearchConfig};
 use goa2_bot::{Ask, Config, Limits, Style, Thumb, play};
 use serde_json::Value;
 use std::io::Read;
@@ -865,4 +866,151 @@ fn a_block_knob_only_takes_points_off_and_no_more_than_its_weight() {
         );
         assert!(drops[k] > 0, "{label}: no score was ever lowered");
     }
+}
+
+// --- the lock reads a line only when it is the next step of the action (notebook: "The lock read a
+// line that was the next turn's planning") ----------------------------------------------------------
+
+/// The live search (`SearchConfig::classic`, one worker, the material leaf) at hero `hero_id`'s first
+/// request of `kind` in `round`, `turn` (with `kind` `None`, at the hero's first planning of that turn):
+/// each root option's key, whether the lock may read a line below it, and the keys revealed below it.
+fn root_below(
+    name: &str,
+    round: u16,
+    turn: u8,
+    hero_id: &str,
+    kind: Option<ReqKind>,
+) -> Vec<(Key, bool, Vec<Key>)> {
+    let mut found = None;
+    walk_records(name, |game, st, record| {
+        let at = record.get("hero").and_then(Value::as_str) == Some(hero_id)
+            && st.round == round
+            && st.turn == turn
+            && match kind {
+                Some(k) => st.request.as_ref().is_some_and(|q| q.kind == k),
+                None => record.get("type").and_then(Value::as_str) == Some("commit"),
+            };
+        if !at || found.is_some() {
+            return;
+        }
+        let hero = game
+            .heroes
+            .iter()
+            .position(|g| g.id == hero_id)
+            .expect("the hero") as u8;
+        let magnitude = 7u64.to_be_bytes();
+        let base = Config {
+            try_upgrades: false,
+            ..Config::production()
+        };
+        let thumb = |c: Config| Thumb::for_team(game, &magnitude, c);
+        let cfg = SearchBotConfig {
+            search: SearchConfig::classic(400, 2),
+            seed: magnitude.to_vec(),
+            workers: 1,
+            timeout: None,
+        };
+        let mut bot = SearchBot::single(
+            cfg,
+            thumb(base),
+            Some(thumb(Config {
+                exact_cards: true,
+                ..base
+            })),
+            thumb(Config {
+                try_upgrades: true,
+                ..base
+            }),
+            Material,
+        );
+        let owned = [hero];
+        match st.request.as_ref().filter(|_| kind.is_some()) {
+            Some(request) => {
+                let ask = Ask {
+                    request,
+                    owned: &owned,
+                    owner: hero,
+                };
+                bot.decide_answer(game, st, &ask).expect("the search");
+            }
+            None => {
+                bot.decide_plan(game, st, hero).expect("the search");
+            }
+        }
+        found = Some(
+            bot.root_detail()
+                .into_iter()
+                .map(|b| {
+                    let below = b.below.iter().map(|(k, _)| *k).collect();
+                    (b.key, b.next_step, below)
+                })
+                .collect(),
+        );
+    });
+    found.expect("the position is in the game")
+}
+
+fn hex_key(q: i8, r: i8) -> Key {
+    Key::Sel(Sel::Hex(Hex { q, r }))
+}
+
+/// Swift, round 6, turn 4 (game 5b3051a7ad94): after (9,-7) the next decision is the next round's
+/// planning, a card of her hand, not a step of this action; after the other two hexes it is the fast
+/// travel's destination, the very next decision of the same hero. The lock may read a line only below the
+/// two.
+#[test]
+fn the_line_below_a_hex_that_ends_the_turn_is_not_the_next_step() {
+    let roots = root_below("5b3051a7ad94", 6, 4, "hero_swift", Some(ReqKind::SelectHex));
+    assert_eq!(roots.len(), 3, "three hexes: {roots:?}");
+    for (key, next_step, below) in &roots {
+        assert!(!below.is_empty(), "{key:?} revealed nothing below");
+        if *key == hex_key(9, -7) {
+            assert!(!next_step, "(9,-7) reads a line");
+            assert!(
+                below.iter().all(|k| matches!(k, Key::Card(_))),
+                "(9,-7): {below:?}"
+            );
+        } else {
+            assert!(next_step, "{key:?} reads no line");
+            assert!(
+                below
+                    .iter()
+                    .all(|k| matches!(k, Key::Sel(Sel::Hex(_)) | Key::Skip)),
+                "{key:?}: {below:?}"
+            );
+        }
+    }
+}
+
+/// Round 1, turn 1 (game 44c0f0bad03c, Sabina): the fast travel's destinations and the walk's are the next
+/// step of the action, so the lock reads the fast travel by its best line (the fix of 12/12).
+#[test]
+fn the_destinations_of_a_fast_travel_and_a_walk_are_the_next_step() {
+    let roots = root_below(
+        "44c0f0bad03c",
+        1,
+        1,
+        "hero_sabina",
+        Some(ReqKind::ChooseAction),
+    );
+    for action in [Action::FastTravel, Action::Movement] {
+        let (_, next_step, below) = roots
+            .iter()
+            .find(|(k, ..)| *k == Key::Sel(Sel::Action(action)))
+            .unwrap_or_else(|| panic!("{action:?} is not a root option: {roots:?}"));
+        assert!(*next_step, "{action:?} reads no line");
+        assert!(below.len() > 1, "{action:?} revealed {below:?}");
+    }
+}
+
+/// A planning root never has a line: whatever follows a card is the others' cards and, in the turn,
+/// other heroes' actions.
+#[test]
+fn a_card_has_no_line() {
+    let roots = root_below("5b3051a7ad94", 6, 4, "hero_swift", None);
+    assert!(roots.len() > 1);
+    assert!(
+        roots.iter().all(|(_, next_step, _)| !next_step),
+        "{roots:?}"
+    );
 }

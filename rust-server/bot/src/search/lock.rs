@@ -13,8 +13,16 @@
 //! explored below it only says how many bad continuations exist. A fast travel has fifty destinations
 //! and the search spreads its visits over nearly all of them (the exploration term dwarfs the gaps
 //! between values), so its mean sat 0.07 to 0.10 under its best destination, while a Hold, with one
-//! way to go on, kept its whole value: the lock saw the fast travel lose to the Hold. Everything here
-//! works over indices of `legal` (the caller's order), never over the keys.
+//! way to go on, kept its whole value: the lock saw the fast travel lose to the Hold.
+//!
+//! **Which line counts** is the search's call, not the lock's (`SearchConfig::best_line`, `Lines`): only
+//! the most visited child that is the next step of the same action (the same hero's very next decision,
+//! in the same turn, with nobody else answering in between, in every world that reached it): a
+//! destination, a target. What follows an option otherwise (the next turn's planning, another hero's
+//! request) is not the option's continuation: its best child is not ours to take now, and reading it
+//! kept a favourite whose mean was eight standard errors under the others'. An option with no such line
+//! is read by its mean, with all its own evidence. Everything here works over indices of `legal` (the
+//! caller's order), never over the keys.
 
 use goa2::py::float_sum;
 
@@ -363,6 +371,41 @@ mod tests {
             choose(&stats, &lines, &priors, 3.0, false, None),
             2,
             "by the lines: the fast travel stays"
+        );
+    }
+
+    /// The live search's menu of game 5b3051a7ad94 (Swift, round 6, turn 4; four seeds added up): the
+    /// favourite (9,-7) averages 0.334 over 699 visits against 0.483 over 3,029 and 0.474 over 2,672, eight
+    /// standard errors apart. Under (9,-7) the most visited child is the next round's best card, 0.534
+    /// over 160 visits; read as a line it holds the favourite, since that is two standard errors from the
+    /// 0.65 of the best fast travel destination. The search no longer hands that child over (it is not the
+    /// next step of the action): the favourite keeps its own evidence and the lock lets it go.
+    #[test]
+    fn a_line_that_is_not_the_next_step_does_not_hold_a_worse_favourite() {
+        let stats = [
+            stat(699, 0.334, 0.45),
+            stat(3029, 0.483, 0.45),
+            stat(2672, 0.474, 0.45),
+        ];
+        let priors = [1.0, 0.0, 0.0];
+        let line_below_the_hex = stat(160, 0.534, 0.45);
+        let destinations = [stat(126, 0.61, 0.45), stat(126, 0.65, 0.45)];
+        let old = [line_below_the_hex, destinations[0], destinations[1]];
+        assert_eq!(
+            choose(&stats, &old, &priors, 3.0, false, None),
+            0,
+            "the old reading keeps the favourite"
+        );
+        let new = [None, destinations[0], destinations[1]];
+        assert_eq!(
+            choose(&stats, &new, &priors, 3.0, false, None),
+            1,
+            "with no line below it the favourite is read by its mean, and the most visited of the others stays"
+        );
+        assert_eq!(
+            choose(&stats, &[], &priors, 3.0, false, None),
+            1,
+            "as by the means alone"
         );
     }
 

@@ -30,7 +30,10 @@ mod guard;
 mod hybrid;
 mod key;
 mod leaf;
-mod lock;
+/// The lock, for the probes that re-read one search's statistics under another reading
+/// (`server/examples/line_survey.rs`); the search never needs it from outside.
+#[doc(hidden)]
+pub mod lock;
 mod pool;
 mod prior;
 mod tree;
@@ -104,10 +107,26 @@ pub struct SearchConfig {
     /// lock's favourites, the settled root); inside the tree the rule of thumb's scores stay. It needs a
     /// leaf with a policy head (`StableValue::policy`: `NetValue`).
     pub net_prior: f64,
-    /// `best_line`: the lock reads an option as worth its best line when that beats its mean (see
-    /// `lock`). Off in the generation's search (`production`: its data and Python's proofs stay as
-    /// they were), on in the live server's (`classic`).
-    pub best_line: bool,
+    /// `best_line`: how the lock reads the line below an option (see `lock` and `Lines`). Off in the
+    /// generation's search (`production`: its data and Python's proofs stay as they were), the next
+    /// step of the action in the live server's (`classic`).
+    pub best_line: Lines,
+}
+
+/// What the lock reads below a root option, when it reads the option's best line at all (`lock`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Lines {
+    /// Nothing: an option is worth its mean over everything explored below it (the generation's search,
+    /// and the live server's before 12/12/2026).
+    Off,
+    /// The option's most visited child, whatever that child is (12/12/2026 to 13/12/2026). A child that
+    /// is the next turn's planning, or another hero's request, sets an option worth its mean against a
+    /// handful of visits (the notebook's Swift, round 6, turn 4). Kept to measure the old reading.
+    Any,
+    /// The most visited child only when it is the next step of the same action: the very next decision
+    /// of the same hero in the same turn, with nobody else answering in between, in every world that
+    /// reached it (`Engine::follows`). A fast travel's destination, an attack's target.
+    NextStep,
 }
 
 impl SearchConfig {
@@ -134,7 +153,7 @@ impl SearchConfig {
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: false,
             net_prior: 0.0,
-            best_line: true,
+            best_line: Lines::NextStep,
         }
     }
 
@@ -157,7 +176,7 @@ impl SearchConfig {
             evidence_z: Some(PROD_EVIDENCE_Z),
             skip_settled_roots: iterations < 2 * MIN_VISITS,
             net_prior: 0.0,
-            best_line: false,
+            best_line: Lines::Off,
         }
     }
 
@@ -394,6 +413,9 @@ pub struct Effort {
 pub struct Branch {
     pub key: Key,
     pub stat: Stat,
+    /// Every visit to this child reached it as the next step of the root's action (`Node::detour` clear;
+    /// only noted with `Lines::NextStep`, otherwise true).
+    pub next_step: bool,
     pub below: Vec<(Key, Stat)>,
 }
 
@@ -469,7 +491,7 @@ pub(crate) struct Scratch {
     pub(crate) leaves: Vec<f64>,
     /// The root's statistics, aligned with `legal`, and its prior.
     pub(crate) root_stats: Vec<Option<Stat>>,
-    /// Each root option's best line (`lock::line`), aligned with `legal`; empty with `best_line` off.
+    /// Each root option's best line (`lock::line`), aligned with `legal`; empty with `Lines::Off`.
     pub(crate) root_lines: Vec<Option<Stat>>,
     /// With `net_prior`: the network's distribution over `legal` and the rule of thumb's own prior, which
     /// `priors` stopped being once mixed. Empty when the option is off.
@@ -544,7 +566,8 @@ impl Search {
     }
 
     /// The best line below each root option of the last decision, in the order of `legal` (`None`: no
-    /// child below it had enough visits); empty unless `SearchConfig::best_line`.
+    /// child below it had enough visits, or the child is not the next step of the action: `Lines`); empty
+    /// with `Lines::Off`.
     pub fn root_lines(&self) -> &[Option<Stat>] {
         &self.scratch.root_lines
     }
@@ -578,6 +601,7 @@ impl Search {
             .map(|(key, id)| Branch {
                 key,
                 stat: stat(id),
+                next_step: !self.tree.node(id).detour,
                 below: self.tree.children(id).map(|(k, c)| (k, stat(c))).collect(),
             })
             .collect();
@@ -666,6 +690,7 @@ impl Search {
             owner: root.owner,
             team,
             cur_owner: root.owner,
+            others: 0,
         };
         let outcome = engine.search(st, root, legal, watch, &mut self.has_priors);
         // With the enemies imagined, the simulations left the last draw in the rule of thumb.

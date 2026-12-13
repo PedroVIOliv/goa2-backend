@@ -31,7 +31,7 @@
 
 use super::lock::{self, Stat};
 use super::{
-    Control, Departures, Effort, Key, Leaf, Query, Root, RootKind, Search, SearchConfig,
+    Control, Departures, Effort, Key, Leaf, Lines, Query, Root, RootKind, Search, SearchConfig,
     SearchError, Thumbs, hand_keys, request_keys,
 };
 use crate::agent::{Agent, Answer, Ask, Plan};
@@ -447,7 +447,14 @@ impl<L: Leaf + Send> SearchBot<L> {
     /// own mean again, as before 12/12/2026. **Only for measuring the line** (`live_league`): the
     /// server never calls it.
     pub fn without_lines(&mut self) {
-        self.cfg.search.best_line = false;
+        self.cfg.search.best_line = Lines::Off;
+    }
+
+    /// Puts the line back as 12/12/2026 read it: the most visited child, whatever it is
+    /// (`Lines::Any`). **Only for measuring the next-step reading against it** (`live_league`): the
+    /// server never calls it.
+    pub fn with_any_line(&mut self) {
+        self.cfg.search.best_line = Lines::Any;
     }
 
     /// Takes the lock off this bot (`SearchConfig::without_lock`): the move is the most robust child.
@@ -702,7 +709,9 @@ impl<L: Leaf + Send> SearchBot<L> {
         // Sums in the workers' order, as Python sums the futures in the order of sending.
         let mut merged: Vec<Option<Stat>> = vec![None; legal.len()];
         // The best lines add up the same way, each worker's own (the most-visited child of its tree):
-        // the workers need not agree on which destination that is, each is an estimate of one value.
+        // the workers need not agree on which destination that is, each is an estimate of one value. A worker
+        // that reached an option by a detour (`Lines::NextStep`) hands no line for it, and the others' add up:
+        // a detour that only some workers drew is a world the others never did.
         let mut best_lines: Vec<Option<Stat>> = Vec::new();
         let mut priors: Vec<f64> = Vec::new();
         let mut thumb_priors: Vec<f64> = Vec::new();
