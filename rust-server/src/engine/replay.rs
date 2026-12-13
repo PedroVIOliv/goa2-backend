@@ -12,12 +12,14 @@
 //! state after the first `to` decisions". `effective_indices` resolves this (what Python does
 //! recursively, here without recursion: a long chain of rewinds does not overflow the stack).
 //!
-//! **Replaying depends on the rules not having changed** since the game was played (ticket
-//! `.scratch/motor-rust/issues/09`). A log from another rules version is refused with
-//! `ReplayError::Rules`, and not replayed with a guess.
+//! **Replaying depends on the rules the game was played under.** The header's `rules_version` (0 to 11,
+//! absent is 0) goes into `Game::rules_version`, and each rule that changed keeps its old branch behind
+//! it (`domain::rules_version`). A version above the current one is refused with `ReplayError::Rules`,
+//! and not replayed with a guess.
 
 use crate::data::HeroDef;
 use crate::domain::board::{Board, Hex, Team};
+use crate::domain::rules_version;
 use crate::domain::state::{Game, GameType, Phase, State, create_game};
 use crate::domain::wire::Events;
 use crate::effects::hero_is_ready;
@@ -28,18 +30,18 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
 
-/// Production's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`, `0f9f937`): the only version
-/// that Rust plays, for now (the 0 to 11 gates of production are not ported). The log's header carries
-/// it, and a log of another version is `ReplayError::Rules`, not replayed with a guess. The fork's 12
-/// (the charge anchor) is gone: `migrate_log` turns a log of ours from 12 to 11.
-pub const RULES_VERSION: u32 = 11;
+/// Production's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`, `0f9f937`): what a new game is
+/// written under, and the newest version a log may carry. A log above it is `ReplayError::Rules`, not
+/// replayed with a guess. The fork's 12 (the charge anchor) is gone: `migrate_log` turns a log of ours
+/// from 12 to 11.
+pub const RULES_VERSION: u32 = rules_version::CURRENT as u32;
 
 /// Why a log cannot be replayed. The text is what the server records (and, in the rewind, shows to the table).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayError {
     /// The header is unusable: fields are missing, the seed cannot be read, the map does not exist.
     Setup(String),
-    /// The game was recorded with another rules version (an absent one counts as 0).
+    /// The game was recorded with a rules version newer than this server plays (an absent one counts as 0).
     Rules(u32),
     /// Something this server cannot replay yet (clock, `finish_planning`, `patch` overrides...).
     Unsupported(String),
@@ -60,7 +62,7 @@ impl fmt::Display for ReplayError {
             ReplayError::Setup(why) => write!(f, "replay setup is unusable: {why}"),
             ReplayError::Rules(v) => write!(
                 f,
-                "the game was recorded under rules version {v}, but this server plays version \
+                "the game was recorded under rules version {v}, but this server plays up to version \
                  {RULES_VERSION}"
             ),
             ReplayError::Unsupported(what) => {
@@ -228,7 +230,7 @@ pub fn build_tracking(
     epoch: u64,
     seats: BotSeats,
 ) -> Result<Replayed, ReplayError> {
-    if setup.rules_version != RULES_VERSION {
+    if setup.rules_version > RULES_VERSION {
         return Err(ReplayError::Rules(setup.rules_version));
     }
     for name in setup.red.iter().chain(&setup.blue) {
@@ -247,6 +249,8 @@ pub fn build_tracking(
     let (mut game, mut st) = create_game(board, heroes, &red, &blue, setup.game_type, setup.seed)
         .map_err(|e| ReplayError::Setup(e.to_string()))?;
     game.cheats_enabled = setup.cheats;
+    // Checked above: at most `RULES_VERSION`, so it fits a `u8`.
+    game.rules_version = setup.rules_version as u8;
     game.tracks_reveals = seats.tracks_reveals;
     game.offer_filter = seats.offer_filter;
     if let Some(team) = setup.tie_breaker {

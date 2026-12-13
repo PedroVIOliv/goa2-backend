@@ -2,6 +2,7 @@
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
@@ -749,7 +750,8 @@ fn restore_action_context() -> Frame {
 }
 
 /// `_replacement_action`: fast travel in place of movement, clear in place of attack, only
-/// when they would do something.
+/// when they would do something. Before `REPERFORM_OFFERS_REPLACEMENT` a re-performed primary
+/// offered no replacement.
 pub fn replacement_action(
     game: &Game,
     st: &State,
@@ -757,6 +759,9 @@ pub fn replacement_action(
     card: CardId,
     action: Action,
 ) -> Option<Action> {
+    if !game.rules_since(rules_version::REPERFORM_OFFERS_REPLACEMENT) {
+        return None;
+    }
     let replacement = match action {
         Action::Movement => Action::FastTravel,
         Action::Attack => Action::Clear,

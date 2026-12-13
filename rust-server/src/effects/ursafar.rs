@@ -251,7 +251,9 @@ fn gain_coins(play: &Play, amount: u8) -> [Frame; 2] {
 }
 
 /// Tear: "After the attack: if enraged, gain 2 coins; if you defeated a hero, he spends 1 more
-/// life." (`rules_version >= TARGET_DEFEAT_LOG` is always true: the version is the current one.)
+/// life." (This is the `rules_version >= TARGET_DEFEAT_LOG` (4) branch only: the old branch, which
+/// reads `block_succeeded` and the context's victim key, is not ported yet, so a game of version 0 to 3
+/// may diverge here.)
 fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         AttackSequence {

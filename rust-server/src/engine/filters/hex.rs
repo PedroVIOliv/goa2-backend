@@ -2,6 +2,7 @@
 
 use super::{Cand, Filter, cand_tile};
 use crate::domain::board::TileId;
+use crate::domain::rules_version;
 use crate::domain::state::{EntityId, Game, State};
 use crate::engine::rules;
 use crate::engine::topology;
@@ -167,11 +168,22 @@ pub fn count_empty_spawn_points(
         {
             continue;
         }
-        if !rules::is_obstacle_for_actor(game, st, t, Some(me)) {
+        if is_empty_for(game, st, t, me) {
             count += 1;
         }
     }
     count
+}
+
+/// `_is_empty_for` (`scripts/dodger_effects.py`): empty from the point of view of `hero`. From
+/// `EMPTY_MEANS_NOT_OBSTACLE` on, a tile that is an obstacle only for the performer (Static Barrier,
+/// Takahide's Spinning Blade) is not empty; before it, empty meant no terrain and no occupant.
+fn is_empty_for(game: &Game, st: &State, t: TileId, hero: EntityId) -> bool {
+    if game.rules_since(rules_version::EMPTY_MEANS_NOT_OBSTACLE) {
+        !rules::is_obstacle_for_actor(game, st, t, Some(hero))
+    } else {
+        !game.board.tile(t).terrain && st.occupant[t as usize].is_none()
+    }
 }
 
 /// `_is_adjacent_to_empty_spawn_in_battle_zone` (`scripts/dodger_effects.py`): the tile `at` (of an
@@ -193,7 +205,7 @@ pub fn adjacent_to_empty_spawn_in_battle_zone(
             (tide
                 || (tile.spawn.is_some()
                     && tile.zone.is_some_and(|z| st.battle_zones.contains(&z))))
-                && !rules::is_obstacle_for_actor(game, st, n, Some(me))
+                && is_empty_for(game, st, n, me)
         })
 }
 

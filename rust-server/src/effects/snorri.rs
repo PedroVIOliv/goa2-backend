@@ -7,6 +7,7 @@
 
 use super::prelude::*;
 use crate::data::{CardState, Rune};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::filters::UnitKind;
 use crate::engine::steps::runes::ChooseRune;
@@ -598,8 +599,9 @@ fn sigils_attack(
 
 /// Rune Sigils: gold ranged attack. The Axe adds 3 damage, the Bird lets you aim at a minion
 /// in range (along with the adjacent unit), the Anvil gives 3 coins per hero hit and the Horn
-/// allows repeating on another enemy hero in range.
-/// (`rules_version >= SIGILS_BIRD_SINGLE_TARGET_PROMPT` is always true: the version is the current one.)
+/// allows repeating on another enemy hero in range. From `SIGILS_BIRD_SINGLE_TARGET_PROMPT` on the
+/// Bird widens the attack's own target filter (one prompt); before it, an optional "You may target an
+/// enemy minion in range instead" prompt came first and the attack kept the adjacent-only filter.
 fn rune_sigils(play: &Play, stats: CardStats) -> Vec<Frame> {
     let active = active_runes(play);
     let damage = stats.primary_value + if active.has(Rune::Axe) { 3 } else { 0 };
@@ -612,7 +614,22 @@ fn rune_sigils(play: &Play, stats: CardStats) -> Vec<Frame> {
         }
         .into(),
     ];
-    let target_filters = if active.has(Rune::Bird) {
+    let bird = active.has(Rune::Bird);
+    let single_prompt = play
+        .game
+        .rules_since(rules_version::SIGILS_BIRD_SINGLE_TARGET_PROMPT);
+    if bird && !single_prompt {
+        steps.push(optional(SelectStep::unit(
+            "You may target an enemy minion in range instead",
+            Key::RsTarget,
+            vec![
+                Filter::UnitType(UnitKind::Minion),
+                Filter::enemy(),
+                Filter::within(range),
+            ],
+        )));
+    }
+    let target_filters = if bird && single_prompt {
         vec![Filter::Or(vec![
             Filter::within(1),
             Filter::And(vec![
