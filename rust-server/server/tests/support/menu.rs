@@ -24,6 +24,7 @@ use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The production h3-b model's digest (the fixture manifest's).
 const DIGEST: &str = "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37";
@@ -33,12 +34,16 @@ pub fn fixtures() -> PathBuf {
 }
 
 /// The h3-b artifact in a folder of its own (the manifest, the schemas, and the converted weights
-/// beside it), deleted at the end by exact name.
+/// beside it), deleted at the end by exact name. Each `Model` has its own folder (the process id and a
+/// counter): the tests of a file run in parallel, and one test's `Drop` must not delete the model
+/// another test is still loading.
 pub struct Model(PathBuf);
 
 impl Model {
     pub fn new() -> Model {
-        let dir = std::env::temp_dir().join(format!("goa2-menu-{}", std::process::id()));
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("goa2-menu-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let model = dir.join("h3-b-model");
         std::fs::create_dir_all(&model).expect("temporary folder");
