@@ -696,7 +696,8 @@ pub fn perform_primary_action(
     StepResult::then(steps)
 }
 
-/// `ForceDefenseCardMovementStep` (`steps/movement.py`, rules >= `SHARED_ACTION_LIFECYCLE`).
+/// `ForceDefenseCardMovementStep` (`steps/movement.py`). From `SHARED_ACTION_LIFECYCLE` the forced move is a
+/// full action of the card (`_build_action_with_lifecycle`); before, the bare movement steps.
 pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut State) -> StepResult {
     let Some(&Val::Card(card)) = st.ctx.some(Key::DefenseCardId) else {
         return StepResult::done();
@@ -730,6 +731,11 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         return StepResult::done();
     }
     st.ctx.push_action_context(Action::Movement, card, me);
+    if !game.rules_since(rules_version::SHARED_ACTION_LIFECYCLE) {
+        let movement =
+            forced_movement_before_lifecycle(game, st, (h, raw, me), card, primary, secondary);
+        return StepResult::then(swap_actor_around(raw, movement));
+    }
     let (value, mut action_steps) = if primary {
         let stats = crate::effects::compute_card_stats(game, st, raw, card);
         let steps = if game.effect(card).is_some() {
@@ -770,8 +776,12 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         is_primary: primary,
     };
     let lifecycle = lifecycle_without_piece(game, st, action, action_steps, false);
-    // The defender acts while moving; another hero's `RestoreActionContext` holds the abort
-    // (his incapacity does not stop the attacker's text).
+    StepResult::then(swap_actor_around(raw, lifecycle))
+}
+
+/// The defender acts while moving; another hero's `RestoreActionContext` holds the abort (his incapacity
+/// does not stop the attacker's text).
+fn swap_actor_around(raw: EntityId, movement: Vec<Frame>) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         Step::SetActor {
             actor: UnitRef::Id(raw),
@@ -779,7 +789,7 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         }
         .into(),
     ];
-    steps.extend(lifecycle);
+    steps.extend(movement);
     steps.push(
         Step::RestoreActionContext {
             other_hero_action: true,
@@ -793,7 +803,48 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         }
         .into(),
     );
-    StepResult::then(steps)
+    steps
+}
+
+/// The forced movement before `SHARED_ACTION_LIFECYCLE` (`_build_primary_movement_steps` and the
+/// secondary's `MoveSequenceStep`): the card's own steps, or the one move, with no action cycle around them,
+/// so no passive, no pre-action step and (secondary) no item bonus on the distance.
+/// `who` is the defender's hero, the piece (`defender_id`) and the hero's own unit.
+#[cold]
+#[inline(never)]
+fn forced_movement_before_lifecycle(
+    game: &Game,
+    st: &State,
+    who: (u8, EntityId, EntityId),
+    card: CardId,
+    primary: bool,
+    secondary: Option<i32>,
+) -> Vec<Frame> {
+    let (h, raw, me) = who;
+    if primary {
+        // `_build_primary_movement_steps`: the card's text with the straight line and the full distance
+        // injected into its top-level moves; with no effect, nothing.
+        let mut steps = if game.effect(card).is_some() {
+            crate::effects::get_steps(game, st, h, card)
+        } else {
+            Vec::new()
+        };
+        for f in &mut steps {
+            if let Step::MoveSequence(m) = &mut f.step {
+                m.force_straight_line = true;
+                m.force_full_distance = true;
+                f.base.optional = false;
+            }
+        }
+        return steps;
+    }
+    let step = MoveSequence {
+        piece: (raw != me).then_some(raw),
+        force_straight_line: true,
+        force_full_distance: true,
+        ..MoveSequence::new(h, secondary.unwrap_or(0), Key::SjForcedDest)
+    };
+    vec![step.into()]
 }
 
 fn restore_action_context() -> Frame {

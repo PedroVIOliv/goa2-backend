@@ -25,6 +25,9 @@ pub const THIS_TURN_OUTLASTS_END_OF_TURN: u8 = 7;
 pub const SIGILS_BIRD_SINGLE_TARGET_PROMPT: u8 = 8;
 /// Rolling Stone's budget skips spaces that count as obstacles.
 pub const ROLLING_STONE_SKIPS_DENIED_SPACES: u8 = 9;
+/// A forced move and a hand-built repeat are full actions: the action's passives, items and
+/// restrictions apply to them, and a repeat of a repeat is not offered.
+pub const SHARED_ACTION_LIFECYCLE: u8 = 10;
 /// A token blocks hero respawn; only minions clear it.
 pub const TOKENS_BLOCK_HERO_RESPAWN: u8 = 11;
 

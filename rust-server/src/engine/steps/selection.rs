@@ -79,24 +79,33 @@ pub fn board_candidates(target: TargetType, game: &Game, st: &State) -> Vec<Cand
 /// The tiles offered in a tile selection, in Python's order (`Board::py_order`), already without those
 /// that some filter with a cheap list (`Bound::tiles`) refuses: the result is the same as sweeping the
 /// whole map and testing each tile (the filters run afterwards, on this list, as before), just
-/// without paying for the whole map (572 tiles) per selection.
-fn hex_candidates<'a>(
+/// without paying for the whole map (572 tiles) per selection. The second value is the position, in `bound`,
+/// of the filter whose list is the exact set it lets through (the reach of a movement): the candidates already
+/// pass it, and asking each one again was a linear search in its own list.
+fn hex_candidates(
     game: &Game,
-    bound: impl Iterator<Item = &'a crate::engine::filters::Bound>,
-) -> Vec<Cand> {
+    bound: &[crate::engine::filters::Bound],
+) -> (Vec<Cand>, Option<usize>) {
     let shortest = bound
-        .filter_map(|b| b.tiles(game))
-        .min_by_key(|tiles| tiles.len());
-    let Some(tiles) = shortest else {
-        return game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect();
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.tiles(game).map(|tiles| (i, tiles)))
+        .min_by_key(|(_, tiles)| tiles.len());
+    let Some((listed_by, tiles)) = shortest else {
+        return (
+            game.board.py_order.iter().map(|&t| Cand::Tile(t)).collect(),
+            None,
+        );
     };
+    let exact =
+        matches!(bound[listed_by], crate::engine::filters::Bound::Reach(_)).then_some(listed_by);
     // In `py_order` order without sorting: one bit per position (maps have up to 806 tiles), read
     // from smallest to largest. Past 1024 tiles, it sorts.
     let board = &game.board;
     if board.py_order.len() > 1024 {
         let mut tiles = tiles.into_owned();
         tiles.sort_unstable_by_key(|&t| board.py_rank[t as usize]);
-        return tiles.into_iter().map(Cand::Tile).collect();
+        return (tiles.into_iter().map(Cand::Tile).collect(), exact);
     }
     let mut bits = [0u64; 16];
     for &t in tiles.iter() {
@@ -111,7 +120,7 @@ fn hex_candidates<'a>(
             word &= word - 1;
         }
     }
-    out
+    (out, exact)
 }
 
 /// `_get_effective_filters`: the filters that the unit selection adds to the card's
@@ -397,21 +406,32 @@ impl SelectStep {
             .map(|f| f.bind(game, st))
             .collect();
         let (ranged, others) = bound.split_at(all().filter(|f| f.is_range()).count());
-        let candidates: Vec<Cand> = match self.target {
-            TargetType::Hex => hex_candidates(game, bound.iter()),
-            TargetType::Unit | TargetType::UnitOrToken => board_candidates(self.target, game, st),
-            TargetType::Number => self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
+        let (candidates, listed_by): (Vec<Cand>, Option<usize>) = match self.target {
+            TargetType::Hex => hex_candidates(game, &bound),
+            TargetType::Unit | TargetType::UnitOrToken => {
+                (board_candidates(self.target, game, st), None)
+            }
+            TargetType::Number => (
+                self.number_options.iter().map(|n| Cand::Num(n.0)).collect(),
+                None,
+            ),
             TargetType::Card => {
                 let hero = self
                     .context_hero
                     .and_then(|h| h.resolve(st))
                     .unwrap_or(actor);
-                self.card_candidates(game, st, hero)
+                (self.card_candidates(game, st, hero), None)
             }
+        };
+        let passes = |group: &[crate::engine::filters::Bound], first: usize, c: Cand| {
+            group
+                .iter()
+                .enumerate()
+                .all(|(i, b)| listed_by == Some(first + i) || b.check(game, st, c))
         };
         let valid: Vec<Cand> = candidates
             .into_iter()
-            .filter(|c| ranged.iter().all(|b| b.check(game, st, *c)))
+            .filter(|c| passes(ranged, 0, *c))
             .filter(|c| match c {
                 // `can_be_targeted`, only for units: both on the board and nothing blocking vision.
                 Cand::Entity(e)
@@ -424,7 +444,7 @@ impl SelectStep {
                 }
                 _ => true,
             })
-            .filter(|c| others.iter().all(|b| b.check(game, st, *c)))
+            .filter(|c| passes(others, ranged.len(), *c))
             .collect();
         let mandatory = !base.optional;
         if valid.is_empty() {
