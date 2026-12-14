@@ -12,7 +12,7 @@
 
 use crate::data::{Action, CardState, Color, Stat};
 use crate::domain::board::{MinionType, TileId};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::domain::state::{CardId, EntityId, EntityKind, FOREIGN, Game, State};
 use crate::domain::wire::{EventType, GameEvent, V};
 use crate::engine::context::{Key, Val};
 use crate::engine::{Frame, StepResult};
@@ -279,11 +279,39 @@ pub struct EffectScope {
     pub affects: AffectsFilter,
 }
 
+/// `created_at_turn` is clamped to +/-`TURN_CLAMP`: a turn is 1 to 4, so an effect born at turn 5000 and
+/// one born at turn 1000 never match a turn, and the `+ 1` cannot overflow.
+pub const TURN_CLAMP: i16 = 1000;
+
+/// An internal effect id from here up belongs to an effect an override named with a text that is not
+/// `eff_e_<n>` (`EffectExtra::name`); the engine's own counter never gets this far.
+pub const NAMED_EFFECT_BASE: u16 = 0x8000;
+
+/// What an effect carries only when an override put it there, or when it is rare enough that
+/// the effect should not pay for it in every copy (`ActiveEffect::extra`). Python keeps all of this
+/// as plain model fields; the strings never reach the engine's rules, only the views and the log.
+#[derive(Clone, Debug, Default)]
+pub struct EffectExtra {
+    /// `except_attacker_ids` (Expert Duelist): the attackers that get through the immunity.
+    pub except_attackers: Vec<EntityId>,
+    /// `id`, when it is not `eff_e_<id>`: the override gave it a free text (`fix_ignatia_init_restore`)
+    /// and `ActiveEffect::id` is a number from `NAMED_EFFECT_BASE` up that only stands for it.
+    pub name: Option<Box<str>>,
+    /// `scope.origin_id`, when it names no unit of the game: the effect measures from nowhere (the
+    /// view shows the text back).
+    pub origin_text: Option<Box<str>>,
+    /// `granted_passive_effect_id`: the card effect whose passive the effect's creator is offered.
+    pub granted_passive: Option<Box<str>>,
+    /// `passive_uses_this_turn`: how many times that passive was used this turn.
+    pub passive_uses: i32,
+}
+
 /// `ActiveEffect`. The `id` is the N of `eff_e_N` (comes from `next_entity_id`, as in Python).
 #[derive(Clone, Debug)]
 pub struct ActiveEffect {
     pub id: u16,
-    /// `source_id`: whoever was acting at creation (Python uses "system" with no actor; not ported).
+    /// `source_id`: whoever was acting at creation. Python's `"system"`, or any text that is no unit of
+    /// the game, is `FOREIGN` (an override can build it; the engine never does).
     pub source: EntityId,
     pub source_card: Option<CardId>,
     pub effect_type: EffectType,
@@ -291,9 +319,10 @@ pub struct ActiveEffect {
     pub restrictions: EnumSet<Action>,
     pub displacement_blocks: EnumSet<DisplacementType>,
     pub except_card_colors: EnumSet<Color>,
-    /// `except_attacker_ids`: almost always empty, so a `Box<[_]>` (16 bytes) and not a `Vec`
-    /// (24): the `ActiveEffect` does not exceed 128 bytes (`hot_path_types_keep_their_size`).
-    pub except_attackers: Box<[EntityId]>,
+    /// What almost no effect has: `except_attacker_ids` (Expert Duelist) and what only an override
+    /// writes (see `EffectExtra`). One pointer, so the `ActiveEffect` stays within 128 bytes
+    /// (`hot_path_types_keep_their_size`) and a game with no override never allocates it.
+    pub extra: Option<Box<EffectExtra>>,
     pub basic_attacks_only: bool,
     pub non_basic_attacks_only: bool,
     pub stat_type: Option<Stat>,
@@ -302,7 +331,8 @@ pub struct ActiveEffect {
     pub max_value: Option<i16>,
     pub limit_actions_only: bool,
     pub duration: DurationType,
-    pub created_at_turn: u8,
+    /// Python's int, clamped to `TURN_CLAMP`: the turn is 1 to 4, so every value beyond is the same effect.
+    pub created_at_turn: i16,
     pub created_at_round: u16,
     pub is_active: bool,
     pub blocks_enemy_actors: bool,
@@ -371,7 +401,7 @@ impl ActiveEffect {
             restrictions: EnumSet::default(),
             displacement_blocks: EnumSet::default(),
             except_card_colors: EnumSet::default(),
-            except_attackers: Box::default(),
+            extra: None,
             basic_attacks_only: false,
             non_basic_attacks_only: false,
             stat_type: None,
@@ -410,6 +440,37 @@ impl ActiveEffect {
     /// `protected_unit_id`: the `subject_id` (only Hanu uses it); without it, whoever created it.
     pub fn protected_unit(&self) -> EntityId {
         self.subject.unwrap_or(self.source)
+    }
+
+    /// `except_attacker_ids`.
+    pub fn except_attackers(&self) -> &[EntityId] {
+        self.extra.as_deref().map_or(&[], |x| &x.except_attackers)
+    }
+
+    pub fn extra_mut(&mut self) -> &mut EffectExtra {
+        self.extra.get_or_insert_with(Default::default)
+    }
+
+    /// `id`, the text the players and the log see.
+    pub fn id_text(&self) -> String {
+        match self.extra.as_deref().and_then(|x| x.name.as_deref()) {
+            Some(name) => name.to_string(),
+            None => format!("eff_e_{}", self.id),
+        }
+    }
+
+    /// `granted_passive_effect_id`: the card effect whose passive the effect's creator is offered.
+    /// Python's empty text counts as none.
+    pub fn granted_passive(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|x| x.granted_passive.as_deref())
+            .filter(|g| !g.is_empty())
+    }
+
+    /// `passive_uses_this_turn`.
+    pub fn passive_uses(&self) -> i32 {
+        self.extra.as_deref().map_or(0, |x| x.passive_uses)
     }
 }
 
@@ -493,6 +554,11 @@ pub fn sync_topology(st: &mut State) {
             EffectType::TopologySplit | EffectType::TopologyIsolation
         )
     });
+    st.passive_grants = st.active_effects.iter().any(|e| {
+        e.extra
+            .as_deref()
+            .is_some_and(|x| x.granted_passive.is_some() || x.passive_uses != 0)
+    });
 }
 
 /// `_is_effect_active` (`stats.py`; the one in `validation_effects.py` is the same).
@@ -504,9 +570,11 @@ pub fn is_effect_active(e: &ActiveEffect, st: &State) -> bool {
         return false;
     }
     match e.duration {
-        DurationType::ThisTurn => st.turn == e.created_at_turn && st.round == e.created_at_round,
+        DurationType::ThisTurn => {
+            i16::from(st.turn) == e.created_at_turn && st.round == e.created_at_round
+        }
         DurationType::NextTurn => {
-            st.round == e.created_at_round && st.turn == e.created_at_turn + 1
+            st.round == e.created_at_round && i16::from(st.turn) == e.created_at_turn + 1
         }
         DurationType::ThisRound => st.round == e.created_at_round,
         DurationType::Passive => true,
@@ -520,7 +588,7 @@ fn hex_in_scope(game: &Game, st: &State, e: &ActiveEffect, target: TileId, unit:
     let hex = |t: TileId| game.board.tile(t).hex;
     let origin = e
         .origin_hex
-        .or_else(|| st.pos[e.scope.origin.unwrap_or(e.source) as usize].map(hex));
+        .or_else(|| st.tile_of(e.scope.origin.unwrap_or(e.source)).map(hex));
     if origin.is_none() && e.scope.shape != Shape::Global {
         return false;
     }
@@ -571,6 +639,10 @@ fn stats_matches_affects(game: &Game, st: &State, e: &ActiveEffect, target: Enti
     let affects = e.scope.affects;
     if affects == AffectsFilter::AllUnits {
         return true;
+    }
+    // `if not source or not target: return False`: an override's source that is no unit.
+    if e.source == FOREIGN {
+        return false;
     }
     let (source_team, target_team) = (st.team_of(game, e.source), st.team_of(game, target));
     let hero = is_hero(st, target);
@@ -669,7 +741,7 @@ pub fn line_of_sight_blocked(game: &Game, st: &State, actor: EntityId, target: E
         if e.effect_type != EffectType::LosBlocker || !is_effect_active(e, st) {
             return false;
         }
-        let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
+        let Some(origin) = st.tile_of(e.scope.origin.unwrap_or(e.source)) else {
             return false;
         };
         let b = game.board.tile(origin).hex;
@@ -705,7 +777,7 @@ pub fn is_immune_to_attack(
             && e.source == target
             && !(e.basic_attacks_only && !is_basic)
             && !(e.non_basic_attacks_only && is_basic)
-            && !attacker.is_some_and(|a| e.except_attackers.contains(&a))
+            && !attacker.is_some_and(|a| e.except_attackers().contains(&a))
     })
 }
 
@@ -764,7 +836,10 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
             e.is_active = true;
         }
     }
-    if e.origin_action_type == Some(Action::Attack) {
+    // Before `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION` the effect did not keep the attack's flag.
+    if e.origin_action_type == Some(Action::Attack)
+        && game.rules_since(crate::domain::rules_version::ATTACK_IMMUNITY_COVERS_WHOLE_ACTION)
+    {
         e.origin_attack_is_basic = Some(crate::engine::combat::attack_is_basic(
             game,
             st,
@@ -773,7 +848,7 @@ pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option
     }
     e.id = st.next_entity_id;
     st.next_entity_id += 1;
-    e.created_at_turn = st.turn;
+    e.created_at_turn = i16::from(st.turn);
     e.created_at_round = st.round;
     let id = e.id;
     st.active_effects.push(e);
@@ -836,7 +911,7 @@ pub fn take_after_cards_played(st: &mut State) -> Vec<Frame> {
     let (round, turn) = (st.round, st.turn);
     let mut frames = Vec::new();
     for e in triggers {
-        let due = round == e.created_at_round && turn == e.created_at_turn + 1;
+        let due = round == e.created_at_round && i16::from(turn) == e.created_at_turn + 1;
         if !due || e.finishing_steps.is_empty() {
             continue;
         }
@@ -854,7 +929,7 @@ pub fn collect_turn_expiry(st: &State) -> (Finishing, Vec<u16>) {
                 && match e.duration {
                     DurationType::ThisTurn => true,
                     DurationType::NextTurn => {
-                        st.round != e.created_at_round || st.turn > e.created_at_turn
+                        st.round != e.created_at_round || i16::from(st.turn) > e.created_at_turn
                     }
                     _ => false,
                 }
@@ -1012,9 +1087,9 @@ impl CreateEffectStep {
             e.origin_action_type = Some(*a);
         }
         if let Some(a) = self.except_attacker_key.and_then(|k| st.ctx.entity(k))
-            && !e.except_attackers.contains(&a)
+            && !e.except_attackers().contains(&a)
         {
-            e.except_attackers = e.except_attackers.iter().copied().chain([a]).collect();
+            e.extra_mut().except_attackers.push(a);
         }
         // The named color: public in the effect and written into the closing steps (the context does not
         // survive until the trigger).

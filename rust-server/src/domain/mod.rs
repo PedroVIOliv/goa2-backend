@@ -2,6 +2,7 @@
 //! (`goa2/domain/`).
 
 pub mod board;
+pub mod rules_version;
 pub mod state;
 pub mod view;
 pub mod view_bytes;

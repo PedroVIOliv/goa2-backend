@@ -33,7 +33,15 @@ pub fn finalize_hero_turn(hero: u8, game: &Game, st: &mut State) -> StepResult {
     if let Some(c) = card {
         crate::engine::active::activate_effects_by_card(st, c);
     }
-    // `effect.passive_uses_this_turn`: only an effect with a granted passive uses it; no ported one does.
+    // `effect.passive_uses_this_turn`: only an override's effect with a granted passive has any.
+    if st.passive_grants {
+        let me = st.hero_entity(hero);
+        for e in st.active_effects.iter_mut().filter(|e| e.source == me) {
+            if let Some(x) = e.extra.as_deref_mut() {
+                x.passive_uses = x.passive_uses.min(0);
+            }
+        }
+    }
     let h = &st.heroes[hero as usize];
     for c in h
         .played

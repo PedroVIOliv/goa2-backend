@@ -12,6 +12,7 @@ use crate::engine::{
     Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
 };
 pub mod cards;
+pub mod json;
 pub mod markers;
 pub mod movement;
 pub mod passives;
@@ -389,6 +390,8 @@ pub enum Step {
     OfferPassive(crate::engine::steps::passives::OfferPassive),
     MarkPassiveUsed {
         card: CardId,
+        /// `active_effect_id`: the effect that grants the passive, when it is not the card's own.
+        provider: Option<u16>,
     },
     // steps/effects.py
     CreateEffect(Box<crate::engine::active::CreateEffectStep>),
@@ -404,11 +407,18 @@ pub enum Step {
     ScheduleActionControl {
         hero_key: Key,
     },
-    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): only in rules version 3 and up
-    /// (`HURRY_UP_INITIATIVE_OVERRIDE`), and the engine only plays version 11.
+    /// `SetCardInitiativeStep` (`steps/cards.py`, Hanu's Hurry Up!): from rules version 3 on
+    /// (`HURRY_UP_INITIATIVE_OVERRIDE`) an override on the card; before it the printed initiative is
+    /// overwritten and a delayed trigger writes it back.
     SetCardInitiative {
         hero_key: Key,
         value: u8,
+    },
+    /// `RestoreCardInitiativeStep` (`steps/cards.py`): the delayed trigger of the old Hurry Up!, which
+    /// writes the card's printed initiative back.
+    RestoreCardInitiative {
+        card: CardId,
+        original: u8,
     },
     // steps/combat.py
     CheckMinionProtection {
@@ -1176,14 +1186,8 @@ impl Step {
                 threshold,
             } => cards::check_solo_win(*hero_key, *threshold, st),
             Step::OfferPassive(offer) => offer.resolve(base, game, st),
-            Step::MarkPassiveUsed { card } => {
-                if let Some(c) = st
-                    .actor_hero()
-                    .and_then(|h| crate::engine::steps::passives::passive_card(game, st, h, *card))
-                {
-                    st.cards[c as usize].passive_uses_this_turn += 1;
-                }
-                StepResult::done()
+            Step::MarkPassiveUsed { card, provider } => {
+                crate::engine::steps::passives::mark_passive_used(*card, *provider, game, st)
             }
             Step::CreateEffect(s) => s.resolve(game, st),
             Step::ScheduleJourneyReturn {
@@ -1201,7 +1205,10 @@ impl Step {
                 crate::engine::active::schedule_action_control(*hero_key, game, st)
             }
             Step::SetCardInitiative { hero_key, value } => {
-                cards::set_card_initiative(*hero_key, *value, st)
+                cards::set_card_initiative(*hero_key, *value, game, st)
+            }
+            Step::RestoreCardInitiative { card, original } => {
+                cards::restore_card_initiative(*card, *original, game, st)
             }
             Step::CheckMinionProtection {
                 minion,

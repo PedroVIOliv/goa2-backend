@@ -26,6 +26,15 @@ macro_rules! keys {
                     $(Key::$name => $py,)*
                 }
             }
+
+            /// The key a Python name stands for, if the engine has it (an override's JSON step
+            /// names its keys as text).
+            pub fn from_name(name: &str) -> Option<Key> {
+                match name {
+                    $($py => Some(Key::$name),)*
+                    _ => None,
+                }
+            }
         }
     };
 }

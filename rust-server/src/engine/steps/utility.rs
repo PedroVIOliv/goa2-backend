@@ -3,6 +3,7 @@
 
 use crate::data::Action;
 use crate::domain::board::Hex;
+use crate::domain::rules_version;
 use crate::domain::state::{EntityId, Game, State};
 use crate::domain::wire::{Prompt, V};
 use crate::engine::active::{self, EffectType};
@@ -575,7 +576,11 @@ impl MayRepeat {
                 return StepResult::done();
             }
             self.repeats_done += 1;
-            let new_steps = as_separate_action(game, st, self.steps_template.clone());
+            // Before `SHARED_ACTION_LIFECYCLE` a repeat is the template alone, not an action of its own.
+            let mut new_steps = self.steps_template.clone();
+            if game.rules_since(rules_version::SHARED_ACTION_LIFECYCLE) {
+                new_steps = as_separate_action(game, st, new_steps);
+            }
             if self.repeats_done < self.max_repeats {
                 self.lane_push_checked = false;
                 return StepResult {

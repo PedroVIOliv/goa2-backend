@@ -18,7 +18,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
             let (Some(cand), Some(actor)) = (cand_tile(st, c), st.current_actor) else {
                 return false;
             };
-            let Some(actor_tile) = st.pos[actor as usize] else {
+            let Some(actor_tile) = st.tile_of(actor) else {
                 return false;
             };
             let hex = |t| game.board.tile(t).hex;

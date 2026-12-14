@@ -2,7 +2,8 @@
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, Phase, State};
+use crate::domain::rules_version;
+use crate::domain::state::{CardId, CardInst, EntityId, EntityKind, Game, HeroState, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
 use crate::engine::active;
@@ -439,11 +440,12 @@ pub fn gain_item(hero_key: Key, stat: Stat, amount: i8, st: &mut State) -> StepR
     StepResult::done()
 }
 
-/// `SetCardInitiativeStep` (`steps/cards.py`, rules version 3 and up): the turn's card of the hero of the
-/// key, not yet resolved, gets `value` as printed initiative (the other initiative changes
-/// keep adding) until the card changes state.
+/// `SetCardInitiativeStep` (`steps/cards.py`): the turn's card of the hero of the key, not yet
+/// resolved, gets `value` as printed initiative (the other initiative changes keep adding). From
+/// `HURRY_UP_INITIATIVE_OVERRIDE` on it lasts until the card changes state; before it the printed
+/// value is overwritten until a delayed trigger of the turn writes it back.
 #[inline(never)]
-pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResult {
+pub fn set_card_initiative(hero_key: Key, value: u8, game: &Game, st: &mut State) -> StepResult {
     let Some(target) = st.ctx.entity(hero_key) else {
         return StepResult::done();
     };
@@ -456,7 +458,11 @@ pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResu
     if st.cards[card as usize].state != CardState::Unresolved {
         return StepResult::done();
     }
-    st.cards[card as usize].initiative_override = value;
+    if game.rules_since(rules_version::HURRY_UP_INITIATIVE_OVERRIDE) {
+        st.cards[card as usize].initiative_override = value;
+    } else {
+        overwrite_until_end_of_turn(card, value, game, st);
+    }
     let actor = st.current_actor;
     st.emit(|| {
         GameEvent::new(EventType::EffectCreated)
@@ -466,6 +472,55 @@ pub fn set_card_initiative(hero_key: Key, value: u8, st: &mut State) -> StepResu
             .meta("card_id", V::Card(card))
             .meta("value", i32::from(value))
     });
+    StepResult::done()
+}
+
+/// `SetCardInitiativeStep._overwrite_until_end_of_turn`: the printed initiative becomes `value` and a
+/// THIS_TURN delayed trigger, sourced from whoever acts, writes the old one back when the turn ends. Like
+/// any effect sourced from the actor it is cancelled, without its steps, if that hero is defeated first:
+/// then the card keeps the new initiative for the rest of the game.
+#[cold]
+#[inline(never)]
+fn overwrite_until_end_of_turn(card: CardId, value: u8, game: &Game, st: &mut State) {
+    let original = rules::effective_initiative(game, st, card) as u8;
+    st.cards[card as usize].initiative_override = CardInst::PRINTED | value;
+    // Python's source is "system" with nobody acting, which no Hurry Up! reaches (a card's step).
+    let Some(actor) = st.current_actor else {
+        return;
+    };
+    let delayed = active::ActiveEffect {
+        source: actor,
+        is_active: true,
+        finishing_steps: vec![Step::RestoreCardInitiative { card, original }.into()],
+        ..active::ActiveEffect::new(
+            active::EffectType::DelayedTrigger,
+            active::EffectScope {
+                shape: active::Shape::Global,
+                range: 0,
+                origin: None,
+                affects: active::AffectsFilter::AllUnits,
+            },
+            active::DurationType::ThisTurn,
+        )
+    };
+    active::create_effect(game, st, delayed);
+}
+
+/// `RestoreCardInitiativeStep`: writes the printed initiative back (what it was when Hurry Up! came).
+#[cold]
+#[inline(never)]
+pub fn restore_card_initiative(
+    card: CardId,
+    original: u8,
+    game: &Game,
+    st: &mut State,
+) -> StepResult {
+    st.cards[card as usize].initiative_override =
+        if i16::from(original) == i16::from(game.cards[card as usize].initiative) {
+            0
+        } else {
+            CardInst::PRINTED | original
+        };
     StepResult::done()
 }
 
@@ -641,7 +696,8 @@ pub fn perform_primary_action(
     StepResult::then(steps)
 }
 
-/// `ForceDefenseCardMovementStep` (`steps/movement.py`, rules >= `SHARED_ACTION_LIFECYCLE`).
+/// `ForceDefenseCardMovementStep` (`steps/movement.py`). From `SHARED_ACTION_LIFECYCLE` the forced move is a
+/// full action of the card (`_build_action_with_lifecycle`); before, the bare movement steps.
 pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut State) -> StepResult {
     let Some(&Val::Card(card)) = st.ctx.some(Key::DefenseCardId) else {
         return StepResult::done();
@@ -675,6 +731,11 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         return StepResult::done();
     }
     st.ctx.push_action_context(Action::Movement, card, me);
+    if !game.rules_since(rules_version::SHARED_ACTION_LIFECYCLE) {
+        let movement =
+            forced_movement_before_lifecycle(game, st, (h, raw, me), card, primary, secondary);
+        return StepResult::then(swap_actor_around(raw, movement));
+    }
     let (value, mut action_steps) = if primary {
         let stats = crate::effects::compute_card_stats(game, st, raw, card);
         let steps = if game.effect(card).is_some() {
@@ -715,8 +776,12 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         is_primary: primary,
     };
     let lifecycle = lifecycle_without_piece(game, st, action, action_steps, false);
-    // The defender acts while moving; another hero's `RestoreActionContext` holds the abort
-    // (his incapacity does not stop the attacker's text).
+    StepResult::then(swap_actor_around(raw, lifecycle))
+}
+
+/// The defender acts while moving; another hero's `RestoreActionContext` holds the abort (his incapacity
+/// does not stop the attacker's text).
+fn swap_actor_around(raw: EntityId, movement: Vec<Frame>) -> Vec<Frame> {
     let mut steps: Vec<Frame> = vec![
         Step::SetActor {
             actor: UnitRef::Id(raw),
@@ -724,7 +789,7 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         }
         .into(),
     ];
-    steps.extend(lifecycle);
+    steps.extend(movement);
     steps.push(
         Step::RestoreActionContext {
             other_hero_action: true,
@@ -738,7 +803,48 @@ pub fn force_defense_card_movement(defender_key: Key, game: &Game, st: &mut Stat
         }
         .into(),
     );
-    StepResult::then(steps)
+    steps
+}
+
+/// The forced movement before `SHARED_ACTION_LIFECYCLE` (`_build_primary_movement_steps` and the
+/// secondary's `MoveSequenceStep`): the card's own steps, or the one move, with no action cycle around them,
+/// so no passive, no pre-action step and (secondary) no item bonus on the distance.
+/// `who` is the defender's hero, the piece (`defender_id`) and the hero's own unit.
+#[cold]
+#[inline(never)]
+fn forced_movement_before_lifecycle(
+    game: &Game,
+    st: &State,
+    who: (u8, EntityId, EntityId),
+    card: CardId,
+    primary: bool,
+    secondary: Option<i32>,
+) -> Vec<Frame> {
+    let (h, raw, me) = who;
+    if primary {
+        // `_build_primary_movement_steps`: the card's text with the straight line and the full distance
+        // injected into its top-level moves; with no effect, nothing.
+        let mut steps = if game.effect(card).is_some() {
+            crate::effects::get_steps(game, st, h, card)
+        } else {
+            Vec::new()
+        };
+        for f in &mut steps {
+            if let Step::MoveSequence(m) = &mut f.step {
+                m.force_straight_line = true;
+                m.force_full_distance = true;
+                f.base.optional = false;
+            }
+        }
+        return steps;
+    }
+    let step = MoveSequence {
+        piece: (raw != me).then_some(raw),
+        force_straight_line: true,
+        force_full_distance: true,
+        ..MoveSequence::new(h, secondary.unwrap_or(0), Key::SjForcedDest)
+    };
+    vec![step.into()]
 }
 
 fn restore_action_context() -> Frame {
@@ -749,7 +855,8 @@ fn restore_action_context() -> Frame {
 }
 
 /// `_replacement_action`: fast travel in place of movement, clear in place of attack, only
-/// when they would do something.
+/// when they would do something. Before `REPERFORM_OFFERS_REPLACEMENT` a re-performed primary
+/// offered no replacement.
 pub fn replacement_action(
     game: &Game,
     st: &State,
@@ -757,6 +864,9 @@ pub fn replacement_action(
     card: CardId,
     action: Action,
 ) -> Option<Action> {
+    if !game.rules_since(rules_version::REPERFORM_OFFERS_REPLACEMENT) {
+        return None;
+    }
     let replacement = match action {
         Action::Movement => Action::FastTravel,
         Action::Attack => Action::Clear,

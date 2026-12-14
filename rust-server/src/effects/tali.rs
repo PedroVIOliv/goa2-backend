@@ -8,6 +8,9 @@
 
 use super::prelude::*;
 use crate::data::{CardState, Stat};
+use crate::domain::rules_version;
+use crate::domain::state::Game;
+use crate::engine::context::Ctx;
 use crate::engine::steps::utility::target_defeated_in_attack;
 
 /// The labels of "Choose a direction" (`_DIRECTION_LABELS`).
@@ -428,11 +431,14 @@ fn commune_with_spirits(play: &Play) -> Vec<Frame> {
 
 /// Ice Blast: adjacent attack; with the defense's color, another enemy hero in the radius discards a
 /// card of it.
-fn ice_blast(stats: CardStats) -> Vec<Frame> {
+///
+/// Before `TARGET_DEFEAT_LOG` the target was kept under the shared `victim_id`.
+fn ice_blast(play: &Play, stats: CardStats) -> Vec<Frame> {
+    let victim = ice_blast_victim(play.game);
     vec![
         AttackSequence {
             target_filters: vec![Filter::within(1)],
-            target_output_key: Some(Key::IceBlastVictim),
+            target_output_key: Some(victim),
             ..AttackSequence::new(stats.primary_value, 1)
         }
         .into(),
@@ -447,7 +453,7 @@ fn ice_blast(stats: CardStats) -> Vec<Frame> {
                     Filter::within(stats.radius.unwrap_or(0)),
                     Filter::ExcludeIdentity {
                         exclude_self: false,
-                        exclude_keys: vec![Key::IceBlastVictim],
+                        exclude_keys: vec![victim],
                     },
                 ],
             )),
@@ -462,6 +468,29 @@ fn ice_blast(stats: CardStats) -> Vec<Frame> {
             },
         ),
     ]
+}
+
+/// The key that holds Ice Blast's target.
+fn ice_blast_victim(game: &Game) -> Key {
+    if game.rules_since(rules_version::TARGET_DEFEAT_LOG) {
+        Key::IceBlastVictim
+    } else {
+        Key::VictimId
+    }
+}
+
+/// Reign of Winter before `TARGET_DEFEAT_LOG`: the last combat was not blocked (`block_succeeded` is
+/// `False`, not just missing), its target is the last minion defeated and still known to the game.
+#[cold]
+#[inline(never)]
+fn last_target_was_defeated_minion(ctx: &Ctx, is_minion: impl Fn(EntityId) -> bool) -> bool {
+    if ctx.some(Key::BlockSucceeded) != Some(&Val::Bool(false)) {
+        return false;
+    }
+    let Some(target) = ctx.entity(Key::LastCombatTarget) else {
+        return false;
+    };
+    ctx.entity(Key::LastDefeatedMinionId) == Some(target) && is_minion(target)
 }
 
 /// Tali's cards.
@@ -522,7 +551,7 @@ impl HeroEffects for Tali {
                 steps
             }
             "commune_with_spirits" => commune_with_spirits(play),
-            "ice_blast" => ice_blast(stats),
+            "ice_blast" => ice_blast(play, stats),
             // The ultimate is passive.
             "reign_of_winter" => Vec::new(),
             _ => return None,
@@ -544,12 +573,16 @@ impl HeroEffects for Tali {
             ctx.some(Key::AttackCardId),
             Some(Val::Card(c)) if play.game.cards[*c as usize].effect_id == "ice_blast"
         );
-        let minion = ctx.entity(Key::IceBlastVictim).is_some_and(|t| {
+        let is_minion = |t: EntityId| {
             matches!(
                 play.st.entities[t as usize].kind,
                 crate::domain::state::EntityKind::Minion { .. }
             )
-        });
+        };
+        if !play.game.rules_since(rules_version::TARGET_DEFEAT_LOG) {
+            return Some(is_ice_blast && last_target_was_defeated_minion(ctx, is_minion));
+        }
+        let minion = ctx.entity(Key::IceBlastVictim).is_some_and(is_minion);
         Some(
             is_ice_blast
                 && minion
