@@ -1,8 +1,9 @@
-# goa2-backend-rust
+# rust-server
 
-The Guards of Atlantis II backend in Rust. It replaces the Python backend (`goa2-backend`): the same
+The Guards of Atlantis II backend in Rust. It replaces the Python backend of this repository: the same
 rules, the same REST and WebSocket API, the same events and per-player views, so the `goa2-frontend`
-(`master`) plays against it unchanged. It also holds the bots and the training-game generator.
+(`master`) plays against it unchanged. It also holds the bots and the training-game generator. Until
+14/12/2026 it was its own repository, `jonathangoncalves/goa2-backend-rust`; its history came along.
 
 ## Status (09/12/2026)
 
@@ -44,8 +45,8 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 source "$HOME/.cargo/env"
 
 # 2. Build the server
-git clone git@github.com:jonathangoncalves/goa2-backend-rust.git
-cd goa2-backend-rust
+git clone git@github.com:PedroVIOliv/goa2-backend.git
+cd goa2-backend/rust-server
 cargo build --release -p goa2-server
 
 # 3. Run it. It listens on 0.0.0.0:8000 and writes games, replays and logs under the current folder.
