@@ -1,9 +1,9 @@
-//! `human_benchmark`: the human yardstick. What would a bot pick where a person picked?
+//! `human_benchmark`: the human yardstick. What would a bot pick where a human picked?
 //!
 //! Reads recorded games (the server's replay `.jsonl`, or gzipped as `.jsonl.gz`, rules version
 //! 12), redoes each one and, at
-//! every decision a person made, asks the bots what they would pick. Prints the agreement by kind
-//! of request next to the chance level, and a behaviour table with the person's row next to the
+//! every decision a human made, asks the bots what they would pick. Prints the agreement by kind
+//! of request next to the chance level, and a behaviour table with the human's row next to the
 //! bots'. The design is in `bot/src/human.rs`; options: `human_benchmark --help`.
 
 use flate2::read::GzDecoder;

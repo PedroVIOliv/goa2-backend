@@ -13,6 +13,10 @@
 //!   taskset -c 5 target/release/examples/regua_bot [--regra] [--secs 10] [--sem-lances]
 //!
 //! `--sem-lances` plays without storing the list of moves (the `()` observer), to see how much it costs.
+//! `--fork-offers` measures with the offers of the fork's filter (a skill with something to choose is
+//! offered even if it changes nothing, `Game::idle_skills_hidden` off): the games are Python's, so the
+//! rate compares with the older builds game for game. The check before measuring always plays them that
+//! way, since Python's moves are the fork's; without the flag the measured games are today's bot's.
 //! `--sem-conferir` neither reads nor checks Python's moves before measuring (the check keeps
 //! a few MB of JSON): it is the memory measurement of the game alone.
 //! The output brings the rates (wall and cpu time), the mean time per game of each table size,
@@ -22,7 +26,7 @@
 use goa2::data::HeroDef;
 use goa2::domain::state::{Game, GameType, State};
 use goa2_bot::moves::moves_json;
-use goa2_bot::{Config, Limits, MoveLog, Outcome, RandomBot, Thumb, play};
+use goa2_bot::{Config, Limits, MoveLog, Outcome, RandomBot, Style, Thumb, play};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -91,19 +95,21 @@ fn tables(root: &Path, file: &str) -> Vec<Table> {
 }
 
 /// Creates and plays a game (`thumb`: the production rule of thumb; otherwise, the random bot).
-fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool) -> Played {
+fn one(heroes: &[HeroDef], t: &Table, keep: bool, thumb: bool, fork: bool) -> Played {
     let started = Instant::now();
     let red: Vec<&str> = t.red.iter().map(String::as_str).collect();
     let blue: Vec<&str> = t.blue.iter().map(String::as_str).collect();
-    let (game, mut st) =
+    let (mut game, mut st) =
         goa2_bot::create(heroes, &t.map, &red, &blue, t.game_type, t.seed).expect("creation");
+    game.idle_skills_hidden = !fork;
     let created = started.elapsed();
     let limits = Limits {
         max_rounds: Some(t.max_rounds),
         ..Limits::default()
     };
     let mut bot: Box<dyn goa2_bot::Agent> = if thumb {
-        Box::new(Thumb::new(&game, t.seed, Config::production()))
+        // The recorded games are Python's rule of thumb: the legacy style.
+        Box::new(Thumb::new(&game, t.seed, Config::production()).with_style(Style::legacy()))
     } else {
         Box::new(RandomBot::for_game(&game, t.seed))
     };
@@ -158,7 +164,7 @@ fn memory_kb() -> Option<(u64, u64)> {
 
 fn main() {
     let mut secs = 10.0f64;
-    let (mut keep, mut check, mut thumb) = (true, true, false);
+    let (mut keep, mut check, mut thumb, mut fork) = (true, true, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -166,6 +172,7 @@ fn main() {
             "--sem-lances" => keep = false,
             "--sem-conferir" => check = false,
             "--regra" => thumb = true,
+            "--fork-offers" => fork = true,
             other => panic!("unknown option: {other}"),
         }
     }
@@ -182,7 +189,7 @@ fn main() {
 
     // Before measuring: each game's list of moves is Python's.
     for t in tables.iter().filter(|_| check) {
-        let (game, st, log) = one(&heroes, t, true, thumb).kept.expect("moves");
+        let (game, st, log) = one(&heroes, t, true, thumb, true).kept.expect("moves");
         let theirs = std::fs::read_to_string(root.join("train").join(&t.dir).join("meta.json"))
             .expect("meta.json");
         let mut theirs: Value = serde_json::from_str(&theirs).expect("meta.json");
@@ -209,7 +216,7 @@ fn main() {
     while wall.elapsed() < budget {
         for t in &tables {
             let started = Instant::now();
-            let played = one(&heroes, t, keep, thumb);
+            let played = one(&heroes, t, keep, thumb, fork);
             std::hint::black_box(&played.kept);
             let spent = started.elapsed();
             created += played.created;

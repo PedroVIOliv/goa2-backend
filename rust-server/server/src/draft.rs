@@ -529,7 +529,7 @@ impl Draft {
         self.players.iter().filter(move |p| p.team == Some(team))
     }
 
-    /// `_ensure_captains`: each team with people has exactly one captain (the first, if missing).
+    /// `_ensure_captains`: each team with humans has exactly one captain (the first, if missing).
     fn ensure_captains(&mut self) {
         for team in [Team::Red, Team::Blue] {
             let mut members: Vec<&mut Player> = self
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(small.status, Status::Lobby);
         assert_eq!((small.hero_pool.len(), small.sequence.len()), (5, 8));
         assert!(small.first_team.is_some());
-        // Team with no people, with no captain and unbalanced.
+        // Team with no humans, with no captain and unbalanced.
         let mut empty = lobby(Mode::SimpleDraft, 2, 0);
         assert_eq!(
             fault(empty.start(&heroes(9), &mut rng())).1,

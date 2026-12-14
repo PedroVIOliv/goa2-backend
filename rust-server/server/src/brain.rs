@@ -31,7 +31,7 @@ use goa2_bot::search::{
     BotError, HybridLeaf, Leaf, LeafAt, MAX_WORKERS, Material, PooledNet, SearchBot,
     SearchBotConfig, SearchConfig, SearchError,
 };
-use goa2_bot::{Agent, Answer, Ask, Config, Memos, Plan, Thumb};
+use goa2_bot::{Agent, Answer, Ask, Config, Memos, Plan, Style, Thumb};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -117,6 +117,9 @@ pub struct BotEnv {
     pub workers: usize,
     /// `GOA2_HYBRID_VALUE_MODEL`, already loaded (once per process): the network's leaf.
     pub hybrid: Option<Arc<HybridModel>>,
+    /// The style every rule of thumb of the bot plays (the default: the live server's). Only the
+    /// leagues that measure a knob give another.
+    pub style: Style,
 }
 
 impl BotEnv {
@@ -125,6 +128,7 @@ impl BotEnv {
         BotEnv {
             workers,
             hybrid: None,
+            style: Style::default(),
         }
     }
 }
@@ -168,7 +172,8 @@ impl ServerLeaf {
                 ..Config::production()
             },
             memos,
-        );
+        )
+        .with_style(env.style);
         let mut leaf = HybridLeaf::new(thumb, PooledNet::new(Arc::clone(model.pool())));
         if worker {
             leaf = leaf.restarting_from(magnitude);
@@ -235,12 +240,10 @@ impl Brain {
         let magnitude = seed.to_be_bytes();
         match kind {
             BotKind::Random => None,
-            BotKind::Heuristic => Some(Brain::Heuristic(Box::new(Thumb::for_team_sharing(
-                game,
-                &magnitude,
-                Config::live(),
-                memos.clone(),
-            )))),
+            BotKind::Heuristic => Some(Brain::Heuristic(Box::new(
+                Thumb::for_team_sharing(game, &magnitude, Config::live(), memos.clone())
+                    .with_style(env.style),
+            ))),
             BotKind::Ismcts => Some(Brain::ismcts(game, search, &magnitude, env, memos)),
         }
     }
@@ -265,7 +268,9 @@ impl Brain {
             workers: env.workers.clamp(1, MAX_WORKERS),
             timeout: Some(Duration::from_secs_f64(search.timeout_seconds)),
         };
-        let thumb = |config| Thumb::for_team_sharing(game, magnitude, config, memos.clone());
+        let thumb = |config| {
+            Thumb::for_team_sharing(game, magnitude, config, memos.clone()).with_style(env.style)
+        };
         Brain::Search(Box::new(SearchBot::build(
             game,
             cfg,

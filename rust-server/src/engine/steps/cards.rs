@@ -2,7 +2,7 @@
 //! `goa2/engine/steps/cards.py`.
 
 use crate::data::{Action, CardState, Color, Stat, Trigger};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, State};
+use crate::domain::state::{CardId, EntityId, EntityKind, Game, HeroState, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::effects;
 use crate::engine::active;
@@ -1042,12 +1042,7 @@ impl PerformCardAction {
                 .copied()
                 .filter(|o| {
                     !matches!(o.action, Action::Attack | Action::Skill)
-                        || crate::engine::probe::choice_does_something(
-                            game,
-                            st,
-                            &frame,
-                            Sel::Action(o.action),
-                        )
+                        || does_something(game, st, &frame, o.action, performer)
                 })
                 .collect();
             // With nothing left, a rehearsal says the action cannot be done; a real question
@@ -1188,6 +1183,25 @@ pub fn swap_resolved_cards(
     StepResult::done()
 }
 
+/// The offer filter's test of an attack or a skill of the menu, for a seat that has it on. An attack
+/// does something if it has something to choose. A skill of a real question, in the resolution (not in a
+/// rehearsal, and not at planning, where a condition may still open by the hero's turn), has to change
+/// the game on some path of the hero's own answers (`probe::skill_does_something`): asking for a target
+/// is not enough when pulling the unit that is already adjacent moves nothing.
+fn does_something(game: &Game, st: &State, frame: &Frame, action: Action, hero: u8) -> bool {
+    use crate::engine::probe;
+    if action == Action::Skill
+        && game.idle_skills_hidden
+        && !st.in_simulation
+        && st.probe_depth == 0
+        && st.phase == Phase::Resolution
+    {
+        probe::skill_does_something(game, st, frame, Sel::Action(action), hero)
+    } else {
+        probe::choice_does_something(game, st, frame, Sel::Action(action))
+    }
+}
+
 /// `ResolveCardStep` (`steps/cards.py`): the turn's action menu.
 pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     let Some(card) = st.heroes[hero as usize].current else {
@@ -1214,12 +1228,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         };
         options.retain(|o| {
             !matches!(o.action, Action::Attack | Action::Skill)
-                || crate::engine::probe::choice_does_something(
-                    game,
-                    st,
-                    &frame,
-                    Sel::Action(o.action),
-                )
+                || does_something(game, st, &frame, o.action, hero)
         });
     }
     if let Some(Sel::Action(choice)) = base.pending

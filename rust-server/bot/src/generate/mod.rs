@@ -7,10 +7,13 @@
 //!
 //! - `seed`: the teams' seeds (SHA-256) and the game's identity;
 //! - `plan`: which games (heroes, format, seed, folder) from the options;
-//! - `agent`: the production agent, a hybrid `SearchBot` per team;
+//! - `agent`: the production agent, a hybrid `SearchBot` per team, and what a generation can vary on top of
+//!   it (`Variety`: a style dealt per hero, the enemies imagined, a full search on a share of the decisions);
 //! - `arena`: the generator's gate, the agent against the pure rule of thumb;
 //! - `league`: the league (`league` binary), styles of the rule of thumb (or searches built on them)
 //!   playing each other on the same seeds, with the seats swapped;
+//! - `nets`: the league's networks, one per `--net NAME=FILE`, each loaded once and checked against the
+//!   schemas, for an entrant that plays with its own (`brawler@9+NAME`);
 //! - `writer`: the observer that records the move and value rows and the list of moves;
 //! - `game`: a whole game, from `create` to the published folder;
 //! - `run`: the threads, the resume and the record of the broken games.
@@ -34,6 +37,7 @@ pub mod agent;
 pub mod arena;
 pub mod game;
 pub mod league;
+pub mod nets;
 pub mod plan;
 pub mod run;
 pub mod seed;
@@ -129,6 +133,8 @@ pub struct Shared {
     pub dirty_tree_hash: String,
     /// The digest of the model that judges the leaves (`source_model_digest`).
     pub model_digest: String,
+    /// What this generation varies on top of today's (`Variety::default()`: nothing).
+    pub variety: agent::Variety,
 }
 
 impl Shared {
@@ -162,7 +168,7 @@ impl Shared {
     /// The `generator_config_id`: the SHA-256 of what describes the generator (the model, the
     /// seed recipe, the caps and the `search_config_id`).
     pub fn generator_config_id(&self) -> String {
-        let identity = json!({
+        let mut identity = json!({
             "implementation": "goa2-bot-rust",
             "generator": "HYBRID",
             "teacher": {"kind": "GEN1_PARENT", "source_model_digest": self.model_digest},
@@ -172,6 +178,12 @@ impl Shared {
             "max_rounds": self.max_rounds,
             "search_config_id": self.search_config_id(),
         });
+        // A varied generation is another generator; today's keeps its id, to the bit.
+        if let (Some(variety), serde_json::Value::Object(map)) =
+            (self.variety.identity(), &mut identity)
+        {
+            map.insert("variety".into(), variety);
+        }
         seed::sha256_hex(&seed::canonical(&identity))
     }
 }

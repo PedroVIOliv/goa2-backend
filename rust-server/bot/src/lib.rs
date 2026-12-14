@@ -23,19 +23,26 @@
 //!   publicly about the enemy deck (`knowledge`); it decides each request in `answer` (`choose_input`,
 //!   `score_option`, the upgrade) and rehearses options, defenses and upgrades on a copy of the state in
 //!   `rehearse`.
+//! - `flanks`: where a tile stands across the lane (the three bands of the battle zone) and the jungle's
+//!   pockets, for the rule of thumb's tile score and the behaviour table.
 //! - `style`: the numbers that shape how the rule of thumb plays (`Style`), as data: the presets,
 //!   the sampled styles, one per hero.
+//! - `block`: the chance that an enemy hero blocks an attack, from what the attacker can know (the
+//!   defender's hand size, the decks the public supports), and the targets an attack reaches.
 //! - `behaviour`: what the players of a game do, as counters (whom they hit, how fast they level,
 //!   how often they push, how games end): the league's behaviour table.
 //! - `human`: the human yardstick (`human_benchmark`): recorded games redone, and at each decision a
-//!   person made, what a bot would have picked.
+//!   human made, what a bot would have picked.
 
 pub mod agent;
 mod answer;
 pub mod behaviour;
+pub mod block;
+pub mod blunder;
 pub mod determinize;
 mod dodge;
 pub mod driver;
+pub mod flanks;
 pub mod generate;
 pub mod human;
 mod knowledge;

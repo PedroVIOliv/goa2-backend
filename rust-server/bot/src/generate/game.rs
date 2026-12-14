@@ -1,7 +1,7 @@
 //! A generator game, from `create` to the published folder (`generate_npz_game`).
 
 use crate::driver::{Limits, Reason, play};
-use crate::generate::agent::{Notes, Production};
+use crate::generate::agent::{Notes, Production, Roots};
 use crate::generate::plan::GameSpec;
 use crate::generate::seed::Identity;
 use crate::generate::writer::{Published, Writer};
@@ -62,11 +62,12 @@ pub fn play_game(shared: &Shared, spec: &GameSpec) -> Result<Played, GenerateErr
         spec.seed,
     )?;
     let notes: Notes = Rc::new(RefCell::new(None));
-    let mut agent = Production::new(
+    let mut agent = Production::varied(
         &game,
         &shared.namespace,
         spec.seed,
         shared.iterations,
+        &shared.variety,
         Rc::clone(&notes),
         |thumb| {
             let translator = Translator::new(&shared.schemas)?;
@@ -74,13 +75,40 @@ pub fn play_game(shared: &Shared, spec: &GameSpec) -> Result<Played, GenerateErr
             Ok(HybridLeaf::new(thumb, value))
         },
     )?;
-    let meta: Vec<(String, Value)> = vec![
+    let mut meta: Vec<(String, Value)> = vec![
         ("red".into(), json!(spec.red)),
         ("blue".into(), json!(spec.blue)),
         ("split".into(), json!(spec.purpose.split())),
         ("world_seed".into(), json!(spec.seed)),
     ];
+    // The keys of a varied generation are only there when it varies: today's `meta.json` does not change.
+    if let Some(pool) = &shared.variety.styles {
+        let dealt = shared.variety.dealt(spec.seed, game.heroes.len());
+        let (red, blue) = dealt.split_at(spec.red.len().min(dealt.len()));
+        let label = |places: &[usize]| -> Vec<&str> {
+            places
+                .iter()
+                .filter_map(|&at| pool.labels.get(at))
+                .map(String::as_str)
+                .collect()
+        };
+        meta.push((
+            "styles".into(),
+            json!({"pool": pool.labels, "red": label(red), "blue": label(blue)}),
+        ));
+    }
+    if let Some(pool) = &shared.variety.imagine {
+        meta.push(("imagine".into(), json!(pool.labels)));
+    }
+    if let Some(w) = shared.variety.net_prior {
+        meta.push(("net_prior".into(), json!(w)));
+    }
     let mut writer = Writer::new(&st, &shared.schemas, &spec.dir, meta, notes)?;
+    if shared.variety.full.is_some() {
+        let roots: Roots = Rc::new(RefCell::new(None));
+        agent = agent.with_roots(Rc::clone(&roots));
+        writer = writer.full_only(roots);
+    }
     let limits = Limits {
         max_steps: shared.max_steps,
         max_rounds: Some(shared.max_rounds),
@@ -115,6 +143,20 @@ pub fn play_game(shared: &Shared, spec: &GameSpec) -> Result<Played, GenerateErr
         ));
     }
     let decisions = outcome.steps;
+    if let Some(full) = shared.variety.full {
+        let (searched, full_decisions) = agent.full_counts();
+        let rows = writer.full_rows();
+        writer.add_meta(
+            "full_search",
+            json!({
+                "share": full.share,
+                "iterations": full.iterations,
+                "decisions": searched,
+                "full": full_decisions,
+                "full_rows": rows,
+            }),
+        );
+    }
     match writer.finish(&game, &st, &outcome, &identity(shared, spec))? {
         Some(published) => Ok(Played::Published {
             published,
