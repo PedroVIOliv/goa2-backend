@@ -648,6 +648,16 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
             .map(Value::from),
         other => other.map(|o| Value::from(unit(o))),
     };
+    // Wasp's Static Barrier: the radius is measured from this unit's current position (it moves with her).
+    // An origin that names no unit of the game (an override's) shows the text it was given.
+    let barrier_origin_id = match e.barrier_origin {
+        Some(crate::domain::state::FOREIGN) => e
+            .extra
+            .as_deref()
+            .and_then(|x| x.barrier_origin_text.as_deref())
+            .map(Value::from),
+        other => other.map(|o| Value::from(unit(o))),
+    };
     json!({
         "id": e.id_text(),
         "type": e.effect_type.name(),
@@ -666,6 +676,8 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
         "split_axis": e.split_axis.map(|a| a.name()),
         "split_value": e.split_value,
         "named_color": e.named_color.map(|c| c.name()),
+        "barrier_radius": e.barrier_radius,
+        "barrier_origin_id": barrier_origin_id,
     })
 }
 

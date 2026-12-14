@@ -1697,7 +1697,8 @@ fn effect_from_payload(
         None => None,
         Some(text) => Some(entity("token_id", text)?),
     };
-    let barrier_origin = payload_str(raw, "barrier_origin_id")?.map(unit_or_foreign);
+    let barrier_origin_text = payload_str(raw, "barrier_origin_id")?;
+    let barrier_origin = barrier_origin_text.map(unit_or_foreign);
     let effect_type: EffectType = payload_enum(required("effect_type")?, "effect_type")?;
     let scope = match required("scope")? {
         Value::Object(s) => s,
@@ -1751,13 +1752,21 @@ fn effect_from_payload(
     );
     e.id = number;
     e.finishing_steps = finishing_steps;
-    if name.is_some() || granted_passive.is_some() || passive_uses != 0 || origin == Some(FOREIGN) {
+    if name.is_some()
+        || granted_passive.is_some()
+        || passive_uses != 0
+        || origin == Some(FOREIGN)
+        || barrier_origin == Some(FOREIGN)
+    {
         let extra = e.extra_mut();
         extra.name = name;
         extra.granted_passive = granted_passive.map(Into::into);
         extra.passive_uses = passive_uses.clamp(-1_000_000, 1_000_000) as i32;
         if origin == Some(FOREIGN) {
             extra.origin_text = origin_text.map(Into::into);
+        }
+        if barrier_origin == Some(FOREIGN) {
+            extra.barrier_origin_text = barrier_origin_text.map(Into::into);
         }
     }
     e.token = token;

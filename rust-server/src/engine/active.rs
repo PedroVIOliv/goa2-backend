@@ -300,6 +300,8 @@ pub struct EffectExtra {
     /// `scope.origin_id`, when it names no unit of the game: the effect measures from nowhere (the
     /// view shows the text back).
     pub origin_text: Option<Box<str>>,
+    /// `barrier_origin_id`, when it names no unit of the game (the view shows the text back).
+    pub barrier_origin_text: Option<Box<str>>,
     /// `granted_passive_effect_id`: the card effect whose passive the effect's creator is offered.
     pub granted_passive: Option<Box<str>>,
     /// `passive_uses_this_turn`: how many times that passive was used this turn.

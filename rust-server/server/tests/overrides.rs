@@ -13,6 +13,9 @@
 //!
 //! Python's drawn ids (`request_id`, `proposal_id`) and the proposal's deadline (`expires_at`)
 //! are replaced by fixed marks on both sides.
+//!
+//! Two known differences are accepted, and only those: Rust's messages are turned back into production's form for
+//! the texts and fields of Pedro's pull requests #81 and #67 (`tests/common/production.rs`); the fixtures are not touched.
 
 use flate2::Crc;
 use goa2::data::heroes;
@@ -29,6 +32,9 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
+
+#[path = "../../tests/common/production.rs"]
+mod production;
 
 /// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
@@ -310,7 +316,8 @@ impl Rig {
                 let Out::Text(text) = item else {
                     panic!("connection closed: {item:?}");
                 };
-                let message: Value = serde_json::from_slice(&text).unwrap();
+                let mut message: Value = serde_json::from_slice(&text).unwrap();
+                production::production_message(&mut message, &self.live.game, &self.live.st);
                 match message["type"].as_str() {
                     Some("STATE_UPDATE") => self.latest[i] = message.clone(),
                     Some("OVERRIDE_PROPOSED") => {

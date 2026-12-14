@@ -91,8 +91,9 @@ fn force_discard_of(
     // Mrak's shield card (DISCARD_SHIELD) receives the discard in place of one from the hand: the
     // choice offers the hand and, after it, the shield cards in play.
     let shield = !active::active_shield_cards(st, victim).is_empty();
-    // The text carries the id Python received: the piece, if the target is a multi-piece hero.
-    let prompt = Prompt::with("{}, select a card to discard.", &[V::Unit(victim_e)]);
+    // The text names the entity Python received: the piece, if the target is a multi-piece hero (it carries
+    // its hero's name).
+    let prompt = Prompt::with("{}, select a card to discard.", &[V::UnitName(victim_e)]);
     let select = SelectStep {
         context_hero: Some(HeroRef::Id(victim)),
         override_player: Some(HeroRef::Id(victim)),
@@ -136,7 +137,7 @@ pub fn force_discard_or_defeat(
     }
     let prompt = Prompt::with(
         "{}, select a card to discard (or be Defeated).",
-        &[V::Unit(victim_e)],
+        &[V::UnitName(victim_e)],
     );
     let select = SelectStep {
         context_hero: Some(HeroRef::Key(victim_key)),
@@ -186,7 +187,7 @@ pub fn force_discard_by_color(
     }
     let prompt = Prompt::with(
         "{}, select a {} card to discard.",
-        &[V::Unit(victim_e), V::Color(color)],
+        &[V::UnitName(victim_e), V::Color(color)],
     );
     let select = SelectStep {
         context_hero: Some(HeroRef::Key(victim_key)),
