@@ -133,7 +133,7 @@ impl MoveSequence {
 /// The computation stays out of `resolve` (`#[inline(never)]`): there is almost never such an aura.
 #[inline(never)]
 fn movement_aura_zone_grants_slow(game: &Game, st: &State, actor: EntityId) -> bool {
-    let Some(at) = st.pos[actor as usize] else {
+    let Some(at) = st.tile_of(actor) else {
         return false;
     };
     st.active_effects.iter().any(|e| {
@@ -1023,8 +1023,7 @@ pub fn directional_move_units(
     let Some(origin) = st.current_actor else {
         return StepResult::done();
     };
-    let (Some(origin_tile), Some(origin_team)) =
-        (st.pos[origin as usize], st.team_of(game, origin))
+    let (Some(origin_tile), Some(origin_team)) = (st.tile_of(origin), st.team_of(game, origin))
     else {
         return StepResult::done();
     };

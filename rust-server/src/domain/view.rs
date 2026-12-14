@@ -129,9 +129,7 @@ fn build_requests(
 /// The first five keys of the view, the same for everyone: phase, round, turn, who is acting and the
 /// heroes who have not yet resolved.
 pub fn head_fields(game: &Game, st: &State) -> Map<String, Value> {
-    let actor = st
-        .current_actor
-        .map(|e| game.entity_py_id(&st.entities[e as usize]));
+    let actor = st.current_actor.map(|e| game.unit_py_id(st, e));
     let hero_id = |h: &u8| game.heroes[*h as usize].id.as_str();
     let mut view = Map::new();
     view.insert("phase".into(), json!(st.phase.name()));
@@ -641,8 +639,17 @@ pub fn effects(game: &Game, st: &State) -> Value {
 
 fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
     let unit = |u: EntityId| game.entity_py_id(&st.entities[u as usize]);
+    // An origin that names no unit of the game (an override's) shows the text it was given.
+    let origin_id = match e.scope.origin {
+        Some(crate::domain::state::FOREIGN) => e
+            .extra
+            .as_deref()
+            .and_then(|x| x.origin_text.as_deref())
+            .map(Value::from),
+        other => other.map(|o| Value::from(unit(o))),
+    };
     json!({
-        "id": format!("eff_e_{}", e.id),
+        "id": e.id_text(),
         "type": e.effect_type.name(),
         "source_card_id": e.source_card.map(|c| game.cards[c as usize].id.as_str()),
         "duration": e.duration.name(),
@@ -650,7 +657,7 @@ fn effect_view(game: &Game, st: &State, e: &ActiveEffect) -> Value {
         "scope": {
             "shape": e.scope.shape.name(),
             "range": e.scope.range,
-            "origin_id": e.scope.origin.map(unit),
+            "origin_id": origin_id,
             "origin": e.origin_hex.map(|h| json!({"q": h.q, "r": h.r, "s": h.s()})),
             "affects": e.scope.affects.name(),
         },

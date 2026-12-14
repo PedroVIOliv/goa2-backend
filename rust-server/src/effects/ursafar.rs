@@ -6,6 +6,7 @@
 //! and makes every resolved card count as active (`rules::card_is_active`).
 
 use super::prelude::*;
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, Game, State};
 use crate::engine::rules;
 
@@ -251,11 +252,18 @@ fn gain_coins(play: &Play, amount: u8) -> [Frame; 2] {
 }
 
 /// Tear: "After the attack: if enraged, gain 2 coins; if you defeated a hero, he spends 1 more
-/// life." (`rules_version >= TARGET_DEFEAT_LOG` is always true: the version is the current one.)
+/// life." Before `TARGET_DEFEAT_LOG` the attack's target was the shared `victim_id` and "defeated"
+/// meant that the attack was not blocked (`block_succeeded` equal to 0).
 fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
+    let defeat_log = play.game.rules_since(rules_version::TARGET_DEFEAT_LOG);
+    let victim = if defeat_log {
+        Key::TearVictim
+    } else {
+        Key::VictimId
+    };
     let mut steps: Vec<Frame> = vec![
         AttackSequence {
-            target_output_key: Some(Key::TearVictim),
+            target_output_key: defeat_log.then_some(victim),
             ..AttackSequence::new(stats.primary_value, 1)
         }
         .into(),
@@ -263,14 +271,23 @@ fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
     if is_enraged(play) {
         steps.extend(gain_coins(play, 2));
         steps.extend([
-            Step::CheckTargetDefeated {
-                target_key: Key::TearVictim,
-                output_key: Key::TargetDefeated,
-                by_actor: true,
+            if defeat_log {
+                Step::CheckTargetDefeated {
+                    target_key: victim,
+                    output_key: Key::TargetDefeated,
+                    by_actor: true,
+                }
+            } else {
+                Step::CheckContextCondition {
+                    input_key: Key::BlockSucceeded,
+                    operator: Comparison::Eq,
+                    threshold: 0,
+                    output_key: Key::TargetDefeated,
+                }
             }
             .into(),
             Step::CheckUnitType {
-                unit: UnitRef::Key(Key::TearVictim),
+                unit: UnitRef::Key(victim),
                 expected: UnitKind::Hero,
                 output_key: Key::TargetIsHero,
             }
@@ -285,7 +302,7 @@ fn tear(play: &Play, stats: CardStats) -> Vec<Frame> {
             active_if(
                 Key::HeroDefeated,
                 Step::SpendAdditionalLifeCounter {
-                    victim_key: Key::TearVictim,
+                    victim_key: victim,
                     amount: 1,
                 },
             ),

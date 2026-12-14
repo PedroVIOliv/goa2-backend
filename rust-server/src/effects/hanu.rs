@@ -2,6 +2,7 @@
 
 use super::prelude::*;
 use super::{HeroEffects, optional_move_one};
+use crate::domain::rules_version;
 use crate::engine::filters::Tag;
 use crate::engine::steps::utility::Comparison;
 
@@ -251,20 +252,31 @@ fn journey(play: &Play, radius: Option<i32>, with_move: bool) -> Vec<Frame> {
 /// (mandatory, if there is a way).
 fn fight_and_flight(play: &Play, stats: CardStats) -> Vec<Frame> {
     let me = play.me;
-    vec![
+    // Before `TARGET_DEFEAT_LOG` the target "survived" when the attack was blocked (`block_succeeded`
+    // equal to 1), whatever happened to it.
+    let survived_check: Vec<Frame> = if play.game.rules_since(rules_version::TARGET_DEFEAT_LOG) {
+        vec![
+            Step::CheckTargetDefeated {
+                target_key: Key::FfVictim,
+                output_key: Key::FfDefeated,
+                by_actor: false,
+            }
+            .into(),
+            condition(Key::FfDefeated, 0, Key::FfSurvived),
+        ]
+    } else {
+        vec![condition(Key::BlockSucceeded, 1, Key::FfSurvived)]
+    };
+    let mut steps: Vec<Frame> = vec![
         AttackSequence {
             is_ranged: play.game.cards[play.card as usize].is_ranged,
             target_output_key: Some(Key::FfVictim),
             ..AttackSequence::new(stats.primary_value, 1)
         }
         .into(),
-        Step::CheckTargetDefeated {
-            target_key: Key::FfVictim,
-            output_key: Key::FfDefeated,
-            by_actor: false,
-        }
-        .into(),
-        condition(Key::FfDefeated, 0, Key::FfSurvived),
+    ];
+    steps.extend(survived_check);
+    steps.extend([
         active_if(
             Key::FfSurvived,
             SelectStep::hex(
@@ -292,7 +304,8 @@ fn fight_and_flight(play: &Play, stats: CardStats) -> Vec<Frame> {
                 ..Default::default()
             },
         ),
-    ]
+    ]);
+    steps
 }
 
 /// Hurry Up!: the not yet resolved card of a hero in range gets initiative 11, and, with

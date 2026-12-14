@@ -340,6 +340,18 @@ fn table() -> Result<&'static EffectsFile, DataError> {
     Ok(TABLE.get_or_init(|| parsed))
 }
 
+impl EffectInfo {
+    /// The effect belongs to a hero whose parity check is complete: no path of it reaches a `not_ported!`.
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+}
+
+/// `CardEffectRegistry.get` for the effect an override grants as a passive (`granted_passive_effect_id`).
+pub fn granted_info(effect_id: &str) -> Option<&'static EffectInfo> {
+    info(effect_id).ok().flatten()
+}
+
 /// `CardEffectRegistry.get`: `None` if the id has no registered effect. The game keeps the
 /// answer per card (`Game::effect`), so the game does not look it up by text.
 pub fn info(effect_id: &str) -> Result<Option<&'static EffectInfo>, DataError> {
@@ -624,6 +636,38 @@ pub fn should_offer_passive(
     hero_effects(game, card)
         .and_then(|h| h.should_offer_passive(id, &play, trigger))
         .unwrap_or_else(|| not_ported!("effect {id}: should_offer_passive"))
+}
+
+/// `should_offer_passive` of the effect `effect_id` (an override's granted passive), asked for `card`.
+pub fn should_offer_passive_of(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    effect_id: &str,
+    trigger: Trigger,
+) -> bool {
+    let (_, play) = play(game, st, hero, card);
+    granted_info(effect_id)
+        .and_then(|e| e.hero)
+        .and_then(|h| h.should_offer_passive(effect_id, &play, trigger))
+        .unwrap_or_else(|| not_ported!("effect {effect_id}: should_offer_passive"))
+}
+
+/// `get_passive_steps` of the effect `effect_id` (an override's granted passive), performed for `card`.
+pub fn get_passive_steps_of(
+    game: &Game,
+    st: &State,
+    hero: u8,
+    card: CardId,
+    effect_id: &str,
+    trigger: Trigger,
+) -> Vec<Frame> {
+    let (_, play) = play(game, st, hero, card);
+    granted_info(effect_id)
+        .and_then(|e| e.hero)
+        .and_then(|h| h.passive_steps(effect_id, &play, trigger))
+        .unwrap_or_else(|| not_ported!("effect {effect_id}: get_passive_steps"))
 }
 
 /// `on_ultimate_unlocked` of the ultimate `card` of hero `hero`, which level 8 just opened.

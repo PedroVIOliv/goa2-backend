@@ -10,6 +10,7 @@
 
 use crate::data::{CardState, Color, Stat, Tier};
 use crate::domain::board::{Hex, MinionType, SpawnKind, Team, TileId, ZoneId};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, EntityId, EntityKind, Game, Phase, State};
 use crate::domain::wire::{EventType, GameEvent, Prompt, V};
 use crate::engine::active::{self, DurationType, EffectType};
@@ -121,7 +122,7 @@ fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2
     }
     let mut excluded: Vec<EntityId> = Vec::new();
     for (origin, cap) in caps {
-        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.pos[origin as usize]) else {
+        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.tile_of(origin)) else {
             continue;
         };
         let enemy = team.other();
@@ -956,8 +957,8 @@ fn token_on(game: &Game, st: &State, t: TileId) -> Option<EntityId> {
         .filter(|o| matches!(st.entities[*o as usize].kind, EntityKind::Token(_)))
 }
 
-/// `RespawnHeroStep`: the defeated hero chooses to respawn (and where) or pass. Rule from version
-/// 11 on: a token blocks the spawn.
+/// `RespawnHeroStep`: the defeated hero chooses to respawn (and where) or pass. From version 11 on a
+/// token on the spawn point blocks it (only minions clear a token); before, the hero respawned onto it.
 pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> StepResult {
     if st.has_board_presence(game, hero) {
         return StepResult::done();
@@ -977,7 +978,17 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                 .board
                 .tile_at(sp.hex)
                 .expect("spawn point outside the board");
-            if !crate::engine::rules::is_obstacle_for_actor(game, st, t, Some(entity)) {
+            let mut blocked =
+                crate::engine::rules::is_obstacle_for_actor(game, st, t, Some(entity));
+            // Before `TOKENS_BLOCK_HERO_RESPAWN` a token never blocked a respawn space: the hero
+            // respawned onto it and cleared the token.
+            if blocked
+                && !game.rules_since(rules_version::TOKENS_BLOCK_HERO_RESPAWN)
+                && token_on(game, st, t).is_some()
+            {
+                blocked = false;
+            }
+            if !blocked {
                 valid.push(sp.hex);
             }
         }

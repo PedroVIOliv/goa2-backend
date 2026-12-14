@@ -7,6 +7,7 @@
 
 use super::prelude::*;
 use crate::data::{CardState, Tier};
+use crate::domain::rules_version;
 use crate::domain::state::CardId;
 use crate::engine::steps::utility::can_repeat_action;
 
@@ -551,7 +552,13 @@ impl HeroEffects for Min {
     }
 
     fn should_offer_passive(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<bool> {
-        (id == "flurry_of_blows").then(|| can_repeat_action(play.game, play.st, play.me))
+        (id == "flurry_of_blows").then(|| {
+            // Before `SHARED_ACTION_LIFECYCLE` the passive is always offered.
+            !play
+                .game
+                .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+                || can_repeat_action(play.game, play.st, play.me)
+        })
     }
 
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {

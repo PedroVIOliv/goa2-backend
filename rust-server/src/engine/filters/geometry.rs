@@ -2,6 +2,7 @@
 
 use super::{Cand, Filter, cand_tile, ctx_entity};
 use crate::domain::board::{Hex, TileId};
+use crate::domain::rules_version;
 use crate::domain::state::{EntityId, EntityKind, Game, State};
 use crate::engine::UnitRef;
 use crate::engine::context::{Key, Val};
@@ -89,11 +90,20 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 return false;
             };
             // Only the tiles in between count (the arrival tile is left out), on the map and empty for
-            // whoever moves: an obstacle crossed does not spend the limit.
+            // whoever moves: an obstacle crossed does not spend the limit. Before
+            // `ROLLING_STONE_SKIPS_DENIED_SPACES` a space that is an obstacle only for the mover
+            // (Spinning Blade) still counted as empty: only terrain and occupants were obstacles.
+            let denied = game.rules_since(rules_version::ROLLING_STONE_SKIPS_DENIED_SPACES);
             let empties = path[..path.len().saturating_sub(1)]
                 .iter()
                 .filter_map(|h| game.board.tile_at(*h))
-                .filter(|p| !rules::is_obstacle_for_actor(game, st, *p, Some(origin)))
+                .filter(|p| {
+                    if denied {
+                        !rules::is_obstacle_for_actor(game, st, *p, Some(origin))
+                    } else {
+                        !game.board.tile(*p).terrain && st.occupant[*p as usize].is_none()
+                    }
+                })
                 .count();
             empties <= *max_empty as usize
         }
@@ -126,7 +136,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                     Some(p) => {
                         *pass_through
                             || !rules::is_obstacle_for_actor(game, st, p, origin)
-                            || rules::is_passable_token_for(st, p, origin)
+                            || rules::is_passable_token_for(game, st, p, origin)
                     }
                 })
         }
@@ -170,10 +180,6 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                 let Some(path) = from.line_to(to) else {
                     return false;
                 };
-                let moved_is_token = matches!(
-                    st.entities[moved as usize].kind,
-                    crate::domain::state::EntityKind::Token(_)
-                );
                 path[..path.len().saturating_sub(1)]
                     .iter()
                     .all(|h| match game.board.tile_at(*h) {
@@ -181,7 +187,7 @@ pub(super) fn apply(f: &Filter, game: &Game, st: &State, c: Cand) -> bool {
                         Some(t) => {
                             st.occupant[t as usize] == Some(other)
                                 || !rules::is_obstacle_for_actor(game, st, t, actor)
-                                || (!moved_is_token && rules::is_passable_token(st, t))
+                                || rules::is_passable_token_for(game, st, t, Some(moved))
                         }
                     })
             };

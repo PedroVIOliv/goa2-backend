@@ -1,6 +1,7 @@
 //! Bain's effects. Reference: `goa2/scripts/bain_effects.py`.
 
 use super::prelude::*;
+use crate::domain::rules_version;
 use crate::domain::state::MarkerType;
 use crate::engine::steps::selection::{GuessCardColor, RevealAndResolveGuess};
 
@@ -327,33 +328,44 @@ fn guess_steps(
 }
 
 /// We're Not Done Yet!: if wrong, chooses between repeating the guess and gaining 2 coins (only the coins, if
-/// nothing lets you repeat).
-fn were_not_done_yet(me: EntityId, stats: CardStats) -> Vec<Frame> {
+/// nothing lets you repeat; before `SHARED_ACTION_LIFECYCLE` the choice is always offered).
+fn were_not_done_yet(play: &Play, stats: CardStats) -> Vec<Frame> {
+    let me = play.me;
     let mut steps = guess_steps(me, stats, 0, (FIRST_GUESS, None));
+    let choice_gate = if play
+        .game
+        .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+    {
+        steps.extend([
+            Step::ValidateRepeat {
+                and_with_key: Some(Key::GuessWrong),
+                output_key: Key::WndyCanRepeat,
+            }
+            .into(),
+            active_if(
+                Key::GuessWrong,
+                Step::CheckContextCondition {
+                    input_key: Key::WndyCanRepeat,
+                    operator: Comparison::Eq,
+                    threshold: 0,
+                    output_key: Key::WndyCoinsOnly,
+                },
+            ),
+            active_if(
+                Key::WndyCoinsOnly,
+                Step::GainCoins {
+                    hero_key: Key::GuessActor,
+                    amount: 2,
+                },
+            ),
+        ]);
+        Key::WndyCanRepeat
+    } else {
+        Key::GuessWrong
+    };
     steps.extend([
-        Step::ValidateRepeat {
-            and_with_key: Some(Key::GuessWrong),
-            output_key: Key::WndyCanRepeat,
-        }
-        .into(),
         active_if(
-            Key::GuessWrong,
-            Step::CheckContextCondition {
-                input_key: Key::WndyCanRepeat,
-                operator: Comparison::Eq,
-                threshold: 0,
-                output_key: Key::WndyCoinsOnly,
-            },
-        ),
-        active_if(
-            Key::WndyCoinsOnly,
-            Step::GainCoins {
-                hero_key: Key::GuessActor,
-                amount: 2,
-            },
-        ),
-        active_if(
-            Key::WndyCanRepeat,
+            choice_gate,
             SelectStep::number(
                 "Choose consolation",
                 Key::WndyChoice,
@@ -495,15 +507,24 @@ impl HeroEffects for Bain {
             "hunter_seeker" => hunter_seeker(stats),
             "drinking_buddies" => retrieve_steps(stats),
             "another_one" => {
-                let effect = ActiveEffect {
-                    is_active: true,
-                    finishing_steps: vec![
+                // Before `SHARED_ACTION_LIFECYCLE` the end-of-turn retrieve is the plain list, not a repeat.
+                let finishing_steps = if play
+                    .game
+                    .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+                {
+                    vec![
                         MayRepeat {
                             ask: false,
                             ..MayRepeat::once(retrieve_steps(stats))
                         }
                         .into(),
-                    ],
+                    ]
+                } else {
+                    retrieve_steps(stats)
+                };
+                let effect = ActiveEffect {
+                    is_active: true,
+                    finishing_steps,
                     ..ActiveEffect::new(
                         EffectType::DelayedTrigger,
                         EffectScope {
@@ -521,7 +542,7 @@ impl HeroEffects for Bain {
             }
             "a_game_of_chance" => guess_steps(me, stats, 1, (FIRST_GUESS, None)),
             "dead_mans_hand" => guess_steps(me, stats, 2, (FIRST_GUESS, None)),
-            "were_not_done_yet" => were_not_done_yet(me, stats),
+            "were_not_done_yet" => were_not_done_yet(play, stats),
             "get_over_here" => get_over_here(me, stats),
             _ => return None,
         };

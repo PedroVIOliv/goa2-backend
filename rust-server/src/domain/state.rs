@@ -24,6 +24,13 @@ pub type Items = Vec<(Stat, i8)>;
 pub struct UpgradeReveal(pub Vec<(u8, Items)>);
 pub type EntityId = u16;
 
+/// A reference to something that is no entity of the game: Python's `"system"` as the source of an
+/// effect, or any other text an override hands as `source_id`, `subject_id` or `scope.origin_id`.
+/// Only an override builds it. It sits past every index, so the lookups (`position`, `hero_of`,
+/// `team_of`, `owner_entity`, `is_hero_unit`) answer "nobody" for it, as Python's `get_entity` does for
+/// an unknown id, and nothing reads `entities[FOREIGN]`.
+pub const FOREIGN: EntityId = EntityId::MAX;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum GameType {
     Quick,
@@ -223,6 +230,9 @@ pub struct Game {
     /// `cheats_enabled`: the table turns the cheats on at creation (`CHEATS_GOLD`). Only the live game
     /// reads it; training leaves it off.
     pub cheats_enabled: bool,
+    /// The rules version the game was created under (`GameState.rules_version`, see
+    /// `domain::rules_version`). `create_game` sets the current one; a replay sets the header's.
+    pub rules_version: u8,
     /// Some card in the game reads the `turn_discard_log` (Time Capsule, Emmitt's Future Proof): only
     /// then does the turn's discard go to `HeroState::turn_discards`.
     pub tracks_turn_discards: bool,
@@ -258,15 +268,22 @@ pub struct CardInst {
     pub played_this_round: bool,
     pub passive_uses_this_turn: u8,
     /// `initiative_override` (Hanu's Hurry Up!): the printed initiative in place of the card's
-    /// while it is UNRESOLVED; 0 means "none". Leaving the state clears it (`set_state`).
+    /// while it is UNRESOLVED; 0 means "none". Leaving the state clears it (`set_state`). With the
+    /// `PRINTED` bit it is instead the card's printed initiative overwritten (rules version 2 and
+    /// below, see `PRINTED`): it stays through state changes.
     pub initiative_override: u8,
 }
 
 impl CardInst {
+    /// Marks `initiative_override` as the card's printed `initiative`, as `SetCardInitiativeStep` left it
+    /// before `HURRY_UP_INITIATIVE_OVERRIDE`: the value is kept until a delayed trigger writes it back,
+    /// and a trigger that never runs (Hanu defeated first) leaves it for the rest of the game.
+    pub const PRINTED: u8 = 0x80;
+
     /// `Card.__setattr__("state", ...)`: any state other than UNRESOLVED erases the
-    /// `initiative_override`.
+    /// `initiative_override` (not a printed one).
     pub fn set_state(&mut self, state: CardState) {
-        if state != CardState::Unresolved {
+        if state != CardState::Unresolved && self.initiative_override < Self::PRINTED {
             self.initiative_override = 0;
         }
         self.state = state;
@@ -399,6 +416,11 @@ pub struct State {
     /// of `active::topology_active`, which the hot path queries at each neighbor: whoever touches the
     /// effects list updates it (`active::sync_topology`).
     pub topology: bool,
+    /// Does some effect in `active_effects` grant a passive (an override's `granted_passive_effect_id`) or
+    /// carry a count of its uses? Cache kept by `active::sync_topology`, like `topology`: the passives'
+    /// third source and the end-of-turn reset look at the effects only when it is on, and no game without
+    /// an override ever turns it on.
+    pub passive_grants: bool,
     /// Some hero in the game is multi-piece (Razzle). The other 31 heroes do not pay for
     /// piece support: the hot path checks this byte, which is already in the cache, before looking at
     /// the pieces.
@@ -535,6 +557,13 @@ pub struct Marker {
 }
 
 impl Game {
+    /// `state.rules_version >= version`: the game plays the rule as it is from that version on (the
+    /// constants of `domain::rules_version`); below it, the rule's old branch.
+    #[inline]
+    pub fn rules_since(&self, version: u8) -> bool {
+        self.rules_version >= version
+    }
+
     /// Turns the bot-only offer filter on for these seats (hero indices) and off for the others.
     pub fn set_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
         self.offer_filter = seats
@@ -582,6 +611,15 @@ impl Game {
             })
             .get(id)
             .copied()
+    }
+
+    /// The id text of a unit of the game, or `"system"` for `FOREIGN` (Python's own word for whoever has
+    /// no unit; an override's `source_id` of another text shows as this one wherever it is acting).
+    pub fn unit_py_id(&self, st: &State, e: EntityId) -> String {
+        match st.entities.get(e as usize) {
+            Some(entity) => self.entity_py_id(entity),
+            None => "system".to_string(),
+        }
     }
 
     pub fn entity_py_id(&self, e: &Entity) -> String {
@@ -672,13 +710,26 @@ impl State {
         self.position(self.hero_entity(h))
     }
 
+    /// The tile `e` stands on, its own `pos` entry (no acting-piece redirection, unlike `position`).
+    /// Total: `None` for `FOREIGN`.
+    #[inline]
+    pub fn tile_of(&self, e: EntityId) -> Option<TileId> {
+        self.pos.get(e as usize).copied().flatten()
+    }
+
+    /// The kind of `e`; `None` for `FOREIGN`.
+    #[inline]
+    pub fn kind_of(&self, e: EntityId) -> Option<EntityKind> {
+        self.entities.get(e as usize).map(|x| x.kind)
+    }
+
     /// `get_position(entity_id)`: the entity's tile. Only the multi-piece hero, who is never on
     /// the board, answers for the acting piece (`acting_piece`), if it is his.
     #[inline]
     pub fn position(&self, e: EntityId) -> Option<TileId> {
-        match self.pos[e as usize] {
+        match self.pos.get(e as usize).copied().flatten() {
             Some(t) => Some(t),
-            None if self.acting.is_some() => self.acting_position(e),
+            None if self.acting.is_some() && e != FOREIGN => self.acting_position(e),
             None => None,
         }
     }
@@ -750,7 +801,7 @@ impl State {
     /// The entity's hero, if it is a hero; a multi-piece hero's piece belongs to its hero
     /// (`get_hero` resolves the piece id to the owner).
     pub fn hero_of(&self, e: EntityId) -> Option<u8> {
-        match self.entities[e as usize].kind {
+        match self.entities.get(e as usize)?.kind {
             EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => Some(h),
             _ => None,
         }
@@ -774,8 +825,8 @@ impl State {
         if !self.multi_piece {
             return e;
         }
-        match self.entities[e as usize].kind {
-            EntityKind::HeroPiece { hero } => self.hero_entity(hero),
+        match self.entities.get(e as usize).map(|x| x.kind) {
+            Some(EntityKind::HeroPiece { hero }) => self.hero_entity(hero),
             _ => e,
         }
     }
@@ -783,8 +834,8 @@ impl State {
     /// `is_hero_unit`: the hero or a piece of his (the hero's presence on the board).
     pub fn is_hero_unit(&self, e: EntityId) -> bool {
         matches!(
-            self.entities[e as usize].kind,
-            EntityKind::Hero(_) | EntityKind::HeroPiece { .. }
+            self.entities.get(e as usize).map(|x| x.kind),
+            Some(EntityKind::Hero(_) | EntityKind::HeroPiece { .. })
         )
     }
 
@@ -802,7 +853,7 @@ impl State {
     }
 
     pub fn team_of(&self, game: &Game, e: EntityId) -> Option<Team> {
-        match self.entities[e as usize].kind {
+        match self.entities.get(e as usize)?.kind {
             EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
                 Some(game.heroes[h as usize].team)
             }
@@ -972,6 +1023,7 @@ pub fn create_game(
         seed,
         starting_lives: lives,
         cheats_enabled: false,
+        rules_version: crate::domain::rules_version::CURRENT,
         tracks_turn_discards: false,
         tracks_reveals: false,
         offer_filter: 0,
@@ -1008,6 +1060,7 @@ pub fn create_game(
         resolution_owner: None,
         active_effects: Vec::new(),
         topology: false,
+        passive_grants: false,
         multi_piece: false,
         probe_depth: 0,
         in_simulation: false,
