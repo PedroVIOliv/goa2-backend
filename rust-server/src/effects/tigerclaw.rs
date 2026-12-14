@@ -1,6 +1,7 @@
 //! Tigerclaw's effects. Reference: `goa2/scripts/tigerclaw_effects.py`.
 
 use super::prelude::*;
+use crate::domain::rules_version;
 use crate::engine::steps::utility::can_repeat_action;
 
 /// When the tile choice of an `optional_move` runs.
@@ -293,7 +294,17 @@ fn cloak_and_daggers(play: &Play) -> Vec<Frame> {
             }
         },
         Action::Movement => {
-            let m = MoveSequence::new(play.hero, *value as i32, Key::CdRepeatDest);
+            // Before `SHARED_ACTION_LIFECYCLE` the repeat's destination is the shared `target_hex`: the one of
+            // the first move is still in the context and the repeat moves there without asking.
+            let key = if play
+                .game
+                .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+            {
+                Key::CdRepeatDest
+            } else {
+                Key::TargetHex
+            };
+            let m = MoveSequence::new(play.hero, *value as i32, key);
             steps.push(restrict_move(m, ctx.get(Key::BasicActionMoveRestrictions)).into());
         }
         Action::Skill => match rebuilt() {
@@ -552,7 +563,13 @@ impl HeroEffects for Tigerclaw {
     /// Cloak and Daggers: after a basic action, may repeat it once (if nothing prevents the
     /// repeat).
     fn should_offer_passive(&self, id: &str, play: &Play, _trigger: Trigger) -> Option<bool> {
-        (id == "cloak_and_daggers").then(|| can_repeat_action(play.game, play.st, play.me))
+        (id == "cloak_and_daggers").then(|| {
+            // Before `SHARED_ACTION_LIFECYCLE` the passive is always offered.
+            !play
+                .game
+                .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+                || can_repeat_action(play.game, play.st, play.me)
+        })
     }
 
     fn passive_steps(&self, id: &str, play: &Play, trigger: Trigger) -> Option<Vec<Frame>> {

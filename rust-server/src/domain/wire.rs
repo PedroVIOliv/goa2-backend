@@ -9,7 +9,7 @@
 
 use crate::data::Action;
 use crate::domain::board::{Hex, Team};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, State};
+use crate::domain::state::{CardId, CardInst, EntityId, EntityKind, Game, State};
 use crate::engine::{Player, ReqKind, Request, Sel};
 use serde_json::{Map, Value, json};
 
@@ -104,7 +104,8 @@ impl V {
             V::Bool(b) => if b { "True" } else { "False" }.into(),
             V::Int(n) => n.to_string(),
             V::Signed(n) => format!("{n:+}"),
-            V::Unit(e) => game.entity_py_id(&st.entities[e as usize]),
+            V::Unit(e) => game.unit_py_id(st, e),
+            V::UnitName(e) if st.kind_of(e).is_none() => game.unit_py_id(st, e),
             V::UnitName(e) => match st.entities[e as usize].kind {
                 EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
                     game.heroes[h as usize].name.clone()
@@ -122,7 +123,12 @@ impl V {
             V::Action(a) => a.name().into(),
             V::Color(c) => c.name().into(),
             V::Hex(h) => h.to_string(),
-            V::Effect(n) => format!("eff_e_{n}"),
+            // The effect may be gone by the time the event is written: then the number is all there is.
+            V::Effect(n) => st
+                .active_effects
+                .iter()
+                .find(|e| e.id == n)
+                .map_or_else(|| format!("eff_e_{n}"), |e| e.id_text()),
             V::Token(t) => t.name().into(),
             V::MinePath { .. } => "MinePath".into(),
             V::Offered => {
@@ -459,7 +465,7 @@ pub(crate) fn hex_json(h: Hex) -> Value {
 
 /// `GameEvent.model_dump()`: the event as it goes on the wire, before the per-player filter.
 pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
-    let unit = |u: Option<EntityId>| u.map(|u| game.entity_py_id(&st.entities[u as usize]));
+    let unit = |u: Option<EntityId>| u.map(|u| game.unit_py_id(st, u));
     let metadata: Map<String, Value> = e
         .metadata
         .iter()
@@ -479,7 +485,7 @@ pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
 pub fn option_id(game: &Game, st: &State, s: &Sel) -> String {
     match s {
         Sel::Action(a) => a.name().into(),
-        Sel::Entity(e) => game.entity_py_id(&st.entities[*e as usize]),
+        Sel::Entity(e) => game.unit_py_id(st, *e),
         Sel::Card(c) => game.cards[*c as usize].id.clone(),
         Sel::Hex(h) => format!("hex_{}_{}_{}", h.q, h.r, h.s()),
         Sel::Int(n) => n.to_string(),
@@ -632,6 +638,8 @@ fn upgrade_players(game: &Game, st: &State) -> Value {
 pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
     let def = &game.cards[c as usize];
     let inst = &st.cards[c as usize];
+    // Rules version 2 and below overwrite the printed initiative (`CardInst::PRINTED`).
+    let printed = inst.initiative_override >= CardInst::PRINTED;
     let print = crate::data::card_print(&def.id);
     let secondary: Map<String, Value> = def
         .secondary_actions
@@ -648,7 +656,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "secondary_actions": secondary,
         "effect_id": def.effect_id,
         "effect_text": print.and_then(|p| p.effect_text.as_deref()),
-        "initiative": def.initiative,
+        "initiative": if printed { (inst.initiative_override & !CardInst::PRINTED) as i8 } else { def.initiative },
         "state": inst.state,
         "is_facedown": inst.facedown,
         "starts_in_deck": def.starts_in_deck,
@@ -666,7 +674,7 @@ pub fn card_json(game: &Game, st: &State, c: CardId) -> Value {
         "metadata": {},
     });
     // `exclude_if=lambda v: v is None`: only appears with Hurry Up! on top of the card.
-    if inst.initiative_override != 0 {
+    if inst.initiative_override != 0 && !printed {
         card["initiative_override"] = json!(inst.initiative_override);
     }
     card

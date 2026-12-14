@@ -325,6 +325,7 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
             .map(|v| active_effect(v, &entity, &card))
             .collect(),
         topology: false,
+        passive_grants: false,
         multi_piece: game.heroes.iter().any(|h| !h.pieces.is_empty()),
         probe_depth: 0,
         in_simulation: false,
@@ -538,12 +539,20 @@ fn active_effect(
         except_card_colors: de::<Vec<crate::data::Color>>(v, "except_card_colors")
             .into_iter()
             .collect(),
-        except_attackers: v["except_attacker_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(entity)
-            .collect(),
+        extra: {
+            let attackers: Vec<EntityId> = v["except_attacker_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(entity)
+                .collect();
+            (!attackers.is_empty()).then(|| {
+                Box::new(crate::engine::active::EffectExtra {
+                    except_attackers: attackers,
+                    ..Default::default()
+                })
+            })
+        },
         basic_attacks_only: de(v, "basic_attacks_only"),
         non_basic_attacks_only: de(v, "non_basic_attacks_only"),
         stat_type: de(v, "stat_type"),

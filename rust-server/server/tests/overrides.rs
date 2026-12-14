@@ -125,6 +125,19 @@ fn shape(message: &Value, with_full: bool) -> Value {
     json!({"msg": out})
 }
 
+/// An `OVERRIDE_RESOLVED` that refuses an effect payload (`invalid_args`) says why in Pydantic's words,
+/// which Rust cannot reproduce: only the prefix (`Invalid effect payload:`) is compared, and the code.
+fn prefix_only(message: &mut Value) {
+    const PREFIX: &str = "Invalid effect payload:";
+    let reason = &mut message["msg"]["reason"];
+    if reason["code"] == "invalid_args"
+        && let Some(text) = reason["message"].as_str()
+        && text.starts_with(PREFIX)
+    {
+        reason["message"] = json!(PREFIX);
+    }
+}
+
 /// The first paths where two JSONs differ, with both values (truncated).
 fn json_diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
     if out.len() >= 12 || a == b {
@@ -533,6 +546,7 @@ fn replay_fixture(name: &str) {
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("full");
                             }
+                            prefix_only(&mut v);
                             v
                         })
                         .collect()
@@ -606,6 +620,16 @@ fn voting_with_four_players_matches_python() {
 #[test]
 fn full_effect_overrides_match_python() {
     replay_fixture("efeitos-completos");
+}
+
+#[test]
+fn effects_with_free_ids_foreign_sources_and_closing_steps_match_python() {
+    replay_fixture("free-effects");
+}
+
+#[test]
+fn passives_granted_by_an_effect_match_python() {
+    replay_fixture("passive-grants");
 }
 
 #[test]

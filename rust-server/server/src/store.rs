@@ -9,7 +9,7 @@
 //! file descriptor, so the number of games on disk does not run into the process limit.
 
 use goa2::engine::clock::TimeControl;
-use goa2::engine::replay::{RULES_VERSION, Setup, is_decision};
+use goa2::engine::replay::{Setup, is_decision};
 use goa2::engine::session::GameOptions;
 use goa2::engine::starting_positions::{SwapRequest, id_hex};
 use serde::{Deserialize, Serialize};
@@ -99,7 +99,7 @@ pub fn setup_line(
             goa2::domain::board::Team::Blue => "BLUE",
         }),
         player_names,
-        rules_version: RULES_VERSION,
+        rules_version: setup.rules_version,
         time_control: setup.time_control.as_ref().map(TimeControl::to_json),
         engine: engine_name(),
         created_at,
@@ -354,7 +354,7 @@ mod tests {
             cheats: false,
             seed: u128::MAX - 12345,
             tie_breaker: None,
-            rules_version: RULES_VERSION,
+            rules_version: goa2::engine::replay::RULES_VERSION,
             time_control: None,
         }
     }

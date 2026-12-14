@@ -6,7 +6,7 @@
 
 use crate::data::{Action, CardState, Color, Stat, Tier};
 use crate::domain::board::TileId;
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, MarkerType, State};
+use crate::domain::state::{CardId, CardInst, EntityId, EntityKind, Game, MarkerType, State};
 use crate::effects;
 use crate::engine::active::{self, DisplacementType, EffectType};
 use crate::engine::context::{Key, Val};
@@ -49,11 +49,12 @@ pub fn current_secondary<'a>(game: &'a Game, st: &State, c: CardId) -> &'a [(Act
 }
 
 /// `Card.effective_initiative`: the `initiative_override` of an UNRESOLVED card (Hurry Up!),
-/// otherwise the printed one.
+/// otherwise the printed one (`CardInst::PRINTED` marks the overwritten printed value of rules
+/// version 2 and below, which this reads too).
 pub fn effective_initiative(game: &Game, st: &State, c: CardId) -> i32 {
     match st.cards[c as usize].initiative_override {
         0 => game.cards[c as usize].initiative as i32,
-        o => o as i32,
+        o => (o & !CardInst::PRINTED) as i32,
     }
 }
 
@@ -410,7 +411,7 @@ fn unbound_pieces_can_perform(
     matches_exception: &dyn Fn(&active::EnumSet<Color>) -> bool,
     card: Option<CardId>,
 ) -> bool {
-    let EntityKind::Hero(h) = st.entities[actor as usize].kind else {
+    let Some(EntityKind::Hero(h)) = st.kind_of(actor) else {
         return true;
     };
     if !st.multi_piece {
@@ -659,7 +660,7 @@ fn is_denied_empty_hex(
             if active::unit_ignores_effect_due_to_immunity(game, st, e, actor) {
                 return false;
             }
-            let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
+            let Some(origin) = st.tile_of(e.scope.origin.unwrap_or(e.source)) else {
                 return false;
             };
             crate::engine::topology::distance(
@@ -695,8 +696,7 @@ fn static_barrier_blocks(
                 return false;
             }
             let origin = e.barrier_origin.unwrap_or(e.source);
-            let (Some(origin_t), Some(actor_t)) = (st.pos[origin as usize], st.pos[actor as usize])
-            else {
+            let (Some(origin_t), Some(actor_t)) = (st.tile_of(origin), st.tile_of(actor)) else {
                 return false;
             };
             // The topology distance: infinite between separate realities (outside the radius).
@@ -725,14 +725,17 @@ pub fn is_passable_token(st: &State, t: crate::domain::board::TileId) -> bool {
 }
 
 /// `is_passable_token(state, hex, moved_ids)` with the moved piece: the mine lets units through,
-/// not a moved token (`TOKENS_CANNOT_CROSS_MINES`, Widget's Pyro).
+/// not a moved token (`TOKENS_CANNOT_CROSS_MINES`, Widget's Pyro). Before that version a moved
+/// token crossed a mine like a unit.
 pub fn is_passable_token_for(
+    game: &Game,
     st: &State,
     t: crate::domain::board::TileId,
     moved: Option<EntityId>,
 ) -> bool {
     is_passable_token(st, t)
-        && !moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_)))
+        && !(game.rules_since(crate::domain::rules_version::TOKENS_CANNOT_CROSS_MINES)
+            && moved.is_some_and(|m| matches!(st.entities[m as usize].kind, EntityKind::Token(_))))
 }
 
 /// `find_reachable_hexes` (BFS; obstacle tiles crossable only by a mine).
@@ -803,7 +806,7 @@ pub fn find_reachable(
             if obstacle {
                 // `get_traversable_neighbors` already discards an obstacle that is not a mine.
                 visited[word] |= bit;
-                if is_passable_token_for(st, nb, moved) {
+                if is_passable_token_for(game, st, nb, moved) {
                     queue.push((nb, dist + 1));
                 }
                 continue;
@@ -984,10 +987,27 @@ pub fn validate_movement_path(
     if max_steps <= 0 || start == end || is_obstacle_for_actor(game, st, end, actor) {
         return false;
     }
-    let mut visited = vec![false; game.board.tiles.len()];
-    visited[start as usize] = true;
-    let mut queue = std::collections::VecDeque::from([(start, 0)]);
-    while let Some((cur, dist)) = queue.pop_front() {
+    // As in `find_reachable`: the visited ones are bits on the stack (maps have up to 806 tiles; only one
+    // of more than 1024 uses the heap) and the queue is a list read by an index, with the room for the
+    // first rings at once. They were a `Vec<bool>` of the whole map (zeroed) and a `VecDeque` that grew
+    // little by little, on every move of every unit.
+    let n = game.board.tiles.len();
+    let mut stack_words = [0u64; 16];
+    let mut heap_words;
+    let visited: &mut [u64] = if n <= 1024 {
+        &mut stack_words
+    } else {
+        heap_words = vec![0u64; n.div_ceil(64)];
+        &mut heap_words
+    };
+    visited[start as usize >> 6] |= 1 << (start as usize & 63);
+    let ring = (max_steps as usize).min(n);
+    let mut queue: Vec<(crate::domain::board::TileId, i32)> =
+        Vec::with_capacity((3 * ring * (ring + 1) + 1).min(n).min(64));
+    queue.push((start, 0));
+    let mut head = 0;
+    while let Some(&(cur, dist)) = queue.get(head) {
+        head += 1;
         if cur == end {
             return true;
         }
@@ -999,7 +1019,8 @@ pub fn validate_movement_path(
             .flatten()
             .copied()
         {
-            if visited[nb as usize] {
+            let (word, bit) = (nb as usize >> 6, 1u64 << (nb as usize & 63));
+            if visited[word] & bit != 0 {
                 continue;
             }
             if topo
@@ -1016,12 +1037,12 @@ pub fn validate_movement_path(
             if !pass_through
                 && nb != end
                 && is_obstacle_for_actor(game, st, nb, actor)
-                && !is_passable_token_for(st, nb, moved)
+                && !is_passable_token_for(game, st, nb, moved)
             {
                 continue;
             }
-            visited[nb as usize] = true;
-            queue.push_back((nb, dist + 1));
+            visited[word] |= bit;
+            queue.push((nb, dist + 1));
         }
     }
     false

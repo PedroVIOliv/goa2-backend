@@ -31,6 +31,7 @@
 use flate2::Crc;
 use goa2::data::{CardState, HeroDef, Stat};
 use goa2::domain::board::{Board, Hex};
+use goa2::domain::rules_version::CURRENT;
 use goa2::domain::state::{CardId, EntityId, Game, GameType, Phase, State, create_game, digest};
 use goa2::domain::view::{self, Pieces, Viewer};
 use goa2::domain::visibility;
@@ -66,7 +67,9 @@ fn traces() -> impl Iterator<Item = (String, Value)> {
     })
 }
 
-fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
+/// The recorded game's table, created under `version` (`None`: the header's `rules_version`, and a header
+/// without it is the current one).
+fn new_game(heroes: &[HeroDef], head: &Value, version: Option<u8>) -> (Game, State) {
     let names = |k: &str| -> Vec<String> {
         head[k]
             .as_array()
@@ -82,7 +85,7 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
     } else {
         GameType::Long
     };
-    create_game(
+    let (mut game, st) = create_game(
         board,
         heroes,
         &red.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -90,7 +93,13 @@ fn new_game(heroes: &[HeroDef], head: &Value) -> (Game, State) {
         game_type,
         head["seed"].as_u64().unwrap() as u128,
     )
-    .unwrap()
+    .unwrap();
+    // The rules version the recorder created the game under (`--rules-version`).
+    if let Some(v) = version.or(head["rules_version"].as_u64().map(|v| v as u8)) {
+        assert!(v <= CURRENT, "rules version {v} is not played");
+        game.rules_version = v;
+    }
+    (game, st)
 }
 
 fn canon(v: &Value) -> String {
@@ -1085,6 +1094,47 @@ fn games_follow_the_reference() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// A `rules-gateNN-*` game is recorded by production under version NN-1 and diverges there from what it plays
+/// under version NN (rule NN's old branch against its new one). Redone under NN it must fail: if it
+/// still matched, the game would not exercise the gate and the test above would not need the old branch.
+#[test]
+fn rules_gate_games_need_the_old_branch() {
+    quiet_not_ported();
+    let heroes = goa2::data::heroes().unwrap();
+    let mut seen = 0;
+    for (file, g) in traces() {
+        let Some(gate) = file
+            .strip_prefix("rules-gate")
+            .and_then(|rest| rest.get(..2))
+            .and_then(|n| n.parse::<u8>().ok())
+        else {
+            continue;
+        };
+        seen += 1;
+        let recorded = g["game"]["rules_version"].as_u64();
+        assert_eq!(
+            recorded,
+            Some(u64::from(gate) - 1),
+            "{file}: a gate {gate} game is recorded under version {}",
+            gate - 1
+        );
+        let under_new_rule = check_game_at(&heroes, &file, &g, Some(gate));
+        // `GATE_REPORT=1`: where each game first stops matching under version NN, to cite in the notes.
+        if std::env::var("GATE_REPORT").is_ok()
+            && let Some(first) = under_new_rule.failures.first()
+        {
+            eprintln!("{file}: {}", first.lines().next().unwrap_or(""));
+        }
+        assert!(
+            !under_new_rule.failures.is_empty(),
+            "{file}: still matches under version {gate}: the game does not exercise the gate"
+        );
+    }
+    if std::env::var("TRACE").is_err() && std::env::var("TRACE_DIR").is_err() {
+        assert!(seen >= 10, "{seen} rules-gate games");
+    }
+}
+
 /// What one game's check leaves for the report.
 #[derive(Default)]
 struct Outcome {
@@ -1096,6 +1146,11 @@ struct Outcome {
 
 /// Redoes a recorded game: the replay from the start and then stretch by stretch.
 fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
+    check_game_at(heroes, file, g, None)
+}
+
+/// `check_game` with the game created under `version` instead of the one it was recorded under.
+fn check_game_at(heroes: &[HeroDef], file: &str, g: &Value, version: Option<u8>) -> Outcome {
     let ready = |name: &Value| {
         let def = heroes.iter().find(|h| h.name == name.as_str().unwrap());
         def.is_some_and(|h| goa2::effects::hero_is_ready(h).unwrap())
@@ -1122,7 +1177,7 @@ fn check_game(heroes: &[HeroDef], file: &str, g: &Value) -> Outcome {
             head["game_type"].as_str().unwrap_or("?"),
             head["agent"].as_str().unwrap_or("random"),
         );
-        let (game, mut st) = new_game(heroes, head);
+        let (game, mut st) = new_game(heroes, head, version);
         // The creation: the summary, and the start snapshot loads into the same state as `create_game`.
         if digest(&game, &st) != head["initial"] {
             failures.push(format!(

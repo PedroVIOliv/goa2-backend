@@ -3265,7 +3265,8 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<Frame>(), 56);
     assert_eq!(size_of::<SelectStep>(), 128);
     assert_eq!(size_of::<State>(), 560);
-    assert_eq!(size_of::<ActiveEffect>(), 128);
+    // 128 before the override-only data (free id, granted passive, `except_attackers`) moved into one box.
+    assert_eq!(size_of::<ActiveEffect>(), 120);
 }
 
 /// A free tile (no terrain or occupant) `distance` tiles from `from`.

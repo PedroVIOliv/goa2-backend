@@ -9,6 +9,7 @@
 //! (`filters_base.py`).
 
 use crate::domain::board::{Hex, TileId};
+use crate::domain::rules_version;
 use crate::domain::state::{CardId, EntityId, Game, State};
 use crate::engine::UnitRef;
 use crate::engine::context::{Key, Val};
@@ -694,7 +695,14 @@ impl Bound {
                     == Some(&Val::Action(crate::data::Action::Attack))
                 {
                     let actor = st.current_actor;
-                    let basic = crate::engine::combat::attack_is_basic(game, st, actor);
+                    // Before `ATTACK_IMMUNITY_COVERS_WHOLE_ACTION` only the flag that the attack
+                    // sequence writes counted, so a choice made before that step saw a non-basic attack.
+                    let basic =
+                        if game.rules_since(rules_version::ATTACK_IMMUNITY_COVERS_WHOLE_ACTION) {
+                            crate::engine::combat::attack_is_basic(game, st, actor)
+                        } else {
+                            st.ctx.truthy(Key::AttackIsBasic)
+                        };
                     if crate::engine::active::is_immune_to_attack(st, e, actor, basic) {
                         return false;
                     }
