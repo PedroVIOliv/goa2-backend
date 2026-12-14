@@ -1,0 +1,32 @@
+[workspace]
+# The engine is the root package; the server and the bot are separate members. `cargo build`/`test`/`tree`
+# at the root (or `-p goa2`) do not compile tokio or axum: the bot's training only uses the engine. The bot
+# (`goa2-bot`) only depends on the engine and sees only what it leaves public; `cargo tree -p goa2-bot`
+# must not have tokio, axum or hyper either.
+members = ["server", "bot"]
+
+[package]
+name = "goa2"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order: the map's "lanes" keep the file's order, as in the Python dict.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+flate2 = "1"
+
+[profile.release]
+debug = 1
+# One unit: with the default 16, where the compiler splits the crate decides what gets inlined,
+# and an unrelated change moved the benchmark by 5%. One unit is faster and steadier.
+codegen-units = 1
+# Fat LTO: the engine is a lib called from the server and the bot, and across that boundary (and
+# into std/alloc) nothing is inlined without it. Measured on the benchmark (2026-12-08, alternate
+# runs, cpu 5): +2.4% over the same code without LTO. A clean server build goes from 32 s to 43 s.
+lto = "fat"
+# `panic` stays at the default ("unwind"): the server runs each command inside `catch_unwind`
+# (`server/tests/panic.rs` checks it). With "abort" a panic would take down the whole process.
