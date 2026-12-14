@@ -21,13 +21,14 @@
 
 use super::engine::{Decision, continuation_key, legal_keys, next_uncommitted, terminal_reward};
 use super::guard::{Guard, progress};
-use super::key::{Key, request_keys};
+use super::key::{Key, hand_keys, request_keys};
 use super::leaf::{Leaf, LeafAt};
-use super::{SearchConfig, SearchError};
+use super::prior;
+use super::{Root, RootKind, SearchConfig, SearchError};
 use crate::agent::{Answer, Plan};
 use crate::net::{MAX_EDGES, MAX_RECORDS, Net, Scratch};
 use crate::tensor::boundary::{Anchor, Boundary, detect};
-use crate::tensor::decision::Translator;
+use crate::tensor::decision::{Decision as Asked, Head, Translator};
 use crate::tensor::translate::Translated;
 use crate::thumb::Thumb;
 use goa2::domain::state::{Game, Phase, State};
@@ -47,6 +48,18 @@ pub trait StableValue {
         boundary: &Boundary,
         viewer: u8,
     ) -> Result<f64, SearchError>;
+
+    /// The policy head over the root's moves (`Leaf::policy`). The default has none.
+    fn policy(
+        &mut self,
+        _game: &Game,
+        _st: &State,
+        _root: Root<'_>,
+        _legal: &[Key],
+        _out: &mut Vec<f64>,
+    ) -> Result<bool, SearchError> {
+        Ok(false)
+    }
 }
 
 /// The real network: the value translation (`Translator::value`) and the value head (`Net::value`).
@@ -60,6 +73,17 @@ pub struct NetValue {
     /// This leaf's input cap: records and edges a position may have. Above it the
     /// leaf returns an error, instead of letting the network's scratch grow up to the network's own cap.
     ceiling: (usize, usize),
+    /// What the policy head needs, made at the first `policy` call: a search without `net_prior` never
+    /// holds any of it.
+    policy: Option<Box<PolicyScratch>>,
+}
+
+/// The policy head's workspaces, per search thread: the decision's translation, the candidates' keys
+/// (`prior::request_candidates`) and the network's scores.
+struct PolicyScratch {
+    out: Translated,
+    candidates: Vec<Key>,
+    logits: Vec<f32>,
 }
 
 impl NetValue {
@@ -77,6 +101,7 @@ impl NetValue {
             out,
             scratch: Scratch::new(),
             ceiling: (MAX_RECORDS, MAX_EDGES),
+            policy: None,
         })
     }
 
@@ -93,6 +118,20 @@ impl NetValue {
     /// test `bot/tests/hybrid.rs`.
     pub fn scratch_bytes(&self) -> usize {
         self.scratch.bytes()
+    }
+
+    /// The input cap, for the value's position and the policy's alike.
+    fn within_ceiling(&self, position: &crate::net::Position) -> Result<(), SearchError> {
+        let records: usize = position.tokens.iter().map(|t| t.rows).sum();
+        let edges: usize = position.edges.iter().map(|e| e.table.rows).sum();
+        if records > self.ceiling.0 || edges > self.ceiling.1 {
+            return Err(SearchError::Value(format!(
+                "a position of {records} records and {edges} edges is over the leaf ceiling \
+                 ({} and {})",
+                self.ceiling.0, self.ceiling.1
+            )));
+        }
+        Ok(())
     }
 
     /// For the proofs: the translated position of the last evaluation.
@@ -112,21 +151,103 @@ impl StableValue for NetValue {
         self.translator
             .value(game, st, boundary, viewer, &mut self.out)
             .map_err(|e| SearchError::Value(e.to_string()))?;
-        let position = &self.out.position;
-        let records: usize = position.tokens.iter().map(|t| t.rows).sum();
-        let edges: usize = position.edges.iter().map(|e| e.table.rows).sum();
-        if records > self.ceiling.0 || edges > self.ceiling.1 {
-            return Err(SearchError::Value(format!(
-                "a position of {records} records and {edges} edges is over the leaf ceiling \
-                 ({} and {})",
-                self.ceiling.0, self.ceiling.1
-            )));
-        }
+        self.within_ceiling(&self.out.position)?;
         let value = self
             .net
             .value(&self.out.position, &mut self.scratch)
             .map_err(|e| SearchError::Value(e.to_string()))?;
         Ok(f64::from(value))
+    }
+
+    /// The policy head over the root's moves: the decision's translation (what the generator records as a
+    /// policy row, seen by whoever decides: `root.owner`, or the hero of the planning), the network's score
+    /// of each candidate and `prior::distribution` over `legal`.
+    fn policy(
+        &mut self,
+        game: &Game,
+        st: &State,
+        root: Root<'_>,
+        legal: &[Key],
+        out: &mut Vec<f64>,
+    ) -> Result<bool, SearchError> {
+        let mut scratch = match self.policy.take() {
+            Some(scratch) => scratch,
+            None => Box::new(PolicyScratch {
+                out: self.translator.blank(Head::Policy),
+                candidates: Vec::new(),
+                logits: Vec::new(),
+            }),
+        };
+        let done = self.score_candidates(game, st, root, &mut scratch);
+        let result = done.and_then(|()| {
+            if !scratch.logits.iter().all(|l| l.is_finite()) {
+                return Err(SearchError::Value(
+                    "the policy head gave a score that is not finite".into(),
+                ));
+            }
+            if prior::distribution(&scratch.candidates, &scratch.logits, legal, out) {
+                Ok(true)
+            } else {
+                Err(SearchError::Value(
+                    "no candidate of the policy head is one of the root's legal moves".into(),
+                ))
+            }
+        });
+        self.policy = Some(scratch);
+        result
+    }
+}
+
+impl NetValue {
+    /// Translates the root decision and scores its candidates: `scratch.candidates` has their keys and
+    /// `scratch.logits` the network's score of each, in the same order.
+    fn score_candidates(
+        &mut self,
+        game: &Game,
+        st: &State,
+        root: Root<'_>,
+        scratch: &mut PolicyScratch,
+    ) -> Result<(), SearchError> {
+        let decision = match root.kind {
+            RootKind::Card { hero } => {
+                let window = planning_open_for_second_card(game, st, hero);
+                hand_keys(
+                    &st.heroes[hero as usize].hand,
+                    window,
+                    &mut scratch.candidates,
+                );
+                Asked::Planning { hero }
+            }
+            RootKind::Input { .. } => {
+                let request = st
+                    .request
+                    .as_ref()
+                    .ok_or(SearchError::Internal("an input root without a request"))?;
+                prior::request_candidates(request, &mut scratch.candidates);
+                Asked::Input {
+                    owner: root.owner,
+                    request,
+                }
+            }
+        };
+        self.translator
+            .policy(game, st, decision, &mut scratch.out)
+            .map_err(|e| SearchError::Value(e.to_string()))?;
+        let rows = scratch.out.position.candidates.table.rows;
+        if rows != scratch.candidates.len() {
+            return Err(SearchError::Value(format!(
+                "the translator gave {rows} candidates, the root has {}",
+                scratch.candidates.len()
+            )));
+        }
+        self.within_ceiling(&scratch.out.position)?;
+        self.net
+            .policy(
+                &scratch.out.position,
+                &mut self.scratch,
+                &mut scratch.logits,
+            )
+            .map_err(|e| SearchError::Value(e.to_string()))
     }
 }
 
@@ -394,11 +515,26 @@ impl<V: StableValue> Leaf for HybridLeaf<V> {
         }
     }
 
+    fn policy(
+        &mut self,
+        game: &Game,
+        st: &State,
+        root: Root<'_>,
+        legal: &[Key],
+        out: &mut Vec<f64>,
+    ) -> Result<bool, SearchError> {
+        self.value.policy(game, st, root, legal, out)
+    }
+
     /// `HybridLeaf.evaluate`.
     fn value(&mut self, at: &LeafAt<'_>) -> Result<f64, SearchError> {
         if let Some(boundary) = detect(at.st) {
             self.last = Some((Reach::Already, Some(boundary)));
             return self.value.value(at.game, at.st, &boundary, at.root_viewer);
+        }
+        // With the enemies imagined, the leaf plays the styles this simulation drew.
+        if let Some(styles) = at.styles {
+            self.thumb.follow_styles(styles);
         }
         // The leaf's position stays as the search left it: the rule of thumb plays on a copy.
         let mut st = at.st.clone();

@@ -41,7 +41,7 @@ The `MayRepeat` "repeat?" removal (`7995d5f`) did not occur in the 128 games, bu
 
 ## 0. Status: what became of each fork commit (`production-rules`, 09/12/2026)
 
-The Rust plays production's rules: rules version 11, production's questions and production's offers, always. The fork's rulings that only help a bot live behind `Game::offer_filter` (a per-seat mask, off by default, zero cost when off; `probe::narrows`). The filter is on for every seat in self-play, generation, arena and the benchmarks and for the bot seats of the live server, never for a person. Answers are always accepted, whatever was offered.
+The Rust plays production's rules: rules version 11, production's questions and production's offers, always. The fork's rulings that only help a bot live behind `Game::offer_filter` (a per-seat mask, off by default, zero cost when off; `probe::narrows`). The filter is on for every seat in self-play, generation, arena and the benchmarks and for the bot seats of the live server, never for a human. Answers are always accepted, whatever was offered.
 
 | Fork commit(s) | Status in the Rust |
 |---|---|

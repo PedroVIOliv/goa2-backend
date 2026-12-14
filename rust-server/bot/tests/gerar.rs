@@ -9,8 +9,10 @@
 
 mod support;
 
+use goa2::domain::board::Team;
 use goa2::domain::state::GameType;
 use goa2_bot::generate::Shared;
+use goa2_bot::generate::agent::{FullPlan, StylePool, Variety};
 use goa2_bot::generate::arena::{Opponent, Pairing, Variant, play_pairing};
 use goa2_bot::generate::plan::{GameSpec, PlanOptions, parse_pool, plan_games};
 use goa2_bot::generate::run::{RunOptions, Summary, run};
@@ -63,6 +65,7 @@ fn shared(max_rounds: u16, iterations: u32) -> Shared {
         generation_id: "gen1-npz-v1:teste".into(),
         source_revision: "teste".into(),
         dirty_tree_hash: "clean".into(),
+        variety: Variety::default(),
     }
 }
 
@@ -261,6 +264,205 @@ fn the_same_seed_gives_the_same_game_in_any_number_of_threads_and_resumes() {
     assert_eq!((again.skipped, again.played, again.failed), (2, 0, 0));
 }
 
+/// The styles, the imagined enemies and the full search all on: 4 presets, a sampled style, 16 simulations on a
+/// quarter of the decisions.
+fn variety(share: f64) -> Variety {
+    Variety {
+        styles: Some(
+            StylePool::parse("--styles", "brawler,farmer,pusher,cautious,sampled:3").expect("pool"),
+        ),
+        imagine: Some(
+            StylePool::parse("--imagine", "brawler,farmer,pusher,cautious").expect("pool"),
+        ),
+        full: Some(FullPlan::new(share, 16).expect("a plan")),
+        net_prior: None,
+    }
+}
+
+fn varied(iterations: u32, variety: Variety) -> Shared {
+    Shared {
+        variety,
+        ..shared(40, iterations)
+    }
+}
+
+/// The `moves` of a game that carry the rehearsal's score: the upgrades that became a policy row.
+fn upgrade_rows(meta: &Value) -> usize {
+    meta["moves"]
+        .as_array()
+        .expect("moves")
+        .iter()
+        .filter(|m| m[2] == "UPGRADE_PHASE" && m.as_array().is_some_and(|l| l.len() == 5))
+        .count()
+}
+
+/// The `policy_targets` of every row of a game, in order.
+fn targets(dir: &Path) -> Vec<Vec<f32>> {
+    let mut out = Vec::new();
+    for (name, arrays) in chunks(dir) {
+        if !name.starts_with("policy") {
+            continue;
+        }
+        for row in split_rows(&arrays).expect("rows") {
+            let (_, t) = row
+                .iter()
+                .find(|(k, _)| k == "policy_targets")
+                .expect("target");
+            let Data::F32(p) = &t.data else {
+                panic!("the target is float32");
+            };
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_varied_generation_gives_the_same_games_in_any_number_of_threads() {
+    let shared = varied(9, variety(0.25));
+    let one = Scratch::new("varied-one");
+    let four = Scratch::new("varied-four");
+    let a = run_quietly(&shared, &plan(one.path(), 104, 4), &options(1, one.path()));
+    let b = run_quietly(
+        &shared,
+        &plan(four.path(), 104, 4),
+        &options(4, four.path()),
+    );
+    assert_eq!((a.played, b.played), (4, 4), "{a:?} {b:?}");
+    assert_eq!(entries(one.path()), entries(four.path()));
+    for name in entries(one.path()) {
+        let (x, y) = (
+            one.path().join("train").join(&name),
+            four.path().join("train").join(&name),
+        );
+        // The same bytes: the dealt styles, the draws of the full decisions and their counts in `meta.json`.
+        assert_eq!(
+            fs::read(x.join("meta.json")).expect("meta"),
+            fs::read(y.join("meta.json")).expect("meta"),
+            "{name}: meta.json"
+        );
+        assert_eq!(chunks(&x), chunks(&y), "{name}: tensors");
+    }
+}
+
+#[test]
+fn the_full_search_decides_which_move_rows_exist_and_what_they_aim_at() {
+    let out = Scratch::new("full");
+    let games = plan(out.path(), 104, 1);
+    let summary = run_quietly(&varied(9, variety(0.25)), &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed, summary.cut), (1, 0, 0));
+    let dir = out.path().join("train/0000104-1v1");
+    let meta = meta_of(&dir);
+    let full = &meta["full_search"];
+    assert_eq!(
+        (&full["share"], &full["iterations"]),
+        (&Value::from(0.25), &Value::from(16))
+    );
+    let (decisions, drawn, rows) = (
+        full["decisions"].as_u64().expect("n"),
+        full["full"].as_u64().expect("n"),
+        full["full_rows"].as_u64().expect("n"),
+    );
+    // Some decisions are full, not all, and each one is a move row; the others of the policy head
+    // are the upgrades the rule of thumb rehearsed.
+    assert!(drawn > 0 && drawn < decisions, "{drawn} of {decisions}");
+    assert_eq!(rows, drawn);
+    let policy = meta["policy_rows"].as_u64().expect("n");
+    assert_eq!(policy, rows + upgrade_rows(&meta) as u64);
+    // The list of moves still has every decision, and the value rows are as many as ever.
+    assert!(meta["moves"].as_array().expect("moves").len() as u64 > policy);
+    assert!(meta["value_rows"].as_u64().expect("n") > policy);
+    // The trainer asks for a sum of one, and the full rows are visits, not the move played.
+    let all = targets(&dir);
+    assert_eq!(all.len() as u64, policy);
+    assert!(
+        all.iter()
+            .all(|p| (p.iter().sum::<f32>() - 1.0).abs() < 1e-6)
+    );
+    assert!(
+        all.iter()
+            .any(|p| p.iter().filter(|&&x| x > 0.0).count() > 1),
+        "no row spread over two moves"
+    );
+
+    // With every decision full, every decision that searched is a row.
+    let all_full = Scratch::new("all-full");
+    let games = plan(all_full.path(), 104, 1);
+    run_quietly(
+        &varied(9, variety(1.0)),
+        &games,
+        &options(1, all_full.path()),
+    );
+    let meta = meta_of(&all_full.path().join("train/0000104-1v1"));
+    let full = &meta["full_search"];
+    assert_eq!(full["full"], full["decisions"]);
+    assert_eq!(full["full_rows"], full["full"]);
+    assert_eq!(
+        meta["policy_rows"].as_u64().expect("n"),
+        full["full_rows"].as_u64().expect("n") + upgrade_rows(&meta) as u64
+    );
+}
+
+#[test]
+fn the_dealt_styles_and_the_imagined_pool_are_in_the_meta_in_the_order_of_the_table() {
+    let heroes = heroes();
+    let out = Scratch::new("styles");
+    let games = plan_sized(out.path(), 5, 1, 2);
+    let spec = &games[0];
+    let (game, _) = goa2_bot::create(
+        &heroes,
+        "forgotten_island",
+        &spec.red.iter().map(String::as_str).collect::<Vec<_>>(),
+        &spec.blue.iter().map(String::as_str).collect::<Vec<_>>(),
+        GameType::Long,
+        spec.seed,
+    )
+    .expect("game");
+    // The deal goes by place at the table: red first, as `Game::heroes` has it.
+    let teams: Vec<Team> = game.heroes.iter().map(|h| h.team).collect();
+    assert_eq!(teams, [Team::Red, Team::Red, Team::Blue, Team::Blue]);
+
+    let varied = varied(3, variety(0.25));
+    let summary = run_quietly(&varied, &games, &options(1, out.path()));
+    assert_eq!((summary.played, summary.failed), (1, 0));
+    let meta = meta_of(&spec.dir);
+    let pool = ["brawler", "farmer", "pusher", "cautious", "sampled:3"];
+    assert_eq!(meta["styles"]["pool"], serde_json::json!(pool));
+    assert_eq!(
+        meta["imagine"],
+        serde_json::json!(["brawler", "farmer", "pusher", "cautious"])
+    );
+    let pool_of = varied.variety.styles.as_ref().expect("a pool");
+    let dealt = varied.variety.dealt(spec.seed, 4);
+    let labels = |team: &str| -> Vec<String> {
+        meta["styles"][team]
+            .as_array()
+            .expect("list")
+            .iter()
+            .map(|l| l.as_str().expect("text").to_string())
+            .collect()
+    };
+    let wanted = |places: &[usize]| -> Vec<String> {
+        places
+            .iter()
+            .map(|&at| pool_of.labels[at].clone())
+            .collect()
+    };
+    assert_eq!(labels("red"), wanted(&dealt[..2]));
+    assert_eq!(labels("blue"), wanted(&dealt[2..]));
+    // A varied game is another generator's, with another identity.
+    let plain = shared(40, 3);
+    assert_ne!(
+        varied.generator_config_id(),
+        plain.generator_config_id(),
+        "the variety is part of the identity"
+    );
+    assert_ne!(
+        meta["game"]["generator_config_id"],
+        plain.generator_config_id()
+    );
+}
+
 #[test]
 fn a_broken_game_is_recorded_and_the_run_goes_on() {
     let shared = shared(40, 9);
@@ -350,4 +552,66 @@ fn the_arena_plays_a_pair_against_the_rule_of_thumb_and_against_the_classic_sear
             );
         }
     }
+}
+
+/// `--net-prior`: the weight is in `meta.json` and in the generator's identity only when on, the same games come
+/// out with any number of threads, and the policy rows differ from the games without it (the moves played are
+/// the targets).
+#[test]
+fn the_net_prior_is_recorded_and_changes_the_games_only_when_on() {
+    let prior = |w: Option<f64>| Shared {
+        variety: Variety {
+            net_prior: w,
+            ..Variety::default()
+        },
+        ..shared(40, 9)
+    };
+    let run_with = |name: &str, shared: &Shared, threads: usize| {
+        let out = Scratch::new(name);
+        let games = plan(out.path(), 104, 2);
+        let summary = run_quietly(shared, &games, &options(threads, out.path()));
+        assert_eq!(
+            (summary.played, summary.failed, summary.cut),
+            (2, 0, 0),
+            "{name}"
+        );
+        out
+    };
+    let off = run_with("prior-off", &prior(None), 1);
+    let on = run_with("prior-on", &prior(Some(0.5)), 1);
+    let on_threads = run_with("prior-on-threads", &prior(Some(0.5)), 2);
+    let games = entries(off.path());
+    assert_eq!(games.len(), 2);
+    let mut differing = 0;
+    for name in &games {
+        let dir = |out: &Scratch| out.path().join("train").join(name);
+        let (a, b) = (meta_of(&dir(&off)), meta_of(&dir(&on)));
+        assert!(a.get("net_prior").is_none(), "off: no key at all");
+        assert_eq!(b["net_prior"], 0.5);
+        assert_ne!(
+            a["game"]["generator_config_id"], b["game"]["generator_config_id"],
+            "the generator is another one"
+        );
+        assert_eq!(
+            fs::read(dir(&on).join("meta.json")).expect("meta"),
+            fs::read(dir(&on_threads).join("meta.json")).expect("meta"),
+            "{name}: meta.json on one thread and on two"
+        );
+        assert_eq!(
+            chunks(&dir(&on)),
+            chunks(&dir(&on_threads)),
+            "{name}: tensors"
+        );
+        differing += usize::from(a["moves"] != b["moves"]);
+    }
+    assert!(differing > 0, "the prior changed no game");
+    // Another weight is another generator, and the weight is still checked.
+    assert_ne!(
+        prior(Some(0.5)).generator_config_id(),
+        prior(Some(1.0)).generator_config_id()
+    );
+    assert_ne!(
+        prior(None).generator_config_id(),
+        prior(Some(1.0)).generator_config_id()
+    );
 }

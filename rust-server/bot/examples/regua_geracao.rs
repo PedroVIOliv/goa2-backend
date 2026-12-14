@@ -177,6 +177,9 @@ fn main() {
         "3v3,3v3,2v2".to_string(),
     );
     let mut iterations = 9u32;
+    // `--fork-offers 1`: the offers of the fork's filter (`Game::idle_skills_hidden` off), the games that
+    // the builds before the skill filter of 12/12 played.
+    let mut fork_offers = false;
     while let Some(flag) = args.next() {
         let value = args.next().expect("each option takes a value");
         match flag.as_str() {
@@ -185,6 +188,7 @@ fn main() {
             "--games" => games = value.parse().expect("number"),
             "--formats" => formats = value,
             "--iterations" => iterations = value.parse().expect("number"),
+            "--fork-offers" => fork_offers = value == "1",
             other => panic!("unknown option: {other}"),
         }
     }
@@ -210,7 +214,7 @@ fn main() {
     let mut by_format: std::collections::BTreeMap<usize, (u32, f64)> = Default::default();
     for spec in &specs {
         let clocks = Arc::new(Clocks::default());
-        let (game, mut st) = goa2_bot::create(
+        let (mut game, mut st) = goa2_bot::create(
             &heroes,
             "forgotten_island",
             &spec.red.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -219,6 +223,7 @@ fn main() {
             spec.seed,
         )
         .expect("game");
+        game.idle_skills_hidden = !fork_offers;
         let notes: Notes = Rc::new(RefCell::new(None));
         let inner = Production::new(
             &game,

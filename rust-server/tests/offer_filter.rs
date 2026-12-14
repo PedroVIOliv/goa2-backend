@@ -415,3 +415,118 @@ fn fast_travel_with_no_safe_zone_is_dropped_from_the_spell_menu_only_with_the_fi
     assert!(actions(false).contains(&Sel::Action(Action::FastTravel)));
     assert!(!actions(true).contains(&Sel::Action(Action::FastTravel)));
 }
+
+/// Bain (red) holds Get Over Here as the card of the turn; Arien (blue) stands `at` tiles away in a
+/// straight line, and Brogan is out of range. `filter`: the offer filter on for Bain.
+fn bain_pulls(at: usize, filter: bool) -> (Game, State) {
+    let (mut g, mut st) = game(&["Bain"], &["Arien", "Brogan"]);
+    for team in 0..2 {
+        for m in st.minions[team].clone() {
+            if st.pos[m as usize].is_some() {
+                st.remove(m);
+            }
+        }
+    }
+    let line = free_line(&g, &st, 8);
+    let (me, arien, brogan): (EntityId, EntityId, EntityId) =
+        (st.hero_entity(0), st.hero_entity(1), st.hero_entity(2));
+    st.place(me, line[0]);
+    st.place(arien, line[at]);
+    st.place(brogan, line[7]);
+    let card = card_by_effect(&g, 0, "get_over_here");
+    st.heroes[0].hand.retain(|c| *c != card);
+    st.heroes[0].current = Some(card);
+    st.cards[card as usize].facedown = false;
+    if filter {
+        g.set_offer_filter([0]);
+    }
+    (g, st)
+}
+
+/// A skill that moves nothing is not worth asking for: Get Over Here on a unit that is already adjacent
+/// pulls it zero hexes. The offer filter does not offer the skill then; production, and a seat without the
+/// filter, still do. A unit one hex further away brings the skill back.
+#[test]
+fn a_skill_that_pulls_nothing_is_not_offered_to_a_bot_seat() {
+    let skill = Sel::Action(Action::Skill);
+    // Only an adjacent unit in range (the other is out of range): the pull moves nothing.
+    let (g, mut st) = bain_pulls(1, true);
+    assert!(
+        !menu(&g, &mut st).contains(&skill),
+        "adjacent: nothing to pull"
+    );
+    // Production's menu and a seat without the filter: the skill is there.
+    let (g, mut st) = bain_pulls(1, false);
+    assert!(menu(&g, &mut st).contains(&skill), "filter off");
+    // One more hex away: the pull moves it one hex.
+    let (g, mut st) = bain_pulls(2, true);
+    assert!(menu(&g, &mut st).contains(&skill), "two hexes away");
+    // The switch that follows the fork's filter: the skill has a target to choose, so it is offered.
+    let (mut g, mut st) = bain_pulls(1, true);
+    g.idle_skills_hidden = false;
+    assert!(menu(&g, &mut st).contains(&skill), "fork's filter");
+    // A copy that the bot plays forward (a search simulation, a rehearsal) keeps the cheap test, which
+    // asks for something to choose: the net-effect one runs on the real menu only.
+    let (g, mut st) = bain_pulls(1, true);
+    st.in_simulation = true;
+    assert!(menu(&g, &mut st).contains(&skill), "in a simulation");
+}
+
+/// Tali (red) holds `effect` as the card of the turn, with the offer filter on for her. Arien (blue) stands
+/// next to her (`near`) or far away. When near, direction 0 of the shift leads into Tali herself, who does not
+/// move, so the first direction does nothing and some other direction moves him.
+fn tali_shifts(effect: &str, near: bool) -> (Game, State) {
+    let (mut g, mut st) = game(&["Tali"], &["Arien"]);
+    for team in 0..2 {
+        for m in st.minions[team].clone() {
+            if st.pos[m as usize].is_some() {
+                st.remove(m);
+            }
+        }
+    }
+    let free = |g: &Game, st: &State, t: u16| {
+        st.occupant[t as usize].is_none() && !g.board.tile(t).terrain
+    };
+    let beside = |g: &Game, t: u16, dir: usize| g.board.tile_at(g.board.tile(t).hex.neighbor(dir));
+    // Arien on the tile opposite to direction 0 of Tali's: his own direction 0 leads to her.
+    let (tali, arien) = (0..g.board.tiles.len() as u16)
+        .find_map(|tali| {
+            let arien = beside(&g, tali, 3)?;
+            let room = (1..6).any(|d| beside(&g, arien, d).is_some_and(|t| free(&g, &st, t)));
+            (free(&g, &st, tali) && free(&g, &st, arien) && room).then_some((tali, arien))
+        })
+        .unwrap();
+    let far = (0..g.board.tiles.len() as u16)
+        .find(|&t| free(&g, &st, t) && g.board.tile(t).hex.distance(g.board.tile(tali).hex) > 6)
+        .unwrap();
+    let (me, enemy): (EntityId, EntityId) = (st.hero_entity(0), st.hero_entity(1));
+    st.place(me, tali);
+    st.place(enemy, if near { arien } else { far });
+    let card = card_by_effect(&g, 0, effect);
+    st.heroes[0].hand.retain(|c| *c != card);
+    st.heroes[0].current = Some(card);
+    st.cards[card as usize].facedown = false;
+    g.set_offer_filter([0]);
+    (g, st)
+}
+
+/// Cold Snap, Snowstorm and Blizzard: "choose a direction, move each enemy unit in radius 1 one space that
+/// way, if able". The net-effect rehearsal has to try every direction, not only the first one that does not
+/// stop: with the enemy next to Tali in a line that blocks direction 0, another direction moves him, so the
+/// skill is offered (12/12, seed 34 of `bot/tests/blunder.rs`). With nobody in the radius it still is not.
+#[test]
+fn a_shift_is_offered_when_any_direction_moves_an_enemy() {
+    let skill = Sel::Action(Action::Skill);
+    for effect in ["cold_snap", "snowstorm", "blizzard"] {
+        let (g, mut st) = tali_shifts(effect, true);
+        assert!(
+            menu(&g, &mut st).contains(&skill),
+            "{effect}: enemy next to Tali"
+        );
+        let (g, mut st) = tali_shifts(effect, false);
+        assert!(
+            !menu(&g, &mut st).contains(&skill),
+            "{effect}: nobody in the radius"
+        );
+    }
+}

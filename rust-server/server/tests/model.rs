@@ -257,6 +257,7 @@ fn model_env(dir: &Dir, workers: usize, ceiling: Option<(usize, usize)>) -> BotE
     BotEnv {
         workers,
         hybrid: Some(Arc::new(model)),
+        style: goa2_bot::Style::default(),
     }
 }
 

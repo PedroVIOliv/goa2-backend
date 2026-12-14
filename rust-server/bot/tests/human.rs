@@ -10,15 +10,17 @@ use std::io::Read;
 use std::path::PathBuf;
 
 /// Recorded games that the engine redoes to the end (rewinds, rollbacks and uncommits included).
-const REPLAYS: [&str; 7] = [
+const REPLAYS: [&str; 8] = [
     "076f224b79f2",
     "4aa7a270ccab",
     "8ea6a1597695",
     "ab482f6d7775",
     "e0c5bcd33d9f",
     "fd88f5cd1711",
-    // Three people on one team against three bots (09/12).
+    // Three humans on one team against three bots (09/12).
     "945212ee020c",
+    // One human and two bots against three bots, every bot at 800 simulations (11/12).
+    "206835618227",
 ];
 
 fn replay(name: &str) -> String {
@@ -72,12 +74,12 @@ fn run(names: &[&str], bots: &[&str]) -> Report {
     report
 }
 
-/// All seven recorded games are redone to the end, every human record becomes a choice the engine
+/// All eight recorded games are redone to the end, every human record becomes a choice the engine
 /// offered, and the counters add up.
 #[test]
 fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
     let report = run(&REPLAYS, &["thumb:brawler", "thumb:farmer"]);
-    assert_eq!(report.games, 7);
+    assert_eq!(report.games, 8);
     assert_eq!((report.unreadable, report.stopped), (0, 0));
     for k in Kind::ALL {
         let n = report.decisions[k as usize];
@@ -88,7 +90,7 @@ fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
     }
     // At least one human hero a game: a plan every turn, and choices of every kind but the rare
     // ones.
-    assert!(report.decisions[Kind::Plan as usize] >= 7 * 15);
+    assert!(report.decisions[Kind::Plan as usize] >= 8 * 15);
     assert!(report.decisions[Kind::Action as usize] > 0);
     assert!(report.decisions[Kind::Target as usize] > 0);
     assert!(report.decisions[Kind::Zone as usize] > 0);
@@ -98,9 +100,9 @@ fn the_recorded_games_are_redone_and_every_human_decision_is_asked() {
         report.decisions[Kind::Tile as usize]
     );
     assert!(report.chance[Kind::Zone as usize] >= report.chance[Kind::Tile as usize]);
-    // The person's row: his picks, and the games of his team.
+    // The human's row: their picks, and the games of their team.
     assert!(report.human.enemy_minions + report.human.enemy_heroes > 0);
-    assert_eq!(report.human.games, 7);
+    assert_eq!(report.human.games, 8);
     assert!(report.stops.is_empty());
     assert!(report.agreement_table().contains("target"));
 }
@@ -144,9 +146,9 @@ fn a_game_that_stops_is_counted_and_explained() {
     assert!(report.decisions[Kind::Plan as usize] > 0);
 }
 
-/// A rule of thumb agrees with a person more than picking at random does, where the options are
+/// A rule of thumb agrees with a human more than picking at random does, where the options are
 /// many: the card committed in planning, the action and the zone of the tile. (Not the target: a
-/// person picks a hero or a minion on purpose, and the rule of thumb scores them the same.)
+/// human picks a hero or a minion on purpose, and the rule of thumb scores them the same.)
 #[test]
 fn the_rule_of_thumb_beats_chance_on_plans_actions_and_zones() {
     let report = run(&REPLAYS, &["thumb:brawler"]);
@@ -161,4 +163,28 @@ fn the_rule_of_thumb_beats_chance_on_plans_actions_and_zones() {
             kind.name()
         );
     }
+}
+
+/// The attacks that reached a hero's defense are counted for the humans' heroes and the bots' of the
+/// recorded games, and the counts agree: the blocked are among the attacks, the likely among them
+/// too, and an attack the attacker could expect to be blocked is blocked far more often than not (the
+/// estimate is read off the public decks and the hand's size, and the engine is the judge).
+#[test]
+fn the_attacks_on_heroes_are_counted_and_the_blocks_add_up() {
+    let report = run(&REPLAYS, &["thumb:brawler"]);
+    for (who, b) in [("humans", &report.human), ("bots", &report.others)] {
+        assert!(b.hero_blocked <= b.hero_attacks, "{who}");
+        assert!(b.likely_attacks <= b.hero_attacks, "{who}");
+        assert!(b.likely_blocked <= b.likely_attacks, "{who}");
+        assert!(b.chance_n <= b.hero_attacks, "{who}");
+    }
+    let bots = &report.others;
+    assert!(bots.hero_attacks >= 20, "{}", bots.hero_attacks);
+    assert!(
+        bots.likely_attacks >= 5 && bots.likely_blocked * 10 >= bots.likely_attacks * 8,
+        "{} likely attacks, {} blocked",
+        bots.likely_attacks,
+        bots.likely_blocked
+    );
+    assert!(report.human.hero_attacks > 0);
 }
