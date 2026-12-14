@@ -10,8 +10,11 @@
 //! Intentional differences (the Rust compact model, see `docs/pesquisa/servidor-rust.md`):
 //! - gold above 65535, wave or life above 255, item or marker outside -128..127 are
 //!   refused (`invalid_result`): the fields are `u16`, `u8` and `i8`;
-//! - `add_effect` only understands the reduced `ActiveEffect` model (id `eff_e_N`, no closing
-//!   steps, topology, bound token...); the rest is refused with `invalid_args`;
+//! - `add_effect` takes what production takes (free ids, a source that is no unit, closing steps, a
+//!   granted passive, any turn) but for a `source_card_id` or a `token_id` that names nothing, a
+//!   `split_axis` outside `q`, `r` and `s`, a `finishing_steps` step `steps/json.rs` does not read (all but
+//!   `restore_card_initiative`) and the granted passive of an effect not ported; those are refused with
+//!   `invalid_args` (`docs/varredura-python.md`, section (ii));
 //! - a marker does not accept a `source_id` that is not a unit of the game (Python's `"system"`
 //!   does not exist here);
 //! - `end_turn` and the resumption of `set_life_counters` need a hero as the actor (Python accepts
@@ -19,10 +22,12 @@
 
 use crate::data::{CardState, Color, Stat, Tier};
 use crate::domain::board::{Hex, MinionType, Team};
-use crate::domain::state::{CardId, EntityId, EntityKind, Game, Marker, MarkerType, Phase, State};
+use crate::domain::state::{
+    CardId, EntityId, EntityKind, FOREIGN, Game, Marker, MarkerType, Phase, State,
+};
 use crate::engine::active::{
     ActiveEffect, AffectsFilter, Axis, DisplacementType, DurationType, EffectScope, EffectType,
-    Shape,
+    NAMED_EFFECT_BASE, Shape, TURN_CLAMP,
 };
 use crate::engine::combat::{Victory, Winner};
 use crate::engine::session::{Session, SessionResult, py_repr, py_str};
@@ -343,7 +348,7 @@ fn one_of(items: &[String]) -> String {
 
 /// An integer as Pydantic reads it in the default mode: integer, `true`/`false`, decimal without a fraction
 /// (`5.0`) or text (`"5"`, `" 5 "`, `"+5"`, `"1_0"`, `"5.0"`). `Err((type, text))` if it cannot.
-fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
+pub(crate) fn lax_int(value: &Value) -> Result<i128, (&'static str, &'static str)> {
     const PARSING: (&str, &str) = (
         "int_parsing",
         "Input should be a valid integer, unable to parse string as an integer",
@@ -1202,18 +1207,14 @@ fn apply_op(game: &Game, st: &mut State, args: &Args) -> Result<(), OverrideErro
         }
         Args::AddEffect { effect } => add_effect(game, st, effect),
         Args::RemoveEffect { effect_id } => {
-            let known = st
-                .active_effects
-                .iter()
-                .any(|e| format!("eff_e_{}", e.id) == *effect_id);
+            let known = st.active_effects.iter().any(|e| e.id_text() == *effect_id);
             if !known {
                 return fail(
                     "unknown_effect",
                     format!("No active effect with id {}", py_repr(effect_id)),
                 );
             }
-            st.active_effects
-                .retain(|e| format!("eff_e_{}", e.id) != *effect_id);
+            st.active_effects.retain(|e| e.id_text() != *effect_id);
             crate::engine::active::sync_topology(st);
             Ok(())
         }
@@ -1507,13 +1508,11 @@ fn swap_item_card(
 /// The `ActiveEffect` object the client sent, in Rust's reduced model.
 fn add_effect(game: &Game, st: &mut State, raw: &Map<String, Value>) -> Result<(), OverrideError> {
     let effect = effect_from_payload(game, st, raw)?;
-    if st.active_effects.iter().any(|e| e.id == effect.id) {
+    let text = effect.id_text();
+    if st.active_effects.iter().any(|e| e.id_text() == text) {
         return fail(
             "duplicate_effect",
-            format!(
-                "Effect id {} already active",
-                py_repr(&format!("eff_e_{}", effect.id))
-            ),
+            format!("Effect id {} already active", py_repr(&text)),
         );
     }
     st.active_effects.push(effect);
@@ -1608,14 +1607,26 @@ fn payload_hex(raw: &Map<String, Value>, key: &str) -> Result<Option<Hex>, Overr
     Ok(Some(Hex::new(small(q)?, small(r)?)))
 }
 
-/// What the reduced model does not keep: a value different from the default is refused.
-fn unsupported(raw: &Map<String, Value>, key: &str, default: &Value) -> Result<(), OverrideError> {
-    match raw.get(key) {
-        None => Ok(()),
-        Some(v) if v == default => Ok(()),
-        Some(_) => Err(invalid_effect(format!(
-            "{key} is not supported by this server"
-        ))),
+/// The internal id of an effect and its free name, from the text the override gave as `id`. The text
+/// `eff_e_<n>` (the engine's own form, `n` as `str(int)` writes it, below `NAMED_EFFECT_BASE`) is the
+/// number itself; any other text (`fix_ignatia_init_restore`, `eff_e_007`, `""`) is a name that lives
+/// in `EffectExtra` and stands for the first free number from `NAMED_EFFECT_BASE` up.
+fn effect_id_from(st: &State, text: &str) -> Result<(u16, Option<Box<str>>), OverrideError> {
+    let plain = text
+        .strip_prefix("eff_e_")
+        .filter(|d| d.bytes().all(|b| b.is_ascii_digit()) && (*d == "0" || !d.starts_with('0')))
+        .and_then(|d| d.parse::<u16>().ok())
+        .filter(|n| *n < NAMED_EFFECT_BASE);
+    if let Some(n) = plain {
+        return Ok((n, None));
+    }
+    let free =
+        (NAMED_EFFECT_BASE..=u16::MAX).find(|n| !st.active_effects.iter().any(|e| e.id == *n));
+    match free {
+        Some(n) => Ok((n, Some(text.into()))),
+        None => Err(invalid_effect(
+            "there are too many effects with a free id on this server",
+        )),
     }
 }
 
@@ -1629,10 +1640,9 @@ fn effect_from_payload(
             .ok_or_else(|| invalid_effect(format!("{key} is required")))
     };
     let id = payload_str(raw, "id")?.ok_or_else(|| invalid_effect("id is required"))?;
-    let number = id
-        .strip_prefix("eff_e_")
-        .and_then(|n| n.parse::<u16>().ok())
-        .ok_or_else(|| invalid_effect("id must look like eff_e_<number> on this server"))?;
+    let (number, name) = effect_id_from(st, id)?;
+    // A unit of the game or, as Python's `get_entity` finds none for a text that is not one, `FOREIGN`.
+    let unit_or_foreign = |text: &str| find_entity(game, st, text, true).unwrap_or(FOREIGN);
     let entity = |key: &str, text: &str| {
         find_entity(game, st, text, true).ok_or_else(|| {
             invalid_effect(format!(
@@ -1643,17 +1653,14 @@ fn effect_from_payload(
     };
     let source =
         payload_str(raw, "source_id")?.ok_or_else(|| invalid_effect("source_id is required"))?;
-    let source = entity("source_id", source)?;
+    let source = unit_or_foreign(source);
     let source_card = match payload_str(raw, "source_card_id")? {
         None => None,
         Some(text) => Some(game.card_by_id(text).ok_or_else(|| {
             invalid_effect(format!("source_card_id {} is not a card", py_repr(text)))
         })?),
     };
-    let subject = match payload_str(raw, "subject_id")? {
-        None => None,
-        Some(text) => Some(entity("subject_id", text)?),
-    };
+    let subject = payload_str(raw, "subject_id")?.map(unit_or_foreign);
     let controlled_card = match payload_str(raw, "controlled_card_id")? {
         None => None,
         Some(text) => Some(game.card_by_id(text).ok_or_else(|| {
@@ -1663,11 +1670,24 @@ fn effect_from_payload(
             ))
         })?),
     };
-    // The granted passive and its counter (Cordelia, beta) and the closing steps (which
-    // Rust keeps as real steps, with no JSON reader) are refused.
-    unsupported(raw, "granted_passive_effect_id", &Value::Null)?;
-    unsupported(raw, "passive_uses_this_turn", &Value::from(0))?;
-    unsupported(raw, "finishing_steps", &Value::Array(Vec::new()))?;
+    let granted_passive = payload_str(raw, "granted_passive_effect_id")?;
+    // An effect nobody registered grants nothing, in Python as here; one of a hero not ported has no
+    // steps to offer yet.
+    if let Some(id) = granted_passive
+        && crate::effects::granted_info(id).is_some_and(|info| !info.is_ready())
+    {
+        return Err(invalid_effect(format!(
+            "granted_passive_effect_id {} is an effect this server has not ported",
+            py_repr(id)
+        )));
+    }
+    let passive_uses = payload_int(raw, "passive_uses_this_turn", 0)?;
+    let finishing_steps = match raw.get("finishing_steps") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => crate::engine::steps::json::read_steps(game, st, items)
+            .map_err(|why| invalid_effect(format!("finishing_steps: {why}")))?,
+        Some(_) => return Err(invalid_effect("finishing_steps must be a list")),
+    };
     // `marker_type` only anchors the effect to a marker in Python's model: no rule reads it.
     match payload_str(raw, "marker_type")? {
         None | Some("venom" | "poison" | "bounty") => {}
@@ -1677,10 +1697,7 @@ fn effect_from_payload(
         None => None,
         Some(text) => Some(entity("token_id", text)?),
     };
-    let barrier_origin = match payload_str(raw, "barrier_origin_id")? {
-        None => None,
-        Some(text) => Some(entity("barrier_origin_id", text)?),
-    };
+    let barrier_origin = payload_str(raw, "barrier_origin_id")?.map(unit_or_foreign);
     let effect_type: EffectType = payload_enum(required("effect_type")?, "effect_type")?;
     let scope = match required("scope")? {
         Value::Object(s) => s,
@@ -1699,10 +1716,8 @@ fn effect_from_payload(
         None => AffectsFilter::AllUnits,
         Some(v) => payload_enum(v, "scope.affects")?,
     };
-    let origin = match payload_str(scope, "origin_id")? {
-        None => None,
-        Some(text) => Some(entity("scope.origin_id", text)?),
-    };
+    let origin_text = payload_str(scope, "origin_id")?;
+    let origin = origin_text.map(unit_or_foreign);
     let duration: DurationType = payload_enum(required("duration")?, "duration")?;
     let small = |key: &str, value: i128, max: i128| {
         if (0..=max).contains(&value) {
@@ -1718,7 +1733,10 @@ fn effect_from_payload(
             lax_int(required(key)?).map_err(|(_, msg)| invalid_effect(format!("{key}: {msg}")))?;
         small(key, value, max)
     };
-    let created_at_turn = counter("created_at_turn", 255)?;
+    // Python's int, any size: a turn is 1 to 4, so past `TURN_CLAMP` every value acts the same.
+    let created_at_turn = lax_int(required("created_at_turn")?)
+        .map_err(|(_, msg)| invalid_effect(format!("created_at_turn: {msg}")))?
+        .clamp(-i128::from(TURN_CLAMP), i128::from(TURN_CLAMP)) as i16;
     let created_at_round = counter("created_at_round", 65535)?;
     let mut e = ActiveEffect::new(
         effect_type,
@@ -1732,6 +1750,16 @@ fn effect_from_payload(
         duration,
     );
     e.id = number;
+    e.finishing_steps = finishing_steps;
+    if name.is_some() || granted_passive.is_some() || passive_uses != 0 || origin == Some(FOREIGN) {
+        let extra = e.extra_mut();
+        extra.name = name;
+        extra.granted_passive = granted_passive.map(Into::into);
+        extra.passive_uses = passive_uses.clamp(-1_000_000, 1_000_000) as i32;
+        if origin == Some(FOREIGN) {
+            extra.origin_text = origin_text.map(Into::into);
+        }
+    }
     e.token = token;
     e.barrier_origin = barrier_origin;
     e.origin_hex = origin_hex;
@@ -1766,17 +1794,20 @@ fn effect_from_payload(
     e.except_card_colors = payload_list::<Color>(raw, "except_card_colors")?
         .into_iter()
         .collect();
-    e.except_attackers = match raw.get("except_attacker_ids") {
-        None => Box::default(),
+    let attackers: Vec<EntityId> = match raw.get("except_attacker_ids") {
+        None => Vec::new(),
         Some(Value::Array(items)) => items
             .iter()
             .map(|v| match v.as_str() {
-                Some(text) => entity("except_attacker_ids", text),
+                Some(text) => Ok(unit_or_foreign(text)),
                 None => Err(invalid_effect("except_attacker_ids must be strings")),
             })
             .collect::<Result<_, _>>()?,
         Some(_) => return Err(invalid_effect("except_attacker_ids must be a list")),
     };
+    if !attackers.is_empty() {
+        e.extra_mut().except_attackers = attackers;
+    }
     e.basic_attacks_only = payload_bool(raw, "basic_attacks_only", false)?;
     e.non_basic_attacks_only = payload_bool(raw, "non_basic_attacks_only", false)?;
     e.stat_type = match raw.get("stat_type") {
@@ -1802,7 +1833,7 @@ fn effect_from_payload(
         ),
     };
     e.limit_actions_only = payload_bool(raw, "limit_actions_only", false)?;
-    e.created_at_turn = created_at_turn as u8;
+    e.created_at_turn = created_at_turn;
     e.created_at_round = created_at_round as u16;
     e.is_active = payload_bool(raw, "is_active", false)?;
     e.blocks_enemy_actors = payload_bool(raw, "blocks_enemy_actors", true)?;

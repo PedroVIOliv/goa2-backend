@@ -30,7 +30,8 @@ fn check_split(origin: Hex, target: Hex, e: &ActiveEffect) -> bool {
 /// restriction is one-way: whoever cast ignores their own effect. The tile is the current one of whoever
 /// cast (the casting's anchor only counts with no position).
 fn check_isolation(game: &Game, st: &State, origin: Hex, target: Hex, e: &ActiveEffect) -> bool {
-    let isolated = st.pos[e.source as usize]
+    let isolated = st
+        .tile_of(e.source)
         .map(|t| game.board.tile(t).hex)
         .or(e.isolated_hex);
     if isolated == Some(origin) {

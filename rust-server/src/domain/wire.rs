@@ -104,7 +104,8 @@ impl V {
             V::Bool(b) => if b { "True" } else { "False" }.into(),
             V::Int(n) => n.to_string(),
             V::Signed(n) => format!("{n:+}"),
-            V::Unit(e) => game.entity_py_id(&st.entities[e as usize]),
+            V::Unit(e) => game.unit_py_id(st, e),
+            V::UnitName(e) if st.kind_of(e).is_none() => game.unit_py_id(st, e),
             V::UnitName(e) => match st.entities[e as usize].kind {
                 EntityKind::Hero(h) | EntityKind::HeroPiece { hero: h } => {
                     game.heroes[h as usize].name.clone()
@@ -122,7 +123,12 @@ impl V {
             V::Action(a) => a.name().into(),
             V::Color(c) => c.name().into(),
             V::Hex(h) => h.to_string(),
-            V::Effect(n) => format!("eff_e_{n}"),
+            // The effect may be gone by the time the event is written: then the number is all there is.
+            V::Effect(n) => st
+                .active_effects
+                .iter()
+                .find(|e| e.id == n)
+                .map_or_else(|| format!("eff_e_{n}"), |e| e.id_text()),
             V::Token(t) => t.name().into(),
             V::MinePath { .. } => "MinePath".into(),
             V::Offered => {
@@ -459,7 +465,7 @@ pub(crate) fn hex_json(h: Hex) -> Value {
 
 /// `GameEvent.model_dump()`: the event as it goes on the wire, before the per-player filter.
 pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
-    let unit = |u: Option<EntityId>| u.map(|u| game.entity_py_id(&st.entities[u as usize]));
+    let unit = |u: Option<EntityId>| u.map(|u| game.unit_py_id(st, u));
     let metadata: Map<String, Value> = e
         .metadata
         .iter()
@@ -479,7 +485,7 @@ pub fn event_json(game: &Game, st: &State, e: &GameEvent) -> Value {
 pub fn option_id(game: &Game, st: &State, s: &Sel) -> String {
     match s {
         Sel::Action(a) => a.name().into(),
-        Sel::Entity(e) => game.entity_py_id(&st.entities[*e as usize]),
+        Sel::Entity(e) => game.unit_py_id(st, *e),
         Sel::Card(c) => game.cards[*c as usize].id.clone(),
         Sel::Hex(h) => format!("hex_{}_{}_{}", h.q, h.r, h.s()),
         Sel::Int(n) => n.to_string(),

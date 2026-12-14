@@ -411,7 +411,7 @@ fn unbound_pieces_can_perform(
     matches_exception: &dyn Fn(&active::EnumSet<Color>) -> bool,
     card: Option<CardId>,
 ) -> bool {
-    let EntityKind::Hero(h) = st.entities[actor as usize].kind else {
+    let Some(EntityKind::Hero(h)) = st.kind_of(actor) else {
         return true;
     };
     if !st.multi_piece {
@@ -660,7 +660,7 @@ fn is_denied_empty_hex(
             if active::unit_ignores_effect_due_to_immunity(game, st, e, actor) {
                 return false;
             }
-            let Some(origin) = st.pos[e.scope.origin.unwrap_or(e.source) as usize] else {
+            let Some(origin) = st.tile_of(e.scope.origin.unwrap_or(e.source)) else {
                 return false;
             };
             crate::engine::topology::distance(
@@ -696,8 +696,7 @@ fn static_barrier_blocks(
                 return false;
             }
             let origin = e.barrier_origin.unwrap_or(e.source);
-            let (Some(origin_t), Some(actor_t)) = (st.pos[origin as usize], st.pos[actor as usize])
-            else {
+            let (Some(origin_t), Some(actor_t)) = (st.tile_of(origin), st.tile_of(actor)) else {
                 return false;
             };
             // The topology distance: infinite between separate realities (outside the radius).

@@ -865,8 +865,8 @@ pub fn defeat_unit(
             .collect()
     };
     // Only the hero gains gold (the piece has no `gold`).
-    let killer_hero = killer.and_then(|k| match st.entities[k as usize].kind {
-        EntityKind::Hero(h) => Some(h),
+    let killer_hero = killer.and_then(|k| match st.kind_of(k) {
+        Some(EntityKind::Hero(h)) => Some(h),
         _ => None,
     });
     let gold_gained = |st: &mut State, hero: u8, amount: u8, reason: &'static str| {
