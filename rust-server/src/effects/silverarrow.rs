@@ -5,6 +5,7 @@
 //! the shot, the Trailblazer (a movement aura that ignores obstacles) and the ultimate Wild Hunt.
 
 use super::prelude::*;
+use crate::domain::rules_version;
 
 fn condition(input_key: Key, threshold: i64, output_key: Key) -> Frame {
     Step::CheckContextCondition {
@@ -47,9 +48,9 @@ fn isolated_snipe(stats: CardStats) -> Vec<Frame> {
     vec![shot(stats, vec![Filter::Or(vec![isolated, Filter::within(1)])]).into()]
 }
 
-/// `RainOfArrowsEffect` (rules with `SHARED_ACTION_LIFECYCLE`): each repeat is an action, and
-/// none is asked about, because the choice is already the target selection.
-fn rain_of_arrows(stats: CardStats) -> Vec<Frame> {
+/// `RainOfArrowsEffect`: from `SHARED_ACTION_LIFECYCLE` each repeat is an action, and none is asked about,
+/// because the choice is already the target selection; before, the two repeats are steps of the one list.
+fn rain_of_arrows(play: &Play, stats: CardStats) -> Vec<Frame> {
     let dmg_shot = |target: Key| AttackSequence {
         target_id_key: Some(target),
         ..shot(stats, Vec::new())
@@ -86,7 +87,7 @@ fn rain_of_arrows(stats: CardStats) -> Vec<Frame> {
         ask: false,
         ..MayRepeat::once(steps)
     };
-    vec![
+    let mut steps = vec![
         AttackSequence {
             target_output_key: Some(Key::RainVictim1),
             ..shot(stats, vec![at_max_range(stats)])
@@ -99,9 +100,40 @@ fn rain_of_arrows(stats: CardStats) -> Vec<Frame> {
         }
         .into(),
         condition(Key::RainFirstIsHero, 1, Key::RainFirstWasHero),
+    ];
+    if !play
+        .game
+        .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+    {
+        return rain_of_arrows_before_repeats(steps, hero_shot, minion_shot);
+    }
+    steps.extend([
         active_if(Key::RainFirstWasHero, repeat(hero_shot)),
         active_if(Key::RainVictim2, repeat(minion_shot)),
-    ]
+    ]);
+    steps
+}
+
+/// Rain of Arrows before `SHARED_ACTION_LIFECYCLE`: one list, the repeats' first choice gated by the key
+/// that the template gates now (`rain_first_was_hero`, `rain_victim_2`).
+#[cold]
+#[inline(never)]
+fn rain_of_arrows_before_repeats(
+    mut steps: Vec<Frame>,
+    hero_shot: Vec<Frame>,
+    minion_shot: Vec<Frame>,
+) -> Vec<Frame> {
+    for (gate, shot) in [
+        (Key::RainFirstWasHero, hero_shot),
+        (Key::RainVictim2, minion_shot),
+    ] {
+        let mut shot = shot.into_iter();
+        if let Some(choice) = shot.next() {
+            steps.push(active_if(gate, choice));
+        }
+        steps.extend(shot);
+    }
+    steps
 }
 
 /// `_RootZoneEffect`: enemies in the radius do not fast travel nor move more than 1 tile with a
@@ -372,7 +404,7 @@ impl HeroEffects for Silverarrow {
         let steps = match id {
             "clear_shot" | "opportunity_shot" | "snap_shot" => isolated_snipe(stats),
             "long_shot" => vec![shot(stats, vec![at_max_range(stats)]).into()],
-            "rain_of_arrows" => rain_of_arrows(stats),
+            "rain_of_arrows" => rain_of_arrows(play, stats),
             "grappling_branches" | "entangling_vines" | "grasping_roots" => root_zone(play, stats),
             "treetop_sentinel" => sentinel(play, stats, true),
             "warning_shot" => sentinel(play, stats, false),
