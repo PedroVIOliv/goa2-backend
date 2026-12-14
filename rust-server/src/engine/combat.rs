@@ -577,15 +577,18 @@ pub fn reaction_window(
     let defense_needed = attack_value.map(|a| a - modifier);
     let prompt = match (attack_value, defense_needed) {
         (Some(attack), Some(needed)) => Prompt::with(
-            "Player {}, select a Defense card. Attack: {}, Defense needed: {} (minion mod: {})",
+            "{}, select a Defense card. Attack: {}, Defense needed: {} (minion mod: {})",
             &[
-                V::Hero(h),
+                V::UnitName(st.hero_entity(h)),
                 V::Int(attack),
                 V::Int(needed),
                 V::Signed(modifier),
             ],
         ),
-        _ => Prompt::with("Player {}, select a Defense card.", &[V::Hero(h)]),
+        _ => Prompt::with(
+            "{}, select a Defense card.",
+            &[V::UnitName(st.hero_entity(h))],
+        ),
     };
     // Each card with the defense it gives (with and without the bonuses), and PASS at the end.
     let label = if block_stat == Stat::Initiative {
@@ -1366,7 +1369,7 @@ pub fn check_minion_protection(
         let req = Request::new(
             ReqKind::SelectCard,
             Player::Hero(protector),
-            Prompt::with("Discard a card to protect {}?", &[V::Unit(minion)]),
+            Prompt::with("Discard a card to protect {}?", &[V::UnitName(minion)]),
             qualifying.iter().map(|c| Sel::Card(*c)).collect(),
         )
         .skippable(true)

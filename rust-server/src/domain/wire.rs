@@ -43,6 +43,9 @@ pub enum V {
     Token(crate::domain::state::TokenType),
     /// The request's options, as Python writes a list in a text: "['a', 'b']".
     Offered,
+    /// The request's options as player-facing names joined by " or ": "Wasp or Emmitt" (a unit's
+    /// `display_name`; any other option shows its id).
+    OfferedNames,
     /// The `metadata` of an option of `MinePathChoiceStep` (`mine_count`, `mine_hexes`, `path`): the
     /// `option`-th of `rules::mine_paths` from `unit` to `dest` (the search runs again at the time
     /// of writing; the state does not change while the request waits).
@@ -137,6 +140,16 @@ impl V {
                     .map(|o| format!("'{}'", option_id(game, st, o)))
                     .collect();
                 format!("[{}]", ids.join(", "))
+            }
+            V::OfferedNames => {
+                let names: Vec<String> = offered
+                    .iter()
+                    .map(|o| match o {
+                        Sel::Entity(e) => V::UnitName(*e).text(game, st, &[]),
+                        o => option_id(game, st, o),
+                    })
+                    .collect();
+                names.join(" or ")
             }
         }
     }

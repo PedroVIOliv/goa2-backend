@@ -1011,7 +1011,7 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         st.ask(Request::new(
             ReqKind::ChooseRespawnHex,
             Player::Hero(hero),
-            Prompt::with("Select spawn location for {}", &[V::Hero(hero)]),
+            Prompt::with("Select spawn location for {}", &[V::UnitName(entity)]),
             valid.into_iter().map(Sel::Hex).collect(),
         ))
     };
@@ -1044,8 +1044,8 @@ pub fn respawn_hero(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
                 ReqKind::ChooseRespawn,
                 Player::Hero(hero),
                 Prompt::with(
-                    "Hero {} is defeated. Respawn at an empty spawn point?",
-                    &[V::Hero(hero)],
+                    "{} is defeated. Respawn at an empty spawn point?",
+                    &[V::UnitName(entity)],
                 ),
                 vec![Sel::Choice(Choice::Respawn), Sel::Choice(Choice::Pass)],
             )
@@ -1315,7 +1315,7 @@ impl RespawnMinionAtHex {
         st.ask(Request::new(
             ReqKind::SelectHex,
             player,
-            Prompt::with("Select space to respawn {}.", &[V::Unit(minion)]),
+            Prompt::with("Select space to respawn {}.", &[V::UnitName(minion)]),
             valid,
         ))
     }
@@ -1464,7 +1464,7 @@ pub fn return_minion_to_zone(
         Player::Team(team),
         Prompt::with(
             "Team {}, choose destination for {} to return to Battle Zone.",
-            &[V::Team(team), V::Unit(minion)],
+            &[V::Team(team), V::UnitName(minion)],
         ),
         candidates.into_iter().map(Sel::Hex).collect(),
     ))

@@ -14,6 +14,9 @@
 //!   `clock`, `clock_turn`);
 //! - the instant the single deadline expires, and the state and the active clock after the step.
 //!
+//! Two known differences are accepted, and only those: Rust's messages are turned back into production's form for
+//! the texts and fields of Pedro's pull requests #81 and #67 (`tests/common/production.rs`); the fixtures are not touched.
+//!
 //! Then come the tests Python has no way to record: the clock **survives the rewind** (Python's
 //! defect 2) and the restart, the pause by consensus, and the refusal of the undo after an
 //! automatic decision.
@@ -36,6 +39,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
+
+#[path = "../../tests/common/production.rs"]
+mod production;
 
 /// A folder only for this test, deleted at the end by exact name.
 struct Dir(PathBuf);
@@ -346,7 +352,8 @@ impl Rig {
                 let Out::Text(text) = item else {
                     panic!("connection closed: {item:?}");
                 };
-                let message: Value = serde_json::from_slice(&text).unwrap();
+                let mut message: Value = serde_json::from_slice(&text).unwrap();
+                production::production_message(&mut message, &self.live.game, &self.live.st);
                 if message["type"] == "STATE_UPDATE" {
                     self.latest[i] = message.clone();
                 }

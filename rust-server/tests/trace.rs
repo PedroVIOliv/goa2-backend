@@ -17,6 +17,10 @@
 //!   `VIEW_DUMP=folder` the test writes Rust's message (`rust-<n>-<recipient>.json`, keys
 //!   sorted) of the first decision that differs, for a `diff` against `dump_view.py`.
 //!
+//! Two known differences are accepted, and only those: the texts and fields of Pedro's pull requests #81 (names
+//! in prompts) and #67 (`barrier_radius`, `barrier_origin_id` in the effects) are turned back into production's form on
+//! Rust's side before comparing (`tests/common/production.rs`). The recorded data is not touched.
+//!
 //! A stretch not yet ported ends that game without failing and goes into the report: it is the
 //! construction frontier.
 //!
@@ -41,6 +45,10 @@ use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, Once};
+
+/// The two differences from production that the comparison accepts (pull requests #81 and #67).
+#[path = "common/production.rs"]
+mod production;
 
 /// A different raw CRC (the key order) with an equal canonical is a failure, not just a report.
 /// Became `true` when Arien × Brogan matched fully (2026-12-07): the key order is checked.
@@ -215,7 +223,9 @@ fn message(
             Value::Array(visibility::events_for(game, st, events, viewer)),
         );
     }
-    Value::Object(m)
+    let mut message = Value::Object(m);
+    production::production_message(&mut message, game, st);
+    message
 }
 
 /// Runs the stack to the next decision (an open request or planning).
@@ -622,7 +632,7 @@ impl Contract {
         if want.is_null() {
             return Ok(());
         }
-        let got = request_json(game, st, st.request.as_ref().unwrap());
+        let got = production::production_request_json(game, st, st.request.as_ref().unwrap());
         if got == *want {
             self.same += 1;
             return Ok(());

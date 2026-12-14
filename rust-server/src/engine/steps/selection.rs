@@ -956,8 +956,8 @@ pub fn resolve_tie_breaker(
                 .map(|h| Sel::Entity(st.hero_entity(*h)))
                 .collect();
             let prompt = Prompt::with(
-                "Team {}, choose who acts first between {}.",
-                &[V::Team(target), V::Offered],
+                "Team {}, choose who acts first: {}.",
+                &[V::Team(target), V::OfferedNames],
             );
             return st.ask(
                 Request::new(ReqKind::ChooseActor, Player::Team(target), prompt, options)
