@@ -5,6 +5,7 @@
 //! `SetActingPieceStep` in the middle of the card.
 
 use super::prelude::*;
+use crate::domain::rules_version;
 use crate::engine::steps::pieces::{
     RazzleMirroredPush, RemoveHeroPiece, RemoveMode, SpawnHeroPiece,
 };
@@ -28,11 +29,16 @@ fn another_piece_filters(extra: Vec<Filter>) -> Vec<Filter> {
     filters
 }
 
-/// `_repeating_piece_filters` (rules >= `SHARED_ACTION_LIFECYCLE`, always the current version): the
-/// piece must also be able to repeat the action.
-fn repeating_piece_filters(extra: Vec<Filter>) -> Vec<Filter> {
+/// `_repeating_piece_filters`: the piece must also be able to repeat the action (rules >=
+/// `SHARED_ACTION_LIFECYCLE`; before, any other piece).
+fn repeating_piece_filters(play: &Play, extra: Vec<Filter>) -> Vec<Filter> {
     let mut filters = another_piece_filters(extra);
-    filters.push(Filter::CanRepeat);
+    if play
+        .game
+        .rules_since(rules_version::SHARED_ACTION_LIFECYCLE)
+    {
+        filters.push(Filter::CanRepeat);
+    }
     filters
 }
 
@@ -205,10 +211,10 @@ fn swap_minion(play: &Play, stats: CardStats, keys: [Key; 3], repeat_once: bool)
         optional(SelectStep::unit(
             "Select another one of you to repeat the swap",
             repeater_key,
-            repeating_piece_filters(vec![piece_with_minion_target(
-                stats.range,
-                vec![minion_key],
-            )]),
+            repeating_piece_filters(
+                play,
+                vec![piece_with_minion_target(stats.range, vec![minion_key])],
+            ),
         )),
         active_if(
             repeater_key,
@@ -289,15 +295,18 @@ fn twin_strike_repeat(play: &Play, stats: CardStats) -> Vec<Frame> {
         optional(SelectStep::unit(
             "Select another one of you to repeat Stunt Doubles",
             Key::TwinStrikeRepeater,
-            repeating_piece_filters(vec![Filter::count_match(
-                vec![
-                    Filter::enemy(),
-                    Filter::near_candidate(1),
-                    exclude_first.clone(),
-                    Filter::Immunity,
-                ],
-                1,
-            )]),
+            repeating_piece_filters(
+                play,
+                vec![Filter::count_match(
+                    vec![
+                        Filter::enemy(),
+                        Filter::near_candidate(1),
+                        exclude_first.clone(),
+                        Filter::Immunity,
+                    ],
+                    1,
+                )],
+            ),
         )),
         active_if(
             Key::TwinStrikeRepeater,

@@ -357,7 +357,7 @@ async fn a_log_that_cannot_be_replayed_marks_only_that_game() {
     let fine = reg.create(new_game()).await.unwrap().game_id;
     assert_ne!(broken, fine);
     drop(reg);
-    // Rules from another version: the log does not redo the same (ticket 09).
+    // A rules version newer than the server plays: the log is refused, not redone with a guess.
     let text = fs::read_to_string(dir.log(&broken)).unwrap();
     fs::write(
         dir.log(&broken),

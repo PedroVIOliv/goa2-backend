@@ -616,7 +616,7 @@ impl Session {
         // Who answers the open request (`ManagedGame.current_responder`).
         let responder = match &st.request {
             Some(r) => player_id(game, r.player),
-            None => game.entity_py_id(&st.entities[actor as usize]),
+            None => game.unit_py_id(st, actor),
         };
         if responder != me {
             return Err(CommandError::NotYourTurn {
