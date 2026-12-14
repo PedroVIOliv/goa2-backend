@@ -12,6 +12,7 @@ use crate::engine::{
     Base, CardRef, Choice, Frame, HeroRef, Player, ReqKind, Request, Sel, StepResult, UnitRef,
 };
 pub mod cards;
+pub mod json;
 pub mod markers;
 pub mod movement;
 pub mod passives;
@@ -389,6 +390,8 @@ pub enum Step {
     OfferPassive(crate::engine::steps::passives::OfferPassive),
     MarkPassiveUsed {
         card: CardId,
+        /// `active_effect_id`: the effect that grants the passive, when it is not the card's own.
+        provider: Option<u16>,
     },
     // steps/effects.py
     CreateEffect(Box<crate::engine::active::CreateEffectStep>),
@@ -1183,14 +1186,8 @@ impl Step {
                 threshold,
             } => cards::check_solo_win(*hero_key, *threshold, st),
             Step::OfferPassive(offer) => offer.resolve(base, game, st),
-            Step::MarkPassiveUsed { card } => {
-                if let Some(c) = st
-                    .actor_hero()
-                    .and_then(|h| crate::engine::steps::passives::passive_card(game, st, h, *card))
-                {
-                    st.cards[c as usize].passive_uses_this_turn += 1;
-                }
-                StepResult::done()
+            Step::MarkPassiveUsed { card, provider } => {
+                crate::engine::steps::passives::mark_passive_used(*card, *provider, game, st)
             }
             Step::CreateEffect(s) => s.resolve(game, st),
             Step::ScheduleJourneyReturn {

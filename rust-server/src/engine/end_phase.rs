@@ -122,7 +122,7 @@ fn battle_exclusion_reductions(game: &Game, st: &State, zone: ZoneId) -> [i32; 2
     }
     let mut excluded: Vec<EntityId> = Vec::new();
     for (origin, cap) in caps {
-        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.pos[origin as usize]) else {
+        let (Some(team), Some(loc)) = (st.team_of(game, origin), st.tile_of(origin)) else {
             continue;
         };
         let enemy = team.other();

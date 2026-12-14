@@ -636,7 +636,7 @@ impl MultiSelect {
         };
         // `can_be_targeted`, only for units: both on the board and nothing blocking vision.
         let targetable = |e: EntityId| {
-            st.pos[actor as usize].is_some()
+            st.tile_of(actor).is_some()
                 && st.pos[e as usize].is_some()
                 && !(crate::engine::active::has_type(
                     st,

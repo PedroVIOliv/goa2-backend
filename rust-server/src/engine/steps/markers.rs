@@ -629,7 +629,7 @@ impl TokenBatch {
                 let Some(actor) = UnitRef::Actor.resolve(st) else {
                     return false;
                 };
-                let Some(from) = st.pos[actor as usize] else {
+                let Some(from) = st.tile_of(actor) else {
                     return false;
                 };
                 let hex = |t: TileId| game.board.tile(t).hex;
@@ -810,7 +810,7 @@ impl PlaceTokensInLine {
     pub fn resolve(&self, game: &Game, st: &mut State) -> StepResult {
         // `count=3` (the only use), with the keys `_line_rock_hex_{i}`.
         const HEX_KEYS: [Key; 3] = [Key::LineRockHex0, Key::LineRockHex1, Key::LineRockHex2];
-        let origin = self.origin.resolve(st).and_then(|u| st.pos[u as usize]);
+        let origin = self.origin.resolve(st).and_then(|u| st.tile_of(u));
         let (Some(origin), Some(reference)) = (origin, ctx_hex(st, self.direction_ref_key)) else {
             return StepResult::done();
         };

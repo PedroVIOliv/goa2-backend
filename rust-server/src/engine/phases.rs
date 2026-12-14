@@ -264,7 +264,7 @@ pub fn initiative_is_reversed(st: &State) -> bool {
         e.effect_type == crate::engine::active::EffectType::ReversedInitiative
             && e.is_active
             && st.round == e.created_at_round
-            && st.turn == e.created_at_turn + 1
+            && i16::from(st.turn) == e.created_at_turn + 1
     })
 }
 
