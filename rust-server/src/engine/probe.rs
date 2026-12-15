@@ -22,6 +22,14 @@ const STEP_BUDGET: usize = 500;
 /// with the filter on, and what it runs through is the same action.
 #[inline]
 pub fn narrows(game: &Game, st: &State, hero: u8) -> bool {
+    st.probe_depth > 0 || game.offer_filtered(hero) || game.human_offer_filtered(hero)
+}
+
+/// Does the bot-only part of the filter apply: an answer only a bot gives (NebKher's laugh is YES) and a
+/// question narrowed to one option being `forced`? For a bot's seat and inside a rehearsal, as `narrows`;
+/// never for a seat with only the narrowing (`Game::human_offer_filter`).
+#[inline]
+pub fn bot_only(game: &Game, st: &State, hero: u8) -> bool {
     st.probe_depth > 0 || game.offer_filtered(hero)
 }
 

@@ -324,7 +324,8 @@ pub fn laugh(
     let Some(h) = st.hero_of(actor) else {
         return StepResult::done();
     };
-    let narrowed = crate::engine::probe::narrows(game, st, h);
+    // A bot's answer, not a hidden option: a human seat with the narrowing keeps its NO.
+    let narrowed = crate::engine::probe::bot_only(game, st, h);
     let request = Request::new(
         ReqKind::ConfirmPassive,
         Player::Hero(h),

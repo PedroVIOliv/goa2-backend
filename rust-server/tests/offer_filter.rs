@@ -286,6 +286,55 @@ fn an_idle_repeat_is_asked_with_the_filter_off_and_a_forced_no_with_it_on() {
     assert!(st.request.is_none() && st.stack.is_empty());
 }
 
+/// The narrowing only (`Game::human_offer_filter`, the live server's `GOA2_HUMAN_OFFER_FILTER` for human
+/// seats): the attack with nobody in range is not offered, as for a bot, but NebKher's laugh keeps its NO and
+/// an idle repeat offers its lone NO without forcing it.
+#[test]
+fn a_seat_with_only_the_narrowing_is_not_offered_dead_options_but_keeps_its_answers() {
+    let (mut g, mut st) = brogan_with("throwing_axe", None, false);
+    g.set_human_offer_filter([0]);
+    assert!(narrows(&g, &st, 0) && !narrows(&g, &st, 1));
+    assert!(!menu(&g, &mut st).contains(&Sel::Action(Action::Attack)));
+
+    let (mut g, mut st) = game(&["NebKher"], &["Brogan"]);
+    g.set_human_offer_filter([0]);
+    st.stack.push(
+        Step::Laugh {
+            output_key: Key::DlLaughed,
+        }
+        .into(),
+    );
+    process_stack(&g, &mut st);
+    let q = st.request.clone().expect("asks");
+    assert_eq!(
+        q.options,
+        [Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)]
+    );
+    assert!(!q.forced);
+
+    let (mut g, mut st) = game(&["Arien"], &["Brogan"]);
+    g.set_human_offer_filter([0]);
+    st.answer_forced = true;
+    st.stack.push(
+        Step::MayRepeatOnce(Box::new(MayRepeat::once(vec![
+            SelectStep::unit(
+                "Select a target",
+                Key::VictimId,
+                vec![Filter::within(1), Filter::enemy()],
+            )
+            .into(),
+        ])))
+        .into(),
+    );
+    process_stack(&g, &mut st);
+    let q = st
+        .request
+        .clone()
+        .expect("asked even where forced questions are answered");
+    assert_eq!(q.options, [Sel::Choice(Choice::No)]);
+    assert!(!q.forced);
+}
+
 /// Brogan's charges anchor on any adjacent enemy, as in production: an enemy hero that is immune to Brogan's
 /// actions still anchors the charge. Mad Dash moves 2 in a straight line to a tile next to an enemy; Arien, immune,
 /// stands 3 tiles away in the line. The tile two steps away is on offer with the filter off, and a filtered seat

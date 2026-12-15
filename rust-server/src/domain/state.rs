@@ -245,6 +245,11 @@ pub struct Game {
     /// `engine::probe::narrows`); a seat without it gets production's exact question. A game without a bot
     /// leaves it at 0 and pays nothing for it.
     pub offer_filter: u16,
+    /// The offer filter's narrowing only, per seat (the live server's `GOA2_HUMAN_OFFER_FILTER`, for the human
+    /// seats; 0 by default): the seat is not offered what the filter hides from a bot, but it is asked every
+    /// question production asks with every answer a human could mean (NebKher's laugh keeps its NO), and
+    /// nothing is forced. See `engine::probe::narrows` and `engine::probe::bot_only`.
+    pub human_offer_filter: u16,
     /// With the offer filter on, the turn's menu also drops a skill that changes nothing on any answer the hero
     /// could give (`probe::skill_does_something`). On by default. Off: only a skill with nothing to
     /// choose is dropped, as the fork's filter did; the tests that follow the fork's recorded games
@@ -566,10 +571,12 @@ impl Game {
 
     /// Turns the bot-only offer filter on for these seats (hero indices) and off for the others.
     pub fn set_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
-        self.offer_filter = seats
-            .into_iter()
-            .filter_map(|h| 1u16.checked_shl(u32::from(h)))
-            .fold(0, |mask, bit| mask | bit);
+        self.offer_filter = seat_mask(seats);
+    }
+
+    /// Turns the offer filter's narrowing only (`human_offer_filter`) on for these seats and off for the others.
+    pub fn set_human_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
+        self.human_offer_filter = seat_mask(seats);
     }
 
     /// The offer filter on for every seat (self-play, generation, arena, benchmarks).
@@ -582,6 +589,16 @@ impl Game {
     #[inline]
     pub fn offer_filtered(&self, hero: u8) -> bool {
         self.offer_filter.checked_shr(u32::from(hero)).unwrap_or(0) & 1 == 1
+    }
+
+    /// Is the offer filter's narrowing only on for this seat (`human_offer_filter`)?
+    #[inline]
+    pub fn human_offer_filtered(&self, hero: u8) -> bool {
+        self.human_offer_filter
+            .checked_shr(u32::from(hero))
+            .unwrap_or(0)
+            & 1
+            == 1
     }
 
     /// `CardEffectRegistry.get(card.effect_id)`, already resolved at game creation.
@@ -1027,6 +1044,7 @@ pub fn create_game(
         tracks_turn_discards: false,
         tracks_reveals: false,
         offer_filter: 0,
+        human_offer_filter: 0,
         idle_skills_hidden: true,
         has_stat_auras: false,
         has_action_preventer: false,
@@ -1359,4 +1377,12 @@ pub fn digest(game: &Game, st: &State) -> Value {
             .map(|(l, z)| (l.id.clone(), json!(game.board.zones[*z as usize].id))).collect::<serde_json::Map<_, _>>(),
         "tie": st.tie_breaker.name(),
     })
+}
+
+/// The bit mask of these seats (bit `h` is hero `h`; a seat past 15 is left out).
+fn seat_mask(seats: impl IntoIterator<Item = u8>) -> u16 {
+    seats
+        .into_iter()
+        .filter_map(|h| 1u16.checked_shl(u32::from(h)))
+        .fold(0, |mask, bit| mask | bit)
 }

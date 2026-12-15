@@ -119,6 +119,7 @@ fn watch(name: &str, bots: &[&str], mut at: impl FnMut(&Game, &State, &Value, u8
     let seats = replay::BotSeats {
         tracks_reveals: true,
         offer_filter: u16::MAX,
+        human_offer_filter: 0,
     };
     let mut r =
         replay::build_tracking(&setup, board, &heroes, GameOptions { undo: true }, 0, seats)

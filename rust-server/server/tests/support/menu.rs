@@ -109,6 +109,7 @@ pub fn menu(id: &str, undo: bool, hero_id: &str, wanted: impl Fn(&State, &Value)
     let seats = replay::BotSeats {
         tracks_reveals: true,
         offer_filter: u16::MAX,
+        human_offer_filter: 0,
     };
     let mut r: Replayed =
         replay::build_tracking(&setup, board, &heroes, GameOptions { undo }, 0, seats)

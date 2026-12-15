@@ -131,6 +131,7 @@ fn fresh(setup: &Setup) -> Result<Replayed, String> {
         BotSeats {
             tracks_reveals: false,
             offer_filter: u16::MAX,
+            human_offer_filter: 0,
         },
     )
     .map_err(|e| e.to_string())
