@@ -1,0 +1,432 @@
+[
+ {
+  "name": "padrao",
+  "env": {},
+  "scenarios": [
+   {
+    "name": "fresca-aberta",
+    "decisions": true,
+    "created_h": 2,
+    "save_h": 1,
+    "replay_h": 1,
+    "game_id": "pad01000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "velha-aberta",
+    "decisions": true,
+    "created_h": 168,
+    "save_h": 144,
+    "replay_h": 144,
+    "game_id": "pad02000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "velha-replay-vencido",
+    "decisions": true,
+    "created_h": 960,
+    "save_h": 144,
+    "replay_h": 744,
+    "game_id": "pad03000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": false,
+     "loaded": false
+    }
+   },
+   {
+    "name": "velha-replay-vencido-relatorio",
+    "decisions": true,
+    "created_h": 960,
+    "save_h": 144,
+    "replay_h": 744,
+    "pin": "report",
+    "game_id": "pad04000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "velha-replay-vencido-link",
+    "decisions": true,
+    "created_h": 960,
+    "save_h": 144,
+    "replay_h": 744,
+    "pin": "share",
+    "game_id": "pad05000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "velha-replay-vencido-resolvido",
+    "decisions": true,
+    "created_h": 960,
+    "save_h": 144,
+    "replay_h": 744,
+    "pin": "resolved",
+    "game_id": "pad06000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": false,
+     "loaded": false
+    }
+   },
+   {
+    "name": "sem-arquivo",
+    "decisions": true,
+    "created_h": 3,
+    "save_h": null,
+    "replay_h": 1,
+    "game_id": "pad07000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "nao-aberta-25h",
+    "joined": false,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "game_id": "pad08000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": false,
+     "loaded": false
+    }
+   },
+   {
+    "name": "nao-aberta-23h",
+    "joined": false,
+    "created_h": 23,
+    "save_h": 23,
+    "replay_h": 23,
+    "game_id": "pad09000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "nao-aberta-25h-com-jogada",
+    "joined": false,
+    "decisions": true,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "game_id": "pad10000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "nao-aberta-25h-relatorio",
+    "joined": false,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "pin": "report",
+    "game_id": "pad11000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "nao-aberta-25h-link",
+    "joined": false,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "pin": "share",
+    "game_id": "pad12000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "nao-aberta-25h-espectador",
+    "joined": false,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "spectator": true,
+    "game_id": "pad13000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "nao-aberta-6d",
+    "joined": false,
+    "created_h": 144,
+    "save_h": 144,
+    "replay_h": 144,
+    "game_id": "pad14000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": false,
+     "loaded": false
+    }
+   },
+   {
+    "name": "nao-aberta-6d-link",
+    "joined": false,
+    "created_h": 144,
+    "save_h": 144,
+    "replay_h": 144,
+    "pin": "share",
+    "game_id": "pad15000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "aberta-25h",
+    "decisions": true,
+    "created_h": 25,
+    "save_h": 25,
+    "replay_h": 25,
+    "game_id": "pad16000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "orfao-29d",
+    "orphan": true,
+    "replay_h": 696,
+    "game_id": "pad17000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "orfao-31d",
+    "orphan": true,
+    "replay_h": 744,
+    "game_id": "pad18000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": false,
+     "loaded": false
+    }
+   },
+   {
+    "name": "orfao-31d-relatorio",
+    "orphan": true,
+    "replay_h": 744,
+    "pin": "report",
+    "game_id": "pad19000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "orfao-31d-link",
+    "orphan": true,
+    "replay_h": 744,
+    "pin": "share",
+    "game_id": "pad20000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   }
+  ]
+ },
+ {
+  "name": "descarga",
+  "env": {},
+  "scenarios": [
+   {
+    "name": "acabada-parada-2h",
+    "finished": true,
+    "idle_h": 2,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des01000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": false
+    }
+   },
+   {
+    "name": "acabada-parada-30min",
+    "finished": true,
+    "idle_h": 0.5,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des02000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "acabada-com-jogador",
+    "finished": true,
+    "idle_h": 2,
+    "connected": true,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des03000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "acabada-com-espectador",
+    "finished": true,
+    "idle_h": 2,
+    "spectator": true,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des04000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "acabada-com-votacao",
+    "finished": true,
+    "idle_h": 2,
+    "override": true,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des05000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   },
+   {
+    "name": "andando-parada-2h",
+    "idle_h": 2,
+    "created_h": 3,
+    "save_h": 2,
+    "replay_h": 2,
+    "game_id": "des06000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": true,
+     "loaded": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "partida-dura-mais-que-o-replay",
+  "env": {
+   "GOA2_GAME_TTL_DAYS": "60"
+  },
+  "scenarios": [
+   {
+    "name": "viva-replay-velho",
+    "decisions": true,
+    "created_h": 984,
+    "save_h": 960,
+    "replay_h": 960,
+    "game_id": "par01000000",
+    "expected": {
+     "registered": true,
+     "save": true,
+     "replay": false,
+     "loaded": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "ttl-zero",
+  "env": {
+   "GOA2_GAME_TTL_DAYS": "0"
+  },
+  "scenarios": [
+   {
+    "name": "fresca",
+    "decisions": true,
+    "created_h": 2,
+    "save_h": 1,
+    "replay_h": 1,
+    "game_id": "ttl01000000",
+    "expected": {
+     "registered": false,
+     "save": false,
+     "replay": true,
+     "loaded": false
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,1565 @@
+[
+ {
+  "file": "076f224b79f2.jsonl.gz",
+  "decisions": 474,
+  "rewinds": 0,
+  "events": 389,
+  "events_hash": "7cc4162a48f803ee",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 6,
+   "turn": 2,
+   "loc": [
+    [
+     "hero_arien",
+     0,
+     -4
+    ],
+    [
+     "hero_brogan",
+     0,
+     0
+    ],
+    [
+     "hero_sabina",
+     9,
+     -4
+    ],
+    [
+     "hero_snorri",
+     6,
+     -5
+    ],
+    [
+     "hero_xargatha",
+     10,
+     -6
+    ],
+    [
+     "minion_36",
+     7,
+     -10
+    ],
+    [
+     "minion_37",
+     9,
+     -8
+    ],
+    [
+     "minion_38",
+     11,
+     -8
+    ],
+    [
+     "minion_39",
+     8,
+     -11
+    ],
+    [
+     "minion_40",
+     8,
+     -9
+    ],
+    [
+     "minion_41",
+     8,
+     -8
+    ],
+    [
+     "minion_42",
+     8,
+     -6
+    ],
+    [
+     "minion_43",
+     7,
+     -6
+    ],
+    [
+     "minion_45",
+     9,
+     -9
+    ],
+    [
+     "minion_47",
+     6,
+     -7
+    ]
+   ],
+   "heroes": {
+    "hero_snorri": {
+     "hand": [
+      "ancestral_grace",
+      "inscribe_the_runes",
+      "runeblaster"
+     ],
+     "discard": [],
+     "played": [
+      "runebomb",
+      "rune_sigils"
+     ],
+     "current": null,
+     "gold": 6,
+     "level": 7,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 2,
+      "RADIUS": 1,
+      "RANGE": 1
+     },
+     "rune_slots": [
+      "anvil",
+      "axe",
+      "bird",
+      "horn"
+     ]
+    },
+    "hero_brogan": {
+     "hand": [
+      "bolster",
+      "mighty_punch"
+     ],
+     "discard": [
+      "bulwark"
+     ],
+     "played": [
+      "throwing_spear",
+      "onslaught"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 2,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_arien": {
+     "hand": [
+      "expert_duelist"
+     ],
+     "discard": [
+      "noble_blade",
+      "spell_break"
+     ],
+     "played": [
+      "stranger_tide"
+     ],
+     "current": "violent_torrent",
+     "gold": 4,
+     "level": 6,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 3,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_tigerclaw": {
+     "hand": [
+      "blend_into_shadows",
+      "pick_pocket",
+      "sidestep"
+     ],
+     "discard": [],
+     "played": [
+      "combat_reflexes",
+      "blink_strike"
+     ],
+     "current": null,
+     "gold": 4,
+     "level": 4,
+     "items": {
+      "DEFENSE": 2,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_sabina": {
+     "hand": [
+      "back_to_back",
+      "gunslinger",
+      "point_blank_shot"
+     ],
+     "discard": [],
+     "played": [
+      "marching_orders",
+      "steady_advance"
+     ],
+     "current": null,
+     "gold": 2,
+     "level": 4,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_xargatha": {
+     "hand": [
+      "constrict",
+      "deadly_swipe",
+      "sirens_call"
+     ],
+     "discard": [],
+     "played": [
+      "petrifying_stare",
+      "cleave"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 4,
+     "items": {
+      "ATTACK": 2,
+      "DEFENSE": 1
+     }
+    }
+   },
+   "lives": {
+    "RED": 6,
+    "BLUE": 0
+   },
+   "wave": {
+    "lane_1": 2
+   },
+   "bz": {
+    "lane_1": "BlueBeach"
+   },
+   "tie": "BLUE"
+  },
+  "asked": null,
+  "stopped": null
+ },
+ {
+  "file": "4aa7a270ccab.jsonl.gz",
+  "decisions": 548,
+  "rewinds": 0,
+  "events": 378,
+  "events_hash": "5b2265391f420975",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 6,
+   "turn": 4,
+   "loc": [
+    [
+     "hero_brynn",
+     4,
+     -5
+    ],
+    [
+     "hero_cutter",
+     5,
+     -5
+    ],
+    [
+     "hero_hanu",
+     9,
+     -10
+    ],
+    [
+     "hero_snorri",
+     6,
+     -4
+    ],
+    [
+     "hero_widget",
+     8,
+     -7
+    ],
+    [
+     "minion_36",
+     7,
+     -10
+    ],
+    [
+     "minion_37",
+     9,
+     -8
+    ],
+    [
+     "minion_38",
+     11,
+     -8
+    ],
+    [
+     "minion_40",
+     8,
+     -9
+    ],
+    [
+     "minion_41",
+     8,
+     -8
+    ],
+    [
+     "minion_42",
+     8,
+     -6
+    ],
+    [
+     "minion_43",
+     7,
+     -6
+    ],
+    [
+     "minion_45",
+     9,
+     -9
+    ]
+   ],
+   "heroes": {
+    "hero_brynn": {
+     "hand": [],
+     "discard": [
+      "decoy"
+     ],
+     "played": [
+      "true_grit",
+      "expedition_leader",
+      "split_attack",
+      "familiar_ground"
+     ],
+     "current": null,
+     "gold": 9,
+     "level": 5,
+     "items": {
+      "DEFENSE": 1,
+      "INITIATIVE": 2,
+      "RANGE": 1
+     }
+    },
+    "hero_cutter": {
+     "hand": [],
+     "discard": [
+      "grappling_bolt"
+     ],
+     "played": [
+      "fearless_lunge",
+      "barrage",
+      "ramming_speed"
+     ],
+     "current": "walk_the_plank",
+     "gold": 10,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 2,
+      "RADIUS": 1
+     }
+    },
+    "hero_hanu": {
+     "hand": [
+      "monkey_twist"
+     ],
+     "discard": [],
+     "played": [
+      "trusted_sidekick",
+      "hurry_up",
+      "fight_and_flight",
+      "safe_travels"
+     ],
+     "current": null,
+     "gold": 6,
+     "level": 6,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 2,
+      "RADIUS": 1
+     }
+    },
+    "hero_widget": {
+     "hand": [
+      "nibble"
+     ],
+     "discard": [],
+     "played": [
+      "dragon_bond",
+      "drag_off",
+      "diversionary_attack"
+     ],
+     "current": "fight_as_one",
+     "gold": 3,
+     "level": 4,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 2
+     }
+    },
+    "hero_tali": {
+     "hand": [],
+     "discard": [
+      "commune_with_spirits"
+     ],
+     "played": [
+      "ice_blast",
+      "spirit_bear",
+      "guardian_spirit",
+      "ancestral_totem"
+     ],
+     "current": null,
+     "gold": 2,
+     "level": 5,
+     "items": {
+      "DEFENSE": 1,
+      "INITIATIVE": 2,
+      "RADIUS": 1
+     }
+    },
+    "hero_snorri": {
+     "hand": [
+      "rune_sigils"
+     ],
+     "discard": [],
+     "played": [
+      "runecaster",
+      "ancestral_boon",
+      "inscribe_the_runes"
+     ],
+     "current": "oath_of_endurance",
+     "gold": 5,
+     "level": 3,
+     "items": {
+      "ATTACK": 1,
+      "INITIATIVE": 1
+     },
+     "rune_slots": [
+      "bird",
+      "horn",
+      "anvil",
+      "axe"
+     ]
+    }
+   },
+   "lives": {
+    "RED": 5,
+    "BLUE": 0
+   },
+   "wave": {
+    "lane_1": 2
+   },
+   "bz": {
+    "lane_1": "BlueBeach"
+   },
+   "tie": "BLUE"
+  },
+  "asked": null,
+  "stopped": null
+ },
+ {
+  "file": "8ea6a1597695.jsonl.gz",
+  "decisions": 499,
+  "rewinds": 0,
+  "events": 22,
+  "events_hash": "d8994eaded9d868b",
+  "digest": {
+   "phase": "RESOLUTION",
+   "round": 1,
+   "turn": 2,
+   "loc": [
+    [
+     "hero_emmitt",
+     -1,
+     2
+    ],
+    [
+     "hero_mrak",
+     5,
+     -4
+    ],
+    [
+     "hero_nebkher",
+     5,
+     -3
+    ],
+    [
+     "hero_razzle_piece_1",
+     -8,
+     -1
+    ],
+    [
+     "hero_takahide",
+     -1,
+     -3
+    ],
+    [
+     "hero_trinkets",
+     4,
+     -1
+    ],
+    [
+     "minion_36",
+     -2,
+     1
+    ],
+    [
+     "minion_37",
+     2,
+     -7
+    ],
+    [
+     "minion_38",
+     5,
+     -8
+    ],
+    [
+     "minion_39",
+     2,
+     -1
+    ],
+    [
+     "minion_40",
+     0,
+     -6
+    ],
+    [
+     "minion_41",
+     1,
+     0
+    ],
+    [
+     "minion_42",
+     1,
+     -4
+    ],
+    [
+     "minion_43",
+     1,
+     -2
+    ],
+    [
+     "minion_44",
+     1,
+     -6
+    ],
+    [
+     "minion_45",
+     3,
+     -4
+    ],
+    [
+     "minion_46",
+     3,
+     -1
+    ],
+    [
+     "minion_47",
+     0,
+     -3
+    ]
+   ],
+   "heroes": {
+    "hero_emmitt": {
+     "hand": [
+      "reverse_time",
+      "temporal_punch",
+      "unstable_timeline"
+     ],
+     "discard": [],
+     "played": [
+      "time_walk",
+      "time_snare"
+     ],
+     "current": null,
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    },
+    "hero_razzle": {
+     "hand": [
+      "crowd_control",
+      "phantom_strike",
+      "stunt_doubles"
+     ],
+     "discard": [],
+     "played": [
+      "alleyoop"
+     ],
+     "current": "tightrope",
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    },
+    "hero_takahide": {
+     "hand": [
+      "come_to_aid",
+      "proven_warrior",
+      "set_an_example"
+     ],
+     "discard": [],
+     "played": [
+      "float_like_a_butterfly",
+      "bushido"
+     ],
+     "current": null,
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    },
+    "hero_nebkher": {
+     "hand": [
+      "fleeting_image",
+      "imbue_doubt",
+      "phantasmal_sentry"
+     ],
+     "discard": [],
+     "played": [
+      "mind_grip"
+     ],
+     "current": "diabolical_laughter",
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    },
+    "hero_mrak": {
+     "hand": [
+      "fissure",
+      "seismic_slam",
+      "stone_grip"
+     ],
+     "discard": [],
+     "played": [
+      "boulder_rush",
+      "treacherous_ground"
+     ],
+     "current": null,
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    },
+    "hero_trinkets": {
+     "hand": [
+      "disruptor_jolt",
+      "makeshift_minigun",
+      "salvage_parts"
+     ],
+     "discard": [],
+     "played": [
+      "rapid_redeployment",
+      "early_prototype"
+     ],
+     "current": null,
+     "gold": 0,
+     "level": 1,
+     "items": {}
+    }
+   },
+   "lives": {
+    "RED": 8,
+    "BLUE": 8
+   },
+   "wave": {
+    "lane_1": 5
+   },
+   "bz": {
+    "lane_1": "Mid"
+   },
+   "tie": "RED"
+  },
+  "asked": {
+   "type": "SELECT_NUMBER",
+   "player": "hero_nebkher",
+   "prompt": "Diabolical Laughter \u2014 choose an option"
+  },
+  "stopped": {
+   "decision": 38,
+   "why": "input: Invalid selection"
+  }
+ },
+ {
+  "file": "945212ee020c.jsonl.gz",
+  "decisions": 377,
+  "rewinds": 0,
+  "events": 280,
+  "events_hash": "0fe7a4af2a4fc1ed",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 4,
+   "turn": 4,
+   "loc": [
+    [
+     "hero_brogan",
+     8,
+     -2
+    ],
+    [
+     "hero_rowenna",
+     7,
+     -5
+    ],
+    [
+     "hero_sabina",
+     9,
+     -10
+    ],
+    [
+     "hero_silverarrow",
+     5,
+     -7
+    ],
+    [
+     "hero_swift",
+     5,
+     -8
+    ],
+    [
+     "hero_ursafar",
+     8,
+     -5
+    ],
+    [
+     "minion_36",
+     7,
+     -10
+    ],
+    [
+     "minion_41",
+     8,
+     -8
+    ]
+   ],
+   "heroes": {
+    "hero_swift": {
+     "hand": [
+      "bounce"
+     ],
+     "discard": [],
+     "played": [
+      "assault_jump",
+      "pin_down",
+      "prepared_shot",
+      "reload"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 4,
+     "items": {
+      "DEFENSE": 1,
+      "INITIATIVE": 2
+     }
+    },
+    "hero_silverarrow": {
+     "hand": [
+      "shoot_and_scoot"
+     ],
+     "discard": [],
+     "played": [
+      "warning_shot",
+      "opportunity_shot",
+      "trailblazer",
+      "divert_attention"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 4,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_ursafar": {
+     "hand": [
+      "instinctive_reaction"
+     ],
+     "discard": [],
+     "played": [
+      "cold_ire",
+      "angry_roar",
+      "claws_that_catch",
+      "prey_abundance"
+     ],
+     "current": null,
+     "gold": 4,
+     "level": 4,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_brogan": {
+     "hand": [
+      "brogan_shield"
+     ],
+     "discard": [],
+     "played": [
+      "throwing_axe",
+      "brutal_jab",
+      "onslaught",
+      "bulwark"
+     ],
+     "current": null,
+     "gold": 2,
+     "level": 2,
+     "items": {
+      "INITIATIVE": 1
+     }
+    },
+    "hero_rowenna": {
+     "hand": [],
+     "discard": [
+      "close_quarters"
+     ],
+     "played": [
+      "throw_the_gauntlet",
+      "protect_the_weak",
+      "code_of_chivalry",
+      "fair_share"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 3,
+     "items": {
+      "DEFENSE": 2
+     }
+    },
+    "hero_sabina": {
+     "hand": [
+      "troop_movement"
+     ],
+     "discard": [],
+     "played": [
+      "shootout",
+      "back_to_back",
+      "point_blank_shot",
+      "steady_advance"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 3,
+     "items": {
+      "ATTACK": 1,
+      "INITIATIVE": 1
+     }
+    }
+   },
+   "lives": {
+    "RED": 7,
+    "BLUE": 5
+   },
+   "wave": {
+    "lane_1": 3
+   },
+   "bz": {
+    "lane_1": "BlueBeach"
+   },
+   "tie": "BLUE"
+  },
+  "asked": null,
+  "stopped": null
+ },
+ {
+  "file": "ab482f6d7775.jsonl.gz",
+  "decisions": 607,
+  "rewinds": 3,
+  "events": 386,
+  "events_hash": "c02b23bee3118798",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 6,
+   "turn": 3,
+   "loc": [
+    [
+     "hero_gydion",
+     0,
+     -7
+    ],
+    [
+     "hero_swift",
+     5,
+     -5
+    ],
+    [
+     "hero_tigerclaw",
+     7,
+     -7
+    ],
+    [
+     "hero_ursafar",
+     3,
+     -6
+    ],
+    [
+     "hero_wuk",
+     4,
+     -5
+    ],
+    [
+     "minion_36",
+     7,
+     -10
+    ],
+    [
+     "minion_37",
+     9,
+     -8
+    ],
+    [
+     "minion_38",
+     11,
+     -8
+    ],
+    [
+     "minion_39",
+     8,
+     -11
+    ],
+    [
+     "minion_40",
+     8,
+     -9
+    ],
+    [
+     "minion_41",
+     8,
+     -8
+    ],
+    [
+     "minion_42",
+     8,
+     -6
+    ],
+    [
+     "minion_45",
+     9,
+     -9
+    ],
+    [
+     "minion_46",
+     7,
+     -5
+    ]
+   ],
+   "heroes": {
+    "hero_ursafar": {
+     "hand": [
+      "apex_predator"
+     ],
+     "discard": [
+      "feeding_frenzy"
+     ],
+     "played": [
+      "rampaging_beast",
+      "angry_roar"
+     ],
+     "current": "claws_that_catch",
+     "gold": 9,
+     "level": 6,
+     "items": {
+      "ATTACK": 2,
+      "INITIATIVE": 2,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_wuk": {
+     "hand": [],
+     "discard": [
+      "angry_stampede",
+      "mighty_throw"
+     ],
+     "played": [
+      "tree_slam",
+      "claim_dominance"
+     ],
+     "current": "mystic_saplings",
+     "gold": 2,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 2
+     }
+    },
+    "hero_gydion": {
+     "hand": [
+      "cantrip",
+      "lesser_enchantment"
+     ],
+     "discard": [],
+     "played": [
+      "lesser_abjuration",
+      "prepare_spells"
+     ],
+     "current": "lesser_evocation",
+     "gold": 6,
+     "level": 4,
+     "items": {
+      "ATTACK": 2,
+      "INITIATIVE": 1
+     },
+     "spellbook": [
+      "banishment",
+      "burning_hands",
+      "cloud_kill",
+      "create_undead",
+      "dimension_door",
+      "disintegrate",
+      "dominate_person",
+      "energy_drain",
+      "expeditious_retreat",
+      "find_familiar",
+      "fireball",
+      "invulnerability",
+      "magic_missile",
+      "midas_touch",
+      "polymorph",
+      "power_word_kill",
+      "shield",
+      "shocking_grasp",
+      "suggestion",
+      "sunburst",
+      "vampiric_touch",
+      "wish"
+     ],
+     "cast_spells": [],
+     "wish_cast_count": 0
+    },
+    "hero_swift": {
+     "hand": [
+      "assault_jump",
+      "pin_down"
+     ],
+     "discard": [],
+     "played": [
+      "prepared_shot",
+      "reload"
+     ],
+     "current": "bounce",
+     "gold": 2,
+     "level": 4,
+     "items": {
+      "DEFENSE": 1,
+      "INITIATIVE": 2
+     }
+    },
+    "hero_min": {
+     "hand": [
+      "death_grenade",
+      "inner_strength"
+     ],
+     "discard": [],
+     "played": [
+      "fast_as_lightning",
+      "viper_stance",
+      "smoke_bomb"
+     ],
+     "current": null,
+     "gold": 0,
+     "level": 4,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_tigerclaw": {
+     "hand": [
+      "blink_strike",
+      "dodge"
+     ],
+     "discard": [],
+     "played": [
+      "poisoned_dagger",
+      "combat_reflexes"
+     ],
+     "current": "blend_into_shadows",
+     "gold": 5,
+     "level": 3,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1
+     }
+    }
+   },
+   "lives": {
+    "RED": 6,
+    "BLUE": 0
+   },
+   "wave": {
+    "lane_1": 4
+   },
+   "bz": {
+    "lane_1": "BlueBeach"
+   },
+   "tie": "RED"
+  },
+  "asked": null,
+  "stopped": null
+ },
+ {
+  "file": "e0c5bcd33d9f.jsonl.gz",
+  "decisions": 477,
+  "rewinds": 0,
+  "events": 389,
+  "events_hash": "edc26739773ef6a1",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 6,
+   "turn": 1,
+   "loc": [
+    [
+     "hero_gydion",
+     0,
+     -4
+    ],
+    [
+     "hero_swift",
+     4,
+     -9
+    ],
+    [
+     "hero_tigerclaw",
+     1,
+     -5
+    ],
+    [
+     "hero_ursafar",
+     3,
+     -2
+    ],
+    [
+     "minion_36",
+     2,
+     -3
+    ],
+    [
+     "minion_37",
+     2,
+     -7
+    ],
+    [
+     "minion_40",
+     -2,
+     1
+    ],
+    [
+     "minion_41",
+     1,
+     0
+    ],
+    [
+     "minion_43",
+     0,
+     -6
+    ],
+    [
+     "minion_44",
+     1,
+     -6
+    ],
+    [
+     "minion_46",
+     3,
+     -1
+    ],
+    [
+     "minion_47",
+     0,
+     -3
+    ],
+    [
+     "tree_19",
+     4,
+     -5
+    ],
+    [
+     "tree_20",
+     4,
+     -7
+    ],
+    [
+     "tree_21",
+     5,
+     -7
+    ]
+   ],
+   "heroes": {
+    "hero_ursafar": {
+     "hand": [
+      "angry_roar",
+      "apex_predator",
+      "feeding_frenzy",
+      "rampaging_beast"
+     ],
+     "discard": [],
+     "played": [],
+     "current": "claws_that_catch",
+     "gold": 6,
+     "level": 6,
+     "items": {
+      "ATTACK": 2,
+      "INITIATIVE": 2,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_wuk": {
+     "hand": [
+      "assert_dominance",
+      "mighty_throw",
+      "mystic_saplings",
+      "tree_slam"
+     ],
+     "discard": [],
+     "played": [],
+     "current": "angry_stampede",
+     "gold": 3,
+     "level": 6,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 2,
+      "RANGE": 1
+     }
+    },
+    "hero_gydion": {
+     "hand": [
+      "greater_evocation",
+      "lesser_abjuration",
+      "lesser_enchantment",
+      "prepare_spells"
+     ],
+     "discard": [],
+     "played": [],
+     "current": "cantrip",
+     "gold": 5,
+     "level": 5,
+     "items": {
+      "ATTACK": 2,
+      "INITIATIVE": 1,
+      "RADIUS": 1
+     },
+     "spellbook": [
+      "banishment",
+      "burning_hands",
+      "cloud_kill",
+      "create_undead",
+      "dimension_door",
+      "disintegrate",
+      "dominate_person",
+      "energy_drain",
+      "expeditious_retreat",
+      "find_familiar",
+      "fireball",
+      "invulnerability",
+      "magic_missile",
+      "midas_touch",
+      "polymorph",
+      "power_word_kill",
+      "shocking_grasp",
+      "suggestion",
+      "sunburst",
+      "vampiric_touch",
+      "wish"
+     ],
+     "cast_spells": [
+      "shield"
+     ],
+     "wish_cast_count": 0
+    },
+    "hero_swift": {
+     "hand": [
+      "assault_jump",
+      "bounce",
+      "killing_ground",
+      "reload"
+     ],
+     "discard": [],
+     "played": [],
+     "current": "killshot",
+     "gold": 1,
+     "level": 6,
+     "items": {
+      "DEFENSE": 1,
+      "INITIATIVE": 3,
+      "RADIUS": 1
+     }
+    },
+    "hero_min": {
+     "hand": [
+      "death_grenade",
+      "fast_as_lightning",
+      "inner_strength",
+      "smoke_bomb"
+     ],
+     "discard": [],
+     "played": [
+      "cobra_stance"
+     ],
+     "current": null,
+     "gold": 2,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_tigerclaw": {
+     "hand": [
+      "blend_into_shadows",
+      "blink_strike",
+      "poisoned_dagger",
+      "sidestep"
+     ],
+     "discard": [],
+     "played": [],
+     "current": "backstab_with_a_ballista",
+     "gold": 3,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 2,
+      "RADIUS": 1
+     }
+    }
+   },
+   "lives": {
+    "RED": 2,
+    "BLUE": 0
+   },
+   "wave": {
+    "lane_1": 3
+   },
+   "bz": {
+    "lane_1": "Mid"
+   },
+   "tie": "RED"
+  },
+  "asked": null,
+  "stopped": null
+ },
+ {
+  "file": "fd88f5cd1711.jsonl.gz",
+  "decisions": 725,
+  "rewinds": 0,
+  "events": 552,
+  "events_hash": "ed8ea1267a68baed",
+  "digest": {
+   "phase": "GAME_OVER",
+   "round": 8,
+   "turn": 2,
+   "loc": [
+    [
+     "hero_emmitt",
+     7,
+     -11
+    ],
+    [
+     "hero_mrak",
+     -1,
+     -3
+    ],
+    [
+     "hero_nebkher",
+     9,
+     -6
+    ],
+    [
+     "hero_razzle_piece_1",
+     2,
+     -6
+    ],
+    [
+     "hero_razzle_piece_2",
+     4,
+     -7
+    ],
+    [
+     "hero_razzle_piece_3",
+     5,
+     -9
+    ],
+    [
+     "hero_razzle_piece_4",
+     4,
+     -8
+    ],
+    [
+     "hero_takahide",
+     6,
+     -8
+    ],
+    [
+     "minion_37",
+     9,
+     -8
+    ],
+    [
+     "minion_38",
+     11,
+     -8
+    ],
+    [
+     "minion_39",
+     8,
+     -11
+    ],
+    [
+     "minion_40",
+     8,
+     -9
+    ],
+    [
+     "minion_41",
+     8,
+     -8
+    ],
+    [
+     "minion_42",
+     8,
+     -6
+    ],
+    [
+     "minion_43",
+     7,
+     -6
+    ],
+    [
+     "minion_45",
+     9,
+     -9
+    ],
+    [
+     "minion_47",
+     6,
+     -7
+    ]
+   ],
+   "heroes": {
+    "hero_emmitt": {
+     "hand": [
+      "back_to_the_future",
+      "reverse_time",
+      "time_warp"
+     ],
+     "discard": [],
+     "played": [
+      "unstable_timeline"
+     ],
+     "current": "temporal_judgment",
+     "gold": 11,
+     "level": 8,
+     "items": {
+      "ATTACK": 2,
+      "DEFENSE": 2,
+      "INITIATIVE": 1,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_razzle": {
+     "hand": [
+      "crowd_control",
+      "group_performance",
+      "high_wire"
+     ],
+     "discard": [],
+     "played": [
+      "into_thin_air",
+      "stunt_doubles"
+     ],
+     "current": null,
+     "gold": 5,
+     "level": 5,
+     "items": {
+      "ATTACK": 1,
+      "DEFENSE": 1,
+      "INITIATIVE": 1,
+      "MOVEMENT": 1
+     }
+    },
+    "hero_takahide": {
+     "hand": [
+      "bring_the_relief",
+      "bushido",
+      "hold_my_sake"
+     ],
+     "discard": [],
+     "played": [
+      "float_like_a_butterfly",
+      "the_right_hand"
+     ],
+     "current": null,
+     "gold": 5,
+     "level": 6,
+     "items": {
+      "DEFENSE": 2,
+      "INITIATIVE": 2,
+      "RANGE": 1
+     }
+    },
+    "hero_nebkher": {
+     "hand": [
+      "mind_grip",
+      "phantasmal_champion",
+      "time_to_reconsider"
+     ],
+     "discard": [],
+     "played": [
+      "master_of_illusions"
+     ],
+     "current": "diabolical_laughter",
+     "gold": 6,
+     "level": 6,
+     "items": {
+      "ATTACK": 2,
+      "DEFENSE": 3
+     }
+    },
+    "hero_mrak": {
+     "hand": [
+      "epicenter",
+      "fissure",
+      "stone_grip"
+     ],
+     "discard": [],
+     "played": [
+      "rockslide",
+      "boulderdozer"
+     ],
+     "current": null,
+     "gold": 2,
+     "level": 6,
+     "items": {
+      "ATTACK": 2,
+      "DEFENSE": 2,
+      "INITIATIVE": 1
+     }
+    },
+    "hero_trinkets": {
+     "hand": [
+      "deployable_barrier",
+      "emergency_protocol",
+      "flame_belcher"
+     ],
+     "discard": [],
+     "played": [
+      "rapid_redeployment",
+      "salvage_parts"
+     ],
+     "current": null,
+     "gold": 3,
+     "level": 6,
+     "items": {
+      "ATTACK": 3,
+      "DEFENSE": 2
+     }
+    }
+   },
+   "lives": {
+    "RED": 1,
+    "BLUE": 0
+   },
+   "wave": {
+    "lane_1": 2
+   },
+   "bz": {
+    "lane_1": "BlueBeach"
+   },
+   "tie": "BLUE"
+  },
+  "asked": null,
+  "stopped": null
+ }
+]

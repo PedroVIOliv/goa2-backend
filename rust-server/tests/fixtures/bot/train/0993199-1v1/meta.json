@@ -1,0 +1,1055 @@
+{
+ "red": [
+  "Mortimer"
+ ],
+ "blue": [
+  "Swift"
+ ],
+ "split": "training",
+ "world_seed": 993199,
+ "agent": "heuristic",
+ "moves": [
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "corpse_slam"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "steam_jump"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -2,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -3,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "awaken"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "reload"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -3,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -3,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -2,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -3,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -3,
+    "r": 0,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "stage_dive"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "snipe"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "minion_47"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "knife_of_the_living_dead"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "bounce"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -5,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": 0,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_swift",
+    "card_id": "pin_down"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "corpse_slam"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "bounce"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -5,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -1,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "awaken"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "reload"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -5,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_OPTION",
+   "YES"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -7,
+    "s": 7
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -3,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -2,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "stage_dive"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "steam_jump"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -5,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "minion_40"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_9"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -4,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "crawling_dead"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "pin_down"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -5,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_44"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_36"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_mortimer",
+    "card_id": "braains"
+   },
+   [
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "braains"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "bounce"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -3,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_39"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_7"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "corpse_slam"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "snipe"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -1,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "minion_40"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "knife_of_the_living_dead"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "reload"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_46"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CLEAR"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "zombie_8"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "zombie_7"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "awaken"
+  ],
+  [
+   "PLANNING",
+   "hero_swift",
+   "COMMIT",
+   "steam_jump"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": 0,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_UNIT",
+   "minion_41"
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": 0,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -3,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_9"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_mortimer",
+    "card_id": "crowd_drift"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_swift",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_swift",
+    "card_id": "prepared_shot"
+   },
+   [
+    1.0,
+    0.0,
+    -1.0,
+    -2.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "85cad8e6edca14fcfda3c052afa76e9f7a018c187d7b9da4e013d41b154d7944",
+ "game": {
+  "game_id": "85cad8e6edca14fcfda3c052afa76e9f7a018c187d7b9da4e013d41b154d7944",
+  "world_seed": 993199,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Mortimer"
+  ],
+  "blue_composition": [
+   "Swift"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": null,
+  "search_config_id": "none",
+  "generator_config_id": "89e6826d0f541891d75fc4df6bad881fe927c3c96e6b7313fbfdd2d447226e5d"
+ },
+ "winner": null,
+ "rounds": 4,
+ "policy_rows": 111,
+ "value_rows": 51,
+ "policy_chunks": 2,
+ "value_chunks": 1,
+ "boundaries": 36,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}
