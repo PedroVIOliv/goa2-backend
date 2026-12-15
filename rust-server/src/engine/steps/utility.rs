@@ -620,7 +620,9 @@ impl MayRepeat {
             ),
             options,
         );
-        st.ask(if idle { request.forced() } else { request })
+        // Forced only for a bot: a human seat with the narrowing is asked the lone NO.
+        let forced = idle && crate::engine::probe::bot_only(game, st, h);
+        st.ask(if forced { request.forced() } else { request })
     }
 }
 

@@ -248,6 +248,7 @@ fn main() {
     let seats = replay::BotSeats {
         tracks_reveals: true,
         offer_filter: u16::MAX,
+        human_offer_filter: 0,
     };
     let mut r =
         replay::build_tracking(&setup, board, &heroes, GameOptions { undo: true }, 0, seats)

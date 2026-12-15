@@ -200,6 +200,8 @@ pub struct BotSeats {
     pub tracks_reveals: bool,
     /// `Game::offer_filter`: the seats (bit = hero index) whose questions get the bot-only offer filter.
     pub offer_filter: u16,
+    /// `Game::human_offer_filter`: the seats that get only the filter's narrowing.
+    pub human_offer_filter: u16,
 }
 
 /// The seats (bit = index at the table) of the heroes whose id `is_hero` accepts. The game is built red team
@@ -253,6 +255,7 @@ pub fn build_tracking(
     game.rules_version = setup.rules_version as u8;
     game.tracks_reveals = seats.tracks_reveals;
     game.offer_filter = seats.offer_filter;
+    game.human_offer_filter = seats.human_offer_filter;
     if let Some(team) = setup.tie_breaker {
         st.tie_breaker = team;
     }

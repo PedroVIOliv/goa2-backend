@@ -2368,6 +2368,7 @@ impl Live {
         let seats = replay::BotSeats {
             tracks_reveals: self.game.tracks_reveals,
             offer_filter: self.game.offer_filter,
+            human_offer_filter: self.game.human_offer_filter,
         };
         let rebuilt = catch_unwind(AssertUnwindSafe(|| {
             replay::rewind_tracking(

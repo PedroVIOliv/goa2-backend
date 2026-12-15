@@ -716,9 +716,17 @@ impl Registry {
         let offer_filter = replay::seat_mask(&log.setup, &self.heroes, |id| {
             declared.iter().any(|(bot, _)| bot == id)
         });
+        let human_offer_filter = if self.config.human_offer_filter {
+            replay::seat_mask(&log.setup, &self.heroes, |id| {
+                !declared.iter().any(|(bot, _)| bot == id)
+            })
+        } else {
+            0
+        };
         let seats = BotSeats {
             tracks_reveals: declared.iter().any(|(_, s)| s.kind != BotKind::Random),
             offer_filter,
+            human_offer_filter,
         };
         let mut replayed = replay::restore_tracking(
             &log.setup,
@@ -964,8 +972,13 @@ impl Registry {
             .collect();
         // The real bot reads the publicly revealed cards: the game keeps them from the start.
         game.tracks_reveals = bots.iter().any(|(_, s)| s.kind != BotKind::Random);
-        // The bot-only offer filter: on for the bots' seats, never for a human's.
+        // The bot-only offer filter: on for the bots' seats, never for a human's. `GOA2_HUMAN_OFFER_FILTER`
+        // gives the human seats its narrowing only (off by default: production's questions).
         game.set_offer_filter(bots.iter().map(|(i, _)| *i));
+        if self.config.human_offer_filter {
+            let seats = game.heroes.len() as u8;
+            game.set_human_offer_filter((0..seats).filter(|i| !bots.iter().any(|(b, _)| b == i)));
+        }
 
         // `{hero name: player name}` to `{hero_id: name}`: a hero name that is not in the
         // game is discarded, and a long name is cut to 20 characters.
