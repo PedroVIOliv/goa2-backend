@@ -973,7 +973,7 @@ impl Registry {
         // The real bot reads the publicly revealed cards: the game keeps them from the start.
         game.tracks_reveals = bots.iter().any(|(_, s)| s.kind != BotKind::Random);
         // The bot-only offer filter: on for the bots' seats, never for a human's. `GOA2_HUMAN_OFFER_FILTER`
-        // gives the human seats its narrowing only (off by default: production's questions).
+        // marks, for the human seats, the options it would hide (off by default: production's questions).
         game.set_offer_filter(bots.iter().map(|(i, _)| *i));
         if self.config.human_offer_filter {
             let seats = game.heroes.len() as u8;

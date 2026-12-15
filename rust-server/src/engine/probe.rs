@@ -5,6 +5,8 @@
 //! per seat, off by default): for a seat with the filter on, a choice is tried on a copy of the game
 //! until the next decision, and it is only not offered if the action aborts (mandatory choice with no
 //! candidate) before any decision and any event. A seat without the filter never reaches this code.
+//! A human seat with only `Game::human_offer_filter` runs the same rehearsals, but keeps every option and
+//! gets the would-be-hidden ones marked (`marks`, `Request::disabled`).
 //!
 //! A choice that opens with an optional card choice (a cost: "you may discard a card; if you do, target
 //! a unit in range") is tried both ways: it is not offered when skipping the cost does nothing and paying
@@ -12,7 +14,7 @@
 
 use crate::domain::state::{Game, State};
 use crate::domain::wire::Events;
-use crate::engine::{Choice, Frame, Player, ReqKind, Request, Sel, StepResult};
+use crate::engine::{Choice, Disabled, Frame, Player, ReqKind, Request, Sel, StepResult};
 
 const STEP_BUDGET: usize = 500;
 
@@ -27,10 +29,51 @@ pub fn narrows(game: &Game, st: &State, hero: u8) -> bool {
 
 /// Does the bot-only part of the filter apply: an answer only a bot gives (NebKher's laugh is YES) and a
 /// question narrowed to one option being `forced`? For a bot's seat and inside a rehearsal, as `narrows`;
-/// never for a seat with only the narrowing (`Game::human_offer_filter`).
+/// never for a seat with only the marking (`Game::human_offer_filter`).
 #[inline]
 pub fn bot_only(game: &Game, st: &State, hero: u8) -> bool {
     st.probe_depth > 0 || game.offer_filtered(hero)
+}
+
+/// Is `hero` a seat that sees the options the filter would hide marked disabled instead (a real question,
+/// `Game::human_offer_filter` and not `offer_filter`)? Then the question keeps production's whole list, and
+/// whoever narrows it records what it would have removed in `Request::disabled`, from rehearsals run inside
+/// `marking`. A bot's seat and every rehearsal (`probe_depth > 0`) hide the options, as they always did.
+/// Only meaningful where `narrows` is true.
+#[inline]
+pub fn marks(game: &Game, st: &State, hero: u8) -> bool {
+    st.probe_depth == 0 && !game.offer_filtered(hero) && game.human_offer_filtered(hero)
+}
+
+/// Runs `rehearse`, the rehearsals that decide the marks of a human seat, with `State::marking` on: a
+/// rehearsal that read what cards a hand holds (`State::hidden_read`) and ends dead counts as alive, so a
+/// mark never tells the seat anything about the cards it cannot see. The rehearsals run on copies, which
+/// carry the flags: `st` itself only has `marking` on while `rehearse` runs.
+pub fn marking<T>(st: &mut State, rehearse: impl FnOnce(&State) -> T) -> T {
+    st.marking = true;
+    let out = rehearse(st);
+    st.marking = false;
+    out
+}
+
+/// A step is about to read what cards a hand holds, not how many: inside `marking`, note it on the copy.
+#[inline]
+pub fn reads_hidden_hand(st: &mut State) {
+    if st.marking {
+        st.hidden_read = true;
+    }
+}
+
+/// What a human seat's question keeps, given which of its options the filter would hide (`dead`, with the
+/// reasons): `dead` itself, marked, unless that is every option, in which case nothing is marked (the
+/// seat must answer something, so a question with nothing left to choose keeps production's list as
+/// it is, as a bot's filter does).
+pub fn marks_of(options: usize, dead: Vec<Disabled>) -> Vec<Disabled> {
+    if dead.len() < options {
+        dead
+    } else {
+        Vec::new()
+    }
 }
 
 /// What a step resolved on its own, on a copy, left behind: the state after it (the context, the
@@ -144,7 +187,12 @@ fn rehearse(game: &Game, mut state: State, mut frame: Frame, base: usize, watch:
     }
     for _ in 0..STEP_BUDGET {
         if result.abort {
-            return End::Aborted;
+            // Dead after reading another hand's cards (only inside `marking`): not told, so alive.
+            return if state.hidden_read {
+                End::Ran
+            } else {
+                End::Aborted
+            };
         }
         if result.asked {
             let Some(frame) = asking.take() else {
@@ -429,6 +477,9 @@ impl Net<'_> {
     fn compare(&self, from: &State, to: &State) -> Verdict {
         if changed(from, to, self.hero) {
             Verdict::Changed
+        } else if to.hidden_read {
+            // Idle after reading another hand's cards (only inside `marking`): not told.
+            Verdict::Unknown
         } else {
             Verdict::Idle
         }

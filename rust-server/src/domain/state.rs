@@ -245,10 +245,12 @@ pub struct Game {
     /// `engine::probe::narrows`); a seat without it gets production's exact question. A game without a bot
     /// leaves it at 0 and pays nothing for it.
     pub offer_filter: u16,
-    /// The offer filter's narrowing only, per seat (the live server's `GOA2_HUMAN_OFFER_FILTER`, for the human
-    /// seats; 0 by default): the seat is not offered what the filter hides from a bot, but it is asked every
-    /// question production asks with every answer a human could mean (NebKher's laugh keeps its NO), and
-    /// nothing is forced. See `engine::probe::narrows` and `engine::probe::bot_only`.
+    /// The offer filter's marking only, per seat (the live server's `GOA2_HUMAN_OFFER_FILTER`, for the human
+    /// seats; 0 by default): a seat with it is offered production's whole list, and the options the filter
+    /// would hide from a bot stay on offer, disabled with a reason (`Request::disabled`, `disabled_options` on
+    /// the wire; see `engine::probe::marks`). It is asked every question production asks with every answer a
+    /// human could mean (NebKher's laugh keeps its NO), and nothing is forced (`engine::probe::bot_only`).
+    /// Inside a rehearsal the seat is filtered as a bot, which is how the verdicts are computed.
     pub human_offer_filter: u16,
     /// With the offer filter on, the turn's menu also drops a skill that changes nothing on any answer the hero
     /// could give (`probe::skill_does_something`). On by default. Off: only a skill with nothing to
@@ -445,6 +447,14 @@ pub struct State {
     /// something" (a "choose one" cut to its first mode) is off, since the other modes may be the ones that
     /// change the game. A dry run started from inside it (`choice_does_something`) turns it off again.
     pub in_net: bool,
+    /// The rehearsals run from here decide a mark that a human seat will see (`probe::marking`), and that
+    /// seat must not learn the other heroes' hands from it. A step that reads what cards a hand holds, not
+    /// how many (`ForceDiscardByColor`, `ForceDiscardKind`), sets `hidden_read` on the copy while this is
+    /// on, and a rehearsal that ends dead on such a copy counts as alive instead (the option stays unmarked).
+    /// Off outside `probe::marking`, so a bot's rehearsal never sees it.
+    pub marking: bool,
+    /// See `marking`: this copy has read the cards of a hand.
+    pub hidden_read: bool,
     /// A question that the offer filter narrowed to its only option and that the fork never asked
     /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
     /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
@@ -574,7 +584,7 @@ impl Game {
         self.offer_filter = seat_mask(seats);
     }
 
-    /// Turns the offer filter's narrowing only (`human_offer_filter`) on for these seats and off for the others.
+    /// Turns the offer filter's marking only (`human_offer_filter`) on for these seats and off for the others.
     pub fn set_human_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
         self.human_offer_filter = seat_mask(seats);
     }
@@ -591,7 +601,7 @@ impl Game {
         self.offer_filter.checked_shr(u32::from(hero)).unwrap_or(0) & 1 == 1
     }
 
-    /// Is the offer filter's narrowing only on for this seat (`human_offer_filter`)?
+    /// Is the offer filter's marking only on for this seat (`human_offer_filter`)?
     #[inline]
     pub fn human_offer_filtered(&self, hero: u8) -> bool {
         self.human_offer_filter
@@ -1083,6 +1093,8 @@ pub fn create_game(
         probe_depth: 0,
         in_simulation: false,
         in_net: false,
+        marking: false,
+        hidden_read: false,
         answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],

@@ -12,7 +12,10 @@ use crate::engine::filters::{Bound, Cand, Filter, UnitKind};
 use crate::engine::rules;
 use crate::engine::steps::{Step, TargetType, selection};
 use crate::engine::topology;
-use crate::engine::{Base, Choice, Frame, Player, ReqKind, Request, Sel, StepResult, UnitRef};
+use crate::engine::{
+    Base, Choice, Disabled, DisabledReason, Frame, Player, ReqKind, Request, Sel, StepResult,
+    UnitRef,
+};
 use crate::not_ported;
 
 /// `RecordHexStep` (`steps/utility.py`).
@@ -596,17 +599,40 @@ impl MayRepeat {
         };
         // Production always asks. A seat with the offer filter on is asked "no" only, and the question is
         // forced, when the repeat's first choice has nothing to choose (the fork did not ask it).
+        // A human seat (`probe::marks`) is asked YES/NO as production asks it, with the YES disabled.
+        let mut marks = false;
         let idle = st.probe_depth <= 1 && crate::engine::probe::narrows(game, st, h) && {
+            marks = crate::engine::probe::marks(game, st, h);
             let frame = Frame {
                 base: base.clone(),
                 step: Step::MayRepeatOnce(Box::new(self.clone())),
             };
-            !crate::engine::probe::choice_does_something(game, st, &frame, Sel::Choice(Choice::Yes))
+            let does = |st: &State| {
+                crate::engine::probe::choice_does_something(
+                    game,
+                    st,
+                    &frame,
+                    Sel::Choice(Choice::Yes),
+                )
+            };
+            !if marks {
+                crate::engine::probe::marking(st, does)
+            } else {
+                does(st)
+            }
         };
-        let options = if idle {
+        let options = if idle && !marks {
             vec![Sel::Choice(Choice::No)]
         } else {
             vec![Sel::Choice(Choice::Yes), Sel::Choice(Choice::No)]
+        };
+        let disabled = if idle && marks {
+            vec![Disabled {
+                option: Sel::Choice(Choice::Yes),
+                reason: DisabledReason::NothingToRepeat,
+            }]
+        } else {
+            Vec::new()
         };
         let request = Request::new(
             ReqKind::SelectOption,
@@ -619,8 +645,9 @@ impl MayRepeat {
                 ],
             ),
             options,
-        );
-        // Forced only for a bot: a human seat with the narrowing is asked the lone NO.
+        )
+        .disabled(disabled);
+        // Forced only for a bot: a human seat is never forced.
         let forced = idle && crate::engine::probe::bot_only(game, st, h);
         st.ask(if forced { request.forced() } else { request })
     }

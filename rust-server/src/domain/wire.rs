@@ -611,6 +611,16 @@ pub fn request_json(game: &Game, st: &State, r: &Request) -> Value {
             out.insert("players".into(), upgrade_players(game, st));
         }
     }
+    // The options that stay on offer but that the offer filter would have hidden from a bot (a human seat
+    // with `human_offer_filter`): this server's addition, absent unless something is disabled.
+    if !r.disabled.is_empty() {
+        let disabled: Value = r
+            .disabled
+            .iter()
+            .map(|d| json!({"value": selection_json(game, st, &d.option), "reason": d.reason.name()}))
+            .collect();
+        out.insert("disabled_options".into(), disabled);
+    }
     for (k, v) in &r.context {
         if !out.contains_key(*k) {
             out.insert(k.to_string(), v.json(game, st, &r.options));

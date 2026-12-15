@@ -16,7 +16,8 @@ use crate::engine::steps::selection::MultiSelect;
 use crate::engine::steps::utility::ForEach;
 use crate::engine::steps::{CardContainer, SelectStep, Step, TargetType};
 use crate::engine::{
-    Base, CardRef, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult, UnitRef,
+    Base, CardRef, Disabled, DisabledReason, Frame, HeroRef, OptionInfo, Player, ReqKind, Request,
+    Sel, StepResult, UnitRef,
 };
 use crate::not_ported;
 
@@ -81,6 +82,10 @@ fn force_discard_of(
     if immunity_source.is_some() && combat::is_immune_to_actor(game, st, victim_e, immunity_source)
     {
         return StepResult::done();
+    }
+    if card_is_basic.is_some() {
+        // What the victim holds, not how many cards: a human seat's mark must not tell it.
+        crate::engine::probe::reads_hidden_hand(st);
     }
     let hand = &st.heroes[victim as usize].hand;
     if card_is_basic.map_or(hand.is_empty(), |basic| {
@@ -178,6 +183,8 @@ pub fn force_discard_by_color(
     let Some(color) = color else {
         return StepResult::done();
     };
+    // What the victim holds, not how many cards: a human seat's mark must not tell it.
+    crate::engine::probe::reads_hidden_hand(st);
     let has_color = st.heroes[victim as usize]
         .hand
         .iter()
@@ -645,6 +652,7 @@ pub fn perform_primary_action(
             Some(Sel::Action(a)) if a == action => {}
             _ => {
                 let mut options = vec![action, replacement];
+                let mut disabled = Vec::new();
                 if action == Action::Attack
                     && st.probe_depth == 0
                     && crate::engine::probe::narrows(game, st, h)
@@ -658,12 +666,27 @@ pub fn perform_primary_action(
                             exclude_target_key,
                         },
                     };
-                    if !crate::engine::probe::choice_does_something(
-                        game,
-                        st,
-                        &frame,
-                        Sel::Action(action),
-                    ) {
+                    let does = |st: &State| {
+                        crate::engine::probe::choice_does_something(
+                            game,
+                            st,
+                            &frame,
+                            Sel::Action(action),
+                        )
+                    };
+                    let marks = crate::engine::probe::marks(game, st, h);
+                    let does = if marks {
+                        crate::engine::probe::marking(st, does)
+                    } else {
+                        does(st)
+                    };
+                    if !does && marks {
+                        // A human seat keeps the attack on offer, disabled; the replacement stays enabled.
+                        disabled.push(Disabled {
+                            option: Sel::Action(action),
+                            reason: DisabledReason::NoValidTarget,
+                        });
+                    } else if !does {
                         options.remove(0);
                     }
                 }
@@ -681,6 +704,7 @@ pub fn perform_primary_action(
                     Prompt::with("Choose an action to perform on {}", &[V::CardName(card)]),
                     options.iter().map(|a| Sel::Action(*a)).collect(),
                 )
+                .disabled(disabled)
                 .live(st, |r| r.info(options.iter().map(|a| info(*a))));
                 return st.ask(req);
             }
@@ -1130,6 +1154,9 @@ impl PerformCardAction {
             _ => None,
         };
         let narrowed = crate::engine::probe::narrows(game, st, performer);
+        // A human seat keeps production's whole menu and sees what the filter would hide disabled.
+        let marks = narrowed && crate::engine::probe::marks(game, st, performer);
+        let mut disabled = Vec::new();
         // Production offers every action that can be performed; the fast travel with nowhere safe to go is
         // left out only for a seat with the offer filter on (the normal menu of the turn leaves it out for all).
         // An answer is accepted whatever the offer was: only a question being asked is narrowed.
@@ -1139,7 +1166,7 @@ impl PerformCardAction {
             st,
             card,
             chosen,
-            narrowed && chosen.is_none(),
+            narrowed && !marks && chosen.is_none(),
         );
         if base.pending.is_none() && st.probe_depth <= 2 && narrowed {
             // Offer filter: no attack or skill whose first mandatory choice has nothing to
@@ -1148,21 +1175,34 @@ impl PerformCardAction {
                 base: base.clone(),
                 step: Step::PerformCardAction(Box::new(self.clone())),
             };
-            let offered: Vec<MenuOption> = options
-                .iter()
-                .copied()
-                .filter(|o| {
-                    !matches!(o.action, Action::Attack | Action::Skill)
-                        || does_something(game, st, &frame, o.action, performer)
-                })
-                .collect();
-            // With nothing left, a rehearsal says the action cannot be done; a real question
-            // falls back to production's full menu.
-            if !options.is_empty() && offered.is_empty() && st.probe_depth > 0 {
-                return StepResult::abort();
-            }
-            if !offered.is_empty() {
-                options = offered;
+            if marks {
+                let mut dead = dead_actions(game, st, &frame, &options, performer);
+                if options.iter().any(|o| o.action == Action::FastTravel)
+                    && !rules::fast_travel_has_safe_zone(game, st, performer)
+                {
+                    dead.push(Disabled {
+                        option: Sel::Action(Action::FastTravel),
+                        reason: DisabledReason::NoSafeDestination,
+                    });
+                }
+                disabled = crate::engine::probe::marks_of(options.len(), dead);
+            } else {
+                let offered: Vec<MenuOption> = options
+                    .iter()
+                    .copied()
+                    .filter(|o| {
+                        !matches!(o.action, Action::Attack | Action::Skill)
+                            || does_something(game, st, &frame, o.action, performer)
+                    })
+                    .collect();
+                // With nothing left, a rehearsal says the action cannot be done; a real question
+                // falls back to production's full menu.
+                if !options.is_empty() && offered.is_empty() && st.probe_depth > 0 {
+                    return StepResult::abort();
+                }
+                if !offered.is_empty() {
+                    options = offered;
+                }
             }
         }
         if let Some(Sel::Action(choice)) = base.pending
@@ -1228,7 +1268,7 @@ impl PerformCardAction {
         }
         if chosen.is_some() {
             // Answer outside the menu: the request goes out again, with the whole menu.
-            options = action_options(performer, game, st, card, None, narrowed);
+            options = action_options(performer, game, st, card, None, narrowed && !marks);
         }
         let req = Request::new(
             ReqKind::ChooseAction,
@@ -1236,6 +1276,7 @@ impl PerformCardAction {
             Prompt::with("Choose an action to perform on {}", &[V::CardName(card)]),
             options.iter().map(|o| Sel::Action(o.action)).collect(),
         )
+        .disabled(disabled)
         .live(st, |r| r.info(options.iter().map(|o| o.info())));
         st.ask(req)
     }
@@ -1301,16 +1342,53 @@ pub fn swap_resolved_cards(
 /// is not enough when pulling the unit that is already adjacent moves nothing.
 fn does_something(game: &Game, st: &State, frame: &Frame, action: Action, hero: u8) -> bool {
     use crate::engine::probe;
-    if action == Action::Skill
-        && game.idle_skills_hidden
-        && !st.in_simulation
-        && st.probe_depth == 0
-        && st.phase == Phase::Resolution
-    {
+    if net_tests(game, st, action) {
         probe::skill_does_something(game, st, frame, Sel::Action(action), hero)
     } else {
         probe::choice_does_something(game, st, frame, Sel::Action(action))
     }
+}
+
+/// Is `action` tested by the net-effect rehearsal (`does_something`) and not by the cheap one?
+fn net_tests(game: &Game, st: &State, action: Action) -> bool {
+    action == Action::Skill
+        && game.idle_skills_hidden
+        && !st.in_simulation
+        && st.probe_depth == 0
+        && st.phase == Phase::Resolution
+}
+
+/// The attacks and skills of `options` that the filter would hide from a bot, each with its reason, for a
+/// seat that is only shown them disabled (`probe::marks`). An attack or a skill with nothing to choose has
+/// no valid target; a skill that chooses and then changes nothing has no effect (told apart by the
+/// cheap rehearsal, which only runs for a skill the net-effect one just called idle).
+fn dead_actions(
+    game: &Game,
+    st: &mut State,
+    frame: &Frame,
+    options: &[MenuOption],
+    hero: u8,
+) -> Vec<Disabled> {
+    use crate::engine::probe;
+    probe::marking(st, |st| {
+        options
+            .iter()
+            .filter(|o| matches!(o.action, Action::Attack | Action::Skill))
+            .filter(|o| !does_something(game, st, frame, o.action, hero))
+            .map(|o| {
+                let nothing_to_choose = !net_tests(game, st, o.action)
+                    || !probe::choice_does_something(game, st, frame, Sel::Action(o.action));
+                Disabled {
+                    option: Sel::Action(o.action),
+                    reason: if nothing_to_choose {
+                        DisabledReason::NoValidTarget
+                    } else {
+                        DisabledReason::NoEffect
+                    },
+                }
+            })
+            .collect()
+    })
 }
 
 /// `ResolveCardStep` (`steps/cards.py`): the turn's action menu.
@@ -1327,6 +1405,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         _ => None,
     };
     let mut options = action_options(hero, game, st, card, chosen, true);
+    let mut disabled = Vec::new();
     if base.pending.is_none()
         && st.probe_depth == 0
         && crate::engine::probe::narrows(game, st, hero)
@@ -1337,10 +1416,16 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
             base: base.clone(),
             step: Step::ResolveCard { hero },
         };
-        options.retain(|o| {
-            !matches!(o.action, Action::Attack | Action::Skill)
-                || does_something(game, st, &frame, o.action, hero)
-        });
+        if crate::engine::probe::marks(game, st, hero) {
+            // A human seat keeps the whole menu and sees those options disabled.
+            let dead = dead_actions(game, st, &frame, &options, hero);
+            disabled = crate::engine::probe::marks_of(options.len(), dead);
+        } else {
+            options.retain(|o| {
+                !matches!(o.action, Action::Attack | Action::Skill)
+                    || does_something(game, st, &frame, o.action, hero)
+            });
+        }
     }
     if let Some(Sel::Action(choice)) = base.pending
         && let Some(&MenuOption {
@@ -1377,6 +1462,7 @@ pub fn resolve_card(hero: u8, base: &mut Base, game: &Game, st: &mut State) -> S
         Prompt::with("Choose action for card {}", &[V::CardName(card)]),
         options.iter().map(|o| Sel::Action(o.action)).collect(),
     )
+    .disabled(disabled)
     .live(st, |r| r.info(options.iter().map(|o| o.info())));
     st.ask(req)
 }

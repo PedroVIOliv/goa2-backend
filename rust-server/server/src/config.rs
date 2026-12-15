@@ -136,12 +136,15 @@ pub struct Config {
     /// `GOA2_HYBRID_VALUE_MODEL` (`path:digest`, the same value as the Python server): the `ismcts`
     /// without `artifact` evaluates the leaves with the network (B11b, `crate::model`). `None`: material leaf.
     pub hybrid_model: Option<String>,
-    /// `GOA2_HUMAN_OFFER_FILTER` (off by default): the human seats also get the bot-only offer filter's
-    /// narrowing (`Game::human_offer_filter`): an attack, skill, spell or "choose one" mode that would
-    /// stop for lack of a target before doing anything is not offered, nor a copied action's fast travel
-    /// with nowhere safe to go, and an idle repeat offers only NO. The bot-only answers stay the bots'
-    /// (NebKher's laugh keeps its NO, nothing is forced). Python has no such setting (intentional
-    /// difference, this server only): off, a human gets production's exact questions.
+    /// `GOA2_HUMAN_OFFER_FILTER` (off by default): the human seats see what the bot-only offer filter would
+    /// hide marked disabled instead (`Game::human_offer_filter`): an attack, skill, spell or "choose one"
+    /// mode that would stop for lack of a target before doing anything, a skill that changes nothing, a
+    /// copied action's fast travel with nowhere safe to go, and an idle repeat's YES stay on offer, listed
+    /// in the request's `disabled_options` with a reason (`NO_VALID_TARGET`, `NO_EFFECT`,
+    /// `NO_SAFE_DESTINATION`, `NOTHING_TO_REPEAT`). Nothing is hidden, so answers are accepted as always.
+    /// The bot-only answers stay the bots' (NebKher's laugh keeps its NO, nothing is forced). Python has no
+    /// such setting (intentional difference, this server only): off, a human gets production's exact
+    /// questions, with no `disabled_options` key.
     pub human_offer_filter: bool,
     /// `GOA2_HYBRID_MAX_RECORDS` and `GOA2_HYBRID_MAX_EDGES` (default 2048 and 12288, B9's proposal
     /// for the Pi: about 5.5 MiB of scratch per search thread): a hybrid leaf position above
