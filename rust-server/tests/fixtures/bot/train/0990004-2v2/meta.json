@@ -1,0 +1,1711 @@
+{
+ "red": [
+  "Min",
+  "Emmitt"
+ ],
+ "blue": [
+  "Dodger",
+  "Mortimer"
+ ],
+ "split": "training",
+ "world_seed": 990004,
+ "agent": "heuristic",
+ "moves": [
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "trip_mine"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_snare"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "dark_ritual"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "corpse_slam"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -2,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -3,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -4,
+    "s": 6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -5,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "poof"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_walk"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "shield_of_decay"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "awaken"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -2,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -3,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -2,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -4,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 6,
+    "r": -4,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "crane_stance"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "temporal_punch"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "littlefinger_of_death"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "stage_dive"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_min"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_CARD_OR_PASS",
+   "PASS"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_7"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "fast_as_lightning"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "unstable_timeline"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "dread_razor"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "crawling_dead"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_RESPAWN",
+   "RESPAWN"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_RESPAWN_HEX",
+   {
+    "q": -5,
+    "r": -5,
+    "s": 10
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -10,
+    "s": 6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -4,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "hero_dodger"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT_OR_TOKEN",
+   "glitch_29"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_emmitt",
+    "card_id": "temporal_slam"
+   },
+   [
+    -1.0,
+    -1.0,
+    -1.0,
+    -1.0,
+    -1.0,
+    -1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_dodger",
+    "card_id": "necromancy"
+   },
+   [
+    1.0,
+    -1.0,
+    1.0,
+    1.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_dodger",
+    "card_id": "weakness"
+   },
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_mortimer",
+    "card_id": "walking_dead"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    -1.0,
+    0.0,
+    2.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "trip_mine"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "temporal_slam"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "dread_razor"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "walking_dead"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_CARD_OR_PASS",
+   "reverse_time"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -9,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_CARD_OR_PASS",
+   "unstable_timeline"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -4,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -1,
+    "s": -3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "hero_mortimer"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "glitch_29"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "minion_45"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "crane_stance"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_walk"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "littlefinger_of_death"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "stage_dive"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_CARD_OR_PASS",
+   "time_snare"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_UNIT",
+   "minion_38"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "hero_mortimer"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 0,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "poof"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "weakness"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "knife_of_the_living_dead"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_36"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -6,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "smoke_bomb"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "death_trap"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "corpse_slam"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "minion_46"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_min",
+    "card_id": "cluster_mine"
+   },
+   [
+    0.0,
+    0.0,
+    -1.0,
+    -1.0,
+    -1.0,
+    -1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_min",
+    "card_id": "viper_stance"
+   },
+   [
+    0.0,
+    0.0,
+    -1.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_emmitt",
+    "card_id": "time_capsule"
+   },
+   [
+    0.0,
+    2.0,
+    -2.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_mortimer",
+    "card_id": "robbing_zombies"
+   },
+   [
+    -1.0,
+    -1.0,
+    0.0,
+    -3.0
+   ]
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "cluster_mine"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "unstable_timeline"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "dread_razor"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "robbing_zombies"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_CARD_OR_PASS",
+   "reverse_time"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -3,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -4,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -2,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_8"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -3,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": 0,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "hero_dodger"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT_OR_TOKEN",
+   "glitch_30"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "smoke_bomb"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "temporal_slam"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "littlefinger_of_death"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "walking_dead"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_CARD_OR_PASS",
+   "time_snare"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT",
+   "minion_47"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   2
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "minion_39"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "viper_stance"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_capsule"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "necromancy"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "stage_dive"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_8"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -2,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -1,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_OPTION",
+   "minion_38"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "fast_as_lightning"
+  ],
+  [
+   "PLANNING",
+   "hero_dodger",
+   "COMMIT",
+   "death_trap"
+  ],
+  [
+   "PLANNING",
+   "hero_mortimer",
+   "COMMIT",
+   "knife_of_the_living_dead"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_UNIT",
+   "hero_mortimer"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_CARD_OR_PASS",
+   "awaken"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -1,
+    "s": 2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -1,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": 1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_9"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_10"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_UNIT_OR_TOKEN",
+   "zombie_8"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_UNIT_OR_TOKEN",
+   "smoke_bomb_1"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -3,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_dodger",
+   "SELECT_UNIT",
+   "hero_min"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_CARD",
+   "poof"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_emmitt",
+    "card_id": "time_loop"
+   },
+   [
+    -1.0,
+    -1.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_mortimer",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_mortimer",
+    "card_id": "crowd_drift"
+   },
+   [
+    -1.0,
+    2.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "80f7ce631c2238fee83b194ba94760feff26daad1c7f9a053e2022fc6f4d0f7a",
+ "game": {
+  "game_id": "80f7ce631c2238fee83b194ba94760feff26daad1c7f9a053e2022fc6f4d0f7a",
+  "world_seed": 990004,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Min",
+   "Emmitt"
+  ],
+  "blue_composition": [
+   "Dodger",
+   "Mortimer"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": null,
+  "search_config_id": "none",
+  "generator_config_id": "89e6826d0f541891d75fc4df6bad881fe927c3c96e6b7313fbfdd2d447226e5d"
+ },
+ "winner": null,
+ "rounds": 4,
+ "policy_rows": 176,
+ "value_rows": 105,
+ "policy_chunks": 3,
+ "value_chunks": 2,
+ "boundaries": 56,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}

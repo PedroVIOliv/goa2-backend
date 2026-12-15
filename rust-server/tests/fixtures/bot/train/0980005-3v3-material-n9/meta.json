@@ -1,0 +1,806 @@
+{
+ "red": [
+  "Razzle",
+  "Min",
+  "Gydion"
+ ],
+ "blue": [
+  "NebKher",
+  "Tali",
+  "Emmitt"
+ ],
+ "split": "training",
+ "world_seed": 980005,
+ "moves": [
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "alleyoop"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "trip_mine"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "prepare_spells"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "imbue_doubt"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "cold_snap"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_snare"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTOR",
+   "hero_razzle"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -2,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -5,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": -4,
+    "s": 6
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": -2,
+    "r": 4,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 5,
+    "r": -4,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "stunt_doubles"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "poof"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "elementary_evocation"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "fleeting_image"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "glacial_barrier"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "time_walk"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": -2,
+    "s": 3
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "FAST_TRAVEL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_HEX",
+   {
+    "q": -3,
+    "r": 3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTOR",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 3,
+    "r": -3,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -5,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": -1,
+    "r": 2,
+    "s": -1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -5,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "tightrope"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "crane_stance"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "cantrip"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "mind_grip"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "commune_with_spirits"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "temporal_punch"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_UNIT",
+   "hero_nebkher"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_OPTION",
+   "SILVER"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_CARD",
+   "expeditious_retreat"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -1,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_UNIT",
+   "minion_42"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_NUMBER",
+   1
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_UNIT",
+   "hero_razzle_piece_1"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 4,
+    "r": -4,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "ATTACK"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "minion_43"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "PLANNING",
+   "hero_razzle",
+   "COMMIT",
+   "phantom_strike"
+  ],
+  [
+   "PLANNING",
+   "hero_min",
+   "COMMIT",
+   "fast_as_lightning"
+  ],
+  [
+   "PLANNING",
+   "hero_gydion",
+   "COMMIT",
+   "elementary_enchantment"
+  ],
+  [
+   "PLANNING",
+   "hero_nebkher",
+   "COMMIT",
+   "phantasmal_sentry"
+  ],
+  [
+   "PLANNING",
+   "hero_tali",
+   "COMMIT",
+   "winter_dagger"
+  ],
+  [
+   "PLANNING",
+   "hero_emmitt",
+   "COMMIT",
+   "unstable_timeline"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -5,
+    "s": 5
+   }
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTOR",
+   "hero_razzle"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": 1,
+    "s": -2
+   }
+  ],
+  [
+   "INPUT",
+   "hero_razzle",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_CARD",
+   "suggestion"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_UNIT",
+   "hero_emmitt"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -1,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_tali",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "MOVEMENT"
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "SELECT_HEX",
+   {
+    "q": 2,
+    "r": -2,
+    "s": 0
+   }
+  ],
+  [
+   "INPUT",
+   "hero_nebkher",
+   "CHOOSE_ACTION",
+   "CONFIRM"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "CHOOSE_ACTION",
+   "SKILL"
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 1,
+    "r": -2,
+    "s": 1
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_HEX",
+   {
+    "q": 0,
+    "r": -4,
+    "s": 4
+   }
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "SELECT_UNIT",
+   "hero_gydion"
+  ],
+  [
+   "INPUT",
+   "hero_gydion",
+   "SELECT_UNIT_OR_TOKEN",
+   "glitch_29"
+  ],
+  [
+   "INPUT",
+   "hero_min",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_min",
+    "card_id": "vanish"
+   },
+   [
+    -2.0,
+    -1.0,
+    -1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  ],
+  [
+   "INPUT",
+   "hero_emmitt",
+   "UPGRADE_PHASE",
+   {
+    "hero_id": "hero_emmitt",
+    "card_id": "temporal_slam"
+   },
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    2.0,
+    2.0
+   ]
+  ]
+ ],
+ "format": "goa2-gen1-npz-v1",
+ "game_id": "021fed2541dba3f6599dd480a24e1ce409e8aed99be6cb9b4cd8b4f58b96c415",
+ "game": {
+  "game_id": "021fed2541dba3f6599dd480a24e1ce409e8aed99be6cb9b4cd8b4f58b96c415",
+  "world_seed": 980005,
+  "map_id": "forgotten_island",
+  "game_type": "LONG",
+  "red_composition": [
+   "Razzle",
+   "Min",
+   "Gydion"
+  ],
+  "blue_composition": [
+   "NebKher",
+   "Tali",
+   "Emmitt"
+  ],
+  "generation_id": "gen1-npz-v1:bot-b0",
+  "source_revision": "5239cd0570acf3a6db0aafc1f2d4c3f92c2d66a4",
+  "dirty_tree_hash": "clean",
+  "source_model_digest": "e4ddfcb5d856d1d6e83911408033921d6f7c01dc71a6a5971aacfc0b87a86d37",
+  "search_config_id": "44c181405f61ab80995365f057488ed102ab75ed5bfb80421aeab90bda0be15b",
+  "generator_config_id": "b3045d1eb10bc5b7df83bf78c48c281889b1be2a40cf0f38bf028cd3c57497a7"
+ },
+ "winner": null,
+ "rounds": 2,
+ "policy_rows": 109,
+ "value_rows": 54,
+ "policy_chunks": 2,
+ "value_chunks": 1,
+ "boundaries": 28,
+ "decision_schema_digest": "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3",
+ "value_schema_digest": "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c",
+ "partial": true
+}
