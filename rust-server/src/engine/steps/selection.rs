@@ -9,7 +9,8 @@ use crate::engine::filters::{Cand, Filter};
 use crate::engine::steps::Step;
 use crate::engine::steps::phases::turn_steps;
 use crate::engine::{
-    Base, Choice, Frame, HeroRef, OptionInfo, Player, ReqKind, Request, Sel, StepResult,
+    Base, Choice, Disabled, DisabledReason, Frame, HeroRef, OptionInfo, Player, ReqKind, Request,
+    Sel, StepResult,
 };
 use crate::not_ported;
 
@@ -491,6 +492,7 @@ impl SelectStep {
             }
         }
         let mut offered = valid;
+        let mut disabled = Vec::new();
         let labelled = self.target == TargetType::Number
             && self.number_options.iter().any(|n| !n.1.is_empty());
         if labelled
@@ -508,7 +510,7 @@ impl SelectStep {
                 base: base.clone(),
                 step: Step::Select(Box::new(self.clone())),
             };
-            let does = |c: &Cand| {
+            let does = |st: &State, c: &Cand| {
                 let Cand::Num(n) = c else { unreachable!() };
                 crate::engine::probe::choice_does_something_from(
                     game,
@@ -518,21 +520,39 @@ impl SelectStep {
                     Some(0),
                 )
             };
-            let useful: Vec<Cand> = if st.probe_depth > 0 {
-                offered
-                    .iter()
-                    .find(|c| does(c))
-                    .into_iter()
-                    .copied()
-                    .collect()
+            if crate::engine::probe::marks(game, st, actor) {
+                // A human seat keeps every mode and sees the ones that would stop disabled.
+                let dead = crate::engine::probe::marking(st, |st| {
+                    offered
+                        .iter()
+                        .filter(|c| !does(st, c))
+                        .map(|c| {
+                            let Cand::Num(n) = c else { unreachable!() };
+                            Disabled {
+                                option: Sel::Int(*n),
+                                reason: DisabledReason::NoValidTarget,
+                            }
+                        })
+                        .collect()
+                });
+                disabled = crate::engine::probe::marks_of(offered.len(), dead);
             } else {
-                offered.iter().filter(|c| does(c)).copied().collect()
-            };
-            if useful.is_empty() && st.probe_depth > 0 {
-                return StepResult::abort();
-            }
-            if !useful.is_empty() {
-                offered = useful;
+                let useful: Vec<Cand> = if st.probe_depth > 0 {
+                    offered
+                        .iter()
+                        .find(|c| does(st, c))
+                        .into_iter()
+                        .copied()
+                        .collect()
+                } else {
+                    offered.iter().filter(|c| does(st, c)).copied().collect()
+                };
+                if useful.is_empty() && st.probe_depth > 0 {
+                    return StepResult::abort();
+                }
+                if !useful.is_empty() {
+                    offered = useful;
+                }
             }
         }
         let options = offered
@@ -561,6 +581,7 @@ impl SelectStep {
         };
         let req = Request::new(kind, Player::Hero(actor), self.prompt, options)
             .skippable(!mandatory)
+            .disabled(disabled)
             .live(st, |r| match labelled {
                 true => r.info(offered.iter().map(label)),
                 false => r,

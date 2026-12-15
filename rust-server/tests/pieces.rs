@@ -3264,7 +3264,8 @@ fn hot_path_types_keep_their_size() {
     assert_eq!(size_of::<Filter>(), 32);
     assert_eq!(size_of::<Frame>(), 56);
     assert_eq!(size_of::<SelectStep>(), 128);
-    assert_eq!(size_of::<State>(), 560);
+    // 560 before `Request::disabled` (an empty `Vec`: three words in the open request, no allocation).
+    assert_eq!(size_of::<State>(), 584);
     // 128 before the override-only data (free id, granted passive, `except_attackers`) moved into one box.
     assert_eq!(size_of::<ActiveEffect>(), 120);
 }

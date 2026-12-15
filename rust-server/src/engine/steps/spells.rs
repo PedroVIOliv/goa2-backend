@@ -14,7 +14,8 @@ use crate::engine::context::{Key, Val};
 use crate::engine::steps::Step;
 use crate::engine::steps::cards::{CardSource, PerformCardAction};
 use crate::engine::{
-    Base, Choice, Frame, OptionInfo, Player, ReqKind, Request, Sel, StepResult, probe,
+    Base, Choice, Disabled, DisabledReason, Frame, OptionInfo, Player, ReqKind, Request, Sel,
+    StepResult, probe,
 };
 
 impl Game {
@@ -57,6 +58,7 @@ fn spell_request(
     prompt: Prompt,
     eligible: &[CardId],
     can_skip: bool,
+    disabled: Vec<Disabled>,
     st: &mut State,
 ) -> StepResult {
     let request = Request::new(
@@ -66,6 +68,7 @@ fn spell_request(
         eligible.iter().map(|&c| Sel::Card(c)).collect(),
     )
     .skippable(can_skip)
+    .disabled(disabled)
     .live(st, |r| {
         r.info(eligible.iter().map(|&c| {
             // `_revealed_spell_options`: the prepared spell is shown to whoever chooses, even
@@ -112,33 +115,51 @@ impl CastSpell {
             return StepResult::abort_if(st.probe_depth > 0);
         }
         let pending = base.pending.take();
+        let mut disabled = Vec::new();
         if pending.is_none() && st.probe_depth <= 1 && probe::narrows(game, st, self.caster) {
             // Offer filter: a spell whose first mandatory choice has nothing to choose (an attack with
             // no target) is not offered (`goa2.engine.probe`). With none castable, a rehearsal says the
-            // action cannot be done, and a real question keeps production's full list.
+            // action cannot be done, and a real question keeps production's full list. A human seat
+            // (`probe::marks`) keeps the whole list and sees those spells disabled.
             let frame = Frame {
                 base: base.clone(),
                 step: Step::CastSpell(Box::new(self.clone())),
             };
-            let castable: Vec<CardId> = eligible
-                .iter()
-                .copied()
-                .filter(|&c| {
-                    probe::choice_does_something_asking(
-                        game,
-                        st,
-                        &frame,
-                        Sel::Card(c),
-                        None,
-                        Some(spell_does_more),
-                    )
-                })
-                .collect();
-            if castable.is_empty() && st.probe_depth > 0 {
-                return StepResult::abort();
-            }
-            if !castable.is_empty() {
-                eligible = castable;
+            let castable = |st: &State| -> Vec<CardId> {
+                eligible
+                    .iter()
+                    .copied()
+                    .filter(|&c| {
+                        probe::choice_does_something_asking(
+                            game,
+                            st,
+                            &frame,
+                            Sel::Card(c),
+                            None,
+                            Some(spell_does_more),
+                        )
+                    })
+                    .collect()
+            };
+            if probe::marks(game, st, self.caster) {
+                let castable = probe::marking(st, castable);
+                let dead = eligible
+                    .iter()
+                    .filter(|c| !castable.contains(c))
+                    .map(|&c| Disabled {
+                        option: Sel::Card(c),
+                        reason: DisabledReason::NoValidTarget,
+                    })
+                    .collect();
+                disabled = probe::marks_of(eligible.len(), dead);
+            } else {
+                let castable = castable(st);
+                if castable.is_empty() && st.probe_depth > 0 {
+                    return StepResult::abort();
+                }
+                if !castable.is_empty() {
+                    eligible = castable;
+                }
             }
         }
         let selected = match pending {
@@ -149,6 +170,7 @@ impl CastSpell {
                     Prompt::new("Choose a prepared spell to cast"),
                     &eligible,
                     false,
+                    disabled,
                     st,
                 );
             }
@@ -313,7 +335,7 @@ pub fn remove_prepared_spells(
         }
         let selected = match answer {
             Sel::Card(c) if eligible.contains(&c) => c,
-            _ => return spell_request(caster, prompt(removed), &eligible, true, st),
+            _ => return spell_request(caster, prompt(removed), &eligible, true, Vec::new(), st),
         };
         let inst = &mut st.cards[selected as usize];
         inst.set_state(CardState::OutsideSpellbook);
@@ -335,5 +357,5 @@ pub fn remove_prepared_spells(
             return StepResult::done();
         }
     }
-    spell_request(caster, prompt(removed), &eligible, true, st)
+    spell_request(caster, prompt(removed), &eligible, true, Vec::new(), st)
 }

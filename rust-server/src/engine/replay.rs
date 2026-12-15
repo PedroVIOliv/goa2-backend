@@ -200,7 +200,7 @@ pub struct BotSeats {
     pub tracks_reveals: bool,
     /// `Game::offer_filter`: the seats (bit = hero index) whose questions get the bot-only offer filter.
     pub offer_filter: u16,
-    /// `Game::human_offer_filter`: the seats that get only the filter's narrowing.
+    /// `Game::human_offer_filter`: the seats that see the filter's dead options marked, not hidden.
     pub human_offer_filter: u16,
 }
 
