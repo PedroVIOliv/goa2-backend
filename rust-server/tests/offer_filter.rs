@@ -342,32 +342,6 @@ fn a_charge_anchors_on_an_adjacent_enemy_that_is_immune() {
     }
 }
 
-/// The text of a recorded game file of `tests/fixtures/traces/`.
-fn recorded(name: &str) -> String {
-    use std::io::Read;
-    let path = format!("tests/fixtures/traces/{name}.jsonl.gz");
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file)
-        .read_to_string(&mut text)
-        .unwrap_or_else(|e| panic!("{path}: {e}"));
-    text
-}
-
-/// The games recorded on production's rules (`tools/conferencia/regravar_fixtures.py` on a production tree) hit the
-/// two questions the fork never asked: NebKher's laugh and Gydion's cast with nothing castable. `tests/trace.rs`
-/// replays them decision by decision, the offered options included, with the filter off.
-#[test]
-fn the_recorded_production_games_hit_the_laugh_and_the_gydion_cast() {
-    let neb = recorded("nebkher-brogan");
-    assert!(neb.contains("\"rules_version\":11"));
-    assert!(neb.contains("Laugh diabolically?"));
-    assert!(neb.contains("CONFIRM_PASSIVE"));
-    let gydion = recorded("gydion-brogan");
-    assert!(gydion.contains("\"rules_version\":11"));
-    assert!(gydion.contains("Choose a prepared spell to cast"));
-}
-
 /// The fork's fast travel check on the performed-card menu (a cast spell here) is the bot filter's: production offers
 /// Fast Travel there whether or not the hero has a safe zone; a filtered seat is not offered it with an enemy in its
 /// zone. Production's own check on the turn's card menu stays in the rules.

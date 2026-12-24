@@ -4,6 +4,8 @@ Where the construction stands, what already matches Python and what comes next. 
 
 Since 10/12 `main` has no Python: every `tools/...` script named below lives on the `training` branch, and changes to them go there (see `README.md`).
 
+Since 24/12 the recorded games, the networks and the tests that read them live only in the lab (`goa2-backend-rust`, private). The fixtures and the tests named below that are not in this folder are there, and run there against this code.
+
 ## How we check
 
 Every piece of Rust is compared with the reference engine (Python production, `upstream/main` at `0f9f937`, rules version 11; the fork `ludoroo-ai` was the reference until 09/12), without trusting code reading. The recorders run on a hybrid tree (production's `goa2` plus the fork's seams), built with `tools/conferencia/build_production_tree.py` and given as `--ref`; the fixtures were re-recorded that way on 09/12 (`production-rules`). **Bot and generation: Rust is the reference since 09/12; parity with Python only for rules, API, events and views** (Jonathan's decision; what was already checked against Python for the bot and generation stays as a record):

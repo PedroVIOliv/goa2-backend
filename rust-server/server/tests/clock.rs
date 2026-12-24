@@ -1,30 +1,11 @@
-//! The game clock (F6) checked against Python, step by step, **without waiting real
-//! time**.
+//! The game clock (F6), **without waiting real time**: the time is injected (`Live::with_time_source`).
 //!
-//! The games in `tests/fixtures/relogio/*.jsonl.gz` were recorded by the reference engine
-//! (`tools/servidor/gravar_relogio.py`): Python's time is a variable, the messages go through the real
-//! handlers of `ws.py` and through the clock coordinator (`time_control.py`), and the random
-//! choices come from a scripted, recorded draw. Here each one is redone by the game
-//! task (`Live`), with the **same time** injected (`Live::with_time_source`) and the same draw
-//! (`Live::with_chooser`); at each step it compares:
-//! - the answer to the author (or the `ERROR`), field by field;
-//! - each recipient's `STATE_UPDATE` by the CRC-32 of the bytes, **with `time_control` and `clock`
-//!   in the view** (the time is the same, so the clock comes out byte-for-byte equal);
-//! - the state summary (`digest`) and the lines the step put in the decision log (`timer_timeout`,
-//!   `clock`, `clock_turn`);
-//! - the instant the single deadline expires, and the state and the active clock after the step.
-//!
-//! Two known differences are accepted, and only those: Rust's messages are turned back into production's form for
-//! the texts and fields of Pedro's pull requests #81 and #67 (`tests/common/production.rs`); the fixtures are not touched.
-//!
-//! Then come the tests Python has no way to record: the clock **survives the rewind** (Python's
-//! defect 2) and the restart, the pause by consensus, and the refusal of the undo after an
-//! automatic decision.
+//! The clock **survives the rewind** (Python's defect 2) and the restart, the pause by consensus, and the
+//! refusal of the undo after an automatic decision.
 
-use flate2::Crc;
 use goa2::data::heroes;
 use goa2::domain::board::Board;
-use goa2::domain::state::{GameType, create_game, digest};
+use goa2::domain::state::{GameType, create_game};
 use goa2::domain::wire::Events;
 use goa2::engine::clock::TimeControl;
 use goa2::engine::replay::{RULES_VERSION, Setup};
@@ -34,7 +15,6 @@ use goa2_server::store::{Meta, Store};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,129 +38,6 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn fixture(name: &str) -> Vec<Value> {
-    let path = format!(
-        "{}/../tests/fixtures/relogio/{name}.jsonl.gz",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let file = fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    BufReader::new(flate2::read::GzDecoder::new(file))
-        .lines()
-        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
-        .collect()
-}
-
-/// The JSON with the keys sorted at every level (the recorder's canonical bytes).
-fn sorted(v: &Value) -> Value {
-    match v {
-        Value::Object(m) => {
-            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
-            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(k, v)| (k.clone(), sorted(v)))
-                    .collect(),
-            )
-        }
-        Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
-}
-
-fn crc(bytes: &[u8]) -> u32 {
-    let mut c = Crc::new();
-    c.update(bytes);
-    c.sum()
-}
-
-fn crc_pair(message: &Value) -> Value {
-    let raw = serde_json::to_vec(message).unwrap();
-    let canonical = serde_json::to_vec(&sorted(message)).unwrap();
-    json!([crc(&raw), crc(&canonical)])
-}
-
-/// The `request_id` of a `TIMER_EXPIRED` event.
-fn blank_event(event: &mut Value) {
-    if let Some(id) = event
-        .get_mut("metadata")
-        .and_then(|m| m.get_mut("request_id"))
-        .filter(|id| !id.is_null())
-    {
-        *id = json!("ID");
-    }
-}
-
-/// Python's drawn ids become `"ID"` (the recorder's `blank`): the request, the swap requests,
-/// the `request_id` of the clock notices and the clock's active request in the view.
-fn blank_ids(message: &Value) -> Value {
-    let mut message = message.clone();
-    if let Some(request) = message
-        .get_mut("input_request")
-        .and_then(Value::as_object_mut)
-    {
-        request.insert("request_id".into(), json!("ID"));
-    }
-    let requests = message
-        .get_mut("view")
-        .and_then(|v| v.get_mut("starting_position"))
-        .and_then(|p| p.get_mut("requests"))
-        .and_then(Value::as_array_mut);
-    for request in requests.into_iter().flatten() {
-        if let Some(id) = request.get_mut("id") {
-            *id = json!("ID");
-        }
-    }
-    if let Some(events) = message.get_mut("events").and_then(Value::as_array_mut) {
-        events.iter_mut().for_each(blank_event);
-    }
-    if let Some(active) = message
-        .get_mut("view")
-        .and_then(|v| v.get_mut("clock"))
-        .and_then(|c| c.get_mut("active"))
-        .and_then(|a| a.get_mut("request_id"))
-        .filter(|id| !id.is_null())
-    {
-        *active = json!("ID");
-    }
-    message
-}
-
-/// Replaces with `"ID"` the drawn ids of 32 hexadecimal digits inside a text (the `ERROR` of a
-/// `request_id` that is not the open request's says which one it is).
-fn blank_text(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let run = bytes[i..]
-            .iter()
-            .take_while(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            .count();
-        if run >= 32 && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            out.push_str("ID");
-            i += run;
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// The log records with the `request_id` replaced by `"ID"`.
-fn blank_records(records: Vec<Value>) -> Vec<Value> {
-    records
-        .into_iter()
-        .map(|mut r| {
-            if let Some(id) = r.get_mut("request_id").filter(|id| !id.is_null()) {
-                *id = json!("ID");
-            }
-            r
-        })
-        .collect()
 }
 
 /// The scripted draw: each call takes from the step's `[index, size]` queue and checks the size.
@@ -379,20 +236,6 @@ impl Rig {
         records
     }
 
-    /// The fixture's message with Rust's `request_id` in place of `CURRENT`.
-    fn translate(&self, seat: usize, msg: &Value) -> Value {
-        let mut msg = msg.clone();
-        if msg["request_id"].as_str() == Some("CURRENT") {
-            let found = std::iter::once(&self.latest[seat])
-                .chain(self.latest.iter())
-                .find_map(|u| u["input_request"]["request_id"].as_str());
-            if let Some(found) = found {
-                msg["request_id"] = json!(found);
-            }
-        }
-        msg
-    }
-
     fn at(&self, ms: i64) {
         self.time.store(ms, Ordering::SeqCst);
     }
@@ -403,190 +246,6 @@ impl Rig {
             text: msg.to_string(),
         });
     }
-}
-
-/// Redoes the fixture's `steps` on Rust's game and checks each one. Returns how many automatic
-/// decisions (`timer_timeout`) the log gained.
-fn run_steps(rig: &mut Rig, name: &str, steps: &[Value]) -> usize {
-    let mut automatic = 0;
-    for step in steps {
-        let n = step["n"].as_u64().unwrap();
-        let kind = step["kind"].as_str().unwrap();
-        let at = |what: &str| format!("{name} step {n} ({kind}): {what}");
-        rig.at(step["at"].as_i64().unwrap());
-        *rig.script.lock().unwrap() = step["choices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                (
-                    c[0].as_u64().unwrap() as usize,
-                    c[1].as_u64().unwrap() as usize,
-                )
-            })
-            .collect();
-
-        let got;
-        let mut author = None;
-        if kind == "deadline" {
-            rig.live.on_deadline();
-            got = rig.drain();
-        } else {
-            let hero = step["hero"].as_str().unwrap();
-            let seat = rig.heroes.iter().position(|h| h == hero).unwrap();
-            let msg = rig.translate(seat, &step["msg"]);
-            rig.say(seat, &msg);
-            got = rig.drain();
-            author = Some(seat);
-        }
-        assert!(
-            rig.script.lock().unwrap().is_empty(),
-            "{}",
-            at("Python drew more times than Rust")
-        );
-
-        let who: Vec<String> = rig
-            .heroes
-            .iter()
-            .cloned()
-            .chain(["spectator".into()])
-            .collect();
-        match author {
-            Some(seat) if step["raised"] == true => {
-                let mut reply = got[seat][0].clone();
-                let mut want = step["reply"].clone();
-                for message in [&mut reply, &mut want] {
-                    if let Some(detail) = message["detail"].as_str().map(blank_text) {
-                        message["detail"] = json!(detail);
-                    }
-                }
-                assert_eq!(reply, want, "{}", at("reply"));
-                if let Some(updates) = step.get("updates") {
-                    // Error raised after clock notices: everyone sees the notices.
-                    for (i, w) in who.iter().enumerate() {
-                        let count = if i == seat { 2 } else { 1 };
-                        assert_eq!(got[i].len(), count, "{}", at(&format!("messages of {w}")));
-                        let seen = blank_ids(got[i].last().unwrap());
-                        assert_eq!(
-                            crc_pair(&seen),
-                            updates[w],
-                            "{}",
-                            at(&format!("CRC de {w}"))
-                        );
-                    }
-                } else {
-                    for (i, other) in got.iter().enumerate() {
-                        let count = usize::from(i == seat);
-                        assert_eq!(
-                            other.len(),
-                            count,
-                            "{}",
-                            at("the error only goes to the author")
-                        );
-                    }
-                }
-            }
-            _ => {
-                if let Some(seat) = author {
-                    let reply = blank_ids(&got[seat][0]);
-                    assert_eq!(&reply, &step["reply"], "{}", at("reply"));
-                }
-                let updates = step["updates"].as_object().unwrap();
-                for (i, w) in who.iter().enumerate() {
-                    let messages = &got[i];
-                    let want = if Some(i) == author { 2 } else { 1 };
-                    assert_eq!(messages.len(), want, "{}", at(&format!("messages of {w}")));
-                    let update = messages.last().unwrap();
-                    assert_eq!(update["type"], "STATE_UPDATE", "{}", at(w));
-                    let seen = blank_ids(update);
-                    if let Some(full) = step.get("full").and_then(|f| f.get(w)) {
-                        assert_eq!(&seen, full, "{}", at(&format!("STATE_UPDATE de {w}")));
-                    }
-                    assert_eq!(
-                        crc_pair(&seen),
-                        updates[w],
-                        "{}",
-                        at(&format!("CRC of {w}'s STATE_UPDATE (record with --full)"))
-                    );
-                }
-            }
-        }
-
-        assert_eq!(
-            digest(&rig.live.game, &rig.live.st),
-            step["digest"],
-            "{}",
-            at("state summary")
-        );
-        let logged = blank_records(rig.new_log_records());
-        assert_eq!(
-            Value::Array(logged.clone()),
-            step["log"],
-            "{}",
-            at("log records")
-        );
-        automatic += logged
-            .iter()
-            .filter(|r| r["type"] == "timer_timeout")
-            .count();
-        assert_eq!(
-            rig.live.clock_due_at(),
-            step["due"].as_i64(),
-            "{}",
-            at("the armed deadline")
-        );
-        let clock = rig.live.clock().expect("clock");
-        assert_eq!(
-            clock.status.name(),
-            step["clock"]["status"],
-            "{}",
-            at("status")
-        );
-        assert_eq!(
-            clock.active_kind.map(|k| k.name()),
-            step["clock"]["kind"].as_str(),
-            "{}",
-            at("active clock")
-        );
-    }
-    automatic
-}
-
-fn replay_fixture(name: &str) {
-    let lines = fixture(name);
-    let mut rig = Rig::new(name, &lines[0]);
-    let automatic = run_steps(&mut rig, name, &lines[1..]);
-    assert!(
-        automatic > 0 || name == "so-aviso",
-        "{name}: no automatic decision"
-    );
-}
-
-#[test]
-fn one_against_one_matches_python() {
-    replay_fixture("um-contra-um");
-}
-
-#[test]
-fn two_against_two_with_suspension_matches_python() {
-    replay_fixture("dois-contra-dois");
-}
-
-#[test]
-fn an_advisory_clock_decides_nothing_and_matches_python() {
-    replay_fixture("so-aviso");
-}
-
-#[test]
-fn a_zero_time_match_matches_python() {
-    replay_fixture("tempo-zero");
-}
-
-/// Emmitt at level 8 (two cards per turn) against Brogan: deadline expired on the first and on the
-/// second card, `FINISH_PLANNING` and `UNCOMMIT_CARD`, step by step against Python.
-#[test]
-fn emmitt_with_two_cards_matches_python() {
-    replay_fixture("emmitt-contra-brogan");
 }
 
 // ---- What Python has no way to record ------------------------------------------------------------
@@ -728,58 +387,6 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
     // And his clock starts running again from the instant of the resolution.
     rig.commit(1, 105_000);
     assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 65_000);
-}
-
-#[test]
-fn a_rewind_to_an_earlier_turn_keeps_the_bank_and_refills_only_the_turn_pools() {
-    let lines = fixture("um-contra-um");
-    let mut rig = Rig::new("rewind-turno", &lines[0]);
-    // 25 Python steps: some turn changes, banks already moved by the time spent and by
-    // each turn's increment.
-    run_steps(&mut rig, "rewind-turno", &lines[1..=25]);
-    let before_turn = {
-        let c = rig.live.clock().unwrap();
-        (c.turn_round, c.turn_number)
-    };
-    assert_ne!(before_turn, (1, 1), "the script changed turn");
-    let banks_before: Vec<i64> = ["hero_arien", "hero_brogan"]
-        .iter()
-        .map(|h| rig.player(h).time_bank_ms)
-        .collect();
-    let revision = rig.live.clock().unwrap().revision;
-    let at = lines[25]["at"].as_i64().unwrap() + 5_000;
-
-    // Both vote to go back to the start of the game (decision 0 is the first confirmed card).
-    let (id, _) = rig.propose(
-        0,
-        &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0}),
-        at,
-    );
-    let seen = rig.vote(1, &id, at + 1_000, 0);
-    let resolved = seen
-        .iter()
-        .find(|m| m["type"] == "OVERRIDE_RESOLVED")
-        .unwrap_or_else(|| panic!("the proposal was not resolved: {seen:?}"));
-    assert_eq!(resolved["outcome"], "applied", "{resolved}");
-    assert_eq!((rig.live.st.round, rig.live.st.turn), (1, 1));
-
-    let clock = rig.live.clock().unwrap();
-    assert_eq!(
-        clock.status.name(),
-        "RUNNING",
-        "the clock was not recreated"
-    );
-    assert_eq!((clock.turn_round, clock.turn_number), (1, 1));
-    assert!(clock.revision > revision);
-    assert_eq!(clock.consecutive_automatic_turns, 0);
-    for (i, hero) in ["hero_arien", "hero_brogan"].iter().enumerate() {
-        let p = rig.player(hero);
-        // The turn time comes back full (the table will play it again) and the bank stays the same:
-        // it neither goes back to the initial nor gains a turn increment.
-        assert_eq!(p.planning_allowance_ms, 6_000, "{hero}");
-        assert_eq!(p.resolution_allowance_ms, 8_000, "{hero}");
-        assert_eq!(p.time_bank_ms, banks_before[i], "{hero}");
-    }
 }
 
 /// The `pause` family: after the vote the clock freezes (nobody is charged) and only comes back when everyone

@@ -284,7 +284,7 @@ to what picking at random would score, and a behaviour table of the humans again
     --bot thumb:brawler,thumb:farmer,thumb:pusher,thumb:cautious,classic --iterations 9
 ```
 
-The eight replays in `tests/fixtures/replays/` (`.jsonl.gz`) are read as they are.
+The replays and the networks these commands name live in the lab, not in this repo. A replay (`.jsonl.gz`) is read as it is.
 
 ### Rules version and old logs
 
@@ -312,7 +312,7 @@ the bot-only offer filter: off by default, per seat, never on for a human.
 | `data/` | Heroes, cards, effects and maps, compiled into the binary |
 | `server/` | The REST and WebSocket server (crate `goa2-server`) |
 | `bot/` | Bots, search, the network, and the `gerar`, `portao`, `league` and `human_benchmark` binaries (crate `goa2-bot`) |
-| `tests/` | Engine tests and recorded Python games (`tests/fixtures/`) |
+| `tests/` | Engine tests. The tests that need recorded games or a trained network live in the lab (`goa2-backend-rust`, private) |
 | `docs/` | Design, progress and decisions. Start with `docs/construcao.md` |
 | `CONTEXT.md` | Glossary of game and project terms |
 | `CLAUDE.md` | Ground rules for anyone working in the repo |

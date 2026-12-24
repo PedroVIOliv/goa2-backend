@@ -1,7 +1,5 @@
-//! The old branches of the rules-version gates 2, 3, 4 and 7 (`domain::rules_version`), tested directly. The
-//! recorded games of production (`tests/fixtures/traces/rules-gate*`, `tests/trace.rs`) are the parity check;
-//! this pins the pieces that those games may not reach (the other sites of a gate, and the cases
-//! where the old rule left a card changed for the rest of the game).
+//! The old branches of the rules-version gates 2, 3, 4 and 7 (`domain::rules_version`), tested directly: every
+//! site of a gate, and the cases where the old rule left a card changed for the rest of the game.
 
 use goa2::data::{Action, CardState};
 use goa2::domain::board::Board;

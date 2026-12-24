@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::{first_difference, heroes, lines, start};
+use support::{heroes, start};
 
 fn table(seed: u64) -> (Game, State) {
     let (game, st, _) = start(
@@ -377,98 +377,4 @@ fn a_search_that_imagines_its_enemies_hands_the_leaf_their_styles() {
         seen, [true; 2],
         "32 simulations never drew one of the styles"
     );
-}
-
-/// Python's recording of these games ran on the fork's engine at rules version 11 (production's rules). The Rust
-/// has two deliberate differences from it that reach a search: the hidden draw keeps on the table the
-/// tier I card the perspective sees face up (B12; Python's took it off) and the dry run does not count the optional
-/// discard of Brogan's Throwing Axe as "does something" (production-rules, 10/12/2026). In these games the moves
-/// are equal until the index given and the Rust's agent goes its own way after it. Checked when the fixtures were
-/// recorded: with the draw's filter and the Axe fix switched off, the whole of both games equals Python's.
-const THE_RUST_AGENT_LEAVES_PYTHONS_AT: [(&str, usize); 2] = [
-    ("s-1v1-arien-brogan-n9", 41),
-    ("s-1v1-arien-brogan-n9-w2", 41),
-];
-
-/// The server's `ismcts`, built by Python's factory (`agent_for_spec`) and played by a single agent
-/// for all the heroes (`gravar_agente_busca.py`), with 1 search per decision and with 2 workers
-/// (`RootParallelStrategy`): the `SearchBot` with the same seed plays the same game, move by move. It covers the root's prior with `exact_cards`, the environment rule of thumb, the
-/// upgrade without search, the lock, the two-card hero and horizon 0.
-#[test]
-fn the_server_search_agent_plays_the_python_games_move_by_move() {
-    let heroes = heroes();
-    let recorded = lines("agente-busca.jsonl.gz");
-    assert_eq!(recorded[0]["type"], "header");
-    assert!(recorded.len() > 1, "no recorded games");
-    for rec in &recorded[1..] {
-        let name = rec["name"].as_str().expect("name");
-        let (game, mut st, _) = start(&heroes, rec);
-        let mut bot = bot_for(
-            &game,
-            rec["agent_seed"].as_u64().expect("agent seed"),
-            rec["iterations"].as_u64().expect("simulations") as u32,
-            rec["horizon"].as_u64().expect("horizon") as u16,
-            rec["workers"].as_u64().expect("workers") as usize,
-            None,
-        );
-        let limits = Limits {
-            max_rounds: Some(rec["max_rounds"].as_u64().expect("rounds") as u16),
-            ..Limits::default()
-        };
-        let mut log = MoveLog::default();
-        let outcome = play(&game, &mut st, &mut bot, limits, &mut log)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(bot.take_failure(), None, "{name}");
-        let mine = moves_json(&game, &st, &log.0);
-        let mine = mine.as_array().expect("list");
-        // Python puts the upgrade rehearsal's scores as the move's fifth element; Rust's
-        // list is the four-element one (the `Move` does not carry them: the `SearchBot` checks them through the rule of thumb).
-        let theirs: Vec<Value> = rec["moves"]
-            .as_array()
-            .expect("moves")
-            .iter()
-            .map(|m| {
-                Value::Array(
-                    m.as_array()
-                        .expect("move")
-                        .iter()
-                        .take(4)
-                        .cloned()
-                        .collect(),
-                )
-            })
-            .collect();
-        if let Some(&(_, cut)) = THE_RUST_AGENT_LEAVES_PYTHONS_AT
-            .iter()
-            .find(|(game, _)| *game == name)
-        {
-            assert!(mine.len() >= cut && theirs.len() >= cut, "{name}");
-            if let Some(diff) = first_difference(&mine[..cut], &theirs[..cut]) {
-                panic!("{name}: {diff}");
-            }
-            println!(
-                "{name}: {cut} equal moves, then the Rust's agent goes its own way ({} worker(s))",
-                rec["workers"]
-            );
-            continue;
-        }
-        if let Some(diff) = first_difference(mine, &theirs) {
-            panic!("{name}: {diff}");
-        }
-        assert_eq!(
-            mine.len() as u64,
-            rec["decisions"].as_u64().expect("n"),
-            "{name}"
-        );
-        assert_eq!(
-            u64::from(outcome.rounds),
-            rec["rounds"].as_u64().expect("r"),
-            "{name}"
-        );
-        println!(
-            "{name}: {} equal moves ({} worker(s))",
-            mine.len(),
-            rec["workers"]
-        );
-    }
 }
