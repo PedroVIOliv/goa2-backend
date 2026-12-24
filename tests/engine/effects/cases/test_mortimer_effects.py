@@ -6,6 +6,7 @@ from goa2.domain.events import GameEventType
 from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequestType
 from goa2.domain.models import Token, TokenType
+from goa2.domain.state import GameState
 from goa2.engine.effects import CardEffectRegistry
 from goa2.engine.handler import process_stack, push_steps
 from goa2.engine.steps import EndPhaseCleanupStep
@@ -104,6 +105,31 @@ def test_awaken_places_zombies_adjacent_or_on_spawn_points() -> None:
     assert zombie_locations == {adjacent_hex, other_adjacent_hex, spawn_hex}
     assert all(token.persists_end_of_round for token in state.token_pool[TokenType.ZOMBIE])
     assert sum(e.event_type == GameEventType.TOKEN_PLACED for e in run.events) == 3
+
+
+@pytest.mark.effect_flow
+def test_awaken_does_not_reoffer_a_chosen_space_after_reload() -> None:
+    chosen_hex = Hex(q=1, r=0, s=-1)
+    other_hex = Hex(q=0, r=1, s=-1)
+    state = (
+        EffectScenarioBuilder()
+        .with_hexes([(0, 0, 0), (1, 0, -1), (0, 1, -1)])
+        .red_hero("hero_mortimer", at=(0, 0, 0), current_card=hero_card("Mortimer", "awaken"))
+        .with_actor("hero_mortimer")
+        .build()
+    )
+    _add_zombie_pool(state)
+
+    run = run_card(state, "hero_mortimer")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+    run.choose("SKILL").expect_input(InputRequestType.SELECT_HEX)
+    run.choose(chosen_hex).expect_input(InputRequestType.SELECT_HEX)
+    assert _option_set(run) == {other_hex}
+
+    run.state = GameState.model_validate_json(run.state.model_dump_json())
+    run.expect_input(InputRequestType.SELECT_HEX)
+
+    assert _option_set(run) == {other_hex}
 
 
 @pytest.mark.effect_contract
