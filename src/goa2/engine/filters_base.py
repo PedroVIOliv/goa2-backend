@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
+from goa2.domain.hex import Hex
 from goa2.domain.models import FilterType
 from goa2.domain.state import GameState
 
@@ -15,6 +16,14 @@ from goa2.domain.state import GameState
 # read this hint to stay consistent with the hypothesis. Absent outside the
 # search, where the live board is authoritative.
 BATCH_FREED_HEXES_KEY = "_batch_freed_hexes"
+
+
+def hexes_from_context_value(raw: Any) -> list[Hex]:
+    """Normalize a context value into a list of Hex (a reloaded game holds dicts)."""
+    if not raw:
+        return []
+    items = raw if isinstance(raw, list) else [raw]
+    return [Hex(**h) if isinstance(h, dict) else h for h in items]
 
 
 class FilterCondition(BaseModel):

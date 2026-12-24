@@ -20,7 +20,7 @@ from goa2.domain.types import BoardEntityID
 # -----------------------------------------------------------------------------
 # Base Filter
 # -----------------------------------------------------------------------------
-from goa2.engine.filters_base import FilterCondition
+from goa2.engine.filters_base import FilterCondition, hexes_from_context_value
 from goa2.engine.topology import get_topology_service
 
 
@@ -385,6 +385,8 @@ class ExcludeIdentityFilter(FilterCondition):
             val = context.get(key)
             if val is None:
                 continue
+            if isinstance(candidate, Hex):
+                val = hexes_from_context_value(val)
             if isinstance(val, list):
                 if candidate in val:
                     return False

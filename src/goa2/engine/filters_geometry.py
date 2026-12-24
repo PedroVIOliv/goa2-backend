@@ -13,16 +13,12 @@ from goa2.domain.types import BoardEntityID, UnitID
 # -----------------------------------------------------------------------------
 # Base Filter
 # -----------------------------------------------------------------------------
-from goa2.engine.filters_base import BATCH_FREED_HEXES_KEY, FilterCondition
+from goa2.engine.filters_base import (
+    BATCH_FREED_HEXES_KEY,
+    FilterCondition,
+    hexes_from_context_value,
+)
 from goa2.engine.topology import get_topology_service
-
-
-def _hexes_from_context_value(raw: Any) -> list[Hex]:
-    """Normalize a context value into a list of Hex (accepts Hex or dict items)."""
-    if not raw:
-        return []
-    items = raw if isinstance(raw, list) else [raw]
-    return [Hex(**h) if isinstance(h, dict) else h for h in items]
 
 
 class LineBehindTargetFilter(FilterCondition):
@@ -345,10 +341,10 @@ class FarthestEmptyAdjacentFilter(FilterCondition):
         if not origin_hex or not anchor_hex:
             return False
 
-        freed = _hexes_from_context_value(context.get(BATCH_FREED_HEXES_KEY))
+        freed = hexes_from_context_value(context.get(BATCH_FREED_HEXES_KEY))
         occupied: list[Hex] = []
         for key in self.occupied_hex_keys:
-            occupied.extend(_hexes_from_context_value(context.get(key)))
+            occupied.extend(hexes_from_context_value(context.get(key)))
 
         topology = get_topology_service()
         empties = [
