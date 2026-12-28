@@ -741,3 +741,84 @@ class TestEdgeCases:
         dist = topo.distance(left, right, split_state)
         assert dist == math.inf
         assert isinstance(dist, float)
+
+
+def _aura_under_an_enemy_split(origin_at: tuple[int, int, int]) -> GameState:
+    """A friendly radius immunity aura (Emmitt's Future Proof) around ``origin``,
+    and an enemy's Crack in Reality along r=0: "protected" stands on the r>0
+    side, "attacker" on the r<0 side."""
+    from goa2.domain.models.effect import AffectsFilter
+    from goa2.engine.effect_manager import EffectManager
+    from tests.engine.effects.builders import EffectScenarioBuilder
+
+    disk = [
+        (q, r, -q - r)
+        for q in range(-4, 5)
+        for r in range(-4, 5)
+        if max(abs(q), abs(r), abs(-q - r)) <= 4
+    ]
+    state = (
+        EffectScenarioBuilder()
+        .with_hexes(disk)
+        .red_hero("protected", at=(0, 2, -2))
+        .red_hero("origin", at=origin_at)
+        .blue_hero("splitter", at=(3, 0, -3))
+        .blue_hero("attacker", at=(0, -2, 2))
+        .build()
+    )
+    EffectManager.create_effect(
+        state=state,
+        source_id="origin",
+        effect_type=EffectType.IMMUNITY_ENEMY_ACTIONS,
+        scope=EffectScope(
+            shape=Shape.RADIUS, range=9, origin_id="origin", affects=AffectsFilter.FRIENDLY_HEROES
+        ),
+        duration=DurationType.THIS_ROUND,
+        is_active=True,
+    )
+    state.active_effects.append(
+        ActiveEffect(
+            id="split",
+            source_id="splitter",
+            effect_type=EffectType.TOPOLOGY_SPLIT,
+            split_axis="r",
+            split_value=0,
+            scope=EffectScope(shape=Shape.GLOBAL),
+            duration=DurationType.THIS_ROUND,
+            created_at_turn=state.turn,
+            created_at_round=state.round,
+            is_active=True,
+        )
+    )
+    return state
+
+
+@pytest.mark.parametrize(
+    ("origin_at", "protected"),
+    [
+        ((-3, 0, 3), True),  # the aura reaches from the seam
+        ((0, -3, 3), False),  # the aura's origin is beyond the crack
+    ],
+)
+def test_immunity_that_depends_on_connectivity_is_decided_under_an_enemy_split(
+    origin_at, protected
+):
+    """Whether a unit ignores a split depends on its immunity to the caster, and
+    an immunity aura's reach depends on the split. The question must terminate:
+    the split applies unless the immunity holds with the split in place."""
+    from goa2.engine.rules import is_immune_to_actor
+
+    state = _aura_under_an_enemy_split(origin_at)
+    unit = state.get_hero("protected")
+
+    assert is_immune_to_actor(unit, state, actor_id="attacker") is protected
+    # Immune to the caster means the crack does not bind this unit either.
+    assert (
+        are_connected(
+            state.get_position("protected"),
+            state.get_position("attacker"),
+            state,
+            unit_ids=["protected"],
+        )
+        is protected
+    )

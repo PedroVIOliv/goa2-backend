@@ -36,6 +36,7 @@ Usage:
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
@@ -44,6 +45,16 @@ from goa2.domain.models.effect import ActiveEffect, EffectType, Shape
 
 if TYPE_CHECKING:
     from goa2.domain.state import GameState
+
+# (effect id, unit id) pairs whose "does this unit ignore the effect?" question
+# is being answered on this thread; see TopologyService._ignored_for_units.
+_asking = threading.local()
+
+
+def _ignore_questions() -> set[tuple[str, str]]:
+    if not hasattr(_asking, "questions"):
+        _asking.questions = set()
+    return _asking.questions
 
 
 class TopologyService:
@@ -367,7 +378,22 @@ class TopologyService:
 
         from goa2.engine.rules import unit_ignores_effect_due_to_immunity
 
-        return any(unit_ignores_effect_due_to_immunity(effect, uid, state) for uid in unit_ids)
+        # Immunity can itself depend on connectivity (an aura's reach, a line of
+        # sight), which asks this question again for the same unit. Answer the
+        # nested question with "the effect applies": the unit ignores the effect
+        # only if its immunity holds with the effect in place.
+        asking = _ignore_questions()
+        for uid in unit_ids:
+            question = (str(effect.id), str(uid))
+            if question in asking:
+                continue
+            asking.add(question)
+            try:
+                if unit_ignores_effect_due_to_immunity(effect, uid, state):
+                    return True
+            finally:
+                asking.discard(question)
+        return False
 
     def _get_region(self, hex: Hex, effect: ActiveEffect) -> str:
         """
