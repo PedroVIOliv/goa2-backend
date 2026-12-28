@@ -441,20 +441,21 @@ def test_human_action_resets_automatic_turn_counter() -> None:
     assert not clock.human_action_seen_this_turn
 
 
-def test_zero_automatic_turn_limit_disables_inactivity_suspension() -> None:
+def test_zero_automatic_turn_limit_suspends_at_the_default() -> None:
     game = _game(_config(automatic_turn_limit=0))
     _start(game)
     state = game.session.state
     clock = state.clock
     assert clock is not None
 
-    for turn in range(2, 6):
-        state.turn = turn
-        reconcile_game_clock(game, turn * 1_000)
-
+    state.turn = 2
+    reconcile_game_clock(game, 1_000)
     assert clock.status == ClockStatus.RUNNING
-    assert clock.consecutive_automatic_turns == 4
-    assert (clock.turn_round, clock.turn_number) == (1, 5)
+
+    state.turn = 3
+    reconcile_game_clock(game, 2_000)
+    assert clock.status == ClockStatus.SUSPENDED_FOR_INACTIVITY
+    assert clock.consecutive_automatic_turns == 2
 
 
 def test_resolution_timeout_fallback_priority() -> None:

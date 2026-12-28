@@ -13,6 +13,7 @@ from enum import StrEnum
 from pydantic import BaseModel, Field, model_validator
 
 MAX_TIME_CONTROL_SECONDS = 24 * 60 * 60
+DEFAULT_AUTOMATIC_TURN_LIMIT = 2
 
 
 class TimeControlConfig(BaseModel):
@@ -27,8 +28,9 @@ class TimeControlConfig(BaseModel):
     max_time_bank_seconds: int = Field(ge=0, le=MAX_TIME_CONTROL_SECONDS)
     upgrade_allowance_seconds: int = Field(ge=0, le=MAX_TIME_CONTROL_SECONDS)
     # Consecutive shared turns with no accepted human decision before the
-    # match suspends. Zero deliberately disables abandonment suspension.
-    automatic_turn_limit: int = Field(default=2, ge=0, le=100)
+    # match suspends. Zero means the default: without a limit an abandoned match
+    # plays itself forever.
+    automatic_turn_limit: int = Field(default=DEFAULT_AUTOMATIC_TURN_LIMIT, ge=0, le=100)
     # When false the clocks are advisory: nothing is decided for a player who
     # runs out, and the overrun accumulates instead. A default keeps older
     # saved configurations enforcing, as they were written.

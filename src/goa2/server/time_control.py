@@ -14,6 +14,7 @@ from goa2.domain.events import GameEvent, GameEventType
 from goa2.domain.input import SKIP, InputRequest, InputRequestType, InputResponse, selection_value
 from goa2.domain.models import GamePhase
 from goa2.domain.time_control import (
+    DEFAULT_AUTOMATIC_TURN_LIMIT,
     ClockKind,
     ClockStatus,
     activate_clocks,
@@ -171,11 +172,8 @@ def reconcile_game_clock(game: ManagedGame, at_ms: int) -> None:
         clock.consecutive_automatic_turns = (
             clock.consecutive_automatic_turns + 1 if completed_automatically else 0
         )
-        if (
-            clock.enforce_timeouts
-            and config.automatic_turn_limit > 0
-            and clock.consecutive_automatic_turns >= config.automatic_turn_limit
-        ):
+        limit = config.automatic_turn_limit or DEFAULT_AUTOMATIC_TURN_LIMIT
+        if clock.enforce_timeouts and clock.consecutive_automatic_turns >= limit:
             suspend_game_clock_for_inactivity(clock, at_ms)
             _record_clock_event(game, "SUSPENDED")
             return

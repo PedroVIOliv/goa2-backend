@@ -81,10 +81,10 @@ primary Resolution actor in each shared turn. It is spendable only by that
 actor's primary Resolution clock; it is not part of the Time Bank and cannot
 be spent during Response prompts. The automatic limit counts consecutive
 shared turns completed without an accepted human gameplay decision; `0`
-disables inactivity suspension. `enforce_timeouts` (default `true`) decides
-what running out means — see [Advisory clocks](#advisory-clocks). A timed game
-stays in its public ready check until
-every player readies through `POST /games/{game_id}/ready` with
+means the default of 2, so an abandoned match always suspends.
+`enforce_timeouts` (default `true`) decides what running out means — see
+[Advisory clocks](#advisory-clocks). A timed game stays in its public ready
+check until every player readies through `POST /games/{game_id}/ready` with
 `{"ready":true}`, or the WebSocket `SET_READY` message below. Game decisions
 are rejected until then. Disconnecting does not pause a running clock.
 
