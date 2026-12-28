@@ -26,6 +26,7 @@ from goa2.domain.time_control import (
     grant_response_time,
     milliseconds_until_next_exhaustion,
     pause_game_clock,
+    rewind_game_clock,
     settle_clock,
     start_game_clock,
     suspend_game_clock_for_inactivity,
@@ -33,7 +34,7 @@ from goa2.domain.time_control import (
 )
 from goa2.domain.types import HeroID
 from goa2.engine.phases import planning_open_for_second_card
-from goa2.engine.session import SessionResult
+from goa2.engine.session import GameSession, SessionResult
 from goa2.server.registry import GameRegistry, ManagedGame
 from goa2.server.result_logging import log_session_result
 
@@ -650,6 +651,29 @@ def pause_game_for_consensus(game: ManagedGame, hero_id: str, at_ms: int | None 
         raise ValueError("Only a running timed match can be paused")
     pause_game_clock(clock, now_ms() if at_ms is None else at_ms, requested_by=hero_id)
     _record_clock_event(game, "PAUSED")
+
+
+def replace_rewound_session(
+    game: ManagedGame, session: GameSession, at_ms: int | None = None
+) -> None:
+    """Swap in a session rebuilt from the replay log, which carries no clock."""
+    config = game.session.state.time_control
+    clock = game.session.state.clock
+    game.session = session
+    if config is None or clock is None:
+        return
+    session.state.time_control = config
+    session.state.clock = clock
+    finished = clock.status == ClockStatus.FINISHED
+    rewind_game_clock(
+        clock,
+        config,
+        round_number=session.state.round,
+        turn_number=session.state.turn,
+        now_ms=now_ms() if at_ms is None else at_ms,
+    )
+    if finished:
+        _record_clock_event(game, "RESUMED")
 
 
 def mark_human_action(game: ManagedGame) -> None:

@@ -510,6 +510,33 @@ def test_agreed_pause_freezes_the_match(client, timed_game_data):
         assert "paused" in _drain_until(ws_a, "ERROR")["detail"]
 
 
+def test_agreed_rewind_keeps_the_match_clock_running(client, timed_game_data):
+    gid = timed_game_data["game_id"]
+    t_a = _token_for(timed_game_data, "hero_arien")
+    t_w = _token_for(timed_game_data, "hero_wasp")
+    with (
+        client.websocket_connect(f"/games/{gid}/ws?token={t_a}") as ws_a,
+        client.websocket_connect(f"/games/{gid}/ws?token={t_w}") as ws_w,
+    ):
+        card_id = _arien_view(ws_a.receive_json())["hand"][0]["id"]
+        ws_w.receive_json()
+        _ready_up(ws_a, ws_w)
+        ws_a.send_json({"type": "COMMIT_CARD", "card_id": card_id})
+        _drain_until(ws_a, "ACTION_RESULT")
+
+        ws_a.send_json({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0})
+        pid = _drain_until(ws_a, "OVERRIDE_PROPOSED")["proposal_id"]
+        _drain_until(ws_w, "OVERRIDE_PROPOSED")
+        ws_w.send_json({"type": "VOTE_OVERRIDE", "proposal_id": pid, "approve": True})
+        assert _drain_until(ws_w, "OVERRIDE_RESOLVED")["outcome"] == "applied"
+
+        clock = _drain_until(ws_w, "STATE_UPDATE")["view"]["clock"]
+        assert clock is not None
+        assert clock["status"] == "RUNNING"
+        assert clock["active"]["running_hero_ids"] == ["hero_arien", "hero_wasp"]
+        assert client.app.state.registry.get(gid).timer_task is not None
+
+
 def test_a_minority_cannot_pause(client, timed_game_data):
     gid = timed_game_data["game_id"]
     t_a = _token_for(timed_game_data, "hero_arien")

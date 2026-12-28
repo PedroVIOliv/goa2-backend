@@ -46,6 +46,7 @@ from goa2.server.time_control import (
     pause_game_for_consensus,
     prepare_timed_mutation,
     reconcile_game_clock,
+    replace_rewound_session,
     set_player_ready,
     stop_clock_for_accepted_decision,
 )
@@ -755,7 +756,7 @@ async def _resolve_override(
                 new_session = await run_heavy(
                     rebuild_session_for_rewind, str(game.replay_recorder.path), proposal.to
                 )
-                game.session = new_session
+                replace_rewound_session(game, new_session)
                 if new_session.state.phase in (GamePhase.PLANNING, GamePhase.GAME_OVER):
                     game.last_result = None
                 else:

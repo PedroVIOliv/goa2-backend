@@ -34,6 +34,7 @@ from goa2.server.time_control import (
     pause_game_for_consensus,
     prepare_timed_mutation,
     reconcile_game_clock,
+    replace_rewound_session,
     set_player_ready,
     stop_clock_for_accepted_decision,
 )
@@ -987,6 +988,82 @@ def test_rules_rollback_never_refunds_clock_time() -> None:
 
     assert game.session.state.clock is clock
     assert clock.model_dump(mode="json") == before
+
+
+def _rebuilt_session() -> GameSession:
+    """A session as the replay log rebuilds it: same match, no clock."""
+    session = _game(_config()).session
+    session.state.clock = None
+    return session
+
+
+def test_rewind_reopens_a_timed_out_turn_without_touching_the_banks() -> None:
+    game = _game(_config())
+    _start(game, 0)
+    clock = game.session.state.clock
+    assert clock is not None
+    reconcile_game_clock(game, 25_000)
+    clock.players["hero_arien"].planning_locked_by_timeout = True
+    assert clock.players["hero_arien"].planning_allowance_ms == 0
+    assert clock.players["hero_arien"].time_bank_ms == 15_000
+
+    # The rebuild took 9 s of server time, which nobody pays for.
+    replace_rewound_session(game, _rebuilt_session(), 34_000)
+    reconcile_game_clock(game, 34_000)
+
+    assert game.session.state.clock is clock
+    assert clock.status == ClockStatus.RUNNING
+    assert clock.active_hero_ids == ["hero_arien", "hero_wasp"]
+    for player in clock.players.values():
+        assert player.planning_allowance_ms == 10_000
+        assert player.time_bank_ms == 15_000
+        assert not player.planning_locked_by_timeout
+    assert milliseconds_until_next_exhaustion(clock) == 25_000
+
+
+def test_rewind_to_an_earlier_turn_is_neither_automatic_nor_paid() -> None:
+    game = _game(_config(automatic_turn_limit=1))
+    _start(game, 0)
+    clock = game.session.state.clock
+    assert clock is not None
+    mark_human_action(game)
+    game.session.state.turn = 2
+    reconcile_game_clock(game, 1_000)
+    assert clock.status == ClockStatus.RUNNING
+    banks = {hero_id: player.time_bank_ms for hero_id, player in clock.players.items()}
+
+    replace_rewound_session(game, _rebuilt_session(), 2_000)
+    reconcile_game_clock(game, 2_000)
+
+    assert clock.status == ClockStatus.RUNNING
+    assert clock.consecutive_automatic_turns == 0
+    assert (clock.turn_round, clock.turn_number) == (1, 1)
+    assert {hero_id: p.time_bank_ms for hero_id, p in clock.players.items()} == banks
+
+
+def test_rewind_out_of_a_finished_match_restarts_the_clock() -> None:
+    game = _game(_config())
+    _start(game, 0)
+    clock = game.session.state.clock
+    assert clock is not None
+    game.session.state.phase = GamePhase.GAME_OVER
+    reconcile_game_clock(game, 1_000)
+    assert clock.status == ClockStatus.FINISHED
+
+    replace_rewound_session(game, _rebuilt_session(), 500_000)
+    reconcile_game_clock(game, 500_000)
+
+    assert clock.status == ClockStatus.RUNNING
+    assert clock.active_kind == ClockKind.PLANNING
+    assert milliseconds_until_next_exhaustion(clock) == 40_000
+
+
+def test_rewind_of_an_untimed_match_stays_untimed() -> None:
+    game = _game()
+    session = _game().session
+    replace_rewound_session(game, session, 1_000)
+    assert game.session is session
+    assert session.state.clock is None
 
 
 def test_level_up_timeout_completes_every_pending_upgrade_for_player() -> None:
