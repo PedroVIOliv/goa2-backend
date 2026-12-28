@@ -347,6 +347,107 @@ def _chaos_lobby(client, players=("Alice", "Bob", "Carol", "Dave")):
     return draft_id, toks
 
 
+@pytest.mark.parametrize("per_team", [4, 5])
+def test_4v4_and_5v5_drafts_create_a_game(client, per_team):
+    d = client.post("/drafts", json={"host_name": "P1", "map_name": "across_the_river"}).json()
+    draft_id = d["draft_id"]
+    toks = {"p1": d["player_token"]}
+    for i in range(2, 2 * per_team + 1):
+        jr = client.post(f"/drafts/{draft_id}/join", json={"display_name": f"P{i}"})
+        assert jr.status_code == 200, jr.text
+        toks[jr.json()["player_id"]] = jr.json()["player_token"]
+    for i, pid in enumerate(toks):
+        team = "RED" if i < per_team else "BLUE"
+        client.post(f"/drafts/{draft_id}/team", json={"team": team}, headers=_auth(toks[pid]))
+
+    r = client.post(f"/drafts/{draft_id}/start", headers=_auth(toks["p1"]))
+    assert r.status_code == 200, r.text
+    view = r.json()["draft"]
+    cap = {p["team"]: p["id"] for p in view["players"] if p["is_captain"]}
+    pool = iter(view["hero_pool"])
+    for step in view["sequence"]:
+        r = client.post(
+            f"/drafts/{draft_id}/action",
+            json={"hero": next(pool)},
+            headers=_auth(toks[cap[step["team"]]]),
+        )
+        assert r.status_code == 200, r.text
+
+    view = r.json()["draft"]
+    for team in ("RED", "BLUE"):
+        members = [p for p in view["players"] if p["team"] == team]
+        for player, hero in zip(members, view["picks"][team], strict=True):
+            client.post(
+                f"/drafts/{draft_id}/claim", json={"hero": hero}, headers=_auth(toks[player["id"]])
+            )
+
+    final = client.get(f"/drafts/{draft_id}", headers=_auth(toks["p1"])).json()
+    assert final["draft"]["status"] == "COMPLETE"
+    game = client.get(f"/games/{final['game_id']}", headers=_auth(final["game_token"])).json()
+    assert [len(t["heroes"]) for t in game["view"]["teams"].values()] == [per_team, per_team]
+
+
+def _lobby_2v2(client, draft_mode):
+    """Create a 2v2 lobby in `draft_mode`; return (draft_id, tokens incl. spectator)."""
+    d = client.post("/drafts", json={"host_name": "Alice", "draft_mode": draft_mode}).json()
+    draft_id = d["draft_id"]
+    toks = {"p1": d["player_token"]}
+    for name in ("Bob", "Carol", "Dave"):
+        jr = client.post(f"/drafts/{draft_id}/join", json={"display_name": name}).json()
+        toks[jr["player_id"]] = jr["player_token"]
+    for pid, team in (("p1", "RED"), ("p2", "RED"), ("p3", "BLUE"), ("p4", "BLUE")):
+        client.post(f"/drafts/{draft_id}/team", json={"team": team}, headers=_auth(toks[pid]))
+    toks["spectator"] = d["spectator_token"]
+    return draft_id, toks
+
+
+def test_all_random_start_creates_the_game(client):
+    draft_id, toks = _lobby_2v2(client, "all_random")
+    final = client.post(f"/drafts/{draft_id}/start", headers=_auth(toks["p1"])).json()
+
+    assert final["draft"]["status"] == "COMPLETE"
+    heroes = [p["claimed_hero"] for p in final["draft"]["players"]]
+    assert all(heroes) and len(set(heroes)) == 4
+    gv = client.get(f"/games/{final['game_id']}", headers=_auth(final["game_token"]))
+    assert gv.status_code == 200
+
+
+def test_single_draft_keeps_hands_and_picks_secret_until_the_game_starts(client):
+    draft_id, toks = _lobby_2v2(client, "single_draft")
+    client.post(f"/drafts/{draft_id}/start", headers=_auth(toks["p1"]))
+
+    def view(pid):
+        return client.get(f"/drafts/{draft_id}", headers=_auth(toks[pid])).json()
+
+    def pick(pid, hero):
+        return client.post(
+            f"/drafts/{draft_id}/action", json={"hero": hero}, headers=_auth(toks[pid])
+        )
+
+    offers = {pid: view(pid)["draft"]["offers"] for pid in ("p1", "p2", "p3", "p4")}
+    assert all(list(seen) == [pid] for pid, seen in offers.items())  # only your own hand
+    assert view("spectator")["draft"]["offers"] == {}
+    hands = {pid: seen[pid] for pid, seen in offers.items()}
+    assert all(len(hand) == 3 for hand in hands.values())
+
+    assert pick("p1", hands["p2"][0]).status_code == 409  # not dealt to p1
+    assert pick("p1", hands["p1"][0]).status_code == 200
+    assert pick("p1", hands["p1"][1]).json()["you"]["claimed_hero"] == hands["p1"][1]
+    for watcher in ("p2", "spectator"):
+        assert all(p["claimed_hero"] is None for p in view(watcher)["draft"]["players"])
+
+    for pid in ("p2", "p3", "p4"):
+        assert pick(pid, hands[pid][0]).status_code == 200
+    final = view("p1")
+    assert final["draft"]["status"] == "COMPLETE" and final["game_id"]
+    assert [p["claimed_hero"] for p in final["draft"]["players"]] == [
+        hands["p1"][1],
+        hands["p2"][0],
+        hands["p3"][0],
+        hands["p4"][0],
+    ]
+
+
 def test_chaos_mode_is_advertised(client):
     r = client.get("/drafts/modes")
     assert "chaos" in {m["name"] for m in r.json()}

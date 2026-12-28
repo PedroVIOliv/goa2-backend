@@ -41,7 +41,7 @@ from goa2.server.rate_limit import check_creation_budget, spend_creation_budget
 router = APIRouter(prefix="/drafts", tags=["drafts"])
 
 # Exact total player counts the engine supports as match brackets.
-VALID_TOTALS = frozenset({2, 4, 5, 6})
+VALID_TOTALS = frozenset({2, 4, 5, 6, 8, 10})
 
 
 def get_draft_registry(request: Request) -> DraftRegistry:
@@ -321,7 +321,7 @@ async def set_captain(
 
 @router.post("/{draft_id}/start", response_model=DraftViewResponse)
 async def start_draft(
-    draft_id: str, player: DraftPlayerDep, registry: DraftRegistryDep
+    draft_id: str, player: DraftPlayerDep, registry: DraftRegistryDep, request: Request
 ) -> DraftViewResponse:
     if not player.is_host:
         raise NotHostError("Only the host may start the draft")
@@ -345,6 +345,7 @@ async def start_draft(
             if 1 <= get_hero_difficulty_stars(h) <= md.state.max_hero_stars
         ]
         service.start_draft(md.state, eligible, random.Random())
+        _maybe_create_game(request, md)  # all_random leaves nothing to draft or claim
     await broadcast_draft(md, registry)
     return _draft_view(md, player.player_id, player.is_spectator)
 
@@ -355,11 +356,13 @@ async def draft_action(
     body: DraftActionRequest,
     player: DraftPlayerDep,
     registry: DraftRegistryDep,
+    request: Request,
 ) -> DraftViewResponse:
     _reject_spectator(player)
     md = registry.get(draft_id)
     async with md.lock:
         service.apply_action(md.state, player.player_id, body.hero)
+        _maybe_create_game(request, md)  # single_draft picks are the claims
     await broadcast_draft(md, registry)
     return _draft_view(md, player.player_id, player.is_spectator)
 
