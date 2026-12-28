@@ -2041,6 +2041,9 @@ negotiation itself (proposals, votes) is transient — it is **not** part of
 - Proposals expire after 120 seconds (server-configurable via
   `GOA2_OVERRIDE_TIMEOUT_SECONDS`); expiry is a **rejection**.
 - The turn clock is paused while a proposal is open and resumes on resolution.
+- After a rewind in a timed match, the turn it landed on starts again with
+  fresh allowances. Time Banks stay as they were: no refund and no increment.
+  A match rewound after it ended has a `RUNNING` clock again.
 - Propose/vote/cancel are WebSocket-only; there are no REST equivalents.
 
 `family: "pause"` takes no `op` and no `args`, and is accepted only in a timed

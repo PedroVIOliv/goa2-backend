@@ -188,6 +188,47 @@ def begin_shared_turn(
         return False
 
     settle_clock(clock, now_ms)
+    _open_turn(clock, config, round_number=round_number, turn_number=turn_number, now_ms=now_ms)
+    for player in clock.players.values():
+        # A negative bank is a debt: the increment repays it before it refills
+        # the reserve, so an overrun is cleared by playing on rather than
+        # shadowing the player for the rest of the match.
+        credit = config.time_bank_increment_ms
+        repaid = min(player.overrun_ms, credit)
+        player.overrun_ms -= repaid
+        player.time_bank_ms = min(
+            config.max_time_bank_ms,
+            player.time_bank_ms + credit - repaid,
+        )
+    return True
+
+
+def rewind_game_clock(
+    clock: GameClockState,
+    config: TimeControlConfig,
+    *,
+    round_number: int,
+    turn_number: int,
+    now_ms: int,
+) -> None:
+    """Reopen the turn a consensus rewind landed on.
+
+    The turn is played again, so its allowances are fresh. Time Banks are
+    neither refunded nor incremented, and rebuilding the match costs nobody.
+    """
+    clock.status = ClockStatus.RUNNING
+    clock.consecutive_automatic_turns = 0
+    _open_turn(clock, config, round_number=round_number, turn_number=turn_number, now_ms=now_ms)
+
+
+def _open_turn(
+    clock: GameClockState,
+    config: TimeControlConfig,
+    *,
+    round_number: int,
+    turn_number: int,
+    now_ms: int,
+) -> None:
     clock.turn_round = round_number
     clock.turn_number = turn_number
     clock.level_up_round = None
@@ -202,23 +243,12 @@ def begin_shared_turn(
         player.upgrade_allowance_ms = 0
         player.planning_complete = False
         player.planning_locked_by_timeout = False
-        # A negative bank is a debt: the increment repays it before it refills
-        # the reserve, so an overrun is cleared by playing on rather than
-        # shadowing the player for the rest of the match.
-        credit = config.time_bank_increment_ms
-        repaid = min(player.overrun_ms, credit)
-        player.overrun_ms -= repaid
-        player.time_bank_ms = min(
-            config.max_time_bank_ms,
-            player.time_bank_ms + credit - repaid,
-        )
     clock.active_kind = None
     clock.active_hero_ids = []
     clock.active_decision_hero_ids = []
     clock.active_request_id = None
     clock.last_settled_at_ms = now_ms
     clock.revision += 1
-    return True
 
 
 def grant_initiative_bonus(
