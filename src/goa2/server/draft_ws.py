@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from goa2.draft.errors import DraftNotFoundError
+from goa2.draft.models import DraftStatus
 from goa2.server.draft_registry import DraftRegistry, ManagedDraft
 
 router = APIRouter()
@@ -29,8 +30,16 @@ def draft_view_payload(md: ManagedDraft, player_id: str, is_spectator: bool) -> 
             None,
         )
         game_token = md.player_game_tokens.get(player_id)
+    draft = md.state.model_dump(mode="json")
+    if md.state.status is DraftStatus.DRAFTING:
+        # Dealt hands and the picks made from them stay secret until the draft resolves.
+        me = None if is_spectator else player_id
+        draft["offers"] = {pid: hand for pid, hand in draft["offers"].items() if pid == me}
+        for p in draft["players"]:
+            if p["id"] != me:
+                p["claimed_hero"] = None
     return {
-        "draft": md.state.model_dump(mode="json"),
+        "draft": draft,
         "you": you,
         "game_id": md.state.game_id,
         "game_token": game_token,

@@ -54,6 +54,9 @@ class DraftState(BaseModel):
     blue_size: int = 0
     players: list[DraftPlayer] = Field(default_factory=list)
     hero_pool: list[str] = Field(default_factory=list)
+    # player_id -> heroes dealt to that player (single_draft). Clients only receive
+    # their own hand while DRAFTING; see server.draft_ws.draft_view_payload.
+    offers: dict[str, list[str]] = Field(default_factory=dict)
     sequence: list[DraftStep] = Field(default_factory=list)
     current_index: int = 0
     bans: dict[TeamColor, list[str]] = Field(default_factory=_empty_team_lists)

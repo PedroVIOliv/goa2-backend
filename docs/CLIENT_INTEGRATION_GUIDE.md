@@ -1731,7 +1731,8 @@ which drafted hero they will play, and the backend automatically creates the gam
 clients switch to the normal `/games/{id}` flow.
 
 The draft engine is **pluggable** — `GET /drafts/modes` lists available modes. The default mode is
-`sequential_ban_pick`; `simple_draft` is a no-ban snake-pick alternative.
+`sequential_ban_pick`; `simple_draft` is a no-ban snake-pick alternative. `all_random` and
+`single_draft` deal heroes to players instead; see [Dealt modes](#dealt-modes).
 
 > **Note:** Draft lobbies are **in-memory only** — they do not survive a server restart and are
 > not persisted to disk. For live updates, connect the draft WebSocket (see
@@ -1774,10 +1775,10 @@ Send as `Authorization: Bearer <token>`, the same scheme as the game API.
 | `POST /drafts/{id}/randomize-teams` | host | — | Shuffle players evenly into teams (LOBBY only) |
 | `POST /drafts/{id}/captain` | host | `{ "player_id": "p3" }` | Make that player their team's captain (LOBBY only) |
 | `POST /drafts/{id}/start` | host | — | Validate & begin drafting |
-| `POST /drafts/{id}/action` | acting captain | `{ "hero": "Arien" }` | Submit the current ban or pick |
+| `POST /drafts/{id}/action` | acting captain (`single_draft`: any seated player) | `{ "hero": "Arien" }` | Submit the current ban or pick (`single_draft`: pick from your hand) |
 | `POST /drafts/{id}/claim` | player | `{ "hero": "Arien" }` | Claim a drafted hero (CLAIMING) |
 
-**Team sizes are not chosen up front.** Players join and self-select RED/BLUE freely (up to 6
+**Team sizes are not chosen up front.** Players join and self-select RED/BLUE freely (up to 10
 players total); the per-team sizes are simply however many landed on each side, fixed at `start`.
 All match settings (map, game type, draft mode, cheats) default at creation but are
 **host-editable inside the lobby** via `PATCH /drafts/{id}/settings`.
@@ -1829,8 +1830,10 @@ and returns `429` with `Retry-After` when it is spent; see
 counting again.
 
 At `start`, the number of **assigned** players (those on a team) must be a supported match size
-(2, 4, 5, or 6) — otherwise `start` returns `400`. Each team must have at least one player and a
-captain. Team sizes may be uneven (e.g. 2 vs 3 for a 5-player game).
+(2, 4, 5, 6, 8, or 10) — otherwise `start` returns `400`. Each team must have at least one player
+and a captain. Team sizes may be uneven (e.g. 2 vs 3 for a 5-player game). The lobby does not
+match the map to the player count: 8- and 10-player games are meant for double-lane maps, and
+picking one is up to the host.
 
 Available draft modes:
 
@@ -1839,6 +1842,8 @@ Available draft modes:
 | `sequential_ban_pick` | Ban pair before each pick pair; see the table below. |
 | `simple_draft` | No bans. Team A picks 1, Team B picks 2, then teams alternate up to 2 picks until both rosters are full. |
 | `chaos` | A random subset of the roster is the entire draft. See [Chaos Draft](#chaos-draft). |
+| `all_random` | No draft. Every seated player is dealt one random hero and the game is created by `start`. See [Dealt modes](#dealt-modes). |
+| `single_draft` | No turn order. Every seated player is dealt 3 heroes and secretly picks one. See [Dealt modes](#dealt-modes). |
 
 `sequential_ban_pick` resolves draft rounds relative to `first_team` (Team A) and the other team
 (Team B):
@@ -1848,6 +1853,8 @@ Available draft modes:
 | 1 | Team A, Team B | Team A, Team B |
 | 2 | Team B, Team A | Team B, Team A |
 | 3 | Team A, Team B | Team B, Team A |
+| 4 | Team B, Team A | Team B, Team A |
+| 5 | Team A, Team B | Team B, Team A |
 
 Only the rounds needed to fill the larger team are emitted. In uneven drafts, both teams still
 make the round's bans, but a team that already has enough picked heroes skips that round's pick.
@@ -1893,11 +1900,25 @@ formula, so read `sequence` rather than deriving it.
 `CLAIMING` is unchanged: picks accumulate in `picks[TEAM]` as a team pool, and each player then
 claims one of them.
 
-> **4v4 and 5v5 are not yet reachable.** The lobby caps at 6 players, so only 2v2 and 3v3 can be
-> assembled today. The rounds 4 and 5 rows above are implemented and tested ahead of that: the
-> pool formula and the equal-teams rule already generalise, so enabling those brackets means
-> raising the lobby cap *and* restricting them to double-lane maps, which are the only maps that
-> seat 8 or 10 players.
+### Dealt modes
+
+`all_random` and `single_draft` have no captains' draft: `sequence`, `hero_pool`, `bans` and
+`picks` stay empty and `first_team` stays `null` (the created game flips its own Tie Breaker
+coin). Heroes are dealt without repeats from the roster allowed by `max_hero_stars`; `start`
+returns `409` when that roster is too small (one hero per seated player for `all_random`, three
+for `single_draft`). `CLAIMING` is never observable in either mode.
+
+- **`all_random`** — `start` sets every seated player's `claimed_hero` and creates the game in
+  the same call, so its response (and the `STATE_UPDATE` it broadcasts) is already `COMPLETE`.
+- **`single_draft`** — `start` moves to `DRAFTING` and fills `offers`, a map of
+  `player_id -> [hero, hero, hero]`. Every seated player submits `POST /drafts/{id}/action` with
+  one hero from their own hand, in any order; a hero outside it returns `409`. A player may
+  submit again to change their pick until the last player has picked, at which point the game
+  is created and the draft is `COMPLETE`.
+
+While `single_draft` is `DRAFTING`, the view is scoped: `offers` contains only the caller's own
+entry (none for spectators), and every other player's `claimed_hero` reads `null`. `you` carries
+the caller's own pick. Everything is revealed once the draft is `COMPLETE`.
 
 ### Draft view shape
 
@@ -1919,6 +1940,7 @@ Every mutating endpoint and `GET /drafts/{id}` return a `DraftViewResponse`:
        "is_host": true, "is_captain": true, "claimed_hero": null}
     ],
     "hero_pool": ["Arien", "Wasp", "..."],
+    "offers": {},
     "sequence": [
       {"index": 0, "action": "BAN", "team": "RED"},
       {"index": 1, "action": "BAN", "team": "BLUE"},
@@ -1942,12 +1964,15 @@ Every mutating endpoint and `GET /drafts/{id}` return a `DraftViewResponse`:
 }
 ```
 
-- `draft` is public (identical for all callers) — all bans/picks are visible to everyone.
+- `draft` is public (identical for all callers) — all bans/picks are visible to everyone. The
+  one exception is `single_draft` while `DRAFTING`; see [Dealt modes](#dealt-modes).
+- `offers` is empty outside `single_draft`.
 - `red_size`/`blue_size` are `0` during `LOBBY` (sizes aren't decided yet); they are set from
   team membership when the draft starts. During `LOBBY`, derive the live counts from `players`.
 - `cheats` reflects the current (host-editable) cheat setting; it flows into the created game.
 - `first_team` is the coin-flip winner (Team A), set when the draft starts. It is the *same*
   coin as the match's Tie Breaker: the created game begins with `tie_breaker_team == first_team`.
+  It stays `null` in the dealt modes, which have no draft order.
 - `you` is the caller's own player record (omitted/`null` for spectators).
 - Once `status` is `COMPLETE`, `game_id` is set, and a player calling `GET /drafts/{id}` with
   their own token also receives their `game_token`. Use these to switch to the normal game flow:
@@ -1957,7 +1982,8 @@ Every mutating endpoint and `GET /drafts/{id}` return a `DraftViewResponse`:
 
 To know whose turn it is during `DRAFTING`, read `sequence[current_index]`: the `team` field
 tells you which team acts, and its captain (the player with `is_captain: true` on that team)
-must submit the next `action`.
+must submit the next `action`. An empty `sequence` during `DRAFTING` means `single_draft`:
+there are no turns.
 
 ### Draft WebSocket
 
@@ -2006,7 +2032,7 @@ In addition to the standard error shape (`{"detail": "..."}`), draft endpoints c
 |--------|-------|
 | `403` | Non-host called a host-only action; wrong captain called `action`; spectator attempted a mutation |
 | `404` | Unknown `draft_id` or `player_id` |
-| `409` | Lobby full; wrong draft phase; hero already banned/picked; hero not claimable |
+| `409` | Lobby full; wrong draft phase; hero already banned/picked; hero not dealt to you; hero not claimable; roster too small to start |
 | `400` | Invalid team; unsupported player count; unknown map or draft mode |
 
 ---

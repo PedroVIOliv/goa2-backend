@@ -14,7 +14,7 @@ from goa2.draft.errors import (
     NotActingCaptainError,
 )
 from goa2.draft.models import DraftActionType, DraftStatus
-from goa2.draft.modes import DRAFT_MODES, ChaosDraftMode, get_mode
+from goa2.draft.modes import DRAFT_MODES, ChaosDraftMode, available_heroes, get_mode
 
 ROSTER = [f"Hero{i:02d}" for i in range(32)]
 
@@ -245,10 +245,10 @@ def test_full_chaos_draft_ends_in_claiming_with_four_heroes_unused():
     while st.status is DraftStatus.DRAFTING:
         step = st.sequence[st.current_index]
         actor = next(p for p in st.players if p.team is step.team)
-        service.apply_action(st, actor.id, service.available_heroes(st)[0])
+        service.apply_action(st, actor.id, available_heroes(st)[0])
 
     assert st.status is DraftStatus.CLAIMING
-    assert len(service.available_heroes(st)) == 4
+    assert len(available_heroes(st)) == 4
     assert len(st.picks[TeamColor.RED]) == len(st.picks[TeamColor.BLUE]) == 2
     assert len(st.bans[TeamColor.RED]) == len(st.bans[TeamColor.BLUE]) == 2
 
@@ -258,7 +258,7 @@ def test_claiming_still_assigns_from_the_team_pool():
     while st.status is DraftStatus.DRAFTING:
         step = st.sequence[st.current_index]
         actor = next(p for p in st.players if p.team is step.team)
-        service.apply_action(st, actor.id, service.available_heroes(st)[0])
+        service.apply_action(st, actor.id, available_heroes(st)[0])
 
     for team in (TeamColor.RED, TeamColor.BLUE):
         members = [p for p in st.players if p.team is team]

@@ -1,18 +1,33 @@
 from __future__ import annotations
 
 import random
-from abc import ABC, abstractmethod
 
 from goa2.domain.models import TeamColor
-from goa2.draft.errors import InvalidDraftPhaseError
-from goa2.draft.models import DraftActionType, DraftStep
+from goa2.draft.errors import (
+    HeroUnavailableError,
+    InvalidDraftPhaseError,
+    NotActingCaptainError,
+)
+from goa2.draft.models import DraftActionType, DraftPlayer, DraftState, DraftStatus, DraftStep
 
 
 def _other(team: TeamColor) -> TeamColor:
     return TeamColor.BLUE if team is TeamColor.RED else TeamColor.RED
 
 
-class DraftMode(ABC):
+def available_heroes(state: DraftState) -> list[str]:
+    taken = set(state.bans[TeamColor.RED]) | set(state.bans[TeamColor.BLUE])
+    taken |= set(state.picks[TeamColor.RED]) | set(state.picks[TeamColor.BLUE])
+    return [h for h in state.hero_pool if h not in taken]
+
+
+class DraftMode:
+    """A draft mode owns the DRAFTING phase: `start` enters it, `apply` advances it.
+
+    The defaults run a captain draft over `hero_pool` and `build_sequence`; a mode
+    whose players act for themselves overrides `start` and `apply` instead.
+    """
+
     name: str
     description: str
 
@@ -26,10 +41,44 @@ class DraftMode(ABC):
     ) -> list[str]:
         return list(all_heroes)
 
-    @abstractmethod
     def build_sequence(
         self, red_size: int, blue_size: int, first_team: TeamColor
-    ) -> list[DraftStep]: ...
+    ) -> list[DraftStep]:
+        raise NotImplementedError
+
+    def start(self, state: DraftState, all_heroes: list[str], rng: random.Random) -> None:
+        """Leave LOBBY. Teams are validated and `red_size`/`blue_size` are set."""
+        state.hero_pool = self.hero_pool(
+            all_heroes, red_size=state.red_size, blue_size=state.blue_size, rng=rng
+        )
+        state.first_team = rng.choice([TeamColor.RED, TeamColor.BLUE])
+        state.sequence = self.build_sequence(state.red_size, state.blue_size, state.first_team)
+        # Every ban and pick consumes one hero; reject a start the pool can't fill.
+        if len(state.hero_pool) < len(state.sequence):
+            raise InvalidDraftPhaseError(
+                f"Only {len(state.hero_pool)} heroes at ≤{state.max_hero_stars}★, "
+                f"but this draft needs {len(state.sequence)} (bans + picks). "
+                f"Raise the star cap or use fewer players/bans."
+            )
+        state.current_index = 0
+        state.status = DraftStatus.DRAFTING
+
+    def apply(self, state: DraftState, player: DraftPlayer, hero: str) -> None:
+        """One DRAFTING action by `player`; sets CLAIMING once the draft is done."""
+        step = state.sequence[state.current_index]
+        if not (player.is_captain and player.team is step.team):
+            raise NotActingCaptainError(
+                f"Only team {step.team.value}'s captain may act on this step"
+            )
+        if hero not in available_heroes(state):
+            raise HeroUnavailableError(f"Hero '{hero}' is not available")
+        if step.action is DraftActionType.BAN:
+            state.bans[step.team].append(hero)
+        else:
+            state.picks[step.team].append(hero)
+        state.current_index += 1
+        if state.current_index >= len(state.sequence):
+            state.status = DraftStatus.CLAIMING
 
 
 class SequentialBanPickMode(DraftMode):
@@ -90,12 +139,6 @@ _FIRST_SLOT = "A"  # the coin-flip winner
 # order) in coin-flip-relative slots, and an n-vs-n draft uses the first n rounds.
 # Hand-authored — the ban order alternates except in the last round, and the pick
 # order does not track the ban order, so no formula states this more clearly.
-#
-# Rounds 4 and 5 are unreachable while service.MAX_PLAYERS caps the lobby at 6.
-# They are kept so raising that cap is most of what 4v4/5v5 needs: the pool
-# formula and the equal-teams rule already generalise, but 8- and 10-player games
-# only seat on double-lane maps, so lifting the cap also means gating those
-# brackets on a map that supports them.
 _CHAOS_ROUNDS: list[tuple[str, str]] = [
     ("AB", "AB"),
     ("BA", "BA"),
@@ -168,10 +211,56 @@ class ChaosDraftMode(DraftMode):
         return steps
 
 
+def _deal(
+    state: DraftState, all_heroes: list[str], rng: random.Random, per_player: int
+) -> list[tuple[DraftPlayer, list[str]]]:
+    """Deal `per_player` distinct heroes to every player on a team."""
+    players = [p for p in state.players if p.team is not None]
+    need = per_player * len(players)
+    if len(all_heroes) < need:
+        raise InvalidDraftPhaseError(
+            f"Only {len(all_heroes)} heroes at ≤{state.max_hero_stars}★, but dealing "
+            f"{per_player} to each of {len(players)} players needs {need}. Raise the star cap."
+        )
+    dealt = rng.sample(all_heroes, need)
+    return [(p, dealt[i * per_player : (i + 1) * per_player]) for i, p in enumerate(players)]
+
+
+class AllRandomMode(DraftMode):
+    name = "all_random"
+    description = "Every player is dealt one random hero and the game starts at once."
+
+    def start(self, state: DraftState, all_heroes: list[str], rng: random.Random) -> None:
+        for player, (hero,) in _deal(state, all_heroes, rng, 1):
+            player.claimed_hero = hero
+        state.status = DraftStatus.CLAIMING  # nothing left to choose
+
+
+class SingleDraftMode(DraftMode):
+    name = "single_draft"
+    description = (
+        "Every player is dealt 3 heroes in secret and picks one; "
+        "picks are revealed when the game starts."
+    )
+
+    def start(self, state: DraftState, all_heroes: list[str], rng: random.Random) -> None:
+        state.offers = {p.id: hand for p, hand in _deal(state, all_heroes, rng, 3)}
+        state.status = DraftStatus.DRAFTING
+
+    def apply(self, state: DraftState, player: DraftPlayer, hero: str) -> None:
+        if hero not in state.offers.get(player.id, []):
+            raise HeroUnavailableError(f"Hero '{hero}' was not dealt to you")
+        player.claimed_hero = hero  # hidden from the others, so it may still change
+        if all(p.claimed_hero for p in state.players if p.id in state.offers):
+            state.status = DraftStatus.CLAIMING
+
+
 DRAFT_MODES: dict[str, DraftMode] = {
     SequentialBanPickMode().name: SequentialBanPickMode(),
     SimpleDraftMode().name: SimpleDraftMode(),
     ChaosDraftMode().name: ChaosDraftMode(),
+    AllRandomMode().name: AllRandomMode(),
+    SingleDraftMode().name: SingleDraftMode(),
 }
 
 

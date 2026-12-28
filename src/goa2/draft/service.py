@@ -9,18 +9,16 @@ from goa2.draft.errors import (
     ChaosRequiresFullRosterError,
     DraftFullError,
     HeroNotClaimableError,
-    HeroUnavailableError,
     InvalidDraftPhaseError,
     InvalidTeamError,
-    NotActingCaptainError,
     PlayerNotFoundError,
 )
-from goa2.draft.models import DraftActionType, DraftPlayer, DraftState, DraftStatus
+from goa2.draft.models import DraftPlayer, DraftState, DraftStatus
 from goa2.draft.modes import get_mode
 
-# Hard cap on lobby size — the engine's largest supported bracket is 6 players.
+# Hard cap on lobby size — the engine's largest supported bracket is 10 players (5v5).
 # Team sizes are not preset; they emerge from who joins each side.
-MAX_PLAYERS = 6
+MAX_PLAYERS = 10
 UNSET = object()
 
 CHAOS_MODE = "chaos"
@@ -197,42 +195,12 @@ def start_draft(state: DraftState, all_heroes: list[str], rng: random.Random) ->
     _require_full_roster_for_chaos(state.draft_mode, state.max_hero_stars)
     state.red_size = red
     state.blue_size = blue
-    mode = get_mode(state.draft_mode)
-    state.hero_pool = mode.hero_pool(all_heroes, red_size=red, blue_size=blue, rng=rng)
-    state.first_team = rng.choice([TeamColor.RED, TeamColor.BLUE])
-    state.sequence = mode.build_sequence(state.red_size, state.blue_size, state.first_team)
-    # Every ban and pick consumes one hero; reject a start the pool can't fill.
-    if len(state.hero_pool) < len(state.sequence):
-        raise InvalidDraftPhaseError(
-            f"Only {len(state.hero_pool)} heroes at ≤{state.max_hero_stars}★, "
-            f"but this draft needs {len(state.sequence)} (bans + picks). "
-            f"Raise the star cap or use fewer players/bans."
-        )
-    state.current_index = 0
-    state.status = DraftStatus.DRAFTING
-
-
-def available_heroes(state: DraftState) -> list[str]:
-    taken = set(state.bans[TeamColor.RED]) | set(state.bans[TeamColor.BLUE])
-    taken |= set(state.picks[TeamColor.RED]) | set(state.picks[TeamColor.BLUE])
-    return [h for h in state.hero_pool if h not in taken]
+    get_mode(state.draft_mode).start(state, all_heroes, rng)
 
 
 def apply_action(state: DraftState, player_id: str, hero: str) -> None:
     _require_phase(state, DraftStatus.DRAFTING)
-    step = state.sequence[state.current_index]
-    player = get_player(state, player_id)
-    if not (player.is_captain and player.team is step.team):
-        raise NotActingCaptainError(f"Only team {step.team.value}'s captain may act on this step")
-    if hero not in available_heroes(state):
-        raise HeroUnavailableError(f"Hero '{hero}' is not available")
-    if step.action is DraftActionType.BAN:
-        state.bans[step.team].append(hero)
-    else:
-        state.picks[step.team].append(hero)
-    state.current_index += 1
-    if state.current_index >= len(state.sequence):
-        state.status = DraftStatus.CLAIMING
+    get_mode(state.draft_mode).apply(state, get_player(state, player_id), hero)
 
 
 def claim_hero(state: DraftState, player_id: str, hero: str) -> None:

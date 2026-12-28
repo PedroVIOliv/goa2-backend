@@ -52,8 +52,9 @@ def test_create_adds_host_as_player_one():
 
 def test_join_full_lobby_rejected():
     st = _lobby_2v2()  # 4 players
-    service.join(st, "Eve")
-    service.join(st, "Frank")  # now at MAX_PLAYERS (6)
+    for i in range(service.MAX_PLAYERS - 4):
+        service.join(st, f"Extra{i}")
+    assert len(st.players) == 10  # 5v5 is the largest bracket
     with pytest.raises(DraftFullError):
         service.join(st, "Grace")
 
