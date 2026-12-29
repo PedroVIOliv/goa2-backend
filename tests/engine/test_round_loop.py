@@ -24,6 +24,27 @@ def test_turn_increment():
     assert state.phase == GamePhase.PLANNING
 
 
+def test_turn_ends_when_the_last_hero_to_act_has_no_card():
+    from goa2.data.heroes.mrak import create_mrak
+
+    hero = create_mrak()
+    hero.team = TeamColor.RED
+    hero.hand = [hero.deck[0]]
+    state = GameState(
+        board=Board(),
+        teams={TeamColor.RED: Team(color=TeamColor.RED, heroes=[hero], minions=[])},
+        turn=1,
+        phase=GamePhase.RESOLUTION,
+        unresolved_hero_ids=[hero.id],
+    )
+
+    resolve_next_action(state)
+
+    assert state.turn == 2
+    assert state.unresolved_hero_ids == []
+    assert hero.played_cards == [None]
+
+
 def test_round_end_transition():
     """Verify Turn 4 -> End Phase -> Round 2."""
     state = GameState(

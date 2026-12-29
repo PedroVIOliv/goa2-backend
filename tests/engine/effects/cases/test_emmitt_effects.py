@@ -380,12 +380,14 @@ class TestTimeCapsule:
 @pytest.mark.effect_flow
 class TestFutureProof:
     def _state(self):
+        from ..builders import skill_card
+
         state = (
             EffectScenarioBuilder()
             .line_board(10)
             .red_hero("hero_emmitt", at=(0, 0, 0), current_card=hero_card("Emmitt", "future_proof"))
             .red_hero("hero_ally", at=(2, 0, -2))
-            .blue_hero("hero_enemy", at=(5, 0, -5))
+            .blue_hero("hero_enemy", at=(5, 0, -5), current_card=skill_card("enemy_turn"))
             .with_actor("hero_emmitt")
             .build()
         )
@@ -397,7 +399,7 @@ class TestFutureProof:
         run.expect_input("CHOOSE_ACTION").choose("SKILL")
         run.expect_input("SELECT_NUMBER")  # choose-one branch
         run.choose(2)  # immunity
-        run.finish()
+        run.expect_input("CHOOSE_ACTION")
 
         auras = [
             e
@@ -420,7 +422,7 @@ class TestFutureProof:
         run = run_card(state, "hero_emmitt", finalize_turn=True)
         run.expect_input("CHOOSE_ACTION").choose("SKILL")
         run.expect_input("SELECT_NUMBER").choose(2)
-        run.finish()
+        run.expect_input("CHOOSE_ACTION")
         state.unresolved_hero_ids = []
         end_turn(state)
         state.current_actor_id = "hero_enemy"
@@ -553,11 +555,13 @@ class TestReversedInitiativePrimitive:
 @pytest.mark.effect_flow
 class TestReverseTime:
     def _state(self, with_target: bool = True):
+        from ..builders import skill_card
+
         builder = (
             EffectScenarioBuilder()
             .line_board(8)
             .red_hero("hero_emmitt", at=(0, 0, 0), current_card=hero_card("Emmitt", "reverse_time"))
-            .blue_hero("hero_far", at=(5, 0, -5))
+            .blue_hero("hero_far", at=(5, 0, -5), current_card=skill_card("far_turn"))
             .with_actor("hero_emmitt")
         )
         if with_target:
@@ -569,7 +573,7 @@ class TestReverseTime:
         run = run_card(state, "hero_emmitt", finalize_turn=True)
         run.expect_input("CHOOSE_ACTION").choose("ATTACK")
         run.expect_input("SELECT_UNIT").choose("minion_target")
-        run.finish()
+        run.expect_input("CHOOSE_ACTION")
 
         reversals = [
             e for e in state.active_effects if e.effect_type == EffectType.REVERSED_INITIATIVE
@@ -582,7 +586,7 @@ class TestReverseTime:
         state = self._state(with_target=False)
         run = run_card(state, "hero_emmitt", finalize_turn=True)
         run.expect_input("CHOOSE_ACTION").choose("ATTACK")
-        run.finish()  # no adjacent unit → mandatory targeting fails → abort
+        run.expect_input("CHOOSE_ACTION")  # no adjacent unit → mandatory targeting fails → abort
         assert not [
             e for e in state.active_effects if e.effect_type == EffectType.REVERSED_INITIATIVE
         ]
@@ -595,7 +599,7 @@ class TestReverseTime:
         run = run_card(state, "hero_emmitt", finalize_turn=True)
         run.expect_input("CHOOSE_ACTION").choose("ATTACK")
         run.expect_input("SELECT_UNIT").choose("minion_target")
-        run.finish()
+        run.expect_input("CHOOSE_ACTION")
         assert any(e.effect_type == EffectType.REVERSED_INITIATIVE for e in state.active_effects)
 
         state.current_actor_id = "hero_far"
