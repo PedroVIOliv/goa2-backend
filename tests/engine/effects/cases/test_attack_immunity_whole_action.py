@@ -25,7 +25,7 @@ from goa2.engine.effect_manager import EffectManager
 from goa2.engine.stats import get_computed_stat
 from goa2.engine.steps.effects import CreateEffectStep
 
-from ..builders import EffectScenarioBuilder, hero_card
+from ..builders import EffectScenarioBuilder, hero_card, skill_card
 from ..runner import run_card
 
 
@@ -209,7 +209,7 @@ def test_magnetic_dagger_does_not_bind_hero_immune_to_basic_attacks() -> None:
         .with_hexes([(0, 0, 0), (1, 0, -1), (0, 1, -1), (-1, 1, 0)])
         .red_hero("hero_wasp", at=(0, 0, 0), current_card=hero_card("Wasp", "magnetic_dagger"))
         .blue_minion("blue_minion", at=(1, 0, -1))
-        .blue_hero("hero_gydion", at=(0, 1, -1))
+        .blue_hero("hero_gydion", at=(0, 1, -1), current_card=skill_card("gydion_turn"))
         .blue_hero("hero_brogan", at=(-1, 1, 0))
         .with_actor("hero_wasp")
         .build()
@@ -220,7 +220,7 @@ def test_magnetic_dagger_does_not_bind_hero_immune_to_basic_attacks() -> None:
     run.expect_input(InputRequestType.CHOOSE_ACTION)
     run.choose("ATTACK").expect_input(InputRequestType.SELECT_UNIT)
     run.choose("blue_minion")
-    run.finish()
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
 
     assert not state.validator.can_be_placed(state, "hero_brogan", "hero_gydion").allowed
     assert state.validator.can_be_placed(state, "hero_gydion", "hero_brogan").allowed

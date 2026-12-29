@@ -372,6 +372,14 @@ def resolve_next_action(state: GameState):
     Dynamically identifies the next actor based on current initiatives.
     Follows Rule: "After each action... re-identify the player with Highest Initiative".
     """
+    # A hero whose card left the turn slot before they acted has nothing to resolve.
+    for h_id in list(state.unresolved_hero_ids):
+        hero = state.get_hero(h_id)
+        if hero is None or hero.current_turn_card is None:
+            state.unresolved_hero_ids.remove(h_id)
+            if hero is not None:
+                hero.resolve_current_card(turn_number=state.turn)
+
     if not state.unresolved_hero_ids:
         logger.info("All cards resolved. Turn complete.")
         end_turn(state)
@@ -397,9 +405,6 @@ def resolve_next_action(state: GameState):
             total_init = get_computed_stat(state, h_id, StatType.INITIATIVE, base_init)
 
             candidates.append((h_id, total_init))
-
-    if not candidates:
-        return
 
     # 2. Sort Descending — unless Reverse Time inverts the order. Same
     # predicate the player-facing queue uses, so UI and engine never disagree.
