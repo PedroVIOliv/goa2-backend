@@ -33,6 +33,7 @@ from goa2.domain.models.effect import (
     EffectType,
     Shape,
 )
+from goa2.domain.rules_version import CARD_LOCATION_RULES
 from goa2.domain.types import BoardEntityID
 from goa2.engine.handler import process_stack, push_steps
 from goa2.engine.rules import is_immune
@@ -171,6 +172,22 @@ class TestTurnDiscardLog:
         state.unresolved_hero_ids = []
         end_turn(state)
         assert state.turn_discard_log == {}
+
+    @pytest.mark.parametrize(
+        ("rules_version", "carries_over"),
+        [(CARD_LOCATION_RULES, False), (CARD_LOCATION_RULES - 1, True)],
+    )
+    def test_end_of_turn_discards_belong_to_the_turn_that_ended(self, rules_version, carries_over):
+        from goa2.engine.phases import start_revelation_phase
+
+        from ..builders import skill_card
+
+        state, _hero, card = self._state_with_hand()
+        state.rules_version = rules_version
+        state.turn_discard_log = {"hero_a": [card.id]}
+        state.pending_inputs = {"hero_a": skill_card("played_card")}
+        start_revelation_phase(state)
+        assert bool(state.turn_discard_log) == carries_over
 
 
 # =============================================================================
@@ -324,6 +341,23 @@ class TestTimeCapsule:
         # Cards discarded on earlier turns stay put
         assert "em_old" in [c.id for c in emmitt.discard_pile]
         assert "al_old" in [c.id for c in ally.discard_pile]
+
+    def test_card_discarded_this_turn_is_retrieved_from_the_turn_slot(self):
+        from ..builders import skill_card
+
+        state = _capsule_state()
+        ally = state.get_hero("hero_ally")
+        ally.current_turn_card = skill_card("al_turn")
+        state.turn_discard_log["hero_ally"] = ["al_turn"]
+
+        run = run_card(state, "hero_emmitt")
+        run.expect_input("CHOOSE_ACTION").choose("SKILL")
+        run.expect_input("SELECT_NUMBER").choose(1)
+        run.expect_input("SELECT_NUMBER").choose(1)
+        run.finish()
+
+        assert "al_turn" in [c.id for c in ally.hand]
+        assert ally.current_turn_card is None
 
     def test_decline_is_all_or_nothing(self):
         state = _capsule_state()

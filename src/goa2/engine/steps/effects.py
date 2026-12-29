@@ -233,7 +233,7 @@ class CreateEffectStep(GameStep):
             named_color=named_color,
         )
 
-        if effect.id in existing_effect_ids:
+        if effect is None or effect.id in existing_effect_ids:
             return StepResult(is_finished=True)
 
         source = str(state.current_actor_id) if state.current_actor_id else "system"

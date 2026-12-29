@@ -15,7 +15,11 @@ from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequestType
 from goa2.domain.models import ActionType, SpawnType, StatType
 from goa2.domain.models.effect import AffectsFilter, DurationType, EffectScope, EffectType, Shape
-from goa2.domain.rules_version import EMPTY_MEANS_NOT_OBSTACLE, SHARED_ACTION_LIFECYCLE
+from goa2.domain.rules_version import (
+    CARD_LOCATION_RULES,
+    EMPTY_MEANS_NOT_OBSTACLE,
+    SHARED_ACTION_LIFECYCLE,
+)
 from goa2.engine.effect_manager import EffectManager
 from goa2.engine.handler import process_stack
 
@@ -120,6 +124,38 @@ def test_swift_justice_forced_movement_ignores_items_before_rules_version() -> N
     run.expect_input(InputRequestType.SELECT_HEX)
     assert run.latest_request is not None
     assert [o.metadata["hex"] for o in run.latest_request.options] == [{"q": 5, "r": 0, "s": -5}]
+
+
+@pytest.mark.effect_flow
+@pytest.mark.parametrize(
+    ("rules_version", "retrieved", "has_shield"),
+    [
+        (CARD_LOCATION_RULES, "rock_solid", False),
+        (CARD_LOCATION_RULES, "SKIP", True),
+        (CARD_LOCATION_RULES - 1, "rock_solid", True),
+    ],
+)
+def test_forced_rock_solid_starts_no_shield_from_the_hand(
+    rules_version, retrieved, has_shield
+) -> None:
+    state = _swift_justice_state(board_length=7)
+    state.rules_version = rules_version
+    defender = state.get_hero("hero_defender")
+    rock_solid = hero_card("Mrak", "rock_solid")
+    defender.deck.append(rock_solid)
+    defender.hand = [rock_solid]
+
+    run = run_card(state, "hero_whisper")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+    run.choose("ATTACK").expect_input(InputRequestType.SELECT_NUMBER)
+    run.choose(1).expect_input(InputRequestType.SELECT_UNIT)
+    run.choose("hero_defender").expect_input(InputRequestType.SELECT_CARD_OR_PASS)
+    run.choose("rock_solid").expect_input(InputRequestType.SELECT_HEX)
+    run.choose(Hex(q=6, r=0, s=-6)).expect_input(InputRequestType.SELECT_CARD)
+    run.choose(retrieved).finish()
+
+    shields = [e for e in state.active_effects if e.effect_type == EffectType.DISCARD_SHIELD]
+    assert bool(shields) == has_shield
 
 
 @pytest.mark.effect_flow

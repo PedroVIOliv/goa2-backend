@@ -12,7 +12,7 @@ from goa2.domain.models.effect import (
     Shape,
 )
 from goa2.domain.models.enums import ActionType, CardState
-from goa2.domain.rules_version import ATTACK_IMMUNITY_COVERS_WHOLE_ACTION
+from goa2.domain.rules_version import ATTACK_IMMUNITY_COVERS_WHOLE_ACTION, CARD_LOCATION_RULES
 
 if TYPE_CHECKING:
     from goa2.domain.state import GameState
@@ -89,7 +89,7 @@ class EffectManager:
         is_active: bool = False,
         origin_action_type: ActionType | None = None,
         **kwargs,
-    ) -> ActiveEffect:
+    ) -> ActiveEffect | None:
         """Create and register a new spatial effect.
 
         Positional origins bind to the physical board entity: a multi-piece
@@ -116,6 +116,14 @@ class EffectManager:
             return existing
 
         card = state.get_card_by_id(source_card_id) if source_card_id else None
+        # A card can retrieve itself before the rest of its text creates an effect.
+        if (
+            card is not None
+            and card.state == CardState.HAND
+            and state.rules_version >= CARD_LOCATION_RULES
+        ):
+            return None
+
         # Dormancy models "played, but not yet resolved": FinalizeHeroTurnStep
         # activates a card's effects when it resolves. That hook only ever fires
         # for a hero's current turn card, so an effect bound to a card that is

@@ -1,7 +1,7 @@
 import logging
 
 from goa2.domain.models import Card, GamePhase
-from goa2.domain.rules_version import THIS_TURN_OUTLASTS_END_OF_TURN
+from goa2.domain.rules_version import CARD_LOCATION_RULES, THIS_TURN_OUTLASTS_END_OF_TURN
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID
 from goa2.engine.handler import push_steps
@@ -225,6 +225,11 @@ def start_revelation_phase(state: GameState):
     """
     state.phase = GamePhase.REVELATION
     logger.info("Revelation phase started.")
+
+    # end_turn clears this log before the end-of-turn effects run, so their
+    # discards are still in it here.
+    if state.rules_version >= CARD_LOCATION_RULES:
+        state.turn_discard_log = {}
 
     state.unresolved_hero_ids = []
 
@@ -480,8 +485,7 @@ def end_turn(state: GameState):
     """
     logger.info("End of turn %s.", state.turn)
 
-    # The turn is over: "discarded this turn" resets. (Discards made by
-    # finishing steps at this boundary land in the next turn's log.)
+    # The turn is over: "discarded this turn" resets.
     state.turn_discard_log = {}
 
     from goa2.engine.effect_manager import EffectManager
