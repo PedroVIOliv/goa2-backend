@@ -24,6 +24,7 @@ from goa2.domain.models import (
     TokenType,
 )
 from goa2.domain.models.enums import StatType
+from goa2.domain.rules_version import CARD_LOCATION_RULES
 from goa2.domain.state import GameState
 from goa2.domain.types import BoardEntityID, HeroID, UnitID
 from goa2.engine import rules
@@ -36,6 +37,15 @@ if TYPE_CHECKING:
     from goa2.engine.steps.selection import MultiSelectStep
 
 logger = logging.getLogger(__name__)
+
+
+def _log_swapped_into_discard(state: GameState, hero: Hero, *cards: Card) -> None:
+    """A card a swap leaves in the discard pile was discarded this turn."""
+    if state.rules_version < CARD_LOCATION_RULES:
+        return
+    for card in cards:
+        if card.state == CardState.DISCARD:
+            state.turn_discard_log.setdefault(hero.id, []).append(card.id)
 
 
 def _fast_travel_has_safe_zone(state: GameState, hero_id: str) -> bool:
@@ -975,6 +985,7 @@ class SwapCardStep(GameStep):
         swapped_out_id = source_card.id
         swapped_in_id = target_card.id
         hero.swap_cards(source_card, target_card)
+        _log_swapped_into_discard(state, hero, source_card, target_card)
 
         from goa2.engine.effect_manager import EffectManager
 
@@ -1046,6 +1057,7 @@ class SwapWithDeckCardStep(GameStep):
         if not outgoing or not self._install_in_place(hero, outgoing, incoming):
             logger.debug(f"   [DECK SWAP] {outgoing_id!r} is not in play for {hero.id}.")
             return StepResult(is_finished=True)
+        _log_swapped_into_discard(state, hero, incoming)
 
         from goa2.engine.effect_manager import EffectManager
 
@@ -1117,6 +1129,7 @@ class SwapItemCardStep(GameStep):
     hero_key: str
     item_card_key: str
     target_card_key: str
+    by_vote: bool = False  # a table correction, so nobody discards anything
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         if self.should_skip(context):
@@ -1166,6 +1179,8 @@ class SwapItemCardStep(GameStep):
         item_card.state = original_state
         item_card.is_facedown = original_facedown
         item_card.played_this_round = original_played_this_round
+        if not self.by_vote:
+            _log_swapped_into_discard(state, hero, item_card)
         target_card.state = CardState.ITEM
         target_card.is_facedown = False
         target_card.played_this_round = False

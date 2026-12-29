@@ -535,9 +535,9 @@ def _apply_swap_item_card(session: GameSession, args: SwapItemCardArgs) -> None:
             f"{args.hero_id} has no {args.color} tier {args.tier} item to swap",
             code="no_item",
         )
-    SwapItemCardStep(hero_key="hero", item_card_key="item", target_card_key="other").resolve(
-        session.state, {"hero": args.hero_id, "item": item.id, "other": other.id}
-    )
+    SwapItemCardStep(
+        hero_key="hero", item_card_key="item", target_card_key="other", by_vote=True
+    ).resolve(session.state, {"hero": args.hero_id, "item": item.id, "other": other.id})
     if item.state == CardState.ITEM:
         raise OverrideRejectedError(
             f"{other.id!r} is not in a zone its item sibling can take", code="swap_failed"
