@@ -494,6 +494,18 @@ def test_swap_item_card_swaps_upgrade_and_item(session):
     assert hero.items.get(new_stat, 0) == 1
 
 
+def test_swap_item_card_in_the_discard_is_not_a_discard(session):
+    hero, chosen_id, other_id = _upgrade_arien(session.state, "RED")
+    hero.discard_card(next(c for c in hero.hand if c.id == chosen_id))
+
+    apply_override_decision(
+        session, "swap_item_card", {"hero_id": "hero_arien", "color": "RED", "tier": "II"}
+    )
+
+    assert other_id in [c.id for c in session.state.get_hero("hero_arien").discard_pile]
+    assert session.state.turn_discard_log == {}
+
+
 def test_swap_item_card_without_item_rejected(session):
     with pytest.raises(OverrideRejectedError) as exc:
         apply_override_decision(

@@ -27,7 +27,7 @@ from goa2.domain.models import (
     RuneType,
     StatType,
 )
-from goa2.domain.rules_version import SIGILS_BIRD_SINGLE_TARGET_PROMPT
+from goa2.domain.rules_version import CARD_LOCATION_RULES, SIGILS_BIRD_SINGLE_TARGET_PROMPT
 from goa2.domain.state import GameState
 from goa2.domain.views import build_view
 from goa2.engine.effect_manager import EffectManager
@@ -1523,8 +1523,14 @@ def test_ancestral_grace_h2_item_card_keeps_resolved_slot_location():
 
 
 @pytest.mark.effect_flow
-def test_ancestral_grace_h3_item_card_keeps_discard_location():
+@pytest.mark.parametrize(
+    ("rules_version", "counts"), [(CARD_LOCATION_RULES, True), (CARD_LOCATION_RULES - 1, False)]
+)
+def test_ancestral_grace_h3_item_card_placed_in_the_discard_was_discarded_this_turn(
+    rules_version, counts
+):
     state = _ancestral_state("ancestral_grace", runes={1: RuneType.BIRD})
+    state.rules_version = rules_version
     ally, item_card, target = _ally_cards(state)
     item_card.state = CardState.ITEM
     target.state = CardState.DISCARD
@@ -1539,6 +1545,7 @@ def test_ancestral_grace_h3_item_card_keeps_discard_location():
     assert ally.discard_pile == [item_card]
     assert item_card.state == CardState.DISCARD
     assert target.state == CardState.ITEM
+    assert (item_card.id in state.turn_discard_log.get("hero_ally", [])) == counts
 
 
 @pytest.mark.effect_flow

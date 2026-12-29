@@ -19,6 +19,7 @@ import pytest
 from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequestType
 from goa2.domain.models import ActionType, Card, CardColor, CardState, CardTier
+from goa2.domain.rules_version import CARD_LOCATION_RULES
 from goa2.domain.views import build_view
 
 from ..builders import EffectScenarioBuilder
@@ -152,6 +153,27 @@ def test_bushido_h3_gold_in_the_discard_is_replaced_facedown():
     assert taka.discard_pile == [sting]
     assert sting.state == CardState.DISCARD and sting.is_facedown is True
     assert float_card.state == CardState.DECK
+
+
+@pytest.mark.effect_flow
+@pytest.mark.parametrize(
+    ("rules_version", "counts"), [(CARD_LOCATION_RULES, True), (CARD_LOCATION_RULES - 1, False)]
+)
+def test_bushido_gold_placed_in_the_discard_was_discarded_this_turn(rules_version, counts):
+    state = gold_state("bushido")
+    state.rules_version = rules_version
+    taka = state.get_hero(TAKAHIDE)
+    float_card = deck_card(taka, "float_like_a_butterfly")
+    taka.hand.remove(float_card)
+    float_card.state = CardState.DISCARD
+    taka.discard_pile = [float_card]
+
+    run = run_card(state, TAKAHIDE)
+    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
+    run.expect_input(InputRequestType.SELECT_CARD).choose("sting_like_a_bee")
+    run.finish()
+
+    assert ("sting_like_a_bee" in state.turn_discard_log.get(TAKAHIDE, [])) == counts
 
 
 @pytest.mark.effect_flow

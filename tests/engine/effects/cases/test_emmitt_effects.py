@@ -359,6 +359,33 @@ class TestTimeCapsule:
         assert "al_turn" in [c.id for c in ally.hand]
         assert ally.current_turn_card is None
 
+    @pytest.mark.parametrize(
+        ("rules_version", "comes_back"),
+        [(CARD_LOCATION_RULES, True), (CARD_LOCATION_RULES - 1, False)],
+    )
+    def test_card_swapped_into_the_discard_was_discarded_this_turn(self, rules_version, comes_back):
+        from goa2.engine.steps import SwapCardStep
+
+        from ..builders import skill_card
+
+        state = _capsule_state()
+        state.rules_version = rules_version
+        ally = state.get_hero("hero_ally")
+        ally.current_turn_card = skill_card("al_turn")
+        state.execution_context["ally"] = "hero_ally"
+        push_steps(state, [SwapCardStep(target_card_id="al_old", context_hero_id_key="ally")])
+        process_stack(state)
+        assert "al_turn" in [c.id for c in ally.discard_pile]
+
+        run = run_card(state, "hero_emmitt")
+        run.expect_input("CHOOSE_ACTION").choose("SKILL")
+        run.expect_input("SELECT_NUMBER").choose(1)
+        run.expect_input("SELECT_NUMBER").choose(1)
+        run.finish()
+
+        assert ("al_turn" in [c.id for c in ally.hand]) == comes_back
+        assert ally.current_turn_card.id == "al_old"
+
     def test_decline_is_all_or_nothing(self):
         state = _capsule_state()
         run = run_card(state, "hero_emmitt")
