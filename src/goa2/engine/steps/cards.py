@@ -2447,7 +2447,11 @@ class ResolveUpgradesStep(GameStep):
                 # actually earned (has a pending slot) and was actually offered
                 # (a legal option) — otherwise a client could grant a free extra
                 # upgrade or skip tiers to a higher-tier deck card.
-                if hero_id and card_id and self._is_legal_upgrade(state, hero_id, card_id):
+                if (
+                    isinstance(hero_id, str)
+                    and isinstance(card_id, str)
+                    and self._is_legal_upgrade(state, hero_id, card_id)
+                ):
                     apply_hero_upgrade(state, hero_id, card_id)
             self.pending_input = None
 
