@@ -630,3 +630,22 @@ def test_no_level_up_leaves_no_snapshot(upgrade_state):
     process_stack(upgrade_state)
 
     assert upgrade_state.upgrade_reveal_snapshot == {}
+
+
+@pytest.mark.parametrize("card_id", [["r2a"], {"id": "r2a"}, 5])
+def test_malformed_card_id_asks_again_and_keeps_the_phase_open(upgrade_state, card_id):
+    upgrade_state.pending_upgrades = {"h1": 1}
+    push_steps(upgrade_state, [ResolveUpgradesStep()])
+    request = process_stack(upgrade_state).input_request
+    offered = request.to_dict()["players"]["h1"]["options"][0]["pair"][0]
+
+    upgrade_state.execution_stack[-1].pending_input = {
+        "selection": {"hero_id": "h1", "card_id": card_id}
+    }
+    assert process_stack(upgrade_state).input_request is not None
+
+    upgrade_state.execution_stack[-1].pending_input = {
+        "selection": {"hero_id": "h1", "card_id": offered}
+    }
+    process_stack(upgrade_state)
+    assert not upgrade_state.pending_upgrades
