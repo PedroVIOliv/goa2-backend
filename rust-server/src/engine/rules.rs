@@ -696,7 +696,8 @@ fn static_barrier_blocks(
                 return false;
             }
             let origin = e.barrier_origin.unwrap_or(e.source);
-            let (Some(origin_t), Some(actor_t)) = (st.tile_of(origin), st.tile_of(actor)) else {
+            // `get_position`: the multi-piece hero has no tile of its own, the acting piece answers.
+            let (Some(origin_t), Some(actor_t)) = (st.position(origin), st.position(actor)) else {
                 return false;
             };
             // The topology distance: infinite between separate realities (outside the radius).

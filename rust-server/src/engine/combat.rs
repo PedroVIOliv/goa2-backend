@@ -287,7 +287,7 @@ pub fn is_immune_to_actor(
     }
     // `_controller_id`: the multi-piece hero and its pieces are the same player.
     if st.multi_piece
-        && let EntityKind::HeroPiece { hero } = st.entities[target as usize].kind
+        && let Some(hero) = st.hero_of(target)
         && actor.and_then(|a| st.hero_of(a)) == Some(hero)
     {
         return false;
@@ -321,7 +321,7 @@ pub fn is_immune_to_actor(
             && e.is_active
             && (enemy || e.blocks_friendly_actors)
             && if e.scope.shape == crate::engine::active::Shape::Radius {
-                st.pos[target as usize].is_some_and(|t| {
+                st.position(target).is_some_and(|t| {
                     // Measuring the radius goes through the topology, which asks whether the target
                     // is immune to the owner of the topology effect, which measures the radius
                     // again: with both effects in play the question repeats forever (Python blows

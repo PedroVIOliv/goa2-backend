@@ -635,14 +635,7 @@ impl MultiSelect {
             )
         };
         // `can_be_targeted`, only for units: both on the board and nothing blocking vision.
-        let targetable = |e: EntityId| {
-            st.tile_of(actor).is_some()
-                && st.pos[e as usize].is_some()
-                && !(crate::engine::active::has_type(
-                    st,
-                    crate::engine::active::EffectType::LosBlocker,
-                ) && crate::engine::active::line_of_sight_blocked(game, st, actor, e))
-        };
+        let targetable = |e: EntityId| crate::engine::active::can_be_targeted(game, st, actor, e);
         board_candidates(self.target, game, st)
             .into_iter()
             .filter_map(|c| match c {

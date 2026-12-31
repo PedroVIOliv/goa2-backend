@@ -5073,3 +5073,80 @@ fn starting_positions_need_exactly_one_piece_on_the_board() {
     st.remove(second);
     assert!(view(&st).is_none(), "no pieces: no change of position");
 }
+
+/// Razzle has no tile of her own: Wasp's barrier measures from the piece that acts.
+#[test]
+fn static_barrier_stops_the_multi_piece_hero_through_the_acting_piece() {
+    let (g, mut st) = game(&["Wasp"], &["Razzle"]);
+    let (me, razzle) = (st.hero_entity(0), st.hero_entity(1));
+    let piece = g.heroes[1].pieces[0];
+    let origin = g.board.tile(st.pos[me as usize].unwrap()).hex;
+    let free_at = |st: &State, d: u8| {
+        (0..g.board.tiles.len() as u16)
+            .find(|t| {
+                st.occupant[*t as usize].is_none()
+                    && !g.board.tile(*t).terrain
+                    && g.board.tile(*t).hex.distance(origin) == d
+            })
+            .unwrap()
+    };
+    let (near, far) = (free_at(&st, 1), free_at(&st, 5));
+    st.place(piece, far);
+    let scope = EffectScope {
+        shape: Shape::Global,
+        range: 0,
+        origin: None,
+        affects: AffectsFilter::EnemyHeroes,
+    };
+    let barrier = ActiveEffect {
+        source: me,
+        is_active: true,
+        barrier_radius: 2,
+        barrier_origin: Some(me),
+        ..ActiveEffect::new(EffectType::StaticBarrier, scope, DurationType::ThisTurn)
+    };
+    create_effect(&g, &mut st, barrier);
+    st.current_actor = Some(razzle);
+    st.set_acting_piece(Some(piece));
+    let obstacle =
+        |st: &State, t| goa2::engine::rules::is_obstacle_for_actor(&g, st, t, Some(razzle));
+    assert!(obstacle(&st, near));
+    assert!(!obstacle(&st, free_at(&st, 4)));
+}
+
+/// An attacker who is Razzle is named as the whole hero, who is on no tile: a forced "discard or
+/// be defeated" (Tigerclaw's Riposte) still applies while a piece of hers is on the board.
+#[test]
+fn discard_or_defeat_reaches_the_multi_piece_attacker() {
+    let setup = |cards: bool| {
+        let (g, mut st) = game(&["Tigerclaw"], &["Razzle"]);
+        let (me, razzle) = (st.hero_entity(0), st.hero_entity(1));
+        st.current_actor = Some(razzle);
+        st.set_acting_piece(Some(g.heroes[1].pieces[0]));
+        if !cards {
+            st.heroes[1].hand.clear();
+        }
+        st.ctx.set(Key::AttackerId, Val::Entity(razzle));
+        run(
+            &g,
+            &mut st,
+            vec![Step::ForceDiscardOrDefeat {
+                victim_key: Key::AttackerId,
+                immunity_source: Some(me),
+            }],
+        );
+        (g, st)
+    };
+    let (_, st) = setup(true);
+    let request = st.request.as_ref().expect("she chooses a card");
+    let hand: Vec<Sel> = st.heroes[1].hand.iter().map(|c| Sel::Card(*c)).collect();
+    assert_eq!(request.options, hand);
+
+    let (g, st) = setup(false);
+    let team = g.heroes[1].team;
+    let (_, fresh) = game(&["Tigerclaw"], &["Razzle"]);
+    assert!(
+        st.lives[team.index()] < fresh.lives[team.index()],
+        "with no card she is defeated"
+    );
+}

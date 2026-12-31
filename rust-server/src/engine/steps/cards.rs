@@ -78,8 +78,9 @@ fn force_discard_of(
     let Some(victim) = st.hero_of(victim_e) else {
         return StepResult::done();
     };
-    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, victim_e, immunity_source)
-    {
+    // Python asks for the immunity of the Hero it got from the ID, piece or not.
+    let owner = st.hero_entity(victim);
+    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, owner, immunity_source) {
         return StepResult::done();
     }
     let hand = &st.heroes[victim as usize].hand;
@@ -125,11 +126,15 @@ pub fn force_discard_or_defeat(
     let Some(victim) = st.hero_of(victim_e) else {
         return StepResult::done();
     };
-    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, victim_e, immunity_source)
-    {
+    let owner = st.hero_entity(victim);
+    if immunity_source.is_some() && combat::is_immune_to_actor(game, st, owner, immunity_source) {
         return StepResult::done();
     }
-    if st.pos[victim_e as usize].is_none() {
+    // Off the board: nothing to do. The multi-piece hero named as a whole (an attacker who is
+    // Razzle) has no tile of his own and counts while any piece of his is on the board.
+    let on_board = st.pos[victim_e as usize].is_some()
+        || (victim_e == owner && st.has_board_presence(game, victim));
+    if !on_board {
         return StepResult::done();
     }
     if st.heroes[victim as usize].hand.is_empty() {
