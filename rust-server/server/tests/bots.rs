@@ -637,7 +637,8 @@ fn timed(seconds: i64) -> TimeControl {
         "initiative_bonus_seconds": 0, "response_grant_seconds": seconds,
         "initial_time_bank_seconds": 5, "time_bank_increment_seconds": 0,
         "max_time_bank_seconds": 5, "upgrade_allowance_seconds": seconds,
-        "automatic_turn_limit": 0, "enforce_timeouts": true,
+        // Advisory: bots' moves are not human ones, so enforced clocks would suspend a table of bots.
+        "automatic_turn_limit": 0, "enforce_timeouts": false,
     }))
     .expect("valid time_control")
 }

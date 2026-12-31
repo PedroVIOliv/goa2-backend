@@ -8,7 +8,7 @@
 //! Python emits them, the decision log lines (without the `ts`) and the results of the automatic
 //! moves (the server keeps the last one and writes it to the text log).
 
-use super::{Clock, ClockKind, ClockStatus, TimeControl};
+use super::{Clock, ClockKind, ClockStatus, DEFAULT_AUTOMATIC_TURN_LIMIT, TimeControl};
 use crate::data::Action;
 use crate::domain::state::{Game, Phase, State};
 use crate::domain::wire::{player_id, selection_json};
@@ -257,10 +257,12 @@ impl Timed<'_> {
             } else {
                 0
             };
+            let limit = match self.config.automatic_turn_limit {
+                0 => DEFAULT_AUTOMATIC_TURN_LIMIT,
+                n => n,
+            };
             if self.clock.enforce_timeouts
-                && self.config.automatic_turn_limit > 0
-                && i64::from(self.clock.consecutive_automatic_turns)
-                    >= self.config.automatic_turn_limit
+                && i64::from(self.clock.consecutive_automatic_turns) >= limit
             {
                 self.clock.suspend_for_inactivity(at);
                 self.record_clock_event("SUSPENDED");

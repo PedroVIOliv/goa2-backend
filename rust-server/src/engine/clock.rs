@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 /// `MAX_TIME_CONTROL_SECONDS`: 24 hours.
 pub const MAX_SECONDS: i64 = 24 * 60 * 60;
+pub const DEFAULT_AUTOMATIC_TURN_LIMIT: i64 = 2;
 
 pub mod timed;
 
@@ -29,7 +30,8 @@ pub struct TimeControl {
     pub time_bank_increment_seconds: i64,
     pub max_time_bank_seconds: i64,
     pub upgrade_allowance_seconds: i64,
-    /// Consecutive shared turns without a human decision before suspending the game; 0 turns it off.
+    /// Consecutive shared turns without a human decision before suspending the game. 0 means the
+    /// default: without a limit an abandoned game plays itself forever.
     pub automatic_turn_limit: i64,
     /// False: the clocks only warn. Nobody decides for whoever runs out, and the excess accumulates.
     pub enforce_timeouts: bool,
@@ -169,7 +171,12 @@ impl TimeControl {
             ("time_bank_increment_seconds", true, 0, MAX_SECONDS),
             ("max_time_bank_seconds", true, 0, MAX_SECONDS),
             ("upgrade_allowance_seconds", true, 0, MAX_SECONDS),
-            ("automatic_turn_limit", false, 2, 100),
+            (
+                "automatic_turn_limit",
+                false,
+                DEFAULT_AUTOMATIC_TURN_LIMIT,
+                100,
+            ),
         ];
         let mut got = [0i64; 9];
         for (i, (name, required, default, max)) in FIELDS.iter().enumerate() {

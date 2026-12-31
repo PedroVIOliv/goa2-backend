@@ -283,3 +283,27 @@ async fn an_expired_deadline_decides_alone_and_a_restart_redoes_it() {
         "the restart wrote nothing"
     );
 }
+
+/// A limit of 0 means the default of 2 (Python's since #85): an abandoned game suspends at the start
+/// of its third turn, also when it was saved with 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_abandoned_game_suspends_with_a_limit_of_zero() {
+    let dir = Dir::new("limit-zero");
+    let reg = Registry::new(dir.config()).unwrap();
+    let id = reg.create(new_game(config(0, 0, 0))).await.unwrap().game_id;
+    let mut table = ready_table(&reg, &id).await;
+
+    let start = Instant::now();
+    let view = loop {
+        let view = table[0].view().await;
+        let status = &view["view"]["clock"]["status"];
+        if *status != "RUNNING" {
+            break view;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{view}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(view["view"]["clock"]["status"], "SUSPENDED_FOR_INACTIVITY");
+    assert_eq!(view["view"]["turn"], 3);
+    assert_eq!(view["view"]["time_control"]["automatic_turn_limit"], 0);
+}
