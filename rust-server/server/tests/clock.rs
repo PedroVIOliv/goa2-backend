@@ -384,6 +384,8 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
         ["hero_brogan"],
         "only Brogan went back to thinking"
     );
+    // The turn played again counts as automatic if nobody plays it (the suspension).
+    assert!(!rig.live.clock().unwrap().human_action_seen_this_turn);
     // And his clock starts running again from the instant of the resolution.
     rig.commit(1, 105_000);
     assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 65_000);
@@ -434,6 +436,37 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
     assert_eq!(
         rig.player("hero_arien").planning_allowance_ms,
         90_000 - 8_000
+    );
+}
+
+/// A finished game that the rewind reopens runs again, and the log says so.
+#[test]
+fn a_rewind_resumes_the_clock_of_a_finished_game() {
+    let mut rig = Rig::new("finished-rewind", &head_1v1(long_clock()));
+    rig.ready_all(1_000, 0);
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_life_counters",
+                "args": {"team": "RED", "value": 0}}),
+        2_000,
+    );
+    rig.vote(1, &id, 3_000, 0);
+    assert_eq!(rig.live.clock().unwrap().status.name(), "FINISHED");
+    rig.new_log_records();
+
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 0}),
+        4_000,
+    );
+    rig.vote(1, &id, 5_000, 0);
+    assert_eq!(rig.live.clock().unwrap().status.name(), "RUNNING");
+    let logged = rig.new_log_records();
+    assert!(
+        logged
+            .iter()
+            .any(|r| r["type"] == "clock" && r["event"] == "RESUMED"),
+        "{logged:?}"
     );
 }
 

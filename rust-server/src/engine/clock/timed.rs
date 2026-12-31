@@ -837,27 +837,28 @@ impl Timed<'_> {
         self.reconcile(at);
     }
 
-    /// The clock after an approved rewind. Python recreates the clock at that point and
-    /// loses it (defect 2 of `docs/defeitos-do-python.md`); here it stays the same, with
-    /// what each player already spent. What the rewind changes is the turn the table is on: if the key
-    /// of the clock's turn is not that of the redone state, the clock enters the redone turn with the
-    /// turn's reserves full (the table will play it again), **without** a new bank increment
-    /// and without counting the turn as automatic. A finished game that the rewind reopened starts
-    /// running again.
+    /// `replace_rewound_session` and `rewind_game_clock`: the clock after an approved rewind. It stays
+    /// the same, Time Banks included (no refund and no increment). The turn the table went back to
+    /// starts again with full turn allowances, because it is played again. A finished game that the
+    /// rewind reopened runs again.
+    ///
+    /// One difference from Python, on purpose: going back inside the turn being played keeps what was
+    /// already spent of it (`restart_turn` does nothing on the clock's own turn).
     pub fn after_rewind(&mut self, at: i64) {
         let (round, turn) = self.round_turn();
-        let (round, turn) = (u32::from(round), u32::from(turn));
-        self.clock.settle(at);
-        if self.clock.status == ClockStatus::Finished && self.st.phase != Phase::GameOver {
+        // Rebuilding the game costs nobody.
+        self.clock.last_settled_at_ms = Some(at);
+        self.clock
+            .restart_turn(self.config, u32::from(round), u32::from(turn), at);
+        // It was the table that decided to go back: nobody is absent. The turn played again still
+        // counts as automatic if nobody plays it.
+        self.clock.consecutive_automatic_turns = 0;
+        self.clock.human_action_seen_this_turn = false;
+        if self.clock.status == ClockStatus::Finished {
             self.clock.status = ClockStatus::Running;
             self.clock.revision += 1;
+            self.record_clock_event("RESUMED");
         }
-        if (self.clock.turn_round, self.clock.turn_number) != (round, turn) {
-            self.clock.restart_turn(self.config, round, turn, at);
-        }
-        // It was the table that decided to go back: nobody is absent.
-        self.clock.consecutive_automatic_turns = 0;
-        self.clock.human_action_seen_this_turn = true;
         self.reconcile(at);
     }
 }

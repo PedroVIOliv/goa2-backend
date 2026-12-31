@@ -610,7 +610,7 @@ impl Clock {
 
     /// The same as `begin_shared_turn`, without the bank increment: the table goes back to a turn that
     /// already played (rewind) and plays again with the turn's reserves full, but the bank each one
-    /// spent stays spent. It does not exist in Python, which loses the clock on rewind.
+    /// spent stays spent (`rewind_game_clock`).
     pub fn restart_turn(
         &mut self,
         config: &TimeControl,
