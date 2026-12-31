@@ -2801,6 +2801,10 @@ fn a_card_bound_effect_does_not_start_while_its_card_is_in_the_hand() {
     let me = st.hero_entity(0);
     let rock = card_by_effect(&g, 0, "rock_solid");
     st.cards[rock as usize].set_state(CardState::Hand);
+    // Before `CARD_LOCATION_RULES` it did start.
+    let mut before = g.clone();
+    before.rules_version = 11;
+    assert!(create_effect(&before, &mut st.clone(), rock_shield(me, rock)).is_some());
     assert!(create_effect(&g, &mut st, rock_shield(me, rock)).is_none());
     assert!(!has_type(&st, EffectType::DiscardShield));
     for state in [
@@ -2819,11 +2823,11 @@ fn a_card_bound_effect_does_not_start_while_its_card_is_in_the_hand() {
     // The discard is not a place for a shield card (only the cards on the table are).
     assert!(active_shield_cards(&st, 0).is_empty());
     st.cards[rock as usize].set_state(CardState::Resolved);
-    // Resolved in its slot, it is a shield card; as the turn's card, still unresolved, it is not.
+    // On the table it is a shield card: in its slot or as the turn's card.
     st.heroes[0].hand.retain(|c| *c != rock);
     st.heroes[0].discard.retain(|c| *c != rock);
     st.heroes[0].current = Some(rock);
-    assert!(active_shield_cards(&st, 0).is_empty());
+    assert_eq!(active_shield_cards(&st, 0), vec![rock]);
     st.heroes[0].current = None;
     st.heroes[0].played = vec![Some(rock)];
     assert_eq!(active_shield_cards(&st, 0), vec![rock]);
@@ -2848,15 +2852,16 @@ fn answer_with(
 }
 
 /// Whisper's Swift Justice makes Mrak perform the movement of the card he defended with: Rock Solid moves, retrieves
-/// itself (or not) and only then creates its shield, so the shield would be created for a card that is back in his hand
-/// (it does not start; the shield is born when Mrak plays Rock Solid and resolves it).
+/// itself (or not) and only then creates its shield, so the shield is created for a card that is back in his hand.
+/// From `CARD_LOCATION_RULES` on it does not start; before, it did.
 #[test]
 fn swift_justice_forcing_rock_solid_to_retrieve_itself_leaves_no_shield() {
     use goa2::data::CardState;
     use goa2::domain::state::Phase;
     use goa2::engine::active::{active_shield_cards, has_type};
-    let play = |retrieve: bool| {
-        let (g, mut st) = game(&["Whisper"], &["Mrak"]);
+    let play = |retrieve: bool, version: u8| {
+        let (mut g, mut st) = game(&["Whisper"], &["Mrak"]);
+        g.rules_version = version;
         let (whisper, mrak) = (st.hero_entity(0), st.hero_entity(1));
         let line = free_line(&g, &st, 8);
         st.place(whisper, line[0]);
@@ -2900,18 +2905,20 @@ fn swift_justice_forcing_rock_solid_to_retrieve_itself_leaves_no_shield() {
         (g, st, rock)
     };
 
-    let (_, st, rock) = play(true);
+    let (_, st, rock) = play(true, 12);
     assert!(
         st.heroes[1].hand.contains(&rock),
         "Rock Solid retrieved itself"
     );
     assert!(!has_type(&st, EffectType::DiscardShield));
     assert!(active_shield_cards(&st, 1).is_empty());
+    let (_, st, _) = play(true, 11);
+    assert!(has_type(&st, EffectType::DiscardShield));
 
     // Not retrieved (the forum's answer, relayed by Jonathan, 10/12): the card stays in the discard and the shield
     // bound to it does start, and does nothing there: a card in the discard is never offered, only a card on the
     // table is a shield card.
-    let (_, st, rock) = play(false);
+    let (_, st, rock) = play(false, 12);
     assert!(
         st.heroes[1].discard.contains(&rock),
         "it stayed in the discard"
@@ -2976,10 +2983,10 @@ fn a_rock_solid_resolved_with_its_movement_shields_until_the_end_of_the_round() 
     assert!(active_shield_cards(&st, 0).is_empty());
 }
 
-/// Mrak's Rock Solid is his revealed turn card and he has not acted yet: it is not a shield card, even if a shield
-/// effect is bound to it. Neither the defense reaction nor a forced discard offers it.
+/// Mrak's Rock Solid is his revealed turn card and he has not acted yet: with a shield effect active on it (as before
+/// `CARD_LOCATION_RULES`, after it took itself back), the defense reaction and a forced discard offer it, as in Python.
 #[test]
-fn an_unresolved_turn_card_is_never_a_shield_card() {
+fn an_unresolved_turn_card_with_a_shield_is_offered_as_one() {
     use goa2::data::CardState;
     use goa2::engine::active::active_shield_cards;
     let (g, mut st) = game(&["Mrak"], &["Brogan"]);
@@ -2998,7 +3005,7 @@ fn an_unresolved_turn_card_is_never_a_shield_card() {
     st.resolution_owner = Some(1);
     st.ctx.set(Key::VictimId, Val::Entity(me));
     st.ctx.set(Key::AttackDamage, Val::Int(3));
-    assert!(active_shield_cards(&st, 0).is_empty());
+    assert_eq!(active_shield_cards(&st, 0), vec![rock]);
     let mut reaction = st.clone();
     run(
         &g,
@@ -3008,7 +3015,7 @@ fn an_unresolved_turn_card_is_never_a_shield_card() {
         }],
     );
     let request = reaction.request.clone().unwrap();
-    assert!(!request.options.contains(&Sel::Card(rock)));
+    assert!(request.options.contains(&Sel::Card(rock)));
     run(
         &g,
         &mut st,
@@ -3018,19 +3025,19 @@ fn an_unresolved_turn_card_is_never_a_shield_card() {
         }],
     );
     let request = st.request.clone().unwrap();
-    assert!(!request.options.contains(&Sel::Card(rock)));
+    assert!(request.options.contains(&Sel::Card(rock)));
 }
 
-/// A card that a closing step makes a hero discard at the end of a turn belongs to the turn that is ending: the log of
-/// "discarded this turn" is emptied after the closing steps, not before them. Before, the discard landed in the next
-/// turn's log (and, at the end of the fourth turn, in the next round's, after every card went back to hand), and
-/// Emmitt's Time Capsule offered it back as something discarded "this turn".
+/// "Discarded this turn" is emptied when the turn ends, before the closing steps: what they make a
+/// hero discard stays through the next planning (after turn 4, through the end of the round too).
+/// From `CARD_LOCATION_RULES` on, revealing the next turn's cards empties it again.
 #[test]
-fn a_closing_step_discard_belongs_to_the_turn_that_ends() {
-    use goa2::engine::phases::end_turn;
+fn a_closing_step_discard_is_dropped_at_the_next_reveal_only_under_the_new_rules() {
+    use goa2::engine::phases::{commit_card, end_turn};
     use goa2::engine::{CardRef, HeroRef};
-    for turn in [2u8, 4] {
-        let (g, mut st) = game(&["Emmitt"], &["Brogan"]);
+    for (version, turn) in [(11, 2u8), (11, 4), (12, 2), (12, 4)] {
+        let (mut g, mut st) = game(&["Emmitt"], &["Brogan"]);
+        g.rules_version = version;
         assert!(g.tracks_turn_discards);
         let me = st.hero_entity(0);
         let card = st.heroes[1].hand[0];
@@ -3056,16 +3063,41 @@ fn a_closing_step_discard_belongs_to_the_turn_that_ends() {
         st.turn = turn;
         end_turn(&g, &mut st);
         process_stack(&g, &mut st);
-        let h = &st.heroes[1];
-        assert!(
-            h.discard.contains(&card) || h.hand.contains(&card),
-            "the closing step ran (turn {turn})"
+        assert_eq!(st.phase, goa2::domain::state::Phase::Planning);
+        assert_eq!(st.heroes[1].turn_discards, vec![card], "turn {turn}");
+        for h in 0..2u8 {
+            let play = st.heroes[h as usize].hand[0];
+            commit_card(&g, &mut st, h, play).unwrap();
+        }
+        let kept: &[u16] = if version < 12 { &[card] } else { &[] };
+        assert_eq!(st.heroes[1].turn_discards, kept, "v{version}, turn {turn}");
+    }
+}
+
+/// A card that a swap leaves in the discard was discarded this turn, from `CARD_LOCATION_RULES` on.
+#[test]
+fn a_card_swapped_into_the_discard_was_discarded_this_turn() {
+    use goa2::engine::CardRef;
+    for version in [11, 12] {
+        let (mut g, mut st) = game(&["Emmitt"], &["Brogan"]);
+        g.rules_version = version;
+        let (held, gone) = (st.heroes[0].hand[0], st.heroes[0].hand[1]);
+        st.heroes[0].hand.retain(|c| *c != gone);
+        st.heroes[0].discard.push(gone);
+        st.cards[gone as usize].set_state(goa2::data::CardState::Discard);
+        st.ctx.set(Key::TcCard, Val::Card(held));
+        run(
+            &g,
+            &mut st,
+            vec![Step::SwapCard {
+                target: CardRef::Id(gone),
+                source_key: Some(Key::TcCard),
+                hero_key: None,
+            }],
         );
-        assert!(
-            h.turn_discards.is_empty(),
-            "the discard belongs to turn {turn}, which is over: {:?}",
-            h.turn_discards
-        );
+        assert_eq!(st.heroes[0].discard, vec![held], "v{version}");
+        let logged: &[u16] = if version < 12 { &[] } else { &[held] };
+        assert_eq!(st.heroes[0].turn_discards, logged, "v{version}");
     }
 }
 
@@ -5209,7 +5241,12 @@ fn a_returning_minion_counts_its_walk_around_blade_helix() {
             .iter()
             .map(|e| event_json(&g, &st, e))
             .find(|e| e["event_type"] == "UNIT_MOVED")
-            .map(|e| (e["to_hex"].clone(), e["metadata"]["range"].as_i64().unwrap()))
+            .map(|e| {
+                (
+                    e["to_hex"].clone(),
+                    e["metadata"]["range"].as_i64().unwrap(),
+                )
+            })
     };
     let tiles = 0..g.board.tiles.len() as u16;
     let longer = tiles

@@ -196,6 +196,10 @@ pub fn resolve_current_card(st: &mut State, hero: u8) {
 
 fn start_revelation_phase(game: &Game, st: &mut State) {
     st.phase = Phase::Revelation;
+    // `end_turn` empties the turn's discards before the closing steps run, so theirs are still here.
+    if game.rules_since(rules_version::CARD_LOCATION_RULES) {
+        clear_turn_discards(game, st);
+    }
     st.unresolved.clear();
     for (h, card) in std::mem::take(&mut st.pending_inputs) {
         match card {
@@ -324,11 +328,22 @@ pub fn resolve_next_action(game: &Game, st: &mut State) {
     st.stack.push(Step::ResolveTieBreaker { tied }.into());
 }
 
+/// `state.turn_discard_log = {}`.
+fn clear_turn_discards(game: &Game, st: &mut State) {
+    if game.tracks_turn_discards && st.heroes.iter().any(|h| !h.turn_discards.is_empty()) {
+        for h in st.heroes.iter_mut() {
+            h.turn_discards.clear();
+        }
+    }
+}
+
 /// `end_turn`. The turn's effects end here. With closing steps, they run before
 /// and the advance is left to `AdvanceTurnStep`, which only then removes the turn's effects.
 /// Before `THIS_TURN_OUTLASTS_END_OF_TURN` the effects were removed first, so the closing steps ran
 /// without them.
 pub fn end_turn(game: &Game, st: &mut State) {
+    // The turn is over: "discarded this turn" starts over.
+    clear_turn_discards(game, st);
     let (finishing, mut lingering) = crate::engine::active::collect_turn_expiry(st);
     if !game.rules_since(rules_version::THIS_TURN_OUTLASTS_END_OF_TURN) {
         crate::engine::active::remove_effects(st, &lingering);
@@ -346,15 +361,6 @@ pub fn end_turn(game: &Game, st: &mut State) {
 /// `AdvanceTurnStep`: removes the turn's effects and moves on to the next turn (or the end of the round).
 pub fn advance_turn(game: &Game, st: &mut State, expire: &[u16]) {
     crate::engine::active::remove_effects(st, expire);
-    // The turn is over, closing steps included: "discarded this turn" starts over. Cleared here and not at the
-    // start of `end_turn`: a card that a closing step makes a hero discard belongs to the turn that is ending
-    // (Python clears first, so the discard lands in the next turn's log, even across the round, after every card
-    // went back to hand; `docs/defeitos-do-python.md`, section 9).
-    if game.tracks_turn_discards && st.heroes.iter().any(|h| !h.turn_discards.is_empty()) {
-        for h in st.heroes.iter_mut() {
-            h.turn_discards.clear();
-        }
-    }
     if st.turn < 4 {
         st.turn += 1;
         st.last_turn_positions = st.pos.clone();

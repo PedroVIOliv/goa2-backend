@@ -1,4 +1,4 @@
-//! The rules versions (`goa2/domain/rules_version.py`, production `0f9f937`).
+//! The rules versions (`goa2/domain/rules_version.py`).
 //!
 //! A game keeps the version it was created under for its whole life (`Game::rules_version`): a log
 //! replays under the rules it was played with. Each constant is the first version that has the new
@@ -30,6 +30,9 @@ pub const ROLLING_STONE_SKIPS_DENIED_SPACES: u8 = 9;
 pub const SHARED_ACTION_LIFECYCLE: u8 = 10;
 /// A token blocks hero respawn; only minions clear it.
 pub const TOKENS_BLOCK_HERO_RESPAWN: u8 = 11;
+/// A card in its owner's hand starts no effect; end-of-turn discards are no longer "discarded this
+/// turn" once the next turn's cards are revealed; a card swapped into the discard was discarded.
+pub const CARD_LOCATION_RULES: u8 = 12;
 
 /// `CURRENT_RULES_VERSION`: what a new game is created under.
-pub const CURRENT: u8 = TOKENS_BLOCK_HERO_RESPAWN;
+pub const CURRENT: u8 = CARD_LOCATION_RULES;

@@ -12,7 +12,7 @@
 //! state after the first `to` decisions". `effective_indices` resolves this (what Python does
 //! recursively, here without recursion: a long chain of rewinds does not overflow the stack).
 //!
-//! **Replaying depends on the rules the game was played under.** The header's `rules_version` (0 to 11,
+//! **Replaying depends on the rules the game was played under.** The header's `rules_version` (0 to 12,
 //! absent is 0) goes into `Game::rules_version`, and each rule that changed keeps its old branch behind
 //! it (`domain::rules_version`). A version above the current one is refused with `ReplayError::Rules`,
 //! and not replayed with a guess.
@@ -30,10 +30,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
 
-/// Production's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`, `0f9f937`): what a new game is
-/// written under, and the newest version a log may carry. A log above it is `ReplayError::Rules`, not
-/// replayed with a guess. The fork's 12 (the charge anchor) is gone: `migrate_log` turns a log of ours
-/// from 12 to 11.
+/// Python's `CURRENT_RULES_VERSION` (`goa2/domain/rules_version.py`): what a new game is written
+/// under, and the newest version a log may carry. A log above it is `ReplayError::Rules`, not replayed
+/// with a guess. The fork's own 12 (the charge anchor) is not this one: a log of the fork from 12 goes
+/// through `migrate_log` (to 11) first.
 pub const RULES_VERSION: u32 = rules_version::CURRENT as u32;
 
 /// Why a log cannot be replayed. The text is what the server records (and, in the rewind, shows to the table).

@@ -361,7 +361,7 @@ async fn a_log_that_cannot_be_replayed_marks_only_that_game() {
     let text = fs::read_to_string(dir.log(&broken)).unwrap();
     fs::write(
         dir.log(&broken),
-        text.replace("\"rules_version\":11", "\"rules_version\":12"),
+        text.replace("\"rules_version\":12", "\"rules_version\":13"),
     )
     .unwrap();
 

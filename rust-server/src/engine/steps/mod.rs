@@ -1137,7 +1137,7 @@ impl Step {
                 target,
                 source_key,
                 hero_key,
-            } => cards::swap_card(*target, *source_key, *hero_key, st),
+            } => cards::swap_card(*target, *source_key, *hero_key, game, st),
             Step::SwapWithDeckCard {
                 hero,
                 outgoing,

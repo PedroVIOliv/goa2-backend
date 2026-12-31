@@ -248,12 +248,25 @@ impl Spot {
     }
 }
 
+/// `_log_swapped_into_discard`: a card that a swap leaves in the discard was discarded this turn.
+fn log_swapped_into_discard(game: &Game, st: &mut State, hero: u8, cards: &[CardId]) {
+    if !game.tracks_turn_discards || !game.rules_since(rules_version::CARD_LOCATION_RULES) {
+        return;
+    }
+    for &card in cards {
+        if st.cards[card as usize].state == CardState::Discard {
+            st.heroes[hero as usize].turn_discards.push(card);
+        }
+    }
+}
+
 /// `SwapCardStep` (`steps/cards.py`): `Hero.swap_cards` (the cards swap places, and state,
 /// face and played mark) and the effects of both end, without the closing steps.
 pub fn swap_card(
     target: CardRef,
     source_key: Option<Key>,
     hero_key: Option<Key>,
+    game: &Game,
     st: &mut State,
 ) -> StepResult {
     let hero_e = hero_key.and_then(|k| st.ctx.entity(k)).or(st.current_actor);
@@ -291,6 +304,7 @@ pub fn swap_card(
         inst.facedown = from.facedown;
         inst.played_this_round = from.played_this_round;
     }
+    log_swapped_into_discard(game, st, h, &[source, target]);
     active::expire_by_card(st, source);
     active::expire_by_card(st, target);
     StepResult::done()
@@ -342,6 +356,7 @@ pub fn swap_with_deck_card(
     inst.set_state(CardState::Deck);
     inst.facedown = false;
     inst.played_this_round = false;
+    log_swapped_into_discard(game, st, h, &[incoming]);
     active::expire_by_card(st, outgoing);
     active::expire_by_card(st, incoming);
     let (actor, state) = (st.hero_entity(h), from.state);
@@ -1746,7 +1761,12 @@ pub fn swap_item_card(
     let (Some(item_card), Some(target)) = (card(item_card_key), card(target_card_key)) else {
         return StepResult::done();
     };
+    let equipped = st.cards[item_card as usize].state == CardState::Item;
     swap_item_cards(h, item_card, target, game, st);
+    // Logged here and not below: a swap made by vote (`by_vote`) discards nothing.
+    if equipped {
+        log_swapped_into_discard(game, st, h, &[item_card]);
+    }
     StepResult::done()
 }
 

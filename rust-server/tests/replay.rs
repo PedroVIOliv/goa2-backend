@@ -233,7 +233,7 @@ fn headers_that_are_unusable_say_why() {
             .rules_version,
         0
     );
-    for version in 0..=11 {
+    for version in 0..=12 {
         let line = base(&format!(r#","rules_version":{version}"#));
         let replayed = build(
             &Setup::parse(&line).unwrap(),
@@ -245,12 +245,12 @@ fn headers_that_are_unusable_say_why() {
         assert_eq!(replayed.unwrap().game.rules_version, version);
     }
     // A version above the current one: refused, with the version in the text.
-    let newer = Setup::parse(&base(r#","rules_version":12"#)).unwrap();
+    let newer = Setup::parse(&base(r#","rules_version":13"#)).unwrap();
     let r = build(&newer, board(), &catalog(), OPTIONS, 0)
         .err()
         .unwrap();
-    assert_eq!(r, ReplayError::Rules(12));
-    assert!(r.to_string().contains("rules version 12"));
+    assert_eq!(r, ReplayError::Rules(13));
+    assert!(r.to_string().contains("rules version 13"));
     // A new game is created under the current version.
     let (game, _) = goa2::domain::state::create_game(
         board(),
