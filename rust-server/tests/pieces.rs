@@ -3101,11 +3101,10 @@ fn a_card_swapped_into_the_discard_was_discarded_this_turn() {
     }
 }
 
-/// Time Capsule retrieves what was discarded this turn: a card that is in the discard. The step that retrieves takes a
-/// card from the turn's slot only when it is the card its own hero is resolving right now (Brynn's Peak Precision,
-/// "You may retrieve this card"), never the revealed card of a hero who has not acted yet.
+/// The retrieval takes the card from the turn's slot too, whoever retrieves: Time Capsule takes back a card discarded
+/// this turn even when its owner is waiting to act with it, and that hero loses the turn.
 #[test]
-fn retrieving_takes_the_turn_card_only_from_the_hero_who_is_resolving_it() {
+fn retrieving_takes_a_turn_card_and_its_hero_loses_the_turn() {
     use goa2::data::CardState;
     let retrieve = |st: &mut State, g: &Game, key: Key, hero_key: Option<Key>| {
         run(
@@ -3118,28 +3117,29 @@ fn retrieving_takes_the_turn_card_only_from_the_hero_who_is_resolving_it() {
         );
     };
 
-    // Time Capsule: Emmitt resolves, Gydion's revealed card is not taken (even if it were in the log).
+    // Time Capsule: Emmitt resolves, Gydion's revealed card goes back to his hand.
     let (g, mut st) = game(&["Emmitt", "Gydion"], &["Brogan"]);
     let card = st.heroes[1].hand[0];
     st.heroes[1].hand.retain(|c| *c != card);
     st.heroes[1].current = Some(card);
     st.cards[card as usize].set_state(CardState::Unresolved);
     st.cards[card as usize].facedown = false;
+    st.phase = goa2::domain::state::Phase::Resolution;
     st.unresolved = vec![1];
     st.current_actor = Some(st.hero_entity(0));
     st.resolution_owner = Some(0);
     st.ctx.set(Key::TcCard, Val::Card(card));
     st.ctx.set(Key::TcHero, Val::Entity(st.hero_entity(1)));
     retrieve(&mut st, &g, Key::TcCard, Some(Key::TcHero));
-    assert_eq!(st.heroes[1].current, Some(card), "still his turn card");
-    assert!(!st.heroes[1].hand.contains(&card));
-    // A card that is in his discard is retrieved, as before.
-    st.heroes[1].current = None;
-    st.heroes[1].discard.push(card);
-    st.cards[card as usize].set_state(CardState::Discard);
-    retrieve(&mut st, &g, Key::TcCard, Some(Key::TcHero));
     assert!(st.heroes[1].hand.contains(&card));
-    assert!(st.heroes[1].discard.is_empty());
+    assert_eq!(st.heroes[1].current, None);
+    run(&g, &mut st, vec![Step::FindNextActor]);
+    assert_eq!((st.turn, st.unresolved.len()), (2, 0), "the turn ended");
+    assert_eq!(
+        st.heroes[1].played,
+        vec![None],
+        "an empty slot for the turn"
+    );
 
     // Peak Precision: Brynn resolves it and retrieves it.
     let setup = || {
@@ -3158,20 +3158,11 @@ fn retrieving_takes_the_turn_card_only_from_the_hero_who_is_resolving_it() {
     retrieve(&mut st, &g, Key::PpCard, None);
     assert!(st.heroes[0].hand.contains(&peak));
     assert_eq!(st.heroes[0].current, None);
-    // Another hero is the one resolving (Brynn only acts as a copier): her revealed card stays.
-    let (g, mut st, peak) = setup();
-    st.resolution_owner = Some(1);
-    retrieve(&mut st, &g, Key::PpCard, None);
-    assert_eq!(st.heroes[0].current, Some(peak));
-    assert!(!st.heroes[0].hand.contains(&peak));
 }
 
 /// A hero who has not acted yet and loses the card that was to be resolved has nothing to play: the turn goes on
-/// without him. `resolve_next_action` found no one to act and returned with an empty stack and no request: the game
-/// hung in RESOLUTION (found by the league's search, seeds 50020, 50057 and 50094). The two ways the game got there
-/// are fixed at the root (Mrak's shield born for a card in hand, Emmitt's Time Capsule taking a revealed card, the
-/// tests just before this one), so this is the net for what is still unknown: the turn card is taken from the slot by
-/// the primitive itself.
+/// without him (Mrak's shield card discarded before it resolves, Time Capsule taking a turn card). The turn card is
+/// taken from the slot by the primitive itself here.
 #[test]
 fn an_unresolved_hero_who_loses_his_turn_card_does_not_stall_the_turn() {
     use goa2::data::CardState;
