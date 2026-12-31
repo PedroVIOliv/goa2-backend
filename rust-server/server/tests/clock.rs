@@ -439,6 +439,37 @@ fn a_pause_vote_freezes_the_clock_until_everyone_is_ready() {
     );
 }
 
+/// Python's `prepare_timed_mutation`: a proposal that passes while the clock is stopped is lost, and
+/// only whoever sent the last message hears why.
+#[test]
+fn a_proposal_that_passes_on_a_stopped_clock_is_refused() {
+    let mut rig = Rig::new("stopped-vote", &head_1v1(long_clock()));
+    let gold = json!({"type": "PROPOSE_OVERRIDE", "family": "patch", "op": "set_gold",
+                      "args": {"hero_id": "hero_brogan", "value": 11}});
+    // Nobody is ready. Twice: the lost proposal does not stay open.
+    for at in [1_000, 2_000] {
+        let (id, _) = rig.propose(0, &gold, at);
+        rig.at(at + 500);
+        rig.say(
+            1,
+            &json!({"type": "VOTE_OVERRIDE", "proposal_id": id, "approve": true}),
+        );
+        let got = rig.drain();
+        assert_eq!(
+            got[1].last().unwrap()["detail"],
+            "Waiting for every player to be ready before starting the timed match"
+        );
+        for seen in &got {
+            assert!(
+                seen.iter()
+                    .all(|m| m["type"] != "OVERRIDE_RESOLVED" && m["type"] != "STATE_UPDATE"),
+                "{seen:?}"
+            );
+        }
+    }
+    assert_eq!(rig.live.st.heroes[1].gold, 0);
+}
+
 /// A finished game that the rewind reopens runs again, and the log says so.
 #[test]
 fn a_rewind_resumes_the_clock_of_a_finished_game() {

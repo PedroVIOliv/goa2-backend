@@ -16,7 +16,7 @@
 //!
 //! **The clock** (F6, only in a game with `time_control`) lives here, beside the `State`, and not inside
 //! it: the rewind swaps `game`, `st` and `session` and leaves the rest as it is, so there is no way to
-//! lose the clock (Python's defect 2, `docs/defeitos-do-python.md`). The computation and the
+//! lose the clock. The computation and the
 //! coordinator belong to the engine (`goa2::engine::clock`); here we only decide **when** to call them: before
 //! accepting each move (charges the time and applies what expired), after it (reconciles, writes the
 //! clock into `meta.json` and arms the deadline) and when the single `select!` deadline expires.
@@ -835,7 +835,8 @@ impl Live {
             .as_ref()
             .is_some_and(|p| Instant::now() >= p.deadline)
         {
-            self.resolve_override("expired");
+            // Only an approved proposal can be refused here.
+            let _ = self.resolve_override("expired");
         }
         self.clock_deadline();
         self.flush_text();
@@ -2056,7 +2057,7 @@ impl Live {
                     let update = proposal.updated_msg();
                     self.relay(&update, None);
                 }
-                Some(outcome) => self.resolve_override(outcome),
+                Some(outcome) => return self.resolve_override(outcome),
             }
             return Ok(());
         }
@@ -2064,8 +2065,7 @@ impl Live {
         if hero != proposal.proposer {
             return Err("Only the proposer may cancel an override proposal".into());
         }
-        self.resolve_override("cancelled");
-        Ok(())
+        self.resolve_override("cancelled")
     }
 
     /// `PROPOSE_OVERRIDE` (`create_proposal` and the target check). The rewind and the pause exist.
@@ -2147,25 +2147,55 @@ impl Live {
         );
         let proposed = proposal.proposed_msg();
         let decided = proposal.outcome();
+        // A lone player's proposal passes at once: on a stopped clock Python refuses it before
+        // anyone hears of it.
+        if decided == Some("applied")
+            && let Some(why) = self.stopped_clock(proposal.family)
+        {
+            return Err(why);
+        }
         self.proposal = Some(proposal);
         // While the table decides, no clock runs (the negotiation is not the players' doing).
         self.finalize_clock();
         self.relay(&proposed, None);
         // With only one player connected, the proposer's "yes" is already the majority.
         if decided == Some("applied") {
-            self.resolve_override("applied");
+            return self.resolve_override("applied");
         }
         Ok(())
+    }
+
+    /// Why a passed proposal of this family cannot be applied now: the clock is waiting for the
+    /// players, suspended or paused. Revealing a link changes nothing and is always possible.
+    fn stopped_clock(&mut self, family: &str) -> Option<String> {
+        let stopped = family != "reveal_player"
+            && self
+                .timed
+                .as_ref()
+                .is_some_and(|t| t.clock.status.is_waiting());
+        // `prepare_clock` refuses a stopped clock before it charges anything, with Python's text.
+        stopped
+            .then(|| self.prepare_clock((self.now)()).err())
+            .flatten()
     }
 
     /// `_resolve_override`: closes the open proposal. Approved, it applies (the rewind redoes from the log and
     /// swaps the game; the pause freezes the clock); if it cannot (no log, damaged log, rule that
     /// changed), the refusal carries the reason and the game stays as it was. In any outcome the
     /// clocks that the proposal stopped run again (unless the pause froze them).
-    fn resolve_override(&mut self, outcome: &str) {
+    ///
+    /// `Err` is Python's `prepare_timed_mutation` refusing on a stopped clock: the proposal is lost,
+    /// whoever sent the last message gets the `ERROR` and nobody else hears anything.
+    fn resolve_override(&mut self, outcome: &str) -> Result<(), String> {
         let Some(proposal) = self.proposal.take() else {
-            return;
+            return Ok(());
         };
+        if outcome == "applied"
+            && let Some(why) = self.stopped_clock(proposal.family)
+        {
+            self.finalize_clock();
+            return Err(why);
+        }
         let mut outcome = outcome;
         let mut reason = None;
         // What the applied operation gives back for the `STATE_UPDATE` (the events of the redone request).
@@ -2178,24 +2208,13 @@ impl Live {
             if let Some(hero) = proposal.args.get("hero_id").and_then(Value::as_str) {
                 self.reveal_link(hero);
             }
-            return;
+            return Ok(());
         }
         if outcome == "applied" {
-            // What already expired counts before the table's decision (`prepare_timed_mutation`). With the
-            // clock stopped (waiting, suspended, paused) there is nothing to charge and the proposal
-            // goes ahead: Python refuses there with an `ERROR` to the last vote and loses the proposal.
-            let running = self
-                .timed
-                .as_ref()
-                .is_some_and(|t| t.clock.status == ClockStatus::Running);
+            // What already expired counts before the table's decision (`prepare_timed_mutation`).
             let at = (self.now)();
             let before = self.snapshot();
-            let prepared = if running {
-                self.prepare_clock(at)
-            } else {
-                Ok(Vec::new())
-            };
-            let applied = match prepared {
+            let applied = match self.prepare_clock(at) {
                 Err(why) => {
                     self.restore(before);
                     Err(("invalid_op", why))
@@ -2216,6 +2235,7 @@ impl Live {
         if outcome == "applied" {
             self.broadcast_events(&events);
         }
+        Ok(())
     }
 
     /// `PLAYER_LINK_REVEALED`: the seat's token goes only to the connected players. The stands
@@ -2398,9 +2418,7 @@ impl Live {
         record.insert("to".into(), json!(to));
         gl.append(record, false).map_err(|m| ("invalid_op", m))?;
         // Only these three are swapped. The clock is a field of `Live`, outside the `State`, and **stays
-        // the same**, with what each player already spent: Python's defect 2
-        // (`docs/defeitos-do-python.md`) comes from the clock living inside the redone session. What
-        // the rewind changes is the turn the table is on (`after_rewind`).
+        // the same**: what the rewind changes is the turn the table is on (`after_rewind`).
         self.game = Arc::new(rebuilt.game);
         self.st = rebuilt.st;
         self.session = rebuilt.session;
