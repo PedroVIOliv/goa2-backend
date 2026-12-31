@@ -5255,3 +5255,104 @@ fn a_returning_minion_counts_its_walk_around_blade_helix() {
         });
     assert!(longer, "no walk back was made longer by the obstacles");
 }
+
+/// Mortimer's Awaken: a space chosen for one Zombie is not offered for the next. (Python offered it
+/// again after a reload; here the chosen spaces stay typed, and a saved game is replayed.)
+#[test]
+fn a_space_chosen_for_a_zombie_is_not_offered_again() {
+    let (g, mut st) = game(&["Mortimer"], &["Brogan"]);
+    let awaken = card_by_effect(&g, 0, "awaken");
+    st.heroes[0].hand.retain(|c| *c != awaken);
+    st.heroes[0].current = Some(awaken);
+    let steps = goa2::effects::get_steps(&g, &st, 0, awaken);
+    st.stack.extend(steps.into_iter().rev());
+    process_stack(&g, &mut st);
+    let first = st.request.as_ref().unwrap().options.clone();
+    submit_input(&mut st, first[0]).unwrap();
+    process_stack(&g, &mut st);
+    let second = &st.request.as_ref().unwrap().options;
+    assert_eq!(second.len(), first.len() - 1);
+    assert!(!second.contains(&first[0]));
+}
+
+/// Emmitt's Future Proof radius under an enemy Crack in Reality: whether the crack binds a hero
+/// depends on his immunity, and the radius reaches him only across connected spaces. The question
+/// ends (Python's did not until #87), with the crack applying: an ally is immune if the radius
+/// reaches him with the crack in place, whichever card came first.
+#[test]
+fn an_immunity_radius_does_not_cross_the_crack_that_its_origin_is_behind() {
+    use goa2::engine::active::Axis;
+    use goa2::engine::topology::are_connected;
+    let (g, mut st) = game(&["Emmitt", "Brynn"], &["NebKher", "Brogan"]);
+    let (emmitt, ally) = (st.hero_entity(0), st.hero_entity(1));
+    let (nebkher, attacker) = (st.hero_entity(2), st.hero_entity(3));
+    let hex = |t: u16| g.board.tile(t).hex;
+    for e in [emmitt, ally, nebkher, attacker] {
+        st.remove(e);
+    }
+    // The line: the coordinate `r` of some tile with free tiles on both sides.
+    let free = |st: &State, d: i8, line: i8| {
+        (0..g.board.tiles.len() as u16)
+            .find(|&t| {
+                st.occupant[t as usize].is_none()
+                    && !g.board.tile(t).terrain
+                    && (Axis::R.of(hex(t)) - line).signum() == d
+            })
+            .unwrap()
+    };
+    let line = Axis::R.of(hex(g.board.tiles.len() as u16 / 2));
+    let effect = |source, effect_type, shape, range, affects| ActiveEffect {
+        source,
+        is_active: true,
+        ..ActiveEffect::new(
+            effect_type,
+            EffectScope {
+                shape,
+                range,
+                origin: Some(source),
+                affects,
+            },
+            DurationType::ThisTurn,
+        )
+    };
+    let aura = effect(
+        emmitt,
+        EffectType::ImmunityEnemyActions,
+        Shape::Radius,
+        99,
+        AffectsFilter::FriendlyHeroes,
+    );
+    let split = ActiveEffect {
+        split_axis: Some(Axis::R),
+        split_value: line,
+        ..effect(
+            nebkher,
+            EffectType::TopologySplit,
+            Shape::Global,
+            0,
+            AffectsFilter::AllUnits,
+        )
+    };
+    for effect in [ally, attacker] {
+        let side = if effect == ally { 1 } else { -1 };
+        let at = free(&st, side, line);
+        st.place(effect, at);
+    }
+    // Emmitt on the line, then behind it (the attacker's side).
+    for (emmitt_side, immune) in [(0, true), (-1, false)] {
+        for order in [[aura.clone(), split.clone()], [split.clone(), aura.clone()]] {
+            let mut st = st.clone();
+            let at = free(&st, emmitt_side, line);
+            st.place(emmitt, at);
+            for effect in order {
+                create_effect(&g, &mut st, effect).unwrap();
+            }
+            assert_eq!(is_immune_to_actor(&g, &st, ally, Some(attacker)), immune);
+            let (a, b) = (st.pos[ally as usize], st.pos[attacker as usize]);
+            assert_eq!(
+                are_connected(&g, &st, hex(a.unwrap()), hex(b.unwrap()), &[ally]),
+                immune
+            );
+        }
+    }
+}
