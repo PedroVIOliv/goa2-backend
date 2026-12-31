@@ -966,7 +966,8 @@ pub fn mine_paths(
 }
 
 /// `validate_movement_path`: a path of up to `max_steps` steps to `end` exists. `moved` is the token
-/// that moves (it crosses crossable tokens) and `topo_unit` the unit of the topology query.
+/// that moves (it crosses crossable tokens), `topo_unit` the unit of the topology query and `actor`
+/// whose obstacles block the way (`None`: whoever acts).
 #[allow(clippy::too_many_arguments)]
 pub fn validate_movement_path(
     game: &Game,
@@ -977,8 +978,9 @@ pub fn validate_movement_path(
     pass_through: bool,
     moved: Option<EntityId>,
     topo_unit: Option<EntityId>,
+    actor: Option<EntityId>,
 ) -> bool {
-    let actor = st.current_actor;
+    let actor = actor.or(st.current_actor);
     // With topology, `get_traversable_neighbors`: connected to the current tile and to the starting one, for
     // whoever moves (`topology_unit_ids`, or whoever acts).
     let topo = active::topology_active(st);

@@ -1436,6 +1436,7 @@ pub fn return_minion_to_zone(
                     false,
                     None,
                     Some(minion),
+                    Some(minion),
                 )
             })
             .unwrap_or(tiles);

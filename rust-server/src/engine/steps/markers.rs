@@ -272,6 +272,7 @@ impl MoveToken {
                 self.pass_through,
                 Some(token),
                 None,
+                None,
             )
         {
             return StepResult::done();

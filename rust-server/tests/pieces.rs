@@ -5150,3 +5150,80 @@ fn discard_or_defeat_reaches_the_multi_piece_attacker() {
         "with no card she is defeated"
     );
 }
+
+/// A minion walking back to its battle zone is the one acting on that walk: Takahide's Blade
+/// Helix spaces are obstacles to it, so the walk is counted around them.
+#[test]
+fn a_returning_minion_counts_its_walk_around_blade_helix() {
+    use goa2::domain::wire::{Events, event_json};
+    let (g, st) = game(&["Takahide"], &["Brogan"]);
+    let takahide = st.hero_entity(0);
+    // Not a heavy minion: those can be immune to the effect.
+    let minion = *st.minions[g.heroes[1].team.index()]
+        .iter()
+        .find(|&&m| {
+            !matches!(
+                st.entities[m as usize].kind,
+                goa2::domain::state::EntityKind::Minion {
+                    kind: MinionType::Heavy,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let zone = st.battle_zones[0];
+    let free = |st: &State, t: u16| st.occupant[t as usize].is_none() && !g.board.tile(t).terrain;
+    let helix = ActiveEffect {
+        source: takahide,
+        is_active: true,
+        ..ActiveEffect::new(
+            EffectType::EmptyHexObstacle,
+            EffectScope {
+                shape: Shape::Radius,
+                range: 2,
+                origin: Some(takahide),
+                affects: AffectsFilter::EnemyUnits,
+            },
+            DurationType::ThisTurn,
+        )
+    };
+    // The range of the walk back, with or without the effect in play.
+    let walk = |start: u16, stand: u16, effect: Option<ActiveEffect>| {
+        let mut st = st.clone();
+        st.place(minion, start);
+        st.place(takahide, stand);
+        if let Some(effect) = effect {
+            create_effect(&g, &mut st, effect);
+        }
+        st.events = Events::on();
+        run(
+            &g,
+            &mut st,
+            vec![Step::ReturnMinionToZone {
+                processed: Vec::new(),
+            }],
+        );
+        // Tiles tied for nearest: the team chooses the first.
+        answer_with(&g, &mut st, |_, _| None);
+        st.take_events()
+            .iter()
+            .map(|e| event_json(&g, &st, e))
+            .find(|e| e["event_type"] == "UNIT_MOVED")
+            .map(|e| (e["to_hex"].clone(), e["metadata"]["range"].as_i64().unwrap()))
+    };
+    let tiles = 0..g.board.tiles.len() as u16;
+    let longer = tiles
+        .clone()
+        .filter(|&t| free(&st, t) && g.board.tile(t).zone != Some(zone))
+        .flat_map(|start| (0..g.board.tiles.len() as u16).map(move |stand| (start, stand)))
+        .filter(|&(start, stand)| {
+            let apart = g.board.tile(start).hex.distance(g.board.tile(stand).hex);
+            stand != start && apart <= 3 && free(&st, stand)
+        })
+        .any(|(start, stand)| {
+            let plain = walk(start, stand, None);
+            let around = walk(start, stand, Some(helix.clone()));
+            matches!((plain, around), (Some(a), Some(b)) if a.0 == b.0 && b.1 > a.1)
+        });
+    assert!(longer, "no walk back was made longer by the obstacles");
+}

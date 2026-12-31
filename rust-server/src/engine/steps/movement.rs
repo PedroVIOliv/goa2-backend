@@ -275,6 +275,7 @@ impl MoveUnit {
                 self.pass_through,
                 None,
                 Some(unit),
+                None,
             )
         };
         if valid && self.force_straight_line {
