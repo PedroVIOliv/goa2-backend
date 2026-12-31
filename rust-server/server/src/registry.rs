@@ -882,12 +882,13 @@ impl Registry {
         self.create_with(new, None).await
     }
 
-    /// `create`, with the tie-break coin already decided from outside (the team that won the draft
-    /// draw: Python's `tie_breaker_team`). Without it, the coin comes from the seed.
+    /// `create`, for the game of a draft (`drafted`): inside it, the team that won the draft draw
+    /// (Python's `tie_breaker_team`), or `None` for a dealt mode, which has no draw, so the coin comes
+    /// from the seed. The log header of a draft's game names the coin either way, as Python's does.
     pub async fn create_with(
         self: &Arc<Self>,
         new: NewGame,
-        tie_breaker: Option<Team>,
+        drafted: Option<Option<Team>>,
     ) -> Result<Created, CreateError> {
         let board = self
             .boards
@@ -928,7 +929,7 @@ impl Registry {
         let (mut game, mut st) = create_game(board, &self.heroes, &red, &blue, new.game_type, seed)
             .map_err(|e| CreateError::Invalid(e.to_string()))?;
         game.cheats_enabled = new.cheats_enabled;
-        if let Some(team) = tie_breaker {
+        if let Some(Some(team)) = drafted {
             st.tie_breaker = team;
         }
         st.events = Events::on();
@@ -1022,7 +1023,7 @@ impl Registry {
                     cheats: new.cheats_enabled,
                     seed,
                     // The draft's coin; without a draft it comes from the seed and the header carries `null` (like Python).
-                    tie_breaker,
+                    tie_breaker: drafted.map(|_| st.tie_breaker),
                     rules_version: RULES_VERSION,
                     time_control: new.time_control.clone(),
                 };

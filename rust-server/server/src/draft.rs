@@ -16,14 +16,14 @@ use goa2::py::PyRandom;
 use serde_json::{Map, Value, json};
 use std::fmt;
 
-/// `MAX_PLAYERS`: the largest bracket the engine accepts.
-pub const MAX_PLAYERS: usize = 6;
+/// `MAX_PLAYERS`: the largest bracket the engine accepts (5v5).
+pub const MAX_PLAYERS: usize = 10;
 /// Difficulty stars of whoever enters the chaos mode draw: all the heroes.
 pub const FULL_ROSTER_STARS: u8 = 4;
 /// `MAX_PLAYER_NAME_LENGTH`: what fits on a player's nameplate.
 pub const MAX_NAME_CHARS: usize = 20;
 /// Player totals in the teams that are a real bracket (`VALID_TOTALS`).
-pub const VALID_TOTALS: [usize; 4] = [2, 4, 5, 6];
+pub const VALID_TOTALS: [usize; 6] = [2, 4, 5, 6, 8, 10];
 
 /// The spaces of Python's `str.strip()`: Unicode's plus the separators `\x1c` to `\x1f`.
 fn is_py_space(c: char) -> bool {
@@ -152,12 +152,15 @@ pub struct Step {
     pub team: Team,
 }
 
-/// The draft modes (`DRAFT_MODES`, in Python's order).
+/// The draft modes (`DRAFT_MODES`, in Python's order). The first three are captain drafts; the last two
+/// deal heroes to the players (`is_dealt`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
     SequentialBanPick,
     SimpleDraft,
     Chaos,
+    AllRandom,
+    SingleDraft,
 }
 
 /// A chaos mode round: the order of the bans and of the picks, in positions relative to the team
@@ -175,13 +178,21 @@ const CHAOS_MAX_TEAM_SIZE: usize = CHAOS_ROUNDS.len();
 const CHAOS_UNUSED_HEROES: usize = 4;
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::SequentialBanPick, Mode::SimpleDraft, Mode::Chaos];
+    pub const ALL: [Mode; 5] = [
+        Mode::SequentialBanPick,
+        Mode::SimpleDraft,
+        Mode::Chaos,
+        Mode::AllRandom,
+        Mode::SingleDraft,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Mode::SequentialBanPick => "sequential_ban_pick",
             Mode::SimpleDraft => "simple_draft",
             Mode::Chaos => "chaos",
+            Mode::AllRandom => "all_random",
+            Mode::SingleDraft => "single_draft",
         }
     }
 
@@ -192,11 +203,21 @@ impl Mode {
             }
             Mode::SimpleDraft => "No bans; snake picks starting with one pick for the first team.",
             Mode::Chaos => "A random slice of the roster is the whole draft.",
+            Mode::AllRandom => "Every player is dealt one random hero and the game starts at once.",
+            Mode::SingleDraft => {
+                "Every player is dealt 3 heroes in secret and picks one; \
+                 picks are revealed when the game starts."
+            }
         }
     }
 
     pub fn from_name(name: &str) -> Option<Mode> {
         Mode::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    /// The players act for themselves: no captains, sequence, hero list or coin.
+    pub fn is_dealt(self) -> bool {
+        matches!(self, Mode::AllRandom | Mode::SingleDraft)
     }
 
     /// `DraftMode.hero_pool`: the heroes in play. Only chaos trims (and draws).
@@ -280,6 +301,8 @@ impl Mode {
                     quota = 2;
                 }
             }
+            // `start` never asks a dealt mode for a sequence.
+            Mode::AllRandom | Mode::SingleDraft => {}
             Mode::Chaos => {
                 let per_team = chaos_players_per_team(red_size, blue_size)?;
                 let team_for = |slot: char| if slot == 'A' { first } else { second };
@@ -409,6 +432,9 @@ pub struct Draft {
     pub blue_size: usize,
     pub players: Vec<Player>,
     pub hero_pool: Vec<String>,
+    /// `(player_id, hand)`: the heroes dealt to each player (`single_draft`), in player order. While
+    /// drafting, each client only receives its own (`view_json`).
+    pub offers: Vec<(String, Vec<String>)>,
     pub sequence: Vec<Step>,
     pub current_index: usize,
     pub bans: [Vec<String>; 2],
@@ -442,6 +468,7 @@ impl Draft {
             blue_size: 0,
             players: vec![Player::new("p1".into(), spec.host_name, true)],
             hero_pool: Vec::new(),
+            offers: Vec::new(),
             sequence: Vec::new(),
             current_index: 0,
             bans: [Vec::new(), Vec::new()],
@@ -452,8 +479,24 @@ impl Draft {
         })
     }
 
-    /// `model_dump(mode="json")`, the keys in Python's order.
-    pub fn to_json(&self) -> Value {
+    /// `draft_view_payload`: the draft as player `me` sees it (`None` is the spectator). While drafting,
+    /// the dealt hands and the picks made from them stay secret until the draft resolves. The only way
+    /// out of the draft for a client.
+    pub fn view_json(&self, me: Option<&str>) -> Value {
+        if self.status != Status::Drafting {
+            return self.to_json();
+        }
+        let mine = |id: &str| Some(id) == me;
+        let mut shown = self.clone();
+        shown.offers.retain(|(id, _)| mine(id));
+        for p in shown.players.iter_mut().filter(|p| !mine(&p.id)) {
+            p.claimed_hero = None;
+        }
+        shown.to_json()
+    }
+
+    /// `model_dump(mode="json")`, the keys in Python's order. Holds every secret.
+    fn to_json(&self) -> Value {
         let teams = |lists: &[Vec<String>; 2]| json!({"RED": lists[0], "BLUE": lists[1]});
         let mut m = Map::new();
         m.insert("draft_id".into(), json!(self.draft_id));
@@ -476,6 +519,15 @@ impl Draft {
             Value::Array(self.players.iter().map(Player::to_json).collect()),
         );
         m.insert("hero_pool".into(), json!(self.hero_pool));
+        m.insert(
+            "offers".into(),
+            Value::Object(
+                self.offers
+                    .iter()
+                    .map(|(id, hand)| (id.clone(), json!(hand)))
+                    .collect(),
+            ),
+        );
         m.insert(
             "sequence".into(),
             Value::Array(
@@ -650,7 +702,8 @@ impl Draft {
 
     /// `start_draft`. `all_heroes` are the heroes that fit under the star cap, in registry
     /// order. As in Python, a refusal after `red_size`/`blue_size` does not undo them, and a
-    /// refusal for lack of heroes also leaves the list, the coin and the sequence in the lobby.
+    /// captain draft's refusal for lack of heroes also leaves the list, the coin and the sequence
+    /// in the lobby.
     pub fn start(&mut self, all_heroes: &[String], rng: &mut PyRandom) -> Res {
         self.require_phase(Status::Lobby)?;
         for team in [Team::Red, Team::Blue] {
@@ -679,6 +732,26 @@ impl Draft {
         require_full_roster_for_chaos(self.mode, self.max_hero_stars)?;
         self.red_size = red;
         self.blue_size = blue;
+        match self.mode {
+            Mode::AllRandom => {
+                for (seat, hand) in self.deal(all_heroes, rng, 1)? {
+                    self.players[seat].claimed_hero = hand.into_iter().next();
+                }
+                // Nothing left to choose.
+                self.status = Status::Claiming;
+                return Ok(());
+            }
+            Mode::SingleDraft => {
+                self.offers = self
+                    .deal(all_heroes, rng, 3)?
+                    .into_iter()
+                    .map(|(seat, hand)| (self.players[seat].id.clone(), hand))
+                    .collect();
+                self.status = Status::Drafting;
+                return Ok(());
+            }
+            Mode::SequentialBanPick | Mode::SimpleDraft | Mode::Chaos => {}
+        }
         self.hero_pool = self.mode.hero_pool(all_heroes, red, blue, rng)?;
         let first = rng.choice(&[Team::Red, Team::Blue]);
         self.first_team = Some(first);
@@ -700,6 +773,36 @@ impl Draft {
         Ok(())
     }
 
+    /// `_deal`: `per_player` distinct heroes to every player on a team, as `(seat, hand)`.
+    fn deal(
+        &self,
+        all_heroes: &[String],
+        rng: &mut PyRandom,
+        per_player: usize,
+    ) -> Res<Vec<(usize, Vec<String>)>> {
+        let seats: Vec<usize> = (0..self.players.len())
+            .filter(|&i| self.players[i].team.is_some())
+            .collect();
+        let need = per_player * seats.len();
+        // `sample` only fails when there are fewer heroes than `need`.
+        let Ok(dealt) = rng.sample(all_heroes, need) else {
+            return Err(DraftError::new(
+                Fault::InvalidPhase,
+                format!(
+                    "Only {} heroes at \u{2264}{}\u{2605}, but dealing {per_player} to each of {} \
+                     players needs {need}. Raise the star cap.",
+                    all_heroes.len(),
+                    self.max_hero_stars,
+                    seats.len()
+                ),
+            ));
+        };
+        Ok(seats
+            .into_iter()
+            .zip(dealt.chunks(per_player).map(<[String]>::to_vec))
+            .collect())
+    }
+
     /// `available_heroes`: what nobody banned or picked, in list order.
     pub fn available_heroes(&self) -> Vec<&str> {
         self.hero_pool
@@ -715,9 +818,38 @@ impl Draft {
             .collect()
     }
 
-    /// `apply_action`: the captain of the team whose turn it is bans or picks.
+    /// `SingleDraftMode.apply`: any seated player picks from their own hand, and may change the pick
+    /// until the last one has picked.
+    fn pick_from_hand(&mut self, player_id: &str, hero: &str) -> Res {
+        let i = self.seat(player_id)?;
+        if !self
+            .offers
+            .iter()
+            .any(|(id, hand)| id == player_id && hand.iter().any(|h| h == hero))
+        {
+            return Err(DraftError::new(
+                Fault::HeroUnavailable,
+                format!("Hero '{hero}' was not dealt to you"),
+            ));
+        }
+        self.players[i].claimed_hero = Some(hero.to_string());
+        if self
+            .players
+            .iter()
+            .all(|p| p.team.is_none() || p.claimed_hero.is_some())
+        {
+            self.status = Status::Claiming;
+        }
+        Ok(())
+    }
+
+    /// `apply_action`: the captain of the team whose turn it is bans or picks; in `single_draft`, each
+    /// player picks their own.
     pub fn apply_action(&mut self, player_id: &str, hero: &str) -> Res {
         self.require_phase(Status::Drafting)?;
+        if self.mode == Mode::SingleDraft {
+            return self.pick_from_hand(player_id, hero);
+        }
         let step = self
             .sequence
             .get(self.current_index)
@@ -904,6 +1036,19 @@ mod tests {
         );
         let numbered = Mode::Chaos.build_sequence(2, 2, Team::Red).unwrap();
         assert!(numbered.iter().enumerate().all(|(i, s)| s.index == i));
+        // Rounds 4 and 5, which only 4v4 and 5v5 reach.
+        assert_eq!(
+            seq(Mode::SequentialBanPick, 5, 5, Team::Red),
+            "bR bB pR pB bB bR pB pR bR bB pB pR bB bR pB pR bR bB pB pR"
+        );
+        assert_eq!(
+            seq(Mode::Chaos, 5, 5, Team::Red),
+            "bR bB pR pB bB bR pB pR bR bB pB pR bB bR pR pB bB bR pB pR"
+        );
+        assert_eq!(
+            seq(Mode::SimpleDraft, 5, 5, Team::Red),
+            "pR pB pB pR pR pB pB pR pR pB"
+        );
     }
 
     #[test]
@@ -1112,14 +1257,14 @@ mod tests {
     }
 
     #[test]
-    fn the_lobby_holds_six_and_only_in_the_lobby() {
+    fn the_lobby_holds_ten_and_only_in_the_lobby() {
         let mut d = lobby(Mode::SequentialBanPick, 0, 0);
-        for i in 0..5 {
+        for i in 0..9 {
             d.join(format!("J{i}")).unwrap();
         }
         assert_eq!(
-            fault(d.join("Seventh".into()).map(|_| ())),
-            (Fault::Full, "Lobby is full (6 players max)".into())
+            fault(d.join("Eleventh".into()).map(|_| ())),
+            (Fault::Full, "Lobby is full (10 players max)".into())
         );
         d.set_team("p1", Team::Red).unwrap();
         d.set_team("p2", Team::Blue).unwrap();
@@ -1144,6 +1289,155 @@ mod tests {
             .0,
             Fault::InvalidPhase
         );
+    }
+
+    /// `tests/draft/test_per_player_modes.py`: 2 against 3, and `p6` on no team.
+    fn dealt(mode: Mode, roster: usize) -> (Draft, Res) {
+        let mut d = lobby(mode, 2, 3);
+        d.join("Zed".into()).unwrap();
+        let result = d.start(&heroes(roster), &mut rng());
+        (d, result)
+    }
+
+    fn claimed(d: &Draft) -> Vec<Option<&str>> {
+        d.players
+            .iter()
+            .map(|p| p.claimed_hero.as_deref())
+            .collect()
+    }
+
+    #[test]
+    fn all_random_deals_one_distinct_hero_to_each_seated_player() {
+        let (d, result) = dealt(Mode::AllRandom, 32);
+        result.unwrap();
+        let mut heroes: Vec<&str> = claimed(&d)[..5].iter().map(|h| h.unwrap()).collect();
+        heroes.sort_unstable();
+        heroes.dedup();
+        assert_eq!(heroes.len(), 5);
+        assert_eq!(claimed(&d)[5], None);
+        assert!(d.is_ready_to_create_game());
+        assert!(d.hero_pool.is_empty() && d.sequence.is_empty() && d.first_team.is_none());
+        assert!(d.offers.is_empty());
+    }
+
+    #[test]
+    fn single_draft_deals_three_distinct_heroes_to_each_seated_player() {
+        let (d, result) = dealt(Mode::SingleDraft, 32);
+        result.unwrap();
+        assert_eq!(d.status, Status::Drafting);
+        let who: Vec<&str> = d.offers.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(who, ["p1", "p2", "p3", "p4", "p5"]);
+        let mut all: Vec<&String> = d.offers.iter().flat_map(|(_, hand)| hand).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 15);
+        assert!(d.offers.iter().all(|(_, hand)| hand.len() == 3));
+        assert!(d.hero_pool.is_empty() && d.sequence.is_empty() && d.first_team.is_none());
+    }
+
+    #[test]
+    fn single_draft_picks_come_from_your_own_hand_and_may_change() {
+        let (mut d, result) = dealt(Mode::SingleDraft, 32);
+        result.unwrap();
+        let hands: Vec<Vec<String>> = d.offers.iter().map(|(_, hand)| hand.clone()).collect();
+        assert_eq!(
+            fault(d.apply_action("p1", &hands[1][0])),
+            (
+                Fault::HeroUnavailable,
+                format!("Hero '{}' was not dealt to you", hands[1][0])
+            )
+        );
+        // An unassigned player was dealt nothing.
+        assert_eq!(
+            fault(d.apply_action("p6", &hands[0][0])).0,
+            Fault::HeroUnavailable
+        );
+        assert_eq!(
+            fault(d.apply_action("p9", &hands[0][0])).0,
+            Fault::PlayerNotFound
+        );
+        d.apply_action("p1", &hands[0][0]).unwrap();
+        d.apply_action("p1", &hands[0][2]).unwrap();
+        assert_eq!(claimed(&d)[0], Some(hands[0][2].as_str()));
+        assert!(!d.is_ready_to_create_game());
+        for (seat, hand) in hands.iter().enumerate().skip(1) {
+            assert_eq!(d.status, Status::Drafting);
+            d.apply_action(&format!("p{}", seat + 1), &hand[0]).unwrap();
+        }
+        assert!(d.is_ready_to_create_game());
+        let (red, blue) = d.team_hero_lists();
+        assert_eq!((red.len(), blue.len()), (2, 3));
+        assert_eq!(
+            fault(d.apply_action("p1", &hands[0][0])).1,
+            "Expected draft phase DRAFTING, but draft is CLAIMING"
+        );
+        assert_eq!(
+            fault(d.claim_hero("p1", &hands[0][0])),
+            (
+                Fault::HeroNotClaimable,
+                format!("Hero '{}' was not drafted by your team", hands[0][0])
+            )
+        );
+    }
+
+    #[test]
+    fn a_roster_too_small_to_deal_is_refused_and_leaves_the_lobby() {
+        for (mode, needed, each) in [(Mode::AllRandom, 5, 1), (Mode::SingleDraft, 15, 3)] {
+            let (d, result) = dealt(mode, needed - 1);
+            assert_eq!(
+                fault(result),
+                (
+                    Fault::InvalidPhase,
+                    format!(
+                        "Only {} heroes at \u{2264}4\u{2605}, but dealing {each} to each of 5 players \
+                         needs {needed}. Raise the star cap.",
+                        needed - 1
+                    )
+                )
+            );
+            assert_eq!(d.status, Status::Lobby);
+            assert!(d.offers.is_empty() && claimed(&d).iter().all(Option::is_none));
+            dealt(mode, needed).1.unwrap();
+        }
+    }
+
+    #[test]
+    fn hands_and_picks_are_secret_while_single_draft_is_drafting() {
+        let (mut d, result) = dealt(Mode::SingleDraft, 32);
+        result.unwrap();
+        let hands: Vec<Vec<String>> = d.offers.iter().map(|(_, hand)| hand.clone()).collect();
+        d.apply_action("p1", &hands[0][1]).unwrap();
+        d.apply_action("p2", &hands[1][1]).unwrap();
+        for me in [Some("p1"), Some("p2"), Some("p6"), None] {
+            let view = d.view_json(me);
+            let seen: Vec<&str> = view["offers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            let own: Vec<&str> = me.filter(|id| *id != "p6").into_iter().collect();
+            assert_eq!(seen, own, "{me:?}");
+            for p in view["players"].as_array().unwrap() {
+                let picked = !p["claimed_hero"].is_null();
+                let mine = p["id"].as_str() == me && me != Some("p6");
+                assert_eq!(picked, mine, "{me:?} sees {p}");
+            }
+            // Nobody else's hand is anywhere in the text.
+            let text = view.to_string();
+            for (seat, hand) in hands.iter().enumerate() {
+                if me != Some(format!("p{}", seat + 1).as_str()) {
+                    assert!(hand.iter().all(|h| !text.contains(h.as_str())), "{me:?}");
+                }
+            }
+        }
+        // Everything is revealed once the picks are in.
+        for (seat, hand) in hands.iter().enumerate().skip(2) {
+            d.apply_action(&format!("p{}", seat + 1), &hand[0]).unwrap();
+        }
+        let view = d.view_json(None);
+        assert_eq!(view["offers"].as_object().unwrap().len(), 5);
+        assert_eq!(view["players"][0]["claimed_hero"], hands[0][1].as_str());
     }
 
     #[test]
@@ -1212,6 +1506,7 @@ mod tests {
                 "blue_size",
                 "players",
                 "hero_pool",
+                "offers",
                 "sequence",
                 "current_index",
                 "bans",

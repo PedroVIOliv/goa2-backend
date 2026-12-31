@@ -42,7 +42,12 @@ struct Lobby {
 
 impl Lobby {
     fn open(addr: SocketAddr, mode: &str, players: usize) -> Lobby {
-        let body = json!({"host_name": "Ana", "draft_mode": mode, "game_type": "QUICK"});
+        Lobby::open_on(addr, "forgotten_island", mode, players)
+    }
+
+    fn open_on(addr: SocketAddr, map: &str, mode: &str, players: usize) -> Lobby {
+        let body =
+            json!({"host_name": "Ana", "draft_mode": mode, "game_type": "QUICK", "map_name": map});
         let (status, created) = post(addr, "/drafts", Some(body), None);
         assert_eq!(status, 201, "{created}");
         let id = created["draft_id"].as_str().unwrap().to_string();
@@ -85,13 +90,18 @@ impl Lobby {
         view
     }
 
-    /// The teams (`red` players on red, the rest on blue) and the `start`.
-    fn start(&self, red: usize) -> Value {
+    /// `red` players on red, the rest on blue.
+    fn seat(&self, red: usize) {
         for who in 0..self.tokens.len() {
             let team = if who < red { "RED" } else { "BLUE" };
             let (status, body) = self.call(who, "/team", Some(json!({"team": team})));
             assert_eq!(status, 200, "{body}");
         }
+    }
+
+    /// The teams and the `start`.
+    fn start(&self, red: usize) -> Value {
+        self.seat(red);
         let (status, view) = self.call(0, "/start", None);
         assert_eq!(status, 200, "{view}");
         view
@@ -240,6 +250,242 @@ async fn the_last_claims_arriving_together_create_the_game_once() {
         assert_eq!(first["type"], "STATE_UPDATE");
         tokens.push(token);
     }
+}
+
+// ---- 4v4 and 5v5, and the modes that deal the heroes ------------------------------------------------
+
+/// The first view of the game each of `players` (and the spectator) got from the draft, and the
+/// number of heroes of each team in it.
+fn enter_the_game(lobby: &Lobby, players: usize) -> (usize, usize) {
+    let (status, seen) = get(
+        lobby.addr,
+        &format!("/drafts/{}", lobby.id),
+        Some(&lobby.spectator),
+    );
+    assert_eq!(status, 200);
+    let game_id = seen["game_id"].as_str().unwrap().to_string();
+    let mut tokens = vec![seen["game_token"].as_str().unwrap().to_string()];
+    tokens.extend(
+        (0..players).map(|who| lobby.view(who)["game_token"].as_str().unwrap().to_string()),
+    );
+    let mut sizes = (0, 0);
+    for token in &tokens {
+        let first = first_message(lobby.addr, &format!("/games/{game_id}/ws?token={token}"));
+        assert_eq!(first["type"], "STATE_UPDATE");
+        let heroes = |team: &str| {
+            first["view"]["teams"][team]["heroes"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        sizes = (heroes("RED"), heroes("BLUE"));
+    }
+    tokens.sort_unstable();
+    tokens.dedup();
+    assert_eq!(tokens.len(), players + 1);
+    sizes
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn four_and_five_a_side_drafts_create_a_game_on_every_map() {
+    let addr = start(Config {
+        create_limit_per_hour: 10_000,
+        ..config()
+    })
+    .await;
+    let (status, maps) = get(addr, "/drafts/maps", None);
+    assert_eq!(status, 200);
+    for map in maps.as_array().unwrap() {
+        for per_team in [4, 5] {
+            let lobby = Lobby::open_on(
+                addr,
+                map.as_str().unwrap(),
+                "sequential_ban_pick",
+                2 * per_team,
+            );
+            let view = lobby.run_sequence(lobby.start(per_team));
+            for (who, hero) in lobby.claims(&view) {
+                let (status, body) = lobby.call(who, "/claim", Some(json!({"hero": hero})));
+                assert_eq!(status, 200, "{map}: {body}");
+            }
+            assert_eq!(lobby.view(0)["draft"]["status"], "COMPLETE", "{map}");
+            assert_eq!(enter_the_game(&lobby, 2 * per_team), (per_team, per_team));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn all_random_start_creates_the_game() {
+    let addr = start(config()).await;
+    for (players, red) in [(2, 1), (5, 2), (10, 5)] {
+        let lobby = Lobby::open(addr, "all_random", players);
+        let done = lobby.start(red);
+        assert_eq!(done["draft"]["status"], "COMPLETE", "{done}");
+        assert_eq!(done["draft"]["first_team"], Value::Null);
+        assert_eq!(done["draft"]["offers"], json!({}));
+        let mut heroes: Vec<&str> = done["draft"]["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["claimed_hero"].as_str().unwrap())
+            .collect();
+        heroes.sort_unstable();
+        heroes.dedup();
+        assert_eq!(heroes.len(), players);
+        assert_eq!(enter_the_game(&lobby, players), (red, players - red));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn single_draft_keeps_hands_and_picks_secret_until_the_game_starts() {
+    let addr = start(config()).await;
+    let lobby = Lobby::open(addr, "single_draft", 4);
+    let path = |token: &str| format!("/drafts/{}/ws?token={token}", lobby.id);
+    lobby.seat(2);
+    let mut sockets: Vec<Ws> = [&lobby.tokens[1], &lobby.spectator]
+        .iter()
+        .map(|token| Ws::connect(addr, &path(token)))
+        .collect();
+    for socket in &mut sockets {
+        socket.recv().unwrap();
+    }
+    let (status, started) = lobby.call(0, "/start", None);
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(started["draft"]["status"], "DRAFTING");
+
+    // Only your own hand; the spectator, none.
+    let hands: Vec<Vec<String>> = (0..4)
+        .map(|who| {
+            let offers = lobby.view(who)["draft"]["offers"].clone();
+            let mine = offers.as_object().unwrap();
+            assert_eq!(mine.keys().collect::<Vec<_>>(), [&format!("p{}", who + 1)]);
+            serde_json::from_value(mine.values().next().unwrap().clone()).unwrap()
+        })
+        .collect();
+    assert!(hands.iter().all(|hand| hand.len() == 3));
+    let spectator = |lobby: &Lobby| {
+        get(
+            addr,
+            &format!("/drafts/{}", lobby.id),
+            Some(&lobby.spectator),
+        )
+        .1
+    };
+    assert_eq!(spectator(&lobby)["draft"]["offers"], json!({}));
+
+    let pick = |who: usize, hero: &str| lobby.call(who, "/action", Some(json!({"hero": hero})));
+    let (status, refused) = pick(0, &hands[1][0]);
+    assert_eq!(
+        (status, refused),
+        (
+            409,
+            json!({"detail": format!("Hero '{}' was not dealt to you", hands[1][0])})
+        )
+    );
+    assert_eq!(pick(0, &hands[0][0]).0, 200);
+    let (status, changed) = pick(0, &hands[0][1]);
+    assert_eq!(status, 200);
+    assert_eq!(changed["you"]["claimed_hero"], hands[0][1].as_str());
+
+    // Another player and the spectator see no pick, over REST and over their sockets.
+    let nobody_elses_pick = |view: &Value| {
+        view["draft"]["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["claimed_hero"].is_null())
+    };
+    assert!(nobody_elses_pick(&lobby.view(1)) && nobody_elses_pick(&spectator(&lobby)));
+    for (socket, own) in sockets.iter_mut().zip([Some(&hands[1]), None]) {
+        // The start and p1's two picks.
+        for _ in 0..3 {
+            let seen = socket.recv().unwrap();
+            assert!(nobody_elses_pick(&seen), "{seen}");
+            let text = seen["draft"].to_string();
+            for (who, hand) in hands.iter().enumerate() {
+                if own != Some(hand) {
+                    assert!(
+                        hand.iter().all(|h| !text.contains(&format!("\"{h}\""))),
+                        "hand of p{} in {text}",
+                        who + 1
+                    );
+                }
+            }
+        }
+    }
+
+    for (who, hand) in hands.iter().enumerate().skip(1) {
+        assert_eq!(pick(who, &hand[0]).0, 200);
+    }
+    let done = lobby.view(0);
+    assert_eq!(done["draft"]["status"], "COMPLETE", "{done}");
+    let claimed: Vec<&str> = done["draft"]["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["claimed_hero"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        claimed,
+        [&hands[0][1], &hands[1][0], &hands[2][0], &hands[3][0]]
+    );
+    assert_eq!(done["draft"]["offers"].as_object().unwrap().len(), 4);
+    assert_eq!(enter_the_game(&lobby, 4), (2, 2));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dealt_draft_whose_game_does_not_fit_can_be_tried_again() {
+    let addr = start(Config {
+        max_games: Some(1),
+        ..config()
+    })
+    .await;
+    // The only game has someone connected: nothing can leave to make room.
+    let (status, game) = post(
+        addr,
+        "/games",
+        Some(serde_json::from_str(net::NEW_GAME).unwrap()),
+        None,
+    );
+    assert_eq!(status, 201);
+    let mut held = Ws::connect(
+        addr,
+        &format!(
+            "/games/{}/ws?token={}",
+            game["game_id"].as_str().unwrap(),
+            game["spectator_token"].as_str().unwrap()
+        ),
+    );
+    held.recv().unwrap();
+    let full = (503, json!({"detail": "Server is full"}));
+
+    let random = Lobby::open(addr, "all_random", 2);
+    random.seat(1);
+    assert_eq!(random.call(0, "/start", None), full);
+    assert_eq!(random.view(0)["draft"]["status"], "LOBBY");
+    assert_eq!(
+        random.view(0)["draft"]["players"][0]["claimed_hero"],
+        Value::Null
+    );
+    assert_eq!(random.call(0, "/start", None), full);
+
+    let single = Lobby::open(addr, "single_draft", 2);
+    let started = single.start(1);
+    let hand = |player: &str| started["draft"]["offers"][player][0].clone();
+    assert_eq!(
+        single
+            .call(0, "/action", Some(json!({"hero": hand("p1")})))
+            .0,
+        200
+    );
+    let other = single.view(1)["draft"]["offers"]["p2"][0].clone();
+    assert_eq!(
+        single.call(1, "/action", Some(json!({"hero": other}))),
+        full
+    );
+    let view = single.view(1);
+    assert_eq!(view["draft"]["status"], "DRAFTING");
+    assert_eq!(view["you"]["claimed_hero"], Value::Null);
 }
 
 // ---- The creation limit is just one --------------------------------------------------------------

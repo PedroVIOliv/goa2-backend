@@ -7,9 +7,9 @@
 //! drafts.
 
 use crate::draft::{
-    Change, DraftError, Fault, Mode, NewDraft, Settings, VALID_TOTALS, normalize_name,
+    Change, Draft, DraftError, Fault, Mode, NewDraft, Settings, VALID_TOTALS, normalize_name,
 };
-use crate::draft_registry::{ClaimStep, CreateFault, Identity, JoinFault};
+use crate::draft_registry::{Advance, CreateFault, GamePlan, Identity, JoinFault};
 use crate::registry::{CreateError, NewGame, Registry};
 use crate::rest::{Reg, detail, json_response, text_response, too_many_games};
 use crate::{rate_limit, store};
@@ -23,6 +23,7 @@ use goa2::domain::state::GameType;
 use goa2::engine::clock::TimeControl;
 use serde_json::{Map, Value, json};
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 // ---- The body ----
 
@@ -758,7 +759,8 @@ pub async fn captain(
 }
 
 /// `POST /drafts/{id}/start`: host only, no body. The total of players on the teams must be
-/// an engine bracket, and only the ready heroes of 1 to N stars enter the draw.
+/// an engine bracket, and only the ready heroes of 1 to N stars enter the draw. `all_random` leaves
+/// nothing to draft or claim: the game is created here.
 pub async fn start(State(reg): Reg, Path(draft_id): Path<String>, headers: HeaderMap) -> Response {
     let now = store::now_secs();
     let who = match identify(&reg, &headers, &draft_id, now) {
@@ -769,7 +771,7 @@ pub async fn start(State(reg): Reg, Path(draft_id): Path<String>, headers: Heade
         return r;
     }
     let mut rng = reg.drafts.rng();
-    respond(reg.drafts.act(&who, now, |d| {
+    advance(&reg, &who, now, |d| {
         let total = d.players.iter().filter(|p| p.team.is_some()).count();
         if !VALID_TOTALS.contains(&total) {
             return Err(DraftError::new(
@@ -781,10 +783,12 @@ pub async fn start(State(reg): Reg, Path(draft_id): Path<String>, headers: Heade
         }
         let eligible = reg.draft_heroes(d.max_hero_stars);
         d.start(&eligible, &mut rng)
-    }))
+    })
+    .await
 }
 
-/// `POST /drafts/{id}/action`: the captain whose turn it is bans or picks.
+/// `POST /drafts/{id}/action`: the captain whose turn it is bans or picks; in `single_draft`, each
+/// player picks their own, and the last pick creates the game.
 pub async fn action(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -807,14 +811,10 @@ pub async fn action(
     if let Err(r) = reject_spectator(&who) {
         return r;
     }
-    respond(
-        reg.drafts
-            .act(&who, now, |d| d.apply_action(&who.player_id, &hero)),
-    )
+    advance(&reg, &who, now, |d| d.apply_action(&who.player_id, &hero)).await
 }
 
-/// `POST /drafts/{id}/claim`: each player takes their team's hero. The last one creates the game,
-/// through the same path as `POST /games` (with the draft's coin), before answering.
+/// `POST /drafts/{id}/claim`: each player takes their team's hero. The last one creates the game.
 pub async fn claim(
     State(reg): Reg,
     Path(draft_id): Path<String>,
@@ -837,17 +837,46 @@ pub async fn claim(
     if let Err(r) = reject_spectator(&who) {
         return r;
     }
-    // One `claim` at a time: the one that creates the game finishes before the next one looks at the draft.
-    let gate = match reg.drafts.claim_gate(&draft_id, now) {
+    advance(&reg, &who, now, |d| d.claim_hero(&who.player_id, &hero)).await
+}
+
+/// A change that may leave every player with a hero: when it does, the game is created through the same
+/// path as `POST /games` (with the draft's coin) before answering (`_maybe_create_game`).
+async fn advance(
+    reg: &Arc<Registry>,
+    who: &Identity,
+    now: f64,
+    change: impl FnOnce(&mut Draft) -> Result<(), DraftError>,
+) -> Response {
+    // One at a time: the one that creates the game finishes before the next one looks at the draft.
+    let gate = match reg.drafts.gate(&who.draft_id, now) {
         Ok(g) => g,
         Err(e) => return draft_error(e),
     };
     let _turn = gate.lock().await;
-    let plan = match reg.drafts.claim(&who, &hero, now) {
-        Ok(ClaimStep::Done(view)) => return text_response(StatusCode::OK, view),
-        Ok(ClaimStep::Create(plan)) => plan,
+    let mut plan = match reg.drafts.advance(who, now, change) {
+        Ok(Advance::Done(view)) => return text_response(StatusCode::OK, view),
+        Ok(Advance::Create(plan)) => plan,
         Err(e) => return draft_error(e),
     };
+    match create_drafted_game(reg, who, &plan).await {
+        Ok(view) => text_response(StatusCode::OK, view),
+        Err(response) => {
+            if let Some(before) = plan.undo.take() {
+                reg.drafts.restore(&who.draft_id, *before);
+            }
+            response
+        }
+    }
+}
+
+/// The game of a draft whose players all have a hero: the draft is completed and everybody gets their
+/// token. Returns `who`'s view.
+async fn create_drafted_game(
+    reg: &Arc<Registry>,
+    who: &Identity,
+    plan: &GamePlan,
+) -> Result<String, Response> {
     let new = NewGame {
         map_name: plan.map_name.clone(),
         red: plan.red.clone(),
@@ -858,21 +887,24 @@ pub async fn claim(
         time_control: plan.time_control.clone(),
         bots: Vec::new(),
     };
-    let created = match reg.create_with(new, plan.tie_breaker).await {
+    let created = match reg.create_with(new, Some(plan.tie_breaker)).await {
         Ok(c) => c,
         Err(CreateError::UnknownMap(name)) => {
-            return detail(StatusCode::NOT_FOUND, format!("Map '{name}' not found"));
+            return Err(detail(
+                StatusCode::NOT_FOUND,
+                format!("Map '{name}' not found"),
+            ));
         }
-        Err(CreateError::Invalid(text)) => return bad_request(text),
+        Err(CreateError::Invalid(text)) => return Err(bad_request(text)),
         Err(CreateError::Full) => {
-            return detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full");
+            return Err(detail(StatusCode::SERVICE_UNAVAILABLE, "Server is full"));
         }
         Err(CreateError::Internal(why)) => {
             crate::live::error(&format!("failed to create the draft's game: {why}"));
-            return detail(
+            return Err(detail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not create the game",
-            );
+            ));
         }
     };
     // Each player's token in the game: the one of the hero they took.
@@ -885,11 +917,13 @@ pub async fn claim(
             Some((player.clone(), token.clone()))
         })
         .collect();
-    respond(reg.drafts.complete(
-        &who,
-        &created.game_id,
-        &created.spectator_token,
-        game_tokens,
-        store::now_secs(),
-    ))
+    reg.drafts
+        .complete(
+            who,
+            &created.game_id,
+            &created.spectator_token,
+            game_tokens,
+            store::now_secs(),
+        )
+        .map_err(draft_error)
 }

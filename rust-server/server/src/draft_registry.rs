@@ -53,13 +53,13 @@ struct Managed {
     spectator_token: String,
     /// `(player_id, token)`; the host is `p1`.
     player_tokens: Vec<(String, String)>,
-    /// The token of each player's created game (only after the last `claim`).
+    /// The token of each player's created game (only after the game is created).
     player_game_tokens: HashMap<String, String>,
     game_spectator_token: Option<String>,
     conns: Vec<Conn>,
-    /// The `claim`s run one at a time: the one that creates the game must finish before the next, which
-    /// then finds the draft complete (Python's `md.lock`).
-    claim_gate: Arc<tokio::sync::Mutex<()>>,
+    /// The changes that may create the game (`start`, `action`, `claim`) run one at a time: the one that
+    /// creates it must finish before the next, which then finds the draft complete (Python's `md.lock`).
+    gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -116,7 +116,7 @@ pub enum ConnectFault {
     TooManySpectators,
 }
 
-/// What is left to do after the last `claim` completed the heroes: create the game.
+/// What is left to do after a change completed the heroes: create the game.
 #[derive(Clone, Debug)]
 pub struct GamePlan {
     pub map_name: String,
@@ -130,13 +130,16 @@ pub struct GamePlan {
     pub player_names: Vec<(String, String)>,
     /// `(player id in the draft, hero)`.
     pub claims: Vec<(String, String)>,
+    /// A dealt mode has no `claim` to send again if the game is not created (the server is full): the
+    /// draft as it was before the last change, to `restore`.
+    pub undo: Option<Box<Draft>>,
 }
 
-/// The result of a `claim`.
-pub enum ClaimStep {
-    /// Players are missing: the view of whoever asked.
+/// The result of a change that may complete the heroes.
+pub enum Advance {
+    /// Heroes are missing: the view of whoever asked.
     Done(String),
-    /// Everybody chose: the server creates the game and calls `complete`.
+    /// Everybody has a hero: the server creates the game and calls `complete`.
     Create(Box<GamePlan>),
 }
 
@@ -152,30 +155,29 @@ fn not_found(draft_id: &str) -> DraftError {
     DraftError::new(Fault::NotFound, format!("Draft '{draft_id}' not found"))
 }
 
-/// A draft's message for whoever `who` is. With `kind`, it is the WebSocket's `STATE_UPDATE`; without
-/// it, the REST body (`DraftViewResponse`): `draft`, `you`, `game_id`, `game_token`.
-fn compose(m: &Managed, draft_text: &str, who: &Who, kind: bool) -> String {
-    let (you, game_token) = match who {
-        Who::Spectator => (Value::Null, m.game_spectator_token.as_deref()),
+/// A draft's message for whoever `who` is (`draft_view_payload`). With `kind`, it is the WebSocket's
+/// `STATE_UPDATE`; without it, the REST body (`DraftViewResponse`): `draft`, `you`, `game_id`,
+/// `game_token`.
+fn compose(m: &Managed, who: &Who, kind: bool) -> String {
+    let (me, you, game_token) = match who {
+        Who::Spectator => (None, Value::Null, m.game_spectator_token.as_deref()),
         Who::Player(id) => (
+            Some(id.as_str()),
             m.draft.player(id).map_or(Value::Null, Player::to_json),
             m.player_game_tokens.get(id).map(String::as_str),
         ),
     };
     format!(
-        r#"{{{}"draft":{draft_text},"you":{you},"game_id":{},"game_token":{}}}"#,
+        r#"{{{}"draft":{},"you":{you},"game_id":{},"game_token":{}}}"#,
         if kind {
             r#""type":"STATE_UPDATE","#
         } else {
             ""
         },
+        m.draft.view_json(me),
         serde_json::json!(m.draft.game_id),
         serde_json::json!(game_token),
     )
-}
-
-fn draft_text(m: &Managed) -> String {
-    serde_json::to_string(&m.draft.to_json()).unwrap_or_default()
 }
 
 /// `broadcast_draft`: each one's `STATE_UPDATE` to all the draft's sockets. The same message
@@ -185,14 +187,13 @@ fn broadcast(m: &mut Managed) {
     if m.conns.is_empty() {
         return;
     }
-    let text = draft_text(m);
-    let spectators = Bytes::from(compose(m, &text, &Who::Spectator, true));
+    let spectators = Bytes::from(compose(m, &Who::Spectator, true));
     let sends: Vec<Out> = m
         .conns
         .iter()
         .map(|c| match &c.who {
             Who::Spectator => Out::Text(spectators.clone()),
-            who => Out::Text(Bytes::from(compose(m, &text, who, true))),
+            who => Out::Text(Bytes::from(compose(m, who, true))),
         })
         .collect();
     let mut sends = sends.into_iter();
@@ -341,7 +342,7 @@ impl Drafts {
                 player_game_tokens: HashMap::new(),
                 game_spectator_token: None,
                 conns: Vec::new(),
-                claim_gate: Arc::new(tokio::sync::Mutex::new(())),
+                gate: Arc::new(tokio::sync::Mutex::new(())),
             },
         );
         Ok(Created {
@@ -373,7 +374,7 @@ impl Drafts {
         let m = self
             .live(&mut inner, &id.draft_id, now)
             .ok_or_else(|| not_found(&id.draft_id))?;
-        Ok(compose(m, &draft_text(m), &id.who(), false))
+        Ok(compose(m, &id.who(), false))
     }
 
     /// The `STATE_UPDATE` of whoever asks (the WebSocket's `GET_VIEW`).
@@ -382,7 +383,7 @@ impl Drafts {
         let m = self
             .live(&mut inner, &id.draft_id, now)
             .ok_or_else(|| not_found(&id.draft_id))?;
-        Ok(compose(m, &draft_text(m), &id.who(), true))
+        Ok(compose(m, &id.who(), true))
     }
 
     /// A change to draft `id`: runs `change`, and if it succeeded sends the `STATE_UPDATE` to
@@ -399,7 +400,7 @@ impl Drafts {
             .ok_or_else(|| not_found(&id.draft_id))?;
         change(&mut m.draft)?;
         broadcast(m);
-        Ok(compose(m, &draft_text(m), &id.who(), false))
+        Ok(compose(m, &id.who(), false))
     }
 
     /// `POST /drafts/{id}/join`: `(player_id, token)` of the new player.
@@ -431,34 +432,36 @@ impl Drafts {
         Ok((player_id, token))
     }
 
-    /// The lock that serializes the draft's `claim`s.
-    pub fn claim_gate(
+    /// The lock that serializes the draft's changes that may create the game.
+    pub fn gate(
         &self,
         draft_id: &str,
         now: f64,
     ) -> Result<Arc<tokio::sync::Mutex<()>>, DraftError> {
         let mut inner = self.lock();
         self.live(&mut inner, draft_id, now)
-            .map(|m| Arc::clone(&m.claim_gate))
+            .map(|m| Arc::clone(&m.gate))
             .ok_or_else(|| not_found(draft_id))
     }
 
-    /// `claim_hero` and, if it was the last, what is left to create the game. Only warns the sockets
-    /// when the game already exists (`complete`): Python also sends a single message, at the end.
-    pub fn claim(&self, id: &Identity, hero: &str, now: f64) -> Result<ClaimStep, DraftError> {
+    /// `act` for a change that may leave every player with a hero, then what is left to create the game
+    /// (`_maybe_create_game`). In that case the sockets are only warned when the game already exists
+    /// (`complete`): Python also sends a single message, at the end.
+    pub fn advance(
+        &self,
+        id: &Identity,
+        now: f64,
+        change: impl FnOnce(&mut Draft) -> Result<(), DraftError>,
+    ) -> Result<Advance, DraftError> {
         let mut inner = self.lock();
         let m = self
             .live(&mut inner, &id.draft_id, now)
             .ok_or_else(|| not_found(&id.draft_id))?;
-        m.draft.claim_hero(&id.player_id, hero)?;
+        let undo = m.draft.mode.is_dealt().then(|| Box::new(m.draft.clone()));
+        change(&mut m.draft)?;
         if !m.draft.is_ready_to_create_game() {
             broadcast(m);
-            return Ok(ClaimStep::Done(compose(
-                m,
-                &draft_text(m),
-                &id.who(),
-                false,
-            )));
+            return Ok(Advance::Done(compose(m, &id.who(), false)));
         }
         let d = &m.draft;
         let (red, blue) = d.team_hero_lists();
@@ -467,7 +470,7 @@ impl Drafts {
             .iter()
             .filter_map(|p| Some((p.id.clone(), p.claimed_hero.clone()?)))
             .collect();
-        Ok(ClaimStep::Create(Box::new(GamePlan {
+        Ok(Advance::Create(Box::new(GamePlan {
             map_name: d.map_name.clone(),
             red,
             blue,
@@ -481,7 +484,15 @@ impl Drafts {
                 .filter_map(|p| Some((p.claimed_hero.clone()?, p.display_name.clone())))
                 .collect(),
             claims,
+            undo,
         })))
+    }
+
+    /// The game of an `advance` was not created: the draft goes back to what it was (nobody was told).
+    pub fn restore(&self, draft_id: &str, draft: Draft) {
+        if let Some(m) = self.lock().drafts.get_mut(draft_id) {
+            m.draft = draft;
+        }
     }
 
     /// The game exists: the draft is complete, each player receives its token and all the
@@ -503,7 +514,7 @@ impl Drafts {
         m.draft.game_id = Some(game_id.to_string());
         m.draft.status = Status::Complete;
         broadcast(m);
-        Ok(compose(m, &draft_text(m), &id.who(), false))
+        Ok(compose(m, &id.who(), false))
     }
 
     /// A new socket, already with the first `STATE_UPDATE` in its queue. A new socket of the same player
@@ -553,7 +564,7 @@ impl Drafts {
             spectator: who == Who::Spectator,
             host: m.host_token == token,
         };
-        let first = compose(m, &draft_text(m), &who, true);
+        let first = compose(m, &who, true);
         // A new queue is empty: the first message always fits.
         let _ = tx.try_send(Out::Text(Bytes::from(first)));
         m.conns.push(Conn {
