@@ -458,6 +458,31 @@ async fn a_full_command_queue_answers_error_to_the_author_and_the_game_goes_on()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_table_acting_at_the_same_moment_fits_the_default_output_queue() {
+    let addr = start(Config::default()).await;
+    let five_a_side = r#"{"map_name":"across_the_river","red_heroes":["Arien","Wasp","Brogan","Xargatha","Sabina"],"blue_heroes":["Dodger","Bain","Misa","Tali","Swift"]}"#;
+    let (status, _, body) = http_full(addr, "POST", "/games", Some(five_a_side), None, &[]);
+    assert_eq!(status, 201, "{body}");
+    let (game, arien, _) = tokens(&json_of(&body));
+    let mut player = Ws::connect(addr, &ws_path(&game, &arien));
+    player.recv().unwrap();
+
+    // Ten seats acting at once are ten views and the sender's own result on every connection.
+    // Here one connection asks for them, so they arrive as fast as the game can build them.
+    for _ in 0..20 {
+        let burst: Vec<u8> = (0..11)
+            .flat_map(|_| net::frame(br#"{"type":"GET_VIEW"}"#))
+            .collect();
+        player.send_raw(&burst);
+        for _ in 0..11 {
+            assert_eq!(player.recv().unwrap()["type"], "STATE_UPDATE");
+        }
+        // Stays under the messages-per-second cap.
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_that_cannot_keep_up_is_closed_with_1013_and_the_table_keeps_playing() {
     let addr = start(Config {
         out_queue: 1,

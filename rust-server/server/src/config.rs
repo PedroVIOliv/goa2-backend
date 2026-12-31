@@ -42,8 +42,9 @@ pub struct Config {
     pub max_spectators: Cap,
     /// `GOA2_MAX_MESSAGE_BYTES`: size of a received message. Default 64 KiB; above it, 1009.
     pub max_message_bytes: usize,
-    /// `GOA2_OUT_QUEUE`: messages awaiting sending per connection. Default 8; when full, the slow
-    /// connection is closed (1013) and the frontend reconnects and receives the whole state.
+    /// `GOA2_OUT_QUEUE`: messages awaiting sending per connection. Default 16; when full, the slow
+    /// connection is closed (1013) and the frontend reconnects and receives the whole state. A full
+    /// table acting at once is eleven messages to a seat (ten views and its own result).
     pub out_queue: usize,
     /// `GOA2_COMMAND_QUEUE`: commands waiting in the game task. Default 64; when full, the author
     /// gets `ERROR`.
@@ -165,7 +166,7 @@ impl Default for Config {
             max_games: None,
             max_spectators: None,
             max_message_bytes: 64 * 1024,
-            out_queue: 8,
+            out_queue: 16,
             command_queue: 64,
             max_msgs_per_sec: 100,
             test_seed: None,
