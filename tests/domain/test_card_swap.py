@@ -144,3 +144,53 @@ def test_swap_invalid_card(hero, cards):
 
     with pytest.raises(ValueError, match="not found"):
         hero.swap_cards(cards[0], external_card)
+
+
+def _place_of(hero, card):
+    places = {
+        "hand": hero.hand,
+        "discard": hero.discard_pile,
+        "current": [hero.current_turn_card],
+        "played": hero.played_cards,
+    }
+    return [(name, i) for name, held in places.items() for i, c in enumerate(held) if c is card]
+
+
+@pytest.mark.parametrize("tucked", [CardState.DECK, CardState.ITEM])
+@pytest.mark.parametrize(
+    ("index", "place", "state"),
+    [
+        (1, ("hand", 1), CardState.HAND),
+        (2, ("discard", 0), CardState.DISCARD),
+        (3, ("current", 0), CardState.UNRESOLVED),
+        (0, ("played", 1), CardState.RESOLVED),
+    ],
+)
+def test_swap_with_a_deck_or_item_card(hero, cards, index, place, state, tucked):
+    in_play, incoming = cards[index], cards[4]
+    incoming.state = tucked
+    if state == CardState.RESOLVED:
+        hero.hand.remove(in_play)
+        hero.played_cards = [None, in_play]
+        in_play.state = CardState.RESOLVED
+        in_play.played_this_round = True
+    status = (in_play.is_facedown, in_play.played_this_round)
+    assert _place_of(hero, in_play) == [place]
+
+    hero.swap_cards(in_play, incoming)
+
+    assert _place_of(hero, incoming) == [place]
+    assert incoming.state == state
+    assert (incoming.is_facedown, incoming.played_this_round) == status
+    assert _place_of(hero, in_play) == []
+    assert in_play.state == tucked
+    assert (in_play.is_facedown, in_play.played_this_round) == (False, False)
+
+
+def test_swap_refuses_a_card_missing_from_its_zone(hero, cards):
+    hero.hand.remove(cards[0])  # still says HAND, but the hand does not hold it
+    before = hero.model_dump()
+
+    with pytest.raises(ValueError, match="not found"):
+        hero.swap_cards(cards[0], cards[4])
+    assert hero.model_dump() == before

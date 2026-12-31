@@ -39,15 +39,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _log_swapped_into_discard(state: GameState, hero: Hero, *cards: Card) -> None:
-    """A card a swap leaves in the discard pile was discarded this turn."""
-    if state.rules_version < CARD_LOCATION_RULES:
-        return
-    for card in cards:
-        if card.state == CardState.DISCARD:
-            state.turn_discard_log.setdefault(hero.id, []).append(card.id)
-
-
 def _fast_travel_has_safe_zone(state: GameState, hero_id: str) -> bool:
     hero = state.get_hero(HeroID(hero_id))
     team = getattr(hero, "team", None)
@@ -924,361 +915,165 @@ class ResolveCardStep(GameStep):
         )
 
 
+# Field names of the steps SwapCardStep replaces, still present in saved games.
+REPLACED_SWAP_STEPS: dict[str, dict[str, str]] = {
+    "swap_with_deck_card": {
+        "hero_key": "context_hero_id_key",
+        "outgoing_card_id": "source_id",
+        "outgoing_card_key": "source_card_key",
+        "incoming_card_key": "target_card_key",
+    },
+    "swap_resolved_cards": {
+        "hero_key": "context_hero_id_key",
+        "card_a_key": "source_card_key",
+        "card_b_key": "target_card_key",
+    },
+    "swap_item_card": {
+        "hero_key": "context_hero_id_key",
+        "item_card_key": "source_card_key",
+    },
+}
+
+
 class SwapCardStep(GameStep):
     """
-    Swaps the Hero's current turn card with another card (specified by ID or key).
+    Two of a hero's cards trade places and states, wherever each one is: hand,
+    discard pile, resolved slot, current turn card, deck, or equipped as an item.
+    The source is the hero's current turn card unless one is given.
     """
 
     type: StepType = StepType.SWAP_CARD
-    target_card_id: str | None = None
-    target_card_key: str | None = None  # Key in context to find ID
-    source_card_key: str | None = None  # Optional context key for the first card
+    hero_id: str | None = None  # Defaults to the current actor
     context_hero_id_key: str | None = None  # Key in context to find Hero ID
-
-    def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
-        hero_id = state.current_actor_id
-
-        # Override hero if key provided
-        if self.context_hero_id_key:
-            h_val = context.get(self.context_hero_id_key)
-            if h_val:
-                hero_id = HeroID(str(h_val))
-
-        if not hero_id:
-            return StepResult(is_finished=True)
-
-        hero = state.get_hero(hero_id)
-        if not hero:
-            return StepResult(is_finished=True)
-
-        # Find target card ID
-        t_id = self.target_card_id
-        if not t_id and self.target_card_key:
-            t_id = context.get(self.target_card_key)
-
-        if not t_id:
-            logger.debug("   [SWAP] No target card specified for swap.")
-            return StepResult(is_finished=True)
-
-        def find_card(card_id: str) -> Card | None:
-            for collection in (hero.hand, hero.discard_pile, hero.played_cards):
-                card = next((c for c in collection if c is not None and c.id == card_id), None)
-                if card:
-                    return card
-            if hero.current_turn_card and hero.current_turn_card.id == card_id:
-                return hero.current_turn_card
-            return None
-
-        source_card = hero.current_turn_card
-        if self.source_card_key:
-            source_id = context.get(self.source_card_key)
-            source_card = find_card(str(source_id)) if source_id else None
-        target_card = find_card(str(t_id))
-
-        if not source_card or not target_card or source_card.id == target_card.id:
-            logger.debug(f"   [SWAP] Target card {t_id} not found in {hero_id}'s possession.")
-            return StepResult(is_finished=True)
-
-        logger.debug(f"   [SWAP] Swapping {hero.id}'s {source_card.name} with {target_card.name}")
-        # Both cards change state in a swap, which cancels their active effects
-        # (premature end, so finishing_steps do not run). Capture ids first.
-        swapped_out_id = source_card.id
-        swapped_in_id = target_card.id
-        hero.swap_cards(source_card, target_card)
-        _log_swapped_into_discard(state, hero, source_card, target_card)
-
-        from goa2.engine.effect_manager import EffectManager
-
-        EffectManager.expire_by_card(state, swapped_out_id)
-        EffectManager.expire_by_card(state, swapped_in_id)
-
-        # NOTE: After swapping, the "current_turn_card" has changed!
-        # This might affect subsequent steps if they rely on "current_card_id" in context.
-        # But usually context has the old ID if it was set earlier.
-        # Ideally, we should update context if necessary, but "current_card_id" is usually set once at start of ResolveCardText.
-
-        return StepResult(is_finished=True)
-
-
-class SwapWithDeckCardStep(GameStep):
-    """Exchange a card that is in play with a card sitting in the owner's deck.
-
-    The incoming deck card inherits the outgoing card's exact place (hand slot,
-    discard pile, resolved slot, or the current turn card) along with its
-    state/facedown/played_this_round flags. The outgoing card returns to the
-    deck faceup. Bushido's rider (``facedown_if_from_discard_or_resolved``)
-    forces the incoming card facedown when it lands in the discard pile or a
-    resolved slot.
-
-    ``hero.deck`` is the master card list, so the outgoing card never leaves it;
-    only its state and container membership change.
-    """
-
-    type: StepType = StepType.SWAP_WITH_DECK_CARD
-
-    hero_id: str | None = None
-    hero_key: str | None = None
-    outgoing_card_id: str | None = None
-    outgoing_card_key: str | None = None
-    incoming_card_key: str = "deck_swap_card"
+    # Not `source_card_id`: bind_effect_cards fills that name with the card being performed.
+    source_id: str | None = None
+    source_card_key: str | None = None
+    target_card_id: str | None = None
+    target_card_key: str | None = None
+    cancel_effects: bool = True
+    # Turns the target facedown if it lands in the discard pile or a resolved slot
     facedown_if_from_discard_or_resolved: bool = False
-
-    def _resolve_hero(self, state: GameState, context: dict[str, Any]) -> Hero | None:
-        hero_id: Any = self.hero_id
-        if self.hero_key:
-            hero_id = context.get(self.hero_key) or hero_id
-        if not hero_id:
-            hero_id = state.current_actor_id
-        if not hero_id:
-            return None
-        return state.get_hero(HeroID(str(hero_id)))
-
-    def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
-        if self.should_skip(context):
-            return StepResult(is_finished=True)
-
-        hero = self._resolve_hero(state, context)
-        if not hero:
-            return StepResult(is_finished=True)
-
-        outgoing_id = self.outgoing_card_id
-        if self.outgoing_card_key:
-            outgoing_id = context.get(self.outgoing_card_key) or outgoing_id
-        incoming_id = context.get(self.incoming_card_key)
-        if not outgoing_id or not incoming_id or str(outgoing_id) == str(incoming_id):
-            return StepResult(is_finished=True)
-
-        incoming = next((c for c in hero.deck if c.id == str(incoming_id)), None)
-        if not incoming or incoming.state != CardState.DECK:
-            logger.debug(f"   [DECK SWAP] {incoming_id!r} is not a card in {hero.id}'s deck.")
-            return StepResult(is_finished=True)
-
-        outgoing = next((c for c in hero.deck if c.id == str(outgoing_id)), None)
-        if not outgoing or not self._install_in_place(hero, outgoing, incoming):
-            logger.debug(f"   [DECK SWAP] {outgoing_id!r} is not in play for {hero.id}.")
-            return StepResult(is_finished=True)
-        _log_swapped_into_discard(state, hero, incoming)
-
-        from goa2.engine.effect_manager import EffectManager
-
-        EffectManager.expire_by_card(state, outgoing.id)
-        EffectManager.expire_by_card(state, incoming.id)
-
-        logger.debug(f"   [DECK SWAP] {hero.id}: {outgoing.name} → deck, {incoming.name} → play")
-        return StepResult(
-            is_finished=True,
-            events=[
-                GameEvent(
-                    event_type=GameEventType.DECK_CARD_SWAPPED,
-                    actor_id=str(hero.id),
-                    metadata={
-                        "outgoing_card_id": outgoing.id,
-                        "incoming_card_id": incoming.id,
-                        "incoming_card_state": incoming.state.value,
-                        "incoming_is_facedown": incoming.is_facedown,
-                    },
-                )
-            ],
-        )
-
-    def _install_in_place(self, hero: Hero, outgoing: Card, incoming: Card) -> bool:
-        """Put `incoming` exactly where `outgoing` was; send `outgoing` to the deck.
-
-        Returns False (and changes nothing) when the outgoing card is not in play.
-        """
-        target_state = outgoing.state
-        target_played_this_round = outgoing.played_this_round
-        facedown = outgoing.is_facedown
-
-        if outgoing in hero.hand:
-            hero.hand[hero.hand.index(outgoing)] = incoming
-        elif outgoing in hero.discard_pile:
-            hero.discard_pile[hero.discard_pile.index(outgoing)] = incoming
-            facedown = facedown or self.facedown_if_from_discard_or_resolved
-        elif hero.current_turn_card is not None and hero.current_turn_card.id == outgoing.id:
-            hero.current_turn_card = incoming
-        else:
-            slot = next(
-                (
-                    i
-                    for i, c in enumerate(hero.played_cards)
-                    if c is not None and c.id == outgoing.id
-                ),
-                None,
-            )
-            if slot is None:
-                return False
-            hero.played_cards[slot] = incoming
-            facedown = facedown or self.facedown_if_from_discard_or_resolved
-
-        incoming.state = target_state
-        incoming.is_facedown = facedown
-        incoming.played_this_round = target_played_this_round
-
-        outgoing.state = CardState.DECK
-        outgoing.is_facedown = False
-        outgoing.played_this_round = False
-        outgoing.is_active = False
-        return True
-
-
-class SwapItemCardStep(GameStep):
-    """Exchange a hero's equipped item card for an eligible card in place."""
-
-    type: StepType = StepType.SWAP_ITEM_CARD
-    hero_key: str
-    item_card_key: str
-    target_card_key: str
     by_vote: bool = False  # a table correction, so nobody discards anything
 
-    def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
-        if self.should_skip(context):
-            return StepResult(is_finished=True)
-
-        hero_id = context.get(self.hero_key)
-        item_id = context.get(self.item_card_key)
-        target_id = context.get(self.target_card_key)
-        if not hero_id or not item_id or not target_id or item_id == target_id:
-            return StepResult(is_finished=True)
-        hero = state.get_hero(HeroID(str(hero_id)))
-        if not hero:
-            return StepResult(is_finished=True)
-
-        item_card = next((card for card in hero.deck if card.id == str(item_id)), None)
-        target_card = next((card for card in hero.deck if card.id == str(target_id)), None)
-        if (
-            not item_card
-            or not target_card
-            or item_card.state != CardState.ITEM
-            or target_card.state == CardState.ITEM
-            or item_card.item is None
-            or target_card.item is None
-            or item_card.tier != target_card.tier
-            or item_card.color != target_card.color
-        ):
-            return StepResult(is_finished=True)
-
-        original_state = target_card.state
-        original_facedown = target_card.is_facedown
-        original_played_this_round = target_card.played_this_round
-        if target_card in hero.hand:
-            hero.hand[hero.hand.index(target_card)] = item_card
-        elif target_card in hero.discard_pile:
-            hero.discard_pile[hero.discard_pile.index(target_card)] = item_card
-        elif target_card == hero.current_turn_card:
-            hero.current_turn_card = item_card
-        else:
-            played_index = next(
-                (i for i, card in enumerate(hero.played_cards) if card == target_card), None
-            )
-            if played_index is not None:
-                hero.played_cards[played_index] = item_card
-            elif original_state != CardState.DECK:
-                return StepResult(is_finished=True)
-
-        item_card.state = original_state
-        item_card.is_facedown = original_facedown
-        item_card.played_this_round = original_played_this_round
-        if not self.by_vote:
-            _log_swapped_into_discard(state, hero, item_card)
-        target_card.state = CardState.ITEM
-        target_card.is_facedown = False
-        target_card.played_this_round = False
-        hero.items[item_card.item] = hero.items.get(item_card.item, 0) - 1
-        hero.items[target_card.item] = hero.items.get(target_card.item, 0) + 1
-
-        return StepResult(
-            is_finished=True,
-            events=[
-                GameEvent(
-                    event_type=GameEventType.ITEM_GAINED,
-                    actor_id=str(hero.id),
-                    metadata={
-                        "stat_type": target_card.item.value,
-                        "amount": 1,
-                        "source_card_id": target_card.id,
-                    },
-                )
-            ],
-        )
-
-
-class SwapResolvedCardsStep(GameStep):
-    """
-    Swaps the slot positions of two RESOLVED cards of one hero, WITHOUT
-    canceling active effects (NebKher's Diabolical Laughter — "Swap two
-    resolved cards of an enemy hero in radius, without canceling active
-    effects").
-
-    Contrast with SwapCardStep, which swaps the current turn card with
-    another card and intentionally expires both cards' active effects.
-    Effects bind by card id (``source_card_id``), so a pure slot reorder
-    leaves them untouched; previous-turn-slot lookups see the new order.
-    No-ops if either card is missing from the hero's played slots or is
-    not RESOLVED.
-    """
-
-    type: StepType = StepType.SWAP_RESOLVED_CARDS
-    hero_id: str | None = None
-    hero_key: str | None = None  # Context key holding the hero ID
-    card_a_key: str = "swap_card_a"
-    card_b_key: str = "swap_card_b"
+    @model_validator(mode="before")
+    @classmethod
+    def _load_replaced_step(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("type") not in REPLACED_SWAP_STEPS:
+            return data
+        renamed = REPLACED_SWAP_STEPS[data["type"]]
+        return {
+            **{renamed.get(name, name): value for name, value in data.items()},
+            "type": StepType.SWAP_CARD,
+            "cancel_effects": data["type"] == "swap_with_deck_card",
+        }
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         if self.should_skip(context):
             return StepResult(is_finished=True)
 
-        h_id = self.hero_id
-        if not h_id and self.hero_key:
-            h_val = context.get(self.hero_key)
-            if h_val:
-                h_id = str(h_val)
-        if not h_id:
-            return StepResult(is_finished=True)
-
-        hero = state.get_hero(HeroID(str(h_id)))
+        hero_id = self.hero_id or state.current_actor_id
+        if self.context_hero_id_key:
+            hero_id = context.get(self.context_hero_id_key) or hero_id
+        hero = state.get_hero(HeroID(str(hero_id))) if hero_id else None
         if not hero:
             return StepResult(is_finished=True)
 
-        card_a_id = context.get(self.card_a_key)
-        card_b_id = context.get(self.card_b_key)
-        if not card_a_id or not card_b_id or card_a_id == card_b_id:
+        source = hero.current_turn_card
+        if self.source_id or self.source_card_key:
+            source = self._find_card(hero, context, self.source_id, self.source_card_key)
+        target = self._find_card(hero, context, self.target_card_id, self.target_card_key)
+        if not source or not target or source.id == target.id:
+            logger.debug(f"   [SWAP] {hero.id} does not have both cards to swap.")
             return StepResult(is_finished=True)
 
-        def find_resolved(card_id: str) -> Card | None:
-            for c in hero.played_cards:
-                if c is not None and c.id == card_id and c.state == CardState.RESOLVED:
-                    return c
-            return None
-
-        card_a = find_resolved(str(card_a_id))
-        card_b = find_resolved(str(card_b_id))
-        if not card_a or not card_b:
-            logger.debug(
-                "   [SWAP RESOLVED] Cards %s/%s not both resolved on %s; skipping.",
-                card_a_id,
-                card_b_id,
-                h_id,
-            )
+        tucked = [c.state for c in hero.tucked_cards if c.id in (source.id, target.id)]
+        if tucked in ([CardState.DECK] * 2, [CardState.ITEM] * 2):
             return StepResult(is_finished=True)
+        with_item = CardState.ITEM in tucked
+        if with_item and not (source.item and target.item):
+            return StepResult(is_finished=True)
+        both_resolved = source.state == target.state == CardState.RESOLVED
 
-        hero.swap_cards(card_a, card_b)
-        logger.debug(
-            "   [SWAP RESOLVED] %s's resolved cards %s and %s traded slots.",
-            h_id,
-            card_a.name,
-            card_b.name,
-        )
-        return StepResult(
-            is_finished=True,
-            events=[
+        logger.debug(f"   [SWAP] {hero.id}: {source.name} trades places with {target.name}")
+        hero.swap_cards(source, target)
+        if with_item:
+            for card in (source, target):
+                assert card.item is not None
+                change = 1 if card.state == CardState.ITEM else -1
+                hero.items[card.item] = hero.items.get(card.item, 0) + change
+
+        landed = (CardState.DISCARD, CardState.RESOLVED)
+        if self.facedown_if_from_discard_or_resolved and target.state in landed:
+            target.is_facedown = True
+
+        if state.rules_version >= CARD_LOCATION_RULES and not self.by_vote:
+            for card in (source, target):
+                if card.state == CardState.DISCARD:
+                    state.turn_discard_log.setdefault(hero.id, []).append(card.id)
+
+        if self.cancel_effects:
+            from goa2.engine.effect_manager import EffectManager
+
+            EffectManager.expire_by_card(state, source.id)
+            EffectManager.expire_by_card(state, target.id)
+
+        events: list[GameEvent] = []
+        if with_item:
+            events = [self._item_event(hero, source if source.state == CardState.ITEM else target)]
+        elif tucked:
+            outgoing, incoming = source, target
+            if source.state != CardState.DECK:
+                outgoing, incoming = target, source
+            events = [self._deck_event(hero, outgoing, incoming)]
+        elif both_resolved:
+            events = [
                 GameEvent(
                     event_type=GameEventType.RESOLVED_CARDS_SWAPPED,
                     actor_id=str(state.current_actor_id) if state.current_actor_id else None,
-                    target_id=str(h_id),
-                    metadata={"card_a_id": card_a.id, "card_b_id": card_b.id},
+                    target_id=str(hero_id),  # the piece picked, for a multi-piece hero
+                    metadata={"card_a_id": source.id, "card_b_id": target.id},
                 )
-            ],
+            ]
+        return StepResult(is_finished=True, events=events)
+
+    @staticmethod
+    def _find_card(
+        hero: Hero, context: dict[str, Any], card_id: str | None, card_key: str | None
+    ) -> Card | None:
+        wanted = (context.get(card_key) if card_key else None) or card_id
+        cards = (
+            *hero.hand,
+            *hero.discard_pile,
+            *hero.played_cards,
+            hero.current_turn_card,
+            *hero.tucked_cards,
+        )
+        return next((c for c in cards if c is not None and c.id == str(wanted)), None)
+
+    @staticmethod
+    def _item_event(hero: Hero, gained: Card) -> GameEvent:
+        assert gained.item is not None
+        return GameEvent(
+            event_type=GameEventType.ITEM_GAINED,
+            actor_id=str(hero.id),
+            metadata={
+                "stat_type": gained.item.value,
+                "amount": 1,
+                "source_card_id": gained.id,
+            },
+        )
+
+    @staticmethod
+    def _deck_event(hero: Hero, outgoing: Card, incoming: Card) -> GameEvent:
+        return GameEvent(
+            event_type=GameEventType.DECK_CARD_SWAPPED,
+            actor_id=str(hero.id),
+            metadata={
+                "outgoing_card_id": outgoing.id,
+                "incoming_card_id": incoming.id,
+                "incoming_card_state": incoming.state.value,
+                "incoming_is_facedown": incoming.is_facedown,
+            },
         )
 
 

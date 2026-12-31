@@ -8,7 +8,7 @@ docs/superpowers/plans/2026-07-07-nebkher-tdd-paths.md):
 - mind_grip                         -> PerformCardActionStep (enemy prev slot,
                                        Illusion substitution, marker skip)
 - diabolical_laughter               -> LaughStep + up-to-3 menu +
-                                       SwapResolvedCardsStep
+                                       SwapCardStep
 - what_the_hell_are_you (ultimate)  -> AFTER_LAUGH passive
 
 The delegable families (Imbue Doubt line, Illusion placement line,
@@ -56,7 +56,7 @@ from goa2.engine.steps import (
     PerformCardActionStep,
     PlaceTokenStep,
     SelectStep,
-    SwapResolvedCardsStep,
+    SwapCardStep,
     SwapUnitsStep,
 )
 
@@ -320,10 +320,11 @@ def _laughter_menu_steps(
             is_mandatory=True,
             active_if_key=f"{prefix}_card_a",
         ),
-        SwapResolvedCardsStep(
-            hero_key=f"{prefix}_victim",
-            card_a_key=f"{prefix}_card_a",
-            card_b_key=f"{prefix}_card_b",
+        SwapCardStep(
+            context_hero_id_key=f"{prefix}_victim",
+            source_card_key=f"{prefix}_card_a",
+            target_card_key=f"{prefix}_card_b",
+            cancel_effects=False,
             active_if_key=f"{prefix}_card_b",
         ),
     ]

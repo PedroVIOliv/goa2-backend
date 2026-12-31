@@ -19,7 +19,7 @@ from goa2.engine import filters_units as _filters_units  # noqa: F401
 from goa2.engine import steps as steps_mod
 from goa2.engine.filters_base import FilterCondition
 from goa2.engine.filters_composite import AndFilter, CountMatchFilter, OrFilter
-from goa2.engine.steps import cards as _steps_cards  # noqa: F401
+from goa2.engine.steps import cards as _steps_cards
 from goa2.engine.steps import combat as _steps_combat  # noqa: F401
 from goa2.engine.steps import effects as _steps_effects  # noqa: F401
 from goa2.engine.steps import markers as _steps_markers  # noqa: F401
@@ -119,7 +119,10 @@ else:
             field_name="type",
             ignored_tags={StepType.GENERIC.value},
             ignored_classes={steps_mod.MayRepeatOnceStep},
-            aliases={StepType.MAY_REPEAT_ONCE.value: steps_mod.MayRepeatNTimesStep},
+            aliases={
+                StepType.MAY_REPEAT_ONCE.value: steps_mod.MayRepeatNTimesStep,
+                **dict.fromkeys(_steps_cards.REPLACED_SWAP_STEPS, steps_mod.SwapCardStep),
+            },
         ),
         Discriminator(_step_discriminator),
     ]

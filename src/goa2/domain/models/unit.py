@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, TypeGuard
 
 from pydantic import Field
@@ -203,53 +204,53 @@ class Hero(Unit):
         card.is_facedown = False  # Open information
         self.discard_pile.append(card)
 
+    @property
+    def tucked_cards(self) -> list[Card]:
+        """Cards still in the deck or equipped as items (`deck` lists every card)."""
+        in_play = (*self.hand, *self.discard_pile, self.current_turn_card, *self.played_cards)
+        held = {c.id for c in in_play if c is not None}
+        tucked = (CardState.DECK, CardState.ITEM)
+        return [c for c in self.deck if c.state in tucked and c.id not in held]
+
+    def _find_place(self, card: Card) -> tuple[str, int] | None:
+        """The field holding a card and its index there; None for a deck or item card."""
+        places: dict[str, Sequence[Card | None]] = {
+            "hand": self.hand,
+            "discard_pile": self.discard_pile,
+            "current_turn_card": [self.current_turn_card],
+            "played_cards": self.played_cards,
+        }
+        for field, cards in places.items():
+            for index, held in enumerate(cards):
+                if held is not None and held.id == card.id:
+                    return field, index
+        if any(held.id == card.id for held in self.tucked_cards):
+            return None
+        raise ValueError(f"Card {card.id} not found.")
+
+    def _put_in_place(self, place: tuple[str, int] | None, card: Card) -> None:
+        if place is None:
+            return
+        field, index = place
+        if field == "current_turn_card":
+            self.current_turn_card = card
+        else:
+            getattr(self, field)[index] = card
+
     def swap_cards(self, card_a: Card, card_b: Card):
         """
-        Swaps two cards between their respective locations (Hand, Resolved Slots, Unresolved Slot, Discard).
-        Swaps their State, Facedown status, and lifecycle flags.
+        Two cards trade places, wherever each one is (Hand, Resolved Slots, Unresolved Slot,
+        Discard, Deck, Items), along with their State, Facedown status, and lifecycle flags.
+        A card that lands in the deck or the items is faceup and unplayed.
         """
 
         self._ensure_normal_card(card_a)
         self._ensure_normal_card(card_b)
 
-        # Helper to get location info: (Type, Container/Field, Index/Key)
-        def get_loc(c: Card):
-            if c in self.hand:
-                return ("list", self.hand, self.hand.index(c))
-            if c in self.discard_pile:
-                return ("list", self.discard_pile, self.discard_pile.index(c))
-            if c == self.current_turn_card:
-                return ("field", "current_turn_card", None)
-            # Check played_cards (may contain None values)
-            for idx, card in enumerate(self.played_cards):
-                if card == c:
-                    return ("list", self.played_cards, idx)
-            return (None, None, None)
-
-        type_a, container_a, idx_a = get_loc(card_a)
-        type_b, container_b, idx_b = get_loc(card_b)
-
-        if not type_a:
-            raise ValueError(f"Card A {card_a.id} not found.")
-        if not type_b:
-            raise ValueError(f"Card B {card_b.id} not found.")
-
-        # We execute the swap by putting B in A's spot, and A in B's spot.
-        if type_a == "list":
-            assert isinstance(container_a, list)
-            assert isinstance(idx_a, int)
-            container_a[idx_a] = card_b
-        else:  # field
-            assert isinstance(container_a, str)
-            setattr(self, container_a, card_b)
-
-        if type_b == "list":
-            assert isinstance(container_b, list)
-            assert isinstance(idx_b, int)
-            container_b[idx_b] = card_a
-        else:  # field
-            assert isinstance(container_b, str)
-            setattr(self, container_b, card_a)
+        place_a = self._find_place(card_a)
+        place_b = self._find_place(card_b)
+        self._put_in_place(place_a, card_b)
+        self._put_in_place(place_b, card_a)
 
         card_a.state, card_b.state = card_b.state, card_a.state
         card_a.is_facedown, card_b.is_facedown = card_b.is_facedown, card_a.is_facedown
@@ -257,6 +258,10 @@ class Hero(Unit):
             card_b.played_this_round,
             card_a.played_this_round,
         )
+        for card, new_place in ((card_a, place_b), (card_b, place_a)):
+            if new_place is None:
+                card.is_facedown = False
+                card.played_this_round = False
 
     def retrieve_cards(self):
         """
