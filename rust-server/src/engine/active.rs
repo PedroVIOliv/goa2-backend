@@ -807,8 +807,8 @@ pub fn actor_blocked_by_effect(
 // ---------------------------------------------------------------------------------------
 
 /// `EffectManager.create_effect`. Returns `None` if the card already has this instance (the
-/// one-instance-per-card rule: repeating neither duplicates nor renews) or if the card is in the hand (not in play:
-/// the effect does not start; Rust only, `docs/defeitos-do-python.md` section 9).
+/// one-instance-per-card rule: repeating neither duplicates nor renews) or, from `CARD_LOCATION_RULES`
+/// on, if the card is in its owner's hand (not in play: the effect does not start).
 pub fn create_effect(game: &Game, st: &mut State, mut e: ActiveEffect) -> Option<u16> {
     // `resolve_board_actor` only changes the origin of a multi-piece hero; STATIC_BARRIER is not created.
     if let Some(card) = e.source_card {
