@@ -632,15 +632,21 @@ this.
 #### `SwapCardStep`
 
 **Category:** CARD
-**Description:** Swaps a hero's current turn card with another card.
+**Description:** Two of a hero's cards trade places and states, wherever each one is: hand, discard pile, resolved slot, current turn card, deck, or equipped as an item.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `target_card_id` | `str \| None` | `None` | Direct card ID |
 | `target_card_key` | `str \| None` | `None` | Context key for card ID |
-| `context_hero_id_key` | `str \| None` | `None` | Context key for hero ID (defaults to current actor) |
+| `source_id` | `str \| None` | `None` | The other card's ID (defaults to the hero's current turn card) |
+| `source_card_key` | `str \| None` | `None` | Context key for the other card's ID |
+| `hero_id` | `str \| None` | `None` | Direct hero ID (defaults to current actor) |
+| `context_hero_id_key` | `str \| None` | `None` | Context key for hero ID |
+| `cancel_effects` | `bool` | `True` | Cancel both cards' active effects |
+| `facedown_if_from_discard_or_resolved` | `bool` | `False` | Turn the target facedown if it lands in the discard pile or a resolved slot |
+| `by_vote` | `bool` | `False` | A table correction: nothing counts as discarded |
 
-**Context Read:** `{target_card_key}`, `{context_hero_id_key}`
+**Context Read:** `{target_card_key}`, `{source_card_key}`, `{context_hero_id_key}`
 
 ---
 

@@ -6,7 +6,7 @@ Two engines drive the kit:
   a card; if that hero has a card in the discard, <benefit>". The shared
   ``_ally_discard_gate`` helper builds that pipeline.
 * **Gold cycle** — Float Like a Butterfly / Sting Like a Bee / Strike Like a
-  Tiger rotate through the deck via ``SwapWithDeckCardStep``; Bushido swaps the
+  Tiger rotate through the deck via ``SwapCardStep``; Bushido swaps the
   out-of-deck gold; the ultimate ends the cycle by taking all three into hand.
 
 Design notes live in ``docs/superpowers/plans/2026-07-11-takahide-tdd-paths.md``.
@@ -50,7 +50,6 @@ from goa2.engine.steps import (
     SelectStep,
     SetContextFlagStep,
     SwapCardStep,
-    SwapWithDeckCardStep,
 )
 
 if TYPE_CHECKING:
@@ -566,10 +565,10 @@ def _gold_swap_steps(
             output_key=DECK_SWAP_KEY,
             is_mandatory=True,
         ),
-        SwapWithDeckCardStep(
+        SwapCardStep(
             hero_id=str(hero.id),
-            outgoing_card_id=outgoing_card_id,
-            incoming_card_key=DECK_SWAP_KEY,
+            source_id=outgoing_card_id,
+            target_card_key=DECK_SWAP_KEY,
             facedown_if_from_discard_or_resolved=facedown_rider,
         ),
     ]

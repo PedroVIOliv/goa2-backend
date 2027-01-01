@@ -524,7 +524,7 @@ class SwapItemCardArgs(BaseModel):
 
 
 def _apply_swap_item_card(session: GameSession, args: SwapItemCardArgs) -> None:
-    from goa2.engine.steps.cards import SwapItemCardStep
+    from goa2.engine.steps.cards import SwapCardStep
 
     hero = _require_hero(session.state, args.hero_id)
     siblings = [c for c in hero.deck if c.color == args.color and c.tier == args.tier]
@@ -535,9 +535,13 @@ def _apply_swap_item_card(session: GameSession, args: SwapItemCardArgs) -> None:
             f"{args.hero_id} has no {args.color} tier {args.tier} item to swap",
             code="no_item",
         )
-    SwapItemCardStep(
-        hero_key="hero", item_card_key="item", target_card_key="other", by_vote=True
-    ).resolve(session.state, {"hero": args.hero_id, "item": item.id, "other": other.id})
+    SwapCardStep(
+        hero_id=args.hero_id,
+        source_id=item.id,
+        target_card_id=other.id,
+        cancel_effects=False,
+        by_vote=True,
+    ).resolve(session.state, {})
     if item.state == CardState.ITEM:
         raise OverrideRejectedError(
             f"{other.id!r} is not in a zone its item sibling can take", code="swap_failed"

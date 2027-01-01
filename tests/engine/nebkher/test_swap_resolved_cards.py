@@ -1,9 +1,8 @@
-"""SwapResolvedCardsStep (NebKher P7 — Diabolical Laughter bullet 3).
+"""SwapCardStep between resolved slots (NebKher P7 — Diabolical Laughter bullet 3).
 
 "Swap two resolved cards of an enemy hero in radius, without canceling
 active effects." — swaps the two cards' positions in the played slots;
-active effects bound to either card keep running (unlike SwapCardStep,
-which expires them); previous-turn-slot lookups see the new order.
+active effects bound to either card keep running (`cancel_effects=False`); previous-turn-slot lookups see the new order.
 """
 
 from __future__ import annotations
@@ -22,9 +21,10 @@ from goa2.domain.models import (
     TeamColor,
 )
 from goa2.domain.models.effect import ActiveEffect, DurationType, EffectScope, EffectType, Shape
+from goa2.domain.models.unit import HeroPiece
 from goa2.domain.state import GameState
 from goa2.engine.handler import process_stack, push_steps
-from goa2.engine.steps import SwapResolvedCardsStep
+from goa2.engine.steps import SwapCardStep
 
 
 def _card(card_id: str, state: CardState = CardState.RESOLVED) -> Card:
@@ -73,10 +73,11 @@ def _run_swap(state: GameState, card_a: str, card_b: str) -> None:
     push_steps(
         state,
         [
-            SwapResolvedCardsStep(
-                hero_key="swap_victim",
-                card_a_key="swap_card_a",
-                card_b_key="swap_card_b",
+            SwapCardStep(
+                context_hero_id_key="swap_victim",
+                source_card_key="swap_card_a",
+                target_card_key="swap_card_b",
+                cancel_effects=False,
             )
         ],
     )
@@ -132,17 +133,6 @@ def test_swap_changes_previous_turn_slot_lookup() -> None:
     assert prev_slot is not None and prev_slot.id == "card_t1"
 
 
-def test_swap_noops_when_a_card_is_not_resolved() -> None:
-    state = _state()
-    victim = state.get_hero("hero_victim")
-    victim.played_cards = [_card("card_t1"), _card("card_t2", state=CardState.UNRESOLVED)]
-    victim.resolved_turn_count = 1
-
-    _run_swap(state, "card_t1", "card_t2")
-
-    assert [c.id for c in victim.played_cards] == ["card_t1", "card_t2"]
-
-
 def test_swap_noops_when_card_missing() -> None:
     state = _state()
     victim = state.get_hero("hero_victim")
@@ -152,3 +142,20 @@ def test_swap_noops_when_card_missing() -> None:
     _run_swap(state, "card_t1", "card_nonexistent")
 
     assert [c.id for c in victim.played_cards] == ["card_t1"]
+
+
+def test_event_names_the_piece_picked_for_a_multi_piece_hero() -> None:
+    state = _state()
+    victim = state.get_hero("hero_victim")
+    victim.played_cards = [_card("card_t1"), _card("card_t2")]
+    state.misc_entities["piece_2"] = HeroPiece(
+        id="piece_2", name="Piece", owner_hero_id="hero_victim", team=TeamColor.BLUE
+    )
+    context = {"victim": "piece_2", "a": "card_t1", "b": "card_t2"}
+
+    result = SwapCardStep(
+        context_hero_id_key="victim", source_card_key="a", target_card_key="b", cancel_effects=False
+    ).resolve(state, context)
+
+    assert [c.id for c in victim.played_cards] == ["card_t2", "card_t1"]
+    assert [e.target_id for e in result.events] == ["piece_2"]

@@ -1,4 +1,4 @@
-"""P2: SwapWithDeckCardStep — exchange a card in play with a card in the deck."""
+"""P2: SwapCardStep with the deck — exchange a card in play with a card in the deck."""
 
 import pytest
 
@@ -11,7 +11,7 @@ from goa2.domain.models.effect import (
     Shape,
 )
 from goa2.domain.state import GameState
-from goa2.engine.steps import SwapWithDeckCardStep
+from goa2.engine.steps import SwapCardStep
 from tests.engine.effects.builders import EffectScenarioBuilder
 
 HERO_ID = "hero_swapper"
@@ -92,7 +92,9 @@ def put_as_turn_card(hero: Hero, card_id: str) -> Card:
 
 def run_swap(state: GameState, hero: Hero, outgoing: str, incoming: str, **kwargs):
     state.execution_context["deck_swap_card"] = incoming
-    step = SwapWithDeckCardStep(hero_id=str(hero.id), outgoing_card_id=outgoing, **kwargs)
+    step = SwapCardStep(
+        hero_id=str(hero.id), source_id=outgoing, target_card_key="deck_swap_card", **kwargs
+    )
     return step.resolve(state, state.execution_context)
 
 
@@ -200,7 +202,7 @@ def test_missing_incoming_card_is_a_clean_noop():
     state, hero = make_state()
     put_in_hand(hero, "gold_a")
 
-    step = SwapWithDeckCardStep(hero_id=HERO_ID, outgoing_card_id="gold_a")
+    step = SwapCardStep(hero_id=HERO_ID, source_id="gold_a", target_card_key="deck_swap_card")
     result = step.resolve(state, state.execution_context)
 
     assert result.is_finished and not result.events
@@ -234,7 +236,9 @@ def test_outgoing_card_resolved_from_context_key():
     state.execution_context["out_card"] = "gold_a"
     state.execution_context["deck_swap_card"] = "gold_c"
 
-    step = SwapWithDeckCardStep(hero_key="who", outgoing_card_key="out_card")
+    step = SwapCardStep(
+        context_hero_id_key="who", source_card_key="out_card", target_card_key="deck_swap_card"
+    )
     state.execution_context["who"] = HERO_ID
     step.resolve(state, state.execution_context)
 
@@ -251,7 +255,9 @@ def test_step_honors_conditional_gates(gate):
     if gate == "skip_if_key":
         state.execution_context["flag"] = True
 
-    step = SwapWithDeckCardStep(hero_id=HERO_ID, outgoing_card_id="gold_a", **kwargs)
+    step = SwapCardStep(
+        hero_id=HERO_ID, source_id="gold_a", target_card_key="deck_swap_card", **kwargs
+    )
     result = step.resolve(state, state.execution_context)
 
     assert result.is_finished and not result.events

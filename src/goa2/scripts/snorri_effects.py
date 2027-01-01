@@ -55,7 +55,6 @@ from goa2.engine.steps import (
     SetContextFlagStep,
     SnapshotAdjacentHeroesStep,
     SwapCardStep,
-    SwapItemCardStep,
 )
 
 if TYPE_CHECKING:
@@ -745,10 +744,11 @@ class AncestralEffect(CardEffect):
                         is_mandatory=False,
                         active_if_key="ab_item_card",
                     ),
-                    SwapItemCardStep(
-                        hero_key="ab_hero",
-                        item_card_key="ab_item_card",
+                    SwapCardStep(
+                        context_hero_id_key="ab_hero",
+                        source_card_key="ab_item_card",
                         target_card_key="ab_item_target",
+                        cancel_effects=False,
                         active_if_key="ab_item_target",
                     ),
                 ]
